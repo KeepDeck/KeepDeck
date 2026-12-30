@@ -4,7 +4,8 @@ import { isRecord } from "./lib/guards.mjs";
 // What the DOM realm hands back is module namespaces from vm: nothing types
 // them, so each one is checked for the members this step calls before use.
 /** @typedef {import("happy-dom").Window} Window */
-/** @typedef {{ activate(context: object): Promise<void>, deactivate(): Promise<void> }} PluginEntry */
+/** @typedef {{ activate(context: object): void | Promise<void>, deactivate?(): void | Promise<void> }} PluginEntry */
+/** @typedef {import("@keepdeck/plugin-api").GitOperations} GitOperations */
 /** @typedef {{ Component: unknown, update(facts: object): void, dispose(): void }} ViewInstance */
 /** @typedef {{ id: string, create(facts: object): ViewInstance }} ViewContribution */
 /** @typedef {{ createElement(type: unknown, props: object): unknown }} ReactBridge */
@@ -24,7 +25,8 @@ function hasFunctions(value, members) {
 }
 
 /** @type {(value: unknown) => value is PluginEntry} */
-const isPluginEntry = (value) => hasFunctions(value, ["activate", "deactivate"]);
+const isPluginEntry = (value) => isRecord(value) && typeof value.activate === "function"
+  && (value.deactivate === undefined || typeof value.deactivate === "function");
 /** @type {(value: unknown) => value is ReactBridge} */
 const isReactBridge = (value) => hasFunctions(value, ["createElement"]);
 /** @type {(value: unknown) => value is ReactDomBridge} */
@@ -44,6 +46,101 @@ const isGeometry = (value) => hasFunctions(value, ["installResizeObserver", "pin
 function expectPort(name, value, guard) {
   if (!guard(value)) throw new Error(`${name}: not the shape the render check calls`);
   return value;
+}
+
+// Each discovery owns its wait until a notice or close. Only the working
+// tree changes on refresh, so the first history walk stays valid.
+function gitHost() {
+  const calls = { discover: 0, snapshot: 0, graph: 0, compare: 0, close: 0 };
+  /** @type {import("@keepdeck/plugin-api").GitHead} */
+  const head = { kind: "branch", branch: "main", oid: "a1".repeat(20) };
+  const paths = ["src/browser-check.txt", "src/second.txt"];
+  const stage = { mode: 0o100644, oid: "b2".repeat(20) };
+  const graphVersion = "fixed-tips";
+  /** @type {string | undefined} */
+  let active;
+  /** @type {((changed: boolean) => void) | undefined} */
+  let pending;
+  let clean = false;
+  /** @type {Pick<GitOperations, "discover" | "snapshot" | "graph" | "worktrees" | "remotes" | "waitForChange" | "compareLocal" | "close">} */
+  const service = {
+    async discover(workspace) {
+      assert.equal(workspace.id, "ws-build");
+      assert.equal(active, undefined);
+      active = "scope-" + ++calls.discover;
+      return { ok: true, value: { scope: active, extent: "checkout", head, linked: false } };
+    },
+    async snapshot(scope) {
+      assert.equal(scope, active);
+      return { ok: true, value: {
+        scope, version: "status-" + ++calls.snapshot, head, submodulesUnchecked: false,
+        repository: {
+          graphVersion, refs: [], upstream: null, ahead: null, behind: null, resolved: [], operation: { kind: "none" },
+        },
+        changes: clean ? [] : paths.map(path => ({
+          path, staged: ".", unstaged: "M",
+          detail: { kind: "tracked", head: stage, index: stage, sub: "N...", worktreeMode: stage.mode, movement: null },
+        })),
+      } };
+    },
+    async worktrees(scope) {
+      assert.equal(scope, active);
+      return { ok: true, value: [] };
+    },
+    async remotes(scope) {
+      assert.equal(scope, active);
+      return { ok: true, value: [] };
+    },
+    async graph(scope, version) {
+      calls.graph++;
+      assert.equal(scope, active);
+      assert.equal(version, graphVersion);
+      return { ok: true, value: {
+        scope, version, next: null, rows: [{
+          oid: head.oid, parents: [], author: "Author", timestamp: 1_760_000_000,
+          subject: "Render a built plugin", authorTruncated: false, subjectTruncated: false,
+        }],
+      } };
+    },
+    async compareLocal(scope, version, index, view) {
+      calls.compare++;
+      assert.equal(scope, active);
+      assert.equal(version, "status-" + calls.snapshot);
+      const path = paths[index];
+      assert.ok(path);
+      assert.equal(view.kind, "working");
+      return { ok: true, value: {
+        scope, version,
+        before: { path, ...stage, content: { kind: "text", text: "previous " + path + "\n" } },
+        after: { path, mode: stage.mode, oid: null, content: { kind: "text", text: "updated " + path + "\n" } },
+        edits: [{ before: 0, removed: 1, after: 0, added: 1 }],
+      } };
+    },
+    waitForChange(scope) {
+      assert.equal(scope, active);
+      assert.equal(pending, undefined);
+      return new Promise(resolve => {
+        pending = changed => resolve(changed ? { ok: true, value: "changed" } : { ok: false, error: "revoked" });
+      });
+    },
+    close(scope) {
+      assert.equal(scope, active);
+      calls.close++;
+      active = undefined;
+      pending?.(false);
+      pending = undefined;
+    },
+  };
+  return {
+    service, calls, paths,
+    watching: () => pending !== undefined,
+    refresh() {
+      clean = true;
+      assert.ok(pending);
+      pending(true);
+      pending = undefined;
+    },
+  };
 }
 
 // The render step of scripts/check-plugin-bundles.mjs, the last step of
@@ -73,24 +170,7 @@ export async function checkGitRender(realm) {
   let tab;
   /** @type {ViewInstance | undefined} */
   let view;
-  /** @type {(() => void) | undefined} */
-  let watcher;
-  let watched = false;
-  let status = {
-    branch: "main", detached: false, oid: "a1".repeat(20),
-    upstream: null, ahead: null, behind: null,
-    entries: [{
-      path: "src/browser-check.ts", origPath: null, staged: ".", unstaged: "M",
-      untracked: false, conflicted: false,
-    }],
-  };
-  let history = {
-    forkSha: null, ahead: null,
-    commits: [{
-      sha: "a1".repeat(20), author: "Author", timestamp: 1_760_000_000,
-      subject: "Render a built plugin",
-    }],
-  };
+  const git = gitHost();
   const workspace = {
     id: "ws-build", instance: "instance-build", name: "Build test",
     cwd: "/repo", teams: [], panes: [],
@@ -99,33 +179,14 @@ export async function checkGitRender(realm) {
     ui: {
       /** @param {ViewContribution} value */
       registerView(value) { tab = value; },
-      registerOverlay() {},
     },
-    storage: {
-      workspace: () => ({
-        get: async () => ({ changes: true, history: true }),
-        set: async () => {},
-      }),
-    },
-    services: {
-      git: {
-        status: async () => status,
-        history: async () => history,
-        /**
-         * @param {unknown} _repo
-         * @param {() => void} onChange
-         */
-        watch(_repo, onChange) {
-          watcher = onChange;
-          watched = true;
-          return { ready: Promise.resolve(), dispose() { watched = false; } };
-        },
-      },
-    },
+    services: { gitOperations: git.service, clipboard: { async writeText() {} } },
     log: { warn: (/** @type {string} */ message) => errors.push(new Error(message)) },
   };
   geometry.installResizeObserver();
-  const restoreGeometry = geometry.pinListViewport("git__list", 1000, 340, 24);
+  const restoreWorking = geometry.pinListViewport("kdg-working", 300, 360, 28);
+  const restoreGraph = geometry.pinListViewport("kdg-commits", 204, 640, 34);
+  const restoreDiff = geometry.pinListViewport("kdg-comparison-scroll", 300, 640, 20);
   const host = window.document.createElement("div");
   window.document.body.appendChild(host);
   const root = reactDomClient.createRoot(host, {
@@ -140,42 +201,84 @@ export async function checkGitRender(realm) {
     await plugin.activate(context);
     assert.ok(tab);
     assert.equal(tab.id, "git");
+    assert.deepEqual(git.calls, { discover: 0, snapshot: 0, graph: 0, compare: 0, close: 0 });
     const facts = { place: "panel", interactive: true, workspace, selectedPaneId: null };
     view = tab.create(facts);
     const { Component } = view;
     reactDom.flushSync(() => root.render(react.createElement(Component, {})));
     await settle();
-    // Actual rows must reach BOTH lists; loading or error placeholders
-    // cannot satisfy the render check.
-    assert.equal(host.querySelectorAll(".git__list").length, 2);
-    assert.ok(host.textContent.includes("browser-check.ts"), host.textContent);
-    assert.ok(host.textContent.includes("Render a built plugin"), host.textContent);
-    assert.equal(watched, true);
+    const checkGraph = () => {
+      const row = host.querySelector(".kdg-commits .kdg-commit");
+      assert.equal(row?.querySelector(".kdg-subject")?.textContent, "Render a built plugin", host.textContent);
+      assert.ok(row?.querySelector("svg circle"));
+    };
+    checkGraph();
+    assert.equal(git.watching(), true);
+    assert.deepEqual(git.calls, { discover: 1, snapshot: 1, graph: 1, compare: 0, close: 0 });
+
+    /** @param {string} name */
+    const button = (name) => {
+      const element = host.querySelector(`button[aria-label="${name}"]`);
+      assert.ok(element instanceof window.HTMLButtonElement, name);
+      return element;
+    };
+    /** @param {number} index */
+    const checkFile = (index) => {
+      const current = host.querySelectorAll('.kdg-working .kdg-change[aria-current="true"]');
+      assert.equal(current.length, 1, host.textContent);
+      const path = git.paths[index];
+      assert.equal(current[0].querySelector(".kdg-path")?.textContent, path);
+      assert.ok(!current[0].closest('[inert], [hidden], [aria-hidden="true"]'), "The current file must stay accessible");
+      const diff = host.querySelector(".kdg-comparison-scroll");
+      assert.equal(diff?.querySelector('[data-side="before"]')?.textContent, "previous " + path, host.textContent);
+      assert.equal(diff?.querySelector('[data-side="after"]')?.textContent, "updated " + path, host.textContent);
+      assert.equal(button("Previous file").disabled, index === 0);
+      assert.equal(button("Next file").disabled, index === git.paths.length - 1);
+    };
+    const change = host.querySelector(".kdg-working .kdg-change");
+    assert.ok(change instanceof window.HTMLButtonElement, host.textContent);
+    assert.equal(change.querySelector(".kdg-path")?.textContent, git.paths[0]);
+    change.click();
+    await settle();
+    checkFile(0);
+    button("Next file").click();
+    await settle();
+    checkFile(1);
+    button("Previous file").click();
+    await settle();
+    checkFile(0);
+    button("Close diff").click();
+    await settle();
+    assert.ok(!host.querySelector(".kdg-preview"), "Close diff must dismiss the comparison");
+    assert.ok(window.document.activeElement === change, "Close diff must return focus to the file");
+
+    git.refresh();
+    await settle();
+    assert.ok(!host.querySelector(".kdg-change"), "Refresh must remove the old change");
+    assert.ok(host.textContent.includes("Working tree clean"), host.textContent);
+    assert.equal(git.watching(), true);
+    assert.deepEqual(git.calls, { discover: 1, snapshot: 2, graph: 1, compare: 3, close: 0 });
+    checkGraph();
 
     view.update({ place: "hidden" });
     await settle();
-    assert.equal(watched, false);
-    assert.equal(host.querySelectorAll(".git__list").length, 0);
+    assert.equal(git.calls.close, 1);
+    assert.equal(git.watching(), false);
+    assert.equal(host.textContent, "");
     view.update(facts);
     await settle();
-    assert.equal(watched, true);
-    assert.equal(host.querySelectorAll(".git__list").length, 2);
-
-    // Exercise a live refresh too, including the lists' empty states.
-    status = { ...status, entries: [] };
-    history = { ...history, commits: [] };
-    assert.ok(watcher);
-    watcher();
-    await settle();
-    assert.ok(host.textContent.includes("No changes"), host.textContent);
-    assert.ok(host.textContent.includes("No commits yet"), host.textContent);
-    assert.equal(host.querySelectorAll(".git__row").length, 0);
+    assert.equal(git.watching(), true);
+    assert.deepEqual(git.calls, { discover: 2, snapshot: 3, graph: 2, compare: 3, close: 1 });
+    checkGraph();
   } finally {
     root.unmount();
     view?.dispose();
-    await plugin.deactivate();
-    restoreGeometry();
+    await plugin.deactivate?.();
+    restoreDiff();
+    restoreGraph();
+    restoreWorking();
     host.remove();
   }
-  assert.equal(watched, false);
+  assert.equal(git.calls.close, 2);
+  assert.equal(git.watching(), false);
 }

@@ -2,20 +2,49 @@
 //! app. Clean-architecture boundary — this adapter depends on `keepdeck-git`,
 //! never the reverse.
 //!
-//! Two kinds of callers. The webview reads through the `worktree_*` query
+//! The webview reads through the `worktree_*` query
 //! commands (probe, inspect, list, branches). The lifecycle machine's git
 //! doors create and remove worktrees and branches, each one step of an
 //! operation it journaled. WHEN to create or remove is the machine's alone.
 //! Every write takes the repository's lock ([`RepoLocks`], Tauri managed
 //! state), since concurrent git writes race on the shared `.git` locks.
 
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+mod managed;
+pub(crate) use managed::{execute_worktree, manage_worktree, resolved};
 
-use keepdeck_git::{branch, provenance, repo, worktree, worktree_base};
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
+use std::sync::{Arc, RwLock, TryLockError};
+
+use crate::keyed_locks::{KeyedLocks, PoisonPolicy};
+use keepdeck_fsm_runtime::request::Response;
+use keepdeck_git::{branch, head, provenance, repo, worktree, worktree_base};
+use keepdeck_git_operations::domain::wire::{GitFailure, GitTarget};
+use keepdeck_git_operations::infrastructure::Write as GitWrite;
+use keepdeck_lifecycle::domain::machine::Event;
+use keepdeck_lifecycle::domain::model::{Answer, Refusal};
+use keepdeck_lifecycle::infrastructure::requester::{Requester, Writing};
 use serde::Serialize;
 
-/// Per-repository locks that serialize `git worktree add`. Tauri managed state.
+/// A symlink or another spelling of the same Git directory must take the
+/// same lock. Git reports a common directory even inside a linked checkout.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+struct DirectoryId {
+    device: u64,
+    inode: u64,
+}
+
+fn identity(path: &Path) -> std::io::Result<DirectoryId> {
+    let meta = path.metadata()?;
+    if !meta.is_dir() {
+        return Err(std::io::ErrorKind::NotADirectory.into());
+    }
+    Ok(DirectoryId { device: meta.dev(), inode: meta.ino() })
+}
+
+/// Shared refs and worktree changes take the common directory exclusively.
+/// An index write shares that lock and excludes only its own private directory.
+/// The main checkout uses the same directory in both roles, hence two maps.
 ///
 /// Two agents spawning at once would otherwise race on the repo's `.git`
 /// config/ref locks; we hold the repo's lock across the add so they queue.
@@ -29,30 +58,124 @@ use serde::Serialize;
 /// [`crate::keyed_locks`].)
 #[derive(Clone)]
 pub struct RepoLocks {
-    inner: crate::keyed_locks::KeyedLocks<PathBuf>,
+    common: KeyedLocks<DirectoryId, RwLock<()>>,
+    private: KeyedLocks<DirectoryId>,
 }
 
 impl Default for RepoLocks {
     fn default() -> Self {
         Self {
-            inner: crate::keyed_locks::KeyedLocks::new(
-                crate::keyed_locks::PoisonPolicy::Hard,
-            ),
+            common: KeyedLocks::new(PoisonPolicy::Hard),
+            private: KeyedLocks::new(PoisonPolicy::Hard),
         }
     }
 }
 
 impl RepoLocks {
-    /// The lock for `repo`, created on first use. Keyed by the canonical path so
-    /// different spellings of the same repo share one lock.
-    fn for_repo(&self, repo: &Path) -> Arc<Mutex<()>> {
-        let key = std::fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf());
-        self.inner.for_key(key)
+    fn for_repo(&self, repo: &Path) -> Result<Arc<RwLock<()>>, String> {
+        let common = head::git_common_dir(repo).map_err(|e| e.to_string())?;
+        Ok(self.common.for_key(identity(&common).map_err(|e| e.to_string())?))
     }
 
-    /// Take a repo's lock under this map's poison policy.
-    fn acquire<'a>(&self, lock: &'a Mutex<()>) -> MutexGuard<'a, ()> {
-        self.inner.acquire(lock)
+    /// Called inside the blocking worker after confirmation. The closure
+    /// rechecks the checkout and expected index against external Git writers
+    /// and finishes its cleanup before the lifecycle hold is released.
+    pub(crate) fn with_write<T>(
+        &self,
+        machine: &Requester,
+        target: &GitTarget,
+        generation: u64,
+        kind: GitWrite<'_>,
+        write: impl FnOnce() -> Result<T, GitFailure>,
+    ) -> Result<T, GitFailure> {
+        let (shared_dir, private_dir) = match kind {
+            GitWrite::Submodule { parent, relative, child } => {
+                use keepdeck_lifecycle::domain::dir::Dir;
+                let path = parent.root.join(relative);
+                let nested = Dir::new(path.to_str().ok_or(GitFailure::OperationUnsupported)?);
+                if child.is_some_and(|layout| layout.root != path) {
+                    return Err(GitFailure::Stale);
+                }
+                // Across both checkouts acquire common locks before private
+                // locks, in directory identity order within each group.
+                let ids = |get: fn(&keepdeck_git::layout::Layout) -> &Path| {
+                    let mut keys = std::iter::once(parent).chain(child)
+                        .map(|layout| identity(get(layout)).map_err(|_| GitFailure::Stale))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    keys.sort_unstable();
+                    keys.dedup();
+                    Ok::<_, GitFailure>(keys)
+                };
+                let common: Vec<_> = ids(|l| &l.common)?.into_iter().map(|id| self.common.for_key(id)).collect();
+                let private: Vec<_> = ids(|l| &l.private)?.into_iter().map(|id| self.private.for_key(id)).collect();
+                let _refs = common.iter().map(|l| l.try_write().map_err(lock_failure)).collect::<Result<Vec<_>, _>>()?;
+                let _indices = private.iter().map(|l| l.try_lock().map_err(lock_failure)).collect::<Result<Vec<_>, _>>()?;
+                let resolved = managed::resolved(&nested).map_err(|_| GitFailure::Busy)?;
+                if resolved != nested {
+                    return Err(GitFailure::Stale);
+                }
+                let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| Event::BeginNestedWrite {
+                    ask, workspace: target.workspace.clone(), team: target.team.as_ref().map(|t| t.id.clone()),
+                    generation, relative: relative.into(), resolved: Some(resolved),
+                }));
+                let (permit, protected) = match reply {
+                    Response::Replied(Answer::NestedLease { permit, protected }) => (permit, protected),
+                    Response::Replied(Answer::Refused { refusal: Refusal::Busy | Refusal::LocationHeld }) => return Err(GitFailure::Busy),
+                    Response::Replied(Answer::Refused { .. }) => return Err(GitFailure::Revoked),
+                    _ => return Err(GitFailure::Unavailable),
+                };
+                let _writing = Writing { machine, permit };
+                for dir in protected {
+                    if nested.contains(&managed::resolved(&dir).map_err(|_| GitFailure::Busy)?) {
+                        return Err(GitFailure::Busy);
+                    }
+                }
+                return write();
+            }
+            GitWrite::Setup(dir) => (dir, dir),
+            GitWrite::Index(layout) | GitWrite::Resolution(layout) | GitWrite::Shared(layout, _) => {
+                (layout.common.as_path(), layout.private.as_path())
+            }
+        };
+        let common = self.common.for_key(identity(shared_dir).map_err(|_| GitFailure::Unavailable)?);
+        let private = self.private.for_key(identity(private_dir).map_err(|_| GitFailure::Unavailable)?);
+        let (_shared, _exclusive) = match kind {
+            GitWrite::Index(_) | GitWrite::Resolution(_) => {
+                (Some(common.try_read().map_err(lock_failure)?), None)
+            }
+            GitWrite::Setup(_) | GitWrite::Shared(_, _) | GitWrite::Submodule { .. } => (None, Some(common.try_write().map_err(lock_failure)?)),
+        };
+        let _index = private.try_lock().map_err(lock_failure)?;
+        let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| Event::BeginRootWrite {
+            ask,
+            workspace: target.workspace.clone(),
+            team: target.team.as_ref().map(|team| team.id.clone()),
+            generation,
+            claim: match kind {
+                GitWrite::Shared(_, claim) => claim,
+                GitWrite::Setup(_) => keepdeck_lifecycle_api::BranchClaim {
+                    changes_attachment: true,
+                    ..Default::default()
+                },
+                _ => Default::default(),
+            },
+        }));
+        let permit = match reply {
+            Response::Replied(Answer::Leased { permit }) => permit,
+            Response::Replied(Answer::Refused { refusal: Refusal::Busy }) => return Err(GitFailure::Busy),
+            Response::Replied(Answer::Refused { refusal: Refusal::LocationHeld }) => return Err(GitFailure::BranchReserved),
+            Response::Replied(Answer::Refused { .. }) => return Err(GitFailure::Revoked),
+            _ => return Err(GitFailure::Unavailable),
+        };
+        let _writing = Writing { machine, permit };
+        write()
+    }
+}
+
+fn lock_failure<T>(error: TryLockError<T>) -> GitFailure {
+    match error {
+        TryLockError::WouldBlock => GitFailure::Busy,
+        TryLockError::Poisoned(_) => GitFailure::Unavailable,
     }
 }
 
@@ -292,14 +415,18 @@ pub(crate) fn create_by_ticket(locks: &RepoLocks, repo_path: &Path, path: &Path,
     if !repo::is_git_repo(repo_path) {
         return Err(format!("not a git repository: {}", repo_path.display()));
     }
-    let (base, base_branch_ref) = resolve_base(repo_path, base, None)?;
-    let lock = locks.for_repo(repo_path);
-    let _guard = locks.acquire(&lock);
+    let lock = locks.for_repo(repo_path)?;
+    let _guard = lock.write().expect("repository lock poisoned");
     match at_ticket(repo_path, path, branch)? {
         AtTicket::Its => return Ok(()),
         AtTicket::Another(other) => return Err(format!("{} is a checkout of {other} already, not of {branch}", path.display())),
         AtTicket::Nothing => {}
     }
+    let (base, base_branch_ref) = resolve_base(repo_path, base, None)?;
+    worktree_base::check_checkout(repo_path, &base).map_err(|error| match error {
+        worktree_base::CheckoutError::Replaced => "git_base_replaced",
+        worktree_base::CheckoutError::Unavailable => "git_base_unavailable",
+    })?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("create worktree parent dir: {e}"))?;
     }
@@ -312,8 +439,8 @@ pub(crate) fn create_by_ticket(locks: &RepoLocks, repo_path: &Path, path: &Path,
 /// branch's checkout, is `false`. A repository git cannot read says
 /// nothing: an error, never `false`.
 pub(crate) fn find_by_ticket(locks: &RepoLocks, repo_path: &Path, path: &Path, branch: &str) -> Result<bool, String> {
-    let lock = locks.for_repo(repo_path);
-    let _guard = locks.acquire(&lock);
+    let lock = locks.for_repo(repo_path)?;
+    let _guard = lock.write().expect("repository lock poisoned");
     Ok(matches!(at_ticket(repo_path, path, branch)?, AtTicket::Its))
 }
 
@@ -343,13 +470,13 @@ fn at_ticket(repo_path: &Path, path: &Path, branch: &str) -> Result<AtTicket, St
 /// The branches born in a checkout, read from its reflog — before it is
 /// removed, which erases that evidence. A checkout that is not there is an
 /// error: the plan then records it absent.
-pub(crate) fn born_branches(locks: &RepoLocks, repo_path: &Path, path: &Path) -> Result<Vec<String>, String> {
-    let lock = locks.for_repo(repo_path);
-    let _guard = locks.acquire(&lock);
+pub(crate) fn born_branches(locks: &RepoLocks, repo_path: &Path, path: &Path) -> Result<Vec<(String, String)>, String> {
+    let lock = locks.for_repo(repo_path)?;
+    let _guard = lock.write().expect("repository lock poisoned");
     if !path.exists() && is_registered_worktree(repo_path, path) != Some(true) {
         return Err(format!("{} is not a checkout of {}", path.display(), repo_path.display()));
     }
-    provenance::created_branches(repo_path, path).map_err(|e| e.to_string())
+    provenance::created_branch_observations(repo_path, path).map_err(|e| e.to_string())
 }
 
 /// Remove a checkout by its plan. `discard`: its uncommitted work may go —
@@ -359,8 +486,8 @@ pub(crate) fn born_branches(locks: &RepoLocks, repo_path: &Path, path: &Path) ->
 /// already gone is removed; a leftover git could not finish is a step not
 /// done.
 pub(crate) fn remove_planned_checkout(locks: &RepoLocks, repo_path: &Path, path: &Path, discard: bool) -> Result<(), String> {
-    let lock = locks.for_repo(repo_path);
-    let _guard = locks.acquire(&lock);
+    let lock = locks.for_repo(repo_path)?;
+    let _guard = lock.write().expect("repository lock poisoned");
     if !discard && path.exists() && worktree::is_dirty(path).map_err(|e| e.to_string())? {
         return Err(format!("'{}' holds uncommitted changes: it was not removed", path.display()));
     }
@@ -370,11 +497,22 @@ pub(crate) fn remove_planned_checkout(locks: &RepoLocks, repo_path: &Path, path:
     }
 }
 
-/// Delete a branch the consent covers, under git's own ref lock. A branch
+pub(crate) fn remove_observed_branch(locks: &RepoLocks, repo_path: &Path, name: &str, observation: &str) -> Result<(), String> {
+    let lock = locks.for_repo(repo_path)?;
+    let _guard = lock.write().expect("repository lock poisoned");
+    let checkout = keepdeck_git::checkout::Checkout::open(repo_path).map_err(|e| e.to_string())?;
+    let deleted = keepdeck_git::operation::branch::delete_observed(&checkout, name, observation).map_err(|e| format!("{e:?}"))?;
+    if !deleted {
+        log::warn!("worktree: skipped conditional removal of {name:?}");
+    }
+    Ok(())
+}
+
+/// Roll back a branch created by a ticket, under git's own ref lock. A branch
 /// checked out elsewhere is somebody's and is kept; one already gone is done.
 pub(crate) fn remove_planned_branch(locks: &RepoLocks, repo_path: &Path, name: &str) -> Result<(), String> {
-    let lock = locks.for_repo(repo_path);
-    let _guard = locks.acquire(&lock);
+    let lock = locks.for_repo(repo_path)?;
+    let _guard = lock.write().expect("repository lock poisoned");
     if worktree::branch_checked_out(repo_path, name).map_err(|e| e.to_string())? {
         log::warn!("worktree: branch '{name}' is checked out in another worktree of {}; keeping it", repo_path.display());
         return Ok(());
@@ -383,7 +521,9 @@ pub(crate) fn remove_planned_branch(locks: &RepoLocks, repo_path: &Path, name: &
 }
 
 /// Keep a checkout's HEAD as a tag before it goes; a name in use is refused.
-pub(crate) fn tag_head(repo_path: &Path, path: &Path, name: &str) -> Result<(), String> {
+pub(crate) fn tag_head(locks: &RepoLocks, repo_path: &Path, path: &Path, name: &str) -> Result<(), String> {
+    let lock = locks.for_repo(repo_path)?;
+    let _guard = lock.write().expect("repository lock poisoned");
     save_head(repo_path, path, name).map(drop)
 }
 
@@ -585,6 +725,7 @@ fn delete_branch_if_present(repo_path: &Path, branch: &str) -> Result<(), String
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     #[test]
     fn probe_flags_a_missing_path_as_new() {
@@ -731,6 +872,188 @@ mod tests {
         (repo, wt, branch)
     }
 
+    #[test]
+    fn standalone_worktree_observes_on_recovery_and_respects_common_locks_and_aliases() {
+        use keepdeck_git::{checkout::Checkout, operation::worktree::{list, preview, Action}};
+        use keepdeck_lifecycle::domain::dir::Dir;
+        use keepdeck_lifecycle_api::worktree::{Failure, Status};
+        use std::os::unix::fs::symlink;
+
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().canonicalize().unwrap();
+        let repo = root.join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        git(&repo, &["init", "-q"]);
+        configure_repo(&repo);
+        let checkout = Checkout::open(&repo).unwrap();
+        let linked = root.join("linked");
+        let commit = git_out(&repo, &["rev-parse", "HEAD"]).trim().to_owned();
+        let create = preview(&checkout, &Action::Detach { path: linked.clone(), commit }).unwrap();
+        let ticket = managed::ticket(&create).unwrap();
+        let locks = RepoLocks::default();
+        let common = locks.for_repo(&repo).unwrap();
+        let read = common.read().unwrap();
+        assert_eq!(execute_worktree(&locks, &ticket, false, &[]), Err(Failure::Busy));
+        drop(read);
+        assert_eq!(execute_worktree(&locks, &ticket, true, &[]), Ok(Status::Unknown));
+        assert!(!linked.exists());
+        let alias = root.join("alias");
+        symlink(&linked, &alias).unwrap();
+        let protected = [Dir::new(alias.join("pending").to_str().unwrap())];
+        assert_eq!(execute_worktree(&locks, &ticket, false, &protected), Err(Failure::PathUnresolved));
+        assert!(!linked.exists());
+        assert_eq!(execute_worktree(&locks, &ticket, false, &[]), Ok(Status::Completed));
+        assert_eq!(execute_worktree(&locks, &ticket, true, &[]), Ok(Status::Completed));
+        let id = list(&checkout).unwrap().into_iter().find(|r| r.path == linked).unwrap().id;
+        let dest = root.join("moved");
+        let moving = preview(&checkout, &Action::Move { id, path: dest.clone() }).unwrap();
+        let ticket = managed::ticket(&moving).unwrap();
+        let unrelated = root.join("archived");
+        symlink(root.join("offline"), &unrelated).unwrap();
+        let archived = [Dir::new(unrelated.to_str().unwrap())];
+        assert_eq!(execute_worktree(&locks, &ticket, false, &archived), Err(Failure::PathUnresolved));
+        assert_eq!(execute_worktree(&locks, &ticket, false, &protected), Err(Failure::Busy));
+        let parent = root.join("parent");
+        symlink(&root, &parent).unwrap();
+        let pending = [Dir::new(parent.join("moved").to_str().unwrap())];
+        assert_eq!(execute_worktree(&locks, &ticket, false, &pending), Err(Failure::Busy));
+        assert_eq!(execute_worktree(&locks, &ticket, true, &[]), Ok(Status::Unknown));
+        assert!(linked.exists() && !dest.exists());
+        std::fs::write(linked.join("untracked"), "keep").unwrap();
+        assert_eq!(execute_worktree(&locks, &ticket, false, &[]), Err(Failure::Dirty));
+        assert_eq!(std::fs::read(linked.join("untracked")).unwrap(), b"keep");
+    }
+
+    #[tokio::test]
+    async fn index_writes_exclude_aliases_and_shared_refs_but_not_a_linked_index() {
+        use crate::lifecycle::{testing::{claimed, deck, FakeDoors}, Lifecycle};
+        use keepdeck_git::layout::discover;
+        use keepdeck_lifecycle::domain::{
+            command::Revision, dir::Dir, machine::{start::{StartFacts, StartWorkspace}, Load},
+        };
+
+        let home = tempfile::tempdir().unwrap();
+        let (repo, linked, _) = repo_with_worktree("index-locks");
+        let alias = home.path().join("alias");
+        std::os::unix::fs::symlink(&repo, &alias).unwrap();
+        let lifecycle = Lifecycle::start(Arc::new(FakeDoors), claimed(home.path()));
+        let machine = lifecycle.requester();
+        let mut deck = deck();
+        let mut roots = std::collections::BTreeMap::new();
+        let template = deck.workspaces.pop().unwrap();
+        for path in [&repo, &linked] {
+            let mut row = template.clone();
+            row.id.0 = path.file_name().unwrap().to_string_lossy().into_owned();
+            let assigned = if path == &repo { &alias } else { path };
+            row.cwd = Dir::new(assigned.to_str().unwrap());
+            row.teams.clear();
+            row.panes.clear();
+            roots.insert(row.id.clone(), StartWorkspace {
+                instance: "test".into(), cwd: row.cwd.as_str().into(), assigned_at: Revision(0), teams: Default::default(),
+            });
+            deck.workspaces.push(row);
+        }
+        let starts = StartFacts {
+            seq: 1, deck_rev: Revision(0), active: None, catalog_ready: true, context_ready: true,
+            workspaces: roots, panes: Default::default(),
+        };
+        let target = |index: usize| GitTarget {
+            workspace: deck.workspaces[index].id.clone(), instance: "test".into(), assigned_at: 0, team: None,
+        };
+        let (main, other) = (target(0), target(1));
+        let reply = machine.request(|ask| Event::Handshake { ask, deck, load: Load::Loaded, starts: Some(starts) }).await;
+        assert!(matches!(reply, Response::Replied(Answer::Booted { .. })));
+        let states = machine.machine().state();
+        let generation = |target: &GitTarget| states.borrow().value.live_roots().0[&target.workspace].directory.generation;
+        let (first, second) = (generation(&main), generation(&other));
+        let locks = RepoLocks::default();
+        let (started, ready) = tokio::sync::oneshot::channel();
+        let (finish, wait) = std::sync::mpsc::channel();
+        let worker = {
+            let (locks, machine, target) = (locks.clone(), machine.clone(), main.clone());
+            let layout = discover(&repo).unwrap();
+            let index = layout.private.join("index");
+            let approved = std::fs::read(&index).unwrap();
+            tokio::task::spawn_blocking(move || {
+                locks.with_write(&machine, &target, first, GitWrite::Index(&layout), || {
+                    started.send(()).unwrap();
+                    wait.recv().unwrap();
+                    // Only the publisher can validate its inputs against other processes.
+                    if std::fs::read(index).unwrap() == approved {
+                        Ok(())
+                    } else {
+                        Err(GitFailure::Stale)
+                    }
+                })
+            })
+        };
+        ready.await.unwrap();
+        let common = locks.for_repo(&linked).unwrap();
+        assert!(matches!(common.try_write(), Err(TryLockError::WouldBlock)));
+        let duplicate = discover(&alias).unwrap();
+        let sibling = discover(&linked).unwrap();
+        let nested_target = main.clone();
+        let check = {
+            let (locks, machine) = (locks.clone(), machine.clone());
+            tokio::task::spawn_blocking(move || {
+                let check = |target, generation, kind| {
+                    locks.with_write(&machine, target, generation, kind, || Ok(()))
+                };
+                assert_eq!(
+                    check(&main, first, GitWrite::Index(&duplicate)),
+                    Err(GitFailure::Busy)
+                );
+                assert_eq!(
+                    check(&other, second, GitWrite::Shared(&sibling, Default::default())),
+                    Err(GitFailure::Busy)
+                );
+                assert_eq!(check(&other, second, GitWrite::Index(&sibling)), Ok(()));
+            })
+        };
+        check.await.unwrap();
+        std::fs::write(repo.join("README.md"), "external edit").unwrap();
+        git(&alias, &["add", "README.md"]);
+        finish.send(()).unwrap();
+        assert_eq!(worker.await.unwrap(), Err(GitFailure::Stale));
+        assert!(common.try_write().is_ok());
+        let mut states = states;
+        states.wait_for(|at| at.value.writers.is_empty()).await.unwrap();
+        let lib = repo.join("lib");
+        std::fs::create_dir(&lib).unwrap();
+        git(&lib, &["init", "-q"]);
+        let parent = discover(&repo).unwrap();
+        let child = discover(&lib).unwrap();
+        let late_alias = home.path().join("late-alias");
+        tokio::task::spawn_blocking(move || {
+            let kind = GitWrite::Submodule { parent: &parent, relative: "lib", child: Some(&child) };
+            locks.with_write(&machine, &nested_target, first, kind, || {
+                // The original workspace uses one alias. A different one
+                // appears after the protected set was handed to this writer.
+                std::os::unix::fs::symlink(&child.root, &late_alias).unwrap();
+                let cwd = Dir::new(late_alias.to_str().unwrap());
+                let resolved = Some(managed::resolved(&cwd).unwrap());
+                let intent = keepdeck_lifecycle::domain::model::Intent::Describe {
+                    workspace: nested_target.workspace.clone(), name: "late".into(), cwd,
+                    worktree_base: None, repo: None,
+                };
+                let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| Event::Assigning {
+                    ask, intent, candidates: Vec::new(), resolved,
+                }));
+                assert!(matches!(reply, Response::Replied(Answer::Refused { refusal: Refusal::LocationHeld })));
+                for layout in [&parent, &child] {
+                    let common = locks.for_repo(&layout.root).unwrap();
+                    let private = locks.private.for_key(identity(&layout.private).unwrap());
+                    assert!(matches!(common.try_read(), Err(TryLockError::WouldBlock)));
+                    assert!(matches!(private.try_lock(), Err(TryLockError::WouldBlock)));
+                }
+                Ok(())
+            })
+        }).await.unwrap().unwrap();
+        states.wait_for(|at| at.value.writers.is_empty()).await.unwrap();
+        std::fs::remove_dir_all(linked).unwrap();
+        std::fs::remove_dir_all(repo).unwrap();
+    }
+
     /// Like [`git`], but with the committer date — and so every reflog entry
     /// the command writes — pinned to `ts`. Provenance pairs creation
     /// timestamps with checkout entries, so a test must keep "created
@@ -848,8 +1171,8 @@ mod tests {
         git(&wt, &["switch", "-q", "visitor"]);
 
         let born = born_branches(&RepoLocks::default(), &repo, &wt).expect("read");
-        assert!(born.contains(&"kd/side-branch".to_string()) && !born.contains(&"visitor".to_string()), "{born:?}");
-        let mut plan: Vec<&str> = born.iter().map(String::as_str).collect();
+        assert!(born.iter().any(|(b, _)| b == "kd/side-branch") && !born.iter().any(|(b, _)| b == "visitor"), "{born:?}");
+        let mut plan: Vec<&str> = born.iter().map(|(b, _)| b.as_str()).collect();
         if !plan.contains(&branch.as_str()) {
             plan.push(&branch);
         }
@@ -1062,8 +1385,8 @@ mod tests {
         std::fs::remove_dir_all(&wt).unwrap();
 
         let born = born_branches(&RepoLocks::default(), &repo, &wt).expect("read from the admin record");
-        assert!(born.contains(&"kd/side-branch".to_string()), "{born:?}");
-        let plan: Vec<&str> = born.iter().map(String::as_str).collect();
+        assert!(born.iter().any(|(b, _)| b == "kd/side-branch"), "{born:?}");
+        let plan: Vec<&str> = born.iter().map(|(b, _)| b.as_str()).collect();
         planned_removal(&repo, &wt, &plan).expect("a gone dir must not abort the removal");
         for gone in [branch.as_str(), "kd/side-branch"] {
             let out = git_out(&repo, &["branch", "--list", gone]);
@@ -1395,6 +1718,96 @@ mod tests {
     }
 
     #[test]
+    fn ticket_checks_the_original_base_and_only_its_checkout_objects_before_mkdir() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path();
+        git(repo, &["init", "-qb", "main"]);
+        configure_repo(repo);
+        let initial = repo::resolve_commit(repo, "HEAD").unwrap();
+        for value in ["parent", "tip"] {
+            std::fs::write(repo.join("README.md"), value).unwrap();
+            git(repo, &["commit", "-qam", value]);
+        }
+        let parent = repo::resolve_commit(repo, "HEAD~1").unwrap();
+        let tip = repo::resolve_commit(repo, "HEAD").unwrap();
+        git(repo, &["tag", "-am", "pinned", "pinned", &tip]);
+        git(repo, &["tag", "-am", "old", "old", &initial]);
+        git(repo, &["replace", &tip, &initial]);
+        let locks = RepoLocks::default();
+        let output = tempfile::tempdir().unwrap();
+        let destination = output.path().join("new/checkout");
+        let branch = "kd/base/1";
+        let create = |rev| create_by_ticket(&locks, repo, &destination, branch, Some(rev));
+        let refused = |rev| {
+            assert_eq!(create(rev).unwrap_err(), "git_base_replaced");
+            assert!(!destination.parent().unwrap().exists());
+            assert!(!repo::branch_exists(repo, branch).unwrap());
+        };
+        refused("refs/tags/pinned");
+        // The replaced tip has no parent. The original HEAD~1 is local
+        // and unaffected, so it remains a valid choice.
+        let other = output.path().join("parent");
+        create_by_ticket(&locks, repo, &other, "kd/base/2", Some("HEAD~1")).unwrap();
+        assert_eq!(repo::resolve_commit(&other, "HEAD").unwrap(), parent);
+        assert_eq!(std::fs::read(other.join("README.md")).unwrap(), b"parent");
+        git(repo, &["replace", "-d", &tip]);
+        for suffix in ["^{tree}", ":README.md"] {
+            let selected = git_out(repo, &["rev-parse", &format!("{tip}{suffix}")]);
+            let replacement = git_out(repo, &["rev-parse", &format!("{initial}{suffix}")]);
+            git(repo, &["replace", selected.trim(), replacement.trim()]);
+            refused("refs/tags/pinned");
+            git(repo, &["replace", "-d", selected.trim()]);
+        }
+        // Replacing a tag alone cannot affect materialization of its
+        // already resolved original commit.
+        git(repo, &["replace", "refs/tags/pinned", "refs/tags/old"]);
+        create("refs/tags/pinned").unwrap();
+        let metadata = worktree_base::read(&destination).unwrap();
+        assert_eq!(metadata.at_creation, Some(tip));
+        assert_eq!(metadata.branch_ref, None);
+        assert_eq!(
+            std::fs::read(destination.join("README.md")).unwrap(),
+            b"tip"
+        );
+        git(repo, &["tag", "-d", "pinned"]);
+        create("refs/tags/pinned").expect("recover the completed ticket without its old tag");
+    }
+
+    #[test]
+    fn promised_blob_is_not_fetched_or_published_by_a_ticket() {
+        let source = tempfile::tempdir().unwrap();
+        let root = source.path();
+        git(root, &["init", "-qb", "main"]);
+        configure_repo(root);
+        git(root, &["config", "uploadpack.allowFilter", "true"]);
+        let target = tempfile::tempdir().unwrap();
+        git(
+            target.path(),
+            &[
+                "clone",
+                "-q",
+                "--no-local",
+                "--no-checkout",
+                "--filter=blob:none",
+                root.to_str().unwrap(),
+                "clone",
+            ],
+        );
+        let repo = target.path().join("clone");
+        let missing = || git_out(&repo, &["rev-list", "--objects", "--missing=print", "HEAD"]);
+        let before = missing();
+        assert!(before.lines().any(|entry| entry.starts_with('?')));
+        let path = target.path().join("new/checkout");
+        let branch = "kd/missing/1";
+        let result = create_by_ticket(&RepoLocks::default(), &repo, &path, branch, None);
+        assert_eq!(result.unwrap_err(), "git_base_unavailable");
+        assert_eq!(missing(), before);
+        assert!(!path.parent().unwrap().exists());
+        assert!(!repo::branch_exists(&repo, branch).unwrap());
+        assert_eq!(worktree::list(&repo).unwrap().len(), 1);
+    }
+
+    #[test]
     fn a_ticket_makes_its_own_branch_or_nothing_and_its_finished_checkout_is_picked_up() {
         let repo = init_repo("door-ticket");
         let locks = RepoLocks::default();
@@ -1455,7 +1868,17 @@ mod tests {
         let locks = RepoLocks::default();
         let mut born = born_branches(&locks, &repo, &wt).expect("read");
         born.sort();
-        assert_eq!(born, ["kd/born-side".to_string(), branch]);
+        let oid = git_out(&wt, &["rev-parse", "HEAD"]).trim().to_owned();
+        assert_eq!(born.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["kd/born-side", &branch]);
+        remove_planned_checkout(&locks, &repo, &wt, true).unwrap();
+        git(&repo, &["branch", "-D", &branch]);
+        git_at(&repo, 1_700_000_000, &["branch", &branch, &oid]);
+        let resumed = RepoLocks::default();
+        for (name, observation) in born {
+            remove_observed_branch(&resumed, &repo, &name, &observation).unwrap();
+        }
+        assert_eq!(git_out(&repo, &["rev-parse", &branch]).trim(), oid);
+        assert!(!repo::branch_exists(&repo, "kd/born-side").unwrap());
 
         let nowhere = repo.with_file_name("keepdeck-door-born-nowhere");
         assert!(born_branches(&locks, &repo, &nowhere).is_err(), "not a checkout");

@@ -57,6 +57,7 @@ function mutablePersistence(initial: DeckPersistenceSnapshot): {
   const listeners = new Set<() => void>();
   return {
     port: {
+      connected() {},
       getSnapshot: () => snapshot,
       subscribe(listener) {
         listeners.add(listener);
@@ -76,6 +77,7 @@ function Probe({ restoring, frozen }: { restoring: boolean; frozen: boolean }) {
     const store = createDeckStore();
     const persistence = mutablePersistence({
       restoring,
+      waitingForHost: false,
       frozen: frozen ? { kind: "unreadable" } : null,
       load: frozen ? "readFailed" : null,
     });
@@ -88,6 +90,7 @@ function Probe({ restoring, frozen }: { restoring: boolean; frozen: boolean }) {
   useEffect(() => {
     owners.persistence.set({
       restoring,
+      waitingForHost: false,
       frozen: frozen ? { kind: "unreadable" } : null,
       load: frozen ? "readFailed" : null,
     });

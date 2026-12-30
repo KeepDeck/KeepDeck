@@ -128,25 +128,40 @@ export function callsOf(host: Pick<Host, "tape">, cmd: string, mark = 0): unknow
  * null while it has not answered. */
 function answerTo(host: Pick<Host, "tape">, id: unknown): object | null {
   if (typeof id !== "number") return null;
-  const answer = host.tape.find(({ way, line }) => way === "← host" && line.startsWith(`{"id":${String(id)},`));
-  const said: unknown = answer ? JSON.parse(answer.line) : null;
-  return typeof said === "object" ? said : null;
+  // The pipe sends two fields. Serde can put the id after the error.
+  // Check either end before parsing potentially large channel messages.
+  const first = `{"id":${id},`;
+  const last = `,"id":${id}}`;
+  for (const { way, line } of host.tape) {
+    if (way !== "← host" || (!line.startsWith(first) && !line.endsWith(last))) continue;
+    const reply: unknown = JSON.parse(line);
+    if (typeof reply === "object" && reply !== null && field(reply, "id") === id
+      && ("ok" in reply || "error" in reply)) return reply;
+  }
+  return null;
 }
 
-/** The arguments of every call of `cmd` from `mark` on that the app has
- * answered. */
+type SettledCall = { args: unknown; ok: unknown } | { args: unknown; error: unknown };
+
+/** Match each answered request with its outcome by pipe id, in call order. */
+export function settledCalls(host: Pick<Host, "tape">, cmd: string, mark = 0): SettledCall[] {
+  return asked(host, cmd, mark).flatMap<SettledCall>(({ id, args }) => {
+    const reply = answerTo(host, id);
+    if (reply === null) return [];
+    return "error" in reply ? [{ args, error: reply.error }] : [{ args, ok: field(reply, "ok") }];
+  });
+}
+
+/** Arguments of all answered calls, including those the app rejected. */
 export function repliedTo(host: Pick<Host, "tape">, cmd: string, mark = 0): unknown[] {
-  return asked(host, cmd, mark).filter(({ id }) => answerTo(host, id) !== null).map(({ args }) => args);
+  return settledCalls(host, cmd, mark).map(({ args }) => args);
 }
 
 /** What the app carried out each call of `cmd` from `mark` on with, in the
  * order they were made — the value of each it has answered, and not
  * failed. */
 export function answersTo(host: Pick<Host, "tape">, cmd: string, mark = 0): unknown[] {
-  return asked(host, cmd, mark).flatMap(({ id }) => {
-    const answer = answerTo(host, id);
-    return answer !== null && "ok" in answer ? [field(answer, "ok")] : [];
-  });
+  return settledCalls(host, cmd, mark).flatMap(reply => "ok" in reply ? [reply.ok] : []);
 }
 
 /** The id of the first machine command of `kind` the page heard, as the

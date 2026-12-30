@@ -11,7 +11,7 @@ import type {
   WorkspaceSnapshot,
 } from "@keepdeck/plugin-api";
 import { setRuntime, type FilesPorts } from "../runtime";
-import { inertPorts } from "../filesPorts.test-support";
+import { fsOf, inertPorts } from "../filesPorts.test-support";
 import { createFilesView } from "./FilesTab";
 import { FilesOverlay } from "./FilesOverlay";
 import {
@@ -74,6 +74,7 @@ function makeFs() {
           isBinary: false,
           size: 0,
           truncated: false,
+          readBytes: 0,
         },
     ),
     watch: vi.fn((path: string, onChange: () => void) => {
@@ -94,7 +95,7 @@ function makeFs() {
 function makeCtx(fs: ReturnType<typeof makeFs>): FilesPorts {
   return inertPorts({
     services: {
-      fs: { readDir: fs.readDir, readFile: fs.readFile, watch: fs.watch },
+      fs: fsOf({ readDir: fs.readDir, readFile: fs.readFile, watch: fs.watch }),
       opener: fs.opener,
     },
     log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -252,9 +253,9 @@ describe("FilesTab", () => {
     const wrapBtn = present(document.querySelector<HTMLButtonElement>(
       'button[aria-label="Toggle line wrapping"]',
     ), "the button[aria-label=\"Toggle line wrapping\"] element");
-    expect(document.querySelector(".files__code--wrap")).toBeNull();
+    expect(document.querySelector(".kd-code--wrap")).toBeNull();
     await act(async () => wrapBtn.click());
-    expect(document.querySelector(".files__code--wrap")).not.toBeNull();
+    expect(document.querySelector(".kd-code--wrap")).not.toBeNull();
   });
 
   it("closes the peek on a backdrop click", async () => {
@@ -359,6 +360,31 @@ describe("FilesTab", () => {
       "/repo/readme.md",
     );
     expect(document.body.textContent).toContain("second line");
+  });
+
+  it("binds a tree open to its workspace and retires the viewer before external opening", async () => {
+    let live = true;
+    let changed = () => {};
+    const ctx = makeCtx(fs);
+    const capture = vi.fn(() => ({
+      current: () => live,
+      subscribe(listener: () => void) {
+        changed = listener;
+        return () => { changed = () => {}; };
+      },
+    }));
+    ctx.services.fs.previewScope = capture;
+    view = createFilesView(facts, ctx);
+    await mount();
+    await act(async () => { dblclick(present(rowByName("readme.md"), "file row")); });
+    expect(capture).toHaveBeenCalledWith("/repo/readme.md", { id: workspace.id, instance: workspace.instance });
+    const external = present(document.querySelector<HTMLButtonElement>('[aria-label="Open readme.md in the default app"]'), "system opener");
+    live = false;
+    act(() => external.click());
+    expect(fs.opener.openPath).not.toHaveBeenCalled();
+    act(() => changed());
+    expect(document.querySelector(".peek")).toBeNull();
+    expect(document.body.textContent).not.toContain("second line");
   });
 
   it("opens a live request while already mounted", async () => {

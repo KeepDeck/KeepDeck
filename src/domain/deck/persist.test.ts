@@ -76,6 +76,21 @@ const state: DeckState = {
 describe("serializeDeck → hydrateDeck round-trip", () => {
   const restored = okDeck(serializeDeck(state));
 
+  it("retains assignment identities across launches and leaves legacy seats for lifecycle", () => {
+    const before = serializeDeck(state);
+    const old = okDeck(JSON.stringify({ ...JSON.parse(before), version: 17, minVersion: 17 })).state;
+    const pane = old.workspaces[0].panes[0];
+    expect(pane.team.assignmentUuid).toBeUndefined();
+    const key = deckImmediateKey(old);
+    pane.team.assignmentUuid = "1b7ac324-a0a5-4bdd-8780-68dd358f8e3f";
+    expect(deckImmediateKey(old)).not.toBe(key);
+    const saved = serializeDeck(old);
+    expect(JSON.parse(saved)).toMatchObject({ version: 18, minVersion: 18 });
+    expect(okDeck(saved).state.workspaces[0].panes[0].team).toEqual(pane.team);
+    const invalid = saved.replace(JSON.stringify(pane.team.assignmentUuid), "false");
+    expect(okDeck(invalid).state.workspaces[0].panes[0].team.assignmentUuid).toBe("");
+  });
+
   it("gives back the document it was given, byte for byte, for every placement", () => {
     // A team's location goes to disk as the fields it replaced, in the
     // slots they always held; a pane's own placement is its endpoint or
@@ -172,7 +187,7 @@ describe("serializeDeck → hydrateDeck round-trip", () => {
     );
   });
 
-  it("never persists the dock state — every launch starts closed", () => {
+  it("starts closed and leaves the tool unset for a workspace without a choice", () => {
     const json = serializeDeck(state);
     expect(json).not.toContain("dockByWs");
     expect(json).not.toContain("dockTab");
@@ -180,34 +195,17 @@ describe("serializeDeck → hydrateDeck round-trip", () => {
     expect(restored.state.viewByWs["ws-2"].dockTab).toBeUndefined();
   });
 
-  it("opening the dock or switching tabs produces the SAME bytes (no save)", () => {
-    // The load-bearing guarantee behind remembering the tab in memory only:
-    // dock/dockTab don't reach disk, so serializeDeck is byte-identical with
-    // or without them — usePersistence's identity guard then skips the write.
-    const base: DeckState = {
-      workspaces: [
-        {
-          id: "ws-1",
-          instance: createWorkspaceInstance(),
-          name: "a",
-          cwd: "/r",
-          worktreeBaseDir: null,
-          teams: [{ id: "team-r", name: "a", location: { kind: "attached", cwd: "/r" } }],
-          panes: [{ id: "pane-1", agentType: "claude", team: { teamId: "team-r", role: "lead", roleId: null } }],
-        },
-      ],
-      activeId: "ws-1",
-      recentTeams: [],
-      journal: emptyJournal,
-      viewByWs: { "ws-1": { select: "pane-1" } },
+  it("restores each workspace's tool without opening the dock or saving transient visibility", () => {
+    const choices = {
+      "ws-5": { dockTab: "keepdeck.files:tree" },
+      "ws-2": { dockTab: "keepdeck.git:git" },
     };
-    const withDockTab: DeckState = {
-      ...base,
-      viewByWs: {
-        "ws-1": { select: "pane-1", dock: true, dockTab: "keepdeck.files:tree" },
-      },
-    };
-    expect(serializeDeck(withDockTab)).toBe(serializeDeck(base));
+    const json = serializeDeck({ ...state, viewByWs: choices });
+    expect(serializeDeck({
+      ...state,
+      viewByWs: { ...choices, "ws-2": { ...choices["ws-2"], dock: true } },
+    })).toBe(json);
+    expect(okDeck(json).state.viewByWs).toEqual(choices);
   });
 
   it("keeps the conversation while dropping pauses and in-flight wakes on restart", () => {
@@ -915,7 +913,7 @@ describe("a workspace's view, inside it (v12)", () => {
   it("writes each workspace's durable view inside it, sparse — and no top-level map", () => {
     const deck = okDeck(doc([ws("ws-1", { focus: ["pane-ws-1-a"], select: "pane-ws-1-b", teamOpen: "team-ws-1" }), ws("ws-2")]));
     const saved = JSON.parse(
-      serializeDeck({ ...deck.state, viewByWs: { ...deck.state.viewByWs, "ws-2": { dock: true, dockTab: "git", minimized: ["pane-ws-2-a"] } } }),
+      serializeDeck({ ...deck.state, viewByWs: { ...deck.state.viewByWs, "ws-2": { dock: true, minimized: ["pane-ws-2-a"] } } }),
     );
     expect(saved.workspaces[0].view).toEqual({ focus: ["pane-ws-1-a"], select: "pane-ws-1-b", teamOpen: "team-ws-1" });
     // Only session state: no view written at all.
@@ -972,7 +970,7 @@ describe("a workspace's view, inside it (v12)", () => {
   });
 
   it("carries a newer revision's view fields through a save, and drops session-only ones a hand edit wrote", () => {
-    const deck = okDeck(doc([ws("ws-1", { select: "pane-ws-1-a", future: { x: 1 }, dock: true, dockTab: "git" })]));
+    const deck = okDeck(doc([ws("ws-1", { select: "pane-ws-1-a", future: { x: 1 }, dock: true, dockTab: {} })]));
     expect(deck.state.viewByWs["ws-1"]).toEqual({ select: "pane-ws-1-a", extras: { future: { x: 1 } } });
     expect(JSON.parse(serializeDeck(deck.state)).workspaces[0].view).toEqual({ future: { x: 1 }, select: "pane-ws-1-a" });
     // A view that holds only a newer field stands on its own.

@@ -4,7 +4,7 @@
  * after a restart replaces the one it left rather than stacking a second.
  */
 import type { Outcome } from "../../ipc/generated/lifecycle/Outcome";
-import { worktreeNotDeletedNotice } from "../../presentation/closeWords";
+import { worktreeNotDeletedNotice, worktreeRecoveryNotice } from "../../presentation/closeWords";
 import { ownerRefused, type CommandOwner } from "../lifecycleSnapshot";
 import type { NotificationCenter } from "../notificationCenter";
 
@@ -12,15 +12,17 @@ const DONE: Outcome = { kind: "applied", revision: null };
 
 export function createNoticesOwner(center: Pick<NotificationCenter, "notify">): CommandOwner {
   return {
-    carry({ cmd }) {
-      if (cmd.kind !== "worktreeNotDeleted") {
+    carry({ cmd, id }) {
+      if (cmd.kind !== "worktreeNotDeleted" && cmd.kind !== "worktreeRecovery") {
         return Promise.resolve(ownerRefused({ kind: "wrongOwner", command: cmd.kind }));
       }
+      const notice = cmd.kind === "worktreeRecovery"
+        ? { ...worktreeRecoveryNotice(cmd.path, cmd.partial), tag: `worktree-recovery:${id.op}:${cmd.path}` }
+        : { ...worktreeNotDeletedNotice(cmd.path, cmd.reason), tag: `worktree-not-deleted:${cmd.path}` };
       center.notify({
-        ...worktreeNotDeletedNotice(cmd.path, cmd.reason),
+        ...notice,
         severity: "warning",
         source: { type: "app" },
-        tag: `worktree-not-deleted:${cmd.path}`,
       });
       return Promise.resolve(DONE);
     },

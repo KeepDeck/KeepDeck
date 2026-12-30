@@ -252,6 +252,14 @@ export function roleAskedWords(asked: Asked): string | null {
   return asked.kind === "done" ? null : roleNotDoneWords(asked);
 }
 
+/** Only the local settings surface displays the operating system's detail. */
+export function roleCommandFailure(asked: Exclude<Asked, { kind: "done" }>): string {
+  if (asked.kind === "refused" && asked.refusal.kind === "writeFailed") {
+    return "The role file could not be written. Check the role list before retrying.";
+  }
+  return roleNotDoneWords(asked);
+}
+
 /** Why a change was not done, or why whether it was is not known. */
 export function roleNotDoneWords(asked: Exclude<Asked, { kind: "done" }>): string {
   switch (asked.kind) {

@@ -1,0 +1,69 @@
+.kdg-navigation {
+  display: flex;
+  flex: 0 0 var(--kdg-nav-width);
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-right: 1px solid var(--kd-seam);
+  background: var(--kd-strip);
+}
+
+.kdg-nav-filter { flex: none; padding: 6px 8px; }
+.kdg-nav-filter input {
+  width: 100%;
+  min-width: 0;
+  padding: 5px 8px;
+  font: inherit;
+  color: var(--kd-text);
+  background: var(--kd-canvas);
+  border: 1px solid var(--kd-seam-strong);
+  border-radius: var(--kd-radius-control);
+}
+
+.kdg-nav-list { flex: 1; min-height: 0; overflow: auto; }
+.kdg-nav-rows { list-style: none; padding: 0; margin: 0; }
+.kdg-nav-group, .kdg-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 26px;
+  padding: 0 9px;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  color: var(--kd-text);
+  background: transparent;
+}
+
+.kdg-nav-heading { display: flex; height: 26px; }
+.kdg-nav-add {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  flex: none;
+  border: none;
+  color: var(--kd-text-2);
+  background: transparent;
+  border-top: 1px solid var(--kd-seam);
+}
+.kdg-nav-add:is(:hover, [aria-expanded="true"]) { color: var(--kd-text); background: var(--kd-working-tint); }
+.kdg-nav-add:focus-visible { outline: 1px solid var(--kd-focus); outline-offset: -1px; }
+.kdg-nav-group {
+  min-width: 0;
+  border-top: 1px solid var(--kd-seam);
+  color: var(--kd-text-2);
+  font-weight: 600;
+}
+.kdg-nav-count { margin-left: auto; font-weight: normal; font-variant-numeric: tabular-nums; }
+.kdg-nav-item { padding-left: 28px; }
+.kdg-nav-item svg { flex: none; margin-left: -19px; color: var(--kd-text-2); }
+.kdg-nav-item[aria-current] svg { color: var(--kd-ok-strong); }
+.kdg-nav-item[aria-current] .kdg-nav-label { font-weight: 600; }
+.kdg-nav-label, .kdg-nav-detail { overflow: hidden; text-overflow: ellipsis; }
+.kdg-nav-detail { margin-left: auto; max-width: 48%; color: var(--kd-text-2); }
+.kdg-nav-empty { margin: 0; padding: 8px; color: var(--kd-text-2); }
+:is(.kdg-nav-item, .kdg-nav-group):hover { background: var(--kd-hover); }
+.kdg-nav-item[aria-pressed="true"] { background: var(--kd-working-tint); box-shadow: inset 2px 0 var(--kd-focus); }
+:is(.kdg-nav-item, .kdg-nav-group):focus-visible { outline: 1px solid var(--kd-focus); outline-offset: -1px; }

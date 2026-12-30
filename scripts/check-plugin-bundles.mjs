@@ -30,7 +30,7 @@ import { isEntryPoint } from "./lib/entry.mjs";
 // Read off the module when linking: SourceTextModule exists only under
 // --experimental-vm-modules, and the file rules need no flag.
 import vm from "node:vm";
-import { findPluginDirs, validateManifest } from "./build-plugins.mjs";
+import { builtinSources } from "./build-plugins.mjs";
 import { isRecord } from "./lib/guards.mjs";
 
 /** @typedef {{ id: string, dir: string, css?: unknown }} IndexEntry One plugin as index.json lists it. */
@@ -99,12 +99,11 @@ function treeDifferences(source, built) {
  * entries index.json lists.
  * @param {string} distRoot
  * @param {string} [pluginsRoot]
+ * @param {Parameters<typeof builtinSources>[1]} [catalog]
  * @returns {IndexEntry[]}
  */
-export function checkLayout(distRoot, pluginsRoot = "plugins") {
-  const sources = new Map(
-    findPluginDirs(pluginsRoot).map((dir) => [validateManifest(dir).id, dir]),
-  );
+export function checkLayout(distRoot, pluginsRoot = "plugins", catalog) {
+  const sources = builtinSources(pluginsRoot, catalog);
   const plugins = readIndex(distRoot);
   /** @type {string[]} */
   const problems = [];

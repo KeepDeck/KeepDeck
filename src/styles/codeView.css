@@ -1,0 +1,144 @@
+.kd-code {
+  position: relative;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: var(--kd-font-small);
+  font-variant-ligatures: none;
+  tab-size: 4;
+  overflow-anchor: none;
+}
+
+.kd-code__row {
+  position: absolute;
+  display: flex;
+  width: max-content;
+  min-width: 100%;
+}
+
+.kd-code__number {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  flex: none;
+  box-sizing: border-box;
+  width: 64px;
+  padding-right: 12px;
+  text-align: right;
+  color: var(--kd-text-3);
+  background-color: var(--kd-tile);
+}
+
+.kd-code__text {
+  --kd-caret-x: 0px;
+  --kd-caret-y: 0px;
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--kd-text-2);
+  white-space: pre;
+  padding-right: 16px;
+}
+
+.kd-code__text[data-caret]::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  left: var(--kd-caret-x);
+  top: var(--kd-caret-y);
+  height: 1lh;
+  width: 2px;
+  background: var(--kd-text);
+}
+
+.kd-code--wrap .kd-code__row {
+  width: 100%;
+}
+
+.kd-code--wrap .kd-code__text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.kd-code mark {
+  color: inherit;
+  background: #35527c;
+}
+
+.kd-code__find {
+  position: sticky;
+  top: 0;
+  left: 0;
+  width: fit-content;
+  height: 0;
+  z-index: 3;
+}
+
+.kd-code__find > div {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  background: var(--kd-float);
+  border: 1px solid var(--kd-seam);
+  color: var(--kd-text-2);
+}
+
+.kd-code__find input,
+.kd-code__find button {
+  background: var(--kd-tile);
+  border: 1px solid var(--kd-seam);
+  color: var(--kd-text);
+  padding: 4px 8px;
+}
+
+.kd-code__find button:hover {
+  background: var(--kd-hover);
+}
+
+.kd-diff .kd-code__row {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.kd-diff--split .kd-code__row {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.kd-diff__cell {
+  display: flex;
+  min-width: 0;
+}
+
+.kd-diff__cell + .kd-diff__cell {
+  border-left: 1px solid var(--kd-seam);
+}
+
+.kd-diff__before {
+  background: var(--kd-err-tint);
+}
+
+.kd-diff__after {
+  background: var(--kd-ok-tint);
+}
+
+.kd-diff__gap {
+  background: repeating-linear-gradient(135deg, var(--kd-tile) 0 5px, var(--kd-seam) 5px 6px);
+}
+
+.kd-diff--inline .kd-code__number,
+.kd-diff--hunks .kd-code__number {
+  width: 116px;
+  display: grid;
+  grid-template-columns: 1fr 1fr 12px;
+}
+
+.kd-diff__expand {
+  position: sticky;
+  left: 0;
+  justify-self: start;
+  border: 0;
+  padding: 0 12px;
+  background: var(--kd-working-tint);
+  color: var(--kd-text);
+  line-height: inherit;
+}

@@ -1,0 +1,238 @@
+import type { GitFailure, GitGraphRow, GitOperations } from "@keepdeck/plugin-api";
+import { commitHeight, createGraphWalk, noCommits, type GraphPosition, type GraphRows } from "./graphWalk";
+import { targetOf, type Session } from "./session";
+
+export interface HistoryState {
+  rows: GraphRows;
+  preview?: readonly GitGraphRow[];
+  loading: boolean;
+  more: boolean;
+  failure?: GitFailure | "limit";
+  selected: GitGraphRow | null;
+  revealIndex?: number;
+}
+
+export type History = ReturnType<typeof createHistory>;
+
+// A symbol identifies a panel without keeping it alive. Store the response
+// rows alone: a Rows view closes over the whole growing walk.
+export type FirstPages = Map<symbol, { target: string; version: string; rows: GitGraphRow[] }>;
+
+function remember(pages: FirstPages, key: symbol, { target, version }: Walk, rows: GitGraphRow[]) {
+  pages.delete(key);
+  if (!rows.length || rows.length > 128) return;
+  let units = target.length + version.length;
+  for (const row of rows) {
+    units += row.oid.length + row.author.length + row.subject.length;
+    for (const parent of row.parents) units += parent.length;
+    if (units > 65_536) return;
+  }
+  if (pages.size >= 4) {
+    const oldest = pages.keys().next();
+    if (!oldest.done) pages.delete(oldest.value);
+  }
+  pages.set(key, { target, version, rows });
+}
+
+interface Walk {
+  target: string;
+  scope: string;
+  version: string;
+  cursor: ReturnType<typeof createGraphWalk>;
+  pending?: symbol;
+  pages: number;
+  restartAfter: number;
+  replaying?: boolean;
+}
+
+const empty: HistoryState = { rows: noCommits, loading: false, more: false, selected: null };
+
+export function createHistory(git: GitOperations, session: Session, pages: FirstPages) {
+  const key = Symbol();
+  const listeners = new Set<() => void>();
+  const selections = new Map<string, string>();
+  let state = empty;
+  let explicitSelection = false;
+  let active: Walk | undefined;
+  let position: (GraphPosition & Pick<Walk, "target" | "version">) | undefined;
+  let refreshing: (Pick<Walk, "target" | "pages"> & { starting: boolean }) | undefined;
+  let disposed = false;
+
+  function publish(value: HistoryState) {
+    state = value;
+    for (const listener of listeners) listener();
+  }
+
+  function refresh(walk: Walk) {
+    // refresh publishes settings before it starts reading the snapshot.
+    // None of those synchronous notifications has the new graph version.
+    const request = { target: walk.target, pages: walk.pages, starting: true };
+    refreshing = request;
+    session.refresh();
+    request.starting = false;
+    if (refreshing === request && !session.getSnapshot().loading) {
+      // A write can defer refresh. Leave Retry available in the meantime.
+      refreshing = undefined;
+      if (active === walk) publish({ ...state, loading: false, failure: "stale" });
+    }
+  }
+
+  function restored(rows: readonly GitGraphRow[], selected = state.selected) {
+    const oid = active && selections.get(active.target);
+    return selected ?? (oid ? rows.find(row => row.oid === oid) ?? null : null);
+  }
+
+  // An explicit choice (including a search hit) belongs to this graph,
+  // even when its rows are unavailable or the walk has to restart.
+  function withoutRows() {
+    return { ...empty, selected: explicitSelection ? state.selected : null };
+  }
+
+  function read(walk: Walk, preview?: GitGraphRow[]): void {
+    const { scope, version } = walk;
+    const next = walk.cursor.next();
+    if (preview) {
+      const rows = createGraphWalk(true).append({ scope, version, rows: preview, next: null });
+      if (!rows || typeof rows === "string") return read(walk);
+      publish({
+        rows, selected: restored(preview, null),
+        preview, loading: true, more: false,
+      });
+    } else if (!walk.pages || !state.loading) {
+      publish({ ...(!walk.pages ? withoutRows() : state), loading: true, more: false });
+    }
+    if (active !== walk) return;
+    walk.pending = Symbol();
+    const request = next === undefined ? git.graph(scope, version) : git.graph(scope, version, next);
+    void receive(walk.pending, request);
+  }
+
+  // A pending request must not pin the preview or an abandoned walk.
+  async function receive(token: symbol, request: ReturnType<GitOperations["graph"]>) {
+    const result = await request.catch(() => ({ ok: false, error: "unavailable" } as const));
+    if (active?.pending !== token) return;
+    const walk = active;
+    walk.pending = undefined;
+    const { scope } = walk;
+    const preview = state.preview;
+    if (!result.ok) {
+      pages.delete(key);
+      if (result.error === "changed" || result.error === "revoked") return session.invalidate(scope, result.error);
+      if (result.error === "stale" && !walk.replaying && walk.pages > walk.restartAfter) {
+        if (preview) publish({ ...withoutRows(), loading: true });
+        if (active === walk) refresh(walk);
+        return;
+      }
+      publish({ ...(preview ? withoutRows() : state), loading: false, failure: result.error });
+      return;
+    }
+    const page = result.value;
+    const rows = walk.cursor.append(page);
+    if (typeof rows === "string") {
+      publish({ ...state, loading: false, more: false, failure: rows });
+      return;
+    }
+    if (!walk.pages) remember(pages, key, walk, page.rows);
+    walk.pages++;
+    if (!rows) return read(walk);
+    // A resumed window may contain the selected commit on an earlier page.
+    const oid = walk.replaying && selections.get(walk.target);
+    const index = oid ? rows.locate(oid) : undefined;
+    walk.replaying = false;
+    // Rebind a preview selection by oid, but keep independent search hits.
+    const selected = state.selected && preview?.includes(state.selected)
+      ? restored(page.rows, null) ?? (explicitSelection ? state.selected : null)
+      : restored(page.rows) ?? (index === undefined ? null : rows.at(index) ?? null);
+    publish({ rows, selected, loading: false, more: walk.cursor.more() });
+  }
+
+  function sync() {
+    const { facts, teamId, snapshot, scope, loading, failure } = session.getSnapshot();
+    const target = facts.place === "hidden" ? undefined : targetOf(facts, teamId);
+    const first = pages.get(key);
+    if (target !== refreshing?.target || failure) refreshing = undefined;
+    if (!target || scope?.extent !== "checkout" || snapshot?.scope !== scope.scope || !snapshot.repository) {
+      const reopening = !active && loading && !failure && target === first?.target && !snapshot && scope?.extent !== "folder";
+      if (facts.place !== "hidden") {
+        if (!reopening) pages.delete(key);
+        if (!loading || failure || target !== position?.target || scope?.extent === "folder") position = undefined;
+      } else if (position) {
+        // Mounting a short preview would clamp the saved scroll offset.
+        pages.delete(key);
+      }
+      active = undefined;
+      explicitSelection = false;
+      if (state !== empty) publish(empty);
+      return;
+    }
+    const version = snapshot.repository.graphVersion;
+    if (refreshing && (refreshing.starting || loading)) return;
+    const sameGraph = active?.scope === scope.scope && active.version === version && active.target === target;
+    if (!refreshing && sameGraph) return;
+    if (!sameGraph) explicitSelection = false;
+    if (position && (position.target !== target || position.version !== version)) position = undefined;
+    const preview = !position && !active && first?.target === target && first.version === version ? first.rows : undefined;
+    if (!preview) pages.delete(key);
+    // Scrolling can immediately request the same pages after a restart.
+    // Only recover automatically again once we get past the failed page.
+    active = {
+      target, scope: scope.scope, version, cursor: createGraphWalk(true, position),
+      pages: 0, restartAfter: refreshing?.pages ?? -1, replaying: !!position,
+    };
+    refreshing = undefined;
+    read(active, preview);
+  }
+
+  function select(row: GitGraphRow | null, revealIndex?: number) {
+    if (!active) return;
+    explicitSelection = !!row;
+    if (row) selections.set(active.target, row.oid);
+    else selections.delete(active.target);
+    if (state.selected !== row || state.revealIndex !== revealIndex) publish({ ...state, selected: row, revealIndex });
+  }
+
+  const unsubscribe = session.subscribe(sync);
+  sync();
+  return {
+    getSnapshot: () => state,
+    subscribe(listener: () => void) {
+      if (!disposed) listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    more() {
+      if (active && state.more && active.cursor.advance()) read(active);
+    },
+    retry() {
+      if (!active || !state.failure || refreshing) return;
+      if (state.failure === "stale") {
+        refresh(active);
+      } else {
+        active = { ...active, cursor: createGraphWalk(true, position), pages: 0, restartAfter: -1, replaying: !!position };
+        read(active);
+      }
+    },
+    select,
+    place: () => active && position?.top,
+    scrolled(top: number) {
+      const index = Math.floor(top / commitHeight);
+      if (!active || !(index >= 0 && index < state.rows.length)) return;
+      position = { target: active.target, version: active.version, top, length: state.rows.length };
+      if (state.revealIndex !== undefined) publish({ ...state, revealIndex: undefined });
+      if (!state.failure && !state.preview && !refreshing && active.cursor.seek(index, state.loading)) read(active);
+    },
+    restoreFromMatches(rows: readonly GitGraphRow[]) {
+      const selected = restored(rows);
+      if (selected !== state.selected) publish({ ...state, selected });
+    },
+    dispose() {
+      disposed = true;
+      unsubscribe();
+      active = undefined;
+      position = undefined;
+      pages.delete(key);
+      state = empty;
+      selections.clear();
+      listeners.clear();
+    },
+  };
+}

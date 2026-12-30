@@ -77,7 +77,7 @@ refused: title must not be blank
 refused: "!!!" is not a label — one word of lowercase letters and digits, dashes between, at most 24 characters
 
 ## lead: task.create {"title":"Too urgent","priority":"urgent"}
-refused: priority must be high, normal or low, not "urgent"
+refused: priority must be high, normal or low
 
 ## lead: task.create {"title":"Nowhere","parent":"task-99"}
 refused: no task-99 in this project. Use task.search to find a task by its words
@@ -282,7 +282,7 @@ refused: missing required argument "status"
 }
 
 ## lead: task.list {"status":"nowhere"}
-refused: status must be one of backlog, todo, in-progress, blocked, review, done, cancelled, not "nowhere"
+refused: status must be one of backlog, todo, in-progress, blocked, review, done, cancelled
 
 ## lead: task.get {"id":"task-1"}
 {
@@ -366,7 +366,7 @@ refused: status must be one of backlog, todo, in-progress, blocked, review, done
 refused: no such task: task-99
 
 ## lead: task.get {"id":"one"}
-refused: "one" is not a task id — ids look like task-N
+refused: Invalid task id. Use task-N.
 
 ## impl-1: task.update {"id":"task-1","status":"in-progress"}
 {
@@ -698,7 +698,7 @@ refused: assignee is set by lead — ask them with mail.send, or say it in task.
 }
 
 ## lead: task.history {"id":"task-1","kind":"bogus"}
-refused: kind must be log, comments, briefs, not "bogus"
+refused: kind must be log, comments, briefs
 
 ## lead: task.history {"id":"task-1","field":"bogus"}
 refused: "bogus" is not a field a task's log records — status, assignee, body, …
@@ -835,7 +835,7 @@ refused: "bogus" is not a field a task's log records — status, assignee, body,
 }
 
 ## lead: task.since {"since":"yesterday"}
-refused: "yesterday" is invalid. Pass a cursor from task.list or task.since, a rev or an ISO time
+refused: Pass a cursor from task.list or task.since, a rev or an ISO time
 
 ## lead: task.since {"since":"999999"}
 refused: rev 999999 is past the board, which stands at 11 — read it again and take the rev its answer gives
@@ -1155,10 +1155,10 @@ refused: check teamId with task.get. You can transfer open tasks on your team or
 }
 
 ## lead: task.transfer {"id":"task-5","to":"two","team":"two"}
-refused: unknown argument "team"
+refused: Unknown argument. Check the command's argument names.
 
 ## lead: task.duplicate {"id":"task-5","team":"two"}
-refused: unknown argument "team"
+refused: Unknown argument. Check the command's argument names.
 
 ## lead: task.get {"id":"task-4"}
 {
@@ -1200,7 +1200,7 @@ refused: unknown argument "team"
 }
 
 ## lead: task.list {"status":"todo","team":"two"}
-refused: unknown argument "team"
+refused: Unknown argument. Check the command's argument names.
 
 ## lead: task.comment {"id":"task-5","body":"Read the brief before the brief is read."}
 {

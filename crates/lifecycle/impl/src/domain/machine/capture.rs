@@ -49,6 +49,11 @@ impl Op {
             Kind::RemoveUnheld(unheld) => {
                 scope.folders.insert(unheld.path.clone());
             }
+            Kind::ManageWorktree(job) => {
+                scope.teams.extend(job.request.team.iter().cloned());
+                scope.folders.insert(Dir::new(&job.request.ticket.path));
+                scope.folders.extend(job.destination());
+            }
             // A fork taken back: its checkout is leaving, and nothing new is
             // let into it — until a Close took that checkout over.
             Kind::Fork(fork) => {
@@ -85,7 +90,7 @@ impl Reading<'_> {
 
     pub(super) fn workspace_leaving(&self, workspace: &WorkspaceId) -> bool {
         self.state.forgotten.workspaces.contains(workspace)
-            || self.closing(|scope| scope.workspace.as_ref() == Some(workspace)).is_some()
+            || self.closing(workspace, None).is_some()
     }
 }
 
@@ -261,7 +266,8 @@ fn id_taken(state: &State, team: &TeamId) -> bool {
     state.world.teams.contains_key(team) || state.forgotten.teams.contains(team)
 }
 
-pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
+pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<String>, resolved: Option<Dir>, fx: &mut Fx) {
+    let mut ids = candidates.into_iter();
     if !state.open() {
         return refuse(fx, ask, Refusal::BarrierUp);
     }
@@ -271,6 +277,18 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
         return refuse(fx, ask, Refusal::NotFound);
     }
     let journaled = intent.journaled();
+    if let Some(path) = intent.placement() {
+        if super::managed::reserved(state, path) || resolved.as_ref().is_some_and(|at| super::managed::reserved(state, at)) {
+            return refuse(fx, ask, Refusal::LocationHeld);
+        }
+        // A running worker has already taken its immutable set of protected
+        // locations. An unresolved new path can no longer join that check.
+        if resolved.is_none() && (state.writers.values().any(|w| w.nested.is_some())
+            || state.ops.values().filter_map(super::managed::job).any(|job| job.dispatched()))
+        {
+            return refuse(fx, ask, Refusal::Busy);
+        }
+    }
     match intent {
         Intent::CreateWorkspace { workspace, name, cwd, worktree_base, draft, repo } => {
             if known || state.forgotten.workspaces.contains(&workspace) || !state.holders_of_workspace(&workspace).is_empty() {
@@ -298,7 +316,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
             if let Some(refusal) = workspace_refusal(&Reading::live(state), &workspace) {
                 return refuse(fx, ask, refusal);
             }
-            let members = members.into_iter().map(|draft| crate::domain::command::Member { pane: state.mint_pane(), draft }).collect();
+            let members = members.into_iter().map(|draft| crate::domain::command::Member { pane: state.mint_pane(), draft, assignment_uuid: ids.next() }).collect();
             let create = create::Create::new(team, draft, site, members, None, false);
             let id = state.mint_op();
             state.ops.insert(id, Op::new(workspace, ask, journaled, Kind::Create(Box::new(create))));
@@ -320,7 +338,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
             }
             let pane = state.mint_pane();
             let id = state.mint_op();
-            state.ops.insert(id, Op::new(workspace, ask, false, Kind::Seat(Seat::new(team, pane, member, None))));
+            state.ops.insert(id, Op::new(workspace, ask, false, Kind::Seat(Seat::new(team, pane, member, None, ids.next()))));
         }
         Intent::Continue { workspace, landing, source, how, member } => {
             let reserved = state.ops.values().any(|op| create::reserves(op) == Some(&source));
@@ -335,7 +353,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
                     if let Some(refusal) = landing_blocked(&read, &workspace, &team) {
                         return refuse(fx, ask, refusal);
                     }
-                    Kind::Seat(Seat::new(team, pane, member, Some(source)))
+                    Kind::Seat(Seat::new(team, pane, member, Some(source), ids.next()))
                 }
                 (Continuation::Resume, Landing::NewTeam { team, site, draft }) => {
                     if id_taken(state, &team) {
@@ -344,7 +362,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
                     if let Some(refusal) = workspace_refusal(&read, &workspace) {
                         return refuse(fx, ask, refusal);
                     }
-                    let members = vec![crate::domain::command::Member { pane, draft: member }];
+                    let members = vec![crate::domain::command::Member { pane, draft: member, assignment_uuid: ids.next() }];
                     let journaled = matches!(site, Site::New { .. });
                     let create = create::Create::new(team, draft, site, members, Some(source), false);
                     state.ops.insert(id, Op::new(workspace, ask, journaled, Kind::Create(Box::new(create))));
@@ -371,7 +389,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
                     let team = match &landing {
                         Landing::Team { team } | Landing::NewTeam { team, .. } => team.clone(),
                     };
-                    Kind::Fork(Box::new(create::Fork::new(Some(team), pane, member, source, new_team)))
+                    Kind::Fork(Box::new(create::Fork::new(Some(team), pane, member, source, new_team, ids.next())))
                 }
             };
             state.ops.insert(id, Op::new(workspace, ask, journaled, kind));
@@ -417,7 +435,8 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
                 Some(team) => (team, false),
                 None => (making.unwrap_or(root), true),
             };
-            let relocate = create::Relocate::new(pane, from, to, new_root, role);
+            let assignment_uuid = if from == to { None } else { ids.next() };
+            let relocate = create::Relocate::new(pane, from, to, new_root, role, assignment_uuid);
             let id = state.mint_op();
             state.ops.insert(id, Op::new(workspace, ask, false, Kind::Relocate(relocate)));
         }
@@ -495,6 +514,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
         Intent::Reassign { workspace, pane, assignment } => {
             let mut teardown = Teardown::of_pane(model::Teardown::Restart, pane);
             teardown.assignment = Some(assignment);
+            teardown.assignment_uuid = ids.next();
             pause(state, ask, workspace, pane, teardown, fx)
         }
         Intent::Restart { workspace, pane, mode, target } => {

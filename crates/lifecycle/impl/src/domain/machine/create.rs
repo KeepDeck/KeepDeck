@@ -135,6 +135,8 @@ impl Create {
 /// A pane added to a team — a seat, or a resume of a recorded conversation.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Seat {
+    #[serde(default)]
+    pub assignment_uuid: Option<String>,
     pub team: TeamId,
     pub pane: PaneId,
     pub draft: Draft,
@@ -145,8 +147,8 @@ pub struct Seat {
 }
 
 impl Seat {
-    pub fn new(team: TeamId, pane: PaneId, draft: Draft, resume: Option<SessionKey>) -> Seat {
-        Seat { team, pane, draft, resume, plan_expired: false }
+    pub fn new(team: TeamId, pane: PaneId, draft: Draft, resume: Option<SessionKey>, assignment_uuid: Option<String>) -> Seat {
+        Seat { team, pane, draft, resume, assignment_uuid, plan_expired: false }
     }
 }
 
@@ -154,6 +156,8 @@ impl Seat {
 /// picked there if its own cannot come along.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Relocate {
+    #[serde(default)]
+    pub assignment_uuid: Option<String>,
     pub pane: PaneId,
     pub from: TeamId,
     pub to: TeamId,
@@ -167,8 +171,8 @@ pub struct Relocate {
 }
 
 impl Relocate {
-    pub fn new(pane: PaneId, from: TeamId, to: TeamId, new_root: bool, role: Option<String>) -> Relocate {
-        Relocate { pane, from, to, new_root, role, outrun: false }
+    pub fn new(pane: PaneId, from: TeamId, to: TeamId, new_root: bool, role: Option<String>, assignment_uuid: Option<String>) -> Relocate {
+        Relocate { pane, from, to, new_root, role, assignment_uuid, outrun: false }
     }
 }
 
@@ -196,6 +200,8 @@ pub enum ForkStage {
 /// A conversation carried into a new pane.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Fork {
+    #[serde(default)]
+    pub assignment_uuid: Option<String>,
     /// The team it lands on. None only for a fork restored after its pane
     /// went, with no team of its own: one that is only ever taken back.
     pub team: Option<TeamId>,
@@ -220,9 +226,10 @@ pub struct Fork {
 }
 
 impl Fork {
-    pub fn new(team: Option<TeamId>, pane: PaneId, draft: Draft, source: SessionKey, create: Option<Create>) -> Fork {
+    pub fn new(team: Option<TeamId>, pane: PaneId, draft: Draft, source: SessionKey, create: Option<Create>, assignment_uuid: Option<String>) -> Fork {
         let stage = if create.is_some() { ForkStage::Placing } else { ForkStage::Journaling };
         Fork {
+            assignment_uuid,
             team,
             pane,
             draft,
@@ -342,7 +349,7 @@ pub fn reserves(op: &Op) -> Option<&SessionKey> {
     }
 }
 
-fn create_of(op: &Op) -> Option<&Create> {
+pub(super) fn create_of(op: &Op) -> Option<&Create> {
     match &op.kind {
         Kind::Create(create) => Some(&**create),
         Kind::Fork(fork) => fork.create.as_ref(),
@@ -397,43 +404,83 @@ pub(super) fn shares_branches(state: &State, asking: &WorkspaceId, owner: &Works
 /// unrelated repository's do not. A close's are counted by the repository
 /// it keeps with them, its workspace's row gone or not.
 pub(super) fn held(state: &State, workspace: &WorkspaceId) -> Held {
+    held_except(state, workspace, None)
+}
+
+/// Exempt only the verified attachment. Another owner of the same name,
+/// including a cleanup or concurrent writer, keeps its own reservation.
+pub(super) fn held_except(state: &State, workspace: &WorkspaceId, attachment: Option<&TeamId>) -> Held {
     let mine = space_of(state, workspace);
+    let shared_with = |owner: &WorkspaceId| {
+        if attachment.is_some() {
+            let repo = state.world.workspaces.get(owner).and_then(|ws| ws.repo.as_ref());
+            same_repository(state, workspace, repo)
+        } else {
+            counts(mine, space_of(state, owner))
+        }
+    };
     let mut held = Held::default();
-    let mut hold = |path: &Dir, branches: &mut dyn Iterator<Item = String>, theirs: Option<&Dir>| {
+    let mut hold = |path: &Dir, branches: &mut dyn Iterator<Item = String>, shared: bool| {
         held.paths.insert(path.clone());
-        if counts(mine, theirs) {
+        if shared {
             held.branches.extend(branches);
         }
     };
-    for team in state.world.teams.values() {
-        let theirs = space_of(state, &team.workspace);
+    for (id, team) in &state.world.teams {
+        let shared = shared_with(&team.workspace);
         match &team.at {
-            TeamAt::Attached { cwd, branch } => hold(cwd, &mut branch.clone().into_iter(), theirs),
-            TeamAt::Creating { ticket, .. } | TeamAt::Failed { ticket } => hold(&ticket.path, &mut std::iter::once(ticket.branch.clone()), theirs),
+            TeamAt::Attached { cwd, branch } => hold(cwd, &mut branch.clone().into_iter(), shared && Some(id) != attachment),
+            TeamAt::Creating { ticket, .. } | TeamAt::Failed { ticket } => hold(&ticket.path, &mut std::iter::once(ticket.branch.clone()), shared),
             TeamAt::Unplaced => {}
         }
     }
     for op in state.ops.values() {
+        if let Some(job) = super::managed::job(op) {
+            let ticket = &job.request.ticket;
+            hold(&Dir::new(&ticket.path), &mut ticket.branch.clone().into_iter(), counts(mine, Some(&job.space)));
+            if let Some(path) = job.destination() {
+                hold(&path, &mut std::iter::empty(), counts(mine, Some(&job.space)));
+            }
+        }
         if let Some(create) = create_of(op) {
-            let theirs = space_of(state, &op.workspace);
+            let shared = shared_with(&op.workspace);
             if let Some(ticket) = &create.ticket {
-                hold(&ticket.path, &mut std::iter::once(ticket.branch.clone()), theirs);
+                hold(&ticket.path, &mut std::iter::once(ticket.branch.clone()), shared);
             }
             if let Some((path, branch)) = &create.probing {
-                hold(path, &mut std::iter::once(branch.clone()), theirs);
+                hold(path, &mut std::iter::once(branch.clone()), shared);
             }
         }
         if let Some(teardown) = op.teardown() {
-            let theirs = teardown.space.as_ref();
+            // Until the last answer arrives the worker may already have
+            // released the repository lock with another name in flight.
+            let shared = same_repository(state, workspace, teardown.space.as_ref());
+            held.reading |= !teardown.reading.is_empty() && shared;
             for removal in &teardown.removals {
-                hold(&removal.path, &mut removal.branches.iter().cloned(), theirs);
+                hold(&removal.path, &mut removal.branches.iter().cloned(), shared);
             }
             for folder in &teardown.consent.folders {
-                hold(&folder.path, &mut folder.branch.clone().into_iter(), theirs);
+                hold(&folder.path, &mut folder.branch.clone().into_iter(), shared);
             }
         }
     }
+    for writer in state.writers.values() {
+        if same_repository(state, workspace, writer.space.as_ref()) {
+            held.branches.extend(writer.branches.iter().cloned());
+        }
+    }
     held
+}
+
+/// A Git writer or cleanup can outlive both its workspace row and the binding to
+/// the original checkout. Only two known, distinct repositories exclude it.
+pub(super) fn same_repository(state: &State, workspace: &WorkspaceId, origin: Option<&Dir>) -> bool {
+    let repo = state.world.workspaces.get(workspace).and_then(|row| row.repo.as_ref());
+    spaces_overlap(repo, origin)
+}
+
+pub(super) fn spaces_overlap(a: Option<&Dir>, b: Option<&Dir>) -> bool {
+    a.zip(b).is_none_or(|(a, b)| a == b)
 }
 
 fn create_mut(op: &mut Op) -> Option<&mut Create> {
@@ -468,11 +515,14 @@ fn place(state: &mut State, id: OpId) -> Option<Refusal> {
         }
         Site::New { place: None, .. } => {
             let Some(base) = &ws.base else { return Some(Refusal::LocationHeld) };
-            let n = places::first_free(&held, base, &ws.name, create.from);
+            let Some(n) = places::first_free(&held, base, &ws.name, create.from) else { return Some(Refusal::LocationHeld) };
             (places::path(base, &ws.name, n), places::branch(&ws.name, n))
         }
         Site::Root | Site::Existing { .. } => return None,
     };
+    if super::managed::reserved(state, &candidate.0) {
+        return Some(Refusal::LocationHeld);
+    }
     let op = state.ops.get_mut(&id).expect("the op");
     create_mut(op).expect("a creation").probing = Some(candidate);
     None
@@ -944,7 +994,7 @@ pub fn advance_seat(state: &mut State, id: OpId, fx: &mut Fx) {
     }
     match outcome_of(op, |cmd| matches!(cmd, Cmd::AddPane { .. })) {
         None => {
-            op.send(Cmd::AddPane { workspace, team: seat.team.clone(), pane: seat.pane, draft: seat.draft.clone() });
+            op.send(Cmd::AddPane { workspace, team: seat.team.clone(), pane: seat.pane, draft: seat.draft.clone(), assignment_uuid: seat.assignment_uuid.clone() });
         }
         Some(None) => {}
         Some(Some(outcome)) => {
@@ -978,6 +1028,7 @@ pub fn advance_relocate(state: &mut State, id: OpId, fx: &mut Fx) {
                 pane: relocate.pane,
                 to: relocate.to.clone(),
                 new_root: relocate.new_root,
+                assignment_uuid: relocate.assignment_uuid.clone(),
                 role: relocate.role.clone(),
             });
         }
@@ -1120,8 +1171,8 @@ fn fork_folder_quiet(state: &State, fork: &Fork) -> bool {
     let Some(ticket) = fork.create.as_ref().and_then(|create| create.ticket.as_ref()) else { return true };
     let elsewhere = |attempt: &AttemptId| !fork.boundary.taken.contains(attempt) && !fork.boundary.started.contains(attempt);
     let others = state.attempts.iter().any(|(attempt, row)| row.dir.as_ref() == Some(&ticket.path) && elsewhere(attempt));
-    let planting = state.plantings.values().any(|write| write.dir.as_ref() == Some(&ticket.path));
-    fork_folder_sessions(state, fork).is_empty() && fork.boundary.settled(&state.attempts) && !others && !planting
+    let writing = state.writers.values().any(|write| write.dir.as_ref() == Some(&ticket.path));
+    fork_folder_sessions(state, fork).is_empty() && fork.boundary.settled(&state.attempts) && !others && !writing
 }
 
 /// The launches admitted into a fork's checkout before it was taken back
@@ -1275,6 +1326,7 @@ fn make_fork_team(state: &mut State, id: OpId, fx: &mut Fx) {
     let Some(create) = fork.create.clone() else { return };
     let pane = fork.pane;
     let draft = fork.draft.clone();
+    let assignment_uuid = fork.assignment_uuid.clone();
     match outcome_of(op, |cmd| matches!(cmd, Cmd::AddTeam { .. })).map(|outcome| outcome.cloned()) {
         None => {
             let Some(place) = team_place(state, &workspace, &create, id) else { return workspace_gone(state, id, fx) };
@@ -1284,7 +1336,7 @@ fn make_fork_team(state: &mut State, id: OpId, fx: &mut Fx) {
                 team: create.team.clone(),
                 draft: create.draft.clone(),
                 place,
-                members: vec![Member { pane, draft }],
+                members: vec![Member { pane, draft, assignment_uuid }],
             });
         }
         Some(None) => {}
@@ -1325,6 +1377,7 @@ fn add_fork_pane(state: &mut State, id: OpId, fx: &mut Fx) {
     let workspace = op.workspace.clone();
     let Some(fork) = fork_mut(op) else { return };
     let (team, pane, draft) = (fork.team.clone(), fork.pane, fork.draft.clone());
+    let assignment_uuid = fork.assignment_uuid.clone();
     if let Some(create) = fork.create.clone() {
         // Its team was made for it: the pane is there; the team now runs.
         match outcome_of(op, |cmd| matches!(cmd, Cmd::SettleTeam { .. })).map(|outcome| outcome.cloned()) {
@@ -1359,7 +1412,7 @@ fn add_fork_pane(state: &mut State, id: OpId, fx: &mut Fx) {
     };
     match outcome_of(op, |cmd| matches!(cmd, Cmd::AddPane { .. })).map(|outcome| outcome.cloned()) {
         None => {
-            op.send(Cmd::AddPane { workspace, team: landing, pane, draft });
+            op.send(Cmd::AddPane { workspace, team: landing, pane, draft, assignment_uuid });
         }
         Some(None) => {}
         Some(Some(outcome)) => {
@@ -1488,6 +1541,7 @@ fn undo_fork(state: &mut State, id: OpId, fx: &mut Fx) {
     }
     for pane in &leaving {
         state.world.panes.remove(pane);
+        state.assignments.remove(pane);
     }
     if let Some(team) = made_team {
         state.world.teams.remove(&team);

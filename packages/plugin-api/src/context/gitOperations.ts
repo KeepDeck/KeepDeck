@@ -1,0 +1,890 @@
+import type { GitReviewAccessAction, GitReviewAccessAnswer, GitReviewAction, GitReviewAnswer } from "./gitReview.ts";
+import type { WorkspaceRef } from "./snapshots.ts";
+
+/** Never use a decoded display label as the identity of a raw Git name. */
+export type GitName = string | { bytes: number[] };
+
+export type GitHead =
+  | { kind: "unborn"; branch: GitName }
+  | { kind: "branch"; branch: GitName; oid: string }
+  | { kind: "detached"; oid: string };
+
+export type GitExtent = "folder" | "checkout";
+
+export interface GitScope {
+  /** Opaque handle for this activation's current selection. */
+  scope: string;
+  /** Opaque journal identity for matching local UI state. Grants no access. */
+  checkoutId?: string;
+  extent: GitExtent;
+  linked: boolean;
+  head: GitHead;
+  /** Last local edit observed when opening a full checkout. Never replay it. */
+  recovery?: GitIndexRecovery;
+  earlierRecovery?: GitIndexRecovery;
+  /** Observed on open only. Never remove another writer's lock. */
+  indexLocked?: boolean;
+  pendingPushes?: GitPendingPush[];
+}
+
+/** Only applied and failed are confirmed. Other values describe the checkout at open. */
+type PublicationStatus = "applied" | "failed" | "before" | "after" | "diverged" | "unknown";
+
+export type GitConflictChoice = "working" | "ours" | "theirs" | "delete";
+export type GitConflictAction =
+  | { kind: "resolve"; index: number; choice: GitConflictChoice }
+  | { kind: "continue" }
+  | { kind: "skip" }
+  | { kind: "abort" };
+export type GitConflictOutcome = "completed" | "empty" | "paused" | "conflict" | "partial" | "unknown";
+
+export type GitIntegrationKind = "merge" | "rebase" | "cherryPick" | "revert";
+
+export interface GitRewriteStep {
+  oid: string;
+  action: "pick" | "squash" | "fixup" | "edit" | "drop";
+  message: string | null;
+}
+
+export type GitRewriteRequest =
+  | { kind: "plan"; steps: GitRewriteStep[] | null }
+  | { kind: "acknowledge"; id: string }
+  | { kind: "resume"; id: string; abort: boolean; message: string | null };
+
+export interface GitRewritePlan {
+  steps: GitRewriteStep[];
+  groups: { members: string[]; message: string }[];
+  acknowledge?: string;
+  needsMessage?: boolean;
+  resume?: { id: string; group: number; abort: boolean; stamp: string };
+}
+
+export type GitRewriteStatus =
+  | { kind: "unknown" }
+  | { kind: "recoverable"; id: string }
+  | { kind: "paused"; id: string; branch: string; target: string; group: number; total: number;
+      oid: string; message: string; conflict: boolean; blocked: boolean; canAbort: boolean; canContinue: boolean };
+
+export interface GitIntegrationPlan {
+  rewrite?: GitRewritePlan;
+  scope: string;
+  version: string;
+  token: string;
+  kind: GitIntegrationKind;
+  head: string;
+  branch: string;
+  reference: string | null;
+  target: string;
+  relation: "current" | "fastForward" | "diverged" | "single";
+  mainline?: string;
+  commits: { oid: string; subject: string }[];
+  published: boolean;
+}
+
+export type GitReflogReason = "commit" | "amend" | "checkout" | "reset" | "rebase" | "merge"
+  | "cherryPick" | "revert" | "pull" | "fetch" | "branch" | "other";
+
+export interface GitReflogEntry {
+  previous: string | null;
+  previousAvailable: boolean;
+  /** All zeroes mark removal. Only the previous side can then be available. */
+  oid: string;
+  available: boolean;
+  author: string | null;
+  /** Time of the movement, in Unix seconds. */
+  timestamp: number;
+  reason: GitReflogReason;
+}
+
+export interface GitReflog {
+  entries: GitReflogEntry[];
+  truncated: boolean;
+}
+
+export type GitBranchAction =
+  | { kind: "create"; name: string }
+  | { kind: "restore"; name: string }
+  | { kind: "rename"; name: string }
+  | { kind: "switch" }
+  | { kind: "delete" }
+  | { kind: "detach" };
+
+export interface GitBranchPlan {
+  kind: "branch";
+  action: GitBranchAction;
+  scope: string;
+  version: string;
+  token: string;
+  head: string | null;
+  branch: string | null;
+  reference: string | null;
+  target: string;
+}
+
+export interface GitWorktree {
+  id: string;
+  path: string;
+  head: string | null;
+  branch: string | null;
+  main: boolean;
+  bare: boolean;
+  locked: boolean;
+  prunable: boolean;
+}
+
+export type GitWorktreeAction =
+  | { kind: "create"; path: string; branch: string; commit: string; newBranch: boolean }
+  | { kind: "detach"; path: string; commit: string }
+  | { kind: "move"; id: string; path: string }
+  | { kind: "lock" | "unlock" | "remove"; id: string };
+
+export interface GitWorktreePlan {
+  kind: "worktree";
+  scope: string;
+  version: string;
+  token: string;
+  action: GitWorktreeAction;
+  path: string;
+  head: string;
+  branch: string | null;
+}
+
+export interface GitRemote {
+  name: string;
+  /** Null if the configuration cannot be shown safely. */
+  url: string | null;
+  /** Null uses the fetch URL. */
+  push: string | null;
+}
+
+export type GitSubmoduleState =
+  | { kind: "unknown" }
+  | { kind: "uninitialized" }
+  | { kind: "checkout"; oid: string; staged: boolean; unstaged: boolean; untracked: boolean;
+      conflicted: boolean; nested: boolean; absorbed: boolean };
+
+export interface GitSubmodule {
+  path: GitName;
+  /** Null for an unresolved gitlink in the parent index. */
+  index: string | null;
+  head: string | null;
+  state: GitSubmoduleState;
+}
+
+export interface GitSubmoduleSelection {
+  path: string;
+  index: string;
+  current: string | null;
+  access: GitAccess | null;
+}
+
+export interface GitSubmodulePlan {
+  kind: "submodule";
+  scope: string;
+  version: string;
+  token: string;
+  path: string;
+  index: string;
+  current: string | null;
+  address: string | null;
+}
+
+export type GitRecoveryKind = "discard" | "reset";
+export type GitDiscardAction = { kind: "discard"; paths: GitName[] } | { kind: "restore"; id: string };
+export interface GitDiscardPoint {
+  id: string;
+  timestamp: number;
+  count: number;
+}
+export interface GitDiscardImage {
+  mode: number;
+  bytes: number;
+  digest: string;
+}
+export interface GitDiscardFile {
+  path: GitName;
+  before: GitDiscardImage | null;
+  after: GitDiscardImage | null;
+}
+export interface GitDiscardPlan {
+  kind: "discard";
+  scope: string;
+  token: string;
+  version: string;
+  operation: "discard" | "restoreDiscard";
+  files: GitDiscardFile[];
+}
+
+export type GitResetMode = "soft" | "mixed" | "hard";
+export type GitResetAction =
+  | { kind: "reset"; oid: string; mode: GitResetMode }
+  | { kind: "restore"; id: string };
+
+export interface GitResetPoint {
+  id: string;
+  before: string;
+  after: string;
+  mode: GitResetMode;
+  branch: GitName | null;
+  timestamp: number;
+}
+
+export interface GitResetFile {
+  path: GitName;
+  head: GitStage | null;
+  index: GitStage | null;
+  working: GitStage | null;
+  nextHead: GitStage | null;
+  nextIndex: GitStage | null;
+  nextWorking: GitStage | null;
+}
+
+export interface GitResetPlan {
+  kind: "reset";
+  scope: string;
+  version: string;
+  token: string;
+  operation: "reset" | "restoreReset";
+  mode: GitResetMode;
+  branch: GitName | null;
+  before: string;
+  after: string;
+  files: GitResetFile[];
+  changes: boolean;
+}
+
+export interface GitStashKey {
+  position: number;
+  oid: string;
+  /** Identifies this observation of the shared stack. Pass through unchanged. */
+  stamp: number[];
+}
+
+export interface GitStashEntry {
+  key: GitStashKey;
+  message: string;
+  timestamp: number;
+}
+
+export type GitStashAction =
+  | { kind: "save"; indices: number[]; message: string }
+  | { kind: "apply"; key: GitStashKey; index: boolean; pop: boolean }
+  | { kind: "drop"; key: GitStashKey };
+
+export type GitStashKind = "saveStash" | "applyStash" | "popStash" | "dropStash";
+
+export interface GitStashFile {
+  path: GitName;
+  base: GitStage | null;
+  index: GitStage | null;
+  working: GitStage | null;
+  untracked: boolean;
+}
+
+export interface GitStashPlan {
+  kind: "stash";
+  scope: string;
+  version: string;
+  token: string;
+  operation: GitStashKind;
+  oid: string;
+  files: GitStashFile[];
+  /** A nonempty list prevents confirmation. */
+  conflicts: GitName[];
+  /** Restoring only the working tree would miss a distinct staged image. */
+  retains: boolean;
+}
+
+export interface GitTag {
+  name: string;
+  oid: string;
+  commit: string;
+  message: string | null;
+}
+
+export type GitTagAction =
+  | { kind: "create"; name: string; commit: string; message: string | null }
+  | { kind: "delete"; name: string; oid: string };
+
+export interface GitTagPlan {
+  kind: "tag";
+  scope: string;
+  version: string;
+  token: string;
+  tag: GitTag;
+  deleting: boolean;
+}
+
+export type GitRemoteAction =
+  | { kind: "add"; name: string; url: string; push: string | null }
+  | { kind: "setUrl"; name: string; url: string; push: string | null }
+  | { kind: "rename"; name: string; newName: string }
+  | { kind: "remove"; name: string }
+  | { kind: "setUpstream"; branch: string; remote: string; merge: string }
+  | { kind: "unsetUpstream"; branch: string }
+  | { kind: "forgetTracking"; remote: string; merge: string };
+
+export interface GitRemotePlan {
+  kind: "remote";
+  scope: string;
+  version: string;
+  token: string;
+  action: GitRemoteAction;
+  tracking?: {
+    localOid: string | null;
+    before: { reference: string; oid: string | null } | null;
+    after: { reference: string; oid: string | null } | null;
+  };
+  oldUrl: string | null;
+  oldPush: string | null;
+  branches: string[];
+  refs: string[];
+}
+
+export type GitIndexRecovery =
+  | { kind: "submodule"; id: string; at: number; init: boolean; oid: string; path?: string; status: PublicationStatus }
+  | { kind: "discard"; id: string; at: number; operation: GitDiscardPlan["operation"]; point: string; status: PublicationStatus }
+  | { kind: "reset"; id: string; at: number; operation: GitResetPlan["operation"]; mode: GitResetMode;
+    before: string; after: string; point: string; status: PublicationStatus }
+  | { kind: "stash"; id: string; at: number; operation: GitStashKind; oid: string; status: PublicationStatus }
+  | { kind: "tag"; id: string; at: number; deleting: boolean; status: PublicationStatus }
+  | { kind: "push"; id: string; at: number; operation: "publishBranch" | "publishTag" | "deleteRemoteTag" | "deleteRemoteBranch"; status: PublicationStatus }
+  | { kind: "fetch"; id: string; at: number; status: PublicationStatus }
+  | { kind: "remote"; id: string; at: number; operation: GitRemoteAction["kind"]; status: PublicationStatus }
+  | { kind: "branch"; id: string; at: number; operation: GitBranchAction["kind"]; head: string | null;
+    target: string; status: PublicationStatus }
+  | { kind: "integration"; rewrite?: string; empty?: boolean; id: string; at: number; stopped: boolean; operation: GitIntegrationKind; head: string;
+    target: string; status: PublicationStatus; observed: "original" | "target" | "other" | "unknown";
+    index: "same" | "changed" | "unknown" }
+  | { kind: "conflict"; head?: string; empty?: boolean; id: string; at: number; stopped: boolean; action: GitConflictAction; status: PublicationStatus }
+  | { kind: "unavailable" }
+  | {
+    kind: "commit";
+    id: string;
+    at: number;
+    oid: string;
+    status: PublicationStatus;
+    index: "same" | "changed" | "unknown";
+  }
+  | {
+    kind: "receipt";
+    id: string;
+    at: number;
+    action: GitIndexAction;
+    count: number;
+    lines: boolean;
+    status: PublicationStatus;
+  };
+
+/** Refresh token for the visible state. It cannot authorize a write. */
+export interface GitSnapshot {
+  scope: string;
+  version: string;
+  head: GitHead;
+  changes: GitChange[];
+  /** Changes inside submodules were not checked. Gitlink changes still appear. */
+  submodulesUnchecked: boolean;
+  /** A folder selection never includes checkout-wide information. */
+  repository: GitRepository | null;
+}
+
+/** Facts about a checkout, never permission to run hooks, sign or commit. */
+export interface GitCommitRequirements {
+  hooks: boolean;
+  signing: boolean;
+}
+
+export interface GitRepository {
+  /** HEAD, refs and shallow boundary. Editing or staging a file preserves it. */
+  graphVersion: string;
+  upstream: GitName | null;
+  ahead: number | null;
+  behind: number | null;
+  refs: GitReference[];
+  operation: GitOperation;
+  /** Matches the last recorded stop. Does not establish who started the operation. */
+  stopMatch?: "start" | "step";
+  /** Resolutions evidenced by the index for this operation. A path can match HEAD and have no status row. */
+  resolved: GitName[];
+}
+
+export interface GitReference {
+  name: GitName;
+  /** Direct object ID, including the tag object for annotated tags. */
+  oid: string;
+  /** Target for commit navigation. Null when a tag has no known local commit. */
+  commit: string | null;
+  symbolic: GitName | null;
+  upstream: GitName | null;
+}
+
+export type GitSearch =
+  | { kind: "message"; text: string }
+  | { kind: "author"; text: string }
+  | { kind: "sha"; text: string }
+  /** Full commit ID from GitReference.commit or HEAD in the current snapshot. */
+  | { kind: "tip"; oid: string }
+  | { kind: "path"; path: GitName }
+  | { kind: "clear" };
+
+export interface GitGraphPage {
+  scope: string;
+  version: string;
+  rows: GitGraphRow[];
+  /** Single-use continuation. Only null marks the end of history. */
+  next: string | null;
+}
+
+export interface GitGraphRow {
+  oid: string;
+  /** Full object IDs in commit order, including all merge parents. */
+  parents: string[];
+  author: string;
+  /** Author time in Unix seconds. */
+  timestamp: number;
+  subject: string;
+  authorTruncated: boolean;
+  subjectTruncated: boolean;
+}
+
+export interface GitTreeDirectory {
+  /** Full commit ID or annotated tag ID resolving to a commit. */
+  commit: string;
+  /** Literal path from the checkout root. Use "" for the root itself. */
+  path: GitName;
+}
+
+export type GitTreeKind = "blob" | "tree" | "commit";
+
+export interface GitTreeEntry {
+  /** Full path, preserving bytes even if the display labels coincide. */
+  path: GitName;
+  mode: number;
+  kind: GitTreeKind;
+  oid: string;
+  size: number | null;
+}
+
+export interface GitTreePage {
+  scope: string;
+  version: string;
+  /** Resolved commit and directory object IDs. */
+  commit: string;
+  tree: string;
+  entries: GitTreeEntry[];
+  next: string | null;
+}
+
+export type GitRangeChoice =
+  | { kind: "direct"; left: string; right: string }
+  | { kind: "mergeBase"; left: string; right: string }
+  | { kind: "working"; left: string; version: string; untracked: boolean };
+
+export interface GitCommitRange {
+  commit: string;
+  /** Full parent ID, or null for a root commit. */
+  parent: string | null;
+}
+
+export type GitCommitKind = "added" | "deleted" | "modified" | "typeChanged" | "renamed" | "copied";
+
+export interface GitCommitSide {
+  path: GitName;
+  mode: number;
+  oid: string;
+}
+
+export interface GitCommitChange {
+  /** Absolute index in this selection across all pages. */
+  index: number;
+  kind: GitCommitKind;
+  score: number | null;
+  before: GitCommitSide | null;
+  after: GitCommitSide | null;
+}
+
+export interface GitCommitPage {
+  scope: string;
+  version: string;
+  range: GitCommitRange;
+  /** Opaque handle shared by all pages of this change list. */
+  selection: string;
+  changes: GitCommitChange[];
+  next: string | null;
+}
+
+export type GitTraceMode = "history" | "blame";
+
+export interface GitTracePage {
+  scope: string;
+  version: string;
+  /** History in Git order, or the distinct source commits for this blame page. */
+  rows: GitGraphRow[];
+  /** For blame, one zero-based index into rows per line, in file order. */
+  lines: number[];
+  nextOffset: number | null;
+  /** No continuation because the local history limit was reached. */
+  limited?: boolean;
+}
+
+export interface GitFile {
+  scope: string;
+  version: string;
+  file: GitFileVersion;
+}
+
+export interface GitChange {
+  path: GitName;
+  /** Porcelain v2 X and Y codes. Untracked paths have a separate kind. */
+  staged: string;
+  unstaged: string;
+  detail: GitDetail;
+}
+
+export type GitConflictBlock =
+  | { kind: "common"; text: string }
+  | { kind: "conflict"; base: string; ours: string; theirs: string };
+
+export interface GitConflictFile {
+  scope: string;
+  version: string;
+  index: number;
+  token: string;
+  /** Exact working text, including manual edits. Blocks describe the three index stages. */
+  working: string;
+  blocks: GitConflictBlock[];
+}
+
+export type GitConflictSide = "base" | "ours" | "theirs" | "working";
+export type GitLocalView =
+  | { kind: "staged" }
+  | { kind: "working" }
+  | { kind: "conflict"; before: GitConflictSide; after: GitConflictSide };
+
+export type GitContent =
+  | { kind: "text"; text: string }
+  | { kind: "binary"; size: number }
+  | { kind: "tooLarge"; size: number }
+  | { kind: "symlink" }
+  | { kind: "gitlink" };
+
+export interface GitFileVersion {
+  path: GitName;
+  mode: number | null;
+  oid: string | null;
+  content: GitContent;
+}
+
+/** Zero-based line ranges without context. Line endings are significant. */
+export interface GitLineEdit {
+  before: number;
+  removed: number;
+  after: number;
+  added: number;
+}
+
+/** A missing side is null. An empty file has text of length zero. */
+export interface GitComparison {
+  scope: string;
+  version: string;
+  before: GitFileVersion | null;
+  after: GitFileVersion | null;
+  /** Null for non-text content, over 50,000 lines total, over 4,096 edits or exhausted alignment budget. */
+  edits: GitLineEdit[] | null;
+}
+
+export interface GitStage { mode: number; oid: string }
+export interface GitMovement { from: GitName; code: string; score: number }
+
+export type GitDetail =
+  | { kind: "untracked" }
+  | { kind: "tracked"; head: GitStage; index: GitStage; sub: string; worktreeMode: number; movement: GitMovement | null }
+  | { kind: "unmerged"; base: GitStage; ours: GitStage; theirs: GitStage; sub: string; worktreeMode: number };
+
+export type GitRebaseBackend = "merge" | "apply";
+export type GitOperation =
+  | { kind: "none" }
+  | { kind: "rewrite"; status: GitRewriteStatus }
+  | { kind: "merge"; heads: string[] }
+  | { kind: "rebase"; backend: GitRebaseBackend; onto: string | null; step: number; total: number; head: string | null }
+  | { kind: "am"; step: number; total: number }
+  | { kind: "cherryPick"; head: string | null; sequenced: boolean }
+  | { kind: "revert"; head: string | null; sequenced: boolean }
+  | { kind: "incomplete" }
+  | { kind: "ambiguous" };
+
+export type GitIndexAction = "stage" | "unstage";
+export interface GitIndexChange {
+  path: GitName;
+  before: GitStage | null;
+  after: GitStage | null;
+}
+/** Offsets within one side of an edit, zero-based and end-exclusive. */
+export interface GitLineRange {
+  edit: number;
+  side: "before" | "after";
+  start: number;
+  end: number;
+}
+
+export type GitIndexSelection =
+  | { kind: "files"; indices: readonly number[] }
+  | { kind: "lines"; index: number; comparison: GitComparison; ranges: readonly GitLineRange[] };
+
+export type GitIndexResult = "applied" | "cancelled" | "unknown";
+
+export interface GitAmend {
+  replaced: string;
+  parents: string[];
+  /** A local remote-tracking ref contains this commit. Absence is inconclusive. */
+  published: boolean;
+}
+
+export type GitDirection = "fetch" | "push";
+export type GitAccess = "anonymous" | "systemCredentials" | "sshAgent";
+
+export interface GitPendingPush {
+  id: string;
+  at: number;
+  reference: string;
+  before: string | null;
+  after: string | null;
+  remote: string | null;
+}
+
+export interface GitPushCheck {
+  scope: string;
+  version: string;
+  id: string;
+  observation: "before" | "after" | "diverged" | "unadvertised";
+  observed: string | null;
+}
+
+export type GitContactPurpose = "submodule" | "check" | "fetch" | "prune"
+  | { pull: { reference: string } }
+  | { publishBranch: { branch: string; oid: string; reference: string; force?: { token: string; expected: string } } }
+  | { publishTag: { name: string; oid: string } }
+  | { reconcilePush: { id: string } }
+  | { deleteBranch: { reference: string; oid: string } }
+  | { deleteTag: { name: string; oid: string } };
+
+export interface GitPushPlan {
+  history?: {
+    branch: string;
+    mode: "normal" | "diverged" | "force";
+    outgoing: { oid: string; subject: string }[];
+    lost: { oid: string; subject: string }[];
+    outgoingTotal: number;
+    lostTotal: number;
+  };
+  scope: string;
+  version: string;
+  token: string;
+  name: string;
+  reference: string;
+  before: string | null;
+  after: string | null;
+}
+
+export interface GitTrackingChange {
+  reference: string;
+  old: string | null;
+  new: string | null;
+}
+
+export interface GitFetchPlan {
+  scope: string;
+  version: string;
+  token: string;
+  name: string;
+  heads: number;
+  /** Requested refs/heads/* tip observed during Pull, absent if not advertised. */
+  tip?: string;
+  prune: boolean;
+  changes: GitTrackingChange[];
+}
+
+export interface GitContact {
+  purpose: GitContactPurpose;
+  scope: string;
+  version: string;
+  token: string;
+  name: string;
+  direction: GitDirection;
+  access: GitAccess;
+  address: string;
+}
+
+export interface GitAdvertisement {
+  scope: string;
+  version: string;
+  branches: number;
+  tags: number;
+}
+
+export interface GitCommitPlan {
+  scope: string;
+  token: string;
+  version: string;
+  tree: string;
+  amend: GitAmend | null;
+  fingerprint: string | null;
+}
+
+export type GitCommitResult = { kind: "committed"; oid: string } | { kind: "unknown" };
+
+export type GitNotice = "changed" | "lost";
+export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" | "headUnavailable"
+  | "worktreeMain" | "worktreeLocked" | "worktreeDestination" | "worktreeExists" | "worktreeUnsupported"
+  | "worktreePathUnresolved" | "worktreeArchived"
+  | "remoteInvalid" | "remoteUrl" | "remoteExists" | "remoteUnsupported" | "remotePruneHead"
+  | "remoteAlreadyCurrent" | "remoteMissing" | "remoteMismatch" | "pushHooks" | "pushSigning" | "pushRejected" | "pushNeedsFetch"
+  | "remoteCredentials" | "remoteCancelled" | "remoteTooLarge" | "remoteTimeout" | "remoteFailed"
+  | "cloneEntryLimit" | "clonePathLimit" | "cloneListingLimit"
+  | "tagInvalid" | "tagMessage" | "tagExists" | "tagUnsupported" | "tagIdentity" | "tagSigning"
+  | "branchInvalid" | "branchExists" | "branchActive" | "branchUnmerged" | "branchOccupied" | "branchReserved"
+  | "traceTooLarge" | "traceUnsupported"
+  | "rangeNoBase" | "rangeMultipleBases" | "rangeUnsupported" | "rangeTooLarge" | "patchDestination" | "recoveryDestination" | "recoveryIncomplete"
+  | "busy" | "stale" | "indexTooLarge" | "indexUnsupported" | "indexJournal" | "resetStorageFull"
+  | "commitMessage" | "commitUnsupported" | "commitIdentity" | "commitSigning" | "commitCancelled"
+  | "resolutionUnsupported" | "resolutionTooLarge" | "operationDirty" | "operationUnresolved" | "operationUnsupported";
+export type GitResult<T> = { ok: true; value: T } | { ok: false; error: GitFailure };
+
+/** Bound to one checked directory without a repository. A setup click is
+ * single-use. Reopen to inspect the outcome before another attempt. */
+export interface GitSetupAccess {
+  readonly cwd: string;
+  run(request: { kind: "init" } | { kind: "clone"; url: string }, click: MouseEvent, signal: AbortSignal):
+    Promise<GitResult<GitConflictOutcome>>;
+  close(): void;
+}
+
+/** Available to the shipped Git plugin after activation. Each started discovery
+ * supersedes the last selection, including when discovery fails. Omit the
+ * team for the workspace folder. A missing team never selects its parent. */
+export interface GitOperations {
+  /** Use the exact comparison returned by this activation. Only list and reviews can start without a snapshot. */
+  review(file: GitComparison, snapshot: string | null, action: GitReviewAction): Promise<GitReviewAnswer>;
+  /** Read public assignments or revoke one observed epoch on the selected checkout. */
+  reviewAccess(scope: string, action: GitReviewAccessAction): Promise<GitReviewAccessAnswer>;
+  /** Abort pending discovery to release its selection before a scope is
+   * available. An already aborted signal leaves the current selection intact.
+   * After success, release the scope with close(scope). */
+  discover(workspace: WorkspaceRef, teamId?: string, signal?: AbortSignal): Promise<GitResult<GitScope> & { setup?: GitSetupAccess }>;
+  snapshot(scope: string): Promise<GitResult<GitSnapshot>>;
+  /** Check the selected checkout without invoking hooks or a signing program.
+   * Recheck at write time. An unsuccessful read leaves the requirements unknown. */
+  commitRequirements(scope: string): Promise<GitResult<GitCommitRequirements>>;
+  /** Publish the staged tree of the current checkout from a native Commit click.
+   * The host supplies a receipt ID on dispatch, even if the reply is lost.
+   * Refresh and inspect history on an unknown result. Never retry automatically. */
+  commit(scope: string, version: string, message: string, click: MouseEvent):
+    Promise<GitResult<GitCommitResult> & { receiptId?: string }>;
+  /** Resolve the destination locally. Only a separate confirmation may contact it. */
+  planContact(scope: string, version: string, name: string, direction: GitDirection, access: GitAccess, purpose: GitContactPurpose):
+    Promise<GitResult<GitContact>>;
+  /** Contact once. A download stays isolated until startPlan confirms its separate token. */
+  inspectContact(scope: string, token: string, click: MouseEvent): Promise<GitResult<GitAdvertisement | GitFetchPlan | GitPushPlan | GitPushCheck | GitSubmodulePlan>>;
+  /** Dismiss one unresolved local reminder without contacting the remote. */
+  acknowledgePush(scope: string, id: string, click: MouseEvent): Promise<GitResult<void>>;
+  /** Withdraw consent and request a stop. The worker may still be cleaning up
+   * after this resolves or inspection returns remoteCancelled. If delivery fails,
+   * retry cancellation with the same token while the checkout is still open. */
+  cancelContact(scope: string, token: string): Promise<void>;
+  /** Prepare an amend or SSH-signed commit. The agent is contacted only on confirmation. */
+  planCommit(scope: string, version: string, message: string, amend: boolean, publicKey: string | null):
+    Promise<GitResult<GitCommitPlan>>;
+  publishCommit(scope: string, token: string, click: MouseEvent):
+    Promise<GitResult<GitCommitResult> & { receiptId?: string }>;
+  /** Request cancellation before publication. Await publishCommit for the actual outcome. */
+  cancelCommit(scope: string, token: string): Promise<void>;
+  /** Start at the latest snapshot's repository.graphVersion. Omit next to
+   * restart. On stale, refresh the snapshot and start a new walk. */
+  graph(scope: string, version: string, next?: string): Promise<GitResult<GitGraphPage>>;
+  /** Search independently of graph at repository.graphVersion. Repeat the
+   * query with next. Starting a new query or clear replaces the last search. */
+  search(scope: string, version: string, query: GitSearch, next?: string): Promise<GitResult<GitGraphPage>>;
+  /** One directory at repository.graphVersion. Pass the same directory
+   * with its single-use continuation. A new directory leaves graph intact. */
+  tree(scope: string, version: string, directory: GitTreeDirectory, next?: string): Promise<GitResult<GitTreePage>>;
+  /** List changes at repository.graphVersion. Omit next to replace the current list. */
+  changes(scope: string, version: string, range: GitCommitRange, next?: string): Promise<GitResult<GitCommitPage>>;
+  /** Shares the changes cursor. In these pages range.parent is the actual base,
+   * range.commit the target commit or private working tree ID. */
+  range(scope: string, version: string, choice: GitRangeChoice, next?: string): Promise<GitResult<GitCommitPage>>;
+  /** Export the complete selection to a new file via the host's Save dialog. */
+  exportPatch(scope: string, version: string, selection: string, click: MouseEvent): Promise<GitResult<"saved" | "cancelled">>;
+  /** Supply the list's selection and the change's original index. */
+  compareCommit(scope: string, version: string, selection: string, index: number, signal?: AbortSignal): Promise<GitResult<GitComparison>>;
+  /** Read the literal checkout-relative path at a commit. File reads and
+   * commit comparisons supersede each other at the same graph version. */
+  file(scope: string, version: string, commit: string, path: GitName): Promise<GitResult<GitFile>>;
+  /** At graphVersion, follow renames or attribute committed lines. Shares
+   * the file attempt. Start at offset zero and continue with nextOffset. */
+  fileTrace(scope: string, version: string, commit: string, path: GitName, mode: GitTraceMode, offset: number):
+    Promise<GitResult<GitTracePage>>;
+  /** Consume a native confirmation click for this exact choice or operation.
+   * Pass the latest file token when resolving from a text editor. Refresh
+   * after every attempt. A conflict result means Git reached another stop. */
+  applyConflict(scope: string, version: string, action: GitConflictAction, token: string | null, click: MouseEvent):
+    Promise<GitResult<GitConflictOutcome> & { receiptId?: string }>;
+  /** Preview a full commit ID, optionally pinned to a branch reference. */
+  planIntegration(scope: string, version: string, kind: GitIntegrationKind, target: string, reference: string | null,
+    rewrite?: GitRewriteRequest, mainline?: string):
+    Promise<GitResult<GitIntegrationPlan>>;
+  tag(scope: string, version: string, name: string): Promise<GitResult<GitTag>>;
+  planTag(scope: string, version: string, action: GitTagAction): Promise<GitResult<GitTagPlan>>;
+  /** A point identifies saved data. Only a fresh preview can authorize its restoration. */
+  discardPoints(scope: string, version: string): Promise<GitResult<GitDiscardPoint[]>>;
+  planDiscard(scope: string, version: string, action: GitDiscardAction): Promise<GitResult<GitDiscardPlan>>;
+  /** Only the native picker chooses a destination. Returns the new folder name, or null on cancellation. */
+  exportRecovery(scope: string, version: string, kind: GitRecoveryKind, id: string, click: MouseEvent): Promise<GitResult<string | null>>;
+  resetPoints(scope: string, version: string): Promise<GitResult<GitResetPoint[]>>;
+  planReset(scope: string, version: string, action: GitResetAction): Promise<GitResult<GitResetPlan>>;
+  submodules(scope: string, version: string): Promise<GitResult<GitSubmodule[]>>;
+  planSubmodule(scope: string, version: string, selection: GitSubmoduleSelection): Promise<GitResult<GitSubmodulePlan | GitContact>>;
+  stashes(scope: string, version: string): Promise<GitResult<GitStashEntry[]>>;
+  /** Save uses exact snapshot rows, including only explicitly selected untracked files. */
+  planStash(scope: string, version: string, action: GitStashAction): Promise<GitResult<GitStashPlan>>;
+  /** Recent local movements, newest first. Null selects this working directory's HEAD.
+   * A new read supersedes any pending reflog read in this scope, even for another source. */
+  reflog(scope: string, reference: string | null): Promise<GitResult<GitReflog>>;
+  /** For restore, supply one complete OID from the local reflog and its source reference.
+   * Only a unique occupied worktree can supply an ID to match against worktrees(). */
+  planBranch(scope: string, version: string, action: GitBranchAction, target: string, reference: string | null):
+    Promise<GitResult<GitBranchPlan> | { ok: false; error: "branchOccupied"; occupied: string | null }>;
+  /** Read configured names even before the first fetch. Local only. */
+  remotes(scope: string): Promise<GitResult<GitRemote[]>>;
+  worktrees(scope: string): Promise<GitResult<GitWorktree[]>>;
+  /** Click a data-git-parent button. Only one new child of this folder may be planned. */
+  pickWorktreeParent(scope: string, click: MouseEvent): Promise<GitResult<string | null>>;
+  /** Click a data-git-open button bearing the worktree ID. */
+  openWorktree(scope: string, id: string, click: MouseEvent): Promise<GitResult<void>>;
+  planWorktree(scope: string, version: string, action: GitWorktreeAction): Promise<GitResult<GitWorktreePlan>>;
+  /** Check affected tracking refs and local branches. Never contacts a server. */
+  planRemote(scope: string, version: string, action: GitRemoteAction): Promise<GitResult<GitRemotePlan>>;
+  /** Start the latest preview for this scope once. Never retry a lost response. */
+  startPlan(scope: string, token: string, click: MouseEvent):
+    Promise<GitResult<GitConflictOutcome> & { receiptId?: string }>;
+  /** Read an unmerged text file at the checkout root. Replaces the previous save token. */
+  conflict(scope: string, version: string, index: number): Promise<GitResult<GitConflictFile>>;
+  /** Consume the latest token and a native Save click. Only the working file changes.
+   * Check the file after an uncertain result. Never replay a save. */
+  saveResolution(scope: string, version: string, index: number, token: string, text: string, click: MouseEvent):
+    Promise<GitResult<"saved" | "unknown">>;
+  /** Use snapshot.version and the original index in snapshot.changes,
+   * including for a folder. A new comparison supersedes the pending one. */
+  compareLocal(scope: string, version: string, index: number, view: GitLocalView, signal?: AbortSignal): Promise<GitResult<GitComparison>>;
+  /** Call synchronously from the named button's native click. The host
+   * consumes the gesture once. Abort only before publishing starts.
+   * Indices belong to snapshot.changes, including rows outside the viewport.
+   * For lines pass the original result of the latest compareLocal call.
+   * publishing reports the proposed index entries, including partial edits.
+   * Use them only after an "applied" result. Older hosts omit the entries. */
+  changeIndex(scope: string, version: string, action: GitIndexAction, selection: GitIndexSelection,
+    click: MouseEvent, signal: AbortSignal, publishing: (receiptId: string, changes?: readonly GitIndexChange[]) => void): Promise<GitResult<GitIndexResult>>;
+  /** A single pending wait per selection. On "lost", rediscover or refresh manually. */
+  waitForChange(scope: string): Promise<GitResult<GitNotice>>;
+  /** End observation and discard pending replies for this selection. */
+  close(scope: string): void;
+}

@@ -55,6 +55,8 @@ import { TipButton } from "../../ui/TipButton";
 import { BackIcon, CloseIcon, ForwardIcon, MaximizeIcon, RestoreIcon } from "@keepdeck/ui-kit/icons";
 import { BY_KEY } from "@keepdeck/ui-kit/focusShown";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
+import { MarkdownEditor } from "@keepdeck/ui-kit/MarkdownEditor";
+import { MessageDisclosure } from "@keepdeck/ui-kit/Markdown";
 import type { ListPlace } from "@keepdeck/ui-kit/useListPlace";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { BoardLine } from "./BoardLine";
@@ -128,6 +130,7 @@ interface TaskDetailProps {
   transferring: boolean;
   /** Put the task's key on the clipboard. */
   onCopyId(taskId: string): void;
+  onCopyCode(text: string): Promise<void>;
   /** Give the task a new title. */
   onRename(taskId: string, title: string): Promise<Written>;
   /** The activity's heading: shut ⇄ open. */
@@ -205,6 +208,7 @@ export function TaskDetail({
   onTransfer,
   transferring,
   onCopyId,
+  onCopyCode,
   onRename,
   onToggleActivity,
   onChooseLinks,
@@ -290,6 +294,15 @@ export function TaskDetail({
   const activityId = useId();
   useGrowingField(commentField, composer.draft);
   const [openLines, setOpenLines] = useState<ReadonlySet<string>>(returnTo?.openLines ?? NONE_OPEN);
+  // Comments have an ordinal but no revision field. The existing body is
+  // the exact version, retained only for an open comment on this card.
+  const [expandedComments, setExpandedComments] = useState<ReadonlyMap<number, string>>(() => new Map());
+  const toggleComment = (n: number, body: string) => setExpandedComments((current) => {
+    const next = new Map(current);
+    if (next.get(n) === body) next.delete(n);
+    else next.set(n, body);
+    return next;
+  });
   const toggleLine = (key: string) =>
     setOpenLines((open) => {
       const next = new Set(open);
@@ -387,7 +400,7 @@ export function TaskDetail({
             <div className="tasks__detail-main">
               {view.loading !== null && <p className="tasks__muted">{view.loading}</p>}
               {view.bodyEmpty !== null && <p className="tasks__muted">{view.bodyEmpty}</p>}
-              {view.body !== null && <TaskText text={view.body} className="tasks__body" onOpenUrl={onOpenUrl} />}
+              {view.body !== null && <TaskText text={view.body} className="tasks__body" onOpenUrl={onOpenUrl} onCopyCode={onCopyCode} />}
             </div>
             {!roomy && fields}
           </div>
@@ -408,7 +421,12 @@ export function TaskDetail({
               <span className="tasks__comment-who">
                 <b>{row.comment.who}</b> · {row.comment.name} · <MomentText moment={row.comment.at} />
               </span>
-              <TaskText text={row.comment.body} className="tasks__comment-body" onOpenUrl={onOpenUrl} />
+              <MessageDisclosure value={{
+                open: expandedComments.get(row.comment.n) === row.comment.body,
+                toggle: () => toggleComment(row.comment.n, row.comment.body),
+              }}>
+                <TaskText text={row.comment.body} className="tasks__comment-body" onOpenUrl={onOpenUrl} onCopyCode={onCopyCode} />
+              </MessageDisclosure>
             </div>
           </div>
         );
@@ -452,7 +470,7 @@ export function TaskDetail({
               ) : row.brief.was.trim() === "" ? (
                 <p className="tasks__muted">{TASK_DETAIL_WORDS.noEarlierBrief(row.brief.v)}</p>
               ) : (
-                <TaskText text={row.brief.was} className="" onOpenUrl={onOpenUrl} />
+                <TaskText text={row.brief.was} className="" onOpenUrl={onOpenUrl} onCopyCode={onCopyCode} />
               )}
             </div>
           </div>
@@ -633,15 +651,15 @@ export function TaskDetail({
           )}
           <div className="tasks__composer-row">
             <div className="tasks__field tasks__field--grow">
-              <textarea
-                ref={commentField}
-                rows={1}
+              <MarkdownEditor
+                field={commentField}
                 className="form__input tasks__comment-input"
                 placeholder={TASK_DETAIL_WORDS.commentPlaceholder}
-                aria-label={TASK_DETAIL_WORDS.comment}
-                aria-describedby={`${activityId}-count`}
+                label={TASK_DETAIL_WORDS.comment}
+                describedBy={`${activityId}-count`}
                 value={composer.draft}
-                onChange={(e) => composer.type(e.target.value)}
+                onChange={composer.type}
+                preview={<TaskText text={composer.draft.trim()} className="" onOpenUrl={onOpenUrl} onCopyCode={onCopyCode} />}
               />
               <span id={`${activityId}-count`} className={composer.count?.className}>
                 {composer.count?.text}

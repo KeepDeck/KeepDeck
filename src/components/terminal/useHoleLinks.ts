@@ -6,6 +6,7 @@ import {
   type PaneHint,
   type TerminalLinkTarget as KitLinkTarget,
 } from "@keepdeck/terminal-kit";
+import { useRef } from "react";
 import { useRuntimePart } from "../../app/runtimeContext";
 import type { HoleCalls } from "../../app/terminalSurface";
 import type {
@@ -54,18 +55,28 @@ export function useHoleLinks(cwd: string | null): {
   const { openUrl } = useRuntimePart("shell");
   const openReference = useRuntimePart("openReference");
   const [hint, showHint] = useTransient<PaneHint>(HINT_MS);
-  const target = withFileOpen({ cwd, showHint, openUrl }, fileOpen);
+  const latestHint = useRef(0);
   return {
     hint,
     links: {
       open: (link, at) => {
-        // The app's own, neither an address nor a file: never the kit's.
+        // URLs and task references share the hint but bypass the file chain.
+        const turn = ++latestHint.current;
         if (link.kind === "reference") {
           const words = openReference(link.target);
           if (words !== null) showHint({ text: words, ...at });
-        } else openLink({ kind: link.kind, target: link.target }, at, target);
+        } else {
+          const target = withFileOpen({
+            cwd, openUrl,
+            showHint: value => { if (turn === latestHint.current) showHint(value); },
+          }, fileOpen);
+          openLink({ kind: link.kind, target: link.target }, at, target);
+        }
       },
-      hint: (at) => showHint(linkHint(at)),
+      hint: (at) => {
+        latestHint.current++;
+        showHint(linkHint(at));
+      },
     },
   };
 }

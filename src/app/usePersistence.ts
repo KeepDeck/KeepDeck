@@ -21,6 +21,7 @@ export type { DeckPark } from "./deckPersistence";
 
 export function usePersistence(persistence: DeckPersistence): {
   restoring: boolean;
+  waitingForHost: boolean;
   /** Set when the stored deck may not be written: the session starts empty
    * and NOTHING reaches disk. See [`DeckPark`] for the two reasons. */
   frozen: DeckPark | null;

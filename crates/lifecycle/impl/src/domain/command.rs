@@ -30,6 +30,9 @@ pub enum Owner {
     Plugins,
 }
 
+/// Native command owners. All other owners answer from the active page.
+pub const CARRIED: &[Owner] = &[Owner::Boards];
+
 /// Where a team row says it runs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -46,6 +49,9 @@ pub enum TeamPlace {
 pub struct Member {
     pub pane: PaneId,
     pub draft: Draft,
+    #[serde(default, rename = "assignmentUuid", skip_serializing_if = "Option::is_none")]
+    #[ts(optional, rename = "assignmentUuid")]
+    pub assignment_uuid: Option<String>,
 }
 
 /// The pane a start's step is for, as the facts it was read from name it.
@@ -123,7 +129,12 @@ pub enum Cmd {
     FailTeam { workspace: WorkspaceId, team: TeamId, reason: String },
     /// A new pane. The applicator asks the role rule and the session check
     /// in the same step, and answers «rejected» with their kind.
-    AddPane { workspace: WorkspaceId, team: TeamId, pane: PaneId, draft: Draft },
+    AddPane {
+        workspace: WorkspaceId, team: TeamId, pane: PaneId, draft: Draft,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        assignment_uuid: Option<String>,
+    },
     /// A member moves to the workspace's root team — made by the deck under
     /// the id `to` when `new_root` — and its old session is reset in the
     /// same step. `role` is the person's pick on that team; none carries the
@@ -133,11 +144,21 @@ pub enum Cmd {
         pane: PaneId,
         to: TeamId,
         new_root: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        assignment_uuid: Option<String>,
         #[serde(default)]
         role: Option<String>,
     },
     /// Change the seat and clear its previous conversation in one write.
-    AssignSeat { workspace: WorkspaceId, pane: PaneId, assignment: crate::domain::model::Assignment },
+    AssignSeat {
+        workspace: WorkspaceId, pane: PaneId, assignment: crate::domain::model::Assignment,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        assignment_uuid: Option<String>,
+    },
+    /// Fill legacy memberships in one deck revision without replacing any existing identity.
+    IdentifyAssignments { assignments: std::collections::BTreeMap<PaneId, String> },
     RemovePane { workspace: WorkspaceId, pane: PaneId },
     RemoveTeam { workspace: WorkspaceId, team: TeamId },
     RemoveWorkspace { workspace: WorkspaceId },
@@ -267,6 +288,7 @@ pub enum Cmd {
     ReleasePlugins { workspace: WorkspaceId },
     // ------------------------------------------------------------ notices
     WorktreeNotDeleted { workspace: WorkspaceId, path: Dir, reason: String },
+    WorktreeRecovery { workspace: WorkspaceId, path: Dir, partial: bool },
     // ------------------------------------------------------------ the fork step
     /// Carry `source` into `cwd` for `pane`, by the agent plugin's hook, as
     /// its own ask's `draft` says. An entry journaled before the draft rode
@@ -307,6 +329,7 @@ impl Cmd {
             | Cmd::AddPane { .. }
             | Cmd::MovePane { .. }
             | Cmd::AssignSeat { .. }
+            | Cmd::IdentifyAssignments { .. }
             | Cmd::RemovePane { .. }
             | Cmd::RemoveTeam { .. }
             | Cmd::RemoveWorkspace { .. }
@@ -331,7 +354,7 @@ impl Cmd {
             | Cmd::DropBuild { .. }
             | Cmd::ReportBinding { .. } => Owner::RunState,
             Cmd::ReleasePlugins { .. } => Owner::Plugins,
-            Cmd::WorktreeNotDeleted { .. } => Owner::Notices,
+            Cmd::WorktreeNotDeleted { .. } | Cmd::WorktreeRecovery { .. } => Owner::Notices,
             Cmd::Fork { .. } => Owner::ForkStep,
         }
     }

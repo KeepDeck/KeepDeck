@@ -1,9 +1,10 @@
 import { MIN_COMPATIBLE_API_VERSION } from "@keepdeck/plugin-api";
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -13,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
+  builtinSources,
   findEntry,
   findPluginDirs,
   resolveDistRoot,
@@ -131,10 +133,10 @@ describe("the script, with no plugins to build", () => {
     rmSync(distRoot, { recursive: true, force: true });
   });
 
-  it("is a no-op that still writes an empty index.json when plugins/ has none", () => {
+  it("rejects a missing required package before writing an index or any bundles", () => {
     const emptyRepoPluginsRoot = mkdtempSync(join(tmpdir(), "kd-no-plugins-"));
     try {
-      const out = execFileSync(
+      const out = spawnSync(
         process.execPath,
         [SCRIPT, "--out-dir", distRoot],
         {
@@ -142,14 +144,25 @@ describe("the script, with no plugins to build", () => {
           encoding: "utf8",
         },
       );
-      expect(out).toContain("nothing to build");
-      const index = JSON.parse(
-        readFileSync(join(distRoot, "plugins", "index.json"), "utf8"),
-      );
-      expect(index).toEqual({ plugins: [] });
+      expect(out.status).toBe(1);
+      expect(out.stderr).toContain("Missing required built-in plugin keepdeck.git");
+      expect(readdirSync(distRoot)).toEqual([]);
     } finally {
       rmSync(emptyRepoPluginsRoot, { recursive: true, force: true });
     }
+  });
+
+  it("binds each id to its own source even when an optional package is absent", () => {
+    const required = { source: "first", id: "keepdeck.run", required: true };
+    const optional = { source: "other", id: "fixture.other", required: false };
+    const dir = join(distRoot, required.source);
+    mkdirSync(dir);
+    writeFileSync(join(dir, "manifest.json"), readFileSync("plugins/run/manifest.json"));
+    expect(builtinSources(distRoot, [required, optional])).toEqual(new Map([[required.id, dir]]));
+    expect(() => builtinSources(distRoot, [optional])).toThrow(/unexpected built-in/);
+    expect(() => builtinSources(distRoot, [{ ...optional, source: required.source }])).toThrow(/unexpected built-in/);
+    expect(() => builtinSources(distRoot, [required, { ...optional, id: required.id }])).toThrow(/Duplicate/);
+    expect(() => builtinSources(distRoot, [required, { ...optional, source: required.source }])).toThrow(/Duplicate/);
   });
 });
 

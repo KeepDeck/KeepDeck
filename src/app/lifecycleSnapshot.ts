@@ -64,11 +64,13 @@ export interface LifecycleSnapshot {
   /** Whether a write from `source` is refused now. Nothing is, before the
    * first snapshot: the machine has forgotten nothing it has said. */
   forgotten(source: WriteSource): boolean;
-  /** Whether the machine still asks for `id`: in its newest snapshot. A
-   * command it took back is carried no further. */
+  /** Whether this page may still carry `id`. False until connected. */
   due(id: CommandId): boolean;
   /** A snapshot off the channel; an older one than held is let go. */
   receive(versioned: Versioned): void;
+  /** The deck is restored and connected. Deliver the latest snapshot's
+   * commands now, even if the machine never sends another version. */
+  startDelivery(): void;
   /** A fork step's hook call has ended — its outcome or not: told to the
    * machine, with the operation it was for. */
   hookEnded(op: number): void;
@@ -111,6 +113,7 @@ export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleS
   /** The answers being sent, by command name: the next send's timer. */
   const sending = new Map<string, ReturnType<typeof setTimeout>>();
   let disposed = false;
+  let delivering = false;
 
   const pending = new Set<string>();
   const due = (name: string) => !disposed && pending.has(name);
@@ -162,6 +165,25 @@ export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleS
       });
   }
 
+  function deliver(snapshot: Snapshot): void {
+    pending.clear();
+    const commands = snapshot.open ? snapshot.commands : [];
+    for (const command of commands) pending.add(nameOf(command.id));
+    for (const [name, timer] of sending) {
+      if (!due(name)) {
+        clearTimeout(timer);
+        sending.delete(name);
+      }
+    }
+    for (const name of answered.keys()) {
+      if (!due(name)) answered.delete(name);
+    }
+    for (const command of commands) {
+      if (disposed || held?.snapshot !== snapshot) return;
+      carry(command);
+    }
+  }
+
   return {
     current: () => held?.snapshot ?? null,
     subscribe(listener) {
@@ -173,19 +195,13 @@ export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleS
     receive(versioned) {
       if (disposed || (held && versioned.version <= held.version)) return;
       held = versioned;
-      pending.clear();
-      for (const command of versioned.snapshot.commands) pending.add(nameOf(command.id));
-      for (const [name, timer] of sending) {
-        if (!due(name)) {
-          clearTimeout(timer);
-          sending.delete(name);
-        }
-      }
-      for (const name of answered.keys()) {
-        if (!due(name)) answered.delete(name);
-      }
-      for (const command of versioned.snapshot.commands) carry(command);
+      if (delivering) deliver(versioned.snapshot);
       for (const listener of listeners) listener();
+    },
+    startDelivery() {
+      if (disposed || delivering) return;
+      delivering = true;
+      if (held) deliver(held.snapshot);
     },
     hookEnded(op) {
       if (disposed) return;

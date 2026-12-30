@@ -71,6 +71,7 @@ function fakeBackend() {
     http: { get: vi.fn(async () => ({ status: 200, body: "{}", truncated: false, sentAt: 1 })) },
     fs: {
       readDir: vi.fn(async () => []),
+      readImage: vi.fn(async () => "data:image/png;base64,AAAA"),
       readFile: vi.fn(async (path: string) => ({
         path,
         text: "",
@@ -687,6 +688,25 @@ describe("createCapabilityGate — clipboard", () => {
 });
 
 describe("createCapabilityGate — fs", () => {
+  it("only offers document images to built-ins declaring fs", async () => {
+    const { backend } = fakeBackend();
+    const opts = { diagnostics: "silent" as const, log: fakeLog(), permissions: NO_PERMISSIONS, builtin: true };
+    const files = manifest([{ kind: "fs", scope: "workspace" }]);
+    backend.fs.preview = vi.fn();
+    backend.fs.previewScope = vi.fn();
+    expect(createCapabilityGate(files, backend, { ...opts, builtin: false }).fs.previewScope).toBeUndefined();
+    expect(createCapabilityGate(manifest([]), backend, opts).fs.previewScope).toBeUndefined();
+    expect(createCapabilityGate(files, backend, opts).fs.previewScope).toBe(backend.fs.previewScope);
+    expect(createCapabilityGate(files, backend, { ...opts, builtin: false }).fs.preview).toBeUndefined();
+    expect(createCapabilityGate(manifest([]), backend, opts).fs.preview).toBeUndefined();
+    expect(createCapabilityGate(files, backend, opts).fs.preview).toBe(backend.fs.preview);
+    expect(createCapabilityGate(files, backend, { ...opts, builtin: false }).fs.readImage).toBeUndefined();
+    expect(createCapabilityGate(manifest([]), backend, opts).fs.readImage).toBeUndefined();
+    const gate = createCapabilityGate(files, backend, opts);
+    await gate.fs.readImage?.("/repo/docs/index.md", "../logo.png");
+    expect(backend.fs.readImage).toHaveBeenCalledWith("/repo/docs/index.md", "../logo.png");
+  });
+
   it("forwards a declared call and passes the derived scope, defaulting to workspace", async () => {
     const { backend } = fakeBackend();
     const log = fakeLog();
@@ -767,17 +787,24 @@ describe("createCapabilityGate — fs", () => {
     );
     expect(log.warn).not.toHaveBeenCalled();
   });
+});
 
-  it("refuses fs.watch without the fs capability with silent diagnostics", () => {
+describe.each(["fs", "git"] as const)("%s watch admission", (service) => {
+  it.each(["log", "silent"] as const)("rejects the other service's grant before IPC (%s)", (diagnostics) => {
     const { backend } = fakeBackend();
     const log = fakeLog();
-    const gate = createCapabilityGate(manifest([]), backend, {
-      diagnostics: "silent",
+    const other = service === "fs" ? "git" : "fs";
+    const gate = createCapabilityGate(manifest([{ kind: other, scope: "everywhere" }]), backend, {
+      diagnostics,
       permissions: NO_PERMISSIONS,
       log,
     });
-    expect(() => gate.fs.watch("/repo", vi.fn())).toThrow('"fs" capability');
+
+    const message = `${service}.watch requires a "${service}" capability`;
+    expect(() => gate[service].watch("/private/repo", vi.fn())).toThrow(new Error(message));
     expect(backend.fs.watch).not.toHaveBeenCalled();
+    expect(backend.git.watch).not.toHaveBeenCalled();
+    expect(log.warn.mock.calls).toEqual(diagnostics === "log" ? [[message]] : []);
   });
 });
 

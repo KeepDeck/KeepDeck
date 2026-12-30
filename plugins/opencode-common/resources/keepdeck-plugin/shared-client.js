@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { decodeDeckSocket, DECK_SOCKET_ENV, LIBRARY_ENV, ROLE_ENV } from "./deck-socket.js";
 import { NAMESPACE, oneAtATime, request, toolKey } from "./deck-tools.js";
 import { deckCatalog, instructionsOf, invokeLibrary, isLibraryTool, selectedServers } from "./library-tools.js";
+import { invokeBuiltin, isBuiltinTool } from "./builtin-tools.js";
 import { isRecord } from "./guards.js";
 import { channelPath, readFrames, send } from "./shared-channel.js";
 import { readBridge } from "./keepdeck-bridge.js";
@@ -163,7 +164,7 @@ export function connectPanel(path, router, messages, bus, boundary, admission) {
     }
     if (!isCall(frame) || frame.revision !== revision || frame.sessionID !== session) return;
     const { sessionID, messageID, id, name, args } = frame;
-    if (isLibraryTool(name) ? !library.size : !names.has(name)) return;
+    if (isLibraryTool(name) ? !library.size : !isBuiltinTool(name) && !names.has(name)) return;
     const key = JSON.stringify([sessionID, messageID, id]);
     if (used.has(key)) return;
     const running = async () => {
@@ -176,6 +177,7 @@ export function connectPanel(path, router, messages, bus, boundary, admission) {
     // above rejects completed tool parts independently of this cache.
     if (used.size >= 4096) used.delete(used.values().next().value ?? "");
     used.add(key);
+    if (isBuiltinTool(name)) return invokeBuiltin(name, args, sessionID, { ...client, signal }, running);
     if (isLibraryTool(name)) return invokeLibrary(library, name, args, { ...client, signal }, running);
     return request({ ...client, method: "tools/call", params: { name, arguments: args }, signal });
   }

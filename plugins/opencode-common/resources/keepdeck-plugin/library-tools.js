@@ -1,4 +1,5 @@
 // @ts-check
+import { isBuiltinTool } from "./builtin-tools.js";
 import { isRecord } from "./guards.js";
 import { request, rpcResult, toolKey, toolsOf } from "./deck-tools.js";
 
@@ -46,7 +47,7 @@ export function permissionResource(name, args) {
 /** Never allow an ordinary deck command to alias a library permission.
  * @param {unknown} reply */
 export function deckCatalog(reply) {
-  return toolsOf(reply).filter((tool) => !isLibraryTool(toolKey(tool.name)));
+  return toolsOf(reply).filter((tool) => !isLibraryTool(toolKey(tool.name)) && !isBuiltinTool(toolKey(tool.name)));
 }
 
 /** Take a private snapshot at TUI startup. Invalid selection grants nothing.

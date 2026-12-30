@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { DiscussionStorageSection } from "./DiscussionStorageSection";
 import { useHistoryCleanup, useHistoryCleanupActions } from "../../app/useHistoryCleanup";
 import { useHistoryStorage, type StorageAnswer } from "../../app/useHistoryStorage";
 import { useSessionOwners } from "../../app/useSessionOwners";
@@ -19,7 +20,12 @@ import type { SettingsSectionProps } from "./sections";
 export function StorageSection({ active }: SettingsSectionProps) {
   const cleanup = useHistoryCleanup();
   const answer = useHistoryStorage(active, cleanup.generation);
-  return active ? <ShownStorage cleanup={cleanup} {...answer} /> : null;
+  return (
+    <>
+      {active && <ShownStorage cleanup={cleanup} {...answer} />}
+      <DiscussionStorageSection active={active} />
+    </>
+  );
 }
 
 /** The section while it is shown: only then is the deck followed to name the

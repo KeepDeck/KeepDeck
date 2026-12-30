@@ -155,6 +155,22 @@ describe("authoring", () => {
     expect(storage.save).not.toHaveBeenCalled();
   });
 
+  it("preserves private fields and guards a sharing change with the exact source file", async () => {
+    const body = { transport: "http" as const, url: "https://example.test/hidden", headers: { secret: "value" },
+      bearerToken: "secret", shareConnection: true };
+    const expected = JSON.stringify(body);
+    const { library, storage } = libraryOver({ fetch: async () => [row(WS, "http", expected), ...STORED] });
+    await library.update(WS, { name: "http", shareConnection: false }, AGENT);
+    expect(storage.save).toHaveBeenCalledWith(WS, "http",
+      composeMcpServerFile({ ...body, shareConnection: false }), false, AGENT, expected);
+    await library.update(WS, { name: "github", shareConnection: true }, AGENT);
+    expect(storage.save).toHaveBeenCalledWith(WS, "github",
+      composeMcpServerFile({ ...github("ghp_ws").body, shareConnection: true }), false, AGENT,
+      composeMcpServerFile(github("ghp_ws").body));
+    await expect(library.update(GLOBAL, { name: "broken", shareConnection: false }, AGENT)).rejects.toThrow();
+    expect(storage.save).toHaveBeenCalledTimes(2);
+  });
+
   it("updates only what exists, in the scope named", async () => {
     const { library, storage } = libraryOver();
     await library.update(WS, github("ghp_new"), PERSON);

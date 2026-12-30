@@ -5,6 +5,7 @@ import { CALLER_REFUSED } from "./jsonrpc";
 import {
   MCP_PROTOCOL_VERSION,
   handleMcpLine,
+  readMcpReply,
   toolNameOf,
   type McpBound,
   type McpCommandPort,
@@ -15,7 +16,7 @@ const IDENTITY = () => ({ name: "KeepDeck", version: "1.2.3" });
 /** The pane the socket door admitted every line here for. */
 const CALLER = { pane: "pane-1" };
 
-const answer = (p: McpCommandPort, line: string) => handleMcpLine(p, IDENTITY, line, CALLER);
+const answer = (p: McpCommandPort, line: string) => handleMcpLine(p, IDENTITY, line, CALLER).then(readMcpReply);
 
 const SPAWN: CommandInfo = {
   id: "agent.spawn",
@@ -33,15 +34,15 @@ const CLOSE: CommandInfo = {
 
 /** A port over SPAWN and CLOSE whose every caller is bound, its commands
  * answering with a pane id — the two spies say what was asked of it. */
-function port(): McpCommandPort & {
+function port(list = [SPAWN, CLOSE]): McpCommandPort & {
   bind: ReturnType<typeof vi.fn<McpCommandPort["bind"]>>;
   execute: ReturnType<typeof vi.fn<McpBound["execute"]>>;
 } {
   const execute = vi.fn<McpBound["execute"]>(
     () => Promise.resolve({ ok: true, value: { paneId: "p1" } }),
   );
-  const bind = vi.fn<McpCommandPort["bind"]>(() => ({ execute }));
-  return { list: () => [SPAWN, CLOSE], bind, execute };
+  const bind = vi.fn<McpCommandPort["bind"]>(() => ({ list: () => list, execute }));
+  return { bind, execute };
 }
 
 const request = (id: number, method: string, params?: unknown) =>
@@ -95,6 +96,14 @@ describe("handleMcpLine — session plumbing", () => {
     expect(reply.error.code).toBe(-32700);
   });
 
+  it("rejects an invalid id before binding a caller", async () => {
+    const commands = port();
+    const reply = await parse(answer(commands, request(1.5, "tools/list")));
+    expect(reply.id).toBeNull();
+    expect(reply.error.code).toBe(-32600);
+    expect(commands.bind).not.toHaveBeenCalled();
+  });
+
   it("an unknown method with an id gets method-not-found", async () => {
     const reply = await parse(answer(port(), request(3, "resources/list")));
     expect(reply.error.code).toBe(-32601);
@@ -109,6 +118,7 @@ describe("handleMcpLine — tools", () => {
     expect(spawn.description).toBe(SPAWN.title);
     expect(spawn.inputSchema).toEqual({
       type: "object",
+      additionalProperties: false,
       properties: {
         workspace: { type: "string", description: "Target" },
         task: { type: "string", description: "Initial prompt" },
@@ -116,7 +126,7 @@ describe("handleMcpLine — tools", () => {
       required: ["workspace"],
     });
     // No required args → no required key at all (an empty array is noise).
-    expect(close.inputSchema).toEqual({ type: "object", properties: {} });
+    expect(close.inputSchema).toEqual({ type: "object", properties: {}, additionalProperties: false });
   });
 
   it("tools/call executes the projected command and returns its value", async () => {
@@ -171,7 +181,7 @@ describe("handleMcpLine — tools", () => {
 
   it("offers no plugin's command, and refuses one called by name, saying whose it is", async () => {
     const LISTEN: CommandInfo = { id: "keepdeck.voice.listen", title: "Start listening", args: [], plugin: "keepdeck.voice" };
-    const p = { ...port(), list: () => [SPAWN, LISTEN, CLOSE] };
+    const p = port([SPAWN, LISTEN, CLOSE]);
     const listed = await parse(answer(p, request(20, "tools/list")));
     expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["agent_spawn", "agent_close"]);
     const called = await parse(answer(p, request(21, "tools/call", { name: "keepdeck_voice_listen" })));
@@ -192,7 +202,7 @@ describe("handleMcpLine — tools", () => {
     );
     expect(reply.id).toBe(10);
     expect(reply.error.code).toBe(-32603);
-    expect(reply.error.message).toContain("port exploded");
+    expect(reply.error.message).not.toContain("port exploded");
   });
 
   it("every wire reply is one line — the framing is newline-delimited", async () => {

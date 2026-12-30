@@ -4,9 +4,10 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { SessionHandle } from "../../domain/journal";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
-import { useHost } from "../../testing/host/host";
+import { commandsHeard, useHost } from "../../testing/host/host";
 import { startDeck, type Deck } from "../../testing/host/deck";
 import { STUB_AGENT } from "../../testing/host/stubPlugin";
+import { assignmentCommand, expectAssignment } from "./assignment.test-support";
 
 /**
  * A recorded conversation continued into a new agent, end to end on the
@@ -24,6 +25,10 @@ describe("a recorded conversation continued, on the host", () => {
   });
 
   const open = async () => (deck = await startDeck(host()));
+  const expectReviewer = (d: Deck, pane: string, team: string, mark: number) => {
+    const assignmentUuid = expectAssignment(d, pane, team, "reviewer-1");
+    expect(assignmentCommand(commandsHeard(host(), "addPane", mark), pane)).toMatchObject({ pane, team, assignmentUuid });
+  };
   const record = (over: Partial<SessionHandle> = {}): SessionHandle => ({ agent: STUB_AGENT, sessionId: "s-1", cwd: host().work, ...over });
   /** The one continue the page asked of the machine. */
   const continued = (d: Deck): Extract<Intent, { kind: "continue" }> => {
@@ -48,6 +53,7 @@ describe("a recorded conversation continued, on the host", () => {
       const d = await open();
       const { ws, paneId } = await d.agentUp();
       const team = d.pane(paneId).team.teamId;
+      const mark = host().tape.length;
       const pane = minted(await d.runtime.orchestrator.resumeSession(ws.id, record({ yolo: true }), { role: "reviewer-1", yolo: false, team, asker: "agent" }));
       // One intent, the member the machine is to make: the override is the
       // person's, and it reaches the member.
@@ -60,7 +66,7 @@ describe("a recorded conversation continued, on the host", () => {
         member: { agentType: STUB_AGENT, role: "reviewer-1", session: { id: "s-1" }, landing: { asker: "agent" } },
       });
       expect(await d.upAndBound(pane)).toBe("s-1");
-      expect(d.pane(pane).team).toEqual({ teamId: team, role: "reviewer-1", roleId: null });
+      expectReviewer(d, pane, team, mark);
       expect(d.launches(pane)).toEqual([{ pane, args: expect.arrayContaining(["--resume", "s-1"]), cwd: host().work }]);
       const plan = d.stub.plans.find((asked) => asked.hook === "resume");
       expect(plan?.input).toMatchObject({ paneId: pane, cwd: host().work });
@@ -164,10 +170,11 @@ describe("a recorded conversation continued, on the host", () => {
       const ws = await d.workspaceUp();
       const team = await d.teamUp("api", { kind: "existing", cwd: folder("elsewhere") });
       await d.upAndBound(await d.addAgent({ role: "lead", team }));
+      const mark = host().tape.length;
       const pane = minted(await d.runtime.orchestrator.forkSession(ws.id, record(), { role: "reviewer-1", yolo: true, team, asker: "agent" }));
       expect(continued(d).landing).toEqual({ kind: "team", team });
       await d.upAndBound(pane);
-      expect(d.pane(pane).team).toEqual({ teamId: team, role: "reviewer-1", roleId: null });
+      expectReviewer(d, pane, team, mark);
       expect(d.pane(pane).yolo).toBe(true);
       expect(d.stub.plans.find((asked) => asked.hook === "fork")?.input).toMatchObject({ yolo: true });
     });

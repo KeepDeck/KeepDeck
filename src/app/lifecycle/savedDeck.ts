@@ -1,8 +1,7 @@
 /**
  * The machine hears which deck revision is on disk. A deck command is
  * durable only once a save at or past its revision is reported — so the
- * report must not be lost: not to a report that failed, and not to a
- * machine that started over and has heard no save yet. A command asked
+ * report must survive a failed delivery. A command asked
  * again after a restart is answered «unchanged» at a revision already on
  * disk, and nothing new may ever be saved to say so.
  */
@@ -13,8 +12,6 @@ export const SAVED_RETRY_MS = 1_000;
 export interface SavedDeckReporter {
   /** A save reached disk at `revision`. */
   saved(revision: number): void;
-  /** The machine is up again and has heard the deck: say what is on disk. */
-  again(): void;
   dispose(): void;
 }
 
@@ -56,7 +53,6 @@ export function createSavedDeckReporter(deps: SavedDeckReporterDeps): SavedDeckR
       newest = revision;
       send();
     },
-    again: send,
     dispose() {
       disposed = true;
       retry?.();

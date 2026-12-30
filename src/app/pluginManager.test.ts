@@ -1,13 +1,20 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from "vitest";
-import { API_VERSION, type PluginManifest } from "@keepdeck/plugin-api";
+import { API_VERSION, MIN_COMPATIBLE_API_VERSION, type PluginContext, type PluginManifest } from "@keepdeck/plugin-api";
 import { connectPluginGuest } from "../../packages/plugin-guest/src/connect";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { initialDeckState, type Workspace } from "../domain/deck";
+import { createDeckStore } from "./deckStore";
+import { createFileAccess, createFileOpenManager } from "./fileOpenManager";
 import { DEFAULT_SETTINGS } from "../domain/settings";
+import * as previewIpc from "../ipc/filePreview";
+import * as fsIpc from "../ipc/projectFs";
+import * as gitIpc from "../ipc/projectGit";
 import * as agents from "../ipc/agents";
 import * as permissions from "../ipc/permissions";
 import * as plugins from "../ipc/plugins";
 import * as downloads from "../ipc/downloads";
+import { log } from "../ipc/log";
 import { NO_PERMISSIONS } from "../plugins/capabilities";
 import { capabilityFingerprint } from "../plugins/external/consent";
 import { domRealm } from "../plugins/external/realmPlugin";
@@ -18,7 +25,116 @@ import * as settings from "./settingsManager";
 
 vi.mock("../ipc/log", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock("./notificationCenter", () => ({ notify: vi.fn() }));
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+it.each(["missing", "wrong source", "injected"])("reserves built-ins before grants (%s)", async (scenario) => {
+  vi.stubEnv("DEV", false);
+  const manifest: PluginManifest = {
+    id: "keepdeck.git", name: "Example", version: "1.0.0", minApiVersion: API_VERSION,
+    category: "deck", capabilities: [], contributes: {},
+  };
+  const fetchBundle = vi.fn(async (path: string) => {
+    if (scenario === "missing") throw new Error("no index");
+    if (path === "/plugins/index.json") return Response.json({ plugins: [
+      { id: manifest.id, dir: "plugins/another" },
+      { id: "keepdeck.files", dir: "plugins/keepdeck.files" },
+    ] });
+    return Response.json(manifest);
+  });
+  vi.stubGlobal("fetch", fetchBundle);
+  vi.spyOn(settings, "initSettings").mockResolvedValue();
+  vi.spyOn(settings, "getSettings").mockReturnValue(DEFAULT_SETTINGS);
+  const write = vi.spyOn(settings, "updateSettings").mockImplementation(() => {});
+  vi.spyOn(agents, "detectBins").mockResolvedValue([]);
+  const grant = vi.spyOn(permissions, "resolvePluginPermissions").mockResolvedValue(NO_PERMISSIONS);
+  const migrate = vi.spyOn(downloads, "adoptPluginDownloads").mockResolvedValue(undefined);
+  const scan = vi.spyOn(plugins, "scanPlugins").mockResolvedValue([
+    { source: "dev", generation: "first", dirName: "renamed", manifestJson: JSON.stringify(manifest) },
+    { source: "archive", generation: "second", dirName: "git", manifestJson: JSON.stringify({ ...manifest, id: "keepdeck.files" }) },
+  ]);
+  const load = vi.fn(async () => ({ activate() {} }));
+  vi.mocked(log.error).mockClear();
+  const manager = createPluginManager(
+    new DownloadManager(tauriDownloadBackend),
+    { lease: vi.fn(), workspace: () => null, claimed: vi.fn() }, commands,
+    scenario === "injected" ? async () => [{ source: "files", manifest: {
+      ...manifest, capabilities: [{ kind: "legacyDownloads", migrations: [{ source: "old", target: "new", stripSingleRoots: true }] }],
+    }, load }] : undefined,
+  );
+  await manager.bootstrapPlugins();
+  await manager.rescanPlugins(manifest.id);
+  if (scenario === "wrong source") {
+    expect(fetchBundle.mock.calls).toEqual([["/plugins/index.json"], ["/plugins/keepdeck.files/manifest.json"]]);
+  }
+  const reserved = expect.arrayContaining([manifest.id, "keepdeck.files"]);
+  expect(scan).toHaveBeenCalledWith(reserved, undefined);
+  expect(scan).toHaveBeenCalledWith(reserved, manifest.id);
+  expect(log.error).toHaveBeenCalledWith("web:plugins", expect.stringContaining("Missing required built-in plugin keepdeck.git"));
+  expect(manager.pluginHost.getInstalled()).toEqual([]);
+  expect(grant).not.toHaveBeenCalled();
+  expect(migrate).not.toHaveBeenCalled();
+  expect(write).not.toHaveBeenCalled();
+  expect(load).not.toHaveBeenCalled();
+});
+
+it.each([undefined, false])("boots required Git with preference %s without rewriting the profile", async (stored) => {
+  const id = "keepdeck.git";
+  const prefs = structuredClone(DEFAULT_SETTINGS);
+  if (stored !== undefined) prefs.plugins.enabled[id] = stored;
+  const before = structuredClone(prefs);
+  vi.spyOn(settings, "initSettings").mockResolvedValue();
+  vi.spyOn(settings, "getSettings").mockReturnValue(prefs);
+  const write = vi.spyOn(settings, "updateSettings").mockImplementation(() => {});
+  vi.spyOn(agents, "detectBins").mockResolvedValue([]);
+  vi.spyOn(plugins, "scanPlugins").mockResolvedValue([]);
+  vi.spyOn(permissions, "resolvePluginPermissions").mockResolvedValue(NO_PERMISSIONS);
+  const activate = vi.fn();
+  const manager = createPluginManager(
+    new DownloadManager(tauriDownloadBackend),
+    { lease: vi.fn(), workspace: () => null, claimed: vi.fn() }, commands,
+    async () => [{
+      source: "git",
+      manifest: { id, name: "Git", version: "1.0.0", minApiVersion: API_VERSION, category: "deck", capabilities: [], contributes: {} },
+      load: async () => ({ activate }),
+    }],
+  );
+  await manager.bootstrapPlugins();
+  expect(manager.pluginHost.getInstalled()).toMatchObject([
+    { manifest: { id }, required: true, source: "builtin", status: { kind: "active" } },
+  ]);
+  expect(activate).toHaveBeenCalledOnce();
+  expect(write).not.toHaveBeenCalled();
+  expect(prefs).toEqual(before);
+});
+
+it("keeps an optional built-in disabled and discards both candidates for a duplicate id", async () => {
+  vi.spyOn(settings, "initSettings").mockResolvedValue();
+  vi.spyOn(settings, "getSettings").mockReturnValue(DEFAULT_SETTINGS);
+  vi.spyOn(agents, "detectBins").mockResolvedValue([]);
+  vi.spyOn(plugins, "scanPlugins").mockResolvedValue([]);
+  const grant = vi.spyOn(permissions, "resolvePluginPermissions").mockResolvedValue(NO_PERMISSIONS);
+  const load = vi.fn(async () => ({ activate() {} }));
+  const manifest: PluginManifest = {
+    id: "keepdeck.files", name: "Files", version: "1.0.0", minApiVersion: API_VERSION,
+    category: "deck", capabilities: [], contributes: {},
+  };
+  const duplicate = { source: "git", manifest: { ...manifest, id: "keepdeck.git" }, load };
+  const manager = createPluginManager(
+    new DownloadManager(tauriDownloadBackend),
+    { lease: vi.fn(), workspace: () => null, claimed: vi.fn() }, commands,
+    async () => [duplicate, { source: "files", manifest, load }, duplicate],
+  );
+  await manager.bootstrapPlugins();
+  expect(manager.pluginHost.getInstalled()).toMatchObject([
+    { manifest: { id: manifest.id }, required: false, source: "builtin", status: { kind: "disabled" } },
+  ]);
+  expect(grant).toHaveBeenCalledExactlyOnceWith(manifest.id, []);
+  expect(load).not.toHaveBeenCalled();
+});
 
 it("quarantines an incompatible package and rechecks consent when a supported build returns", async () => {
   const id = "dev.sample";
@@ -62,7 +178,7 @@ it("quarantines an incompatible package and rechecks consent when a supported bu
     { lease: vi.fn(), workspace: () => null, claimed: vi.fn() }, commands,
     async () => [{
       manifest: {
-        ...manifest, id: "dev.old", category: "cli", minApiVersion: API_VERSION - 1,
+        ...manifest, id: "dev.old", category: "cli", minApiVersion: MIN_COMPATIBLE_API_VERSION - 1,
         contributes: {
           agents: ["owner", "alias"].map((agent) => ({
             id: agent, label: agent, bin: "legacy",
@@ -84,7 +200,7 @@ it("quarantines an incompatible package and rechecks consent when a supported bu
   expect(detect).toHaveBeenCalledExactlyOnceWith([]);
   expect(manager.historyStores().storeId("alias")).toBe("alias");
   expect(grant).toHaveBeenCalledExactlyOnceWith(id, []);
-  next("old", { minApiVersion: API_VERSION - 1 });
+  next("old", { minApiVersion: MIN_COMPATIBLE_API_VERSION - 1 });
   await manager.rescanPlugins();
   expect(status()).toBe("failed");
   expect(close).toHaveBeenCalledOnce();
@@ -111,15 +227,156 @@ it("quarantines an incompatible package and rechecks consent when a supported bu
   close.mockClear();
   scan.mockResolvedValueOnce([current, { ...other, generation: "new" }]);
   await manager.restartPlugin(id);
-  expect(scan).toHaveBeenLastCalledWith(["dev.old"], id);
+  expect(scan).toHaveBeenLastCalledWith(expect.arrayContaining(["dev.old", "keepdeck.git", "keepdeck.files"]), id);
   expect(close).toHaveBeenCalledOnce();
   expect(manager.externalPluginInfo(sibling.id)).toEqual(running);
   scan.mockRejectedValueOnce(new Error("root unavailable"));
   await manager.rescanPlugins();
   expect(close).toHaveBeenCalledOnce();
   expect(uninstall).not.toHaveBeenCalled();
-  await host.deactivate(id);
-  await host.deactivate(sibling.id);
+  scan.mockResolvedValueOnce([]);
+  await manager.rescanPlugins();
+  expect(host.getInstalled().filter((entry) => entry.source === "external")).toEqual([]);
+});
+
+it.each(["fs", "git"] as const)("rechecks live %s grants when the deck changes", async (service) => {
+  const prefs = structuredClone(DEFAULT_SETTINGS);
+  prefs.plugins.enabled["keepdeck.files"] = true;
+  vi.spyOn(settings, "initSettings").mockResolvedValue();
+  vi.spyOn(settings, "getSettings").mockReturnValue(prefs);
+  vi.spyOn(agents, "detectBins").mockResolvedValue([]);
+  vi.spyOn(plugins, "scanPlugins").mockResolvedValue([]);
+  vi.spyOn(permissions, "resolvePluginPermissions").mockResolvedValue(NO_PERMISSIONS);
+
+  let emit: (path: string) => void = () => { throw new Error("no listener"); };
+  const subscribe = async (handler: (path: string) => void) => {
+    emit = handler;
+    return () => {};
+  };
+  const start = vi.fn(async (path: string, roots: string[], everywhere: boolean, join: boolean) => {
+    if (join && !everywhere && !roots.includes(path)) throw new Error("watch_unavailable");
+  });
+  const stop = vi.fn(async () => {});
+  if (service === "fs") {
+    vi.spyOn(fsIpc, "onProjectFsChange").mockImplementation(subscribe);
+    vi.spyOn(fsIpc, "projectFsWatch").mockImplementation(start);
+    vi.spyOn(fsIpc, "projectFsUnwatch").mockImplementation(stop);
+  } else {
+    vi.spyOn(gitIpc, "onProjectGitChange").mockImplementation(subscribe);
+    vi.spyOn(gitIpc, "projectGitWatch").mockImplementation(start);
+    vi.spyOn(gitIpc, "projectGitUnwatch").mockImplementation(stop);
+  }
+
+  const wide = vi.fn<(ctx: PluginContext) => void>();
+  const narrow = vi.fn<(ctx: PluginContext) => void>();
+  const workspace: Workspace = {
+    id: "ws", instance: createWorkspaceInstance(), cwd: "/repo", name: "ws", worktreeBaseDir: null,
+    teams: [{ id: "team", name: "work", location: { kind: "attached", cwd: "/repo/nested" } }],
+    panes: [{ id: "pane", agentType: "claude", team: { teamId: "team", role: "lead", roleId: null } }],
+  };
+  const deck = createDeckStore({ ...initialDeckState, activeId: workspace.id, workspaces: [workspace] });
+  const files = createFileAccess(deck);
+  let decline!: (accepted: boolean) => void;
+  const late = { pluginId: "other", entry: {
+    id: "other", label: "Other", open: () => new Promise<boolean>(resolve => { decline = resolve; }),
+  } };
+  const peek = vi.fn(async () => false);
+  const system = vi.fn(async () => {});
+  const handlers = [late, { pluginId: "files", entry: { id: "peek", label: "Peek", open: peek } }];
+  const chain = createFileOpenManager(() => handlers, system, vi.fn(), files);
+  const manager = createPluginManager(
+    new DownloadManager(tauriDownloadBackend),
+    { lease: vi.fn(), workspace: () => null, claimed: vi.fn() }, commands,
+    async () => (["git", "files"] as const).map((source) => ({
+      source,
+      manifest: {
+        id: "keepdeck." + source, name: source, version: "1.0.0", minApiVersion: API_VERSION,
+        category: "deck", contributes: {},
+        capabilities: [{ kind: service, scope: source === "git" ? "everywhere" : "workspace" }],
+      },
+      load: async () => ({ activate: source === "git" ? wide : narrow }),
+    })),
+    undefined,
+    { capture: files.capture, selected: chain.supersede },
+  );
+  let open = true;
+  const access = { workspaces: () => open ? [workspace] : [], setPluginSlot: vi.fn() };
+  const expectedRoots = ["/repo", "/repo/nested"];
+  manager.wireDeckAccess(access);
+  await manager.bootstrapPlugins();
+  const always = vi.fn();
+  const scoped = vi.fn();
+  if (service === "fs") {
+    const preview = narrow.mock.calls[0][0].services.fs.preview;
+    if (!preview) throw new Error("Missing built-in preview");
+    const path = "/repo/nested/image";
+    const read = vi.spyOn(previewIpc, "projectPreviewOpen").mockResolvedValue({
+      kind: "image", version: "original",
+      file: { path, text: null, truncated: false, size: 12, isBinary: true, readBytes: 12 },
+    });
+    const render = vi.spyOn(previewIpc, "projectPreviewRender").mockImplementation(async () => {
+      const before = deck.getSnapshot();
+      deck.dispatch({ type: "hydrate", state: { ...before, workspaces: [{ ...workspace, panes: [] }] } });
+      await expect(preview(path)).rejects.toBe("denied");
+      deck.dispatch({ type: "hydrate", state: before });
+      return { kind: "image", width: 3, height: 1, src: "late" };
+    });
+    await expect(preview("/repo-neighbor/image")).rejects.toBe("denied");
+    expect(read).not.toHaveBeenCalled();
+    const capture = narrow.mock.calls[0][0].services.fs.previewScope;
+    expect(capture?.(path, { ...workspace, instance: "stale" })).toBeNull();
+    const pending = chain.open({ path: "/repo/older" });
+    const scope = capture?.(path, workspace);
+    expect(scope?.current()).toBe(true);
+    decline(false);
+    expect(await pending).toMatchObject({ via: "superseded" });
+    expect(peek).not.toHaveBeenCalled();
+    expect(system).not.toHaveBeenCalled();
+    const document = await preview(path);
+    const target = { workspace: workspace.id, instance: workspace.instance, team: "team", assignedAt: 0 };
+    expect(read).toHaveBeenCalledWith(path, expect.any(AbortSignal), target);
+    document.file.path = "/repo/other";
+    await expect(document.render("image")).rejects.toBe("denied");
+    expect(scope?.current()).toBe(false);
+    expect(capture?.(path, workspace)?.current()).toBe(true);
+    expect(deck.workspaceRoots().get(workspace.id)?.teams.team.assignedAt).toBe(0);
+    expect(render).toHaveBeenCalledExactlyOnceWith(path, "original", "image", expect.any(AbortSignal), target);
+    await expect(document.render("image")).rejects.toBe("denied");
+    expect(render).toHaveBeenCalledOnce();
+    open = true;
+  }
+  files.dispose();
+  const limited = narrow.mock.calls[0][0].services[service];
+  const owner = wide.mock.calls[0][0].services[service].watch("/repo", always);
+  await owner.ready;
+  const peer = limited.watch("/repo", scoped);
+  await peer.ready;
+  manager.pluginDeckEvents.emitDeckChanged();
+  expect(start.mock.calls).toEqual([["/repo", [], true, false], ["/repo", expectedRoots, false, true]]);
+  emit("/repo");
+  expect(scoped).toHaveBeenCalledOnce();
+
+  open = false;
+  manager.pluginDeckEvents.emitDeckChanged();
+  expect(start).toHaveBeenLastCalledWith("/repo", [], false, true);
+  emit("/repo");
+  await expect(limited.watch("/repo", scoped).ready).rejects.toThrow("watch_unavailable");
+  expect(start.mock.calls.slice(2)).toEqual([["/repo", [], false, true], ["/repo", [], false, true]]);
+  expect(scoped).toHaveBeenCalledOnce();
+  expect(always).toHaveBeenCalledTimes(2);
+  expect(stop).not.toHaveBeenCalled();
+
+  open = true;
+  manager.wireDeckAccess(access);
+  await limited.watch("/repo", scoped).ready;
+  emit("/repo");
+  expect(scoped).toHaveBeenCalledTimes(2);
+  peer.dispose();
+  open = false;
+  manager.wireDeckAccess(access);
+  expect(start).toHaveBeenLastCalledWith("/repo", [], false, true);
+  owner.dispose();
+  await vi.waitFor(() => expect(stop).toHaveBeenCalledExactlyOnceWith("/repo"));
 });
 
 it("validates the workspace lifetime and view registration before submitting a reveal", () => {

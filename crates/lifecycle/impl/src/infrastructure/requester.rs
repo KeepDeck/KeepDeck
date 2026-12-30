@@ -4,13 +4,26 @@
 //! `Effect::Answer`; the handler completes the pending reply by that id. What
 //! the caller heard reaches the webview as `Reply`.
 
-use crate::domain::ids::AskId;
+use crate::domain::ids::{AskId, PermitId};
 use crate::domain::machine::{Event, State};
 use crate::domain::model::{Answer, Reply};
 use keepdeck_fsm_runtime::request::{self, Response};
 
 /// The running machine, for its requests and the events it is told.
 pub type Requester = request::Requester<State, Event, AskId, Answer>;
+
+/// Lives in the blocking worker, so dropping the caller's future cannot
+/// release a checkout while the worker is still writing or cleaning up.
+pub struct Writing<'a> {
+    pub machine: &'a Requester,
+    pub permit: PermitId,
+}
+
+impl Drop for Writing<'_> {
+    fn drop(&mut self) {
+        self.machine.send(Event::WriteEnded { permit: self.permit });
+    }
+}
 
 /// The replies still awaited: the requester registers them, the handler
 /// completes them.

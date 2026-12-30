@@ -32,6 +32,7 @@ export type NotificationSource =
       viewId?: string;
     }
   | { type: "app" }
+  | { type: "review"; workspace: NotificationWorkspace; review: string; publication: string; number: number }
   /** Opens the Statistics dialog, optionally on a named tab — achievement
    * unlocks land on the trophy case, not in Settings — and, for the weekly
    * digest, on the week it reports (its Monday's day ordinal). Typed
@@ -140,6 +141,8 @@ export function bannerCooldownKey(
       // An artifacts event's flapping unit is its workspace — two panes
       // publishing in one workspace are one voice for the cooldown.
       return `artifacts:${source.workspace.id}`;
+    case "review":
+      return "review";
     case "stats":
       return "stats";
     case "app":

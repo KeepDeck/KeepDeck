@@ -155,6 +155,54 @@ it("leaves focus with the main window for previews opened there", async () => {
   expect(focusDockPreview).toHaveBeenCalledTimes(1);
 });
 
+it.each(["pending", "open", "select"])("keeps a temporary tool when the remembered tab arrives (%s)", async phase => {
+  const { views } = createContributionRegistries();
+  const create = () => ({ Component: Tool, update: vi.fn(), dispose: vi.fn() });
+  views.add("p", { id: "files", label: "Files", detachable: true, create });
+  const owner = createPluginViews(views, () => true, vi.fn());
+  const select = vi.fn();
+  const display = vi.fn();
+  function Region() {
+    const popup = useDockWindow("one", false);
+    return <DockRegion
+      tabs={{
+        owner, contributions: views.list(), crashes: [], instance: "one", selectedPaneId: null,
+        snapshot: () => ({ id: "one", instance: "one", name: "One", cwd: "/", panes: [], teams: [] }),
+        onOpenPreview: popup.requestPreview,
+      }}
+      activeTab="p:git" control={{ pinned: true, togglePin: vi.fn() }}
+      onSelectTab={select} onDisplay={display} blocked={false} popup={popup}
+    />;
+  }
+  if (phase !== "open") vi.mocked(window.open).mockImplementationOnce(url => {
+    current = requestId(url);
+    return child;
+  });
+  await act(async () => root.render(<Region />));
+  const original = tool(document);
+  await open();
+  act(() => {
+    views.add("p", { id: "git", label: "Git", detachable: true, create });
+    root.render(<Region />);
+  });
+  const selected = () => document.querySelector('[role=tab][aria-selected="true"]')?.textContent;
+  expect(selected()).toBe("Files");
+  expect(closeDockWindow).not.toHaveBeenCalled();
+  expect(select).not.toHaveBeenCalled();
+  if (phase === "select") {
+    act(() => present(document.querySelector<HTMLButtonElement>('[role=tab][aria-selected="false"]'), "Git").click());
+    expect(closeDockWindow).toHaveBeenCalledWith(current);
+    expect(select).toHaveBeenCalledWith("p:git");
+    expect(selected()).toBe("Git");
+    return;
+  }
+  if (phase === "pending") act(() => receive("ready", current));
+  expect(tool(child.document) === original).toBe(true);
+  expect(closeDockWindow).not.toHaveBeenCalled();
+  act(() => receive("closed", current));
+  expect(selected()).toBe("Git");
+});
+
 it("never delivers the previous window to a closed dock in the next workspace", async () => {
   const { views } = createContributionRegistries();
   const update = vi.fn();

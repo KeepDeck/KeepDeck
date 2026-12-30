@@ -32,6 +32,15 @@ fn path(dir: &Dir) -> &Path {
 }
 
 impl Doors for AppDoors {
+    fn manage_worktree(
+        &self,
+        ticket: &keepdeck_lifecycle_api::worktree::Ticket,
+        recovering: bool,
+        protected: &[Dir],
+    ) -> keepdeck_lifecycle_api::worktree::StepResult {
+        worktree::execute_worktree(&self.locks, ticket, recovering, protected)
+    }
+
     fn probe(&self, repo: &Dir, at: &Dir, branch: &str) -> bool {
         worktree::place_taken(path(repo), path(at), branch)
     }
@@ -44,7 +53,7 @@ impl Doors for AppDoors {
         worktree::find_by_ticket(&self.locks, path(&ticket.repo), path(&ticket.path), &ticket.branch)
     }
 
-    fn read_branches(&self, repo: &Dir, at: &Dir) -> Result<Vec<String>, String> {
+    fn read_branches(&self, repo: &Dir, at: &Dir) -> Result<Vec<(String, String)>, String> {
         worktree::born_branches(&self.locks, path(repo), path(at))
     }
 
@@ -52,7 +61,8 @@ impl Doors for AppDoors {
         match how {
             Clean::Checkout { repo, path: at, discard } => worktree::remove_planned_checkout(&self.locks, path(repo), path(at), *discard),
             Clean::Branch { repo, name } => worktree::remove_planned_branch(&self.locks, path(repo), name),
-            Clean::TagHead { repo, path: at, tag } => worktree::tag_head(path(repo), path(at), tag),
+            Clean::BranchAt { repo, name, observation } => worktree::remove_observed_branch(&self.locks, path(repo), name, observation),
+            Clean::TagHead { repo, path: at, tag } => worktree::tag_head(&self.locks, path(repo), path(at), tag),
             Clean::Disarm { dir } => self.stores.disarm(dir),
             Clean::Stores { workspace } => self.stores.forget(workspace),
             Clean::Retain { workspaces } => self.stores.retain(workspaces),

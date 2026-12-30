@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { callsOf, commandsHeard, useHost } from "../../testing/host/host";
 import { bindOnDisk, quitAfter, retireOnDisk, startDeck, type Deck, type DeckStart } from "../../testing/host/deck";
 import type { StubAgentControl } from "../../testing/host/stubPlugin";
+import { assignmentCommand, assignmentOf, expectAssignment } from "./assignment.test-support";
 
 /**
  * How the page brings an agent up, end to end on the app itself: what it
@@ -278,7 +279,7 @@ describe("how an agent comes up, on the host", () => {
 
   it("starts fresh carrying the agent's own role — at the next number where its number is held — refused where it cannot stand, saying why, and under the role the person picks then", async () => {
     const folder = join(host().work, "service");
-    const { ws, root, lead, impl } = await quitAfter(
+    const { ws, root, lead, impl, leadId, implId } = await quitAfter(
       host(),
       async (d) => {
         const { ws } = await d.agentUp();
@@ -288,7 +289,8 @@ describe("how an agent comes up, on the host", () => {
         const service = await d.teamUp("service", { kind: "existing", cwd: folder });
         const lead = await d.addAgent({ role: "lead", team: service });
         await d.upAndBound(lead);
-        return { ws, root, lead, impl: await d.memberUp(service, "impl-1") };
+        const impl = await d.memberUp(service, "impl-1");
+        return { ws, root, lead, impl, leadId: assignmentOf(d, lead), implId: assignmentOf(d, impl) };
       },
       (onDisk, made) => onDisk.includes(`"id":"${made.impl}"`),
       () => rmSync(folder, { recursive: true, force: true }),
@@ -296,14 +298,23 @@ describe("how an agent comes up, on the host", () => {
     const d = await open();
     await tryMissingFolder(d, lead, folder);
     await tryMissingFolder(d, impl, folder);
+    expect(d.pane(lead).team.assignmentUuid).toBe(leadId);
+    expect(d.pane(impl).team.assignmentUuid).toBe(implId);
+    const expectMove = (pane: string, requestedRole: string | null, landedRole: string, mark: number) => {
+      const assignmentUuid = expectAssignment(d, pane, root, landedRole);
+      expect([leadId, implId]).not.toContain(assignmentUuid);
+      const move = assignmentCommand(commandsHeard(host(), "movePane", mark), pane, requestedRole);
+      expect(move).toMatchObject({ pane, role: requestedRole, to: root, assignmentUuid });
+    };
     // Its own role carried: impl-1 is held on the root's team, so it lands
     // as impl-2 there.
+    const implMark = host().tape.length;
     expect((await d.runtime.orchestrator.startFresh(ws.id, impl)).kind).toBe("accepted");
     await host().until("on the root's team", () => d.pane(impl).team.teamId === root, 15_000);
-    expect(d.pane(impl).team).toEqual({ teamId: root, role: "impl-2", roleId: null });
+    expectMove(impl, null, "impl-2", implMark);
     // A lead cannot join a team that has one: it stays where it is, and its
     // card says why.
-    const own = d.pane(lead).team;
+    const own = { ...d.pane(lead).team };
     const session = d.pane(lead).session?.id;
     expect((await d.runtime.orchestrator.startFresh(ws.id, lead)).kind).toBe("refused");
     expect(view(d).wakeFailed[lead]).toContain('"lead" is taken on that team');
@@ -312,9 +323,11 @@ describe("how an agent comes up, on the host", () => {
     // Its folder is still gone, and its card still says so beside the why.
     expect(view(d).blocked[lead]).toBe(folder);
     // Then under the role the person picks.
+    const leadMark = host().tape.length;
     expect((await d.runtime.orchestrator.startFresh(ws.id, lead, "reviewer-1")).kind).toBe("accepted");
     await host().until("on the root's team, as picked", () => d.pane(lead).team.teamId === root, 15_000);
-    expect(d.pane(lead).team).toEqual({ teamId: root, role: "reviewer-1", roleId: null });
+    expectMove(lead, "reviewer-1", "reviewer-1", leadMark);
+    expect(d.pane(lead).team.assignmentUuid).not.toBe(d.pane(impl).team.assignmentUuid);
   });
 
   it("keeps a restored conversation stopped when its plugin no longer supports Resume", async () => {

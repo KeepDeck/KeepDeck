@@ -539,3 +539,5 @@ function rowContentOf<T>() {
     return <>{render(item, index)}</>;
   });
 }
+
+export { FixedList } from "./FixedList";

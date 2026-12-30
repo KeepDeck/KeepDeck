@@ -1,4 +1,5 @@
-import { useCallback, useRef, type RefObject } from "react";
+import { flushSync } from "react-dom";
+import { useCallback, useLayoutEffect, useRef, type RefObject } from "react";
 import {
   elementScroll,
   observeElementOffset,
@@ -6,6 +7,7 @@ import {
   type VirtualItem,
   type VirtualizerOptions,
 } from "@tanstack/react-virtual";
+import type { LaidRow, Layout } from "./foldMotion";
 import { correctedScroll } from "./rowAnchor";
 import { movedItselfTo, scrolledTo, SPARE_ROWS, type ScrollRun } from "./spareRows";
 import { useRowAnchoring } from "./useRowAnchoring";
@@ -51,10 +53,9 @@ export interface RowWindow {
   /** The measured height of every row — the spacer's height. */
   totalSize: number;
   /** Every row as laid out now — key, start, end, in index order: the
-   * final layout a fold is painted toward. A COPY: the virtualizer keeps
-   * its layout in one buffer it rewrites in place, so a layout kept from
-   * an earlier render must not be a view of it. */
-  readLayout(): { rows: { key: string; start: number; end: number }[]; total: number };
+   * final layout a fold is painted toward. The snapshot is shared until
+   * the rows or their measurements change. */
+  readLayout(): Layout;
   /** While a fold paints the list, a row measured for the first time must
    * not move the scroll: the virtualizer corrects it as if the row stood
    * at its FINAL place above the view, while the fold draws it elsewhere —
@@ -76,8 +77,10 @@ export interface RowWindow {
   /** Scroll the last row's foot to the viewport's foot. */
   revealEnd(): void;
   /** Take the height of every row drawn as it is now. One whose content
-   * changed in this commit is told of only after it, by its observer. */
-  measureDrawn(): void;
+   * changed in this commit is told of only after it, by its observer.
+   * Reset when even the unmounted rows changed (a new wrapping width).
+   * Hold the first visible row across the invalidation. */
+  measureDrawn(reset?: "reset"): void;
   /** The row standing at `offset`, and row `index`, by the heights measured
    * so far — rows that mounted in this very commit included. */
   rowAt(offset: number): VirtualItem | undefined;
@@ -142,6 +145,9 @@ export function useRowWindow<Row>({
     if (scrollRef.current) scrollRun.current = movedItselfTo(scrollRun.current, scrollRef.current.scrollTop);
   }, [scrollRef]);
   const virtualizer = useVirtualizer<HTMLElement, HTMLElement>({
+    // React can receive measurements from refs inside its own commit.
+    // Only the scroll listener below needs to force a synchronous render.
+    useFlushSync: false,
     count: rows.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: (index) => (typeof estimate === "number" ? estimate : estimate(rows[index])),
@@ -152,7 +158,10 @@ export function useRowWindow<Row>({
         scrollRun.current = isScrolling
           ? scrolledTo(scrollRun.current, offset, performance.now(), count > 0 ? instance.getTotalSize() / count : 0)
           : null;
-        heard(offset, isScrolling);
+        // The browser can move the viewport by more than one whole window
+        // per frame. Waiting for the next render would expose a blank pane.
+        if (isScrolling) flushSync(() => heard(offset, true));
+        else heard(offset, false);
       }),
     getItemKey: useCallback((index: number) => keyOf(rows[index]), [rows, keyOf]),
     scrollPaddingStart: covered.current,
@@ -160,6 +169,20 @@ export function useRowWindow<Row>({
       writeScroll(heard, options, instance);
       movedItself();
     },
+  });
+  // At the bottom the old spacer can clamp an upward row's growth.
+  // Complete that one write after the new spacer commits, unless the
+  // reader has already scrolled elsewhere.
+  const pending = useRef<{ from: number; to: number } | null>(null);
+  useLayoutEffect(() => {
+    const list = scrollRef.current;
+    const move = pending.current;
+    pending.current = null;
+    if (list && move && list.scrollTop === move.from) {
+      list.scrollTop = move.to;
+      virtualizer.scrollOffset = list.scrollTop;
+      movedItself();
+    }
   });
   const items = virtualizer.getVirtualItems();
   const lastIndex = items.length > 0 ? items[items.length - 1].index : -1;
@@ -172,7 +195,17 @@ export function useRowWindow<Row>({
     rowVirtualizer: virtualizer,
     holdKey,
     holdWalk,
-    onShift,
+    onShift(by) {
+      onShift?.(by);
+      // Another commit can mount and measure rows before the scroll event.
+      // Count their height corrections from the viewport the anchor just
+      // moved to, even if the browser coalesces the scroll events.
+      const list = scrollRef.current;
+      if (list && virtualizer.scrollOffset !== list.scrollTop) {
+        virtualizer.scrollOffset = list.scrollTop;
+        virtualizer.options.onChange(virtualizer, false);
+      }
+    },
     movedItself,
   });
   const measure = useCallback(
@@ -209,6 +242,7 @@ export function useRowWindow<Row>({
   const revealEnd = () => {
     if (rows.length > 0) virtualizer.scrollToIndex(rows.length - 1, { align: "end" });
   };
+  const snapshot = useRef<{ rows: readonly Row[]; measurements: readonly VirtualItem[]; layout: Layout } | null>(null);
   return {
     items,
     lastIndex,
@@ -218,28 +252,74 @@ export function useRowWindow<Row>({
       virtualizer.shouldAdjustScrollPositionOnItemSizeChange = on ? () => false : undefined;
     },
     readLayout: () => {
+      // Flush pending measurements first. TanStack replaces the cache view
+      // on each rebuild, even if the total height stayed the same. Its
+      // backing buffer is reused, so the fold still needs its own copy.
+      const total = virtualizer.getTotalSize();
       const cache = virtualizer.measurementsCache;
-      const laid: { key: string; start: number; end: number }[] = [];
+      const last = snapshot.current;
+      if (last?.rows === rows && last.measurements === cache && last.layout.total === total) return last.layout;
+      const laid: LaidRow[] = [];
       for (let index = 0; index < rows.length; index++) {
         const item = cache[index];
         // Keys are the consumer's strings (`keyOf`).
         if (item) laid.push({ key: String(item.key), start: item.start, end: item.end });
       }
-      return { rows: laid, total: virtualizer.getTotalSize() };
+      const layout = { rows: laid, total };
+      snapshot.current = { rows, measurements: cache, layout };
+      return layout;
     },
     movedItself,
     measure,
     reveal,
     revealEnd,
-    measureDrawn: () => {
+    measureDrawn: (reset) => {
+      const list = scrollRef.current;
+      if (!list) return;
+      // Read the old geometry once. Calling getTotalSize between writes
+      // would rebuild every following row for each height change.
+      const top = list.scrollTop;
+      const anchor = reset && virtualizer.getVirtualItemForOffset(top);
+      const within = anchor ? top - anchor.start : 0;
+      if (reset) virtualizer.measure();
+      virtualizer.getTotalSize();
+      const changes: [number, number][] = [];
+      let shift = 0;
       for (const { index } of items) {
-        const row = scrollRef.current?.querySelector(`[data-index="${index}"]`);
-        const size = row && Math.round(row.getBoundingClientRect().height);
-        if (!size || size === virtualizer.measurementsCache[index]?.size) continue;
-        // Placed by the heights taken just before it: the scroll makes up for
-        // a row over the view, and by its old place it may not be one.
+        const old = virtualizer.measurementsCache[index];
+        const element = list.querySelector(`[data-index="${index}"]`);
+        const size = element && Math.round(element.getBoundingClientRect().height);
+        if (!old || !size || old.size === size) continue;
+        changes.push([index, size]);
+        if (old.end <= top) shift += size - old.size;
+      }
+      if (!changes.length && !reset) return;
+      // A fold owns the scroll while it runs. Otherwise keep the first
+      // visible row in place with one correction for the entire batch.
+      const held = virtualizer.shouldAdjustScrollPositionOnItemSizeChange;
+      virtualizer.shouldAdjustScrollPositionOnItemSizeChange = () => false;
+      try {
+        for (const [index, size] of changes) virtualizer.resizeItem(index, size);
+      } finally {
+        virtualizer.shouldAdjustScrollPositionOnItemSizeChange = held;
+      }
+      if (anchor) {
         virtualizer.getTotalSize();
-        virtualizer.resizeItem(index, size);
+        const now = virtualizer.measurementsCache[anchor.index];
+        shift = now.start + (within < now.size ? within : 0) - top;
+      }
+      if (!held && shift) {
+        const target = correctedScroll(shift, {
+          scrollTop: top,
+          heard: virtualizer.scrollOffset ?? top,
+          end: list.scrollHeight - list.clientHeight,
+        });
+        list.scrollTop = target;
+        if (target > list.scrollTop + 1) pending.current = { from: list.scrollTop, to: target };
+        // React draws the corrected range before the browser delivers
+        // scroll. Using the old offset here mounts extra rows above it.
+        virtualizer.scrollOffset = pending.current?.to ?? list.scrollTop;
+        movedItself();
       }
     },
     rowAt: (offset) => virtualizer.getVirtualItemForOffset(offset),

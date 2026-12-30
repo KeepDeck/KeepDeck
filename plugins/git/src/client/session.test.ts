@@ -1,0 +1,979 @@
+// @vitest-environment happy-dom
+import { expect, it, vi } from "vitest";
+import type { GitHead, GitIndexResult, GitOperations, GitResult, GitScope, GitSnapshot, VisibleView } from "@keepdeck/plugin-api";
+import { canCommit, canPrepareCommit, createSession, type Session, type SessionState } from "./session";
+
+const panel: VisibleView = {
+  place: "panel", interactive: true, selectedPaneId: null,
+  workspace: {
+    id: "ws", instance: "one", name: "Example", cwd: "/repo", panes: [],
+    teams: [{ id: "review", name: "Review", cwd: "/review" }],
+  },
+};
+const main: GitHead = { kind: "unborn", branch: "main" };
+const ok = <T>(value: T) => ({ ok: true, value } as const);
+const scope = (id: string): GitScope => ({ scope: id, checkoutId: "a".repeat(64), head: main, linked: false, extent: "checkout" });
+const snapshot = (id: string, version: string, head: GitHead = main): GitSnapshot => ({
+  scope: id, version, head, changes: [], submodulesUnchecked: false, repository: null,
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
+}
+
+function fixture() {
+  return {
+    discover: vi.fn<GitOperations["discover"]>().mockResolvedValue(ok(scope("root"))),
+    snapshot: vi.fn<GitOperations["snapshot"]>().mockImplementation(async (id) => ok(snapshot(id, "v1"))),
+    conflict: vi.fn(), applyConflict: vi.fn(), planIntegration: vi.fn(), planBranch: vi.fn(), worktrees: vi.fn(), pickWorktreeParent: vi.fn(), openWorktree: vi.fn(), planWorktree: vi.fn(),
+    remotes: vi.fn(), planRemote: vi.fn(), tag: vi.fn(), planTag: vi.fn(), submodules: vi.fn(), planSubmodule: vi.fn(), stashes: vi.fn(), planStash: vi.fn(), discardPoints: vi.fn(), planDiscard: vi.fn(), exportRecovery: vi.fn(), resetPoints: vi.fn(), planReset: vi.fn(), reflog: vi.fn(), planContact: vi.fn(), inspectContact: vi.fn(), acknowledgePush: vi.fn(), cancelContact: vi.fn(), startPlan: vi.fn<GitOperations["startPlan"]>(),
+    planCommit: vi.fn<GitOperations["planCommit"]>(), publishCommit: vi.fn<GitOperations["publishCommit"]>(),
+    cancelCommit: vi.fn<GitOperations["cancelCommit"]>().mockResolvedValue(undefined),
+    saveResolution: vi.fn(), commit: vi.fn<GitOperations["commit"]>(), commitRequirements: vi.fn<GitOperations["commitRequirements"]>(),
+    waitForChange: vi.fn<GitOperations["waitForChange"]>().mockImplementation(() => new Promise(() => {})),
+    close: vi.fn<GitOperations["close"]>(),
+    graph: vi.fn(), search: vi.fn(), tree: vi.fn(), changes: vi.fn(), file: vi.fn(), fileTrace: vi.fn(), range: vi.fn(), exportPatch: vi.fn(), compareCommit: vi.fn(), review: vi.fn(), reviewAccess: vi.fn(), compareLocal: vi.fn(),
+    changeIndex: vi.fn<GitOperations["changeIndex"]>(),
+  } satisfies GitOperations;
+}
+
+it("blocks navigation during setup and keeps a late partial result with the original folder", async () => {
+  const git = fixture();
+  const reply = deferred<GitResult<"partial">>();
+  const setup = { cwd: "/repo", run: vi.fn(() => reply.promise), close: vi.fn() };
+  git.discover.mockResolvedValueOnce({ ok: false, error: "notCheckout", setup });
+  const session = createSession(git, panel);
+  await until(session, s => !!s.setup);
+  const done = session.setup({ kind: "init" }, new MouseEvent("click"));
+  session.select("review");
+  session.select();
+  expect(git.discover).toHaveBeenCalledOnce();
+  session.update({ place: "hidden" });
+  session.update(panel);
+  await until(session, s => !!s.snapshot);
+  session.select("review");
+  await until(session, s => !!s.snapshot);
+  reply.resolve(ok("partial"));
+  await done;
+  expect(session.getSnapshot().setupStatus).toBeUndefined();
+  expect(session.getSnapshot().recent).toEqual([]);
+  session.select();
+  await until(session, s => !!s.snapshot);
+  expect(session.getSnapshot().recent).toMatchObject([{ command: "initRepository", outcome: "partial" }]);
+  git.discover.mockResolvedValueOnce(ok({ ...scope("replacement"), checkoutId: "b".repeat(64) }));
+  session.invalidate("root", "changed");
+  await until(session, s => s.snapshot?.scope === "replacement");
+  expect(session.getSnapshot().recent).toEqual([]);
+  expect(setup.run).toHaveBeenCalledOnce();
+  session.dispose();
+});
+
+it("binds a setup reply received while hidden only to the first checkout opened in that folder", async () => {
+  const git = fixture();
+  const reply = deferred<GitResult<"partial">>();
+  const setup = { cwd: "/repo", run: vi.fn(() => reply.promise), close: vi.fn() };
+  git.discover.mockResolvedValueOnce({ ok: false, error: "notCheckout", setup });
+  const session = createSession(git, panel);
+  await until(session, s => !!s.setup);
+  const pending = session.setup({ kind: "init" }, new MouseEvent("click"));
+  session.update({ place: "hidden" });
+  reply.resolve(ok("partial"));
+  await pending;
+  expect(session.getSnapshot().setupStatus).toBeUndefined();
+  expect(git.discover).toHaveBeenCalledOnce();
+  session.update(panel);
+  expect(session.getSnapshot().recent).toEqual([]);
+  await until(session, s => !!s.snapshot);
+  expect(session.getSnapshot().recent).toMatchObject([{ command: "initRepository", outcome: "partial" }]);
+  git.discover.mockResolvedValueOnce(ok({ ...scope("replacement"), checkoutId: "b".repeat(64) }));
+  session.invalidate("root", "changed");
+  await until(session, s => s.snapshot?.scope === "replacement");
+  expect(session.getSnapshot().recent).toEqual([]);
+  session.dispose();
+});
+
+it("clears cancellation without showing a late setup result in a replacement checkout at the same path", async () => {
+  const git = fixture();
+  const reply = deferred<GitResult<"partial">>();
+  const setup = { cwd: "/repo", run: vi.fn(() => reply.promise), close: vi.fn() };
+  git.discover.mockResolvedValueOnce({ ok: false, error: "notCheckout", setup });
+  const session = createSession(git, panel);
+  try {
+    await until(session, s => !!s.setup);
+    const pending = session.setup({ kind: "init" }, new MouseEvent("click"));
+    session.update({ place: "hidden" });
+    session.update(panel);
+    await until(session, s => s.snapshot?.scope === "root");
+    const replacement = { ...scope("replacement"), checkoutId: "b".repeat(64) };
+    git.discover.mockResolvedValueOnce(ok(replacement));
+    session.invalidate("root", "changed");
+    await until(session, s => s.snapshot?.scope === replacement.scope);
+    expect(session.getSnapshot()).toMatchObject({ scope: replacement, setupStatus: "cancelling" });
+
+    reply.resolve(ok("partial"));
+    await pending;
+    expect(session.getSnapshot().setupStatus).toBeUndefined();
+    expect(session.getSnapshot()).toMatchObject({ scope: replacement, snapshot: { scope: replacement.scope }, recent: [] });
+  } finally {
+    session.dispose();
+  }
+});
+
+async function until(session: Session, ready: (state: SessionState) => boolean) {
+  if (ready(session.getSnapshot())) return;
+  await new Promise<void>((resolve) => {
+    const unsubscribe = session.subscribe(() => {
+      if (!ready(session.getSnapshot())) return;
+      unsubscribe();
+      resolve();
+    });
+  });
+}
+
+it("publishes a current branch plan once and reconciles a lost reply on reopening", async () => {
+  const git = fixture();
+  const target = "a".repeat(40);
+  const initial: GitSnapshot = {
+    ...snapshot("root", "first", { kind: "detached", oid: target }),
+    repository: { graphVersion: "g", ahead: null, behind: null, refs: [], upstream: null, resolved: [], operation: { kind: "none" } },
+  };
+  const plan = {
+    scope: initial.scope, version: initial.version, token: "once", kind: "branch", head: target,
+    action: { kind: "create", name: "work" }, target, branch: null, reference: null,
+  } as const;
+  git.snapshot.mockResolvedValueOnce(ok(initial));
+  const response = deferred<Awaited<ReturnType<GitOperations["startPlan"]>>>();
+  git.startPlan.mockReturnValueOnce(response.promise);
+  const session = createSession(git, panel);
+  await until(session, s => s.snapshot === initial);
+  const click = new MouseEvent("click");
+  session.startPlan(initial, { ...plan, version: "older" }, click);
+  expect(git.startPlan).not.toHaveBeenCalled();
+  const done = session.startPlan(initial, plan, click);
+  session.startPlan(initial, plan, click);
+  expect(git.startPlan).toHaveBeenCalledExactlyOnceWith("root", "once", click);
+  expect(session.getSnapshot().applying).toBe("create");
+  session.update({ place: "hidden" });
+  git.discover.mockResolvedValueOnce(ok({ ...scope("new"), recovery: {
+    kind: "branch", id: "receipt", at: 1, operation: "create", head: target, target, status: "applied",
+  }, earlierRecovery: {
+    kind: "conflict", id: "previous", at: 1, action: { kind: "continue" }, stopped: false, status: "unknown",
+  } }));
+  session.update(panel);
+  await until(session, s => s.scope?.scope === "new");
+  response.resolve({ ...ok("unknown" as const), receiptId: "receipt" });
+  await done;
+  expect(session.getSnapshot().recent).toMatchObject([
+    { action: "operation", command: "create", outcome: "completed", previousHead: target, receiptId: "receipt" },
+    { action: "operation", command: "continue", outcome: "unknown", receiptId: "previous" },
+  ]);
+  expect(git.startPlan).toHaveBeenCalledOnce();
+  session.dispose();
+});
+
+it.each([
+  ["completed", "main", true], ["unknown", "main", false], ["partial", "main", false], ["completed", "other", false],
+] as const)("moves drafts only for a confirmed current branch rename (%s, %s)", async (outcome, branch, moved) => {
+  const git = fixture();
+  const oid = "a".repeat(40);
+  const initial: GitSnapshot = {
+    ...snapshot("root", "first", { kind: "branch", branch: "main", oid }),
+    repository: { graphVersion: "g", ahead: null, behind: null, refs: [], upstream: null, resolved: [], operation: { kind: "none" } },
+  };
+  const plan = {
+    scope: initial.scope, version: initial.version, token: "rename", kind: "branch", head: oid,
+    action: { kind: "rename", name: "next" }, target: oid, branch: "main", reference: "refs/heads/" + branch,
+  } as const;
+  const after = deferred<GitResult<GitSnapshot>>();
+  git.snapshot.mockResolvedValueOnce(ok(initial)).mockReturnValueOnce(after.promise);
+  git.startPlan.mockResolvedValueOnce(ok(outcome));
+  const session = createSession(git, panel);
+  await until(session, s => s.snapshot === initial);
+  session.setDraft("start");
+  session.setCommitOptions({ amend: false, sign: true });
+  const done = session.startPlan(initial, plan, new MouseEvent("click"));
+  await until(session, s => s.loading);
+  session.setDraft("edited during refresh");
+  after.resolve(ok(snapshot("root", "renamed", { kind: "branch", branch: "next", oid })));
+  await done;
+  expect(session.getSnapshot().draft).toBe(moved ? "edited during refresh" : "");
+  expect(session.getSnapshot().options?.sign).toBe(moved ? true : undefined);
+  git.snapshot.mockResolvedValueOnce(ok({ ...initial, version: "again" }));
+  session.refresh();
+  await until(session, s => s.snapshot?.version === "again");
+  expect(session.getSnapshot().draft).toBe(moved ? "" : "edited during refresh");
+  expect(session.getSnapshot().options?.sign).toBe(moved ? undefined : true);
+  session.dispose();
+});
+
+it("refreshes the reminder after a clear without reporting a successful rebase", async () => {
+  const git = fixture();
+  const head = "b".repeat(40);
+  const initial: GitSnapshot = {
+    ...snapshot("root", "first", { kind: "branch", branch: "main", oid: head }),
+    repository: { graphVersion: "g", ahead: null, behind: null, refs: [], upstream: null, resolved: [],
+      operation: { kind: "rewrite", status: { kind: "recoverable", id: "interrupted" } } },
+  };
+  git.snapshot.mockResolvedValueOnce(ok(initial));
+  git.discover.mockResolvedValueOnce(ok(scope("root"))).mockResolvedValueOnce(ok(scope("reopened")));
+  git.startPlan.mockResolvedValueOnce(ok("completed" as const));
+  const session = createSession(git, panel);
+  await until(session, state => state.snapshot === initial);
+  await session.startPlan(initial, {
+    scope: "root", version: "first", token: "clear", kind: "rebase", relation: "current",
+    head, branch: "main", target: head, reference: null, commits: [], published: false,
+    rewrite: { steps: [], groups: [], acknowledge: "interrupted" },
+  }, new MouseEvent("click"));
+  await until(session, state => state.scope?.scope === "reopened");
+  expect(session.getSnapshot().recent).toMatchObject([
+    { action: "operation", command: "clearRewrite", outcome: "completed", previousHead: undefined },
+  ]);
+  session.dispose();
+});
+
+async function writing() {
+  const git = fixture();
+  const initial: GitSnapshot = {
+    ...snapshot("root", "first"),
+    changes: [{ path: "new", staged: "?", unstaged: "?", detail: { kind: "untracked" } }],
+    repository: { graphVersion: "v", ahead: null, behind: null, refs: [], upstream: null, resolved: [], operation: { kind: "none" } },
+  };
+  git.snapshot.mockResolvedValueOnce(ok(initial));
+  const notice = deferred<GitResult<"changed">>();
+  git.waitForChange.mockReturnValueOnce(notice.promise);
+  const result = deferred<GitResult<GitIndexResult>>();
+  git.changeIndex.mockReturnValueOnce(result.promise);
+  const session = createSession(git, panel);
+  await until(session, s => s.snapshot === initial);
+  const click = new MouseEvent("click");
+  const done = session.changeIndex(initial, "stage", { kind: "files", indices: [0] }, click);
+  const [scope, version, action, selection, native, signal, publishing] = git.changeIndex.mock.calls[0];
+  expect([scope, version, action, selection]).toEqual(["root", "first", "stage", { kind: "files", indices: [0] }]);
+  expect(native).toBe(click);
+  return { git, session, initial, signal, publishing, result, done, notice };
+}
+
+it.each(["cancel", "inactive", "hide", "retarget", "dispose"])("aborts preparation on %s and isolates late replies", async how => {
+  const { session, git, initial, signal, result, done } = await writing();
+  expect(session.getSnapshot().index?.kind).toBe("preparing");
+  await session.changeIndex(initial, "stage", { kind: "files", indices: [0] }, new MouseEvent("click"));
+  expect(git.changeIndex).toHaveBeenCalledOnce();
+  if (how === "cancel") session.cancelIndex();
+  if (how === "inactive") session.update({ ...panel, interactive: false });
+  if (how === "hide") session.update({ place: "hidden" });
+  if (how === "retarget") session.select("review");
+  if (how === "dispose") session.dispose();
+  expect(signal.aborted).toBe(true);
+  result.resolve(how === "hide" ? { ok: false, error: "revoked" } : ok("cancelled"));
+  await done;
+  expect(session.getSnapshot().index).toBeUndefined();
+  if (how === "inactive" || how === "cancel") {
+    expect(session.getSnapshot().recent?.[0].outcome).toBe("cancelled");
+  } else {
+    expect(session.getSnapshot().recent?.length ?? 0).toBe(0);
+  }
+  if (how === "hide") {
+    session.update(panel);
+    expect(session.getSnapshot().recent).toEqual([]);
+    await until(session, s => !!s.snapshot);
+    expect(session.getSnapshot().recent?.[0].outcome).toBe("cancelled");
+  }
+  session.dispose();
+});
+
+it("reports a late publication without reopening a scope revoked by the watcher", async () => {
+  const { session, git, publishing, notice, signal, result, done } = await writing();
+  publishing("plan");
+  notice.resolve({ ok: false, error: "revoked" });
+  await until(session, s => s.failure === "revoked");
+  expect(signal.aborted).toBe(false);
+  result.resolve(ok("applied"));
+  await done;
+  expect(session.getSnapshot().recent?.[0]?.outcome).toBe("applied");
+  expect(session.getSnapshot().scope).toBeUndefined();
+  expect(session.getSnapshot().failure).toBe("revoked");
+  expect(git.discover).toHaveBeenCalledOnce();
+  expect(git.snapshot).toHaveBeenCalledOnce();
+  session.dispose();
+});
+
+it("refreshes on an error and refuses the old row even when the scope is unchanged", async () => {
+  const { session, git, initial, result, done } = await writing();
+  git.snapshot.mockResolvedValueOnce(ok({ ...initial, version: "second" }));
+  result.resolve({ ok: false, error: "stale" });
+  await done;
+  await until(session, s => s.snapshot?.version === "second");
+  expect(session.getSnapshot().recent?.[0]).toMatchObject({ action: "stage", count: 1, outcome: "stale" });
+  await session.changeIndex(initial, "stage", { kind: "files", indices: [0] }, new MouseEvent("click"));
+  expect(git.changeIndex).toHaveBeenCalledOnce();
+  session.dispose();
+});
+
+it("keeps an unknown publication with its checkout and never retries it", async () => {
+  const { session, git, signal, publishing, result, done } = await writing();
+  publishing("plan");
+  session.cancelIndex();
+  session.update({ ...panel, interactive: false });
+  expect(session.getSnapshot().index?.kind).toBe("publishing");
+  git.discover.mockResolvedValueOnce(ok(scope("other")));
+  session.select("review");
+  await until(session, s => s.snapshot?.scope === "other");
+  expect(signal.aborted).toBe(false);
+  result.resolve(ok("unknown"));
+  await done;
+  expect(session.getSnapshot().recent).toEqual([]);
+  expect(git.snapshot.mock.calls).toEqual([["root"], ["other"]]);
+  session.select();
+  await until(session, s => s.snapshot?.scope === "root");
+  expect(session.getSnapshot().recent?.[0].outcome).toBe("unknown");
+  expect(git.changeIndex).toHaveBeenCalledOnce();
+  session.dispose();
+});
+
+it.each(["before", "after", "diverged", "unknown", "applied", "failed"] as const)(
+  "restores a %s receipt once and forgets it on checkout replacement", async status => {
+    const git = fixture();
+    const recovery = { kind: "receipt", id: "plan", at: 123, action: "unstage", lines: true, count: 2, status } as const;
+    git.discover.mockResolvedValue(ok({ ...scope("root"), recovery }));
+    const session = createSession(git, panel);
+    await until(session, s => !!s.snapshot);
+    session.update({ place: "hidden" });
+    session.update(panel);
+    await until(session, s => !!s.snapshot);
+    expect(session.getSnapshot().recent).toMatchObject([{
+      recovered: status, at: 123, action: "unstage", count: 2, unit: "lines",
+      outcome: status === "applied" || status === "failed" ? status : "unknown",
+    }]);
+    git.discover.mockResolvedValueOnce(ok(scope("replacement")));
+    session.invalidate("root", "changed");
+    await until(session, s => s.snapshot?.scope === "replacement");
+    expect(session.getSnapshot().recent).toEqual([]);
+    expect(git.changeIndex).not.toHaveBeenCalled();
+    session.dispose();
+  },
+);
+
+it("rediscovers a lost push dismissal behind a newer index receipt without retrying", async () => {
+  const git = fixture();
+  const earlierRecovery = { kind: "push", id: "push", at: 1, operation: "publishTag", status: "unknown" } as const;
+  const recovery = { kind: "receipt", id: "stage", at: 2, action: "stage", lines: false, count: 1, status: "unknown" } as const;
+  const pendingPushes = [{ id: "push", remote: "origin", at: 1, reference: "refs/tags/v1", before: null, after: "a".repeat(40) }];
+  git.discover.mockResolvedValueOnce(ok({ ...scope("old"), recovery, earlierRecovery, pendingPushes }))
+    .mockResolvedValueOnce(ok({ ...scope("new"), recovery, pendingPushes: [] }));
+  git.acknowledgePush.mockRejectedValueOnce(new Error("reply lost"));
+  const session = createSession(git, panel);
+  await until(session, s => s.snapshot?.scope === "old");
+  expect(session.getSnapshot().recent).toMatchObject([{ receiptId: "stage" }, { receiptId: "push" }]);
+  const current = session.getSnapshot().snapshot;
+  if (!current) throw new Error("Missing snapshot");
+  expect(await session.dismissPush(current, "push", new MouseEvent("click"))).toBe(false);
+  session.refresh();
+  expect(git.discover).toHaveBeenCalledTimes(2);
+  await until(session, s => s.snapshot?.scope === "new");
+  expect(session.getSnapshot().scope?.pendingPushes).toEqual([]);
+  expect(session.getSnapshot().recent).toMatchObject([{ receiptId: "stage" }]);
+  expect(git.acknowledgePush).toHaveBeenCalledOnce();
+  expect(git.startPlan).not.toHaveBeenCalled();
+  session.dispose();
+});
+
+it("rechecks an index lock on refresh without replaying the interrupted write", async () => {
+  const git = fixture();
+  const earlierRecovery = { kind: "commit", id: "request", at: 1, oid: "c".repeat(40),
+    status: "before", index: "same" } as const;
+  const recovery = { kind: "receipt", id: "plan", at: 2, action: "stage", lines: false, count: 1, status: "failed" } as const;
+  git.discover.mockResolvedValueOnce(ok({ ...scope("locked"), recovery, earlierRecovery, indexLocked: true }))
+    .mockResolvedValueOnce(ok({ ...scope("open"), recovery, earlierRecovery }));
+  const session = createSession(git, panel);
+  await until(session, s => s.snapshot?.scope === "locked");
+  expect(session.getSnapshot().recent).toMatchObject([{ recovered: "failed" }, { recovered: "before" }]);
+  session.refresh();
+  await until(session, s => s.snapshot?.scope === "open");
+  expect(session.getSnapshot().scope?.indexLocked).toBeUndefined();
+  expect(git.changeIndex).not.toHaveBeenCalled();
+  expect(git.commit).not.toHaveBeenCalled();
+  session.dispose();
+});
+
+it("retains a confirmed receipt if publication loses its reply after reopening", async () => {
+  const { session, git, publishing, result, done } = await writing();
+  publishing("plan");
+  session.update({ place: "hidden" });
+  git.discover.mockResolvedValueOnce(ok({ ...scope("new"), recovery: {
+    kind: "receipt", id: "plan", at: 123, action: "stage", lines: false, count: 1, status: "applied",
+  } }));
+  session.update(panel);
+  await until(session, s => !!s.snapshot);
+  result.resolve(ok("unknown"));
+  await done;
+  expect(session.getSnapshot().recent).toMatchObject([{ outcome: "applied", at: 123 }]);
+  expect(git.changeIndex).toHaveBeenCalledOnce();
+  session.dispose();
+});
+
+it.each(["snapshot", "waitForChange"] as const)("keeps verified commit evidence on %s failure but not on revocation", async read => {
+  const git = fixture();
+  const recovery = { kind: "commit", id: "request", at: 123, oid: "c".repeat(40), status: "after", index: "changed" } as const;
+  git.discover.mockResolvedValue(ok({ ...scope("root"), recovery }));
+  git[read].mockResolvedValueOnce({ ok: false, error: "unavailable" });
+  const session = createSession(git, panel);
+  await until(session, s => s.failure === "unavailable");
+  expect(session.getSnapshot().recent).toMatchObject([{ recovered: "after", index: "changed" }]);
+  git.snapshot.mockResolvedValueOnce({ ok: false, error: "revoked" });
+  session.refresh();
+  await until(session, s => s.failure === "revoked");
+  expect(session.getSnapshot().recent).toEqual([]);
+  session.dispose();
+});
+
+it.each(["revoked", "replacement", "reply last"] as const)("hides a recovered edit across checkout changes (%s)", async next => {
+  const { session, git, publishing, result, done } = await writing();
+  publishing("plan");
+  session.update({ place: "hidden" });
+  git.discover.mockResolvedValueOnce(ok({ ...scope("new"), recovery: {
+    kind: "receipt", id: "plan", at: 123, action: "stage", lines: false, count: 1, status: "applied",
+  } }));
+  session.update(panel);
+  await until(session, s => !!s.snapshot);
+  if (next !== "reply last") {
+    result.resolve(ok("applied"));
+    await done;
+  }
+  expect(session.getSnapshot().recent).toMatchObject([{ outcome: "applied" }]);
+  session.update({ place: "hidden" });
+  git.discover.mockResolvedValueOnce(next === "revoked" ? { ok: false, error: "revoked" } : ok(scope("other")));
+  session.update(panel);
+  expect(session.getSnapshot().recent).toEqual([]);
+  await until(session, s => !s.loading);
+  if (next === "reply last") {
+    result.resolve(ok("applied"));
+    await done;
+  }
+  expect(session.getSnapshot().recent).toEqual([]);
+  session.dispose();
+});
+
+it("rereads the reopened checkout when an earlier publication finishes", async () => {
+  const { session, git, publishing, signal, result, done } = await writing();
+  publishing("plan");
+  session.update({ place: "hidden" });
+  git.discover.mockResolvedValueOnce(ok(scope("reopened")));
+  session.update(panel);
+  await until(session, s => s.snapshot?.scope === "reopened");
+  expect(signal.aborted).toBe(false);
+  result.resolve(ok("applied"));
+  await done;
+  expect(session.getSnapshot().recent?.[0].outcome).toBe("applied");
+  expect(git.snapshot.mock.calls).toEqual([["root"], ["reopened"], ["reopened"]]);
+  session.dispose();
+});
+
+it("releases a late discovery without starting work or displacing the new workspace", async () => {
+  const git = fixture();
+  const old = deferred<GitResult<GitScope>>();
+  git.discover.mockReturnValueOnce(old.promise).mockResolvedValueOnce(ok(scope("next")));
+  const first = createSession(git, panel);
+  first.update({ place: "hidden" });
+  expect(git.discover.mock.calls[0][2]?.aborted).toBe(true);
+  const workspace = { ...panel.workspace, id: "two", instance: "second" };
+  const second = createSession(git, { ...panel, workspace });
+  old.resolve(ok(scope("old")));
+  await until(second, (s) => !!s.snapshot);
+  expect(git.close.mock.calls).toEqual([["old"]]);
+  expect(git.snapshot.mock.calls).toEqual([["next"]]);
+  expect(git.waitForChange.mock.calls).toEqual([["next"]]);
+  first.dispose();
+  second.dispose();
+  second.dispose();
+  expect(git.close.mock.calls).toEqual([["old"], ["next"]]);
+});
+
+it("cancels the pending selection on a target change and on disposal", () => {
+  const git = fixture();
+  const session = createSession(git, panel);
+  session.select("review");
+  expect(git.discover.mock.calls[0][2]?.aborted).toBe(true);
+  expect(git.discover.mock.calls[1][2]?.aborted).toBe(false);
+  session.dispose();
+  expect(git.discover.mock.calls[1][2]?.aborted).toBe(true);
+});
+
+it("preserves input across window moves and coalesces changes while a manual read is pending", async () => {
+  const git = fixture();
+  const changed = deferred<GitResult<"changed">>();
+  git.waitForChange.mockReturnValueOnce(changed.promise);
+  const session = createSession(git, panel);
+  await until(session, (s) => !!s.snapshot);
+  session.setDraft("message");
+  const pending = deferred<GitResult<GitSnapshot>>();
+  git.snapshot.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(ok(snapshot("root", "latest")));
+  session.refresh();
+  session.update({ ...panel, place: "window", interactive: false });
+  session.update(panel);
+  expect(session.getSnapshot()).toMatchObject({ draft: "message", loading: true });
+  expect(git.discover).toHaveBeenCalledOnce();
+  expect(git.waitForChange).toHaveBeenCalledOnce();
+  changed.resolve(ok("changed"));
+  session.refresh();
+  expect(git.snapshot).toHaveBeenCalledTimes(2);
+  pending.resolve(ok(snapshot("root", "before")));
+  await until(session, (s) => s.snapshot?.version === "latest");
+  expect(git.snapshot).toHaveBeenCalledTimes(3);
+  expect(git.waitForChange).toHaveBeenCalledTimes(2);
+  expect(session.getSnapshot()).toMatchObject({ draft: "message", loading: false });
+  session.dispose();
+});
+
+function staged() {
+  const git = fixture();
+  const file = { mode: 0o100644, oid: "c".repeat(40) };
+  git.snapshot.mockImplementation(async id => ok<GitSnapshot>({
+    ...snapshot(id, "version"),
+    changes: [{ path: "notes", staged: "M", unstaged: ".", detail: {
+      kind: "tracked", sub: "N...", head: file, index: file, worktreeMode: file.mode, movement: null,
+    } }],
+    repository: { graphVersion: "g", ahead: null, behind: null, refs: [], upstream: null, resolved: [], operation: { kind: "none" } },
+  }));
+  return git;
+}
+
+it.each([false, true])("tracks only the applied index plan across Stage and Unstage (same-path replacement %s)", async replaced => {
+  const git = staged();
+  git.commitRequirements.mockResolvedValue(ok({ hooks: false, signing: false }));
+  const base = await git.snapshot("root");
+  if (!base.ok) throw new Error("Missing snapshot");
+  const file = (hex: string) => ({ mode: 0o100644, oid: hex.repeat(40) });
+  const head = file("a");
+  const before = file("b");
+  const after = file("d");
+  const row = (index: typeof head, worktreeMode = head.mode) => ({
+    path: "notes", staged: index === head ? "." : "M", unstaged: "M",
+    detail: { kind: "tracked" as const, sub: "N...", head, index, worktreeMode, movement: null },
+  });
+  const next = (version: string, index: typeof head, mode?: number): GitSnapshot => ({
+    ...base.value, version, changes: [row(index, mode), { ...row(before), path: "other" }],
+  });
+  const initial = next("start", before);
+  const working = next("working", before, 0o100755);
+  const unstaged = next("unstaged", head);
+  const latest = next("staged", replaced ? file("e") : after);
+  git.snapshot.mockResolvedValueOnce(ok(initial)).mockResolvedValueOnce(ok(working))
+    .mockResolvedValueOnce(ok(unstaged)).mockResolvedValueOnce(ok(latest));
+  git.changeIndex.mockImplementation(async (_scope, _version, action, _selection, _click, _signal, publishing) => {
+    publishing("receipt", [action === "unstage" ? { path: "notes", before, after: head } : { path: "notes", before: head, after }]);
+    return ok("applied" as const);
+  });
+  const session = createSession(git, panel);
+  await until(session, state => state.snapshot === initial);
+  session.setDraft("Keep my draft");
+  await until(session, state => canCommit(state));
+  session.refresh();
+  await until(session, state => state.snapshot === working && typeof state.requirements === "object");
+  expect(canCommit(session.getSnapshot())).toBe(true);
+  const selection = { kind: "files" as const, indices: [0] };
+  const click = new MouseEvent("click");
+  await session.changeIndex(working, "unstage", selection, click);
+  await until(session, state => state.snapshot === unstaged);
+  expect(canCommit(session.getSnapshot())).toBe(true);
+  await session.changeIndex(unstaged, "stage", selection, click);
+  await until(session, state => state.snapshot === latest);
+  session.setDraft("Keep my edited draft");
+  expect(canCommit(session.getSnapshot())).toBe(!replaced);
+  if (replaced) {
+    await session.commit(latest, click);
+    await session.commit(working, click, "preview");
+    expect(git.commit).not.toHaveBeenCalled();
+    expect(session.getSnapshot().draft).toBe("Keep my edited draft");
+  }
+  session.dispose();
+});
+
+it("keeps an uncertain commit visible even if the watch fails before the reply", async () => {
+  const git = staged();
+  const result = deferred<GitResult<{ kind: "unknown" }>>();
+  const notice = deferred<GitResult<"changed">>();
+  const allowed = { hooks: false, signing: false };
+  git.waitForChange.mockReturnValueOnce(notice.promise);
+  git.commitRequirements.mockResolvedValue(ok(allowed));
+  git.commit.mockReturnValueOnce(result.promise);
+  const session = createSession(git, panel);
+  await until(session, s => !!s.snapshot);
+  session.setDraft("Keep my draft");
+  await until(session, s => s.requirements === allowed);
+  const initial = session.getSnapshot().snapshot;
+  if (!initial) throw new Error("Missing snapshot");
+  const pending = session.commit(initial, new MouseEvent("click"));
+  notice.resolve({ ok: false, error: "unavailable" });
+  await until(session, s => !!s.failure);
+  result.resolve(ok({ kind: "unknown" }));
+  await pending;
+  expect(session.getSnapshot().recent?.[0]).toMatchObject({ action: "commit", outcome: "unknown" });
+  session.refresh();
+  await until(session, s => !!s.snapshot);
+  expect(session.getSnapshot().draft).toBe("Keep my draft");
+  expect(git.commit).toHaveBeenCalledOnce();
+  session.dispose();
+});
+
+it("reconciles an unconfirmed commit by receipt without trusting an index match or reissuing the write", async () => {
+  const git = staged();
+  const allowed = { hooks: false, signing: false };
+  git.commitRequirements.mockResolvedValue(ok(allowed));
+  git.commit.mockResolvedValueOnce({ ...ok({ kind: "unknown" } as const), receiptId: "attempt" });
+  const session = createSession(git, panel);
+  await until(session, s => !!s.snapshot);
+  session.setDraft("Do not replay");
+  await until(session, s => s.requirements === allowed);
+  const initial = session.getSnapshot().snapshot;
+  if (!initial) throw new Error("Missing snapshot");
+  await session.commit(initial, new MouseEvent("click"));
+  const receipt = { kind: "commit", id: "attempt", at: 123, oid: "c".repeat(40) } as const;
+  git.discover.mockResolvedValueOnce(ok({ ...scope("again"), recovery: {
+    ...receipt, status: "after", index: "changed",
+  } }));
+  session.refresh();
+  await until(session, s => s.snapshot?.scope === "again");
+  expect(session.getSnapshot().recent).toMatchObject([{
+    action: "commit", at: 123, oid: receipt.oid, recovered: "after", index: "changed", outcome: "unknown",
+  }]);
+  expect(session.getSnapshot().draft).toBe("Do not replay");
+  git.discover.mockResolvedValueOnce(ok(scope("different")));
+  session.invalidate("again", "changed");
+  await until(session, s => s.snapshot?.scope === "different");
+  expect(session.getSnapshot().recent).toEqual([]);
+  expect(git.commit).toHaveBeenCalledOnce();
+  session.dispose();
+});
+
+it.each(["replacement", "legacy"])("isolates draft and live Activity at the same path on %s discovery", async mode => {
+  const git = staged();
+  git.commitRequirements.mockResolvedValue(ok({ hooks: false, signing: false }));
+  git.commit.mockResolvedValue(ok({ kind: "unknown" }));
+  const first = scope("root");
+  if (mode === "legacy") delete first.checkoutId;
+  git.discover.mockResolvedValueOnce(ok(first));
+  const session = createSession(git, panel);
+  await until(session, s => !!s.snapshot);
+  session.setDraft("Private notes");
+  await until(session, canCommit);
+  const initial = session.getSnapshot().snapshot;
+  if (!initial) throw new Error("Missing snapshot");
+  await session.commit(initial, new MouseEvent("click"));
+  await until(session, s => !s.loading);
+  session.setCommitOptions({ amend: false, sign: true });
+  expect(session.getSnapshot().recent).toMatchObject([{ action: "commit", outcome: "unknown" }]);
+  session.update({ place: "hidden" });
+  const discovery = deferred<GitResult<GitScope>>();
+  git.discover.mockReturnValueOnce(discovery.promise);
+  session.update({ ...panel, place: "window" });
+  expect(session.getSnapshot()).toMatchObject({ recent: [], draft: "", options: undefined });
+  const next = { ...first, scope: "new" };
+  if (mode === "replacement") next.checkoutId = "b".repeat(64);
+  discovery.resolve(ok(next));
+  await until(session, s => !!s.snapshot);
+  expect(session.getSnapshot()).toMatchObject({ recent: [], draft: "", options: undefined, commitReview: undefined });
+  session.dispose();
+});
+
+it("keeps a late commit reply with its original checkout after replacement in a window", async () => {
+  const git = staged();
+  git.commitRequirements.mockResolvedValue(ok({ hooks: false, signing: false }));
+  const reply = deferred<GitResult<{ kind: "committed"; oid: string }>>();
+  git.commit.mockReturnValueOnce(reply.promise);
+  const session = createSession(git, panel);
+  await until(session, s => !!s.snapshot);
+  session.setDraft("Same text");
+  await until(session, canCommit);
+  const initial = session.getSnapshot().snapshot;
+  if (!initial) throw new Error("Missing snapshot");
+  const pending = session.commit(initial, new MouseEvent("click"));
+  session.update({ place: "hidden" });
+  git.discover.mockResolvedValueOnce(ok({ ...scope("replacement"), checkoutId: "b".repeat(64) }));
+  session.update({ ...panel, place: "window" });
+  await until(session, s => !!s.snapshot);
+  expect(session.getSnapshot()).toMatchObject({ committing: false, draft: "", recent: [] });
+  session.setDraft("Same text");
+  reply.resolve(ok({ kind: "committed", oid: "c".repeat(40) }));
+  await pending;
+  expect(session.getSnapshot()).toMatchObject({ draft: "Same text", recent: [] });
+  expect(git.snapshot).toHaveBeenCalledTimes(2);
+  session.update({ place: "hidden" });
+  session.update(panel);
+  await until(session, s => !!s.snapshot);
+  expect(session.getSnapshot()).toMatchObject({ draft: "", recent: [{ action: "commit", outcome: "applied" }] });
+  session.dispose();
+});
+
+it("lets another checkout work independently while a commit is pending", async () => {
+  const git = staged();
+  const result = deferred<GitResult<{ kind: "committed"; oid: string }>>();
+  const allowed = { hooks: false, signing: false };
+  git.commitRequirements.mockResolvedValue(ok(allowed));
+  git.commit.mockReturnValueOnce(result.promise);
+  const session = createSession(git, panel);
+  await until(session, s => !!s.snapshot);
+  session.setDraft("Root");
+  await until(session, s => s.requirements === allowed);
+  const initial = session.getSnapshot().snapshot;
+  if (!initial) throw new Error("Missing snapshot");
+  const pending = session.commit(initial, new MouseEvent("click"));
+  git.discover.mockResolvedValueOnce(ok(scope("team")));
+  session.select("review");
+  await until(session, s => s.snapshot?.scope === "team");
+  session.setDraft("Team draft");
+  expect(session.getSnapshot()).toMatchObject({ committing: false, draft: "Team draft" });
+  result.resolve(ok({ kind: "committed", oid: "c".repeat(40) }));
+  await pending;
+  expect(session.getSnapshot()).toMatchObject({ draft: "Team draft", recent: [] });
+  session.dispose();
+});
+
+it("does not submit twice or erase another branch's draft on a late commit reply", async () => {
+  const git = staged();
+  const result = deferred<GitResult<{ kind: "committed"; oid: string }>>();
+  const allowed = { hooks: false, signing: false };
+  git.commitRequirements.mockResolvedValue(ok(allowed));
+  git.commit.mockReturnValueOnce(result.promise);
+  const session = createSession(git, panel);
+  await until(session, s => !!s.snapshot);
+  const initial = session.getSnapshot().snapshot;
+  if (!initial) throw new Error("Missing snapshot");
+  const other: GitSnapshot = { ...initial, version: "second", head: { kind: "unborn", branch: "other" } };
+  git.snapshot.mockResolvedValueOnce(ok(other)).mockResolvedValueOnce(ok(initial));
+  session.refresh();
+  await until(session, s => s.snapshot === other);
+  session.setDraft("Other branch");
+  await until(session, s => s.requirements === allowed);
+  session.refresh();
+  await until(session, s => s.snapshot === initial);
+  session.setDraft("First commit");
+  await until(session, s => s.requirements === allowed);
+  const pending = session.commit(initial, new MouseEvent("click"));
+  await session.commit(initial, new MouseEvent("click"));
+  expect(git.commit).toHaveBeenCalledOnce();
+  git.snapshot.mockResolvedValueOnce(ok(other)).mockResolvedValueOnce(ok(other));
+  session.refresh();
+  await until(session, s => s.snapshot === other);
+  result.resolve(ok({ kind: "committed", oid: "c".repeat(40) }));
+  await pending;
+  await until(session, s => !s.loading);
+  expect(session.getSnapshot()).toMatchObject({ draft: "Other branch", snapshot: other, committing: false });
+  session.refresh();
+  await until(session, s => s.snapshot?.version === "version");
+  expect(session.getSnapshot().draft).toBe("");
+  session.dispose();
+});
+
+it("drops a pending hook check on hide and checks the restored draft on the new scope", async () => {
+  const git = staged();
+  const old = deferred<GitResult<{ hooks: boolean; signing: boolean }>>();
+  const fresh = { hooks: false, signing: true };
+  git.commitRequirements.mockReturnValueOnce(old.promise).mockResolvedValueOnce(ok(fresh));
+  const session = createSession(git, panel);
+  await until(session, s => !!s.snapshot);
+  session.setDraft("Prepare notes");
+  expect(session.getSnapshot().requirements).toBe("checking");
+  session.update({ place: "hidden" });
+  expect(session.getSnapshot().requirements).toBeUndefined();
+  git.discover.mockResolvedValueOnce(ok(scope("another")));
+  session.update(panel);
+  await until(session, s => s.requirements === fresh);
+  old.resolve(ok({ hooks: true, signing: false }));
+  await old.promise;
+  await Promise.resolve();
+  expect(git.commitRequirements.mock.calls).toEqual([["root"], ["another"]]);
+  expect(session.getSnapshot()).toMatchObject({ draft: "Prepare notes", requirements: fresh });
+  session.dispose();
+});
+
+it("reopens from fresh facts after hiding and keeps drafts with the selected directory and branch", async () => {
+  const git = fixture();
+  const notice = deferred<GitResult<"changed">>();
+  git.waitForChange.mockReturnValueOnce(notice.promise);
+  const session = createSession(git, panel);
+  await until(session, (s) => !!s.snapshot);
+  session.setDraft("workspace");
+  git.discover.mockResolvedValueOnce(ok(scope("team")));
+  session.select("review");
+  notice.resolve(ok("changed"));
+  await until(session, (s) => s.snapshot?.scope === "team");
+  expect(session.getSnapshot().draft).toBe("");
+  session.setDraft("review draft");
+  session.update({ place: "hidden" });
+  expect(session.getSnapshot()).toMatchObject({ teamId: "review", loading: false });
+  expect(session.getSnapshot().snapshot).toBeUndefined();
+  expect(session.getSnapshot().scope).toBeUndefined();
+  expect(git.close.mock.calls).toEqual([["root"], ["team"]]);
+  session.refresh();
+  session.update({ ...panel, workspace: { ...panel.workspace, teams: [] } });
+  expect(session.getSnapshot().failure).toBe("revoked");
+  const removed = session.getSnapshot();
+  session.select("review");
+  expect(session.getSnapshot()).toBe(removed);
+  expect(git.discover).toHaveBeenCalledTimes(2);
+  git.discover.mockResolvedValueOnce(ok(scope("moved")));
+  session.update({ ...panel, workspace: { ...panel.workspace, teams: [{ ...panel.workspace.teams[0], cwd: "/new" }] } });
+  await until(session, (s) => s.snapshot?.scope === "moved");
+  expect(session.getSnapshot().draft).toBe("");
+  expect(git.discover).toHaveBeenLastCalledWith({ id: "ws", instance: "one" }, "review", expect.any(AbortSignal));
+  git.discover.mockResolvedValueOnce(ok(scope("back")));
+  session.update(panel);
+  await until(session, (s) => s.snapshot?.scope === "back");
+  expect(session.getSnapshot().draft).toBe("review draft");
+  git.snapshot.mockResolvedValueOnce(ok(snapshot("back", "other", { kind: "branch", branch: "other", oid: "a" })));
+  session.refresh();
+  await until(session, (s) => s.snapshot?.version === "other");
+  expect(session.getSnapshot().draft).toBe("");
+  session.select();
+  await until(session, (s) => s.snapshot?.scope === "root");
+  expect(session.getSnapshot().draft).toBe("workspace");
+  session.dispose();
+});
+
+it("stops a lost watch until explicit refresh and ignores a late snapshot after hiding", async () => {
+  const git = fixture();
+  git.waitForChange.mockResolvedValueOnce(ok("lost"));
+  const session = createSession(git, panel);
+  await until(session, (s) => s.watchLost);
+  expect(git.waitForChange).toHaveBeenCalledOnce();
+  const pending = deferred<GitResult<GitSnapshot>>();
+  git.discover.mockResolvedValueOnce(ok(scope("reopened")));
+  git.snapshot.mockReturnValueOnce(pending.promise);
+  session.refresh();
+  await until(session, (s) => s.scope?.scope === "reopened");
+  session.update({ place: "hidden" });
+  pending.resolve(ok(snapshot("reopened", "stale")));
+  git.discover.mockResolvedValueOnce(ok(scope("fresh")));
+  session.update(panel);
+  await until(session, (s) => s.snapshot?.scope === "fresh");
+  expect(git.waitForChange.mock.calls).toEqual([["root"], ["fresh"]]);
+  expect(session.getSnapshot().watchLost).toBe(false);
+  session.dispose();
+});
+
+it("retries a revoked initial discovery only when the same directory is explicitly selected", async () => {
+  const git = fixture();
+  git.discover.mockResolvedValueOnce({ ok: false, error: "revoked" });
+  const session = createSession(git, panel);
+  await until(session, s => s.failure === "revoked");
+  session.update({ ...panel, place: "window" });
+  expect(git.discover).toHaveBeenCalledOnce();
+  expect(git.snapshot).not.toHaveBeenCalled();
+
+  session.select();
+  expect(session.getSnapshot()).toMatchObject({ loading: true, failure: undefined });
+  session.select();
+  await until(session, s => !!s.snapshot);
+  session.select();
+  expect(git.discover).toHaveBeenCalledTimes(2);
+  expect(git.snapshot.mock.calls).toEqual([["root"]]);
+  expect(git.close).not.toHaveBeenCalled();
+  session.dispose();
+});
+
+it("retries a checkout replacement once and never reclaims a revoked scope", async () => {
+  const git = fixture();
+  git.discover.mockResolvedValueOnce(ok(scope("old"))).mockResolvedValueOnce(ok(scope("again")));
+  git.snapshot.mockResolvedValue({ ok: false, error: "changed" });
+  const session = createSession(git, panel);
+  await until(session, (s) => s.failure === "changed");
+  expect(git.close.mock.calls).toEqual([["old"], ["again"]]);
+  git.snapshot.mockResolvedValueOnce(ok(snapshot("root", "manual")));
+  git.waitForChange.mockResolvedValueOnce({ ok: false, error: "revoked" });
+  session.refresh();
+  await until(session, (s) => s.failure === "revoked");
+  expect(git.discover).toHaveBeenCalledTimes(3);
+  expect(session.getSnapshot().scope).toBeUndefined();
+  session.dispose();
+});
+
+it.each([false, true])("drops amend but keeps the draft on an unborn branch (sign %s)", async sign => {
+  const git = staged();
+  git.commitRequirements.mockResolvedValue(ok({ hooks: false, signing: false }));
+  const first = await git.snapshot("root");
+  if (!first.ok) throw new Error("Missing snapshot");
+  git.snapshot.mockResolvedValueOnce(ok<GitSnapshot>({ ...first.value, version: "attached",
+    head: { kind: "branch", branch: "main", oid: "c".repeat(40) } }));
+  const session = createSession(git, panel);
+  await until(session, state => state.snapshot?.version === "attached");
+  session.setDraft("Preserve message");
+  session.setCommitOptions({ amend: true, sign });
+  await until(session, state => typeof state.requirements === "object");
+  session.refresh();
+  await until(session, state => state.snapshot?.head.kind === "unborn" && typeof state.requirements === "object");
+  const state = session.getSnapshot();
+  expect(state.draft).toBe("Preserve message");
+  expect(state.options).toEqual(sign ? { sign: true, amend: false } : undefined);
+  expect(canPrepareCommit(state)).toBe(true);
+  expect(canCommit(state)).toBe(!sign);
+  session.dispose();
+});
+
+it("retries a rejected cancellation only while the same signing request is pending", async () => {
+  const git = staged();
+  git.commitRequirements.mockResolvedValue(ok({ hooks: false, signing: false }));
+  const plan = { token: "approved", version: "version", scope: "root", fingerprint: "key", amend: null, tree: "e".repeat(40) };
+  git.planCommit.mockResolvedValue(ok(plan));
+  const publication = deferred<Awaited<ReturnType<GitOperations["publishCommit"]>>>();
+  git.publishCommit.mockReturnValueOnce(publication.promise);
+  const retry = deferred<void>();
+  git.cancelCommit.mockRejectedValueOnce(new Error("IPC")).mockReturnValueOnce(retry.promise);
+  const session = createSession(git, panel);
+  await until(session, state => !!state.snapshot);
+  session.setDraft("Keep signing");
+  session.setCommitOptions({ amend: false, sign: true });
+  await until(session, state => typeof state.requirements === "object");
+  const current = session.getSnapshot().snapshot;
+  if (!current) throw new Error("Missing snapshot");
+  await session.prepareCommit(current, "ssh-ed25519 " + "A".repeat(68));
+  const done = session.commit(current, new MouseEvent("click"), plan);
+  session.cancelCommit();
+  session.cancelCommit();
+  expect(git.cancelCommit).toHaveBeenCalledOnce();
+  await until(session, state => state.cancellation === "failed");
+  expect(session.getSnapshot()).toMatchObject({ committing: true, draft: "Keep signing" });
+  session.cancelCommit();
+  expect(git.cancelCommit).toHaveBeenCalledTimes(2);
+  expect(git.cancelCommit).toHaveBeenLastCalledWith("root", "approved");
+  publication.resolve(ok({ kind: "committed" as const, oid: "c".repeat(40) }));
+  await done;
+  retry.reject(new Error("Late reply"));
+  await Promise.resolve();
+  expect(session.getSnapshot()).toMatchObject({ committing: false, draft: "", cancellation: undefined });
+  expect(git.publishCommit).toHaveBeenCalledOnce();
+  session.dispose();
+});
+
+it("retires a late signing plan on hide without falling back to an unsigned commit", async () => {
+  const git = staged();
+  git.commitRequirements.mockResolvedValue(ok({ hooks: false, signing: false }));
+  const response = deferred<Awaited<ReturnType<GitOperations["planCommit"]>>>();
+  git.planCommit.mockReturnValueOnce(response.promise);
+  const session = createSession(git, panel);
+  await until(session, state => !!state.snapshot);
+  session.setDraft("Keep signing");
+  session.setCommitOptions({ amend: false, sign: true });
+  await until(session, state => typeof state.requirements === "object");
+  const current = session.getSnapshot().snapshot;
+  if (!current) throw new Error("Missing snapshot");
+  const pending = session.prepareCommit(current, "ssh-ed25519 " + "A".repeat(68));
+  expect(git.planCommit).toHaveBeenCalledOnce();
+  session.update({ place: "hidden" });
+  session.update(panel);
+  await until(session, state => typeof state.requirements === "object");
+  const plan = { token: "late", version: "version", scope: "root", fingerprint: "key", amend: null, tree: "e".repeat(40) };
+  response.resolve(ok(plan));
+  await pending;
+  expect(session.getSnapshot().draft).toBe("Keep signing");
+  expect(session.getSnapshot().commitReview).toBeUndefined();
+  const next = session.getSnapshot().snapshot;
+  if (!next) throw new Error("Missing snapshot");
+  await session.commit(next, new MouseEvent("click"), plan);
+  await session.commit(next, new MouseEvent("click"));
+  expect(git.commit).not.toHaveBeenCalled();
+  expect(git.publishCommit).not.toHaveBeenCalled();
+  session.dispose();
+});

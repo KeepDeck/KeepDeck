@@ -1,4 +1,5 @@
-import { API_VERSION, errorMessage, type KeepDeckPlugin, type PluginManifest } from "@keepdeck/plugin-api";
+import { PLUGIN_WIRE_VERSION } from "./protocol";
+import { errorMessage, type KeepDeckPlugin, type PluginManifest } from "@keepdeck/plugin-api";
 import { buildGuestContext } from "./context";
 
 import { decodeHostMessage } from "./decode";
@@ -72,5 +73,5 @@ export function connectPluginGuest(port: MessagePort, plugin: KeepDeckPlugin): v
 
   // Announced last, so the router above is already attached when the host
   // answers with `init`.
-  port.postMessage({ kind: "ready", apiVersion: API_VERSION });
+  port.postMessage({ kind: "ready", apiVersion: PLUGIN_WIRE_VERSION });
 }

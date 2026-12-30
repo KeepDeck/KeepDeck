@@ -148,36 +148,6 @@ export function mcpServerBodyProblem(body: McpServerBody): McpServerBodyProblem 
   return carriesTwoCredentials(body) ? "two-credentials" : null;
 }
 
-/** A body as it may leave the app through a door that must not carry a
- * credential: a spawned server's environment by NAME only, an endpoint's
- * token as a yes or no. The one statement of which fields are secrets. */
-export type McpServerSummary = { shareConnection: boolean } & (
-  | { transport: "stdio"; command: string; args: string[]; env: string[] }
-  | { transport: "http"; url: string; headers: Record<string, string>; bearerToken: boolean; browserSignIn?: true }
-);
-
-export function mcpServerSummary(body: McpServerBody): McpServerSummary {
-  // Stated either way: a reader must tell a private server from one whose
-  // author never decided, which an absent key could not.
-  const connection = { shareConnection: body.shareConnection === true };
-  return body.transport === "stdio"
-    ? {
-        transport: "stdio",
-        command: body.command,
-        args: body.args,
-        env: Object.keys(body.env),
-        ...connection,
-      }
-    : {
-        transport: "http",
-        url: body.url,
-        headers: body.oauth ? {} : body.headers,
-        ...(body.oauth && { browserSignIn: true as const }),
-        bearerToken: body.bearerToken !== undefined,
-        ...connection,
-      };
-}
-
 /** What a stored file turned out to hold: a body, or the reason it is not one. */
 export type McpServerVerdict =
   | { kind: "ok"; body: McpServerBody }
@@ -256,7 +226,7 @@ export function parseMcpServerFile(content: string): McpServerVerdict {
     return malformed('"transport" must be "stdio" or "http"');
   }
   const unknown = Object.keys(raw).find((key) => !(transport === "http" && key === "oauth") && !KNOWN_KEYS[transport].includes(key));
-  if (unknown !== undefined) return malformed(`unknown field "${unknown}"`);
+  if (unknown !== undefined) return malformed("unknown field");
   if (raw.shareConnection !== undefined && typeof raw.shareConnection !== "boolean") {
     return malformed('"shareConnection" must be a boolean');
   }
@@ -303,6 +273,18 @@ export function parseMcpServerFile(content: string): McpServerVerdict {
     );
   }
   return { kind: "ok", body };
+}
+
+/** The one partial update an agent can express without a server definition. */
+export function sharingPatch(content: string): boolean | undefined {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(content);
+  } catch {
+    return undefined;
+  }
+  return isJsonRecord(raw) && Object.keys(raw).length === 1 && typeof raw.shareConnection === "boolean"
+    ? raw.shareConnection : undefined;
 }
 
 /**

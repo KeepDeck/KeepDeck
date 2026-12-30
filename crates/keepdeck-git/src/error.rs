@@ -3,10 +3,8 @@ use std::time::Duration;
 
 /// An error from a git operation.
 ///
-/// The `Display` of a failed or timed-out command is one frame — `` `git
-/// <args>` failed (<why>): <detail> `` — that the host relays verbatim and
-/// the plugin reads the repository's state out of; keep the frame when the
-/// variants change.
+/// Display includes local diagnostics such as command arguments and stderr.
+/// The project Git bridge sends only a failure code to plugins.
 #[derive(Debug)]
 pub enum GitError {
     /// A caller supplied metadata that violates a public API contract.

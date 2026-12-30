@@ -117,11 +117,11 @@ export type MigrationOutcome =
  *       so is `recentTeams` at the top, the teams that were on screen, by id.
  *  17 — a saved pane is stopped until explicitly started. Suspend is local
  *       to the session. A v16 reader can start a pane with no idle marker.
+ *  18 — Pane.team.assignmentUuid identifies one assignment across launches.
  */
-export const DECK_STATE_VERSION = 17;
-/** Older readers interpret the absence of an idle marker as permission to
- * start the agent. This floor also covers archives and named roles. */
-export const DECK_MIN_READER = 17;
+export const DECK_STATE_VERSION = 18;
+/** A v17 writer rebuilds Pane.team without the assignment identity. */
+export const DECK_MIN_READER = 18;
 
 /**
  * The oldest deck revision this build reads. Every deck written since 0.22.0
@@ -225,6 +225,11 @@ function migrateDeckFromV16toV17(doc: RawDoc): RawDoc {
   return doc;
 }
 
+/** Lifecycle supplies missing identities together after journal recovery. */
+function migrateDeckFromV17toV18(doc: RawDoc): RawDoc {
+  return doc;
+}
+
 /** The ladder, from the oldest revision read: hops below it climbed files
  * this build no longer reads. */
 const DECK_MIGRATIONS: Record<number, Migration> = {
@@ -234,6 +239,7 @@ const DECK_MIGRATIONS: Record<number, Migration> = {
   14: migrateDeckFromV14toV15,
   15: migrateDeckFromV15toV16,
   16: migrateDeckFromV16toV17,
+  17: migrateDeckFromV17toV18,
 };
 
 /**

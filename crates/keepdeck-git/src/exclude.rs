@@ -295,11 +295,17 @@ mod tests {
         let exclude = common.join("info").join("exclude");
         assert_eq!(fs::read_to_string(&exclude).unwrap(), format!("{MANAGED}\n/new/a\n{MANAGED}\n/new/b\n"));
         // Nothing to change: the file is not written at all.
-        use std::os::unix::fs::PermissionsExt;
-        let info = common.join("info");
-        fs::set_permissions(&info, fs::Permissions::from_mode(0o555)).unwrap();
+        #[cfg(unix)]
+        let (info, original) = {
+            use std::os::unix::fs::PermissionsExt;
+            let info = common.join("info");
+            let original = fs::metadata(&info).unwrap().permissions();
+            fs::set_permissions(&info, fs::Permissions::from_mode(0o555)).unwrap();
+            (info, original)
+        };
         let unchanged = update(&common, &["/new/a"], &["/gone"]);
-        fs::set_permissions(&info, fs::Permissions::from_mode(0o755)).unwrap();
+        #[cfg(unix)]
+        fs::set_permissions(info, original).unwrap();
         assert!(!unchanged.unwrap(), "nothing written");
     }
 }

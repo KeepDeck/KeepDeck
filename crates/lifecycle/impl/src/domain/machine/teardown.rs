@@ -84,6 +84,8 @@ pub struct Teardown {
     pub stop_instance: Option<String>,
     #[serde(default)]
     pub assignment: Option<model::Assignment>,
+    #[serde(default)]
+    pub assignment_uuid: Option<String>,
     /// A suspend the machine made of a pane whose wake failed: put back down
     /// as it was, its start's hold kept.
     #[serde(default)]
@@ -113,6 +115,7 @@ impl Teardown {
             restart_target: None,
             stop_instance: None,
             assignment: None,
+            assignment_uuid: None,
             put_back: false,
         }
     }
@@ -146,7 +149,7 @@ impl Teardown {
     /// the membership is the one the additive operations before it left.
     pub fn capture(&mut self, world: &World, workspace: &WorkspaceId) {
         if let Some(row) = world.workspaces.get(workspace) {
-            self.space = Some(row.branch_space().clone());
+            self.space = row.repo.clone();
         }
         match self.kind {
             model::Teardown::CloseWorkspace | model::Teardown::Archive => {
@@ -250,6 +253,9 @@ pub fn abandon(op: &mut Op, by: OpId) {
 /// live session in it, a launch admitted into it and not taken over by
 /// `except`, a creation's ticket or candidate, another operation's deletion.
 pub fn folder_held(state: &State, dir: &Dir, except: Option<OpId>) -> bool {
+    if super::managed::reserved(state, dir) {
+        return true;
+    }
     let leaving: BTreeSet<TeamId> = except
         .and_then(|id| state.ops.get(&id))
         .map(|op| op.scope().teams.into_iter().collect())
@@ -272,7 +278,7 @@ pub fn folder_held(state: &State, dir: &Dir, except: Option<OpId>) -> bool {
     let ops = state.ops.iter().any(|(&id, op)| {
         Some(id) != except && (op.scope().folders.contains(dir) || super::create::holds_folder(op, dir))
     });
-    teams || sessions || launches || ops || state.plantings.values().any(|write| write.dir.as_ref() == Some(dir))
+    teams || sessions || launches || ops || state.writers.values().any(|write| write.dir.as_ref() == Some(dir))
 }
 
 impl Op {
@@ -568,7 +574,7 @@ fn stopped(state: &State, id: OpId) -> bool {
     let sessions = teardown.stopping(state, op).next().is_none();
     let boundary = teardown.boundary.settled(&state.attempts);
     let leases = (teardown.waited.leases || !leases_out(state, op, teardown))
-        && !plantings_out(state, op, teardown, state.plantings.values());
+        && !writes_out(state, op, teardown, state.writers.values());
     let creations = !state.ops.iter().any(|(&other, op)| other != id && super::create::still_creating_for(op, &teardown.teams));
     let joined = teardown.joined.iter().all(|child| joined_done(state, *child));
     let forks = !teardown.ends_forks() || !super::create::fork_alive_over(state, id, &teardown.panes);
@@ -598,14 +604,19 @@ fn joined_done(state: &State, child: OpId) -> bool {
 }
 
 fn leases_out(state: &State, op: &Op, teardown: &Teardown) -> bool {
-    plantings_out(state, op, teardown, state.permits.values())
+    writes_out(state, op, teardown, state.permits.values())
 }
 
-fn plantings_out<'a>(state: &State, op: &Op, teardown: &Teardown, mut permits: impl Iterator<Item = &'a super::Permit>) -> bool {
+fn writes_out<'a>(state: &State, op: &Op, teardown: &Teardown, mut permits: impl Iterator<Item = &'a super::Permit>) -> bool {
     let folders = folders_of(state, op, teardown);
     permits.any(|permit| {
+        // A writer admitted on a sibling checkout may not have acquired
+        // the Git lock yet. Its name change must settle before ReadBranches.
+        let changing_names = !permit.branches.is_empty()
+            && !teardown.consent.folders.is_empty()
+            && super::create::spaces_overlap(permit.space.as_ref(), teardown.space.as_ref());
         permit.owner.is_none()
-            && (permit.dir.as_ref().is_some_and(|dir| folders.contains(dir)) || (teardown.whole_workspace() && permit.workspace == op.workspace))
+            && (changing_names || permit.dir.as_ref().is_some_and(|dir| folders.contains(dir)) || (teardown.whole_workspace() && permit.workspace == op.workspace))
     })
 }
 
@@ -644,7 +655,7 @@ fn after_stop(state: &mut State, id: OpId) {
     let op = state.ops.get_mut(&id).expect("the op");
     if let Some(teardown) = op.teardown() {
         if let Some(assignment) = &teardown.assignment {
-            op.send_once(Cmd::AssignSeat { workspace: op.workspace.clone(), pane: teardown.panes[0], assignment: assignment.clone() });
+            op.send_once(Cmd::AssignSeat { workspace: op.workspace.clone(), pane: teardown.panes[0], assignment: assignment.clone(), assignment_uuid: teardown.assignment_uuid.clone() });
         }
     }
 }
@@ -682,22 +693,23 @@ fn release(state: &mut State, id: OpId) {
     }
 }
 
-pub fn branches_read(state: &mut State, id: OpId, path: Dir, result: Result<Vec<String>, String>, fx: &mut Fx) {
+pub fn branches_read(state: &mut State, id: OpId, path: Dir, result: Result<Vec<(String, String)>, String>, fx: &mut Fx) {
     let Some(teardown) = teardown_mut(state, id) else { return };
     if teardown.phase != TearPhase::Reading || !teardown.reading.remove(&path) {
         return;
     }
     let Some(folder) = teardown.consent.folders.iter().find(|folder| folder.path == path).cloned() else { return };
-    let mut branches = result.unwrap_or_else(|error| {
+    let observed = result.unwrap_or_else(|error| {
         fx.warn(Warning::BranchesUnread { op: id, path: path.clone(), error });
         Vec::new()
     });
+    let mut branches: Vec<_> = observed.iter().map(|(name, _)| name.clone()).collect();
     if let Some(branch) = folder.branch {
         if !branches.contains(&branch) {
             branches.push(branch);
         }
     }
-    teardown.removals.push(Removal { repo: folder.repo, path, branches });
+    teardown.removals.push(Removal { repo: folder.repo, path, branches, observations: observed.into_iter().collect() });
 }
 
 /// The steps of the cleanup, in their order: plantings out, checkouts, then
@@ -718,7 +730,7 @@ fn plan_steps(state: &mut State, id: OpId) {
     }
     for removal in &teardown.removals {
         plan.push(Step::Checkout { path: removal.path.clone() });
-        for name in &removal.branches {
+        for name in removal.branches.iter().filter(|name| removal.observations.contains_key(*name)) {
             plan.push(Step::Branch { repo: removal.repo.clone(), name: name.clone() });
         }
     }
@@ -761,7 +773,7 @@ fn runnable(teardown: &Teardown) -> Vec<Step> {
                 // The checkout this branch came with — not the first one of
                 // its repository: until that one is gone, git keeps the
                 // branch as checked out and its removal is a no-op.
-                let removal = teardown.removals.iter().find(|removal| &removal.repo == repo && removal.branches.contains(name));
+                let removal = teardown.removals.iter().find(|removal| &removal.repo == repo && removal.observations.contains_key(name));
                 !disarming
                     && removal.is_none_or(|removal| {
                         let checkout = Step::Checkout { path: removal.path.clone() };
@@ -859,6 +871,7 @@ fn apply_world(state: &mut State, id: OpId) {
         Rows::RemovePane => {
             for pane in &teardown.panes {
                 state.world.panes.remove(pane);
+                state.assignments.remove(pane);
             }
         }
         Rows::RemoveTeam => {
@@ -867,12 +880,19 @@ fn apply_world(state: &mut State, id: OpId) {
             }
             for pane in &teardown.panes {
                 state.world.panes.remove(pane);
+                state.assignments.remove(pane);
             }
         }
         Rows::RemoveWorkspace => {
             state.world.workspaces.remove(&workspace);
             state.world.teams.retain(|_, team| team.workspace != workspace);
-            state.world.panes.retain(|_, pane| pane.workspace != workspace);
+            state.world.panes.retain(|id, pane| {
+                if pane.workspace != workspace {
+                    return true;
+                }
+                state.assignments.remove(id);
+                false
+            });
         }
         Rows::MarkArchived => {
             if let Some(ws) = state.world.workspaces.get_mut(&workspace) {
@@ -999,7 +1019,10 @@ pub fn work(state: &State, id: OpId, op: &Op, teardown: &Teardown, mut owed: Owe
                         // The close's consent covers every file in it.
                         Clean::Checkout { repo: removal.repo.clone(), path: path.clone(), discard: true }
                     }
-                    Step::Branch { repo, name } => Clean::Branch { repo: repo.clone(), name: name.clone() },
+                    Step::Branch { repo, name } => {
+                        let Some(observation) = teardown.removals.iter().filter(|r| &r.repo == repo).find_map(|r| r.observations.get(name)) else { continue };
+                        Clean::BranchAt { repo: repo.clone(), name: name.clone(), observation: observation.clone() }
+                    }
                     Step::Disarm { dir } => Clean::Disarm { dir: dir.clone() },
                     Step::Stores => Clean::Stores { workspace: op.workspace.clone() },
                     Step::Discard | Step::Tag { .. } => continue,

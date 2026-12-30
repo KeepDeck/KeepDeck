@@ -2,8 +2,10 @@ use std::cell::Cell;
 use std::ffi::OsStr;
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{ChildStderr, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::error::GitError;
@@ -27,8 +29,20 @@ pub fn spawns() -> u64 {
     SPAWNS.with(Cell::get)
 }
 
-fn count_spawn() {
+/// Both buffered commands and the graph stream use the same process
+/// boundary. Start draining stderr before either caller can block on IO.
+pub(crate) fn spawn(
+    mut command: Command,
+    stdin: Stdio,
+) -> Result<(keepdeck_proc::Helper, StderrDrain), GitError> {
     SPAWNS.with(|count| count.set(count.get() + 1));
+    command
+        .stdin(stdin)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = keepdeck_proc::spawn(&mut command).map_err(GitError::Spawn)?;
+    let stderr = StderrDrain::start(child.stderr.take().expect("stderr was piped"));
+    Ok((child, stderr))
 }
 
 /// How long one READ may run. Every read this crate makes answers in
@@ -40,12 +54,7 @@ fn count_spawn() {
 /// ([`run_git_provisioning`]).
 pub const GIT_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// How long, after the child has gone, to wait for the last of its stderr.
-/// Git's children inherit the pipe, and one that outlives git — a filter
-/// script that forked something — keeps it open for as long as it lives;
-/// the drain would wait with it. The answer goes out after this much grace
-/// with whatever stderr has arrived, and the lingering reader thread ends
-/// on its own when the grandchild does.
+/// Outer bound on collecting a failed command's diagnostic after exit.
 const STDERR_GRACE: Duration = Duration::from_millis(500);
 
 /// How long a child gets to end on its own once its output was cut at the
@@ -81,7 +90,7 @@ pub struct CappedBytes {
 }
 
 impl CappedBytes {
-    fn lossy(self) -> Capped {
+    pub(crate) fn lossy(self) -> Capped {
         Capped {
             text: String::from_utf8_lossy(&self.bytes).into_owned(),
             truncated: self.truncated,
@@ -91,10 +100,9 @@ impl CappedBytes {
 
 /// Run `git -C <dir> <args...>` and return its stdout on success.
 ///
-/// This is the single boundary where the crate shells out to the user's `git`;
-/// everything else is pure logic over the strings it returns. Args are
-/// `AsRef<OsStr>` so callers can pass paths losslessly — a `to_string_lossy`
-/// would corrupt a non-UTF-8 path (real on Linux). A non-zero exit becomes
+/// Args are `AsRef<OsStr>` so callers can pass paths losslessly. A
+/// `to_string_lossy` would corrupt a non-UTF-8 path (real on Linux).
+/// A non-zero exit becomes
 /// [`GitError::Command`] carrying the args and stderr; a git that has not
 /// finished within [`GIT_TIMEOUT`] is killed and becomes [`GitError::Timeout`].
 ///
@@ -132,7 +140,7 @@ where
     run(command, shown, None, None).map(|out| out.lossy().text)
 }
 
-/// Run `git -C <dir> <args...>` and return its stdout up to `max_bytes`.
+/// Run `git -C <dir> <args...>` and return its raw stdout up to `max_bytes`.
 ///
 /// The counterpart of [`run_git`] for commands whose output has no natural
 /// bound — a diff of a generated file can run to hundreds of megabytes, and
@@ -141,19 +149,6 @@ where
 /// is passed. Below the cap this behaves exactly like [`run_git`]. Past the
 /// cap, only the exit WE caused is forgiven — a git that failed on its own
 /// after writing more than the cap is still a failure, not a long answer.
-pub(crate) fn run_git_capped<I, S>(
-    dir: &Path,
-    args: I,
-    max_bytes: usize,
-) -> Result<Capped, GitError>
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<OsStr>,
-{
-    run_git_capped_bytes(dir, args, max_bytes).map(CappedBytes::lossy)
-}
-
-/// [`run_git_capped`], answering the bytes undecoded.
 pub(crate) fn run_git_capped_bytes<I, S>(
     dir: &Path,
     args: I,
@@ -167,15 +162,72 @@ where
     run(command, shown, Some(max_bytes), Some(GIT_TIMEOUT))
 }
 
+/// Local-only capped read whose owner can revoke it even while stdout is blocked.
+pub(crate) fn run_git_cancellable<'a>(
+    dir: &Path,
+    args: impl IntoIterator<Item = &'a OsStr>,
+    max_bytes: usize,
+    cancelled: Option<&AtomicBool>,
+) -> Result<CappedBytes, GitError> {
+    let (command, shown) = crate::guard::command_os(dir, args);
+    run_interruptible(
+        command,
+        Stdio::null(),
+        shown,
+        Some(max_bytes),
+        Some(GIT_TIMEOUT),
+        cancelled,
+    )
+}
+
+pub(crate) fn probe_paths(
+    dir: &Path,
+    flags: &[&str],
+    cancelled: Option<&AtomicBool>,
+) -> Result<Vec<u8>, GitError> {
+    let mut args = vec!["rev-parse", "--path-format=absolute"];
+    args.extend_from_slice(flags);
+    let out = run_git_cancellable(dir, args.iter().map(OsStr::new), 64 * 1024, cancelled)?;
+    if out.truncated {
+        return Err(GitError::InvalidInput(
+            "Git directory response exceeded the limit".into(),
+        ));
+    }
+    Ok(out.bytes)
+}
+
 /// `git -C <dir> <args...>` with the crate's PATH, and the args as an error
 /// names them (display-only; the command itself gets the lossless OsStrs).
-fn git_command<I, S>(dir: &Path, args: I) -> (Command, Vec<String>)
+pub(crate) fn git_command<I, S>(dir: &Path, args: I) -> (Command, Vec<String>)
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
     let args: Vec<S> = args.into_iter().collect();
     let mut command = Command::new("git");
+    // A hook can launch the application with repository-local variables.
+    // Discovery, reads and writes must all honor the same explicit -C.
+    for name in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_IMPLICIT_WORK_TREE",
+        "GIT_PREFIX",
+        "GIT_CEILING_DIRECTORIES",
+        "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+        "GIT_CONFIG",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_INDEX_FILE",
+        "GIT_SHALLOW_FILE",
+        "GIT_GRAFT_FILE",
+        "GIT_NO_REPLACE_OBJECTS",
+        "GIT_REPLACE_REF_BASE",
+    ] {
+        command.env_remove(name);
+    }
     command
         .env("PATH", keepdeck_env::augmented_path())
         .arg("-C")
@@ -188,7 +240,43 @@ where
     (command, shown)
 }
 
-/// The one engine under every runner: spawn, stream stdout (under the cap,
+fn run(
+    command: Command,
+    shown: Vec<String>,
+    cap: Option<usize>,
+    timeout: Option<Duration>,
+) -> Result<CappedBytes, GitError> {
+    run_interruptible(command, Stdio::null(), shown, cap, timeout, None)
+}
+
+fn check(cancelled: Option<&AtomicBool>) -> Result<(), GitError> {
+    if cancelled.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+        return Err(GitError::Spawn(std::io::ErrorKind::Interrupted.into()));
+    }
+    Ok(())
+}
+
+// Keep the helper on the waiting thread. A detached pipe reader cannot
+// prevent it from killing and reaping the whole group on cancellation.
+fn until<T>(
+    deadline: Instant,
+    cancelled: Option<&AtomicBool>,
+    mut wait: impl FnMut(Instant) -> Option<T>,
+) -> Option<T> {
+    let Some(flag) = cancelled else {
+        return wait(deadline);
+    };
+    while !flag.load(Ordering::Acquire) {
+        let next = deadline.min(Instant::now() + Duration::from_millis(20));
+        let result = wait(next);
+        if result.is_some() || next == deadline {
+            return result;
+        }
+    }
+    None
+}
+
+/// Buffered commands spawn, stream stdout (under the cap,
 /// when there is one), bound the whole thing by `timeout` (when there is
 /// one), drain stderr on the side, and kill the child — with its process
 /// group — when the cap or the clock says so.
@@ -201,27 +289,83 @@ where
 /// diff driver, a filter, a hook — which a kill of git alone left running,
 /// holding the pipes open; and the app's exit stops it, as it stops a
 /// provisioning run on no clock.
-fn run(
-    mut command: Command,
+pub(crate) fn run_interruptible(
+    command: Command,
+    stdin: Stdio,
     shown: Vec<String>,
     cap: Option<usize>,
     timeout: Option<Duration>,
+    cancelled: Option<&AtomicBool>,
 ) -> Result<CappedBytes, GitError> {
-    count_spawn();
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = keepdeck_proc::spawn(&mut command).map_err(GitError::Spawn)?;
-    let started = Instant::now();
+    capture(
+        command,
+        stdin,
+        shown,
+        cap,
+        timeout,
+        cancelled,
+        Exit::Success,
+    )
+    .map(|out| out.expect("ordinary commands never accept missing results"))
+}
 
-    let mut stderr = child.stderr.take().expect("stderr was piped");
-    let (stderr_tx, stderr_rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stderr.read_to_end(&mut buf);
-        let _ = stderr_tx.send(buf);
-    });
+/// Config and hook lookups use exit 1 with empty stdout for no match.
+/// A partial answer on failure must never be treated as absence.
+#[cfg(unix)]
+pub(crate) fn lookup(
+    command: Command,
+    shown: Vec<String>,
+    cap: usize,
+    cancelled: &AtomicBool,
+    no_match: &str,
+) -> Result<Option<CappedBytes>, GitError> {
+    capture(
+        command,
+        Stdio::null(),
+        shown,
+        Some(cap),
+        Some(GIT_TIMEOUT),
+        Some(cancelled),
+        Exit::Lookup(no_match),
+    )
+}
+
+enum Exit<'a> {
+    Success,
+    Lookup(&'a str),
+    Porcelain(&'a mut bool),
+}
+
+/// A push refusal is reported on stdout with exit 1. Only a complete
+/// porcelain reply can distinguish rejection from a lost acknowledgement.
+#[cfg(unix)]
+pub(crate) fn push_reply(command: Command, cancelled: &AtomicBool) -> Option<(bool, Vec<u8>)> {
+    let mut success = true;
+    let out = capture(
+        command,
+        Stdio::null(),
+        Vec::new(),
+        Some(64 * 1024),
+        Some(GIT_TIMEOUT),
+        Some(cancelled),
+        Exit::Porcelain(&mut success),
+    )
+    .ok()??;
+    (!out.truncated).then_some((success, out.bytes))
+}
+
+fn capture(
+    command: Command,
+    stdin: Stdio,
+    shown: Vec<String>,
+    cap: Option<usize>,
+    timeout: Option<Duration>,
+    cancelled: Option<&AtomicBool>,
+    exit: Exit<'_>,
+) -> Result<Option<CappedBytes>, GitError> {
+    check(cancelled)?;
+    let (mut child, stderr) = spawn(command, stdin)?;
+    let started = Instant::now();
 
     let mut stdout = child.stdout.take().expect("stdout was piped");
     let (stdout_tx, stdout_rx) = mpsc::channel();
@@ -236,18 +380,19 @@ fn run(
     // Stdout ends with the child (or at the cap) — or the clock runs out.
     let deadline = timeout.map(|timeout| started + timeout);
     let streamed = match deadline {
-        Some(deadline) => {
-            match stdout_rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        Some(deadline) => until(deadline, cancelled, |until| {
+            match stdout_rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
                 Ok(streamed) => Some(streamed),
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => Some((Vec::new(), None)),
             }
-        }
+        }),
         None => Some(stdout_rx.recv().unwrap_or((Vec::new(), None))),
     };
     let Some((mut buf, read_error)) = streamed else {
         child.kill_tree();
         let _ = child.wait();
+        check(cancelled)?;
         return Err(GitError::Timeout {
             args: shown,
             after: started.elapsed(),
@@ -280,7 +425,7 @@ fn run(
         deadline
     };
     let exited = match bound {
-        Some(bound) => child.wait_until(bound),
+        Some(bound) => until(bound, cancelled, |until| child.wait_until(until)),
         None => child.wait().ok(),
     };
     let status = match exited {
@@ -288,9 +433,10 @@ fn run(
         None => {
             child.kill_tree();
             let _ = child.wait();
+            check(cancelled)?;
             if truncated {
                 // Ours to forgive: the child was cut off, not failing.
-                return Ok(answer);
+                return Ok(Some(answer));
             }
             return Err(GitError::Timeout {
                 args: shown,
@@ -298,7 +444,9 @@ fn run(
             });
         }
     };
-    let stderr_bytes = stderr_rx.recv_timeout(STDERR_GRACE).unwrap_or_default();
+    // Release our helper's process group before waiting for any diagnostic.
+    drop(child);
+    check(cancelled)?;
     if let Some(error) = read_error {
         return Err(GitError::Spawn(error));
     }
@@ -308,13 +456,29 @@ fn run(
     // still a failure, not a long answer.
     let cut_off = truncated && died_of_broken_pipe(&status);
     if !cut_off && !status.success() {
+        let stderr = stderr.finish_interruptible(cancelled);
+        check(cancelled)?;
+        if status.code() == Some(1) && !answer.truncated {
+            match exit {
+                Exit::Lookup(expected)
+                    if answer.bytes.is_empty() && (stderr.is_empty() || stderr == expected) =>
+                {
+                    return Ok(None)
+                }
+                Exit::Porcelain(success) => {
+                    *success = false;
+                    return Ok(Some(answer));
+                }
+                _ => {}
+            }
+        }
         return Err(GitError::Command {
             args: shown,
             status: status.code(),
-            stderr: stderr_head(&stderr_bytes),
+            stderr,
         });
     }
-    Ok(answer)
+    Ok(Some(answer))
 }
 
 #[cfg(unix)]
@@ -327,6 +491,96 @@ fn died_of_broken_pipe(status: &ExitStatus) -> bool {
 #[cfg(not(unix))]
 fn died_of_broken_pipe(_status: &ExitStatus) -> bool {
     false
+}
+
+/// Start before consuming stdout. A full stderr pipe can stop Git from
+/// writing the next record to stdout.
+pub(crate) struct StderrDrain {
+    owner: Arc<()>,
+    prefix: mpsc::Receiver<Vec<u8>>,
+}
+
+impl StderrDrain {
+    pub(crate) fn start(pipe: ChildStderr) -> Self {
+        Self::drain(pipe, cfg!(unix))
+    }
+
+    fn drain(mut pipe: ChildStderr, can_poll: bool) -> Self {
+        let owner = Arc::new(());
+        let live = Arc::downgrade(&owner);
+        let (tx, prefix) = mpsc::channel();
+        std::thread::spawn(move || {
+            // One extra byte distinguishes an exact fit from a cut.
+            let limit = STDERR_MAX_BYTES + 1;
+            let mut head = Some(Vec::with_capacity(limit));
+            let mut buf = [0; 8192];
+            loop {
+                let finished = live.strong_count() == 0;
+                if finished && head.as_ref().is_none_or(|bytes| bytes.len() == limit) {
+                    break;
+                }
+                // A writer outside the helper group can keep the pipe open
+                // forever. After exit, collect only bytes already available.
+                #[cfg(unix)]
+                if can_poll {
+                    use rustix::event::{poll, PollFd, PollFlags, Timespec};
+                    let mut fds = [PollFd::new(&pipe, PollFlags::IN)];
+                    let timeout = Timespec {
+                        tv_sec: 0,
+                        tv_nsec: if finished { 0 } else { 50_000_000 },
+                    };
+                    match poll(&mut fds, Some(&timeout)) {
+                        Ok(0) if !finished => continue,
+                        Err(rustix::io::Errno::INTR) => continue,
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {}
+                    }
+                }
+                match pipe.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if let Some(bytes) = &mut head {
+                            bytes.extend_from_slice(&buf[..n.min(limit - bytes.len())]);
+                            // A blocking read may never return again. Send the final
+                            // prefix now, then keep draining while the owner lives.
+                            if !can_poll && bytes.len() == limit {
+                                let _ = tx.send(std::mem::take(bytes));
+                                head = None;
+                            }
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                }
+            }
+            drop(pipe);
+            if let Some(bytes) = head {
+                let _ = tx.send(bytes);
+            }
+        });
+        Self { owner, prefix }
+    }
+
+    pub(crate) fn finish(self) -> String {
+        self.finish_interruptible(None)
+    }
+
+    fn finish_interruptible(self, cancelled: Option<&AtomicBool>) -> String {
+        drop(self.owner);
+        let bytes = until(
+            Instant::now() + STDERR_GRACE,
+            cancelled,
+            |deadline| match self
+                .prefix
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            {
+                Ok(bytes) => Some(bytes),
+                Err(RecvTimeoutError::Disconnected) => Some(Vec::new()),
+                Err(RecvTimeoutError::Timeout) => None,
+            },
+        );
+        stderr_head(&bytes.unwrap_or_default())
+    }
 }
 
 /// The head of a failed command's stderr, as the error keeps it: trimmed,
@@ -351,6 +605,21 @@ mod tests {
         let mut command = Command::new("sh");
         command.args(["-c", script]);
         run(command, vec!["sh".into(), "-c".into()], cap, Some(timeout)).map(CappedBytes::lossy)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_lookup_with_empty_output_can_treat_exit_one_as_no_match() {
+        let query = |script| {
+            let mut command = Command::new("sh");
+            command.args(["-c", script]);
+            lookup(command, vec![], 8, &AtomicBool::new(false), "")
+        };
+        assert!(query("exit 1").unwrap().is_none());
+        assert!(query("printf partial; exit 1").is_err());
+        assert!(query("printf failure >&2; exit 1").is_err());
+        assert!(query("exit 2").is_err());
+        assert!(sh("exit 1", Some(8), GIT_TIMEOUT).is_err());
     }
 
     #[test]
@@ -379,6 +648,41 @@ mod tests {
         let out = sh("printf 'a\\nb\\n'", None, GIT_TIMEOUT).unwrap();
         assert_eq!(out.text, "a\nb\n");
         assert!(!out.truncated);
+    }
+
+    #[test]
+    fn cancellation_interrupts_a_blocked_read_and_a_wait_after_eof() {
+        for close in ["", "exec 1>&-;"] {
+            let dir = tempfile::tempdir().unwrap();
+            let ready = dir.path().join("ready");
+            let mut command = Command::new("sh");
+            command
+                .current_dir(dir.path())
+                .args(["-c", &format!("{close} : >ready; exec sleep 30")]);
+            let cancelled = AtomicBool::new(false);
+            let timeout = Duration::from_secs(5);
+            let start = Instant::now();
+            std::thread::scope(|scope| {
+                let reader = scope.spawn(|| {
+                    run_interruptible(
+                        command,
+                        Stdio::null(),
+                        vec![],
+                        Some(8),
+                        Some(timeout),
+                        Some(&cancelled),
+                    )
+                });
+                while !ready.exists() && start.elapsed() < timeout {
+                    std::thread::yield_now();
+                }
+                assert!(ready.exists());
+                cancelled.store(true, Ordering::Release);
+                assert!(matches!(reader.join().unwrap(), Err(GitError::Spawn(e))
+                    if e.kind() == std::io::ErrorKind::Interrupted));
+                assert!(start.elapsed() < timeout);
+            });
+        }
     }
 
     #[test]
@@ -437,6 +741,162 @@ mod tests {
     }
 
     #[test]
+    fn inherited_stderr_keeps_a_short_failure_after_the_leader_exits() {
+        let err = sh(
+            "sleep 30 >/dev/null & echo failure >&2; exit 17",
+            None,
+            GIT_TIMEOUT,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(&err, GitError::Command { status: Some(17), stderr, .. }
+            if stderr == "failure"),
+            "{err:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_open_writer_cannot_hide_a_partial_error() {
+        use std::{io::Write, os::fd::OwnedFd};
+        let (reader, mut writer) = std::io::pipe().unwrap();
+        writer.write_all(b"short\n").unwrap();
+        let drain = StderrDrain::start(ChildStderr::from(OwnedFd::from(reader)));
+        assert_eq!(drain.finish(), "short");
+        assert_eq!(
+            writer.write(b"more").unwrap_err().kind(),
+            std::io::ErrorKind::BrokenPipe
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn releasing_the_owner_stops_a_full_drain_even_with_an_idle_open_writer() {
+        use std::{io::Write, os::fd::OwnedFd};
+        let (reader, mut writer) = std::io::pipe().unwrap();
+        let StderrDrain { owner, prefix } =
+            StderrDrain::start(ChildStderr::from(OwnedFd::from(reader)));
+        // Fill the retained prefix. A running command still needs the sink.
+        writer.write_all(&[0; 65536]).unwrap();
+        drop(owner);
+        assert_eq!(
+            prefix.recv_timeout(STDERR_GRACE).unwrap().len(),
+            STDERR_MAX_BYTES + 1
+        );
+        assert_eq!(
+            writer.write(b"more").unwrap_err().kind(),
+            std::io::ErrorKind::BrokenPipe
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn blocking_drain_delivers_a_full_prefix_before_eof_and_keeps_reading() {
+        use std::io::Write;
+        let (reader, mut writer) = std::io::pipe().unwrap();
+        let pipe = std::os::fd::OwnedFd::from(reader);
+        let drain = StderrDrain::drain(ChildStderr::from(pipe), false);
+        writer.write_all(&[b'x'; STDERR_MAX_BYTES + 1]).unwrap();
+        let prefix = drain.prefix.recv_timeout(STDERR_GRACE).unwrap();
+        assert_eq!(prefix, [b'x'; STDERR_MAX_BYTES + 1]);
+        // A live process can still write more than the pipe capacity. Keep
+        // the writer open until the caller releases ownership.
+        let (tx, rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let result = writer.write_all(&[b'y'; 8192].repeat(256));
+            let _ = tx.send((result, writer));
+        });
+        let (result, writer) = rx.recv_timeout(GIT_TIMEOUT).unwrap();
+        result.unwrap();
+        drop(drain.owner);
+        drop(writer);
+        worker.join().unwrap();
+        assert_eq!(
+            drain.prefix.recv_timeout(STDERR_GRACE),
+            Err(RecvTimeoutError::Disconnected)
+        );
+    }
+
+    #[test]
+    fn inherited_stderr_delivers_the_full_prefix_before_eof() {
+        use std::io::Write;
+
+        // Helper's process-group cleanup is Unix-only. Reap the writer even
+        // if it blocks on stderr before ready or an assertion unwinds.
+        struct Writer(keepdeck_proc::Helper);
+        impl Drop for Writer {
+            fn drop(&mut self) {
+                if !matches!(self.0.try_wait(), Ok(Some(_))) {
+                    self.0.kill_tree();
+                    let _ = self.0.wait();
+                }
+            }
+        }
+
+        const ROLE: &str = "KEEPDECK_TEST_STDERR_ROLE";
+        const READY: &str = "KEEPDECK_TEST_STDERR_READY";
+        const TEST: &str = "cmd::tests::inherited_stderr_delivers_the_full_prefix_before_eof";
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.args(["--exact", TEST, "--nocapture"]);
+        match std::env::var(ROLE).as_deref() {
+            Ok("writer") => {
+                let mut stderr = std::io::stderr().lock();
+                stderr.write_all(&[b'x'; STDERR_MAX_BYTES + 1]).unwrap();
+                // More than the pipe can hold, even after the prefix was sent.
+                for _ in 0..256 {
+                    stderr.write_all(&[b'y'; 8192]).unwrap();
+                }
+                drop(stderr);
+                assert!(command.env(ROLE, "holder").status().unwrap().success());
+                return;
+            }
+            Ok("holder") => {
+                // Retain stderr until finish. Bound this wait independently
+                // in case the writer is killed without its descendants.
+                let ready = PathBuf::from(std::env::var_os(READY).unwrap());
+                fs::File::create_new(&ready).unwrap();
+                let deadline = Instant::now() + GIT_TIMEOUT;
+                while ready.exists() {
+                    assert!(Instant::now() < deadline, "stderr holder stalled");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                return;
+            }
+            _ => {}
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let ready = dir.path().join("ready");
+        command.env(ROLE, "writer").env(READY, &ready);
+        let (child, drain) = spawn(command, Stdio::null()).unwrap();
+        let mut writer = Writer(child);
+        let child = &mut writer.0;
+        let deadline = Instant::now() + GIT_TIMEOUT;
+        while !ready.exists() {
+            assert!(child.try_wait().unwrap().is_none());
+            assert!(Instant::now() < deadline, "stderr writer stalled");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let message = drain.finish();
+        fs::remove_file(ready).unwrap();
+        assert!(child.wait_until(deadline).unwrap().success());
+        assert_eq!(message, format!("{} …", "x".repeat(STDERR_MAX_BYTES)));
+    }
+
+    #[test]
+    fn cancellation_does_not_wait_for_a_stalled_diagnostic() {
+        let (_pending, prefix) = mpsc::channel();
+        let drain = StderrDrain {
+            owner: Arc::new(()),
+            prefix,
+        };
+        let cancelled = AtomicBool::new(true);
+        let start = Instant::now();
+        assert_eq!(drain.finish_interruptible(Some(&cancelled)), "");
+        assert!(start.elapsed() < STDERR_GRACE);
+    }
+
+    #[test]
     fn output_past_the_cap_is_cut_at_a_line_and_the_child_stopped() {
         let started = Instant::now();
         // `yes` writes forever; the cap ends it. In the shell's place, as git
@@ -449,18 +909,53 @@ mod tests {
     }
 
     #[test]
-    fn a_failure_keeps_a_bounded_head_of_stderr() {
-        let script = format!(
-            "head -c {} /dev/zero | tr '\\0' x 1>&2; exit 3",
-            STDERR_MAX_BYTES * 4
+    fn stderr_drain_keeps_only_the_prefix_before_formatting() {
+        let mut command = Command::new("sh");
+        command
+            .args([
+                "-c",
+                "printf 'first' >&2 && exec head -c 4194304 /dev/zero >&2",
+            ])
+            .stderr(Stdio::piped());
+        let mut child = keepdeck_proc::spawn(&mut command).unwrap();
+        let drain = StderrDrain::start(child.stderr.take().unwrap());
+        assert!(child
+            .wait_until(Instant::now() + GIT_TIMEOUT)
+            .unwrap()
+            .success());
+        let raw = drain.prefix.recv_timeout(STDERR_GRACE).unwrap();
+        assert_eq!(raw.len(), STDERR_MAX_BYTES + 1);
+        assert!(
+            raw.capacity() < 4 * 1024 * 1024,
+            "the drain retained the entire allocation"
         );
-        let err = sh(&script, None, GIT_TIMEOUT).unwrap_err();
+        assert!(raw.starts_with(b"first"));
+    }
+
+    #[test]
+    fn a_full_stderr_pipe_never_blocks_stdout_or_the_timeout() {
+        let out = sh(
+            "head -c 4194304 /dev/zero >&2 && printf done",
+            None,
+            GIT_TIMEOUT,
+        )
+        .unwrap();
+        assert_eq!(out.text, "done");
+        let started = Instant::now();
+        let error = sh("exec yes >&2", None, Duration::from_millis(200)).unwrap_err();
+        assert!(matches!(error, GitError::Timeout { .. }));
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_failure_keeps_a_bounded_head_of_stderr() {
+        let script = "head -c 4194304 /dev/zero | tr '\\0' x 1>&2 && exit 3";
+        let err = sh(script, None, GIT_TIMEOUT).unwrap_err();
         let GitError::Command { status, stderr, .. } = err else {
             panic!("expected a command failure, got {err:?}");
         };
         assert_eq!(status, Some(3));
-        assert!(stderr.ends_with(" …"), "cut with a mark: {}", &stderr[stderr.len() - 8..]);
-        assert!(stderr.len() <= STDERR_MAX_BYTES + 4);
+        assert_eq!(stderr, format!("{} …", "x".repeat(STDERR_MAX_BYTES)));
     }
 
     #[test]
@@ -474,7 +969,13 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            matches!(err, GitError::Command { status: Some(7), .. }),
+            matches!(
+                err,
+                GitError::Command {
+                    status: Some(7),
+                    ..
+                }
+            ),
             "{err:?}"
         );
     }

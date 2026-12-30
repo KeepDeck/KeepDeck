@@ -1,0 +1,243 @@
+//! A standalone checkout has no team. Its single journaled Git step is
+//! never repeated on boot.
+use super::{capture, create, finish, snapshot::Reading, Effect, Event, Fx, Kind, Op, State, Warning};
+use crate::domain::{
+    command::Cmd,
+    dir::Dir,
+    ids::{AskId, OpId, WorkspaceId},
+    model::{Answer, Refusal, Site},
+};
+use keepdeck_fsm::Owed;
+use keepdeck_lifecycle_api::worktree::{Action, Failure, Request, Status, StepResult};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Job {
+    pub request: Box<Request>,
+    pub space: Dir,
+    pub recovering: bool,
+    pub rolling_back: bool,
+    // Snapshot once. Changing a published effect would ask the runtime
+    // to start a second worker while the first is still holding the lock.
+    protected: Option<Vec<Dir>>,
+    pub result: Option<StepResult>,
+}
+
+impl Job {
+    pub fn new(request: Box<Request>, space: Dir, recovering: bool) -> Box<Self> {
+        Box::new(Self {
+            request,
+            space,
+            recovering,
+            rolling_back: false,
+            protected: None,
+            result: None,
+        })
+    }
+
+    pub fn destination(&self) -> Option<Dir> {
+        match &self.request.ticket.action {
+            Action::Move { path, .. } => Some(Dir::new(path)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn dispatched(&self) -> bool {
+        self.protected.is_some() && self.result.is_none() && !self.recovering
+    }
+
+    fn covers(&self, path: &Dir) -> bool {
+        Dir::new(&self.request.ticket.path).overlaps(path)
+            || self.destination().is_some_and(|dest| dest.overlaps(path))
+    }
+}
+
+pub(super) fn job(op: &Op) -> Option<&Job> {
+    match &op.kind {
+        Kind::ManageWorktree(job) => Some(job),
+        _ => None,
+    }
+}
+
+pub(super) fn reserved(state: &State, path: &Dir) -> bool {
+    state
+        .ops
+        .values()
+        .filter_map(job)
+        .any(|job| job.covers(path))
+        || state.writers.values().flat_map(|w| w.nested_dirs()).any(|child| child.overlaps(path))
+}
+
+pub(super) fn writing(state: &State, workspace: &WorkspaceId) -> bool {
+    state.ops.values().any(|op| {
+        job(op).is_some_and(|job| {
+            state
+                .world
+                .workspaces
+                .get(workspace)
+                .is_some_and(|ws| ws.branch_space() == &job.space)
+        })
+    })
+}
+
+fn current(state: &State, request: &Request) -> bool {
+    let Some(ws) = state.live_roots().0.get(&request.workspace) else {
+        return false;
+    };
+    let root = match &request.team {
+        Some(id) => ws.teams.get(id),
+        None => Some(&ws.directory),
+    };
+    root.is_some_and(|r| r.generation == request.generation)
+        && state.boot.cleans()
+        && !state.sessions_down
+        && capture::workspace_refusal(&Reading::live(state), &request.workspace).is_none()
+}
+
+// Includes other workspaces and work in flight. The native door checks
+// the same set after resolving filesystem aliases outside the pure machine.
+pub(super) fn protected(state: &State, except: Option<OpId>) -> BTreeSet<Dir> {
+    let mut dirs: BTreeSet<_> = state
+        .world
+        .workspaces
+        .values()
+        .map(|w| w.cwd.clone())
+        .collect();
+    for row in state.world.teams.values() {
+        use crate::domain::world::TeamAt;
+        match &row.at {
+            TeamAt::Attached { cwd, .. } => {
+                dirs.insert(cwd.clone());
+            }
+            TeamAt::Creating { ticket, .. } | TeamAt::Failed { ticket } => {
+                dirs.insert(ticket.path.clone());
+            }
+            TeamAt::Unplaced => {}
+        }
+    }
+    dirs.extend(state.writers.values().flat_map(|w| w.nested_dirs()).cloned());
+    dirs.extend(state.sessions.open().values().filter_map(|s| s.dir.clone()));
+    dirs.extend(state.attempts.values().filter_map(|a| a.dir.clone()));
+    dirs.extend(
+        state
+            .permits
+            .values()
+            .chain(state.writers.values())
+            .filter_map(|w| w.dir.clone()),
+    );
+    for (id, op) in &state.ops {
+        if Some(*id) == except {
+            continue;
+        }
+        dirs.extend(op.scope().folders);
+        if let Some(creation) = create::create_of(op) {
+            if let Site::Existing { cwd } = &creation.site {
+                dirs.insert(cwd.clone());
+            }
+            if let Some((path, _)) = &creation.probing {
+                dirs.insert(path.clone());
+            }
+            if let Some(ticket) = &creation.ticket {
+                dirs.insert(ticket.path.clone());
+            }
+        }
+        if let Some(t) = op.teardown() {
+            dirs.extend(t.removals.iter().map(|r| r.path.clone()));
+        }
+    }
+    dirs
+}
+
+pub(super) fn capture(state: &mut State, ask: AskId, request: Box<Request>, fx: &mut Fx) {
+    if !current(state, &request) {
+        return fx.answer(ask, Answer::refused(Refusal::TargetLeaving));
+    }
+    let workspace = request.workspace.clone();
+    let held = create::held(state, &workspace);
+    if held.reading && request.ticket.branch.is_some() {
+        return fx.answer(ask, Answer::refused(Refusal::Busy));
+    }
+    if request
+        .ticket
+        .branch
+        .as_ref()
+        .is_some_and(|name| held.holds_branch(name))
+    {
+        return fx.answer(ask, Answer::refused(Refusal::LocationHeld));
+    }
+    let space = state.world.workspaces[&workspace].branch_space().clone();
+    let managed = Job::new(request, space, false);
+    if writing(state, &workspace)
+        || state.writers.values().any(|w| create::same_repository(state, &workspace, w.space.as_ref()))
+        || protected(state, None)
+            .iter()
+            .any(|path| managed.covers(path))
+    {
+        return fx.answer(ask, Answer::refused(Refusal::Busy));
+    }
+    let id = state.mint_op();
+    state.ops.insert(
+        id,
+        Op::new(workspace, ask, true, Kind::ManageWorktree(managed)),
+    );
+}
+
+pub(super) fn advance(state: &mut State, id: OpId) {
+    let op = &state.ops[&id];
+    let job = job(op).expect("standalone ticket");
+    // A restart with a pending notice resumes delivery of that observation.
+    // A later filesystem change must not replace the result already recorded.
+    if job.result.is_some() || op.sent.iter().any(|sent| matches!(sent.cmd, Cmd::WorktreeRecovery { .. })) {
+        if op.all_settled(state.saved) {
+            finish(state, id);
+        }
+        return;
+    }
+    if job.protected.is_some() || !super::durable(id, op, state.saved) {
+        return;
+    }
+    let paths = protected(state, Some(id));
+    let stale = !job.recovering
+        && (!current(state, &job.request)
+            || state.world.workspaces[&op.workspace].branch_space() != &job.space
+            || paths.iter().any(|d| job.covers(d)));
+    let Kind::ManageWorktree(job) = &mut state.ops.get_mut(&id).expect("operation").kind else {
+        return;
+    };
+    if stale {
+        job.result = Some(Err(Failure::Stale));
+    } else {
+        job.protected = Some(paths.into_iter().collect());
+    }
+}
+
+pub(super) fn work(id: OpId, job: &Job, owed: Owed<Effect, Event>) -> Owed<Effect, Event> {
+    match &job.protected {
+        Some(dirs) if job.result.is_none() => owed.run(Effect::ManageWorktree {
+            op: id,
+            request: job.request.clone(),
+            recovering: job.recovering,
+            protected: dirs.clone(),
+        }),
+        _ => owed,
+    }
+}
+
+pub(super) fn done(state: &mut State, id: OpId, result: StepResult, fx: &mut Fx) {
+    let Some(op) = state.ops.get_mut(&id) else { return };
+    let Kind::ManageWorktree(job) = &mut op.kind else { return };
+    if job.protected.is_none() || job.result.is_some() {
+        return;
+    }
+    job.result = Some(result);
+    if job.recovering && result != Ok(Status::Completed) {
+        let path = Dir::new(&job.request.ticket.path);
+        fx.warn(Warning::WorktreeRecovery { op: id, path: path.clone(), result });
+        op.send(Cmd::WorktreeRecovery {
+            workspace: op.workspace.clone(),
+            path,
+            partial: result == Ok(Status::Partial),
+        });
+    }
+}

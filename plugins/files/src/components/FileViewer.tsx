@@ -1,103 +1,45 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type Ref,
-} from "react";
-import type { FsFile } from "@keepdeck/plugin-api";
+import { useRef, useState } from "react";
+import { CodeView } from "@keepdeck/ui-kit/CodeView";
 import { Peek } from "@keepdeck/ui-kit/Peek";
-import { langFor, TokenLine, useHighlight } from "@keepdeck/code-kit";
+import { Segmented } from "@keepdeck/ui-kit";
+import { langFor } from "@keepdeck/code-kit";
+import type { PreviewScope } from "../openRequests";
 import { getRuntime } from "../runtime";
 import { baseName } from "../domain/tree";
-import { rowAtViewportTop } from "../domain/anchor";
 import { previewKey } from "../domain/identity";
+import { viewerFor } from "../domain/preview";
 import { CodeIcon, OpenExternalIcon, WrapIcon } from "../icons";
 import { MarkdownView } from "./MarkdownView";
-import { errorMessage } from "@keepdeck/plugin-api";
+import { useDocument } from "./useDocument";
+import { PdfView } from "./PdfView";
+import { Rendered } from "./Rendered";
 
-/**
- * The file preview, inside the shared `Peek` overlay (ui-kit) — the shell
- * (backdrop, header, Esc/backdrop dismissal) is the kit's; this component owns
- * what fills it. Reads through `services.fs` (capped, binary-aware). Text
- * renders line-numbered — syntax-colored when the path maps to a grammar
- * (code-kit; plain first, recolored when tokens land) — soft-wrapped or
- * horizontally scrolled per the wrap toggle. Markdown renders as a document
- * by default, with a header toggle back to the raw line view; binary or
- * oversized files defer to the external app. A stale in-flight read is
- * ignored so a fast reopen never flashes the wrong file.
- */
-export function FileViewer({
-  path,
-  root,
-  onClose,
-}: {
+const modes = [
+  { value: "source", label: "Source" },
+  { value: "html", label: "Preview" },
+] as const;
+
+export function FileViewer({ path, root, serial = 0, scope, onClose }: {
+  scope?: PreviewScope;
   path: string;
   root: string;
+  serial?: number;
   onClose: () => void;
 }) {
-  const [file, setFile] = useState<FsFile | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const opened = useDocument(path, serial, scope);
+  const doc = opened?.document;
+  const file = doc?.file;
   const [wrap, setWrap] = useState(false);
-  const [rawMarkdown, setRawMarkdown] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    setFile(null);
-    setError(null);
-    setLoading(true);
-    // A per-file view choice, not a session preference: the next file opens
-    // in its own default view again.
-    setRawMarkdown(false);
-    const { services, log } = getRuntime();
-    services.fs
-      .readFile(path)
-      .then((result) => {
-        if (cancelled) return;
-        setFile(result);
-        setLoading(false);
-      })
-      .catch((cause: unknown) => {
-        const message = errorMessage(cause);
-        log.warn(`readFile failed for ${path}: ${message}`);
-        if (cancelled) return;
-        setError(message);
-        setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [path]);
-
-  // Wrapping re-lays-out the SAME lines, so the reader's place is a line, not
-  // a pixel offset — keeping the offset would drift them by however much the
-  // long lines above grew or shrank, and shrinking past the end would clamp it
-  // away for good.
+  const [choice, choose] = useState<{ path: string; serial: number; rendered: boolean }>();
+  const viewer = doc && viewerFor(path, doc);
+  const documentMode = choice?.path === path && choice.serial === serial ? choice.rendered : viewer === "markdown";
+  const showRendered = (viewer === "markdown" || viewer === "html") && documentMode;
   const bodyRef = useRef<HTMLDivElement>(null);
-  const codeRef = useRef<HTMLDivElement>(null);
-  // Read in the toggle handler: the last moment the old layout still exists.
-  // Held as "pending" rather than a plain index so the effect below fires only
-  // for a toggle — never on mount, and never on some other change that
-  // happened to land in the same commit carrying a stale anchor.
-  const pendingAnchor = useRef<number | null>(null);
-  const toggleWrap = () => {
-    pendingAnchor.current = readAnchor(codeRef.current, bodyRef.current);
-    setWrap((on) => !on);
+  const headerRef = useRef<HTMLDivElement>(null);
+  const openExternally = () => {
+    if (!scope || scope.current()) void getRuntime().services.opener.openPath(path);
   };
-  useLayoutEffect(() => {
-    const anchor = pendingAnchor.current;
-    if (anchor === null) return;
-    pendingAnchor.current = null;
-    codeRef.current?.children[anchor]?.scrollIntoView({ block: "start" });
-  }, [wrap]);
-
-  const openExternally = () => void getRuntime().services.opener.openPath(path);
-  const hasText = file !== null && !file.isBinary && file.text !== null;
-  const markdown = langFor(path) === "markdown";
-  // The document view has no lines to wrap or number — those controls belong
-  // to the raw view only.
-  const showRendered = markdown && !rawMarkdown;
+  const hasText = file?.text != null;
 
   return (
     <Peek
@@ -108,14 +50,19 @@ export function FileViewer({
       }
       actions={
         <>
-          {hasText && markdown && (
+          {viewer === "html" && (
+            <Segmented<"source" | "html"> size="sm" ariaLabel="HTML view"
+              value={showRendered ? "html" : "source"} options={modes}
+              onChange={mode => choose({ path, serial, rendered: mode === "html" })} />
+          )}
+          {viewer === "markdown" && (
             <button
               type="button"
-              className={`peek__act${rawMarkdown ? " peek__act--on" : ""}`}
-              onClick={() => setRawMarkdown((raw) => !raw)}
-              title={rawMarkdown ? "Show rendered Markdown" : "Show Markdown source"}
+              className={`peek__act${!showRendered ? " peek__act--on" : ""}`}
+              onClick={() => choose({ path, serial, rendered: !showRendered })}
+              title={!showRendered ? "Show rendered Markdown" : "Show Markdown source"}
               aria-label="Toggle Markdown source view"
-              aria-pressed={rawMarkdown}
+              aria-pressed={!showRendered}
             >
               <CodeIcon />
             </button>
@@ -124,7 +71,7 @@ export function FileViewer({
             <button
               type="button"
               className={`peek__act${wrap ? " peek__act--on" : ""}`}
-              onClick={toggleWrap}
+              onClick={() => setWrap((on) => !on)}
               title={wrap ? "Don't wrap lines" : "Wrap lines"}
               aria-label="Toggle line wrapping"
               aria-pressed={wrap}
@@ -146,13 +93,18 @@ export function FileViewer({
       path={breadcrumb(root, path)}
       // One viewer serves every open request, so a second file opened over the
       // first would otherwise inherit its offset.
-      scrollKey={previewKey(path, showRendered)}
+      scrollKey={serial + ":" + previewKey(path, showRendered)}
       bodyRef={bodyRef}
+      headerRef={headerRef}
       onClose={onClose}
     >
-      {loading && <p className="peek__note">Loading…</p>}
-      {error && <p className="peek__note peek__note--bad">{error}</p>}
-      {file && file.isBinary && (
+      {!opened && <p className="peek__note">Loading…</p>}
+      {opened?.error && <p className="peek__note peek__note--bad" role="alert">{opened.error}</p>}
+      {doc && (viewer === "image" || (viewer === "html" && showRendered)) &&
+        <Rendered key={serial + ":" + path} document={doc} mode={viewer}
+          onSource={() => choose({ path, serial, rendered: false })} />}
+      {doc && viewer === "pdf" && <PdfView key={serial + ":" + path} document={doc} />}
+      {file && viewer === "binary" && (
         <div className="files__binary">
           <p className="peek__note">Binary file · {formatBytes(file.size)}</p>
           <button type="button" className="form__create" onClick={openExternally}>
@@ -160,87 +112,13 @@ export function FileViewer({
           </button>
         </div>
       )}
-      {file && !file.isBinary && file.text !== null && showRendered && (
-        <>
-          <MarkdownView text={file.text} />
-          {file.truncated && <TruncatedNote size={file.size} />}
-        </>
-      )}
-      {file && !file.isBinary && file.text !== null && !showRendered && (
-        <TextView
-          text={file.text}
-          path={path}
-          wrap={wrap}
-          truncated={file.truncated}
-          size={file.size}
-          codeRef={codeRef}
-        />
-      )}
+      {file?.text != null && <>
+        {showRendered ? viewer === "markdown" &&
+          <MarkdownView key={file.path} documentPath={file.path} text={file.text} /> :
+          <CodeView text={file.text} lang={langFor(path)} wrap={wrap} scrollRef={bodyRef} controlsRef={headerRef} />}
+        {file.truncated && <TruncatedNote size={file.size} />}
+      </>}
     </Peek>
-  );
-}
-
-/** Monospace text with a sticky line-number gutter. Each line is its own row so
- * the gutter and code stay aligned; long lines soft-wrap or scroll horizontally
- * under the gutter, which stays pinned left. Syntax color arrives progressively
- * (code-kit's useHighlight): the plain text is on screen at once, and the rows
- * recolor when tokenization lands — or never do, for an unknown language or an
- * over-limit file, which is exactly the old plain view. */
-function TextView({
-  text,
-  path,
-  wrap,
-  truncated,
-  size,
-  codeRef,
-}: {
-  text: string;
-  path: string;
-  wrap: boolean;
-  truncated: boolean;
-  size: number;
-  /** Optional handle on the rows' container, so a caller that owns the wrap
-   * toggle can keep the reader's line across it. */
-  codeRef?: Ref<HTMLDivElement>;
-}) {
-  const lines = text.split("\n");
-  const tokens = useHighlight(text, langFor(path));
-  return (
-    <>
-      <div
-        ref={codeRef}
-        className={`files__code${wrap ? " files__code--wrap" : ""}`}
-      >
-        {lines.map((line, index) => (
-          // Lines are positional and never reordered — index is a stable key.
-          <div className="files__coderow" key={index}>
-            <span className="files__lineno kd-inert" aria-hidden>
-              {index + 1}
-            </span>
-            {/* A space keeps an empty line's row height under white-space: pre. */}
-            <span className="files__linetext">
-              {tokens ? <TokenLine tokens={tokens[index]} /> : line || " "}
-            </span>
-          </div>
-        ))}
-      </div>
-      {truncated && <TruncatedNote size={size} />}
-    </>
-  );
-}
-
-/** Read the geometry and let the domain say which row it means. The viewport
- * is the peek's scroll body, handed to us — measuring against whatever happens
- * to be the code block's parent would be a guess about another package's DOM
- * that fails silently the day it stops holding. */
-function readAnchor(
-  code: HTMLDivElement | null,
-  body: HTMLDivElement | null,
-): number {
-  if (!code || !body) return 0;
-  return rowAtViewportTop(
-    [...code.children].map((row) => row.getBoundingClientRect().bottom),
-    body.getBoundingClientRect().top,
   );
 }
 

@@ -254,6 +254,15 @@ export function AttachIcon() {
   );
 }
 
+export function CopyIcon() {
+  return (
+    <svg {...iconProps}>
+      <rect x="8" y="8" width="13" height="13" rx="2" />
+      <path d="M16 5V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h1" />
+    </svg>
+  );
+}
+
 /** Chosen: the check mark before a row of a list several are picked from. */
 export function CheckIcon() {
   return (

@@ -8,8 +8,9 @@ import {
   PARSE_ERROR,
   errorReply,
   resultReply,
+  routableId,
 } from "./jsonrpc";
-import { errorMessage, isJsonRecord } from "@keepdeck/plugin-api";
+import { isJsonRecord } from "@keepdeck/plugin-api";
 
 /**
  * The MCP projection: the command registry, spoken as an MCP server. One
@@ -36,6 +37,12 @@ export interface McpServerIdentity {
  * the page. */
 export interface McpCaller {
   pane: string;
+  /** The admitted PTY. Older events and early discovery have no live grant. */
+  session?: number | null;
+  /** A service adapter attested this line for one pane. */
+  viaService?: boolean;
+  /** Installed only by the page pump for an already parked native call. */
+  admitNative?: (wireName: string, epoch: string) => void;
 }
 
 /** The one refusal the page makes itself: the door admitted the caller, and
@@ -49,14 +56,16 @@ export interface McpRefused {
 }
 
 /** The registry's commands, run as one caller's pane. */
+export type McpOutcome = CommandResult | (() => CommandResult);
+
 export interface McpBound {
-  execute(id: string, args: RawArgs): Promise<CommandResult>;
+  list(): CommandInfo[];
+  execute(id: string, args: RawArgs): Promise<McpOutcome>;
 }
 
 /** What the projection needs from the registry: the list, and the commands
  * as one caller runs them. */
 export interface McpCommandPort {
-  list(): CommandInfo[];
   /** The pane THIS line was admitted for, as the deck holds it now — or why
    * the deck holds it no more. Asked once per request, before anything is
    * answered. */
@@ -81,6 +90,7 @@ function schemaOf(args: ArgSpec[]): Record<string, unknown> {
   }
   return {
     type: "object",
+    additionalProperties: false,
     properties,
     ...(required.length > 0 ? { required } : {}),
   };
@@ -111,6 +121,14 @@ function projectTools(list: CommandInfo[]): {
 }
 
 
+/** A guarded result or a caller-specific list is read synchronously at
+ * the transport handoff, after all promise continuations have run. */
+export type McpReply = string | null | (() => string);
+
+export function readMcpReply(reply: McpReply): string | null {
+  return typeof reply === "function" ? reply() : reply;
+}
+
 /**
  * Answer one MCP line. `null` means "no reply" — notifications never get
  * one. Unparseable input is treated as a failed REQUEST (parse-error reply,
@@ -124,7 +142,7 @@ export async function handleMcpLine(
   /** The pane this line was admitted for — handed to the port's `bind`,
    * because resolving a pane is not this projection's business. */
   caller: McpCaller,
-): Promise<string | null> {
+): Promise<McpReply> {
   let message: unknown;
   try {
     message = JSON.parse(line);
@@ -146,6 +164,7 @@ export async function handleMcpLine(
   // Notifications (no id) are consumed, never answered — replying would
   // violate JSON-RPC and confuse the client's framing.
   if (!hasId) return null;
+  if (routableId(message.id) === null) return errorReply(line, INVALID_REQUEST, "invalid request id");
 
   // Who asks is settled before anything is answered: a pane that left the
   // deck while the request crossed is refused as the socket door refuses,
@@ -174,14 +193,14 @@ export async function handleMcpLine(
       return resultReply(line, {});
 
     case "tools/list":
-      return resultReply(line, { tools: projectTools(port.list()).tools });
+      return () => resultReply(line, { tools: projectTools(bound.list()).tools });
 
     case "tools/call": {
       const name = params.name;
       if (typeof name !== "string") {
         return errorReply(line, INVALID_PARAMS, "tools/call names no tool");
       }
-      const listed = port.list();
+      const listed = bound.list();
       const command = projectTools(listed).byName.get(name);
       if (!command) {
         // Called by name, a plugin's command is refused as such: it was
@@ -191,7 +210,7 @@ export async function handleMcpLine(
           line,
           INVALID_PARAMS,
           plugin === undefined
-            ? `unknown tool "${name}"`
+            ? "unknown tool"
             : `"${name}" is the ${plugin} plugin's command — a plugin's command acts for the person, and is not offered to agents`,
         );
       }
@@ -202,39 +221,43 @@ export async function handleMcpLine(
       // Value types are the registry's own validation — it answers with the
       // exact problem list, which maps below.
       const args: RawArgs = rawArgs ?? {};
-      let outcome: CommandResult;
+      let outcome: McpOutcome;
       try {
         outcome = await bound.execute(command.id, args);
-      } catch (e) {
+      } catch {
         // The registry contract never throws; a port that does anyway is an
         // internal fault, not a tool failure.
         return errorReply(
           line,
           INTERNAL_ERROR,
-          errorMessage(e),
+          "The command could not be executed.",
         );
       }
-      if (outcome.ok) {
-        return resultReply(line, {
-          content: [{ type: "text", text: JSON.stringify(outcome.value) }],
-          isError: false,
-        });
-      }
-      // Argument problems are protocol errors; a command that ran and
-      // failed is a tool result that says so.
-      if (
-        outcome.error.code === "invalid-args" ||
-        outcome.error.code === "unknown-command"
-      ) {
-        return errorReply(line, INVALID_PARAMS, outcome.error.message);
-      }
-      return resultReply(line, {
-        content: [{ type: "text", text: outcome.error.message }],
-        isError: true,
-      });
+      return typeof outcome === "function" ? () => callReply(line, outcome()) : callReply(line, outcome);
     }
 
     default:
-      return errorReply(line, METHOD_NOT_FOUND, `unknown method "${method}"`);
+      return errorReply(line, METHOD_NOT_FOUND, "unknown method");
   }
+}
+
+function callReply(line: string, outcome: CommandResult): string {
+  if (outcome.ok) {
+    return resultReply(line, {
+      content: [{ type: "text", text: JSON.stringify(outcome.value) }],
+      isError: false,
+    });
+  }
+  // Argument problems are protocol errors; a command that ran and
+  // failed is a tool result that says so.
+  if (
+    outcome.error.code === "invalid-args" ||
+    outcome.error.code === "unknown-command"
+  ) {
+    return errorReply(line, INVALID_PARAMS, outcome.error.message);
+  }
+  return resultReply(line, {
+    content: [{ type: "text", text: outcome.error.message }],
+    isError: true,
+  });
 }

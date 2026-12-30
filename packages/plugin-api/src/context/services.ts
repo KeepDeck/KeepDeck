@@ -2,6 +2,7 @@ import type { SharedClientPlan } from "./agents.ts";
 import type { JsonValue } from "../json.ts";
 import type { WatchHandle } from "./disposable.ts";
 import type { PluginDownloads } from "./downloads.ts";
+import type { GitOperations } from "./gitOperations.ts";
 import type { PluginSessionStore } from "./sessionRead.ts";
 import type { WorkspaceRef } from "./snapshots.ts";
 import type { PluginSpeech } from "./speech.ts";
@@ -39,6 +40,8 @@ export interface PluginServices {
    * be resident to be read. */
   readonly sessionStore: PluginSessionStore;
   readonly git: PluginGit;
+  /** Private to the activated built-in Git plugin. */
+  readonly gitOperations?: GitOperations;
   /** Generic host-managed network transfers into private plugin storage. */
   readonly downloads: PluginDownloads;
   /** One bounded GET to a `net` domain, optionally signed with a token the
@@ -254,6 +257,23 @@ export interface PluginOpener {
   openPathWith(path: string, application: string): Promise<void>;
 }
 
+/** A render request always targets the exact document returned at open.
+ * Reopen after a change. The host checks the owning live directory again. */
+export interface FsPreview {
+  file: FsFile;
+  kind: "text" | "binary" | "image" | "pdf";
+  render(mode: FsPreviewMode, signal?: AbortSignal): Promise<FsPreviewResult>;
+}
+
+/** PDF page numbers start at one. Width requests 128–4096 physical pixels.
+ * The raster may be smaller to respect the host's pixel budget. */
+export type FsPreviewMode = "html" | "image" | { pdf: { page: number; width: number } };
+
+export type FsPreviewResult =
+  | { kind: "pdf"; src: string; width: number; height: number; page: number; pages: number }
+  | { kind: "html"; html: string }
+  | { kind: "image"; src: string; width: number; height: number };
+
 /** Read-only access to the user's PROJECT files, gated by the `fs` capability —
  * its scope (`workspace` / `everywhere`) decides which folders are reachable,
  * enforced host-side by path containment the plugin cannot see or bypass.
@@ -270,6 +290,19 @@ export interface PluginFs {
    * `text: null` / `isBinary: true`; a file past the read cap with
    * `truncated: true` — the plugin decides how to present either. */
   readFile(path: string, opts?: FsReadFileOptions): Promise<FsFile>;
+  /** Built-ins with fs only. Resolve a relative image URL against a document
+   * in the same workspace directory or worktree. Returns a raster data URL
+   * (PNG, JPEG, GIF, WebP), rejecting links and files above 8 MiB. */
+  readImage?(documentPath: string, source: string): Promise<string>;
+  /** Built-ins declaring fs only. Restricted to live workspace directories,
+   * even with an everywhere grant. Abort on viewer close or replacement. */
+  preview?(path: string, signal?: AbortSignal): Promise<FsPreview>;
+  /** Built-in previews capture their owner before asynchronous work. A null
+   * result means the file has no eligible owner in the active workspace. */
+  previewScope?(path: string, source?: WorkspaceRef): {
+    current(): boolean;
+    subscribe(listener: () => void): () => void;
+  } | null;
   /** Watch a directory for changes to its LISTING — a child added, removed, or
    * renamed, NOT a content edit. `onChange` fires (coalesced) when the entries
    * change; re-`readDir` to get the new listing. Passive OS notification, so
@@ -427,7 +460,8 @@ export interface FsFile {
  * stage/commit/discard would be a separate write capability. */
 export interface PluginGit {
   /** The working tree's status at `repo` (a worktree path works — each
-   * worktree has its own status). Rejects a path outside the scope. */
+   * worktree has its own status). Rejects paths outside the scope and
+   * incomplete results, including unchecked submodule contents. */
   status(repo: string): Promise<GitStatus>;
   /** Unified diff text for ONE tracked path, relative to `repo` — worktree vs
    * index by default, index vs HEAD with `staged`, or across a revision range
@@ -555,6 +589,7 @@ export interface GitHistory {
  * diff: render their plain content (via `fs.readFile`) like a status
  * entry's untracked path. Renames fold into one entry carrying both names. */
 export interface GitChangedFile {
+  /** Path relative to the directory passed to `changedFiles`. */
   path: string;
   origPath: string | null;
   code: string;
@@ -579,7 +614,7 @@ export interface GitStatus {
  * verbatim (`M`odified, `A`dded, `D`eleted, `R`enamed, …; `"."` = unchanged
  * on that side) — how to word them is the plugin's presentation concern. */
 export interface GitStatusEntry {
-  /** Path relative to the repo root. */
+  /** Path relative to the directory passed to `status`. */
   path: string;
   /** The pre-rename path, when the index stages a rename. */
   origPath: string | null;

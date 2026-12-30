@@ -1,0 +1,497 @@
+//! Fixed local primitives for the lifecycle worktree door. A registration
+//! identifies a checkout, never permission to browse an arbitrary directory.
+mod apply;
+mod remove;
+
+use super::branch::{self, worktrees};
+use super::{control, exists, fingerprint, marker, Operation};
+use crate::{checkout::Checkout, cmd, guard, head, refs, repo, status, worktree_base, GitError};
+pub use apply::{reconcile, run, ResultState};
+use keepdeck_fs::beneath::{open_dir, Kind};
+use std::fs::{File, Metadata};
+use std::io::ErrorKind;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub enum Action {
+    Create {
+        path: PathBuf,
+        branch: String,
+        commit: String,
+        new_branch: bool,
+    },
+    Detach {
+        path: PathBuf,
+        commit: String,
+    },
+    Move {
+        id: String,
+        path: PathBuf,
+    },
+    Lock {
+        id: String,
+    },
+    Unlock {
+        id: String,
+    },
+    Remove {
+        id: String,
+    },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Row {
+    pub id: String,
+    source: Option<Stamp>,
+    admin: Option<Stamp>,
+    pub path: PathBuf,
+    pub head: Option<String>,
+    pub branch: Option<String>,
+    pub main: bool,
+    pub bare: bool,
+    pub locked: bool,
+    pub prunable: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Error {
+    Main,
+    Busy,
+    Dirty,
+    Locked,
+    InvalidDestination,
+    InvalidName,
+    Exists,
+    Occupied,
+    Changed,
+    Unsupported,
+    Unavailable,
+}
+
+use Error::*;
+
+impl From<GitError> for Error {
+    fn from(_: GitError) -> Self {
+        Unavailable
+    }
+}
+impl From<branch::Error> for Error {
+    fn from(value: branch::Error) -> Self {
+        match value {
+            branch::Error::Occupied(_) => Occupied,
+            branch::Error::InvalidName => InvalidName,
+            branch::Error::Busy => Busy,
+            branch::Error::Changed => Changed,
+            branch::Error::Unavailable => Unavailable,
+            _ => Unsupported,
+        }
+    }
+}
+impl From<control::Error> for Error {
+    fn from(value: control::Error) -> Self {
+        match value {
+            control::Error::Dirty => Dirty,
+            control::Error::Busy | control::Error::Unresolved => Busy,
+            control::Error::Changed => Changed,
+            control::Error::Unavailable => Unavailable,
+            control::Error::Unsupported => Unsupported,
+        }
+    }
+}
+
+type Identity = (u64, u64);
+
+type Stamp = (Identity, Option<std::time::SystemTime>);
+
+fn stamp(meta: &Metadata) -> Stamp {
+    ((meta.dev(), meta.ino()), meta.created().ok())
+}
+
+fn directory(path: &Path) -> Result<File, Error> {
+    let dir = open_dir(path).map_err(|_| Changed)?;
+    if path.canonicalize().map_err(|_| Changed)? != path {
+        return Err(Changed);
+    }
+    Ok(dir)
+}
+
+fn directory_stamp(path: &Path) -> Result<Stamp, Error> {
+    Ok(stamp(&directory(path)?.metadata().map_err(|_| Changed)?))
+}
+
+fn identity(path: &Path) -> Result<Identity, Error> {
+    Ok(directory_stamp(path)?.0)
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub struct Plan {
+    pub version: String,
+    pub action: Action,
+    pub repo: PathBuf,
+    pub path: PathBuf,
+    pub branch: Option<String>,
+    pub head: String,
+    pub common: Identity,
+    pub source: Option<Identity>,
+    pub admin: Option<Identity>,
+    pub parent: Option<Identity>,
+    pub root: Identity,
+    pub registration: u64,
+}
+
+impl Plan {
+    pub fn evidence(&self) -> String {
+        format!("{:016x}", fingerprint(self))
+    }
+}
+
+pub(super) fn read(checkout: &Checkout) -> Result<(Vec<Row>, u64), Error> {
+    if checkout.layout().root != checkout.selected() {
+        return Err(Unsupported);
+    }
+    checkout.verify().map_err(|_| Changed)?;
+    let bytes = worktrees::listing(checkout)?;
+    let entries = worktrees::parse(&bytes)?;
+    let mut paths = std::collections::HashSet::new();
+    let mut rows = Vec::new();
+    let mut selected = false;
+    for (index, entry) in entries.into_iter().enumerate() {
+        if !paths.insert(entry.path) {
+            return Err(Unsupported);
+        }
+        if entry.path == checkout.selected() && entry.head.is_some() && !entry.gone {
+            selected = true;
+        }
+        let branch = entry
+            .branch
+            .map(|name| {
+                let name = name.strip_prefix(b"refs/heads/").ok_or(Unsupported)?;
+                String::from_utf8(name.to_vec()).map_err(|_| Unsupported)
+            })
+            .transpose()?;
+        // Git can reuse every field of a registration after remove + add.
+        // Keep unavailable rows visible, but never act on an unpinned one.
+        let source = entry
+            .path
+            .symlink_metadata()
+            .ok()
+            .filter(|m| m.is_dir())
+            .map(|m| stamp(&m));
+        // A new registration may reuse the root itself. A busy marker
+        // does not change the registration or invalidate a listing.
+        let admin = if index == 0 || entry.gone || source.is_none() {
+            None
+        } else {
+            registration(&checkout.layout().common, entry.path)
+                .ok()
+                .map(|(_, admin, _)| admin)
+        };
+        let key = fingerprint((
+            &checkout.layout().common,
+            entry.path,
+            source,
+            admin,
+            entry.head,
+            &branch,
+            entry.locked,
+            entry.gone,
+            index == 0,
+        ));
+        rows.push(Row {
+            id: format!("{key:016x}"),
+            source,
+            admin,
+            path: entry.path.to_owned(),
+            head: entry.head.map(str::to_owned),
+            branch,
+            main: index == 0,
+            bare: entry.head.is_none(),
+            locked: entry.locked.is_some(),
+            prunable: entry.gone,
+        });
+    }
+    checkout.verify().map_err(|_| Changed)?;
+    if !selected {
+        return Err(Changed);
+    }
+    Ok((rows, fingerprint(bytes)))
+}
+
+pub fn list(checkout: &Checkout) -> Result<Vec<Row>, Error> {
+    Ok(read(checkout)?.0)
+}
+
+impl Row {
+    fn linked(&self, common: &Path) -> Result<(Identity, Identity), Error> {
+        let (source, admin, dir) = registration(common, &self.path)?;
+        if self.source != Some(source) || self.admin != Some(admin) {
+            return Err(Changed);
+        }
+        for file in ["HEAD.lock", "index.lock", "BISECT_START"] {
+            if exists(&dir, file, Kind::File)? {
+                return Err(Busy);
+            }
+        }
+        Ok((source.0, admin.0))
+    }
+
+    /// A locked registration can outlive its volume, or name a directory
+    /// now occupied by an unrelated repository.
+    pub fn verify_open(&self, checkout: &Checkout) -> Result<(), Error> {
+        if self.bare || self.prunable || self.source != Some(directory_stamp(&self.path)?) {
+            return Err(Changed);
+        }
+        let common = &checkout.layout().common;
+        let admin = if self.main {
+            identity(common)?
+        } else {
+            self.linked(common)?.1
+        };
+        let target = Checkout::open(&self.path).map_err(|_| Changed)?;
+        let layout = target.layout();
+        if layout.root != self.path
+            || layout.common != *common
+            || identity(&layout.private)? != admin
+            || self.source != Some(directory_stamp(target.selected())?)
+        {
+            return Err(Changed);
+        }
+        Ok(())
+    }
+}
+
+fn destination(path: &Path, rows: &[Row], common: &Path) -> Result<Identity, Error> {
+    let leaf = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or(InvalidDestination)?;
+    let parent = path.parent().ok_or(InvalidDestination)?;
+    if !path.is_absolute()
+        || leaf.trim() != leaf
+        || leaf.eq_ignore_ascii_case(".git")
+        || leaf.chars().any(char::is_control)
+        || path.as_os_str() != parent.join(leaf).as_os_str()
+        || path.starts_with(common)
+        || rows
+            .iter()
+            .any(|r| path.starts_with(&r.path) || r.path.starts_with(path))
+    {
+        return Err(InvalidDestination);
+    }
+    let id = identity(parent).map_err(|_| InvalidDestination)?;
+    match path.symlink_metadata() {
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(id),
+        Ok(_) => Err(Exists),
+        _ => Err(InvalidDestination),
+    }
+}
+
+// Read only the routing markers before asking Git anything in a linked
+// directory. Its private directory must be a direct child of our common
+// worktrees directory, pointing back at this exact .git file.
+fn registration(common: &Path, path: &Path) -> Result<(Stamp, Stamp, File), Error> {
+    let root = directory(path)?;
+    let source = stamp(&root.metadata().map_err(|_| Changed)?);
+    let pointer = marker(&root, ".git", 8192)?.ok_or(Changed)?;
+    let admin = std::str::from_utf8(&pointer)
+        .ok()
+        .and_then(|s| s.strip_prefix("gitdir: "))
+        .and_then(|s| s.strip_suffix('\n'))
+        .map(Path::new)
+        .ok_or(Unsupported)?;
+    if admin.parent() != Some(common.join("worktrees").as_path()) {
+        return Err(Unsupported);
+    }
+    let dir = directory(admin)?;
+    let private = stamp(&dir.metadata().map_err(|_| Changed)?);
+    let back = marker(&dir, "gitdir", 8192)?.ok_or(Changed)?;
+    if back.strip_suffix(b"\n") != Some(path.join(".git").as_os_str().as_encoded_bytes())
+        || marker(&dir, "commondir", 64)?.as_deref() != Some(b"../..\n")
+    {
+        return Err(Changed);
+    }
+    Ok((source, private, dir))
+}
+
+fn clean(common: &Path, path: &Path) -> Result<Checkout, Error> {
+    let checkout = Checkout::open(path).map_err(|_| Changed)?;
+    let layout = checkout.layout();
+    if layout.root != path || layout.common != common || layout.private == common {
+        return Err(Changed);
+    }
+    control::check_config(&checkout)?;
+    if super::read(&checkout)? != Operation::None {
+        return Err(Busy);
+    }
+    let (state, _) = status::read(path, layout, None)?;
+    if state.submodules_unchecked {
+        return Err(Unsupported);
+    }
+    if !state.entries.is_empty() {
+        return Err(Dirty);
+    }
+    // Git's ordinary remove accepts ignored files. Do not pass excludes.
+    let listing = control::index_and_others(path)?;
+    if listing
+        .split_inclusive(|b| *b == 0)
+        .any(|line| !line.ends_with(&[0]) || !line.starts_with(b"H "))
+    {
+        return Err(Dirty);
+    }
+    checkout.verify().map_err(|_| Changed)?;
+    Ok(checkout)
+}
+
+fn creation(checkout: &Checkout, commit: &str, branch: Option<(&str, bool)>) -> Result<(), Error> {
+    let root = checkout.selected();
+    if !head::is_commit_sha(commit) || repo::resolve_commit(root, commit)? != commit {
+        return Err(Changed);
+    }
+    if let Some((name, new_branch)) = branch {
+        branch::check_name(root, name)?;
+        let full = format!("refs/heads/{name}");
+        let refs = refs::read(root)?;
+        if new_branch {
+            if refs
+                .iter()
+                .any(|r| branch::conflicts(&r.name, full.as_bytes()))
+                || branch::section(&branch::config(root)?, name).is_some()
+                || exists(
+                    &open_dir(&checkout.layout().common).map_err(|_| Changed)?,
+                    &full,
+                    Kind::File,
+                )?
+            {
+                return Err(Exists);
+            }
+        } else if !refs
+            .iter()
+            .any(|r| r.name == full.as_bytes() && r.oid == commit && r.symbolic.is_none())
+            || repo::local_branch_ref(root, name)?.as_ref() != Some(&full)
+        {
+            return Err(Changed);
+        }
+        if repo::current_branch_bytes(root)?
+            .is_some_and(|current| branch::conflicts(&current, name.as_bytes()))
+        {
+            return Err(Occupied);
+        }
+        worktrees::check(checkout, &[&full])?;
+    }
+    worktree_base::check_checkout(root, commit).map_err(|_| Unsupported)?;
+    branch::check_tree(root, commit)?;
+    Ok(())
+}
+
+pub fn preview(checkout: &Checkout, action: &Action) -> Result<Plan, Error> {
+    let (rows, registration) = read(checkout)?;
+    let repo = checkout.selected();
+    let common = &checkout.layout().common;
+    // A linked worktree may activate a different set of hooks or drivers.
+    let (git, shown) = guard::command(
+        repo,
+        &[
+            "config",
+            "--includes",
+            "--name-only",
+            "--get-regexp",
+            r"^(includeif\.|extensions\.worktreeconfig$|core\.worktree$)",
+        ],
+    );
+    if cmd::lookup(git, shown, 1024, &AtomicBool::new(false), "")?.is_some() {
+        return Err(Unsupported);
+    }
+    if super::git(
+        repo,
+        &[
+            "config",
+            "--includes",
+            "--type=bool",
+            "--default=false",
+            "--get",
+            "worktree.useRelativePaths",
+        ],
+    )? != b"false\n"
+    {
+        return Err(Unsupported);
+    }
+    if matches!(action, Action::Lock { .. } | Action::Unlock { .. }) {
+        control::check_config_and_hooks(checkout, &[])?;
+    } else {
+        control::check_config(checkout)?;
+    }
+    let snapshot = crate::snapshot::read_for_index(checkout).map_err(|_| Changed)?;
+    if snapshot.operation != Some(Operation::None) {
+        return Err(Busy);
+    }
+    let mut plan = Plan {
+        version: snapshot.version,
+        action: action.clone(),
+        repo: repo.into(),
+        path: PathBuf::new(),
+        head: String::new(),
+        branch: None,
+        root: identity(repo)?,
+        common: identity(common)?,
+        source: None,
+        admin: None,
+        parent: None,
+        registration,
+    };
+    match action {
+        Action::Create { path, commit, .. } | Action::Detach { path, commit } => {
+            plan.parent = Some(destination(path, &rows, common)?);
+            plan.path = path.clone();
+            plan.head = commit.clone();
+            let branch = if let Action::Create {
+                branch, new_branch, ..
+            } = action
+            {
+                plan.branch = Some(branch.clone());
+                Some((branch.as_str(), *new_branch))
+            } else {
+                None
+            };
+            creation(checkout, commit, branch)?;
+        }
+        Action::Lock { id }
+        | Action::Unlock { id }
+        | Action::Remove { id }
+        | Action::Move { id, .. } => {
+            let row = rows.iter().find(|r| &r.id == id).ok_or(Changed)?;
+            if row.main || row.bare {
+                return Err(Main);
+            }
+            if row.path == repo || row.prunable {
+                return Err(Busy);
+            }
+            if row.locked != matches!(action, Action::Unlock { .. }) {
+                return Err(Locked);
+            }
+            if let Action::Move { path, .. } = action {
+                plan.parent = Some(destination(path, &rows, common)?);
+            }
+            let (source, admin) = row.linked(common)?;
+            plan.head = row.head.clone().ok_or(Unsupported)?;
+            plan.branch = row.branch.clone();
+            if matches!(action, Action::Move { .. } | Action::Remove { .. }) {
+                let target = clean(common, &row.path)?;
+                if identity(&target.layout().private)? != admin {
+                    return Err(Changed);
+                }
+                if matches!(action, Action::Remove { .. }) {
+                    remove::check_nested(&row.path)?;
+                    remove::check_head(checkout, &plan, Some(&target))?;
+                    target.verify().map_err(|_| Changed)?;
+                }
+            }
+            plan.path = row.path.clone();
+            plan.source = Some(source);
+            plan.admin = Some(admin);
+        }
+    }
+    checkout.verify().map_err(|_| Changed)?;
+    Ok(plan)
+}

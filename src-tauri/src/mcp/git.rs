@@ -1,0 +1,296 @@
+//! Decode only the original scalar MCP arguments. The main page can admit
+//! a pending request, never replace its operation or its arguments.
+use keepdeck_discussions_api::{Message, ReviewPage, ReviewRound, ThreadAction};
+use keepdeck_git_operations::{
+    domain::wire::{GitLocalRequest, GitLocalView},
+    infrastructure::review::{Action, ReviewRequest},
+};
+use keepdeck_mcp_connections::ProtectedTools;
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value};
+
+pub(crate) enum Intent {
+    Changes,
+    Diff(GitLocalRequest),
+    Open {
+        review_uid: String,
+        publication_id: String,
+    },
+    Review {
+        file: String,
+        snapshot: Option<String>,
+        action: ReviewRequest,
+    },
+}
+
+pub(super) fn routes() -> ProtectedTools<Intent> {
+    let mut routes = ProtectedTools::<Intent>::new();
+    for tool in [
+        "changes",
+        "diff",
+        "drafts",
+        "reviews",
+        "review",
+        "create",
+        "edit",
+        "reply",
+        "publish",
+        "present",
+        "transition",
+        "deliveries",
+        "open",
+    ] {
+        routes.insert(
+            format!("keepdeck_git_{tool}"),
+            Box::new(move |_, _, args| Args(args.as_object()?.clone()).decode(tool)),
+        );
+    }
+    routes
+}
+
+struct Args(Map<String, Value>);
+
+impl Args {
+    fn take<T: DeserializeOwned>(&mut self, field: &str) -> Option<T> {
+        serde_json::from_value(self.0.remove(field)?).ok()
+    }
+
+    fn json<T: DeserializeOwned>(&mut self, field: &str) -> Option<T> {
+        serde_json::from_str(&self.take::<String>(field)?).ok()
+    }
+
+    fn round(&mut self) -> Option<ReviewRound> {
+        Some(ReviewRound {
+            review_uid: self.take("review")?,
+            number: self.take("round")?,
+        })
+    }
+
+    fn page(&mut self) -> Option<ReviewPage> {
+        let after = if self.0.contains_key("after") {
+            self.take::<u64>("after")?
+        } else {
+            0
+        };
+        Some(match self.take::<String>("page")?.as_str() {
+            "threads" => ReviewPage::Threads {
+                after: after.try_into().ok()?,
+            },
+            "replies" => ReviewPage::Replies {
+                thread_id: self.take("thread")?,
+                after: after.try_into().ok()?,
+            },
+            "decisions" => ReviewPage::Decisions {
+                thread_id: self.take("thread")?,
+                after: after.try_into().ok()?,
+            },
+            "rounds" => ReviewPage::Rounds {
+                after: after.try_into().ok()?,
+            },
+            _ => return None,
+        })
+    }
+
+    fn action(&mut self, tool: &str) -> Option<Action> {
+        Some(match tool {
+            "drafts" => Action::List {
+                before: if self.0.contains_key("before") {
+                    Some(self.take("before")?)
+                } else {
+                    None
+                },
+            },
+            "reviews" => Action::Reviews {
+                before: if self.0.contains_key("before") {
+                    Some(self.take("before")?)
+                } else {
+                    None
+                },
+            },
+            "review" => Action::Review {
+                review_uid: self.take("review")?,
+                page: self.page()?,
+            },
+            "create" => Action::Create {
+                review: if self.0.contains_key("review") {
+                    Some(self.round()?)
+                } else {
+                    None
+                },
+                side: self.take("side")?,
+                first: self.take("first")?,
+                end: self.take("end")?,
+                body: self.take("body")?,
+                key: self.take("key")?,
+            },
+            "edit" => Action::Edit {
+                message: Message {
+                    review_uid: self.take("review")?,
+                    message_id: self.take("message")?,
+                },
+                expected_version: self.take("version")?,
+                body: self.take("body")?,
+                key: self.take("key")?,
+            },
+            "reply" => Action::ReplyDraft {
+                current: self.round()?,
+                thread_id: self.take("thread")?,
+                body: self.take("body")?,
+                key: self.take("key")?,
+            },
+            "publish" => Action::Publish {
+                review_uid: self.take("review")?,
+                round: self.take("round")?,
+                selected: self.json("selected")?,
+                recipients: if self.0.contains_key("recipients") {
+                    self.json("recipients")?
+                } else {
+                    vec![]
+                },
+                key: self.take("key")?,
+            },
+            "present" => Action::Present {
+                current: self.round()?,
+                assignment_epoch: Some(self.take("assignmentEpoch")?),
+                key: self.take("key")?,
+            },
+            "transition" => Action::Transition {
+                current: self.round()?,
+                assignment_epoch: if self.0.contains_key("assignmentEpoch") {
+                    Some(self.take("assignmentEpoch")?)
+                } else {
+                    None
+                },
+                thread_id: self.take("thread")?,
+                expected_version: self.take("version")?,
+                action: match self.take::<String>("action")?.as_str() {
+                    "ready" => ThreadAction::Ready,
+                    "accept" => ThreadAction::Accept,
+                    "reopen" => ThreadAction::Reopen,
+                    "return" => ThreadAction::Return {
+                        explanation: self.take("explanation")?,
+                    },
+                    _ => return None,
+                },
+                key: self.take("key")?,
+            },
+            "deliveries" => Action::Deliveries {
+                publication_id: self.take("publication")?,
+            },
+            _ => return None,
+        })
+    }
+
+    fn decode(mut self, tool: &str) -> Option<Intent> {
+        let call = match tool {
+            "changes" => Intent::Changes,
+            "diff" => Intent::Diff(GitLocalRequest {
+                version: self.take("version")?,
+                index: self.take("index")?,
+                attempt: 1,
+                view: match self.take::<String>("view")?.as_str() {
+                    "staged" => GitLocalView::Staged,
+                    "working" => GitLocalView::Working,
+                    _ => return None,
+                },
+            }),
+            "open" => Intent::Open {
+                review_uid: self.take("review")?,
+                publication_id: self.take("publication")?,
+            },
+            _ => Intent::Review {
+                file: self.take("file")?,
+                snapshot: if tool == "reviews"
+                    || (tool == "drafts" && !self.0.contains_key("before"))
+                {
+                    None
+                } else {
+                    Some(self.take("snapshot")?)
+                },
+                action: {
+                    let supplied = self.0.contains_key("assignmentEpoch");
+                    let action = self.action(tool)?.prepare();
+                    if keepdeck_discussions::implementer(action.operation()).is_some() != supplied {
+                        return None;
+                    }
+                    action
+                },
+            },
+        };
+        self.0.is_empty().then_some(call)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use keepdeck_discussions_api::Request;
+    use serde_json::json;
+
+    #[test]
+    fn continuing_a_private_draft_page_requires_the_snapshot() {
+        let routes = routes();
+        let decode = |args: Value| routes["keepdeck_git_drafts"]("pane", false, &args);
+        assert!(decode(json!({"file":"f"})).is_some());
+        assert!(decode(json!({"file":"f","before":8})).is_none());
+        assert!(
+            matches!(decode(json!({"file":"f","snapshot":"s","before":8})),
+            Some(Intent::Review {snapshot: Some(id), action, ..}) if id=="s" &&
+                matches!(action.operation(), Request::List { before: Some(8) }))
+        );
+    }
+
+    #[test]
+    fn only_present_and_ready_require_the_published_assignment_epoch() {
+        let routes = routes();
+        let decode = |tool: &str, args: &Value| routes[tool]("pane-1", false, args);
+        let mut args = json!({"file":"f","snapshot":"s","review":"r","round":1,"key":"k"});
+        assert!(decode("keepdeck_git_present", &args).is_none());
+        args["assignmentEpoch"] = json!("one");
+        assert!(
+            matches!(decode("keepdeck_git_present",&args),Some(Intent::Review{action,..})
+                if keepdeck_discussions::implementer(action.operation()) == Some(("r", Some("one"))))
+        );
+        args["thread"] = json!("t");
+        args["version"] = json!(1);
+        args["action"] = json!("ready");
+        assert!(decode("keepdeck_git_transition", &args).is_some());
+        args["action"] = json!("accept");
+        assert!(decode("keepdeck_git_transition", &args).is_none());
+        args.as_object_mut().unwrap().remove("assignmentEpoch");
+        assert!(decode("keepdeck_git_transition", &args).is_some());
+        args["action"] = json!("ready");
+        assert!(decode("keepdeck_git_transition", &args).is_none());
+    }
+
+    #[test]
+    fn native_routes_match_static_tools_and_never_accept_actor_or_scope() {
+        let routes = routes();
+        let mut page: Vec<_> = include_str!("../../../src/app/mcp/gitTools.ts")
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("tool(\""))
+            .map(|line| format!("keepdeck_git_{}", line.split('"').next().unwrap()))
+            .collect();
+        page.sort();
+        assert_eq!(routes.keys().cloned().collect::<Vec<_>>(), page);
+        let create = |args: &Value| routes["keepdeck_git_create"]("pane-1", false, args);
+        let mut args = json!({"file":"f","snapshot":"s","side":"after","first":0,"end":1,"body":"hello","key":"k"});
+        assert!(create(&args).is_some());
+        for field in [
+            "author",
+            "workspace",
+            "session",
+            "team",
+            "role",
+            "assignmentUuid",
+            "cwd",
+            "round",
+        ] {
+            args[field] = json!("fake");
+            assert!(create(&args).is_none());
+            args.as_object_mut().unwrap().remove(field);
+        }
+        args["first"] = json!(0.5);
+        assert!(create(&args).is_none());
+    }
+}

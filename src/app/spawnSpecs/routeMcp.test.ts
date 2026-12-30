@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { routeMcp, type McpRoute } from "./routeMcp";
-import { composeMcpServerFile, mcpServerSummary, parseMcpServerFile, parseMcpServerSpec } from "../../domain/mcp";
+import { composeMcpServerFile, parseMcpServerFile, parseMcpServerSpec } from "../../domain/mcp";
 import { injectableOf } from "../mcp/injectable";
 import type { McpAccess } from "./plan";
 
@@ -22,8 +22,6 @@ describe("the host's library connections", () => {
     expect(parseMcpServerFile(file)).toEqual({ kind: "ok", body });
     expect(parseMcpServerSpec(file, true).kind).toBe("malformed");
     expect(parseMcpServerFile(composeMcpServerFile({ ...body, bearerToken: "x" })).kind).toBe("malformed");
-    expect(mcpServerSummary(body)).toMatchObject({ browserSignIn: true, headers: {} });
-    expect(mcpServerSummary(body)).not.toHaveProperty("oauth");
     const entry = injectableOf("app", body);
     const all = [...entries.slice(0, 1), entry];
     const local = routeMcp(all, plain);

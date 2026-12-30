@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
+import type { DiscussionStorage } from "../../domain/settings/discussionStorage";
 import type { Cleanup } from "../../ipc/generated/terminal/Cleanup";
 import type { HistoryCleanup } from "../../ipc/generated/terminal/HistoryCleanup";
 import type { HistoryStorage } from "../../ipc/generated/terminal/HistoryStorage";
@@ -14,6 +15,46 @@ const terminal = vi.hoisted(() => ({
   cleanTerminalHistory: vi.fn<(cleanup: Cleanup) => Promise<HistoryCleanup>>(),
 }));
 vi.mock("../../ipc/terminal", () => terminal);
+const reviews = vi.hoisted(() => ({
+  cleaned: vi.fn<(refresh: () => void) => Promise<() => void>>(),
+  off: vi.fn<() => void>(),
+  read: vi.fn<() => Promise<DiscussionStorage>>(),
+  set: vi.fn<(version: number, limits: DiscussionStorage["limits"]) => Promise<DiscussionStorage>>(),
+}));
+vi.mock("../../ipc/discussionStorage", () => ({ discussionStorage: reviews }));
+const deck = vi.hoisted(() => {
+  type Workspace = { id: string; name: string };
+  let snapshot: { workspaces: Workspace[] } = { workspaces: [] };
+  const listeners = new Set<() => void>();
+  return {
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    getSnapshot: () => snapshot,
+    show(workspaces: Workspace[]) {
+      snapshot = { workspaces };
+      listeners.forEach(listener => listener());
+    },
+  };
+});
+vi.mock("../../app/runtimeContext", () => ({ useRuntimePart: () => deck }));
+
+const report: DiscussionStorage = {
+  version: 3, limits: { workspaceMib: 128, profileMib: 512 },
+  warningPercent: 80, reservePercent: 10,
+  profile: { used: 120 * 1024 * 1024, level: "normal" },
+  workspaces: [{ workspace: "ws-1", budget: { used: 120 * 1024 * 1024, level: "reserved" } }],
+  databaseBytes: 140 * 1024 * 1024, freePages: 12, pageBytes: 4096,
+};
+
+async function editLimit(index: number, text: string) {
+  const input = present(document.querySelectorAll<HTMLInputElement>('input[type="number"]')[index], "a limit");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, text);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
 vi.mock("../../ipc/log", () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
@@ -69,6 +110,9 @@ describe("clearing the history in Storage", () => {
   let answer: (cleanup: HistoryCleanup) => void;
 
   beforeEach(async () => {
+    deck.show([{ id: "ws-1", name: "Website" }]);
+    reviews.cleaned.mockResolvedValue(reviews.off);
+    reviews.read.mockResolvedValue(report);
     terminal.terminalHistoryUsage.mockResolvedValue({ kind: "ready", usage: usageOf(7, 2) });
     terminal.cleanTerminalHistory.mockReturnValue(
       new Promise((resolve) => {
@@ -92,6 +136,138 @@ describe("clearing the history in Storage", () => {
     vi.useRealTimers();
     vi.resetAllMocks();
     vi.resetModules();
+  });
+
+  it("keeps discussion limits separate from terminal cleanup and shows reserved space", async () => {
+    expect(host.textContent).toContain("Website has reached the reserve");
+    expect(host.textContent).toContain("12 free pages");
+    expect(host.textContent).toContain("do not expire");
+    expect(host.textContent).toContain("80%");
+    expect(host.textContent).toContain("10%");
+    await editLimit(0, "0");
+    expect(button("Save limits").disabled).toBe(true);
+    await editLimit(0, "256");
+    await editLimit(1, "600");
+    const updated = { ...report, version: 4, limits: { workspaceMib: 256, profileMib: 600 }, workspaces: [] };
+    reviews.set.mockResolvedValue(updated);
+    expect(reviews.read).toHaveBeenCalledTimes(1);
+    await press("Save limits");
+    expect(reviews.set).toHaveBeenCalledWith(3, updated.limits);
+    expect(reviews.read).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain("Limits saved");
+    expect(host.textContent).not.toContain("Website has reached the reserve");
+    expect(terminal.cleanTerminalHistory).not.toHaveBeenCalled();
+  });
+
+  it("drops removed rows, then uses the cleanup result even if the earlier read arrives last", async () => {
+    await act(async () => deck.show([{ id: "ws-1", name: "Site" }]));
+    expect(host.textContent).toContain("Site has reached the reserve");
+    expect(reviews.read).toHaveBeenCalledTimes(1);
+    let finish!: (value: DiscussionStorage) => void;
+    reviews.read.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    await act(async () => deck.show([]));
+    expect(reviews.read).toHaveBeenCalledTimes(2);
+    expect(host.textContent).not.toContain("Other workspace");
+    expect(host.textContent).not.toContain("120 of");
+    reviews.read.mockResolvedValue({ ...report, profile: { used: 0, level: "normal" }, workspaces: [] });
+    const [cleaned] = present(reviews.cleaned.mock.calls[0], "the cleanup listener");
+    await act(async () => cleaned());
+    expect(host.textContent).toContain("Profile usage · 0 of 512 MiB");
+    await act(async () => finish(report));
+    expect(host.textContent).not.toContain("Other workspace");
+    expect(host.textContent).toContain("Profile usage · 0 of 512 MiB");
+    expect(reviews.cleaned).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for a pending save before refreshing after cleanup", async () => {
+    const [cleaned] = present(reviews.cleaned.mock.calls[0], "the cleanup listener");
+    let finish!: (value: DiscussionStorage) => void;
+    reviews.set.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    await editLimit(0, "256");
+    await press("Save limits");
+    await act(async () => cleaned());
+    expect(reviews.read).toHaveBeenCalledTimes(1);
+    const saved = { ...report, version: 4, limits: { workspaceMib: 256, profileMib: 512 } };
+    reviews.read.mockResolvedValue({ ...saved, profile: { used: 0, level: "normal" }, workspaces: [] });
+    await act(async () => finish(saved));
+    expect(reviews.read).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain("Profile usage · 0 of 512 MiB");
+    expect(host.textContent).not.toContain("Website has reached the reserve");
+  });
+
+  it("releases the cleanup listener on leaving and ignores late notifications", async () => {
+    const { StorageSection } = await import("./StorageSection");
+    const [cleaned] = present(reviews.cleaned.mock.calls[0], "the cleanup listener");
+    await act(async () => root.render(createElement(StorageSection, { active: false })));
+    expect(reviews.off).toHaveBeenCalledTimes(1);
+    await act(async () => root.render(createElement(StorageSection, { active: true })));
+    await act(async () => cleaned());
+    expect(reviews.read).toHaveBeenCalledTimes(2);
+  });
+
+  it("unsubscribes even when registration finishes after unmount", async () => {
+    const { StorageSection } = await import("./StorageSection");
+    await act(async () => root.render(createElement(StorageSection, { active: false })));
+    let registered!: (off: () => void) => void;
+    reviews.cleaned.mockReturnValueOnce(new Promise(resolve => { registered = resolve; }));
+    await act(async () => root.render(createElement(StorageSection, { active: true })));
+    await act(async () => root.render(null));
+    const off = vi.fn();
+    await act(async () => registered(off));
+    expect(off).toHaveBeenCalledTimes(1);
+    expect(reviews.read).toHaveBeenCalledTimes(1);
+  });
+
+  it("replaces a saved confirmation and limits with the current report on return", async () => {
+    const { StorageSection } = await import("./StorageSection");
+    await editLimit(0, "256");
+    reviews.set.mockResolvedValue({ ...report, version: 4, limits: { workspaceMib: 256, profileMib: 512 } });
+    await press("Save limits");
+    expect(host.textContent).toContain("Limits saved");
+    await act(async () => root.render(createElement(StorageSection, { active: false })));
+    let finish!: (value: DiscussionStorage) => void;
+    reviews.read.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    await act(async () => root.render(createElement(StorageSection, { active: true })));
+    expect(host.textContent).not.toContain("Limits saved");
+    expect(host.textContent).not.toContain("Profile usage");
+    await act(async () => finish({ ...report, version: 5, limits: { workspaceMib: 444, profileMib: 900 } }));
+    expect(host.textContent).not.toContain("Limits saved");
+    expect([...host.querySelectorAll<HTMLInputElement>('input[type="number"]')].map(input => input.value))
+      .toEqual(["444", "900"]);
+  });
+
+  it("locks a draft after a failed read until the current report is available", async () => {
+    const { StorageSection } = await import("./StorageSection");
+    await editLimit(0, "256");
+    await act(async () => root.render(createElement(StorageSection, { active: false })));
+    reviews.read.mockRejectedValueOnce("unavailable");
+    await act(async () => root.render(createElement(StorageSection, { active: true })));
+    expect(host.textContent).toContain("Could not read discussion storage");
+    expect(host.textContent).not.toContain("Profile usage");
+    expect(host.querySelector<HTMLInputElement>('input[type="number"]')?.disabled).toBe(true);
+    expect(findButton("Save limits")).toBeUndefined();
+    await press("Discard edits and reload");
+    expect(host.querySelector<HTMLInputElement>('input[type="number"]')?.disabled).toBe(false);
+    expect(reviews.set).not.toHaveBeenCalled();
+  });
+
+  it("does not rebase edits on a new settings version across a tab switch", async () => {
+    const { StorageSection } = await import("./StorageSection");
+    await editLimit(0, "256");
+    reviews.read.mockResolvedValue({ ...report, version: 4 });
+    await act(async () => root.render(createElement(StorageSection, { active: false })));
+    await act(async () => root.render(createElement(StorageSection, { active: true })));
+    reviews.set.mockRejectedValueOnce("conflict");
+    await press("Save limits");
+    expect(reviews.set).toHaveBeenCalledWith(3, { workspaceMib: 256, profileMib: 512 });
+    expect(host.textContent).toContain("Limits changed elsewhere");
+    expect(button("Save limits").disabled).toBe(true);
+    await press("Discard edits and reload");
+    await editLimit(1, "900");
+    reviews.set.mockRejectedValueOnce("unavailable");
+    await press("Save limits");
+    expect(reviews.set).toHaveBeenLastCalledWith(4, { workspaceMib: 128, profileMib: 900 });
+    expect(host.textContent).toContain("Could not confirm");
   });
 
   it("sends nothing when the confirmation is cancelled", async () => {

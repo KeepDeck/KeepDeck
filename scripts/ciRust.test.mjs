@@ -1,7 +1,12 @@
-import { rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { commandsFor, cratesFor, mayInvoke } from "./ci-rust.mjs";
 import { gitRepo } from "./gitRepo.test-support.mjs";
+import { TOOLS_ENV } from "./tools.test-support.mjs";
 
 /** @type {import("./ci-rust.mjs").Crate[]} */
 const CRATES = [
@@ -76,4 +81,42 @@ it("checks the crates it is given, the app as the host harness, and the workspac
 it("asks for the test of the page's commands only for a file that may invoke one", () => {
   expect(mayInvoke(["src/ipc/roles.ts"], dir)).toBe(true);
   expect(mayInvoke(["src/words.ts", "src/gone.ts", "README.md"], dir)).toBe(false);
+});
+
+it("isolates Git configuration for Linux, Mac and host tests while retaining repository filters", () => {
+  const home = mkdtempSync(join(tmpdir(), "kd-ci-git-"));
+  try {
+    const env = {
+      HOME: home, PATH: home, TOOLS_PATH: TOOLS_ENV.PATH, MAC_CRATES: "keepdeck-git",
+      GIT_CONFIG_SYSTEM: join(home, "system"), GIT_CONFIG_GLOBAL: join(home, ".gitconfig"),
+      GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "filter.injected.clean", GIT_CONFIG_VALUE_0: "cat",
+    };
+    writeFileSync(env.GIT_CONFIG_SYSTEM, '[filter "lfs"]\nrequired = true\n');
+    writeFileSync(env.GIT_CONFIG_GLOBAL, '[filter "global"]\nclean = cat\n');
+    const git = { cwd: home, env: { ...env, PATH: TOOLS_ENV.PATH } };
+    execFileSync("git", ["init", "-q", "--template=", "-b", "main"], git);
+    execFileSync("git", ["config", "--local", "filter.local.clean", "cat"], git);
+
+    // Only the two probes are on PATH. The scripts exercise their actual
+    // spawn boundaries without launching Cargo or another test suite.
+    for (const tool of ["cargo", "pnpm"]) {
+      writeFileSync(join(home, tool), `#!/bin/sh
+printf 'probe %s\\n' "$1"
+PATH="$TOOLS_PATH" git config --name-only --get-regexp '^filter[.]'
+`, { mode: 0o700 });
+    }
+    /** @param {string} script @param {...string} args */
+    function probe(script, ...args) {
+      const path = fileURLToPath(new URL(script, import.meta.url));
+      const output = execFileSync(process.execPath, [path, ...args], { cwd: home, env, encoding: "utf8" });
+      return output.split("\n").filter(line => /^(probe |filter\.)/.test(line));
+    }
+    const inherited = ["filter.lfs.required", "filter.global.clean", "filter.local.clean", "filter.injected.clean"];
+    expect(probe("./ci-rust.mjs", "test")).toEqual(["probe test", "filter.local.clean"]);
+    expect(probe("./ci-mac.mjs")).toEqual(["probe clippy", ...inherited, "probe test", "filter.local.clean"]);
+    expect(probe("./ci-tests.mjs", "host")).toEqual(["probe exec", "filter.local.clean"]);
+    expect(probe("./ci-rust.mjs", "build").slice(0, 5)).toEqual(["probe test", ...inherited]);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });

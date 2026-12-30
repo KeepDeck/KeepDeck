@@ -13,6 +13,17 @@ import { sessionHeldText } from "./resumeWords";
 import { roleRefusalWords } from "./rosterWords";
 import type { WakeFailure } from "../ipc/generated/lifecycle/WakeFailure";
 
+export function provisioningFailureText(reason: string): string {
+  switch (reason) {
+    case "git_base_replaced":
+      return "A Git replacement changes the selected base. Review the repository’s replacement refs or choose another base.";
+    case "git_base_unavailable":
+      return "Git could not verify the selected base. Check that the commit and its files are available locally, then retry.";
+    default:
+      return reason;
+  }
+}
+
 export function refusalText(refusal: Refusal): string {
   switch (refusal.kind) {
     case "alreadyClosing":

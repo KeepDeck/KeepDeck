@@ -1,6 +1,6 @@
+import { createCommandRegistry } from "../../app/commands/registry";
 import { describe, expect, it, vi } from "vitest";
 import type { PluginManifest } from "@keepdeck/plugin-api";
-import { createCommandRegistry } from "../../domain/commands";
 import { createPluginCommandsPort } from "./commandsPort";
 
 const manifest = (over: Partial<PluginManifest> = {}): PluginManifest => ({

@@ -8,6 +8,7 @@ mod artifacts;
 mod bridge;
 mod clipboard;
 mod containment;
+pub mod discussions;
 mod dnd;
 mod dock_window;
 mod downloads;
@@ -37,6 +38,7 @@ mod plugins_sqlite;
 mod pointer;
 mod ports;
 mod project_fs;
+mod file_preview;
 mod project_git;
 #[cfg(target_os = "macos")]
 mod quit_signal;
@@ -50,6 +52,7 @@ mod skills;
 mod tasks;
 mod unix_door;
 mod voice;
+mod git_operations;
 mod history;
 mod recent_projects;
 mod journal;
@@ -152,6 +155,7 @@ pub fn run() {
     #[cfg(target_os = "macos")]
     let builder = builder.on_web_content_process_terminate(|webview| {
         dock_window::page_gone(webview.app_handle(), webview.label());
+        git_operations::page_gone(webview.app_handle(), webview.label());
         if webview.label() == window_frame::MAIN {
             terminal_core::web_content_gone(webview);
         }
@@ -349,6 +353,12 @@ fn compose<R: tauri::Runtime>(
     let mcp_accounts = keepdeck_mcp_connections::Accounts::new(paths::mcp_library());
     builder
         .manage(keepdeck_window::infrastructure::dock::DockWindow::default())
+        .on_page_load(|view, load| {
+            if matches!(load.event(), tauri::webview::PageLoadEvent::Started) {
+                git_operations::page_gone(view.app_handle(), view.label());
+            }
+        })
+        .manage(state::DeckFile::default())
         .manage(history::HistoryIndex::default())
         .manage(artifacts::ArtifactsState::new())
         .manage(exec_once::OnceRunner::new())
@@ -393,7 +403,9 @@ fn compose<R: tauri::Runtime>(
             let sessions = tauri::async_runtime::block_on(async move { session_machine::SessionMachine::start(waits.stop_grace) });
             let locks = app.state::<worktree::RepoLocks>().inner().clone();
             let stores = std::sync::Arc::new(lifecycle::AppStores::new(app.handle().clone()));
-            let doors = std::sync::Arc::new(lifecycle::AppDoors::new(sessions.clone(), locks, stores));
+            let doors = std::sync::Arc::new(lifecycle::AppDoors::new(sessions.clone(), locks.clone(), stores));
+            let discussions_db = home.claim.root().with_file_name("discussions.sqlite");
+            let git_journal = home.claim.root().with_file_name("git-index.json");
             let lifecycle = tauri::async_runtime::block_on(async move { lifecycle::Lifecycle::start(doors, home) });
             // The sessions' watcher and the stores' commit gate hold the
             // machine's requester rather than look it up in the managed
@@ -407,6 +419,18 @@ fn compose<R: tauri::Runtime>(
             // The tasks' boards follow the machine's facts of their
             // workspaces, and write through the same gate.
             let states = lifecycle.requester().machine().state();
+            let reviews = app.handle().clone();
+            app.manage(discussions::Discussions::open(discussions_db, gate.clone(), states.clone(), sessions.machine.state())
+                .with_wake(move || {
+                    use tauri::Emitter;
+                    let _ = reviews.emit_to(window_frame::MAIN, "review-published", ());
+                }));
+            app.state::<mcp::bridge::McpBridge>().native.owner.connect(
+                app.state::<discussions::Discussions>().inner().clone(),
+            );
+            app.manage(file_preview::FilePreviews::new(lifecycle.requester()));
+            let git_machine = lifecycle.requester();
+            app.manage(tauri::async_runtime::block_on(async move { git_operations::start(git_machine, locks, git_journal) }));
             let tasks_gate = gate.clone();
             let carried_from = lifecycle.requester();
             let answer: tasks::Answer = std::sync::Arc::new(move |id, outcome| {
@@ -459,6 +483,61 @@ fn compose<R: tauri::Runtime>(
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
+            discussions::bridge::review_notices,
+            discussions::review::review_git,
+            discussions::mail::review_mail,
+            discussions::storage::discussion_storage,
+            git_operations::git_operations_bind,
+            git_operations::git_operations_revoke,
+            git_operations::git_operations_discover,
+            git_operations::git_operations_setup,
+            git_operations::git_operations_cancel_setup,
+            git_operations::git_operations_snapshot,
+            git_operations::git_operations_commit_requirements,
+            git_operations::git_operations_plan_contact,
+            git_operations::git_operations_inspect_contact,
+            git_operations::git_operations_cancel_contact,
+            git_operations::git_operations_acknowledge_push,
+            git_operations::git_operations_plan_commit,
+            git_operations::git_operations_publish_commit,
+            git_operations::git_operations_cancel_commit,
+            git_operations::git_operations_commit,
+            git_operations::git_operations_prepare_index,
+            git_operations::git_operations_decide_index,
+            git_operations::git_operations_graph,
+            git_operations::git_operations_search,
+            git_operations::git_operations_tree,
+            git_operations::git_operations_changes,
+            git_operations::git_operations_range,
+            git_operations::git_operations_export_patch,
+            git_operations::git_operations_compare_commit,
+            git_operations::git_operations_file,
+            git_operations::git_operations_file_trace,
+            git_operations::git_operations_compare_local,
+            git_operations::git_operations_cancel_comparison,
+            git_operations::git_operations_conflict,
+            git_operations::git_operations_save_resolution,
+            git_operations::git_operations_plan_integration,
+            git_operations::git_operations_worktrees,
+            git_operations::git_operations_plan_worktree,
+            git_operations::git_operations_submodules,
+            git_operations::git_operations_plan_submodule,
+            git_operations::git_operations_discard_points,
+            git_operations::git_operations_plan_discard,
+            git_operations::git_operations_export_recovery,
+            git_operations::git_operations_reset_points,
+            git_operations::git_operations_plan_reset,
+            git_operations::git_operations_stashes,
+            git_operations::git_operations_plan_stash,
+            git_operations::git_operations_tag,
+            git_operations::git_operations_plan_tag,
+            git_operations::git_operations_reflog,
+            git_operations::git_operations_remotes,
+            git_operations::git_operations_plan_remote,
+            git_operations::git_operations_plan_branch,
+            git_operations::git_operations_start_plan,
+            git_operations::git_operations_apply_conflict,
+            git_operations::git_operations_wait,
             banners::banner_show,
             banners::banner_permission,
             banners::banner_permission_ask,
@@ -545,11 +624,14 @@ fn compose<R: tauri::Runtime>(
             downloads::download_remove,
             downloads::plugin_adopt_legacy_downloads,
             links::open_url,
+            links::resolve_link_path,
             links::open_path,
             links::open_path_with,
             mcp::mcp_enable,
             mcp::mcp_disable,
             mcp::mcp_respond,
+            mcp::mcp_admit,
+            mcp::mcp_review_seats,
             mcp::mcp_restart,
             mcp::mcp_connection_command,
             mcp::library::mcp_login,
@@ -560,6 +642,7 @@ fn compose<R: tauri::Runtime>(
             mcp::library::mcp_library_save,
             mcp::library::mcp_library_delete,
             mcp::library::mcp_library_rename,
+            state::deck_connect,
             state::deck_state_load,
             state::deck_state_save,
             state::deck_state_quarantine,
@@ -639,8 +722,12 @@ fn compose<R: tauri::Runtime>(
             plugins_fs::plugins_scan,
             plugins_fs::plugin_resource_path,
             plugins_fs::plugin_external_resource_path,
+            file_preview::project_preview_open,
+            file_preview::project_preview_render,
+            file_preview::project_preview_cancel,
             project_fs::read::project_fs_read_dir,
             project_fs::read::project_fs_read_file,
+            project_fs::images::project_fs_read_image,
             project_fs::watch::project_fs_watch,
             project_fs::watch::project_fs_unwatch,
             project_git::project_git_status,
@@ -1065,6 +1152,9 @@ mod tests {
         "Bridge",
         // `app.manage(skills::GateRegistry::new(...));`
         "GateRegistry",
+        "Discussions",
+        "GitOperations",
+        "FilePreviews",
         // `let lifecycle = … Lifecycle::start(doors, home) …; app.manage(lifecycle);`
         "Lifecycle",
         // `let sessions = … SessionMachine::start(waits.stop_grace) …; app.manage(sessions);`

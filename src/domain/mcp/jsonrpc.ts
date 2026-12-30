@@ -23,7 +23,7 @@ export const INTERNAL_ERROR = -32603;
  * integers degrade to null like garbage input: JSON.parse has already
  * ROUNDED an id beyond 2^53, and answering with the rounded value would be
  * a lie the client cannot correlate. The exact mirror of `echoable_id` in
- * src-tauri/src/mcp_bridge.rs, pinned by tests on the same inputs. */
+ * crates/mcp/impl, pinned by tests on the same inputs. */
 export function requestIdOf(line: string): JsonRpcId {
   let parsed: unknown;
   try {
@@ -32,7 +32,10 @@ export function requestIdOf(line: string): JsonRpcId {
     return null;
   }
   if (typeof parsed !== "object" || parsed === null) return null;
-  const id = (parsed as { id?: unknown }).id;
+  return routableId((parsed as { id?: unknown }).id);
+}
+
+export function routableId(id: unknown): JsonRpcId {
   if (typeof id === "string") return id;
   if (typeof id === "number" && Number.isSafeInteger(id)) return id;
   return null;

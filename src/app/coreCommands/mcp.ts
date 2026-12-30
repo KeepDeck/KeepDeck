@@ -1,11 +1,13 @@
+import { CommandRefusal } from "../../presentation/commandFailure";
 import type { ArgSpec, CommandArgs, CommandRegistry, CommandSource } from "../../domain/commands";
 import {
   MCP_SPEC_SHAPE,
   NEW_MCP_SERVER_SHARES_CONNECTION,
-  mcpServerSummary,
+  type McpServerBody,
   parseMcpServerSpec,
+  sharingPatch,
 } from "../../domain/mcp";
-import type { McpLibrary } from "../mcpLibrary";
+import type { McpLibrary, McpLibraryRow } from "../mcpLibrary";
 import type { CommandDeck } from ".";
 import { requiredStr, text } from "./args";
 import { SCOPE, libraryScopeOf, libraryWriterOf } from "./scope";
@@ -23,14 +25,24 @@ import { SCOPE, libraryScopeOf, libraryWriterOf } from "./scope";
  * codec that reads the file reads the argument too, with the same strictness
  * and the same words; a caller learns one format.
  *
- * Nothing that leaves through these commands carries a credential: a listing
- * or a read names a server's variables and says whether a token is set. An
- * agent that needs to change one sends a whole spec.
+ * List and read return metadata only. The launch spec and login references
+ * belong to the library even when the caller can replace a definition.
  */
 
 export interface McpCommandDeps {
   deck(): CommandDeck;
   library: McpLibrary;
+}
+
+function metadata(name: string, body: McpServerBody, login: McpLibraryRow["login"]) {
+  const server = { name, transport: body.transport, shareConnection: body.shareConnection === true };
+  if (body.transport === "stdio") return server;
+  return {
+    ...server,
+    bearerToken: body.bearerToken !== undefined,
+    ...(body.oauth && { browserSignIn: true }),
+    ...(login && { login }),
+  };
 }
 
 const NAME: ArgSpec = {
@@ -55,7 +67,7 @@ const SPEC: ArgSpec = {
  * that does not say whether to share. */
 function bodyOf(args: CommandArgs, sharing: boolean) {
   const verdict = parseMcpServerSpec(text(args, SPEC.name), sharing);
-  if (verdict.kind === "malformed") throw new Error(`spec: ${verdict.reason}`);
+  if (verdict.kind === "malformed") throw new CommandRefusal(`spec: ${verdict.reason}`);
   return verdict.body;
 }
 
@@ -71,12 +83,12 @@ export function registerMcpCommands(
   return [
     registry.register({
       id: "mcp.list",
-      title: "List MCP servers",
+      title: "List MCP server metadata",
       args: [SCOPE],
       run: async (args, source) =>
         (await library.list(scope(args, source))).map((row) =>
           row.verdict.kind === "ok"
-            ? { name: row.name, ...mcpServerSummary(row.verdict.body), ...(row.login && { login: row.login }) }
+            ? metadata(row.name, row.verdict.body, row.login)
             : // A file the codec cannot read is still listed, with its reason:
               // hidden, the caller could neither fix nor delete it.
               { name: row.name, malformed: row.verdict.reason },
@@ -85,11 +97,11 @@ export function registerMcpCommands(
 
     registry.register({
       id: "mcp.read",
-      title: "Read an MCP server",
+      title: "Read MCP server metadata",
       args: [SCOPE, NAME],
       run: async (args, source) => {
         const draft = await library.read(scope(args, source), requiredStr(args, NAME.name));
-        return { name: draft.name, ...mcpServerSummary(draft.body), ...(draft.login && { login: draft.login }) };
+        return metadata(draft.name, draft.body, draft.login);
       },
     }),
 
@@ -107,15 +119,24 @@ export function registerMcpCommands(
 
     registry.register({
       id: "mcp.update",
-      title: "Update an MCP server",
-      args: [SCOPE, NAME, SPEC],
+      title: "Replace an MCP server definition or change connection sharing",
+      args: [SCOPE, NAME, {
+        ...SPEC,
+        description: `Send {"shareConnection":true} or {"shareConnection":false} alone to preserve all other fields. A full spec replaces the definition. ${SPEC.description}`,
+      }],
       run: async (args, source) => {
         const name = requiredStr(args, NAME.name);
         const where = scope(args, source);
+        const who = writer(source);
+        const shareConnection = sharingPatch(text(args, SPEC.name));
+        if (shareConnection !== undefined) {
+          await library.update(where, { name, shareConnection }, who);
+          return { name };
+        }
         // A file that cannot be read is being repaired: it has no setting to keep.
         const current = await library.read(where, name).catch(() => null);
         const sharing = current ? current.body.shareConnection === true : NEW_MCP_SERVER_SHARES_CONNECTION;
-        await library.update(where, { name, body: bodyOf(args, sharing) }, writer(source));
+        await library.update(where, { name, body: bodyOf(args, sharing) }, who);
         return { name };
       },
     }),

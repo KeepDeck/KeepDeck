@@ -1,8 +1,11 @@
-use std::ffi::OsStr;
+use std::collections::HashSet;
 use std::path::Path;
 
-use crate::cmd::{run_git, run_git_capped, Capped};
+use crate::cmd::{self, Capped};
 use crate::error::GitError;
+use crate::guard;
+use crate::repo::resolve_commit;
+use crate::status::MAX_ENTRIES;
 
 /// How much of one file's diff crosses into the webview. A diff of a
 /// generated file can run to hundreds of megabytes; the reader needs its
@@ -15,7 +18,7 @@ pub const DIFF_MAX_BYTES: usize = 1024 * 1024;
 /// consumer's concern (it stays presentation logic, not git logic).
 ///
 /// Untracked files are NOT diffable here: `git diff --no-index` exits non-zero
-/// on any difference, which [`run_git`] rightly treats as failure — callers
+/// on any difference, which the runner treats as failure — callers
 /// render an untracked file from its plain content instead.
 ///
 /// `--no-optional-locks` keeps this a pure read (see [`crate::status::status`]);
@@ -32,21 +35,35 @@ pub fn diff_file(
     staged: bool,
     orig: Option<&str>,
 ) -> Result<Capped, GitError> {
-    let mut args: Vec<&OsStr> = vec![
-        OsStr::new("--no-optional-locks"),
-        OsStr::new("diff"),
-        OsStr::new("--no-color"),
-        OsStr::new("--no-ext-diff"),
-        OsStr::new("--no-textconv"),
-    ];
+    let mut args = diff_args();
     if staged {
-        args.push(OsStr::new("--cached"));
+        args.push("--cached");
     }
     if orig.is_some() {
-        args.push(OsStr::new("-M"));
+        args.push("-M");
     }
     pathspec(&mut args, file, orig);
-    run_git_capped(repo, args, DIFF_MAX_BYTES)
+    patch(repo, &args)
+}
+
+/// Use literal names in the selected directory. Report gitlink changes
+/// without running a nested status or a configured submodule diff.
+fn diff_args() -> Vec<&'static str> {
+    vec![
+        "--literal-pathspecs",
+        "diff",
+        "--relative",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--ignore-submodules=dirty",
+        "--submodule=short",
+    ]
+}
+
+fn patch(repo: &Path, args: &[&str]) -> Result<Capped, GitError> {
+    let (git, shown) = guard::guarded_command(repo, args)?;
+    guard::run(git, shown, DIFF_MAX_BYTES).map(cmd::CappedBytes::lossy)
 }
 
 /// Append `--` and the pathspec: the file, preceded by its old path when the
@@ -60,12 +77,34 @@ pub fn diff_file(
 /// between the status read that named it and this diff (the rename undone,
 /// the old path reborn as a file of its own), git answers with two files'
 /// diffs in one text; the next status refresh re-reads with current names.
-fn pathspec<'a>(args: &mut Vec<&'a OsStr>, file: &'a str, orig: Option<&'a str>) {
-    args.push(OsStr::new("--"));
+fn pathspec<'a>(args: &mut Vec<&'a str>, file: &'a str, orig: Option<&'a str>) {
+    args.push("--");
     if let Some(orig) = orig {
-        args.push(OsStr::new(orig));
+        args.push(orig);
     }
-    args.push(OsStr::new(file));
+    args.push(file);
+}
+
+/// A commit is compared with its first parent (`<rev>^`). Only a missing
+/// parent of a known commit calls for the empty tree. Ask git for its ID in
+/// this repository's object format. The runner gives stdin EOF and without
+/// `-w` hash-object writes nothing to the object store.
+fn range_base(repo: &Path, from: &str) -> Result<String, GitError> {
+    let Some(commit) = from.strip_suffix('^') else {
+        return Ok(from.to_owned());
+    };
+    match resolve_commit(repo, from) {
+        Err(GitError::Command {
+            status: Some(1),
+            stderr,
+            ..
+        }) if stderr.is_empty() => {
+            resolve_commit(repo, commit)?;
+            let tree = guard::text(repo, &["hash-object", "-t", "tree", "--stdin"])?;
+            Ok(tree.trim().to_owned())
+        }
+        result => result,
+    }
 }
 
 /// Unified diff for one path across a REVISION range: `from..to`, or `from`
@@ -83,30 +122,22 @@ pub fn diff_file_range(
     to: Option<&str>,
     orig: Option<&str>,
 ) -> Result<Capped, GitError> {
-    let mut args: Vec<&OsStr> = vec![
-        OsStr::new("--no-optional-locks"),
-        OsStr::new("diff"),
-        OsStr::new("--no-color"),
-        OsStr::new("--no-ext-diff"),
-        OsStr::new("--no-textconv"),
-    ];
+    let from = range_base(repo, from)?;
+    let mut args = diff_args();
     // `-M` is an option, so it must precede `--end-of-options`.
     if orig.is_some() {
-        args.push(OsStr::new("-M"));
+        args.push("-M");
     }
-    args.push(OsStr::new("--end-of-options"));
-    args.push(OsStr::new(from));
-    if let Some(to) = to {
-        args.push(OsStr::new(to));
-    }
+    args.extend(["--end-of-options", &from]);
+    args.extend(to);
     pathspec(&mut args, file, orig);
-    run_git_capped(repo, args, DIFF_MAX_BYTES)
+    patch(repo, &args)
 }
 
 /// One changed path from a revision-range diff (`--name-status`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangedFile {
-    /// Path relative to the repository root (the NEW side for renames/copies).
+    /// Path relative to the requested directory (the NEW side for renames/copies).
     pub path: String,
     /// The old path, for renames and copies.
     pub orig_path: Option<String>,
@@ -133,99 +164,80 @@ pub fn changed_files(
     from: &str,
     to: Option<&str>,
 ) -> Result<Vec<ChangedFile>, GitError> {
-    let mut files = changed_tracked_files(repo, from, to)?;
+    let from = range_base(repo, from)?;
+    let mut args = diff_args();
+    args.extend(["--name-status", "-M", "-z", "--end-of-options", &from]);
+    args.extend(to);
+    args.push("--");
+    let (git, shown) = guard::guarded_command(repo, &args)?;
+    let tracked = guard::complete_text(git, shown, guard::TEXT_MAX_BYTES)?;
+    let mut files = collect_files(name_status(&tracked), MAX_ENTRIES)?;
     if to.is_none() {
-        let fresh: Vec<ChangedFile> = untracked_files(repo)?
-            .into_iter()
-            .filter(|candidate| !files.iter().any(|f| f.path == candidate.path))
-            .collect();
-        files.extend(fresh);
+        let remaining = guard::TEXT_MAX_BYTES - tracked.len();
+        let (git, shown) =
+            guard::command(repo, &["ls-files", "--others", "--exclude-standard", "-z"]);
+        let out = guard::complete_text(git, shown, remaining)?;
+        let known: HashSet<_> = files.iter().map(|file| file.path.as_str()).collect();
+        let fresh = out
+            .split_terminator('\0')
+            .filter(|path| !path.is_empty() && !known.contains(path))
+            .map(|path| ChangedFile {
+                path: path.to_owned(),
+                orig_path: None,
+                code: '?',
+            });
+        files.extend(collect_files(fresh, MAX_ENTRIES - files.len())?);
     }
     Ok(files)
 }
 
-/// The paths git itself reports across the range: tracked files only.
-fn changed_tracked_files(
-    repo: &Path,
-    from: &str,
-    to: Option<&str>,
+fn collect_files(
+    files: impl Iterator<Item = ChangedFile>,
+    limit: usize,
 ) -> Result<Vec<ChangedFile>, GitError> {
-    let mut args: Vec<&OsStr> = vec![
-        OsStr::new("--no-optional-locks"),
-        OsStr::new("diff"),
-        OsStr::new("--name-status"),
-        OsStr::new("-M"),
-        OsStr::new("-z"),
-        OsStr::new("--end-of-options"),
-        OsStr::new(from),
-    ];
-    if let Some(to) = to {
-        args.push(OsStr::new(to));
+    let files: Vec<_> = files.take(limit + 1).collect();
+    if files.len() > limit {
+        return Err(GitError::InvalidInput(
+            "Git path list exceeds the entry limit".into(),
+        ));
     }
-    args.push(OsStr::new("--"));
-    let out = run_git(repo, args)?;
-    Ok(parse_name_status(&out))
-}
-
-/// Untracked, not ignored files of the working tree — each its own entry
-/// (`ls-files --others` lists files, never directories), as `?` entries.
-fn untracked_files(repo: &Path) -> Result<Vec<ChangedFile>, GitError> {
-    let out = run_git(
-        repo,
-        [
-            "--no-optional-locks",
-            "ls-files",
-            "--others",
-            "--exclude-standard",
-            "-z",
-        ],
-    )?;
-    Ok(out
-        .split('\0')
-        .filter(|path| !path.is_empty())
-        .map(|path| ChangedFile {
-            path: path.to_string(),
-            orig_path: None,
-            code: '?',
-        })
-        .collect())
+    Ok(files)
 }
 
 /// Parse `diff --name-status -z` output. Pure: tokens alternate
 /// `status, path[, path2]` — renames/copies (`R###`/`C###`) carry the OLD path
 /// first, then the new one.
 pub fn parse_name_status(out: &str) -> Vec<ChangedFile> {
-    let mut files = Vec::new();
+    name_status(out).collect()
+}
+
+fn name_status(out: &str) -> impl Iterator<Item = ChangedFile> + '_ {
     let mut tokens = out.split('\0');
-    while let Some(status) = tokens.next() {
-        if status.is_empty() {
-            continue;
-        }
-        let Some(code) = status.chars().next() else {
-            continue;
+    std::iter::from_fn(move || {
+        let code = tokens.find(|s| !s.is_empty())?.chars().next()?;
+        let first = tokens.next()?;
+        let (path, orig_path) = match code {
+            'R' | 'C' => (tokens.next()?, Some(first.to_owned())),
+            _ => (first, None),
         };
-        let Some(first) = tokens.next() else { break };
-        if code == 'R' || code == 'C' {
-            let Some(second) = tokens.next() else { break };
-            files.push(ChangedFile {
-                path: second.to_string(),
-                orig_path: Some(first.to_string()),
-                code,
-            });
-        } else {
-            files.push(ChangedFile {
-                path: first.to_string(),
-                orig_path: None,
-                code,
-            });
-        }
-    }
-    files
+        Some(ChangedFile {
+            path: path.to_owned(),
+            orig_path,
+            code,
+        })
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rename_counts_once_and_excess_entries_cannot_look_complete() {
+        let paths = "R100\0old\0new\0M\0other\0";
+        assert_eq!(collect_files(name_status(paths), 2).unwrap().len(), 2);
+        assert!(collect_files(name_status(paths), 1).is_err());
+    }
 
     #[test]
     fn parses_name_status_with_renames() {

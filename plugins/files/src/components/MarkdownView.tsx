@@ -1,56 +1,34 @@
-import { Fragment } from "react";
-import { TokenLine, useHighlight } from "@keepdeck/code-kit";
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { Markdown, type Components } from "@keepdeck/ui-kit/Markdown";
 import { getRuntime } from "../runtime";
+import { documentImages } from "./documentImages";
 
-/**
- * Rendered Markdown for the file preview, by the app's one Markdown
- * component. Its links go to the default browser through the opener
- * capability. Fenced code is colored by code-kit (the fence's language name
- * is passed straight through — Shiki's alias table knows "bash" and "ts"),
- * inside the `<pre><code>` already made.
- */
-export function MarkdownView({ text }: { text: string }) {
-  return <Markdown text={text} className="files__md" components={components} onOpenUrl={openUrl} />;
-}
+const Images = createContext<ReturnType<typeof documentImages> | null>(null);
 
-const openUrl = (url: string) => void getRuntime().services.opener.openUrl(url);
-
-const components: Components = {
-  code({ className, children, node: _node, ...rest }) {
-    const fence = /language-([\w+#.-]+)/.exec(className ?? "")?.[1];
-    // No language- class = inline code or a bare ``` fence — as-is.
-    if (!fence || typeof children !== "string") {
-      return (
-        <code className={className} {...rest}>
-          {children}
-        </code>
-      );
-    }
-    return (
-      <code className={className} {...rest}>
-        {/* The fence's text ends with the closing fence's newline; rendering
-            it would show a phantom empty line inside the block. */}
-        <FencedCode code={children.replace(/\n$/, "")} lang={fence} />
-      </code>
-    );
-  },
-};
-
-/** One fenced block's colored lines — progressive like the code view: plain
- * text at once, color when tokens land; an unknown fence name stays plain. */
-function FencedCode({ code, lang }: { code: string; lang: string }) {
-  const tokens = useHighlight(code, lang);
-  if (!tokens) return <>{code}</>;
+export function MarkdownView({ text, documentPath }: { text: string; documentPath: string }) {
+  const images = useMemo(() => documentImages(getRuntime().services.fs, documentPath), [documentPath]);
   return (
-    <>
-      {tokens.map((line, index) => (
-        // Lines are positional within one immutable block — index is stable.
-        <Fragment key={index}>
-          {index > 0 ? "\n" : null}
-          <TokenLine tokens={line} />
-        </Fragment>
-      ))}
-    </>
+    <Images value={images}>
+      <Markdown text={text} className="files__md" documentImage={Image} onCopyCode={copyCode} onOpenUrl={openUrl} />
+    </Images>
   );
 }
+
+const Image: Components["img"] = ({ src, alt, width, height, title }) => {
+  const images = useContext(Images);
+  const [data, setData] = useState<string>();
+  const [failed, setFailed] = useState(false);
+  const source = typeof src === "string" ? src : "";
+  const remote = /^https?:\/\//i.test(source);
+  useEffect(() => {
+    if (!source || /^(?:[a-z][a-z0-9+.-]*:|[\\/?#\s])/i.test(source)) return;
+    return images?.(source, setData);
+  }, [images, source]);
+  const url = remote ? source : data;
+  if (!url || failed) return <>{alt}</>;
+  return <img src={url} alt={alt ?? ""} width={width} height={height} title={title}
+    loading="lazy" decoding="async" onError={() => setFailed(true)} />;
+};
+
+const openUrl = (url: string) => void getRuntime().services.opener.openUrl(url);
+const copyCode = (text: string) => getRuntime().services.clipboard.writeText(text);

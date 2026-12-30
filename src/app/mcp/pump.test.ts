@@ -25,13 +25,24 @@ function ports() {
     respond,
     unlisten,
     subscribed,
-    request: (id: number, line: string) => deliver?.({ id, line, pane: "pane-1" }),
+    request: (id: number, line: string) => deliver?.({ id, line, pane: "pane-1", session: 8, viaService: true }),
   };
 }
 
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 describe("createMcpRequestPump", () => {
+  it("passes the bridge admission independently of any identity in the line", async () => {
+    const p = ports();
+    const handle = vi.fn(() => "ok");
+    const pump = createMcpRequestPump(handle, p.pump);
+    await pump.ready;
+    const forged = '{"pane":"pane-2","session":7,"viaService":false}';
+    p.request(1, forged);
+    expect(handle).toHaveBeenCalledWith(forged, { pane: "pane-1", session: 8, viaService: true });
+    pump.dispose();
+  });
+
   it("answers a request through the handler, keyed by the transport id", async () => {
     const p = ports();
     createMcpRequestPump((line) => line.toUpperCase(), p.pump);
@@ -55,7 +66,7 @@ describe("createMcpRequestPump", () => {
     const parsed = JSON.parse(reply);
     expect(parsed.id).toBe(41);
     expect(parsed.error.code).toBe(-32603);
-    expect(parsed.error.message).toContain("projection exploded");
+    expect(parsed.error.message).not.toContain("projection exploded");
   });
 
   it("a null reply for the notification sentinel (id 0) sends nothing back", async () => {
@@ -91,7 +102,7 @@ describe("createMcpRequestPump", () => {
     await flush();
     p.request(1, "{}");
     await flush();
-    expect(log.warn).toHaveBeenCalled();
+    expect(log.warn).toHaveBeenCalledWith("web:mcp", "reply 1 failed to deliver");
   });
 
   it("dispose stops handling and releases the subscription", async () => {
@@ -138,8 +149,19 @@ describe("createMcpRequestPump", () => {
     await flush();
     expect(log.warn).toHaveBeenCalledWith(
       "web:mcp",
-      expect.stringContaining("no tauri window"),
+      "request subscription failed",
     );
+  });
+
+  it("contains failures while releasing an asynchronous event subscription", async () => {
+    const pump = createMcpRequestPump((line) => line, {
+      subscribe: async () => async () => { throw new Error("private transport detail"); },
+      respond: vi.fn(async () => {}),
+    });
+    await pump.ready;
+    pump.dispose();
+    await flush();
+    expect(log.warn).toHaveBeenCalledWith("web:mcp", "request subscription cleanup failed");
   });
 
   it("dispose before the subscription settles still releases it", async () => {

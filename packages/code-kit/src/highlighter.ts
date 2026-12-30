@@ -1,6 +1,6 @@
 /**
  * The main thread's side of highlighting: a client of the highlight worker
- * (worker.ts), which owns the one Shiki instance this bundle has. Nothing here
+ * (worker.ts), which owns the parsers. Nothing here
  * compiles or tokenizes — a grammar's cold compile is one uninterruptible task
  * of up to ~650 ms, and on the main thread that is a frozen UI however it is
  * scheduled. The main thread sends text and receives colored runs.
@@ -16,9 +16,11 @@
  * between them, highlighting stays off for the session: a document that
  * kills every worker would otherwise respawn one per render.
  */
+import { isJsonRecord } from "@keepdeck/plugin-api";
 import HighlightWorker from "./worker?worker&inline";
 import { isHighlightReply, type HighlightRequest } from "./protocol";
-import type { LineTokens } from "./tokens";
+import { indexSource } from "./source";
+import { highlightedDocument, type HighlightedDocument } from "./packed";
 
 /** How long a tokenize may go unanswered. Far past any real document under
  * limits.ts — a whole cold file compiles in well under a second. */
@@ -28,15 +30,37 @@ export const REPLY_DEADLINE_MS = 30_000;
 export const MAX_FAILURES = 3;
 
 interface Pending {
-  resolve: (lines: LineTokens[] | null) => void;
+  request: HighlightRequest;
+  starts?: Uint32Array;
+  resolve: (lines: HighlightedDocument | null) => void;
   reject: (cause: Error) => void;
-  deadline: ReturnType<typeof setTimeout>;
 }
 
 let worker: Worker | null = null;
-const pending = new Map<number, Pending>();
+const visible = new Set<Pending>();
+const warming = new Set<Pending>();
+let active: { job: Pending; deadline: ReturnType<typeof setTimeout> } | null = null;
 let nextId = 0;
 let failures = 0;
+
+/** Only the running job is on the other side of the worker boundary. */
+function dispatch(target: Worker): void {
+  if (active || worker !== target) return;
+  const queue = visible.size ? visible : warming;
+  const job = queue.values().next().value;
+  if (!job) return;
+  queue.delete(job);
+  const deadline = setTimeout(
+    () => fail(target, `no answer in ${REPLY_DEADLINE_MS / 1000}s`),
+    REPLY_DEADLINE_MS,
+  );
+  active = { job, deadline };
+  try {
+    target.postMessage(job.request);
+  } catch (cause) {
+    fail(target, String(cause));
+  }
+}
 
 /** Drop `failed` and everything waiting on it. */
 function fail(failed: Worker, reason: string): void {
@@ -44,12 +68,16 @@ function fail(failed: Worker, reason: string): void {
   worker = null;
   failures++;
   failed.terminate();
-  const waiting = [...pending.values()];
-  pending.clear();
-  for (const waiter of waiting) {
-    clearTimeout(waiter.deadline);
-    waiter.reject(new Error(`highlight worker failed: ${reason}`));
+  const error = new Error(`highlight worker failed: ${reason}`);
+  if (active) {
+    clearTimeout(active.deadline);
+    active.job.reject(error);
+    active = null;
   }
+  for (const job of visible) job.reject(error);
+  visible.clear();
+  for (const job of warming) job.reject(error);
+  warming.clear();
 }
 
 /** The worker, spawned on first use — none in a realm without workers, or
@@ -57,17 +85,27 @@ function fail(failed: Worker, reason: string): void {
 function getWorker(): Worker | null {
   if (typeof Worker === "undefined" || failures >= MAX_FAILURES) return null;
   if (worker) return worker;
-  const spawned = new HighlightWorker();
+  let spawned: Worker;
+  try {
+    spawned = new HighlightWorker();
+  } catch {
+    failures++;
+    return null;
+  }
   spawned.addEventListener("message", (event: MessageEvent<unknown>) => {
     const reply = event.data;
-    if (!isHighlightReply(reply)) return;
-    const waiter = pending.get(reply.id);
-    if (!waiter) return;
-    pending.delete(reply.id);
-    clearTimeout(waiter.deadline);
-    failures = 0;
-    if ("error" in reply) waiter.reject(new Error(reply.error));
-    else waiter.resolve(reply.lines);
+    if (worker !== spawned || !active || !isJsonRecord(reply)) return;
+    const { job, deadline } = active;
+    if (reply.id !== job.request.id) return;
+    clearTimeout(deadline);
+    active = null;
+    if (job.request.kind === "tokenize") failures = 0;
+    if (!isHighlightReply(reply)) job.resolve(null);
+    else if ("error" in reply) job.reject(new Error(reply.error));
+    else if (reply.lines && job.request.kind === "tokenize" && job.starts) {
+      job.resolve(highlightedDocument(job.request.text, job.starts, reply.lines));
+    } else job.resolve(null);
+    dispatch(spawned);
   });
   spawned.addEventListener("error", (event) => {
     event.preventDefault();
@@ -77,31 +115,39 @@ function getWorker(): Worker | null {
   return spawned;
 }
 
-/**
- * Tokenize `text` into per-line colored runs, aligned to `text.split("\n")`
- * (see tokens.ts for the alignment guarantees). `lang` may be a canonical id
- * (what `langFor` emits) or any grammar alias — "bash", "ts", "py" — which is
- * what a Markdown fence names. Null for a language the kit didn't load, or
- * where there is no worker to ask — the caller renders plain. Engine failures
- * reject; the caller decides how loudly to fall back.
- */
-export function tokenizeLines(text: string, lang: string): Promise<LineTokens[] | null> {
+function enqueue(request: HighlightRequest) {
   const target = getWorker();
-  if (!target) return Promise.resolve(null);
-  return new Promise((resolve, reject) => {
-    const id = nextId++;
-    const deadline = setTimeout(
-      () => fail(target, `no answer in ${REPLY_DEADLINE_MS / 1000}s`),
-      REPLY_DEADLINE_MS,
-    );
-    pending.set(id, { resolve, reject, deadline });
-    target.postMessage({ kind: "tokenize", id, text, lang } satisfies HighlightRequest);
+  const queue = request.kind === "tokenize" ? visible : warming;
+  let cancelQueued = () => false;
+  const result = new Promise<HighlightedDocument | null>((resolve, reject) => {
+    if (!target) {
+      resolve(null);
+      return;
+    }
+    const starts = request.kind === "tokenize" ? indexSource(request.text) : undefined;
+    const job = { request, starts, resolve, reject };
+    queue.add(job);
+    cancelQueued = () => {
+      if (!queue.delete(job)) return false;
+      resolve(null);
+      return true;
+    };
+    dispatch(target);
   });
+  return { result, cancelQueued };
 }
 
-/** Have the worker pay its cold cost now — the instance, then `lang`'s
- * grammar when given — rather than on the first file a person opens. Free on
- * the main thread: one message. */
+/** A successful cancellation invalidates the cache entry synchronously.
+ * Running and completed jobs have already left the queue. */
+export function scheduleHighlight(text: string, lang: string) {
+  return enqueue({ kind: "tokenize", id: nextId++, text, lang });
+}
+
+/** A foreground request waits for at most one running warm-up. */
 export function warmLanguage(lang: string | null): void {
-  getWorker()?.postMessage({ kind: "warm", lang } satisfies HighlightRequest);
+  if (active?.job.request.kind === "warm" && active.job.request.lang === lang) return;
+  for (const job of warming) if (job.request.lang === lang) return;
+  enqueue({ kind: "warm", id: nextId++, lang }).result.catch((cause: unknown) => {
+    console.warn(`code-kit: warming ${lang ?? "the highlighter"} failed:`, cause);
+  });
 }

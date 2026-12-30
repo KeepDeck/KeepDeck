@@ -1,0 +1,82 @@
+.kdg-merge {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+.kdg-merge-bar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  min-height: 32px;
+  padding: 2px 8px;
+  background: var(--kd-strip);
+  border-bottom: 1px solid var(--kd-seam);
+}
+.kdg-merge-bar > bdi {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+.kdg-merge-bar > strong { margin-right: auto; }
+.kdg-merge-bar > span { color: var(--kd-text-2); }
+.kdg-sources {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(140px, 1fr));
+  flex: 1;
+  min-height: 130px;
+  overflow: auto;
+  border-bottom: 1px solid var(--kd-seam);
+}
+.kdg-side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  --side-color: var(--kd-text-2);
+}
+.kdg-side + .kdg-side { border-left: 1px solid var(--kd-seam); }
+.kdg-side[data-side="ours"] { --side-color: var(--kd-info); }
+.kdg-side[data-side="theirs"] { --side-color: var(--kd-ok-strong); }
+.kdg-side strong, .kdg-take-line > span { color: var(--side-color); }
+.kdg-merge-lines { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 0; }
+.kdg-take-line {
+  height: 22px;
+  display: flex;
+  align-items: center;
+  background: transparent;
+  color: inherit;
+  width: max-content;
+  min-width: 100%;
+  border: none;
+  padding: 0;
+  white-space: pre;
+  tab-size: 4;
+  cursor: pointer;
+}
+.kdg-take-line > span { width: 26px; }
+.kdg-take-line:hover, .kdg-take-line:focus-visible { background: var(--kd-strip); }
+.kdg-take-line[aria-pressed="true"], .kdg-side [aria-pressed="true"] {
+  background: color-mix(in srgb, var(--side-color) 18%, transparent);
+}
+.kdg-take-line code, .kdg-output { font: 12px/20px var(--kd-font-mono); }
+.kdg-output {
+  flex: 1;
+  min-height: 100px;
+  resize: none;
+  tab-size: 4;
+  border: none;
+  padding: 8px;
+  color: var(--kd-text);
+  background: var(--kd-tile);
+  white-space: pre;
+}
+.kdg-output:focus-visible, .kdg-take-line:focus-visible { outline: 1px solid var(--kd-info); outline-offset: -1px; }
+@container comparison (width < 460px) {
+  .kdg-merge > .kdg-merge-bar { flex-wrap: wrap; }
+  .kdg-merge-bar > bdi { flex-basis: 100%; }
+}

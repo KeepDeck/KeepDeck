@@ -10,6 +10,7 @@ import { dirname, extname, join } from "node:path";
 import { build } from "esbuild";
 import { changesOf, covers, levelOf } from "./ci-changes.mjs";
 import { isEntryPoint } from "./lib/entry.mjs";
+import { gitTestEnv } from "./lib/git-test-env.mjs";
 
 /** @typedef {"unit" | "host"} Suite */
 /** The tests to run, or why all of them. @typedef {{ tests: string[] } | { all: string }} Selection */
@@ -159,7 +160,8 @@ if (isEntryPoint(import.meta.url)) {
     const files = "all" in selection ? [] : selection.tests;
     console.log("all" in selection ? `All ${mode} tests: ${selection.all}` : `${files.length} ${mode} test files:\n${files.join("\n")}`);
     if ("all" in selection || files.length > 0) {
-      process.exitCode = spawnSync("pnpm", ["exec", "vitest", "run", "-c", CONFIGS[mode], ...files], { stdio: "inherit" }).status ?? 1;
+      const env = mode === "host" ? gitTestEnv(process.env) : process.env;
+      process.exitCode = spawnSync("pnpm", ["exec", "vitest", "run", "-c", CONFIGS[mode], ...files], { stdio: "inherit", env }).status ?? 1;
     }
   } else {
     console.error("usage: ci-tests.mjs plan|unit|host");

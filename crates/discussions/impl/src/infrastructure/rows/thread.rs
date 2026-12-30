@@ -1,0 +1,97 @@
+use super::super::notices::author;
+use super::{publication::Scope, Facts};
+use crate::domain::thread::Current;
+use keepdeck_discussions_api::{Decision, ReviewRound, ThreadAction};
+use rusqlite::{params, Error, OptionalExtension, Result, Row, Transaction};
+
+pub(super) fn decision(row: &Row<'_>) -> Result<Decision> {
+    let action = match row.get::<_, String>("action")?.as_str() {
+        "ready" => ThreadAction::Ready,
+        "accept" => ThreadAction::Accept,
+        "reopen" => ThreadAction::Reopen,
+        "return" => ThreadAction::Return {
+            explanation: row.get("explanation")?,
+        },
+        _ => return Err(Error::InvalidQuery),
+    };
+    Ok(Decision {
+        current: ReviewRound {
+            review_uid: row.get("review")?,
+            number: row.get("round")?,
+        },
+        thread_id: row.get("thread")?,
+        version: row.get("version")?,
+        author: author(&row.get::<_, String>("author")?).ok_or(Error::InvalidQuery)?,
+        action,
+    })
+}
+
+pub(super) fn inspect(
+    tx: &Transaction<'_>,
+    scope: &Scope<'_>,
+    review: &str,
+    thread: &str,
+    key: &str,
+) -> Result<Facts> {
+    let workspace = &scope.target.resource.workspace;
+    if let Some(replay)=tx.query_row(
+        "SELECT d.*, r.workspace=?1 AND r.source=?2 AND t.presentation=?3 AND r.uid=?4 AS same_target
+           FROM decisions d JOIN reviews r ON d.review=r.uid
+           JOIN rounds t ON t.review=d.review AND t.number=d.round
+          WHERE d.author=?5 AND d.request_key=?6",
+        params![workspace,scope.source,scope.presentation,review,scope.author,key],
+        |row| if row.get("same_target")? { decision(row).map(Some) } else {Ok(None)}
+    ).optional()? {
+        return Ok(Facts::Recorded(replay));
+    }
+
+    let root=tx.query_row(
+        "SELECT t.number, m.author=?6
+           FROM messages m JOIN reviews r ON r.uid=m.review
+           JOIN published_versions v ON v.message=m.id
+           JOIN rounds t ON t.review=r.uid AND t.number=(SELECT max(number) FROM rounds WHERE review=r.uid)
+          WHERE r.workspace=?1 AND r.source=?2 AND t.presentation=?3 AND m.review=?4 AND m.thread=?5 AND m.is_reply=0",
+        params![workspace,scope.source,scope.presentation,review,thread,scope.author],
+        |row|Ok((row.get(0)?,row.get(1)?))
+    ).optional()?;
+    let Some((round, owns_root)) = root else {
+        return Ok(Facts::Missing);
+    };
+    let last = tx
+        .query_row(
+            "SELECT * FROM decisions WHERE review=?1 AND thread=?2 ORDER BY version DESC LIMIT 1",
+            params![review, thread],
+            decision,
+        )
+        .optional()?;
+    Ok(Facts::Thread(Current {
+        actor: author(scope.author).ok_or(Error::InvalidQuery)?,
+        owns_root,
+        round,
+        last,
+    }))
+}
+
+pub(super) fn record(tx: &Transaction<'_>, d: &Decision, actor: &str, key: &str) -> Result<()> {
+    let (action, why) = match &d.action {
+        ThreadAction::Ready => ("ready", None),
+        ThreadAction::Return { explanation } => ("return", Some(explanation)),
+        ThreadAction::Accept => ("accept", None),
+        ThreadAction::Reopen => ("reopen", None),
+    };
+    tx.execute(
+        "INSERT INTO decisions(review,thread,round,version,author,request_key,action,explanation)
+                VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+        params![
+            d.current.review_uid,
+            d.thread_id,
+            d.current.number,
+            d.version,
+            actor,
+            key,
+            action,
+            why
+        ],
+    )?;
+    Ok(())
+}

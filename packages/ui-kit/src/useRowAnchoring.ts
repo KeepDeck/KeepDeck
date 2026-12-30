@@ -120,17 +120,18 @@ export function useRowAnchoring<Row>({
     return rowVirtualizer.measurementsCache[index]?.start ?? null;
   };
   const windowRowsOf = () =>
-    virtualItems.map((v) => ({ key: String(v.key), start: v.start, end: v.end }));
+    virtualItems.map((v) => ({ key: String(v.key), index: v.index, start: v.start, end: v.end }));
   const viewOf = (list: HTMLElement): View => ({ top: list.scrollTop, height: list.clientHeight });
   const heardOf = (list: HTMLElement) => rowVirtualizer.scrollOffset ?? list.scrollTop;
   /** Hold this row, as it stands now. */
-  const arm = (list: HTMLElement, key: string, start: number) => {
+  const arm = (list: HTMLElement, key: string, start: number, index: number) => {
+    anchorIndex.current = index;
     anchorRef.current = { key, start, scrollTop: list.scrollTop, heard: heardOf(list) };
   };
   // The full re-pick: the row read in this render's window.
   const armFirstVisible = (list: HTMLElement) => {
     const first = pickAnchor(windowRowsOf(), viewOf(list));
-    if (first) arm(list, first.key, first.start);
+    if (first) arm(list, first.key, first.start, first.index);
     else anchorRef.current = null;
   };
   // COMPENSATION FIRST, arming second — declaration order is the run
@@ -215,9 +216,9 @@ export function useRowAnchoring<Row>({
       if (held !== scrollTop && !holdWalk?.(scrollTop, held)) {
         list.scrollTop = held;
         movedItself();
-        list.dispatchEvent(new Event("scroll"));
+        queueMicrotask(() => list.dispatchEvent(new Event("scroll")));
       }
-      arm(list, holdKey, heldStart);
+      arm(list, holdKey, heldStart, heldIndex);
       return;
     }
     const seen = anchorRef.current;
@@ -243,18 +244,17 @@ export function useRowAnchoring<Row>({
           list.scrollTop = target;
           movedItself();
           onShift?.(list.scrollTop - scrollTop);
-          // A programmatic scrollTop assignment fires a scroll event
-          // in a real browser — dispatch it ourselves so the
-          // virtualizer learns the new offset the way it would have.
-          // That is all the virtualizer needs. Never `measure()` here:
+          // onShift already updated the window. Keep the scroll event
+          // for other listeners even when the browser coalesces writes.
+          // Never `measure()` here:
           // it CLEARS every measured height, the mounted rows report
           // none again (an observer speaks on a resize, a ref on a
           // mount), and each stays at the estimate — a gap under it.
-          list.dispatchEvent(new Event("scroll"));
+          queueMicrotask(() => list.dispatchEvent(new Event("scroll")));
         }
         // Seen anew: the row where it starts now, and the scroll as the
         // browser set it, which differs from the target when it clamped it.
-        arm(list, prev.key, start);
+        arm(list, prev.key, start, nextIndex);
         return; // the anchor held
       }
     }
@@ -290,7 +290,7 @@ export function useRowAnchoring<Row>({
     if (prev !== null) {
       const still = windowRowsOf().find((r) => r.key === prev.key);
       if (still && inView(still, viewOf(list))) {
-        arm(list, prev.key, still.start);
+        arm(list, prev.key, still.start, still.index);
         return;
       }
     }
@@ -325,7 +325,7 @@ export function useRowAnchoring<Row>({
       const index = indexOfAnchor(queueRef.current, keyOfRef.current, anchor.key);
       if (index < 0) return;
       const start = startOf(index);
-      if (start !== null) latest.current.arm(list, anchor.key, start);
+      if (start !== null) latest.current.arm(list, anchor.key, start, index);
     };
     list.addEventListener("scroll", onScroll, { passive: true });
     return () => list.removeEventListener("scroll", onScroll);
@@ -338,6 +338,6 @@ export function useRowAnchoring<Row>({
     const { listRef, startOf, indexOfAnchor, keyOf, arm } = latest.current;
     const index = indexOfAnchor(queueRef.current, keyOf, key);
     const start = index < 0 ? null : startOf(index);
-    if (listRef.current && start !== null) arm(listRef.current, key, start);
+    if (listRef.current && start !== null) arm(listRef.current, key, start, index);
   }, []);
 }

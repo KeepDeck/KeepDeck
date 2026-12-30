@@ -222,14 +222,15 @@ export function buildGuestContext(
     const ready = rpc
       .call(`services.${service}.watch`, [id, path])
       .then(() => undefined);
-    ready.catch((cause) => warnRefused(`services.${service}.watch`, cause));
-    let live = true;
+    ready.catch((cause) => {
+      // The host has already retired the failed registration.
+      watchCallbacks.delete(channel);
+      warnRefused(`services.${service}.watch`, cause);
+    });
     return {
       ready,
       dispose() {
-        if (!live) return;
-        live = false;
-        watchCallbacks.delete(channel);
+        if (!watchCallbacks.delete(channel)) return;
         void rpc.call(`services.${service}.unwatch`, [id]).catch(noop);
       },
     };

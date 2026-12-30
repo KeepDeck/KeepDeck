@@ -8,13 +8,15 @@ import { API_VERSION } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 
 const setEnabled = vi.hoisted(() => vi.fn(async () => {}));
+const activate = vi.hoisted(() => vi.fn(async () => {}));
+const restartPlugin = vi.hoisted(() => vi.fn(async () => {}));
 
 vi.mock("../../app/runtimeContext", async () =>
   (await import("../../app/runtimeContext.test-support")).runtimePartsModule({
     plugins: {
       externalPluginInfo: () => null,
-      pluginHost: { setEnabled },
-      restartPlugin: async () => {},
+      pluginHost: { setEnabled, activate },
+      restartPlugin,
     },
   }));
 vi.mock("../../app/useSettings", () => ({ useSettings: () => null, useSettingsWrite: () => () => {} }));
@@ -30,25 +32,24 @@ const FAILED_PLUGIN: InstalledPlugin = {
     contributes: {},
   },
   source: "builtin",
+  required: true,
   status: { kind: "failed", reason: "spawn keepdeck-git ENOENT" },
 };
 
 describe("PluginPage — the failure reason a user has to copy", () => {
   let root: Root;
 
+  const render = (plugin: InstalledPlugin) => act(() =>
+    root.render(createElement(PluginPage, { plugin, section: null, featureCatalog: [] })),
+  );
+
   beforeEach(() => {
     document.body.innerHTML = '<div id="host"></div>';
     root = createRoot(present(document.getElementById("host"), "element \"host\""));
     setEnabled.mockClear();
-    act(() =>
-      root.render(
-        createElement(PluginPage, {
-          plugin: FAILED_PLUGIN,
-          section: null,
-          featureCatalog: [],
-        }),
-      ),
-    );
+    activate.mockClear();
+    restartPlugin.mockClear();
+    render(FAILED_PLUGIN);
   });
 
   afterEach(() => {
@@ -87,7 +88,29 @@ describe("PluginPage — the failure reason a user has to copy", () => {
     }
   });
 
-  it("still toggles the plugin from the label that remains", () => {
+  it("keeps required plugins on and offers retry only for compatible failures", () => {
+    const box = present(document.querySelector<HTMLInputElement>('input[type="checkbox"]'), "the toggle");
+    expect(box.disabled).toBe(true);
+    expect(box.checked).toBe(true);
+    act(() => box.click());
+    expect(setEnabled).not.toHaveBeenCalled();
+    const retry = present(document.querySelector("button"), "retry");
+    expect(retry.textContent).toBe("Retry");
+    act(() => retry.click());
+    expect(activate).toHaveBeenCalledExactlyOnceWith(FAILED_PLUGIN.manifest.id);
+    expect(restartPlugin).not.toHaveBeenCalled();
+    render({ ...FAILED_PLUGIN, status: { kind: "active" } });
+    const restart = present(document.querySelector("button"), "restart");
+    expect(restart.textContent).toBe("Restart");
+    act(() => restart.click());
+    expect(restartPlugin).toHaveBeenCalledExactlyOnceWith(FAILED_PLUGIN.manifest.id);
+    render({ ...FAILED_PLUGIN, manifest: { ...FAILED_PLUGIN.manifest, minApiVersion: API_VERSION + 1 } });
+    expect(document.querySelector("button")).toBeNull();
+    expect(diagnostic()).toBeDefined();
+  });
+
+  it("still toggles an optional plugin from the label that remains", () => {
+    render({ ...FAILED_PLUGIN, required: false, manifest: { ...FAILED_PLUGIN.manifest, id: "keepdeck.files", name: "Files" } });
     // The distance above must not have cost the toggle its own hit area.
     const label = present(document.querySelector<HTMLElement>(".settings__toggle"), "element \".settings__toggle\"");
     const name = present(label.querySelector<HTMLElement>(".settings__plugin-name"), "element \".settings__plugin-name\"");

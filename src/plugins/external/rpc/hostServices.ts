@@ -62,6 +62,35 @@ export function createServiceHandlers({
   activeSpeechCaptures,
   isDisposed,
 }: ServiceHandlerDeps): Record<string, (args: unknown[]) => unknown> {
+  function unwatch(key: number): void {
+    const active = watches.get(key);
+    watches.delete(key);
+    active?.dispose();
+  }
+
+  // Both services share guest ids. Only this registration can release its
+  // slot or push changes, even when an earlier start rejects after a retry.
+  async function watch(service: "fs" | "git", key: number, path: string): Promise<void> {
+    unwatch(key);
+    const owner: Disposable = { dispose: () => handle.dispose() };
+    const handle = ctx.services[service].watch(path, () => {
+      if (watches.get(key) === owner) push(fswatchChannel(key), undefined);
+    });
+    watches.set(key, owner);
+    try {
+      await handle.ready;
+    } catch (error) {
+      if (watches.get(key) === owner) {
+        try {
+          unwatch(key);
+        } catch (failure) {
+          ctx.log.warn(`watch cleanup failed: ${errorMessage(failure)}`);
+        }
+      }
+      throw error;
+    }
+  }
+
   return {
     "services.exec.runOnce": ([request]) =>
       ctx.services.exec.runOnce(decodeExecRequest(request)),
@@ -100,19 +129,8 @@ export function createServiceHandlers({
         str(path, "fs.readFile path"),
         decodeReadFileOptions(opts),
       ),
-    // A watch is a subscription: the guest mints the id, the host holds the
-    // Disposable under it and pushes `fswatch:<id>` on each change.
-    "services.fs.watch": ([id, path]) => {
-      const key = num(id, "fs.watch id");
-      watches.get(key)?.dispose();
-      const handle = ctx.services.fs.watch(str(path, "fs.watch path"), () =>
-        push(fswatchChannel(key), undefined),
-      );
-      watches.set(key, handle);
-      // The call answers once the watch is armed, and fails when the host
-      // refused it — the guest's handle promises the same on its `ready`.
-      return handle.ready;
-    },
+    "services.fs.watch": ([id, path]) =>
+      watch("fs", num(id, "fs.watch id"), str(path, "fs.watch path")),
     "services.sqlite.query": ([dbPath, sql, params]) =>
       ctx.services.sqlite.query(
         str(dbPath, "sqlite.query dbPath"),
@@ -143,11 +161,7 @@ export function createServiceHandlers({
       ctx.services.fsWrite.move(str(src, "fsWrite.move src"), str(dst, "fsWrite.move dst")),
     "services.fsWrite.copyDir": ([src, dst]) =>
       ctx.services.fsWrite.copyDir(str(src, "fsWrite.copyDir src"), str(dst, "fsWrite.copyDir dst")),
-    "services.fs.unwatch": ([id]) => {
-      const key = num(id, "fs.unwatch id");
-      watches.get(key)?.dispose();
-      watches.delete(key);
-    },
+    "services.fs.unwatch": ([id]) => unwatch(num(id, "fs.unwatch id")),
     "services.git.status": ([repo]) =>
       ctx.services.git.status(str(repo, "git.status repo")),
     "services.git.history": ([repo, opts]) =>
@@ -175,26 +189,9 @@ export function createServiceHandlers({
         str(file, "git.diffFile file"),
         decodeGitDiffOptions(opts),
       ),
-    // Git watches share the fs watches' plumbing: same guest-minted id space
-    // (one counter mints both), same retained-Disposable map, same
-    // `fswatch:<id>` push channel — a watch is a watch, only the backend
-    // differs.
-    "services.git.watch": ([id, repo]) => {
-      const key = num(id, "git.watch id");
-      watches.get(key)?.dispose();
-      const handle = ctx.services.git.watch(str(repo, "git.watch repo"), () =>
-        push(fswatchChannel(key), undefined),
-      );
-      watches.set(key, handle);
-      // The call answers once the watch is armed, and fails when the host
-      // refused it — the guest's handle promises the same on its `ready`.
-      return handle.ready;
-    },
-    "services.git.unwatch": ([id]) => {
-      const key = num(id, "git.unwatch id");
-      watches.get(key)?.dispose();
-      watches.delete(key);
-    },
+    "services.git.watch": ([id, repo]) =>
+      watch("git", num(id, "git.watch id"), str(repo, "git.watch repo")),
+    "services.git.unwatch": ([id]) => unwatch(num(id, "git.unwatch id")),
     "services.downloads.start": ([raw]) => {
       const request = decodeDownloadRequest(raw);
       const stream = ctx.services.downloads.start(request);

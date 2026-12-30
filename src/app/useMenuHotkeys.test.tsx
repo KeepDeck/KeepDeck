@@ -59,20 +59,40 @@ describe("useMenuHotkeys", () => {
     toggleToolsPin: record("toggleToolsPin"),
     openSettings: record("openSettings"),
   };
-  function Probe() {
-    useMenuHotkeys(actions);
+  function Probe({ ready }: { ready: boolean }) {
+    useMenuHotkeys(ready ? actions : null);
     return null;
   }
-  const mount = async () => {
+  const mount = async (ready = true) => {
     const at = createRoot(document.body.appendChild(document.createElement("div")));
     root = at;
-    await act(async () => at.render(createElement(DragManagerProvider, { manager: drags }, createElement(Probe))));
+    const render = (enabled: boolean) => act(async () =>
+      at.render(createElement(DragManagerProvider, { manager: drags }, createElement(Probe, { ready: enabled }))),
+    );
+    await render(ready);
+    return render;
   };
   const unmount = () => {
     const at = root;
     root = null;
     if (at) act(() => at.unmount());
   };
+
+  it("drops workspace and maximize commands until the host confirms the page", async () => {
+    const render = await mount(false);
+    tell("newWorkspace");
+    tell("toggleMaximize");
+    expect(calls).toEqual([]);
+    await render(true);
+    expect(calls).toEqual([]);
+    tell("newWorkspace");
+    tell("toggleMaximize");
+    expect(calls).toEqual(["newWorkspace", "toggleMaximize"]);
+    await render(false);
+    tell("newWorkspace");
+    tell("toggleMaximize");
+    expect(calls).toEqual(["newWorkspace", "toggleMaximize"]);
+  });
 
   it("does for every action of the menu its own", async () => {
     await mount();

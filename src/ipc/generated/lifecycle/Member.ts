@@ -5,4 +5,4 @@ import type { PaneId } from "./PaneId";
 /**
  * A pane added with its team.
  */
-export type Member = { pane: PaneId, draft: Draft, };
+export type Member = { pane: PaneId, draft: Draft, assignmentUuid?: string, };

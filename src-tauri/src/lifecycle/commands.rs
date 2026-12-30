@@ -10,7 +10,7 @@ use keepdeck_lifecycle::domain::machine::queries::{self, Claim, Location, PlaceH
 use keepdeck_fsm_runtime::At;
 use keepdeck_lifecycle::domain::machine::snapshot::{snapshot, Heard, Versioned};
 use keepdeck_lifecycle::domain::machine::start::StartFacts;
-use keepdeck_lifecycle::domain::machine::{Event, LeaseAsk, Load, State};
+use keepdeck_lifecycle::domain::machine::{Event, LeaseAsk, Load, PageEvent, State};
 use keepdeck_lifecycle::domain::model::{ExitReport, Intent, Place, Reply};
 use keepdeck_lifecycle::domain::world::DeckFacts;
 use keepdeck_lifecycle::infrastructure::requester::reply;
@@ -59,6 +59,8 @@ pub(super) async fn publish(mut states: watch::Receiver<At<State>>, carried: &[O
 #[tauri::command]
 pub async fn lifecycle_boot_handshake(
     lifecycle: tauri::State<'_, Lifecycle>,
+    page: u64,
+    file: tauri::State<'_, crate::state::DeckFile>,
     mut deck: DeckFacts,
     load: Load,
     starts: Option<StartFacts>,
@@ -66,7 +68,19 @@ pub async fn lifecycle_boot_handshake(
     for workspace in &mut deck.workspaces {
         workspace.repo = repo_of(&workspace.cwd);
     }
-    Ok(reply(lifecycle.requester().request(|ask| Event::Handshake { ask, deck, load, starts }).await))
+    let mut current = file.acquire(page).await?;
+    if !state_now(&lifecycle).accepts_handshake(page, starts.as_ref()) {
+        use keepdeck_lifecycle::domain::model::{Answer, Refusal};
+        return Ok(Reply::Answered { answer: Answer::refused(Refusal::Busy) });
+    }
+    let home = crate::paths::keepdeck_home().ok_or("no home directory for app state")?;
+    let document = current.document;
+    let roster = current.memberships.open(&home, &deck, starts.as_ref(), load, document);
+    let candidates = starts.iter().flat_map(|facts| facts.panes.values())
+        .filter(|pane| pane.assignment_uuid.is_none()).map(|_| uuid::Uuid::new_v4().to_string()).collect();
+    Ok(reply(lifecycle.requester().request(|ask| Event::Page {
+        page, event: PageEvent::Handshake { ask, deck, load, starts, candidates, roster: Some(roster) },
+    }).await))
 }
 
 #[tauri::command]
@@ -74,7 +88,12 @@ pub async fn lifecycle_intent(lifecycle: tauri::State<'_, Lifecycle>, mut intent
     if let Intent::CreateWorkspace { cwd, repo, .. } | Intent::Describe { cwd, repo, .. } = &mut intent {
         *repo = repo_of(cwd);
     }
-    Ok(reply(lifecycle.requester().request(|ask| Event::Intent { ask, intent }).await))
+    let candidates: Vec<_> = (0..intent.assignment_count()).map(|_| uuid::Uuid::new_v4().to_string()).collect();
+    let resolved = intent.placement().and_then(|path| crate::worktree::resolved(path).ok());
+    Ok(reply(lifecycle.requester().request(|ask| {
+        if candidates.is_empty() && resolved.is_none() { Event::Intent { ask, intent } }
+        else { Event::Assigning { ask, intent, candidates, resolved } }
+    }).await))
 }
 
 /// The repository a workspace's folder is a checkout of — its common git
@@ -94,8 +113,8 @@ pub async fn lifecycle_lease(lifecycle: tauri::State<'_, Lifecycle>, lease: Leas
 /// The page's facts of its panes, a whole newer set: the machine takes it,
 /// and says which set it took in its snapshot.
 #[tauri::command]
-pub fn lifecycle_start_facts(lifecycle: tauri::State<'_, Lifecycle>, facts: StartFacts) {
-    lifecycle.requester().send(Event::StartFacts { facts });
+pub fn lifecycle_start_facts(lifecycle: tauri::State<'_, Lifecycle>, page: u64, facts: StartFacts) {
+    lifecycle.requester().send(Event::Page { page, event: PageEvent::StartFacts { facts } });
 }
 
 /// A pane's process ended, as the page saw it: what the machine makes of
@@ -111,8 +130,8 @@ pub fn lifecycle_release(lifecycle: tauri::State<'_, Lifecycle>, permit: PermitI
 }
 
 #[tauri::command]
-pub fn lifecycle_applied(lifecycle: tauri::State<'_, Lifecycle>, id: CommandId, outcome: Outcome) {
-    lifecycle.requester().send(Event::Answered { id, outcome });
+pub fn lifecycle_applied(lifecycle: tauri::State<'_, Lifecycle>, page: u64, id: CommandId, outcome: Outcome) {
+    lifecycle.requester().send(Event::Page { page, event: PageEvent::Answered { id, outcome } });
 }
 
 #[tauri::command]
@@ -121,8 +140,8 @@ pub fn lifecycle_hook_ended(lifecycle: tauri::State<'_, Lifecycle>, op: OpId) {
 }
 
 #[tauri::command]
-pub fn lifecycle_deck_saved(lifecycle: tauri::State<'_, Lifecycle>, revision: Revision) {
-    lifecycle.requester().send(Event::DeckSaved { revision });
+pub fn lifecycle_deck_saved(lifecycle: tauri::State<'_, Lifecycle>, page: u64, revision: Revision) {
+    lifecycle.requester().send(Event::Page { page, event: PageEvent::DeckSaved { revision } });
 }
 
 #[tauri::command]

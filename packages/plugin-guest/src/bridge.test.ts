@@ -365,6 +365,30 @@ describe("external plugin bridge", () => {
     });
   });
 
+  it("releases a refused Git watch across the bridge and permits a fresh subscription", async () => {
+    const host = createFakeHost();
+    const released: number[] = [];
+    let attempts = 0;
+    host.ctx.services.git.watch = () => {
+      const attempt = ++attempts;
+      return {
+        ready: attempt === 1 ? Promise.reject(new Error("watch_unavailable")) : Promise.resolve(),
+        dispose: () => { released.push(attempt); },
+      };
+    };
+    const { ctxReady, bridge } = wireCapturingCtx(host);
+    const ctx = await ctxReady;
+    const refused = ctx.services.git.watch("/repo", () => {});
+    await expect(refused.ready).rejects.toThrow("watch_unavailable");
+    expect(released).toEqual([1]);
+    const retry = ctx.services.git.watch("/repo", () => {});
+    await retry.ready;
+    expect(host.logs.warn).toContainEqual(expect.stringContaining("watch_unavailable"));
+    expect(released).toEqual([1]);
+    bridge.dispose();
+    expect(released).toEqual([1, 2]);
+  });
+
   it("round-trips an fs.watch subscription: change fans in, dispose unwatches", async () => {
     const host = createFakeHost();
     const unwatched: string[] = [];

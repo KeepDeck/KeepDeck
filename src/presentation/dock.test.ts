@@ -30,6 +30,22 @@ it("keeps a window on hover, same-view reveal and a stale request", () => {
   });
 });
 
+it("holds an exact window registration only until return or an explicit reveal", () => {
+  const late = { ...dock, remembered: git.id, pinned: true };
+  expect(dockPresentation({ ...late, pending: target })).toMatchObject({
+    selected: files, place: "panel", closeWindow: false,
+  });
+  expect(dockPresentation({ ...late, target })).toMatchObject({
+    selected: files, place: "window", closeWindow: false,
+  });
+  expect(dockPresentation(late)).toMatchObject({ selected: git, place: "panel" });
+  expect(dockPresentation({ ...late, pending: target, request: git.registration })).toMatchObject({
+    selected: git, closeWindow: true,
+  });
+  expect(dockPresentation({ ...late, target, tabs: [{ ...files, registration: {} }, git] }))
+    .toMatchObject({ selected: git, closeWindow: true });
+});
+
 it("only a detached view can drive its own preview", () => {
   const covered = { ...dock, blocked: true, previewOwner: "p", pinned: true };
   expect(dockPresentation(covered).interactive).toBe(false);

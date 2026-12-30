@@ -1,6 +1,6 @@
+import { createCommandRegistry } from "./commands/registry";
 import { describe, expect, it, vi } from "vitest";
 import type { DownloadRequest } from "@keepdeck/plugin-api";
-import { createCommandRegistry } from "../domain/commands";
 import type { DownloadBackend } from "./downloadManager";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { seatOnRoot } from "../domain/deck/teams/testSupport";
@@ -66,8 +66,8 @@ describe("createAppRuntime", () => {
     // Each runtime contributes its commands (mail's, for its whole life) to
     // the registry it is given; two runtimes sharing the process-wide one
     // would collide on the first registration.
-    const first = createAppRuntime(firstBackend, createCommandRegistry());
-    const second = createAppRuntime(secondBackend, createCommandRegistry());
+    const first = createAppRuntime({ kind: "pageActivated", page: 1, revision: 0 }, firstBackend, createCommandRegistry());
+    const second = createAppRuntime({ kind: "pageActivated", page: 1, revision: 0 }, secondBackend, createCommandRegistry());
 
     expect(first).not.toBe(second);
     expect(first.downloads).not.toBe(second.downloads);
@@ -91,7 +91,7 @@ describe("createAppRuntime", () => {
   });
 
   it("exposes the session index owner and tears it down with the runtime", () => {
-    const runtime = createAppRuntime(backend(), createCommandRegistry());
+    const runtime = createAppRuntime({ kind: "pageActivated", page: 1, revision: 0 }, backend(), createCommandRegistry());
     // Fresh owner: idle, nothing scanned.
     expect(runtime.sessionIndex.snapshot()).toEqual({
       scanning: false,
@@ -117,7 +117,7 @@ describe("createAppRuntime", () => {
   });
 
   it("takes the hint over the deck down with the runtime", () => {
-    const runtime = createAppRuntime(backend(), createCommandRegistry());
+    const runtime = createAppRuntime({ kind: "pageActivated", page: 1, revision: 0 }, backend(), createCommandRegistry());
     runtime.hints.show({ kind: "stageFailed", fault: { kind: "unreachable" } });
     expect(runtime.hints.current()).not.toBeNull();
 
@@ -131,7 +131,7 @@ describe("createAppRuntime", () => {
     // The claim gates the bundled skills tier, which takes room in a view:
     // what a stage said it could not hand out whole was said under the claim
     // it ran with.
-    const runtime = createAppRuntime(backend(), createCommandRegistry());
+    const runtime = createAppRuntime({ kind: "pageActivated", page: 1, revision: 0 }, backend(), createCommandRegistry());
     stagingTrims.record({ id: "ws-1", instance: "ws-1-life-1", name: "ws-1" }, [
       { scope: "global", skill: "review", kind: "omitted", path: null, count: 1 },
     ]);
@@ -145,7 +145,7 @@ describe("createAppRuntime", () => {
   });
 
   it("ends the app's pointer drag when the deck moves what it stands on, until disposed", () => {
-    const runtime = createAppRuntime(backend(), createCommandRegistry());
+    const runtime = createAppRuntime({ kind: "pageActivated", page: 1, revision: 0 }, backend(), createCommandRegistry());
     const actions = createDeckActions(runtime.deckStore);
     for (const id of ["ws-1", "ws-2"]) {
       actions.createWorkspace(
@@ -176,7 +176,7 @@ describe("createAppRuntime", () => {
     // The lifecycle takes a closed team's plantings back and forgets a
     // closed workspace; what the page said about them — an arming pass's
     // refusals, a stage's trims — goes with them on the deck's next change.
-    const runtime = createAppRuntime(backend(), createCommandRegistry());
+    const runtime = createAppRuntime({ kind: "pageActivated", page: 1, revision: 0 }, backend(), createCommandRegistry());
     armRefusals.record("kimi", "/wt/closed", [{ path: ".k/mcp.json", reason: "yours" }]);
     armRefusals.record("kimi", "/repo", [{ path: ".k/mcp.json", reason: "yours" }]);
     stagingTrims.record({ id: "ws-gone", instance: "life-gone", name: "gone" }, [

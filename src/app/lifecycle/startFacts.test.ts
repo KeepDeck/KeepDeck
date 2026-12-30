@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Pane, PaneIdle, TeamLocation, Workspace } from "../../domain/deck";
+import { teamsOf } from "../../domain/deck";
+import { createWorkspaceInstance } from "../../domain/workspaceInstance";
 import { deckState, teamedWorkspace } from "../../domain/deck/reducer.testSupport";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { StartFacts } from "../../ipc/generated/lifecycle/StartFacts";
@@ -105,6 +107,72 @@ function rig() {
 }
 
 describe("the page's start facts", () => {
+  it("renumbers the current page's own roots once above the previous page without changing old sets", () => {
+    const { facts, change, store } = rig();
+    const first = facts.current();
+    const listener = vi.fn();
+    facts.subscribe(listener);
+    facts.resumeAfter(80);
+    const resumed = facts.current();
+    expect(first.seq).toBeLessThan(80);
+    expect(resumed).toEqual({ ...first, seq: 81 });
+    expect(resumed.workspaces).toEqual(Object.fromEntries(store.workspaceRoots()));
+    facts.resumeAfter(60);
+    expect(facts.current()).toBe(resumed);
+    expect(listener).toHaveBeenCalledOnce();
+    change(p => ({ ...p, agentType: "codex" }));
+    expect(facts.seq()).toBe(82);
+    facts.dispose();
+  });
+
+  it("drops the last team when its workspace also changes position", () => {
+    const { actions, store, facts } = rig();
+    const ws = store.getSnapshot().workspaces[0];
+    const other: Workspace = { ...ws, id: "ws-2", instance: createWorkspaceInstance(), panes: [], teams: undefined };
+    actions.hydrate({ ...store.getSnapshot(), workspaces: [other, ws] });
+    expect(facts.current().workspaces[ws.id].teams).toHaveProperty("team-1");
+    actions.hydrate({ ...store.getSnapshot(), workspaces: [{ ...ws, panes: [], teams: undefined }] });
+    expect(facts.current().workspaces[ws.id].teams).toEqual({});
+  });
+
+  it("records a team's reattachment without changing its workspace assignment", () => {
+    const { actions, store, facts } = rig();
+    const ws = store.getSnapshot().workspaces[0];
+    const team = teamsOf(ws)[0];
+    const move = (cwd: string) => actions.hydrate({
+      ...store.getSnapshot(),
+      workspaces: [{ ...ws, teams: [{ ...team, location: { kind: "attached", cwd } }] }],
+    });
+    move("/wt");
+    const before = facts.current().workspaces[ws.id];
+    move("/other");
+    move("/wt");
+    const after = facts.current().workspaces[ws.id];
+    expect(after.assignedAt).toBe(before.assignedAt);
+    expect(after.teams[team.id].assignedAt).toBeGreaterThan(before.teams[team.id].assignedAt);
+  });
+
+  it("distinguishes a return to the same folder before an empty workspace is sent again", () => {
+    const { actions, store, facts } = rig();
+    const empty: Workspace = { ...store.getSnapshot().workspaces[0], cwd: "/a", panes: [], teams: [] };
+    const land = (workspace: Workspace) => actions.hydrate({ ...store.getSnapshot(), workspaces: [workspace] });
+    land(empty);
+    const first = facts.current();
+    const before = first.workspaces[empty.id];
+    expect(first.panes).toEqual({});
+    expect(before).toMatchObject({ instance: empty.instance, cwd: "/a" });
+    land({ ...empty, name: "Renamed" });
+    expect(facts.current().workspaces[empty.id]).toEqual(before);
+    land({ ...empty, cwd: "/b" });
+    land(empty);
+    const returned = facts.current().workspaces[empty.id];
+    expect(returned.assignedAt).toBeGreaterThan(before.assignedAt);
+    expect(returned.instance).toBe(before.instance);
+    expect(first.workspaces[empty.id]).toEqual(before);
+    land({ ...empty, instance: createWorkspaceInstance() });
+    expect(facts.current().workspaces[empty.id].instance).not.toBe(returned.instance);
+  });
+
   it("makes one whole set of every pane the deck holds, numbered anew only when what it holds moves", () => {
     const { store, world, facts, one, sources } = rig();
     const first = facts.current();
@@ -389,7 +457,7 @@ describe("sending the start facts", () => {
       sent.push(facts.seq);
       return Promise.resolve();
     });
-    const current = vi.fn((): StartFacts => ({ seq: made.seq, deckRev: 0, active: null, catalogReady: true, contextReady: true, panes: {} }));
+    const current = vi.fn((): StartFacts => ({ seq: made.seq, deckRev: 0, active: null, catalogReady: true, contextReady: true, workspaces: {}, panes: {} }));
     const handle = createStartFactsSender({
       facts: { seq: () => made.seq, current },
       send,

@@ -1,3 +1,4 @@
+import { CommandRefusal } from "../../presentation/commandFailure";
 import type { CommandRegistry } from "../../domain/commands";
 import { headAddress, seatsOnDeck, typedRoleId } from "../../domain/mail";
 import type { CommandAsked } from "../../ipc/generated/roles/CommandAsked";
@@ -9,7 +10,7 @@ import {
   CATALOG_NOT_READ,
   formFaultWords,
   noSuchRoleWords,
-  roleNotDoneWords,
+  roleCommandFailure,
   ROLES_NOT_A_PANE,
 } from "../../presentation/roleCatalogWords";
 import { readRole, ROLE_COMMAND_WORDS as words, roleCatalogWarning, rolesListed } from "../../presentation/roleCommandView";
@@ -45,7 +46,7 @@ export interface RoleCommandDeps {
 export function registerRoleCommands(registry: CommandRegistry, deps: RoleCommandDeps): (() => void)[] {
   const catalogNow = (): RoleCatalog => {
     const catalog = deps.roles.catalog();
-    if (catalog === null) throw new Error(CATALOG_NOT_READ);
+    if (catalog === null) throw new CommandRefusal(CATALOG_NOT_READ);
     return catalog;
   };
 
@@ -68,7 +69,7 @@ export function registerRoleCommands(registry: CommandRegistry, deps: RoleComman
         const id = typedRoleId(requiredStr(args, "id"));
         const role = catalog.roles.find((candidate) => candidate.id === id);
         const warning = roleCatalogWarning(catalog, id);
-        if (role === undefined) throw new Error(noSuchRoleWords(id, warning));
+        if (role === undefined) throw new CommandRefusal(noSuchRoleWords(id, warning));
         return readRole(role, warning);
       },
     }),
@@ -89,7 +90,7 @@ export function registerRoleCommands(registry: CommandRegistry, deps: RoleComman
       run: async (args, source) => {
         const workspaces = deps.deck().workspaces;
         const asker = commandAsker(source, workspaces);
-        if (asker === null) throw new Error(ROLES_NOT_A_PANE);
+        if (asker === null) throw new CommandRefusal(ROLES_NOT_A_PANE);
         // As they came: the catalog reads them, its tidying included.
         const form: CommandForm = {
           label: text(args, "label"),
@@ -102,10 +103,10 @@ export function registerRoleCommands(registry: CommandRegistry, deps: RoleComman
           grants: rawStr(args, "grants") ?? null,
         };
         const answer = await deps.roles.create(asker, seatsOnDeck(workspaces), form);
-        if (answer.kind === "badForm") throw new Error(formFaultWords(answer.fault));
+        if (answer.kind === "badForm") throw new CommandRefusal(formFaultWords(answer.fault));
         const { asked } = answer;
         if (asked.kind === "done") return { id: asked.id };
-        throw new Error(roleNotDoneWords(asked));
+        throw new CommandRefusal(roleCommandFailure(asked));
       },
     }),
   ];

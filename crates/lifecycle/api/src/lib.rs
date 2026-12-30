@@ -1,5 +1,7 @@
 #![doc = include_str!("../README.md")]
 
+pub mod worktree;
+
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use ts_rs::TS;
@@ -58,6 +60,43 @@ pub struct AttemptId(pub u64);
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "lifecycle/")]
 pub struct TeamId(pub String);
+
+/// `ws-` and a random token; older decks hold `ws-N`, which stays valid.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "lifecycle/")]
+pub struct WorkspaceId(pub String);
+
+/// Current local directories. A generation identifies one uninterrupted
+/// attachment within a host launch. A reader can miss intermediate states
+/// without confusing a later attachment to the same path for the first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveRoots(pub std::sync::Arc<std::collections::BTreeMap<WorkspaceId, std::sync::Arc<LiveWorkspace>>>);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveWorkspace {
+    pub instance: String,
+    pub directory: LiveDirectory,
+    pub teams: std::collections::BTreeMap<TeamId, LiveDirectory>,
+}
+
+/// Short local branch names a native writer may change or check out.
+/// Moving HEAD to another ref must not invalidate a team's attachment.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchClaim {
+    pub names: Vec<String>,
+    pub changes_attachment: bool,
+    /// Move only the current HEAD's tip without changing the attachment.
+    /// A named tip must still match the selected team's exact branch.
+    #[serde(default)]
+    pub updates_tip: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveDirectory {
+    pub cwd: String,
+    pub assigned_at: u64,
+    pub generation: u64,
+}
 
 /// How the deck loaded, as TS says at the handshake.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]

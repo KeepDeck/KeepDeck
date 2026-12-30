@@ -1,7 +1,7 @@
+import { createCommandRegistry } from "../commands/registry";
 import { describe, expect, it, vi } from "vitest";
 import type { Reassigned } from "../lifecycle/deckCommands";
 import {
-  createCommandRegistry,
   type CommandArgs,
   type CommandRegistry,
   type CommandSource,
@@ -19,6 +19,7 @@ import { addressBook } from "./addressFacts";
 import { registerMailCommands } from "./mailCommands";
 import { unreachableText } from "../../presentation/agentDownWords";
 import { createMailManager } from "./mailManager";
+import { createReviewMail } from "./reviewMail";
 import { recordsOf, recordOf, stringOf } from "../../testing/values.test-support";
 
 const valueOf = (result: { value: unknown }) =>
@@ -412,6 +413,122 @@ describe("mail.send", () => {
 });
 
 describe("mail.inbox", () => {
+  function reviewFixture(second = false) {
+    const { registry, mail, workspaces } = setup(true);
+    const [ws] = workspaces;
+    const [pane] = ws.panes;
+    pane.team.assignmentUuid = "first";
+    let live = 7;
+    const item = { id: "notice", publication: "batch", review: "thread", number: 12 };
+    const port = {
+      routes: async () => ["grant-" + live],
+      inbox: vi.fn(async () => ({
+        pane: pane.id, team: pane.team.teamId, session: live, assignmentUuid: "first",
+        workspace: ws.id, instance: ws.instance,
+        items: live !== 7 ? [] : second ? [item, { ...item, id: "second", publication: "other" }] : [item],
+        recent: live === 7 ? [] : [item],
+      })),
+      received: vi.fn(async () => {}),
+      delivered: vi.fn(async () => [item.id]),
+      changed: async () => () => {},
+    };
+    const carrier = createReviewMail(() => mail, () => workspaces, () => live, port);
+    const read = async (session?: number, all = false) => {
+      const caller = from(pane.id, ws.id, "Agent");
+      if (caller.kind !== "external") throw new Error();
+      const result = await run(registry, "mail.inbox", { all }, { ...caller, session });
+      if (!result.ok) throw new Error();
+      return messagesOf(result);
+    };
+    carrier.start();
+    return { port, carrier, mail, pane, read, replace: () => { live += 1; } };
+  }
+
+  it("delivers the next review when the first receipt fails", async () => {
+    const { port, carrier, read } = reviewFixture(true);
+    port.received.mockRejectedValueOnce(new Error());
+    port.delivered.mockResolvedValueOnce(["second"]);
+    await vi.waitFor(() => expect(port.received).toHaveBeenCalledTimes(2));
+    expect(await read(7)).toMatchObject([{ reviewLink: { publication: "other" } }]);
+    carrier.dispose();
+  });
+
+  it.each([true, false])("restores accepted links as history on a fresh route (read before restart=%s)", async alreadyRead => {
+    const { port, carrier, mail, pane, read, replace } = reviewFixture();
+    await vi.waitFor(() => expect(port.received).toHaveBeenCalledTimes(1));
+    if (alreadyRead) expect(await read(7)).toHaveLength(1);
+    mail.clear(pane.id);
+    replace();
+    carrier.refresh();
+    await vi.waitFor(() => expect(port.inbox).toHaveBeenCalledTimes(2));
+    expect(await read(7, true)).toEqual([]);
+    expect(mail.waiting(pane.id)).toBe(0);
+    expect(await read(8)).toEqual([]);
+    expect(await read(8, true)).toMatchObject([{
+      reviewLink: { workspace: "ws-1", review: "thread", publication: "batch" },
+    }]);
+    carrier.refresh();
+    await vi.waitFor(() => expect(port.inbox).toHaveBeenCalledTimes(3));
+    expect(await read(8, true)).toHaveLength(1);
+    expect(port.received).toHaveBeenCalledTimes(1);
+    port.delivered.mockResolvedValueOnce([]);
+    expect(await read(8, true)).toEqual([]);
+    pane.team.assignmentUuid = "second";
+    expect(await read(8, true)).toEqual([]);
+    carrier.dispose();
+  });
+
+  it("holds one review link after a lost receipt and rechecks the grant for ordinary and all reads", async () => {
+    const { port, carrier, mail, pane, read } = reviewFixture();
+    port.received.mockRejectedValueOnce(new Error());
+    await vi.waitFor(() => expect(port.received).toHaveBeenCalledTimes(1));
+    expect(await read()).toEqual([]);
+    expect(await read(5, true)).toEqual([]);
+    port.delivered.mockResolvedValueOnce([]);
+    expect(await read(7)).toEqual([]);
+    carrier.refresh();
+    await vi.waitFor(() => expect(port.received).toHaveBeenCalledTimes(2));
+    expect(mail.waiting(pane.id)).toBe(1);
+    expect(await read(7)).toMatchObject([{
+      kind: "note", from: { kind: "host" },
+      reviewLink: { workspace: "ws-1", review: "thread", publication: "batch" },
+    }]);
+    expect(await read(7)).toEqual([]);
+    port.delivered.mockRejectedValueOnce(new Error());
+    expect(await read(7, true)).toEqual([]);
+    expect(await read(7, true)).toHaveLength(1);
+    mail.clear(pane.id);
+    expect(await read(7, true)).toEqual([]);
+    carrier.dispose();
+  });
+
+  it.each([false, true])("protects the entire inbox when the owner changes during a receipt check (all=%s)", async all => {
+    const { port, carrier, mail, pane, read, replace } = reviewFixture();
+    await vi.waitFor(() => expect(port.received).toHaveBeenCalledTimes(1));
+    port.delivered.mockImplementationOnce(async () => {
+      mail.clear(pane.id);
+      replace();
+      pane.team.assignmentUuid = "second";
+      mail.announce(pane.id, "note", "For the next owner");
+      return ["notice"];
+    });
+    expect(await read(7, all)).toEqual([]);
+    expect(await read(8)).toMatchObject([{ body: "For the next owner" }]);
+    expect(await read(8)).toEqual([]);
+    carrier.dispose();
+  });
+
+  it.each(["session", "assignment"])("does not pass unread links to a replacement %s", async change => {
+    const { port, carrier, mail, pane, read, replace } = reviewFixture();
+    await vi.waitFor(() => expect(port.received).toHaveBeenCalledTimes(1));
+    if (change === "session") replace();
+    else pane.team.assignmentUuid = "second";
+    expect(mail.waiting(pane.id)).toBe(0);
+    expect(await read(7)).toEqual([]);
+    expect(await read(8, true)).toEqual([]);
+    carrier.dispose();
+  });
+
   it("says what re-reading gives, and promises no record of what is owed", () => {
     // The re-read hands back the most recent messages, as many as fit, and
     // carries no mark of which were answered — an argument promising "what
@@ -420,6 +537,7 @@ describe("mail.inbox", () => {
     const inbox = registry.list().find((command) => command.id === "mail.inbox");
     const all = inbox?.args.find((arg) => arg.name === "all")?.description ?? "";
     expect(all).toContain("nothing marks which of them you have answered");
+    expect(all).toContain("review links still available to your current assignment");
     expect(all).not.toContain("on the hook");
   });
 

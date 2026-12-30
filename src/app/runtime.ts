@@ -1,5 +1,5 @@
 import { paneFolders, remoteEndpointOf, type Pane, type Workspace } from "../domain/deck";
-import { listApplications, openPath, openUrl } from "../ipc/app";
+import { listApplications, openPath, openUrl, resolveLinkPath } from "../ipc/app";
 import { readImageTempPath, readText, writeText } from "../ipc/clipboard";
 import { log } from "../ipc/log";
 import { pendingIpcCallbacks } from "../ipc/ipcCallbacks";
@@ -17,6 +17,7 @@ import { createAgentStatusChannel } from "./agentStatusChannel";
 import { createApplicationController } from "./applicationController";
 import { listenBannerClicks } from "./bannerClicks";
 import { createAgentDoors } from "./agentDoors";
+import type { DeckPage } from "../ipc/state";
 import { createDeckPersistence } from "./deckPersistence";
 import { createDeckStore } from "./deckStore";
 import { cancelDragOnDeck } from "./deckDragCancel";
@@ -27,7 +28,7 @@ import {
   tauriDownloadBackend,
   type DownloadBackend,
 } from "./downloadManager";
-import { createFileOpenManager } from "./fileOpenManager";
+import { createFileAccess, createFileOpenManager } from "./fileOpenManager";
 import { createJournalPersistence } from "./journalPersistence";
 import { handOverTeams } from "./teamsHandover";
 import type { UsageSession } from "../ipc/generated/usage/UsageSession";
@@ -38,13 +39,16 @@ import { repairApply, repairKeep, repairUndo, usageFilesRead, usagePageReads } f
 import type { StatsTab } from "../domain/usage/statsTabs";
 import type { CommandRegistry } from "../domain/commands";
 import { commands } from "./commandRegistry";
+import { createReviewMail } from "./mail/reviewMail";
 import { createMailService, wakePaneForMail } from "./mail";
 import { createMcp } from "./mcp";
+import { reviewSeats } from "./mcp/reviewSeats";
+import type { BuiltinAccess } from "./mcp/builtinAccess";
 import { ipcMcpStorage } from "../ipc/mcpLibraryStorage";
 import { createPaneIdentity } from "./mcp/paneIdentity";
 import { peekPaneSpawnSpec, planReports, spawnPluginAccess } from "./spawnSpecs";
 import { createArtifactsPolicy } from "./artifacts/policy";
-import { registerArtifactCommands } from "./artifacts/artifactCommands";
+import { registerArtifactCommands } from "./systemCommands";
 import { artifactChanges } from "./artifacts/changes";
 import { artifactsEnableStatus } from "./artifacts/enableStatus";
 import { announceArtifact } from "./artifacts/producers";
@@ -72,7 +76,8 @@ import {
   sendStartFacts,
   subscribeLifecycle,
 } from "../ipc/lifecycle";
-import { createStartFactsSender } from "./lifecycle/startFacts";
+import { pickFolder } from "../ipc/dialogs";
+import { createGitOperations } from "./plugins/gitOperations";
 import { createSizeMoves } from "./sizeMoves";
 import { createPlanInputs } from "./planInputs";
 import { claimingTeams, type DeckLoad } from "../domain/lifecycle";
@@ -115,10 +120,13 @@ import {
   acquirePane,
   closePane,
   isPaneLaunched,
+  livePaneSession,
   paneLaunched,
   paneOfSession,
   paneOpened,
   paneSessionState,
+  paneUsesSharedService,
+  panePanel,
   subscribeSessions,
   onPaneStarting,
 } from "./ptyManager";
@@ -132,6 +140,7 @@ import {
   replyToBridgeHook,
 } from "../ipc/status";
 import { createSessionBinding, type AcceptedBinding } from "./sessionBinding";
+import { createReviewNotices } from "./reviewNotices";
 import { notificationCenter, notify } from "./notificationCenter";
 import { createAgentStatusTracker } from "./agentStatusTracker";
 import { createSessionIndexManager } from "./sessionIndexManager";
@@ -208,10 +217,12 @@ function agentCatalogPort(
  * built-in plugins: the app's own by default, the test plugin where the page
  * runs on the host harness. */
 export function createAppRuntime(
+  { page, revision }: DeckPage,
   downloadBackend: DownloadBackend = tauriDownloadBackend,
   registry: CommandRegistry = commands,
   builtins?: BuiltinPlugins,
 ) {
+  const reviews = createReviewNotices(notify);
   const downloads = new DownloadManager(downloadBackend);
   // A plugin's own process belongs to the workspace on screen when it is
   // started; the deck store is built below, and read only at a launch. A
@@ -229,11 +240,35 @@ export function createAppRuntime(
     },
     registry,
     builtins,
+    createGitOperations(() => deckStore.workspaceRoots(), undefined, {
+      requested: (): number => orchestrator.startFacts.seq(),
+      taken: (): number | null => lifecycleConnection.taken(),
+      failed: (): boolean => lifecycleConnection.failed(),
+      subscribe: listener => lifecycleConnection.subscribe(listener),
+    }, {
+      onReviewScope: reviews.select,
+      pickParent: () => pickFolder("Choose a parent folder for the working directory"),
+      workspaces: () => deckStore.getSnapshot().workspaces,
+      selectWorkspace: id => application.selectWorkspace(id),
+      async createWorkspace(cwd): Promise<boolean> {
+        const result = await orchestrator.createWorkspace({ name: "", cwd, worktreeBaseDir: null });
+        return result.kind === "accepted";
+      },
+    }),
+    { capture: path => fileAccess.capture(path), selected: (): void => fileOpen.supersede() },
   );
   /** How a pane reads, for anything that has to name one. Read per call — a
    * plugin can be installed or removed while the deck is up. */
   const agentLabels = () => plugins.pluginRegistries.agents.list().map(({ entry }) => titleAgentOf(entry));
-  const deckStore = createDeckStore(undefined, agentLabels);
+  const deckStore = createDeckStore(undefined, agentLabels, revision + 1);
+  const fileAccess = createFileAccess(deckStore);
+  const fileOpen = createFileOpenManager(
+    () => plugins.pluginRegistries.fileOpeners.list(),
+    openPath,
+    (message) => log.warn("web:file-open", message),
+    fileAccess,
+    resolveLinkPath,
+  );
   // The page life's one owner of pointer drags: one session for the whole
   // app, whichever view starts it — ended when the deck moves what it
   // stands on.
@@ -292,10 +327,9 @@ export function createAppRuntime(
   // release and double-click asked as items of the team's shape.
   const stageGesture = createStageGesture({ track: arrangementTrack, frame: arrangementFrame, zones: arrangementZones, stage: stageActions, measure: stageMeasure });
   // A deck command is durable only once a saved deck at or past its
-  // revision is on disk: the machine hears every save — again after a
-  // report that failed, and again whenever it starts over.
+  // revision is on disk. A revision can advance without a file write.
   const savedDeck = createSavedDeckReporter({
-    report: reportDeckSaved,
+    report: saved => reportDeckSaved(page, saved),
     warn: (message) => log.warn("web:lifecycle", message),
   });
   // How the stored deck was read, when the person should know — a file too
@@ -303,6 +337,7 @@ export function createAppRuntime(
   // an empty deck with no word is not something to puzzle out.
   const deckPersistence = createDeckPersistence(
     deckStore,
+    page,
     (notice) => notify({ ...deckNoticeWords(notice), source: { type: "app" } }),
     (revision) => savedDeck.saved(revision),
   );
@@ -318,9 +353,19 @@ export function createAppRuntime(
   });
   // The MCP feature: the transport service and the user's library, wired to
   // each other once behind one door.
+  const builtinAccess: BuiltinAccess = {
+    workspaces: () => deckStore.getSnapshot().workspaces,
+    liveSession: livePaneSession,
+    shared: paneUsesSharedService,
+    panel: panePanel,
+    reachOf: pane => orchestrator.reachOf(pane),
+    activation: id => plugins.pluginHost.builtinActivation(id),
+  };
+  const seats = reviewSeats(page, builtinAccess);
   const mcp = createMcp({
     storage: ipcMcpStorage,
     registry,
+    builtinAccess: { ...builtinAccess, epoch: seats.epoch },
     identify: createPaneIdentity({
       workspaces: () => deckStore.getSnapshot().workspaces,
       agents: agentLabels,
@@ -618,6 +663,7 @@ export function createAppRuntime(
       lifecycle: { forgotten: (source) => lifecycleSnapshot.forgotten(source) },
     },
   );
+  const reviewInbox = createReviewMail(mail.current, () => deckStore.getSnapshot().workspaces, livePaneSession);
   // Where an arming pass's refusals land for the skills surface to read.
   // A standing condition, not an event: republished on every pass, so the
   // list ends the moment the user's own file moves out of the way.
@@ -639,7 +685,7 @@ export function createAppRuntime(
       runState: { carry: (due) => orchestrator.runState.runState.carry(due) },
       forkStep: { carry: (due) => orchestrator.runState.forkStep.carry(due) },
     },
-    answer: reportApplied,
+    answer: (id, outcome) => reportApplied(page, id, outcome),
     hookEnded: reportHookEnded,
     warn: (message) => log.warn("web:lifecycle", message),
   });
@@ -717,32 +763,28 @@ export function createAppRuntime(
   // The page's connection to the machine: subscribe, then — once the deck
   // has loaded — the handshake that lowers the barrier.
   const lifecycleConnection = connectLifecycle({
-    ports: { subscribe: subscribeLifecycle, handshake: bootHandshake },
+    page,
+    ports: {
+      subscribe: subscribeLifecycle,
+      handshake: (deck, load, starts) => bootHandshake(page, deck, load, starts),
+      sendStartFacts: facts => sendStartFacts(page, facts),
+    },
     snapshot: lifecycleSnapshot,
     loaded: () => {
       const load = deckPersistence.getSnapshot().load;
       return load === null ? null : { workspaces: deckStore.getSnapshot().workspaces, load };
     },
     subscribeLoaded: deckPersistence.subscribe,
-    starts: () => orchestrator.startFacts.current(),
-    booted: () => savedDeck.again(),
+    starts: orchestrator.startFacts,
+    booted: deckPersistence.connected,
     stopped: () => standing.stopped(),
     warn: (message) => log.warn("web:lifecycle", message),
   });
-  // The page's start facts, to the machine once it holds the page's first
-  // set: the newest each time it moves, until it is taken.
-  const startFactsSender = createStartFactsSender({
-    facts: orchestrator.startFacts,
-    send: sendStartFacts,
-    taken: () => lifecycleSnapshot.current()?.starts?.seq ?? null,
-    subscribe(listener) {
-      const stops = [orchestrator.startFacts.subscribe(listener), lifecycleSnapshot.subscribe(listener)];
-      return () => {
-        for (const stop of stops) stop();
-      };
-    },
-    warn: (message) => log.warn("web:lifecycle", message),
-  });
+  const stopSeats = [
+    deckStore.subscribe(seats.refresh), lifecycleSnapshot.subscribe(seats.refresh), subscribeSessions(seats.refresh),
+    plugins.pluginHost.subscribe(seats.refresh), plugins.pluginHost.onBuiltinRevoked(seats.refresh),
+  ];
+  seats.refresh();
   const stopStanding = lifecycleSnapshot.subscribe(() => {
     const snapshot = lifecycleSnapshot.current();
     if (snapshot) standing.heard(snapshot);
@@ -760,6 +802,7 @@ export function createAppRuntime(
    * "+ Team" question and `team.create`'s refusal name. */
   const teamsIn = async (path: string) => claimingTeams(await claimsOn(path));
   const application = createApplicationController({
+    openReview: reviews.open,
     registry,
     deck: deckStore,
     plugins,
@@ -801,6 +844,7 @@ export function createAppRuntime(
     deckStore,
     drags,
     deckPersistence,
+    reviewVisibility: reviews.visibility,
     spawnContext,
     worktrees,
     skills,
@@ -862,6 +906,7 @@ export function createAppRuntime(
         // not per agent: the accepted binding does not carry one, and a
         // needless extra sweep is the cheap side of this trade.
         sessionBinding.subscribe(roleDelivery.bound);
+        sessionBinding.subscribe(reviewInbox.refresh);
         sessionBinding.subscribe(() => sessionIndex.invalidate());
         // The run-state owner waits on a continued pane's binding.
         sessionBinding.subscribe((bound) => {
@@ -930,12 +975,16 @@ export function createAppRuntime(
       usageRepair.start();
       usageReadings.start();
       bannerClicks ??= listenBannerClicks(notificationCenter, application);
+      reviews.start();
+      reviewInbox.start();
       application.start();
     },
     dispose() {
       if (disposed) return;
       disposed = true;
       bannerClicks?.dispose();
+      reviewInbox.dispose();
+      reviews.dispose();
       application.dispose();
       terminals.dispose();
       deckWrites.dispose();
@@ -955,15 +1004,16 @@ export function createAppRuntime(
       companionHellos?.dispose();
       companionDeclines?.dispose();
       paneUnbinds?.dispose();
+      fileAccess.dispose();
       pluginDeckBridge.dispose();
+      for (const stop of stopSeats) stop();
+      seats.dispose();
       stopStanding();
       stopStandingWords();
       lifecycleConnection.dispose();
-      startFactsSender.dispose();
       orchestrator.startFacts.dispose();
       sizeMoves.dispose();
       planInputs.dispose();
-      lifecycleSnapshot.dispose();
       deckOwner.dispose();
       savedDeck.dispose();
       mail.dispose();
@@ -995,11 +1045,7 @@ export function createAppRuntime(
       stage: stageActions,
       teamsIn,
     }),
-    fileOpen: createFileOpenManager(
-      () => plugins.pluginRegistries.fileOpeners.list(),
-      openPath,
-      (message) => log.warn("web:file-open", message),
-    ),
+    fileOpen,
   };
 }
 

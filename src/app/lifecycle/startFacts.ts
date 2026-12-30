@@ -16,8 +16,8 @@
  * The sender hands the machine each newer set, one at a time: none while
  * the last is on its way, the latest one held until the machine's snapshot
  * says it took it, sent again after a wait — from its landing — that grows
- * while it does not. It sends nothing while the machine holds no facts of
- * the page — the handshake brings the first set.
+ * while it does not. The handshake brings the first set. A replacement
+ * page sends its first set directly, continuing the same machine's sequence.
  */
 import { membersOf, paneBranch, paneExecutionCwd, paneResumeSessionId, remoteEndpointOf, type DeckState, type Pane, type PaneIdle, type Workspace } from "../../domain/deck";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
@@ -29,6 +29,7 @@ import type { StartIdle } from "../../ipc/generated/lifecycle/StartIdle";
 import type { StartPane } from "../../ipc/generated/lifecycle/StartPane";
 import type { StartTarget } from "../../ipc/generated/lifecycle/StartTarget";
 import type { PaneSessionState } from "../ptyManager";
+import type { DeckStore } from "../deckStore";
 
 /** A value's JSON with every object's keys in order: two values the
  * machine reads as the same write the same, however they were built. */
@@ -104,7 +105,7 @@ export function staleStep(facts: Pick<StartFactsPort, "names" | "seq">, due: boo
 }
 
 export interface StartFactsSources {
-  deck: { getSnapshot(): DeckState; revision(): number };
+  deck: Pick<DeckStore, "getSnapshot" | "revision" | "workspaceRoots">;
   /** The agent catalog has loaded. */
   catalogReady(): boolean;
   /** The agents the catalog has. */
@@ -128,6 +129,9 @@ export interface StartFactsSources {
 }
 
 export interface StartFactsOwner extends StartFactsPort {
+  /** A replacement page must publish its own roots even if its local
+   * counter has not reached the previous page's last set. */
+  resumeAfter(taken: number): void;
   /** The newest set: made anew when anything it is made of moved. */
   current(): StartFacts;
   pane(id: string): StartPane | undefined;
@@ -160,7 +164,7 @@ export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
   // Keep the addressable rows separate from a wire object already
   // handed to a handshake or a send. No full copy on a local read.
   const rows = new Map<string, StartPane>();
-  let header: Omit<StartFacts, "panes" | "seq"> | undefined;
+  let header: Omit<StartFacts, "panes" | "workspaces" | "seq"> | undefined;
   let previous: DeckState | undefined;
   let made: StartFacts | undefined;
   let seq = 0;
@@ -260,6 +264,7 @@ export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
         const { input, sizeEpoch } = versioned(ws, pane, conversation, cwd, plugin, resized || measure(pane.team.teamId));
         const fact: StartPane = {
           workspace: ws.id, instance: ws.instance, team: pane.team.teamId, agent,
+          ...(pane.team.assignmentUuid !== undefined && { assignmentUuid: pane.team.assignmentUuid }),
           available: agents.has(agent), supportsResume: agents.get(agent)?.supportsResume ?? false,
           remote: remoteEndpointOf(pane) !== null, cwd, idle: startIdleOf(pane.idle),
           conversation, bound: pane.session !== undefined, input, sizeEpoch, ...processOf(pane.id),
@@ -321,10 +326,24 @@ export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
   }
 
   return {
+    resumeAfter(taken) {
+      refresh();
+      if (seq > taken) return;
+      // StartFacts.seq is a u32 on the wire.
+      if (taken >= 0xffff_ffff) throw new RangeError("Lifecycle start facts sequence exhausted");
+      seq = taken + 1;
+      made = undefined;
+      changed();
+    },
     current() {
       refresh();
       if (!header) throw new Error("Missing start facts");
-      return made ??= { ...header, seq, panes: Object.fromEntries(rows) };
+      return made ??= {
+        ...header,
+        seq,
+        workspaces: Object.fromEntries(sources.deck.workspaceRoots()),
+        panes: Object.fromEntries(rows),
+      };
     },
     pane,
     seq() { refresh(); return seq; },
@@ -353,6 +372,9 @@ export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
 
 export interface StartFactsSenderDeps {
   facts: Pick<StartFactsOwner, "seq" | "current">;
+  /** Begin before the first acknowledgement. A handshake has already
+   * sent its set, a page joining a live machine still owes one. */
+  first?: { kind: "handshake"; seq: number } | { kind: "resume" };
   /** Hand the machine a set. */
   send(facts: StartFacts): Promise<void>;
   /** The number of the set the machine took, as its newest snapshot says;
@@ -384,6 +406,13 @@ export function createStartFactsSender(deps: StartFactsSenderDeps): StartFactsSe
   let queued = false;
   let disposed = false;
 
+  function retry(waitMs: number) {
+    return setTimeout(() => {
+      out = null;
+      if (!disposed) pass(Math.min(waitMs * 2, backoff.maxMs));
+    }, waitMs);
+  }
+
   function send(facts: StartFacts, waitMs: number): void {
     const sent: { seq: number; timer: ReturnType<typeof setTimeout> | null } = { seq: facts.seq, timer: null };
     out = sent;
@@ -399,10 +428,7 @@ export function createStartFactsSender(deps: StartFactsSenderDeps): StartFactsSe
           pass();
           return;
         }
-        sent.timer = setTimeout(() => {
-          out = null;
-          if (!disposed) pass(Math.min(waitMs * 2, backoff.maxMs));
-        }, waitMs);
+        sent.timer = retry(waitMs);
       });
   }
 
@@ -411,15 +437,15 @@ export function createStartFactsSender(deps: StartFactsSenderDeps): StartFactsSe
     queued = false;
     if (disposed) return;
     const taken = deps.taken();
-    if (taken === null) return;
-    if (out && taken >= out.seq) {
+    if (taken === null && !deps.first) return;
+    if (out && taken !== null && taken >= out.seq) {
       if (out.timer) clearTimeout(out.timer);
       out = null;
     }
     if (out || flying) return;
     // A snapshot can just acknowledge an earlier send. Reading seq
     // doesn't materialize a new wire payload when nothing moved.
-    if (deps.facts.seq() > taken) send(deps.facts.current(), waitMs);
+    if (taken === null || deps.facts.seq() > taken) send(deps.facts.current(), waitMs);
   }
 
   // Changes close together make one set.
@@ -428,6 +454,9 @@ export function createStartFactsSender(deps: StartFactsSenderDeps): StartFactsSe
     queued = true;
     queueMicrotask(() => pass());
   });
+  if (deps.first?.kind === "handshake") {
+    out = { seq: deps.first.seq, timer: retry(backoff.firstMs) };
+  }
   pass();
 
   return {

@@ -56,9 +56,25 @@ pub enum LeaseAsk {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Permit {
     pub workspace: WorkspaceId,
-    /// None: a planting lease.
+    /// None for a native directory writer.
     pub owner: Option<LaunchOwner>,
     pub dir: Option<Dir>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub branches: Vec<String>,
+    /// Captured at writer admission. Describe can change the live mapping.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<Dir>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nested: Option<Dir>,
+    /// The checkout itself may have been opened through an alias.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nested_resolved: Option<Dir>,
+}
+
+impl Permit {
+    pub(super) fn nested_dirs(&self) -> impl Iterator<Item = &Dir> {
+        self.nested.iter().chain(&self.nested_resolved)
+    }
 }
 
 /// An admitted launch, until its session shows up or the door says it did
@@ -134,7 +150,7 @@ fn blocked(read: &Reading, workspace: &WorkspaceId, owner: Option<&LaunchOwner>,
     if let Some(refusal) = capture::workspace_refusal(read, workspace) {
         return Some(refusal);
     }
-    if dir.is_some_and(|dir| read.folder_leaving(dir)) {
+    if dir.is_some_and(|dir| read.folder_leaving(dir) || super::managed::reserved(state, dir)) {
         return Some(Refusal::TargetLeaving);
     }
     if matches!(owner, Some(LaunchOwner::Plugin { workspace: own, .. }) if own != workspace) {
@@ -218,6 +234,12 @@ pub(super) fn lease_refusal(read: &Reading, workspace: &WorkspaceId, owner: Opti
     owner.is_some_and(|owner| pane_busy(state, owner)).then_some(Refusal::Busy)
 }
 
+fn mint_permit(state: &mut State) -> PermitId {
+    let (n, next) = state.next.permit.next();
+    state.next.permit = next;
+    PermitId(n)
+}
+
 /// A permit for the lease, if its target may be let in now.
 pub(super) fn try_lease(state: &mut State, lease: LeaseAsk) -> Result<PermitId, Refusal> {
     let (workspace, owner, dir) = match lease {
@@ -227,10 +249,8 @@ pub(super) fn try_lease(state: &mut State, lease: LeaseAsk) -> Result<PermitId, 
     if let Some(refusal) = lease_refusal(&Reading::live(state), &workspace, owner.as_ref(), dir.as_ref()) {
         return Err(refusal);
     }
-    let (n, next) = state.next.permit.next();
-    state.next.permit = next;
-    let permit = PermitId(n);
-    state.permits.insert(permit, Permit { workspace, owner, dir });
+    let permit = mint_permit(state);
+    state.permits.insert(permit, Permit { workspace, owner, dir, branches: vec![], space: None, nested: None, nested_resolved: None });
     Ok(permit)
 }
 
@@ -294,8 +314,78 @@ pub fn begin_arm(state: &mut State, ask: AskId, permit: PermitId, command: Comma
     if !may_plant(state, command, &workspace, &dir) {
         return refused(fx, ask, Refusal::TargetLeaving);
     }
-    state.plantings.insert(permit, given);
+    let space = state.world.workspaces.get(&workspace).and_then(|row| row.repo.clone());
+    state.writers.insert(permit, Permit { space, ..given });
     fx.answer(ask, Answer::Leased { permit });
+}
+
+pub(super) enum WriteTarget {
+    Root(keepdeck_lifecycle_api::BranchClaim),
+    Nested { relative: String, resolved: Option<Dir> },
+}
+
+/// Admission and the hold are one step. The lifecycle's own directory is
+/// the one teardown must wait for, even after it stops publishing the root.
+pub(super) fn begin_root_write(state: &mut State, ask: AskId, workspace: WorkspaceId, team: Option<TeamId>, generation: u64, target: WriteTarget, fx: &mut Fx) {
+    let root = state.live_roots().0.get(&workspace).and_then(|ws| match &team {
+        Some(id) => ws.teams.get(id),
+        None => Some(&ws.directory),
+    });
+    let Some(root) = root else { return refused(fx, ask, Refusal::Busy) };
+    if root.generation != generation {
+        return refused(fx, ask, Refusal::TargetLeaving);
+    }
+    let dir = Dir::new(&root.cwd);
+    if super::managed::reserved(state, &dir) || super::managed::writing(state, &workspace) {
+        return refused(fx, ask, Refusal::Busy);
+    }
+    let (claim, nested, nested_resolved, protected) = match target {
+        WriteTarget::Root(claim) => (claim, None, None, Vec::new()),
+        WriteTarget::Nested { relative, resolved } => {
+            if relative.trim() != relative || relative.split('/').any(|p| matches!(p, "" | "." | "..") || p.eq_ignore_ascii_case(".git")) {
+                return refused(fx, ask, Refusal::LocationHeld);
+            }
+            let child = Dir::new(&format!("{}/{}", dir.as_str().trim_end_matches('/'), relative));
+            let held = super::managed::protected(state, None);
+            if held.iter().any(|at| child.contains(at) || resolved.as_ref().is_some_and(|dir| dir.contains(at))) {
+                return refused(fx, ask, Refusal::Busy);
+            }
+            (Default::default(), Some(child), resolved, held.into_iter().collect())
+        }
+    };
+    let mut attachment = None;
+    if claim.changes_attachment || claim.updates_tip {
+        for (id, row) in &state.world.teams {
+            let crate::domain::world::TeamAt::Attached { cwd, branch: Some(branch) } = &row.at else { continue };
+            if cwd != &dir {
+                continue;
+            }
+            if claim.changes_attachment || team.as_ref() != Some(id) || row.workspace != workspace
+                || claim.names.as_slice() != std::slice::from_ref(branch)
+            {
+                return refused(fx, ask, Refusal::LocationHeld);
+            }
+            attachment = Some(id);
+        }
+    }
+    if !claim.names.is_empty() {
+        let held = create::held_except(state, &workspace, attachment);
+        if held.reading {
+            return refused(fx, ask, Refusal::Busy);
+        }
+        if claim.names.iter().any(|name| held.holds_branch(name)) {
+            return refused(fx, ask, Refusal::LocationHeld);
+        }
+    }
+    let permit = mint_permit(state);
+    let answer = if nested.is_some() {
+        Answer::NestedLease { permit, protected }
+    } else {
+        Answer::Leased { permit }
+    };
+    let space = state.world.workspaces.get(&workspace).and_then(|row| row.repo.clone());
+    state.writers.insert(permit, Permit { workspace, owner: None, dir: Some(dir), branches: claim.names, space, nested, nested_resolved });
+    fx.answer(ask, answer);
 }
 
 /// The PTY runs locally even for a remote agent. Check its client's

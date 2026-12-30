@@ -1,4 +1,7 @@
 import { errorMessage, type FileOpenHandler, type FileOpenRequest } from "@keepdeck/plugin-api";
+import { workspaceDirectories, type Workspace } from "../domain/deck";
+import type { PreviewTarget } from "../ipc/filePreview";
+import type { DeckStore } from "./deckStore";
 import type { Contribution } from "../plugins/registries/contributions";
 
 
@@ -13,12 +16,171 @@ import type { Contribution } from "../plugins/registries/contributions";
  */
 
 export interface FileOpenOutcome {
-  /** Who opened it: a handler's id, or `"system"` for the OS default app. */
+  /** Who opened it: a handler's id, "superseded" for a retired click, or `"system"` for the OS default app. */
   via: string;
   /** Whether any registered handler passed on the request first — a caller
    * can say "opened externally" at the gesture instead of staying silent. */
   declined: boolean;
 }
+
+/** Capture the deck assignment at the gesture. Rust still chooses the live
+ * owner independently. A path outside every workspace can go to the system,
+ * a conflicting owner cannot. */
+export function createFileAccess(
+  deck: Pick<DeckStore, "getSnapshot" | "workspaceRoots" | "subscribe">,
+  platform = globalThis.navigator?.platform ?? "",
+) {
+  // Files lists canonical names for these macOS directories. Match only a
+  // complete first component and keep the original spelling for the pane grant.
+  function pathName(path: string) {
+    return platform.startsWith("Mac") && /^\/(?:tmp|var|etc)(?:\/|$)/.test(path)
+      ? "/private" + path : path;
+  }
+  const directory = (cwd: string) => pathName(cwd).replace(/\/+$/, "");
+  const contains = (dir: string, name: string) => name === dir || name.startsWith(dir + "/");
+
+  // A nested root can appear and disappear between two reads of a scope.
+  // Keep the latest claim per directory in arrival order. Scopes retain
+  // only their position. Missing an evicted claim retires the scope.
+  const claimLimit = 256;
+  const claims = new Map<string, number>();
+  let sequence = 0;
+  let evicted = 0;
+  let tracked = deck.workspaceRoots();
+  function claim(dir: string) {
+    if (!dir) return;
+    claims.delete(dir);
+    claims.set(dir, ++sequence);
+    if (claims.size > claimLimit) {
+      const oldest = claims.entries().next();
+      if (!oldest.done) {
+        const [name, position] = oldest.value;
+        evicted = position;
+        claims.delete(name);
+      }
+    }
+  }
+  function followRoots() {
+    const roots = deck.workspaceRoots();
+    if (roots === tracked) return;
+    for (const [id, root] of roots) {
+      const was = tracked.get(id);
+      if (root === was) continue;
+      const home = directory(root.cwd);
+      if (!was || was.cwd !== root.cwd || was.instance !== root.instance) claim(home);
+      for (const [teamId, team] of Object.entries(root.teams)) {
+        const dir = directory(team.cwd);
+        if (dir !== home && (!was || was.teams[teamId]?.cwd !== team.cwd || directory(was.cwd) === dir)) claim(dir);
+      }
+    }
+    tracked = roots;
+  }
+
+  let disposed = false;
+  let active = deck.getSnapshot().activeId;
+  let epoch = 0;
+  // A directory can outlive its last pane. Keep a token only for the
+  // uninterrupted period in which the deck actually grants that directory.
+  let shown: Workspace | undefined;
+  let grants = new Map<string, object>();
+  function follow() {
+    const { workspaces, activeId } = deck.getSnapshot();
+    const next = workspaces.find(ws => ws.id === activeId && !ws.archived);
+    if (active !== activeId || shown?.instance !== next?.instance) {
+      active = activeId;
+      epoch++;
+      claims.clear();
+      evicted = sequence;
+      tracked = deck.workspaceRoots();
+    } else {
+      followRoots();
+    }
+    if (shown === next) return;
+    shown = next;
+    const visible = new Map<string, object>();
+    if (shown) {
+      for (const dir of workspaceDirectories(shown)) visible.set(dir, grants.get(dir) ?? {});
+    }
+    grants = visible;
+  }
+  follow();
+  const stop = deck.subscribe(follow);
+
+  type Owner = { target: PreviewTarget; grant: object; dir: string };
+  function owner(
+    path: string,
+    roots: ReturnType<DeckStore["workspaceRoots"]>,
+    workspaceAtClick: Workspace | undefined,
+    visible: ReadonlyMap<string, object>,
+  ): Owner | null | undefined {
+    const name = pathName(path);
+    let depth = 0;
+    let selected: Owner | null | undefined = null;
+    for (const [workspace, root] of roots) {
+      const home = directory(root.cwd);
+      const consider = (team: string | null, cwd: string, assignedAt: number) => {
+        const dir = directory(cwd);
+        if (!dir || (team !== null && dir === home) || dir.length < depth) return;
+        if (!contains(dir, name)) return;
+        const grant = visible.get(cwd);
+        selected = dir.length > depth && workspaceAtClick?.id === workspace
+          && workspaceAtClick.instance === root.instance && grant
+          ? { target: { workspace, instance: root.instance, team, assignedAt }, grant, dir } : undefined;
+        depth = dir.length;
+      };
+      consider(null, root.cwd, root.assignedAt);
+      for (const [team, directory] of Object.entries(root.teams)) {
+        consider(team, directory.cwd, directory.assignedAt);
+      }
+    }
+    return selected;
+  }
+
+  function begin() {
+    const turn = epoch;
+    const start = sequence;
+    const roots = deck.workspaceRoots();
+    const workspace = shown;
+    const visible = grants;
+    return (path: string) => {
+      const original = owner(path, roots, workspace, visible);
+      const target = original?.target;
+      const name = pathName(path);
+      let seen = start;
+      return {
+        target,
+        subscribe: deck.subscribe,
+        current() {
+          if (disposed || turn !== epoch || original === undefined || seen < evicted) return false;
+          if (seen !== sequence) {
+            for (const [dir, position] of claims) {
+              if (position > seen && dir.length >= (original?.dir.length ?? 0) && contains(dir, name)) {
+                return false;
+              }
+            }
+            seen = sequence;
+          }
+          const now = owner(path, deck.workspaceRoots(), shown, grants);
+          if (!original || !now) return original === now;
+          return original.grant === now.grant && now.target.workspace === original.target.workspace
+            && now.target.instance === original.target.instance && now.target.team === original.target.team
+            && now.target.assignedAt === original.target.assignedAt;
+        },
+      };
+    };
+  }
+
+  return {
+    begin,
+    capture: (path: string) => begin()(path),
+    dispose() {
+      disposed = true;
+      stop();
+    },
+  };
+}
+
+export type CaptureFile = ReturnType<typeof createFileAccess>["capture"];
 
 /** Factory over the live handler list + the system floor. The app composition
  * root binds one instance to its own plugin registries. */
@@ -26,11 +188,32 @@ export function createFileOpenManager(
   handlers: () => readonly Contribution<FileOpenHandler>[],
   systemOpen: (path: string) => Promise<void>,
   warn: (message: string) => void,
+  files?: Pick<ReturnType<typeof createFileAccess>, "begin">,
+  resolve?: (path: string) => Promise<string>,
 ) {
+  let latest = 0;
   return {
+    /** A tree gesture bypasses this chain but replaces its pending request. */
+    supersede() { latest++; },
     async open(request: FileOpenRequest): Promise<FileOpenOutcome> {
+      const turn = ++latest;
+      const bind = files?.begin();
+      if (resolve && (!request.path.startsWith("/") || /\/(?:\.{1,2})?(?:\/|$)/.test(request.path))) {
+        try {
+          request = { ...request, path: await resolve(request.path) };
+        } catch (error) {
+          if (turn !== latest) return { via: "superseded", declined: false };
+          throw error;
+        }
+      }
+      const source = bind?.(request.path);
+      if (turn !== latest || (source && !source.current())) {
+        return { via: "superseded", declined: false };
+      }
       let declined = false;
-      for (const { pluginId, entry } of handlers()) {
+      for (const handler of handlers()) {
+        const { pluginId, entry } = handler;
+        if (!handlers().includes(handler)) return { via: "superseded", declined };
         try {
           if (await entry.open(request)) return { via: entry.id, declined };
         } catch (error) {
@@ -39,6 +222,9 @@ export function createFileOpenManager(
           warn(
             `file-open handler ${pluginId}:${entry.id} failed for ${request.path}: ${errorMessage(error)}`,
           );
+        }
+        if (turn !== latest || !handlers().includes(handler) || (source && !source.current())) {
+          return { via: "superseded", declined };
         }
         declined = true;
       }

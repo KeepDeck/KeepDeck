@@ -1,3 +1,5 @@
+import type { ReviewDestination } from "./reviewNotices";
+import { reviewTitle, reviewUnavailable } from "../presentation/reviewNoticeWords";
 import type { AgentInfo } from "../domain/agents";
 import type { CommandRegistry } from "../domain/commands";
 import { findWorkspace, tellInputBlock, type SpawnConfig } from "../domain/deck";
@@ -6,7 +8,8 @@ import type { Notification } from "../domain/notifications";
 import type { PaneActivity } from "../domain/status";
 import type { StatsTab } from "../domain/usage/statsTabs";
 import { commands } from "./commandRegistry";
-import { registerCoreCommands, type CoreCommandDeps } from "./coreCommands";
+import type { CoreCommandDeps } from "./coreCommands";
+import { registerCoreCommands } from "./systemCommands";
 import { createDeckActions } from "./deckActions";
 import { readDeck } from "./deckSurface";
 import type { DeckStore } from "./deckStore";
@@ -65,6 +68,7 @@ export interface ApplicationUi {
   openUsage(tab: StatsTab | null, week?: number): boolean;
   /** Whether a dialog can come up now: none stands over the deck. */
   canOpenDialog(): boolean;
+  showReview(review: ReviewDestination): void;
   /** Whether the Tasks dialog can come up now: nothing else stands over
    * the deck. */
   canOpenTasks(): boolean;
@@ -136,6 +140,7 @@ const UI_UNAVAILABLE_MESSAGE = "The application UI is not available";
  * transposes silently at a call site the compiler cannot help.
  */
 export interface ApplicationControllerDeps {
+  openReview?(source: Extract<Notification["source"], { type: "review" }>, show: (review: ReviewDestination | null) => void): void;
   deck: DeckStore;
   plugins: ApplicationPlugins;
   orchestrator: ApplicationOrchestrator;
@@ -161,6 +166,7 @@ export interface ApplicationControllerDeps {
 }
 
 export function createApplicationController({
+  openReview,
   deck,
   plugins,
   orchestrator,
@@ -288,6 +294,16 @@ export function createApplicationController({
               workspace,
             ) !== null,
         );
+        return;
+      }
+      case "review": {
+        const source = notification.source;
+        const current = () => workspaceForNotification(deck.getSnapshot().workspaces, source.workspace);
+        if (current()) openReview?.(source, review => {
+          if (disposed || !ui?.canOpenDialog() || !current()) return;
+          if (review?.current()) ui.showReview(review);
+          else ui.pushAlert(reviewTitle(source.number), reviewUnavailable);
+        });
         return;
       }
       case "tasks": {

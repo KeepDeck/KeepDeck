@@ -1,3 +1,4 @@
+import { CommandRefusal } from "../presentation/commandFailure";
 import { createLibraryNotifier } from "./libraryNotifier";
 import {
   composeSkillFile,
@@ -188,7 +189,7 @@ export function createSkillsLibrary(ports: SkillsLibraryPorts): SkillsLibrary {
     return {
       existing(name: string): LibrarySkill {
         const stored = all.find((row) => row.name === name);
-        if (!stored) throw new Error(`No skill "${name}" in ${describeScope(scope)}`);
+        if (!stored) throw new CommandRefusal(`No skill "${name}" in ${describeScope(scope)}`);
         return stored;
       },
       /**
@@ -200,7 +201,7 @@ export function createSkillsLibrary(ports: SkillsLibraryPorts): SkillsLibrary {
        * can.
        */
       requireFree(name: string): void {
-        if (all.some((row) => row.name === name)) throw new Error(takenMessage(name, scope));
+        if (all.some((row) => row.name === name)) throw new CommandRefusal(takenMessage(name, scope));
       },
     };
   }
@@ -246,7 +247,7 @@ export function createSkillsLibrary(ports: SkillsLibraryPorts): SkillsLibrary {
    * reject (a hand-made `My_Skill`) must still be editable. */
   function requireValidName(name: string): void {
     if (skillNameProblem(name) === null) return;
-    throw new Error(`"${name}" is not a valid skill name — ${SKILL_NAME_RULE}`);
+    throw new CommandRefusal(`"${name}" is not a valid skill name — ${SKILL_NAME_RULE}`);
   }
 
   /** The stored form of a draft someone AUTHORED here: fold the description
@@ -263,9 +264,9 @@ export function createSkillsLibrary(ports: SkillsLibraryPorts): SkillsLibrary {
     const description = normalizeSkillDescription(draft.description).trim();
     switch (skillDescriptionProblem(description)) {
       case "empty":
-        throw new Error("A skill needs a description — agents pick skills by it");
+        throw new CommandRefusal("A skill needs a description — agents pick skills by it");
       case "multiline":
-        throw new Error("A skill description must be a single line");
+        throw new CommandRefusal("A skill description must be a single line");
     }
     return composeSkillFile({ ...draft, description });
   }
@@ -277,7 +278,7 @@ export function createSkillsLibrary(ports: SkillsLibraryPorts): SkillsLibrary {
   function requireRewritable(stored: string): void {
     const obstacle = frontmatterObstacle(stored);
     if (obstacle !== null) {
-      throw new Error(beyondUs("This skill cannot be edited here", obstacle));
+      throw new CommandRefusal(beyondUs("This skill cannot be edited here", obstacle));
     }
   }
 
@@ -315,7 +316,7 @@ export function createSkillsLibrary(ports: SkillsLibraryPorts): SkillsLibrary {
       // late — a frontmatter whose stated name we cannot restate — arrives now.
       const renamed = renameSkillFile(stored.content, to);
       if (renamed.kind === "unsupported") {
-        throw new Error(beyondUs(`Cannot rename "${from}"`, renamed.reason));
+        throw new CommandRefusal(beyondUs(`Cannot rename "${from}"`, renamed.reason));
       }
       await writeThenRefresh(async () => {
         // The MOVE FIRST, and this order is load-bearing. "Is this name taken" is

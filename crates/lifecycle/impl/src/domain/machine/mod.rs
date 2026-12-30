@@ -7,13 +7,17 @@
 //! — a durable deck command, the last session of its team ended — and not on
 //! which event made them true, so the order events arrive in changes nothing.
 
+mod assignments;
 mod boot;
 mod boundary;
 mod capture;
 mod create;
 mod launch;
+mod managed;
+mod page;
 mod sessions;
 mod rows;
+mod roots;
 pub mod queries;
 pub mod snapshot;
 pub mod start;
@@ -32,7 +36,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
+pub use assignments::registry::{MembershipWrite, Roster, SavedSeat};
 pub use boot::Load;
+pub use page::PageEvent;
 pub use create::{Create, CreateStage, Fork, ForkStage};
 pub use sessions::Sessions;
 pub use launch::{Attempt, LaunchOwner, LeaseAsk, Permit, Session, SessionOwner, SessionState};
@@ -94,6 +100,9 @@ pub struct Counters {
 pub struct Sent {
     pub cmd: Cmd,
     pub outcome: Option<Outcome>,
+    /// An earlier page answered, but the write was never confirmed on disk.
+    #[serde(default)]
+    needs_receipt: bool,
     /// Asked in a launch that ended before it was answered, and not asked
     /// again: a plan's build, which nobody in this launch asked for, or what
     /// a fork asked of a team no longer its own. It is settled, with no
@@ -106,7 +115,11 @@ pub struct Sent {
 
 impl Sent {
     pub fn new(cmd: Cmd) -> Sent {
-        Sent { cmd, outcome: None, lapsed: false, retries: 0 }
+        Sent { cmd, outcome: None, needs_receipt: false, lapsed: false, retries: 0 }
+    }
+
+    fn clears_conversation(&self) -> bool {
+        matches!(self.cmd, Cmd::SetWake { edit: WakeEdit::ClearConversation, .. })
     }
 
     /// No answer is awaited for it any more: its owner's came, or it lapsed
@@ -120,6 +133,9 @@ impl Sent {
     pub fn settled(&self, saved: Option<Revision>) -> bool {
         if self.lapsed {
             return true;
+        }
+        if self.needs_receipt {
+            return false;
         }
         match (&self.outcome, self.cmd.owner()) {
             (None, _) => false,
@@ -179,6 +195,7 @@ pub enum Kind {
     Restore,
     Resume { pane: PaneId },
     RemoveUnheld(teardown::Unheld),
+    ManageWorktree(Box<managed::Job>),
     Reconcile(boot::Reconcile),
     /// One step of bringing a pane up, while its command is out.
     Start { pane: PaneId, run: RunId },
@@ -217,6 +234,7 @@ impl Op {
             Kind::Fork(fork) => fork.journaled(),
             Kind::Teardown(teardown) => teardown.journaled()?,
             Kind::RemoveUnheld(unheld) => unheld.journaled(),
+            Kind::ManageWorktree(job) => crate::domain::journal::Work::ManageWorktree { request: job.request.clone(), space: job.space.clone() },
             Kind::CreateWorkspace
             | Kind::Seat(_)
             | Kind::Relocate(_)
@@ -248,16 +266,26 @@ impl Op {
 /// The lifecycle machine's state.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct State {
+    #[serde(default)]
+    pub page: u64,
+    #[serde(default)]
+    facts_page: u64,
+    #[serde(default)]
+    revision_floor: Option<Revision>,
     pub boot: boot::Boot,
     /// The sessions machine is gone: nothing launches until a restart.
     pub sessions_down: bool,
     pub world: World,
+    #[serde(default)]
+    assignments: assignments::Assignments,
+    #[serde(default)]
+    registration: assignments::registry::Registration,
     pub ops: BTreeMap<OpId, Op>,
     pub forgotten: Forgotten,
     pub permits: BTreeMap<PermitId, Permit>,
-    /// Native writes that spent a planting permit. Only the writer releases these.
-    #[serde(default)]
-    pub plantings: BTreeMap<PermitId, Permit>,
+    /// Admitted native writes. Neither a lease timer nor a page release ends one.
+    #[serde(default, rename = "plantings")]
+    pub writers: BTreeMap<PermitId, Permit>,
     pub attempts: BTreeMap<AttemptId, Attempt>,
     pub sessions: Sessions,
     /// The highest deck revision reported saved.
@@ -265,6 +293,8 @@ pub struct State {
     pub next: Counters,
     #[serde(default)]
     pub starts: start::Starts,
+    #[serde(default)]
+    roots: roots::Assignments,
 }
 
 /// A timer of the machine.
@@ -288,6 +318,10 @@ pub type StepResult = Result<(), String>;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Event {
+    ManageWorktree { ask: AskId, request: Box<keepdeck_lifecycle_api::worktree::Request> },
+    WorktreeDone { op: OpId, result: keepdeck_lifecycle_api::worktree::StepResult },
+    ActivatePage { ask: AskId, page: u64 },
+    Page { page: u64, event: PageEvent },
     /// The boot handshake: the deck's facts, and how it loaded — and the
     /// page's first facts about its panes, which turn the starts on.
     Handshake {
@@ -303,12 +337,28 @@ pub enum Event {
     /// the one answer.
     ExitObserved { ask: AskId, report: ExitReport },
     Intent { ask: AskId, intent: Intent },
+    /// The host supplies fresh ids and resolves placement aliases outside the
+    /// pure machine. Neither fact is taken from the page.
+    Assigning { ask: AskId, intent: Intent, candidates: Vec<String>, #[serde(default)] resolved: Option<Dir> },
     Lease { ask: AskId, lease: LeaseAsk },
     /// A planting lease handed back, or a launch that did not start.
     Release { permit: PermitId },
     /// Under the planting lock, immediately before the first write.
     BeginArm { ask: AskId, permit: PermitId, command: CommandId, workspace: WorkspaceId, dir: Dir },
-    ArmEnded { permit: PermitId },
+    /// The native worker already holds the repository locks.
+    BeginRootWrite {
+        ask: AskId, workspace: WorkspaceId, team: Option<TeamId>, generation: u64,
+        #[serde(default)]
+        claim: keepdeck_lifecycle_api::BranchClaim,
+    },
+    /// One relative gitlink in the leased checkout, never an arbitrary root.
+    BeginNestedWrite {
+        ask: AskId, workspace: WorkspaceId, team: Option<TeamId>, generation: u64, relative: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resolved: Option<Dir>,
+    },
+    #[serde(alias = "armEnded")]
+    WriteEnded { permit: PermitId },
     /// The spawn door spends a permit, just before the launch.
     Admit { ask: AskId, permit: PermitId, owner: LaunchOwner, dir: Option<Dir> },
     /// The spawn door: this admitted launch did not start.
@@ -327,7 +377,7 @@ pub enum Event {
     /// — nothing there, or another branch's checkout (`Ok(false)`) — or git
     /// could not read the repository, and nothing is known (`Err`).
     Found { op: OpId, found: Result<bool, String> },
-    BranchesRead { op: OpId, path: Dir, result: Result<Vec<String>, String> },
+    BranchesRead { op: OpId, path: Dir, result: Result<Vec<(String, String)>, String> },
     StepDone { op: OpId, step: Step, result: StepResult },
     /// The spawn door's start boundary, for the attempts a Close took over.
     Cancelled { op: OpId, started: Vec<AttemptId> },
@@ -342,6 +392,12 @@ pub enum Event {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Effect {
+    ManageWorktree {
+        op: OpId,
+        request: Box<keepdeck_lifecycle_api::worktree::Request>,
+        recovering: bool,
+        protected: Vec<Dir>,
+    },
     Answer { ask: AskId, answer: Answer },
     WriteJournal { op: OpId, attempt: u32, entry: Box<Entry> },
     RemoveJournal { op: OpId, attempt: u32 },
@@ -371,6 +427,7 @@ pub enum Warning {
     JournalNotWritten { op: OpId, attempt: u32, error: String },
     /// An operation's entry was not removed: the next launch finishes it.
     JournalNotRemoved { op: OpId, error: String },
+    WorktreeRecovery { op: OpId, path: Dir, result: keepdeck_lifecycle_api::worktree::StepResult },
     /// The operations were still moving after `rounds` rounds of settling.
     NotSettled { rounds: u32 },
     /// The branches of a checkout to remove could not be read.
@@ -403,8 +460,10 @@ pub enum Clean {
     /// it — the consent of a close, or a checkout KeepDeck made and takes
     /// back. Without it, a checkout found dirty is refused and stays.
     Checkout { repo: Dir, path: Dir, discard: bool },
-    /// A branch the consent covers; kept if it is checked out elsewhere.
+    /// Rollback of a branch created by a provisioning ticket.
     Branch { repo: Dir, name: String },
+    /// A close can delete only the exact branch observed before removal.
+    BranchAt { repo: Dir, name: String, observation: String },
     Disarm { dir: Dir },
     /// This workspace's data, out of the stores of Rust.
     Stores { workspace: WorkspaceId },
@@ -428,18 +487,24 @@ impl State {
             boot::forget_closed(&mut forgotten, entry);
         }
         State {
+            page: 0,
+            facts_page: 0,
+            revision_floor: None,
             boot: boot::Boot::Waiting { journal },
             sessions_down: false,
             world: World::default(),
+            assignments: assignments::Assignments::default(),
+            registration: assignments::registry::Registration::default(),
             ops: BTreeMap::new(),
             forgotten,
             permits: BTreeMap::new(),
-            plantings: BTreeMap::new(),
+            writers: BTreeMap::new(),
             attempts: BTreeMap::new(),
             sessions: Sessions::default(),
             saved: None,
             next,
             starts: start::Starts::default(),
+            roots: roots::Assignments::default(),
         }
     }
 
@@ -486,6 +551,8 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
     let mut fx = Fx(Vec::new());
     step(&mut next, event, &mut fx);
     settle(&mut next, &mut fx);
+    next.registration.retain(&next.ops);
+    roots::refresh(&mut next);
     let mut out = if &next == state { stay() } else { to(next) };
     for effect in fx.0 {
         out = out.run(effect);
@@ -495,24 +562,41 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
 
 fn step(state: &mut State, event: Event, fx: &mut Fx) {
     match event {
-        Event::Handshake { ask, deck, load, starts } => boot::handshake(state, ask, deck, load, starts, fx),
-        Event::StartFacts { facts } => start::observe(state, facts),
+        Event::ManageWorktree { ask, request } => managed::capture(state, ask, request, fx),
+        Event::WorktreeDone { op, result } => managed::done(state, op, result, fx),
+        Event::ActivatePage { ask, page } => page::activate(state, ask, page, fx),
+        Event::Page { page, event } => page::receive(state, page, event, fx),
+        // Events recorded before pages were numbered belong to page zero.
+        Event::Handshake { ask, deck, load, starts } => page::receive(state, 0, PageEvent::Handshake { ask, deck, load, starts, candidates: Vec::new(), roster: None }, fx),
+        Event::StartFacts { facts } => page::receive(state, 0, PageEvent::StartFacts { facts }, fx),
         Event::ExitObserved { ask, report } => start::exit_observed(state, ask, report, fx),
-        Event::Intent { ask, intent } => capture::intent(state, ask, intent, fx),
+        Event::Intent { ask, intent } => capture::intent(state, ask, intent, Vec::new(), None, fx),
+        Event::Assigning { ask, intent, candidates, resolved } => {
+            let first = OpId(state.next.op.upcoming());
+            let fresh = candidates.clone();
+            capture::intent(state, ask, intent, candidates, resolved, fx);
+            if !fresh.is_empty() {
+                if let Some((&op, _)) = state.ops.range(first..).find(|(_, op)| op.ask == Some(ask)) {
+                    state.registration.issue(op, fresh);
+                }
+            }
+        }
         Event::Lease { ask, lease } => launch::lease(state, ask, lease, fx),
         Event::Release { permit } => launch::release(state, permit),
         Event::BeginArm { ask, permit, command, workspace, dir } => launch::begin_arm(state, ask, permit, command, workspace, dir, fx),
-        Event::ArmEnded { permit } => {
-            state.plantings.remove(&permit);
+        Event::BeginRootWrite { ask, workspace, team, generation, claim } => launch::begin_root_write(state, ask, workspace, team, generation, launch::WriteTarget::Root(claim), fx),
+        Event::BeginNestedWrite { ask, workspace, team, generation, relative, resolved } => launch::begin_root_write(
+            state, ask, workspace, team, generation, launch::WriteTarget::Nested { relative, resolved }, fx,
+        ),
+        Event::WriteEnded { permit } => {
+            state.writers.remove(&permit);
         }
         Event::Admit { ask, permit, owner, dir } => launch::admit(state, ask, permit, owner, dir, fx),
         Event::NotStarted { attempt } => {
             state.attempts.remove(&attempt);
         }
-        Event::Answered { id, outcome } => answered(state, id, outcome, fx),
-        Event::DeckSaved { revision } => {
-            state.saved = state.saved.max(Some(revision));
-        }
+        Event::Answered { id, outcome } => answered(state, id, outcome, false, fx),
+        Event::DeckSaved { revision } => page::receive(state, 0, PageEvent::DeckSaved { revision }, fx),
         Event::HookEnded { op } => {
             if let Some(Kind::Fork(fork)) = state.ops.get_mut(&op).map(|op| &mut op.kind) {
                 fork.hook_ended = true;
@@ -542,8 +626,17 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
 /// names their start; one naming a pane its command did not add, or one
 /// twice, is not taken for a seat at all: the command reads refused. A
 /// start's step moves its row.
-fn answered(state: &mut State, id: CommandId, outcome: Outcome, fx: &mut Fx) {
+fn answered(state: &mut State, id: CommandId, outcome: Outcome, from_page: bool, fx: &mut Fx) {
     let Some(sent) = state.ops.get_mut(&id.op).and_then(|op| op.sent.get_mut(id.index as usize)) else { return };
+    let native = crate::domain::command::CARRIED.contains(&sent.cmd.owner());
+    if (from_page && native) || (!from_page && !native && state.page != 0) {
+        return;
+    }
+    if sent.needs_receipt {
+        page::confirm(sent, outcome);
+        if !sent.needs_receipt { state.assignments.received(sent, &state.world); }
+        return;
+    }
     if sent.answered() {
         return;
     }
@@ -565,6 +658,7 @@ fn answered(state: &mut State, id: CommandId, outcome: Outcome, fx: &mut Fx) {
         Some(Err(_)) => Outcome::Rejected { why: Why(serde_json::json!({ "kind": "failed" })) },
         _ => outcome,
     });
+    state.assignments.received(sent, &state.world);
     start::step_answered(state, id.op);
     match seat {
         Some(Ok(panes)) => start::seated(state, id.op, panes, revision),
@@ -612,6 +706,7 @@ fn rollback(op: &mut Op) {
         Kind::Create(create) => create.stage = CreateStage::RollingBack,
         Kind::Fork(fork) => fork.stage = ForkStage::RollingBack,
         Kind::RemoveUnheld(unheld) => unheld.rolling_back = true,
+        Kind::ManageWorktree(job) => job.rolling_back = true,
         Kind::CreateWorkspace | Kind::Seat(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
     }
 }
@@ -622,6 +717,7 @@ fn rolling_back(op: &Op) -> bool {
         Kind::Create(create) => create.stage == CreateStage::RollingBack,
         Kind::Fork(fork) => fork.stage == ForkStage::RollingBack,
         Kind::RemoveUnheld(unheld) => unheld.rolling_back,
+        Kind::ManageWorktree(job) => job.rolling_back,
         Kind::CreateWorkspace | Kind::Seat(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => false,
     }
 }
@@ -634,6 +730,10 @@ fn journal_removed(state: &mut State, id: OpId, attempt: u32, result: StepResult
     }
     book.removing = None;
     let rolled_back = rolling_back(op);
+    if let Some(status) = managed::job(op).and_then(|job| job.result) {
+        let result = if result.is_err() { Ok(keepdeck_lifecycle_api::worktree::Status::Unknown) } else { status };
+        answer_op(op, fx, Answer::Worktree { op: id, result });
+    }
     match result {
         Ok(()) => {
             if rolled_back {
@@ -687,6 +787,7 @@ fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
         Kind::Relocate(_) => create::advance_relocate(state, id, fx),
         Kind::Teardown(_) => teardown::advance(state, id, fx),
         Kind::Restore | Kind::Resume { .. } => create::advance_flag(state, id, fx),
+        Kind::ManageWorktree(_) => managed::advance(state, id),
         Kind::RemoveUnheld(_) => teardown::advance_unheld(state, id, fx),
         Kind::Reconcile(_) => boot::advance_reconcile(state, id, fx),
         // A step ends with its command's answer: what it moved, its row took
@@ -694,7 +795,7 @@ fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
         // conversation cleared is the one write kept until the deck is saved:
         // carried on from disk, the old one would come back.
         Kind::Start { .. } => {
-            let clears = op.sent.iter().any(|sent| matches!(sent.cmd, Cmd::SetWake { edit: WakeEdit::ClearConversation, .. }));
+            let clears = op.sent.iter().any(Sent::clears_conversation);
             let over = if clears { op.all_settled(state.saved) } else { op.sent.iter().all(Sent::answered) };
             if over {
                 finish(state, id);
@@ -763,6 +864,7 @@ pub fn work(state: &State) -> Owed<Effect, Event> {
             Kind::Create(create) => create::work(state, id, op, create, owed),
             Kind::Fork(fork) => create::work_fork(state, id, op, fork, owed),
             Kind::Teardown(teardown) => teardown::work(state, id, op, teardown, owed),
+            Kind::ManageWorktree(job) => managed::work(id, job, owed),
             Kind::RemoveUnheld(unheld) => teardown::work_unheld(state, id, unheld, owed),
             Kind::Reconcile(reconcile) => boot::work(id, reconcile, owed),
             Kind::Seat(seat) => create::owe_plan_deadline(id, op, seat.plan_expired, owed),

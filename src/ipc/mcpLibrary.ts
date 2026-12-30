@@ -37,8 +37,12 @@ export async function saveMcpServer(
   content: string,
   expectNew: boolean,
   writer: WriteSource | null,
+  expected?: string,
 ): Promise<void> {
-  await invoke("mcp_library_save", { ...wire(scope), name, content, expectNew, writer: writerWire(writer) });
+  await invoke("mcp_library_save", {
+    ...wire(scope), name, expectNew, writer: writerWire(writer),
+    content: expected === undefined ? content : { expected, replacement: content },
+  });
 }
 
 /** Remove one server's file. Throws on failure. */

@@ -1,17 +1,21 @@
 import {
   initialDeckState,
+  teamsOf,
   type DeckAction,
   type DeckState,
   type TitleAgent,
 } from "../domain/deck";
 import { deckTransition } from "../presentation/stage/selection";
+import type { StartWorkspace } from "../ipc/generated/lifecycle/StartWorkspace";
 
 export interface DeckStore {
   getSnapshot(): DeckState;
-  /** How many times the deck has changed this run. A deck command's answer
+  /** The deck's revision across page reloads in this run. A deck command's answer
    * names the revision its change landed at; a save names the revision it
    * wrote — the lifecycle holds a change durable once a save reaches it. */
   revision(): number;
+  /** One identity per live root, independent of how often facts are sent. */
+  workspaceRoots(): ReadonlyMap<string, StartWorkspace>;
   subscribe(listener: () => void): () => void;
   /** Apply one domain transition synchronously and return its resulting state. */
   dispatch(action: DeckAction): DeckState;
@@ -46,16 +50,43 @@ export function createDeckStore(
   /** The live agent catalog. A deck with none names panes by what their
    * terminals said, undecorated by nothing — no glyph is stripped. */
   titleAgents: () => readonly TitleAgent[] = () => [],
+  initialRevision = 0,
 ): DeckStore {
   let state = initialState;
-  let revision = 0;
+  let revision = initialRevision;
+  let roots = new Map<string, StartWorkspace>();
+  function trackRoots(deck: DeckState): void {
+    const next = new Map<string, StartWorkspace>();
+    for (const [index, ws] of deck.workspaces.entries()) {
+      if (ws.archived) continue;
+      const old = roots.get(ws.id);
+      const same = old?.instance === ws.instance && old.cwd === ws.cwd;
+      const previous = state.workspaces[index];
+      if (same && previous?.id === ws.id && previous.teams === ws.teams) {
+        next.set(ws.id, old);
+        continue;
+      }
+      const attached = new Map<string, StartWorkspace["teams"][string]>();
+      for (const { id, location } of teamsOf(ws)) {
+        if (location.kind !== "attached") continue;
+        const prior = same ? old.teams[id] : undefined;
+        attached.set(id, prior?.cwd === location.cwd ? prior : { cwd: location.cwd, assignedAt: revision });
+      }
+      next.set(ws.id, { instance: ws.instance, cwd: ws.cwd, assignedAt: same ? old.assignedAt : revision, teams: Object.fromEntries(attached) });
+    }
+    roots = next;
+  }
+  trackRoots(state);
   const listeners = new Set<() => void>();
 
   /** Hold `next`, if it is a change: one revision, and the listeners told. */
   const land = (next: DeckState): DeckState => {
     if (next === state) return state;
-    state = next;
     revision += 1;
+    // A listener can dispatch again before other subscribers run. Record
+    // every root change here, before either listeners or batched senders.
+    if (next.workspaces !== state.workspaces) trackRoots(next);
+    state = next;
     for (const listener of [...listeners]) listener();
     return state;
   };
@@ -63,6 +94,7 @@ export function createDeckStore(
   return {
     getSnapshot: () => state,
     revision: () => revision,
+    workspaceRoots: () => roots,
     titleAgents,
     subscribe(listener) {
       listeners.add(listener);

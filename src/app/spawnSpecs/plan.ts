@@ -525,6 +525,9 @@ export async function buildPlan(
       ...(facts.roleId !== undefined && facts.role ? { roleId: facts.roleId } : {}),
       ...(facts.role && roleCoverage ? { roleCoverage } : {}),
       ...(service && { service }),
+      ...(owner?.source === "builtin" && service?.channelEnv && service.clientConfig === undefined && {
+        panel: client?.clientBridgeEnv ? "worker" as const : "terminal" as const,
+      }),
       ...(library.length > 0 && { library }),
       args: output.args,
       env,

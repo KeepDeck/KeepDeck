@@ -1,7 +1,9 @@
 import type { WorkspaceRef } from "../domain/workspaceInstance";
+import type { CaptureFile } from "./fileOpenManager";
 import { createPluginViews, type ViewRegistration } from "./pluginViews";
 import { historyStores } from "./historyStores";
 import { invoke } from "@tauri-apps/api/core";
+import { projectPreviewOpen, projectPreviewRender } from "../ipc/filePreview";
 import { execRunOnce } from "../ipc/exec";
 import { pluginRpcRequest, pluginRpcStop } from "../ipc/rpc";
 import { pluginsSqliteQuery } from "../ipc/history";
@@ -28,7 +30,6 @@ import {
   type DownloadRequest,
   type DownloadTarget,
   type Disposable,
-  type WatchHandle,
   type KeepDeckPlugin,
   type PluginCategory,
   type PluginManifest,
@@ -56,6 +57,7 @@ import {
   onProjectFsChange,
   projectFsReadDir,
   projectFsReadFile,
+  projectFsReadImage,
   projectFsUnwatch,
   projectFsWatch,
 } from "../ipc/projectFs";
@@ -71,7 +73,7 @@ import {
   projectGitWatch,
 } from "../ipc/projectGit";
 import type { CommandRegistry } from "../domain/commands";
-import { enabledByPolicy } from "../plugins/host/enabledPolicy";
+import { builtinCatalog as shipped, enabledByPolicy } from "../plugins/host/enabledPolicy";
 import {
   composePluginNotification,
   createPluginNotifyPort,
@@ -84,6 +86,7 @@ import { openPath, openPathWith, openUrl } from "../ipc/app";
 import { voiceDevices, voiceEngines, voiceCaptureStart } from "../ipc/voice";
 import { writePluginValue } from "./pluginValues";
 import { log } from "../ipc/log";
+import { makeWatchFanout } from "./watchFanout";
 import { createAgentBins } from "./plugins/agentBins";
 import {
   binOfAgent,
@@ -93,6 +96,7 @@ import { allocatePorts } from "../ipc/ports";
 import { scanPlugins } from "../ipc/plugins";
 import { openSession } from "../ipc/session";
 import { createPluginSessions, type PluginSessionsDeps } from "./plugins/pluginSessions";
+import type { createGitOperations } from "./plugins/gitOperations";
 import { pluginTerminalView } from "./plugins/pluginTerminalView";
 import { DEFAULT_SETTINGS } from "../domain/settings";
 import {
@@ -130,127 +134,15 @@ export interface DeckUiAccess {
   reveal(workspace: WorkspaceRef, registration: ViewRegistration): void;
 }
 
-/** Build a path-watch fan-out over one backend watcher family. Each call owns
- * its subscription and listener map; `rootsForScope` binds app-runtime state
- * without turning the helper into a service locator. */
-export function makeWatchFanout(
-  backend: {
-    label: string;
-    subscribe: (handler: (path: string) => void) => Promise<() => void>;
-    start: (path: string, roots: string[], everywhere: boolean) => Promise<void>;
-    stop: (path: string) => Promise<void>;
-  },
-  rootsForScope: (scope: FsScope) => string[] = () => [],
-) {
-  const watchCbs = new Map<string, Set<() => void>>();
-  // Each path's `start` outcome, for as long as the path is watched: every
-  // subscriber's `ready` IS this promise, so one that joins while the start
-  // is still in flight learns of a refusal the same way the first one does.
-  const armed = new Map<string, Promise<void>>();
-  let changeListener: Promise<() => void> | null = null;
-
-  // One serialized chain of backend calls per path. `start` is async while
-  // `stop` is not, so issuing them unchained lets them land out of order:
-  // stop-before-start strands an OS watcher nobody will ever close, and a
-  // stop that overtakes a re-watch's start kills a watcher that should be
-  // live. Both are reachable from a subscribe-then-immediately-dispose —
-  // StrictMode's mount/cleanup/mount, or a fast toggle.
-  const chains = new Map<string, Promise<void>>();
-
-  /** Queue one backend call behind whatever is already in flight for `path`.
-   * Returns that call's own outcome; the chain logs a failure and moves on,
-   * so the call queued behind a refused one still runs. */
-  function enqueue(path: string, what: string, op: () => Promise<void>): Promise<void> {
-    const outcome = (chains.get(path) ?? Promise.resolve()).then(op);
-    const next = outcome
-      .catch((e) =>
-        log.warn(
-          "web:plugins",
-          `${backend.label} ${what} ${path} failed: ${errorMessage(e)}`,
-        ),
-      )
-      .finally(() => {
-        // Nothing queued behind us: drop the chain so the map holds live
-        // work only, instead of a settled promise per path ever watched.
-        if (chains.get(path) === next) chains.delete(path);
-      });
-    chains.set(path, next);
-    return outcome;
-  }
-
-  return function watchPath(
-    path: string,
-    scope: FsScope,
-    onChange: () => void,
-  ): WatchHandle {
-    changeListener ??= backend
-      .subscribe((changed) => {
-        const cbs = watchCbs.get(changed);
-        if (!cbs) return;
-        for (const cb of [...cbs]) {
-          try {
-            cb();
-          } catch (error) {
-            log.warn(
-              "web:plugins",
-              `${backend.label} subscriber for ${changed} threw: ${errorMessage(error)}`,
-            );
-          }
-        }
-      })
-      .catch((error) => {
-        log.warn(
-          "web:plugins",
-          `${backend.label} change listener failed: ${errorMessage(error)}`,
-        );
-        return () => {};
-      });
-
-    let set = watchCbs.get(path);
-    if (!set) {
-      const fresh = new Set<() => void>();
-      set = fresh;
-      watchCbs.set(path, fresh);
-      const start = enqueue(path, "watch", () =>
-        backend.start(path, rootsForScope(scope), scope === "everywhere"),
-      );
-      armed.set(path, start);
-      // A refused start leaves nothing that will ever fire. Forget the set,
-      // so the next watch of this path asks the backend again instead of
-      // silently joining a watcher that never came to be — the subscribers
-      // already on it hear the refusal through `ready` and retry that way.
-      start.catch(() => {
-        if (watchCbs.get(path) !== fresh) return;
-        watchCbs.delete(path);
-        armed.delete(path);
-      });
-    }
-    set.add(onChange);
-    const ready = armed.get(path) ?? Promise.resolve();
-
-    let live = true;
-    return {
-      ready,
-      dispose() {
-        if (!live) return;
-        live = false;
-        const current = watchCbs.get(path);
-        if (!current) return;
-        current.delete(onChange);
-        if (current.size === 0) {
-          watchCbs.delete(path);
-          armed.delete(path);
-          enqueue(path, "unwatch", () => backend.stop(path));
-        }
-      },
-    };
-  };
-}
-
 /** Where the built-in plugins come from: the app's own — from source in dev,
  * the prebuilt bundles in a build — or the ones a host test runs the page
  * with, which must not be whatever CLIs this machine happens to have. */
-export type BuiltinPlugins = () => Promise<PluginInstall[]>;
+type BuiltinCandidate = PluginInstall & {
+  /** Source directory from the host catalog. Only a synthetic test plugin
+   * with an id outside that catalog can omit it. */
+  source?: string;
+};
+export type BuiltinPlugins = () => Promise<BuiltinCandidate[]>;
 
 export function createPluginManager(
   appDownloads: DownloadManager,
@@ -260,6 +152,8 @@ export function createPluginManager(
    * registered beside them, and run from it. */
   commandRegistry: CommandRegistry,
   builtinPlugins?: BuiltinPlugins,
+  gitOperations?: ReturnType<typeof createGitOperations>,
+  files?: { capture: CaptureFile; selected(): void },
 ) {
   const pluginRegistries = createContributionRegistries();
 
@@ -281,6 +175,7 @@ export function createPluginManager(
 
   function wireDeckAccess(access: DeckAccess): void {
     deckAccess = access;
+    refreshWatchRoots();
     pluginViews.removeStale();
   }
 
@@ -366,7 +261,10 @@ export function createPluginManager(
       workspace: PluginWorkspaceRef;
       paneId: string | null;
     }) => paneSelected.emit(e),
-    emitDeckChanged: () => deckChanged.emit(),
+    emitDeckChanged: () => {
+      refreshWatchRoots();
+      deckChanged.emit();
+    },
   };
 
   /** What the host knows about the agent CLIs on this machine — installed,
@@ -419,6 +317,11 @@ export function createPluginManager(
     },
     fsRoots,
   );
+
+  function refreshWatchRoots(): void {
+    watchProjectDir.rootsChanged();
+    watchProjectGit.rootsChanged();
+  }
 
   function pluginTarget(
     pluginId: string,
@@ -484,6 +387,34 @@ export function createPluginManager(
       copyDir: pluginsFsWriteCopyDir,
     },
     fs: {
+      previewScope(path, source) {
+        const scope = files?.capture(path);
+        if (!scope?.target || (source && (scope.target.workspace !== source.id || scope.target.instance !== source.instance))) {
+          return null;
+        }
+        // Only a tree gesture supplies its workspace. Terminal probes and
+        // subsequent document reads belong to the click already in flight.
+        if (source && scope.current()) files?.selected();
+        return { current: scope.current, subscribe: scope.subscribe };
+      },
+      async preview(path, signal) {
+        const scope = files?.capture(path);
+        if (!scope?.target || !scope.current()) throw "denied";
+        const target = scope.target;
+        const { file, kind, version } = await projectPreviewOpen(path, signal, target);
+        if (!scope.current()) throw "denied";
+        return {
+          file, kind,
+          async render(mode, next) {
+            if (!scope.current()) throw "denied";
+            const result = await projectPreviewRender(path, version, mode, next, target);
+            if (!scope.current()) throw "denied";
+            return result;
+          },
+        };
+      },
+      readImage: (documentPath, source) =>
+        projectFsReadImage(documentPath, source, fsRoots("workspace")),
       readDir: (path, scope) =>
         projectFsReadDir(path, fsRoots(scope), scope === "everywhere"),
       readFile: (path, scope, opts) =>
@@ -563,6 +494,7 @@ export function createPluginManager(
         onDeckChanged: (cb) => deckChanged.on(cb),
       },
       processes: { stop: (pluginId) => serviceBackend.rpc.stop(pluginId) },
+      gitOperations,
       services: (manifest, source) =>
         createCapabilityGate(manifest, serviceBackend, {
           // Both tiers enforce the manifest. Built-ins additionally log a
@@ -662,7 +594,7 @@ export function createPluginManager(
           const receipt = consentReceipt(external.manifest);
           return receipt !== null && consented === receipt;
         }
-        // Built-ins resolve through the default policy: cli agents ON unless
+        // Optional built-ins resolve through the default policy: cli agents ON unless
         // explicitly turned off, deck plugins opt-in (user decisions,
         // 2026-07-06 opt-in / 2026-07-11 cli override).
         return enabledByPolicy(
@@ -788,6 +720,7 @@ export function createPluginManager(
    * narrow port and needs the category to resolve the default policy. */
   let stores = historyStores([]);
   const builtinCategories = new Map<string, PluginCategory>();
+  const reserved = new Set(shipped.keys());
 
   // ----------------------------------------------------- external discovery
 
@@ -900,7 +833,7 @@ export function createPluginManager(
       // gate at all, so a plugin the user turned off could activate on the
       // default policy before the file was read.
       await initSettings();
-      const builtins = await discovery;
+      const builtins = selectBuiltins(await discovery);
       const compatible = builtins.filter(({ manifest }) => satisfiesApiFloor(manifest.minApiVersion));
       // Resolve identity before activation. A missing binary does not
       // revoke its old history or make the remaining client a new store.
@@ -971,7 +904,7 @@ export function createPluginManager(
   async function syncExternalPlugins(restart?: string): Promise<boolean> {
     let records: Awaited<ReturnType<typeof scanPlugins>>;
     try {
-      records = await scanPlugins([...builtinCategories.keys()], restart);
+      records = await scanPlugins([...reserved], restart);
     } catch (e) {
       log.warn("web:plugins", `plugin scan failed: ${errorMessage(e)}`);
       return false;
@@ -984,7 +917,7 @@ export function createPluginManager(
     >();
     for (const record of records) {
       const manifest = validate(record.dirName, safeJson(record.manifestJson));
-      if (!manifest || builtinCategories.has(manifest.id) || !record.generation) continue;
+      if (!manifest || reserved.has(manifest.id) || !record.generation) continue;
       if (restart !== undefined && manifest.id !== restart) continue;
       if (satisfiesApiFloor(manifest.minApiVersion) && hasBuiltinOnlyDownloadMigrations(manifest)) {
         loggerFor(manifest.id).error(
@@ -1042,16 +975,42 @@ export function createPluginManager(
     }
   }
 
+  /** Check identity before history, download migrations or permissions see
+   * any declarations. The test harness also reserves its synthetic ids. */
+  function selectBuiltins(candidates: BuiltinCandidate[]): PluginInstall[] {
+    const accepted = new Map<string, PluginInstall | null>();
+    for (const candidate of candidates) {
+      const { id } = candidate.manifest;
+      const expected = shipped.get(id);
+      const fixture = builtinPlugins && !expected && candidate.source === undefined;
+      if (!fixture && (!expected || expected.source !== candidate.source)) {
+        log.error("web:plugins", `Unexpected built-in plugin ${id} from ${candidate.source}`);
+        continue;
+      }
+      if (accepted.has(id)) {
+        accepted.set(id, null);
+        log.error("web:plugins", `Duplicate built-in plugin ${id}`);
+        continue;
+      }
+      accepted.set(id, candidate);
+      reserved.add(id);
+    }
+    for (const { id, required } of shipped.values()) {
+      if (required && !accepted.get(id)) log.error("web:plugins", `Missing required built-in plugin ${id}`);
+    }
+    return [...accepted.values()].filter((install) => install !== null);
+  }
+
   /** Dev: every `plugins/<dir>/manifest.json` in the workspace, entries loaded
    * from source through Vite. Both globs are dev-only dead code in the built
    * bundle (`bootstrapPlugins` never reaches them there). */
-  function discoverDevPlugins(): PluginInstall[] {
+  function discoverDevPlugins(): BuiltinCandidate[] {
     const manifests = import.meta.glob("/plugins/*/manifest.json", {
       eager: true,
       import: "default",
     });
     const entries = import.meta.glob("/plugins/*/src/index.{ts,tsx}");
-    const installs: PluginInstall[] = [];
+    const installs: BuiltinCandidate[] = [];
     for (const [path, raw] of Object.entries(manifests)) {
       const manifest = validate(path, raw);
       if (!manifest) continue;
@@ -1064,6 +1023,7 @@ export function createPluginManager(
         continue;
       }
       installs.push({
+        source: dir.slice("/plugins/".length),
         manifest,
         load: () => entries[entryKey]().then(defaultExport),
       });
@@ -1077,22 +1037,29 @@ export function createPluginManager(
    * entry flagged `css: true` carries the second half of its bundle, the
    * emitted `index.css` — linked alongside the module import (awaited, so the
    * tab never renders before its styles) the first time the plugin loads. */
-  async function discoverBuiltPlugins(): Promise<PluginInstall[]> {
+  async function discoverBuiltPlugins(): Promise<BuiltinCandidate[]> {
     let index: unknown;
     try {
       index = await (await fetch("/plugins/index.json")).json();
     } catch {
-      // A build without the plugins step (or a dev preview) simply has none.
-      log.warn("web:plugins", "no plugins index — starting without plugins");
+      log.warn("web:plugins", "No built-in plugins index");
       return [];
     }
     const listed = isJsonRecord(index) ? index.plugins : undefined;
-    if (!Array.isArray(listed)) throw new Error("the plugins index is malformed");
+    if (!Array.isArray(listed)) {
+      log.error("web:plugins", "Malformed plugins index");
+      return [];
+    }
     const entries: unknown[] = listed;
-    const installs: PluginInstall[] = [];
+    const installs: BuiltinCandidate[] = [];
     for (const entry of entries) {
-      if (!isJsonRecord(entry) || typeof entry.dir !== "string") {
-        log.error("web:plugins", "a plugins index entry names no folder — skipped");
+      if (!isJsonRecord(entry) || typeof entry.id !== "string" || entry.dir !== `plugins/${entry.id}`) {
+        log.error("web:plugins", "Unexpected built-in plugin index entry");
+        continue;
+      }
+      const expected = shipped.get(entry.id);
+      if (!expected) {
+        log.error("web:plugins", `Unknown built-in plugin ${entry.id}`);
         continue;
       }
       const { dir, css } = entry;
@@ -1101,6 +1068,7 @@ export function createPluginManager(
         const manifest = validate(dir, raw);
         if (!manifest) continue;
         installs.push({
+          source: expected.source,
           manifest,
           load: async () => {
             const bundle: Promise<unknown> = import(/* @vite-ignore */ `/${dir}/index.js`);

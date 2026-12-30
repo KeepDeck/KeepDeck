@@ -1,16 +1,5 @@
-/**
- * When highlighting is worth it. Tokenizing is O(text) with a real constant
- * factor (TextMate grammars over a JS regex engine), and the result multiplies
- * the DOM (one span per colored run instead of one text node per line) — past
- * a point the color isn't worth the stall. Over-limit files render plain,
- * which is exactly what the viewer showed before the kit existed.
- *
- * Context for the byte cap: the host's fs read cap is 1 MB by default
- * (src-tauri project_fs.rs), so the viewer never sees more than that anyway;
- * highlighting bows out at half of it.
- */
-
-/** Don't highlight past this many UTF-16 units (~bytes for ASCII source). */
+/** Bound parser input and the number of style ranges a document can retain.
+ * Generated, minified or oversized text stays readable without colors. */
 export const MAX_HIGHLIGHT_CHARS = 512 * 1024;
 
 /** One line this long means generated/minified content — grammar state on such

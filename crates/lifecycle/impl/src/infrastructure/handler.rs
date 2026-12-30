@@ -17,6 +17,7 @@ fn words(warning: &Warning) -> String {
         Warning::JournalNotWritten { op, attempt, error } => format!("{op}: the journal entry was not written ({error}) — attempt {attempt}"),
         Warning::JournalNotRemoved { op, error } => format!("{op}: the journal entry was not removed ({error}); the next launch finishes it"),
         Warning::NotSettled { rounds } => format!("the lifecycle machine did not settle in {rounds} rounds"),
+        Warning::WorktreeRecovery { op, path, result } => format!("{op} worktree recovery {result:?} {}", path.as_str()),
         Warning::BranchesUnread { op, path, error } => format!("{op}: the branches of {} could not be read ({error})", path.as_str()),
         Warning::RegistrationOverdue { op } => format!("{op}: still waiting for a started session to register"),
         Warning::DeckWriteRefused { command } => format!("{}: the deck refused command {}", command.op, command.index),
@@ -54,7 +55,7 @@ const STORE_CLEAN_LIMIT: Duration = Duration::from_secs(30);
 /// the step is left owed for the next launch, never counted as done.
 fn clean_limit(how: &Clean) -> Option<Duration> {
     match how {
-        Clean::Checkout { .. } | Clean::Branch { .. } | Clean::TagHead { .. } => None,
+        Clean::Checkout { .. } | Clean::Branch { .. } | Clean::BranchAt { .. } | Clean::TagHead { .. } => None,
         Clean::Disarm { .. } | Clean::Stores { .. } | Clean::Retain { .. } | Clean::Discard { .. } => Some(STORE_CLEAN_LIMIT),
     }
 }
@@ -74,6 +75,14 @@ async fn bounded<T>(limit: Option<Duration>, work: impl std::future::Future<Outp
 impl Effects<Effect, Event> for Handler {
     fn run(&mut self, effect: Effect, events: &Events<Event>) {
         match effect {
+            Effect::ManageWorktree { op, request, recovering, protected } => {
+                let doors = self.doors.clone();
+                events.spawn(async move {
+                    let result = supervised(move || Ok(doors.manage_worktree(&request.ticket, recovering, &protected)))
+                        .await.unwrap_or(Ok(keepdeck_lifecycle_api::worktree::Status::Unknown));
+                    Some(Event::WorktreeDone { op, result })
+                });
+            }
             Effect::Answer { ask, answer } => {
                 // Nobody waiting is no error: the caller stopped waiting.
                 self.pending.complete(ask, answer);

@@ -35,6 +35,18 @@ impl Dir {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Reserve a checkout and its contents conservatively on case-insensitive
+    /// volumes. The native door also compares resolved filesystem aliases.
+    pub fn overlaps(&self, other: &Dir) -> bool {
+        self.contains(other) || other.contains(self)
+    }
+
+    pub fn contains(&self, other: &Dir) -> bool {
+        let a = self.as_str().to_lowercase();
+        let b = other.as_str().to_lowercase();
+        a == "/" || b.strip_prefix(&a).is_some_and(|tail| tail.is_empty() || tail.starts_with('/'))
+    }
 }
 
 #[cfg(test)]

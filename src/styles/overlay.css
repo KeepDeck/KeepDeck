@@ -13,6 +13,17 @@
   container: welcome-stage / inline-size;
 }
 
+/* Block edits immediately. Ordinary handshakes finish before the notice. */
+.deck__waiting {
+  padding: 16px;
+  text-align: center;
+  animation: deck-waiting 0s 1s backwards;
+}
+
+@keyframes deck-waiting {
+  from { visibility: hidden; }
+}
+
 /* Translucent backdrop for true dialogs (confirm/error, "+ Agent", and the
    "+"-triggered create form). Portaled to <body> and FIXED to the viewport so
    it blankets the whole window — top bar + sidebar + deck — and blocks all

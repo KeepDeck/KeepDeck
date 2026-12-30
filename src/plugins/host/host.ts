@@ -16,6 +16,7 @@ import {
 import type { ContributionRegistries } from "../registries/contributions";
 import { buildPluginContext } from "./context";
 import type { PluginHostDeps } from "./deps";
+import { builtinCatalog } from "./enabledPolicy";
 
 
 /** What `install` takes: the pre-validated manifest plus a lazy loader for the
@@ -33,13 +34,16 @@ export interface PluginInstall {
 interface HostEntry {
   readonly manifest: PluginManifest;
   readonly source: PluginSource;
+  readonly required: boolean;
   readonly load: () => Promise<KeepDeckPlugin>;
   status: PluginStatus;
   /** Set while active — the module whose `deactivate` hook we owe a call. */
   plugin: KeepDeckPlugin | null;
+  /** Unique even when the loader returns the same built-in module again. */
+  activation?: symbol;
   /** Set while active — the cascade cleanup for this activation's context. */
   disposeAll: (() => void) | null;
-  revokeViews?: () => void;
+  revokeContext?: () => void;
   /** An activation is in flight (`load()`/`activate` awaited). Guards a
    * concurrent second `activate` from double-loading, and lets the commit
    * point detect a mid-flight disable. */
@@ -52,7 +56,7 @@ interface HostEntry {
 }
 
 /**
- * The plugin host — install, activate, deactivate, enable/disable, and a
+ * The plugin host — install, activate, restart, enable/disable, and a
  * subscribable snapshot of what's installed.
  *
  * It owns the lifecycle and NOTHING else: the contribution registries and the
@@ -73,6 +77,13 @@ export class PluginHost {
   // derived on demand via `orderBySource`, never by mutating this map.
   private readonly entries = new Map<string, HostEntry>();
   private readonly listeners = new Set<() => void>();
+  private readonly revocations = new Set<() => void>();
+
+  /** Native grants end before a plugin's asynchronous deactivate hook. */
+  onBuiltinRevoked(listener: () => void): () => void {
+    this.revocations.add(listener);
+    return () => { this.revocations.delete(listener); };
+  }
   // Stable snapshot for `useSyncExternalStore`; rebuilt only on real change.
   private snapshot: readonly InstalledPlugin[] = [];
 
@@ -98,12 +109,14 @@ export class PluginHost {
     // Keep an incompatible installation visible without consulting enablement
     // or exposing its static declarations to the CLI and settings catalogs.
     const compatible = satisfiesApiFloor(install.manifest.minApiVersion);
-    const enabled = !compatible || (this.deps.isEnabled?.(id) ?? true);
+    const required = source === "builtin" && builtinCatalog.get(id)?.required === true;
+    const enabled = !compatible || required || (this.deps.isEnabled?.(id) ?? true);
     this.entries.set(id, {
       manifest: compatible ? install.manifest : {
         ...install.manifest, capabilities: [], contributes: {},
       },
       source,
+      required,
       load: install.load,
       status: enabled ? { kind: "registered" } : { kind: "disabled" },
       plugin: null,
@@ -173,13 +186,15 @@ export class PluginHost {
     }
 
     // Built before load so a throwing loader still has a (no-op) cleanup.
-    const { ctx, revokeViews, disposeAll } = buildPluginContext(
+    const candidate = entry.source === "builtin" ? Symbol() : undefined;
+    const { ctx, revokeContext, disposeAll } = buildPluginContext(
       entry.manifest,
       entry.source,
       this.registries,
       this.deps,
+      () => candidate !== undefined && this.builtinActivation(id) === candidate,
     );
-    entry.revokeViews = revokeViews;
+    entry.revokeContext = revokeContext;
     let settledActivation!: () => void;
     entry.activating = new Promise((resolve) => { settledActivation = resolve; });
     try {
@@ -189,7 +204,7 @@ export class PluginHost {
         return;
       }
       await plugin.activate(ctx);
-      if (entry.revokeViews !== revokeViews || wasDisabledMidFlight(entry) || this.entries.get(id) !== entry) {
+      if (entry.revokeContext !== revokeContext || wasDisabledMidFlight(entry) || this.entries.get(id) !== entry) {
         // Disabled OR uninstalled while load()/activate were in flight —
         // committing would resurrect what the user just removed. Unwind the
         // fresh activation and leave the removal in force.
@@ -205,6 +220,7 @@ export class PluginHost {
         disposeAll();
       } else {
         entry.plugin = plugin;
+        entry.activation = candidate;
         entry.disposeAll = disposeAll;
         entry.status = { kind: "active" };
         this.notify();
@@ -228,16 +244,6 @@ export class PluginHost {
     }
   }
 
-  /** Deactivate an active plugin: run its `deactivate` hook, then the cascade
-   * cleanup, and rest at `registered`. No-op on anything not active. */
-  async deactivate(id: string): Promise<void> {
-    const entry = this.entries.get(id);
-    if (!entry || entry.status.kind !== "active") return;
-    await this.teardown(entry);
-    entry.status = { kind: "registered" };
-    this.notify();
-  }
-
   /**
    * Turn a plugin on or off. Disabling an active plugin tears it down
    * immediately; enabling a disabled one activates it. A no-op when the flag
@@ -249,7 +255,7 @@ export class PluginHost {
    */
   async setEnabled(id: string, enabled: boolean): Promise<void> {
     const entry = this.entries.get(id);
-    if (!entry || !satisfiesApiFloor(entry.manifest.minApiVersion)) return;
+    if (!entry || entry.required || !satisfiesApiFloor(entry.manifest.minApiVersion)) return;
     const currentlyEnabled = entry.status.kind !== "disabled";
     if (currentlyEnabled === enabled) return;
     // A gesture starts here; anything that lands while an enable is suspended
@@ -275,7 +281,7 @@ export class PluginHost {
       await this.activate(id);
     } else {
       if (entry.status.kind === "active") await this.teardown(entry);
-      else this.revokeViews(entry);
+      else this.revokeContext(entry);
       if (this.entries.get(id) !== entry) return;
       entry.status = { kind: "disabled" };
       this.deps.onEnabledChanged?.(id, false);
@@ -291,6 +297,7 @@ export class PluginHost {
    * deliberately survives — reinstalling must not start from amnesia.
    */
   async uninstall(id: string): Promise<void> {
+    if (this.entries.get(id)?.required) return;
     await this.retire(id);
     this.notify();
   }
@@ -310,7 +317,7 @@ export class PluginHost {
     if (!entry) return;
     this.entries.delete(id);
     if (entry.status.kind === "active") await this.teardown(entry);
-    else this.revokeViews(entry);
+    else this.revokeContext(entry);
   }
 
   /**
@@ -322,9 +329,23 @@ export class PluginHost {
    */
   async restart(id: string): Promise<void> {
     const entry = this.entries.get(id);
-    if (!entry || entry.status.kind !== "active") return;
-    await this.deactivate(id);
+    // Teardown takes the instance before awaiting the hook. A second
+    // restart must not activate over the outgoing registrations.
+    if (!entry || entry.status.kind !== "active" || !entry.plugin) return;
+    const seq = entry.setEnabledSeq;
+    await this.teardown(entry);
+    // A disable and re-enable can leave the same entry active again with
+    // a fresh instance that already owns its registrations.
+    if (this.entries.get(id) !== entry || entry.setEnabledSeq !== seq || entry.status.kind !== "active") return;
+    entry.status = { kind: "registered" };
+    this.notify();
     await this.activate(id);
+  }
+
+  /** A host-only lifetime token. During teardown the UI may still show
+   * active, but the outgoing instance has already lost its authority. */
+  builtinActivation(id: string): symbol | undefined {
+    return this.entries.get(id)?.activation;
   }
 
   /** The installed-plugins snapshot for the Experiments UI — stable between
@@ -340,9 +361,9 @@ export class PluginHost {
     };
   };
 
-  private revokeViews(entry: HostEntry): void {
-    const revoke = entry.revokeViews;
-    delete entry.revokeViews;
+  private revokeContext(entry: HostEntry): void {
+    const revoke = entry.revokeContext;
+    delete entry.revokeContext;
     revoke?.();
   }
 
@@ -351,9 +372,12 @@ export class PluginHost {
    * leak the plugin's contributions. Clears the live handles either way. */
   private async teardown(entry: HostEntry): Promise<void> {
     const { plugin, disposeAll } = entry;
+    const wasBuiltin = entry.activation !== undefined;
+    delete entry.activation;
+    if (wasBuiltin) for (const revoke of this.revocations) revoke();
     entry.plugin = null;
     entry.disposeAll = null;
-    this.revokeViews(entry);
+    this.revokeContext(entry);
     if (plugin?.deactivate) {
       try {
         await plugin.deactivate();
@@ -369,6 +393,7 @@ export class PluginHost {
   /** Mark an entry failed with a reason, clear any live handles, log it, and
    * publish. The single path to `failed` so the reason is always recorded. */
   private fail(entry: HostEntry, reason: string): void {
+    delete entry.activation;
     entry.plugin = null;
     entry.disposeAll = null;
     entry.status = { kind: "failed", reason };
@@ -383,6 +408,7 @@ export class PluginHost {
         (entry): InstalledPlugin => ({
           manifest: entry.manifest,
           source: entry.source,
+          required: entry.required,
           status: entry.status,
         }),
       ),

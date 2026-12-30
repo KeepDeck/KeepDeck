@@ -39,7 +39,7 @@ import { mintWorkspaceId } from "./ids";
  * hook), and the moment an action carries per-instance state — a debounce, a
  * batching buffer — two sets would silently be two behaviours.
  */
-export type DeckActions = Omit<AllDeckActions, FrameKeyAction>;
+export type DeckActions = Omit<AllDeckActions, FrameKeyAction | "identifyAssignments">;
 
 /** Every transition of the deck, the ones that move a frame's key included:
  * the set a draft of the deck's one queue of writes is given (`deckWrites`). */
@@ -172,6 +172,8 @@ function buildDeckActions(store: DeckStore) {
       name: string,
       members: readonly { paneId: string; role: string; roleId: string | null }[],
     ) => dispatch({ type: "settleRoster", wsId, teamId, name, members }),
+    identifyAssignments: (assignments: Readonly<Record<string, string | undefined>>) =>
+      dispatch({ type: "identifyAssignments", assignments }),
     hydrate: (state: DeckState) => dispatch({ type: "hydrate", state }),
     clearPaneIdle: (wsId: string, paneId: string) =>
       dispatch({ type: "clearPaneIdle", wsId, paneId }),

@@ -1,0 +1,372 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { expect, it, vi } from "vitest";
+import type { GitGraphPage, GitGraphRow, GitOperations, GitSnapshot, VisibleView } from "@keepdeck/plugin-api";
+import { present } from "@keepdeck/plugin-api/testing";
+import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
+import { Graph } from "./Graph";
+import { createGraphModel } from "./graphModel";
+import { commitHeight, createGraphWalk } from "./graphWalk";
+import type { FirstPages } from "./history";
+import { createSession } from "./session";
+
+const panel: VisibleView = {
+  place: "panel", interactive: true, selectedPaneId: null,
+  workspace: { id: "ws", instance: "one", name: "Example", cwd: "/repo", panes: [], teams: [] },
+};
+const oid = (index: number) => index.toString(16).padStart(40, "0");
+const head = { kind: "detached", oid: oid(0) } as const;
+const snapshot: GitSnapshot = {
+  scope: "repo", version: "status", head, changes: [], submodulesUnchecked: false,
+  repository: { graphVersion: "g", refs: [], upstream: null, ahead: null, behind: null, resolved: [], operation: { kind: "none" } },
+};
+const ok = <T,>(value: T) => ({ ok: true, value } as const);
+const total = 4096;
+
+function row(index: number): GitGraphRow {
+  const parents = index === total - 1 ? [] : [oid(index + 1)];
+  if (index === 127) parents.push(oid(132));
+  return { oid: oid(index), parents, subject: "commit " + index, author: "A", timestamp: index,
+    subjectTruncated: false, authorTruncated: false };
+}
+
+function page(next?: string): GitGraphPage {
+  const from = Number(next ?? 0);
+  return { scope: "repo", version: "g", rows: Array.from({ length: 128 }, (_, i) => row(from + i)),
+    next: from + 128 >= total ? null : String(from + 128) };
+}
+
+async function fixture() {
+  const git = {
+    discover: vi.fn<GitOperations["discover"]>().mockResolvedValue(ok({ head, scope: "repo", linked: false, extent: "checkout" })),
+    snapshot: vi.fn<GitOperations["snapshot"]>().mockResolvedValue(ok(snapshot)),
+    waitForChange: vi.fn<GitOperations["waitForChange"]>().mockImplementation(() => new Promise(() => {})),
+    graph: vi.fn<GitOperations["graph"]>().mockImplementation(async (_, __, next) => ok(page(next))),
+    search: vi.fn<GitOperations["search"]>().mockImplementation(async (_, __, query, next) =>
+      ok(query.kind === "clear" ? { scope: "repo", version: "g", rows: [], next: null } : page(next))),
+    conflict: vi.fn(), applyConflict: vi.fn(), planIntegration: vi.fn(), planBranch: vi.fn(), worktrees: vi.fn(), pickWorktreeParent: vi.fn(), openWorktree: vi.fn(), planWorktree: vi.fn(),
+    remotes: vi.fn(), planRemote: vi.fn(), tag: vi.fn(), planTag: vi.fn(), submodules: vi.fn(), planSubmodule: vi.fn(), stashes: vi.fn(), planStash: vi.fn(), discardPoints: vi.fn(), planDiscard: vi.fn(), exportRecovery: vi.fn(), resetPoints: vi.fn(), planReset: vi.fn(), reflog: vi.fn(), planContact: vi.fn(), inspectContact: vi.fn(), acknowledgePush: vi.fn(), cancelContact: vi.fn(), startPlan: vi.fn(),
+    saveResolution: vi.fn(), commit: vi.fn(), commitRequirements: vi.fn(), close: vi.fn(), tree: vi.fn(),
+    changes: vi.fn(), file: vi.fn(), fileTrace: vi.fn(), planCommit: vi.fn(), publishCommit: vi.fn(), cancelCommit: vi.fn(),
+    range: vi.fn(), exportPatch: vi.fn(), compareCommit: vi.fn(), review: vi.fn(), reviewAccess: vi.fn(), compareLocal: vi.fn(), changeIndex: vi.fn(),
+  } satisfies GitOperations;
+  const session = createSession(git, panel);
+  const pages: FirstPages = new Map();
+  const graph = createGraphModel(git, session, pages);
+  const { history } = graph;
+  function ready() {
+    return new Promise<void>(resolve => {
+      function check() {
+        const state = history.getSnapshot();
+        if (!state.rows.length || state.loading || graph.getSnapshot()?.loading) return;
+        off();
+        offSearch();
+        resolve();
+      }
+      const off = history.subscribe(check);
+      const offSearch = graph.subscribe(check);
+      check();
+    });
+  }
+  await ready();
+  return { graph, history, session, pages, git, ready };
+}
+
+it("keeps IME edits private, submits once on Enter and cancels pending input on Escape", async () => {
+  const { graph, git, session } = await fixture();
+  installResizeObserver();
+  const restore = pinListViewport("kdg-commits", 204, 640, commitHeight);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await act(async () => root.render(<Graph graph={graph} snapshot={snapshot} onMenu={vi.fn()} />));
+    const field = present(host.querySelector("input"), "history search");
+    const set = present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set, "input setter");
+    function type(text: string, isComposing = false) {
+      act(() => {
+        set.call(field, text);
+        field.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing }));
+      });
+    }
+    function press(key: string, isComposing = false) {
+      act(() => { field.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, isComposing })); });
+    }
+    type("k");
+    type("ka", true);
+    press("Enter", true);
+    act(() => { vi.advanceTimersByTime(250); });
+    expect(git.search).not.toHaveBeenCalled();
+    type("か");
+    press("Enter");
+    expect(git.search).toHaveBeenCalledWith("repo", "g", { kind: "message", text: "か" }, undefined);
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    press("Enter");
+    expect(git.search).toHaveBeenCalledTimes(1);
+    type("next");
+    press("Escape");
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    expect(field.value).toBe("");
+    expect(graph.getSnapshot()).toBeNull();
+    expect(git.search.mock.calls.map(call => call[2].kind)).toEqual(["message", "clear"]);
+  } finally {
+    act(() => root.unmount());
+    vi.useRealTimers();
+    host.remove();
+    restore();
+    graph.dispose();
+    session.dispose();
+  }
+});
+
+it("restores absolute scroll, selection and a merge crossing an evicted page in the mounted graph", async () => {
+  const { graph, history, session, git, ready } = await fixture();
+  history.more();
+  await ready();
+  const selected = present(history.getSnapshot().rows.at(129), "selected");
+  const line = graph.line(selected);
+  expect(line?.incoming).toEqual([3]);
+  history.select(selected);
+  while (history.getSnapshot().more) {
+    history.more();
+    await ready();
+  }
+  const rows = history.getSnapshot().rows;
+  expect(rows.length).toBe(total);
+  expect(rows.first).toBe(total - 2048);
+  expect(rows.at(129)).toBeUndefined();
+  expect(graph.line(selected)).toBeUndefined();
+  const top = 129 * commitHeight + 7;
+  graph.remember(false, 4000 * commitHeight);
+  installResizeObserver();
+  const restore = pinListViewport("kdg-commits", 204, 640, commitHeight);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Graph graph={graph} snapshot={snapshot} onMenu={vi.fn()} />));
+    const list = present(host.querySelector<HTMLElement>(".kdg-commits"), "list");
+    const scroll = (offset: number) => act(async () => {
+      list.scrollTop = offset;
+      list.dispatchEvent(new Event("scroll"));
+      await ready();
+    });
+    expect(list.scrollTop).toBe(4000 * commitHeight);
+    await scroll(top);
+    expect(list.scrollTop).toBe(top);
+    expect(list.scrollHeight).toBe(total * commitHeight);
+    expect(list.querySelector('[aria-pressed="true"] .kdg-subject')?.textContent).toBe("commit 129");
+    const back = history.getSnapshot().rows;
+    expect(graph.line(present(back.at(129), "restored"))).toEqual(line);
+    expect(back.at(127)?.parents).toEqual([oid(128), oid(132)]);
+    expect(Array.from({ length: 6 }, (_, i) => back.at(127 + i)?.oid))
+      .toEqual(Array.from({ length: 6 }, (_, i) => oid(127 + i)));
+    expect(history.getSnapshot().selected?.oid).toBe(oid(129));
+    await scroll(4000 * commitHeight);
+    expect(list.querySelector('[data-index="4000"] .kdg-subject')?.textContent).toBe("commit 4000");
+    const boundary = history.getSnapshot().rows.first;
+    await scroll((boundary + 8) * commitHeight);
+    const reads = git.graph.mock.calls.length;
+    for (let i = 0; i < 10; i++) await scroll((boundary - i) * commitHeight);
+    expect(git.graph.mock.calls).toHaveLength(reads);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    restore();
+    graph.dispose();
+    session.dispose();
+  }
+});
+
+it("retargets a delayed search replay, ignores cancelled replies, and drops active pages on hide", async () => {
+  const { graph, history, session, git, pages, ready } = await fixture();
+  graph.find("message", "commit");
+  await ready();
+  while (graph.getSnapshot()?.next) {
+    graph.more();
+    history.more();
+    await ready();
+  }
+  const old = graph.getSnapshot()?.rows;
+  expect(old?.length).toBe(total);
+  expect(old?.at(1)).toBeUndefined();
+  const graphReads = git.graph.mock.calls.length;
+  let reply!: () => void;
+  const pause = () => git.search.mockImplementationOnce(() => new Promise(resolve => {
+    reply = () => resolve(ok(page()));
+  }));
+  pause();
+  const before = git.search.mock.calls.length;
+  graph.remember(true, commitHeight * 1500);
+  graph.remember(true, commitHeight * 512 + 3);
+  graph.remember(true, commitHeight * 128 + 7);
+  expect(git.search.mock.calls.length).toBe(before + 1);
+  expect(graph.getSnapshot()?.rows).toBe(old);
+  reply();
+  await ready();
+  expect(graph.getSnapshot()?.rows.at(128)?.oid).toBe(oid(128));
+  expect(graph.place(true)).toBe(commitHeight * 128 + 7);
+  expect(git.search.mock.calls.length).toBe(before + 2);
+  expect(git.graph.mock.calls.length).toBe(graphReads);
+  graph.remember(true, commitHeight * 4000);
+  await ready();
+  pause();
+  graph.remember(true, 0);
+  graph.clear();
+  expect(git.search).toHaveBeenLastCalledWith("repo", "g", { kind: "clear" });
+  graph.find("author", "A");
+  reply();
+  await ready();
+  expect(graph.getSnapshot()?.mode).toBe("author");
+  expect(graph.getSnapshot()?.rows.length).toBe(128);
+  const kept = present(history.getSnapshot().rows.at(4000), "resident");
+  session.update({ place: "hidden" });
+  expect(git.close).toHaveBeenCalledWith("repo");
+  expect(graph.line(kept)).toBeUndefined();
+  expect(history.getSnapshot().rows.length).toBe(0);
+  expect(graph.getSnapshot()).toBeNull();
+  expect(pages.size).toBe(1);
+  graph.dispose();
+  session.dispose();
+  expect(pages.size).toBe(0);
+});
+
+it("restores the requested row and pixel offset after expired graph and search cursors", async () => {
+  const { graph, history, session, git, ready } = await fixture();
+  graph.find("message", "commit");
+  await ready();
+  while (history.getSnapshot().more) {
+    history.more();
+    graph.more();
+    await ready();
+  }
+  history.select(present(history.getSnapshot().rows.at(4000), "selected"));
+  for (const search of [false, true]) graph.remember(search, 1500 * commitHeight);
+  await ready();
+  const expired = { ok: false, error: "stale" } as const;
+  const top = 4000 * commitHeight + 5;
+  git.graph.mockResolvedValueOnce(expired);
+  const reads = git.graph.mock.calls.length;
+  graph.remember(false, top);
+  await ready();
+  expect(git.graph.mock.calls.length - reads).toBe(1 + total / 128);
+  expect(graph.place(false)).toBe(top);
+  expect(history.getSnapshot().rows.at(4000)?.oid).toBe(oid(4000));
+  expect(history.getSnapshot().selected?.oid).toBe(oid(4000));
+  git.search.mockResolvedValueOnce(expired);
+  graph.remember(true, top);
+  await ready();
+  expect(graph.getSnapshot()?.failure).toBe("stale");
+  graph.retry();
+  await ready();
+  expect(graph.place(true)).toBe(top);
+  expect(graph.getSnapshot()?.rows.at(4000)?.oid).toBe(oid(4000));
+  graph.find("author", "A");
+  await ready();
+  expect(graph.place(true)).toBeUndefined();
+  expect(graph.getSnapshot()?.rows.length).toBe(128);
+  graph.dispose();
+  session.dispose();
+});
+
+it("stops a second expiry during replay and permits an explicit retry", async () => {
+  const { graph, history, session, git, ready } = await fixture();
+  while (history.getSnapshot().more) {
+    history.more();
+    await ready();
+  }
+  const top = 1500 * commitHeight + 3;
+  const expired = { ok: false, error: "stale" } as const;
+  git.graph.mockResolvedValueOnce(expired).mockResolvedValueOnce(ok(page())).mockResolvedValueOnce(expired);
+  const reads = git.graph.mock.calls.length;
+  graph.remember(false, top);
+  await vi.waitFor(() => expect(history.getSnapshot().failure).toBe("stale"));
+  expect(git.graph.mock.calls.length - reads).toBe(3);
+  history.retry();
+  await ready();
+  expect(graph.place(false)).toBe(top);
+  expect(history.getSnapshot().rows.at(1500)?.oid).toBe(oid(1500));
+  expect(history.getSnapshot().rows.end).toBe(13 * 128);
+  graph.dispose();
+  session.dispose();
+});
+
+it.each([33, 1500])("restores scroll at row %i in a new scope after hiding without retaining pages", async index => {
+  const { graph, history, session, git, pages, ready } = await fixture();
+  while (history.getSnapshot().rows.length < index + 256) {
+    history.more();
+    await ready();
+  }
+  history.select(present(history.getSnapshot().rows.at(index), "visible selection"));
+  const top = index * commitHeight + 7;
+  graph.remember(false, top);
+  session.update({ place: "hidden" });
+  expect(history.getSnapshot().rows.length).toBe(0);
+  expect(history.getSnapshot().selected).toBeNull();
+  expect(pages.size).toBe(0);
+  const scope = "reopened";
+  git.discover.mockResolvedValueOnce(ok({ head, scope, linked: false, extent: "checkout" as const }));
+  git.snapshot.mockResolvedValueOnce(ok({ ...snapshot, scope }));
+  git.graph.mockClear().mockImplementation(async (id, version, next) => ok({ ...page(next), scope: id, version }));
+  session.update(panel);
+  await ready();
+  expect(git.graph.mock.calls[0]).toEqual([scope, "g"]);
+  expect(git.graph).toHaveBeenCalledTimes(Math.ceil((index + 128) / 128));
+  expect(history.getSnapshot().selected?.oid).toBe(oid(index));
+  installResizeObserver();
+  const restore = pinListViewport("kdg-commits", 204, 640, commitHeight);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Graph graph={graph} snapshot={{ ...snapshot, scope }} onMenu={vi.fn()} />));
+    const list = present(host.querySelector<HTMLElement>(".kdg-commits"), "list");
+    expect(list.scrollTop).toBe(top);
+    expect(list.querySelector('[aria-pressed="true"] .kdg-subject')?.textContent).toBe("commit " + index);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    restore();
+    graph.dispose();
+    session.dispose();
+  }
+});
+
+it.each(["target", "version"] as const)("drops the hidden scroll position on a different %s", async change => {
+  const { graph, history, session, git, ready } = await fixture();
+  history.more();
+  await ready();
+  graph.remember(false, 143 * commitHeight);
+  session.update({ place: "hidden" });
+  if (change === "version" && snapshot.repository) {
+    git.snapshot.mockResolvedValueOnce(ok({ ...snapshot, repository: { ...snapshot.repository, graphVersion: "new" } }));
+  }
+  git.graph.mockClear().mockImplementation(async (scope, version) => ok({ ...page(), scope, version }));
+  session.update(change === "target" ? { ...panel, workspace: { ...panel.workspace, instance: "two" } } : panel);
+  await ready();
+  expect(graph.place(false)).toBeUndefined();
+  expect(history.getSnapshot().rows.length).toBe(128);
+  expect(git.graph).toHaveBeenCalledOnce();
+  graph.dispose();
+  session.dispose();
+});
+
+it("bounds long subjects separately and refuses an unbounded live lane frontier", () => {
+  const matches = createGraphWalk(false);
+  for (let start = 0; start < 1024; start += 128) {
+    if (start) expect(matches.advance()).toBe(true);
+    const reply = page(String(start));
+    for (const row of reply.rows) row.subject = "x".repeat(3600);
+    const rows = matches.append(reply);
+    if (!rows || typeof rows === "string") throw new Error("Missing page");
+    expect(rows.end - rows.first).toBeLessThanOrEqual(512);
+  }
+  const graph = createGraphWalk(true);
+  for (let i = 0; i < 4; i++) {
+    if (i) expect(graph.advance()).toBe(true);
+    const reply = page(String(i * 128));
+    for (const row of reply.rows) row.parents = Array.from({ length: 10 }, (_, n) => oid(10000 + row.timestamp * 10 + n));
+    const result = graph.append(reply);
+    if (i < 3) expect(typeof result).toBe("object");
+    else expect(result).toBe("limit");
+  }
+});

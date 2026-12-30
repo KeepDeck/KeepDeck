@@ -38,7 +38,8 @@ export function buildPluginContext(
   source: PluginSource,
   registries: ContributionRegistries,
   deps: PluginHostDeps,
-): { ctx: PluginContext; revokeViews(): void; disposeAll(): void } {
+  active?: () => boolean,
+): { ctx: PluginContext; revokeContext(): void; disposeAll(): void } {
   const pluginId = manifest.id;
   const log = deps.log(pluginId);
   const settingsPort = deps.settings(pluginId);
@@ -60,10 +61,19 @@ export function buildPluginContext(
     };
   }
 
-  /** A watch handle tracked like any disposable, its `ready` passed through
-   * untouched — the brace owns the cleanup, not the arming outcome. */
+  function disposeSafely(run: () => void): void {
+    try {
+      run();
+    } catch (error) {
+      log.error(`teardown failed: ${errorMessage(error)}`);
+    }
+  }
+
+  /** A refused watch no longer needs a slot in the plugin's teardown set.
+   * Keep the original ready promise so the caller still sees the refusal. */
   function trackWatch(handle: WatchHandle): WatchHandle {
     const tracked = track(handle);
+    void handle.ready.catch(() => disposeSafely(tracked.dispose));
     return { ready: handle.ready, dispose: () => tracked.dispose() };
   }
 
@@ -77,24 +87,24 @@ export function buildPluginContext(
     });
   }
 
-  // Stop accepting views before handing control to an async deactivate.
+  // Revoke authority and stop accepting views before async deactivate.
   // An old context can finish after a replacement has claimed the same id.
+  const previews = new Set<AbortController>();
   let revoked = false;
-  function revokeViews(): void {
+  function revokeContext(): void {
     if (revoked) return;
     revoked = true;
+    for (const controller of previews) controller.abort();
+    previews.clear();
+    git?.revoke();
     registries.views.removeAllFor(pluginId);
   }
 
   function disposeAll(): void {
-    revokeViews();
+    revokeContext();
     for (const run of [...disposers]) {
       disposers.delete(run);
-      try {
-        run();
-      } catch (error) {
-        log.error(`teardown failed: ${errorMessage(error)}`);
-      }
+      disposeSafely(run);
     }
   }
 
@@ -104,30 +114,61 @@ export function buildPluginContext(
    * plugin gets neither, and its processes' bytes stay its own. The view is
    * made once per activation: one made per render would remount its hole. */
   const builtin = source === "builtin";
+  const git = builtin && pluginId === "keepdeck.git" && active ? deps.gitOperations?.(active) : undefined;
   const terminalView = builtin ? deps.terminalView(pluginId) : null;
 
-  function ofTier(services: PluginContext["services"]): PluginContext["services"] {
-    if (builtin) return services;
+  function ofTier({ gitOperations: _private, ...services }: PluginContext["services"]): PluginContext["services"] {
+    if (builtin) return git ? { ...services, gitOperations: git.service } : services;
     const { sessions } = services;
     return { ...services, sessions: { spawn: (opts, onEvent) => sessions.spawn(opts, onEvent) } };
   }
 
-  /**
-   * `ctx.services` passes through as the gate built it, with one exception:
-   * the two `watch` calls hand back a Disposable that owns an OS watcher, and
-   * every other Disposable this context produces is tracked. A built-in that
-   * watches directly would otherwise keep its watcher — and the callback
-   * behind it — alive past `deactivate`, with nothing left holding the handle.
-   * (The external tier comes through here too — `hostDispatch` stores these
-   * TRACKED braces in its own watches map, so a realm's watches end up
-   * covered twice, idempotently: both routes funnel through the same
-   * `disposers.delete` gate, like every other external registration.)
-   */
-  function withTrackedWatches(services: PluginContext["services"]): PluginContext["services"] {
+  async function whileActive<T>(signal: AbortSignal | undefined, read: (active: AbortSignal) => Promise<T>): Promise<T> {
+    if (revoked || signal?.aborted) throw "cancelled";
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    previews.add(controller);
+    signal?.addEventListener("abort", cancel, { once: true });
+    try {
+      const result = await read(controller.signal);
+      if (controller.signal.aborted) throw "cancelled";
+      return result;
+    } finally {
+      previews.delete(controller);
+      signal?.removeEventListener("abort", cancel);
+    }
+  }
+
+  // Abort work on either viewer cancellation or context revocation.
+  // Watch handles share the normal disposable lifetime.
+  function withTrackedResources(services: PluginContext["services"]): PluginContext["services"] {
+    const capture = services.fs.previewScope;
+    const previewScope: typeof capture = capture && ((path, source) => {
+      const scope = !revoked && capture(path, source);
+      if (!scope) return null;
+      return {
+        current: () => !revoked && scope.current(),
+        subscribe(listener) {
+          if (revoked) return () => {};
+          return track({ dispose: scope.subscribe(listener) }).dispose;
+        },
+      };
+    });
+    const open = services.fs.preview;
+    const preview: typeof open = open && (async (path, signal) => {
+      const doc = await whileActive(signal, (active) => open(path, active));
+      return {
+        file: doc.file,
+        kind: doc.kind,
+        render: (mode, next) => whileActive(next, (active) => doc.render(mode, active)),
+      };
+    });
     return {
       ...services,
       fs: {
         ...services.fs,
+        ...(preview && { preview }),
+        ...(previewScope && { previewScope }),
         watch: (path, onChange) => trackWatch(services.fs.watch(path, onChange)),
       },
       git: {
@@ -332,11 +373,11 @@ export function buildPluginContext(
       onPaneSelected: (cb) => track(deps.events.onPaneSelected(cb)),
       onDeckChanged: (cb) => track(deps.events.onDeckChanged(cb)),
     },
-    services: withTrackedWatches(ofTier(deps.services(manifest, source))),
+    services: withTrackedResources(ofTier(deps.services(manifest, source))),
     host: deps.hostFacts,
     log,
     notify: deps.notifications(manifest, source),
   };
 
-  return { ctx, revokeViews, disposeAll };
+  return { ctx, revokeContext, disposeAll };
 }

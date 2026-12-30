@@ -25,6 +25,7 @@
     "targets": "all",
     "resources": {
       "../dist/plugins": "plugins",
+      "../packages/code-kit/node_modules/@lezer/common/LICENSE": "licenses/Lezer-MIT.txt",
       "../node_modules/@fontsource-variable/inter/LICENSE": "licenses/Inter-OFL.txt"
     },
     "icon": [

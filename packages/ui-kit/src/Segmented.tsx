@@ -89,9 +89,11 @@ export function Segmented<V>({
   };
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>, from: number) => {
     const to = segmentStep(event.key, from, off);
-    if (to === null) return;
+    // Home and End still belong to the group at its edges. Letting them
+    // bubble unhandled would also scroll the surrounding document.
+    if (to === null && event.key !== "Home" && event.key !== "End") return;
     event.preventDefault();
-    refs.current[to]?.focus();
+    if (to !== null) refs.current[to]?.focus();
   };
   return (
     <div

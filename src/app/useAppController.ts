@@ -7,6 +7,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useAgentDialog } from "./useAgentDialog";
+import { useAppAlerts } from "./useAppAlerts";
 import { useAgentRunView } from "./useAgentRunView";
 import { useAgents } from "./useAgents";
 import { useArrangementSnapshot } from "./useArrangementSnapshot";
@@ -112,7 +113,7 @@ export function useAppController(runtime: AppRuntime) {
     [installedPlugins],
   );
   const settings = useSettings();
-  const { restoring, frozen } = usePersistence(runtime.deckPersistence);
+  const { restoring, waitingForHost, frozen } = usePersistence(runtime.deckPersistence);
   const [frozenAck, setFrozenAck] = useState(false);
   const spawnCtx = useSpawnContext(runtime.spawnContext);
   const orchestrator = runtime.orchestrator;
@@ -151,15 +152,8 @@ export function useAppController(runtime: AppRuntime) {
    * no workspace yet — the welcome screen's folder picker. */
   const newWorkspace = () =>
     presence.newWorkspace === "welcome" ? welcome.openFolder() : setCreating(true);
-  const [alerts, setAlerts] = useState<{ title: string; message: string }[]>([]);
-  const error = alerts[0] ?? null;
-  const [alertSeq, setAlertSeq] = useState(0);
-  const pushAlert = (title: string, message: string) =>
-    setAlerts((queue) => [...queue, { title, message }]);
-  const dismissAlert = () => {
-    setAlerts((queue) => queue.slice(1));
-    setAlertSeq((n) => n + 1);
-  };
+  const active = findWorkspace(deck.workspaces, deck.activeId) ?? null;
+  const { error, alertSeq, pushAlert, pushReviewAlert, dismissAlert } = useAppAlerts(active, runtime.reviewVisibility);
   const runsYolo = useMemo(() => paneYoloReader(runtime.statusTracker, orchestrator), [runtime.statusTracker, orchestrator]);
   const agentFlow = useAgentDialog(deck, agents, {
     onResumeFailed: (message) =>
@@ -211,6 +205,7 @@ export function useAppController(runtime: AppRuntime) {
     openStats: modal.openStats,
     selectWeek: statsView.selectWeek,
     canOpenDialog,
+    showReview: modal.showReview,
     canOpenTasks: modal.canOpenTasks,
     openTasks: modal.openTasks,
     pushAlert,
@@ -228,7 +223,6 @@ export function useAppController(runtime: AppRuntime) {
     deck.selectPane(deck.activeId, paneId);
   useDragDrop(focusDroppedPane);
   usePaneDrag(focusDroppedPane);
-  const active = findWorkspace(deck.workspaces, deck.activeId) ?? null;
   const activeView = deck.viewOf(deck.activeId);
   const dockWindow = useDockWindow(pluginDockTabs.length ? active?.instance : undefined, covers.length > 0,
     (empty) => {
@@ -350,7 +344,8 @@ export function useAppController(runtime: AppRuntime) {
     onOpen: (row: NeedsYouRow) =>
       runtime.application.showPane(row.wsId, row.paneId),
   };
-  useMenuHotkeys({
+  const ready = !restoring && !waitingForHost && !!spawnCtx && !!settings;
+  useMenuHotkeys(ready ? {
     toggleTools: () => tools.current?.shortcut(),
     toggleToolsPin: () => tools.current?.pin(),
     openTasks: tasksDoors.open,
@@ -414,7 +409,7 @@ export function useAppController(runtime: AppRuntime) {
       if (target) paneViewActions.toggleMaximize(target.wsId, target.paneId);
     },
     openSettings: () => void modal.openSettings(),
-  });
+  } : null);
   const handleSelectWorkspace = (id: string) => {
     runtime.application.selectWorkspace(id);
   };
@@ -456,8 +451,8 @@ export function useAppController(runtime: AppRuntime) {
     onUp: openTeam ? () => void runtime.stageActions.leaveTeam(shownWs.id) : null,
   };
 
-  if (restoring || !spawnCtx || !settings) {
-    return { ready: false as const };
+  if (!ready) {
+    return { ready: false as const, waitingForHost };
   }
   /** The open team's shape, as the arrangement's snapshot says it. */
   const openShape = openTeam ? teamShapeOf(arrangement, openTeam.id) : null;
@@ -627,6 +622,10 @@ export function useAppController(runtime: AppRuntime) {
       ? { open: dock !== "hidden", onToggle: () => tools.current?.toggle() }
       : null,
     closeArtifacts: modal.closeArtifacts,
+    review: modal.review,
+    pushReviewAlert,
+    closeReview: modal.closeReview,
+    openTasksFromReview: modal.openTasksFromReview,
     /** The Tasks door, gated like the artifacts one: null while the
      * feature is off, so the bar shows no way into a refusal. */
     openTasks: tasksDoors.open,

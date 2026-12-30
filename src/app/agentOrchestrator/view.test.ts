@@ -8,7 +8,7 @@ describe("the run view's notes", () => {
     const store = createDeckStore(deckState({ workspaces: [teamedWorkspace("ws-1", ["pane-1"])], activeId: "ws-1" }));
     let ready = true;
     const view = createRunViewStore(store, () => ready ? {
-      starts: { seq: 1, teams: {}, runningTeams: { "team-1": ["pane-1"] }, panes: {} }, gates: {},
+      starts: { page: 1, seq: 1, teams: {}, runningTeams: { "team-1": ["pane-1"] }, panes: {} }, gates: {},
     } : null);
     view.publish();
     expect(view.get().runningTeams["team-1"]).toEqual(["pane-1"]);
@@ -23,6 +23,7 @@ describe("the run view's notes", () => {
     const view = createRunViewStore(store, () => ({
       gates: {},
       starts: {
+        page: 1,
         seq: 1,
         teams: {}, runningTeams: {},
         panes: {

@@ -1,10 +1,10 @@
+import { createCommandRegistry } from "../commands/registry";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../../ipc/log", () => ({
   log: { warn: vi.fn() },
 }));
 
-import { createCommandRegistry } from "../../domain/commands";
 import { CALLER_REFUSED } from "../../domain/mcp";
 import type { McpRequest } from "../../ipc/mcpBridge";
 import { mcpRefusalText } from "../../presentation/mcpWords";
@@ -65,6 +65,34 @@ describe("mcp webview chain", () => {
 
   const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
+  it("keeps request bodies and diagnostics out of the audit trail and listeners", async () => {
+    const c = chain();
+    const marker = "private-draft-8b107";
+    const seen: unknown[] = [];
+    c.registry.onDidExecute((entry) => seen.push(entry));
+    const call = (id: number, args: Record<string, unknown>) => c.request(id, JSON.stringify({
+      jsonrpc: "2.0", id, method: "tools/call",
+      params: { name: "workspace_switch", arguments: args },
+    }));
+    await flush();
+    call(1, { workspace: marker });
+    call(2, { [marker]: marker });
+    c.run.mockImplementationOnce(() => { throw new Error(marker); });
+    call(3, { workspace: marker });
+    await flush();
+    expect(c.respond).toHaveBeenCalledTimes(3);
+    expect(seen).toEqual(c.registry.journal());
+    expect(seen).toEqual(expect.arrayContaining([
+      expect.objectContaining({ outcome: "ok" }),
+      expect.objectContaining({ errorCode: "invalid-args" }),
+      expect.objectContaining({ errorCode: "failed" }),
+    ]));
+    expect(JSON.stringify(seen)).not.toContain(marker);
+    for (const [id, reply] of c.respond.mock.calls) {
+      if (id !== 1) expect(reply).not.toContain(marker);
+    }
+  });
+
   it("serves a full session: initialize, initialized, list, call", async () => {
     const c = chain();
     await flush();
@@ -98,7 +126,7 @@ describe("mcp webview chain", () => {
     expect(journal[journal.length - 1]?.source).toEqual({
       kind: "external",
       client: "mcp",
-      pane: { id: "pane-1", workspaceId: "ws-1", label: "Claude 1" },
+      pane: { id: "pane-1", workspaceId: "ws-1" },
     });
   });
 

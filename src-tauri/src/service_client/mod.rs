@@ -68,7 +68,15 @@ pub(crate) struct Request<'a> {
     pub table: std::sync::Weak<keepdeck_pty_sessions::infrastructure::table::Table>,
 }
 
-type McpCaller = fn(Option<u32>, &Secret, Option<&str>, &str) -> Option<(PaneId, Secret)>;
+pub(crate) struct McpAdmission {
+    pub activation: std::sync::Weak<Activation>,
+    pub pane: PaneId,
+    /// Discovery can precede PTY registration. It grants no session-bound tools.
+    pub session: Option<SessionId>,
+    pub library: Secret,
+}
+
+type McpCaller = fn(Option<u32>, &Secret, Option<&str>, &str) -> Option<McpAdmission>;
 type HookCaller = fn(Option<u32>, Option<&str>, &Secret, &Inbound) -> Option<(PaneId, SessionId)>;
 
 pub(crate) struct Adapter {
@@ -195,7 +203,7 @@ pub(crate) fn mcp(
     client: Option<&Secret>,
     library: Option<&str>,
     line: &str,
-) -> Option<(PaneId, Secret)> {
+) -> Option<McpAdmission> {
     let token = client?;
     SERVICE_ADAPTERS
         .iter()

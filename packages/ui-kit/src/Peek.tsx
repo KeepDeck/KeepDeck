@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
+import { useCallback, useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
 import { dropBlocker } from "./dropBlocker.ts";
 
 /**
@@ -48,6 +48,8 @@ export interface PeekProps {
    * against the viewport its content sits in — the alternative is walking up
    * from a child and silently guessing this element's identity. */
   bodyRef?: Ref<HTMLDivElement>;
+  /** Let content bind its shortcuts to the header while its buttons have focus. */
+  headerRef?: Ref<HTMLDivElement>;
   onClose: () => void;
   /** The scrollable body content. */
   children: ReactNode;
@@ -72,15 +74,16 @@ export function Peek({
   aside,
   scrollKey,
   bodyRef: exposedBodyRef,
+  headerRef,
   onClose,
   children,
 }: PeekProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
-  const attachBody = (node: HTMLDivElement | null) => {
+  const attachBody = useCallback((node: HTMLDivElement | null) => {
     bodyRef.current = node;
     if (typeof exposedBodyRef === "function") exposedBodyRef(node);
     else if (exposedBodyRef) exposedBodyRef.current = node;
-  };
+  }, [exposedBodyRef]);
 
   // New content, fresh viewport — and the keys that scroll it aimed back at
   // it. Both axes: the body scrolls horizontally too (a diff is sized to its
@@ -124,7 +127,7 @@ export function Peek({
         // is not inside the scroll body — so these keys would reach nothing
         // at all. Hand them to the body rather than the focus back to it.
         const body = bodyRef.current;
-        if (!body || !SCROLL_KEYS.has(event.key)) return;
+        if (event.defaultPrevented || !body || !SCROLL_KEYS.has(event.key)) return;
         if (!inHeader(event.target)) return;
         event.preventDefault();
         // A page keeps a couple of lines of overlap, the way a browser's own
@@ -144,7 +147,7 @@ export function Peek({
         // A click inside the panel must not fall through to the backdrop.
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="peek__head">
+        <div className="peek__head" ref={headerRef}>
           <button
             type="button"
             className="peek__back"

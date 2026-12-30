@@ -137,6 +137,7 @@ describe("the agents' lifecycle commands, on the host", () => {
         openStats: () => false,
         selectWeek: () => {},
         canOpenDialog: false,
+        showReview: () => {},
         canOpenTasks: false,
         openTasks: () => false,
         pushAlert,

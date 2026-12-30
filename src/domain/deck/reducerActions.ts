@@ -58,6 +58,7 @@ export type DeckAction =
       name: string;
       members: readonly { paneId: string; role: string; roleId: string | null }[];
     }
+  | { type: "identifyAssignments"; assignments: Readonly<Record<string, string | undefined>> }
   | { type: "hydrate"; state: DeckState }
   | { type: "clearPaneIdle"; wsId: string; paneId: string }
   /** Suspend exactly these panes — one, or a team's cohort — each by

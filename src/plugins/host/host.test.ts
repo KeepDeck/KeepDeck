@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   API_VERSION,
   MIN_COMPATIBLE_API_VERSION,
+  type GitOperations,
   type KeepDeckPlugin,
   type PluginContext,
   type PluginManifest,
@@ -16,6 +17,7 @@ import type { InstalledPlugin, PluginStatus } from "../model/installed";
 import type { PluginHostDeps } from "./deps";
 import { PluginHost } from "./host";
 import { speechTranscript, speechCapture } from "@keepdeck/plugin-api/testing";
+import { createGitOperations } from "../../app/plugins/gitOperations";
 
 const manifest = (
   id: string,
@@ -200,18 +202,19 @@ describe("PluginHost", () => {
     expect(statusOf(host, "p")).toEqual({ kind: "active" });
   });
 
-  it("fails a plugin whose API floor is too new — before loading any code", async () => {
+  it.each(["builtin", "external"] as const)("refuses incompatible %s code even when required", async (source) => {
     const { deps } = fakeDeps();
     const host = new PluginHost(deps, createContributionRegistries());
     const load = vi.fn(async () => registrar());
+    const id = source === "builtin" ? "keepdeck.git" : "p";
     host.install(
-      { manifest: manifest("p", { minApiVersion: API_VERSION + 1 }), load },
-      "external",
+      { manifest: manifest(id, { minApiVersion: API_VERSION + 1 }), load },
+      source,
     );
 
-    await host.activate("p");
+    await host.activate(id);
 
-    const status = statusOf(host, "p");
+    const status = statusOf(host, id);
     expect(status?.kind).toBe("failed");
     if (status?.kind === "failed") {
       expect(status.reason).toContain(String(API_VERSION + 1));
@@ -334,7 +337,7 @@ describe("PluginHost", () => {
     expect(allEmpty(registries)).toBe(true);
   });
 
-  it("deactivate cascades — hook runs, contributions and event subscriptions clear", async () => {
+  it("uninstall runs the hook and clears contributions and event subscriptions", async () => {
     const { deps, events } = fakeDeps();
     const registries = createContributionRegistries();
     const host = new PluginHost(deps, registries);
@@ -347,11 +350,50 @@ describe("PluginHost", () => {
     await host.activate("p");
     expect(viewOwners(registries)).toEqual(["p"]);
 
-    await host.deactivate("p");
+    await host.uninstall("p");
     expect(deactivate).toHaveBeenCalledTimes(1);
     expect(allEmpty(registries)).toBe(true);
     expect(events.onDeckChanged.mock.results[0].value.dispose).toHaveBeenCalledTimes(1);
-    expect(statusOf(host, "p")).toEqual({ kind: "registered" });
+    expect(statusOf(host, "p")).toBeUndefined();
+  });
+
+  it("cancels preview reads and refuses both late pixels and a retained document on disable", async () => {
+    const { deps } = fakeDeps();
+    const host = new PluginHost(deps, createContributionRegistries());
+    const render = vi.fn<import("@keepdeck/plugin-api").FsPreview["render"]>();
+    const open = vi.fn(async () => ({
+      file: { path: "/p", text: null, isBinary: true, readBytes: 4, size: 4, truncated: false },
+      kind: "image" as const, render,
+    }));
+    const services = deps.services(manifest("p"), "builtin");
+    services.fs.preview = open;
+    services.fs.previewScope = () => ({ current: () => true, subscribe: () => () => {} });
+    let fs!: PluginServices["fs"];
+    host.install({
+      manifest: manifest("p", { capabilities: [{ kind: "fs", scope: "workspace" }] }),
+      load: async () => ({ activate(ctx) { fs = ctx.services.fs; } }),
+    }, "builtin");
+    await host.activate("p");
+    const scope = fs.previewScope?.("/p");
+    expect(scope?.current()).toBe(true);
+    const document = await fs.preview?.("/p");
+    if (!document) throw new Error("Missing file preview");
+    let finish!: () => void;
+    render.mockImplementation(() => new Promise(resolve => {
+      finish = () => resolve({ kind: "image", width: 1, height: 1, src: "late" });
+    }));
+    const result = document.render("image");
+    const disabling = host.setEnabled("p", false);
+    expect(scope?.current()).toBe(false);
+    expect(fs.previewScope?.("/p")).toBeNull();
+    expect(render.mock.calls[0][1]?.aborted).toBe(true);
+    finish();
+    await expect(result).rejects.toBe("cancelled");
+    await expect(document.render("image")).rejects.toBe("cancelled");
+    await expect(fs.preview?.("/p")).rejects.toBe("cancelled");
+    expect(render).toHaveBeenCalledOnce();
+    expect(open).toHaveBeenCalledOnce();
+    await disabling;
   });
 
   it("revokes views before disable waits for deactivate and rejects late registrations", async () => {
@@ -400,10 +442,10 @@ describe("PluginHost", () => {
     );
 
     await host.activate("p");
-    await host.deactivate("p");
+    await host.setEnabled("p", false);
 
     expect(allEmpty(registries)).toBe(true);
-    expect(statusOf(host, "p")).toEqual({ kind: "registered" });
+    expect(statusOf(host, "p")).toEqual({ kind: "disabled" });
   });
 
   it("setEnabled(false) tears an active plugin down; setEnabled(true) re-activates it", async () => {
@@ -445,6 +487,147 @@ describe("PluginHost", () => {
 
     await host.activate("p");
     expect(host.getInstalled()).not.toBe(afterInstall);
+  });
+
+  it("binds Git to a committed activation only and revokes before deactivation", async () => {
+    const { deps } = fakeDeps();
+    const ref = { id: "ws", instance: "current" };
+    const roots = new Map([["ws", { instance: "current", cwd: "/repo", assignedAt: 1, teams: {} }]]);
+    const ipc = {
+      bind: vi.fn().mockResolvedValueOnce("first").mockResolvedValueOnce("second"),
+      revoke: vi.fn(async () => {}),
+      discover: vi.fn().mockResolvedValue({ scope: "a" }),
+      setup: vi.fn(), cancelSetup: vi.fn(),
+      snapshot: vi.fn(),
+      graph: vi.fn(),
+      search: vi.fn(),
+      tree: vi.fn(),
+      changes: vi.fn(),
+      range: vi.fn(), exportPatch: vi.fn(), compareCommit: vi.fn(),
+      cancelComparison: vi.fn(async () => {}),
+      file: vi.fn(), fileTrace: vi.fn(),
+      conflict: vi.fn(), applyConflict: vi.fn(), planIntegration: vi.fn(), planBranch: vi.fn(), worktrees: vi.fn().mockResolvedValue([]), planWorktree: vi.fn(), remotes: vi.fn(), planRemote: vi.fn(), tag: vi.fn(), planTag: vi.fn(), submodules: vi.fn(), planSubmodule: vi.fn(), stashes: vi.fn(), planStash: vi.fn(), discardPoints: vi.fn(), planDiscard: vi.fn(), exportRecovery: vi.fn(), resetPoints: vi.fn(), planReset: vi.fn(), reflog: vi.fn(), planContact: vi.fn(), inspectContact: vi.fn(), acknowledgePush: vi.fn(), cancelContact: vi.fn(),
+      planCommit: vi.fn(), publishCommit: vi.fn(), cancelCommit: vi.fn(),
+      startPlan: vi.fn(), saveResolution: vi.fn(), commit: vi.fn(), commitRequirements: vi.fn(), prepareIndex: vi.fn(), decideIndex: vi.fn(),
+      review: vi.fn(), reviewAccess: vi.fn(), compareLocal: vi.fn(),
+      wait: vi.fn(),
+    };
+    deps.gitOperations = createGitOperations(() => roots, ipc);
+    const host = new PluginHost(deps, createContributionRegistries());
+    const ports: GitOperations[] = [];
+    const revoked = { ok: false, error: "revoked" };
+    const id = "keepdeck.git";
+    const during: unknown[] = [];
+    const plugin: KeepDeckPlugin = {
+      async activate(ctx) {
+        const port = ctx.services.gitOperations;
+        if (!port) throw new Error("Missing Git service");
+        ports.push(port);
+        during.push(await port.discover(ref));
+        if (ports.length === 1) throw new Error("failed activation");
+      },
+      async deactivate() {
+        during.push(await ports[1].snapshot("a"));
+      },
+    };
+    host.install({ manifest: manifest(id), load: async () => plugin }, "builtin");
+    await host.activate(id);
+    await host.activate(id);
+    expect(await ports[0].discover(ref)).toEqual(revoked);
+    expect(ipc.bind).not.toHaveBeenCalled();
+    expect((await ports[1].discover(ref)).ok).toBe(true);
+    await host.restart(id);
+    expect(during).toEqual([revoked, revoked, revoked, revoked]);
+    expect(await ports[1].discover(ref)).toEqual(revoked);
+    expect((await ports[2].discover(ref)).ok).toBe(true);
+    expect(ipc.revoke).toHaveBeenCalledExactlyOnceWith("first");
+    expect(ipc.discover.mock.calls.map(([owner]) => owner)).toEqual(["first", "second"]);
+    expect(ipc.snapshot).not.toHaveBeenCalled();
+  });
+
+  it("keeps the private Git port out of another built-in and an external namesake", async () => {
+    const { deps } = fakeDeps();
+    deps.gitOperations = vi.fn();
+    const host = new PluginHost(deps, createContributionRegistries());
+    const seen: unknown[] = [];
+    const load = async () => ({ activate(ctx: PluginContext) { seen.push(ctx.services.gitOperations); } });
+    host.install({ manifest: manifest("keepdeck.files"), load }, "builtin");
+    host.install({ manifest: manifest("keepdeck.git"), load }, "external");
+    await host.activateAll();
+    expect(seen).toEqual([undefined, undefined]);
+    expect(deps.gitOperations).not.toHaveBeenCalled();
+  });
+
+  it("protects the required built-in through load, activation and use, while restart still cleans up", async () => {
+    const { deps, isEnabled, onEnabledChanged } = fakeDeps();
+    isEnabled.mockReturnValue(false);
+    const registries = createContributionRegistries();
+    const host = new PluginHost(deps, registries);
+    const id = "keepdeck.git";
+    let loaded!: () => void;
+    let started!: () => void;
+    let finish!: () => void;
+    const loading = new Promise<void>((ready) => { loaded = ready; });
+    const activating = new Promise<void>((ready) => { started = ready; });
+    const pending = new Promise<void>((ready) => { finish = ready; });
+    const deactivate = vi.fn();
+    const plugin = registrar(deactivate);
+    const load = vi.fn(async () => {
+      await loading;
+      return {
+        async activate(ctx: PluginContext) {
+          await plugin.activate(ctx);
+          started();
+          await pending;
+        },
+        deactivate,
+      };
+    });
+    host.install({ manifest: manifest(id), load }, "builtin");
+    const refuse = async () => {
+      const before = host.getInstalled();
+      await host.setEnabled(id, false);
+      await host.uninstall(id);
+      expect(host.getInstalled()).toBe(before);
+      expect(onEnabledChanged).not.toHaveBeenCalled();
+      expect(deactivate).not.toHaveBeenCalled();
+    };
+    const boot = host.activateAll();
+    expect("deactivate" in host).toBe(false);
+    expect(load).toHaveBeenCalledOnce();
+    await refuse();
+    loaded();
+    await activating;
+    await refuse();
+    finish();
+    await boot;
+    await refuse();
+    expect(viewOwners(registries)).toEqual([id]);
+    await host.restart(id);
+    expect(deactivate).toHaveBeenCalledOnce();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(viewOwners(registries)).toEqual([id]);
+    expect(statusOf(host, id)?.kind).toBe("active");
+  });
+
+  it("retries a failed required plugin with one live registration", async () => {
+    const { registries, host } = hostWithRegistries();
+    const id = "keepdeck.git";
+    const plugin = registrar();
+    const load = vi.fn(async () => plugin).mockResolvedValueOnce({
+      async activate(ctx) {
+        await plugin.activate(ctx);
+        throw new Error("could not finish");
+      },
+    });
+    host.install({ manifest: manifest(id), load }, "builtin");
+    await host.activateAll();
+    expect(statusOf(host, id)?.kind).toBe("failed");
+    expect(allEmpty(registries)).toBe(true);
+    await Promise.all([host.activate(id), host.activate(id)]);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(viewOwners(registries)).toEqual([id]);
+    expect(statusOf(host, id)?.kind).toBe("active");
   });
 
   it("a mid-flight disable wins over the activation — disabled, zero residue", async () => {
@@ -555,6 +738,61 @@ describe("PluginHost", () => {
     await activation;
 
     expect(statusOf(host, "p")).toBeUndefined();
+    expect(allEmpty(registries)).toBe(true);
+  });
+
+  it("does not reactivate over a pending restart or override a subsequent disable", async () => {
+    const { registries, host } = hostWithRegistries();
+    let finish!: () => void;
+    const pending = new Promise<void>((ready) => { finish = ready; });
+    const load = vi.fn(async () => registrar(vi.fn(() => pending)));
+    host.install({ manifest: manifest("p"), load }, "builtin");
+    await host.activateAll();
+    const restarting = host.restart("p");
+    await host.restart("p");
+    expect(load).toHaveBeenCalledOnce();
+    await host.setEnabled("p", false);
+    finish();
+    await restarting;
+    expect(load).toHaveBeenCalledOnce();
+    expect(statusOf(host, "p")?.kind).toBe("disabled");
+    expect(allEmpty(registries)).toBe(true);
+  });
+
+  it("a slow restart leaves the instance from a later disable and re-enable alone", async () => {
+    const { deps, registries, host } = hostWithRegistries();
+    const outgoing = spyDisposable();
+    const current = spyDisposable();
+    vi.mocked(deps.events.onDeckChanged).mockReturnValueOnce(outgoing).mockReturnValueOnce(current);
+    let finish!: () => void;
+    const pending = new Promise<void>((ready) => { finish = ready; });
+    const deactivate = vi.fn().mockReturnValueOnce(pending);
+    const load = vi.fn(async () => registrar(deactivate));
+    host.install({ manifest: manifest("p"), load }, "builtin");
+    await host.activate("p");
+    const first = host.builtinActivation("p");
+    expect(first).toBeDefined();
+
+    const restarting = host.restart("p");
+    expect(host.builtinActivation("p")).toBeUndefined();
+    await host.setEnabled("p", false);
+    await host.setEnabled("p", true);
+    const next = host.builtinActivation("p");
+    expect(next).toBeDefined();
+    expect(next).not.toBe(first);
+    finish();
+    await restarting;
+
+    expect(host.builtinActivation("p")).toBe(next);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(statusOf(host, "p")?.kind).toBe("active");
+    expect(viewOwners(registries)).toEqual(["p"]);
+    expect(outgoing.dispose).toHaveBeenCalledOnce();
+    expect(current.dispose).not.toHaveBeenCalled();
+    await host.setEnabled("p", false);
+    expect(host.builtinActivation("p")).toBeUndefined();
+    expect(deactivate).toHaveBeenCalledTimes(2);
+    expect(current.dispose).toHaveBeenCalledOnce();
     expect(allEmpty(registries)).toBe(true);
   });
 

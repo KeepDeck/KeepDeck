@@ -66,7 +66,9 @@ describe("the runtime and the lifecycle machine, on the host", () => {
     await host().until("the deck's revision is said saved", () => {
       const said = sent("lifecycle_deck_saved");
       const last = said[said.length - 1];
-      return last !== undefined && JSON.stringify(argsOf(last.line)) === JSON.stringify({ revision: d.runtime.deckStore.revision() });
+      const args = last && argsOf(last.line);
+      return typeof args === "object" && args !== null &&
+        Reflect.get(args, "page") === 1 && Reflect.get(args, "revision") === d.runtime.deckStore.revision();
     });
   });
 

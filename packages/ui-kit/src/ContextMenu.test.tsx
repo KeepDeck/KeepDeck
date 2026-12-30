@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ContextMenu, type ContextMenuProps } from "./ContextMenu";
+import { dismissLayers } from "./useAwayClose";
 import { present } from "@keepdeck/plugin-api/testing";
 
 describe("ContextMenu", () => {
@@ -79,6 +80,30 @@ describe("ContextMenu", () => {
     expect(document.activeElement).toBe(items()[2]);
     key(items()[2], "ArrowDown");
     expect(document.activeElement).toBe(items()[0]);
+  });
+
+  it("keeps a point menu and keyboard focus with a tool moved out of the main window", () => {
+    const popup = present(window.open("about:blank", "_blank", "popup=yes"), "popup");
+    const doc = popup.document;
+    const owner = doc.body.appendChild(document.createElement("section"));
+    owner.appendChild(opener);
+    try {
+      opener.focus();
+      render({ owner });
+      expect(items()).toHaveLength(0);
+      expect(doc.activeElement?.textContent).toBe("Archive…");
+      key(present(doc.activeElement, "focus"), "ArrowDown");
+      expect(doc.activeElement?.textContent).toBe("Rename");
+      key(present(doc.activeElement, "focus"), "Escape");
+      expect(doc.activeElement).toBe(opener);
+      act(() => root.render(null));
+      const close = render({ owner });
+      act(() => dismissLayers(owner));
+      expect(close).toHaveBeenCalledTimes(1);
+    } finally {
+      act(() => root.render(null));
+      popup.close();
+    }
   });
 
   it("runs a pick, lets go, and hands focus back to what had it", () => {

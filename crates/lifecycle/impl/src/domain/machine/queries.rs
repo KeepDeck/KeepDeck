@@ -243,7 +243,7 @@ pub fn suggest(state: &State, workspace: &WorkspaceId, from: u32) -> Option<(u32
     let ws = state.world.workspaces.get(workspace)?;
     let base = ws.base.as_ref()?;
     let held = create::held(state, workspace);
-    let n = places::first_free(&held, base, &ws.name, from);
+    let n = places::first_free(&held, base, &ws.name, from)?;
     Some((n, Place { path: places::path(base, &ws.name, n), branch: places::branch(&ws.name, n) }))
 }
 
@@ -254,10 +254,10 @@ pub fn check(state: &State, workspace: &WorkspaceId, place: &Place) -> Option<Pl
     for team in state.world.teams.values() {
         let branches = create::shares_branches(state, workspace, &team.workspace);
         match &team.at {
-            TeamAt::Attached { cwd, branch } if *cwd == place.path || (branches && branch.as_deref() == Some(place.branch.as_str())) => {
+            TeamAt::Attached { cwd, branch } if *cwd == place.path || (branches && branch.as_ref().is_some_and(|b| places::conflicts(b, &place.branch))) => {
                 return Some(PlaceHeld::Team);
             }
-            TeamAt::Creating { ticket, .. } | TeamAt::Failed { ticket } if ticket.path == place.path || (branches && ticket.branch == place.branch) => {
+            TeamAt::Creating { ticket, .. } | TeamAt::Failed { ticket } if ticket.path == place.path || (branches && places::conflicts(&ticket.branch, &place.branch)) => {
                 return Some(PlaceHeld::Creation);
             }
             _ => {}

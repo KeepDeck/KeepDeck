@@ -1,6 +1,6 @@
 // What the page asked the app's native tailer for, read off the tape: the
 // files it followed for a pane, the ones it let go of, narrowed and linked.
-import { callsOf, pageLogged, repliedTo, type Host } from "./host";
+import { callsOf, pageLogged, settledCalls, type Host } from "./host";
 import type { Deck } from "./deck";
 import { STUB_AGENT } from "./stubPlugin";
 
@@ -30,9 +30,10 @@ export const narrowings = (host: Host, paneId: string, mark = 0): unknown[] => f
 export const linked = (host: Host, paneId: string, mark = 0): unknown[] => forPane(host, "usage_link_session_file", paneId, mark).map((args) => field(args, "path"));
 
 /** Whether the app has followed the pane's file, the one at `path` where it
- * is named: a watch it answered, from `mark` on. */
-export const followed = (host: Host, paneId: string, mark = 0, path?: string): boolean =>
-  repliedTo(host, "usage_watch_session_file", mark).some((args) => field(args, "paneId") === paneId && (path === undefined || field(field(args, "tail"), "path") === path));
+ * is named, from `mark` on. A rejected watch leaves no tail. */
+export const followed = (host: Pick<Host, "tape">, paneId: string, mark = 0, path?: string): boolean =>
+  settledCalls(host, "usage_watch_session_file", mark).some(reply => "ok" in reply &&
+    field(reply.args, "paneId") === paneId && (path === undefined || field(field(reply.args, "tail"), "path") === path));
 
 /** How many searches for the pane's file, from `mark` on, the page has been
  * answered with none — said in its log as it ends each, following nothing

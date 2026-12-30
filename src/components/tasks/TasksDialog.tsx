@@ -189,6 +189,7 @@ function WorkspaceBoard({
       onTransfer={board.transfer}
       transferring={board.transferring}
       onCopyId={board.copyId}
+      onCopyCode={board.copyCode}
       onRename={board.rename}
       onToggleActivity={board.toggleActivity}
       onChooseLinks={board.chooseLinks}

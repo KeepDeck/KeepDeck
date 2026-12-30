@@ -1,180 +1,457 @@
+#[cfg(unix)]
+use keepdeck_fs::beneath::{open_dir, stat_beneath, Kind, Stat};
 use std::path::Path;
+use std::str;
 
-use crate::cmd::run_git;
-use crate::error::GitError;
+use crate::cmd::{probe_paths, CappedBytes};
+use crate::guard;
+use crate::head::is_commit_sha;
+use crate::GitError;
 
-/// One changed path from `git status --porcelain=v2`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StatusEntry {
-    /// Path relative to the repository root.
-    pub path: String,
-    /// The pre-rename path, when the index stages a rename/copy.
-    pub orig_path: Option<String>,
-    /// Index (staged) state — the porcelain v2 `X` code; `'.'` = unchanged.
-    pub staged: char,
-    /// Working-tree (unstaged) state — the porcelain v2 `Y` code; `'.'` = unchanged.
-    pub unstaged: char,
-    /// Untracked file (a `?` line).
-    pub untracked: bool,
-    /// Unmerged path (a `u` line) — a conflict awaiting resolution.
-    pub conflicted: bool,
+// Many short untracked names can cost much more to index than to read.
+const MAX_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_ENTRIES: usize = 100_000;
+
+/// Git reports an absent stage as mode zero and a full-width zero OID.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Stage {
+    pub mode: u32,
+    pub oid: Box<str>,
 }
 
-/// A working tree's status: the branch header plus every changed path.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Tracked {
+    pub sub: [u8; 4],
+    pub head: Stage,
+    pub index: Stage,
+    pub worktree_mode: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Conflict {
+    pub sub: [u8; 4],
+    pub base: Stage,
+    pub ours: Stage,
+    pub theirs: Stage,
+    pub worktree_mode: u32,
+}
+
+/// Keep tracked metadata out of the allocation for each untracked file.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum StatusKind {
+    Untracked,
+    Ordinary(Box<Tracked>),
+    RenameOrCopy {
+        tracked: Box<Tracked>,
+        code: char,
+        score: u8,
+    },
+    Unmerged(Box<Conflict>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct StatusEntry {
+    /// Both names are relative to the selected directory, in Git's encoding.
+    pub path: Box<[u8]>,
+    pub orig_path: Option<Box<[u8]>>,
+    /// The porcelain X and Y codes. Untracked files have no XY pair.
+    pub staged: char,
+    pub unstaged: char,
+    pub kind: StatusKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RepoStatus {
-    /// Current branch, `None` when HEAD is detached.
-    pub branch: Option<String>,
-    /// Whether HEAD is detached.
+    pub branch: Option<Box<[u8]>>,
     pub detached: bool,
-    /// The HEAD commit, `None` on an unborn branch (`(initial)`).
+    /// Absent on an unborn branch.
     pub oid: Option<String>,
-    /// The upstream branch, when one is configured.
-    pub upstream: Option<String>,
-    /// Commits ahead of upstream; `None` when no upstream is configured.
+    /// An upstream name can outlive the ref needed to compute divergence.
+    pub upstream: Option<Box<[u8]>>,
     pub ahead: Option<u32>,
-    /// Commits behind upstream; `None` when no upstream is configured.
     pub behind: Option<u32>,
-    /// Changed paths, in git's own output order.
+    /// The selection contains a gitlink or we could not rule one out.
+    /// Its commit is visible, but status never checks nested working files.
+    pub submodules_unchecked: bool,
     pub entries: Vec<StatusEntry>,
 }
 
-/// Read the working tree's status at `path`.
-///
-/// `--no-optional-locks` is load-bearing: without it, `git status` may write a
-/// refreshed index (taking `index.lock`), and a status poller would then race
-/// the user's — or an agent's — own git commands running in the same worktree.
-/// With it, status is a pure read that can never stall anyone.
-///
-/// `--untracked-files=all` expands untracked DIRECTORIES into their files:
-/// the default mode collapses a new folder into one `dir/` entry, which a
-/// changes view can neither diff nor meaningfully show (git tracks files,
-/// never directories — an empty folder rightly produces nothing). Ignored
-/// trees (`node_modules`, build output) are excluded either way, so the
-/// expansion doesn't blow up on generated files.
-pub fn status(path: &Path) -> Result<RepoStatus, GitError> {
-    let out = run_git(
-        path,
-        [
-            "--no-optional-locks",
-            "status",
-            "--porcelain=v2",
-            "--branch",
-            "--untracked-files=all",
-            "-z",
-        ],
-    )?;
-    Ok(parse_status(&out))
+fn invalid() -> GitError {
+    GitError::InvalidInput("invalid Git status output".into())
 }
 
-/// Parse `git status --porcelain=v2 --branch -z` output into a [`RepoStatus`].
-///
-/// Pure: tokens are NUL-terminated records. `# branch.*` headers describe HEAD;
-/// `1` = ordinary change, `2` = rename/copy (its OLD path arrives as the NEXT
-/// NUL token), `u` = unmerged, `?` = untracked. Paths may contain spaces, so
-/// each record is split by field COUNT, never greedily.
-pub fn parse_status(porcelain_z: &str) -> RepoStatus {
-    let mut st = RepoStatus {
-        branch: None,
+/// Read without refreshing the index or taking index.lock. A truncated
+/// listing must never make the missing paths appear clean.
+pub fn status(path: &Path) -> Result<RepoStatus, GitError> {
+    #[cfg(not(unix))]
+    return read_inner(path, None, submodules_unchecked(path, &|_| {}), |_| {});
+
+    #[cfg(unix)]
+    crate::checkout::Checkout::read_once(path, |selected, layout| {
+        let private = open_dir(&layout.private).map_err(|_| invalid())?;
+        let before = index_stamp(&private).map_err(|_| invalid())?;
+        let (result, _) = read(selected, layout, None)?;
+        if index_stamp(&private).map_err(|_| invalid())? != before {
+            return Err(GitError::InvalidInput("index changed during status".into()));
+        }
+        Ok(result)
+    })
+}
+
+/// An unborn checkout may have no index. A link cannot stand in for its
+/// target's identity, and an unreadable stamp cannot prove stability.
+#[cfg(unix)]
+pub(crate) fn index_stamp(private: &std::fs::File) -> std::io::Result<Option<Stat>> {
+    match stat_beneath(private, Path::new("index")) {
+        Ok(stat) if stat.kind == Kind::File => Ok(Some(stat)),
+        Ok(_) => Err(std::io::ErrorKind::InvalidData.into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Only a complete listing of ordinary modes establishes that the selection
+/// has no gitlinks. Older Git may lack --format. Never retry with recursion.
+fn submodules_unchecked(path: &Path, configure: &impl Fn(&mut std::process::Command)) -> bool {
+    let list = |format| {
+        let (mut git, args) = guard::command(
+            path,
+            &["-c", "submodule.recurse=false", "ls-files", format, "-z", "--", "."],
+        );
+        configure(&mut git);
+        guard::run(git, args, MAX_BYTES)
+    };
+    match list("--format=%(objectmode)") {
+        Ok(output) => unchecked_modes(&output),
+        // Git older than --format exits with usage. The same byte cap
+        // applies to the wider listing, including every conflict stage.
+        Err(GitError::Command {
+            status: Some(129), ..
+        }) => match list("--stage") {
+            Ok(output) => unchecked_stages(&output),
+            Err(_) => true,
+        },
+        Err(_) => true,
+    }
+}
+
+fn unchecked_stages(output: &CappedBytes) -> bool {
+    if output.truncated || output.bytes.is_empty() {
+        return output.truncated;
+    }
+    let Some(bytes) = output.bytes.strip_suffix(&[0]) else {
+        return true;
+    };
+    let mut width = None;
+    bytes.split(|b| *b == 0).any(|mut record| {
+        !matches!(mode(&mut record), Some(0o100644 | 0o100755 | 0o120000))
+            || field(&mut record)
+                .and_then(|oid| object_id(oid, &mut width))
+                .is_none()
+            || !matches!(record, [b'0'..=b'3', b'\t', _, ..])
+    })
+}
+
+fn unchecked_modes(output: &CappedBytes) -> bool {
+    output.truncated
+        || output
+            .bytes
+            .chunks(7)
+            .any(|mode| !matches!(mode, b"100644\0" | b"100755\0" | b"120000\0"))
+}
+
+// Porcelain paths are relative to the checkout root even for a pathspec.
+// Ask Git for the exact prefix if it might precompose Unicode on macOS.
+fn prefix(path: &Path, root: Option<&Path>, output: &CappedBytes) -> Result<Vec<u8>, GitError> {
+    if Some(path) == root
+        || output
+            .bytes
+            .split(|b| *b == 0)
+            .all(|r| r.is_empty() || r.starts_with(b"# "))
+    {
+        return Ok(Vec::new());
+    }
+    if let Some(root) = root {
+        let relative = path.strip_prefix(root).map_err(|_| invalid())?;
+        let bytes = relative.as_os_str().as_encoded_bytes();
+        if bytes.is_ascii() {
+            return Ok([bytes, b"/"].concat());
+        }
+    }
+    let mut prefix = probe_paths(path, &["--show-prefix"], None)?;
+    if prefix.pop() != Some(b'\n') {
+        return Err(invalid());
+    }
+    Ok(prefix)
+}
+
+#[cfg(unix)]
+pub(crate) fn read(
+    path: &Path,
+    layout: &crate::layout::Layout,
+    cached_modes: Option<bool>,
+) -> Result<(RepoStatus, [u8; 32]), GitError> {
+    let config = guard::Frozen::capture(path, layout)?;
+    let configure = |git: &mut std::process::Command| config.configure(git, layout);
+    let unchecked = cached_modes.unwrap_or_else(|| submodules_unchecked(path, &configure));
+    let links = unchecked
+        .then(|| crate::submodule::StatusLinks::inspect(path, &layout.private))
+        .transpose()
+        .map_err(|_| invalid())?;
+    let mut result = read_inner(path, Some(&layout.root), unchecked, |git| {
+        configure(git);
+        if let Some(links) = &links {
+            links.restrict(git);
+        }
+    })?;
+    if let Some(links) = links {
+        links.finish(path, &layout.private, &mut result).map_err(|_| invalid())?;
+    }
+    config.verify()?;
+    Ok((result, config.fingerprint))
+}
+
+fn read_inner(
+    path: &Path,
+    root: Option<&Path>,
+    unchecked: bool,
+    configure: impl FnOnce(&mut std::process::Command),
+) -> Result<RepoStatus, GitError> {
+    let options = &[
+        "status",
+        "--ignore-submodules=dirty",
+        "--porcelain=v2",
+        "--branch",
+        "-z",
+        "--untracked-files=all",
+        "--find-renames=50%",
+        "--ahead-behind",
+        "--no-show-stash",
+        "--",
+        ".",
+    ];
+    #[cfg(unix)]
+    let (mut git, args) = guard::command(path, options);
+    #[cfg(not(unix))]
+    let (mut git, args) = guard::guarded_command(path, options)?;
+    configure(&mut git);
+    let output = guard::run(git, args, MAX_BYTES).map_err(|_| invalid())?;
+    let mut result = parse_status(&output, &prefix(path, root, &output)?)?;
+    result.submodules_unchecked = unchecked;
+    // A real branch can also be named "(detached)".
+    if result.branch.as_deref() == Some(b"(detached)") {
+        let branch = crate::repo::current_branch_bytes(path)?;
+        if branch.is_some() && branch != result.branch || branch.is_none() && result.oid.is_none() {
+            return Err(invalid());
+        }
+        result.detached = branch.is_none();
+        result.branch = branch;
+    }
+    Ok(result)
+}
+
+fn parse_status(output: &CappedBytes, prefix: &[u8]) -> Result<RepoStatus, GitError> {
+    if output.truncated {
+        return Err(GitError::InvalidInput(
+            "Git status exceeds the byte limit".into(),
+        ));
+    }
+    if !prefix.is_empty() && !prefix.ends_with(b"/") {
+        return Err(invalid());
+    }
+    let bytes = output.bytes.strip_suffix(&[0]).ok_or_else(invalid)?;
+    let mut records = bytes.split(|b| *b == 0).peekable();
+    let mut width = None;
+    let oid = match records
+        .next()
+        .and_then(|r| r.strip_prefix(b"# branch.oid "))
+    {
+        Some(b"(initial)") => None,
+        Some(raw) => Some(object_id(raw, &mut width).ok_or_else(invalid)?.to_owned()),
+        None => return Err(invalid()),
+    };
+    let branch = records
+        .next()
+        .and_then(|r| r.strip_prefix(b"# branch.head "))
+        .and_then(reference)
+        .ok_or_else(invalid)?;
+    let mut result = RepoStatus {
+        branch: Some(branch),
         detached: false,
-        oid: None,
+        oid,
         upstream: None,
         ahead: None,
         behind: None,
+        submodules_unchecked: true,
         entries: Vec::new(),
     };
-
-    let mut tokens = porcelain_z.split('\0');
-    while let Some(token) = tokens.next() {
-        if token.is_empty() {
-            continue;
-        }
-        if let Some(header) = token.strip_prefix("# ") {
-            parse_header(header, &mut st);
-            continue;
-        }
-        let Some((kind, rest)) = token.split_once(' ') else {
-            continue;
-        };
-        match kind {
-            // 1 XY sub mH mI mW hH hI path
-            "1" => {
-                let fields: Vec<&str> = rest.splitn(8, ' ').collect();
-                if let (Some(xy), Some(path)) = (fields.first(), fields.get(7)) {
-                    st.entries.push(entry(path, None, xy, false, false));
-                }
-            }
-            // 2 XY sub mH mI mW hH hI Xscore path — then the old path as its own token
-            "2" => {
-                let fields: Vec<&str> = rest.splitn(9, ' ').collect();
-                let orig = tokens.next().filter(|s| !s.is_empty());
-                if let (Some(xy), Some(path)) = (fields.first(), fields.get(8)) {
-                    st.entries
-                        .push(entry(path, orig.map(str::to_string), xy, false, false));
-                }
-            }
-            // u XY sub m1 m2 m3 mW h1 h2 h3 path
-            "u" => {
-                let fields: Vec<&str> = rest.splitn(10, ' ').collect();
-                if let (Some(xy), Some(path)) = (fields.first(), fields.get(9)) {
-                    st.entries.push(entry(path, None, xy, false, true));
-                }
-            }
-            "?" => st.entries.push(entry(rest, None, "..", true, false)),
-            // "!" (ignored) is never requested; unknown kinds are skipped.
-            _ => {}
+    if let Some(name) = records
+        .peek()
+        .and_then(|r| r.strip_prefix(b"# branch.upstream "))
+    {
+        result.upstream = Some(reference(name).ok_or_else(invalid)?);
+        records.next();
+        if let Some(mut counts) = records
+            .peek()
+            .and_then(|r| r.strip_prefix(b"# branch.ab +"))
+        {
+            let ahead = field(&mut counts).and_then(number).ok_or_else(invalid)?;
+            let behind = counts
+                .strip_prefix(b"-")
+                .and_then(number)
+                .ok_or_else(invalid)?;
+            result.ahead = Some(ahead);
+            result.behind = Some(behind);
+            records.next();
         }
     }
-    st
-}
-
-fn entry(
-    path: &str,
-    orig_path: Option<String>,
-    xy: &str,
-    untracked: bool,
-    conflicted: bool,
-) -> StatusEntry {
-    let mut codes = xy.chars();
-    StatusEntry {
-        path: path.to_string(),
-        orig_path,
-        staged: codes.next().unwrap_or('.'),
-        unstaged: codes.next().unwrap_or('.'),
-        untracked,
-        conflicted,
+    while let Some(record) = records.next() {
+        if result.entries.len() == MAX_ENTRIES {
+            return Err(GitError::InvalidInput(
+                "Git status exceeds the entry limit".into(),
+            ));
+        }
+        let mut entry = parse_entry(record, prefix, &mut width).ok_or_else(invalid)?;
+        if matches!(entry.kind, StatusKind::RenameOrCopy { .. }) {
+            // The old name occupies its own NUL record, even if it looks like a header.
+            entry.orig_path = Some(
+                records
+                    .next()
+                    .and_then(|p| relative(p, prefix, false))
+                    .ok_or_else(invalid)?,
+            );
+        }
+        result.entries.push(entry);
     }
+    Ok(result)
 }
 
-fn parse_header(header: &str, st: &mut RepoStatus) {
-    let Some((key, value)) = header.split_once(' ') else {
-        return;
+fn reference(raw: &[u8]) -> Option<Box<[u8]>> {
+    if raw.is_empty() || raw.iter().any(|b| b.is_ascii_control() || *b == b' ') {
+        return None;
+    }
+    Some(raw.into())
+}
+
+fn relative(raw: &[u8], prefix: &[u8], untracked: bool) -> Option<Box<[u8]>> {
+    let path = raw.strip_prefix(prefix)?;
+    // Even --untracked-files=all leaves a nested repository as dir/.
+    let name = if untracked {
+        path.strip_suffix(b"/").unwrap_or(path)
+    } else {
+        path
     };
-    match key {
-        "branch.oid" => {
-            if value != "(initial)" {
-                st.oid = Some(value.to_string());
-            }
+    if name
+        .split(|b| *b == b'/')
+        .any(|part| matches!(part, b"" | b"." | b".."))
+    {
+        return None;
+    }
+    Some(path.into())
+}
+
+fn number(bytes: &[u8]) -> Option<u32> {
+    if !bytes.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    str::from_utf8(bytes).ok()?.parse().ok()
+}
+
+fn object_id<'a>(raw: &'a [u8], width: &mut Option<usize>) -> Option<&'a str> {
+    let oid = str::from_utf8(raw).ok()?;
+    (is_commit_sha(oid) && *width.get_or_insert(oid.len()) == oid.len()).then_some(oid)
+}
+
+// Consume exactly one field. The remaining name may start with spaces.
+fn field<'a>(rest: &mut &'a [u8]) -> Option<&'a [u8]> {
+    let end = rest.iter().position(|b| *b == b' ')?;
+    let value = &rest[..end];
+    *rest = &rest[end + 1..];
+    Some(value)
+}
+
+fn mode(rest: &mut &[u8]) -> Option<u32> {
+    let raw = field(rest)?;
+    match raw {
+        b"000000" | b"040000" | b"100644" | b"100755" | b"120000" | b"160000" => {
+            u32::from_str_radix(str::from_utf8(raw).ok()?, 8).ok()
         }
-        "branch.head" => {
-            if value == "(detached)" {
-                st.detached = true;
+        _ => None,
+    }
+}
+
+fn stage(rest: &mut &[u8], mode: u32, width: &mut Option<usize>) -> Option<Stage> {
+    let oid = object_id(field(rest)?, width)?;
+    Some(Stage {
+        mode,
+        oid: oid.into(),
+    })
+}
+
+fn parse_entry(mut rest: &[u8], prefix: &[u8], width: &mut Option<usize>) -> Option<StatusEntry> {
+    let tag = field(&mut rest)?;
+    if tag == b"?" {
+        return Some(StatusEntry {
+            path: relative(rest, prefix, true)?,
+            orig_path: None,
+            staged: '.',
+            unstaged: '.',
+            kind: StatusKind::Untracked,
+        });
+    }
+    let xy = field(&mut rest)?;
+    let &[x, y] = xy else { return None };
+    let sub = match field(&mut rest)? {
+        raw @ (b"N..." | [b'S', b'.' | b'C', b'.' | b'M', b'.' | b'U']) => raw.try_into().ok()?,
+        _ => return None,
+    };
+    let first = mode(&mut rest)?;
+    let second = mode(&mut rest)?;
+    let third = mode(&mut rest)?;
+    let kind = match tag {
+        b"u" if matches!(xy, b"DD" | b"AU" | b"UD" | b"UA" | b"DU" | b"AA" | b"UU") => {
+            StatusKind::Unmerged(Box::new(Conflict {
+                sub,
+                worktree_mode: mode(&mut rest)?,
+                base: stage(&mut rest, first, width)?,
+                ours: stage(&mut rest, second, width)?,
+                theirs: stage(&mut rest, third, width)?,
+            }))
+        }
+        b"1" | b"2" if xy != b".." && xy.iter().all(|c| b".MTADRC".contains(c)) => {
+            let tracked = Box::new(Tracked {
+                sub,
+                worktree_mode: third,
+                head: stage(&mut rest, first, width)?,
+                index: stage(&mut rest, second, width)?,
+            });
+            if tag == b"1" {
+                if xy.iter().any(|c| matches!(c, b'R' | b'C')) {
+                    return None;
+                }
+                StatusKind::Ordinary(tracked)
             } else {
-                st.branch = Some(value.to_string());
-            }
-        }
-        "branch.upstream" => st.upstream = Some(value.to_string()),
-        "branch.ab" => {
-            for part in value.split(' ') {
-                if let Some(n) = part.strip_prefix('+') {
-                    st.ahead = n.parse().ok();
-                } else if let Some(n) = part.strip_prefix('-') {
-                    st.behind = n.parse().ok();
+                let (&code, digits) = field(&mut rest)?.split_first()?;
+                let score = number(digits)?;
+                if !matches!(code, b'R' | b'C') || !xy.contains(&code) || score > 100 {
+                    return None;
+                }
+                StatusKind::RenameOrCopy {
+                    tracked,
+                    code: code.into(),
+                    score: score as u8,
                 }
             }
         }
-        _ => {}
-    }
+        _ => return None,
+    };
+    Some(StatusEntry {
+        path: relative(rest, prefix, false)?,
+        orig_path: None,
+        staged: x.into(),
+        unstaged: y.into(),
+        kind,
+    })
 }
 
 #[cfg(test)]
@@ -182,86 +459,150 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_branch_headers() {
-        let input = "# branch.oid abc123\0# branch.head main\0# branch.upstream origin/main\0# branch.ab +2 -1\0";
-        let st = parse_status(input);
-        assert_eq!(st.oid.as_deref(), Some("abc123"));
-        assert_eq!(st.branch.as_deref(), Some("main"));
-        assert!(!st.detached);
-        assert_eq!(st.upstream.as_deref(), Some("origin/main"));
-        assert_eq!(st.ahead, Some(2));
-        assert_eq!(st.behind, Some(1));
-        assert!(st.entries.is_empty());
+    fn incomplete_or_unknown_modes_never_certify_the_absence_of_submodules() {
+        let mut output = CappedBytes {
+            bytes: b"100644\x00100755\x00120000\0".to_vec(),
+            truncated: false,
+        };
+        assert!(!unchecked_modes(&output));
+        output.truncated = true;
+        assert!(unchecked_modes(&output));
+        output.truncated = false;
+        output.bytes.extend_from_slice(b"10064");
+        assert!(unchecked_modes(&output));
+        output.bytes = b"040000\0".to_vec();
+        assert!(unchecked_modes(&output));
+        output.bytes = format!("100644 {A} 0\tlib\nname\0").into_bytes();
+        assert!(!unchecked_stages(&output));
+        output
+            .bytes
+            .extend_from_slice(format!("160000 {B} 2\tlib\0").as_bytes());
+        assert!(unchecked_stages(&output));
+    }
+
+    const HEAD: &str =
+        "# branch.oid 1234567890123456789012345678901234567890\0# branch.head main\0";
+    const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const ZERO: &str = "0000000000000000000000000000000000000000";
+
+    fn read(bytes: &[u8], prefix: &[u8]) -> Result<RepoStatus, GitError> {
+        parse_status(
+            &CappedBytes {
+                bytes: bytes.to_vec(),
+                truncated: false,
+            },
+            prefix,
+        )
     }
 
     #[test]
-    fn detached_head_has_no_branch() {
-        let st = parse_status("# branch.oid abc123\0# branch.head (detached)\0");
-        assert!(st.detached);
-        assert_eq!(st.branch, None);
+    fn keeps_an_upstream_without_divergence_and_raw_ref_names() {
+        let st = read(
+            b"# branch.oid (initial)\0# branch.head m\xff\0# branch.upstream origin/m\xfe\0",
+            b"",
+        )
+        .unwrap();
+        assert_eq!(st.branch.as_deref(), Some(b"m\xff".as_slice()));
+        assert_eq!(st.upstream.as_deref(), Some(b"origin/m\xfe".as_slice()));
+        assert_eq!((st.ahead, st.behind), (None, None));
     }
 
     #[test]
-    fn unborn_branch_has_no_oid() {
-        let st = parse_status("# branch.oid (initial)\0# branch.head main\0");
-        assert_eq!(st.oid, None);
-        assert_eq!(st.branch.as_deref(), Some("main"));
+    fn keeps_both_edits_and_all_three_unmerged_stages_in_order() {
+        let raw = format!("{HEAD}1 MM N... 100644 100755 100644 {A} {B}  spaced \0u UD N... 100755 100644 000000 100644 {B} {A} {ZERO} x\0");
+        let st = read(raw.as_bytes(), b"").unwrap();
+        let entry = &st.entries[0];
+        assert_eq!(entry.path.as_ref(), b" spaced ");
+        assert_eq!((entry.staged, entry.unstaged), ('M', 'M'));
+        let StatusKind::Ordinary(pair) = &entry.kind else {
+            panic!("{entry:?}")
+        };
+        assert_eq!((pair.head.mode, pair.head.oid.as_ref()), (0o100644, A));
+        assert_eq!((pair.index.mode, pair.index.oid.as_ref()), (0o100755, B));
+        assert_eq!(pair.worktree_mode, 0o100644);
+        let conflict = &st.entries[1];
+        assert_eq!((conflict.staged, conflict.unstaged), ('U', 'D'));
+        let StatusKind::Unmerged(stages) = &conflict.kind else {
+            panic!("{conflict:?}")
+        };
+        assert_eq!((stages.base.mode, stages.base.oid.as_ref()), (0o100755, B));
+        assert_eq!((stages.ours.mode, stages.ours.oid.as_ref()), (0o100644, A));
+        assert_eq!((stages.theirs.mode, stages.theirs.oid.as_ref()), (0, ZERO));
+        assert_eq!(stages.worktree_mode, 0o100644);
     }
 
     #[test]
-    fn parses_ordinary_changes_with_spaces_in_paths() {
-        // `\u{0}` rather than `\0`: the next record starts with "1", and `\01`
-        // reads as an octal escape at a glance.
-        let input = "1 M. N... 100644 100644 100644 aaa bbb src/deep file.ts\u{0}1 .M N... 100644 100644 100644 aaa aaa README.md\u{0}";
-        let st = parse_status(input);
-        assert_eq!(st.entries.len(), 2);
-
-        assert_eq!(st.entries[0].path, "src/deep file.ts");
-        assert_eq!(st.entries[0].staged, 'M');
-        assert_eq!(st.entries[0].unstaged, '.');
-
-        assert_eq!(st.entries[1].path, "README.md");
-        assert_eq!(st.entries[1].staged, '.');
-        assert_eq!(st.entries[1].unstaged, 'M');
+    fn checks_each_side_of_a_copy_and_consumes_only_one_extra_record() {
+        let header = format!("{HEAD}2 C. SCMU 160000 160000 160000 {A} {B} C75 ");
+        let parse = |new: &str, old: &str| {
+            let raw = format!("{header}{new}\0{old}\0? sub/file\0");
+            read(raw.as_bytes(), b"sub/")
+        };
+        let st = parse("sub/new", "sub/? old\n").unwrap();
+        assert_eq!(st.entries[0].path.as_ref(), b"new");
+        assert_eq!(
+            st.entries[0].orig_path.as_deref(),
+            Some(b"? old\n".as_slice())
+        );
+        assert!(
+            matches!(&st.entries[0].kind, StatusKind::RenameOrCopy { code: 'C', score: 75, tracked } if tracked.sub == *b"SCMU")
+        );
+        assert_eq!(st.entries[1].path.as_ref(), b"file");
+        for bad in [
+            "elsewhere",
+            "sub2/file",
+            "sub/",
+            "sub/../x",
+            "sub//x",
+            "sub/./file",
+        ] {
+            assert!(parse("sub/new", bad).is_err());
+            assert!(parse(bad, "sub/old").is_err());
+        }
     }
 
     #[test]
-    fn rename_consumes_the_next_token_as_orig_path() {
-        let input = "2 R. N... 100644 100644 100644 aaa aaa R100 new name.ts\0old name.ts\0? scratch.txt\0";
-        let st = parse_status(input);
-        assert_eq!(st.entries.len(), 2);
-
-        assert_eq!(st.entries[0].path, "new name.ts");
-        assert_eq!(st.entries[0].orig_path.as_deref(), Some("old name.ts"));
-        assert_eq!(st.entries[0].staged, 'R');
-
-        // The token after the rename's old path is parsed as its own record.
-        assert_eq!(st.entries[1].path, "scratch.txt");
-        assert!(st.entries[1].untracked);
-    }
-
-    #[test]
-    fn parses_unmerged_and_untracked() {
-        let input =
-            "u UU N... 100644 100644 100644 100644 a1 a2 a3 conflicted.ts\0? notes.md\0";
-        let st = parse_status(input);
-        assert_eq!(st.entries.len(), 2);
-
-        assert!(st.entries[0].conflicted);
-        assert_eq!(st.entries[0].path, "conflicted.ts");
-        assert_eq!(st.entries[0].staged, 'U');
-        assert_eq!(st.entries[0].unstaged, 'U');
-
-        assert!(st.entries[1].untracked);
-        assert!(!st.entries[1].conflicted);
-        assert_eq!(st.entries[1].staged, '.');
-    }
-
-    #[test]
-    fn empty_input_is_a_clean_headless_status() {
-        let st = parse_status("");
-        assert_eq!(st.entries.len(), 0);
-        assert_eq!(st.branch, None);
-        assert_eq!(st.ahead, None);
+    fn refuses_even_a_record_aligned_cut_and_partial_or_unexpected_output() {
+        let cut = CappedBytes {
+            bytes: HEAD.as_bytes().to_vec(),
+            truncated: true,
+        };
+        assert!(parse_status(&cut, b"").is_err());
+        for malformed in [
+            "",
+            "# branch.oid (initial)\0",
+            "# branch.oid abc\0# branch.head m\0",
+            "# branch.oid (initial)\0# branch.head m",
+        ] {
+            assert!(read(malformed.as_bytes(), b"").is_err());
+        }
+        let rename = format!("2 R. N... 100644 100644 100644 {A} {B} R100 x\0");
+        for malformed in [
+            "\0",
+            "# branch.head another\0",
+            "# branch.ab +1 -2\0",
+            "# branch.upstream o\0# branch.ab +1 -\0",
+            "! ignored\0",
+            "? \0",
+            "? no terminator",
+            "? seen\0x bad\0",
+            "1 M. N... 100644\0",
+            "u UU N... 100644 100644 100644 100644 file\0",
+            &rename,
+            &format!("{rename}\0"),
+            &format!("{rename}old"),
+            &format!("{}old\0", rename.replace("R100", "R101")),
+            &format!("{}old\0", rename.replace("R100", "C100")),
+            &format!("{}old\0", rename.replace("R.", "R")),
+            &format!("{}old\0", rename.replace("N...", "bad!")),
+            &format!("{}old\0", rename.replace("100644", "123456")),
+            &format!("{}old\0", rename.replace(A, &"a".repeat(64))),
+        ] {
+            assert!(
+                read(format!("{HEAD}{malformed}").as_bytes(), b"").is_err(),
+                "{malformed:?}"
+            );
+        }
     }
 }

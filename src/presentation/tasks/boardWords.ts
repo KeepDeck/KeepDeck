@@ -73,6 +73,19 @@ export function enablingWords(refused: Enabling): string {
   }
 }
 
+/** Keep raw OS and storage diagnostics on the local surface. */
+export function commandOpenFailure(reason: Enabling | null): string {
+  if (reason?.kind === "claim" && reason.refusal.kind === "held") return notOpenWords(enablingWords(reason));
+  if (reason?.kind === "no-root") return notOpenWords(enablingWords(reason));
+  if (reason?.kind === "store") return notOpenWords(commandStoreFailure(reason.error));
+  return TASKS_SHUT_WORDS;
+}
+
+export function commandStoreFailure(error: StoreError): string {
+  if ("detail" in error) return "The task database reported a storage error. Check the board before retrying.";
+  return storeErrorWords(error);
+}
+
 /** What the task database was doing on the disk when the disk refused. */
 export function diskStepWords(step: DiskStep): string {
   switch (step) {

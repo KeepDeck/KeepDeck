@@ -26,7 +26,7 @@
  * The classNames are the host stylesheet's to dress, per this package's rule:
  * ui-kit is shared chrome, styled once by the app for every consumer.
  */
-import type { ReactNode, Ref } from "react";
+import type { MouseEvent, ReactNode, Ref } from "react";
 
 /** The priority of the action, which is what picks the appearance. */
 export type ButtonVariant = "primary" | "secondary" | "ghost";
@@ -51,8 +51,13 @@ export interface ButtonProps {
    *  when the two must differ: an icon-only toggle's tooltip says what
    *  pressing it will DO, while its name has to keep saying what it IS. */
   label?: string;
+  /** Keyboard shortcuts handled by the containing view, in ARIA notation. */
+  keyShortcuts?: string;
   disabled?: boolean;
-  onClick(): void;
+  /** Actions that require a user gesture can verify the original click
+   *  against a data attribute on the mounted button. */
+  onClick(event: MouseEvent<HTMLButtonElement>): void;
+  [attribute: `data-${string}`]: string | undefined;
   /** One extra class for a caller that owns a genuine one-off — a positioned
    *  anchor, a grid cell. Not a way to restyle the button. */
   className?: string;
@@ -86,6 +91,7 @@ export function Button({
   size = "md",
   title,
   label,
+  keyShortcuts,
   disabled,
   onClick,
   className,
@@ -95,12 +101,14 @@ export function Button({
   controls,
   ref,
   children,
+  ...data
 }: ButtonProps) {
   const classes = ["kd-btn", `kd-btn--${variant}`];
   if (size === "sm") classes.push("kd-btn--sm");
   if (className) classes.push(className);
   return (
     <button
+      {...data}
       ref={ref}
       type="button"
       className={classes.join(" ")}
@@ -108,6 +116,7 @@ export function Button({
       disabled={disabled}
       title={title}
       aria-label={label ?? title}
+      aria-keyshortcuts={keyShortcuts}
       aria-haspopup={hasPopup}
       aria-pressed={pressed}
       aria-expanded={

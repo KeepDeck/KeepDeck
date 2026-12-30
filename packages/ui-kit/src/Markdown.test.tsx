@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
+import { installTokenWorker } from "@keepdeck/code-kit/testing";
 import { Markdown, type MarkdownProps } from "./Markdown";
 
 describe("Markdown", () => {
@@ -19,6 +20,7 @@ describe("Markdown", () => {
 
   afterEach(() => {
     act(() => root.unmount());
+    vi.unstubAllGlobals();
   });
 
   const render = (text: string, props: Partial<MarkdownProps> = {}) =>
@@ -63,6 +65,26 @@ describe("Markdown", () => {
     expect(onOpenUrl).toHaveBeenCalledWith("https://a.dev/plan.png");
   });
 
+  it("opens message images only on request and keeps a linked badge inside its one outer link", () => {
+    render([
+      "![plan](https://a.dev/plan.png) ![](https://a.dev/bare.png)",
+      "[**![build](https://a.dev/badge.svg)**](https://a.dev/ci)",
+      "![local](file:///private.txt)",
+      '<img src="https://a.dev/tracker.png">',
+    ].join("\n\n"), { mode: "message" });
+    expect(host.querySelector("img, a a")).toBeNull();
+    expect(host.textContent).toContain('<img src="https://a.dev/tracker.png">');
+    expect(onOpenUrl).not.toHaveBeenCalled();
+    const links = [...host.querySelectorAll("a")];
+    expect(links.map((link) => link.textContent)).toEqual(["plan", "https://a.dev/bare.png", "build", "local"]);
+    expect(click(links[0]).defaultPrevented).toBe(true);
+    expect(click(links[3]).defaultPrevented).toBe(true);
+    const middle = new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 });
+    act(() => void present(links[2].querySelector("strong"), "the badge").dispatchEvent(middle));
+    expect(middle.defaultPrevented).toBe(true);
+    expect(onOpenUrl.mock.calls).toEqual([["https://a.dev/plan.png"], ["https://a.dev/ci"]]);
+  });
+
   it("draws a reference by the surface's own component, in prose and not in code or a link", () => {
     const refs = {
       keysIn: (text: string) => [...text.matchAll(/#\d+/g)].map((found) => ({ key: found[0], from: found.index, to: found.index + found[0].length })),
@@ -79,6 +101,45 @@ describe("Markdown", () => {
     expect(drawn("# Of #5\n\n- #6")).toEqual(["#5", "#6"]);
     expect(drawn("`#7`\n\n```\n#8\n```\n\n[#9](https://a.dev/#10) https://a.dev/#11")).toEqual([]);
     expect(drawn("nothing here")).toEqual([]);
+  });
+
+  it("copies just the code inside quote prefixes and nested backticks, even without a grammar", async () => {
+    const onCopyCode = vi.fn(async (_text: string) => {});
+    render([
+      "Use `` a`b `` or [`docs`](https://a.dev).",
+      "> ````unlisted meta",
+      "> before",
+      "> ```",
+      ">",
+      "> <tag> 🧭",
+      "> ````",
+    ].join("\r\n"), { mode: "message", onCopyCode });
+    const text = "before\r\n```\r\n\r\n<tag> 🧭";
+    expect(host.querySelector("pre code")?.textContent).toBe(text);
+    expect(host.querySelector("a button, tag")).toBeNull();
+    expect(host.querySelector(".kd-md-bar")?.textContent).toContain("unlisted");
+    for (const button of host.querySelectorAll("button")) await act(async () => button.click());
+    expect(onCopyCode.mock.calls).toEqual([["a`b"], [text]]);
+  });
+
+  it("defers a long message before parsing, then highlights its code with blank lines intact", async () => {
+    const asked = installTokenWorker();
+    const before = asked.length;
+    const keysIn = vi.fn(() => []);
+    const code = "const a = 1;\r\n\r\n" + "// log\n".repeat(220);
+    render("Task\n\n```TS\n" + code + "\n```", {
+      mode: "message", refs: { keysIn, Ref: () => null }, onCopyCode: async () => {},
+    });
+    expect(keysIn).not.toHaveBeenCalled();
+    expect(asked).toHaveLength(before);
+    const toggle = present(host.querySelector("button"), "the disclosure");
+    await act(async () => toggle.click());
+    expect(keysIn).toHaveBeenCalled();
+    expect(asked.slice(before)).toEqual([{ text: code, lang: "ts" }]);
+    expect(host.querySelector("pre code span[style]")).not.toBeNull();
+    expect(host.querySelector("pre code")?.textContent).toBe(code);
+    act(() => toggle.click());
+    expect(host.querySelector("pre code")).toBeNull();
   });
 
   it("draws the same text once, however often its surface renders", () => {

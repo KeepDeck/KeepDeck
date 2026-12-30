@@ -247,7 +247,9 @@ describe("runner and permission boundaries", () => {
           ]);
           continue;
         }
-        const expectedRunner = macJobs.has(name + ":" + id) ? "macos-26" : "ubuntu-24.04";
+        const windowsStderr = name === "git-stderr-windows.yml" && id === "inherited-stderr";
+        const expectedRunner = windowsStderr ? "windows-2025"
+          : macJobs.has(name + ":" + id) ? "macos-26" : "ubuntu-24.04";
         expect(job["runs-on"], name + ":" + id).toBe(expectedRunner);
         expect(job["timeout-minutes"]).toBeGreaterThan(0);
         expect(job["timeout-minutes"]).toBeLessThan(360);
@@ -275,6 +277,7 @@ describe("runner and permission boundaries", () => {
     expect(setup.map((s) => s.run)).toContain("pnpm install --frozen-lockfile");
     for (const job of [...requiredJobs, mac, build]) uses(stepsOf(job), "./.github/actions/setup");
     expect(text(at(manifest, "scripts", "build"), "local build")).toMatch(/pnpm lint && pnpm typecheck && pnpm build:web/);
+    expect(at(manifest, "scripts", "build:web")).toMatch(/node scripts\/check-builtin-tools\.mjs && .*vite build/);
     expect(at(manifest, "scripts", "build:web")).toMatch(/vite build && pnpm build:plugins && .*check-plugin-bundles/);
   });
 });

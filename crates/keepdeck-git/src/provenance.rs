@@ -70,10 +70,8 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use crate::cmd::run_git;
 use crate::error::GitError;
-use crate::repo;
-use crate::{head, worktree};
+use crate::{guard, head, log, repo, worktree};
 
 /// One reflog entry: its unix timestamp, the commit its NEW side points to,
 /// and its message ("" for a worktree's birth entry, which git writes without
@@ -192,37 +190,11 @@ fn is_created_here(
 /// a reflog answers an EMPTY log rather than an error — everywhere in this
 /// module, "no reflog" is an answer ("no evidence"), never a failure.
 fn reflog(dir: &Path, reference: &str) -> Result<Vec<ReflogEntry>, GitError> {
-    match run_git(
-        dir,
-        [
-            "--no-optional-locks",
-            "log",
-            "-g",
-            "--date=unix",
-            REFLOG_FORMAT,
-            reference,
-            "--",
-        ],
-    ) {
+    match log::records(dir, &["-g", "--date=unix", REFLOG_FORMAT], reference) {
         Ok(out) => Ok(parse_reflog(&out)),
         Err(GitError::Command { .. }) => Ok(Vec::new()),
         Err(other) => Err(other),
     }
-}
-
-/// When a branch was created AND at which commit — the pair, because both are
-/// load-bearing: `is_created_here` demands the birth entry agree on the second
-/// and on the sha, and dropping either half widens what may be deleted. Read
-/// from its reflog's oldest entry,
-/// counted only when that entry is a creation record with a trusted source
-/// ([`trusted_creation`]; an expired reflog whose tail was cut is no evidence
-/// either). `None` when the reflog is gone entirely; every case collapses to
-/// "cannot attribute" — an answer, not an error.
-fn creation_stamp(repo_path: &Path, branch: &str) -> Result<Option<(u64, String)>, GitError> {
-    Ok(reflog(repo_path, branch)?
-        .last()
-        .filter(|e| trusted_creation(&e.message))
-        .map(|e| (e.ts, e.new_sha.clone())))
 }
 
 /// What a worktree's HEAD can testify to: its reflog, plus the branch to fall
@@ -288,7 +260,7 @@ fn admin_evidence(
     // reading the admin HEAD file: under the reftable backend that file is a
     // `refs/heads/.invalid` stub, while the ref answers correctly on every
     // backend. Non-zero (detached, corrupt) is an answer: no fallback branch.
-    let fallback = match run_git(repo_path, ["symbolic-ref", "--short", &head_ref]) {
+    let fallback = match guard::text(repo_path, &["symbolic-ref", "--short", &head_ref]) {
         Ok(out) => Some(out.trim().to_string()).filter(|s| !s.is_empty()),
         Err(GitError::Command { .. }) => None,
         Err(other) => return Err(other),
@@ -303,6 +275,60 @@ fn admin_evidence(
 /// externally (the admin record carries the evidence until a prune) — but
 /// always BEFORE `git worktree remove`/`prune`, which destroy that record.
 pub fn created_branches(repo_path: &Path, worktree: &Path) -> Result<Vec<String>, GitError> {
+    created(repo_path, worktree, |_| Some(()), |name, _, _| name)
+}
+
+#[cfg(unix)]
+fn token(oid: &str, identity: &str) -> String {
+    format!("{oid}:{identity}")
+}
+
+/// Stamp the actual repository and branch log, not the checkout being
+/// removed. Its private directory will no longer exist at replay time.
+#[cfg(unix)]
+fn identity(checkout: &crate::checkout::Checkout, name: &str) -> Option<String> {
+    use keepdeck_fs::beneath::{open_dir, stat_beneath, stat_of, Kind};
+
+    let common = open_dir(&checkout.layout().common).ok()?;
+    let repo = stat_of(&common).ok()?;
+    let path = format!("logs/refs/heads/{name}");
+    let log = stat_beneath(&common, Path::new(&path)).ok()?;
+    (log.kind == Kind::File).then(|| format!(
+        "{}:{}:{}:{}:{}:{}:{}:{}:{}",
+        repo.dev, repo.ino, log.dev, log.ino, log.len,
+        log.changed.0, log.changed.1, log.modified.0, log.modified.1,
+    ))
+}
+
+/// Opaque to the cleanup journal. Git compares the original tip under its
+/// ref lock and the caller also verifies the same incarnation of the log.
+#[cfg(unix)]
+pub fn observation(checkout: &crate::checkout::Checkout, name: &str, oid: &str) -> Option<String> {
+    identity(checkout, name).map(|id| token(oid, &id))
+}
+
+#[cfg(unix)]
+pub fn created_branch_observations(
+    repo_path: &Path,
+    worktree: &Path,
+) -> Result<Vec<(String, String)>, GitError> {
+    let checkout = crate::checkout::Checkout::open(repo_path)?;
+    let births = created(
+        checkout.selected(),
+        worktree,
+        |name| identity(&checkout, name),
+        |name, oid, id| (name, token(oid, &id)),
+    )?;
+    checkout.verify()?;
+    Ok(births)
+}
+
+fn created<T: PartialEq, U>(
+    repo_path: &Path,
+    worktree: &Path,
+    identity: impl Fn(&str) -> Option<T>,
+    capture: impl Fn(String, &str, T) -> U,
+) -> Result<Vec<U>, GitError> {
     let Some((head_log, fallback)) = head_evidence(repo_path, worktree)? else {
         return Ok(Vec::new());
     };
@@ -325,11 +351,19 @@ pub fn created_branches(repo_path: &Path, worktree: &Path) -> Result<Vec<String>
         if !wanted.contains(branch.as_str()) {
             continue;
         }
-        let Some((ts, sha)) = creation_stamp(repo_path, &branch)? else {
+        let Some(before) = identity(&branch) else {
             continue;
         };
-        if is_created_here(&head_log, initial, &branch, (ts, &sha)) {
-            created.push(branch);
+        let log = reflog(repo_path, &format!("refs/heads/{branch}"))?;
+        let (Some(tip), Some(birth)) = (log.first(), log.last()) else {
+            continue;
+        };
+        if trusted_creation(&birth.message)
+            && is_created_here(&head_log, initial, &branch, (birth.ts, &birth.new_sha))
+            && head::is_commit_sha(&tip.new_sha)
+            && identity(&branch).as_ref() == Some(&before)
+        {
+            created.push(capture(branch, &tip.new_sha, before));
         }
     }
     Ok(created)

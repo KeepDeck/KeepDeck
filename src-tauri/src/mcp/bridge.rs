@@ -1,7 +1,8 @@
 //! The socket→webview bridge: MCP requests cross into the webview, where the
 //! command registry lives, and the reply crosses back.
 //!
-//! Why the round-trip: the registry — the deck's single point of command
+//! Reserved native tools take a separate admission-only path in `native`.
+//! For ordinary tools the registry — the deck's single point of command
 //! execution — is TypeScript in the webview. Executing in Rust would mean a
 //! second command surface; forwarding keeps one executor, one validation,
 //! one journal. Each socket line becomes one `deck://mcp/request` event; the
@@ -10,11 +11,15 @@
 //! answer (closed, reloading, wedged) turns into a bounded JSON-RPC error
 //! instead of a hang.
 
+mod catalog;
+mod native;
+mod panel;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
@@ -22,6 +27,8 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 use crate::mcp::connections::Library;
 use crate::mcp::server::{LineHandler, Reply};
 use crate::session_machine::SessionMachine;
+use keepdeck_lifecycle_api::SessionId;
+use keepdeck_mcp_connections::{echoable_id, BridgeRequest, ProtectedTools, RequestError};
 use keepdeck_pty_sessions::domain::sessions::{CallerRefusal, Door, Named, Secret};
 
 /// Mirrored by `MCP_REQUEST_EVENT` in src/ipc/mcpBridge.ts.
@@ -48,6 +55,11 @@ struct McpRequest {
     /// for this very line ([`SessionMachine::caller`]). A caller that is no
     /// pane's never gets here.
     pane: String,
+    /// Taken from this line's admission, never resolved again by pane id.
+    session: Option<SessionId>,
+    via_service: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    challenge: Option<String>,
 }
 
 /// The JSON-RPC error code of a refused caller: one of the server's own
@@ -106,11 +118,18 @@ fn log_refusal(peer: Option<u32>, refusal: CallerRefusal) {
     }
 }
 
+struct Pending {
+    request: BridgeRequest,
+    sender: SyncSender<String>,
+}
+
 /// Managed state: replies in flight, keyed by correlation id.
 pub struct McpBridge {
     pub(crate) connections: super::connections::Connections,
     next: AtomicU64,
-    pending: Mutex<HashMap<u64, SyncSender<String>>>,
+    pub(crate) native: native::Native,
+    protected: ProtectedTools,
+    pending: Mutex<HashMap<u64, Pending>>,
 }
 
 impl Default for McpBridge {
@@ -118,6 +137,8 @@ impl Default for McpBridge {
         Self {
             connections: super::connections::Connections::new(env!("CARGO_PKG_VERSION")),
             next: AtomicU64::default(),
+            native: native::Native::default(),
+            protected: ProtectedTools::default(),
             pending: Mutex::default(),
         }
     }
@@ -132,27 +153,44 @@ impl McpBridge {
 
     /// Park a fresh request slot; the returned receiver rendezvouses with
     /// [`resolve`](Self::resolve).
-    fn begin(&self) -> (u64, Receiver<String>) {
+    fn begin(&self, frame: &McpRequest, deadline: Instant) -> Result<(u64, Receiver<String>), RequestError> {
+        let request = BridgeRequest::begin(
+            &self.protected,
+            &frame.line,
+            &frame.pane,
+            frame.session.map(|session| session.0),
+            frame.via_service,
+            deadline,
+        )?;
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         self.pending
             .lock()
             .expect("mcp bridge poisoned")
-            .insert(id, tx);
-        (id, rx)
+            .insert(id, Pending { request, sender: tx });
+        Ok((id, rx))
     }
 
-    /// Deliver the webview's reply. False when the slot is gone — the
-    /// request already timed out and answered its client, so a late reply
-    /// is dropped rather than delivered twice.
+    /// Hand off only after successful emission. Never hold the table lock
+    /// while calling an owner, even one that completes synchronously.
+    fn notify_owner(&self, id: u64) {
+        let notify = self.pending.lock().expect("mcp bridge poisoned")
+            .get_mut(&id).and_then(|pending| pending.request.take_owner(id));
+        if let Some(notify) = notify {
+            notify();
+        }
+    }
+
+    /// Consume the slot before checking access. A refusal, like a timeout,
+    /// leaves no slot for a subsequent reply to reuse.
     pub(crate) fn resolve(&self, id: u64, reply: String) -> bool {
-        let sender = self
+        let pending = self
             .pending
             .lock()
             .expect("mcp bridge poisoned")
             .remove(&id);
-        match sender {
-            Some(tx) => tx.send(reply).is_ok(),
+        match pending {
+            Some(Pending { request, sender }) => request.finish(|| sender.try_send(reply).is_ok()),
             None => false,
         }
     }
@@ -170,6 +208,23 @@ impl McpBridge {
 /// rejects.
 fn error_reply(request_line: &str, code: i64, message: &str) -> String {
     error_line(request_line, serde_json::json!({ "code": code, "message": message }))
+}
+
+/// Reserved routes never reach Request::begin. Apply its id check before
+/// resolving a native call or requesting a decision from the page.
+fn native_id(line: &str, message: &serde_json::Value) -> Result<serde_json::Value, Reply> {
+    let id = message.get("id").ok_or(Reply::Nothing)?;
+    echoable_id(id.clone())
+        .ok_or_else(|| Reply::Line(request_failure(line, RequestError::InvalidRequest)))
+}
+
+fn request_failure(line: &str, error: RequestError) -> String {
+    match error {
+        RequestError::Parse => error_reply(line, -32700, "Invalid JSON"),
+        RequestError::InvalidRequest => error_reply(line, -32600, "Invalid request"),
+        RequestError::InvalidParams => error_reply(line, -32602, "tools/call names no tool"),
+        RequestError::Denied => error_reply(line, CALLER_REFUSED, "resource access denied"),
+    }
 }
 
 /// A JSON-RPC error reply carrying `error` whole, under the request's id as
@@ -197,39 +252,6 @@ fn is_notification(line: &str) -> bool {
     match serde_json::from_str::<serde_json::Value>(line) {
         Ok(serde_json::Value::Object(map)) => !map.contains_key("id"),
         _ => false,
-    }
-}
-
-/// The one id rule both sides apply: a string, or an INTEGER-VALUED number
-/// within ±(2^53−1) — the range every JSON parser preserves exactly —
-/// emitted as an integer. The value test, not the token class: serde keeps
-/// `1e2` as a float where JSON.parse yields the integer 100, so filtering
-/// on serde's integer types alone made the two sides answer the same
-/// request with different ids (round-2 finding).
-///
-/// Integer tokens are read as integers and never routed through f64 —
-/// exactness there must not depend on a float parser. Float-syntax tokens
-/// have no other route, which is why this crate enables serde_json's
-/// `float_roundtrip` (see Cargo.toml): without it that parser is not
-/// correctly rounded, and ids like `9007199254740991.0` land one ULP away
-/// from what JSON.parse produces.
-fn echoable_id(id: serde_json::Value) -> Option<serde_json::Value> {
-    const SAFE_MAX: i64 = 9_007_199_254_740_991;
-    let echo = |value: i64| serde_json::Value::from(value);
-    match id {
-        serde_json::Value::String(_) => Some(id),
-        serde_json::Value::Number(ref n) => {
-            if let Some(value) = n.as_i64() {
-                return (-SAFE_MAX..=SAFE_MAX).contains(&value).then(|| echo(value));
-            }
-            if let Some(value) = n.as_u64() {
-                return (value <= SAFE_MAX as u64).then(|| echo(value as i64));
-            }
-            n.as_f64()
-                .filter(|f| f.fract() == 0.0 && f.abs() <= SAFE_MAX as f64)
-                .map(|f| echo(f as i64))
-        }
-        _ => None,
     }
 }
 
@@ -275,16 +297,18 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
         let app = app.clone();
         let mut client: Option<Secret> = None;
         let mut library = None;
+        let mut discovery = catalog::Discovery::default();
         let mut refused: HashSet<CallerRefusal> = HashSet::new();
         Box::new(move |line: &str| {
         if let Some((token, server)) = client_preamble(line) {
+            discovery = catalog::Discovery::default();
             library = server;
             client = Some(Secret::new(token));
             return Reply::Nothing;
         }
         let sessions = app.state::<SessionMachine>().inner().clone();
         let caller = || tauri::async_runtime::block_on(sessions.caller(peer, client.as_ref(), Named::None, Door::Mcp))
-            .map(|(pane, _)| (pane, client.as_ref()));
+            .map(|(pane, session)| (pane, Some(session), client.as_ref()));
         let service = match &library {
             // A managed service names each server; none is served them joined.
             Some(Library::Joined) => None,
@@ -292,10 +316,10 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
             None => crate::service_client::mcp(peer, client.as_ref(), None, line),
         };
         let caller = || {
-            service.as_ref().map_or_else(caller, |(pane, token)| Ok((*pane, Some(token))))
+            service.as_ref().map_or_else(caller, |grant| Ok((grant.pane, grant.session, Some(&grant.library))))
         };
-        let (pane, authorized) = match caller() {
-            Ok((pane, token)) => (pane.to_string(), token),
+        let (pane, session, authorized) = match caller() {
+            Ok((pane, session, token)) => (pane.to_string(), session, token),
             Err(refusal) => {
                 if refused.insert(refusal) {
                     log_refusal(peer, refusal);
@@ -311,23 +335,37 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
             }));
         }
         let bridge = app.state::<McpBridge>();
+        let listing = service.as_ref().and_then(|grant| {
+            discovery.begin(line, &grant.activation, session, bridge.native.owner.versions())
+        });
+        let mut request = McpRequest {
+            id: NOTIFICATION_ID,
+            line: line.to_string(),
+            pane,
+            session,
+            via_service: service.is_some(),
+            challenge: None,
+        };
+        let deadline = Instant::now() + REPLY_TIMEOUT;
+        if let Some(reply) = bridge.panel(&app, &request, peer, &sessions, deadline) {
+            return reply;
+        }
+        if let Some(reply) = bridge.native_reply(&mut request, deadline, Arc::default(), None, |r| {
+            app.emit_to(crate::window_frame::MAIN, MCP_REQUEST_EVENT, r).is_ok()
+        }) {
+            return reply;
+        }
         if is_notification(line) {
-            let request = McpRequest {
-                id: NOTIFICATION_ID,
-                line: line.to_string(),
-                pane,
-            };
             if let Err(e) = app.emit(MCP_REQUEST_EVENT, &request) {
                 log::warn!("mcp: emitting notification failed: {e}");
             }
             return Reply::Nothing;
         }
-        let (id, reply) = bridge.begin();
-        let request = McpRequest {
-            id,
-            line: line.to_string(),
-            pane,
+        let (id, reply) = match bridge.begin(&request, deadline) {
+            Ok(slot) => slot,
+            Err(error) => return Reply::Line(request_failure(line, error)),
         };
+        request.id = id;
         if let Err(e) = app.emit(MCP_REQUEST_EVENT, &request) {
             bridge.abandon(id);
             log::warn!("mcp: emitting request {id} failed: {e}");
@@ -337,8 +375,12 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
                 "the deck could not receive the request",
             ));
         }
-        match reply.recv_timeout(REPLY_TIMEOUT) {
-            Ok(reply) => Reply::Line(reply),
+        bridge.notify_owner(id);
+        match reply.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(reply) => discovery.reply(listing, reply),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) if Instant::now() < deadline => {
+                Reply::Line(request_failure(line, RequestError::Denied))
+            }
             Err(_) => {
                 bridge.abandon(id);
                 Reply::Line(error_reply(
@@ -492,10 +534,130 @@ mod tests {
         );
     }
 
+    fn frame(line: &str) -> McpRequest {
+        McpRequest {
+            id: NOTIFICATION_ID,
+            line: line.into(),
+            pane: "caller".into(),
+            session: Some(SessionId(4)),
+            via_service: false,
+            challenge: None,
+        }
+    }
+
+    #[test]
+    fn registration_preserves_protocol_errors_and_never_parks_bad_frames() {
+        let mut bridge = McpBridge::default();
+        for protected in [false, true] {
+            if protected {
+                bridge.protected.insert("read".into(), Box::new(|_, _, _| None));
+            }
+            for (line, id, code) in [
+                ("{", serde_json::Value::Null, -32700),
+                (r#"{"id":true,"method":"tools/call","params":{"name":"read"}}"#, serde_json::Value::Null, -32600),
+                (r#"{"id":1,"method":"tools/call"}"#, 1.into(), -32602),
+                (r#"{"id":"a","method":"tools/call","params":{"name":1}}"#, "a".into(), -32602),
+            ] {
+                let error = bridge.begin(&frame(line), Instant::now() + REPLY_TIMEOUT).unwrap_err();
+                let reply: serde_json::Value = serde_json::from_str(&request_failure(line, error)).unwrap();
+                assert_eq!(reply["id"], id);
+                assert_eq!(reply["error"]["code"], code);
+            }
+            assert!(bridge.pending.lock().unwrap().is_empty());
+        }
+    }
+
+    fn parked(bridge: &McpBridge) -> (u64, Receiver<String>) {
+        let request = frame(r#"{"id":1,"method":"tools/list"}"#);
+        bridge.begin(&request, Instant::now() + REPLY_TIMEOUT).unwrap()
+    }
+
+    #[test]
+    fn regranting_the_same_role_does_not_restore_an_earlier_request() {
+        let mut bridge = McpBridge::default();
+        let mut grant = keepdeck_mcp_connections::ResourceGrant {
+            pane: "caller".into(),
+            session: 4,
+            workspace: "workspace".into(),
+            instance: "instance".into(),
+            team: "team".into(),
+            role: "member".into(),
+            role_id: None,
+            resource: "file".into(),
+            generation: 1,
+        };
+        let owner = Arc::new(Mutex::new(Some(grant.clone())));
+        let access = owner.clone();
+        let (ready, actions) = std::sync::mpsc::channel();
+        let calls = Arc::new(AtomicU64::new(0));
+        let counter = calls.clone();
+        bridge.protected.insert("read".into(), Box::new(move |pane, service, args| {
+            let target = args["target"].as_str()?.to_owned();
+            let ready = ready.clone();
+            let counter = counter.clone();
+            (pane == "caller" && !service && target == "file").then(|| keepdeck_mcp_connections::ProtectedCall {
+                authority: access.clone(),
+                action: Box::new(move |subject| {
+                    assert_eq!(subject.resource, target);
+                    assert_eq!(subject.session, 4);
+                    counter.fetch_add(1, Ordering::Relaxed);
+                }),
+                ready: Box::new(move |id, execute| ready.send((id, execute)).unwrap()),
+            })
+        }));
+        let request = frame(r#"{"id":2,"method":"tools/call","params":{"name":"read","arguments":{"target":"file"}}}"#);
+        let begin = || bridge.begin(&request, Instant::now() + REPLY_TIMEOUT);
+        let trigger = |id| {
+            bridge.notify_owner(id);
+            let (original, execute) = actions.try_recv().unwrap();
+            assert_eq!(original, id);
+            execute
+        };
+        let (early, not_ready) = begin().unwrap();
+        let unused = trigger(early);
+        assert!(!bridge.resolve(early, "premature".into()));
+        assert!(matches!(not_ready.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected)));
+        assert!(!unused());
+        let (cancelled, _) = begin().unwrap();
+        let abandoned = trigger(cancelled);
+        bridge.abandon(cancelled);
+        assert!(!abandoned());
+
+        let (old, pending) = begin().unwrap();
+        let stale = trigger(old);
+        *owner.lock().unwrap() = None;
+        assert!(matches!(begin(), Err(RequestError::Denied)));
+        grant.generation += 1;
+        *owner.lock().unwrap() = Some(grant.clone());
+        assert!(!stale());
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        assert!(!bridge.resolve(old, "protected".into()));
+        assert!(matches!(pending.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected)));
+        assert!(!bridge.resolve(old, "retry".into()));
+
+        let (read, blocked) = begin().unwrap();
+        assert!(trigger(read)());
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        *owner.lock().unwrap() = None;
+        assert!(!bridge.resolve(read, "revoked".into()));
+        assert!(blocked.try_recv().is_err());
+
+        grant.generation += 1;
+        *owner.lock().unwrap() = Some(grant);
+        let (new, reply) = begin().unwrap();
+        assert!(trigger(new)());
+        bridge.notify_owner(new);
+        assert!(actions.try_recv().is_err());
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        assert!(bridge.resolve(new, "fresh".into()));
+        assert_eq!(reply.try_recv().unwrap(), "fresh");
+        assert!(!bridge.resolve(new, "duplicate".into()));
+    }
+
     #[test]
     fn resolve_delivers_to_the_parked_receiver() {
         let bridge = McpBridge::default();
-        let (id, rx) = bridge.begin();
+        let (id, rx) = parked(&bridge);
         assert!(bridge.resolve(id, "reply".into()));
         assert_eq!(rx.recv_timeout(Duration::from_secs(1)).unwrap(), "reply");
     }
@@ -503,8 +665,8 @@ mod tests {
     #[test]
     fn ids_are_distinct_and_never_the_notification_sentinel() {
         let bridge = McpBridge::default();
-        let (a, _rx_a) = bridge.begin();
-        let (b, _rx_b) = bridge.begin();
+        let (a, _rx_a) = parked(&bridge);
+        let (b, _rx_b) = parked(&bridge);
         assert_ne!(a, b);
         // The webview pump keys "no reply expected" on this exact value; a
         // parked request must never receive it.
@@ -515,7 +677,7 @@ mod tests {
     #[test]
     fn resolve_after_abandon_reports_the_drop() {
         let bridge = McpBridge::default();
-        let (id, rx) = bridge.begin();
+        let (id, rx) = parked(&bridge);
         bridge.abandon(id);
         assert!(!bridge.resolve(id, "late".into()));
         assert!(rx.recv_timeout(Duration::from_millis(10)).is_err());

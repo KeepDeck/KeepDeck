@@ -1,0 +1,82 @@
+/* Shared by task messages and file previews. Keep the controls in view
+   while the code scrolls, and out of a selection that spans the block. */
+.kd-md-block {
+  max-width: 100%;
+  min-width: 0;
+  margin: 0.8em 0;
+  background-color: var(--kd-hover);
+  border: 1px solid var(--kd-seam);
+  border-radius: var(--kd-radius-pop);
+}
+
+.kd-md-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3px 8px 3px 12px;
+  color: var(--kd-text-3);
+  font-family: var(--kd-font-mono);
+  font-size: var(--kd-font-small);
+  border-bottom: 1px solid var(--kd-seam);
+}
+
+.kd-md-bar span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.kd-md-copy {
+  flex: none;
+  vertical-align: middle;
+}
+
+.kd-md-block > pre,
+pre.kd-md-preview {
+  margin: 0;
+  padding: 10px 12px;
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: pre;
+  line-height: 1.5;
+}
+
+.kd-md-block pre code {
+  display: block;
+  background: none;
+  padding: 0;
+  white-space: pre;
+}
+
+.kd-md-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.kd-md-language {
+  width: 10ch;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 1px solid var(--kd-seam);
+  border-radius: var(--kd-radius-control);
+  background-color: var(--kd-hover);
+  color: var(--kd-text);
+  font: inherit;
+  font-size: var(--kd-font-small);
+}
+
+.kd-md-language[aria-invalid="true"] {
+  border-color: var(--kd-warn);
+}
+
+.kd-md-rendered {
+  max-height: min(20vh, 160px);
+  overflow: auto;
+  overflow-wrap: break-word;
+  padding: 8px;
+  border: 1px solid var(--kd-seam);
+  border-radius: var(--kd-radius-control);
+  font-size: var(--kd-font-normal);
+}

@@ -1,6 +1,5 @@
 import type { ArgSpec, CommandArgs, RawArgs } from "./args";
-import { checkedArgs, validateArgs } from "./args";
-import { errorMessage, isCommandId, type CommandError, type CommandInfo, type CommandResult } from "@keepdeck/plugin-api";
+import type { CommandError, CommandInfo, CommandResult } from "@keepdeck/plugin-api";
 
 /**
  * The command registry — the deck's single point of command execution.
@@ -37,36 +36,34 @@ export interface CommandSpec {
  * invoker — a plugin, the MCP projection — reads them by. */
 export type { CommandError, CommandInfo, CommandResult };
 
-/** Who asked. Journaled with every call — the voice history reads it, and
- * an audit trail needs it verbatim. A `plugin` asks on the person's
- * gesture, within what its manifest was consented to; an `external` caller
- * is an agent in a pane. The `external` arm arrived WITH its transport, as
- * its removal note asked: the MCP socket mints it, and nothing else may
- * (`client` is that transport's name). Its door admits a caller per
- * request, by the pane it runs in. There is no third: what the app does by
- * itself it does without a command. */
+/** The host supplies the identity for each call. A plugin acts on the
+ * person's gesture. Only the MCP socket admits an external caller. */
 export type CommandSource =
   | { kind: "plugin"; pluginId: string }
   | {
       kind: "external";
       /** The transport that minted the call. */
       client: string;
+      /** Admitted PTY for session-bound mail. Never copied to the journal. */
+      session?: number;
       /** The pane whose agent is calling. Always there: the socket door
        * refuses a caller that is no live pane's before anything runs
-       * (src-tauri/src/mcp/bridge.rs). `label` snapshots how the pane read at
-       * call time, so the journal stays readable after it is renamed or
-       * closed. */
+       * (src-tauri/src/mcp/bridge.rs). Handlers may use the current label.
+       * The journal keeps stable IDs only. */
       pane: { id: string; workspaceId: string; label: string };
     };
 
 export interface JournalEntry {
   seq: number;
   at: number;
-  source: CommandSource;
-  commandId: string;
-  args: RawArgs;
+  source:
+    | { kind: "plugin"; pluginId: string }
+    | { kind: "external"; client: string; pane: { id: string; workspaceId: string } };
+  /** Only a registered identity is safe to retain. The request, its
+   * arguments and diagnostic text can contain private code or credentials. */
+  commandId: string | null;
   outcome: "ok" | "error";
-  error?: CommandError;
+  errorCode?: CommandError["code"];
 }
 
 export interface CommandRegistry {
@@ -85,128 +82,4 @@ export interface CommandRegistry {
   journal(): readonly JournalEntry[];
   /** Fires after every execute with its journal entry. */
   onDidExecute(cb: (entry: JournalEntry) => void): () => void;
-}
-
-const JOURNAL_CAP = 200;
-
-export function createCommandRegistry(
-  opts: {
-    now?: () => number;
-    journalCap?: number;
-    /** Where a throwing `onDidExecute` listener is reported (the composition
-     * root passes the app log). The registry never lets one alter a command's
-     * outcome, so without a reporter the throw would be silent. */
-    onListenerError?: (error: unknown) => void;
-  } = {},
-): CommandRegistry {
-  const now = opts.now ?? Date.now;
-  const cap = opts.journalCap ?? JOURNAL_CAP;
-  const onListenerError = opts.onListenerError ?? (() => {});
-  const commands = new Map<string, CommandSpec>();
-  const journal: JournalEntry[] = [];
-  const listeners = new Set<(entry: JournalEntry) => void>();
-  let seq = 0;
-
-  function record(
-    source: CommandSource,
-    commandId: string,
-    args: RawArgs,
-    error?: CommandError,
-  ): void {
-    const entry: JournalEntry = {
-      seq: ++seq,
-      at: now(),
-      source,
-      commandId,
-      args,
-      outcome: error ? "error" : "ok",
-      ...(error ? { error } : {}),
-    };
-    journal.push(entry);
-    if (journal.length > cap) journal.splice(0, journal.length - cap);
-    // A listener observes an outcome that has already happened — its throw
-    // must not alter it. Unguarded, a throw on the success path would land in
-    // `execute`'s catch, re-record the finished command as `error` and flip
-    // the return to `{ok:false}`; on the refusal paths (which record outside
-    // the try) it would reject the promise, breaking the "returns a result"
-    // contract. Per-listener, so one broken subscriber doesn't starve the
-    // rest.
-    for (const cb of [...listeners]) {
-      try {
-        cb(entry);
-      } catch (error) {
-        try {
-          onListenerError(error);
-        } catch {
-          // A reporter that throws reports nothing — but it must not re-open
-          // the very hole this guard closes.
-        }
-      }
-    }
-  }
-
-  return {
-    register(spec) {
-      if (!isCommandId(spec.id))
-        throw new Error(`invalid command id "${spec.id}"`);
-      if (commands.has(spec.id))
-        throw new Error(`command "${spec.id}" is already registered`);
-      commands.set(spec.id, spec);
-      return () => {
-        // Only the surviving registration may unregister; a disposed early
-        // copy must not tear down a later legitimate one.
-        if (commands.get(spec.id) === spec) commands.delete(spec.id);
-      };
-    },
-
-    has: (id) => commands.has(id),
-
-    list: () =>
-      [...commands.values()].map((s) => ({
-        id: s.id,
-        title: s.title,
-        args: s.args,
-        ...(s.plugin !== undefined && { plugin: s.plugin }),
-      })),
-
-    async execute(id, args, source) {
-      const spec = commands.get(id);
-      if (!spec) {
-        const error: CommandError = {
-          code: "unknown-command",
-          message: `no command "${id}"`,
-        };
-        record(source, id, args, error);
-        return { ok: false, error };
-      }
-      const problems = validateArgs(spec.args, args);
-      if (problems.length > 0) {
-        const error: CommandError = {
-          code: "invalid-args",
-          message: problems.join("; "),
-        };
-        record(source, id, args, error);
-        return { ok: false, error };
-      }
-      try {
-        const value = (await spec.run(checkedArgs(args), source)) ?? null;
-        record(source, id, args);
-        return { ok: true, value };
-      } catch (e) {
-        const error: CommandError = {
-          code: "failed",
-          message: errorMessage(e),
-        };
-        record(source, id, args, error);
-        return { ok: false, error };
-      }
-    },
-
-    journal: () => journal,
-
-    onDidExecute(cb) {
-      listeners.add(cb);
-      return () => listeners.delete(cb);
-    },
-  };
 }

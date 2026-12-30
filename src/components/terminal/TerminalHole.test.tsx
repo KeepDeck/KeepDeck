@@ -150,6 +150,18 @@ describe("TerminalHole", () => {
     expect(said).toEqual(["hole 7"]);
   });
 
+  it("keeps a newer reference hint when the earlier path rejects", async () => {
+    const { surface, calls } = recordingSurface();
+    render(surface, 7, "/wt");
+    let fail!: (reason: Error) => void;
+    systemOpen.mockImplementationOnce(() => new Promise<void>((_, reject) => { fail = reject; }));
+    const at = { x: 1, y: 2 };
+    await act(async () => calls[0].open({ kind: "path", target: "~/old" }, at));
+    act(() => calls[0].open({ kind: "reference", target: "task-99" }, at));
+    await act(async () => fail(new Error("gone")));
+    expect(host.querySelector(".terminal-hole > .pane-hint")?.textContent).toBe("task-99 is nowhere");
+  });
+
   const LOST = "Oldest history dropped to free space";
   const REFUSED = "Couldn't copy — text too large";
   const UNREACHED = "Couldn't load that part of history";

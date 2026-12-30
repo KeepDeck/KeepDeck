@@ -1,0 +1,488 @@
+//! Public inputs identify a visible span, never a stored anchor or actor.
+//! Resolve spans against the same snapshot used to authorize the operation.
+use super::{anchor::Position, wire::GitName};
+use keepdeck_discussions_api::{
+    anchor::{Anchor, Side},
+    *,
+};
+use serde::{Deserialize, Serialize};
+use std::ops::Range;
+
+#[derive(Deserialize, Serialize, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+pub enum Pane {
+    Before,
+    After,
+}
+
+impl From<Pane> for Side {
+    fn from(side: Pane) -> Side {
+        match side {
+            Pane::Before => Side::Before,
+            Pane::After => Side::After,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum Action {
+    List {
+        before: Option<u32>,
+    },
+    Reviews {
+        before: Option<u32>,
+    },
+    Review {
+        review_uid: String,
+        page: ReviewPage,
+    },
+    Create {
+        review: Option<ReviewRound>,
+        side: Pane,
+        first: u32,
+        end: u32,
+        body: String,
+        key: String,
+    },
+    Edit {
+        message: Message,
+        expected_version: u32,
+        body: String,
+        key: String,
+    },
+    ReplyDraft {
+        current: ReviewRound,
+        thread_id: String,
+        body: String,
+        key: String,
+    },
+    Assign {
+        current: ReviewRound,
+        expected_epoch: Option<String>,
+        assignment_uuid: Option<String>,
+    },
+    Present {
+        current: ReviewRound,
+        assignment_epoch: Option<String>,
+        key: String,
+    },
+    Transition {
+        current: ReviewRound,
+        assignment_epoch: Option<String>,
+        thread_id: String,
+        expected_version: u32,
+        action: ThreadAction,
+        key: String,
+    },
+    Publish {
+        review_uid: String,
+        round: u32,
+        selected: Vec<Revision>,
+        recipients: Vec<Author>,
+        key: String,
+    },
+    Deliveries {
+        publication_id: String,
+    },
+}
+
+/// Convert the caller's command before any I/O. Only the quotation itself
+/// needs the original, verified snapshot. The transport can inspect the
+/// command's credentials even if that file is no longer available.
+pub struct ReviewRequest {
+    request: Request,
+    span: Option<(Side, Range<u32>)>,
+}
+
+impl ReviewRequest {
+    pub fn operation(&self) -> &Request {
+        &self.request
+    }
+
+    pub(crate) fn resolve(
+        mut self,
+        expected: Option<&str>,
+        snapshot: &str,
+        capture: impl FnOnce(Side, Range<u32>) -> Result<Anchor, Failure>,
+    ) -> Result<Request, Failure> {
+        if !match expected {
+            Some(id) => id == snapshot,
+            None => matches!(
+                self.request,
+                Request::List { before: None } | Request::Reviews { .. }
+            ),
+        } {
+            return Err(Failure::Conflict);
+        }
+        if let Request::Create { anchor, .. } = &mut self.request {
+            let (side, lines) = self.span.ok_or(Failure::Invalid)?;
+            *anchor = Some(capture(side, lines)?);
+        }
+        Ok(self.request)
+    }
+}
+
+impl Action {
+    /// Public checkout management exposes the catalog and round metadata.
+    /// Without a verified file the user may revoke, never grant or publish.
+    pub fn for_checkout(self) -> Result<Request, Failure> {
+        match self.prepare().request {
+            request @ (Request::Reviews { .. }
+            | Request::Review {
+                page: ReviewPage::Rounds { after: 0 },
+                ..
+            }
+            | Request::Assign {
+                expected_epoch: Some(_),
+                assignment_uuid: None,
+                ..
+            }) => Ok(request),
+            _ => Err(Failure::Denied),
+        }
+    }
+
+    pub fn prepare(self) -> ReviewRequest {
+        let mut span = None;
+        let request = match self {
+            Self::List { before } => Request::List { before },
+            Self::Reviews { before } => Request::Reviews { before },
+            Self::Review { review_uid, page } => Request::Review { review_uid, page },
+            Self::Create {
+                review,
+                side,
+                first,
+                end,
+                body,
+                key,
+            } => {
+                span = Some((side.into(), first..end));
+                Request::Create {
+                    review,
+                    anchor: None,
+                    body,
+                    key,
+                }
+            }
+            Self::Edit {
+                message,
+                expected_version,
+                body,
+                key,
+            } => Request::Edit {
+                message,
+                expected_version,
+                body,
+                key,
+            },
+            Self::ReplyDraft {
+                current,
+                thread_id,
+                body,
+                key,
+            } => Request::ReplyDraft {
+                current,
+                thread_id,
+                body,
+                key,
+            },
+            Self::Assign {
+                current,
+                expected_epoch,
+                assignment_uuid,
+            } => Request::Assign {
+                current,
+                expected_epoch,
+                assignment_uuid,
+            },
+            Self::Present {
+                current,
+                key,
+                assignment_epoch,
+            } => Request::Present {
+                current,
+                key,
+                assignment_epoch,
+            },
+            Self::Transition {
+                current,
+                assignment_epoch,
+                thread_id,
+                expected_version,
+                action,
+                key,
+            } => Request::Transition {
+                current,
+                assignment_epoch,
+                thread_id,
+                expected_version,
+                action,
+                key,
+            },
+            Self::Publish {
+                review_uid,
+                round,
+                selected,
+                recipients,
+                key,
+            } => Request::Publish {
+                review_uid,
+                round,
+                selected,
+                recipients,
+                key,
+            },
+            Self::Deliveries { publication_id } => Request::Deliveries { publication_id },
+        };
+        ReviewRequest { request, span }
+    }
+}
+
+#[derive(Serialize)]
+pub struct Answer {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<String>,
+    result: Output,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum Output {
+    Drafts {
+        items: Vec<Comment>,
+        before: Option<u32>,
+    },
+    Draft {
+        draft: Comment,
+    },
+    Reviews {
+        items: Vec<Summary>,
+        before: Option<u32>,
+    },
+    Assignment {
+        assignment: Assignment,
+    },
+    Review {
+        assignment: Option<Assignment>,
+        review: Summary,
+        items: Page,
+        next: Option<ReviewPage>,
+    },
+    Publication {
+        publication: Publication,
+    },
+    Decision {
+        decision: Decision,
+    },
+    Round {
+        current: ReviewRound,
+    },
+    Deliveries {
+        items: Vec<Receipt>,
+    },
+}
+
+#[derive(Serialize)]
+struct Receipt {
+    recipient: Author,
+    status: DeliveryStatus,
+}
+
+#[derive(Serialize)]
+struct Summary {
+    number: u32,
+    current: ReviewRound,
+    snapshot: String,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", content = "rows", rename_all = "camelCase")]
+enum Page {
+    Threads(Vec<Discussion>),
+    Replies(Vec<Post>),
+    Decisions(Vec<Decision>),
+    Rounds(Vec<(u32, String)>),
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Discussion {
+    root: Post,
+    status: ThreadStatus,
+    version: u32,
+    can_mark_ready: bool,
+    can_decide: bool,
+    can_reopen: bool,
+}
+
+#[derive(Serialize)]
+struct Post {
+    #[serde(rename = "publicationId", skip_serializing_if = "Option::is_none")]
+    publication_id: Option<String>,
+    author: Author,
+    revision: Comment,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Comment {
+    message: Message,
+    thread_id: String,
+    round: u32,
+    version: u32,
+    body: String,
+    anchor: Option<Span>,
+}
+
+#[derive(Serialize)]
+struct Span {
+    path: GitName,
+    side: Pane,
+    lines: Range<u32>,
+    quote: String,
+    position: Position,
+}
+
+fn git(p: Presentation) -> Result<String, Failure> {
+    match p {
+        Presentation::Git { snapshot } => Ok(snapshot),
+        _ => Err(Failure::Unavailable),
+    }
+}
+
+impl Answer {
+    pub fn for_checkout(reply: Reply) -> Result<Self, Failure> {
+        if !matches!(
+            &reply,
+            Reply::Reviews { .. }
+                | Reply::Review(Review {
+                    items: ReviewItems::Rounds(_),
+                    ..
+                })
+                | Reply::Assignment(Assignment {
+                    assignment_uuid: None,
+                    ..
+                })
+        ) {
+            return Err(Failure::Invalid);
+        }
+        Self::project(None, reply, &Author::User, |_, _| Position::Unavailable)
+    }
+
+    pub(crate) fn project(
+        snapshot: Option<String>,
+        reply: Reply,
+        reader: &Author,
+        locate: impl Fn(&Anchor, Side) -> Position,
+    ) -> Result<Self, Failure> {
+        let comment = |d: Draft| -> Result<Comment, Failure> {
+            let anchor = match d.anchor.as_ref() {
+                None => None,
+                Some(original @ Anchor::GitV1(a)) => {
+                    let (side, file) = match a.side {
+                        Side::Before => (Pane::Before, a.before.as_ref()),
+                        Side::After => (Pane::After, a.after.as_ref()),
+                    };
+                    let path = file.ok_or(Failure::Unavailable)?.path.clone().into();
+                    Some(Span {
+                        path,
+                        side,
+                        lines: a.lines.clone(),
+                        quote: a.excerpt.quote.clone(),
+                        position: locate(original, a.side),
+                    })
+                }
+                Some(_) => return Err(Failure::Unavailable),
+            };
+            Ok(Comment {
+                message: d.message,
+                thread_id: d.thread_id,
+                round: d.round,
+                version: d.version,
+                body: d.body,
+                anchor,
+            })
+        };
+        let post = |p: PublishedMessage| -> Result<Post, Failure> {
+            Ok(Post {
+                publication_id: (&p.author == reader).then_some(p.publication_id),
+                author: p.author,
+                revision: comment(p.revision)?,
+            })
+        };
+        let result = match reply {
+            Reply::Draft(d) => Output::Draft { draft: comment(d)? },
+            Reply::Drafts { items, before } => Output::Drafts {
+                items: items.into_iter().map(comment).collect::<Result<_, _>>()?,
+                before,
+            },
+            Reply::Reviews { items, before } => Output::Reviews {
+                items: items
+                    .into_iter()
+                    .map(|r| {
+                        Ok(Summary {
+                            number: r.number,
+                            current: r.current,
+                            snapshot: git(r.presentation)?,
+                        })
+                    })
+                    .collect::<Result<_, Failure>>()?,
+                before,
+            },
+            Reply::Assignment(assignment) => Output::Assignment { assignment },
+            Reply::Review(r) => Output::Review {
+                assignment: r.assignment,
+                review: Summary {
+                    number: r.number,
+                    current: r.current,
+                    snapshot: git(r.presentation)?,
+                },
+                next: r.next,
+                items: match r.items {
+                    ReviewItems::Threads(rows) => Page::Threads(
+                        rows.into_iter()
+                            .map(|t| {
+                                Ok(Discussion {
+                                    root: post(t.root)?,
+                                    status: t.status,
+                                    version: t.version,
+                                    can_mark_ready: t.can_mark_ready,
+                                    can_decide: t.can_decide,
+                                    can_reopen: t.can_reopen,
+                                })
+                            })
+                            .collect::<Result<_, Failure>>()?,
+                    ),
+                    ReviewItems::Replies(rows) => {
+                        Page::Replies(rows.into_iter().map(post).collect::<Result<_, _>>()?)
+                    }
+                    ReviewItems::Decisions(rows) => Page::Decisions(rows),
+                    ReviewItems::Rounds(rows) => Page::Rounds(
+                        rows.into_iter()
+                            .map(|(n, p)| Ok((n, git(p)?)))
+                            .collect::<Result<_, Failure>>()?,
+                    ),
+                },
+            },
+            Reply::Publication(publication) => Output::Publication { publication },
+            Reply::Decision(decision) => Output::Decision { decision },
+            Reply::Round(current) => Output::Round { current },
+            Reply::Deliveries(rows) => Output::Deliveries {
+                items: rows
+                    .into_iter()
+                    .map(|d| Receipt {
+                        recipient: d.recipient,
+                        status: d.status,
+                    })
+                    .collect(),
+            },
+            _ => return Err(Failure::Invalid),
+        };
+        Ok(Self { snapshot, result })
+    }
+}

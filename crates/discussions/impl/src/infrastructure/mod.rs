@@ -1,0 +1,342 @@
+use crate::domain::{update, Authority, Effect, Event, State, Subject};
+use keepdeck_discussions_api::{Failure, Operation, Reply};
+use keepdeck_fsm_runtime::step;
+use rusqlite::{Connection, TransactionBehavior};
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard, TryLockError};
+use std::time::Duration;
+use uuid::Uuid;
+
+mod notices;
+mod rows;
+mod storage;
+
+pub struct Store<A> {
+    db: Mutex<Connection>,
+    authority: A,
+    profile: String,
+}
+
+struct Held<'a, A: Authority + 'a> {
+    db: MutexGuard<'a, Connection>,
+    subject: Subject,
+    guard: A::Guard<'a>,
+}
+
+fn uuid() -> String {
+    Uuid::new_v4().to_string()
+}
+
+fn valid_uuid(value: &str) -> bool {
+    Uuid::parse_str(value).is_ok_and(|id| {
+        id.get_version_num() == 4
+            && id.get_variant() == uuid::Variant::RFC4122
+            && id.to_string() == value
+    })
+}
+
+fn unavailable<T>(_: T) -> Failure {
+    Failure::Unavailable
+}
+
+impl<A: Authority> Store<A> {
+    /// Open under exclusive ownership of the KeepDeck home. The profile is
+    /// minted only with the first schema, never to repair missing identity.
+    pub fn open(path: &Path, authority: A) -> Result<Self, Failure> {
+        let mut db = Connection::open(path).map_err(unavailable)?;
+        db.pragma_update(None, "foreign_keys", true)
+            .map_err(unavailable)?;
+        // A second writer must not make us wait while holding the grant.
+        db.busy_timeout(Duration::ZERO).map_err(unavailable)?;
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(unavailable)?;
+        let version = tx
+            .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+            .map_err(unavailable)?;
+        match version {
+            0 => {
+                tx.execute_batch(include_str!("schema.sql"))
+                    .map_err(unavailable)?;
+                tx.execute("INSERT INTO profile VALUES (1, ?1)", [uuid()])
+                    .map_err(unavailable)?;
+            }
+            1..=12 => {}
+            _ => return Err(Failure::Unavailable),
+        }
+        if version < 2 {
+            tx.execute_batch(include_str!("anchors.sql"))
+                .map_err(unavailable)?;
+        }
+        if version < 3 {
+            tx.execute_batch(include_str!("publications.sql"))
+                .map_err(unavailable)?;
+        }
+        if version < 4 {
+            tx.execute_batch(include_str!("notices.sql"))
+                .map_err(unavailable)?;
+        }
+        if version < 6 {
+            tx.execute_batch(include_str!("rounds.sql"))
+                .map_err(unavailable)?;
+        }
+        if version < 7 {
+            tx.execute_batch(include_str!("decisions.sql"))
+                .map_err(unavailable)?;
+        }
+        if version < 8 {
+            tx.execute_batch(include_str!("history.sql"))
+                .map_err(unavailable)?;
+        }
+        if version < 9 {
+            tx.execute_batch(include_str!("assignments.sql"))
+                .map_err(unavailable)?;
+        }
+        if version < 10 {
+            tx.execute_batch(include_str!("thread_tasks.sql"))
+                .map_err(unavailable)?;
+        }
+        if version < 11 {
+            tx.execute_batch(include_str!("drafts.sql"))
+                .map_err(unavailable)?;
+        }
+        if version < 12 {
+            rows::index_drafts(&tx).map_err(unavailable)?;
+        }
+        storage::install(&tx, version < 5).map_err(unavailable)?;
+        if version < 12 {
+            tx.pragma_update(None, "user_version", 12)
+                .map_err(unavailable)?;
+        }
+        let profile: String = tx
+            .query_row("SELECT uuid FROM profile WHERE singleton = 1", [], |row| {
+                row.get(0)
+            })
+            .map_err(unavailable)?;
+        if !valid_uuid(&profile) {
+            return Err(Failure::Unavailable);
+        }
+        tx.commit().map_err(unavailable)?;
+        Ok(Self {
+            db: Mutex::new(db),
+            authority,
+            profile,
+        })
+    }
+
+    /// Recheck an agent response encoded outside execute. Keep the assignment
+    /// stable through the nonblocking send, which pins the original session.
+    pub fn with_current_assignment(
+        &self,
+        resource: &keepdeck_discussions_api::Resource,
+        review_uid: &str,
+        assignment_uuid: &str,
+        epoch: &str,
+        send: impl FnOnce() -> bool,
+    ) -> bool {
+        let subject = Subject::Agent {
+            assignment_uuid: assignment_uuid.into(),
+        };
+        self.db.lock().is_ok_and(|db| {
+            rows::assignment(&db, resource, review_uid)
+                .is_ok_and(|assignment| subject.may_use(assignment.as_ref(), Some(epoch)))
+                && send()
+        })
+    }
+
+    fn check_assignment(
+        &self,
+        db: &Connection,
+        grant: &A::Grant,
+        operation: &Operation,
+        subject: &Subject,
+        guard: &A::Guard<'_>,
+    ) -> Result<(), Failure> {
+        let Operation::Draft { target, request } = operation else {
+            return Ok(());
+        };
+        if let Some((review, epoch)) = crate::domain::implementer(request) {
+            if !self.authority.can_present(grant, guard, target, review)
+                || !subject.may_use(
+                    rows::assignment(db, &target.resource, review)?.as_ref(),
+                    epoch,
+                )
+            {
+                return Err(Failure::Denied);
+            }
+        }
+        Ok(())
+    }
+
+    // The source owner may reopen a large comparison. Never wait for the
+    // connection with its live grant held: commit and send take the opposite
+    // order. If another transaction won, discard the check and start it anew.
+    fn acquire<'a>(
+        &'a self,
+        grant: &'a A::Grant,
+        operation: &Operation,
+    ) -> Result<Held<'a, A>, Failure> {
+        loop {
+            let (subject, guard) = self
+                .authority
+                .lock(grant, operation)
+                .ok_or(Failure::Denied)?;
+            match self.db.try_lock() {
+                Ok(db) => {
+                    self.check_assignment(&db, grant, operation, &subject, &guard)?;
+                    return Ok(Held { db, subject, guard });
+                }
+                Err(TryLockError::Poisoned(_)) => return Err(Failure::Unavailable),
+                Err(TryLockError::WouldBlock) => {
+                    drop(guard);
+                    drop(self.db.lock().map_err(unavailable)?);
+                }
+            }
+        }
+    }
+
+    /// Synchronous on the database worker. Deliver directly to the trusted
+    /// response sink under the guard. The sink must neither block nor reenter
+    /// the authority. A lost grant suppresses even errors revealing existence.
+    pub fn execute(
+        &self,
+        grant: &A::Grant,
+        operation: &Operation,
+        deliver: impl FnOnce(Result<Reply, Failure>),
+    ) -> Result<(), Failure> {
+        let lock = |db: &Connection| {
+            let (subject, guard) = self
+                .authority
+                .lock(grant, operation)
+                .ok_or(Failure::Denied)?;
+            self.check_assignment(db, grant, operation, &subject, &guard)?;
+            Ok((subject, guard))
+        };
+        let Held {
+            mut db,
+            subject,
+            guard,
+        } = self.acquire(grant, operation)?;
+        let mut state = State::New;
+        let begin = step(&mut state, Event::Begin(operation, subject.clone()), update).pop();
+        let mut reply = match begin {
+            Some(Effect::Inspect) => {
+                let author = match &subject {
+                    Subject::User => format!("user:{}", self.profile),
+                    Subject::Agent { assignment_uuid } if valid_uuid(assignment_uuid) => {
+                        format!("agent:{assignment_uuid}")
+                    }
+                    Subject::Agent { .. } => return Err(Failure::Denied),
+                    Subject::Lifecycle => String::new(),
+                };
+                let result = db
+                    .transaction_with_behavior(TransactionBehavior::Immediate)
+                    .map_err(unavailable)
+                    .and_then(|tx| {
+                        let can_present = match operation {
+                            Operation::Draft {
+                                target,
+                                request:
+                                    keepdeck_discussions_api::Request::Review { review_uid, .. },
+                            } => self
+                                .authority
+                                .can_present(grant, &guard, target, review_uid),
+                            _ => false,
+                        };
+                        let facts = rows::inspect(
+                            &tx,
+                            operation,
+                            &author,
+                            can_present.then_some(&subject),
+                        )?;
+                        let plan = step(&mut state, Event::Loaded(operation, facts), update).pop();
+                        // Lists, individual reads and exact replays did no writes.
+                        // Their next authority check is at delivery.
+                        if let Some(Effect::Answer(reply)) = plan {
+                            drop(guard);
+                            tx.rollback().map_err(unavailable)?;
+                            return reply;
+                        }
+                        let publishing = matches!(plan, Some(Effect::Publish));
+                        let result = if let Some(Effect::Notify(item)) = plan {
+                            drop(guard);
+                            let (now, send_guard) = lock(&tx)?;
+                            if now != subject {
+                                return Err(Failure::Denied);
+                            }
+                            let ack = self
+                                .authority
+                                .notify(grant, &send_guard, &item.notice)
+                                .ok_or(Failure::Denied)?;
+                            let plan =
+                                step(&mut state, Event::Acknowledged(item, ack), update).pop();
+                            rows::apply(&tx, operation, &author, plan)?
+                        } else {
+                            let reply = rows::apply(&tx, operation, &author, plan)?;
+                            drop(guard);
+                            reply
+                        };
+                        let (now, commit_guard) = lock(&tx)?;
+                        if now != subject {
+                            return Err(Failure::Denied);
+                        }
+                        if publishing {
+                            notices::enqueue(
+                                &tx,
+                                operation,
+                                &result,
+                                &self.profile,
+                                |target, recipient| {
+                                    self.authority.presence(&commit_guard, target, recipient)
+                                },
+                            )?;
+                        }
+                        let growth = storage::measure(&tx, operation).map_err(unavailable)?;
+                        match step(&mut state, Event::Commit(now, operation, growth), update).pop()
+                        {
+                            Some(Effect::Commit) => tx.commit().map_err(unavailable)?,
+                            Some(Effect::Answer(Err(error))) => return Err(error),
+                            _ => return Err(Failure::Denied),
+                        }
+                        Ok(result)
+                    });
+                if result == Err(Failure::Denied) {
+                    return Err(Failure::Denied);
+                }
+                result
+            }
+            Some(Effect::Answer(reply)) => {
+                drop(guard);
+                reply
+            }
+            _ => return Err(Failure::Denied),
+        };
+        // A draft is bound to the workspace instance and its live grant.
+        // Storage reports cover multiple workspaces: keep them serialized
+        // with cleanup until delivered so a forgotten project cannot reappear.
+        let (now, delivery_guard) = if matches!(operation, Operation::Draft { .. }) {
+            drop(db);
+            let held = self.acquire(grant, operation)?;
+            db = held.db;
+            (held.subject, held.guard)
+        } else {
+            lock(&db)?
+        };
+        if !matches!(
+            step(&mut state, Event::Deliver(now), update).pop(),
+            Some(Effect::Deliver)
+        ) {
+            return Err(Failure::Denied);
+        }
+        if let Ok(Reply::Storage(report)) = &mut reply {
+            // Profile usage still counts the bytes awaiting cleanup.
+            report.workspaces.retain(|row| {
+                self.authority
+                    .storage_workspace_visible(&delivery_guard, &row.workspace)
+            });
+        }
+        deliver(reply);
+        drop(db);
+        Ok(())
+    }
+}

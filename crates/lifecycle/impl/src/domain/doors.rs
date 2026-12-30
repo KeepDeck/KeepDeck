@@ -11,6 +11,12 @@ use super::machine::Clean;
 use keepdeck_lifecycle_api::SessionId;
 
 pub trait Doors: Send + Sync + 'static {
+    fn manage_worktree(
+        &self,
+        ticket: &keepdeck_lifecycle_api::worktree::Ticket,
+        recovering: bool,
+        protected: &[Dir],
+    ) -> keepdeck_lifecycle_api::worktree::StepResult;
     /// Whether anything is on disk at a candidate place: the folder, or a
     /// branch of that name in the repository.
     fn probe(&self, repo: &Dir, path: &Dir, branch: &str) -> bool;
@@ -22,7 +28,7 @@ pub trait Doors: Send + Sync + 'static {
     /// repository.
     fn find_worktree(&self, ticket: &Ticket) -> Result<bool, String>;
     /// The branches born in a checkout, from its reflog.
-    fn read_branches(&self, repo: &Dir, path: &Dir) -> Result<Vec<String>, String>;
+    fn read_branches(&self, repo: &Dir, path: &Dir) -> Result<Vec<(String, String)>, String>;
     fn clean(&self, how: &Clean) -> Result<(), String>;
     /// Ask the sessions machine to stop this exact session.
     fn stop(&self, session: SessionId);

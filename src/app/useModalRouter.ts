@@ -1,3 +1,4 @@
+import type { ReviewDestination } from "./reviewNotices";
 import { useState } from "react";
 import { isStatsTab, type StatsTab } from "../domain/usage/statsTabs";
 import { cameFromAfter, focusAfter, type BoardTarget, type TaskFocus } from "../presentation/tasks/dialogState";
@@ -10,8 +11,8 @@ export interface Arrival {
 }
 
 /**
- * THE owner of the app-surface dialog layer: which of the eight exclusive
- * dialogs (settings, statistics, skills, MCP servers, artifacts, tasks,
+ * THE owner of the app-surface dialog layer: which of the exclusive
+ * dialogs (settings, statistics, skills, MCP servers, artifacts, review, tasks,
  * workspaces, the palette that leads to a team) is open, and every verb that
  * opens, closes or retargets one. All entry points — toolbar, hotkey,
  * update banner, notification deep link, future command — speak these
@@ -36,6 +37,7 @@ export function useModalRouter({
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [mcpOpen, setMcpOpen] = useState(false);
   const [artifactsOpen, setArtifactsOpen] = useState(false);
+  const [review, setReview] = useState<ReviewDestination | null>(null);
   const [tasksOpen, setTasksOpen] = useState(false);
   /** The task the dialog should land on, when a door named one — with its
    * workspace, as the one on screen can change under the dialog. */
@@ -53,7 +55,7 @@ export function useModalRouter({
   const [statsTab, setStatsTab] = useState<StatsTab>("overview");
 
   const anyDialogOpen =
-    settingsOpen || statsOpen || skillsOpen || mcpOpen || artifactsOpen || tasksOpen || workspacesOpen || goToOpen;
+    settingsOpen || statsOpen || skillsOpen || mcpOpen || artifactsOpen || review !== null || tasksOpen || workspacesOpen || goToOpen;
   const canOpenDialog = !transactionOpen && !anyDialogOpen;
 
   const openSettings = (sectionId?: string): boolean => {
@@ -86,6 +88,13 @@ export function useModalRouter({
   const closeMcp = () => {
     if (transactionOpen) return;
     setMcpOpen(false);
+  };
+
+  const showReview = (destination: ReviewDestination) => {
+    if (canOpenDialog && destination.current()) setReview(destination);
+  };
+  const closeReview = () => {
+    if (!transactionOpen) setReview(null);
   };
 
   const openArtifacts = (): boolean => {
@@ -126,6 +135,12 @@ export function useModalRouter({
   const openTasksFromArtifacts = (focus: TaskFocus): void => {
     if (!artifactsOpen || transactionOpen) return;
     setArtifactsOpen(false);
+    setTasksFocus(focus);
+    setTasksOpen(true);
+  };
+  const openTasksFromReview = (focus: TaskFocus) => {
+    if (!review?.current() || transactionOpen || review.workspace.id !== focus.workspaceId) return;
+    setReview(null);
     setTasksFocus(focus);
     setTasksOpen(true);
   };
@@ -222,6 +237,9 @@ export function useModalRouter({
     artifactsOpen,
     openArtifacts,
     closeArtifacts,
+    review,
+    showReview,
+    closeReview,
     tasksOpen,
     tasksFocus,
     tasksTarget,
@@ -231,6 +249,7 @@ export function useModalRouter({
     openTasks,
     openTeamBoard,
     openTasksFromArtifacts,
+    openTasksFromReview,
     openTasksFromGoTo,
     closeTasks,
     focusTask,

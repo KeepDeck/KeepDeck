@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, syml
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import ts from "typescript";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { changedFiles, covers, levelOf, levelOfAll, needsOf } from "./ci-changes.mjs";
@@ -39,6 +40,7 @@ describe("what a changed file needs", () => {
     ["scripts/ci-release.mjs", "checks"],
     ["scripts/ci-mac.mjs", "rust"],
     ["scripts/ci-rust.mjs", "rust"],
+    ["scripts/lib/git-test-env.mjs", "rust"],
     ["scripts/tools.test-support.mjs", "checks"],
     [".github/actions/setup/action.yml", "rust"],
     ["scripts/ci-archive.sh", "rust"],
@@ -73,6 +75,7 @@ describe("what only a Mac can check", () => {
     ["crates/new/impl/src/lib.rs", '#[cfg(target_os = "macos")]', MAC_CRATES],
     ["Cargo.lock", "", MAC_CRATES],
     [".cargo/config.toml", "", MAC_CRATES],
+    ["scripts/lib/git-test-env.mjs", "", MAC_CRATES],
   ])("%s", (file, text, crates) => expect(macCratesOf(file, text)).toEqual(crates));
 
   it("tests only the crates it is given, by the tests listed for them, and lints the app that calls them too", () => {
@@ -140,7 +143,8 @@ describe("the rules against what the checks really load", () => {
     const suites = tracked.filter((file) => /\.host\.test\.tsx?$/.test(file));
     const { metafile } = await build({
       absWorkingDir: root, entryPoints: suites, bundle: true, write: false, metafile: true, outdir: "unused",
-      platform: "node", format: "esm", logLevel: "error", loader: { ".css": "empty" },
+      // We only read the input graph. Emit shared imports once across all host suites.
+      platform: "node", format: "esm", splitting: true, logLevel: "error", loader: { ".css": "empty" },
       plugins: [{
         name: "repository-only",
         setup({ onResolve, onLoad }) {
@@ -175,11 +179,21 @@ describe("the pipeline's own files", () => {
     for (let path = pending.pop(); path; path = pending.pop()) {
       if (run.has(path)) continue;
       run.add(path);
-      for (const [, name] of read(path).matchAll(/from "(\.\.?\/[^"]+)"/g)) pending.push(join(dirname(path), name));
-      for (const [, script] of read(path).matchAll(/"(scripts\/[\w./-]+\.(?:mjs|sh))"/g)) pending.push(script);
+      const source = read(path);
+      // Some scripts bundle virtual entry points with their own relative imports.
+      if (/\.[cm]?js$/.test(path)) {
+        const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest);
+        for (const statement of file.statements) {
+          if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) continue;
+          const name = statement.moduleSpecifier;
+          if (name && ts.isStringLiteral(name) && /^\.\.?\//.test(name.text)) pending.push(join(dirname(path), name.text));
+        }
+      }
+      for (const [, script] of source.matchAll(/"(scripts\/[\w./-]+\.(?:mjs|sh))"/g)) pending.push(script);
     }
     expect([...run]).toEqual(expect.arrayContaining([
       "scripts/ci-archive.sh", "scripts/regen-task-store.sh", "scripts/build-plugins.mjs", "scripts/lib/entry.mjs",
+      "plugins/opencode-common/resources/keepdeck-plugin/deck-tools.js",
     ]));
     expect([...run].filter((file) => !covers(levelOf(file), "web"))).toEqual([]);
   });

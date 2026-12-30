@@ -6,6 +6,7 @@
  * directory.
  */
 import type { TeamProvisioning } from "../../../domain/deck";
+import { provisioningFailureText } from "../../../presentation/lifecycleWords";
 import { LaunchSpinner } from "../../../ui/LaunchSpinner";
 
 export function ProvisioningBody({
@@ -16,14 +17,15 @@ export function ProvisioningBody({
   onRetry?: () => void;
 }) {
   if (provisioning.error) {
+    const reason = provisioningFailureText(provisioning.error);
     return (
       <div className="pane__card" role="alert">
         <span className="pane__exit-title">Worktree failed</span>
         <span
           className="pane__exit-sub pane__card-path"
-          title={provisioning.error}
+          title={reason}
         >
-          {provisioning.error}
+          {reason}
         </span>
         {onRetry && (
           <button type="button" className="pane__card-action" onClick={onRetry}>

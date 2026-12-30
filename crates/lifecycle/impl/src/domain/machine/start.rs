@@ -36,7 +36,32 @@ pub struct StartFacts {
     pub catalog_ready: bool,
     /// What a plan's build needs of the app is there.
     pub context_ready: bool,
+    /// Includes workspaces with no panes. A missing entry cannot identify
+    /// an open workspace, even if its directory is known.
+    #[serde(default)]
+    pub workspaces: BTreeMap<WorkspaceId, StartWorkspace>,
     pub panes: BTreeMap<PaneId, StartPane>,
+}
+
+/// Identity of one assignment of a workspace to its root. Kept only for
+/// this page lifetime, including when two moves are sent as one update.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct StartWorkspace {
+    pub instance: String,
+    pub cwd: String,
+    pub assigned_at: Revision,
+    #[serde(default)]
+    pub teams: BTreeMap<TeamId, StartDirectory>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct StartDirectory {
+    pub cwd: String,
+    pub assigned_at: Revision,
 }
 
 /// One pane, as the page has it.
@@ -44,6 +69,9 @@ pub struct StartFacts {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub struct StartPane {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub assignment_uuid: Option<String>,
     pub workspace: WorkspaceId,
     /// Which instance of its workspace the page holds: one closed and made
     /// again is another.
@@ -593,6 +621,10 @@ fn judge(read: &Reading, pane: PaneId, row: Option<&StartRow>) -> Decision {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub struct StartProjection {
+    /// The page that supplied the acknowledged set of facts.
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub page: u64,
     pub seq: u32,
     pub teams: BTreeMap<TeamId, super::teams::TeamControls>,
     /// Teams with a member confirmed running in this snapshot, including
@@ -716,7 +748,7 @@ pub(super) fn projection(read: &Reading) -> Option<StartProjection> {
         Some((pane, view))
     }).collect();
     let teams = super::teams::controls(read, facts, &panes);
-    Some(StartProjection { seq: facts.seq, teams, running_teams, panes })
+    Some(StartProjection { page: state.facts_page, seq: facts.seq, teams, running_teams, panes })
 }
 
 pub(super) fn pane_view(read: &Reading, facts: &StartFacts, pane: PaneId) -> Option<StartView> {
@@ -1550,6 +1582,14 @@ fn gone(state: &State, facts: &StartFacts, pane: PaneId) -> bool {
 /// brought none.
 pub fn observe(state: &mut State, facts: StartFacts) {
     if state.starts.facts.as_ref().is_some_and(|known| facts.seq > known.seq) {
+        if state.facts_page != state.page {
+            // A wait for a later publication on the old page cannot outlive
+            // the first complete view of the newly loaded deck.
+            for row in state.starts.rows.values_mut() {
+                row.wait_seq = None;
+            }
+            state.facts_page = state.page;
+        }
         state.starts.facts = Some(facts);
     }
 }
@@ -1560,6 +1600,9 @@ pub fn observe(state: &mut State, facts: StartFacts) {
 /// on, the next pass taking it further. Asked again of the same state, it
 /// does nothing.
 pub fn reconcile(state: &mut State) {
+    if state.facts_page != state.page {
+        return;
+    }
     let Some(facts) = &state.starts.facts else { return };
     let left: Vec<PaneId> = state.starts.rows.keys().copied().filter(|&pane| gone(state, facts, pane)).collect();
     let live: BTreeSet<OpId> = state.ops.keys().copied().collect();

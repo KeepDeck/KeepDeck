@@ -1,5 +1,5 @@
+import { createCommandRegistry } from "../commands/registry";
 import { describe, expect, it, vi } from "vitest";
-import { createCommandRegistry } from "../../domain/commands";
 import { heard } from "../../ipc/generated/tasks/feedExamples";
 import type { Enabling } from "../../ipc/generated/tasks/Enabling";
 import type { Published } from "../../ipc/generated/tasks/Published";

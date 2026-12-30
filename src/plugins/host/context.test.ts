@@ -484,6 +484,32 @@ describe("buildPluginContext", () => {
     expect(pane).toHaveBeenCalledTimes(1);
   });
 
+  it("retires a refused watch before unload, even if the caller already disposed it", async () => {
+    const { deps, services } = fakeDeps();
+    const { ctx, disposeAll } = buildPluginContext(
+      manifest("p"),
+      "builtin",
+      createContributionRegistries(),
+      deps,
+    );
+    const denied = new Error("watch_unavailable");
+    const fs = vi.fn();
+    const git = vi.fn();
+    vi.mocked(services.fs.watch).mockReturnValueOnce({ ready: Promise.reject(denied), dispose: fs });
+    vi.mocked(services.git.watch).mockReturnValueOnce({ ready: Promise.reject(denied), dispose: git });
+    const refused = ctx.services.fs.watch("/repo", vi.fn());
+    const closed = ctx.services.git.watch("/repo", vi.fn());
+    closed.dispose();
+    await expect(refused.ready).rejects.toBe(denied);
+    await expect(closed.ready).rejects.toBe(denied);
+    expect(fs).toHaveBeenCalledOnce();
+    expect(git).toHaveBeenCalledOnce();
+    refused.dispose();
+    disposeAll();
+    expect(fs).toHaveBeenCalledOnce();
+    expect(git).toHaveBeenCalledOnce();
+  });
+
   it("disposeAll stops watches the plugin opened through ctx.services", () => {
     const { deps, services } = fakeDeps();
     const { ctx, disposeAll } = buildPluginContext(

@@ -7,6 +7,7 @@ const unfaked = (what: string) => new Error(`${what}: not faked in this test`);
  * where an absent method would be a bare "is not a function". Spread the
  * methods a test does fake over it. */
 export function fsOf(fake: Partial<PluginFs> = {}): PluginFs {
+  const read = fake.readFile;
   return {
     readDir: async (): Promise<never> => {
       throw unfaked("fs.readDir");
@@ -17,14 +18,22 @@ export function fsOf(fake: Partial<PluginFs> = {}): PluginFs {
     watch: (): never => {
       throw unfaked("fs.watch");
     },
+    ...(read && {
+      async preview(path: string) {
+        const file = await read(path);
+        return { file, kind: file.isBinary ? "binary" as const : "text" as const, render: async (): Promise<never> => {
+          throw unfaked("fs.preview.render");
+        } };
+      },
+    }),
     ...fake,
   };
 }
 
-/** Ports that do nothing: a registry that accepts anything, settings that
- * hold nothing, an opener that refuses, an fs that refuses. Override the parts
- * a test is about. */
-export function inertPorts(over: Partial<FilesPorts> = {}): FilesPorts {
+type Overrides = Partial<Omit<FilesPorts, "services">> & { services?: Partial<FilesPorts["services"]> };
+
+/** Override only the ports a test exercises. Unspecified services refuse. */
+export function inertPorts({ services, ...over }: Overrides = {}): FilesPorts {
   return {
     ui: {
       registerView: () => ({ dispose: () => {} }),
@@ -39,6 +48,11 @@ export function inertPorts(over: Partial<FilesPorts> = {}): FilesPorts {
     openers: { register: () => ({ dispose: () => {} }) },
     services: {
       fs: fsOf(),
+      clipboard: {
+        writeText: async (): Promise<never> => {
+          throw unfaked("clipboard.writeText");
+        },
+      },
       opener: {
         openUrl: async (): Promise<never> => {
           throw unfaked("opener.openUrl");
@@ -47,6 +61,7 @@ export function inertPorts(over: Partial<FilesPorts> = {}): FilesPorts {
           throw unfaked("opener.openPath");
         },
       },
+      ...services,
     },
     log: { info: () => {}, warn: () => {}, error: () => {} },
     ...over,

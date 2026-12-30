@@ -1,4 +1,5 @@
 import type {
+  PluginClipboard,
   PluginFileOpeners,
   PluginFs,
   PluginLogger,
@@ -12,7 +13,11 @@ export interface FilesPorts {
   ui: Pick<PluginUi, "registerView" | "registerOverlay" | "setOverlayCovers">;
   settings: Pick<PluginSettings, "registerSection" | "read" | "onChange">;
   openers: PluginFileOpeners;
-  services: { fs: PluginFs; opener: Pick<PluginOpener, "openUrl" | "openPath"> };
+  services: {
+    fs: PluginFs;
+    opener: Pick<PluginOpener, "openUrl" | "openPath">;
+    clipboard: Pick<PluginClipboard, "writeText">;
+  };
   log: PluginLogger;
 }
 
@@ -20,7 +25,7 @@ export interface FilesPorts {
  * The activation's context, held at module scope. The dock-tab component tree
  * is mounted by the HOST (it can't be handed props for this), so the Files tab
  * and its children reach `ctx.services.fs` / `ctx.services.opener` / `ctx.log`
- * through `getRuntime()`. Cleared on `deactivate`. Tests set it directly with a
+ * and the clipboard through `getRuntime()`. Cleared on `deactivate`. Tests set it directly with a
  * fake context via `setRuntime`.
  */
 let ctx: FilesPorts | null = null;

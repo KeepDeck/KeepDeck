@@ -1,3 +1,4 @@
+import { CommandRefusal } from "../../presentation/commandFailure";
 import type { CommandRegistry } from "../../domain/commands";
 import {
   createFailed,
@@ -174,12 +175,12 @@ export function registerWorkspaceCommands(
         if (mark !== undefined) patch.mark = mark;
         if (worktreeBaseDir !== undefined) patch.worktreeBaseDir = worktreeBaseDir;
         if (Object.keys(patch).length === 0) {
-          throw new Error("nothing to change — pass name, mark or worktreeBaseDir");
+          throw new CommandRefusal("nothing to change — pass name, mark or worktreeBaseDir");
         }
         const result = deps.updateWorkspace({ id: ws.id, instance: ws.instance }, patch);
-        if (!result.ok) throw new Error(updateRefusalText(result.refusal, ws.name));
+        if (!result.ok) throw new CommandRefusal(updateRefusalText(result.refusal, ws.name));
         const updated = result.workspaces.find((candidate) => candidate.instance === ws.instance);
-        if (!updated) throw new Error("the workspace is gone");
+        if (!updated) throw new CommandRefusal("the workspace is gone");
         return {
           workspaceId: updated.id,
           name: updated.name,

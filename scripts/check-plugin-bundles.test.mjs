@@ -69,12 +69,21 @@ afterEach(() => {
 });
 
 describe("checkLayout", () => {
-  const check = () => checkLayout(join(root, "dist"), join(root, "plugins"));
+  const check = () => checkLayout(join(root, "dist"), join(root, "plugins"), [
+    { source: "zz-styled", id: ALPHA.id, required: true },
+    { source: "aa-hooked", id: BETA.id, required: false },
+  ]);
   /** @param {string} path */
   const remove = (path) => rmSync(join(root, path));
 
   it("passes a build that lays every built-in out as the host loads it", () => {
     expect(check()).toEqual([ALPHA, BETA]);
+  });
+
+  it("detects a required package missing from both the sources and the index", () => {
+    remove("plugins/zz-styled/manifest.json");
+    writeIndex([BETA]);
+    expect(check).toThrow("Missing required built-in plugin fixture.alpha");
   });
 
   it.each([

@@ -7,13 +7,14 @@ import { setTimeout as wait } from "node:timers/promises";
 import { installMailHooks } from "./mail-courier-v2.js";
 import { registerTools } from "./deck-tools.js";
 import { deckCatalog, isLibraryTool, LIBRARY_TOOLS, permissionResource } from "./library-tools.js";
+import { BUILTIN_TOOLS, builtinResource, isBuiltinTool } from "./builtin-tools.js";
 import { guideOf, libraryGuide } from "./library-guide.js";
 import { sharedRole, systemChannel } from "./role-prompt.js";
 import { readFrames, send } from "./shared-channel.js";
 import { locationSkills } from "./shared-skills.js";
 import { installSystemTexts } from "./system-text.js";
 
-/** @typedef {{ socket: import("node:net").Socket, session: string | null, revision: number,
+/** @typedef {{ socket: import("node:net").Socket, session: string | null, revision: number, viewers: number,
  * release?:()=>void, library:boolean, tools: ReturnType<typeof deckCatalog>, fetched: number,
  * guide: import("./library-guide.js").Guide | null, guideAwaited: boolean, role: string,
  * refreshing: boolean, pending: Map<number,(reply?: unknown)=>void> }} Peer */
@@ -97,7 +98,7 @@ export async function servePanels(context, path, lookup) {
 
   const listener = createServer((socket) => {
     /** @type {Peer} */
-    const peer = { socket, session: null, revision: 0, tools: [], library: false, guide: null, guideAwaited: false, role: "", fetched: 0, refreshing: false, pending: new Map() };
+    const peer = { socket, session: null, revision: 0, viewers: 0, tools: [], library: false, guide: null, guideAwaited: false, role: "", fetched: 0, refreshing: false, pending: new Map() };
     sockets.add(socket);
     readFrames(socket, (frame) => {
       if (frame.kind === "skills" && !peer.release) {
@@ -123,6 +124,16 @@ export async function servePanels(context, path, lookup) {
         peer.session = typeof frame.session === "string" ? frame.session : null;
         peer.revision = frame.revision;
         for (const fail of peer.pending.values()) fail();
+        // Another viewer ends the earlier sole-owner approval, including
+        // when the second viewer leaves before permission returns.
+        if (peer.session) for (const viewer of viewers(peer.session)) {
+          if (viewer === peer) continue;
+          viewer.viewers++;
+          for (const [seq, fail] of viewer.pending) {
+            send(viewer.socket, { kind: "cancel", seq });
+            fail();
+          }
+        }
       } else if (frame.kind === "guide") {
         peer.guide = guideOf(frame);
       } else if (frame.kind === "role") {
@@ -165,11 +176,12 @@ export async function servePanels(context, path, lookup) {
   function catalog() {
     const live = [...peers];
     const newest = live.filter((peer) => peer.fetched > 0).sort((a, b) => b.fetched - a.fetched)[0];
-    const tools = newest?.tools ?? [];
+    const tools = newest ? [...newest.tools, ...BUILTIN_TOOLS] : [];
     return live.some((peer) => peer.library) ? [...tools, ...LIBRARY_TOOLS] : tools;
   }
   /** @param {Peer} peer @param {string} name */
   function offers(peer, name) {
+    if (isBuiltinTool(name)) return peer.fetched > 0;
     return isLibraryTool(name) ? peer.library : peer.tools.some((tool) => tool.name === name);
   }
   await registerTools(context, catalog,
@@ -187,9 +199,10 @@ export async function servePanels(context, path, lookup) {
       if (!peer || closed || call.signal?.aborted) throw new Error("KeepDeck needs one active terminal");
       if (!offers(peer, name)) throw new Error("KeepDeck tool unavailable in the active conversation");
       const revision = peer.revision;
+      const viewers = peer.viewers;
       return {
-        current: () => owner(call.sessionID) === peer && peer.revision === revision,
-        resource: permissionResource(name, args),
+        current: () => owner(call.sessionID) === peer && peer.revision === revision && peer.viewers === viewers,
+        resource: isBuiltinTool(name) ? builtinResource(name, args) : permissionResource(name, args),
       };
     });
   if (typeof context.session?.hook === "function" && typeof context.tool.hook === "function") {

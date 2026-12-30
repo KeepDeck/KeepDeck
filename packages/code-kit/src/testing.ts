@@ -3,9 +3,11 @@
  * plain. Install it before the first highlight: the client spawns its worker
  * on first use and keeps it for the module's life.
  */
+import { packThemed } from "./packed";
+import { scheduleHighlight } from "./highlighter";
 import { vi } from "vitest";
 import { isHighlightRequest, type HighlightReply } from "./protocol";
-import type { LineTokens } from "./tokens";
+import type { ThemedTokenLike } from "./tokens";
 
 /** One tokenize the token worker was asked. */
 export interface TokenRequest {
@@ -20,10 +22,12 @@ const asked: TokenRequest[] = [];
 
 class TokenWorker extends EventTarget {
   postMessage(data: unknown): void {
-    if (!isHighlightRequest(data) || data.kind !== "tokenize") return;
-    const { id, text, lang } = data;
-    asked.push({ text, lang });
-    const reply: HighlightReply = { id, lines: linesOf(text) };
+    if (!isHighlightRequest(data)) return;
+    if (data.kind === "tokenize") asked.push({ text: data.text, lang: data.lang });
+    const reply: HighlightReply = {
+      id: data.id,
+      lines: data.kind === "warm" ? null : packThemed(data.text, linesOf(data.text)),
+    };
     queueMicrotask(() => this.dispatchEvent(new MessageEvent("message", { data: reply })));
   }
   terminate(): void {}
@@ -57,18 +61,23 @@ export const STAND_IN_COMMENT = "#7f848e";
  * the one thing carried from a line to the next, within this text only.
  * Textual, not a grammar: a `/*` inside a string or a `//` comment opens one
  * here too, so a text that turns on that difference needs the engine. */
-function linesOf(text: string): LineTokens[] {
+function linesOf(text: string): ThemedTokenLike[][] {
   let inComment = false;
-  return text.split("\n").map((line) => {
-    const out: LineTokens = [];
+  return text.split(/\r?\n/).map((line) => {
+    const out: ThemedTokenLike[] = [];
     for (const piece of line.split(/(\/\*|\*\/)/)) {
       if (piece === "/*") inComment = true;
       for (const run of inComment ? [piece] : piece.split(/(\s+)/)) {
         if (run === "") continue;
-        out.push({ text: run, color: inComment ? STAND_IN_COMMENT : `#${out.length.toString(16).padStart(6, "0")}` });
+        out.push({ content: run, color: inComment ? STAND_IN_COMMENT : `#${out.length.toString(16).padStart(6, "0")}` });
       }
       if (piece === "*/") inComment = false;
     }
     return out;
   });
+}
+
+/** Request one document through the worker installed for the test. */
+export function highlightForTest(text: string, lang: string) {
+  return scheduleHighlight(text, lang).result;
 }

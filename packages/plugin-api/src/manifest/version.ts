@@ -7,6 +7,15 @@
  * meeting it finds out why.
  *
  * Revision history:
+ *   104 — Git reports worktreePathUnresolved and worktreeArchived,
+ *        distinguishes blocked replay steps and supports acknowledging an
+ *        interrupted interactive rebase after external recovery. Empty picks
+ *        and reverts remain distinguishable after reopening a checkout.
+ *   103 — Request individual PDF pages in a file preview.
+ *   102 — Built-ins with fs can render a versioned workspace file through
+ *        the host's revocable preview service.
+ *   101 — The built-in Git plugin can discover and inspect its selected
+ *        checkout through the optional gitOperations service.
  *   100 — Views have per-workspace instances, visibility updates and explicit
  *        cleanup. Notifications use viewId. External bridges negotiate the
  *        revision before activation. Earlier revisions are incompatible.
@@ -36,7 +45,7 @@
  * The team.create and team.add commands now require an explicit agentType
  * for each new member. Their argument specs are available from the registry.
  */
-export const API_VERSION = 100;
+export const API_VERSION = 104;
 
 /** Oldest contract the current host can execute. Raise only for a breaking change. */
 export const MIN_COMPATIBLE_API_VERSION = 100;

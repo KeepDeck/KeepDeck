@@ -11,6 +11,7 @@
 
 pub(crate) mod bridge;
 pub(crate) mod connections;
+pub(crate) mod git;
 pub mod library;
 pub(crate) mod server;
 pub(crate) mod shim;
@@ -60,9 +61,42 @@ pub fn mcp_disable(server: State<McpServer>) {
 }
 
 #[tauri::command]
+pub(crate) fn mcp_admit<R: tauri::Runtime>(
+    webview: tauri::Webview<R>,
+    bridge: State<McpBridge>,
+    id: u64,
+    challenge: String,
+    name: Option<String>,
+    epoch: Option<String>,
+) {
+    if webview.label() == crate::window_frame::MAIN {
+        bridge.native.decide(id, &challenge, name, epoch);
+    }
+}
+
+#[tauri::command]
+pub(crate) fn mcp_review_seats<R: tauri::Runtime>(
+    webview: tauri::Webview<R>,
+    bridge: State<McpBridge>,
+    page: u64,
+    sequence: u64,
+    seats: Vec<crate::discussions::mcp::Seat>,
+) -> Result<(), ()> {
+    if webview.label() != crate::window_frame::MAIN {
+        return Err(());
+    }
+    let owner = bridge.native.owner.clone();
+    if !owner.replace(page, sequence, seats) {
+        return Err(());
+    }
+    tauri::async_runtime::spawn_blocking(move || owner.refresh());
+    Ok(())
+}
+
+#[tauri::command]
 pub fn mcp_respond(bridge: State<McpBridge>, id: u64, reply: String) {
     if !bridge.resolve(id, reply) {
-        log::debug!("mcp: reply {id} arrived after its request was abandoned");
+        log::debug!("mcp: reply {id} could not be delivered to an active, authorized request");
     }
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { log } from "../ipc/log";
 import type { MenuAction } from "../ipc/generated/menu/MenuAction";
 import { onMenuAction } from "../ipc/menu";
@@ -65,19 +65,23 @@ function perform(action: MenuAction, actions: MenuActions): void {
  * accelerators (macOS resolves them before the webview sees the key), so an
  * item arrives as the one menu event, its action the payload. An item
  * chosen first ends the pointer drag under way, if one is, and is done
- * after. The subscription mounts once; a ref keeps it calling the latest
- * actions, whose guards close over fresh render state.
+ * after. Only the committed page can act. Drop menu events while waiting
+ * for the host, including any that arrive before the listener detaches.
  */
-export function useMenuHotkeys(actions: MenuActions) {
+export function useMenuHotkeys(actions: MenuActions | null) {
   const drags = useDragManager();
-  const ref = useRef(actions);
-  ref.current = actions;
+  const ref = useRef<MenuActions | null>(null);
+  useLayoutEffect(() => {
+    ref.current = actions;
+    return () => { ref.current = null; };
+  }, [actions]);
   useEffect(() => {
     let cancelled = false;
     let unlisten: (() => void) | null = null;
     onMenuAction((action) => {
+      if (cancelled || !ref.current) return;
       drags.cancel("menu");
-      perform(action, ref.current);
+      if (ref.current) perform(action, ref.current);
     })
       .then((un) => {
         if (cancelled) un();

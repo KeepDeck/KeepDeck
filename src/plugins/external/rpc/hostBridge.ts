@@ -1,4 +1,5 @@
-import { API_VERSION, errorMessage, type PluginContext } from "@keepdeck/plugin-api";
+import { PLUGIN_WIRE_VERSION } from "./protocol";
+import { errorMessage, type PluginContext } from "@keepdeck/plugin-api";
 
 import { createHostDispatch } from "./hostDispatch";
 import { decodeGuestMessage } from "./decode";
@@ -91,7 +92,7 @@ export function createHostBridge(
         // The guest is up; hand it the manifest it activates against — once.
         if (inited) return;
         inited = true;
-        port.postMessage({ kind: "init", apiVersion: API_VERSION, manifest: ctx.manifest });
+        port.postMessage({ kind: "init", apiVersion: PLUGIN_WIRE_VERSION, manifest: ctx.manifest });
         return;
       case "call":
         void handleCall(message.id, message.path, message.args);

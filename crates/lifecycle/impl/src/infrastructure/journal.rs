@@ -229,6 +229,7 @@ mod tests {
                     repo: Dir::new("/repo"),
                     path: Dir::new("/repo/wt"),
                     branches: vec!["kd/a1/1".into()],
+                    observations: Default::default(),
                 }],
                 space: Some(Dir::new("/repo/.git")),
             },

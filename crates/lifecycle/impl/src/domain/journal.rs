@@ -12,6 +12,7 @@ use super::dir::Dir;
 use super::ids::{OpId, PaneId, TeamId, WorkspaceId};
 use super::model::{Consent, SessionKey};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// The worktree a creation makes: written before `git worktree add`, so a
 /// checkout found there after a crash is this ticket's.
@@ -41,6 +42,10 @@ pub struct Removal {
     pub repo: Dir,
     pub path: Dir,
     pub branches: Vec<String>,
+    /// Git binds the tip to the repository and the branch's own reflog.
+    /// Older plans (including OID-only `tips`) reserve names only.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub observations: BTreeMap<String, String>,
 }
 
 /// One step of an operation's tail that is done. What is not done yet is the
@@ -78,6 +83,8 @@ pub struct Discard {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Work {
+    /// A recovered standalone ticket is observed, never executed again.
+    ManageWorktree { request: Box<keepdeck_lifecycle_api::worktree::Request>, space: Dir },
     /// A team whose worktree a ticket creates — a creation, its Retry.
     Create { team: TeamId, ticket: Ticket },
     /// A Close, with its membership as final as the ops before it left it.

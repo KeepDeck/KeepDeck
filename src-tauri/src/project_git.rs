@@ -20,40 +20,22 @@
 //!
 //! ## The watch
 //!
-//! "The repo changed" has several sources, so a watch registers a SET:
-//!
-//! - the WORKING TREE, recursively — edits anywhere in it change status; on
-//!   macOS this is one FSEvents stream per root, the OS walks the tree.
-//!   Everything under a `.git` component is dropped here (lockfile churn,
-//!   object writes — noise for status);
-//! - the repo's private GITDIR, non-recursively — `index` (stage/unstage,
-//!   commit), `HEAD` (checkout) and `packed-refs` change state without
-//!   touching the working tree. For a linked worktree the gitdir lives
-//!   OUTSIDE the working tree (under the main repo's `.git/worktrees/<n>`),
-//!   which is exactly why the recursive watcher alone would miss it;
-//! - the COMMON gitdir's `refs/`, recursively — branches are SHARED state: a
-//!   fetch, reset or merge in another checkout moves a ref without touching
-//!   this worktree at all. For linked worktrees the common dir itself is
-//!   watched too (packed-refs swaps from gc/pack-refs); the main checkout's
-//!   gitdir watcher already covers that file.
-//!
-//! Delivery is throttled (leading edge, [`MIN_EVENT_GAP`]): a checkout or a
-//! build can fire thousands of raw events in a burst, and the webview only
-//! needs to learn "something changed" often enough for its own trailing
-//! debounce to schedule one fresh status read.
+//! The shared checkout adapter reports each relevant filesystem change or
+//! loss of observation. Only the project bridge applies its existing rate
+//! limit before emitting to the page. Other subscribers group their own reads.
 
 use std::collections::HashMap;
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use keepdeck_git::{blob, diff, fork, head, log, repo, status};
-use notify::{Event, EventKind, RecommendedWatcher};
+use keepdeck_git::{blob, diff, fork, head, log, repo, status, GitError};
+use notify::event::{AccessKind, AccessMode, ModifyKind};
+use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
-use crate::containment::resolve_within;
+use crate::containment;
 use crate::project_fs::read::decode_text;
 use crate::fswatch;
 
@@ -61,10 +43,27 @@ use crate::fswatch;
 /// webview. Payload is [`ProjectGitChange`]; mirrored by `src/ipc/projectGit.ts`.
 pub const PROJECT_GIT_CHANGE_EVENT: &str = "deck://project-git/change";
 
-/// Minimum gap between two deliveries for one watched repo. Trailing-edge
-/// correctness lives in the webview's debounce: whatever burst gets swallowed
-/// here is picked up by the status read that follows the LAST delivered event.
+/// Minimum gap for project bridge emissions only.
 const MIN_EVENT_GAP: Duration = Duration::from_millis(100);
+
+// Git arguments, stderr and input validation errors can contain private
+// repository data. Expose only the GitError category to services.git.
+fn git_failure(error: GitError) -> String {
+    match error {
+        GitError::InvalidInput(_) => "git_invalid_input",
+        GitError::Spawn(_) => "git_io_failed",
+        GitError::Command { .. } => "git_command_failed",
+        GitError::Timeout { .. } => "git_timeout",
+    }
+    .to_owned()
+}
+
+// Files names the rejected path in its diagnostics. Keep the same scope
+// check without echoing the path or revealing whether a refused repo exists.
+fn resolve_repo(path: &str, roots: &[String], everywhere: bool) -> Result<PathBuf, String> {
+    containment::resolve_within(path, roots, everywhere)
+        .map_err(|_| "git_path_unavailable".to_owned())
+}
 
 /// One repo-changed notification. `path` is the repo AS REGISTERED by the
 /// webview — its join key, never canonicalized.
@@ -74,8 +73,7 @@ pub struct ProjectGitChange {
     pub path: String,
 }
 
-/// A working tree's status, as reported to the plugin. Mirrors
-/// `keepdeck_git::RepoStatus` 1:1 — the crate type stays serde-free.
+/// The string-only status exposed by the project Git bridge.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitStatus {
@@ -101,28 +99,42 @@ pub struct GitStatusEntry {
     pub conflicted: bool,
 }
 
-impl From<keepdeck_git::RepoStatus> for GitStatus {
-    fn from(st: keepdeck_git::RepoStatus) -> Self {
-        GitStatus {
-            branch: st.branch,
-            detached: st.detached,
-            oid: st.oid,
-            upstream: st.upstream,
-            ahead: st.ahead,
-            behind: st.behind,
-            entries: st
-                .entries
-                .into_iter()
-                .map(|e| GitStatusEntry {
-                    path: e.path,
-                    orig_path: e.orig_path,
+impl TryFrom<keepdeck_git::RepoStatus> for GitStatus {
+    type Error = String;
+
+    fn try_from(st: keepdeck_git::RepoStatus) -> Result<Self, Self::Error> {
+        // This bridge has no field for incomplete coverage. Existing clients
+        // interpret an empty list as a fully checked, clean working tree.
+        if st.submodules_unchecked {
+            return Err("submodules_unchecked".into());
+        }
+        // Lossy conversion could turn two different files into one action target.
+        fn name(raw: Box<[u8]>) -> Result<String, String> {
+            String::from_utf8(raw.into_vec()).map_err(|_| "invalid UTF-8 in Git status".to_owned())
+        }
+        let entries = st
+            .entries
+            .into_iter()
+            .map(|e| {
+                Ok(GitStatusEntry {
+                    path: name(e.path)?,
+                    orig_path: e.orig_path.map(name).transpose()?,
                     staged: e.staged,
                     unstaged: e.unstaged,
-                    untracked: e.untracked,
-                    conflicted: e.conflicted,
+                    untracked: matches!(e.kind, status::StatusKind::Untracked),
+                    conflicted: matches!(e.kind, status::StatusKind::Unmerged(_)),
                 })
-                .collect(),
-        }
+            })
+            .collect::<Result<_, String>>()?;
+        Ok(GitStatus {
+            branch: st.branch.map(name).transpose()?,
+            detached: st.detached,
+            oid: st.oid,
+            upstream: st.upstream.map(name).transpose()?,
+            ahead: st.ahead,
+            behind: st.behind,
+            entries,
+        })
     }
 }
 
@@ -136,8 +148,8 @@ pub fn project_git_status(
     roots: Vec<String>,
     everywhere: bool,
 ) -> Result<GitStatus, String> {
-    let repo = resolve_within(&path, &roots, everywhere)?;
-    status::status(&repo).map(GitStatus::from).map_err(|e| e.to_string())
+    let repo = resolve_repo(&path, &roots, everywhere)?;
+    GitStatus::try_from(status::status(&repo).map_err(git_failure)?)
 }
 
 /// What one diff asks for, apart from where the repo is: the file and its
@@ -166,21 +178,18 @@ pub fn project_git_diff_file(
     everywhere: bool,
     request: DiffRequest,
 ) -> Result<GitDiff, String> {
-    let repo = resolve_within(&path, &roots, everywhere)?;
+    let repo = resolve_repo(&path, &roots, everywhere)?;
     let DiffRequest { file, staged, from, to, orig_path } = request;
     let orig = orig_path.as_deref();
     match from {
-        Some(from) => {
-            let from = commit_or_root(&repo, &from);
-            diff::diff_file_range(&repo, &file, &from, to.as_deref(), orig)
-        }
+        Some(from) => diff::diff_file_range(&repo, &file, &from, to.as_deref(), orig),
         None => diff::diff_file(&repo, &file, staged, orig),
     }
     .map(|capped| GitDiff {
         text: capped.text,
         truncated: capped.truncated,
     })
-    .map_err(|e| e.to_string())
+    .map_err(git_failure)
 }
 
 /// One file as git stores it — at `rev`, or in the index when `rev` is
@@ -197,10 +206,10 @@ pub fn project_git_file_at(
     file: String,
     rev: Option<String>,
 ) -> Result<Option<GitBlob>, String> {
-    let repo = resolve_within(&path, &roots, everywhere)?;
+    let repo = resolve_repo(&path, &roots, everywhere)?;
     blob::file_at(&repo, &file, rev.as_deref())
         .map(|found| found.map(|stored| GitBlob::new(stored.bytes, stored.truncated)))
-        .map_err(|e| e.to_string())
+        .map_err(git_failure)
 }
 
 /// One stored file as reported to the plugin: its text up to the crate's
@@ -280,7 +289,7 @@ pub fn project_git_history(
     limit: Option<u32>,
     rev: Option<String>,
 ) -> Result<GitHistory, String> {
-    let repo = resolve_within(&path, &roots, everywhere)?;
+    let repo = resolve_repo(&path, &roots, everywhere)?;
 
     // `rev` lets a caller browse ANY ref's history without a checkout;
     // absent, the walk starts at the working tree's own HEAD. A ref that
@@ -288,8 +297,8 @@ pub fn project_git_history(
     // branch — a repository with no commit yet — and its history is empty,
     // not broken: status works there, and so must the section beside it.
     let tip = match rev.as_deref() {
-        Some(rev) => repo::resolve_commit(&repo, rev).map_err(|e| e.to_string())?,
-        None => match repo::head_commit(&repo).map_err(|e| e.to_string())? {
+        Some(rev) => repo::resolve_commit(&repo, rev).map_err(git_failure)?,
+        None => match repo::head_commit(&repo).map_err(git_failure)? {
             Some(tip) => tip,
             None => {
                 return Ok(GitHistory {
@@ -304,19 +313,18 @@ pub fn project_git_history(
 
     // The fork-point ladder — explicit base, then the worktree's own recorded
     // base, then the default branch — lives with the crate (`fork`).
-    let fork =
-        fork::fork_point(&repo, rev, &tip, base.as_deref()).map_err(|e| e.to_string())?;
+    let fork = fork::fork_point(&repo, rev, &tip, base.as_deref()).map_err(git_failure)?;
 
     // The FULL recent log — the ref's own commits arrive first (newest-first
     // order), then the fork commit and the base history; the fork sha lets
     // the UI draw the boundary. `ahead` is counted separately so it stays
     // honest whatever window the UI has scrolled to.
     let limit = (limit.unwrap_or(HISTORY_CHUNK as u32) as usize).clamp(1, HISTORY_MAX);
-    let commits = log::log(&repo, Some(rev), limit).map_err(|e| e.to_string())?;
+    let commits = log::log(&repo, Some(rev), limit).map_err(git_failure)?;
     let ahead = match &fork {
-        Some(fork) => Some(
-            log::count_range(&repo, &format!("{fork}..{rev}")).map_err(|e| e.to_string())?,
-        ),
+        Some(fork) => {
+            Some(log::count_range(&repo, &format!("{fork}..{rev}")).map_err(git_failure)?)
+        }
         None => None,
     };
 
@@ -354,10 +362,10 @@ pub fn project_git_branches(
     roots: Vec<String>,
     everywhere: bool,
 ) -> Result<GitBranches, String> {
-    let repo = resolve_within(&path, &roots, everywhere)?;
+    let repo = resolve_repo(&path, &roots, everywhere)?;
     Ok(GitBranches {
-        current: repo::current_branch(&repo).map_err(|e| e.to_string())?,
-        branches: repo::list_branches(&repo).map_err(|e| e.to_string())?,
+        current: repo::current_branch(&repo).map_err(git_failure)?,
+        branches: repo::list_branches(&repo).map_err(git_failure)?,
     })
 }
 
@@ -380,8 +388,7 @@ pub fn project_git_changed_files(
     from: String,
     to: Option<String>,
 ) -> Result<Vec<GitChangedFile>, String> {
-    let repo = resolve_within(&path, &roots, everywhere)?;
-    let from = commit_or_root(&repo, &from);
+    let repo = resolve_repo(&path, &roots, everywhere)?;
     diff::changed_files(&repo, &from, to.as_deref())
         .map(|files| {
             files
@@ -393,22 +400,7 @@ pub fn project_git_changed_files(
                 })
                 .collect()
         })
-        .map_err(|e| e.to_string())
-}
-
-/// Git's well-known empty-tree object — what a root commit's "parent" diffs
-/// against.
-const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-
-/// Resolve a `from` revision, degrading an unresolvable `<sha>^` (a ROOT
-/// commit's parent, which doesn't exist) to the empty tree so the root
-/// commit's own diff still renders instead of erroring.
-fn commit_or_root(repo: &Path, from: &str) -> String {
-    if repo::resolve_commit(repo, from).is_ok() {
-        from.to_string()
-    } else {
-        EMPTY_TREE.to_string()
-    }
+        .map_err(git_failure)
 }
 
 /// The live git watchers — one SET per repo (working tree, gitdir, shared
@@ -419,133 +411,206 @@ fn commit_or_root(repo: &Path, from: &str) -> String {
 /// they are two feeds in the webview, and each change event carries its own
 /// key back, which is what makes the join work.
 #[derive(Default)]
-pub struct ProjectGitWatchers(fswatch::WatchRegistry<Vec<RecommendedWatcher>>);
+pub struct ProjectGitWatchers(fswatch::ProjectWatches<Vec<RecommendedWatcher>>);
 
-/// Does a working-tree event matter to git status? Content writes DO (unlike
-/// the file tree's structural filter — status is about bytes, not listings);
-/// pure access never does; anything under a `.git` component is the
-/// gitdir's business, not the working tree's (for the main repo the `.git`
-/// dir sits inside the watched root, so the recursive stream reports its
-/// lockfile/object churn — all noise for status); and a path git ignores
-/// (`skipped`, see [`IgnoredTrees`]) cannot change what status shows.
+// A close after writing may be the last signal that a file has settled.
+fn mutation(event: &Event) -> bool {
+    match event.kind {
+        EventKind::Access(AccessKind::Close(AccessMode::Write)) => true,
+        EventKind::Access(_) => false,
+        _ => true,
+    }
+}
+
 fn worktree_event_matters(event: &Event, skipped: &dyn Fn(&Path) -> bool) -> bool {
-    if matches!(event.kind, EventKind::Access(_)) {
-        return false;
-    }
-    event
-        .paths
-        .iter()
-        .any(|p| !p.components().any(|c| c.as_os_str() == ".git") && !skipped(p))
+    mutation(event)
+        && event.paths.iter().any(|path| {
+            // The .git entry itself can change checkout routing. Its contents
+            // are handled by the metadata watches, excluding object churn.
+            path.file_name().is_some_and(|name| name == ".git")
+                || (!path.components().any(|c| c.as_os_str() == ".git") && !skipped(path))
+        })
 }
 
-/// Which top-level entries of a working tree git ignores — asked once per
-/// name, remembered, forgotten when the rules change.
-///
-/// A build writes thousands of files under `target/` or `node_modules/`;
-/// status never looks there, so a watcher that re-read status for each of
-/// them paid a git process per burst for nothing. Per TOP-LEVEL name on
-/// purpose: the big ignored trees live at the root, and the names there are
-/// few — one `check-ignore` each, ever. A nested ignored directory still
-/// passes, which costs a spare status read rather than missing one. An
-/// ignored directory holding files added by force is not skipped either:
-/// those files are tracked, and an edit to them is a status change.
-///
-/// The memory is emptied whenever the answer could have changed: a
-/// `.gitignore` written anywhere in the tree (the rules are what they say
-/// now; it passes as an event of its own), and any index or ref move the
-/// gitdir watcher reports — a `git add -f` inside a tree remembered as
-/// skipped makes its files tracked. What it cannot see is a rule changed
-/// OUTSIDE the tree — `.git/info/exclude`, the global excludes file — until
-/// the next of those; a tree un-ignored that way stays skipped until then.
-struct IgnoredTrees {
-    worktree: PathBuf,
-    known: Mutex<HashMap<OsString, bool>>,
-}
+// Observe the metadata roots shallowly. The selected subdirectories have
+// their own watches, so subscribing to common never walks objects or logs.
+const METADATA_DIRS: &[&str] = &[
+    "refs",
+    "reftable",
+    "info",
+    "rebase-merge",
+    "rebase-apply",
+    "sequencer",
+];
 
-impl IgnoredTrees {
-    fn new(worktree: &Path) -> Self {
-        Self {
-            // The OS reports events by the REAL path (`/private/var/…` for
-            // macOS's `/var/…`); a tree named by any other spelling would
-            // match none of them, and skip nothing.
-            worktree: std::fs::canonicalize(worktree).unwrap_or_else(|_| worktree.to_path_buf()),
-            known: Mutex::new(HashMap::new()),
-        }
-    }
-
-    /// Whether an event at `path` can be skipped: its top-level entry is
-    /// ignored and holds nothing tracked. A path outside the tree, or the
-    /// tree itself, is never skipped.
-    fn skips(&self, path: &Path) -> bool {
-        let Ok(rel) = path.strip_prefix(&self.worktree) else {
-            return false;
-        };
-        let Some(top) = rel.components().next() else {
-            return false;
-        };
-        if rel.file_name().is_some_and(|name| name == ".gitignore") {
-            self.forget();
-            return false;
-        }
-        let top = top.as_os_str();
-        if let Some(&skipped) = self.known().get(top) {
-            return skipped;
-        }
-        let name = top.to_string_lossy();
-        // A git that cannot answer (the tree gone mid-event) skips nothing:
-        // a spare read beats a missed one.
-        let skipped = repo::is_ignored(&self.worktree, &name).unwrap_or(false)
-            && !repo::has_tracked_files(&self.worktree, &name).unwrap_or(true);
-        self.known().insert(top.to_owned(), skipped);
-        skipped
-    }
-
-    /// Drop everything remembered: the next event under each name asks git
-    /// again.
-    fn forget(&self) {
-        self.known().clear();
-    }
-
-    fn known(&self) -> std::sync::MutexGuard<'_, HashMap<OsString, bool>> {
-        self.known.lock().expect("ignored trees poisoned")
-    }
-}
-
-/// Does a gitdir event matter to git status? `index` (stage/unstage/commit),
-/// `HEAD` (checkout) and anything under `refs` do; lockfiles are the
-/// mid-operation swap — the settled rename follows a moment later.
 fn gitdir_event_matters(event: &Event) -> bool {
-    if matches!(event.kind, EventKind::Access(_)) {
-        return false;
+    mutation(event)
+        && event.paths.iter().any(|path| {
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                return true;
+            };
+            METADATA_DIRS.contains(&name)
+                || matches!(
+                    name,
+                    "index"
+                        | "HEAD"
+                        | "packed-refs"
+                        | "config"
+                        | "config.worktree"
+                        | "commondir"
+                        | "gitdir"
+                        | "shallow"
+                        | "MERGE_HEAD"
+                        | "CHERRY_PICK_HEAD"
+                        | "REVERT_HEAD"
+                        | "REBASE_HEAD"
+                )
+        })
+}
+
+fn metadata_child_matters(event: &Event) -> bool {
+    mutation(event)
+        && event.paths.iter().any(|p| {
+            !p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(".lock"))
+        })
+}
+
+type Signal = Arc<dyn Fn(bool) + Send + Sync>;
+
+/// A lost stream needs recovery even if the event has no paths or would
+/// normally be filtered. A coarse change without paths still invalidates.
+fn dispatch(
+    result: notify::Result<Event>,
+    root: &Path,
+    changed: &Signal,
+    matters: impl FnOnce(&Event) -> bool,
+) {
+    let Ok(event) = result else {
+        return changed(true);
+    };
+    if event.need_rescan()
+        || (matches!(
+            event.kind,
+            EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
+        ) && event.paths.iter().any(|p| p == root))
+    {
+        changed(true);
+    } else if event.paths.is_empty() || matters(&event) {
+        changed(false);
     }
-    event.paths.iter().any(|p| {
-        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if name.ends_with(".lock") {
-            return false;
+}
+
+fn watch_metadata(root: &Path, changed: Signal) -> Result<RecommendedWatcher, String> {
+    // The shallow watch owns its children. A rebase can create its directory
+    // long after registration, or replace it for a subsequent operation.
+    let children = Arc::new(Mutex::new(HashMap::new()));
+    let refresh = {
+        let changed = changed.clone();
+        let root = root.to_path_buf();
+        move |name: &str| -> Result<(), String> {
+            let mut children = children.lock().expect("Git watches poisoned");
+            let path = root.join(name);
+            let mode = if name == "refs" {
+                RecursiveMode::Recursive
+            } else {
+                RecursiveMode::NonRecursive
+            };
+            match std::fs::symlink_metadata(&path) {
+                Ok(metadata) if metadata.is_dir() => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    children.remove(name);
+                    return Ok(());
+                }
+                _ => return Err("Git metadata directory unavailable".into()),
+            }
+            let signal = changed.clone();
+            let info = name == "info";
+            let root = root.clone();
+            let child = fswatch::watch(&path, mode, move |result| {
+                // Parent handles directory replacement. The child forwards
+                // writes to files already inside it.
+                dispatch(result, &root, &signal, |event| {
+                    metadata_child_matters(event)
+                        && (!info || event.paths.iter().any(|p| p.ends_with("exclude")))
+                });
+            })?;
+            children.insert(name.to_owned(), child);
+            Ok(())
         }
-        name == "index"
-            || name == "HEAD"
-            || name == "packed-refs"
-            || p.components().any(|c| c.as_os_str() == "refs")
-    })
-}
-
-/// Does a shared-refs event matter? Anything but pure access and lockfile
-/// churn — a loose ref written, moved or deleted at any depth under `refs/`
-/// is a branch moving.
-fn refs_event_matters(event: &Event) -> bool {
-    if matches!(event.kind, EventKind::Access(_)) {
-        return false;
+    };
+    let update = refresh.clone();
+    let watched = root.to_path_buf();
+    let parent = fswatch::watch(root, RecursiveMode::NonRecursive, move |result| {
+        dispatch(result, &watched, &changed, |event| {
+            if !gitdir_event_matters(event) {
+                return false;
+            }
+            for path in &event.paths {
+                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                    if METADATA_DIRS.contains(&name) && update(name).is_err() {
+                        changed(true);
+                        return false;
+                    }
+                }
+            }
+            true
+        });
+    })?;
+    for name in METADATA_DIRS {
+        refresh(name)?;
     }
-    event.paths.iter().any(|p| {
-        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        !name.ends_with(".lock")
-    })
+    Ok(parent)
 }
 
-/// Wire the two watchers for one repo, throttling delivery to one
-/// notification per `min_gap`. Split from the command so the pipeline is
-/// testable without a Tauri app.
+/// Report every change to this checkout. True means observation was lost.
+/// The receiver owns coalescing, retries and the lifetime of the returned set.
+pub(crate) fn watch_checkout(
+    worktree: &Path,
+    private: &Path,
+    common: &Path,
+    changed: impl Fn(bool) + Send + Sync + 'static,
+) -> Result<Vec<RecommendedWatcher>, String> {
+    checkout_watchers(worktree, private, common, Arc::new(changed))
+        .map_err(|_| "Git watch unavailable".to_owned())
+}
+
+fn checkout_watchers(
+    worktree: &Path,
+    private: &Path,
+    common: &Path,
+    changed: Signal,
+) -> Result<Vec<RecommendedWatcher>, String> {
+    let root = std::fs::canonicalize(worktree).map_err(|e| e.to_string())?;
+    let filter = repo::watch::Filter::open(&root, private, common);
+    let metadata: Signal = {
+        let filter = filter.clone();
+        let changed = changed.clone();
+        Arc::new(move |lost| {
+            if let Some(worker) = &filter {
+                worker.invalidate();
+            }
+            changed(lost);
+        })
+    };
+    let tree_signal = metadata.clone();
+    let tree = fswatch::watch(worktree, RecursiveMode::Recursive, move |result| {
+        dispatch(result, &root, &tree_signal, |event| {
+            worktree_event_matters(event, &|p| {
+                filter
+                    .as_ref()
+                    .is_some_and(|worker| worker.defer(p, &changed))
+            })
+        });
+    })?;
+    let mut set = vec![tree, watch_metadata(private, metadata.clone())?];
+    if common != private {
+        set.push(watch_metadata(common, metadata)?);
+    }
+    Ok(set)
+}
+
 fn spawn_git_watch(
     worktree: &Path,
     gitdir: &Path,
@@ -554,71 +619,25 @@ fn spawn_git_watch(
     min_gap: Duration,
     deliver: impl Fn(String) + Send + Sync + 'static,
 ) -> Result<Vec<RecommendedWatcher>, String> {
-    let deliver = Arc::new(deliver);
-    // Primed in the past so the first real event always passes the throttle.
-    let last_sent = Arc::new(Mutex::new(Instant::now() - min_gap));
-    // A plain closure: its captures are Arcs, so it clones per watcher.
-    let notify = {
-        let deliver = deliver.clone();
-        move || {
+    let last_sent = Mutex::new(Instant::now() - min_gap);
+    checkout_watchers(
+        worktree,
+        gitdir,
+        common_dir,
+        Arc::new(move |_| {
             let mut last = last_sent.lock().expect("git watch throttle poisoned");
             if last.elapsed() >= min_gap {
                 *last = Instant::now();
                 deliver(registered.clone());
             }
-        }
-    };
-
-    let ignored = Arc::new(IgnoredTrees::new(worktree));
-    let tree_notify = notify.clone();
-    let tree_ignored = ignored.clone();
-    let tree_watcher = fswatch::watch_dir_recursive(worktree, move |event| {
-        if worktree_event_matters(event, &|path| tree_ignored.skips(path)) {
-            tree_notify();
-        }
-    })?;
-    let gitdir_notify = notify.clone();
-    let gitdir_watcher = fswatch::watch_dir(gitdir, move |event| {
-        if gitdir_event_matters(event) {
-            // The index or a ref moved: what was ignored may be tracked now.
-            ignored.forget();
-            gitdir_notify();
-        }
-    })?;
-    let mut watchers = vec![tree_watcher, gitdir_watcher];
-
-    // SHARED refs live in the COMMON gitdir — a branch moved from another
-    // checkout (a fetch, a reset, a merge elsewhere) touches nothing the two
-    // watchers above can see. Recursive: loose refs nest (`refs/heads/kd/…`),
-    // and the gitdir watcher above is deliberately non-recursive.
-    let refs_notify = notify.clone();
-    watchers.push(fswatch::watch_dir_recursive(
-        &common_dir.join("refs"),
-        move |event| {
-            if refs_event_matters(event) {
-                refs_notify();
-            }
-        },
-    )?);
-
-    // A linked worktree's private gitdir is NOT the common one — watch the
-    // common dir too, for the `packed-refs` swaps (gc/pack-refs) that replace
-    // loose refs without touching `refs/`. The main checkout's own gitdir
-    // watcher already covers this (same directory).
-    if common_dir != gitdir {
-        let common_notify = notify.clone();
-        watchers.push(fswatch::watch_dir(common_dir, move |event| {
-            if gitdir_event_matters(event) {
-                common_notify();
-            }
-        })?);
-    }
-    Ok(watchers)
+        }),
+    )
+    .map_err(|_| "git_watch_unavailable".to_owned())
 }
 
 /// Start watching one repo for status-relevant changes, emitting
-/// [`PROJECT_GIT_CHANGE_EVENT`]. Scoped exactly like a read. Idempotent per
-/// registered path — re-registering replaces the old watcher set.
+/// [`PROJECT_GIT_CHANGE_EVENT`]. A join checks the existing watch without
+/// replacing it. Each caller must be authorized as for a read.
 #[tauri::command(async)]
 pub fn project_git_watch<R: tauri::Runtime>(
     app: AppHandle<R>,
@@ -626,11 +645,16 @@ pub fn project_git_watch<R: tauri::Runtime>(
     path: String,
     roots: Vec<String>,
     everywhere: bool,
+    join: Option<bool>,
 ) -> Result<(), String> {
+    if join.unwrap_or(false) {
+        return watchers.0.join(&path, &roots, everywhere);
+    }
     let emitter = app.clone();
     arm_watch(&watchers.0, path, &roots, everywhere, move |registered| {
         let _ = emitter.emit(PROJECT_GIT_CHANGE_EVENT, &ProjectGitChange { path: registered });
     })
+    .map_err(|_| fswatch::unavailable())
 }
 
 /// Resolve, wire and register the watcher set for `path` — or, when the
@@ -641,17 +665,19 @@ pub fn project_git_watch<R: tauri::Runtime>(
 /// from the command so the registry's behaviour is testable without a
 /// Tauri app.
 fn arm_watch(
-    registry: &fswatch::WatchRegistry<Vec<RecommendedWatcher>>,
+    registry: &fswatch::ProjectWatches<Vec<RecommendedWatcher>>,
     path: String,
     roots: &[String],
     everywhere: bool,
     deliver: impl Fn(String) + Send + Sync + 'static,
 ) -> Result<(), String> {
-    let armed = resolve_within(&path, roots, everywhere).and_then(|repo| {
-        let gitdir = head::git_dir(&repo).map_err(|e| e.to_string())?;
-        let common = head::git_common_dir(&repo).map_err(|e| e.to_string())?;
-        spawn_git_watch(&repo, &gitdir, &common, path.clone(), MIN_EVENT_GAP, deliver)
-    });
+    let start = |repo: &Path| {
+        let gitdir = head::git_dir(repo).map_err(git_failure)?;
+        let common = head::git_common_dir(repo).map_err(git_failure)?;
+        spawn_git_watch(repo, &gitdir, &common, path.clone(), MIN_EVENT_GAP, deliver)
+    };
+    let armed = resolve_repo(&path, roots, everywhere)
+        .and_then(|repo| fswatch::ProjectWatch::start(repo, start));
     match armed {
         Ok(set) => {
             registry.insert(path, set);
@@ -674,7 +700,7 @@ pub fn project_git_unwatch(watchers: State<ProjectGitWatchers>, path: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use notify::event::{AccessKind, CreateKind, DataChange, ModifyKind};
+    use notify::event::{CreateKind, DataChange, Flag, RemoveKind};
     use std::fs;
     use std::path::PathBuf;
     use std::process::Command;
@@ -704,8 +730,12 @@ mod tests {
     }
 
     fn init_repo() -> PathBuf {
+        init_repo_with_format("sha1")
+    }
+
+    fn init_repo_with_format(format: &str) -> PathBuf {
         let dir = unique_dir("repo");
-        git(&dir, &["init", "-q", "-b", "main"]);
+        git(&dir, &["init", "-q", "-b", "main", &format!("--object-format={format}")]);
         git(&dir, &["config", "user.email", "test@keepdeck.ai"]);
         git(&dir, &["config", "user.name", "KeepDeck Test"]);
         // The machine's global excludes must not reach into the stand.
@@ -720,23 +750,135 @@ mod tests {
         vec![root.to_string_lossy().into_owned()]
     }
 
+    #[test]
+    fn git_failures_expose_only_fixed_codes() {
+        let command = |status| GitError::Command {
+            args: vec!["private-argument".into()],
+            status,
+            stderr: "private-stderr".into(),
+        };
+        let timeout = GitError::Timeout {
+            args: vec!["private-argument".into()],
+            after: Duration::from_secs(30),
+        };
+        let invalid = GitError::InvalidInput("private-input".into());
+        let io = GitError::Spawn(std::io::Error::other("private-io"));
+        assert_eq!(git_failure(invalid), "git_invalid_input");
+        assert_eq!(git_failure(io), "git_io_failed");
+        assert_eq!(git_failure(command(Some(128))), "git_command_failed");
+        assert_eq!(git_failure(command(None)), "git_command_failed");
+        assert_eq!(git_failure(timeout), "git_timeout");
+    }
+
+    #[test]
+    fn project_reads_and_watch_do_not_forward_git_diagnostics() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path();
+        git(repo, &["init", "-q", "-b", "main"]);
+        let path = repo.to_string_lossy().into_owned();
+        let file = "private-file";
+        let rev = "private-missing-revision";
+        let invalid = Some("--private-input".into());
+        let blob = project_git_file_at(path.clone(), roots(repo), false, file.into(), invalid);
+        assert_eq!(blob.unwrap_err(), "git_invalid_input");
+        let request = DiffRequest {
+            file: file.into(),
+            staged: false,
+            from: Some(rev.into()),
+            to: None,
+            orig_path: None,
+        };
+        let diff = project_git_diff_file(path.clone(), roots(repo), false, request);
+        let changes = project_git_changed_files(path.clone(), roots(repo), false, rev.into(), None);
+        let history = project_git_history(path, roots(repo), false, None, None, Some(rev.into()));
+
+        // A broken gitfile puts a private path in Git's stderr.
+        let broken = repo.join("private-broken");
+        fs::create_dir(&broken).unwrap();
+        fs::write(broken.join(".git"), "gitdir: private-missing-gitdir\n").unwrap();
+        let path = broken.to_string_lossy().into_owned();
+        let status = project_git_status(path.clone(), roots(repo), false);
+        let branches = project_git_branches(path.clone(), roots(repo), false);
+        let registry = fswatch::WatchRegistry::default();
+        let watch = arm_watch(&registry, path, &roots(repo), false, |_| {});
+        for failure in [
+            diff.unwrap_err(),
+            changes.unwrap_err(),
+            history.unwrap_err(),
+            status.unwrap_err(),
+            branches.unwrap_err(),
+            watch.unwrap_err(),
+        ] {
+            assert_eq!(failure, "git_command_failed");
+        }
+    }
+
     // ---- containment ----
 
     #[test]
-    fn status_refuses_a_repo_outside_the_roots() {
-        let repo = init_repo();
-        let elsewhere = unique_dir("elsewhere");
+    fn project_errors_hide_missing_paths_and_symlink_escapes_across_reads_and_watch() {
+        let workspace = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        git(outside.path(), &["init", "-q", "-b", "main"]);
+        let link = workspace.path().join("private-link");
+        std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+        let allowed = roots(workspace.path());
+        let registry = fswatch::WatchRegistry::default();
+        for target in [link, workspace.path().join("private-missing")] {
+            let path = target.to_string_lossy().into_owned();
+            let request = DiffRequest {
+                file: "a".into(),
+                staged: false,
+                from: None,
+                to: None,
+                orig_path: None,
+            };
+            let status = project_git_status(path.clone(), allowed.clone(), false);
+            let diff = project_git_diff_file(path.clone(), allowed.clone(), false, request);
+            let blob = project_git_file_at(path.clone(), allowed.clone(), false, "a".into(), None);
+            let history =
+                project_git_history(path.clone(), allowed.clone(), false, None, None, None);
+            let branches = project_git_branches(path.clone(), allowed.clone(), false);
+            let changes = project_git_changed_files(
+                path.clone(),
+                allowed.clone(),
+                false,
+                "HEAD".into(),
+                None,
+            );
+            let watch = arm_watch(&registry, path, &allowed, false, |_| {});
+            for failure in [
+                status.unwrap_err(),
+                diff.unwrap_err(),
+                blob.unwrap_err(),
+                history.unwrap_err(),
+                branches.unwrap_err(),
+                changes.unwrap_err(),
+                watch.unwrap_err(),
+            ] {
+                assert_eq!(failure, "git_path_unavailable");
+            }
+        }
+    }
 
-        let err = project_git_status(
-            repo.to_string_lossy().into_owned(),
-            roots(&elsewhere),
-            false,
-        )
-        .expect_err("outside the roots must be refused");
-        assert!(err.contains("outside"), "unexpected error: {err}");
+    #[test]
+    fn project_errors_hide_watch_setup_diagnostics_and_release_the_registration() {
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        // The worktree can disappear after Git reported its directories.
+        let missing = root.join("private-missing");
+        let result = spawn_git_watch(&missing, root, root, "key".into(), Duration::ZERO, |_| {});
+        assert_eq!(result.err().as_deref(), Some("git_watch_unavailable"));
 
-        fs::remove_dir_all(&repo).ok();
-        fs::remove_dir_all(&elsewhere).ok();
+        git(root, &["init", "-q", "-b", "main"]);
+        let key = root.to_string_lossy().into_owned();
+        let registry = fswatch::WatchRegistry::default();
+        arm_watch(&registry, key.clone(), &roots(root), false, |_| {}).unwrap();
+        // Force a failure after the worktree watcher has already started.
+        fs::write(root.join(".git/rebase-merge"), b"not a directory").unwrap();
+        let result = arm_watch(&registry, key.clone(), &roots(root), false, |_| {});
+        assert_eq!(result.unwrap_err(), "git_watch_unavailable");
+        assert!(registry.with(&key, |_| ()).is_none());
     }
 
     #[test]
@@ -793,7 +935,7 @@ mod tests {
             None,
         )
         .expect_err("outside the roots must be refused");
-        assert!(err.contains("outside"), "unexpected error: {err}");
+        assert_eq!(err, "git_path_unavailable");
         fs::remove_dir_all(&repo).ok();
         fs::remove_dir_all(&elsewhere).ok();
     }
@@ -803,11 +945,22 @@ mod tests {
         let repo = init_repo();
         let err = project_git_status(repo.to_string_lossy().into_owned(), vec![], false)
             .expect_err("empty workspace roots must refuse");
-        assert!(err.contains("outside"), "unexpected error: {err}");
+        assert_eq!(err, "git_path_unavailable");
         fs::remove_dir_all(&repo).ok();
     }
 
     // ---- status + diff over IPC-shaped calls ----
+
+    #[test]
+    fn status_refuses_to_report_unchecked_submodules_as_clean() {
+        let root = init_repo();
+        let oid = repo::head_commit(&root).unwrap().unwrap();
+        git(&root, &["update-index", "--add", "--cacheinfo", &format!("160000,{oid},lib")]);
+        git(&root, &["commit", "-qm", "record gitlink"]);
+        let result = project_git_status(root.to_string_lossy().into_owned(), roots(&root), false);
+        fs::remove_dir_all(&root).ok();
+        assert_eq!(result.unwrap_err(), "submodules_unchecked");
+    }
 
     #[test]
     fn status_and_diff_round_trip() {
@@ -1398,14 +1551,21 @@ mod tests {
 
     #[test]
     fn a_root_commits_parent_degrades_to_the_empty_tree() {
-        let repo = init_repo();
-        let head = keepdeck_git::repo::resolve_commit(&repo, "HEAD").unwrap();
+        for format in ["sha1", "sha256"] {
+            let repo = init_repo_with_format(format);
+            assert_root_diff(&repo);
+            fs::remove_dir_all(repo).unwrap();
+        }
+    }
+
+    fn assert_root_diff(repo: &Path) {
+        let head = keepdeck_git::repo::resolve_commit(repo, "HEAD").unwrap();
 
         // `<root>^` resolves to nothing; the diff must still render the root
         // commit's own content instead of erroring.
         let files = project_git_changed_files(
             repo.to_string_lossy().into_owned(),
-            roots(&repo),
+            roots(repo),
             false,
             format!("{head}^"),
             Some(head.clone()),
@@ -1417,7 +1577,7 @@ mod tests {
 
         let diff = project_git_diff_file(
             repo.to_string_lossy().into_owned(),
-            roots(&repo),
+            roots(repo),
             false,
             DiffRequest {
                 file: "README.md".to_string(),
@@ -1429,8 +1589,6 @@ mod tests {
         )
         .expect("root-commit diff");
         assert!(diff.text.contains("+hello"), "{}", diff.text);
-
-        fs::remove_dir_all(&repo).ok();
     }
 
     #[test]
@@ -1487,39 +1645,6 @@ mod tests {
     }
 
     #[test]
-    fn ignored_trees_skip_by_top_level_entry_and_forget_on_a_rule_change() {
-        // Events name the REAL path; so does this test.
-        let repo = fs::canonicalize(init_repo()).unwrap();
-        fs::write(repo.join(".gitignore"), "target/\n").unwrap();
-        fs::create_dir_all(repo.join("target/debug")).unwrap();
-        fs::create_dir_all(repo.join("src")).unwrap();
-        let trees = IgnoredTrees::new(&repo);
-
-        assert!(trees.skips(&repo.join("target/debug/app.o")));
-        assert!(!trees.skips(&repo.join("src/main.ts")));
-        assert!(!trees.skips(&repo.join("README.md")));
-        // The tree itself, and a path outside it, are never skipped.
-        assert!(!trees.skips(&repo));
-        assert!(!trees.skips(Path::new("/elsewhere/target/x")));
-
-        // Rules change: the memory goes, and the new rules apply.
-        fs::write(repo.join(".gitignore"), "").unwrap();
-        assert!(!trees.skips(&repo.join(".gitignore")));
-        assert!(!trees.skips(&repo.join("target/debug/app.o")));
-
-        // An ignored directory with a force-added file inside is not skipped:
-        // that file is tracked, and an edit to it is a status change.
-        fs::write(repo.join(".gitignore"), "target/\n").unwrap();
-        fs::write(repo.join("target/keep.txt"), "kept\n").unwrap();
-        git(&repo, &["add", "-f", "target/keep.txt"]);
-        let fresh = IgnoredTrees::new(&repo);
-        assert!(!fresh.skips(&repo.join("target/keep.txt")));
-        assert!(!fresh.skips(&repo.join("target/debug/app.o")));
-
-        fs::remove_dir_all(&repo).ok();
-    }
-
-    #[test]
     fn watch_stays_quiet_under_an_ignored_tree() {
         let repo = init_repo();
         fs::write(repo.join(".gitignore"), "target/\n").unwrap();
@@ -1551,16 +1676,25 @@ mod tests {
             "an ignored tree's writes reached the webview"
         );
 
-        // A file added by force inside the tree the watcher remembers as
-        // skipped: the index move reaches the webview, and forgets the
-        // memory — so an EDIT to that now-tracked file reaches it too.
+        // The index move reaches the webview. A subsequent edit under the
+        // same ignored directory must also get through during a build.
         fs::write(repo.join("target/keep.txt"), "kept\n").unwrap();
         git(&repo, &["add", "-f", "target/keep.txt"]);
         rx.recv_timeout(Duration::from_secs(10)).expect("the index move delivers");
         while rx.recv_timeout(Duration::from_millis(300)).is_ok() {}
         fs::write(repo.join("target/keep.txt"), "kept, edited\n").unwrap();
+        fs::write(repo.join("target/out.o"), "build").unwrap();
         rx.recv_timeout(Duration::from_secs(10))
             .expect("an edit to a force-added file under an ignored tree delivers");
+
+        git(&repo, &["config", "core.excludesFile", "target/rules"]);
+        fs::write(repo.join("visible.txt"), "visible").unwrap();
+        rx.recv_timeout(Duration::from_secs(10)).expect("visible edit");
+        while rx.recv_timeout(Duration::from_millis(300)).is_ok() {}
+        fs::write(repo.join("target/rules"), "visible.txt\n").unwrap();
+        fs::write(repo.join("target/other"), "build").unwrap();
+        rx.recv_timeout(Duration::from_secs(10))
+            .expect("rules inside the ignored tree change status outside it");
 
         fs::remove_dir_all(&repo).ok();
     }
@@ -1577,7 +1711,7 @@ mod tests {
 
         let reflog = Event::new(EventKind::Modify(ModifyKind::Any))
             .add_path(PathBuf::from("/repo/.git/refs/heads/main"));
-        assert!(gitdir_event_matters(&reflog));
+        assert!(metadata_child_matters(&reflog));
 
         let lock = Event::new(EventKind::Create(CreateKind::File))
             .add_path(PathBuf::from("/repo/.git/index.lock"));
@@ -1586,6 +1720,110 @@ mod tests {
         let editmsg = Event::new(EventKind::Modify(ModifyKind::Any))
             .add_path(PathBuf::from("/repo/.git/COMMIT_EDITMSG"));
         assert!(!gitdir_event_matters(&editmsg));
+    }
+
+    #[test]
+    fn checkout_signals_preserve_the_last_write_and_distinguish_loss() {
+        let root = Path::new("/checkout");
+        let file = root.join("modified");
+        let (tx, rx) = mpsc::channel();
+        let signal: Signal = Arc::new(move |lost| tx.send(lost).unwrap());
+        let send = |result| {
+            dispatch(result, root, &signal, |event| {
+                worktree_event_matters(event, &|_| false)
+            })
+        };
+        let write = Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Content)))
+            .add_path(file.clone());
+        send(Ok(write.clone()));
+        send(Ok(write));
+        send(Ok(Event::new(EventKind::Access(AccessKind::Close(
+            AccessMode::Write,
+        )))
+        .add_path(file)));
+        send(Ok(Event::new(EventKind::Any)));
+        send(Ok(Event::new(EventKind::Other).set_flag(Flag::Rescan)));
+        send(Err(notify::Error::generic("backend failed")));
+        send(Ok(
+            Event::new(EventKind::Remove(RemoveKind::Folder)).add_path(root.to_owned())
+        ));
+        assert_eq!(
+            rx.try_iter().collect::<Vec<_>>(),
+            [false, false, false, false, true, true, true]
+        );
+    }
+
+    #[test]
+    fn checkout_metadata_includes_routing_config_and_operations() {
+        for name in [
+            "config",
+            "config.worktree",
+            "commondir",
+            "gitdir",
+            "packed-refs",
+            "MERGE_HEAD",
+            "CHERRY_PICK_HEAD",
+            "REVERT_HEAD",
+            "REBASE_HEAD",
+            "rebase-apply",
+            "rebase-merge",
+            "sequencer",
+            "info",
+            "reftable",
+        ] {
+            let event = Event::new(EventKind::Any).add_path(Path::new("/git").join(name));
+            assert!(gitdir_event_matters(&event), "{name}");
+        }
+        let moved = Event::new(EventKind::Any).add_path(PathBuf::from("/checkout/.git"));
+        assert!(worktree_event_matters(&moved, &|_| false));
+    }
+
+    #[test]
+    fn checkout_watch_follows_new_operation_directories_and_both_reftables() {
+        let worktree = unique_dir("tree");
+        let private = unique_dir("private");
+        let common = unique_dir("common");
+        fs::create_dir(common.join("info")).unwrap();
+        fs::create_dir(private.join("reftable")).unwrap();
+        fs::create_dir(common.join("reftable")).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let set = watch_checkout(&worktree, &private, &common, move |lost| {
+            let _ = tx.send(lost);
+        })
+        .unwrap();
+        let received = |why: &str| {
+            assert!(
+                !rx.recv_timeout(Duration::from_secs(10)).expect(why),
+                "{why}"
+            );
+            while let Ok(lost) = rx.recv_timeout(Duration::from_millis(300)) {
+                assert!(!lost, "{why}");
+            }
+        };
+        let rebase = private.join("rebase-merge");
+        fs::create_dir(&rebase).unwrap();
+        received("rebase started");
+        for file in [
+            rebase.join("msgnum"),
+            private.join("reftable/tables.list"),
+            common.join("reftable/tables.list"),
+            common.join("info/exclude"),
+            private.join("config.worktree"),
+            common.join("config"),
+            worktree.join("edit"),
+        ] {
+            fs::write(&file, "change").unwrap();
+            received(file.to_str().unwrap());
+        }
+        fs::rename(&rebase, private.join("finished")).unwrap();
+        fs::create_dir(&rebase).unwrap();
+        received("rebase replaced");
+        fs::write(rebase.join("end"), "3\n").unwrap();
+        received("progress in replacement");
+        drop(set);
+        for dir in [worktree, private, common] {
+            fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     // ---- watch pipeline end-to-end ----
@@ -1640,6 +1878,10 @@ mod tests {
             }
         })
         .expect("watch");
+        // A join only checks permission. Neither answer may replace the
+        // delivering watcher, even when the new subscriber has no roots.
+        registry.join(&key, &roots(&repo), false).unwrap();
+        assert!(registry.join(&key, &[], false).is_err());
         fs::write(repo.join("README.md"), "edited\n").unwrap();
         rx.recv_timeout(Duration::from_secs(10)).expect("the first set delivers");
         while rx.recv_timeout(Duration::from_millis(300)).is_ok() {}
@@ -1650,7 +1892,7 @@ mod tests {
         let refused = arm_watch(&registry, key, &[], false, move |registered| {
             let _ = tx.send(registered);
         });
-        assert!(refused.is_err(), "empty roots refuse");
+        assert_eq!(refused.unwrap_err(), "git_path_unavailable");
         fs::write(repo.join("README.md"), "edited again\n").unwrap();
         assert!(
             rx.recv_timeout(Duration::from_secs(2)).is_err(),
@@ -1664,15 +1906,15 @@ mod tests {
     fn refs_filter_keeps_ref_writes_drops_locks_and_access() {
         let loose = Event::new(EventKind::Create(CreateKind::File))
             .add_path(PathBuf::from("/repo/.git/refs/heads/kd/app/1"));
-        assert!(refs_event_matters(&loose));
+        assert!(metadata_child_matters(&loose));
 
         let lock = Event::new(EventKind::Create(CreateKind::File))
             .add_path(PathBuf::from("/repo/.git/refs/heads/main.lock"));
-        assert!(!refs_event_matters(&lock));
+        assert!(!metadata_child_matters(&lock));
 
         let access = Event::new(EventKind::Access(AccessKind::Any))
             .add_path(PathBuf::from("/repo/.git/refs/heads/main"));
-        assert!(!refs_event_matters(&access));
+        assert!(!metadata_child_matters(&access));
     }
 
     #[test]

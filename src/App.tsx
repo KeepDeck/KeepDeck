@@ -1,6 +1,7 @@
 import { askForPaneBack } from "./app/resumeOutcome";
 import { ArtifactsDialog } from "./components/artifacts/ArtifactsDialog";
 import { GoToWindow } from "./components/goTo/GoToWindow";
+import { ReviewDialog } from "./components/ReviewDialog";
 import { TasksDialog } from "./components/tasks/TasksDialog";
 import { artifactsRegistryReads } from "./app/artifacts/registryRead";
 import { restartToUpdate } from "./app/updateManager";
@@ -76,7 +77,17 @@ function App({ runtime }: { runtime: AppRuntime }) {
     (agent: string) => liveOutsideSessions(spawnPlugins, agent),
     [spawnPlugins],
   );
-  if (!controller.ready) return <div className="deck" />;
+  if (!controller.ready) {
+    return (
+      <div className="deck">
+        {controller.waitingForHost && (
+          <div className="deck__overlay deck__waiting" role="status">
+            Waiting for KeepDeck to enable saving. If this continues, restart KeepDeck.
+          </div>
+        )}
+      </div>
+    );
+  }
   const {
     active,
     activeView,
@@ -117,6 +128,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
     paneViewActions,
     pluginTopBarActions,
     pushAlert,
+    pushReviewAlert,
     strip,
     markOf,
     workspaceCrumb,
@@ -135,6 +147,9 @@ function App({ runtime }: { runtime: AppRuntime }) {
     openArtifacts,
     dockControl,
     closeArtifacts,
+    review,
+    closeReview,
+    openTasksFromReview,
     openTaskFromArtifacts,
     openTasks,
     closeTasks,
@@ -483,6 +498,10 @@ function App({ runtime }: { runtime: AppRuntime }) {
               onClose={workspacesWindow.onClose}
               canClose={canCloseDialog}
             />
+          )}
+          {review && (
+            <ReviewDialog review={review} workspace={active} onClose={closeReview} canClose={canCloseDialog}
+              tasks={tasks} onOpenTask={openTasksFromReview} pushAlert={pushReviewAlert} />
           )}
           {tasksOpen && (
             <TasksDialog

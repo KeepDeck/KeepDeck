@@ -82,13 +82,8 @@ export type HydrateDeckResult =
 
 /** Serialize the deck for storage. A pane keeps its session binding so
  * an explicit start can resume it. A workspace's view is written inside it
- * (`view`, since v12), and only its durable half — the pane in focus, the
- * pane selected, the team the stage had open — so a launch returns the
- * person where they were; `dock`/`dockTab` and the hidden placements are
- * session-only and never written, so every launch starts with the dock
- * closed. The line between the halves is whose answer it is: what the
- * person chose to have open survives, what a run's circumstances produced
- * starts over. */
+ * (`view`, since v12). The selected tool survives a restart. The dock
+ * itself starts closed, with no detached window or hidden placements. */
 export function serializeDeck(
   state: DeckState,
   docExtras: Record<string, unknown> = {},
@@ -159,7 +154,12 @@ export function serializeDeck(
           // describes a piece of work in progress, so it outlives a restart.
           // The role beside the address is sparse: only a place that names
           // one writes it.
-          team: { teamId: p.team.teamId, role: p.team.role, ...(p.team.roleId !== null && { roleId: p.team.roleId }) },
+          team: {
+            teamId: p.team.teamId,
+            role: p.team.role,
+            ...(p.team.roleId !== null && { roleId: p.team.roleId }),
+            ...(p.team.assignmentUuid !== undefined && { assignmentUuid: p.team.assignmentUuid }),
+          },
           ...(p.session !== undefined && { session: p.session }),
         })),
       };
@@ -177,6 +177,7 @@ function storedView(view: WorkspaceView | undefined): Record<string, unknown> | 
     ...(view.focus !== undefined && { focus: view.focus }),
     ...(view.select !== undefined && { select: view.select }),
     ...(view.teamOpen !== undefined && { teamOpen: view.teamOpen }),
+    ...(view.dockTab !== undefined && { dockTab: view.dockTab }),
     ...(view.foldedEpics !== undefined && { foldedEpics: view.foldedEpics }),
     ...(view.foldedGroups !== undefined && { foldedGroups: view.foldedGroups }),
     ...(view.tasksBy !== undefined && { tasksBy: view.tasksBy }),
@@ -199,6 +200,9 @@ function readView(value: unknown, ws: Workspace): WorkspaceView | undefined {
   const paneIds = new Set(ws.panes.map((pane) => pane.id));
   const view: WorkspaceView = {};
   if (typeof value.select === "string" && paneIds.has(value.select)) view.select = value.select;
+  // Registrations can arrive after hydration. The dock resolves this key
+  // against the available views each time it presents the workspace.
+  if (typeof value.dockTab === "string" && value.dockTab.trim()) view.dockTab = value.dockTab;
   const focus = Array.isArray(value.focus)
     ? liveSpotlights(ws, value.focus.filter((id): id is string => typeof id === "string"))
     : undefined;
@@ -224,7 +228,7 @@ function readView(value: unknown, ws: Workspace): WorkspaceView | undefined {
  * comparable key. The deck changes many times a second while agents work,
  * and almost all of it can wait; these facts cannot, because losing them to
  * a quit costs a decision or a conversation: which session each pane is
- * bound to (the resume key), which panes have a worktree create in flight,
+ * bound to (the resume key), its assignment, worktree creation in flight,
  * and which workspaces are archived, including their phase and any owed
  * cleanup. The persistence layer flushes whenever this key changes.
  */
@@ -233,7 +237,7 @@ export function deckImmediateKey(state: Pick<DeckState, "workspaces">): string {
     .map(
       (workspace) =>
         `${workspace.id}${archiveKey(workspace.archived)}:${workspace.panes
-          .map((pane) => `${pane.id}=${pane.session?.id ?? ""}${paneProvisioning(workspace, pane) ? "+wip" : ""}`)
+          .map((pane) => `${pane.id}@${pane.team.assignmentUuid ?? ""}=${pane.session?.id ?? ""}${paneProvisioning(workspace, pane) ? "+wip" : ""}`)
           .join(",")}`,
     )
     .join(";");
@@ -587,7 +591,9 @@ function readPane(
   const roleId =
     team.roleId === undefined || team.roleId === null ? null : typeof team.roleId === "string" && team.roleId.trim() ? team.roleId.trim() : undefined;
   if (roleId === undefined) return null;
-  const pane: Pane = { id: value.id, agentType: value.agentType, team: { teamId: team.teamId, role, roleId }, idle: { reason: "parked" } };
+  // Only an absent key is a legacy assignment. Keep malformed values invalid.
+  const assignment = team.assignmentUuid === undefined ? {} : { assignmentUuid: typeof team.assignmentUuid === "string" ? team.assignmentUuid : "" };
+  const pane: Pane = { id: value.id, agentType: value.agentType, team: { teamId: team.teamId, role, roleId, ...assignment }, idle: { reason: "parked" } };
   // Strictly `true` — any other value degrades to the safe default (off),
   // matching the sparse write above.
   if (value.yolo === true) pane.yolo = true;

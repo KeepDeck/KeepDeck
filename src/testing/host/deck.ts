@@ -603,7 +603,7 @@ export async function startDeck(
 ): Promise<Deck> {
   vi.resetModules();
   const { createAppRuntime } = await import("../../app/runtime");
-  const { createCommandRegistry } = await import("../../domain/commands/registry");
+  const { createCommandRegistry } = await import("../../app/commands/registry");
   const sessions = await import("../../app/ptyManager");
   const { askLease, previewIntent } = await import("../../ipc/lifecycle");
   const { openSession } = await import("../../ipc/session");
@@ -652,7 +652,7 @@ export async function startDeck(
   // As the app boots (appBoot): what reads roles is made once the first
   // catalog is in.
   const { bootRuntime } = await import("../../app/appBoot");
-  const runtime = await bootRuntime(() => createAppRuntime(undefined, registry, () => Promise.resolve([stubPlugin(stub), ...plugins])));
+  const runtime = await bootRuntime(page => createAppRuntime(page, undefined, registry, () => Promise.resolve([stubPlugin(stub), ...plugins])));
   const { usageLedger } = await import("../../app/usageFeed");
   // What the display shows from here on is this page life's.
   const shownFrom = host.tape.length;

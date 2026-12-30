@@ -2,6 +2,7 @@
 import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DECK_MIN_READER, DECK_STATE_VERSION } from "../domain/migrations";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import type { Deck } from "./useDeck";
 import { useDeck } from "./useDeck";
@@ -54,7 +55,7 @@ let frozen: ReturnType<typeof usePersistence>["frozen"];
 function Probe() {
   const [owners] = useState(() => {
     const store = createDeckStore();
-    return { store, persistence: createDeckPersistence(store) };
+    return { store, persistence: createDeckPersistence(store, 1) };
   });
   const { store } = owners;
   persistence = owners.persistence;
@@ -84,6 +85,7 @@ describe("usePersistence", () => {
 
   const mount = async () => {
     await act(async () => root.render(createElement(Probe)));
+    persistence.connected();
     // Let the load promise chain settle inside act.
     await act(async () => {});
   };
@@ -100,6 +102,24 @@ describe("usePersistence", () => {
     await act(async () => vi.runOnlyPendingTimers());
     expect(ipc.saveDeckState).toHaveBeenCalledTimes(1);
     expect(JSON.parse(ipc.saveDeckState.mock.calls[0][0]).activeId).toBe("ws-1");
+  });
+
+  it("sends the seats of the same serialized revision, including unassigned panes", async () => {
+    const stored = JSON.parse(STORED);
+    const uuid = "1b7ac324-a0a5-4bdd-8780-68dd358f8e3f";
+    const panes = stored.workspaces[0].panes;
+    panes[0].team.assignmentUuid = uuid;
+    panes.push({ id: "pane-2", agentType: "codex", team: { teamId: "team-1", role: "member" } });
+    ipc.loadDeckState.mockResolvedValue(JSON.stringify(stored));
+    await mount();
+    await act(async () => vi.runOnlyPendingTimers());
+    expect(ipc.saveDeckState).toHaveBeenCalledWith(
+      expect.stringContaining(uuid), 1, expect.any(Number),
+      [
+        { pane: "pane-1", workspace: "ws-1", team: "team-1", uuid },
+        { pane: "pane-2", workspace: "ws-1", team: "team-1", uuid: null },
+      ],
+    );
   });
 
   it("NEVER saves while the load is still pending — the store must not be wiped", async () => {
@@ -424,7 +444,12 @@ describe("usePersistence", () => {
     act(() => transitions.addAgentPane("ws-1", NEW_AGENT));
     await act(async () => vi.runOnlyPendingTimers());
     const first: string = ipc.saveDeckState.mock.calls[ipc.saveDeckState.mock.calls.length - 1][0];
-    expect(JSON.parse(first)).toMatchObject({ version: 17, minVersion: 17, newer: { version: 99, minVersion: 16 } });
+    const expected = {
+      version: DECK_STATE_VERSION,
+      minVersion: DECK_MIN_READER,
+      newer: { version: 99, minVersion: 16 },
+    };
+    expect(JSON.parse(first)).toMatchObject(expected);
 
     act(() => root.unmount());
     persistence.dispose();
@@ -436,7 +461,7 @@ describe("usePersistence", () => {
     await act(async () => vi.runOnlyPendingTimers());
     const second = JSON.parse(ipc.saveDeckState.mock.calls[ipc.saveDeckState.mock.calls.length - 1][0]);
     expect(second.workspaces[0].panes).toHaveLength(3);
-    expect(second).toMatchObject({ version: 17, minVersion: 17, newer: { version: 99, minVersion: 16 } });
+    expect(second).toMatchObject(expected);
   });
 
   it("starts empty on first run (no stored state, nothing quarantined)", async () => {

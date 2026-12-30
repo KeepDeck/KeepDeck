@@ -1,0 +1,204 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { GitCommitChange, GitCommitKind, GitFailure, GitGraphRow, GitOperations, GitRangeChoice } from "@keepdeck/plugin-api";
+import { ExportPatch, rangeProblem } from "./Range";
+import { Button, Dropdown } from "@keepdeck/ui-kit";
+import { FixedList } from "@keepdeck/ui-kit/VirtualList";
+import { ChangeRow } from "./ChangeRow";
+import { FileSteps, type FileNavigation } from "./FileSteps";
+import { gitName } from "./names";
+import { createRows, emptyRows, type Rows } from "./rows";
+import type { OpenFile } from "./filePreview";
+import type { Session } from "./session";
+import type { RevisionFile } from "./RevisionBrowser";
+
+interface Props {
+  git: GitOperations;
+  scope: string;
+  version: string;
+  row: GitGraphRow;
+  choice?: GitRangeChoice;
+  invalidate: Session["invalidate"];
+  open: OpenFile;
+  browser?: { parent: string | null };
+  browse?(parent: string | null, file?: RevisionFile): void;
+  navigation?: FileNavigation;
+}
+
+interface Files {
+  base?: string;
+  rows: Rows<GitCommitChange>;
+  selection?: string;
+  loading: boolean;
+  next?: string;
+  failure?: GitFailure;
+}
+
+const codes: Record<GitCommitKind, string> = {
+  added: "A", deleted: "D", modified: "M", typeChanged: "T", renamed: "R", copied: "C",
+};
+
+function pathOf({ kind, before, after }: GitCommitChange) {
+  if ((kind === "renamed" || kind === "copied") && before && after) {
+    return gitName(before.path) + " → " + gitName(after.path);
+  }
+  const side = after ?? before;
+  return side ? gitName(side.path) : "";
+}
+
+// The index is the host's immutable file ID within this comparison.
+const keyOf = (change: GitCommitChange) => String(change.index);
+
+function FileList({ git, scope, version, row: { oid, parents }, choice, parent, invalidate, open, browse, browser, navigation, retry }: Props & {
+  parent: string | null;
+  retry(): void;
+}) {
+  const [table] = useState(createRows<GitCommitChange>);
+  const [cursor, setCursor] = useState<{ next: string; selection: string }>();
+  const [files, setFiles] = useState<Files>({ rows: emptyRows(), loading: true });
+  const pending = useRef<FileNavigation["source"] | null>(null);
+  const browseRef = useRef<HTMLButtonElement>(null);
+  const browsing = useRef(false);
+  useLayoutEffect(() => {
+    if (browsing.current && !browser && !navigation) browseRef.current?.focus({ preventScroll: true });
+    browsing.current = !!browser;
+  }, [browser, navigation]);
+
+  useEffect(() => {
+    let current = true;
+    const range = { commit: oid, parent };
+    const request = choice ? git.range(scope, version, choice, cursor?.next) : cursor === undefined
+      ? git.changes(scope, version, range)
+      : git.changes(scope, version, range, cursor.next);
+    void request.catch(() => ({ ok: false, error: "unavailable" } as const)).then(result => {
+      if (!current) return;
+      if (!result.ok) {
+        const failure = result.error;
+        setFiles(previous => ({ ...previous, loading: false, failure }));
+        if (failure === "changed" || failure === "revoked") invalidate(scope, failure);
+        return;
+      }
+      const { selection, changes, next } = result.value;
+      if (cursor && selection !== cursor.selection) {
+        setFiles(previous => ({ ...previous, loading: false, failure: "stale" }));
+        return;
+      }
+      setFiles({ selection, base: result.value.range.parent ?? undefined,
+        rows: table.append(changes), loading: false, next: next ?? undefined });
+    });
+    return () => { current = false; };
+  }, [git, scope, version, oid, choice, parent, cursor, table, invalidate]);
+
+  function more() {
+    if (files.next === undefined || files.selection === undefined) return;
+    setCursor({ next: files.next, selection: files.selection });
+    setFiles({ ...files, next: undefined, loading: true });
+  }
+
+  const source = navigation?.source;
+  const selected = source?.kind === "commit" && source.scope === scope && source.version === version
+    && source.oid === oid && source.selection === files.selection && files.rows.at(source.index)?.index === source.index
+    ? source : undefined;
+
+  function show(change: GitCommitChange) {
+    pending.current = null;
+    const side = change.after ?? change.before;
+    if (side && files.selection) open({ kind: "commit", scope, version, oid, selection: files.selection,
+      index: change.index, path: gitName(side.path) });
+  }
+
+  // Next can arrive during the list's own prefetch. Only the file that
+  // requested the step may consume it when the page arrives.
+  useLayoutEffect(() => {
+    if (!pending.current) return;
+    if (pending.current !== selected || files.failure) {
+      pending.current = null;
+    } else if (!files.loading) {
+      const next = files.rows.at(pending.current.index + 1);
+      pending.current = null;
+      if (next) show(next);
+    }
+  });
+
+  const previous = selected && files.rows.at(selected.index - 1);
+  const change = selected && files.rows.at(selected.index);
+  const file = change?.after ? { path: change.after.path }
+    : change?.before && parent ? { path: change.before.path, before: parent, mergeDeletion: parents.length > 1 } : undefined;
+  const next = selected && files.rows.at(selected.index + 1);
+  function advance() {
+    if (next) show(next);
+    else if (selected) {
+      pending.current = selected;
+      more();
+    }
+  }
+
+  const base = choice?.kind === "mergeBase" && files.base
+    ? <span title={files.base}>Common base · {files.base.slice(0, 10)}</span>
+    : !choice && parents.length <= 1 && (parent
+      ? <span title={parent}>Parent · {parent.slice(0, 10)}</span> : <span>No visible parent</span>);
+  const browseFiles = !choice && browse;
+  const patch = !navigation && files.rows.length && !files.failure ? files.selection : undefined;
+  return (
+    <>
+      {(base || browseFiles || patch) && <div className="kdg-toolbar kdg-commit-tools">
+        {base}
+        {(browseFiles || patch) && <div className="kdg-commit-actions">
+          {browseFiles && <Button ref={browseRef} size="sm" onClick={() => browseFiles(parent)}>Browse files</Button>}
+          {patch && <ExportPatch git={git} scope={scope} version={version} selection={patch} />}
+        </div>}
+      </div>}
+      {browse && file && <div className="kdg-toolbar">
+        <Button size="sm" onClick={() => browse(parent, file)}>{file.before ? "Before deletion" : "Open file"}</Button>
+      </div>}
+      {navigation && selected && (
+        <FileSteps navigation={navigation}
+          previous={previous && (() => show(previous))}
+          next={next || files.loading || files.next !== undefined ? advance : undefined} />
+      )}
+      {files.rows.length > 0 && (
+        <FixedList key={files.selection} className="kdg-working" ariaLabel="Changed files" items={files.rows} itemKey={keyOf}
+          rowHeight={28} revealIndex={selected?.index} focusOnClear={!navigation && !browser}
+          onReachEnd={files.next === undefined ? undefined : more}
+          render={(change, _index, tabIndex) => (
+            <ChangeRow index={change.index} code={codes[change.kind]} path={pathOf(change)} tabIndex={tabIndex}
+              current={selected?.index === change.index} onOpen={() => show(change)} />
+          )}
+        />
+      )}
+      {files.failure ? (
+        <div className="kdg-note" role="status">
+          {rangeProblem(files.failure) ?? (files.failure === "stale" ? "File list expired." : "Couldn’t read commit changes.")}{" "}
+          <Button size="sm" onClick={retry}>Retry</Button>
+        </div>
+      ) : files.loading ? <div className="kdg-toolbar" role="status">Reading files…</div>
+        : !files.rows.length && (files.next !== undefined
+          ? <Button size="sm" onClick={more}>Load more</Button>
+          : <p className="kdg-clean" role="status">No file changes</p>)}
+    </>
+  );
+}
+
+// The panel keys this component by scope, graph version and commit. A WIP
+// refresh keeps the chosen parent, while a new range starts at the top.
+export function CommitFiles(props: Props) {
+  const { parents } = props.row;
+  const [parent, setParent] = useState<string | null>(props.browser?.parent ?? parents[0] ?? null);
+  const [attempt, setAttempt] = useState(0);
+  return (
+    <>
+      {!props.choice && parents.length > 1 && <div className="kdg-toolbar">
+        <Dropdown ariaLabel="Compare with" size="sm" className="kdg-target" value={parent ?? ""}
+          options={parents.map((oid, i) => ({ value: oid, label: "Parent " + (i + 1) + " · " + oid.slice(0, 10) }))}
+          onChange={value => {
+            if (value === parent) return;
+            props.navigation?.close();
+            setParent(value);
+          }} />
+      </div>}
+      <FileList {...props} key={parent + ":" + attempt} parent={parent} retry={() => {
+        props.navigation?.close();
+        setAttempt(n => n + 1);
+      }} />
+    </>
+  );
+}

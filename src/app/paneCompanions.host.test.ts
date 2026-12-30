@@ -6,6 +6,7 @@ import { parseBridge, reporterFiles } from "../../resources/reporters/keepdeck-w
 import { nudgeBridgePane } from "../ipc/status";
 import { pageLogged, repliedTo, useHost } from "../testing/host/host";
 import { startDeck, type Deck } from "../testing/host/deck";
+import { followed } from "../testing/host/tails";
 import { BRIDGE_ENV } from "./spawnSpecs/plans";
 
 /**
@@ -29,8 +30,7 @@ describe("a companion in a pane's process, on the host", () => {
    * read as the file already was — it may end a turn, never start one. */
   async function agentFollowed(d: Deck) {
     const { paneId } = await d.agentUp();
-    const about = `"paneId":"${paneId}"`;
-    await host().until("its file is followed", () => repliedTo(host(), "usage_watch_session_file").some((args) => JSON.stringify(args).includes(about)), 15_000);
+    await host().until("its file is followed", () => followed(host(), paneId), 15_000);
     return paneId;
   }
   const activity = (d: Deck, paneId: string) => d.runtime.statusTracker.getSnapshot().panes.get(paneId)?.state;

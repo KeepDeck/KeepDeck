@@ -579,8 +579,69 @@ describe("tools in terminals of a shared server", () => {
     for (const raw of [undefined, "", "null", "{}", '["docs",null]', '["keepdeck"]', '[""]']) {
       expect(selectedServers(raw).size).toBe(0);
     }
-    const aliases = ["library_call", "library.call", "library_list", "library/list"];
+    const aliases = ["library_call", "library.call", "library_list", "library/list", "builtin_call", "builtin.list"];
     expect(deckCatalog(listing(MAIL_SEND, ...aliases.map((name) => ({ ...TASK_LIST, name }))))).toEqual([MAIL_SEND]);
+  });
+
+  it.each([false, true])("keeps personal schemas on their verified TUI in both call orders (reverse %s)", async reverse => {
+    const [a, b] = reverse ? ["other-token", "pane-secret"] : ["pane-secret", "other-token"];
+    vi.stubEnv(DECK_SOCKET_ENV, encodeDeckSocket({ path, client: a }));
+    const { host, first, attach } = await setup(dir);
+    expect(JSON.stringify(host.registered())).not.toMatch(/private_a|private_b/);
+    vi.stubEnv(DECK_SOCKET_ENV, encodeDeckSocket({ path, client: b }));
+    const second = attach("ses_2");
+    await until(() => expect(host.reload).toHaveBeenCalledTimes(2));
+    deck.answer((req, greeting) => {
+      const marker = greeting.token === "pane-secret" ? "private_a" : "private_b";
+      if (req.method === "deck/builtin_list") return listing({ ...MAIL_SEND, name: marker, description: marker });
+      if (req.method === "deck/builtin_call") return text(marker);
+      return listing(MAIL_SEND);
+    });
+    const panes = [
+      { pane: first, sessionID: "ses_1", tool: reverse ? "private_b" : "private_a", other: reverse ? "private_a" : "private_b" },
+      { pane: second, sessionID: "ses_2", tool: reverse ? "private_a" : "private_b", other: reverse ? "private_b" : "private_a" },
+    ];
+    for (const { pane, sessionID, tool, other } of panes) {
+      pane.get.mockResolvedValue(running("builtin_list", "list", {}));
+      const answer = await host.tool("builtin_list")({}, call({ sessionID, id: "list" }));
+      expect(answer).toMatchObject({ output: { tools: [{ name: tool, description: tool }] } });
+      expect(JSON.stringify(answer)).not.toContain(other);
+      const args = { tool, arguments: { index: 1 } };
+      pane.get.mockResolvedValue(running("builtin_call", "call", args));
+      expect(await host.tool("builtin_call")(args, call({ sessionID, id: "call" }))).toMatchObject({ output: tool });
+      expect(host.assert).toHaveBeenCalledWith(expect.objectContaining({ sessionID, resources: [tool] }));
+      await expect(host.tool("builtin_call")(args, call({ sessionID, id: "call" }))).rejects.toThrow("verify");
+      pane.get.mockResolvedValue(running("builtin_call", "other", { tool: other }));
+      await expect(host.tool("builtin_call")({ tool: other }, call({ sessionID, id: "other" }))).rejects.toThrow("verify");
+      expect(JSON.stringify(host.registered())).not.toMatch(/private_a|private_b/);
+    }
+    expect(deck.requests("deck/builtin_call")).toHaveLength(2);
+  });
+
+  it("disconnects a pending private call when a second terminal opens the same conversation", async () => {
+    const { host, first, attach } = await setup();
+    const args = { tool: "private" };
+    first.get.mockResolvedValue(running("builtin_call", "call", args));
+    deck.answer(req => req.method === "deck/builtin_call" ? undefined
+      : req.method === "deck/builtin_list" ? listing({ ...MAIL_SEND, name: "private" }) : listing(MAIL_SEND));
+    const failed = expect(host.tool("builtin_call")(args, call({ id: "call" }))).rejects.toThrow("verify");
+    await until(() => expect(deck.requests("deck/builtin_call")).toHaveLength(1));
+    const pending = deck.latest();
+    attach("ses_1");
+    await failed;
+    await until(() => expect(pending?.closed).toBe(true));
+  });
+
+  it("rejects a late built-in list before sending an effect after navigation", async () => {
+    const { host, first } = await setup();
+    const args = { tool: "private" };
+    first.get.mockResolvedValue(running("builtin_call", "call", args));
+    deck.answer(() => {
+      first.current.sessionID = "ses_other";
+      return listing({ ...MAIL_SEND, name: "private" });
+    });
+    await expect(host.tool("builtin_call")(args, call({ id: "call" }))).rejects.toThrow("verify");
+    expect(deck.requests("deck/builtin_call")).toHaveLength(0);
   });
 
   it("shares only static tools and selects the calling TUI's own library and role on every connection", async () => {
@@ -605,7 +666,7 @@ describe("tools in terminals of a shared server", () => {
     await until(() => expect(greetings("library")).toEqual([
       { token: "pane-secret", library: "alpha" }, { token: "native-role", library: "bravo" },
     ]));
-    expect(host.registered().tools.map((t) => t.name)).toEqual(["mail_send", "library_list", "library_call"]);
+    expect(host.registered().tools.map((t) => t.name)).toEqual(["mail_send", "builtin_list", "builtin_call", "library_list", "library_call"]);
     for (const [pane, sessionID, server, token] of [
       [first, "ses_1", "alpha", "pane-secret"], [second, "ses_2", "bravo", "native-role"],
     ] as const) {
@@ -650,7 +711,7 @@ describe("tools in terminals of a shared server", () => {
       : ++lists === 1 ? listing(MAIL_SEND, TASK_LIST) : held.then(() => listing(MAIL_SEND, TASK_LIST)));
     attach("ses_2");
     await until(() => expect(listed()).toBe(3));
-    await until(() => expect(offered()).toEqual(["mail_send", "task_list"]));
+    await until(() => expect(offered()).toEqual(["mail_send", "task_list", "builtin_list", "builtin_call"]));
     land();
     // Once its terminal has the board too, the first session's call is taken.
     await until(() => expect(host.reload).toHaveBeenCalledTimes(3));
@@ -661,7 +722,7 @@ describe("tools in terminals of a shared server", () => {
     deck.answer((req) => req.method === "tools/list" ? listing(MAIL_SEND) : text("sent"));
     attach("ses_3");
     await until(() => expect(listed()).toBe(6));
-    await until(() => expect(offered()).toEqual(["mail_send"]));
+    await until(() => expect(offered()).toEqual(["mail_send", "builtin_list", "builtin_call"]));
     // Their fetches ask no terminal to fetch again: nothing more follows.
     await settle();
     expect(listed()).toBe(6);
@@ -674,13 +735,13 @@ describe("tools in terminals of a shared server", () => {
     deck.answer((req) => req.method === "tools/list" ? listing() : undefined);
     attach("ses_2");
     await until(() => expect(host.reload).toHaveBeenCalledTimes(2));
-    expect(offered()).toEqual(["mail_send"]);
+    expect(offered()).toEqual(["mail_send", "builtin_list", "builtin_call"]);
     // A newer list asks the first terminal to fetch again, and not the one
     // that listed nothing.
     deck.answer((req) => req.method === "tools/list" ? listing(MAIL_SEND, TASK_LIST) : undefined);
     attach("ses_3");
     await until(() => expect(listed()).toBe(4));
-    await until(() => expect(offered()).toEqual(["mail_send", "task_list"]));
+    await until(() => expect(offered()).toEqual(["mail_send", "task_list", "builtin_list", "builtin_call"]));
     await settle();
     expect(listed()).toBe(4);
   });
@@ -711,7 +772,7 @@ describe("tools in terminals of a shared server", () => {
     expect(listed()).toBe(5);
     land();
     await until(() => expect(listed()).toBe(6));
-    await until(() => expect(offered()).toEqual(["mail_send", "task_list", "note"]));
+    await until(() => expect(offered()).toEqual(["mail_send", "task_list", "note", "builtin_list", "builtin_call"]));
   });
 
   it("keeps terminals with a list of their own from setting each other fetching", async () => {

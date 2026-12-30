@@ -1,0 +1,101 @@
+import type { GitName } from "./gitOperations.ts";
+
+export type ReviewAuthor = { kind: "user" } | { kind: "agent"; assignmentUuid: string };
+export type ReviewAssignment = { assignmentUuid: string | null; epoch: string };
+export type ReviewRound = { reviewUid: string; number: number };
+export type ReviewSummary = { number: number; current: ReviewRound; snapshot: string };
+export type ReviewSpan = { start: number; end: number };
+export type ReviewAnchor = {
+  path: GitName;
+  side: "before" | "after";
+  /** Original zero-based line interval, end exclusive. */
+  lines: ReviewSpan;
+  quote: string;
+  position: { kind: "exact" | "moved"; lines: ReviewSpan } | { kind: "ambiguous" | "missing" | "unavailable" };
+};
+export type ReviewMessage = { reviewUid: string; messageId: string };
+export type ReviewDraft = {
+  message: ReviewMessage;
+  threadId: string;
+  round: number;
+  version: number;
+  body: string;
+  anchor: ReviewAnchor | null;
+};
+export type ReviewPost = {
+  author: ReviewAuthor;
+  revision: ReviewDraft;
+  /** Only the author can look up delivery receipts for this publication. */
+  publicationId?: string;
+};
+export type ReviewThread = {
+  root: ReviewPost;
+  status: "open" | "ready" | "closed";
+  version: number;
+  canMarkReady: boolean;
+  canDecide: boolean;
+  canReopen: boolean;
+};
+export type ReviewPage =
+  | { kind: "threads" | "rounds"; after: number }
+  | { kind: "replies" | "decisions"; threadId: string; after: number };
+export type ReviewTransition =
+  | { kind: "ready" | "accept" | "reopen" }
+  | { kind: "return"; explanation: string };
+export type ReviewDecision = {
+  current: ReviewRound;
+  threadId: string;
+  version: number;
+  author: ReviewAuthor;
+  action: ReviewTransition;
+};
+export type ReviewItems =
+  | { kind: "threads"; rows: ReviewThread[] }
+  | { kind: "replies"; rows: ReviewPost[] }
+  | { kind: "decisions"; rows: ReviewDecision[] }
+  | { kind: "rounds"; rows: [number, string][] };
+export type ReviewReceipt = {
+  recipient: ReviewAuthor;
+  status: "pending" | "stopped" | "refused" | "delivered";
+};
+
+export type GitReviewAction =
+  | { kind: "list"; before?: number }
+  | { kind: "reviews"; before?: number }
+  | { kind: "review"; reviewUid: string; page: ReviewPage }
+  | { kind: "create"; key: string; review?: ReviewRound; side: ReviewAnchor["side"]; first: number; end: number; body: string }
+  | { kind: "edit"; key: string; message: ReviewMessage; expectedVersion: number; body: string }
+  | { kind: "replyDraft"; key: string; current: ReviewRound; threadId: string; body: string }
+  | { kind: "assign"; current: ReviewRound; expectedEpoch: string | null; assignmentUuid: string | null }
+  | { kind: "present"; key: string; current: ReviewRound }
+  | { kind: "transition"; key: string; current: ReviewRound; threadId: string; expectedVersion: number; action: ReviewTransition }
+  | { kind: "publish"; key: string; reviewUid: string; round: number; selected: { messageId: string; version: number }[]; recipients: ReviewAuthor[] }
+  | { kind: "deliveries"; publicationId: string };
+
+export type GitReviewResult =
+  | { kind: "drafts"; items: ReviewDraft[]; before: number | null }
+  | { kind: "draft"; draft: ReviewDraft }
+  | { kind: "reviews"; items: ReviewSummary[]; before: number | null }
+  | { kind: "assignment"; assignment: ReviewAssignment }
+  | { kind: "review"; review: ReviewSummary; assignment: ReviewAssignment | null; items: ReviewItems; next: ReviewPage | null }
+  | { kind: "publication"; publication: { id: string; reviewUid: string; number: number; round: number } }
+  | { kind: "decision"; decision: ReviewDecision }
+  | { kind: "round"; current: ReviewRound }
+  | { kind: "deliveries"; items: ReviewReceipt[] };
+
+export type GitReviewFailure = "quotaExceeded" | "denied" | "invalid" | "missing" | "conflict" | "unavailable";
+export type ReviewRecipient = { pane: string; assignmentUuid: string };
+export type GitReviewAnswer =
+  | { ok: true; snapshot: string; result: GitReviewResult; recipients: ReviewRecipient[] }
+  | { ok: false; error: GitReviewFailure };
+
+/** The public catalog and revocation work without a file comparison. No
+ * drafts, discussion pages or grants are available through this route. */
+export type GitReviewAccessAction =
+  | Extract<GitReviewAction, { kind: "reviews" }>
+  | { kind: "review"; reviewUid: string; page: { kind: "rounds"; after: 0 } }
+  | { kind: "assign"; current: ReviewRound; expectedEpoch: string; assignmentUuid: null };
+
+export type GitReviewAccessAnswer =
+  | { ok: true; result: Extract<GitReviewResult, { kind: "reviews" | "review" | "assignment" }>; recipients: ReviewRecipient[] }
+  | Extract<GitReviewAnswer, { ok: false }>;

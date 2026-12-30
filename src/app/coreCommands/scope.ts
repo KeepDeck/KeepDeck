@@ -1,3 +1,4 @@
+import { CommandRefusal } from "../../presentation/commandFailure";
 import type { ArgSpec, CommandArgs, CommandSource } from "../../domain/commands";
 import { requiredStr } from "./args";
 import { findWorkspace, findWorkspaceOfPane, teamOfPane } from "../../domain/deck";
@@ -44,7 +45,7 @@ export function libraryScopeOf(
   const scope = requiredStr(args, SCOPE.name);
   if (scope === "global") return { kind: "global" };
   if (scope !== "workspace") {
-    throw new Error(`scope must be "global" or "workspace", not "${scope}"`);
+    throw new CommandRefusal('scope must be "global" or "workspace"');
   }
   if (source.kind === "external") return { kind: "workspace", wsId: source.pane.workspaceId };
   // Resolve the workspace, not just its id, through the DOMAIN's by-id
@@ -54,7 +55,7 @@ export function libraryScopeOf(
   const current = deck();
   const active = findWorkspace(current.workspaces, current.activeId);
   if (!active) {
-    throw new Error('no workspace is open, so there is no workspace library — use scope "global"');
+    throw new CommandRefusal('no workspace is open, so there is no workspace library — use scope "global"');
   }
   return { kind: "workspace", wsId: active.id };
 }

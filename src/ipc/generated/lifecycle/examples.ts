@@ -179,6 +179,14 @@ export const replies: Reply[] = [
   },
   {
     "answer": {
+      "kind": "pageActivated",
+      "page": 2,
+      "revision": 80
+    },
+    "kind": "answered"
+  },
+  {
+    "answer": {
       "action": "handled",
       "kind": "exitObserved"
     },
@@ -541,6 +549,7 @@ export const dues: Due[] = [
       "kind": "addTeam",
       "members": [
         {
+          "assignmentUuid": "1b7ac324-a0a5-4bdd-8780-68dd358f8e3f",
           "draft": {
             "agentType": "cli-a"
           },
@@ -1125,6 +1134,19 @@ export const dues: Due[] = [
   },
   {
     "cmd": {
+      "kind": "worktreeRecovery",
+      "partial": false,
+      "path": "/wt/kd-app-1",
+      "workspace": "ws-a"
+    },
+    "id": {
+      "index": 38,
+      "op": 1
+    },
+    "owner": "notices"
+  },
+  {
+    "cmd": {
       "cwd": "/repo",
       "draft": {
         "agentType": "cli-a"
@@ -1138,7 +1160,7 @@ export const dues: Due[] = [
       "workspace": "ws-a"
     },
     "id": {
-      "index": 38,
+      "index": 39,
       "op": 1
     },
     "owner": "forkStep"
@@ -1149,10 +1171,23 @@ export const dues: Due[] = [
       "workspace": "ws-a"
     },
     "id": {
-      "index": 39,
+      "index": 40,
       "op": 1
     },
     "owner": "plugins"
+  },
+  {
+    "cmd": {
+      "assignments": {
+        "pane-1": "1b7ac324-a0a5-4bdd-8780-68dd358f8e3f"
+      },
+      "kind": "identifyAssignments"
+    },
+    "id": {
+      "index": 41,
+      "op": 1
+    },
+    "owner": "deck"
   }
 ];
 
@@ -1202,6 +1237,7 @@ export const versioned: Versioned = {
         2
       ]
     },
+    "page": 0,
     "panes": {
       "pane-1": "live",
       "pane-2": "leaving",
@@ -1221,6 +1257,7 @@ export const versioned: Versioned = {
 };
 
 export const starts: StartProjection = {
+  "page": 0,
   "panes": {
     "pane-1": {
       "actions": {

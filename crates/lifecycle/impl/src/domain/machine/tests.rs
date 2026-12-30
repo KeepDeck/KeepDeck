@@ -67,6 +67,9 @@ fn consent_for_team_1() -> Consent {
     }
 }
 
+// Git supplies the tip and the identity of its reflog as one opaque observation.
+const BRANCH_OBSERVATION: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1:101:1:203:256:1700000000:123456789:1700000000:123456789";
+
 struct Sim {
     state: State,
     log: Vec<Effect>,
@@ -315,6 +318,14 @@ impl Sim {
         panic!("the machine did not settle: {:#?}", self.state.ops);
     }
 
+    fn observed_branches(&self, op: OpId, path: Dir) -> Event {
+        let names = self.state.ops[&op].teardown().unwrap().consent.folders.iter()
+            .filter(|f| f.path == path)
+            .filter_map(|f| f.branch.clone().map(|name| (name, BRANCH_OBSERVATION.into())))
+            .collect();
+        Event::BranchesRead { op, path, result: Ok(names) }
+    }
+
     fn round_answering(&mut self, step: &dyn Fn(&Clean) -> StepResult, answered: &dyn Fn(&Cmd) -> bool) -> bool {
         let before = self.state.clone();
         self.write_journals();
@@ -323,7 +334,7 @@ impl Sim {
                 Effect::Probe { op, path, .. } => Event::Probed { op, path, taken: false },
                 Effect::CreateWorktree { op, .. } => Event::Created { op, result: Ok(()) },
                 Effect::FindWorktree { op, .. } => Event::Found { op, found: Ok(true) },
-                Effect::ReadBranches { op, path, .. } => Event::BranchesRead { op, path, result: Ok(Vec::new()) },
+                Effect::ReadBranches { op, path, .. } => self.observed_branches(op, path),
                 Effect::Clean { op, step: done, how, .. } => {
                     let result = step(&how);
                     if result.is_ok() && !self.cleaned.contains(&how) {
@@ -829,7 +840,7 @@ fn a_disband_deletes_its_folder_by_consent_and_forgets_its_tasks_and_mail() {
     let (repo, path) = (Dir::new("/repo"), Dir::new("/wt/kd-app-1"));
     assert!(sim.cleaned.contains(&Clean::Disarm { dir: path.clone() }));
     assert!(sim.cleaned.contains(&Clean::Checkout { repo: repo.clone(), path, discard: true }));
-    assert!(sim.cleaned.contains(&Clean::Branch { repo, name: "kd/app/1".into() }));
+    assert!(sim.cleaned.contains(&Clean::BranchAt { repo, name: "kd/app/1".into(), observation: BRANCH_OBSERVATION.into() }));
     assert!(!sim.cleaned.iter().any(|clean| matches!(clean, Clean::Stores { .. })), "a team's close leaves the workspace's stores alone");
     assert!(!sim.carried.contains(&Cmd::DeleteTeamTasks { workspace: ws(), team: team("1") }));
     assert!(sim.carried.contains(&Cmd::ForgetPaneMail { workspace: ws(), pane: PaneId(1) }));
@@ -857,15 +868,17 @@ fn a_close_plans_each_folder_before_its_first_step_and_removes_the_checkout_befo
     let op = *sim.state.ops.keys().next().unwrap();
     let reads: Vec<Effect> = sim.owed().into_iter().filter(|effect| matches!(effect, Effect::ReadBranches { .. })).collect();
     assert_eq!(reads.len(), 1, "the plan is read first: {:?}", sim.owed());
-    sim.send(Event::BranchesRead { op, path: Dir::new("/wt/kd-app-1"), result: Ok(vec!["feature".into()]) });
+    sim.send(Event::BranchesRead { op, path: Dir::new("/wt/kd-app-1"), result: Ok(vec![("feature".into(), "b".repeat(40))]) });
     assert!(!sim.owed().iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::Checkout { .. }, .. })), "not before the plan is on disk");
     sim.flush_journals();
     let Some(Entry { work: Work::Close { removals, .. }, .. }) = sim.disk.get(&op) else { panic!("an entry") };
     assert_eq!(removals[0].branches, ["feature", "kd/app/1"]);
+    assert_eq!(removals[0].observations["feature"], "b".repeat(40));
+    assert!(!removals[0].observations.contains_key("kd/app/1"), "consent alone proves no tip");
     // Plantings first, then the checkout, then its branches.
     let owed = sim.owed();
     assert!(owed.iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::Disarm { .. }, .. })));
-    assert!(!owed.iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::Checkout { .. } | Clean::Branch { .. }, .. })));
+    assert!(!owed.iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::Checkout { .. } | Clean::BranchAt { .. }, .. })));
     for effect in owed {
         if let Effect::Clean { op, step, how: Clean::Disarm { .. }, .. } = effect {
             sim.send(Event::StepDone { op, step, result: Ok(()) });
@@ -873,7 +886,10 @@ fn a_close_plans_each_folder_before_its_first_step_and_removes_the_checkout_befo
     }
     let owed = sim.owed();
     assert!(owed.iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::Checkout { .. }, .. })));
-    assert!(!owed.iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::Branch { .. }, .. })), "branches wait for the checkout");
+    assert!(!owed.iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::BranchAt { .. }, .. })), "branches wait for the checkout");
+    sim.drive();
+    assert!(sim.cleaned.iter().any(|step| matches!(step, Clean::BranchAt { name, observation, .. } if name == "feature" && observation == &"b".repeat(40))));
+    assert!(!sim.cleaned.iter().any(|step| matches!(step, Clean::BranchAt { name, .. } if name == "kd/app/1")));
 }
 
 #[test]
@@ -894,7 +910,7 @@ fn a_branch_waits_for_its_own_checkout_not_the_first_of_its_repository() {
         sim.write_journals();
         for effect in sim.owed() {
             let event = match effect {
-                Effect::ReadBranches { op, path, .. } => Event::BranchesRead { op, path, result: Ok(Vec::new()) },
+                Effect::ReadBranches { op, path, .. } => sim.observed_branches(op, path),
                 Effect::Stop { session, .. } => Event::SessionEnded { session },
                 // The first checkout of the repository goes; the second stays.
                 Effect::Clean { op, step, how: Clean::Checkout { path, .. }, .. } if path == Dir::new("/wt/kd-app-1") => Event::StepDone { op, step, result: Ok(()) },
@@ -1114,7 +1130,8 @@ fn a_close_takes_over_a_creation_and_waits_for_its_git_step() {
     assert!(!sim.state.world.teams.contains_key(&team("n")));
     // The agreed ticket's checkout and branch go once git is done with them.
     assert!(sim.cleaned.contains(&Clean::Checkout { repo: ticket.repo.clone(), path: ticket.path.clone(), discard: true }), "{:?}", sim.cleaned);
-    assert!(sim.cleaned.contains(&Clean::Branch { repo: ticket.repo, name: ticket.branch }));
+    assert!(sim.cleaned.contains(&Clean::BranchAt { repo: ticket.repo, name: ticket.branch, observation: BRANCH_OBSERVATION.into() }), "{:?}", sim.cleaned);
+    assert!(!sim.cleaned.iter().any(|clean| matches!(clean, Clean::Branch { .. })), "the creation must not roll back a handed-over branch");
 }
 
 /// A creation a Close takes over while it is still choosing its place has
@@ -1470,7 +1487,7 @@ fn a_relocate_takes_the_member_to_the_root_team_under_the_role_the_person_picked
     sim.apply(|cmd| matches!(cmd, Cmd::MovePane { .. }));
     assert!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })));
     assert!(
-        sim.carried.contains(&Cmd::MovePane { workspace: ws(), pane: PaneId(2), to: team("r"), new_root: false, role: Some("reviewer".into()) }),
+        sim.carried.contains(&Cmd::MovePane { assignment_uuid: None, workspace: ws(), pane: PaneId(2), to: team("r"), new_root: false, role: Some("reviewer".into()) }),
         "the workspace's own root team, and the pick: {:?}",
         sim.carried
     );
@@ -1512,7 +1529,7 @@ fn two_relocates_asked_before_the_root_s_team_is_made_both_land_on_the_one_the_f
     let moves: Vec<Cmd> = sim.pending_matching(is_move).into_iter().map(|due| due.cmd).collect();
     assert_eq!(
         moves,
-        [1, 2].map(|pane| Cmd::MovePane { workspace: ws(), pane: PaneId(pane), to: team("root-a"), new_root: true, role: None }),
+        [1, 2].map(|pane| Cmd::MovePane { assignment_uuid: None, workspace: ws(), pane: PaneId(pane), to: team("root-a"), new_root: true, role: None }),
         "the second made by whichever lands first"
     );
     sim.apply(is_move);
@@ -2702,7 +2719,7 @@ fn a_branch_a_closed_workspaces_cleanup_still_owes_stays_held_within_its_reposit
         sim.write_journals();
         for effect in sim.owed() {
             let event = match effect {
-                Effect::ReadBranches { op, path, .. } => Event::BranchesRead { op, path, result: Ok(Vec::new()) },
+                Effect::ReadBranches { op, path, .. } => sim.observed_branches(op, path),
                 Effect::Stop { session, .. } => Event::SessionEnded { session },
                 // The branch's step is still owed.
                 Effect::Clean { step, .. } if step == branch => continue,
@@ -2737,20 +2754,31 @@ fn a_restored_close_holds_its_branches_by_the_repository_its_entry_keeps() {
             teams: vec![team("1")],
             panes: vec![],
             consent: consent_for_team_1(),
-            removals: vec![crate::domain::journal::Removal { repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-1"), branches: vec!["feature".into()] }],
+            removals: vec![serde_json::from_value(json!({
+                "repo": "/repo", "path": "/wt/kd-app-1", "branches": ["feature"],
+                "tips": { "feature": "a".repeat(40) }
+            })).unwrap()],
             space: Some(Dir::new("/repo/.git")),
         },
         joined: vec![],
         commands: vec![],
         done: vec![],
     };
-    let sim = Sim::booted_with(facts, vec![close]);
+    let mut legacy = close.clone();
+    if let Work::Close { space, .. } = &mut legacy.work {
+        *space = Some(Dir::new("/repo"));
+    }
+    let old = Sim::booted_with(facts.clone(), vec![legacy]);
+    assert!(super::create::held(&old.state, &twin).holds_branch("feature"), "fallback cwd does not identify a repository");
+    let mut sim = Sim::booted_with(facts, vec![close]);
     assert!(sim.state.ops.contains_key(&OpId(7)), "restored, its cleanup owed");
     for branch in ["feature", "kd/app/1"] {
         let typed = Place { path: Dir::new("/elsewhere/kd-other-1"), branch: branch.into() };
         assert!(super::queries::check(&sim.state, &twin, &typed).is_some(), "{branch}: held in its repository");
         assert_eq!(super::queries::check(&sim.state, &other, &typed), None, "{branch}: not in an unrelated one");
     }
+    sim.drive();
+    assert!(!sim.cleaned.iter().any(|step| matches!(step, Clean::BranchAt { .. } | Clean::Branch { .. })), "a legacy tip cannot identify a branch");
 }
 
 #[test]
@@ -3794,7 +3822,10 @@ fn a_close_during_a_forks_binding_deletes_the_forks_checkout_by_its_consent_only
         let (mut sim, _op, pane, checkout) = forked_into_its_own_worktree();
         // The dialog's one box: every folder it offers, or none.
         let offer = super::queries::close_workspace_offer(&sim.state, &ws());
-        assert!(offer.folders.iter().any(|folder| folder.path == checkout), "the fork's checkout is offered");
+        let folder = offer.folders.iter().find(|folder| folder.path == checkout).expect("the fork's checkout is offered");
+        let name = folder.branch.clone().expect("the fork's branch");
+        assert!(name.starts_with("kd/app/"));
+        let branch = Clean::BranchAt { repo: folder.repo.clone(), name, observation: BRANCH_OBSERVATION.into() };
         let folders: Vec<Folder> = if ticked { offer.folders } else { Vec::new() };
         let close = sim.close(Intent::CloseWorkspace { workspace: ws(), consent: Consent { folders, ..Consent::default() } });
         // Its launch cancelled at the start boundary, the fork's pane is
@@ -3802,8 +3833,13 @@ fn a_close_during_a_forks_binding_deletes_the_forks_checkout_by_its_consent_only
         sim.drive_leaving(&|cmd| matches!(cmd, Cmd::ReportBinding { .. }));
         assert!(matches!(sim.answer(close), Some(Answer::Accepted { .. })), "ticked {ticked}: {:?}", sim.answer(close));
         let removed = sim.cleaned.iter().filter(|clean| matches!(clean, Clean::Checkout { path, .. } if *path == checkout)).count();
-        let branch = sim.cleaned.iter().any(|clean| matches!(clean, Clean::Branch { name, .. } if name.starts_with("kd/app/")));
-        assert_eq!((removed, branch), if ticked { (1, true) } else { (0, false) }, "ticked {ticked}: {:?}", sim.cleaned);
+        assert!(!sim.cleaned.iter().any(|clean| matches!(clean, Clean::Branch { .. })), "the fork must not roll back the branch");
+        assert_eq!(removed, usize::from(ticked), "ticked {ticked}: {:?}", sim.cleaned);
+        if ticked {
+            assert!(sim.cleaned.contains(&branch), "{:?}", sim.cleaned);
+        } else {
+            assert!(!sim.cleaned.iter().any(|clean| matches!(clean, Clean::BranchAt { .. })), "{:?}", sim.cleaned);
+        }
         assert!(sim.state.ops.is_empty(), "ticked {ticked}: {:#?}", sim.state.ops);
         assert!(!sim.state.world.panes.contains_key(&pane));
         assert!(sim.state.world.workspaces.is_empty());
@@ -4852,6 +4888,8 @@ fn a_creation_git_refused_is_failed_with_retry_and_the_retry_makes_it() {
 
 mod planting;
 mod team_controls;
+mod reload;
+mod roster;
 mod restart;
 mod stop;
 
@@ -4904,7 +4942,7 @@ fn a_fork_whose_plan_lands_during_its_teams_disband_leaves_with_the_team() {
     sim.drive();
     assert!(matches!(sim.answer(close), Some(Answer::Accepted { .. })));
     let at = |wanted: &Cmd| sim.carried.iter().position(|cmd| cmd == wanted);
-    let added = at(&Cmd::AddPane { workspace: ws(), team: team("r"), pane: forked, draft: draft() }).expect("the fork landed first");
+    let added = at(&Cmd::AddPane { assignment_uuid: None, workspace: ws(), team: team("r"), pane: forked, draft: draft() }).expect("the fork landed first");
     let retired = at(&Cmd::Retire { workspace: ws(), pane: forked, expected_open: None }).expect("its plan is retired");
     assert!(added < retired);
     assert!(sim.carried.contains(&Cmd::ForgetPaneMail { workspace: ws(), pane: forked }));
@@ -5087,14 +5125,14 @@ fn every_due() -> Vec<Due> {
             team: team("n"),
             draft: draft(),
             place: crate::domain::command::TeamPlace::Attached { cwd: Dir::new("/repo"), branch: None },
-            members: vec![crate::domain::command::Member { pane: p(4), draft: draft() }],
+            members: vec![crate::domain::command::Member { assignment_uuid: Some(ASSIGNMENT.into()), pane: p(4), draft: draft() }],
         },
         Cmd::RetryTeam { workspace: w(), team: team("n") },
         Cmd::SettleTeam { workspace: w(), team: team("n"), cwd: Dir::new("/wt/kd-app-2"), branch: Some("kd/app/2".into()) },
         Cmd::FailTeam { workspace: w(), team: team("n"), reason: "no space".into() },
-        Cmd::AddPane { workspace: w(), team: team("1"), pane: p(5), draft: draft() },
-        Cmd::AssignSeat { workspace: w(), pane: p(5), assignment: assignment(None) },
-        Cmd::MovePane { workspace: w(), pane: p(5), to: team("r"), new_root: false, role: Some("reviewer".into()) },
+        Cmd::AddPane { assignment_uuid: None, workspace: w(), team: team("1"), pane: p(5), draft: draft() },
+        Cmd::AssignSeat { assignment_uuid: None, workspace: w(), pane: p(5), assignment: assignment(None) },
+        Cmd::MovePane { assignment_uuid: None, workspace: w(), pane: p(5), to: team("r"), new_root: false, role: Some("reviewer".into()) },
         Cmd::RemovePane { workspace: w(), pane: p(5) },
         Cmd::RemoveTeam { workspace: w(), team: team("n") },
         Cmd::RemoveWorkspace { workspace: w() },
@@ -5157,8 +5195,10 @@ fn every_due() -> Vec<Due> {
         Cmd::DropBuild { op: OpId(3) },
         Cmd::ReportBinding { workspace: w(), pane: p(6), op: OpId(3) },
         Cmd::WorktreeNotDeleted { workspace: w(), path: Dir::new("/wt/kd-app-1"), reason: "busy".into() },
+        Cmd::WorktreeRecovery { workspace: w(), path: Dir::new("/wt/kd-app-1"), partial: false },
         Cmd::Fork { workspace: w(), pane: p(1), source: SessionKey { agent: "cli-a".into(), session: "s-1".into() }, cwd: Dir::new("/repo"), draft: draft() },
         Cmd::ReleasePlugins { workspace: w() },
+        Cmd::IdentifyAssignments { assignments: BTreeMap::from([(p(1), ASSIGNMENT.into())]) },
     ];
     for cmd in &every {
         match cmd {
@@ -5170,6 +5210,7 @@ fn every_due() -> Vec<Due> {
             | Cmd::AddPane { .. }
             | Cmd::MovePane { .. }
             | Cmd::AssignSeat { .. }
+            | Cmd::IdentifyAssignments { .. }
             | Cmd::RemovePane { .. }
             | Cmd::RemoveTeam { .. }
             | Cmd::RemoveWorkspace { .. }
@@ -5198,6 +5239,7 @@ fn every_due() -> Vec<Due> {
             | Cmd::ReportBinding { .. }
             | Cmd::ReleasePlugins { .. }
             | Cmd::WorktreeNotDeleted { .. }
+            | Cmd::WorktreeRecovery { .. }
             | Cmd::Fork { .. } => {}
         }
     }
@@ -5223,6 +5265,7 @@ fn the_wire_examples_are_written_beside_the_exported_types() {
         Answer::Leased { permit: crate::domain::ids::PermitId(2) },
         Answer::Admitted { attempt: crate::domain::ids::AttemptId(3) },
         Answer::Booted { finishing: vec![OpId(1)] },
+        Answer::PageActivated { page: 2, revision: Revision(80) },
         Answer::ExitObserved { action: model::ExitAction::Handled },
         Answer::ExitObserved { action: model::ExitAction::Leave },
     ];
@@ -5318,6 +5361,7 @@ use crate::domain::model::{RunId, StartIdle, WakeFrom, WakeOrigin};
 /// nothing about it under way.
 fn start_pane(team_name: &str, cwd: &str) -> StartPane {
     StartPane {
+        assignment_uuid: None,
         workspace: ws(),
         instance: "ws-a#1".into(),
         team: team(team_name),
@@ -5345,12 +5389,148 @@ fn start_facts() -> StartFacts {
         active: Some(elsewhere()),
         catalog_ready: true,
         context_ready: true,
+        workspaces: BTreeMap::new(),
         panes: BTreeMap::from([
             (PaneId(1), start_pane("1", "/wt/kd-app-1")),
             (PaneId(2), start_pane("1", "/wt/kd-app-1")),
             (PaneId(3), start_pane("r", "/repo")),
         ]),
     }
+}
+
+const ASSIGNMENT: &str = "1b7ac324-a0a5-4bdd-8780-68dd358f8e3f";
+
+fn with_assignments(facts: StartFacts, candidates: Vec<String>) -> Sim {
+    let mut sim = Sim::new(Vec::new());
+    let ask = sim.next_ask();
+    let event = PageEvent::Handshake { ask, deck: deck(), load: Load::Loaded, starts: Some(facts), candidates, roster: None };
+    sim.send(Event::Page { page: 0, event });
+    sim
+}
+
+#[test]
+fn assignment_uuid_backfills_once_and_waits_for_matching_saved_facts() {
+    let mut facts = start_facts();
+    let pane = PaneId(1);
+    let ids = [ASSIGNMENT, "b58230e2-459b-4f4a-b8a0-c5e60738d451", "88a787ab-c052-4a51-8a8a-33b98ba69b9c"];
+    let mut sim = with_assignments(facts.clone(), ids.map(String::from).to_vec());
+    let due = sim.pending_matching(|cmd| matches!(cmd, Cmd::IdentifyAssignments { .. }));
+    assert_eq!(due.len(), 1);
+    let Cmd::IdentifyAssignments { assignments } = &due[0].cmd else { unreachable!() };
+    assert_eq!(assignments.len(), 3);
+    for (id, uuid) in assignments {
+        facts.panes.get_mut(id).unwrap().assignment_uuid = Some(uuid.clone());
+    }
+    let revision = Revision(2);
+    sim.send(Event::Answered { id: due[0].id, outcome: Outcome::Applied { revision: Some(revision) } });
+    facts.seq += 1;
+    facts.deck_rev = revision;
+    sim.send(Event::StartFacts { facts: facts.clone() });
+    assert_eq!(sim.state.assignment_uuid(pane), None);
+    sim.send(Event::DeckSaved { revision });
+    assert_eq!(sim.state.assignment_uuid(pane), Some(ASSIGNMENT));
+
+    let mut restored = with_assignments(facts.clone(), Vec::new());
+    assert!(restored.pending_matching(|cmd| matches!(cmd, Cmd::IdentifyAssignments { .. })).is_empty());
+    assert_eq!(restored.state.assignment_uuid(pane), Some(ASSIGNMENT));
+    facts.seq += 1;
+    facts.panes.get_mut(&pane).unwrap().team = team("r");
+    restored.send(Event::StartFacts { facts });
+    assert_eq!(restored.state.assignment_uuid(pane), None);
+}
+
+#[test]
+fn closing_a_workspace_releases_its_assignments_even_after_a_late_migration() {
+    let mut facts = start_facts();
+    facts.panes.get_mut(&PaneId(1)).unwrap().assignment_uuid = Some(ASSIGNMENT.into());
+    let mut sim = with_assignments(facts, vec!["b58230e2-459b-4f4a-b8a0-c5e60738d451".into()]);
+    let migration = sim.pending_matching(|cmd| matches!(cmd, Cmd::IdentifyAssignments { .. }));
+    let mut receipt = Sent::new(migration[0].cmd.clone());
+    receipt.outcome = Some(Outcome::Applied { revision: Some(Revision(1)) });
+    assert_eq!(sim.state.assignment_uuid(PaneId(1)), Some(ASSIGNMENT));
+    sim.drive();
+    sim.close(close_workspace());
+    sim.drive();
+    assert!(sim.state.world.panes.is_empty());
+    assert_eq!(sim.state.assignments, Default::default());
+    sim.state.assignments.received(&receipt, &sim.state.world);
+    assert_eq!(sim.state.assignments, Default::default());
+}
+
+#[test]
+fn assignment_uuid_never_repairs_corrupt_or_duplicate_owners_as_missing() {
+    let mut facts = start_facts();
+    for (id, pane) in &mut facts.panes {
+        pane.assignment_uuid = Some(if id.0 < 3 { ASSIGNMENT } else { "bad" }.into());
+    }
+    let sim = with_assignments(facts, vec![ASSIGNMENT.into()]);
+    assert!(sim.pending_matching(|cmd| matches!(cmd, Cmd::IdentifyAssignments { .. })).is_empty());
+    for id in 1..=3 {
+        assert_eq!(sim.state.assignment_uuid(PaneId(id)), None);
+    }
+}
+
+#[test]
+fn assignment_uuid_survives_the_fork_hook_and_journal_round_trip() {
+    let mut sim = Sim::booted();
+    let ask = sim.next_ask();
+    sim.send(Event::Assigning { ask, intent: fork_into("r"), candidates: vec![ASSIGNMENT.into()], resolved: None });
+    sim.write_journals();
+    let op = *sim.state.ops.keys().next().unwrap();
+    sim.apply(|cmd| matches!(cmd, Cmd::Fork { .. }));
+    sim.send(Event::HookEnded { op });
+    sim.flush_journals();
+    let entry = &sim.disk[&op];
+    let restored: Entry = serde_json::from_slice(&serde_json::to_vec(entry).unwrap()).unwrap();
+    assert!(restored.commands.iter().any(|sent| matches!(&sent.command.cmd,
+        Cmd::AddPane { assignment_uuid: Some(uuid), .. } if uuid == ASSIGNMENT)));
+}
+
+#[test]
+fn assignment_uuid_changes_only_when_the_new_seat_lands() {
+    let next = "b58230e2-459b-4f4a-b8a0-c5e60738d451";
+    for accepted in [false, true] {
+        let mut facts = start_facts();
+        let pane = facts.panes.get_mut(&PaneId(1)).unwrap();
+        pane.assignment_uuid = Some(ASSIGNMENT.into());
+        pane.idle = StartIdle::Parked;
+        let mut sim = Sim::starting(facts);
+        let ask = sim.next_ask();
+        sim.send(Event::Assigning { ask, intent: assign(None), candidates: vec![next.into()], resolved: None });
+        sim.drive_leaving(&assigning);
+        if accepted {
+            sim.apply(assigning);
+            sim.save();
+            assert_eq!(sim.state.assignment_uuid(PaneId(1)), None);
+            sim.pane_facts(1, |pane| pane.assignment_uuid = Some(next.into()));
+            assert_eq!(sim.state.assignment_uuid(PaneId(1)), Some(next));
+        } else {
+            sim.reply(assigning, Outcome::Rejected { why: why("role") });
+            assert_eq!(sim.state.assignment_uuid(PaneId(1)), Some(ASSIGNMENT));
+        }
+    }
+}
+
+#[test]
+fn assignment_uuid_is_in_the_same_command_on_retry_and_optional_in_old_records() {
+    let mut sim = Sim::booted();
+    let ask = sim.next_ask();
+    sim.send(Event::Assigning { ask, intent: seat("1"), candidates: vec![ASSIGNMENT.into()], resolved: None });
+    let due = sim.pending_matching(|cmd| matches!(cmd, Cmd::AddPane { .. })).pop().unwrap();
+    let mut wire = serde_json::to_value(&due.cmd).unwrap();
+    assert_eq!(wire["assignmentUuid"], ASSIGNMENT);
+    assert_eq!(serde_json::from_value::<Cmd>(wire.clone()).unwrap(), due.cmd);
+    wire.as_object_mut().unwrap().remove("assignmentUuid");
+    assert!(matches!(serde_json::from_value::<Cmd>(wire).unwrap(), Cmd::AddPane { assignment_uuid: None, .. }));
+}
+
+#[test]
+fn start_facts_without_workspace_roots_identify_no_checkout() {
+    let mut wire = serde_json::to_value(start_facts()).unwrap();
+    wire.as_object_mut().unwrap().remove("workspaces");
+    let facts: StartFacts = serde_json::from_value(wire).unwrap();
+    assert!(facts.workspaces.is_empty());
+    assert_eq!(facts.panes.len(), 3);
 }
 
 fn restoring() -> StartIdle {
@@ -7341,7 +7521,7 @@ fn a_built_pane_is_let_in_by_its_first_size_and_opens_at_its_second() {
         sim.send(Event::Answered { id: first.id, outcome: grid(80, 24, 1) });
         let Some(Stage::Leased { plan: leased, mode: PlanMode::Fresh, permit }) = sim.stage(1).cloned() else { panic!("remote: {remote}: {:?}", sim.stage(1)) };
         assert_eq!(leased, plan);
-        assert_eq!(sim.state.permits.get(&permit), Some(&Permit { workspace: ws(), owner: Some(owner.clone()), dir: dir.clone() }), "remote: {remote}: let in as the launch it is");
+        assert_eq!(sim.state.permits.get(&permit), Some(&Permit { workspace: ws(), owner: Some(owner.clone()), dir: dir.clone(), branches: vec![], space: None, nested: None, nested_resolved: None }), "remote: {remote}: let in as the launch it is");
         assert_eq!(permit_timers(&sim), vec![permit], "remote: {remote}: one lapse owed for it");
         let second = sim.steps(1);
         assert!(
@@ -7499,7 +7679,7 @@ fn a_launch_whose_plan_or_owner_changed_under_its_permit_gives_the_permit_back()
                 sim.facts(|_| {});
                 assert!(matches!(&sim.steps(1)[..], [due] if matches!(due.cmd, Cmd::Measure { pass: Pass::Before, .. })));
                 sim.apply(|cmd| is_measure(cmd) && for_pane(cmd, 1));
-                let remote = Permit { workspace: ws(), owner: Some(LaunchOwner::Remote { pane: PaneId(1) }), dir: None };
+                let remote = Permit { workspace: ws(), owner: Some(LaunchOwner::Remote { pane: PaneId(1) }), dir: None, branches: vec![], space: None, nested: None, nested_resolved: None };
                 assert_eq!(sim.state.permits.values().collect::<Vec<_>>(), vec![&remote], "{case}: let in anew as the launch it is now");
             }
             _ => assert!(next.is_empty(), "{case}: not placed where its team is: {next:?}"),
@@ -9159,4 +9339,446 @@ fn archive_parks_remote_clients_added_singly_or_with_a_team_before_and_after_rel
         sim.drive();
         assert!(sim.carried.contains(&Cmd::MarkArchived { workspace: ws(), panes: vec![], park: clients }));
     }
+}
+
+fn root_facts() -> StartFacts {
+    let mut facts = start_facts();
+    let mut workspace = start::StartWorkspace {
+        instance: "ws-a#1".into(),
+        cwd: "/repo".into(),
+        assigned_at: Revision(0),
+        teams: BTreeMap::new(),
+    };
+    workspace.teams.insert(team("1"), start::StartDirectory { cwd: "/wt/kd-app-1".into(), assigned_at: Revision(0) });
+    facts.workspaces.insert(ws(), workspace);
+    facts.workspaces.insert(elsewhere(), start::StartWorkspace {
+        instance: "ws-b#1".into(),
+        cwd: "/b".into(),
+        assigned_at: Revision(0),
+        teams: BTreeMap::new(),
+    });
+    facts
+}
+
+#[test]
+fn live_roots_only_publish_matching_assignments_even_without_panes() {
+    let mut sim = Sim::starting(root_facts());
+    let first = sim.state.live_roots().clone();
+    assert_eq!(first.0[&elsewhere()].directory.cwd, "/b");
+    assert_eq!(first.0[&ws()].teams[&team("1")].cwd, "/wt/kd-app-1");
+    assert!(!first.0[&ws()].teams.contains_key(&team("r")));
+    sim.facts(|facts| facts.active = Some(ws()));
+    assert!(std::sync::Arc::ptr_eq(&first.0, &sim.state.live_roots().0));
+    sim.facts(|facts| facts.workspaces.get_mut(&elsewhere()).unwrap().cwd = "/b ".into());
+    assert!(!sim.state.live_roots().0.contains_key(&elsewhere()));
+    sim.facts(|facts| facts.workspaces.get_mut(&elsewhere()).unwrap().cwd = "/b".into());
+    assert_ne!(sim.state.live_roots().0[&elsewhere()], first.0[&elsewhere()]);
+    assert!(std::sync::Arc::ptr_eq(&sim.state.live_roots().0[&ws()], &first.0[&ws()]));
+}
+
+#[test]
+fn live_roots_change_on_a_batched_return_or_new_instance_but_ignore_stale_facts() {
+    let mut sim = Sim::starting(root_facts());
+    let first = sim.state.live_roots().0[&ws()].clone();
+    sim.revision += 2;
+    sim.facts(|facts| facts.workspaces.get_mut(&ws()).unwrap().assigned_at = facts.deck_rev);
+    let returned = sim.state.live_roots().0[&ws()].clone();
+    assert_ne!(returned.directory.generation, first.directory.generation);
+    assert_ne!(returned.teams[&team("1")].generation, first.teams[&team("1")].generation);
+    sim.send(Event::StartFacts { facts: root_facts() });
+    assert_eq!(returned, sim.state.live_roots().0[&ws()]);
+    sim.facts(|facts| facts.workspaces.get_mut(&ws()).unwrap().instance = "ws-a#2".into());
+    assert_ne!(returned.directory.generation, sim.state.live_roots().0[&ws()].directory.generation);
+}
+
+fn standalone(sim: &mut Sim, source: &str, destination: &str, branch: &str) -> AskId {
+    standalone_from(sim, None, source, destination, branch)
+}
+
+fn standalone_from(sim: &mut Sim, location: Option<TeamId>, source: &str, destination: &str, branch: &str) -> AskId {
+    use keepdeck_lifecycle_api::worktree::{Action, Request, Ticket};
+    let ask = sim.next_ask();
+    let live = &sim.state.live_roots().0[&ws()];
+    let root = location.as_ref().map_or(&live.directory, |id| &live.teams[id]);
+    let ticket = Ticket {
+        repo: root.cwd.clone(), path: source.into(), branch: Some(branch.into()), head: "head".into(),
+        action: Action::Move { id: "linked".into(), path: destination.into() },
+        common: (1, 2), source: Some((1, 3)), admin: Some((1, 4)), parent: Some((1, 5)),
+        root: (1, 6), registration: 7, version: "version".into(),
+    };
+    sim.send(Event::ManageWorktree { ask, request: Box::new(Request { workspace: ws(), team: location, generation: root.generation, ticket }) });
+    ask
+}
+
+#[test]
+fn standalone_holds_the_requesting_team_until_the_result_is_durable() {
+    use keepdeck_lifecycle_api::worktree::Status;
+    let mut sim = Sim::starting(root_facts());
+    let ask = standalone_from(&mut sim, Some(team("1")), "/old", "/new", "topic");
+    sim.flush_journals();
+    let op = sim.owed().into_iter().find_map(|effect| match effect {
+        Effect::ManageWorktree { op, .. } => Some(op),
+        _ => None,
+    }).unwrap();
+    let close = sim.intent(disband("1", consent_for_team_1()));
+    assert_eq!(sim.answer(close), Some(Answer::refused(Refusal::Busy)));
+    assert!(sim.owed().iter().any(|e| matches!(e, Effect::ManageWorktree { .. })));
+    sim.send(Event::WorktreeDone { op, result: Ok(Status::Completed) });
+    assert_eq!(capture::disband_blocked(&sim.state, &ws(), &team("1")), Some(Refusal::Busy));
+    sim.flush_journals();
+    assert_eq!(sim.answer(ask), Some(Answer::Worktree { op, result: Ok(Status::Completed) }));
+    assert_eq!(capture::disband_blocked(&sim.state, &ws(), &team("1")), None);
+}
+
+fn standalone_writer(sim: &mut Sim) -> Answer {
+    let ask = sim.next_ask();
+    let generation = sim.state.live_roots().0[&ws()].directory.generation;
+    sim.send(Event::BeginRootWrite { ask, workspace: ws(), team: None, generation, claim: Default::default() });
+    sim.answer(ask).unwrap()
+}
+
+#[test]
+fn standalone_respects_active_foreign_and_pending_locations_and_writers() {
+    let mut sim = Sim::starting(root_facts());
+    for path in ["/repo", "/wt", "/wt/kd-app-1", "/WT/KD-APP-1/sub", "/b"] {
+        for (src, dst) in [(path, "/new"), ("/old", path)] {
+            let ask = standalone(&mut sim, src, dst, "topic");
+            assert_eq!(sim.answer(ask), Some(Answer::refused(Refusal::Busy)), "{src} to {dst}");
+        }
+    }
+    let ask = standalone(&mut sim, "/old", "/new", "kd/app/1");
+    assert_eq!(sim.answer(ask), Some(Answer::refused(Refusal::LocationHeld)));
+    let Answer::Leased { permit } = standalone_writer(&mut sim) else { panic!("root writable") };
+    let ask = standalone(&mut sim, "/old", "/new", "topic");
+    assert_eq!(sim.answer(ask), Some(Answer::refused(Refusal::Busy)));
+    sim.send(Event::WriteEnded { permit });
+    sim.intent(Intent::CreateTeam { workspace: ws(), team: team("n"), site: Site::Existing { cwd: Dir::new("/new") }, draft: draft(), members: vec![draft()] });
+    let ask = standalone(&mut sim, "/old", "/new", "topic");
+    assert_eq!(sim.answer(ask), Some(Answer::refused(Refusal::Busy)));
+}
+
+#[test]
+fn standalone_holds_both_paths_until_the_result_is_durable_and_only_observes_on_reboot() {
+    use keepdeck_lifecycle_api::worktree::Status;
+    let mut sim = Sim::starting(root_facts());
+    let teams = sim.state.world.teams.clone();
+    let ask = standalone(&mut sim, "/old", "/new", "topic");
+    assert_eq!(sim.answer(ask), None);
+    assert!(!sim.owed().iter().any(|e| matches!(e, Effect::ManageWorktree { .. })));
+    assert_eq!(standalone_writer(&mut sim), Answer::refused(Refusal::Busy));
+    assert!(create::held(&sim.state, &ws()).branches.contains("topic"));
+    for path in ["/old", "/new/sub"] {
+        let attach = sim.intent(Intent::CreateTeam { workspace: ws(), team: team("n"), site: Site::Existing { cwd: Dir::new(path) }, draft: draft(), members: vec![draft()] });
+        assert_eq!(sim.answer(attach), Some(Answer::refused(Refusal::LocationHeld)));
+    }
+    sim.flush_journals();
+    let (&op, entry) = sim.disk.iter().next().unwrap();
+    let restored = serde_json::from_slice(&serde_json::to_vec(entry).unwrap()).unwrap();
+    assert!(sim.owed().iter().any(|e| matches!(e, Effect::ManageWorktree { recovering: false, protected, .. } if protected.contains(&Dir::new("/b")))));
+    sim.send(Event::WorktreeDone { op, result: Ok(Status::Completed) });
+    assert!(managed::reserved(&sim.state, &Dir::new("/old")));
+    assert_eq!(sim.answer(ask), None);
+    sim.flush_journals();
+    assert_eq!(sim.answer(ask), Some(Answer::Worktree { op, result: Ok(Status::Completed) }));
+    assert!(!create::held(&sim.state, &ws()).branches.contains("topic"));
+    assert_eq!(sim.state.world.teams, teams);
+    assert!(sim.disk.is_empty());
+
+    let mut recovered = Sim::booted_with(start_deck(), vec![restored]);
+    recovered.drive();
+    assert!(recovered.owed().iter().any(|e| matches!(e, Effect::ManageWorktree { recovering: true, .. })));
+    recovered.send(Event::WorktreeDone { op, result: Ok(Status::Unknown) });
+    recovered.flush_journals();
+    assert!(recovered.warnings().contains(&Warning::WorktreeRecovery { op, path: Dir::new("/old"), result: Ok(Status::Unknown) }));
+    assert!(matches!(recovered.disk[&op].commands.as_slice(), [sent] if !sent.settled
+        && matches!(&sent.command.cmd, Cmd::WorktreeRecovery { path, partial: false, .. } if path == &Dir::new("/old"))));
+    assert!(!recovered.owed().iter().any(|e| matches!(e, Effect::ManageWorktree { .. })));
+    let mut restarted = Sim::booted_with(start_deck(), vec![recovered.disk[&op].clone()]);
+    restarted.drive();
+    assert!(!restarted.owed().iter().any(|e| matches!(e, Effect::ManageWorktree { .. })));
+    assert_eq!(restarted.carried.iter().filter(|cmd| matches!(cmd, Cmd::WorktreeRecovery { .. })).count(), 1);
+    assert!(restarted.disk.is_empty());
+    recovered.drive();
+    assert_eq!(recovered.carried.iter().filter(|cmd| matches!(cmd, Cmd::WorktreeRecovery { .. })).count(), 1);
+    assert!(recovered.disk.is_empty());
+    let mut baseline = Sim::booted_with(start_deck(), Vec::new());
+    baseline.drive();
+    assert_eq!(recovered.cleaned, baseline.cleaned, "only the usual store reconciliation");
+}
+
+#[test]
+fn standalone_rejects_late_placement_aliases_without_changing_the_running_worker() {
+    let mut sim = Sim::starting(root_facts());
+    standalone(&mut sim, "/old", "/new", "topic");
+    sim.flush_journals();
+    let worker = |sim: &Sim| sim.owed().into_iter().find(|e| matches!(e, Effect::ManageWorktree { .. })).unwrap();
+    let before = worker(&sim);
+    let add = |sim: &mut Sim, alias: Option<&str>| {
+        let ask = sim.next_ask();
+        let intent = Intent::CreateWorkspace {
+            workspace: WorkspaceId("alias".into()), name: "alias".into(), cwd: Dir::new("/link"),
+            worktree_base: None, draft: draft(), repo: None,
+        };
+        sim.send(Event::Assigning { ask, intent, candidates: Vec::new(), resolved: alias.map(Dir::new) });
+        sim.refusal(ask)
+    };
+    assert_eq!(add(&mut sim, Some("/old")), Some(Refusal::LocationHeld));
+    assert_eq!(add(&mut sim, Some("/new/sub")), Some(Refusal::LocationHeld));
+    assert_eq!(add(&mut sim, None), Some(Refusal::Busy));
+    assert_eq!(add(&mut sim, Some("/unrelated")), None);
+    assert_eq!(worker(&sim), before);
+}
+
+#[test]
+fn standalone_never_dispatches_after_a_failed_first_write() {
+    let mut sim = Sim::starting(root_facts());
+    let ask = standalone(&mut sim, "/old", "/new", "topic");
+    let (op, attempt) = sim.owed().into_iter().find_map(|effect| match effect {
+        Effect::WriteJournal { op, attempt, .. } => Some((op, attempt)),
+        _ => None,
+    }).unwrap();
+    sim.send(Event::JournalWritten { op, attempt, result: Err("full".into()) });
+    assert!(!sim.owed().iter().any(|e| matches!(e, Effect::ManageWorktree { .. })));
+    sim.flush_journals();
+    assert_eq!(sim.answer(ask), Some(Answer::refused(Refusal::JournalUnavailable)));
+    assert!(!managed::reserved(&sim.state, &Dir::new("/new")));
+}
+
+#[test]
+fn standalone_rechecks_the_live_assignment_after_journaling() {
+    use keepdeck_lifecycle_api::worktree::Failure;
+    let mut sim = Sim::starting(root_facts());
+    let ask = standalone(&mut sim, "/old", "/new", "topic");
+    sim.facts(|facts| facts.workspaces.get_mut(&ws()).unwrap().instance = "reassigned".into());
+    sim.flush_journals();
+    assert!(matches!(sim.answer(ask), Some(Answer::Worktree { result: Err(Failure::Stale), .. })));
+    assert!(sim.disk.is_empty());
+}
+
+#[test]
+fn nested_write_excludes_other_placements_until_release_and_rechecks_occupancy() {
+    let mut sim = Sim::starting(root_facts());
+    let generation = sim.state.live_roots().0[&ws()].directory.generation;
+    let begin = |sim: &mut Sim, relative: &str| {
+        let ask = sim.next_ask();
+        sim.send(Event::BeginNestedWrite {
+            ask, workspace: ws(), team: None, generation, relative: relative.into(),
+            resolved: Some(Dir::new("/physical/vendor/lib")),
+        });
+        sim.answer(ask).unwrap()
+    };
+    assert_eq!(begin(&mut sim, "../b"), Answer::refused(Refusal::LocationHeld));
+    let Answer::NestedLease { permit, protected } = begin(&mut sim, "vendor/lib") else { panic!("free child") };
+    assert!(protected.contains(&Dir::new("/wt/kd-app-1")));
+    let placement = |sim: &mut Sim, intent, resolved: Option<&str>| {
+        let ask = sim.next_ask();
+        sim.send(Event::Assigning { ask, intent, candidates: Vec::new(), resolved: resolved.map(Dir::new) });
+        sim.refusal(ask)
+    };
+    let alias = Intent::CreateWorkspace {
+        workspace: WorkspaceId("alias".into()), name: "alias".into(), cwd: Dir::new("/alias/lib"),
+        worktree_base: None, draft: draft(), repo: None,
+    };
+    assert_eq!(placement(&mut sim, alias.clone(), Some("/physical/vendor/lib")), Some(Refusal::LocationHeld));
+    assert_eq!(placement(&mut sim, alias, None), Some(Refusal::Busy));
+    let team_alias = Intent::CreateTeam {
+        workspace: ws(), team: team("alias"), site: Site::Existing { cwd: Dir::new("/alias/lib/sub") },
+        draft: draft(), members: vec![draft()],
+    };
+    assert_eq!(placement(&mut sim, team_alias, Some("/physical/vendor/lib/sub")), Some(Refusal::LocationHeld));
+    let dir = Dir::new("/repo/vendor/LIB/inner");
+    let attach = |sim: &mut Sim| sim.intent(Intent::CreateTeam {
+        workspace: ws(), team: team("nested"), site: Site::Existing { cwd: dir.clone() },
+        draft: draft(), members: vec![draft()],
+    });
+    let ask = attach(&mut sim);
+    assert!(matches!(sim.answer(ask), Some(Answer::Refused { .. })));
+    sim.send(Event::WriteEnded { permit });
+    let ask = attach(&mut sim);
+    assert!(!matches!(sim.answer(ask), Some(Answer::Refused { .. })));
+    assert_eq!(begin(&mut sim, "vendor/lib"), Answer::refused(Refusal::Busy));
+}
+
+#[test]
+fn root_write_reserves_branch_names_until_release_without_rebinding_a_team() {
+    let mut sim = Sim::starting(root_facts());
+    sim.intent(Intent::Describe { workspace: ws(), name: "app".into(), cwd: Dir::new("/repo"), worktree_base: None, repo: Some(Dir::new("/repo/.git")) });
+    sim.intent(Intent::Describe { workspace: elsewhere(), name: "b".into(), cwd: Dir::new("/b"), worktree_base: None, repo: Some(Dir::new("/b/.git")) });
+    let begin = |sim: &mut Sim, location: Option<TeamId>, names: &[&str], changes_attachment| {
+        let live = &sim.state.live_roots().0[&ws()];
+        let generation = location.as_ref().map_or(live.directory.generation, |id| live.teams[id].generation);
+        let ask = sim.next_ask();
+        let claim = keepdeck_lifecycle_api::BranchClaim {
+            names: names.iter().map(|name| name.to_string()).collect(),
+            changes_attachment,
+            ..Default::default()
+        };
+        sim.send(Event::BeginRootWrite { ask, workspace: ws(), team: location, generation, claim });
+        sim.answer(ask).unwrap()
+    };
+    let denied = Answer::refused(Refusal::LocationHeld);
+    assert_eq!(begin(&mut sim, None, &["kd/app/1", "other"], false), denied);
+    assert_eq!(begin(&mut sim, None, &["kd/app"], false), denied);
+    assert_eq!(begin(&mut sim, None, &["kd/app/1/sub"], false), denied);
+    assert_eq!(begin(&mut sim, Some(team("1")), &[], true), denied);
+    let Answer::Leased { permit } = begin(&mut sim, None, &["old", "new"], false) else { panic!("free names") };
+    assert_eq!(begin(&mut sim, None, &["new"], true), denied);
+    assert_eq!(begin(&mut sim, None, &["NEW/detail"], false), denied);
+    assert!(super::create::held(&sim.state, &ws()).branches.contains("old"));
+    assert!(!super::create::held(&sim.state, &elsewhere()).branches.contains("old"));
+    sim.send(Event::WriteEnded { permit });
+    assert!(!super::create::held(&sim.state, &ws()).branches.contains("old"));
+    assert!(matches!(begin(&mut sim, None, &["new"], true), Answer::Leased { .. }));
+}
+
+#[test]
+fn moving_a_tip_exempts_only_the_requesting_teams_exact_attachment() {
+    let mut sim = Sim::starting(root_facts());
+    let begin = |sim: &mut Sim, location: Option<TeamId>, names: &[&str], updates_tip| {
+        let live = &sim.state.live_roots().0[&ws()];
+        let generation = location.as_ref().map_or(live.directory.generation, |id| live.teams[id].generation);
+        let ask = sim.next_ask();
+        let claim = keepdeck_lifecycle_api::BranchClaim {
+            names: names.iter().map(|name| name.to_string()).collect(),
+            updates_tip,
+            ..Default::default()
+        };
+        sim.send(Event::BeginRootWrite { ask, workspace: ws(), team: location, generation, claim });
+        sim.answer(ask).unwrap()
+    };
+    let denied = Answer::refused(Refusal::LocationHeld);
+    let own = &["kd/app/1"];
+    assert_eq!(begin(&mut sim, None, own, true), denied);
+    assert_eq!(begin(&mut sim, Some(team("1")), own, false), denied);
+    for wrong in [&[][..], &["foreign"], &["kd/app/1", "extra"]] {
+        assert_eq!(begin(&mut sim, Some(team("1")), wrong, true), denied);
+    }
+    let Answer::Leased { permit } = begin(&mut sim, Some(team("1")), own, true) else { panic!("reset") };
+    assert_eq!(begin(&mut sim, Some(team("1")), own, true), denied);
+    sim.send(Event::WriteEnded { permit });
+    assert!(matches!(begin(&mut sim, Some(team("1")), own, true), Answer::Leased { .. }));
+}
+
+#[test]
+fn a_delayed_branch_read_blocks_new_names_until_its_plan_holds_the_observed_names() {
+    for (origin, busy) in [(Some("/shared"), true), (Some("/different"), false), (None, true)] {
+        let mut sim = Sim::starting(root_facts());
+        sim.intent(Intent::Describe { workspace: ws(), name: "app".into(), cwd: Dir::new("/repo"), worktree_base: None, repo: origin.map(Dir::new) });
+        sim.intent(Intent::Describe { workspace: elsewhere(), name: "b".into(), cwd: Dir::new("/b"), worktree_base: None, repo: Some(Dir::new("/shared")) });
+        let begin = |sim: &mut Sim, name: &str| {
+            let ask = sim.next_ask();
+            let generation = sim.state.live_roots().0[&elsewhere()].directory.generation;
+            let claim = keepdeck_lifecycle_api::BranchClaim { names: vec![name.into()], ..Default::default() };
+            sim.send(Event::BeginRootWrite { ask, workspace: elsewhere(), team: None, generation, claim });
+            sim.answer(ask).unwrap()
+        };
+        let Answer::Leased { permit } = begin(&mut sim, "feature") else { panic!("before close") };
+        sim.close(disband("1", consent_for_team_1()));
+        for _ in 0..4 {
+            sim.write_journals();
+            sim.apply(|_| true);
+            sim.save();
+            for effect in sim.owed() {
+                if let Effect::Stop { session, .. } = effect {
+                    sim.send(Event::SessionEnded { session });
+                }
+            }
+        }
+        let reading = sim.owed().iter().any(|e| matches!(e, Effect::ReadBranches { .. }));
+        assert_eq!(reading, !busy, "an earlier writer in the same repository must finish first");
+        sim.send(Event::WriteEnded { permit });
+        let (op, path) = sim.owed().into_iter().find_map(|e| match e {
+            Effect::ReadBranches { op, path, .. } => Some((op, path)),
+            _ => None,
+        }).expect("read before cleanup");
+        if !busy {
+            assert!(matches!(begin(&mut sim, "feature"), Answer::Leased { .. }));
+            continue;
+        }
+        assert_eq!(begin(&mut sim, "feature"), Answer::refused(Refusal::Busy));
+        sim.send(Event::BranchesRead { op, path, result: Ok(vec![("feature".into(), "a".repeat(40))]) });
+        assert_eq!(begin(&mut sim, "feature"), Answer::refused(Refusal::LocationHeld));
+        assert!(matches!(begin(&mut sim, "free"), Answer::Leased { .. }));
+    }
+}
+
+#[test]
+fn a_root_write_holds_the_original_repository_when_its_workspace_moves() {
+    for origin in [Some(Dir::new("/repo/.git")), None] {
+        let mut sim = Sim::starting(root_facts());
+        let describe = |workspace, cwd, repo| Intent::Describe {
+            workspace, name: "app".into(), cwd: Dir::new(cwd), worktree_base: None, repo,
+        };
+        sim.intent(describe(ws(), "/repo", Some(Dir::new("/repo/.git"))));
+        sim.intent(describe(elsewhere(), "/b", origin));
+        let generation = sim.state.live_roots().0[&elsewhere()].directory.generation;
+        let ask = sim.next_ask();
+        let claim = keepdeck_lifecycle_api::BranchClaim { names: vec!["topic".into()], ..Default::default() };
+        sim.send(Event::BeginRootWrite { ask, workspace: elsewhere(), team: None, generation, claim });
+        let Some(Answer::Leased { permit }) = sim.answer(ask) else { panic!("writer") };
+        sim.intent(describe(elsewhere(), "/other", Some(Dir::new("/other/.git"))));
+        assert_eq!(sim.state.world.workspaces[&elsewhere()].cwd, Dir::new("/other"));
+        assert!(super::create::held(&sim.state, &ws()).holds_branch("topic"));
+        let busy = standalone(&mut sim, "/old", "/new", "different");
+        assert_eq!(sim.answer(busy), Some(Answer::refused(Refusal::Busy)));
+        sim.send(Event::WriteEnded { permit });
+        assert!(!super::create::held(&sim.state, &ws()).holds_branch("topic"));
+    }
+}
+
+#[test]
+fn root_write_follows_one_attachment_and_holds_it_past_teardown_timeouts() {
+    let mut sim = Sim::starting(root_facts());
+    let begin = |sim: &mut Sim, generation| {
+        let ask = sim.next_ask();
+        sim.send(Event::BeginRootWrite { ask, workspace: ws(), team: Some(team("1")), generation, claim: Default::default() });
+        sim.answer(ask).unwrap()
+    };
+    let generation = |sim: &Sim| sim.state.live_roots().0[&ws()].teams[&team("1")].generation;
+    let old = generation(&sim);
+    sim.revision += 1;
+    sim.facts(|facts| facts.workspaces.get_mut(&ws()).unwrap().teams.get_mut(&team("1")).unwrap().assigned_at = facts.deck_rev);
+    assert_eq!(begin(&mut sim, old), Answer::refused(Refusal::TargetLeaving));
+    let current = generation(&sim);
+    let Answer::Leased { permit } = begin(&mut sim, current) else { panic!("current root refused") };
+    let ask = sim.close(disband("1", consent_for_team_1()));
+    assert_eq!(begin(&mut sim, current), Answer::refused(Refusal::Busy));
+    sim.drive();
+    let Some(Answer::Accepted { op, .. }) = sim.answer(ask) else { panic!("close refused") };
+    sim.send(Event::Timer(Timer::Leases { op }));
+    sim.drive();
+    let removed = |sim: &Sim| sim.cleaned.iter().any(|step| matches!(step, Clean::Checkout { path, .. } if path.as_str() == "/wt/kd-app-1"));
+    assert!(!removed(&sim));
+    sim.send(Event::WriteEnded { permit });
+    sim.drive();
+    assert!(removed(&sim));
+}
+
+#[test]
+fn live_roots_revoke_before_cleanup_and_never_fall_back_to_the_workspace() {
+    let mut sim = Sim::starting(root_facts());
+    let before = sim.state.live_roots().0[&ws()].clone();
+    let ask = sim.close(disband("1", consent_for_team_1()));
+    assert_eq!(sim.refusal(ask), None);
+    assert!(sim.state.world.teams.contains_key(&team("1")));
+    assert!(!sim.state.live_roots().0[&ws()].teams.contains_key(&team("1")));
+    assert_eq!(before.directory, sim.state.live_roots().0[&ws()].directory);
+    sim.drive();
+    assert!(!sim.state.live_roots().0[&ws()].teams.contains_key(&team("1")));
+    sim.intent(Intent::Archive { workspace: ws() });
+    assert!(!sim.state.live_roots().0.contains_key(&ws()));
+    assert!(sim.state.live_roots().0.contains_key(&elsewhere()));
+}
+
+#[test]
+fn live_roots_revoke_when_the_lifecycle_moves_first() {
+    let mut sim = Sim::starting(root_facts());
+    let before = sim.state.live_roots().0[&elsewhere()].clone();
+    let describe = |cwd| Intent::Describe {
+        workspace: elsewhere(), name: "b".into(), cwd: Dir::new(cwd), worktree_base: None, repo: None,
+    };
+    sim.intent(describe("/other"));
+    assert!(!sim.state.live_roots().0.contains_key(&elsewhere()));
+    sim.intent(describe("/b"));
+    assert_ne!(before.directory.generation, sim.state.live_roots().0[&elsewhere()].directory.generation);
 }

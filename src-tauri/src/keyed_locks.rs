@@ -44,14 +44,19 @@ impl PoisonPolicy {
     }
 }
 
-/// A map of per-key mutexes with one poison policy for both lock levels.
-#[derive(Clone)]
-pub(crate) struct KeyedLocks<K: Eq + std::hash::Hash + Clone> {
-    inner: Arc<Mutex<HashMap<K, Arc<Mutex<()>>>>>,
+/// The handles share the map, including for locks that allow readers.
+pub(crate) struct KeyedLocks<K, L = Mutex<()>> {
+    inner: Arc<Mutex<HashMap<K, Arc<L>>>>,
     poison: PoisonPolicy,
 }
 
-impl<K: Eq + std::hash::Hash + Clone> KeyedLocks<K> {
+impl<K, L> Clone for KeyedLocks<K, L> {
+    fn clone(&self) -> Self {
+        Self { inner: self.inner.clone(), poison: self.poison }
+    }
+}
+
+impl<K: Eq + std::hash::Hash, L: Default> KeyedLocks<K, L> {
     pub(crate) fn new(poison: PoisonPolicy) -> Self {
         Self {
             inner: Arc::new(Mutex::new(HashMap::new())),
@@ -59,14 +64,14 @@ impl<K: Eq + std::hash::Hash + Clone> KeyedLocks<K> {
         }
     }
 
-    /// The lock for `key`, created on first use. The caller decides WHEN the
-    /// critical section runs (the handle is clonable and can move into a
-    /// blocking task); [`Self::acquire`] decides HOW the lock is taken.
-    pub(crate) fn for_key(&self, key: K) -> Arc<Mutex<()>> {
+    /// The lock for `key`, created on first use.
+    pub(crate) fn for_key(&self, key: K) -> Arc<L> {
         let mut map = self.poison.take(self.inner.as_ref());
         map.entry(key).or_default().clone()
     }
+}
 
+impl<K> KeyedLocks<K> {
     /// Take a key's lock under this map's poison policy — the second half of
     /// the idiom, so a policy cannot drift between the map and its keys.
     pub(crate) fn acquire<'a>(&self, lock: &'a Mutex<()>) -> MutexGuard<'a, ()> {

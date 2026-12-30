@@ -18,7 +18,7 @@ import type { Match } from "../../ipc/generated/tasks/Match";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { TasksDialog } from "./TasksDialog";
-import { TASK_REFS, TASK_TEXT_PARTS } from "./TaskText";
+import { TASK_REFS } from "./TaskText";
 import { LAST_LIFE, heldAt, publishedFacts, shownAt } from "../../presentation/tasks/published.test-support";
 import { addLabel, removeBlocker, removeLabel } from "../../presentation/tasks/changes";
 import { NO_QUERY } from "../../presentation/tasks/queryView";
@@ -2487,26 +2487,20 @@ describe("TasksDialog", () => {
     };
   }
 
-  it("draws a brief and a comment as Markdown: raw HTML as text, only a web link opens, an image is a link and is not fetched", async () => {
+  it("uses the message image policy for Markdown in briefs and comments", async () => {
     const { brief, comment } = await shownSaying(
-      "## Done when\n\n- `pnpm test` passes\n\none line\nanother",
-      [
-        "<b>loud</b> [run](javascript:alert(1)) [docs](https://a.dev/docs)",
-        "![the plan](https://a.dev/plan.png)",
-        "![](https://a.dev/bare.png)",
-        "[![build](https://a.dev/badge.svg)](https://a.dev/ci)",
-      ].join("\n\n"),
+      "## Done when\n\n- `pnpm test` passes\n\none line\nanother\n\n![plan](https://a.dev/plan.png)",
+      "[![build](https://a.dev/badge.svg)](https://a.dev/ci)",
     );
     expect(brief.querySelector("h2")?.textContent).toBe("Done when");
     expect(brief.querySelector("li code")?.textContent).toBe("pnpm test");
     expect(brief.querySelector("p")?.textContent).toBe("one line\nanother");
 
-    expect(comment.querySelector("b, img")).toBeNull();
-    expect(comment.textContent).toContain("<b>loud</b>");
-    const links = [...comment.querySelectorAll("a")];
-    expect(links.map((link) => link.textContent)).toEqual(["run", "docs", "the plan", "https://a.dev/bare.png", "build"]);
-    for (const link of links) act(() => link.click());
-    expect(onOpenUrl.mock.calls).toEqual([["https://a.dev/docs"], ["https://a.dev/plan.png"], ["https://a.dev/bare.png"], ["https://a.dev/ci"]]);
+    for (const message of [brief, comment]) {
+      expect(message.querySelector("img")).toBeNull();
+      act(() => present(message.querySelector("a"), "the image link").click());
+    }
+    expect(onOpenUrl.mock.calls).toEqual([["https://a.dev/plan.png"], ["https://a.dev/ci"]]);
   });
 
   it("keeps what is changed most apart from the other properties, and an epic's tasks between them", async () => {
@@ -2649,14 +2643,16 @@ describe("TasksDialog", () => {
   });
 
   it("does not draw the texts in view again as a comment is typed", async () => {
-    const drawn = vi.spyOn(TASK_TEXT_PARTS, "img");
+    const drawn = vi.spyOn(TASK_REFS, "keysIn");
     onTestFinished(() => drawn.mockRestore());
-    await shownSaying("![brief](https://a.dev/1.png)", "![comment](https://a.dev/2.png)");
+    const { comment } = await shownSaying("See `x` here", "A comment\n\n```\nlet y = 2;\n```");
     const before = drawn.mock.calls.length;
     expect(before).toBeGreaterThan(0);
     typeInto(present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]'), "the comment field"), "On it");
     await flush();
     expect(drawn.mock.calls.length).toBe(before);
+    await act(async () => present(comment.querySelector("button"), "the code copy button").click());
+    expect(writeText).toHaveBeenLastCalledWith("let y = 2;");
   });
 
   describe("where the open card stands in its thread", () => {
@@ -2687,7 +2683,7 @@ describe("TasksDialog", () => {
      * `said` comments, the last of them by `last`, and the last hand-in it
      * is given; the card is shorter than
      * such a thread. */
-    function lateThreads() {
+    function lateThreads(first?: () => string) {
       onTestFinished(pinListViewport("tasks__detail-body", FOOT, 440, 40));
       const thread: { said: number; last: string; handIn: HandIn | null } = { said: 60, last: "lead", handIn: null };
       let waiting: (() => void)[] = [];
@@ -2697,7 +2693,10 @@ describe("TasksDialog", () => {
           await new Promise<void>((resolve) => waiting.push(resolve));
           const answered = await exampleDetails(rig.feed, ws, id);
           if (answered.answer.kind !== "details") return answered;
-          const comments = Array.from({ length: thread.said }, (_, i) => ({ n: i + 1, at: 1_000 + i, from: i + 1 === thread.said ? thread.last : "lead", body: `note ${i + 1}` }));
+          const comments = Array.from({ length: thread.said }, (_, i) => ({
+            n: i + 1, at: 1_000 + i, from: i + 1 === thread.said ? thread.last : "lead",
+            body: i === 0 && first ? first() : `note ${i + 1}`,
+          }));
           return { ...answered, answer: { kind: "details", task: { ...answered.answer.task, comments, handIn: thread.handIn } } };
         },
       });
@@ -2711,6 +2710,47 @@ describe("TasksDialog", () => {
       };
       return { rig, thread, answer };
     }
+
+    it("remembers a long comment across virtual rows only for this card and this text", async () => {
+      const parsed = vi.spyOn(TASK_REFS, "keysIn");
+      onTestFinished(() => parsed.mockRestore());
+      let first = "line\n".repeat(200) + "**last**";
+      const { rig, answer } = lateThreads(() => first);
+      focus = on("task-2");
+      const { publish } = await shown(shownAt(1, 9), rig);
+      await answer();
+      const comment = () => present(card().querySelector(".tasks__comment-body"), "first comment");
+      const toggle = () => act(() => present(comment().querySelector("button"), "disclosure").click());
+      expect(comment().querySelector("strong")).toBeNull();
+      toggle();
+      const original = comment();
+      expect(original.querySelector("strong")?.textContent).toBe("last");
+      scrollToFoot();
+      expect(original.isConnected).toBe(false);
+      scrollCard(0);
+      expect(comment().querySelector("strong")?.textContent).toBe("last");
+      const before = parsed.mock.calls.length;
+      typeInto(present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]'), "reply"), "typing");
+      await flush();
+      expect(parsed.mock.calls.length).toBe(before);
+      toggle();
+      scrollToFoot();
+      scrollCard(0);
+      expect(comment().querySelector("strong")).toBeNull();
+      toggle();
+      first = first.replace("last", "next");
+      publish(shownAt(1, 10));
+      await flush();
+      await answer();
+      expect(comment().querySelector("strong")).toBeNull();
+      toggle();
+      expect(comment().querySelector("strong")?.textContent).toBe("next");
+      act(() => present(document.querySelector<HTMLButtonElement>(".tasks__link-row .tasks__link-open"), "the blocker's row").click());
+      await flush();
+      await answer();
+      expect(focus).toEqual(on("task-1"));
+      expect(comment().querySelector("strong")).toBeNull();
+    });
 
     it("stands at its start when the thread is read after it opened, and says it is loading until then", async () => {
       const { rig, answer } = lateThreads();
@@ -4236,6 +4276,32 @@ describe("TasksDialog", () => {
     await flush();
     expect(document.querySelector(".tasks__body .tasks__ref")).not.toBeNull();
     expect(document.activeElement).toBe(taken);
+  });
+
+  it("previews a review reply with its task link and sends the exact Markdown draft", async () => {
+    focus = on("task-1");
+    const { rig } = await shown(shownAt(1, 9));
+    const field = present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]'), "the comment field");
+    const language = present(document.querySelector<HTMLInputElement>('input[aria-label="Code language"]'), "the code language");
+    const prose = "    **urgent** task-2 · Уточните ожидаемый результат для этого вызова.\n";
+    const code = 'find(["ATLAS"], "atlas")';
+    typeInto(field, prose + code + "\n  ");
+    field.setSelectionRange(prose.length, prose.length + code.length);
+    typeInto(language, "ts");
+    act(() => button("Code block").click());
+    const draft = prose + "```ts\n" + code + "\n```\n  ";
+    expect(field.value).toBe(draft);
+    act(() => button("Preview").click());
+    await flush();
+    const preview = present(document.querySelector('[role="region"][aria-label="Preview"]'), "the preview");
+    expect(preview.querySelector("strong")?.textContent).toBe("urgent");
+    expect(preview.querySelector(".tasks__ref")?.textContent).toContain("task-2");
+    expect(preview.querySelector("pre code.language-ts")?.textContent).toBe(code);
+    act(() => button("Preview").click());
+    expect(field.value.slice(field.selectionStart, field.selectionEnd)).toBe(code);
+    act(() => button("Comment").click());
+    await flush();
+    expect(lastOf(rig.intents)).toMatchObject({ id: "task-1", changes: [{ kind: "comment", body: draft }] });
   });
 
   it("keeps a comment being written while Tasks is closed", async () => {

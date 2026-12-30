@@ -106,6 +106,53 @@ const team = (members: ReturnType<typeof member>[], id = "team-n", n = 1): Cmd =
 });
 const seat = (pane: string, role: string, extra: object = {}): Cmd => ({ kind: "addPane", workspace: "ws-a", team: "team-n", pane, draft: member(pane, role, extra).draft });
 
+describe("assignment identity", () => {
+  const first = "1b7ac324-a0a5-4bdd-8780-68dd358f8e3f";
+  const second = "b58230e2-459b-4f4a-b8a0-c5e60738d451";
+  const third = "88a787ab-c052-4a51-8a8a-33b98ba69b9c";
+
+  it("fills missing assignments in one revision and publishes them without replacing a newer owner", async () => {
+    const { carry, store, ws, facts } = rig();
+    await carry(workspace);
+    const lead = { ...member("pane-1", "lead"), assignmentUuid: first };
+    await carry(team([lead, member("pane-2", "impl-1"), member("pane-3", "impl-2")]));
+    const cmd: Cmd = { kind: "identifyAssignments", assignments: { "pane-1": third, "pane-2": second, "pane-3": third } };
+    const revision = store.revision() + 1;
+    expect(await carry(cmd)).toEqual({ kind: "applied", revision });
+    expect(ws()?.panes.map((pane) => pane.team.assignmentUuid)).toEqual([first, second, third]);
+    expect(facts.current().panes["pane-2"].assignmentUuid).toBe(second);
+    expect(await carry(cmd)).toEqual({ kind: "unchanged", revision });
+  });
+
+  it("preserves identity on renumbering and changes it once on a move to another team", async () => {
+    const { carry, ws, owner } = rig();
+    await carry(workspace);
+    await carry(team([member("pane-1", "lead")]));
+    await carry({ kind: "addPane", workspace: "ws-a", team: "team-n", pane: "pane-2", draft: member("pane-2", "impl-1").draft, assignmentUuid: first });
+    expect(await owner.reassign("ws-a", "pane-1", "pane-2", "impl-2")).toMatchObject({ ok: true });
+    expect(ws()?.panes[1].team.assignmentUuid).toBe(first);
+    const cmd: Cmd = { kind: "movePane", workspace: "ws-a", pane: "pane-2", to: "team-root", newRoot: true, role: null, assignmentUuid: second };
+    expect((await carry(cmd)).kind).toBe("applied");
+    expect((await carry({ ...cmd, assignmentUuid: third })).kind).toBe("unchanged");
+    expect(ws()?.panes[1].team.assignmentUuid).toBe(second);
+  });
+
+  it("changes identity on a real role change and keeps it on replay or refusal", async () => {
+    const { carry, ws } = rig();
+    await carry(workspace);
+    const target = { ...member("pane-2", "impl-1"), assignmentUuid: first };
+    await carry(team([member("pane-1", "lead"), target]));
+    const cmd: Cmd = {
+      kind: "assignSeat", workspace: "ws-a", pane: "pane-2", assignmentUuid: second,
+      assignment: { caller: "pane-1", from: "impl-1", fromRoleId: null, role: "reviewer-1", terminal: 22, activity: "ready" },
+    };
+    expect((await carry(cmd)).kind).toBe("applied");
+    expect((await carry(cmd)).kind).toBe("unchanged");
+    expect((await carry({ ...cmd, assignmentUuid: third })).kind).toBe("rejected");
+    expect(ws()?.panes[1].team.assignmentUuid).toBe(second);
+  });
+});
+
 describe("the deck's owner of lifecycle commands", () => {
   it("adds a workspace from its draft, answers the revision it landed at, and answers a repeat unchanged", async () => {
     const { store, carry, ws } = rig();

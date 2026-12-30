@@ -1,0 +1,819 @@
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import type { GitBranchPlan, GitCommitRequirements, GitDiscardPlan, GitFailure, GitGraphRow, GitHead, GitSubmodulePlan, GitResetPlan, GitStashPlan, GitTagPlan, GitOperations, GitRemotePlan, GitWorktreePlan, PluginClipboard, ViewContribution } from "@keepdeck/plugin-api";
+import { BackIcon, Button, ContextMenu, GitBranchIcon, noAutoCorrect, RefreshIcon } from "@keepdeck/ui-kit";
+import type { StepChange } from "@keepdeck/ui-kit/DiffView";
+import { isEventNode } from "@keepdeck/ui-kit/useAwayClose";
+import { RepositorySetup } from "./RepositorySetup";
+import { Navigation } from "./Navigation";
+import { useSettings } from "./useSettings";
+import type { NavigationItem } from "./navigationModel";
+import { actionsFor, type BranchTarget, type GitItem, type OpenMenu, type RemoteSelection, type PushTarget, type TagTarget, type TrackingTarget, type WorktreeTarget } from "./objectMenu";
+import { WorktreeForm } from "./WorktreeForm";
+import { PushRecovery } from "./PushRecovery";
+import { FetchForm } from "./FetchForm";
+import { PullForm } from "./PullForm";
+import { ConnectionForm } from "./ContactForm";
+import { SubmoduleForm } from "./SubmoduleForm";
+import { useRecoveryExport } from "./RecoveryExport";
+import { DiscardForm } from "./DiscardForm";
+import { ResetForm } from "./ResetForm";
+import { StashForm } from "./StashForm";
+import { TagForm } from "./TagForm";
+import { TrackingForm } from "./TrackingForm";
+import { BranchPushForm } from "./BranchPushForm";
+import { PushForm } from "./PushForm";
+import { RemoteForm } from "./RemoteForm";
+import { ReflogForm } from "./ReflogForm";
+import { BranchForm } from "./BranchForm";
+import { NavigationForm } from "./NavigationForm";
+import { ConflictEditor } from "./ConflictEditor";
+import { Comparison } from "./Comparison";
+import { ReviewAccess } from "./ReviewAccess";
+import type { AssignmentChanges } from "./reviewModel";
+import { createFilePreview, type FilePreview, type FileSource } from "./filePreview";
+import type { Steps } from "./FileSteps";
+import { CommitFiles } from "./CommitFiles";
+import { CommitOptions } from "./CommitOptions";
+import type { GitRangeChoice } from "@keepdeck/plugin-api";
+import { direction, RangeHeader } from "./Range";
+import { RevisionBrowser, type RevisionFile } from "./RevisionBrowser";
+import { commitDate, Graph } from "./Graph";
+import { createGraphModel, type GraphModel } from "./graphModel";
+import type { FirstPages } from "./history";
+import { gitName } from "./names";
+import { canCommit, canPreviewCommit, createSession, targetOf, type Session } from "./session";
+import { sharedProblems } from "./activity";
+import { hasMarkers } from "./resolutionOptions";
+import { FileResolution, type ActionControls } from "./ConflictActions";
+import { IntegrationPreview, useIntegration } from "./IntegrationPreview";
+import { OperationStatus } from "./OperationStatus";
+import { hasStaged, workingRows } from "./workingRows";
+import { GitActivity } from "./GitActivity";
+import { firstStaged, WorkingTree } from "./WorkingTree";
+import "./view.css";
+
+const Changes = memo(WorkingTree);
+
+const problems = {
+  ...sharedProblems,
+  unavailable: "Couldn’t read this repository.",
+  revoked: "This working directory is no longer available.",
+  changed: "The repository changed while Git was reading it.",
+  notCheckout: "No Git working tree found in this directory.",
+  busy: "Git is still reading the working tree.",
+  stale: "The working tree changed. Refresh to see the latest files.",
+} satisfies Record<GitFailure, string>;
+
+function branchLabel(head: GitHead) {
+  if (head.kind === "detached") return "Detached at " + head.oid.slice(0, 10);
+  return gitName(head.branch) + (head.kind === "unborn" ? " · No commits" : "");
+}
+
+function fileLabel(source: FileSource) {
+  if (source.kind === "commit") return source.oid.slice(0, 10);
+  if (source.view.kind === "staged") return "Staged";
+  if (source.view.kind === "working") return "Unstaged";
+  return "Ours → Theirs";
+}
+
+function commitNotice(requirements: GitCommitRequirements | "checking" | "unavailable") {
+  if (requirements === "checking") return "Checking commit requirements…";
+  if (requirements === "unavailable") return "Couldn’t check commit hooks or signing.";
+  if (requirements.hooks && requirements.signing) return "Commit hooks detected. This checkout also requires signed commits.";
+  if (requirements.hooks) return "Commit hooks detected. Use Git in a terminal to run them.";
+  if (requirements.signing) return "Signing is required. Select Sign with SSH if Git is configured for SSH signing. For OpenPGP or other formats, commit in a terminal.";
+  return null;
+}
+
+type Clipboard = Pick<PluginClipboard, "writeText">;
+type FormTarget = { type: "publish" } | { type: "recovery" } | { type: "fetch" } | { type: "branch"; action: BranchTarget } | { type: "remote"; action: RemoteSelection }
+  | { type: "push"; action: PushTarget }
+  | { type: "pull" }
+  | { type: "submodule" }
+  | { type: "discard"; restore: boolean }
+  | { type: "reset"; oid: string | null }
+  | { type: "stash" }
+  | { type: "tag"; action: TagTarget }
+  | { type: "tracking"; action: TrackingTarget }
+  | { type: "reflog"; reference: string | null }
+  | { type: "worktree"; action: WorktreeTarget };
+
+function Panel({ session, graph, git, preview, clipboard }: {
+  clipboard: Clipboard;
+  session: Session; graph: GraphModel; git: GitOperations; preview: FilePreview;
+}) {
+  const file = useSyncExternalStore(preview.subscribe, preview.getSnapshot);
+  const closeDiff = useRef<HTMLButtonElement>(null);
+  const previous = useRef<FileSource | null>(null);
+  const { selected } = useSyncExternalStore(graph.history.subscribe, graph.history.getSnapshot);
+  const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const { facts, snapshot, scope, failure, loading, watchLost, teamId } = state;
+  // A rename above the watched root can escape the native watcher. Listen
+  // in the document that owns this renderer, including a detached window.
+  const panel = useRef<HTMLElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const [width, setWidth] = useState(0);
+  const wide = width >= 1080;
+  const [drawer, setDrawer] = useState(false);
+  const [menu, setMenu] = useState<{
+    point: { x: number; y: number }; item: GitItem; owner: HTMLElement;
+  }>();
+  const copies = useRecoveryExport(git, scope);
+  const exporting = copies.pending;
+  const [copyFailed, setCopyFailed] = useState(false);
+  const version = snapshot?.repository?.graphVersion;
+  const graphKey = JSON.stringify([snapshot?.scope, version]);
+  const [pinned, setPinned] = useState<{ key: string; oid: string }>();
+  const [comparison, setComparison] = useState<{ key: string; choice: GitRangeChoice; attempt: number }>();
+  function compare(choice?: GitRangeChoice) {
+    // Even identical inputs start a new selection with its own file IDs.
+    setComparison(current => choice && { key: graphKey, choice, attempt: (current?.attempt ?? 0) + 1 });
+  }
+  const left = pinned?.key === graphKey ? pinned.oid : undefined;
+  const target = comparison?.choice.kind === "working" ? comparison.choice.left : comparison?.choice.right;
+  const choice = comparison?.key === graphKey && target === selected?.oid &&
+    (comparison.choice.kind !== "working" || comparison.choice.version === snapshot?.version) ? comparison.choice : undefined;
+  const search = useSyncExternalStore(graph.subscribe, graph.getSnapshot);
+  useLayoutEffect(() => {
+    if (pinned && !left) setPinned(undefined);
+    if (!comparison || choice) return;
+    if (comparison.key === graphKey && !selected && search?.loading && search.mode === "tip" && search.text === target) return;
+    setComparison(undefined);
+    if (file?.source.kind === "commit") preview.close();
+  }, [pinned, left, comparison, choice, graphKey, selected, search, target, file, preview]);
+  // Keep the original file mounted while inspecting one of its commits.
+  // A new checkout, graph version or unrelated selection retires the visit.
+  const [revision, setRevision] = useState<{
+    scope: string; version: string; row: GitGraphRow; parent: string | null; initial?: RevisionFile; visiting?: string;
+  }>();
+  const browser = revision && revision.scope === snapshot?.scope && revision.version === version &&
+    (revision.visiting ?? revision.row.oid) === selected?.oid ? revision : undefined;
+  const backToFile = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (revision && !browser) setRevision(undefined);
+    if (browser?.visiting) backToFile.current?.focus({ preventScroll: true });
+  }, [browser, revision]);
+  const interactive = facts.place !== "hidden" && facts.interactive;
+  const integration = useIntegration(git, snapshot, interactive, facts.place);
+  const [request, setForm] = useState<{ target: FormTarget; header: boolean; key: string }>();
+  const restoreFocus = useRef<FormTarget["type"] | undefined>(undefined);
+  const [review, setReview] = useState<{ scope: string; version: string }>();
+  const reviewing = !!review && review.scope === snapshot?.scope && review.version === snapshot.version &&
+    file?.source.kind === "local" && file.source.view.kind === "staged" && !selected;
+  useLayoutEffect(() => {
+    if (review && !reviewing) setReview(undefined);
+  }, [review, reviewing]);
+  const accessButton = useRef<HTMLButtonElement>(null);
+  const [access, setAccess] = useState<typeof scope>();
+  // Scope objects belong to a single discovery, even if a test host reuses
+  // an opaque key after the workspace or team changes.
+  const assignmentChanges = useMemo<AssignmentChanges | undefined>(() => scope && new Set(), [scope]);
+  const accessOpen = !!access && access === scope && interactive && !reviewing && !state.cancellation;
+  useLayoutEffect(() => {
+    if (access && !accessOpen) setAccess(undefined);
+  }, [access, accessOpen]);
+  function closeAccess() {
+    setAccess(undefined);
+    accessButton.current?.focus({ preventScroll: true });
+  }
+  const formKey = JSON.stringify([facts.place, snapshot?.scope, snapshot?.version, version]);
+  const checkoutKey = JSON.stringify([facts.place, snapshot?.scope]);
+  function keyFor(target?: FormTarget) {
+    if (target?.type === "tag" && target.action.kind === "create") {
+      return JSON.stringify([checkoutKey, snapshot?.head, target.action.commit]);
+    }
+    const type = target?.type;
+    if (type === "stash") return JSON.stringify([checkoutKey, snapshot?.head]);
+    return type === "pull" || type === "fetch" || type === "publish" ? checkoutKey : formKey;
+  }
+  const activeKey = keyFor(request?.target);
+  const form = request?.key === activeKey && interactive ? request : undefined;
+  // Crossing the drawer breakpoint must not unmount an annotation in progress.
+  const editingTag = form?.target.type === "tag" && form.target.action.kind === "create";
+  const visible = !reviewing && (editingTag || (wide ? !state.sidebarCollapsed : drawer && interactive));
+  useLayoutEffect(() => {
+    if (request && !form) {
+      setForm(undefined);
+      restoreFocus.current = undefined;
+    }
+  }, [request, form]);
+  useLayoutEffect(() => {
+    if (!visible) setForm(undefined);
+    if (!form && restoreFocus.current) {
+      const control = panel.current?.querySelector<HTMLElement>(`.kdg-nav-add[data-create="${restoreFocus.current}"]`)
+        ?? panel.current?.querySelector<HTMLElement>(".kdg-nav-filter input");
+      restoreFocus.current = undefined;
+      (control ?? toggle.current)?.focus({ preventScroll: true });
+    }
+  }, [visible, form]);
+  useLayoutEffect(() => {
+    const node = panel.current;
+    if (!node) return;
+    const measure = () => setWidth(node.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  useLayoutEffect(() => { setDrawer(false); }, [wide, interactive, facts.place]);
+  const navigationRevision = (state.settingsRevision ?? 0) + (state.worktreeRevision ?? 0);
+  useLayoutEffect(() => { setMenu(undefined); }, [facts, version, snapshot?.scope, visible, navigationRevision]);
+  const openMenu: OpenMenu = useCallback((point, item) => {
+    if (panel.current && interactive) setMenu({ point, item, owner: panel.current });
+  }, [interactive]);
+  function dismissDrawer() {
+    setDrawer(false);
+    toggle.current?.focus({ preventScroll: true });
+  }
+  function leaveComparison() {
+    preview.close();
+    setRevision(undefined);
+    setComparison(undefined);
+  }
+  function inspect(row: GitGraphRow) {
+    leaveComparison();
+    graph.history.select(row);
+  }
+  function activate(item: NavigationItem) {
+    integration.close();
+    setForm(undefined);
+    if (!interactive) return;
+    if (!wide) dismissDrawer();
+    if ("oid" in item) {
+      leaveComparison();
+      if (item.commit) graph.openTip(item.commit);
+    } else if (!("remote" in item) && !item.standalone) session.select(item.teamId);
+  }
+  async function copy(value: string) {
+    setCopyFailed(false);
+    try {
+      await clipboard.writeText(value);
+    } catch {
+      setCopyFailed(true);
+    }
+  }
+  const source = file?.source;
+  const merge = file && preview.mergeControls(file);
+  const status = file?.merge?.status;
+  const lines = file && !reviewing ? preview.lineControls(file) : undefined;
+  const openWorkingFile = useCallback((file: FileSource) => {
+    // A pending reference lookup must not replace the file's inspector.
+    graph.workingTree();
+    preview.open(file);
+  }, [graph, preview]);
+  const steps = useRef<Steps | null>(null);
+  const stepChange = useRef<StepChange>(null);
+  const navigation = source && { source, close: preview.close, steps };
+  useLayoutEffect(() => {
+    const old = previous.current;
+    previous.current = source ?? null;
+    if (source) {
+      const doc = closeDiff.current?.ownerDocument;
+      // A refresh can re-index the same working file while the user is
+      // navigating other rows. Its key includes the staging group.
+      const sameFile = old === source || (old?.kind === "local" && source.kind === "local" &&
+        old.scope === source.scope && old.key === source.key);
+      const active = doc?.activeElement;
+      if (!old || active === doc?.body || active?.matches(".kdg-file-steps :disabled") ||
+          (!sameFile && active?.matches(".kdg-change"))) {
+        closeDiff.current?.focus({ preventScroll: true });
+      }
+    }
+  }, [file, source]);
+  useEffect(() => {
+    const owner = panel.current?.ownerDocument.defaultView;
+    if (!owner) return;
+    const refresh = () => {
+      // Returning with a copied URL must not replace the setup form
+      // or dismiss an installation warning. Open still probes explicitly.
+      if (!exporting.current && !session.getSnapshot().setup) session.refresh();
+    };
+    owner.addEventListener("focus", refresh);
+    return () => owner.removeEventListener("focus", refresh);
+  }, [facts.place, session, exporting]);
+  const repo = snapshot?.repository;
+  const canBrowse = interactive && !!snapshot && !!repo && scope?.extent === "checkout";
+  const [showRemotes, setShowRemotes] = useState(false);
+  const checking = form?.target.type === "remote" && form.target.action.kind === "contact";
+  const remotes = useSettings(visible && canBrowse && snapshot && (showRemotes || checking)
+    ? { read: session.remotes, scope: snapshot.scope, revision: navigationRevision } : undefined);
+  const [showTrees, setShowTrees] = useState(false);
+  const creating = form?.target.type === "worktree" && form.target.action.kind === "create";
+  const trees = useSettings(visible && canBrowse && snapshot && (showTrees || creating)
+    ? { read: session.worktrees, scope: snapshot.scope, revision: navigationRevision } : undefined);
+  if (facts.place === "hidden") return null;
+  const { workspace } = facts;
+  const head = snapshot?.head ?? scope?.head;
+  const current = head?.kind === "branch" && typeof head.branch === "string" ? "refs/heads/" + head.branch : null;
+  const upstream = form?.target.type === "pull" && current ? repo?.refs.find(r => r.name === current)?.upstream : null;
+  const name = head && branchLabel(head);
+  const directory = teamId === undefined ? workspace : workspace.teams.find(team => team.id === teamId);
+  const first = repo && snapshot && workingRows(snapshot.changes)[0];
+  const conflicts = first?.kind === "heading" && first.group === "conflict" ? first.count : 0;
+  const actions: ActionControls = {
+    busy: !interactive || loading || copies.exporting || !!state.index || !!state.committing || !!state.applying ||
+      scope?.recovery?.kind === "unavailable" || file?.merge?.status === "saving",
+    apply(action, click) {
+      if (!snapshot) return;
+      const token = action.kind === "resolve" ? file?.merge?.file.token ?? null : null;
+      void preview.applyConflict(snapshot, action, token, click);
+    },
+  };
+  const canPlan = interactive && scope?.extent === "checkout" && repo?.operation.kind === "none"
+    && scope.recovery?.kind !== "unavailable" && !preview.hasDrafts();
+  const canDiscard = canPlan && !scope?.indexLocked;
+  function canShow(target: FormTarget) {
+    if (target.type === "submodule") return interactive && !!snapshot?.submodulesUnchecked;
+    if (target.type === "discard") return target.restore ? canBrowse : canDiscard;
+    if (target.type === "recovery") return canBrowse && !!scope?.pendingPushes?.length;
+    if (target.type === "remote" && target.action.kind === "contact") return canBrowse;
+    return target.type === "worktree" && target.action.kind === "open" ? canBrowse : canPlan;
+  }
+  function openForm(target: FormTarget, header = false) {
+    if (!canShow(target) || actions.busy) return;
+    integration.close();
+    if (wide && state.sidebarCollapsed) session.toggleSidebar();
+    if (!wide) setDrawer(true);
+    setForm({ target, header, key: keyFor(target) });
+  }
+  function closeForm() {
+    restoreFocus.current = form?.target.type;
+    setForm(undefined);
+  }
+  function addControl(target: FormTarget) {
+    const expanded = !!form?.header && form.target.type === target.type;
+    return {
+      expanded, disabled: actions.busy && !expanded,
+      toggle: () => expanded ? closeForm() : openForm(target, true),
+    };
+  }
+  function startPlan(plan: GitSubmodulePlan | GitDiscardPlan | GitResetPlan | GitStashPlan | GitTagPlan | GitBranchPlan | GitRemotePlan | GitWorktreePlan, click: MouseEvent) {
+    if (!snapshot) return;
+    void session.startPlan(snapshot, plan, click);
+    closeForm();
+    preview.close();
+    graph.workingTree();
+  }
+  function enterBody() {
+    setForm(undefined);
+    setDrawer(false);
+  }
+  const conflict = snapshot && repo && source?.kind === "local" && source.view.kind === "conflict" &&
+    source.scope === snapshot.scope && source.version === snapshot.version && !file?.loading && !file?.merge?.stale
+    ? snapshot.changes[source.index] : undefined;
+  const replaying = repo?.operation.kind === "rebase" ||
+    (repo?.operation.kind === "rewrite" && repo.operation.status.kind === "paused" && repo.operation.status.conflict);
+  const last = state.recent?.[0];
+  const tip = last?.action === "commit" && last.oid;
+  const showCommit = tip && graph.labels(tip) && selected?.oid !== tip && !reviewing
+    ? () => { preview.close(); graph.openTip(tip); } : undefined;
+  function previousHeadAction(oid: string) {
+    if (!interactive || !repo || reviewing || actions.busy || preview.hasDrafts()) return;
+    if (graph.labels(oid)) return () => { leaveComparison(); graph.openTip(oid); };
+    // A rewritten tip may no longer be reachable. Use only a row already
+    // delivered for this graph, never a cached preview or an arbitrary OID.
+    const history = graph.history.getSnapshot();
+    if (history.preview) return;
+    const index = history.rows.locate(oid);
+    const row = index === undefined ? undefined : history.rows.at(index);
+    if (row?.oid === oid) return () => {
+      leaveComparison();
+      graph.clear();
+      graph.history.select(row, index);
+    };
+  }
+  const commitButton = snapshot && (
+    <button type="button" className="kd-btn kd-btn--sm kd-btn--primary" data-git-commit=""
+      disabled={reviewing ? !canPreviewCommit(state) || file.loading || !file.comparison || !!file.failure ||
+        file.comparison.scope !== snapshot.scope || file.comparison.version !== snapshot.version : !canCommit(state)}
+      onClick={event => {
+        void session.commit(snapshot, event.nativeEvent, reviewing ? "preview" : undefined);
+        if (reviewing) preview.close();
+      }}>
+      {state.committing ? "Committing…" : "Commit"}
+    </button>
+  );
+  return (
+    <section ref={panel} className="kdg-panel" aria-label="Git" inert={!interactive}
+      onKeyDown={event => {
+        if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+          if (accessOpen && !menu && event.target === accessButton.current) {
+            event.stopPropagation();
+            closeAccess();
+            return;
+          }
+          if (form && !menu) {
+            event.stopPropagation();
+            closeForm();
+            return;
+          }
+          if (integration.preview && !menu) {
+            event.stopPropagation();
+            integration.close();
+            return;
+          }
+          if (!drawer && !file && !selected && graph.getSnapshot()?.mode !== "tip") return;
+          event.stopPropagation();
+          if (drawer) dismissDrawer();
+          else if (file) preview.close();
+          else graph.workingTree();
+        }
+      }}>
+      <header className="kdg-toolbar">
+        {reviewing ? (
+          <Button size="sm" variant="ghost" title="Back to changes" onClick={preview.close}><BackIcon /></Button>
+        ) : <Button ref={toggle} size="sm" variant="ghost" label="Git navigation" expanded={visible}
+          title={visible ? "Hide navigation" : "Show navigation"}
+          onClick={() => {
+            if (editingTag) setForm(undefined);
+            if (wide) {
+              if (!editingTag || !state.sidebarCollapsed) session.toggleSidebar();
+            } else setDrawer(!visible);
+          }}>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true">
+            <rect x="1.5" y="2.5" width="13" height="11" rx="1" /><path d="M6 3v10" />
+          </svg>
+        </Button>}
+        <strong className="kdg-target" title={directory?.cwd}>{directory?.name ?? "Removed team"}</strong>
+        {name && (
+          <div className="kdg-branch">
+            <GitBranchIcon />
+            <strong title={name}>{name}</strong>
+            {repo?.upstream && <span className="kdg-upstream" title={gitName(repo.upstream)}>→ {gitName(repo.upstream)}</span>}
+            {!!repo?.ahead && <span className="kdg-ahead" aria-label={repo.ahead + " ahead"}>↑{repo.ahead}</span>}
+            {!!repo?.behind && <span className="kdg-behind" aria-label={repo.behind + " behind"}>↓{repo.behind}</span>}
+            {scope?.extent === "folder" && <span>Folder only</span>}
+          </div>
+        )}
+        {state.cancellation ? <Button size="sm" disabled={state.cancellation === "requested" || !interactive}
+          onClick={session.cancelCommit}>{state.cancellation === "requested" ? "Cancelling…"
+            : state.cancellation === "failed" ? "Retry cancellation" : "Cancel commit"}</Button> :
+        reviewing ? <><strong>Commit preview</strong>{commitButton}</> :
+        <div className="kdg-toolbar-actions">
+          {scope?.extent === "checkout" &&
+            <Button ref={accessButton} size="sm" variant="ghost" disabled={!interactive} expanded={accessOpen}
+              onClick={() => accessOpen ? closeAccess() : setAccess(scope)}>Review access</Button>}
+          {canBrowse && !!scope?.pendingPushes?.length &&
+            <Button size="sm" variant="ghost" disabled={actions.busy} expanded={form?.target.type === "recovery"}
+              onClick={() => form?.target.type === "recovery" ? closeForm() : openForm({ type: "recovery" })}>
+              Check push ({scope.pendingPushes.length})
+            </Button>}
+          {snapshot?.submodulesUnchecked &&
+            <Button size="sm" variant="ghost" disabled={actions.busy} expanded={form?.target.type === "submodule"}
+              onClick={() => form?.target.type === "submodule" ? closeForm() : openForm({ type: "submodule" })}>Submodules</Button>}
+          {canPlan && head && head.kind !== "unborn" &&
+            <Button size="sm" variant="ghost" disabled={actions.busy} expanded={form?.target.type === "stash"}
+              onClick={() => form?.target.type === "stash" ? closeForm() : openForm({ type: "stash" })}>Stash</Button>}
+          {canPlan && <Button size="sm" variant="ghost" disabled={actions.busy}
+            expanded={form?.target.type === "fetch"}
+            onClick={() => form?.target.type === "fetch" ? closeForm() : openForm({ type: "fetch" })}>Fetch</Button>}
+          {canPlan && current && <Button size="sm" variant="ghost" disabled={actions.busy}
+            expanded={form?.target.type === "pull"}
+            onClick={() => form?.target.type === "pull" ? closeForm() : openForm({ type: "pull" })}>Pull</Button>}
+          {canPlan && current && <Button size="sm" variant="ghost" disabled={actions.busy}
+            expanded={form?.target.type === "publish"}
+            onClick={() => form?.target.type === "publish" ? closeForm() : openForm({ type: "publish" })}>Push</Button>}
+        <Button size="sm" variant="ghost" title="Refresh Git" className={loading ? "kdg-refreshing" : undefined}
+          disabled={!interactive || loading} onClick={session.refresh}>
+          <RefreshIcon />
+        </Button></div>}
+      </header>
+      {accessOpen && <ReviewAccess git={git} scope={access.scope} changes={assignmentChanges}
+        panes={workspace.panes} close={closeAccess} />}
+      {scope?.extent === "folder" && <p className="kdg-note">
+        <bdi className="kd-selectable">{directory?.cwd && gitName(directory.cwd)}</bdi> · Only changes in this folder are shown. Open the working tree root for repository actions.
+      </p>}
+      {failure ? <p className="kdg-note" role="status">{problems[failure]}</p>
+        : watchLost && <p className="kdg-note" role="status">Automatic updates stopped. Refresh to reconnect.</p>}
+      {scope?.indexLocked && (
+        <p className="kdg-note" role="status">Git’s index was locked on open. Wait for any Git operation to finish, then refresh. If the lock remains, check for an interrupted operation before retrying.</p>
+      )}
+      {scope?.recovery?.kind === "unavailable" && (
+        <p className="kdg-note" role="status">Can’t read the recovery journal. Refresh before staging, unstaging or committing.</p>
+      )}
+      {copyFailed && <div className="kdg-note" role="alert">Couldn’t copy to the clipboard.{" "}
+        <Button size="sm" onClick={() => setCopyFailed(false)}>Dismiss</Button>
+      </div>}
+      {left && !choice && !file && <div className="kdg-toolbar">
+        <span className="kdg-target" role="status" title={left}>Compare from {left.slice(0, 10)} · Right-click another commit or reference</span>
+        <Button size="sm" onClick={() => setPinned(undefined)}>Clear</Button>
+      </div>}
+      {snapshot && repo && <OperationStatus key={snapshot.scope + snapshot.version} snapshot={snapshot}
+        controls={actions} conflicts={conflicts} drafts={preview.hasDrafts()} review={integration.open} />}
+      {snapshot && integration.preview && <IntegrationPreview preview={integration.preview}
+        copy={canPlan && head?.kind === "branch" ? () => openForm({ type: "worktree",
+          action: { kind: "create", commit: head.oid, branch: null } }) : undefined}
+        busy={actions.busy || preview.hasDrafts()} close={integration.close} replan={integration.open} edit={integration.edit}
+        start={(plan, click) => {
+          void session.startPlan(snapshot, plan, click);
+          integration.close();
+          preview.close();
+          graph.workingTree();
+        }} />}
+      {state.applying && <p className="kdg-note" role="status">Applying Git operation…</p>}
+      <div className="kdg-workspace">
+        {visible && <Navigation workspace={workspace} teamId={teamId} referenceGroups={graph.referenceGroups()}
+          initialFolded={state.folded} onFold={session.fold}
+          covered={!!form && width < 520}
+          dismissForm={form ? () => setForm(undefined) : undefined}
+          addBranch={canPlan ? addControl({ type: "branch", action: {
+            kind: "create", oid: head && head.kind !== "unborn" ? head.oid : null, reference: current,
+          } }) : undefined}
+          addTag={canPlan && head && head.kind !== "unborn" ? addControl({ type: "tag", action: {
+            kind: "create", commit: head.oid,
+          } }) : undefined}
+          addRemote={canPlan ? addControl({ type: "remote", action: { kind: "add" } }) : undefined}
+          addWorktree={canPlan && head && head.kind !== "unborn" ? addControl({ type: "worktree", action: {
+            kind: "create", commit: head.oid, branch: head.kind === "branch" && typeof head.branch === "string" ? head.branch : null,
+          } }) : undefined}
+          worktrees={canBrowse && snapshot ? {
+            list: trees, visible: setShowTrees,
+            cwd: directory?.cwd, open: tree => openForm({ type: "worktree", action: { kind: "open", tree } }),
+          } : undefined}
+          remotes={canBrowse && snapshot ? {
+            list: remotes, visible: setShowRemotes,
+            edit: remote => openForm({ type: "remote", action: { kind: "setUrl", remote } }),
+          } : undefined}
+          onTarget={teamId => activate({ teamId })} onReference={activate} onMenu={openMenu} />}
+        {visible && snapshot && (!form || canShow(form.target)) && <NavigationForm key={activeKey} target={form?.target}>
+          {(target, leaving) => target.type === "recovery"
+            ? scope?.pendingPushes?.length ? <PushRecovery git={git} snapshot={snapshot} session={session}
+                reminders={scope.pendingPushes} busy={actions.busy} leaving={leaving} close={closeForm} /> : null
+            : target.type === "publish"
+            ? snapshot.head.kind === "branch" && typeof snapshot.head.branch === "string"
+              ? <BranchPushForm key={JSON.stringify([snapshot.head.branch, snapshot.head.oid])}
+                  branch={snapshot.head.branch} oid={snapshot.head.oid} git={git} session={session} snapshot={snapshot}
+                  revision={state.settingsRevision ?? 0}
+                  busy={actions.busy} leaving={leaving} close={closeForm} track={(suggested, upstream) => {
+                    if (snapshot.head.kind === "branch" && typeof snapshot.head.branch === "string") {
+                      openForm({ type: "tracking", action: { kind: "setUpstream", branch: snapshot.head.branch, upstream, suggested } });
+                    }
+                  }} /> : null
+            : target.type === "pull"
+            ? snapshot.head.kind === "branch" && typeof snapshot.head.branch === "string"
+              ? <PullForm key={JSON.stringify([snapshot.head.branch, snapshot.head.oid, upstream])}
+                  branch={snapshot.head.branch} upstream={typeof upstream === "string" ? upstream : null}
+                  session={session} git={git} snapshot={snapshot} busy={actions.busy} leaving={leaving} close={closeForm}
+                  track={() => {
+                    if (snapshot.head.kind === "branch" && typeof snapshot.head.branch === "string") {
+                      openForm({ type: "tracking", action: { kind: "setUpstream", branch: snapshot.head.branch,
+                        upstream: typeof upstream === "string" ? upstream : null } });
+                    }
+                  }} review={target => { enterBody(); integration.open(target); }} /> : null
+            : target.type === "fetch"
+            ? <FetchForm session={session} git={git} snapshot={snapshot} busy={actions.busy} leaving={leaving} close={closeForm} />
+            : target.type === "worktree"
+            ? <WorktreeForm git={git} trees={trees} snapshot={snapshot} target={target.action} busy={actions.busy}
+                leaving={leaving} revision={navigationRevision} close={closeForm} start={startPlan} />
+            : target.type === "push"
+            ? <PushForm git={git} snapshot={snapshot} session={session} target={target.action} revision={state.settingsRevision ?? 0}
+                busy={actions.busy} leaving={leaving} close={closeForm} />
+            : target.type === "submodule"
+            ? <SubmoduleForm navigationRevision={navigationRevision} git={git} snapshot={snapshot} writable={canPlan} busy={actions.busy}
+                leaving={leaving} close={closeForm} start={startPlan} />
+            : target.type === "discard"
+            ? <DiscardForm copies={copies} git={git} snapshot={snapshot} restore={target.restore} writable={canDiscard}
+                busy={actions.busy} leaving={leaving} close={closeForm} start={startPlan} />
+            : target.type === "reset"
+            ? <ResetForm copies={copies} git={git} snapshot={snapshot} oid={target.oid} busy={actions.busy}
+                leaving={leaving} close={closeForm} start={startPlan} />
+            : target.type === "stash"
+            ? <StashForm git={git} snapshot={snapshot} busy={actions.busy} leaving={leaving} close={closeForm} start={startPlan} />
+            : target.type === "tag"
+            ? <TagForm git={git} snapshot={snapshot} target={target.action}
+                reviewKey={target.action.kind === "create" ? JSON.stringify([formKey, wide]) : formKey}
+                busy={actions.busy} leaving={leaving} close={closeForm} start={startPlan} />
+            : target.type === "tracking"
+            ? <TrackingForm git={git} session={session} snapshot={snapshot} target={target.action}
+                busy={actions.busy} leaving={leaving} close={closeForm} start={startPlan} revision={state.settingsRevision ?? 0} />
+            : target.type === "remote"
+            ? target.action.kind === "contact"
+              ? <ConnectionForm git={git} snapshot={snapshot} name={target.action.remote.name} list={remotes}
+                  busy={actions.busy} leaving={leaving} close={closeForm} />
+              : <RemoteForm git={git} snapshot={snapshot} target={target.action} busy={actions.busy}
+                  leaving={leaving} revision={state.settingsRevision ?? 0} close={closeForm} start={startPlan} />
+            : target.type === "reflog"
+            ? <ReflogForm git={git} scope={snapshot.scope} reference={target.reference} leaving={leaving}
+                busy={actions.busy} close={closeForm} restore={oid => openForm({ type: "branch",
+                  action: { kind: "restore", reference: target.reference, oid } })} />
+            : <BranchForm git={git} snapshot={snapshot} target={target.action} busy={actions.busy}
+                workspace={workspace} teamId={teamId} leaving={leaving} close={closeForm} visit={id => activate({ teamId: id })}
+                start={startPlan} />}
+        </NavigationForm>}
+        {snapshot ? (
+          <div className="kdg-body" onPointerDownCapture={enterBody}
+            onFocusCapture={enterBody} onKeyDownCapture={event => {
+              if (!source || !interactive || menu || event.defaultPrevented || event.nativeEvent.isComposing ||
+                  event.ctrlKey || event.metaKey || event.shiftKey) return;
+              // Moving the open diff keeps elements from the original window.
+              const target = event.target;
+              if (!isEventNode(target) || !event.currentTarget.contains(target) ||
+                  !("closest" in target) || typeof target.closest !== "function") return;
+              if (target.closest(".kdg-review") || (!event.altKey && target.closest(".kdg-merge-lines"))) return;
+              if (target.closest("input, textarea, select, [contenteditable], [role=textbox], [role=combobox], [role=menu], [role=menuitem]")) return;
+              if (!target.closest(".kdg-preview, .kdg-file-steps") &&
+                  !target.closest(event.altKey ? ".kdg-working" : ".kdg-change")) return;
+              if (event.altKey) {
+                if (!stepChange.current || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+                stepChange.current(event.key === "ArrowUp" ? -1 : 1);
+              } else if (event.key === "ArrowLeft") {
+                if (target.closest('[role="radiogroup"]') || (source.kind === "local" && source.view.kind === "conflict")) return;
+                preview.close();
+              } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+                const action = event.key === "ArrowUp" ? steps.current?.previous : steps.current?.next;
+                action?.();
+              } else return;
+              event.stopPropagation();
+              event.preventDefault();
+            }}>
+            {(repo || file) && (
+              <div className="kdg-main">
+                {repo && (
+                  <div className="kdg-history" inert={!!file || !!browser && !browser.visiting}>
+                    <Graph key={snapshot.scope} graph={graph} snapshot={snapshot} onMenu={openMenu} />
+                  </div>
+                )}
+                {browser && <RevisionBrowser git={git} scope={browser.scope} version={browser.version}
+                  commit={browser.row.oid} initial={browser.initial} visiting={!!browser.visiting}
+                  invalidate={session.invalidate} close={() => setRevision(undefined)}
+                  visit={row => {
+                    setRevision({ ...browser, visiting: row.oid });
+                    graph.history.select(row, graph.history.getSnapshot().rows.locate(row.oid));
+                  }} />}
+                {file && (
+                  <section className="kdg-preview" aria-label="Changes in file">
+                    {conflict && <FileResolution key={JSON.stringify([file.source.scope, file.source.version,
+                      file.source.index, file.merge?.file.token])} change={conflict} index={file.source.index}
+                      rebase={replaying} controls={actions}
+                      dirty={!!file.merge && file.merge.draft.text !== file.merge.file.working}
+                      markers={!!file.failure || !!file.merge && hasMarkers(file.merge.file.working)} />}
+                    {file.merge && merge ? (
+                      <ConflictEditor merge={file.merge} controls={merge} path={file.source.path}
+                        rebase={replaying} closeRef={closeDiff} stepRef={stepChange}
+                        canSave={!actions.busy} applying={!!state.applying} onClose={preview.close}
+                        error={status && status !== "saving" && status !== "saved" && status !== "unknown" ? problems[status] : undefined} />
+                    ) : <>
+                    {file.unsupported && <p className="kdg-note" role="status">{problems[file.unsupported]}</p>}
+                    <Comparison comparison={lines?.draft?.comparison ?? file.comparison} controls={lines ?? undefined}
+                      discussion={repo && !reviewing && !file.unsupported && !lines?.status && file.comparison
+                        ? { git, panes: workspace.panes, copy, inputs: preview.reviewInputs, changes: assignmentChanges } : undefined}
+                      path={file.source.path} versionLabel={choice ? direction(choice) : fileLabel(file.source)}
+                      closeRef={closeDiff} stepRef={stepChange} onClose={preview.close} />
+                    {file.failure ? (
+                      <div className="kdg-note" role="status">
+                        {file.failure === "stale" ? "The comparison is out of date." : problems[file.failure]}{" "}
+                        <Button size="sm" onClick={() => preview.open(file.source)}>Retry</Button>
+                      </div>
+                    ) : !file.comparison && !lines?.draft && <p className="kdg-clean" role="status">Reading file…</p>}
+                    </>}
+                  </section>
+                )}
+              </div>
+            )}
+            <div className="kdg-inspector">
+              {repo && selected ? (
+                <section className="kdg-detail" aria-label="Commit details">
+                  {browser?.visiting && <div className="kdg-toolbar">
+                    <Button size="sm" ref={backToFile} onClick={() => {
+                      preview.close();
+                      graph.history.select(browser.row);
+                      setRevision({ ...browser, visiting: undefined });
+                    }}><BackIcon />Back to file</Button>
+                  </div>}
+                  {choice ? !file && <RangeHeader choice={choice} snapshot={snapshot}
+                    change={compare} /> :
+                  <header className="kdg-meta kd-selectable">
+                    <strong>{selected.subject || "(no subject)"}{selected.subjectTruncated && "…"}</strong>
+                    <span>{selected.author}{selected.authorTruncated && "…"} · {commitDate(selected.timestamp)}</span>
+                    <code>{selected.oid}</code>
+                  </header>}
+                  <CommitFiles key={JSON.stringify([snapshot.scope, repo.graphVersion, selected.oid, choice && comparison?.attempt])} choice={choice}
+                    git={git} scope={snapshot.scope} version={repo.graphVersion} row={selected} invalidate={session.invalidate}
+                    browser={browser && !browser.visiting ? browser : undefined}
+                    open={source => {
+                      if (!browser?.visiting) setRevision(undefined);
+                      preview.open(source);
+                    }} navigation={navigation} browse={browser || choice ? undefined : (parent, initial) => {
+                      preview.close();
+                      setRevision({ scope: snapshot.scope, version: repo.graphVersion, row: selected, parent, initial });
+                    }} />
+                </section>
+              ) : (
+                <>
+                  {!reviewing && preview.detachedDrafts().map(draft =>
+                    <Button key={draft.key} size="sm" onClick={draft.open} title={draft.path}>
+                      Recover draft · {draft.path}
+                    </Button>)}
+                  {!reviewing && canBrowse && <div className="kdg-toolbar-actions">
+                    {first?.group === "unstaged" && <Button size="sm" variant="ghost"
+                      disabled={!canDiscard || actions.busy} onClick={() => openForm({ type: "discard", restore: false })}>
+                      Discard…
+                    </Button>}
+                    <Button size="sm" variant="ghost" disabled={actions.busy}
+                      onClick={() => openForm({ type: "discard", restore: true })}>Restore discarded changes…</Button>
+                  </div>}
+                  <Changes key={snapshot.scope} snapshot={snapshot} open={openWorkingFile} tipJump={graph.jump()}
+                    stagedOnly={reviewing}
+                    changeIndex={session.changeIndex} indexDisabled={actions.busy}
+                    navigation={navigation} />
+                  {reviewing ? <div className="kdg-summary kd-selectable">{state.draft}</div> : repo?.operation.kind === "none" && (
+                    <div className="kdg-draft">
+                      {state.requirements && (
+                        <div role="status" className="kdg-requirements">
+                          {commitNotice(state.requirements)}
+                          {state.requirements === "unavailable" && (
+                            <Button size="sm" onClick={session.retryRequirements} disabled={loading || !interactive || !!state.index}>Retry</Button>
+                          )}
+                        </div>
+                      )}
+                      <label>
+                        Commit message
+                        <textarea rows={2} {...noAutoCorrect} disabled={!interactive || state.committing} value={state.draft}
+                          placeholder={state.options?.amend ? "Replacement commit message" : "Describe the staged changes"}
+                          onChange={event => session.setDraft(event.currentTarget.value)} />
+                      </label>
+                      <CommitOptions key={JSON.stringify([snapshot.scope, facts.place, snapshot.version])}
+                        state={state} snapshot={snapshot} session={session} disabled={actions.busy} />
+                      {!state.options && state.stagedChanged && hasStaged(snapshot.changes) && (
+                        <div role="status" className="kdg-requirements">
+                          Staged files changed. Open Preview to review them before committing.
+                        </div>
+                      )}
+                      {!state.options && <div className="kdg-actions">
+                        <Button size="sm" disabled={!canPreviewCommit(state)} onClick={() => {
+                          const first = firstStaged(snapshot);
+                          if (!first) return;
+                          preview.close();
+                          setReview({ scope: snapshot.scope, version: snapshot.version });
+                          openWorkingFile(first);
+                        }}>Preview</Button>
+                        {commitButton}
+                      </div>}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        ) : state.setup ? (
+          <RepositorySetup key={targetOf(facts, teamId)} workspace={workspace} teamId={teamId}
+            cwd={state.setup.cwd} status={state.setupStatus} session={session} />
+        ) : loading && <p className="kdg-clean" role="status">Reading working tree…</p>}
+      </div>
+      {/* The result still matters if reading the new index fails. */}
+      <GitActivity key={targetOf(facts, teamId)} index={state.index} recent={state.recent} loading={loading}
+        cancel={session.cancelIndex} refresh={session.refresh} showCommit={showCommit} previous={previousHeadAction} />
+      {interactive && menu && <ContextMenu owner={menu.owner} at={menu.point} ariaLabel="Git actions"
+        actions={actionsFor(menu.item, workspace, inspect, activate, copy,
+          repo?.operation.kind === "none" && head?.kind === "branch" && !actions.busy && !preview.hasDrafts()
+            ? target => { enterBody(); integration.open(target); } : undefined,
+          canPlan && !actions.busy ? { current, open: action => openForm({ type: "branch", action }),
+            reset: head && head.kind !== "unborn" ? oid => openForm({ type: "reset", oid }) : undefined,
+            push: action => openForm({ type: "push", action }),
+            tag: action => openForm({ type: "tag", action }),
+            track: action => openForm({ type: "tracking", action }),
+            reflog: reference => openForm({ type: "reflog", reference }) } : undefined,
+          canBrowse && !actions.busy ? { writable: canPlan, open: action => openForm({ type: "remote", action }) } : undefined,
+          canBrowse && !actions.busy ? { cwd: directory?.cwd, writable: canPlan,
+            open: action => openForm({ type: "worktree", action }) } : undefined,
+          snapshot && repo ? {
+            left, version: snapshot.version,
+            pin: oid => setPinned({ key: graphKey, oid }),
+            show: choice => {
+              enterBody();
+              integration.close();
+              preview.close();
+              setRevision(undefined);
+              compare(choice);
+              if ("parents" in menu.item) graph.history.select(menu.item);
+              else graph.openTip(choice.kind === "working" ? choice.left : choice.right);
+            },
+          } : undefined)} onClose={() => setMenu(undefined)} />}
+    </section>
+  );
+}
+
+export function gitView(git: GitOperations, clipboard: Clipboard): ViewContribution {
+  const pages: FirstPages = new Map();
+  return {
+    id: "git",
+    label: "Git",
+    detachable: true,
+    create(initial) {
+      const session = createSession(git, initial);
+      const graph = createGraphModel(git, session, pages);
+      const preview = createFilePreview(git, session, graph.history);
+      const isVisible = () => session.getSnapshot().facts.place !== "hidden";
+      return {
+        update: session.update,
+        dispose() { preview.dispose(); graph.dispose(); session.dispose(); },
+        Component: function GitView() {
+          // Unmount the hooks holding previous history pages while the dock
+          // is hidden. Moving between panel and window keeps the view visible.
+          const visible = useSyncExternalStore(session.subscribe, isVisible);
+          return visible ? <Panel session={session} graph={graph} git={git} preview={preview} clipboard={clipboard} /> : null;
+        },
+      };
+    },
+  };
+}

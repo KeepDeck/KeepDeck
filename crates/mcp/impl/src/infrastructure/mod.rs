@@ -16,6 +16,7 @@ use tokio_util::sync::CancellationToken;
 pub(crate) mod accounts;
 pub(crate) mod login;
 pub mod oauth;
+pub(crate) mod request;
 #[cfg(test)]
 mod tests;
 mod transport;

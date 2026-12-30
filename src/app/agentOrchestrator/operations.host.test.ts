@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
 import { afterMeasuresHeard, callsOf, commandsHeard, commandsHeardById, outcomeOf, roundTrip, useHost } from "../../testing/host/host";
 import { startDeck, type Deck } from "../../testing/host/deck";
+import { assignmentCommand, assignmentOf, expectAssignment } from "./assignment.test-support";
 
 const lastArgs = (d: Deck, paneId: string) => {
   const launches = d.launches(paneId);
@@ -281,6 +282,8 @@ describe("an agent's operations on the host", () => {
     const d = await open();
     const { ws, paneId, session } = await d.agentUp();
     const teamId = d.pane(paneId).team.teamId;
+    const original = assignmentOf(d, paneId);
+    const mark = host().tape.length;
     const forked = await d.runtime.orchestrator.forkSession(ws.id, { agent: "stub", sessionId: session, cwd: host().work }, { role: "impl-1", team: teamId, asker: "agent" });
     if (forked.kind !== "accepted") throw new Error(`no fork: ${JSON.stringify(forked)}`);
     const fork = forked.minted.panes[0];
@@ -288,8 +291,11 @@ describe("an agent's operations on the host", () => {
     const conversation = await d.upAndBound(fork);
     expect(conversation).not.toBe(session);
     expect(lastArgs(d, fork)).toEqual(expect.arrayContaining(["--fork", session]));
-    expect(d.pane(fork).team).toEqual({ teamId, role: "impl-1", roleId: null });
+    const assignmentUuid = expectAssignment(d, fork, teamId, "impl-1");
+    expect(assignmentUuid).not.toBe(original);
+    expect(assignmentCommand(commandsHeard(host(), "addPane", mark), fork)).toMatchObject({ pane: fork, team: teamId, assignmentUuid });
     // The agent it was copied from runs on, in its own conversation.
+    expect(d.pane(paneId).team.assignmentUuid).toBe(original);
     expect(d.slot(paneId)).toBe("live");
     expect(d.pane(paneId).session?.id).toBe(session);
     await host().until("the fork is over", () => d.settled());

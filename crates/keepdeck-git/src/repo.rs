@@ -2,6 +2,10 @@ use std::path::Path;
 
 use crate::cmd::{run_git, run_git_provisioning};
 use crate::error::GitError;
+use crate::guard;
+
+#[cfg(unix)]
+pub mod watch;
 
 /// Whether `path` is inside a git work tree.
 ///
@@ -30,10 +34,7 @@ pub fn is_git_repo(path: &Path) -> bool {
 /// repo, or when `git` can't be run — same collapse-to-"no" contract as
 /// [`is_git_repo`].
 pub fn is_worktree_root(path: &Path) -> bool {
-    let Ok(out) = run_git(path, ["rev-parse", "--show-toplevel"]) else {
-        return false;
-    };
-    match (Path::new(out.trim()).canonicalize(), path.canonicalize()) {
+    match (crate::layout::root(path), path.canonicalize()) {
         (Ok(top), Ok(probed)) => top == probed,
         _ => false,
     }
@@ -48,9 +49,15 @@ pub fn resolve_commit(repo: &Path, rev: &str) -> Result<String, GitError> {
     // `--end-of-options`: the rev can be user-typed (the dialog's degraded
     // free-text base), so a leading-dash spelling must reach rev-parse as a
     // revision, not an option — the same guard the `--` siblings carry.
-    let out = run_git(
+    let out = guard::text(
         repo,
-        ["rev-parse", "--verify", "--quiet", "--end-of-options", &spec],
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "--end-of-options",
+            &spec,
+        ],
     )?;
     Ok(out.trim().to_string())
 }
@@ -70,9 +77,9 @@ pub fn create_ref(repo: &Path, reference: &str, commit: &str) -> Result<(), GitE
 /// the identity of a selected local base branch separately from the exact
 /// commit SHA pinned at worktree creation time.
 pub fn local_branch_ref(repo: &Path, rev: &str) -> Result<Option<String>, GitError> {
-    match run_git(
+    match guard::text(
         repo,
-        [
+        &[
             "rev-parse",
             "--symbolic-full-name",
             "--verify",
@@ -97,7 +104,10 @@ pub fn local_branch_ref(repo: &Path, rev: &str) -> Result<Option<String>, GitErr
 /// no `origin` remote declares one (no remote, unfetched HEAD, or a remote under
 /// another name) — callers fall back to the current branch.
 pub fn default_branch(repo: &Path) -> Result<Option<String>, GitError> {
-    match run_git(repo, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]) {
+    match guard::text(
+        repo,
+        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+    ) {
         Ok(out) => Ok(out.trim().strip_prefix("origin/").map(str::to_string)),
         // Non-zero = the symbolic ref isn't set; that's an answer, not an error.
         Err(GitError::Command { .. }) => Ok(None),
@@ -114,7 +124,7 @@ pub fn default_branch(repo: &Path) -> Result<Option<String>, GitError> {
 /// than one measured from the next rung. A revision the CALLER named is
 /// [`merge_base_of_named`]'s business.
 pub fn merge_base(repo: &Path, a: &str, b: &str) -> Result<Option<String>, GitError> {
-    match run_git(repo, ["merge-base", "--", a, b]) {
+    match guard::text(repo, &["merge-base", "--", a, b]) {
         Ok(out) => Ok(Some(out.trim().to_string())),
         // Exit 1 = no common ancestor; unresolvable revs also land here.
         Err(GitError::Command { .. }) => Ok(None),
@@ -127,7 +137,7 @@ pub fn merge_base(repo: &Path, a: &str, b: &str) -> Result<Option<String>, GitEr
 /// a revision that does not resolve is the caller's mistake, and answering
 /// "no fork point" to it would hide the typo behind a plausible history.
 pub fn merge_base_of_named(repo: &Path, a: &str, b: &str) -> Result<Option<String>, GitError> {
-    match run_git(repo, ["merge-base", "--", a, b]) {
+    match guard::text(repo, &["merge-base", "--", a, b]) {
         Ok(out) => Ok(Some(out.trim().to_string())),
         Err(GitError::Command {
             status: Some(1), ..
@@ -143,17 +153,7 @@ pub fn merge_base_of_named(repo: &Path, a: &str, b: &str) -> Result<Option<Strin
 /// must validate ancestry and compare it with the current default-branch
 /// merge-base so a descendant rebase can supersede the stale creation point.
 pub fn branch_created_at(repo: &Path, branch: &str) -> Result<Option<String>, GitError> {
-    match run_git(
-        repo,
-        [
-            "--no-optional-locks",
-            "log",
-            "-g",
-            "--format=%H%x09%gs",
-            branch,
-            "--",
-        ],
-    ) {
+    match crate::log::records(repo, &["-g", "--format=%H%x09%gs"], branch) {
         Ok(out) => Ok(out
             .lines()
             .rfind(|line| !line.is_empty())
@@ -174,8 +174,24 @@ pub fn branch_created_at(repo: &Path, branch: &str) -> Result<Option<String>, Gi
 /// or not a commit sits behind it, and exits 1, silently, when HEAD is
 /// detached.
 pub fn current_branch(repo: &Path) -> Result<Option<String>, GitError> {
-    match run_git(repo, ["symbolic-ref", "--short", "-q", "HEAD"]) {
-        Ok(out) => Ok(Some(out.trim().to_string())),
+    current_branch_bytes(repo)?
+        .map(|name| String::from_utf8(name.into_vec())
+            .map_err(|_| GitError::InvalidInput("invalid UTF-8 in branch name".into())))
+        .transpose()
+}
+
+/// The same branch identity before a text-only consumer decodes it.
+pub fn current_branch_bytes(repo: &Path) -> Result<Option<Box<[u8]>>, GitError> {
+    // --short disambiguates a branch from a tag with the same name by
+    // returning "heads/name". Only strip the branch namespace ourselves.
+    match guard::read(repo, &["symbolic-ref", "-q", "HEAD"], 64 * 1024) {
+        Ok(out) => {
+            let name = out.bytes.strip_suffix(b"\n")
+                .and_then(|line| line.strip_prefix(b"refs/heads/"))
+                .filter(|name| !out.truncated && !name.is_empty())
+                .ok_or_else(|| GitError::InvalidInput("invalid HEAD reference".into()))?;
+            Ok(Some(name.into()))
+        }
         Err(GitError::Command {
             status: Some(1), ..
         }) => Ok(None),
@@ -189,16 +205,22 @@ pub fn current_branch(repo: &Path) -> Result<Option<String>, GitError> {
 /// an error: a caller asking for HEAD's history wants "no commits yet" as an
 /// answer, not a failure.
 pub fn head_commit(repo: &Path) -> Result<Option<String>, GitError> {
-    match run_git(
-        repo,
-        ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
-    ) {
-        Ok(out) => Ok(Some(out.trim().to_string())),
-        // `--quiet --verify` exits 1, silently, when the revision does not
-        // resolve — for HEAD, that is the unborn branch.
+    let args = ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"];
+    match guard::read(repo, &args, 65) {
+        Ok(out) => {
+            let oid = out
+                .bytes
+                .strip_suffix(b"\n")
+                .and_then(|line| std::str::from_utf8(line).ok())
+                .filter(|oid| !out.truncated && crate::head::is_commit_sha(oid))
+                .ok_or_else(|| GitError::InvalidInput("invalid HEAD commit".into()))?;
+            Ok(Some(oid.to_owned()))
+        }
+        // A missing object behind an existing ref also fails to peel.
+        // Only a missing ref means that there has been no first commit.
         Err(GitError::Command {
             status: Some(1), ..
-        }) => Ok(None),
+        }) if !ref_exists(repo, "HEAD")? => Ok(None),
         Err(other) => Err(other),
     }
 }
@@ -225,56 +247,18 @@ pub fn list_branches(repo: &Path) -> Result<Vec<String>, GitError> {
 /// [`list_branches`] with the cap as a parameter — the cap's own tests need
 /// not create a thousand branches.
 pub fn list_branches_up_to(repo: &Path, cap: usize) -> Result<Vec<String>, GitError> {
-    let count = format!("--count={cap}");
-    let out = run_git(
-        repo,
-        [
-            "for-each-ref",
-            "refs/heads",
-            "--format=%(refname:short)",
-            count.as_str(),
-        ],
-    )?;
-    Ok(out
-        .lines()
-        .filter(|line| !line.is_empty())
-        .map(str::to_string)
-        .collect())
-}
-
-/// Whether `path` (relative to the repo) is ignored by the repository's
-/// exclude rules — `.gitignore` at every level, `info/exclude`, the global
-/// excludes — the way status and `ls-files --others` read them. A TRACKED
-/// path is never ignored, whatever a pattern says: `check-ignore` leaves
-/// tracked paths out unless asked otherwise. Exit 1 is "not ignored".
-pub fn is_ignored(repo: &Path, path: &str) -> Result<bool, GitError> {
-    match run_git(
-        repo,
-        ["--no-optional-locks", "check-ignore", "-q", "--", path],
-    ) {
-        Ok(_) => Ok(true),
-        Err(GitError::Command {
-            status: Some(1), ..
-        }) => Ok(false),
-        Err(other) => Err(other),
-    }
-}
-
-/// Whether any tracked file sits at or under `path` (relative to the repo).
-/// An ignored DIRECTORY can still hold files that were added by force; a
-/// watcher that skips the directory for being ignored must not skip those.
-pub fn has_tracked_files(repo: &Path, path: &str) -> Result<bool, GitError> {
-    let out = run_git(repo, ["--no-optional-locks", "ls-files", "-z", "--", path])?;
-    Ok(!out.is_empty())
+    crate::refs::branches(repo, cap)
 }
 
 /// Whether a local branch named `name` already exists in `repo`.
 pub fn branch_exists(repo: &Path, name: &str) -> Result<bool, GitError> {
-    let reference = format!("refs/heads/{name}");
-    match run_git(repo, ["show-ref", "--verify", "--quiet", &reference]) {
+    ref_exists(repo, &format!("refs/heads/{name}"))
+}
+
+fn ref_exists(repo: &Path, reference: &str) -> Result<bool, GitError> {
+    match guard::read(repo, &["show-ref", "--verify", "--quiet", reference], 0) {
         Ok(_) => Ok(true),
-        // `--quiet` exits non-zero (no output) when the ref is absent.
-        Err(GitError::Command { .. }) => Ok(false),
+        Err(GitError::Command { status: Some(1), .. }) => Ok(false),
         Err(other) => Err(other),
     }
 }

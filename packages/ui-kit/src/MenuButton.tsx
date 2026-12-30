@@ -223,7 +223,7 @@ function onMenuKey(event: KeyboardEvent<HTMLElement>, open: boolean, menu: HTMLE
   if (does === "press") return;
   if (does === "seek") {
     const items = itemsOf(menu);
-    const to = listStep(event.key, items.findIndex((item) => item === document.activeElement), items.length);
+    const to = listStep(event.key, items.findIndex((item) => item === menu?.ownerDocument.activeElement), items.length);
     if (to === null) return;
     items[to].focus(BY_KEY);
   }

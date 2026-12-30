@@ -34,6 +34,7 @@ function cliPlugin(
       },
     },
     source: "builtin",
+    required: false,
     status: { kind: "active" },
   };
 }

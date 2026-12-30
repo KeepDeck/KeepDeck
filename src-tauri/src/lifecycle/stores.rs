@@ -12,7 +12,7 @@ use crate::plugin_workspaces::PluginDirsLock;
 use crate::skills::SkillsLocks;
 use keepdeck_lifecycle::domain::dir::Dir;
 use keepdeck_lifecycle::domain::ids::WorkspaceId;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 pub trait StoreDoors: Send + Sync + 'static {
     /// Take back everything planted in a folder a close takes back.
@@ -56,7 +56,13 @@ impl<R: tauri::Runtime> StoreDoors for AppStores<R> {
     fn forget(&self, workspace: &WorkspaceId) -> Result<(), String> {
         let ws = workspace.0.as_str();
         let (dirs_lock, grants) = (self.app.state::<PluginDirsLock>(), self.app.state::<PluginGrants>());
+        let discussions = self.app.state::<crate::discussions::Discussions>().forget(ws);
+        if discussions.is_ok() {
+            // The deck row can disappear before this store releases its bytes.
+            let _ = self.app.emit_to(crate::window_frame::MAIN, "discussion-storage-cleaned", ());
+        }
         each([
+            ("discussions", discussions),
             ("artifacts", self.app.state::<ArtifactsState>().drop_workspace(ws)),
             ("MCP library", crate::mcp::library::forget_scope(&self.app.state::<McpLibraryLock>(), ws)),
             ("skills staging", crate::skills::forget_staging(&self.app.state::<SkillsLocks>(), ws)),

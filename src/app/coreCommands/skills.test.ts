@@ -1,3 +1,4 @@
+import { CommandRefusal } from "../../presentation/commandFailure";
 // FIRST, before anything that reaches the mocked IPC — see testSupport.
 import {
   PERSON,
@@ -8,7 +9,7 @@ import {
 } from "./testSupport";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CommandRegistry, CommandSource } from "../../domain/commands";
-import { handleMcpLine } from "../../domain/mcp";
+import { readMcpReply, handleMcpLine } from "../../domain/mcp";
 import type { LibrarySkill } from "../skillsLibrary";
 import { recordsOf, recordOf, stringOf } from "../../testing/values.test-support";
 
@@ -37,13 +38,12 @@ async function projectSkillTools(
 ): Promise<Map<string, unknown>> {
   const reply = await handleMcpLine(
     {
-      list: () => registry.list(),
-      bind: () => ({ execute: (id, args) => registry.execute(id, args, PERSON) }),
+      bind: () => ({ list: registry.list, execute: (id, args) => registry.execute(id, args, PERSON) }),
     },
     () => ({ name: "KeepDeck", version: "test" }),
     JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
     { pane: "pane-1" },
-  );
+  ).then(readMcpReply);
   const parsed = recordOf(JSON.parse(reply ?? "{}"), "tools reply");
   const tools = recordsOf(recordOf(parsed.result, "tools result").tools, "tools");
   return new Map(
@@ -72,6 +72,7 @@ describe("the skills set as MCP tools", () => {
     ]);
     expect(tools.get("skills_create")).toEqual({
       type: "object",
+      additionalProperties: false,
       properties: {
         scope: { type: "string", description: expect.stringContaining("global") },
         name: { type: "string", description: expect.any(String) },
@@ -83,6 +84,7 @@ describe("the skills set as MCP tools", () => {
     // `skills_list` takes only the scope, so an agent cannot be asked for more.
     expect(tools.get("skills_list")).toEqual({
       type: "object",
+      additionalProperties: false,
       properties: { scope: { type: "string", description: expect.stringContaining("global") } },
       required: ["scope"],
     });
@@ -208,7 +210,7 @@ describe("skills.read", () => {
     // wording and asserting it back is self-fulfilling: reword `describeScope` and
     // this suite stays green asserting a sentence production no longer emits. What
     // it can prove is the pass-through, and that needs no realistic text.
-    vi.mocked(skills.read).mockRejectedValue(new Error("the library said no"));
+    vi.mocked(skills.read).mockRejectedValue(new CommandRefusal("the library said no"));
 
     const result = await registry.execute(
       "skills.read",
@@ -255,7 +257,7 @@ describe("skills.create", () => {
     // Validation belongs to the library; this only has to not swallow it.
     const { registry, skills } = setup([workspace({})]);
     vi.mocked(skills.create).mockRejectedValueOnce(
-      new Error('"Deploy It" is not a valid skill name'),
+      new CommandRefusal('"Deploy It" is not a valid skill name'),
     );
 
     const result = await registry.execute(
@@ -299,7 +301,7 @@ describe("skills.update", () => {
   it("reports the library's refusal for a skill that is not there", async () => {
     const { registry, skills } = setup([workspace({})]);
     // Fake wording again: the sentence is the library's and pinned in its suite.
-    vi.mocked(skills.update).mockRejectedValueOnce(new Error("the library said no"));
+    vi.mocked(skills.update).mockRejectedValueOnce(new CommandRefusal("the library said no"));
 
     const result = await registry.execute(
       "skills.update",
@@ -345,8 +347,8 @@ describe("skills.rename and skills.delete", () => {
   it("reports a refusal from either, rather than answering done", async () => {
     // The library owns "it has to be there"; these only must not swallow it.
     const { registry, skills } = setup([workspace({})]);
-    vi.mocked(skills.rename).mockRejectedValueOnce(new Error('No skill "ghost"'));
-    vi.mocked(skills.remove).mockRejectedValueOnce(new Error('No skill "ghost"'));
+    vi.mocked(skills.rename).mockRejectedValueOnce(new CommandRefusal('No skill "ghost"'));
+    vi.mocked(skills.remove).mockRejectedValueOnce(new CommandRefusal('No skill "ghost"'));
 
     const renamed = await registry.execute(
       "skills.rename",
@@ -416,7 +418,7 @@ describe("the agent door's bundled negative pin", () => {
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.error.message).toMatch(
-        /scope must be "global" or "workspace", not "bundled"/,
+        /scope must be "global" or "workspace"/,
       );
     }
   });

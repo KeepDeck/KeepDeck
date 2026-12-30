@@ -14,31 +14,115 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
+use crate::lifecycle::Lifecycle;
 use keepdeck_fs::{quarantine, snapshot};
+use keepdeck_lifecycle::domain::command::Revision;
+use keepdeck_lifecycle::domain::machine::{Event, PageEvent, SavedSeat};
+use keepdeck_lifecycle::infrastructure::memberships::Memberships;
+use keepdeck_lifecycle::domain::model::{Answer, Reply};
+use keepdeck_lifecycle::infrastructure::requester::reply;
+use tauri::{Runtime, Webview};
+use tokio::sync::{Mutex, MutexGuard};
 
 const DECK_FILE: &str = "deck.json";
 const SETTINGS_FILE: &str = "settings.json";
 
-/// The stored deck JSON, or `None` on first run. `(async)`, like every
-/// command here: disk IO stays off the main thread (the frontend already
-/// serializes saves, so ordering is preserved).
-#[tauri::command(async)]
-pub fn deck_state_load() -> Result<Option<String>, String> {
-    load(&state_path()?).map_err(|e| e.to_string())
+/// A page joins the live machine and takes over the file under the same
+/// lock. An older write either finishes first or cannot reach the file.
+#[derive(Default)]
+pub struct DeckFile(Mutex<Pages>);
+
+#[derive(Default)]
+pub(crate) struct Pages {
+    issued: u64,
+    active: Option<u64>,
+    pub(crate) document: bool,
+    pub(crate) memberships: Memberships,
 }
 
-/// Persist the deck JSON (already serialized and versioned by the webview).
-/// Only the copy that owns the settings folder runs at all, so it is the one
-/// writer.
-#[tauri::command(async)]
-pub fn deck_state_save(json: String) -> Result<(), String> {
-    save_atomic(&state_path()?, &json).map_err(|e| e.to_string())
+impl DeckFile {
+    pub(crate) async fn acquire(&self, page: u64) -> Result<MutexGuard<'_, Pages>, String> {
+        let current = self.0.lock().await;
+        if current.active != Some(page) {
+            return Err("stalePage".into());
+        }
+        Ok(current)
+    }
 }
 
-/// The webview failed to parse/validate the stored deck — keep the evidence
-/// as `deck.json.bak` so the next save can't silently destroy it.
-#[tauri::command(async)]
-pub fn deck_state_quarantine() -> Result<(), String> {
+#[tauri::command]
+pub async fn deck_connect<R: Runtime>(
+    webview: Webview<R>,
+    file: tauri::State<'_, DeckFile>,
+    lifecycle: tauri::State<'_, Lifecycle>,
+) -> Result<Answer, String> {
+    if webview.label() != crate::window_frame::MAIN {
+        return Err("wrongWindow".into());
+    }
+    let mut current = file.0.lock().await;
+    // Reserve before awaiting the answer. Losing the response must never
+    // resurrect the outgoing writer or reuse a possibly accepted number.
+    let page = current.issued.checked_add(1).ok_or("pageLimit")?;
+    current.issued = page;
+    current.active = None;
+    current.document = false;
+    let result = lifecycle.requester().request(|ask| Event::ActivatePage { ask, page }).await;
+    match reply(result) {
+        Reply::Answered { answer: answer @ Answer::PageActivated { .. } } => {
+            current.active = Some(page);
+            Ok(answer)
+        }
+        _ => Err("pageUnavailable".into()),
+    }
+}
+
+#[tauri::command]
+pub async fn deck_state_load(file: tauri::State<'_, DeckFile>, page: u64) -> Result<Option<String>, String> {
+    let mut current = file.acquire(page).await?;
+    let json = load(&state_path()?).map_err(|e| e.to_string())?;
+    current.document = json.is_some();
+    Ok(json)
+}
+
+#[tauri::command]
+pub async fn deck_state_save(
+    file: tauri::State<'_, DeckFile>,
+    lifecycle: tauri::State<'_, Lifecycle>,
+    page: u64,
+    revision: Revision,
+    json: String,
+    seats: Vec<SavedSeat>,
+) -> Result<(), String> {
+    let mut current = file.acquire(page).await?;
+    let path = state_path()?;
+    let requester = lifecycle.requester();
+    let states = requester.machine().state();
+    let change = {
+        let state = states.borrow();
+        if !state.value.accepts_revision(revision) {
+            return Err("stalePage".into());
+        }
+        state.value.prepare_memberships(&seats)
+    };
+    let written = current.memberships.save(&seats, change, || save_atomic(&path, &json)).map_err(|e| e.to_string())?;
+    // A subsequent writer must see both the retired grants and the spent
+    // candidates. A notification of equal bytes alone cannot issue either.
+    if let Some(write) = written {
+        let answer = requester.request(|ask| Event::Page {
+            page, event: PageEvent::MembershipsSaved { ask, revision, write },
+        }).await;
+        if !matches!(reply(answer), Reply::Answered { answer: Answer::MembershipsSaved }) {
+            return Err("pageUnavailable".into());
+        }
+    } else {
+        requester.send(Event::Page { page, event: PageEvent::DeckSaved { revision } });
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn deck_state_quarantine(file: tauri::State<'_, DeckFile>, page: u64) -> Result<(), String> {
+    let _guard = file.acquire(page).await?;
     quarantine(&state_path()?).map_err(|e| e.to_string())
 }
 

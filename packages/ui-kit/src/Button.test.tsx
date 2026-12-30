@@ -16,6 +16,14 @@ describe("Button", () => {
   });
   afterEach(() => act(() => root.unmount()));
 
+  it("announces a shortcut independently of the tooltip and accessible name", () => {
+    render({ label: "Next change", title: "Next change (⌥↓)", keyShortcuts: "Alt+ArrowDown" });
+    expect(button().getAttribute("aria-keyshortcuts")).toBe("Alt+ArrowDown");
+    expect(button().getAttribute("aria-label")).toBe("Next change");
+    render();
+    expect(button().hasAttribute("aria-keyshortcuts")).toBe(false);
+  });
+
   const render = (props: Partial<ButtonProps> = {}) =>
     act(() =>
       root.render(

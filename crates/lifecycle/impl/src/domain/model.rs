@@ -1,7 +1,7 @@
 //! What the lifecycle is asked to do, what it answers, the consent a
 //! destructive operation carries, and what each teardown does.
 
-use crate::domain::command::Why;
+use crate::domain::command::{Revision, Why};
 use crate::domain::machine::start::RestartTarget;
 use crate::domain::dir::Dir;
 use crate::domain::ids::{AttemptId, CommandId, OpId, PaneId, PermitId, TeamId, WorkspaceId};
@@ -312,6 +312,28 @@ pub enum Class {
 }
 
 impl Intent {
+    /// A caller-supplied location that can acquire a new workspace or team.
+    pub fn placement(&self) -> Option<&Dir> {
+        match self {
+            Self::CreateWorkspace { cwd, .. } | Self::Describe { cwd, .. } => Some(cwd),
+            Self::CreateTeam { site, .. } | Self::Continue { landing: Landing::NewTeam { site, .. }, .. } => match site {
+                Site::Existing { cwd } => Some(cwd),
+                Site::New { place: Some(place), .. } => Some(&place.path),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Host randomness needed by this request, even when execution waits.
+    pub fn assignment_count(&self) -> usize {
+        match self {
+            Self::CreateTeam { members, .. } => members.len(),
+            Self::Seat { .. } | Self::Continue { .. } | Self::Relocate { .. } | Self::Reassign { .. } => 1,
+            _ => 0,
+        }
+    }
+
     pub fn workspace(&self) -> &WorkspaceId {
         match self {
             Intent::CreateWorkspace { workspace, .. }
@@ -477,9 +499,23 @@ pub struct MemberDecision {
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub enum Answer {
+    /// Only the native writer can confirm that a new roster is durable.
+    #[ts(skip)]
+    MembershipsSaved,
+    /// Only the private worktree door asks for this completion.
+    #[ts(skip)]
+    Worktree {
+        op: OpId,
+        result: keepdeck_lifecycle_api::worktree::StepResult,
+    },
+    /// Begin the new deck above every revision the preceding page reported.
+    PageActivated { #[ts(type = "number")] page: u64, revision: Revision },
     Members { decisions: Vec<MemberDecision> },
     Accepted { op: OpId, minted: Minted },
     Leased { permit: PermitId },
+    /// Native writers resolve aliases of every protected path before publication.
+    #[ts(skip)]
+    NestedLease { permit: PermitId, protected: Vec<Dir> },
     Admitted { attempt: AttemptId },
     /// The boot handshake: the operations the journal left, now finishing.
     Booted { finishing: Vec<OpId> },

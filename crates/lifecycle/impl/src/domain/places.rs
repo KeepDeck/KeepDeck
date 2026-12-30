@@ -64,20 +64,51 @@ pub fn path(base: &Dir, workspace: &str, n: u32) -> Dir {
 pub struct Held {
     pub paths: BTreeSet<Dir>,
     pub branches: BTreeSet<String>,
+    /// Cleanup has asked Git for names but has not received the list yet.
+    pub reading: bool,
+}
+
+fn contains_branch(parent: &str, name: &str) -> bool {
+    let n = parent.len();
+    name.get(..n).is_some_and(|part| part.eq_ignore_ascii_case(parent))
+        && (name.len() == n || name.as_bytes().get(n) == Some(&b'/'))
+}
+
+pub fn conflicts(a: &str, b: &str) -> bool {
+    contains_branch(a, b) || contains_branch(b, a)
 }
 
 impl Held {
+    pub fn holds_branch(&self, name: &str) -> bool {
+        self.reading || self.branches.iter().any(|b| conflicts(b, name))
+    }
+
     /// Whether this folder or this branch is held.
     pub fn holds(&self, path: &Dir, branch: &str) -> bool {
-        self.paths.contains(path) || self.branches.contains(branch)
+        self.paths.contains(path) || self.holds_branch(branch)
     }
 }
 
 /// The first place from `from` whose folder and branch nobody holds. What is
 /// on disk there is the next question: a place the disk turns out to hold is
 /// skipped by asking again from the number after it.
-pub fn first_free(held: &Held, base: &Dir, workspace: &str, from: u32) -> u32 {
-    (from.max(1)..).find(|&n| !held.holds(&path(base, workspace, n), &branch(workspace, n))).expect("a free place below u32::MAX")
+pub fn first_free(held: &Held, base: &Dir, workspace: &str, from: u32) -> Option<u32> {
+    if held.reading {
+        return None;
+    }
+    // A held ancestor blocks every number. Each descendant blocks at most
+    // one, so index its first component once instead of rescanning all names.
+    let prefix = format!("{PREFIX}/{}", sanitize_component(workspace));
+    let mut taken = BTreeSet::new();
+    for name in &held.branches {
+        if contains_branch(name, &prefix) {
+            return None;
+        }
+        if contains_branch(&prefix, name) {
+            taken.insert(name[prefix.len() + 1..].split('/').next()?);
+        }
+    }
+    (from.max(1)..=u32::MAX).find(|&n| !taken.contains(n.to_string().as_str()) && !held.paths.contains(&path(base, workspace, n)))
 }
 
 #[cfg(test)]
@@ -109,11 +140,15 @@ mod tests {
     fn the_first_free_place_skips_a_held_folder_and_a_held_branch() {
         let base = Dir::new("/wt");
         let mut held = Held::default();
-        assert_eq!(first_free(&held, &base, "ws", 1), 1);
+        assert_eq!(first_free(&held, &base, "ws", 1), Some(1));
         held.paths.insert(path(&base, "ws", 1));
         held.branches.insert(branch("ws", 2));
-        assert_eq!(first_free(&held, &base, "ws", 1), 3, "1's folder is a team's, 2's branch a ticket's");
-        assert_eq!(first_free(&held, &base, "ws", 4), 4, "a place the disk held is skipped by asking past it");
-        assert_eq!(first_free(&held, &base, "ws", 0), 3, "numbers start at 1");
+        assert_eq!(first_free(&held, &base, "ws", 1), Some(3), "1's folder is a team's, 2's branch a ticket's");
+        assert_eq!(first_free(&held, &base, "ws", 4), Some(4), "a place the disk held is skipped by asking past it");
+        assert_eq!(first_free(&held, &base, "ws", 0), Some(3), "numbers start at 1");
+        held.branches.insert("kd/WS/3/fix".into());
+        assert_eq!(first_free(&held, &base, "ws", 1), Some(4));
+        held.branches.insert("kd/ws".into());
+        assert_eq!(first_free(&held, &base, "ws", 1), None);
     }
 }

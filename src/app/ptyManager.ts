@@ -38,6 +38,7 @@ import { errorMessage } from "@keepdeck/plugin-api";
 
 /** What a pane runs — mirrors the Rust `SpawnSpec`. */
 export interface PaneSpawnSpec {
+  panel?: "terminal" | "worker";
   service?: SpawnOptions["service"];
   library?: SpawnOptions["library"];
   /** Program to run; omitted/null spawns the user's shell. */
@@ -94,6 +95,7 @@ export interface PaneSink {
 
 interface Entry {
   shared: boolean;
+  panel?: PaneSpawnSpec["panel"];
   paneId: string;
   /** Spawn identity: command + cwd. Args/env are spawn-time-only by design
    * (resume ids go stale the moment the session runs), so they don't key. */
@@ -161,6 +163,7 @@ export type OpenSession = typeof openSession;
 /** The session registry: every pane's process, and what the app knows of it. */
 export interface PtyManager {
   usesSharedService(paneId: string): boolean;
+  panelOf(paneId: string): PaneSpawnSpec["panel"];
   /** This pane's process state. Stable between changes. */
   state(paneId: string): PaneSessionState;
   /** Notify on every process-state change, for any pane. */
@@ -346,6 +349,7 @@ export function createPtyManager(open: OpenSession): PtyManager {
 
     const entry: Entry = {
       shared: !!spec.service,
+      panel: spec.service ? spec.panel : undefined,
       paneId,
       key: identity(spec),
       session: null,
@@ -581,7 +585,8 @@ export function createPtyManager(open: OpenSession): PtyManager {
   const opened = (paneId: string): CommandId | null => entries.get(paneId)?.open ?? null;
 
   const usesSharedService = (paneId: string) => entries.get(paneId)?.shared === true;
-  return { usesSharedService, state, subscribe, onStarting, acquire, attach, isLaunched, launched, paneOf, paneSessions, opened, write, resize, close };
+  const panelOf = (paneId: string) => entries.get(paneId)?.panel;
+  return { usesSharedService, panelOf, state, subscribe, onStarting, acquire, attach, isLaunched, launched, paneOf, paneSessions, opened, write, resize, close };
 }
 
 /** The app's registry: its processes open through the sessions machine. */
@@ -598,6 +603,7 @@ export const paneOfSession = app.paneOf;
 export const paneSessions = app.paneSessions;
 export const paneOpened = app.opened;
 export const paneUsesSharedService = app.usesSharedService;
+export const panePanel = app.panelOf;
 
 /** The session `paneId`'s program runs in, while it runs: the one whose
  * terminal takes what is written into the pane. */

@@ -50,13 +50,14 @@ pub struct Reconcile {
 
 /// `starts`: the page's first facts about its panes — none leaves the
 /// starts off for this launch.
-pub fn handshake(state: &mut State, ask: AskId, deck: DeckFacts, load: Load, starts: Option<StartFacts>, fx: &mut Fx) {
+pub fn handshake(state: &mut State, ask: AskId, deck: DeckFacts, load: Load, starts: Option<StartFacts>, candidates: Vec<String>, fx: &mut Fx) {
     let journal = match &state.boot {
         Boot::Waiting { journal } => journal.clone(),
         Boot::Ready { .. } => return fx.answer(ask, Answer::refused(Refusal::Busy)),
     };
     state.world = World::from_facts(&deck);
     state.boot = Boot::Ready { load };
+    state.facts_page = state.page;
     state.starts.facts = starts;
     if !matches!(load, Load::Loaded | Load::Quarantined) {
         return fx.answer(ask, Answer::Booted { finishing: Vec::new() });
@@ -112,6 +113,13 @@ pub fn handshake(state: &mut State, ask: AskId, deck: DeckFacts, load: Load, sta
             kind: Kind::Reconcile(Reconcile { workspaces: live, done: false }),
             owed: false,
         };
+        if let Some(facts) = &state.starts.facts {
+            let missing = state.assignments.restore(&state.world, facts, candidates);
+            if !missing.is_empty() {
+                state.registration.issue(id, missing.values().cloned());
+                op.send(Cmd::IdentifyAssignments { assignments: missing });
+            }
+        }
         op.send(Cmd::RetainPanes { panes: state.world.panes.keys().copied().collect() });
         state.ops.insert(id, op);
     }
@@ -122,7 +130,7 @@ fn entry_panes(entry: &Entry) -> Vec<PaneId> {
     let mut panes = match &entry.work {
         Work::Close { panes, .. } | Work::Archive { panes } => panes.clone(),
         Work::Fork { pane, .. } => vec![*pane],
-        Work::Create { .. } | Work::RemoveUnheld { .. } => Vec::new(),
+        Work::Create { .. } | Work::RemoveUnheld { .. } | Work::ManageWorktree { .. } => Vec::new(),
     };
     for sent in &entry.commands {
         match &sent.command.cmd {
@@ -230,7 +238,7 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closin
                 panes.clear();
                 park.clear();
             }
-            Sent { cmd, outcome, lapsed, retries: 0 }
+            Sent { outcome, lapsed, ..Sent::new(cmd) }
         })
         .collect();
     let book = Some(Book { written: Some(entry.clone()), ..Book::default() });
@@ -243,7 +251,12 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closin
             };
             let mut teardown = Teardown::new(kind, target.clone(), teams.clone(), panes.clone(), consent.clone());
             teardown.removals = removals.clone();
-            teardown.space = space.clone();
+            // Older closes substituted the checkout path for an unknown
+            // common directory. That path cannot rule out sibling writers.
+            teardown.space = space.clone().filter(|dir| {
+                !consent.folders.iter().any(|folder| &folder.repo == dir)
+                    && !removals.iter().any(|removal| &removal.repo == dir)
+            });
             teardown.joined = entry.joined.clone();
             teardown.done = entry.done.clone();
             teardown.restored = true;
@@ -334,7 +347,7 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closin
                 create
             });
             let landing = team.clone().or_else(|| state.world.panes.get(pane).map(|row| row.team.clone()));
-            let mut fork = Fork::new(landing, *pane, Draft(serde_json::Value::Null), source.clone(), made);
+            let mut fork = Fork::new(landing, *pane, Draft(serde_json::Value::Null), source.clone(), made, None);
             fork.discard = discard.clone();
             fork.done = entry.done.clone();
             // An open fork at boot did not finish; its hook died with the
@@ -346,6 +359,9 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closin
             // for it — with its pane gone, that team's still go whole.
             fork.added = state.world.panes.contains_key(pane) || fork.create.as_ref().is_some_and(|create| state.world.teams.contains_key(&create.team));
             Kind::Fork(Box::new(fork))
+        }
+        Work::ManageWorktree { request, space } => {
+            Kind::ManageWorktree(super::managed::Job::new(request.clone(), space.clone(), true))
         }
         Work::RemoveUnheld { path, tag, repo, discard } => {
             // An entry written before the repository was kept takes it from

@@ -1,7 +1,6 @@
-import { INTERNAL_ERROR, errorReply, type McpCaller } from "../../domain/mcp";
+import { INTERNAL_ERROR, errorReply, readMcpReply, type McpCaller, type McpReply } from "../../domain/mcp";
 import { log } from "../../ipc/log";
-import { onMcpRequest, respondMcp, type McpRequest } from "../../ipc/mcpBridge";
-import { errorMessage } from "@keepdeck/plugin-api";
+import { admitMcp, onMcpRequest, respondMcp, type McpRequest } from "../../ipc/mcpBridge";
 
 /** Answers one request line with at most one reply line — the projection
  * layer. `null` means "no reply": notifications must never be answered, and
@@ -9,12 +8,13 @@ import { errorMessage } from "@keepdeck/plugin-api";
 export type McpLineHandler = (
   line: string,
   caller: McpCaller,
-) => Promise<string | null> | string | null;
+) => Promise<McpReply> | McpReply;
 
 /** The transport legs the pump sits between — injectable for tests. */
 export interface McpPumpPorts {
   subscribe(handler: (request: McpRequest) => void): Promise<() => void>;
   respond(id: number, reply: string): Promise<void>;
+  admit?: typeof admitMcp;
 }
 
 export interface McpRequestPump {
@@ -37,20 +37,42 @@ export interface McpRequestPump {
  */
 export function createMcpRequestPump(
   handleLine: McpLineHandler,
-  ports: McpPumpPorts = { subscribe: onMcpRequest, respond: respondMcp },
+  ports: McpPumpPorts = { subscribe: onMcpRequest, respond: respondMcp, admit: admitMcp },
 ): McpRequestPump {
   let disposed = false;
   let unlisten: (() => void) | null = null;
 
+  async function release(unsubscribe: () => void) {
+    try {
+      await unsubscribe();
+    } catch {
+      log.warn("web:mcp", "request subscription cleanup failed");
+    }
+  }
+
   const ready = ports
-    .subscribe(({ id, line, pane }) => {
+    .subscribe(({ id, line, pane, session, viaService, challenge }) => {
       if (disposed) return;
       void (async () => {
         let reply: string | null;
+        let name: string | null = null;
+        let epoch: string | null = null;
+        const caller: McpCaller = { pane, session, viaService };
+        if (challenge) caller.admitNative = (tool, grant) => { name = tool; epoch = grant; };
         try {
-          reply = await handleLine(line, { pane });
-        } catch (e) {
-          reply = errorReply(line, INTERNAL_ERROR, errorMessage(e));
+          // No await between the final access check and handing the bytes to the bridge.
+          reply = readMcpReply(await handleLine(line, caller));
+        } catch {
+          name = epoch = null;
+          reply = errorReply(line, INTERNAL_ERROR, "The request could not be processed.");
+        }
+        if (challenge) {
+          try {
+            await ports.admit?.(id, challenge, disposed ? null : name, disposed ? null : epoch);
+          } catch {
+            log.warn("web:mcp", "native admission failed");
+          }
+          return;
         }
         if (reply === null) {
           // Only the TRANSPORT knows whether a slot is parked for this
@@ -67,10 +89,10 @@ export function createMcpRequestPump(
         }
         try {
           await ports.respond(id, reply);
-        } catch (e) {
+        } catch {
           log.warn(
             "web:mcp",
-            `reply ${id} failed to deliver: ${errorMessage(e)}`,
+            `reply ${id} failed to deliver`,
           );
         }
       })();
@@ -78,15 +100,15 @@ export function createMcpRequestPump(
     .then((un) => {
       // Disposed while the subscription was still settling: release it now,
       // or the dead pump would keep consuming events forever.
-      if (disposed) un();
+      if (disposed) void release(un);
       else unlisten = un;
       return true;
     })
-    .catch((e) => {
+    .catch(() => {
       // No subscription means no inbound requests, EVER. Reported, not
       // thrown — and reported as `false`, because the caller's decision
       // (whether to serve at all) depends on it.
-      log.warn("web:mcp", `request subscription failed: ${errorMessage(e)}`);
+      log.warn("web:mcp", "request subscription failed");
       return false;
     });
 
@@ -94,7 +116,7 @@ export function createMcpRequestPump(
     ready,
     dispose() {
       disposed = true;
-      unlisten?.();
+      if (unlisten) void release(unlisten);
       unlisten = null;
     },
   };

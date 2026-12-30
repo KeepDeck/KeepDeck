@@ -21,11 +21,28 @@ use std::sync::{Arc, Mutex};
 
 use crate::unix_door::{Serve, UnixDoor};
 
+/// Invalidations on this exact connection. The weak writer cannot
+/// prolong its lifetime or send a notification to a subsequent client.
+pub(crate) type Notify = Box<dyn Fn(&'static str, &dyn Fn() -> bool) -> bool + Send>;
+pub(crate) type Observe = Box<dyn FnOnce(Notify) + Send>;
+
+pub(crate) struct Tracked {
+    pub work: Box<dyn FnOnce() -> String + Send>,
+    pub cancel: Box<dyn FnOnce() + Send>,
+}
+
 /// What one line gets: AT MOST one reply line.
 pub(crate) enum Reply {
     /// A JSON-RPC notification, which must never be answered.
     Nothing,
     Line(String),
+    Tracked(Tracked),
+    /// Decide what can still be published after waiting for the writer.
+    /// Install the observer only after the response has gone out.
+    Checked {
+        publish: Box<dyn FnOnce() -> String + Send>,
+        observe: Option<Observe>,
+    },
     /// Work on a thread of its own, answered when it is done: the lines after
     /// this one are served meanwhile, so one slow answer holds up no other.
     Later(Box<dyn FnOnce() -> Option<String> + Send>),
@@ -89,6 +106,7 @@ impl McpServer {
 fn lines(handler: LineHandler) -> Serve {
     Arc::new(move |stream: UnixStream, peer| {
         let Ok(writer) = stream.try_clone().map(Mutex::new) else { return };
+        let writer = Arc::new(writer);
         let send = |reply: String| {
             let mut writer = writer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             writeln!(writer, "{reply}")
@@ -97,7 +115,8 @@ fn lines(handler: LineHandler) -> Serve {
         // must not leak into anyone else's requests.
         let mut answer = handler(peer);
         std::thread::scope(|scope| {
-            for line in BufReader::new(stream).lines() {
+            let mut input = BufReader::new(stream).lines();
+            while let Some(line) = input.next() {
                 let Ok(line) = line else { break };
                 if line.trim().is_empty() {
                     continue;
@@ -105,6 +124,38 @@ fn lines(handler: LineHandler) -> Serve {
                 let sent = match answer(&line) {
                     Reply::Nothing => Ok(()),
                     Reply::Line(reply) => send(reply),
+                    Reply::Checked { publish, observe } => {
+                        let sent = {
+                            let mut stream = writer.lock().unwrap_or_else(|e| e.into_inner());
+                            let line = publish();
+                            writeln!(stream, "{line}")
+                        };
+                        sent.map(|()| {
+                            let Some(arm) = observe else { return };
+                            let socket = Arc::downgrade(&writer);
+                            arm(Box::new(move |line, current| {
+                                let Some(writer) = socket.upgrade() else { return false };
+                                let mut stream = writer.lock().unwrap_or_else(|e| e.into_inner());
+                                current() && writeln!(stream, "{line}").is_ok()
+                            }));
+                        })
+                    }
+                    Reply::Tracked(Tracked {work,cancel}) => {
+                        // One request per TUI socket. A route change closes
+                        // the client end. Fence the ticket even during Git I/O.
+                        let started = std::thread::Builder::new().name("keepdeck panel reply".into())
+                            .spawn_scoped(scope, || {
+                                let _ = send(work());
+                                if let Ok(stream) = writer.lock() {
+                                    let _ = stream.shutdown(std::net::Shutdown::Both);
+                                }
+                            });
+                        if started.is_ok() {
+                            let _ = input.next();
+                        }
+                        cancel();
+                        break;
+                    }
                     Reply::Later(work) => std::thread::Builder::new()
                         .name("keepdeck mcp reply".into())
                         .spawn_scoped(scope, || {
@@ -124,7 +175,7 @@ fn lines(handler: LineHandler) -> Serve {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::unix_door::test_support::temp_sock;
 
@@ -144,11 +195,36 @@ mod tests {
 
     /// Serve one connection of `handler` on a socketpair, as the door would,
     /// with no peer; the client end comes back.
-    fn connected(handler: LineHandler) -> UnixStream {
+    pub(crate) fn connected(handler: LineHandler) -> UnixStream {
         let (client, served) = UnixStream::pair().expect("socketpair");
         let serve = lines(handler);
         std::thread::spawn(move || serve(served, None));
         client
+    }
+
+    #[test]
+    fn disconnect_withdraws_a_private_call_while_the_worker_is_still_waiting() {
+        let (notice,wait) = std::sync::mpsc::channel();
+        let mut socket = connected(Arc::new(move |_| {
+            let tx = notice.clone();
+            Box::new(move |_| {
+                let (release,worker) = std::sync::mpsc::channel();
+                let tx = tx.clone();
+                Reply::Tracked(Tracked {
+                    work: Box::new(move || {
+                        let _ = worker.recv_timeout(std::time::Duration::from_secs(5));
+                        String::new()
+                    }),
+                    cancel: Box::new(move || {
+                        let _ = tx.send(());
+                        let _ = release.send(());
+                    })
+                })
+            })
+        }));
+        writeln!(socket,"start").unwrap();
+        drop(socket);
+        wait.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
     }
 
     #[test]

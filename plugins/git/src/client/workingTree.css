@@ -1,0 +1,76 @@
+.kdg-working-row { position: relative; }
+.kdg-working-row:has(.kdg-index-action) .kdg-change { padding-inline-end: 32px; }
+.kdg-working-row:has(.kdg-index-action) .kdg-working-group { padding-inline-end: 88px; }
+
+.kdg-index-action {
+  position: absolute;
+  inset-inline-end: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  height: 22px;
+  min-width: 22px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: var(--kd-radius-control);
+  color: var(--kd-text-2);
+  background: transparent;
+  font: inherit;
+  white-space: nowrap;
+}
+
+.kdg-index-action:enabled:hover { background: var(--kd-hover); color: var(--kd-text); }
+.kdg-index-action:focus-visible { outline: 1px solid var(--kd-focus); }
+.kdg-index-action:disabled { opacity: 0.5; }
+
+/* Tab reaches the action of the file reached with the arrow keys. */
+@media (hover: hover) {
+  .kdg-working-row:not(:hover, :focus-within) .kdg-change + .kdg-index-action { visibility: hidden; }
+}
+
+.kdg-operation, .kdg-resolved {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 9px;
+}
+
+.kdg-operation {
+  flex: none;
+  flex-wrap: wrap;
+  gap: 3px 14px;
+  padding-block: 5px;
+  background: var(--kd-warn-tint);
+}
+
+.kdg-operation strong { color: var(--kd-warn-strong); }
+.kdg-operation code { font-family: var(--kd-font-mono); }
+.kdg-choices, .kdg-resolution {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  overflow-wrap: anywhere;
+}
+.kdg-choices { margin-inline-start: auto; }
+.kdg-resolution {
+  flex: none;
+  padding: 5px 8px;
+  background: var(--kd-strip);
+  color: var(--kd-text-2);
+  border-bottom: 1px solid var(--kd-seam);
+  max-height: 36%;
+  overflow: auto;
+}
+.kdg-resolution > bdi {
+  max-width: 100%;
+  color: var(--kd-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+.kdg-resolved { height: 28px; }
+.kdg-resolved:focus-visible { outline: 1px solid var(--kd-info); outline-offset: -1px; }
+.kdg-resolved > span:first-child { width: 2ch; text-align: center; color: var(--kd-ok-strong); }
+.kdg-resolved > span:last-child { flex: none; margin-inline-start: auto; color: var(--kd-text-2); }

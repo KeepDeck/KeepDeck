@@ -23,13 +23,14 @@ function owners(outcome: (due: Due) => Promise<Outcome> = () => Promise.resolve(
   return { every, carried, owner };
 }
 
-function rig(outcome?: (due: Due) => Promise<Outcome>) {
+function rig(outcome?: (due: Due) => Promise<Outcome>, connected = true) {
   const { every, carried } = owners(outcome);
   const answers: [CommandId, Outcome][] = [];
   const answer = vi.fn((id: CommandId, given: Outcome) => (answers.push([id, given]), Promise.resolve()));
   const warn = vi.fn();
   const hookEnded = vi.fn((_op: number) => Promise.resolve());
   const store = createLifecycleSnapshot({ owners: every, answer, hookEnded, backoff: BACKOFF, warn });
+  if (connected) store.startDelivery();
   return { store, carried, answers, answer, hookEnded, warn };
 }
 
@@ -51,12 +52,23 @@ describe("the lifecycle snapshot", () => {
     expect(seen).toHaveBeenCalledTimes(1);
   });
 
-  it("reads «forgotten» off the newest snapshot, and nothing before the first", () => {
-    const { store } = rig();
+  it("reads forgotten immediately but delivers only the latest commands when the page connects", async () => {
+    const { store, carried, answer } = rig(undefined, false);
     const pane9 = { workspace: "ws-a", pane: "pane-9" };
     expect(store.forgotten(pane9)).toBe(false);
-    store.receive(at(1, [], { workspaces: [], teams: [], panes: ["pane-9"] }));
+    store.receive(at(1, [removePane]));
+    store.receive(at(3, [forgetMail], { workspaces: [], teams: [], panes: ["pane-9"] }));
+    store.receive(at(2, [removePane]));
     expect(store.forgotten(pane9)).toBe(true);
+    await vi.advanceTimersByTimeAsync(BACKOFF.maxMs);
+    expect(store.due(forgetMail.id)).toBe(false);
+    expect(carried).toEqual([]);
+    expect(answer).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    store.startDelivery();
+    expect(store.due(forgetMail.id)).toBe(true);
+    expect(carried).toEqual([forgetMail]);
+    store.dispose();
   });
 
   it("hands each command to its own owner once, however often the snapshot names it", async () => {

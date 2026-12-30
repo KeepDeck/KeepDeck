@@ -1,3 +1,4 @@
+import { CommandRefusal } from "../../presentation/commandFailure";
 import type { CommandRegistry } from "../../domain/commands";
 import type { CoreCommandDeps } from ".";
 
@@ -27,7 +28,7 @@ export function registerSurfaceCommands(
         const opened = deps.openSettings(
           source.kind === "plugin" ? `plugin:${source.pluginId}` : null,
         );
-        if (!opened) throw new Error(DIALOG_BUSY_MESSAGE);
+        if (!opened) throw new CommandRefusal(DIALOG_BUSY_MESSAGE);
         return { opened: true };
       },
     }),
@@ -36,7 +37,7 @@ export function registerSurfaceCommands(
       title: "Open statistics",
       args: [],
       run: () => {
-        if (!deps.openUsage()) throw new Error(DIALOG_BUSY_MESSAGE);
+        if (!deps.openUsage()) throw new CommandRefusal(DIALOG_BUSY_MESSAGE);
         return { opened: true };
       },
     }),
