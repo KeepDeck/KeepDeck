@@ -122,7 +122,7 @@
 }
 
 .kd-diff__gap {
-  background: repeating-linear-gradient(135deg, var(--kd-tile) 0 5px, var(--kd-seam) 5px 6px);
+  background: var(--kd-hover);
 }
 
 .kd-diff--inline .kd-code__number,
