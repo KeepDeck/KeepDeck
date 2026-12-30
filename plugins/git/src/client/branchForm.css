@@ -63,7 +63,6 @@
   align-items: baseline;
   gap: 6px;
 }
-.kdg-stash input[type="checkbox"] { flex: none; padding: 0; }
 .kdg-stash small, .kdg-stash-entry code { color: var(--kd-text-2); }
 .kdg-stash > .kdg-stash-entry {
   display: grid;
@@ -81,7 +80,7 @@
 .kdg-stash-entry:hover { background: var(--kd-hover); }
 .kdg-tag-message { white-space: pre-wrap; }
 .kdg-tag-form textarea { resize: vertical; }
-.kdg-plan-form input, .kdg-worktree-form select, .kdg-tag-form textarea {
+.kdg-plan-form input:not([type="checkbox"]), .kdg-worktree-form select, .kdg-tag-form textarea {
   min-width: 0;
   padding: 6px 8px;
   font: inherit;

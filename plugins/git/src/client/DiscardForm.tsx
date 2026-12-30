@@ -1,6 +1,6 @@
 import type { GitDiscardAction, GitDiscardImage, GitDiscardPlan, GitDiscardPoint, GitOperations,
   GitResult, GitSnapshot } from "@keepdeck/plugin-api";
-import { Button } from "@keepdeck/ui-kit";
+import { Button, Checkbox } from "@keepdeck/ui-kit";
 import { useLayoutEffect, useRef, useState } from "react";
 import { reasons } from "./GitActivity";
 import { commitDate } from "./Graph";
@@ -44,7 +44,7 @@ function Preview({ plan, disabled, start }: Pick<Props, "start"> & { plan: GitDi
     {!restoring && <p>KeepDeck saves a recovery point before changing any files. Use Restore discarded changes
       in the working tree to recover them. Later edits can prevent automatic recovery.</p>}
     <label role="alert">
-      <input type="checkbox" checked={confirmed} disabled={disabled}
+      <Checkbox checked={confirmed} disabled={disabled}
         onChange={event => confirm(event.currentTarget.checked)} />
       {restoring ? "Restore the working files as shown." : "Discard all unstaged changes in the files shown."}
     </label>
@@ -121,7 +121,7 @@ export function DiscardForm({ git, copies, snapshot, restore, writable, busy, le
       <p>Choose whole files. Tracked files return to the staged version. Untracked files are deleted.</p>
       <div className="kdg-stash-list">
         {rows.slice(0, limit).map(row => row.kind === "file" && <label key={row.key}>
-          <input type="checkbox" disabled={disabled} checked={indices.has(row.index)} onChange={event => {
+          <Checkbox disabled={disabled} checked={indices.has(row.index)} onChange={event => {
             const next = new Set(indices);
             if (event.currentTarget.checked) next.add(row.index);
             else next.delete(row.index);

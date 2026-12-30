@@ -1,5 +1,5 @@
 import type { GitCommitPlan, GitSnapshot } from "@keepdeck/plugin-api";
-import { Button, noAutoCorrect } from "@keepdeck/ui-kit";
+import { Button, Checkbox, noAutoCorrect } from "@keepdeck/ui-kit";
 import { useLayoutEffect, useRef, useState } from "react";
 import { reasons } from "./GitActivity";
 import { ConfirmPlan } from "./NavigationForm";
@@ -52,12 +52,12 @@ function Approval({ plan, session, snapshot, disabled }: Props & { plan: GitComm
       <span role="alert">{amend.published
         ? "A remote-tracking branch contains this commit. Rewriting published history can disrupt collaborators."
         : "This rewrites history. Local references can’t rule out an earlier push."}</span>
-      <label className="kdg-choice"><input type="checkbox" checked={replace} disabled={disabled}
+      <label className="kdg-choice"><Checkbox checked={replace} disabled={disabled}
         onChange={event => setReplace(event.currentTarget.checked)} />Replace this commit</label>
     </>}
     {fingerprint && <>
       <div>SSH fingerprint <code className="kd-selectable">{fingerprint}</code></div>
-      <label className="kdg-choice"><input type="checkbox" checked={sign} disabled={disabled}
+      <label className="kdg-choice"><Checkbox checked={sign} disabled={disabled}
         onChange={event => setSign(event.currentTarget.checked)} />Sign with this key</label>
     </>}
     <div className="kdg-actions">
@@ -77,11 +77,11 @@ export function CommitOptions(props: Props) {
   return <>
     <div className="kdg-options-row">
       {snapshot.head.kind !== "unborn" && <label className="kdg-choice">
-        <input type="checkbox" checked={amend} disabled={disabled}
+        <Checkbox checked={amend} disabled={disabled}
           onChange={event => session.setCommitOptions({ amend: event.currentTarget.checked, sign })} />Amend last commit
       </label>}
       <label className="kdg-choice">
-        <input type="checkbox" checked={sign} disabled={disabled}
+        <Checkbox checked={sign} disabled={disabled}
           onChange={event => session.setCommitOptions({ amend, sign: event.currentTarget.checked })} />Sign with SSH
       </label>
     </div>
