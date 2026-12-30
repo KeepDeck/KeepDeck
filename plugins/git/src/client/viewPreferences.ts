@@ -30,17 +30,24 @@ export function withBranchBase(previous: ViewPreferences["branchBases"] | undefi
   return bases;
 }
 
+function rawName(value: unknown): value is { bytes: number[] } {
+  if (!isJsonRecord(value) || !Array.isArray(value.bytes)) return false;
+  const bytes: unknown[] = value.bytes;
+  return bytes.length > 0 && bytes.length <= 4096 &&
+    bytes.every(byte => typeof byte === "number" && Number.isInteger(byte) && byte >= 0 && byte <= 255);
+}
+
 function readBases(value: unknown) {
   const bases = new Map<string, GitName | null>();
   if (!Array.isArray(value)) return bases;
-  for (const pair of value.slice(-maxBases)) {
+  const entries: unknown[] = value;
+  for (const pair of entries.slice(-maxBases)) {
     if (!Array.isArray(pair) || pair.length !== 2) continue;
-    const [key, name] = pair;
+    const [key, name]: unknown[] = pair;
     if (typeof key !== "string" || key.length > 16384) continue;
     if (name === null || (typeof name === "string" && name.length <= 4096 && /^refs\/(heads|remotes)\//.test(name))) {
       bases.set(key, name);
-    } else if (isJsonRecord(name) && Array.isArray(name.bytes) && name.bytes.length <= 4096 &&
-      name.bytes.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255)) {
+    } else if (rawName(name)) {
       bases.set(key, { bytes: name.bytes });
     }
   }
