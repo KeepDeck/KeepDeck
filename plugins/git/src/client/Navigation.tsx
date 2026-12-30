@@ -62,15 +62,15 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
   const canAdd = !!addBranch;
   const canTag = !!addTag;
   const showRemotes = !!remotes;
-  const expanded = remotes && !folded.has("remotes");
   // A folded group still needs its address matches to render the filtered heading.
-  const needRemotes = !!expanded || !!filter.trim();
+  const needRemotes = showRemotes && (!folded.has("remotes") || !!filter.trim());
   const remoteVisible = remotes?.visible;
   useLayoutEffect(() => {
     remoteVisible?.(needRemotes);
     return () => remoteVisible?.(false);
   }, [remoteVisible, needRemotes]);
   const list = needRemotes ? remotes?.list : undefined;
+  const incomplete = needRemotes && !list?.ok;
   const showTrees = !!worktrees && !folded.has("directories");
   const visible = worktrees?.visible;
   useLayoutEffect(() => {
@@ -195,8 +195,8 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
       {showTrees && trees && !trees.ok && <p className="kdg-nav-empty" role="status">
         Couldn’t read worktrees. Refresh to retry.
       </p>}
-      {expanded && (!list || !list.ok) && <p className="kdg-nav-empty" role="status">
-        {list ? "Couldn’t read remotes. Refresh to retry." : "Reading remotes…"}
+      {incomplete && <p className="kdg-nav-empty" role="status">
+        {list ? "Couldn’t read remotes. Choose Refresh Git to retry." : "Reading remotes…"}
       </p>}
       {rows.length ? (
         // A filter mounts a fresh list. Within it only a manual toggle
@@ -239,7 +239,7 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
               {row.detail && <span className="kdg-nav-detail">{row.detail}</span>}
             </button>
           )} />
-      ) : <p className="kdg-nav-empty" role="status">No matches</p>}
+      ) : !incomplete && <p className="kdg-nav-empty" role="status">No matches</p>}
     </nav>
   );
 }

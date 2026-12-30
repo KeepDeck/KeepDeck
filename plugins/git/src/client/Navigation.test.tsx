@@ -1542,6 +1542,27 @@ it("keeps Remotes available when folding an address match without tracking refs"
   expect(remotes).toHaveBeenCalledOnce();
 });
 
+it("retries a failed address search in folded Remotes without clearing the filter", async () => {
+  const { remotes } = await client([], [origin]);
+  const input = filter("example.test");
+  const heading = () => present([...host.querySelectorAll<HTMLButtonElement>(".kdg-nav-group")]
+    .find(button => button.textContent?.includes("Remotes")), "remotes heading");
+  act(() => heading().click());
+  const refresh = () => act(async () => present(host.querySelector<HTMLButtonElement>('[title="Refresh Git"]'), "refresh").click());
+  remotes.mockResolvedValueOnce({ ok: false, error: "unavailable" });
+  await refresh();
+  const nav = present(host.querySelector(".kdg-navigation"), "navigation");
+  expect(nav.textContent).toContain("Couldn’t read remotes. Choose Refresh Git to retry.");
+  expect(nav.textContent).not.toContain("No matches");
+  expect(input.value).toBe("example.test");
+  await refresh();
+  expect(nav.textContent).not.toContain("Couldn’t read remotes");
+  expect(heading().getAttribute("aria-expanded")).toBe("false");
+  expect(input.value).toBe("example.test");
+  act(() => heading().click());
+  expect(host.querySelector('.kdg-nav-item[aria-label="origin"]')?.getAttribute("title")).toContain(origin.url);
+});
+
 it("demands fresh settings only when expanded and ignores a late settings read", async () => {
   const { remotes, menu, planRemote, startPlan } = await client([], [origin, { name: "hidden", url: null, push: null }]);
   const group = present([...host.querySelectorAll<HTMLButtonElement>(".kdg-nav-group")]
