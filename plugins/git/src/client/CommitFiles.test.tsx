@@ -8,7 +8,7 @@ import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtual
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { CommitFiles } from "./CommitFiles";
+import { CommitFiles, RangeFiles } from "./CommitFiles";
 import { gitView } from "./view";
 import type { FileSource, OpenFile } from "./filePreview";
 import type { Steps } from "./FileSteps";
@@ -69,8 +69,66 @@ function fixture() {
     root.render(<CommitFiles git={git} scope="scope" version="refs" row={row} invalidate={invalidate} open={open}
       navigation={current && { source: current, close, steps }} />);
   });
-  return { git, show, changes, invalidate, open, close, steps };
+  const compare = (left: string, right: string, current?: FileSource) => act(async () => {
+    root.render(<RangeFiles git={git} scope="scope" version="refs" choice={{ kind: "direct", left, right }}
+      invalidate={invalidate} open={open} navigation={current && { source: current, close, steps }} />);
+  });
+  return { git, show, compare, changes, invalidate, open, close, steps };
 }
+
+it("opens and steps through a direct range without a history row or a parent bookmark", async () => {
+  const { git, compare, changes, open, steps } = fixture();
+  const range = { commit, parent: parents[0] };
+  vi.mocked(git.range).mockResolvedValueOnce(page(range, [added(0)], "more", "release"))
+    .mockResolvedValueOnce(page(range, [added(1)], null, "release"));
+  await compare(parents[0], commit);
+  expect(host.textContent).not.toContain("Parent");
+  await click("Added, file-0");
+  const first: FileSource = { kind: "commit", scope: "scope", version: "refs", oid: commit,
+    selection: "release", index: 0, path: "file-0" };
+  expect(open.mock.calls[0][0]).toStrictEqual(first);
+  await compare(parents[0], commit, first);
+  expect(host.querySelector('[aria-current="true"]')?.getAttribute("data-change-index")).toBe("0");
+  act(() => steps.current?.next?.());
+  const second = { ...first, index: 1, path: "file-1" };
+  expect(open).toHaveBeenLastCalledWith(second);
+  await compare(parents[0], commit, second);
+  act(() => step("Previous").click());
+  expect(open).toHaveBeenLastCalledWith(first);
+  expect(changes).not.toHaveBeenCalled();
+  expect(git.range).toHaveBeenCalledTimes(2);
+  expect(git.range).toHaveBeenLastCalledWith("scope", "refs", { kind: "direct", left: parents[0], right: commit }, "more");
+});
+
+it("retires a late range when either endpoint changes and exports only the new selection", async () => {
+  const { git, compare, invalidate } = fixture();
+  let finish!: (value: GitResult<GitCommitPage>) => void;
+  vi.mocked(git.range).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce(page({ parent: parents[1], commit }, [added(0)], null, "new"))
+    .mockResolvedValueOnce(page({ parent: parents[1], commit: parents[1] }, [], null, "empty"));
+  vi.mocked(git.exportPatch).mockResolvedValue({ ok: true, value: "saved" });
+  await compare(parents[0], commit);
+  await compare(parents[1], commit);
+  await act(async () => finish({ ok: false, error: "revoked" }));
+  expect(invalidate).not.toHaveBeenCalled();
+  await click("Export patch…");
+  expect(git.exportPatch).toHaveBeenCalledExactlyOnceWith("scope", "refs", "new", expect.any(MouseEvent));
+  await compare(parents[1], parents[1]);
+  expect(host.textContent).toContain("No file changes");
+  expect(host.querySelector(".kdg-change, [data-git-export]")).toBeNull();
+  expect(host.textContent).not.toContain("Patch saved.");
+});
+
+it("rejects a stale base even when the target matches and retries the requested range", async () => {
+  const { git, compare } = fixture();
+  vi.mocked(git.range).mockResolvedValueOnce(page({ parent: parents[1], commit }, [added(0)]))
+    .mockResolvedValueOnce(page({ parent: parents[0], commit }, [added(0)], null, "retried"));
+  await compare(parents[0], commit);
+  expect(host.querySelector(".kdg-change, [data-git-export]")).toBeNull();
+  expect(host.textContent).toContain("File list expired.");
+  await click("Retry");
+  expect(host.querySelector("[data-git-export]")?.getAttribute("data-git-export")).toBe("retried");
+});
 
 it("steps across a loading page once and back through the same file selection", async () => {
   const { changes, show, open, steps } = fixture();

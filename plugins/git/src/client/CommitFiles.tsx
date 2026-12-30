@@ -11,20 +11,23 @@ import type { CommitLocation, OpenFile } from "./filePreview";
 import type { Session } from "./session";
 import type { RevisionFile } from "./RevisionBrowser";
 
-interface Props {
+interface SharedProps {
   git: GitOperations;
   session?: Session;
-  resume?: CommitLocation;
-  dismissResume?(): void;
   scope: string;
   version: string;
-  row: GitGraphRow;
-  choice?: GitRangeChoice;
   invalidate: Session["invalidate"];
   open: OpenFile;
+  navigation?: FileNavigation;
+}
+
+interface Props extends SharedProps {
+  row: GitGraphRow;
+  choice?: GitRangeChoice;
+  resume?: CommitLocation;
+  dismissResume?(): void;
   browser?: { parent: string | null };
   browse?(parent: string | null, file?: RevisionFile): void;
-  navigation?: FileNavigation;
 }
 
 interface Files {
@@ -52,10 +55,23 @@ function pathOf({ kind, before, after }: GitCommitChange) {
 const keyOf = (change: GitCommitChange) => String(change.index);
 const pathsOf = (change: GitCommitChange) => JSON.stringify([change.before?.path, change.after?.path]);
 
-function FileList({ git, session, scope, version, row: { oid, parents }, choice, parent, invalidate, open, browse, browser, navigation, retry, resume, dismissResume }: Props & {
-  parent: string | null;
-  retry(): void;
-}) {
+type ListProps = Omit<Props, "row"> & { oid: string; parent?: string | null; merge?: boolean };
+
+function SelectionFiles(props: ListProps) {
+  const [attempt, setAttempt] = useState(0);
+  const { scope, version, oid, parent, choice, navigation } = props;
+  const key = JSON.stringify([scope, version, oid, parent, choice, attempt]);
+  return <FileList {...props} key={key} retry={() => {
+    navigation?.close();
+    setAttempt(n => n + 1);
+  }} />;
+}
+
+function FileList({ git, session, scope, version, oid, merge, choice: initialChoice, parent = null, invalidate,
+  open, browse, browser, navigation, retry, resume, dismissResume }: ListProps & { retry(): void }) {
+  // The key changes with the endpoints. Re-rendering an equivalent choice
+  // must not replace the host's selection while a file is open.
+  const [choice] = useState(initialChoice);
   const [table] = useState(createRows<GitCommitChange>);
   const [cursor, setCursor] = useState<{ next: string; selection: string }>();
   const [files, setFiles] = useState<Files>({ rows: emptyRows(), loading: true });
@@ -94,6 +110,7 @@ function FileList({ git, session, scope, version, row: { oid, parents }, choice,
       const { selection, changes, next } = result.value;
       if (result.value.scope !== scope || result.value.version !== version ||
           (!choice && (result.value.range.commit !== oid || result.value.range.parent !== parent)) ||
+          (choice?.kind === "direct" && (result.value.range.commit !== choice.right || result.value.range.parent !== choice.left)) ||
           (cursor && selection !== cursor.selection)) {
         setFiles(previous => ({ ...previous, loading: false, failure: "stale" }));
         return;
@@ -120,7 +137,7 @@ function FileList({ git, session, scope, version, row: { oid, parents }, choice,
     restoring.current = undefined;
     const side = change.after ?? change.before;
     if (side && files.selection) open({ kind: "commit", scope, version, oid, selection: files.selection,
-      location: choice ? undefined : { oid, parent, key: pathsOf(change) },
+      ...(!choice && { location: { oid, parent, key: pathsOf(change) } }),
       index: change.index, path: gitName(side.path) });
   }
 
@@ -154,7 +171,7 @@ function FileList({ git, session, scope, version, row: { oid, parents }, choice,
   const previous = selected && files.rows.at(selected.index - 1);
   const change = selected && files.rows.at(selected.index);
   const file = change?.after ? { path: change.after.path }
-    : change?.before && parent ? { path: change.before.path, before: parent, mergeDeletion: parents.length > 1 } : undefined;
+    : change?.before && parent ? { path: change.before.path, before: parent, mergeDeletion: merge } : undefined;
   const next = selected && files.rows.at(selected.index + 1);
   function advance() {
     if (next) show(next);
@@ -166,7 +183,7 @@ function FileList({ git, session, scope, version, row: { oid, parents }, choice,
 
   const base = choice?.kind === "mergeBase" && files.base
     ? <span title={files.base}>Common base · {files.base.slice(0, 10)}</span>
-    : !choice && parents.length <= 1 && (parent
+    : !choice && !merge && (parent
       ? <span title={parent}>Parent · {parent.slice(0, 10)}</span> : <span>No visible parent</span>);
   const browseFiles = !choice && browse;
   const patch = !navigation && files.rows.length && !files.failure ? files.selection : undefined;
@@ -210,14 +227,16 @@ function FileList({ git, session, scope, version, row: { oid, parents }, choice,
   );
 }
 
+export function RangeFiles(props: SharedProps & { choice: Extract<GitRangeChoice, { kind: "direct" }> }) {
+  return <SelectionFiles {...props} oid={props.choice.right} />;
+}
+
 // The panel keys this component by scope, graph version and commit. A WIP
 // refresh keeps the chosen parent, while a new range starts at the top.
-export function CommitFiles(props: Props) {
-  const { parents } = props.row;
-  const saved = props.resume?.oid === props.row.oid && !props.choice ? props.resume.parent : undefined;
+export function CommitFiles({ row: { oid, parents }, ...props }: Props) {
+  const saved = props.resume?.oid === oid && !props.choice ? props.resume.parent : undefined;
   const [parent, setParent] = useState<string | null>(props.browser?.parent ??
     (saved && parents.includes(saved) ? saved : parents[0] ?? null));
-  const [attempt, setAttempt] = useState(0);
   return (
     <>
       {!props.choice && parents.length > 1 && <div className="kdg-toolbar">
@@ -230,10 +249,7 @@ export function CommitFiles(props: Props) {
             setParent(value);
           }} />
       </div>}
-      <FileList {...props} key={parent + ":" + attempt} parent={parent} retry={() => {
-        props.navigation?.close();
-        setAttempt(n => n + 1);
-      }} />
+      <SelectionFiles {...props} oid={oid} parent={parent} merge={parents.length > 1} />
     </>
   );
 }
