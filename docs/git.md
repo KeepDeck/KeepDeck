@@ -8,7 +8,7 @@
 
 Reading local history and committing stay local. **Push** sends commits to a Git server. **Publish selected** shares review comments inside KeepDeck.
 
-[Find a commit](#find-and-compare-commits) · [Branch history](#read-branch-history) · [Compare tags](#compare-tags) · [Stage and commit](#stage-and-commit) · [Restore discarded changes](#discard-and-restore-files) · [Keyboard shortcuts](#keyboard-reference-for-macos)
+[Find a commit](#find-and-compare-commits) · [Branch history](#read-branch-history) · [Compare tags](#compare-tags) · [Stage and commit](#stage-and-commit) · [Restore discarded changes](#discard-and-restore-files) · [Fetch, pull and push](#fetch-pull-and-push) · [Keyboard shortcuts](#keyboard-reference-for-macos)
 
 ## Choose a directory or change branches
 
@@ -121,13 +121,39 @@ Later edits can block automatic recovery. To inspect the saved files separately,
 
 ## Fetch, pull and push
 
-Check **Server address** before connecting. Fetch and push addresses can differ. HTTPS offers **Anonymous** or **System credentials**, which can send saved credentials to that address. SSH uses your agent and requires a trusted host key.
+Click the **name** of an action to run it. Click its **arrow** to change options or review the operation first. The menu opens below the buttons. Press Esc to close it. Check **Activity** at the bottom for the result.
 
-| Action | Steps |
+| Button | What changes |
 | --- | --- |
-| **Fetch** | Choose a remote, **Review destination**, then **Download for review**. Check the tracking branches before **Apply fetch**. **Review prune** lets you remove stale local tracking references. |
-| **Pull** | Set an upstream if prompted. Download and apply tracking changes, or choose **Continue** if unchanged. Choose **Fast-forward only**, **Merge** or **Rebase**, then **Compare before pull**. Review the result before updating your branch. |
-| **Push** | Check the remote and branch name. Choose **Inspect destination**, compare **Current** with **Requested**, review outgoing commits and confirm **Push**. If the outcome is uncertain, use **Check push** before retrying. |
+| **Fetch** | Downloads commits and updates your local view of the remote branches, such as `origin/topic`. Your current branch, staged changes and files stay where they are. |
+| **Pull** | Fetches from the current branch’s upstream and brings those commits into your branch and files. You can click **Pull** directly, even if you just ran **Fetch**. |
+| **Push** | Sends commits on the current branch to its matching branch on the server. Uncommitted edits stay local. **Fetch** refreshes the ↑ and ↓ counts after a push. |
+
+### Choose how to pull
+
+The button shows the current strategy. Open the **Pull** arrow to change it. KeepDeck remembers the choice for this working directory. Selecting a strategy does nothing to your files until you click **Pull**.
+
+- **Fast-forward only** (the default, **FF only**) moves your branch forward if it has no separate commits. If the histories diverge, your branch stays in place.
+- **Merge** fast-forwards when possible and creates a merge commit when the histories diverge.
+- **Rebase** replays local commits on top of the upstream. This can change commit IDs. Check for rewritten upstream history before using it on a shared branch.
+
+If **Activity** says the fetch succeeded but integration stopped, the downloaded commits remain available. Look at the reason before retrying. For diverged histories, choose a strategy and click **Pull** again. For local edits, commit or stash them first. KeepDeck can refuse to update files when Git has external filters such as Git LFS configured. Use Git in a terminal in that case.
+
+### Choose a server or access method
+
+If KeepDeck needs a choice, the button opens its menu. Use **Set upstream** under **Pull** to connect a local branch to a remote branch. Check the destination before **Publish branch**, which can create a branch on the server. If the branch name or push address differs, choose the destination explicitly.
+
+Open **Connection…** to see the address and available access methods. HTTPS starts with **Anonymous**. **System credentials** can send your saved credentials to the displayed address. SSH uses your agent and requires a trusted host key. Use the action beside a method once, or choose **Remember access** and then click the main button. KeepDeck remembers your choice separately for downloading and pushing. It saves no passwords or keys.
+
+Use **Remember source and access** under **Fetch** to choose a default remote. **Pull** still follows the current branch’s upstream. With multiple configured sources, **Fetch all remotes** runs through the listed servers in order. If one fails, earlier updates stay applied.
+
+### Review before applying
+
+These are optional actions under the arrows.
+
+- **Review fetch** lets you inspect tracking changes before **Apply fetch**. Choose **Review prune** to include stale local tracking references.
+- **Review pull** lets you inspect the download, then **Compare before pull** to see how the histories relate.
+- **Review outgoing commits** lets you check the branch name and compare **Current** with **Requested** before confirming **Push**. If a push result is uncertain, use **Check push** before retrying.
 
 For diverged branches, integrate remote work first unless you intend to replace it. **Review force push** requires a known remote tip and a complete list of commits the branch would lose. The outgoing preview can be shorter than the total. Read the loss list, choose **Recheck for force push**, then verify the expected SHA. **Force push with lease** refuses an unexpected tip. It can still remove the listed commits from the branch. KeepDeck offers no unconditional force push or forced tag replacement.
 
