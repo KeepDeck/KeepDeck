@@ -13,6 +13,7 @@ import type { RevisionFile } from "./RevisionBrowser";
 
 interface Props {
   git: GitOperations;
+  session?: Session;
   scope: string;
   version: string;
   row: GitGraphRow;
@@ -48,7 +49,7 @@ function pathOf({ kind, before, after }: GitCommitChange) {
 // The index is the host's immutable file ID within this comparison.
 const keyOf = (change: GitCommitChange) => String(change.index);
 
-function FileList({ git, scope, version, row: { oid, parents }, choice, parent, invalidate, open, browse, browser, navigation, retry }: Props & {
+function FileList({ git, session, scope, version, row: { oid, parents }, choice, parent, invalidate, open, browse, browser, navigation, retry }: Props & {
   parent: string | null;
   retry(): void;
 }) {
@@ -65,12 +66,20 @@ function FileList({ git, scope, version, row: { oid, parents }, choice, parent, 
 
   useEffect(() => {
     let current = true;
+    // The inspector can still be painted, inert, while history validates
+    // the selected commit. Never follow its old cursor or act on a late page.
+    const live = () => {
+      if (!session) return true;
+      const { snapshot } = session.getSnapshot();
+      return snapshot?.scope === scope && snapshot.repository?.graphVersion === version;
+    };
+    if (!live()) return;
     const range = { commit: oid, parent };
     const request = choice ? git.range(scope, version, choice, cursor?.next) : cursor === undefined
       ? git.changes(scope, version, range)
       : git.changes(scope, version, range, cursor.next);
     void request.catch(() => ({ ok: false, error: "unavailable" } as const)).then(result => {
-      if (!current) return;
+      if (!current || !live()) return;
       if (!result.ok) {
         const failure = result.error;
         setFiles(previous => ({ ...previous, loading: false, failure }));
@@ -86,7 +95,7 @@ function FileList({ git, scope, version, row: { oid, parents }, choice, parent, 
         rows: table.append(changes), loading: false, next: next ?? undefined });
     });
     return () => { current = false; };
-  }, [git, scope, version, oid, choice, parent, cursor, table, invalidate]);
+  }, [git, session, scope, version, oid, choice, parent, cursor, table, invalidate]);
 
   function more() {
     if (files.next === undefined || files.selection === undefined) return;

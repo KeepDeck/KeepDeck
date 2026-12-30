@@ -117,7 +117,8 @@ function Panel({ session, graph, git, preview, clipboard }: {
   const file = useSyncExternalStore(preview.subscribe, preview.getSnapshot);
   const closeDiff = useRef<HTMLButtonElement>(null);
   const previous = useRef<FileSource | null>(null);
-  const { selected } = useSyncExternalStore(graph.history.subscribe, graph.history.getSnapshot);
+  const { selected, replacing, selectedOid } = useSyncExternalStore(graph.history.subscribe, graph.history.getSnapshot);
+  const holdingDetails = !!replacing && !!selectedOid && !selected;
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const { facts, snapshot, scope, failure, loading, watchLost, teamId } = state;
   // A rename above the watched root can escape the native watcher. Listen
@@ -393,7 +394,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
     // A rewritten tip may no longer be reachable. Use only a row already
     // delivered for this graph, never a cached preview or an arbitrary OID.
     const history = graph.history.getSnapshot();
-    if (history.preview) return;
+    if (history.preview || history.replacing) return;
     const index = history.rows.locate(oid);
     const row = index === undefined ? undefined : history.rows.at(index);
     if (row?.oid === oid) return () => {
@@ -701,7 +702,9 @@ function Panel({ session, graph, git, preview, clipboard }: {
                 )}
               </div>
             )}
-            <div className="kdg-inspector">
+            <div className="kdg-inspector" inert={holdingDetails}
+              onClickCapture={holdingDetails ? block : undefined} onKeyDownCapture={holdingDetails ? block : undefined}>
+              <Hold paused={holdingDetails}>
               {repo && selected ? (
                 <section className="kdg-detail" aria-label="Commit details">
                   {browser?.visiting && <div className="kdg-toolbar">
@@ -720,6 +723,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
                   </header>}
                   <CommitFiles key={JSON.stringify([snapshot.scope, repo.graphVersion, selected.oid, choice && comparison?.attempt])} choice={choice}
                     git={git} scope={snapshot.scope} version={repo.graphVersion} row={selected} invalidate={session.invalidate}
+                    session={session}
                     browser={browser && !browser.visiting ? browser : undefined}
                     open={source => {
                       if (!browser?.visiting) setRevision(undefined);
@@ -784,6 +788,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
                   )}
                 </>
               )}
+              </Hold>
             </div>
           </div>
         ) : state.setup ? (
