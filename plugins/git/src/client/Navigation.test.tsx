@@ -1969,6 +1969,30 @@ const linked: GitWorktree = {
   main: false, bare: false, prunable: false, locked: false,
 };
 
+it("keeps a focused working directory across new tips but opens only its latest registration", async () => {
+  const { worktrees, changed, openWorktree } = await client([], [], [linked]);
+  const row = item("team");
+  const detail = present(row.querySelector(".kdg-nav-detail"), "branch name");
+  act(() => row.click());
+  const next = { ...linked, head: "e".repeat(40), id: "after-commit" };
+  worktrees.mockResolvedValueOnce({ ok: true, value: [next] });
+  await act(async () => changed());
+  expect(item("team")).toBe(row);
+  expect(document.activeElement).toBe(row);
+  expect(row.getAttribute("aria-pressed")).toBe("true");
+  expect(row.querySelector(".kdg-nav-detail")).toBe(detail);
+  expect(detail.textContent).toBe("topic");
+  worktrees.mockResolvedValueOnce({ ok: true, value: [{ ...next, branch: null, id: "detached" }] });
+  await act(async () => changed());
+  expect(item("team")).toBe(row);
+  expect(detail.textContent).toBe("Detached · eeeeeeeee");
+  await doubleClick("team");
+  const open = present(host.querySelector<HTMLButtonElement>('[data-git-open="detached"]'), "open workspace");
+  const click = new MouseEvent("click", { bubbles: true });
+  await act(async () => { open.dispatchEvent(click); });
+  expect(openWorktree).toHaveBeenCalledExactlyOnceWith("scope", "detached", click);
+});
+
 it("joins directories by exact path and opens a separate worktree only through its native button", async () => {
   const { worktrees, openWorktree, discover } = await client([], [], [
     { ...linked, id: "main", path: "/root", main: true },

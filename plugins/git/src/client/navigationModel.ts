@@ -137,8 +137,11 @@ export function directories(workspace: WorkspaceSnapshot, teamId?: string, trees
   }
   for (const tree of trees) {
     if (assigned.has(tree.path)) continue;
+    // The host's action ID changes with HEAD. Keep the visual row by path,
+    // with separate keys for any other registrations at the same path.
+    const key = byPath.get(tree.path) === tree ? "worktree/" + tree.path : "registration/" + tree.id;
     entries.push({
-      key: "worktree/" + tree.id, group: "directories", current: false,
+      key, group: "directories", current: false,
       label: gitName(tree.path.slice(tree.path.lastIndexOf("/") + 1) || tree.path),
       title: gitName(tree.path), detail: detail(tree), item: { standalone: true, worktree: tree },
     });
