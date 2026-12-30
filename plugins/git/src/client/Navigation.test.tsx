@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Navigation } from "./Navigation";
 import { operationOptions } from "./resolutionOptions";
 import { referenceIndex } from "./navigationModel";
+import { readGroupHeights, type GroupHeights } from "./groupHeights";
 import { gitView } from "./view";
 import { NavigationForm } from "./NavigationForm";
 import { IntegrationPreview } from "./IntegrationPreview";
@@ -167,7 +168,7 @@ it("animates only manual folds and reverses a fast keyboard and mouse toggle in 
     show(snapshot([ref("refs/heads/removed"), ...refs]));
     show(snapshot(refs));
     expect(box()).toBeNull();
-    const list = present(host.querySelector(".kdg-nav-list"), "navigation list");
+    const list = present(host.querySelector('[data-nav-area="remoteBranches"] .kdg-nav-list'), "remote list");
     act(() => {
       list.scrollTop = 52;
       list.dispatchEvent(new Event("scroll"));
@@ -195,6 +196,67 @@ it("animates only manual folds and reverses a fast keyboard and mouse toggle in 
   }
 });
 
+it("resizes two visible lists across a folded heading without committing intermediate or cancelled sizes", () => {
+  const refs = Array.from({ length: 1000 }, (_, i) => ref("refs/heads/feature-" + i));
+  const trees = Array.from({ length: 10 }, (_, i) => ({ ...linked, id: "tree-" + i, path: "/copy/" + i }));
+  const { groups } = referenceIndex(snapshot([...refs, ref("refs/remotes/origin/one"), ref("refs/tags/release")]));
+  const save = vi.fn<(heights: GroupHeights) => void>();
+  const render = (heights: GroupHeights) => act(() => root.render(
+    <Navigation workspace={workspace} referenceGroups={groups} initialFolded={new Set(["remoteBranches"])}
+      worktrees={{ list: { ok: true, value: trees }, visible: vi.fn(), open: vi.fn() }}
+      onTarget={vi.fn()} onReference={vi.fn()} onMenu={vi.fn()} onFold={vi.fn()}
+      groupHeights={heights} onGroupHeights={save} />,
+  ));
+  render({});
+  const divider = present(host.querySelector<HTMLElement>('[role="separator"][aria-label="Resize Local branches and Tags"]'), "divider");
+  const area = (group: string) => present(host.querySelector<HTMLElement>('[data-nav-area="' + group + '"]'), group);
+  const branches = area("branches");
+  const tags = area("tags");
+  const other = area("directories");
+  const initial = branches.style.flexGrow;
+  const fixed = other.style.flexGrow;
+  expect(host.querySelectorAll(".kdg-nav-item").length).toBeLessThan(100);
+  expect(Number.parseFloat(area("remoteBranches").style.flexBasis)).toBe(0);
+  // happy-dom has no pointer capture or flex layout.
+  for (const pane of [branches, tags]) {
+    vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 156));
+  }
+  const capture = vi.fn();
+  Object.assign(divider, { setPointerCapture: capture, hasPointerCapture: () => true, releasePointerCapture: vi.fn() });
+  function pointer(type: string, clientY: number) {
+    act(() => { divider.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 7, button: 0, clientY })); });
+  }
+  pointer("pointerdown", 120);
+  pointer("pointermove", 68);
+  expect(capture).toHaveBeenCalledWith(7);
+  expect(Number(branches.style.flexGrow)).toBeLessThan(Number(initial));
+  expect(other.style.flexGrow).toBe(fixed);
+  expect(branches.hasAttribute("inert")).toBe(true);
+  key(divider, "Escape");
+  expect(branches.style.flexGrow).toBe(initial);
+  pointer("pointerdown", 120);
+  pointer("pointermove", 68);
+  pointer("lostpointercapture", 68);
+  expect(branches.style.flexGrow).toBe(initial);
+  pointer("pointerdown", 120);
+  pointer("pointermove", 94);
+  pointer("pointermove", 68);
+  expect(save).not.toHaveBeenCalled();
+  pointer("pointerup", 68);
+  expect(save).toHaveBeenCalledOnce();
+  const stored = readGroupHeights({ ...save.mock.calls[0][0], directories: -1, remotes: Infinity, unknown: 1 });
+  expect(stored).toEqual(save.mock.calls[0][0]);
+  render(stored);
+  expect(Number(branches.style.flexGrow)).toBeLessThan(Number(initial));
+  key(divider, "ArrowDown");
+  expect(save.mock.calls[1][0].branches).toBeGreaterThan(present(stored.branches, "saved weight"));
+  act(() => { divider.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+  expect(save).toHaveBeenLastCalledWith({});
+  filter("feature-99");
+  expect(host.querySelector('[role="separator"]')).toBeNull();
+  expect(save).toHaveBeenCalledTimes(3);
+});
+
 it("collapses without motion when reduced motion is requested", () => {
   const media = window.matchMedia("(prefers-reduced-motion: reduce)");
   Object.defineProperty(media, "matches", { value: true });
@@ -214,7 +276,7 @@ it("moves focus beyond the rendered window and finds refs inside a folded group"
   const refs = Array.from({ length: 2000 }, (_, i) => ref("refs/heads/feature-" + i));
   const { onReference } = show(snapshot(refs));
   // happy-dom does not dispatch scroll after the list moves scrollTop.
-  const list = present(host.querySelector(".kdg-nav-list"), "navigation list");
+  const list = present(host.querySelector('[data-nav-area="branches"] .kdg-nav-list'), "branch list");
   expect(host.querySelectorAll(".kdg-nav-item").length).toBeLessThan(100);
   key(item("Project"), "End");
   act(() => { list.dispatchEvent(new Event("scroll")); });
@@ -1749,10 +1811,10 @@ it("retries a failed address search in folded Remotes without clearing the filte
 });
 
 it("keeps sidebar rows in place during refresh without using old worktrees or remote settings", async () => {
-  const others = Array.from({ length: 12 }, (_, i) => ({ ...origin, name: "extra-" + i }));
+  const others = Array.from({ length: 20 }, (_, i) => ({ ...origin, name: "extra-" + i }));
   const { remotes, worktrees, changed, menu, openWorktree, planBranch } = await client([ref("refs/heads/next")],
     [origin, ...others], [linked, { ...linked, id: "assigned", path: "/team" }]);
-  const list = present(host.querySelector(".kdg-nav-list"), "navigation list");
+  const list = present(host.querySelector('[data-nav-area="remotes"] .kdg-nav-list'), "remote settings list");
   act(() => {
     list.scrollTop = 52;
     list.dispatchEvent(new Event("scroll"));

@@ -10,6 +10,7 @@ const sections = [
   ["remotes", "Remotes"], ["tags", "Tags"],
 ] as const;
 export type Group = typeof sections[number][0];
+export const groupKeys = sections.map(([group]) => group);
 
 export interface Entry {
   key: string;
@@ -21,12 +22,14 @@ export interface Entry {
   item: NavigationItem;
 }
 
-interface Heading {
+export interface Heading {
   key: Group;
   group: Group;
   label: string;
   count: number;
   expanded: boolean;
+  offset: number;
+  entries: Entry[];
 }
 
 export type NavigationRow = Entry | Heading;
@@ -162,6 +165,7 @@ export function remoteEntry(remote: GitRemote): Entry {
 export function navigationRows(entries: Record<Group, Entry[]>, filter: string, folded: ReadonlySet<Group>,
   addBranch = false, showRemotes = false, addTag = false) {
   const rows: NavigationRow[] = [];
+  const headings: Heading[] = [];
   const query = filter.trim().toLowerCase();
   for (const [group, label] of sections) {
     const matches = query ? entries[group].filter(entry =>
@@ -170,8 +174,10 @@ export function navigationRows(entries: Record<Group, Entry[]>, filter: string, 
     const keep = (group === "branches" && addBranch) || (group === "remotes" && showRemotes) || (group === "tags" && addTag);
     if (!matches.length && (query || !keep)) continue;
     const expanded = !folded.has(group);
-    rows.push({ key: group, group, label, expanded, count: matches.length });
+    const heading = { key: group, group, label, expanded, count: matches.length, offset: rows.length, entries: expanded ? matches : [] };
+    headings.push(heading);
+    rows.push(heading);
     if (expanded) for (const entry of matches) rows.push(entry);
   }
-  return rows;
+  return { rows, headings };
 }
