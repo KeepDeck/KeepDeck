@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "
 import type { GitReference, GitRemote, GitResult, GitWorktree, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import { CheckIcon, DisclosureChevron, GitBranchIcon, noAutoCorrect, PlusIcon } from "@keepdeck/ui-kit";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
+import { branchCheckout, type BranchTarget } from "./objectMenu";
 import {
   canOpenWorktree, directories, navigationRows, remoteEntry, type Entry, type Group, type NavigationItem, type NavigationRow, type ReferenceGroups,
 } from "./navigationModel";
@@ -21,6 +22,7 @@ interface Props {
   onFold(folded: ReadonlySet<Group>): void;
   onTarget(teamId?: string): void;
   onReference(ref: GitReference): void;
+  onCheckout?(target: BranchTarget): void;
   onMenu(point: { x: number; y: number }, item: NavigationItem): void;
   addBranch?: AddControl;
   addRemote?: AddControl;
@@ -51,7 +53,7 @@ function Add({ control, type }: { control: AddControl; type: "branch" | "remote"
     aria-expanded={control.expanded} disabled={control.disabled} onClick={control.toggle}><PlusIcon /></button>;
 }
 
-export function Navigation({ workspace, teamId, referenceGroups, initialFolded, onFold, onTarget, onReference, onMenu,
+export function Navigation({ workspace, teamId, referenceGroups, initialFolded, onFold, onTarget, onReference, onCheckout, onMenu,
   addBranch, addRemote, addWorktree, addTag, remotes, worktrees, covered, dismissForm }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [filter, setFilter] = useState("");
@@ -83,7 +85,7 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
   const trees = showTrees ? worktrees?.list : undefined;
   const rows = useMemo(() => navigationRows({
     directories: directories(workspace, teamId, trees?.ok ? trees.value : undefined), ...referenceGroups,
-    remotes: list?.ok ? [...list.value.map(remoteEntry), ...referenceGroups.remotes] : referenceGroups.remotes,
+    remotes: list?.ok ? list.value.map(remoteEntry) : [],
   }, filter, folded, canAdd, showRemotes, canTag), [workspace, teamId, referenceGroups, filter, folded, canAdd, showRemotes, canTag, list, trees]);
 
   function search(text: string) {
@@ -100,10 +102,12 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
     if (!filter) onFold(next);
   }
 
-  function activate({ item, key }: Entry) {
+  function activate({ item, key, current }: Entry, doubleClick = false) {
     setSelected(key);
     if ("oid" in item) {
-      if (item.commit) onReference(item);
+      const checkout = doubleClick && onCheckout && branchCheckout(item, referenceGroups.tracking, current);
+      if (checkout && !checkout.active) onCheckout?.(checkout.target);
+      else if (item.commit) onReference(item);
     } else if ("remote" in item) {
       if (item.remote.url !== null) remotes?.edit(item.remote);
     } else if (item.standalone) {
@@ -226,7 +230,7 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
               aria-description={"oid" in row.item && !row.item.commit ? row.detail : undefined}
               aria-pressed={selected === row.key} aria-current={row.current || undefined}
               tabIndex={row.key === top ? 0 : -1}
-              onClick={event => select(event.currentTarget, row)} onDoubleClick={() => activate(row)}
+              onClick={event => select(event.currentTarget, row)} onDoubleClick={() => activate(row, true)}
               onKeyDown={event => keyDown(event, row, index)}
               onContextMenu={event => {
                 event.preventDefault();

@@ -6,7 +6,8 @@ export type NavigationItem = GitReference | { remote: GitRemote }
   | { worktree: GitWorktree; standalone: true };
 
 const sections = [
-  ["directories", "Working directories"], ["branches", "Branches"], ["remotes", "Remotes"], ["tags", "Tags"],
+  ["directories", "Working directories"], ["branches", "Local branches"], ["remoteBranches", "Remote branches"],
+  ["remotes", "Remotes"], ["tags", "Tags"],
 ] as const;
 export type Group = typeof sections[number][0];
 
@@ -29,7 +30,10 @@ interface Heading {
 }
 
 export type NavigationRow = Entry | Heading;
-export type ReferenceGroups = Record<Exclude<Group, "directories">, Entry[]>;
+type TrackedBranch = { reference: string; oid: string; current: boolean };
+export type ReferenceGroups = Record<Exclude<Group, "directories" | "remotes">, Entry[]> & {
+  tracking: Map<string, TrackedBranch | null>;
+};
 
 function checkedOut(name: GitName, branch: GitName) {
   const prefix = "refs/heads/";
@@ -40,7 +44,7 @@ function checkedOut(name: GitName, branch: GitName) {
 
 // The graph and the sidebar share one pass over the current tips.
 export function referenceIndex(snapshot?: GitSnapshot) {
-  const groups: ReferenceGroups = { branches: [], remotes: [], tags: [] };
+  const groups: ReferenceGroups = { branches: [], remoteBranches: [], tags: [], tracking: new Map() };
   const labels = new Map<string, string[]>();
   if (!snapshot?.repository) return { labels, groups };
   const { head, repository } = snapshot;
@@ -58,12 +62,19 @@ export function referenceIndex(snapshot?: GitSnapshot) {
       else labels.set(ref.commit, [badge]);
     }
     if (!prefix) continue;
-    const group = prefix[1] === "heads" ? "branches" : prefix[1] === "remotes" ? "remotes" : "tags";
+    const group = prefix[1] === "heads" ? "branches" : prefix[1] === "remotes" ? "remoteBranches" : "tags";
+    const current = group === "branches" && head.kind === "branch" && checkedOut(name, head.branch);
+    if (group === "branches" && typeof ref.upstream === "string") {
+      // Multiple local branches can follow the same remote tip. Never pick the first.
+      groups.tracking.set(ref.upstream,
+        !groups.tracking.has(ref.upstream) && typeof name === "string" && !ref.symbolic && ref.commit
+          ? { reference: name, oid: ref.commit, current } : null);
+    }
     const detail = !ref.commit ? "No local commit" : ref.symbolic ? "→ " + gitName(ref.symbolic).replace(/^refs\/remotes\//, "") : undefined;
     groups[group].push({
       key: typeof name === "string" ? name : "bytes/" + name.bytes.join(","),
       group, label, detail, title: full,
-      current: group === "branches" && head.kind === "branch" && checkedOut(name, head.branch), item: ref,
+      current, item: ref,
     });
   }
   return { labels, groups };
@@ -118,6 +129,24 @@ export function directories(workspace: WorkspaceSnapshot, teamId?: string, trees
     });
   }
   return entries;
+}
+
+export function occupiedTree(trees: GitWorktree[], owner: string, cwd: string | undefined,
+  expected?: { branch: string | null; oid: string | null }) {
+  const matches = trees.filter(row => row.id === owner);
+  if (matches.length !== 1) return;
+  const [tree] = matches;
+  if (!canOpenWorktree(tree, cwd) || trees.some(row => row !== tree && row.path === tree.path)) return;
+  if (expected && (tree.branch !== expected.branch || tree.head !== expected.oid)) return;
+  return tree;
+}
+
+export function branchOwner(workspace: WorkspaceSnapshot, teamId: string | undefined, tree: GitWorktree) {
+  const matches = directories(workspace, teamId, [tree]).filter(row =>
+    "worktree" in row.item && row.item.worktree === tree);
+  if (matches.length !== 1 || matches[0].current) return;
+  const { item, label } = matches[0];
+  if ("worktree" in item) return { item, label };
 }
 
 export function remoteEntry(remote: GitRemote): Entry {

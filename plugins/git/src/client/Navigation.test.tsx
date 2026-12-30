@@ -173,7 +173,7 @@ it("animates only manual folds and reverses a fast keyboard and mouse toggle in 
       list.dispatchEvent(new Event("scroll"));
     });
     const group = present([...host.querySelectorAll<HTMLButtonElement>(".kdg-nav-group")]
-      .find(button => button.textContent?.includes("Branches")), "branches");
+      .find(button => button.textContent?.includes("Local branches")), "branches");
     group.focus();
     key(group, "ArrowLeft");
     const start = height();
@@ -401,25 +401,120 @@ it("saves the old side of a reset on a new branch and disables missing objects",
   expect(startPlan).toHaveBeenCalledTimes(1);
 });
 
-it("protects the current branch and opens only a matching assigned worktree on refusal", async () => {
-  const { menu, discover, planBranch, startPlan } = await client([
+async function doubleClick(name: string) {
+  await act(async () => { item(name).dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+}
+
+it("reviews a local checkout from the list or keyboard menu and leaves Enter for history", async () => {
+  const feature = ref("refs/heads/feature");
+  const { git, planBranch, confirm, startPlan } = await client([feature]);
+  act(() => item("feature").click());
+  expect(planBranch).not.toHaveBeenCalled();
+  await doubleClick("feature");
+  expect(planBranch).toHaveBeenCalledExactlyOnceWith("scope", "status", { kind: "switch" }, feature.commit, feature.name);
+  const form = present(host.querySelector(".kdg-branch-form"), "checkout");
+  expect(form.textContent).toContain("/root");
+  key(form, "Escape");
+  expect(confirm()).toBeNull();
+  key(item("feature"), "F10", true);
+  const first = present(document.querySelector<HTMLButtonElement>('[role="menuitem"]'), "checkout action");
+  await act(async () => first.click());
+  expect(planBranch.mock.calls[1]).toEqual(planBranch.mock.calls[0]);
+  key(present(confirm(), "checkout"), "Escape");
+  vi.mocked(git.search).mockResolvedValue({ ok: false, error: "unavailable" });
+  await act(async () => key(item("feature"), "Enter"));
+  expect(git.search).toHaveBeenCalledWith("scope", "v", { kind: "tip", oid: feature.commit }, undefined);
+  expect(startPlan).not.toHaveBeenCalled();
+});
+
+it("uses the unique tracking branch's own name and commit even when local and remote tips differ", async () => {
+  const upstream = "refs/remotes/origin/fix";
+  const local = { ...ref("refs/heads/mine"), upstream, oid: "b".repeat(40), commit: "b".repeat(40) };
+  const { menu, planBranch, confirm, startPlan } = await client([local, ref(upstream)], [origin]);
+  const groups = [...host.querySelectorAll<HTMLButtonElement>(".kdg-nav-group")];
+  const settings = present(groups.find(b => b.textContent?.includes("Remotes")), "settings");
+  act(() => settings.click());
+  expect(settings.getAttribute("aria-expanded")).toBe("false");
+  expect([...host.querySelectorAll('.kdg-nav-item[aria-label="origin"]')].some(row => !row.closest("[inert]"))).toBe(false);
+  expect(item("origin/fix").closest("[inert]")).toBeNull();
+  await doubleClick("origin/fix");
+  const form = present(host.querySelector(".kdg-branch-form"), "checkout");
+  expect(form.textContent).toContain(upstream);
+  expect(form.textContent).toContain(local.name);
+  expect(planBranch).toHaveBeenCalledExactlyOnceWith("scope", "status", { kind: "switch" }, local.commit, local.name);
+  key(form, "Escape");
+  const checkout = menu("origin/fix")("Check out local branch “mine”");
+  await act(async () => checkout.click());
+  expect(planBranch.mock.calls[1]).toEqual(planBranch.mock.calls[0]);
+  expect(startPlan).not.toHaveBeenCalled();
+  await act(async () => present(confirm(), "checkout").click());
+  expect(startPlan).toHaveBeenCalledOnce();
+});
+
+it.each([0, 2])("offers creation from a remote with %i tracking branches and detaches only on request", async count => {
+  const upstream = "refs/remotes/team/fork/fix/ui";
+  const remote = ref(upstream);
+  const locals = Array.from({ length: count }, (_, i) => ({ ...ref("refs/heads/local-" + i), upstream }));
+  const { menu, planBranch, startPlan } = await client([...locals, remote], [{ ...origin, name: "team/fork" }]);
+  await doubleClick("team/fork/fix/ui");
+  const input = present(host.querySelector<HTMLInputElement>(".kdg-branch-form input"), "local name");
+  expect(input.value).toBe("fix/ui");
+  expect(planBranch).not.toHaveBeenCalled();
+  await act(async () => key(input, "Enter"));
+  expect(planBranch).toHaveBeenCalledExactlyOnceWith("scope", "status", { kind: "create", name: "fix/ui" }, remote.commit, upstream);
+  key(input, "Escape");
+  const detach = menu("team/fork/fix/ui")("Check out detached");
+  await act(async () => detach.click());
+  expect(planBranch).toHaveBeenLastCalledWith("scope", "status", { kind: "detach" }, remote.commit, upstream);
+  expect(startPlan).not.toHaveBeenCalled();
+});
+
+it.each(["folder", "merge", "symbolic", "current"] as const)("keeps %s entries on the history path", async mode => {
+  const branch = mode === "symbolic" ? { ...ref("refs/remotes/origin/HEAD"), symbolic: "refs/remotes/origin/main" }
+    : ref("refs/heads/" + (mode === "current" ? "topic" : "feature"));
+  const name = mode === "symbolic" ? "origin/HEAD" : mode === "current" ? "topic" : "feature";
+  const { open, git, discover, menu, planBranch } = await client([branch]);
+  if (mode === "folder" || mode === "merge") {
+    const state = snapshot([branch]);
+    if (mode === "merge") present(state.repository, "repository").operation = { kind: "merge", heads: [branch.oid] };
+    discover.mockResolvedValueOnce({ ok: true, value: { scope: state.scope, head: state.head,
+      linked: true, extent: mode === "folder" ? "folder" : "checkout" } });
+    vi.mocked(git.snapshot).mockResolvedValueOnce({ ok: true, value: state });
+    await doubleClick("First");
+    await open();
+  }
+  vi.mocked(git.search).mockResolvedValue({ ok: false, error: "unavailable" });
+  await doubleClick(name);
+  expect(git.search).toHaveBeenCalledWith("scope", "v", { kind: "tip", oid: branch.commit }, undefined);
+  await open();
+  const showCommit = menu(name)("Show target commit");
+  expect([...document.querySelectorAll('[role="menuitem"]:not([aria-disabled="true"])')]
+    .some(button => button.textContent?.startsWith("Check out"))).toBe(false);
+  await act(async () => showCommit.click());
+  expect(planBranch).not.toHaveBeenCalled();
+});
+
+it("protects the current branch and routes occupied branches to their working directories", async () => {
+  const { menu, discover, planBranch, startPlan, openWorktree } = await client([
     ref("refs/heads/topic"), ref("refs/heads/other"), ref("refs/heads/feature"),
   ], [], [
-    { ...linked, id: "unassigned", path: "/unassigned", branch: "other" },
-    { ...linked, path: "/team", branch: "feature" },
+    { ...linked, id: "unassigned", path: "/unassigned", branch: "other", head: "c".repeat(40) },
+    { ...linked, path: "/team", branch: "feature", head: "c".repeat(40) },
   ]);
   const active = menu("topic");
   expect(active("Delete branch").getAttribute("aria-disabled")).toBe("true");
-  expect(active("Switch branch").getAttribute("aria-disabled")).toBe("true");
+  expect(active("Check out branch").getAttribute("aria-disabled")).toBe("true");
   key(active("Delete branch"), "Escape");
   planBranch.mockResolvedValueOnce({ ok: false, error: "branchOccupied", occupied: "unassigned" })
     .mockResolvedValueOnce({ ok: false, error: "branchOccupied", occupied: "linked" });
-  const other = menu("other")("Switch branch");
-  await act(async () => other.click());
+  await doubleClick("other");
   expect(host.textContent).toContain("another working directory");
-  expect(host.querySelector(".kdg-branch-form")?.textContent).not.toContain("Open First");
-  key(present(host.querySelector(".kdg-branch-form"), "switch"), "Escape");
-  const feature = menu("feature")("Switch branch");
+  expect(host.querySelector(".kdg-branch-form")?.textContent).toContain("/unassigned");
+  const separate = present([...host.querySelectorAll("button")].find(b => b.textContent === "Open as workspace…"), "separate");
+  await act(async () => separate.click());
+  expect(openWorktree).not.toHaveBeenCalled();
+  key(present(host.querySelector('[data-git-open="unassigned"]'), "open workspace"), "Escape");
+  const feature = menu("feature")("Check out branch");
   await act(async () => feature.click());
   const visit = present([...host.querySelectorAll("button")].find(button => button.textContent === "Open First"), "worktree");
   await act(async () => visit.click());
@@ -427,9 +522,30 @@ it("protects the current branch and opens only a matching assigned worktree on r
   expect(discover.mock.calls[1][1]).toBe("one");
 });
 
-it.each(["no ID", "duplicate ID", "bare", "prunable", "shared directory"])(
-  "withholds a Switch shortcut despite an exact branch name with %s", async mode => {
-    const row = { ...linked, path: "/team", branch: "feature", bare: mode === "bare", prunable: mode === "prunable" };
+it("discards a late worktree lookup after refresh and opens the current owner's workspace root", async () => {
+  const owner = { ...linked, head: "c".repeat(40), branch: "feature", path: "/root", main: true };
+  const { worktrees, planBranch, discover, open, changed } = await client([ref("refs/heads/feature")], [], [owner]);
+  await doubleClick("First");
+  await open();
+  let finish!: (value: GitResult<GitWorktree[]>) => void;
+  worktrees.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  planBranch.mockResolvedValueOnce({ ok: false, error: "branchOccupied", occupied: owner.id });
+  await doubleClick("feature");
+  const form = present(host.querySelector(".kdg-branch-form"), "occupied");
+  expect(form.textContent).not.toContain("Open ");
+  await act(async () => changed());
+  expect(form.textContent).toContain("Open Project");
+  await act(async () => finish({ ok: true, value: [{ ...owner, path: "/retired" }] }));
+  expect(form.textContent).not.toContain("/retired");
+  const visit = present([...form.querySelectorAll("button")].find(b => b.textContent === "Open Project"), "root");
+  await act(async () => visit.click());
+  expect(discover.mock.calls[2][1]).toBeUndefined();
+});
+
+it.each(["no ID", "duplicate ID", "bare", "prunable", "shared directory", "moved tip", "changed branch"])(
+  "withholds a checkout shortcut with %s", async mode => {
+    const row = { ...linked, path: "/team", branch: mode === "changed branch" ? "other" : "feature",
+      head: mode === "moved tip" ? linked.head : "c".repeat(40), bare: mode === "bare", prunable: mode === "prunable" };
     const { menu, panel, view, planBranch, worktrees, startPlan } = await client([ref("refs/heads/feature")],
       [], mode === "duplicate ID" ? [row, { ...row, path: "/another", prunable: true }] : [row]);
     if (mode === "shared directory") {
@@ -440,7 +556,7 @@ it.each(["no ID", "duplicate ID", "bare", "prunable", "shared directory"])(
     const calls = worktrees.mock.calls.length;
     planBranch.mockResolvedValueOnce(mode === "no ID" ? { ok: false, error: "branchOccupied" }
       : { ok: false, error: "branchOccupied", occupied: "linked" });
-    const change = menu("feature")("Switch branch");
+    const change = menu("feature")("Check out branch");
     await act(async () => change.click());
     const form = present(host.querySelector(".kdg-branch-form"), "switch");
     expect(form.textContent).toContain("another working directory");
@@ -506,7 +622,7 @@ it("keeps conflicting names and dirty switches out of the write path", async () 
   expect(confirm()).toBeNull();
   key(present(host.querySelector(".kdg-branch-form input"), "rename"), "Escape");
   planBranch.mockResolvedValueOnce({ ok: false, error: "operationDirty" });
-  const change = menu("feature")("Switch branch");
+  const change = menu("feature")("Check out branch");
   await act(async () => change.click());
   expect(host.textContent).toContain("Local edits");
   expect(confirm()).toBeNull();

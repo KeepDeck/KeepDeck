@@ -1,13 +1,37 @@
 import type { GitBranchAction, GitIntegrationKind, GitRewriteRequest, GitGraphRow, GitRangeChoice, GitRemote, GitWorktree, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import type { MenuAction } from "@keepdeck/ui-kit";
-import { canOpenWorktree, type NavigationItem } from "./navigationModel";
+import { canOpenWorktree, type NavigationItem, type ReferenceGroups } from "./navigationModel";
+import { gitName } from "./names";
+import { prefix } from "./tracking";
 import { branchLabels, remoteLabels, remoteRefusals, worktreeLabels, worktreeRefusals } from "./activity";
 
 export type GitItem = NavigationItem | GitGraphRow;
 export type OpenMenu = (point: { x: number; y: number }, item: GitItem) => void;
 
 export type PlanTarget = { kind: GitIntegrationKind; oid: string; reference: string | null; ffOnly?: boolean; rewrite?: GitRewriteRequest; parents?: string[]; mainline?: string };
-export type BranchTarget = { kind: GitBranchAction["kind"]; oid: string | null; reference: string | null };
+export type BranchTarget = { kind: GitBranchAction["kind"]; oid: string | null; reference: string | null; upstream?: string };
+
+export function branchCheckout(item: NavigationItem, tracking: ReferenceGroups["tracking"], current: boolean):
+  { target: BranchTarget; active: boolean } | undefined {
+  if (!("oid" in item) || typeof item.name !== "string" || !item.commit || item.symbolic) return;
+  const { name: reference, commit: oid } = item;
+  if (reference.startsWith("refs/heads/")) return { target: { kind: "switch", reference, oid }, active: current };
+  if (!reference.startsWith(prefix)) return;
+  const local = tracking.get(reference);
+  return local
+    ? { target: { kind: "switch", reference: local.reference, oid: local.oid, upstream: reference }, active: local.current }
+    : { target: { kind: "create", reference, oid }, active: false };
+}
+
+export function branchActionLabel({ kind, reference, upstream }: BranchTarget) {
+  if (kind === "switch" && upstream && reference) return "Check out local branch “" + gitName(reference.slice("refs/heads/".length)) + "”";
+  if (reference?.startsWith(prefix)) {
+    if (kind === "create") return "Create local branch";
+    if (kind === "detach") return "Check out detached";
+  }
+  return branchLabels[kind];
+}
+
 export type TagTarget =
   | { kind: "create"; commit: string }
   | { kind: "show" | "delete"; name: string; oid: string; commit: string };
@@ -24,7 +48,8 @@ export type WorktreeTarget = { kind: "create"; commit: string; branch: string | 
 export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, inspect: (row: GitGraphRow) => void,
   activate: (item: NavigationItem) => void, copy: (value: string) => void,
   plan?: (target: PlanTarget) => void,
-  branches?: { reset?(oid: string | null): void; push?(target: PushTarget): void; tag?(target: TagTarget): void; track?(target: TrackingTarget): void; current: string | null; open(target: BranchTarget): void; reflog(reference: string | null): void },
+  branches?: { reset?(oid: string | null): void; push?(target: PushTarget): void; tag?(target: TagTarget): void; track?(target: TrackingTarget): void;
+    tracking: ReferenceGroups["tracking"]; current: string | null; open(target: BranchTarget): void; reflog(reference: string | null): void },
   remotes?: { writable: boolean; open(target: RemoteSelection): void },
   worktrees?: { cwd?: string; writable: boolean; open(target: WorktreeTarget): void },
   ranges?: { left?: string; version: string; pin(oid: string): void; show(choice: GitRangeChoice): void }): MenuAction[] {
@@ -50,18 +75,22 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, inspect:
       onSelect: () => worktrees.open({ kind: "create", commit, branch }),
     }] : [];
   }
-  function branchActions(oid: string, reference: string | null): MenuAction[] {
+  function branchActions(oid: string, reference: string | null, checkout?: ReturnType<typeof branchCheckout>): MenuAction[] {
     if (!branches) return [];
-    const active = reference !== null && reference === branches.current;
-    const action = (kind: BranchTarget["kind"], disabled = false): MenuAction => ({
-      id: kind, label: branchLabels[kind] + "…", disabled,
+    const action = (target: BranchTarget, disabled = false): MenuAction => ({
+      id: target.kind, label: branchActionLabel(target) + "…", disabled,
       refusal: disabled ? "This is the current branch." : undefined,
-      onSelect: () => branches.open({ kind, oid, reference }),
+      onSelect: () => branches.open(target),
     });
-    const local = reference?.startsWith("refs/heads/");
-    return local
-      ? [action("switch", active), action("create"), action("rename"), action("delete", active)]
-      : [action("create"), action("detach")];
+    const create = action({ kind: "create", oid, reference });
+    if (!checkout) return [create, action({ kind: "detach", oid, reference })];
+    const actions = [action(checkout.target, checkout.active)];
+    if (checkout.target.kind !== "create") actions.push(create);
+    if (reference?.startsWith("refs/heads/")) actions.push(
+      action({ kind: "rename", oid, reference }), action({ kind: "delete", oid, reference }, checkout.active),
+    );
+    else actions.push(action({ kind: "detach", oid, reference }));
+    return actions;
   }
   const integrate = (oid: string, reference: string | null = null): MenuAction[] => !plan ? [] : [
     { id: "merge", label: "Merge into current branch…", onSelect: () => plan({ kind: "merge", oid, reference }) },
@@ -94,15 +123,17 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, inspect:
   if ("oid" in item) {
     const name = typeof item.name === "string" ? item.name : undefined;
     const tag = name?.startsWith("refs/tags/");
-    const actions: MenuAction[] = [
-      { id: "open", label: "Show target commit", disabled: !item.commit, onSelect: () => activate(item) },
-    ];
+    const actions: MenuAction[] = [];
     const commit = item.commit;
+    if (branches && name && commit && !item.symbolic && !tag) {
+      actions.push(...branchActions(commit, name, branchCheckout(item, branches.tracking, name === branches.current)));
+    }
+    actions.push({ id: "open", label: "Show target commit", disabled: !commit, onSelect: () => activate(item) });
     if (commit && ranges) {
       actions.push(...compare(commit), { id: "sha", label: "Copy commit SHA", onSelect: () => copy(commit) });
     }
     if (name && item.commit && !item.symbolic) {
-      actions.push(...branchActions(item.commit, name));
+      if (tag) actions.push(...branchActions(item.commit, name));
       if (name.startsWith("refs/heads/")) actions.push(...createWorktree(item.commit, name.slice("refs/heads/".length)));
       if (!tag) actions.push(...integrate(item.commit, name));
       if (tag && branches?.tag) {
