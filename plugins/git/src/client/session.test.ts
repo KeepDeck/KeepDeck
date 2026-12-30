@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
 import { expect, it, vi } from "vitest";
 import type { GitHead, GitIndexResult, GitOperations, GitResult, GitScope, GitSnapshot, VisibleView } from "@keepdeck/plugin-api";
-import { canCommit, canPrepareCommit, createSession, type Session, type SessionState } from "./session";
+import { canCommit, canPrepareCommit, createSession } from "./session";
+import { createFilePreview } from "./filePreview";
+import { createHistory } from "./history";
+import { workingRows } from "./workingRows";
 
 const panel: VisibleView = {
   place: "panel", interactive: true, selectedPaneId: null,
@@ -122,7 +125,7 @@ it("clears cancellation without showing a late setup result in a replacement che
   }
 });
 
-async function until(session: Session, ready: (state: SessionState) => boolean) {
+async function until<T>(session: { getSnapshot(): T; subscribe(listener: () => void): () => void }, ready: (state: T) => boolean) {
   if (ready(session.getSnapshot())) return;
   await new Promise<void>((resolve) => {
     const unsubscribe = session.subscribe(() => {
@@ -837,7 +840,7 @@ it.each(["hide", "dispose"])("releases a pending handoff on %s and closes its la
   session.dispose();
 });
 
-it.each(["removed", "moved", "replaced", "unavailable"])("returns to the root when the hidden team is %s", async reason => {
+it.each(["removed", "moved", "replaced", "notCheckout"])("returns to the root when the hidden team is %s", async reason => {
   const git = fixture();
   const session = createSession(git, panel);
   await until(session, s => !!s.snapshot);
@@ -846,7 +849,7 @@ it.each(["removed", "moved", "replaced", "unavailable"])("returns to the root wh
   await until(session, s => s.snapshot?.scope === "team");
   session.update({ place: "hidden" });
   if (reason === "replaced") git.discover.mockResolvedValueOnce(ok({ ...scope("other"), checkoutId: "b".repeat(64) }));
-  if (reason === "unavailable") git.discover.mockResolvedValueOnce({ ok: false, error: "revoked" });
+  if (reason === "notCheckout") git.discover.mockResolvedValueOnce({ ok: false, error: "notCheckout" });
   const teams = reason === "removed" ? [] : reason === "moved"
     ? [{ ...panel.workspace.teams[0], cwd: "/new" }] : panel.workspace.teams;
   session.update({ ...panel, workspace: { ...panel.workspace, teams } });
@@ -855,6 +858,63 @@ it.each(["removed", "moved", "replaced", "unavailable"])("returns to the root wh
   expect(git.discover).toHaveBeenLastCalledWith({ id: "ws", instance: "one" }, undefined, expect.any(AbortSignal));
   if (reason === "replaced") expect(git.close).toHaveBeenCalledWith("other");
   expect(git.snapshot.mock.calls.map(([id]) => id)).toEqual(["root", "team", "root"]);
+  session.dispose();
+});
+
+it.each(["hide", "unavailable", "revoked"] as const)("keeps team conflict edits through %s during rediscovery", async reason => {
+  const git = fixture();
+  const stage = { mode: 0o100644, oid: "a".repeat(40) };
+  const data: GitSnapshot = {
+    ...snapshot("team", "v"),
+    changes: [{ path: "notes", staged: "U", unstaged: "U", detail: {
+      kind: "unmerged", sub: "N...", base: stage, ours: stage, theirs: stage, worktreeMode: stage.mode,
+    } }],
+    repository: { graphVersion: "g", ahead: null, behind: null, refs: [], upstream: null, resolved: [], operation: { kind: "none" } },
+  };
+  git.graph.mockImplementation(async (scope, version) => ok({ scope, version, rows: [], next: null }));
+  git.conflict.mockImplementation(async (scope: string, version: string, index: number) =>
+    ok({ scope, version, index, working: "original", token: scope + "-token", blocks: [] }));
+  const session = createSession(git, panel);
+  const history = createHistory(git, session, new Map());
+  const preview = createFilePreview(git, session, history);
+  await until(session, s => !!s.snapshot);
+  git.discover.mockResolvedValueOnce(ok(scope("team")));
+  git.snapshot.mockResolvedValueOnce(ok(data));
+  session.select("review");
+  await until(session, s => s.snapshot === data);
+  const inputs = preview.reviewInputs;
+  preview.open({ kind: "local", key: workingRows(data.changes)[1].key, path: "notes", index: 0,
+    scope: "team", version: "v", view: { kind: "conflict", before: "ours", after: "working" } });
+  await until(preview, s => !!s?.merge);
+  const file = preview.getSnapshot();
+  if (!file?.merge) throw new Error("Missing editor");
+  preview.mergeControls(file)?.change({ ...file.merge.draft, text: "manual" });
+  preview.suspend();
+  session.update({ place: "hidden" });
+  const pending = deferred<GitResult<GitScope>>();
+  git.discover.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(ok(scope("fresh")));
+  git.snapshot.mockResolvedValueOnce(ok({ ...data, scope: "fresh" }));
+  session.update(panel);
+  if (reason === "hide") {
+    preview.suspend();
+    session.update({ place: "hidden" });
+    session.update(panel);
+    pending.resolve(ok(scope("late")));
+  } else {
+    pending.resolve({ ok: false, error: reason });
+    await until(session, s => s.failure === reason);
+    session.refresh();
+  }
+  await until(session, s => s.snapshot?.scope === "fresh");
+  expect(git.discover).toHaveBeenLastCalledWith({ id: "ws", instance: "one" }, "review", expect.any(AbortSignal));
+  await until(preview, s => !!s?.merge);
+  expect(preview.getSnapshot()?.merge).toMatchObject({
+    draft: { text: "manual" }, file: { scope: "fresh", token: "fresh-token" },
+  });
+  expect(preview.reviewInputs).toBe(inputs);
+  expect(git.saveResolution).not.toHaveBeenCalled();
+  preview.dispose();
+  history.dispose();
   session.dispose();
 });
 

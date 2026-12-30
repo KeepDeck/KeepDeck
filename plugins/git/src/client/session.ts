@@ -132,12 +132,13 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     if (state.scope) git.close(state.scope.scope);
   }
 
-  function start(facts: ViewFacts, teamId?: string, retryChange = true, expectedCheckout?: string) {
+  function start(facts: ViewFacts, teamId?: string, retryChange = true) {
     const switching = facts.place !== "hidden" && state.facts.place !== "hidden" &&
       facts.workspace.instance === state.facts.workspace.instance && facts.workspace.id === state.facts.workspace.id &&
       (!!state.switching || (!!state.snapshot && teamId !== state.teamId));
     release();
     const target = targetOf(facts, teamId);
+    if (facts.place !== "hidden" && returningTeam?.target !== target) returningTeam = undefined;
     displayedCheckout = undefined;
     const selection = target ? { target, checkout: "", retryChange, reading: false, queued: false, waiting: false } : undefined;
     active = selection;
@@ -150,7 +151,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       failure: !selection && facts.place !== "hidden" ? "revoked" : undefined, watchLost: false,
     });
     if (selection && active === selection && facts.place !== "hidden") {
-      void discover(selection, facts, teamId, expectedCheckout);
+      void discover(selection, facts, teamId, returningTeam?.checkoutId);
     }
   }
 
@@ -176,8 +177,12 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     selection.discovery = new AbortController();
     const result = await git.discover({ id, instance }, teamId, selection.discovery.signal).catch(unavailable);
     selection.discovery = undefined;
-    if (active !== selection || (expectedCheckout && (!result.ok || result.value.extent !== "checkout"
-        || result.value.checkoutId !== expectedCheckout))) {
+    // An error alone does not establish that the directory was replaced.
+    // Keep the intended identity for Retry and for another hide during discovery.
+    const replaced = expectedCheckout && (result.ok
+      ? result.value.extent !== "checkout" || result.value.checkoutId !== expectedCheckout
+      : result.error === "notCheckout" || ("setup" in result && result.setup));
+    if (active !== selection || replaced) {
       if (result.ok) git.close(result.value.scope);
       else if ("setup" in result) result.setup?.close();
       if (active === selection) start(state.facts);
@@ -258,6 +263,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     if (active !== selection) return;
     if (!result.ok) return fail(selection, result.error);
     const snapshot = result.value;
+    returningTeam = undefined;
     selection.reading = false;
     const again = selection.queued;
     selection.queued = false;
@@ -601,8 +607,9 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       if (disposed) return;
       if (facts.place === "hidden") {
         if (state.facts.place !== "hidden") {
-          returningTeam = active && state.teamId && state.scope?.extent === "checkout" && state.scope.checkoutId
-            ? { target: active.target, checkoutId: state.scope.checkoutId } : undefined;
+          if (active && state.teamId && state.scope?.extent === "checkout" && state.scope.checkoutId) {
+            returningTeam = { target: active.target, checkoutId: state.scope.checkoutId };
+          }
           start(facts, state.teamId);
         }
         return;
@@ -610,10 +617,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       const teamId = instance === facts.workspace.instance ? state.teamId : undefined;
       instance = facts.workspace.instance;
       if (state.facts.place === "hidden") {
-        const resume = returningTeam;
-        returningTeam = undefined;
-        if (resume && resume.target === targetOf(facts, teamId)) start(facts, teamId, true, resume.checkoutId);
-        else start(facts);
+        start(facts, returningTeam && returningTeam.target === targetOf(facts, teamId) ? teamId : undefined);
       } else if (state.teamId !== teamId
         || targetOf(state.facts, teamId) !== targetOf(facts, teamId)) {
         start(facts, teamId);
