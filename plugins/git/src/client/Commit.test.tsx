@@ -38,7 +38,8 @@ afterEach(() => {
 
 function show(entries: CommitTip[] = tips, disabled = false) {
   const refs = entries.map(tip => tip.label);
-  act(() => root.render(<FixedList className="kdg-commits" items={[row, { ...row, oid: "d".repeat(40) }]}
+  const rows = [row, { ...row, oid: "d".repeat(40) }];
+  act(() => root.render(<FixedList className="kdg-commits" items={{ length: rows.length, at: i => rows[i] }}
     itemKey={item => item.oid} rowHeight={34} ariaLabel="Commit history"
     render={(item, index, tabIndex) => <Commit row={item} tabIndex={tabIndex} selected={false} width={0}
       refs={index ? undefined : refs} tips={index ? undefined : entries} disabled={disabled}
