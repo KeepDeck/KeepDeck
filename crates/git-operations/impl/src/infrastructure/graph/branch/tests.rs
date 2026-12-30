@@ -145,7 +145,7 @@ fn branch_pages_and_text_share_the_same_exclusion_beyond_the_first_page() {
         assert!(last.next.is_none());
         assert_eq!((top.rows.len() + last.rows.len()) as u64, totals.head_only);
         assert_eq!(last.rows[0].oid, first);
-        assert_eq!(last.rows[0].parents, [root.clone()]);
+        assert_eq!(last.rows[0].parents, std::slice::from_ref(&root));
         let hits = page(&Walk::default(), &target, Some("NeEdLe")).unwrap();
         assert_eq!(hits.rows, last.rows);
         assert!(hits.next.is_none());

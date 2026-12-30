@@ -447,7 +447,7 @@ mod tests {
             );
             let end = auto(&walk.shared).unwrap();
             assert_eq!(end.rows.len(), 1);
-            assert_eq!(end.rows[0].parents, [root.clone()]);
+            assert_eq!(end.rows[0].parents, std::slice::from_ref(&root));
             assert!(end.next.is_none() && end.tag_range.is_none());
 
             let once = |to: &GitTagRef, from| page(&Walk::default().shared, to, from);
