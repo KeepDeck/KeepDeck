@@ -330,6 +330,113 @@ fn fresh_permissions(
     Ok(fresh)
 }
 
+/// The model and the effort a conversation runs on.
+struct Pair {
+    model: String,
+    /// None when the conversation leaves the effort to the configuration.
+    effort: Option<String>,
+}
+
+/// The pair of a saved conversation. The server answers for one it has not
+/// loaded too, and with a change made after the last turn. None for one with no
+/// turns that is not loaded: Codex saved no pair for it, and its resume opens on
+/// the configuration as well.
+fn source_pair(socket: &mut Socket, id: &str) -> Result<Option<Pair>, String> {
+    const UNREAD: &str = "Cannot read the model settings of the source conversation";
+    const UNREPORTED: &str = "This Codex does not report the model settings of a conversation";
+    let params = json!({"threadId":id, "includeTurns":false});
+    let read = rpc(socket, 8, "thread/read", params).map_err(|_| UNREAD)?;
+    let thread = &read["thread"];
+    if thread["id"] != id {
+        return Err(UNREAD.into());
+    }
+    let model = thread.get("model").ok_or(UNREPORTED)?;
+    let effort = match thread.get("reasoningEffort").ok_or(UNREPORTED)? {
+        Value::Null => None,
+        Value::String(effort) => Some(effort.clone()),
+        _ => return Err(UNREAD.into()),
+    };
+    match model {
+        Value::String(model) if !model.is_empty() => Ok(Some(Pair { model: model.clone(), effort })),
+        Value::Null => {
+            let params = json!({"threadId":id, "limit":1});
+            let turns = rpc(socket, 10, "thread/turns/list", params).map_err(|_| UNREAD)?;
+            if turns["data"].as_array().is_some_and(Vec::is_empty) {
+                Ok(None)
+            } else {
+                Err(UNREAD.into())
+            }
+        }
+        _ => Err(UNREAD.into()),
+    }
+}
+
+/// What the reply that opens a conversation must repeat.
+struct Expected {
+    /// The project's permissions, as `fresh_permissions` returned them.
+    permissions: Option<Value>,
+    /// The pair of the conversation a fork was made from, if it has one.
+    pair: Option<Pair>,
+}
+
+impl Expected {
+    fn check(&self, result: &Value) -> Result<(), String> {
+        if self.permissions.as_ref().is_some_and(|fresh| {
+            [
+                "approvalPolicy",
+                "approvalsReviewer",
+                "sandbox",
+                "activePermissionProfile",
+            ]
+            .iter()
+            .any(|key| result[*key] != fresh[*key])
+        }) {
+            return Err("Codex did not restore the current project's permissions".into());
+        }
+        if self.pair.as_ref().is_some_and(|pair| {
+            result["model"] != pair.model
+                || pair
+                    .effort
+                    .as_ref()
+                    .is_some_and(|effort| result["reasoningEffort"] != *effort)
+        }) {
+            return Err("The fork did not keep the source conversation's model settings".into());
+        }
+        Ok(())
+    }
+}
+
+/// Put into `params` the permissions the conversation opens with and, for a
+/// fork, the source's model and effort: Codex would take those two from the
+/// user's configuration.
+fn settle(
+    socket: &mut Socket,
+    operation: &Operation,
+    auto: bool,
+    params: &mut Value,
+    version: &Version,
+) -> Result<Expected, String> {
+    let mut expected = Expected { permissions: None, pair: None };
+    if auto {
+        params["approvalPolicy"] = json!("never");
+        params["sandbox"] = json!("danger-full-access");
+    } else if !matches!(operation, Operation::Start) {
+        expected.permissions = Some(fresh_permissions(socket, params, version)?);
+    }
+    if let Operation::Fork { id } = operation {
+        expected.pair = source_pair(socket, id)?;
+        if let Some(pair) = &expected.pair {
+            params["model"] = json!(pair.model);
+            if let Some(effort) = &pair.effort {
+                params["config"]["model_reasoning_effort"] = json!(effort);
+            }
+        } else {
+            log::info!("Codex fork of an empty conversation opens on the configured model");
+        }
+    }
+    Ok(expected)
+}
+
 /// Read only effective settings, after Codex has selected the applicable
 /// project layers. A missing result or malformed setting is not permission
 /// to replace the user’s instructions.
@@ -429,7 +536,6 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
     } = request;
     let settings: Settings =
         serde_json::from_str(config).map_err(|_| "invalid Codex client plan")?;
-    let auto = settings.auto;
     let server = address.strip_prefix("unix://").ok_or("invalid socket")?;
     let (mut socket, pid, version) = server_connection(Path::new(server))?;
     let grant = Arc::new(Grant {
@@ -468,13 +574,7 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
         }
     }
     let mut params = json!({"cwd":spec.cwd, "config":config});
-    let mut defaults = None;
-    if auto {
-        params["approvalPolicy"] = json!("never");
-        params["sandbox"] = json!("danger-full-access");
-    } else if !matches!(settings.operation, Operation::Start) {
-        defaults = Some(fresh_permissions(&mut socket, &mut params, &version)?);
-    }
+    let expected = settle(&mut socket, &settings.operation, settings.auto, &mut params, &version)?;
     let starts = matches!(settings.operation, Operation::Start);
     let pane = || {
         let role = settings.role.as_deref().filter(|s| !s.is_empty())?;
@@ -509,18 +609,7 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
     }
     let method = open(&settings.operation, &mut params)?;
     let result = rpc(&mut socket, 2, method, params)?;
-    if defaults.is_some_and(|fresh| {
-        [
-            "approvalPolicy",
-            "approvalsReviewer",
-            "sandbox",
-            "activePermissionProfile",
-        ]
-        .iter()
-        .any(|key| result[*key] != fresh[*key])
-    }) {
-        return Err("Codex did not restore the current project's permissions".into());
-    }
+    expected.check(&result)?;
     let id = result["thread"]["id"]
         .as_str()
         .filter(|id| !id.is_empty())
@@ -686,6 +775,47 @@ mod tests {
         peer.join().unwrap();
     }
 
+    #[test]
+    fn a_fork_reads_the_pair_of_its_source_or_refuses() {
+        let unread = Err("Cannot read the model settings of the source conversation");
+        let unreported = Err("This Codex does not report the model settings of a conversation");
+        let unsaved = || json!({"id":"s","model":null,"reasoningEffort":null});
+        // The turns are asked for only when the model is null.
+        for (thread, turns, expected) in [
+            (json!({"id":"s","model":"m","reasoningEffort":"high"}), None, Ok(Some(("m", Some("high"))))),
+            (json!({"id":"s","model":"m","reasoningEffort":null}), None, Ok(Some(("m", None)))),
+            (json!({"id":"s","model":"m"}), None, unreported),
+            (json!({"id":"s","reasoningEffort":"high"}), None, unreported),
+            (json!({"id":"s","model":"","reasoningEffort":"high"}), None, unread),
+            (json!({"id":"other","model":"m","reasoningEffort":"high"}), None, unread),
+            (unsaved(), Some(json!([])), Ok(None)),
+            (unsaved(), Some(json!([{"id":"turn"}])), unread),
+        ] {
+            let (client, server) = UnixStream::pair().unwrap();
+            let read = json!({"thread":thread});
+            let peer = std::thread::spawn(move || {
+                let role = tungstenite::protocol::Role::Server;
+                let mut socket = Socket::from_raw_socket(server, role, None);
+                let page = turns.map(|turns| ("thread/turns/list", json!({"data":turns})));
+                for (method, result) in std::iter::once(("thread/read", read)).chain(page) {
+                    let request: Value =
+                        serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+                    assert_eq!(request["method"], method);
+                    assert_eq!(request["params"]["threadId"], "s");
+                    let reply = json!({"id":request["id"], "result":result});
+                    socket.send(Message::text(reply.to_string())).unwrap();
+                }
+            });
+            let role = tungstenite::protocol::Role::Client;
+            let read = source_pair(&mut Socket::from_raw_socket(client, role, None), "s");
+            peer.join().unwrap();
+            let read = read.as_ref().map(|pair| {
+                pair.as_ref().map(|pair| (pair.model.as_str(), pair.effort.as_deref()))
+            });
+            assert_eq!(read.map_err(String::as_str), expected, "{thread}");
+        }
+    }
+
     /// A stock app-server, the one KEEPDECK_TEST_CODEX names (0.177.0 or
     /// later), in a disposable CODEX_HOME holding `config`. No model is
     /// contacted. Stopped when dropped.
@@ -702,14 +832,27 @@ mod tests {
             let home = tempfile::tempdir_in("/tmp").unwrap();
             std::fs::write(home.path().join("config.toml"), config).unwrap();
             let socket = home.path().join("s");
+            let process = Self::listen(&binary, home.path(), &socket);
+            Some(Self { home, socket, process })
+        }
+
+        fn listen(binary: &str, home: &Path, socket: &Path) -> keepdeck_proc::Helper {
             let mut command = std::process::Command::new(binary);
             command
                 .args(["app-server", "--listen", &format!("unix://{}", socket.display())])
-                .env("CODEX_HOME", home.path())
+                .env("CODEX_HOME", home)
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null());
-            let process = keepdeck_proc::spawn(&mut command).unwrap();
-            Some(Self { home, socket, process })
+            keepdeck_proc::spawn(&mut command).unwrap()
+        }
+
+        /// A new process on the same home, with no conversation loaded.
+        fn restart(&mut self) {
+            self.process.kill_tree();
+            let _ = self.process.wait();
+            let _ = std::fs::remove_file(&self.socket);
+            let binary = std::env::var("KEEPDECK_TEST_CODEX").unwrap();
+            self.process = Self::listen(&binary, self.home.path(), &self.socket);
         }
     }
 
@@ -740,25 +883,28 @@ mod tests {
         socket
     }
 
+    /// A new conversation with one turn of history, recorded without a model.
+    fn one_turn(socket: &mut Socket) -> String {
+        let started = rpc(socket, 2, "thread/start", json!({"cwd":"/tmp"})).unwrap();
+        let id = started["thread"]["id"].as_str().unwrap().to_owned();
+        rpc(socket, 3, "thread/name/set", json!({"threadId":id,"name":"history"})).unwrap();
+        rpc(socket, 4, "thread/shellCommand", json!({"threadId":id,"command":"echo history"}))
+            .unwrap();
+        loop {
+            let Message::Text(text) = socket.read().unwrap() else { continue };
+            if serde_json::from_str::<Value>(&text).unwrap()["method"] == "turn/completed" {
+                return id;
+            }
+        }
+    }
+
     #[test]
     fn a_real_codex_resumes_and_forks_a_conversation_without_its_history() {
         let Some(server) = RealServer::start("model = \"gpt-5\"\n") else {
             return;
         };
         let connect = || real_client(&server.socket);
-        // One turn of history, recorded without a model.
-        let mut socket = connect();
-        let started = rpc(&mut socket, 2, "thread/start", json!({"cwd":"/tmp"})).unwrap();
-        let id = started["thread"]["id"].as_str().unwrap().to_owned();
-        rpc(&mut socket, 3, "thread/name/set", json!({"threadId":id,"name":"history"})).unwrap();
-        rpc(&mut socket, 4, "thread/shellCommand", json!({"threadId":id,"command":"echo history"}))
-            .unwrap();
-        loop {
-            let Message::Text(text) = socket.read().unwrap() else { continue };
-            if serde_json::from_str::<Value>(&text).unwrap()["method"] == "turn/completed" {
-                break;
-            }
-        }
+        let id = one_turn(&mut connect());
         let read = rpc(&mut connect(), 2, "thread/read", json!({"threadId":id,"includeTurns":true}))
             .unwrap();
         assert_eq!(read["thread"]["turns"].as_array().map(Vec::len), Some(1));
@@ -775,6 +921,47 @@ mod tests {
             let opened_id = opened["thread"]["id"].as_str().unwrap();
             assert_eq!(opened_id == id, matches!(operation, Operation::Resume { .. }), "{method}");
         }
+    }
+
+    #[test]
+    fn a_real_codex_forks_a_conversation_on_its_own_model_and_effort() {
+        let config = "model = \"gpt-6.3-sol\"\nmodel_reasoning_effort = \"low\"\n";
+        let Some(mut server) = RealServer::start(config) else {
+            return;
+        };
+        let mut socket = real_client(&server.socket);
+        let empty = rpc(&mut socket, 2, "thread/start", json!({"cwd":"/tmp"})).unwrap();
+        let empty = empty["thread"]["id"].as_str().unwrap().to_owned();
+        rpc(&mut socket, 3, "thread/name/set", json!({"threadId":empty,"name":"empty"})).unwrap();
+        let id = one_turn(&mut socket);
+        // The user picks another pair and sends nothing after it.
+        let picked = json!({"threadId":id,"model":"gpt-6.3-astra","effort":"high"});
+        rpc(&mut socket, 10, "thread/settings/update", picked).unwrap();
+        let path = server.socket.clone();
+        let fork = |source: &str, auto: bool| {
+            let (mut control, _, version) = server_connection(&path).unwrap();
+            let operation = Operation::Fork { id: source.to_owned() };
+            let mut params = json!({"cwd":"/tmp","config":{"thread_unload_delay_secs":0}});
+            let expected = settle(&mut control, &operation, auto, &mut params, &version).unwrap();
+            let method = open(&operation, &mut params).unwrap();
+            let fork = rpc(&mut control, 2, method, params).unwrap();
+            assert_eq!(fork["thread"]["turns"], json!([]));
+            assert_ne!(fork["thread"]["id"], source);
+            expected.check(&fork).unwrap();
+            (fork["model"].clone(), fork["reasoningEffort"].clone())
+        };
+        let picked = (json!("gpt-6.3-astra"), json!("high"));
+        for auto in [false, true] {
+            assert_eq!(fork(&id, auto), picked, "loaded, auto: {auto}");
+        }
+        drop(socket);
+        server.restart();
+        drop(real_client(&server.socket));
+        for auto in [false, true] {
+            assert_eq!(fork(&id, auto), picked, "on disk, auto: {auto}");
+        }
+        // Codex saves no pair before the first turn.
+        assert_eq!(fork(&empty, false), (json!("gpt-6.3-sol"), json!("low")));
     }
 
     /// A shared pane's spawn request in `cwd`, as the page sends it.
