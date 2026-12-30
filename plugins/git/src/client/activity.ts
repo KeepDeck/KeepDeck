@@ -108,6 +108,14 @@ export const indexRefusals = {
 };
 
 type Receipt = Extract<GitIndexRecovery, { kind: "receipt" }>;
+type IntegrationReceipt = Extract<GitIndexRecovery, { kind: "integration" }>;
+// Older hosts omitted both observations on a diverged integration.
+type LegacyIntegration = Omit<IntegrationReceipt, "observed" | "index"> & {
+  status: "diverged";
+  observed?: never;
+  index?: never;
+};
+type Recovery = GitIndexRecovery | LegacyIntegration;
 type Outcome = GitIndexResult | GitFailure;
 
 const commitRefusals = {
@@ -158,7 +166,7 @@ interface OperationEntry {
   stashOid?: string;
   fetchRemote?: string;
   submodule?: { path?: string; oid: string };
-  observation?: Pick<Extract<GitIndexRecovery, { kind: "integration" }>, "observed" | "index">;
+  observation?: Pick<IntegrationReceipt, "observed" | "index">;
   outcome: GitConflictOutcome | GitFailure | "failed";
   receiptId?: string;
   recovered?: Receipt["status"];
@@ -234,7 +242,7 @@ export function createActivity() {
     add(target: string, action: GitIndexAction, count: number, outcome: Outcome, unit: IndexEntry["unit"] = "files", receiptId?: string) {
       record(target, { id: ++serial, at: Date.now(), action, count, outcome, unit, receiptId });
     },
-    restore(target: string, recovery?: GitIndexRecovery) {
+    restore(target: string, recovery?: Recovery) {
       if (!recovery || recovery.kind === "unavailable") return;
       const { id, at, status } = recovery;
       const outcome = status === "applied" || status === "failed" ? status : "unknown";
@@ -242,7 +250,7 @@ export function createActivity() {
       if (recovery.kind === "integration" || recovery.kind === "branch") {
         record(target, { ...receipt, action: "operation", command: recovery.operation, previousHead: recovery.head ?? undefined,
           observation: recovery.kind === "integration" && outcome === "unknown"
-            ? { observed: recovery.observed, index: recovery.index } : undefined,
+            ? { observed: recovery.observed ?? "unknown", index: recovery.index ?? "unknown" } : undefined,
           outcome: recovery.kind === "integration" && recovery.empty ? "empty"
             : recovery.kind === "integration" && recovery.stopped
               ? recovery.rewrite ? "paused" : "conflict" : outcome === "applied" ? "completed" : outcome });
@@ -273,7 +281,7 @@ export function createActivity() {
         record(target, { ...receipt, action, count, unit: lines ? "lines" : "files", outcome });
       }
     },
-    forTarget(target: string, recovery?: GitIndexRecovery, earlier?: GitIndexRecovery) {
+    forTarget(target: string, recovery?: Recovery, earlier?: Recovery) {
       // Retain the binding in the bounded history so a late reply cannot
       // recreate a recovered entry under another checkout at the same path.
       const verified = recovery?.kind === "unavailable" ? undefined : recovery?.id;

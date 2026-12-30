@@ -189,7 +189,7 @@ it("offers cancellation before publication and refresh after uncertainty without
   const refresh = vi.fn();
   const activity = createActivity();
   const target = "/private/checkout";
-  let recovery: GitIndexRecovery | undefined;
+  let recovery: Parameters<typeof activity.restore>[1];
   function show(index?: ComponentProps<typeof GitActivity>["index"], loading = false) {
     act(() => root.render(<GitActivity cancel={cancel} refresh={refresh} loading={loading}
       recent={activity.forTarget(target, recovery)} index={index} />));
@@ -232,12 +232,14 @@ it("offers cancellation before publication and refresh after uncertainty without
     expect(host.querySelector('[role="status"]')?.textContent)
       .toContain("Merge unconfirmed. On open, HEAD matched the target, index unchanged");
     activity.clear();
-    // Older hosts omitted both observations on a diverged integration.
     recovery = {
       kind: "integration", operation: "merge", id: "legacy", at: 1, stopped: false, status: "diverged",
       head: "a".repeat(40), target: "b".repeat(40),
-    } as GitIndexRecovery;
+    };
     activity.restore(target, recovery);
+    expect(activity.forTarget(target, recovery)).toMatchObject([
+      { observation: { observed: "unknown", index: "unknown" } },
+    ]);
     show();
     expect(host.querySelector('[role="status"]')?.textContent)
       .toContain("Merge unconfirmed. On open, HEAD unverified, index unverified");
