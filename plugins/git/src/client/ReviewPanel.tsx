@@ -42,7 +42,7 @@ function Location({ anchor, model }: { anchor: ReviewAnchor | null; model: Revie
     <div className="kdg-quote">
       <bdi dir="ltr">{gitName(anchor.path)}</bdi> · {side === "before" ? "Before" : "After"} {lines(anchor.lines.start, anchor.lines.end)}
       {status && <strong> · {status}</strong>}
-      <pre>{anchor.quote}</pre>
+      <pre className="kd-selectable">{anchor.quote}</pre>
       {position.kind !== "unavailable" && position.kind !== "exact" &&
         <Button size="sm" variant="ghost" expanded={expanded} onClick={() => setExpanded(!expanded)}>
           {expanded ? "Hide current lines" : "Compare current lines"}
@@ -50,7 +50,7 @@ function Location({ anchor, model }: { anchor: ReviewAnchor | null; model: Revie
       {current && <>
         <div>{position.kind === "moved" ? "Possible match" : "Current text at original line numbers"}
           {" · "}{lines(current.lines.start, current.lines.end)}</div>
-        <pre>{current.text ?? "These line numbers no longer exist."}{current.truncated && "…"}</pre>
+        <pre className="kd-selectable">{current.text ?? "These line numbers no longer exist."}{current.truncated && "…"}</pre>
       </>}
     </div>
   );
@@ -127,7 +127,7 @@ export function ReviewPanel({ model, panes, copy, close }: PanelProps) {
 
   const name = (author: ReviewAuthor) => authorName(author, seats, panes);
   function message(text: string) {
-    return <Markdown className="kd-md" text={text} mode="message" onCopyCode={copy} onOpenUrl={url => void copy(url)} />;
+    return <Markdown className="kd-md kd-selectable" text={text} mode="message" onCopyCode={copy} onOpenUrl={url => void copy(url)} />;
   }
   function report() {
     const origin = !state.delivery?.messageId && state.delivery?.origin;
@@ -225,7 +225,7 @@ export function ReviewPanel({ model, panes, copy, close }: PanelProps) {
         {state.recovered.map(item => (
           <div className="kdg-quote" key={item.id}>
             <strong>Unsent input</strong> · <bdi dir="ltr">{gitName(item.path)}</bdi>
-            <pre>{item.body}</pre>
+            <pre className="kd-selectable">{item.body}</pre>
             <div className="kdg-review-row">
               <Button size="sm" onClick={() => void copy(item.body)}>Copy text</Button>
               <Button size="sm" variant="ghost" onClick={() => model.discardRecovered(item.id)}>Discard text</Button>

@@ -90,7 +90,7 @@
 .kdg-draft .kdg-choice { display: flex; align-items: center; gap: 5px; }
 .kdg-options-row { display: flex; flex-wrap: wrap; gap: 6px 12px; }
 .kdg-approval { display: grid; min-width: 0; gap: 6px; overflow-wrap: anywhere; }
-.kdg-approval code { white-space: pre-wrap; user-select: text; color: var(--kd-text); }
+.kdg-approval code { white-space: pre-wrap; color: var(--kd-text); }
 .kdg-approval input[type="text"] { min-width: 0; width: 100%; }
 .kdg-approval [role="alert"] { color: var(--kd-err); }
 .kdg-requirements { display: flex; align-items: center; gap: 6px; }

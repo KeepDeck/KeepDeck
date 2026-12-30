@@ -28,6 +28,8 @@
 }
 
 .kd-code__text {
+  --kd-caret-x: 0px;
+  --kd-caret-y: 0px;
   position: relative;
   flex: 1 1 auto;
   min-width: 0;

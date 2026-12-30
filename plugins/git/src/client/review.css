@@ -49,7 +49,7 @@
 .kdg-compose textarea { width: 100%; box-sizing: border-box; min-height: 64px; resize: vertical; }
 .kdg-review .kd-md-tools { display: flex; flex-wrap: wrap; gap: 4px; margin-block: 4px 8px; }
 .kdg-review .kd-md-language { width: 100px; }
-.kdg-review .kd-md { user-select: text; overflow: auto; line-height: 1.5; }
+.kdg-review .kd-md { overflow: auto; line-height: 1.5; }
 .kdg-review .kd-md p { margin: 4px 0; }
 .kdg-review .kd-md a { cursor: copy; }
 .kdg-review .kd-md pre, .kdg-quote pre { overflow: auto; padding: 6px; font-family: var(--kd-font-mono); }
@@ -63,7 +63,6 @@
   color: var(--kd-text);
   background: var(--kd-working-tint);
   border-inline-start: 2px solid var(--kd-info);
-  user-select: text;
 }
 .kdg-draft-row label { display: flex; flex: 1; gap: 6px; min-width: 0; }
 .kdg-draft-row label span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

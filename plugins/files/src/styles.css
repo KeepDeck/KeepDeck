@@ -92,8 +92,6 @@
   max-width: none;
   max-height: none;
   margin: auto;
-  user-select: none;
-  -webkit-user-select: none;
 }
 
 .files__page {

@@ -43,11 +43,11 @@ function Approval({ plan, session, snapshot, disabled }: Props & { plan: GitComm
   useLayoutEffect(() => { heading.current?.focus(); }, []);
   return <>
     <strong ref={heading} tabIndex={-1}>Review commit</strong>
-    <div>{hasStaged(snapshot.changes) ? "Staged tree" : "Unchanged tree"} <code>{plan.tree}</code></div>
+    <div>{hasStaged(snapshot.changes) ? "Staged tree" : "Unchanged tree"} <code className="kd-selectable">{plan.tree}</code></div>
     {amend && <>
-      <div>Replace <code>{amend.replaced}</code></div>
+      <div>Replace <code className="kd-selectable">{amend.replaced}</code></div>
       <div>{amend.parents.length ? "Parents" : "Root commit · No parents"}
-        {amend.parents.map((oid, i) => <div key={i}><code>{oid}</code></div>)}
+        {amend.parents.map((oid, i) => <div key={i}><code className="kd-selectable">{oid}</code></div>)}
       </div>
       <span role="alert">{amend.published
         ? "A remote-tracking branch contains this commit. Rewriting published history can disrupt collaborators."
@@ -56,7 +56,7 @@ function Approval({ plan, session, snapshot, disabled }: Props & { plan: GitComm
         onChange={event => setReplace(event.currentTarget.checked)} />Replace this commit</label>
     </>}
     {fingerprint && <>
-      <div>SSH fingerprint <code>{fingerprint}</code></div>
+      <div>SSH fingerprint <code className="kd-selectable">{fingerprint}</code></div>
       <label className="kdg-choice"><input type="checkbox" checked={sign} disabled={disabled}
         onChange={event => setSign(event.currentTarget.checked)} />Sign with this key</label>
     </>}

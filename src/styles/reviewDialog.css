@@ -24,7 +24,7 @@
 
 .review-dialog .form__input { margin: 0; min-width: 0; }
 .review-dialog__thread { overflow: auto; overflow-wrap: anywhere; line-height: 1.5; }
-.review-dialog h3 { margin: 0 0 8px; font-size: inherit; }
+.review-dialog h3 { margin: 0 0 8px; font-size: var(--kd-font-normal); }
 .review-dialog small { color: var(--kd-text-3); font-size: var(--kd-font-small); }
 .review-dialog article { padding: 12px 0; border-top: 1px solid var(--kd-seam); }
 .review-dialog p { margin: 4px 0 0; white-space: pre-wrap; }

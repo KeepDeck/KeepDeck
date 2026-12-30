@@ -62,7 +62,7 @@ export function ImageView({ image }: { image: ImagePreview }) {
       <button type="button" disabled={scale >= 8} aria-label="Zoom in"
         onClick={() => magnify(Math.min(scale * 1.5, 8))}>+</button>
     </div>
-    <div className="files__pixels" ref={box} tabIndex={0} role="region" aria-label="Pan image"
+    <div className="files__pixels kd-inert" ref={box} tabIndex={0} role="region" aria-label="Pan image"
       data-pan={canPan}
       onPointerDown={event => {
         if (event.button !== 0 || !event.isPrimary || !canPan) return;
