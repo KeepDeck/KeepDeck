@@ -128,7 +128,7 @@ export function Navigation({ workspace, scope, teamId, referenceGroups, initialF
     if (!item) return;
     setSelected(key);
     if ("oid" in item) {
-      const checkout = doubleClick && onCheckout && branchCheckout(item, referenceGroups.tracking, current);
+      const checkout = doubleClick && !current && onCheckout && branchCheckout(item, referenceGroups.tracking, current);
       if (checkout && !checkout.active) onCheckout?.(checkout.target);
       else if (item.commit) onReference(item);
     } else if ("remote" in item) {
