@@ -1,6 +1,6 @@
 # Plugins v2
 
-Plugins v2 uses [API revision 105](../../packages/plugin-api/src/manifest/version.ts), which is also the minimum revision it accepts. The [external bridge protocol](../../src/plugins/external/rpc/protocol.ts) stays at revision 100 for both logic and views. Its historical `apiVersion` field identifies the wire format. The host can show an incompatible installation in Settings while keeping its code inactive. Existing plugin settings and session data keep their storage identities.
+Plugins v2 uses [API revision 105](../../packages/plugin-api/src/manifest/version.ts) and accepts a minimum revision of 100. The [external bridge protocol](../../src/plugins/external/rpc/protocol.ts) stays at revision 100 for both logic and views. Its historical `apiVersion` field identifies the wire format. The host can show an incompatible installation in Settings while keeping its code inactive. Existing plugin settings and session data keep their storage identities.
 
 ## The decision
 
@@ -111,7 +111,7 @@ A package has three kinds of entry point at its root.
 
 | File | Purpose |
 | --- | --- |
-| `manifest.json` | Set `"minApiVersion": 105` and declare each view under `contributes.views` with its local `id` and `label`. |
+| `manifest.json` | Set `"minApiVersion": 100` and declare each view under `contributes.views` with its local `id` and `label`. |
 | `main.js` | Bundle the logic with `@keepdeck/plugin-guest`. Call `bootstrapPluginRealm(plugin)` at module scope. Every package needs this entry, including one with no views. |
 | `<view.id>.html` | Supply one document per declared view. For example, the view `logs` loads `logs.html`. Its bundled script calls `bootstrapPluginView({ init, update })` before the document’s load event. |
 

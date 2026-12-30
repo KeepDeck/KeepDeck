@@ -16,9 +16,7 @@
  *        as `lastModel`. `services.exec.read` runs a declared command without a
  *        terminal and returns its stdout. The `team.add` and `team.create`
  *        commands take a model and an effort, optional for a plugin, and
- *        `agent.models` lists what an agent offers. Earlier revisions are
- *        incompatible: an external plugin built for one stays inactive until
- *        it is rebuilt.
+ *        `agent.models` lists what an agent offers.
  *   104 — Git reports worktreePathUnresolved and worktreeArchived,
  *        distinguishes blocked replay steps and supports acknowledging an
  *        interrupted interactive rebase after external recovery. Empty picks
@@ -60,7 +58,7 @@
 export const API_VERSION = 105;
 
 /** Oldest contract the current host can execute. Raise only for a breaking change. */
-export const MIN_COMPATIBLE_API_VERSION = 105;
+export const MIN_COMPATIBLE_API_VERSION = 100;
 
 /**
  * Whether a manifest's floor falls inside the host's compatibility window.
