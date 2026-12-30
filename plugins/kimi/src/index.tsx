@@ -8,7 +8,7 @@ import { kimiPluginsDirectory } from "./home";
 import { KIMI_LIBRARY_ENV, kimiMcpEnv, kimiMcpWait } from "./mcp";
 import { createKimiModelTable } from "./models";
 import { kimiModelList, type ModelListPorts } from "./modelList";
-import { prepareSession, type PreparePorts } from "./prepare";
+import { prepareSession, restorePair, type PreparePorts } from "./prepare";
 import { kimiSkillsArgs } from "./skills";
 import {
   launchPlans,
@@ -173,6 +173,16 @@ export async function registerKimi(ctx: KimiPorts): Promise<void> {
         // the fork starts or after, takes the clone.
         fork: async (input) => {
           const fork = await kimiForkPlan(ctx, input);
+          if (fork.pair) {
+            const warn = (what: string) =>
+              ctx.log.warn(`kimi fork of ${input.sessionId} goes on with kimi's default: ${what}`);
+            try {
+              await restorePair(ctx, input.cwd, fork.sessionId, fork.pair, warn);
+            } catch (error) {
+              await ctx.services.fsWrite.remove(fork.clone).catch(() => {});
+              throw error;
+            }
+          }
           return { args: openSession(fork.sessionId), discard: { ifNeverStarted: [fork.clone] } };
         },
       }),

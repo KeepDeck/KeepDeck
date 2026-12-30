@@ -1,7 +1,7 @@
 {
   "id": "keepdeck.kimi",
   "name": "Kimi Code",
-  "version": "0.16.1",
+  "version": "0.16.2",
   "minApiVersion": 105,
   "category": "cli",
   "description": "Adds the Kimi Code CLI with exact session resume and an optional one-time setup for session persistence.",
@@ -18,7 +18,7 @@
             "method": "initialize",
             "params": { "protocolVersion": 1, "clientCapabilities": {} }
           },
-          "methods": ["session/new", "session/set_config_option", "session/close"]
+          "methods": ["session/new", "session/resume", "session/set_config_option", "session/close"]
         }
       ]
     },

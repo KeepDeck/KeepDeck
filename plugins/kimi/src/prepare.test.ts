@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RpcCall } from "@keepdeck/plugin-api";
-import { prepareSession } from "./prepare";
+import { prepareSession, restorePair } from "./prepare";
 
 const CWD = "/link/repo";
 const PAIR = { id: "deep", effort: "high" };
@@ -14,7 +14,7 @@ function kimi(other: Answer = () => undefined, pwd = { ok: true, stdout: "/real/
   const set: Record<string, unknown> = { model: "plain", thinking: "off" };
   const answer: Answer = ({ method, params }) => {
     if (method === "session/new") return { sessionId: "session_1" };
-    if (method === "session/close") return {};
+    if (method === "session/close" || method === "session/resume") return {};
     const { configId, value } = Object(params);
     set[configId] = value;
     return { configOptions: Object.entries(set).map(([id, currentValue]) => ({ id, currentValue })) };
@@ -64,7 +64,7 @@ describe("a session prepared on a chosen model", () => {
     ["another model in the answer", at("model", () => ({ configOptions: [{ id: "model", currentValue: "plain" }] })), 'Kimi did not take the model "deep"', 3],
     ["an effort kimi refuses", at("thinking", fail("no")), 'Kimi did not take the effort "high" for "deep": no', 4],
     ["an answer without the effort", at("thinking", () => ({ configOptions: [{ id: "model", currentValue: "deep" }] })), 'Kimi did not take the effort "high" for "deep"', 4],
-    ["a session kimi keeps", at("session/close", fail("busy")), "Kimi did not let go of the session it made: busy", 4],
+    ["a session kimi keeps", at("session/close", fail("busy")), "Kimi did not let go of the session: busy", 4],
   ])("stops the start, and closes what it made: %s", async (_what, other, said, calls) => {
     const { ports, asked } = kimi(other);
     await expect(prepareSession(ports, CWD, PAIR)).rejects.toThrow(new Error(said));
@@ -88,5 +88,36 @@ describe("a session prepared on a chosen model", () => {
     const lost = kimi(undefined, { ok: false, stdout: "" });
     await expect(prepareSession(lost.ports, CWD, PAIR)).rejects.toThrow("real path");
     expect(lost.asked).toEqual([]);
+  });
+});
+
+describe("a fork put on its source's pair", () => {
+  const RESUME = ["acp", "session/resume", { sessionId: "session_1", cwd: "/real/repo", mcpServers: [] }];
+  const both = [RESUME, set("model", "deep"), set("thinking", "high"), CLOSE];
+  const restore = async ({ ports }: ReturnType<typeof kimi>) => {
+    const warned: string[] = [];
+    await restorePair(ports, CWD, "session_1", PAIR, (what) => warned.push(what));
+    return warned;
+  };
+
+  it("has both set, though kimi names them as the current ones", async () => {
+    const configOptions = [{ id: "model", currentValue: "deep" }, { id: "thinking", currentValue: "high" }];
+    const fork = kimi(at("session/resume", () => ({ configOptions })));
+    expect(await restore(fork)).toEqual([]);
+    expect(fork.asked).toEqual(both);
+  });
+
+  it.each<[string, Answer, string, unknown[]]>([
+    ["the model", at("model", fail("gone")), 'Kimi did not take the model "deep": gone', [RESUME, both[1], CLOSE]],
+    ["the effort", at("thinking", fail("gone")), 'Kimi did not take the effort "high" for "deep": gone', both],
+    ["the session", at("session/resume", fail("no; stderr: secret")), "Kimi did not open the session: no", [RESUME]],
+  ])("warns and goes on where kimi refuses %s", async (_what, other, said, asked) => {
+    const fork = kimi(other);
+    expect(await restore(fork)).toEqual([said]);
+    expect(fork.asked).toEqual(asked);
+  });
+
+  it("fails where kimi may still hold the session", async () => {
+    await expect(restore(kimi(at("session/close", fail("busy"))))).rejects.toThrow("did not let go of the session: busy");
   });
 });

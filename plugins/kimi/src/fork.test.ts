@@ -57,12 +57,15 @@ const OLD_WS = "wd_a_3c3646ae2a28";
 const WIRES: Record<string, string> = {
   [`${SRC_DIR}/agents/main/wire.jsonl`]: [
     { type: "metadata", protocol_version: "1.5" },
-    { type: "profile.bind", agentId: "main", systemPrompt: "dir is /old/place", time: 1 },
+    { type: "profile.bind", agentId: "main", modelAlias: "k3", thinkingEffort: "high", systemPrompt: "dir is /old/place", time: 1 },
     { type: "runtime.set_binding", workspaceId: OLD_WS, runtimeId: "local", agentId: "main", time: 2 },
     { type: "turn.prompt", input: "hi", time: 3 },
   ].map((r) => JSON.stringify(r)).join("\n") + "\n",
   [`${SRC_DIR}/agents/agent-2/wire.jsonl`]:
-    JSON.stringify({ type: "runtime.set_binding", workspaceId: OLD_WS, runtimeId: "local", time: 4 }) + "\n",
+    [
+      { type: "runtime.set_binding", workspaceId: OLD_WS, runtimeId: "local", time: 4 },
+      { type: "profile.bind", modelAlias: "the-subagents", thinkingEffort: "low", time: 5 },
+    ].map((r) => JSON.stringify(r)).join("\n") + "\n",
 };
 
 function fixture(
@@ -181,8 +184,10 @@ describe("wdKey", () => {
 describe("kimiForkPlan", () => {
   it("clones the session under a fresh id: patched state, wire copy, index line", async () => {
     const fx = fixture();
-    const { sessionId: newId } = await kimiForkPlan(fx.ctx, forkInput("/new/target"));
+    const { sessionId: newId, pair } = await kimiForkPlan(fx.ctx, forkInput("/new/target"));
 
+    // The main agent's pair, which the clone itself no longer binds.
+    expect(pair).toEqual({ id: "k3", effort: "high" });
     expect(newId).toMatch(/^session_[0-9a-f-]{36}$/);
     const dstDir = `${HOME}/sessions/${await wdKey("/new/target")}/${newId}`;
 

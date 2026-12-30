@@ -9,6 +9,7 @@ import plugin, { registerKimi, setupNotification, type KimiPorts } from "./index
 import { COMPANION_DESCRIPTORS } from "./companion";
 import { KIMI_MAIL_CHANNELS, kimiProgram, renderKimiMail } from "./status";
 import { present } from "@keepdeck/plugin-api/testing";
+import { kimiForkPlan } from "./fork";
 
 // The fork's store surgery has its own suite (fork.test.ts); here only the
 // launch the fork plan hands back matters.
@@ -290,6 +291,42 @@ describe("Kimi CLI plugin", () => {
     };
     await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...input, mcp: { servers: [library] } }, out);
     expect(out.envDefaults).toEqual([["KIMI_CODE_TRUST_WORKSPACE", "1"]]);
+  });
+
+  it("opens a fork on its source's pair, and takes the clone out where kimi may still hold it", async () => {
+    const pair = { id: "deep", effort: "high" };
+    const clone = "/k/sessions/wd_x/session_forked";
+    const forked = { ...input, sessionId: "session_1", sourceCwd: "/old", transcriptPath: "/w" };
+    const asked: string[] = [];
+    let busy = false;
+    const { agent, ctx } = await activate({
+      acp: async ({ method, params }) => {
+        asked.push(method);
+        if (busy && method === "session/close") throw new Error("busy");
+        const { configId: id, value: currentValue } = Object(params);
+        return { result: JSON.stringify({ configOptions: [{ id, currentValue }] }), sentAt: 0 };
+      },
+    });
+    const remove = vi.fn(async () => {});
+    ctx.services.fsWrite.remove = remove;
+    const fork = async () => {
+      vi.mocked(kimiForkPlan).mockResolvedValueOnce({ sessionId: "session_forked", clone, pair });
+      const out = output();
+      await present(agent.hooks["fork.plan"], "the fork.plan hook")(forked, out);
+      return out;
+    };
+
+    const out = await fork();
+    expect(out.args).toEqual(["--session", "session_forked"]);
+    // Nobody chose it for this start, so there is nothing to confirm.
+    expect(out.modelDelivery).toBeUndefined();
+    expect(asked).toEqual(["session/resume", "session/set_config_option", "session/set_config_option", "session/close"]);
+    expect(ctx.log.warn).not.toHaveBeenCalledWith(expect.stringContaining("fork"));
+    expect(remove).not.toHaveBeenCalled();
+
+    busy = true;
+    await expect(fork()).rejects.toThrow("did not let go of the session");
+    expect(remove).toHaveBeenCalledWith(clone);
   });
 
   it("plants nothing in the pane's cwd: its mcp.json is the user's", async () => {

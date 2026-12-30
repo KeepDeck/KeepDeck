@@ -20,10 +20,63 @@ export interface PreparePorts {
  * Throws where kimi did not confirm the pair or still holds the session.
  */
 export async function prepareSession({ services }: PreparePorts, cwd: string, choice: ModelChoice): Promise<string> {
+  const { ask, set, close } = acp(services.rpc);
+  const unmade = "Kimi did not make a session for the chosen model";
+  const { sessionId } = await ask("session/new", { cwd: await realPath(services.exec, cwd), mcpServers: [] }, unmade);
+  if (typeof sessionId !== "string" || sessionId === "") throw new Error(unmade);
+  try {
+    await set(sessionId, choice);
+  } catch (error) {
+    await close(sessionId).catch(() => {});
+    throw error;
+  }
+  await close(sessionId);
+  return sessionId;
+}
+
+/**
+ * Puts a fork's clone on the pair its source was on, before the terminal
+ * opens it: a clone comes without its rendered profile, and kimi binds one
+ * without a profile to the defaults of config.toml.
+ *
+ * Nobody chose the pair now, so a pair kimi no longer takes does not cost the
+ * person the fork: `warn` hears what was not kept. Throws only where kimi may
+ * still hold the session.
+ */
+export async function restorePair(
+  { services }: PreparePorts,
+  cwd: string,
+  sessionId: string,
+  pair: ModelChoice,
+  warn: (what: string) => void,
+): Promise<void> {
+  const { ask, set, close } = acp(services.rpc);
+  try {
+    // Not `session/load`, which replays the whole history to the client.
+    const params = { sessionId, cwd: await realPath(services.exec, cwd), mcpServers: [] };
+    await ask("session/resume", params, "Kimi did not open the session");
+  } catch (error) {
+    // Nothing to close: kimi refused, or the host stopped a silent one.
+    warn(errorMessage(error));
+    return;
+  }
+  try {
+    // Both, though kimi already names them as the current ones: it reads that
+    // from the clone's old records, and binds the defaults all the same
+    // until they are set (2.11.0, live).
+    await set(sessionId, pair);
+  } catch (error) {
+    warn(errorMessage(error));
+  }
+  await close(sessionId);
+}
+
+/** What is asked of `kimi acp` about a session it holds. */
+function acp(rpc: PluginRpc) {
   const ask = async (method: string, params: JsonValue, failed: string) => {
     let result: string;
     try {
-      ({ result } = await services.rpc.request({ server: "acp", method, params }));
+      ({ result } = await rpc.request({ server: "acp", method, params }));
     } catch (error) {
       throw new Error(`${failed}: ${reasonOf(error)}`);
     }
@@ -31,28 +84,19 @@ export async function prepareSession({ services }: PreparePorts, cwd: string, ch
     if (!answer) throw new Error(failed);
     return answer;
   };
-
-  const unmade = "Kimi did not make a session for the chosen model";
-  const { sessionId } = await ask("session/new", { cwd: await realPath(services.exec, cwd), mcpServers: [] }, unmade);
-  if (typeof sessionId !== "string" || sessionId === "") throw new Error(unmade);
-
-  const set = async (configId: string, value: string, failed: string) => {
+  const setOption = async (sessionId: string, configId: string, value: string, failed: string) => {
     const answer = await ask("session/set_config_option", { sessionId, configId, value }, failed);
     if (optionOf(answer, configId) !== value) throw new Error(failed);
   };
-  const close = () => ask("session/close", { sessionId }, "Kimi did not let go of the session it made");
-  try {
-    await set("model", choice.id, `Kimi did not take the model "${choice.id}"`);
+  const set = async (sessionId: string, { id, effort }: ModelChoice) => {
+    await setOption(sessionId, "model", id, `Kimi did not take the model "${id}"`);
     // After the model: which levels there are depends on it.
-    if (choice.effort !== undefined) {
-      await set("thinking", choice.effort, `Kimi did not take the effort "${choice.effort}" for "${choice.id}"`);
+    if (effort !== undefined) {
+      await setOption(sessionId, "thinking", effort, `Kimi did not take the effort "${effort}" for "${id}"`);
     }
-  } catch (error) {
-    await close().catch(() => {});
-    throw error;
-  }
-  await close();
-  return sessionId;
+  };
+  const close = (sessionId: string) => ask("session/close", { sessionId }, "Kimi did not let go of the session");
+  return { ask, set, close };
 }
 
 /** The host ends the reason of a child that died with what it printed, and
