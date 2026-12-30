@@ -1334,4 +1334,4 @@ refused: task-15 comes after task-16, and task-16 closes only after the tasks un
 refused: work under task-15 is under way: task-16 (in-progress), task-17 (in-progress); finish it or send it back first
 
 ## lead: task.create {"title":"A story","kind":"story"}
-refused: kind must be task or epic, not "story"
+refused: kind must be task or epic
