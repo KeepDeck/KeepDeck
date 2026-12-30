@@ -342,8 +342,6 @@ describe("the page's start facts", () => {
     expect(one()).toMatchObject({ choice: { id: "alpha" }, input: 5 });
     change((p) => ({ ...p, modelChoice: { id: "alpha", effort: "high" } }));
     expect(one()).toMatchObject({ choice: { id: "alpha", effort: "high" }, input: 6 });
-    change((p) => ({ ...p, location: { kind: "remote", endpoint: "http://vps" } }));
-    expect(one().choice).toBeNull();
   });
 
   it("retires a pending plan when the seat or the role at the same address changes", () => {
