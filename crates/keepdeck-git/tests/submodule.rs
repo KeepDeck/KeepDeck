@@ -183,6 +183,34 @@ fn parent_status_and_catalog_ignore_external_gitfiles_but_keep_the_staged_gitlin
 }
 
 #[test]
+fn replacing_a_gitlink_with_a_file_keeps_both_sides_of_parent_status() {
+    use keepdeck_git::status::{status, StatusKind};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let before = init(root);
+    let folder = root.join("vendor");
+    fs::create_dir(&folder).unwrap();
+    let name = "vendor/lib";
+    link(root, name, &before);
+    git(root, &["commit", "-qm", "pin"], b"");
+    let after = git(root, &["rev-parse", "HEAD"], b"");
+    fs::write(root.join(name), "ordinary file").unwrap();
+    for (staged, index) in [('.', &before), ('M', &after)] {
+        if staged == 'M' {
+            link(root, name, index);
+        }
+        let status = status(&folder).unwrap();
+        assert_eq!(status.entries.len(), 1);
+        let entry = &status.entries[0];
+        assert_eq!(entry.path.as_ref(), b"lib");
+        assert_eq!((entry.staged, entry.unstaged), (staged, 'T'));
+        assert!(matches!(&entry.kind, StatusKind::Ordinary(pair)
+            if pair.head.oid.as_ref() == before && pair.index.oid.as_ref() == index.as_str()
+                && pair.worktree_mode == 0o100644));
+    }
+}
+
+#[test]
 fn staged_gitlink_names_keep_non_utf8_bytes_without_creating_them_on_disk() {
     // APFS rejects these names, but Git can receive them in a tree or index.
     let tmp = tempfile::tempdir().unwrap();

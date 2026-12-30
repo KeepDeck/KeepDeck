@@ -189,6 +189,7 @@ pub(crate) struct StatusLinks {
 #[derive(Eq, PartialEq)]
 enum Route {
     Missing,
+    File(Stat),
     Local(Stat, Option<Stat>),
     Excluded,
 }
@@ -196,6 +197,9 @@ enum Route {
 fn route(parent: &std::fs::File, selected: &Path, private: &Path, path: &Path) -> Result<Route, Error> {
     let before = match stat_beneath(parent, path) {
         Ok(stat) if stat.kind == Kind::Dir => stat,
+        // A regular file cannot supply a nested .git. Let porcelain
+        // compare its mode, then recheck the same leaf in finish.
+        Ok(stat) if stat.kind == Kind::File => return Ok(Route::File(stat)),
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Route::Missing),
         _ => return Ok(Route::Excluded),
     };
