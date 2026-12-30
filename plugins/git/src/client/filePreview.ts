@@ -1,7 +1,7 @@
 import { startMerge, type MergeDraft } from "./mergeDraft";
 import type { GitConflictFile, GitComparison, GitFailure, GitLocalView, GitOperations } from "@keepdeck/plugin-api";
 import { workingRows } from "./workingRows";
-import type { ReviewInputs } from "./reviewModel";
+import { ReviewInputs } from "./reviewModel";
 import { lineAction, lineRanges, pickLines, sameLines, type LineDraft, type PickLines } from "./lineSelection";
 import type { History } from "./history";
 import { targetOf, type Session } from "./session";
@@ -46,7 +46,7 @@ export function createFilePreview(git: GitOperations, session: Session, history:
   // Bound unsaved files per checkout, never evict a user's work to make room.
   type Local = Extract<FileSource, { kind: "local" }>;
   const edits = new Map<string, MergeEditor & { source: Local }>();
-  let reviewInputs: ReviewInputs = new Map();
+  let reviewInputs = new ReviewInputs();
   let editTarget: string | undefined;
 
   function publish(value: Preview | null) {
@@ -80,7 +80,7 @@ export function createFilePreview(git: GitOperations, session: Session, history:
       if (editTarget !== target) {
         edits.clear();
         // Detach late results for the previous checkout, even at the same path.
-        reviewInputs = new Map();
+        reviewInputs = new ReviewInputs();
       }
       editTarget = target;
     }
@@ -304,7 +304,7 @@ export function createFilePreview(git: GitOperations, session: Session, history:
       reading = undefined;
       state = null;
       edits.clear();
-      reviewInputs.clear();
+      reviewInputs.pending.clear();
       editTarget = undefined;
       offHistory();
       unsubscribe();

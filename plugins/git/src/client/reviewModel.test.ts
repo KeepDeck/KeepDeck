@@ -1,6 +1,6 @@
 import type { GitComparison, GitOperations, GitReviewResult, ReviewDraft, ReviewThread } from "@keepdeck/plugin-api";
 import { expect, it, vi } from "vitest";
-import { createReview, createReviewAccess, type ReviewInputs } from "./reviewModel";
+import { createReview, createReviewAccess, ReviewInputs } from "./reviewModel";
 
 const file: GitComparison = {
   scope: "scope", version: "version", before: null, edits: [],
@@ -264,7 +264,7 @@ it("keeps an earlier selection in the picker and refreshes the exact round a new
 });
 
 it("bounds unsent text without evicting earlier input or reusing its review or coordinates", () => {
-  const inputs: ReviewInputs = new Map();
+  const inputs = new ReviewInputs();
   const review = vi.fn<GitOperations["review"]>();
   for (let n = 0; n < 8; n++) {
     const model = createReview({ review }, file, inputs);
@@ -283,12 +283,12 @@ it("bounds unsent text without evicting earlier input or reusing its review or c
   next.body("a".repeat(65537));
   expect(next.getSnapshot()).toMatchObject({ inputLimit: "length", body: "Ninth" });
   next.edit();
-  expect(inputs.size).toBe(7);
+  expect(inputs.pending.size).toBe(7);
   expect(review).not.toHaveBeenCalled();
 });
 
 it("retires only the saved input when a save completes after a comparison was replaced", async () => {
-  const inputs: ReviewInputs = new Map();
+  const inputs = new ReviewInputs();
   const review = vi.fn<GitOperations["review"]>()
     .mockResolvedValueOnce(reply({ kind: "drafts", before: null, items: [] }))
     .mockResolvedValueOnce(reply({ kind: "reviews", items: [], before: null }))
@@ -299,9 +299,19 @@ it("retires only the saved input when a save completes after a comparison was re
   old.body("first");
   const save = old.save();
   const next = createReview({ review }, file, inputs);
+  const notify = vi.fn();
+  const off = next.subscribe(notify);
+  const also = next.subscribe(() => {});
+  also();
   next.body("second");
+  expect(next.getSnapshot().recovered.map(item => item.body)).toEqual(["first"]);
+  notify.mockClear();
   await save;
-  expect([...inputs.values()].map(item => item.body)).toEqual(["second"]);
+  expect(notify).toHaveBeenCalledTimes(1);
+  expect(next.getSnapshot()).toMatchObject({ recovered: [], body: "second" });
+  expect([...inputs.pending.values()].map(item => item.body)).toEqual(["second"]);
+  off();
+  expect(inputs.removals.size).toBe(0);
 });
 
 it("retries a failed receipt check with the same publication, including on Refresh, without republishing", async () => {

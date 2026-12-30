@@ -9,7 +9,14 @@ type Delivery = { publicationId: string; messageId?: string };
 // A checkout may retain unfinished text while its comparison and grant are
 // discarded. Never retain a GitComparison, a target range or a review key here.
 type Unsent = { id: string; path: ReviewAnchor["path"]; body: string };
-export type ReviewInputs = Map<string, Unsent>;
+export class ReviewInputs {
+  readonly pending = new Map<string, Unsent>();
+  readonly removals = new Set<() => void>();
+
+  forget(id: string) {
+    if (this.pending.delete(id)) for (const listener of this.removals) listener();
+  }
+}
 type Pages = Partial<Record<ReviewPage["kind"], ReviewPage | null>>;
 type State = {
   open: boolean;
@@ -150,8 +157,9 @@ function toggle(items: string[], id: string) {
 }
 
 /** One controller per comparison. Never load a snapshot in response to scrolling or focus. */
-export function createReview(git: Pick<GitOperations, "review">, file: GitComparison, inputs: ReviewInputs = new Map()) {
-  let state: State = { ...initial, recovered: [...inputs.values()] };
+export function createReview(git: Pick<GitOperations, "review">, file: GitComparison, inputs = new ReviewInputs()) {
+  const { pending, removals } = inputs;
+  let state: State = { ...initial, recovered: [...pending.values()] };
   let inputId: string | undefined;
   const listeners = new Set<() => void>();
   let attempt = 0;
@@ -176,8 +184,17 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
     for (const listener of listeners) listener();
   }
 
+  // A save from an earlier comparison can finish after this one opened.
+  // Never import a new editor's live input into the recovered list.
+  function pruneRecovered() {
+    const recovered = state.recovered.filter(item => pending.has(item.id));
+    if (recovered.length !== state.recovered.length) {
+      set({ recovered, inputLimit: state.inputLimit === "count" ? undefined : state.inputLimit });
+    }
+  }
+
   function forgetInput() {
-    if (inputId) inputs.delete(inputId);
+    if (inputId) inputs.forget(inputId);
     inputId = undefined;
   }
 
@@ -187,10 +204,10 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
       forgetInput();
     } else {
       if (text.length > 64 * 1024) return set({ inputLimit: "length" });
-      if (!inputId && inputs.size >= 8) return set({ inputLimit: "count" });
+      if (!inputId && pending.size >= 8) return set({ inputLimit: "count" });
       inputId ??= crypto.randomUUID();
       const path = file[state.span?.side ?? "after"]?.path ?? file.before?.path ?? "";
-      inputs.set(inputId, { id: inputId, path, body: text });
+      pending.set(inputId, { id: inputId, path, body: text });
     }
     set({ body: text, inputLimit: undefined });
   }
@@ -262,7 +279,7 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
     if (result?.kind !== "drafts") {
       // A revoked selection cannot keep showing the previous private page.
       if (id === attempt && (state.failure === "denied" || state.failure === "conflict")) {
-        set({ open: state.open, loading: true, failure: state.failure, recovered: [...inputs.values()] }, initial);
+        set({ open: state.open, loading: true, failure: state.failure, recovered: [...pending.values()] }, initial);
       }
       return false;
     }
@@ -450,15 +467,25 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
   }
 
   return {
-    subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; },
+    subscribe(fn: () => void) {
+      listeners.add(fn);
+      if (listeners.size === 1) {
+        removals.add(pruneRecovered);
+        pruneRecovered();
+      }
+      return () => {
+        listeners.delete(fn);
+        if (!listeners.size) removals.delete(pruneRecovered);
+      };
+    },
     getSnapshot: () => state,
     pick, show, save, openThread, select, publish, assign, submit, refresh, currentExcerpt, turnDraftPage,
     close() { set({ open: false }); },
     body,
     discardRecovered(id: string) {
       if (!state.recovered.some(item => item.id === id)) return;
-      inputs.delete(id);
-      set({ recovered: state.recovered.filter(item => item.id !== id), inputLimit: undefined });
+      inputs.forget(id);
+      if (!listeners.size) pruneRecovered();
     },
     edit(edit?: ReviewDraft) {
       forgetInput();
