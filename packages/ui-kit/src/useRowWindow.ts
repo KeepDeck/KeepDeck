@@ -195,7 +195,17 @@ export function useRowWindow<Row>({
     rowVirtualizer: virtualizer,
     holdKey,
     holdWalk,
-    onShift,
+    onShift(by) {
+      onShift?.(by);
+      // Another commit can mount and measure rows before the scroll event.
+      // Count their height corrections from the viewport the anchor just
+      // moved to, even if the browser coalesces the scroll events.
+      const list = scrollRef.current;
+      if (list && virtualizer.scrollOffset !== list.scrollTop) {
+        virtualizer.scrollOffset = list.scrollTop;
+        virtualizer.options.onChange(virtualizer, false);
+      }
+    },
     movedItself,
   });
   const measure = useCallback(

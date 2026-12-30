@@ -244,10 +244,9 @@ export function useRowAnchoring<Row>({
           list.scrollTop = target;
           movedItself();
           onShift?.(list.scrollTop - scrollTop);
-          // A programmatic scrollTop assignment fires a scroll event
-          // in a real browser — dispatch it ourselves so the
-          // virtualizer learns the new offset the way it would have.
-          // That is all the virtualizer needs. Never `measure()` here:
+          // onShift already updated the window. Keep the scroll event
+          // for other listeners even when the browser coalesces writes.
+          // Never `measure()` here:
           // it CLEARS every measured height, the mounted rows report
           // none again (an observer speaks on a resize, a ref on a
           // mount), and each stays at the estimate — a gap under it.
