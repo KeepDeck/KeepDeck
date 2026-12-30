@@ -2355,6 +2355,34 @@ it("reviews only selected working files and keeps a partially staged path out of
   expect(git.changeIndex).not.toHaveBeenCalled();
 });
 
+it("toggles recovery with the same button through pointer, focus and a late response", async () => {
+  const { git, startPlan } = await client();
+  let finish!: (value: Awaited<ReturnType<GitOperations["discardPoints"]>>) => void;
+  const points = vi.mocked(git.discardPoints);
+  points.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValue({ ok: true, value: [{ id: "latest", timestamp: 200, count: 1 }] });
+  const button = fetchButton("Restore discarded changes…");
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+  await act(async () => button.click());
+  expect(button.getAttribute("aria-expanded")).toBe("true");
+  act(() => { button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); });
+  act(() => button.focus());
+  await act(async () => button.click());
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(button);
+  expect(host.querySelector(".kdg-form-sheet")).toBeNull();
+  expect(points).toHaveBeenCalledTimes(1);
+  await act(async () => button.click());
+  await act(async () => finish({ ok: true, value: [] }));
+  expect(host.querySelector(".kdg-stash-entry")).not.toBeNull();
+  act(() => button.focus());
+  await act(async () => button.click());
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+  expect(points).toHaveBeenCalledTimes(2);
+  expect(git.planDiscard).not.toHaveBeenCalled();
+  expect(startPlan).not.toHaveBeenCalled();
+});
+
 it("restores a saved discard on a clean checkout after explicit consent", async () => {
   const { git, confirm, startPlan } = await client();
   const point = { id: "saved", timestamp: 100, count: 1 };

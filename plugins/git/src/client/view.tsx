@@ -190,7 +190,8 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
   const interactive = enabled && !state.switching;
   const integration = useIntegration(git, snapshot, interactive, facts.place);
   const [request, setForm] = useState<{ target: FormTarget; header: boolean; key: string }>();
-  const restoreFocus = useRef<FormTarget["type"] | undefined>(undefined);
+  const restoreFocus = useRef<FormTarget | undefined>(undefined);
+  const discardTools = useRef<HTMLDivElement>(null);
   const [review, setReview] = useState<{ scope: string; version: string }>();
   const reviewing = !!review && review.scope === snapshot?.scope && review.version === snapshot.version &&
     file?.source.kind === "local" && file.source.view.kind === "staged" && !selected;
@@ -234,7 +235,9 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
   useLayoutEffect(() => {
     if (!visible) setForm(undefined);
     if (!form && restoreFocus.current) {
-      const control = panel.current?.querySelector<HTMLElement>(`.kdg-nav-add[data-create="${restoreFocus.current}"]`)
+      const { current: origin } = restoreFocus;
+      const selector = origin.type === "discard" ? `[data-restore="${origin.restore}"]` : `.kdg-nav-add[data-create="${origin.type}"]`;
+      const control = panel.current?.querySelector<HTMLElement>(selector)
         ?? panel.current?.querySelector<HTMLElement>(".kdg-nav-filter input");
       restoreFocus.current = undefined;
       (control ?? toggle.current)?.focus({ preventScroll: true });
@@ -392,8 +395,17 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
     setForm({ target, header, key: keyFor(target) });
   }
   function closeForm() {
-    restoreFocus.current = form?.target.type;
+    restoreFocus.current = form?.target;
+    if (form?.target.type === "discard" && !wide) setDrawer(false);
     setForm(undefined);
+  }
+  function discardControl(restore: boolean) {
+    const expanded = form?.target.type === "discard" && form.target.restore === restore;
+    return {
+      "data-restore": String(restore),
+      expanded,
+      onClick: () => expanded ? closeForm() : openForm({ type: "discard", restore }),
+    };
   }
   function addControl(target: FormTarget) {
     const expanded = !!form?.header && form.target.type === target.type;
@@ -409,7 +421,9 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
     preview.close();
     graph.workingTree();
   }
-  function enterBody() {
+  function enterBody(event?: { target: EventTarget }) {
+    // Let the trigger toggle its own sheet. Pointer and focus arrive before click.
+    if (event && isEventNode(event.target) && discardTools.current?.contains(event.target)) return;
     setForm(undefined);
     setDrawer(false);
   }
@@ -786,13 +800,13 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
                     <Button key={draft.key} size="sm" onClick={draft.open} title={draft.path}>
                       Recover draft · {draft.path}
                     </Button>)}
-                  {!reviewing && canBrowse && <div className="kdg-toolbar-actions">
+                  {!reviewing && canBrowse && <div className="kdg-toolbar-actions" ref={discardTools}>
                     {first?.group === "unstaged" && <Button size="sm" variant="ghost"
-                      disabled={!canDiscard || actions.busy} onClick={() => openForm({ type: "discard", restore: false })}>
+                      disabled={!canDiscard || actions.busy} {...discardControl(false)}>
                       Discard…
                     </Button>}
                     <Button size="sm" variant="ghost" disabled={actions.busy}
-                      onClick={() => openForm({ type: "discard", restore: true })}>Restore discarded changes…</Button>
+                      {...discardControl(true)}>Restore discarded changes…</Button>
                   </div>}
                   <Changes key={snapshot.scope} snapshot={snapshot} open={openWorkingFile} tipJump={graph.jump()}
                     stagedOnly={reviewing}
