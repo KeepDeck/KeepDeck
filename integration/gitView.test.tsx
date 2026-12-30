@@ -472,8 +472,13 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     expect(ipc.startPlan).not.toHaveBeenCalled();
     replaying = false;
     await act(async () => { window.dispatchEvent(new Event("focus")); });
-    // The rewrite changed graph versions, so this fresh, unscrolled graph
-    // can preview a restored commit before Git finishes the new walk.
+    // Refresh keeps the reading position. Return to the top so this
+    // checkout can preview the first page before the new walk finishes.
+    const top = present(host.querySelector<HTMLElement>(".kdg-commits"), "refreshed history");
+    await act(async () => {
+      top.scrollTop = 0;
+      top.dispatchEvent(new Event("scroll"));
+    });
     // Losing the restored selection must not leave its diff beside WIP.
     await act(async () => first().click());
     const restoredOid = present(host.querySelector(".kdg-meta code"), "selected commit").textContent;
