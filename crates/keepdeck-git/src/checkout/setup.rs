@@ -111,7 +111,7 @@ impl Destination {
 
     // Keep staging outside the assigned root until the writer has its
     // lease. NOREPLACE cannot move even one entry across devices.
-    fn scratch(&self, temporary_device: Option<u64>) -> Result<Scratch, Error> {
+    fn scratch(&self, temporary_device: Option<u64>) -> Result<Staging, Error> {
         let device = self.held.file.metadata().map_err(|_| Error::Unavailable)?.dev();
         let scratch = if temporary_device == Some(device) {
             Scratch::empty()?
@@ -122,21 +122,17 @@ impl Destination {
             }
             Scratch::empty_in(parent)?
         };
-        let meta = scratch.root().symlink_metadata().map_err(|_| Error::Unavailable)?;
-        if !meta.is_dir() || meta.dev() != device || meta.mode() & 0o077 != 0 {
-            return Err(Error::Unavailable);
-        }
-        Ok(scratch)
+        Staging::pin(scratch, device)
     }
 
     pub fn prepare(&self, address: Option<&str>, stop: &AtomicBool) -> Result<Prepared, Error> {
         self.check(address.is_some())?;
-        let scratch = self.scratch(std::env::temp_dir().metadata().ok().map(|m| m.dev()))?;
+        let staging = self.scratch(std::env::temp_dir().metadata().ok().map(|m| m.dev()))?;
         let command = match address {
-            Some(url) => connection::public_clone(&scratch, url).ok_or(Error::InvalidUrl)?,
-            None => scratch.git(),
+            Some(url) => connection::public_clone(&staging.scratch, url).ok_or(Error::InvalidUrl)?,
+            None => staging.scratch.git(),
         };
-        let prepared = stage(scratch, command, address, stop, objects::DISK_BYTES)?;
+        let prepared = stage(staging, command, address, stop, objects::DISK_BYTES)?;
         self.check(prepared.clone)?;
         Ok(prepared)
     }
@@ -157,10 +153,10 @@ impl Destination {
         mut moved: impl FnMut(),
     ) -> Result<(), Error> {
         use rustix::fs::{renameat_with, RenameFlags};
-        if !staged.held.current() {
+        if !staged.staging.held.current() {
             return Err(Error::Changed);
         }
-        let from = keepdeck_fs::beneath::open_beneath(&staged.held.file, Path::new("tree"))
+        let from = keepdeck_fs::beneath::open_beneath(&staged.staging.held.file, Path::new("tree"))
             .map_err(|_| Error::Unavailable)?;
         let expected = if staged.clone {
             inventory(&from, Some(stop), staged.worktree_bytes)?
@@ -250,25 +246,98 @@ fn inventory(
     Ok(files)
 }
 
-pub struct Prepared {
+struct Staging {
     scratch: Scratch,
     held: Directory,
-    clone: bool,
-    worktree_bytes: u64,
 }
 
-impl Drop for Prepared {
+impl Staging {
+    fn pin(mut scratch: Scratch, device: u64) -> Result<Self, Error> {
+        // Even a failed open must not let TempDir recursively remove a
+        // replacement by name. Until we have an empty, private directory
+        // and a matching handle, there is nothing we can safely clean up.
+        scratch.preserve();
+        let held = Directory {
+            path: scratch.root().to_owned(),
+            file: keepdeck_fs::beneath::open_dir(scratch.root()).map_err(|_| Error::Unavailable)?,
+        };
+        let meta = held.file.metadata().map_err(|_| Error::Unavailable)?;
+        if meta.dev() != device || meta.mode() & 0o077 != 0 {
+            return Err(Error::Unavailable);
+        }
+        for entry in rustix::fs::Dir::read_from(&held.file).map_err(|_| Error::Unavailable)? {
+            let entry = entry.map_err(|_| Error::Unavailable)?;
+            if !matches!(entry.file_name().to_bytes(), b"." | b"..") {
+                return Err(Error::Changed);
+            }
+        }
+        if !held.current() {
+            return Err(Error::Changed);
+        }
+        Ok(Self { scratch, held })
+    }
+}
+
+impl Drop for Staging {
     fn drop(&mut self) {
-        // A sibling may have been renamed while Git was running. Never
-        // remove an unrelated directory now occupying the temporary name.
-        if !self.held.current() {
-            self.scratch.preserve();
+        if !self.held.current() || clear_staging(&self.held.file).is_err() {
+            return;
+        }
+        // The final operation by name can only remove an empty directory.
+        if self.held.current() {
+            let _ = fs::remove_dir(&self.held.path);
         }
     }
 }
 
+// Walk relative to the original descriptor even if a sibling replaces
+// the temporary name after the identity check. Never follow cloned links.
+fn clear_staging(root: &fs::File) -> std::io::Result<()> {
+    use keepdeck_fs::beneath::{open_beneath, stat_at, stat_of, Kind};
+    use rustix::fs::{unlinkat, AtFlags, Dir};
+    let device = root.metadata()?.dev();
+    let mut stack = Vec::new();
+    let mut dir = root.try_clone()?;
+    let mut entries = Dir::read_from(&dir)?;
+    loop {
+        let Some(entry) = entries.next() else {
+            let Some((parent, rest, name)) = stack.pop() else {
+                return Ok(());
+            };
+            dir = parent;
+            entries = rest;
+            unlinkat(&dir, name, AtFlags::REMOVEDIR)?;
+            continue;
+        };
+        let entry = entry?;
+        let name = entry.file_name().to_bytes();
+        if matches!(name, b"." | b"..") {
+            continue;
+        }
+        let name = OsStr::from_bytes(name);
+        let stat = stat_at(&dir, name)?;
+        if stat.kind == Kind::Dir {
+            let child = open_beneath(&dir, Path::new(name))?;
+            if stat.dev != device || stat_of(&child)? != stat {
+                return Err(ErrorKind::InvalidData.into());
+            }
+            stack.push((dir, entries, name.to_owned()));
+            dir = child;
+            entries = Dir::read_from(&dir)?;
+        } else {
+            unlinkat(&dir, name, AtFlags::empty())?;
+        }
+    }
+}
+
+pub struct Prepared {
+    staging: Staging,
+    clone: bool,
+    worktree_bytes: u64,
+}
+
 fn stage(
-    scratch: Scratch,
+    staging: Staging,
     mut git: Command,
     address: Option<&str>,
     stop: &AtomicBool,
@@ -276,11 +345,7 @@ fn stage(
 ) -> Result<Prepared, Error> {
     let deadline = Instant::now() + Duration::from_secs(300);
     let mut prepared = Prepared {
-        held: Directory {
-            path: scratch.root().to_owned(),
-            file: keepdeck_fs::beneath::open_dir(scratch.root()).map_err(|_| Error::Unavailable)?,
-        },
-        scratch,
+        staging,
         clone: address.is_some(),
         worktree_bytes: limit,
     };
@@ -290,7 +355,7 @@ fn stage(
     git.env_remove("GIT_DIR");
     match address {
         Some(url) => {
-            objects::space(prepared.scratch.root())?;
+            objects::space(prepared.staging.scratch.root())?;
             git.args([
                 "-c",
                 "fetch.unpackLimit=1",
@@ -315,10 +380,11 @@ fn stage(
         }
     }
     trusted::run_until(git, Stdio::null(), 4096, stop, deadline)?;
-    if !prepared.held.current() {
+    if !prepared.staging.held.current() {
         return Err(Error::Changed);
     }
     if !prepared
+        .staging
         .scratch
         .root()
         .join("tree/.git")
@@ -328,7 +394,7 @@ fn stage(
         return Err(Error::Failed);
     }
     if prepared.clone {
-        prepared.worktree_bytes = materialize(&prepared.scratch, limit, stop, deadline)?;
+        prepared.worktree_bytes = materialize(&prepared.staging.scratch, limit, stop, deadline)?;
     }
     Ok(prepared)
 }

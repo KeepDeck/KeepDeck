@@ -39,25 +39,57 @@ fn setup_on_another_device_uses_a_private_sibling_and_keeps_a_replacement() {
     let stop = AtomicBool::new(false);
     let device = path.metadata().unwrap().dev();
     let prepare = || {
-        let scratch = at.scratch(Some(device.wrapping_add(1))).unwrap();
+        let staging = at.scratch(Some(device.wrapping_add(1))).unwrap();
+        let scratch = &staging.scratch;
         assert_eq!(scratch.root().parent(), at.path().parent());
         assert_eq!(scratch.root().metadata().unwrap().mode() & 0o077, 0);
         let command = scratch.git();
-        stage(scratch, command, None, &stop, objects::DISK_BYTES).unwrap()
+        stage(staging, command, None, &stop, objects::DISK_BYTES).unwrap()
     };
     let first = prepare();
     assert!(path.read_dir().unwrap().next().is_none());
-    let sibling = first.scratch.root().to_owned();
+    let sibling = first.staging.scratch.root().to_owned();
     fs::rename(&sibling, volume.path().join("moved")).unwrap();
     fs::create_dir(&sibling).unwrap();
     fs::write(sibling.join("note"), b"mine").unwrap();
     assert_eq!(at.publish(first, &stop), Err(Error::Changed));
     assert_eq!(fs::read(sibling.join("note")).unwrap(), b"mine");
     let second = prepare();
-    let temporary = second.scratch.root().to_owned();
+    let temporary = second.staging.scratch.root().to_owned();
     at.publish(second, &stop).unwrap();
     assert!(!temporary.exists());
     assert!(Checkout::open(&path).is_ok());
+}
+
+#[test]
+fn setup_never_cleans_a_replacement_before_open_or_after_the_identity_check() {
+    use std::os::unix::fs::symlink;
+    let parent = tempdir().unwrap();
+    let device = parent.path().metadata().unwrap().dev();
+    let scratch = Scratch::empty_in(parent.path()).unwrap();
+    let path = scratch.root().to_owned();
+    let original = parent.path().join("original");
+    fs::rename(&path, &original).unwrap();
+    let other = tempdir().unwrap();
+    let marker = other.path().join("marker");
+    fs::write(&marker, b"keep").unwrap();
+    fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+    fs::write(path.join("note"), b"mine").unwrap();
+    assert!(matches!(Staging::pin(scratch, device), Err(Error::Changed)));
+    assert_eq!(fs::read(path.join("note")).unwrap(), b"mine");
+
+    let staging = Staging::pin(Scratch::empty_in(parent.path()).unwrap(), device).unwrap();
+    let root = staging.scratch.root();
+    fs::create_dir(root.join("tree")).unwrap();
+    symlink(other.path(), root.join("tree/link")).unwrap();
+    assert!(staging.held.current());
+    let moved = parent.path().join("moved");
+    fs::rename(root, &moved).unwrap();
+    fs::rename(&path, root).unwrap();
+    clear_staging(&staging.held.file).unwrap();
+    assert!(!moved.join("tree").exists());
+    assert_eq!(fs::read(root.join("note")).unwrap(), b"mine");
+    assert_eq!(fs::read(marker).unwrap(), b"keep");
 }
 
 #[test]
@@ -88,7 +120,8 @@ fn local_clone(server: &Path, stop: &AtomicBool, limit: u64) -> Result<Prepared,
     let root = scratch.root().to_owned();
     let mut cmd = scratch.git();
     cmd.env("GIT_ALLOW_PROTOCOL", "file");
-    let result = stage(scratch, cmd, server.to_str(), stop, limit);
+    let staging = Staging::pin(scratch, root.metadata().unwrap().dev()).unwrap();
+    let result = stage(staging, cmd, server.to_str(), stop, limit);
     if result.is_err() {
         assert!(!root.exists());
     }
