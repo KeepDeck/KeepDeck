@@ -7,6 +7,10 @@
  * meeting it finds out why.
  *
  * Revision history:
+ *   105 — An agent can list its models (`models.list`). Launch hooks receive an
+ *        optional modelChoice. A plan or shared client reports in modelDelivery
+ *        that it carries the choice. Earlier revisions are incompatible: an
+ *        external plugin built for one stays inactive until it is rebuilt.
  *   104 — Git reports worktreePathUnresolved and worktreeArchived,
  *        distinguishes blocked replay steps and supports acknowledging an
  *        interrupted interactive rebase after external recovery. Empty picks
@@ -45,10 +49,10 @@
  * The team.create and team.add commands now require an explicit agentType
  * for each new member. Their argument specs are available from the registry.
  */
-export const API_VERSION = 104;
+export const API_VERSION = 105;
 
 /** Oldest contract the current host can execute. Raise only for a breaking change. */
-export const MIN_COMPATIBLE_API_VERSION = 100;
+export const MIN_COMPATIBLE_API_VERSION = 105;
 
 /**
  * Whether a manifest's floor falls inside the host's compatibility window.

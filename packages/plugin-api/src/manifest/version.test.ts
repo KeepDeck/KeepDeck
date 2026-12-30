@@ -53,8 +53,9 @@ describe("satisfiesApiFloor", () => {
     expect(satisfiesApiFloor(MIN_COMPATIBLE_API_VERSION - 1)).toBe(false);
   });
 
-  it("excludes the last revision without view lifetimes", () => {
+  it("excludes the revisions before the model contract", () => {
     expect(satisfiesApiFloor(99)).toBe(false);
-    expect(satisfiesApiFloor(100)).toBe(true);
+    expect(satisfiesApiFloor(100)).toBe(false);
+    expect(satisfiesApiFloor(MIN_COMPATIBLE_API_VERSION)).toBe(true);
   });
 });

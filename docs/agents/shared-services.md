@@ -78,7 +78,7 @@ The [sample plugin](../../integration/sharedPlugin.host.test.ts) targets the old
 
 ### Compatibility matrix
 
-The [API revision history](../../packages/plugin-api/src/manifest/version.ts) and the [launch contract](../../packages/plugin-api/src/context/agents.ts) define the migration path. The minimum plugin API revision is 100.
+The [API revision history](../../packages/plugin-api/src/manifest/version.ts) and the [launch contract](../../packages/plugin-api/src/context/agents.ts) define the migration path. The minimum plugin API revision is 105.
 
 | Case | Observed result | Evidence |
 | --- | --- | --- |

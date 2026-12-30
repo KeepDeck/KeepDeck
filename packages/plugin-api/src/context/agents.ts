@@ -165,6 +165,56 @@ export interface AgentIconPath {
   fillRule?: "evenodd";
 }
 
+/** API 105. A model and, when it has levels, an effort. Ids are the CLI's own. */
+export interface ModelChoice {
+  id: string;
+  effort?: string;
+}
+
+/** API 105. One level a model can run at. */
+export interface ModelEffort {
+  id: string;
+  label: string;
+}
+
+/** API 105. One model the CLI offers. */
+export interface ModelRow {
+  id: string;
+  label: string;
+  /** Shown beside the label. */
+  version?: string;
+  /** What an alias stands for now, when the CLI says it. */
+  resolvedId?: string;
+  /** Empty: this model has no levels. */
+  efforts: readonly ModelEffort[];
+  /** The id of one of `efforts`. */
+  defaultEffort?: string;
+}
+
+/** API 105. What `models.list` answers. */
+export interface ModelCatalog {
+  models: readonly ModelRow[];
+  /** The id of the row the CLI starts on when nothing is chosen. */
+  defaultId?: string;
+}
+
+/** API 105. Where the models are asked for: a CLI can offer others in another
+ * directory or release. */
+export interface ModelCatalogInput {
+  workspace: WorkspaceRef;
+  cwd: string;
+  /** As in {@link SpawnPlanInput.cliVersion}. */
+  cliVersion?: string;
+}
+
+/** API 105. A plan's word that it carries the choice.
+ * "process": the arguments or environment of this plan carry the choice.
+ * "native": the plugin's native adapter applies it and confirms it itself. */
+export interface ModelDelivery {
+  choice: ModelChoice;
+  via: "process" | "native";
+}
+
 export interface AgentHooks {
   /** For built-ins with service.connect, check local launch
    * requirements before any spawn, resume or fork hook can change a store.
@@ -234,6 +284,9 @@ export interface AgentHooks {
     input: SpawnPlanInput,
     output: SpawnArmOutput,
   ): void | Promise<void>;
+  /** API 105. The models this CLI offers. Rejects when the list cannot be
+   * read. An empty list is an answer, not an error. */
+  "models.list"?(input: ModelCatalogInput): Promise<ModelCatalog>;
 }
 
 /** One thing a plugin wants in the pane's cwd. `path` is relative
@@ -284,6 +337,9 @@ export interface SpawnPlanInput {
    * the user's instructions only for this launch. Never write these to
    * a shared profile, service configuration or project file. */
   role?: string;
+  /** API 105. The model to start on. Present only on a new local
+   * conversation. Absent means the CLI's own settings. */
+  modelChoice?: ModelChoice;
   /** Present for a managed local launch only. The native adapter
    * can open the conversation before the client enters its PTY. */
   serviceOperation?: { kind: "start" } | { kind: "resume" | "fork"; id: string };
@@ -645,6 +701,9 @@ export interface ForkPlanInput extends SpawnPlanInput {
 export interface SharedClientPlan {
   /** Coverage of the final client, independent of the standalone plan. */
   roleCoverage?: SpawnPlanOutput["roleCoverage"];
+  /** API 105. Set only if this client really carries `modelChoice`,
+   * independent of the standalone plan. */
+  modelDelivery?: ModelDelivery;
   service: {
     key: string;
     command: string;
@@ -698,6 +757,9 @@ export interface SpawnPlanOutput {
    * or developer instructions for the process or its first conversation.
    * Leave absent when the host still needs to deliver the full role. */
   roleCoverage?: "process" | "conversation";
+  /** API 105. Set only if this plan really carries `modelChoice`. Only a
+   * shared client can leave it to a native adapter. */
+  modelDelivery?: ModelDelivery & { via: "process" };
   /** Program to run; `null` = the user's shell. */
   command: string | null;
   args: string[];
