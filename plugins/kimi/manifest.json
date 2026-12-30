@@ -1,12 +1,27 @@
 {
   "id": "keepdeck.kimi",
   "name": "Kimi Code",
-  "version": "0.16.0",
+  "version": "0.16.1",
   "minApiVersion": 105,
   "category": "cli",
   "description": "Adds the Kimi Code CLI with exact session resume and an optional one-time setup for session persistence.",
   "capabilities": [
-    { "kind": "exec", "commands": ["kimi", "/bin/sh"] },
+    {
+      "kind": "exec",
+      "commands": ["kimi", "/bin/sh"],
+      "servers": [
+        {
+          "id": "acp",
+          "command": "kimi",
+          "args": ["acp"],
+          "handshake": {
+            "method": "initialize",
+            "params": { "protocolVersion": 1, "clientCapabilities": {} }
+          },
+          "methods": ["session/new", "session/set_config_option", "session/close"]
+        }
+      ]
+    },
     { "kind": "env", "names": ["KIMI_CODE_HOME", "KIMI_CODE_BASE_URL"] },
     { "kind": "net", "domains": ["127.0.0.1"] },
     {

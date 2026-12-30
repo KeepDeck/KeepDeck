@@ -21,6 +21,8 @@ interface ActivationOptions {
   env?: Record<string, string>;
   /** kimi's own config.toml; absent, the file cannot be read. */
   config?: string;
+  /** What `kimi acp` answers; absent, there is none. */
+  acp?: KimiPorts["services"]["rpc"]["request"];
 }
 
 /** Register against typed fake ports. A service a test does not fake
@@ -90,6 +92,8 @@ function activate(options: ActivationOptions = {}) {
       },
       sessionStore: { read: absent("sessionStore") },
       http: { get: absent("http") },
+      exec: { read: options.acp ? async () => ({ ok: true, stdout: "/repo\n" }) : absent("exec") },
+      rpc: { request: options.acp ?? absent("rpc") },
       env: { get: async (name) => options.env?.[name] ?? null },
     },
     settings: {
@@ -166,6 +170,23 @@ describe("Kimi CLI plugin", () => {
     const out = output();
     await present(agent.hooks["resume.plan"], "the resume.plan hook")({ ...input, sessionId: "session_123" }, out);
     expect(out.args).toEqual(["--session", "session_123"]);
+  });
+
+  it("opens a session made on the chosen model, beside all a start carries", async () => {
+    const { agent } = await activate({
+      acp: async ({ method }) => ({
+        result: JSON.stringify(
+          method === "session/new" ? { sessionId: "session_made" } : { configOptions: [{ id: "model", currentValue: "deep" }] },
+        ),
+        sentAt: 0,
+      }),
+    });
+    const modelChoice = { id: "deep" };
+    const out = output();
+    await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...input, yolo: true, modelChoice }, out);
+    expect(out.args).toEqual(["--auto", "--session", "session_made"]);
+    expect(out.envDefaults).toEqual([["KIMI_CODE_TRUST_WORKSPACE", "1"]]);
+    expect(out.modelDelivery).toEqual({ choice: modelChoice, via: "process" });
   });
 
   describe("the skills folders", () => {
