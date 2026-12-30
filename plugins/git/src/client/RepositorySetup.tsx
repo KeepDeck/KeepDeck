@@ -3,6 +3,7 @@ import { Button, noAutoCorrect } from "@keepdeck/ui-kit";
 import { useState } from "react";
 import type { Session, SessionState } from "./session";
 import { gitName } from "./names";
+import { remoteRefusals } from "./activity";
 import "./repositorySetup.css";
 
 function feedback(status: SessionState["setupStatus"]) {
@@ -15,6 +16,7 @@ function feedback(status: SessionState["setupStatus"]) {
     case "branchReserved": return "A workspace or team has reserved this location. No files were installed.";
     case "worktreeDestination": return "Existing files were kept. Clone requires an empty folder. Check for an existing .git entry.";
     case "remoteUrl": return "Use a public HTTPS URL without credentials, query parameters or fragments.";
+    case "cloneEntryLimit": case "clonePathLimit": case "cloneListingLimit": return remoteRefusals[status];
     case "remoteTooLarge": return "Clone exceeds the size limit or available disk space. No files were installed.";
     case "remoteTimeout": return "Git timed out. Check the connection and reopen the folder.";
     case "remoteFailed": return "Git could not prepare the repository. Check the source and available disk space.";

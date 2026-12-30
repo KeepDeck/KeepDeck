@@ -176,6 +176,9 @@ function failure(error: unknown): { ok: false; error: GitFailure } {
     case "remoteCredentials":
     case "remoteCancelled":
     case "remoteTooLarge":
+    case "cloneEntryLimit":
+    case "clonePathLimit":
+    case "cloneListingLimit":
     case "remoteTimeout":
     case "remoteFailed":
     case "branchInvalid":

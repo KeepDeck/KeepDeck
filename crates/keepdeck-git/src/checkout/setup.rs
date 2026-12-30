@@ -24,6 +24,9 @@ pub enum Error {
     Occupied,
     InvalidUrl,
     Limit,
+    EntryLimit,
+    PathLimit,
+    ListingLimit,
     Cancelled,
     Failed,
     Timeout,
@@ -159,7 +162,7 @@ impl Destination {
         let from = keepdeck_fs::beneath::open_beneath(&staged.staging.held.file, Path::new("tree"))
             .map_err(|_| Error::Unavailable)?;
         let expected = if staged.clone {
-            inventory(&from, Some(stop), staged.worktree_bytes)?
+            inventory(&from, Some(stop), staged.budget)?
         } else {
             BTreeMap::new()
         };
@@ -192,7 +195,7 @@ impl Destination {
         }
         if self.held.file.sync_all().is_err()
             || (staged.clone
-                && inventory(&self.held.file, None, staged.worktree_bytes).as_ref() != Ok(&expected))
+                && inventory(&self.held.file, None, staged.budget).as_ref() != Ok(&expected))
             || !self.held.current()
         {
             return Err(Error::Partial);
@@ -201,17 +204,23 @@ impl Destination {
     }
 }
 
+#[derive(Clone, Copy)]
+struct InventoryBudget {
+    entries: usize,
+    paths: usize,
+    bytes: u64,
+}
+
 // Compare the worktree itself, including ignored entries. Git status
 // would skip them. Never follow a link or descend into Git's own data.
 fn inventory(
     root: &fs::File,
     stop: Option<&AtomicBool>,
-    mut remaining: u64,
+    mut budget: InventoryBudget,
 ) -> Result<BTreeMap<PathBuf, (u64, u64)>, Error> {
     use keepdeck_fs::beneath::{open_beneath, stat_at, Kind};
     let mut files = BTreeMap::new();
     let mut pending = vec![PathBuf::new()];
-    let mut bytes = crate::compare::MAX_BYTES;
     while let Some(path) = pending.pop() {
         let dir = if path.as_os_str().is_empty() {
             root.try_clone()
@@ -231,12 +240,12 @@ fn inventory(
             let name = OsStr::from_bytes(name);
             let stat = stat_at(&dir, name).map_err(|_| Error::Changed)?;
             let child = path.join(name);
-            bytes = bytes.checked_sub(child.as_os_str().len()).ok_or(Error::Limit)?;
-            if files.len() == crate::status::MAX_ENTRIES {
-                return Err(Error::Limit);
+            if files.len() == budget.entries {
+                return Err(Error::EntryLimit);
             }
+            budget.paths = budget.paths.checked_sub(child.as_os_str().len()).ok_or(Error::PathLimit)?;
             if stat.kind != Kind::Dir {
-                remaining = remaining.checked_sub(stat.len).ok_or(Error::Limit)?;
+                budget.bytes = budget.bytes.checked_sub(stat.len).ok_or(Error::Limit)?;
             } else if child != Path::new(".git") {
                 pending.push(child.clone());
             }
@@ -333,7 +342,7 @@ fn clear_staging(root: &fs::File) -> std::io::Result<()> {
 pub struct Prepared {
     staging: Staging,
     clone: bool,
-    worktree_bytes: u64,
+    budget: InventoryBudget,
 }
 
 fn stage(
@@ -347,7 +356,11 @@ fn stage(
     let mut prepared = Prepared {
         staging,
         clone: address.is_some(),
-        worktree_bytes: limit,
+        budget: InventoryBudget {
+            entries: crate::status::MAX_ENTRIES,
+            paths: crate::compare::MAX_BYTES,
+            bytes: limit,
+        },
     };
     if stop.load(Ordering::Acquire) {
         return Err(Error::Cancelled);
@@ -394,7 +407,7 @@ fn stage(
         return Err(Error::Failed);
     }
     if prepared.clone {
-        prepared.worktree_bytes = materialize(&prepared.staging.scratch, limit, stop, deadline)?;
+        prepared.budget.bytes = materialize(&prepared.staging.scratch, limit, stop, deadline)?;
     }
     Ok(prepared)
 }
@@ -432,7 +445,11 @@ fn materialize(
     let rows = local(
         &["ls-tree", "-r", "-z", "--long", &oid, "--"],
         crate::compare::MAX_BYTES,
-    )?;
+    )
+    .map_err(|error| match error {
+        trusted::Error::TooLarge => Error::ListingLimit,
+        other => other.into(),
+    })?;
     objects::check_materialization(&rows, remaining, true)?;
     objects::space(&tree)?;
     local(&["read-tree", "--reset", "-u", &oid], 4096)?;

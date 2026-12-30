@@ -1719,8 +1719,14 @@ it("opens only an assigned root and never initializes the previous folder", asyn
   expect(setup.run).not.toHaveBeenCalled();
 });
 
-it.each(["partial", "unknown"] as const)("keeps the clone URL and %s warning across window focus", async value => {
-  const run = vi.fn<GitSetupAccess["run"]>().mockResolvedValue({ ok: true, value });
+it.each([
+  { ok: true, value: "partial", warning: "Inspect the folder" },
+  { ok: true, value: "unknown", warning: "Inspect the folder" },
+  { ok: false, error: "cloneEntryLimit", warning: "100,000 files and folders" },
+  { ok: false, error: "clonePathLimit", warning: "relative paths total more than 8 MiB" },
+  { ok: false, error: "cloneListingLimit", warning: "including metadata, exceeds 8 MiB" },
+] as const)("keeps the clone URL and warning across window focus (case %#)", async reply => {
+  const run = vi.fn<GitSetupAccess["run"]>().mockResolvedValue(reply);
   const { discover } = await client([], [], [], undefined, { cwd: "/root", run, close: vi.fn() });
   act(() => setupButton("Clone").click());
   const input = present(host.querySelector<HTMLInputElement>(".kdg-setup input"), "source");
@@ -1734,7 +1740,7 @@ it.each(["partial", "unknown"] as const)("keeps the clone URL and %s warning acr
   expect(host.querySelector<HTMLInputElement>(".kdg-setup input")?.value).toBe(url);
   await act(async () => setupButton("Clone here").click());
   await focus();
-  expect(host.querySelector(".kdg-setup [role=status]")?.textContent).toContain("Inspect the folder");
+  expect(host.querySelector(".kdg-setup [role=status]")?.textContent).toContain(reply.warning);
   expect(discover).toHaveBeenCalledOnce();
   await act(async () => setupButton("Open").click());
   expect(discover).toHaveBeenCalledTimes(2);

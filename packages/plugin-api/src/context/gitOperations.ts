@@ -740,6 +740,7 @@ export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" |
   | "remoteInvalid" | "remoteUrl" | "remoteExists" | "remoteUnsupported" | "remotePruneHead"
   | "remoteAlreadyCurrent" | "remoteMissing" | "remoteMismatch" | "pushHooks" | "pushSigning" | "pushRejected" | "pushNeedsFetch"
   | "remoteCredentials" | "remoteCancelled" | "remoteTooLarge" | "remoteTimeout" | "remoteFailed"
+  | "cloneEntryLimit" | "clonePathLimit" | "cloneListingLimit"
   | "tagInvalid" | "tagMessage" | "tagExists" | "tagUnsupported" | "tagIdentity" | "tagSigning"
   | "branchInvalid" | "branchExists" | "branchActive" | "branchUnmerged" | "branchOccupied" | "branchReserved"
   | "traceTooLarge" | "traceUnsupported"

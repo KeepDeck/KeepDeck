@@ -165,6 +165,27 @@ fn clone_budgets_the_pack_and_each_copy_of_a_blob_and_cleans_up_on_refusal() {
 }
 
 #[test]
+fn clone_inventory_distinguishes_entry_and_path_limits_before_installation() {
+    let server = tempdir().unwrap();
+    git(server.path(), &["init", "-q"], b"");
+    fs::create_dir(server.path().join("src")).unwrap();
+    fs::write(server.path().join("src/main"), b"file").unwrap();
+    git(server.path(), &["add", "src"], b"");
+    git(server.path(), &["commit", "-qm", "first"], b"");
+    let stop = AtomicBool::new(false);
+    let home = tempdir().unwrap();
+    let at = Destination::inspect(home.path()).unwrap();
+    // Count .git, src and src/main, with the full relative path for each.
+    for (entries, paths, error) in [(2, 15, Error::EntryLimit), (3, 14, Error::PathLimit)] {
+        let mut staged = local_clone(server.path(), &stop, objects::DISK_BYTES).unwrap();
+        staged.budget.entries = entries;
+        staged.budget.paths = paths;
+        assert_eq!(at.publish(staged, &stop), Err(error));
+        assert!(home.path().read_dir().unwrap().next().is_none());
+    }
+}
+
+#[test]
 fn clone_reports_a_late_unrelated_file_without_removing_it_or_rolling_back() {
     let server = tempdir().unwrap();
     git(server.path(), &["init", "-q"], b"");
