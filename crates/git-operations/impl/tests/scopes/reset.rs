@@ -10,16 +10,17 @@ use uuid::Uuid;
 async fn open(
     dir: &Path,
     home: &Path,
+    branches: &'static [&'static str],
 ) -> (GitOperations, String, String, Option<GitIndexRecovery>) {
     let state = roots(dir);
     let ops = GitOperations::start(
         |_, _, _| unreachable!(),
         home.join("journal.json"),
-        |_, _, write, publish| {
+        move |_, _, write, publish| {
             let Write::Shared(_, claim) = write else {
                 panic!("expected shared permit")
             };
-            assert_eq!(claim.names, ["main"]);
+            assert_eq!(claim.names, branches);
             assert!(!claim.changes_attachment);
             assert!(claim.updates_tip);
             publish()
@@ -55,7 +56,7 @@ async fn reset_uses_one_grant_and_recovers_outside_the_rotating_receipt_even_at_
     let oid = fixture(dir);
     let id = Uuid::new_v4().to_string();
     {
-        let (ops, owner, scope, _) = open(dir, home.path()).await;
+        let (ops, owner, scope, _) = open(dir, home.path(), &["main"]).await;
         let version = ops
             .snapshot(owner.clone(), scope.clone())
             .await
@@ -97,7 +98,7 @@ async fn reset_uses_one_grant_and_recovers_outside_the_rotating_receipt_even_at_
         assert_eq!(fs::read(dir.join("file")).unwrap(), b"old");
     }
     {
-        let (ops, owner, scope, recovery) = open(dir, home.path()).await;
+        let (ops, owner, scope, recovery) = open(dir, home.path(), &["main"]).await;
         let snap = ops.snapshot(owner.clone(), scope.clone()).await.unwrap();
         assert!(
             matches!(recovery, Some(GitIndexRecovery::Reset { point, status: GitIndexStatus::Applied, .. }) if point == id)
@@ -137,7 +138,7 @@ async fn reset_uses_one_grant_and_recovers_outside_the_rotating_receipt_even_at_
     for i in 0..127 {
         fs::write(archive.join(format!(".incomplete-{i}")), b"").unwrap();
     }
-    let (ops, owner, scope, _) = open(dir, home.path()).await;
+    let (ops, owner, scope, _) = open(dir, home.path(), &["main"]).await;
     let version = ops
         .snapshot(owner.clone(), scope.clone())
         .await
@@ -317,23 +318,29 @@ async fn refuse_reset_journal_in_a_separate_git_dir_before_creating_its_parent()
     let external = tempfile::tempdir().unwrap();
     let admin = external.path().join("admin");
     let oid = fixture(repo.path());
-    git(repo.path(), &["init", "-q", "--separate-git-dir", admin.to_str().unwrap()]);
+    // For a separate git-dir Git can list the admin path as the main worktree.
+    // Detach so the branch occupancy guard does not reject the plan first.
+    git(repo.path(), &["checkout", "-q", "--detach"]);
+    git(
+        repo.path(),
+        &["init", "-q", "--separate-git-dir", admin.to_str().unwrap()],
+    );
     assert!(repo.path().join(".git").is_file());
     let alias = external.path().join("alias");
     std::os::unix::fs::symlink(&admin, &alias).unwrap();
     let home = alias.join("missing");
-    refuse_reset(repo.path(), oid, &home).await;
+    refuse_reset(repo.path(), oid, &home, &[]).await;
     assert!(!admin.join("missing").exists());
 }
 
 async fn refuse_storage(home: &Path) {
     let repo = tempfile::tempdir().unwrap();
     let oid = fixture(repo.path());
-    refuse_reset(repo.path(), oid, home).await;
+    refuse_reset(repo.path(), oid, home, &["main"]).await;
 }
 
-async fn refuse_reset(dir: &Path, oid: String, home: &Path) {
-    let (ops, owner, scope, _) = open(dir, home).await;
+async fn refuse_reset(dir: &Path, oid: String, home: &Path, branches: &'static [&'static str]) {
+    let (ops, owner, scope, _) = open(dir, home, branches).await;
     let version = ops
         .snapshot(owner.clone(), scope.clone())
         .await
