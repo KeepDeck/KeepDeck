@@ -153,7 +153,7 @@ export function createPluginManager(
   commandRegistry: CommandRegistry,
   builtinPlugins?: BuiltinPlugins,
   gitOperations?: ReturnType<typeof createGitOperations>,
-  captureFile?: CaptureFile,
+  files?: { capture: CaptureFile; selected(): void },
 ) {
   const pluginRegistries = createContributionRegistries();
 
@@ -388,14 +388,17 @@ export function createPluginManager(
     },
     fs: {
       previewScope(path, source) {
-        const scope = captureFile?.(path);
+        const scope = files?.capture(path);
         if (!scope?.target || (source && (scope.target.workspace !== source.id || scope.target.instance !== source.instance))) {
           return null;
         }
+        // Only a tree gesture supplies its workspace. Terminal probes and
+        // subsequent document reads belong to the click already in flight.
+        if (source && scope.current()) files?.selected();
         return { current: scope.current, subscribe: scope.subscribe };
       },
       async preview(path, signal) {
-        const scope = captureFile?.(path);
+        const scope = files?.capture(path);
         if (!scope?.target || !scope.current()) throw "denied";
         const target = scope.target;
         const { file, kind, version } = await projectPreviewOpen(path, signal, target);

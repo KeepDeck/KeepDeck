@@ -137,6 +137,8 @@ export function createFileOpenManager(
 ) {
   let latest = 0;
   return {
+    /** A tree gesture bypasses this chain but replaces its pending request. */
+    supersede() { latest++; },
     async open(request: FileOpenRequest): Promise<FileOpenOutcome> {
       const turn = ++latest;
       const bind = files?.begin();

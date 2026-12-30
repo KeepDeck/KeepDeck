@@ -5,7 +5,7 @@ import { connectPluginGuest } from "../../packages/plugin-guest/src/connect";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { initialDeckState, type Workspace } from "../domain/deck";
 import { createDeckStore } from "./deckStore";
-import { createFileAccess } from "./fileOpenManager";
+import { createFileAccess, createFileOpenManager } from "./fileOpenManager";
 import { DEFAULT_SETTINGS } from "../domain/settings";
 import * as previewIpc from "../ipc/filePreview";
 import * as fsIpc from "../ipc/projectFs";
@@ -276,6 +276,14 @@ it.each(["fs", "git"] as const)("rechecks live %s grants when the deck changes",
   };
   const deck = createDeckStore({ ...initialDeckState, activeId: workspace.id, workspaces: [workspace] });
   const files = createFileAccess(deck);
+  let decline!: (accepted: boolean) => void;
+  const late = { pluginId: "other", entry: {
+    id: "other", label: "Other", open: () => new Promise<boolean>(resolve => { decline = resolve; }),
+  } };
+  const peek = vi.fn(async () => false);
+  const system = vi.fn(async () => {});
+  const handlers = [late, { pluginId: "files", entry: { id: "peek", label: "Peek", open: peek } }];
+  const chain = createFileOpenManager(() => handlers, system, vi.fn(), files);
   const manager = createPluginManager(
     new DownloadManager(tauriDownloadBackend),
     { lease: vi.fn(), workspace: () => null, claimed: vi.fn() }, commands,
@@ -289,7 +297,7 @@ it.each(["fs", "git"] as const)("rechecks live %s grants when the deck changes",
       load: async () => ({ activate: source === "git" ? wide : narrow }),
     })),
     undefined,
-    files.capture,
+    { capture: files.capture, selected: chain.supersede },
   );
   let open = true;
   const access = { workspaces: () => open ? [workspace] : [], setPluginSlot: vi.fn() };
@@ -317,8 +325,13 @@ it.each(["fs", "git"] as const)("rechecks live %s grants when the deck changes",
     expect(read).not.toHaveBeenCalled();
     const capture = narrow.mock.calls[0][0].services.fs.previewScope;
     expect(capture?.(path, { ...workspace, instance: "stale" })).toBeNull();
+    const pending = chain.open({ path: "/repo/older" });
     const scope = capture?.(path, workspace);
     expect(scope?.current()).toBe(true);
+    decline(false);
+    expect(await pending).toMatchObject({ via: "superseded" });
+    expect(peek).not.toHaveBeenCalled();
+    expect(system).not.toHaveBeenCalled();
     const document = await preview(path);
     const target = { workspace: workspace.id, instance: workspace.instance, team: "team", assignedAt: 0 };
     expect(read).toHaveBeenCalledWith(path, expect.any(AbortSignal), target);

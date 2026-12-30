@@ -255,13 +255,20 @@ export function createAppRuntime(
         return result.kind === "accepted";
       },
     }),
-    path => fileAccess.capture(path),
+    { capture: path => fileAccess.capture(path), selected: (): void => fileOpen.supersede() },
   );
   /** How a pane reads, for anything that has to name one. Read per call — a
    * plugin can be installed or removed while the deck is up. */
   const agentLabels = () => plugins.pluginRegistries.agents.list().map(({ entry }) => titleAgentOf(entry));
   const deckStore = createDeckStore(undefined, agentLabels, revision + 1);
   const fileAccess = createFileAccess(deckStore);
+  const fileOpen = createFileOpenManager(
+    () => plugins.pluginRegistries.fileOpeners.list(),
+    openPath,
+    (message) => log.warn("web:file-open", message),
+    fileAccess,
+    resolveLinkPath,
+  );
   // The page life's one owner of pointer drags: one session for the whole
   // app, whichever view starts it — ended when the deck moves what it
   // stands on.
@@ -1036,13 +1043,7 @@ export function createAppRuntime(
       stage: stageActions,
       teamsIn,
     }),
-    fileOpen: createFileOpenManager(
-      () => plugins.pluginRegistries.fileOpeners.list(),
-      openPath,
-      (message) => log.warn("web:file-open", message),
-      fileAccess,
-      resolveLinkPath,
-    ),
+    fileOpen,
   };
 }
 
