@@ -1,5 +1,5 @@
 import type { ModelChoice } from "@keepdeck/plugin-api";
-import type { AgentType } from "../agents";
+import { sameModelChoice, type AgentType } from "../agents";
 
 /**
  * The workspace session journal: which agent sessions ran in each workspace,
@@ -170,7 +170,7 @@ export function applyJournalEvent(
     case "ran": {
       const list = records[event.wsId];
       const idx = list?.findIndex((r) => r.sessionId === event.sessionId) ?? -1;
-      if (!list || idx < 0 || sameChoice(list[idx].ran?.choice, event.choice)) return records;
+      if (!list || idx < 0 || sameModelChoice(list[idx].ran?.choice, event.choice)) return records;
       const next = { ...list[idx], ran: { choice: event.choice, at: event.at } };
       return { ...records, [event.wsId]: replaceAt(list, idx, next) };
     }
@@ -218,10 +218,6 @@ function ranOf(...records: (SessionRecordBase | undefined)[]): Pick<SessionRecor
   return ran ? { ran } : {};
 }
 
-function sameChoice(a: ModelChoice | undefined, b: ModelChoice | undefined): boolean {
-  return a?.id === b?.id && a?.effort === b?.effort;
-}
-
 function recordsEqual(a: SessionRecord, b: SessionRecord): boolean {
   return (
     a.state === b.state &&
@@ -234,7 +230,7 @@ function recordsEqual(a: SessionRecord, b: SessionRecord): boolean {
     a.transcriptPath === b.transcriptPath &&
     a.boundAt === b.boundAt &&
     a.ran?.at === b.ran?.at &&
-    sameChoice(a.ran?.choice, b.ran?.choice) &&
+    sameModelChoice(a.ran?.choice, b.ran?.choice) &&
     (a.state === "live" ? b.state === "live" && a.paneId === b.paneId : true) &&
     (a.state === "closed" ? b.state === "closed" && a.endedAt === b.endedAt : true)
   );
