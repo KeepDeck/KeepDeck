@@ -1006,14 +1006,14 @@ mod tests {
                     "query":{"kind":"author","text":"alice"}
                 });
                 assert_eq!(call("git_operations_search", search.clone()).unwrap(), page);
-                let target = json!({"head":row["oid"],"base":{"kind":"commit","oid":row["oid"]}});
+                let branch_target = json!({"head":row["oid"],"base":{"kind":"commit","oid":row["oid"]}});
                 assert_eq!(
                     call("git_operations_branch_summary", json!({
                         "owner":owner, "scope":opened["scope"],
-                        "request":{"version":page["version"],"attempt":1}, "target":target
+                        "request":{"version":page["version"],"attempt":1}, "target":branch_target
                     })),
                     Ok(json!({
-                        "scope":opened["scope"], "version":page["version"], "target":target,
+                        "scope":opened["scope"], "version":page["version"], "target":branch_target,
                         "headOnly":0, "baseOnly":0, "shallow":false,
                         "mergeBase":{"kind":"unique","oid":row["oid"]}
                     }))
