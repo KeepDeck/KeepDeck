@@ -354,6 +354,54 @@ async fn a_launch_cancelled_at_the_boundary_never_starts() {
     assert!(heard.is_ok(), "the lifecycle machine heard it did not start");
 }
 
+/// A helper can own the folder before the terminal exists: a Close is told
+/// to wait for it, and hears once it is gone.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_launch_cancelled_while_its_client_is_prepared_is_waited_for() {
+    let rig = rig().await;
+    let root = std::path::Path::new(&rig.cwd);
+    let spec = SpawnSpec {
+        service: Some(SharedService {
+            client_config: Some("{}".into()),
+            client_arg_index: None,
+            channel_env: None,
+            handoff: None,
+            client_endpoint: None,
+            plugin: "keepdeck.codex".into(),
+            inherit_env: None,
+            key: "v1".into(),
+            command: "/bin/sh".into(),
+            args: vec!["-c".into(), r#"cd "$FIXTURE_ROOT" || exit 1; echo > waiting; read line; echo > stopped"#.into()],
+            env: vec![("FIXTURE_ROOT".into(), rig.cwd.clone())],
+            ready: Readiness::JsonLine { field: "url".into(), password_env: "CLIENT_PASSWORD".into(), probe: None },
+            client_flag: "client".into(),
+        }),
+        secret: Some("made-up".into()),
+        mode: SessionMode::Pane,
+        ..rig.spec("sleep 30")
+    };
+    let written = |name: &'static str| async move {
+        let wait = async {
+            while !root.join(name).exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), wait).await.expect(name);
+    };
+    let permit = rig.permit(1).await;
+    let (opened, ()) = tokio::join!(rig.open_as(permit, 1, spec, Arc::new(AnyScreen)), async {
+        written("waiting").await;
+        let attempt = *rig.lifecycle().machine().state().borrow().value.attempts.keys().next().expect("admitted");
+        assert_eq!(rig.sessions.boundary.cancel(&[attempt]), [attempt]);
+    });
+    assert_eq!(opened, Err(OpenError::NotStarted(NotStarted::Cancelled)));
+    written("stopped").await;
+    let mut states = rig.lifecycle().machine().state();
+    let heard = tokio::time::timeout(Duration::from_secs(5), states.wait_for(|at| at.value.attempts.is_empty())).await;
+    assert!(heard.is_ok(), "the lifecycle machine heard it did not start");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_command_that_timed_out_during_admission_reports_not_started() {
     let rig = rig().await;

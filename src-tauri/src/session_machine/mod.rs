@@ -261,7 +261,8 @@ async fn start_admitted(
     on_event: impl FnMut(SessionEvent) -> bool + Send + 'static,
     output: Output,
 ) -> Result<SessionId, NotStarted> {
-    sessions.boundary.check(tag.attempt)?;
+    let attempt = tag.attempt;
+    sessions.boundary.claim(attempt)?;
     if spec.service.as_ref().is_some_and(|service| match &tag.owner {
         LaunchOwner::Pane { .. } => false,
         LaunchOwner::Plugin { plugin, .. } => {
@@ -273,9 +274,9 @@ async fn start_admitted(
         return Err(NotStarted::Failed("the launch owner cannot use this shared service".into()));
     }
     let pane = tag.owner.pane();
-    let (spec, mut client) = crate::service_client::prepare(sessions, pane, spec, output.status)
+    let (spec, mut client) = crate::service_client::prepare(sessions, attempt, pane, spec, output.status)
         .await
-        .map_err(NotStarted::Failed)?;
+        .map_err(|why| sessions.check(attempt).err().unwrap_or(NotStarted::Failed(why)))?;
     let activate = client.as_ref().map(|t| t.registration());
     let mut on_event = on_event;
     let deliver = move |event| {
@@ -284,7 +285,7 @@ async fn start_admitted(
         }
         on_event(event)
     };
-    let session = sessions.open(tag.attempt, tag, pane, spec, deliver, output.screens).await?;
+    let session = sessions.open(attempt, tag, pane, spec, deliver, output.screens).await?;
     if let Some(register) = activate {
         register(session);
     }

@@ -2,7 +2,7 @@
 //! can subscribe on the existing service and attest calls made by that
 //! process. The host owns the lease, PTY registration and end of access.
 use crate::{bridge::{Admitted, Inbound, Report}, native_plugins::SERVICE_ADAPTERS, session_machine::SessionMachine};
-use keepdeck_lifecycle_api::{PaneId, SessionId};
+use keepdeck_lifecycle_api::{AttemptId, PaneId, SessionId};
 use keepdeck_pty_sessions::domain::{sessions::Secret, wire::SpawnSpec};
 use keepdeck_pty_sessions::infrastructure::client::Activation;
 use keepdeck_pty_sessions::infrastructure::ServiceLease;
@@ -130,6 +130,7 @@ impl Drop for Client {
 
 pub(crate) async fn prepare(
     sessions: &SessionMachine,
+    attempt: AttemptId,
     pane: Option<PaneId>,
     mut spec: SpawnSpec,
     deliver: Deliver,
@@ -149,7 +150,11 @@ pub(crate) async fn prepare(
     if !admitted {
         return Err("service client requires an authenticated pane".into());
     }
-    let lease = sessions.acquire_service(plan).await?;
+    let lease = sessions.acquire_service(plan, Some(attempt)).await?;
+    // The blocking work below is waited for, never interrupted.
+    if sessions.check(attempt).is_err() {
+        return Err("service client launch cancelled".into());
+    }
     let rows = sessions.machine.state();
     let table = Arc::downgrade(&sessions.table);
     tokio::task::spawn_blocking(move || {

@@ -72,9 +72,11 @@ impl Boundary {
             .clone()
     }
 
-    /// From here a helper can already own the worktree. A Close waits for
-    /// either registration or NotStarted, including the last helper's reap.
-    pub(super) fn preparing(&self, attempt: AttemptId) -> Result<(), NotStarted> {
+    /// Taken once per attempt, by whoever launches it and before anything
+    /// is prepared: from here a helper can already own the worktree. A Close
+    /// waits for either registration or NotStarted, including the last
+    /// helper's reap.
+    pub fn claim(&self, attempt: AttemptId) -> Result<(), NotStarted> {
         let record = self.record(attempt);
         let mut state = record.lock().expect("attempt");
         match *state {

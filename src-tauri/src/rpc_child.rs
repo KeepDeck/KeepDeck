@@ -356,7 +356,7 @@ async fn managed_request(
     else {
         return Err("managed RPC requires a private WebSocket".into());
     };
-    let lease = sessions.acquire_service(&plan).await?;
+    let lease = sessions.acquire_service(&plan, None).await?;
     let address = lease.address()?;
     let path = address
         .strip_prefix(prefix)
