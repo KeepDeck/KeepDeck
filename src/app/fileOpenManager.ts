@@ -36,6 +36,37 @@ export function createFileAccess(
     return platform.startsWith("Mac") && /^\/(?:tmp|var|etc)(?:\/|$)/.test(path)
       ? "/private" + path : path;
   }
+  const directory = (cwd: string) => pathName(cwd).replace(/\/+$/, "");
+  const contains = (dir: string, name: string) => name === dir || name.startsWith(dir + "/");
+
+  // A nested root can appear and disappear between two reads of a scope.
+  // Keep only new claims, linked forward so dropping old scopes releases
+  // their history. The manager holds only the tail.
+  type Claims = { next?: { dir: string; after: Claims } };
+  let tail: Claims = {};
+  let tracked = deck.workspaceRoots();
+  function claim(dir: string) {
+    if (!dir) return;
+    const after = {};
+    tail.next = { dir, after };
+    tail = after;
+  }
+  function followRoots() {
+    const roots = deck.workspaceRoots();
+    if (roots === tracked) return;
+    for (const [id, root] of roots) {
+      const was = tracked.get(id);
+      if (root === was) continue;
+      const home = directory(root.cwd);
+      if (!was || was.cwd !== root.cwd || was.instance !== root.instance) claim(home);
+      for (const [teamId, team] of Object.entries(root.teams)) {
+        const dir = directory(team.cwd);
+        if (dir !== home && (!was || was.teams[teamId]?.cwd !== team.cwd || directory(was.cwd) === dir)) claim(dir);
+      }
+    }
+    tracked = roots;
+  }
+
   let disposed = false;
   let active = deck.getSnapshot().activeId;
   let epoch = 0;
@@ -49,6 +80,10 @@ export function createFileAccess(
     if (active !== activeId || shown?.instance !== next?.instance) {
       active = activeId;
       epoch++;
+      tail = {};
+      tracked = deck.workspaceRoots();
+    } else {
+      followRoots();
     }
     if (shown === next) return;
     shown = next;
@@ -61,7 +96,7 @@ export function createFileAccess(
   follow();
   const stop = deck.subscribe(follow);
 
-  type Owner = { target: PreviewTarget; grant: object };
+  type Owner = { target: PreviewTarget; grant: object; dir: string };
   function owner(
     path: string,
     roots: ReturnType<DeckStore["workspaceRoots"]>,
@@ -72,15 +107,15 @@ export function createFileAccess(
     let depth = 0;
     let selected: Owner | null | undefined = null;
     for (const [workspace, root] of roots) {
-      const home = pathName(root.cwd).replace(/\/+$/, "");
+      const home = directory(root.cwd);
       const consider = (team: string | null, cwd: string, assignedAt: number) => {
-        const dir = pathName(cwd).replace(/\/+$/, "");
+        const dir = directory(cwd);
         if (!dir || (team !== null && dir === home) || dir.length < depth) return;
-        if (name !== dir && !name.startsWith(dir + "/")) return;
+        if (!contains(dir, name)) return;
         const grant = visible.get(cwd);
         selected = dir.length > depth && workspaceAtClick?.id === workspace
           && workspaceAtClick.instance === root.instance && grant
-          ? { target: { workspace, instance: root.instance, team, assignedAt }, grant } : undefined;
+          ? { target: { workspace, instance: root.instance, team, assignedAt }, grant, dir } : undefined;
         depth = dir.length;
       };
       consider(null, root.cwd, root.assignedAt);
@@ -93,17 +128,28 @@ export function createFileAccess(
 
   function begin() {
     const turn = epoch;
+    const start = tail;
     const roots = deck.workspaceRoots();
     const workspace = shown;
     const visible = grants;
     return (path: string) => {
       const original = owner(path, roots, workspace, visible);
       const target = original?.target;
+      const name = pathName(path);
+      let seen: Claims | null = start;
       return {
         target,
         subscribe: deck.subscribe,
         current() {
-          if (disposed || turn !== epoch || original === undefined) return false;
+          if (disposed || turn !== epoch || original === undefined || !seen) return false;
+          while (seen.next) {
+            const { dir } = seen.next;
+            if (dir.length >= (original?.dir.length ?? 0) && contains(dir, name)) {
+              seen = null;
+              return false;
+            }
+            seen = seen.next.after;
+          }
           const now = owner(path, deck.workspaceRoots(), shown, grants);
           if (!original || !now) return original === now;
           return original.grant === now.grant && now.target.workspace === original.target.workspace

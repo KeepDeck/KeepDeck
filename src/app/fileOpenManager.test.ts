@@ -196,6 +196,28 @@ describe("terminal link ownership", () => {
     files.dispose();
   });
 
+  it("retires only overlapping scopes when a temporary nested owner leaves before the answer", async () => {
+    const outer = workspace("ws", "/repo");
+    const state = { ...initialDeckState, activeId: outer.id, workspaces: [outer] };
+    const deck = createDeckStore(state);
+    const files = createFileAccess(deck, "MacIntel");
+    const path = "/repo/nested/file";
+    const original = files.capture(path);
+    const sibling = files.capture("/repo/nested-other/file");
+    const system = vi.fn(async () => {});
+    const chain = createFileOpenManager(() => [], system, vi.fn(), files, async () => path);
+    const pending = chain.open({ path: "~/file" });
+    const nested = workspace("other", "/repo/nested");
+    deck.dispatch({ type: "hydrate", state: { ...state, workspaces: [outer, nested] } });
+    deck.dispatch({ type: "hydrate", state });
+    expect((await pending).via).toBe("superseded");
+    expect(system).not.toHaveBeenCalled();
+    expect(original.current()).toBe(false);
+    expect(sibling.current()).toBe(true);
+    expect(files.capture(path).current()).toBe(true);
+    files.dispose();
+  });
+
   it.each(["switch", "reattach", "replace"])("drops the old assignment after a %s even at the same path", async reason => {
     const ws = workspace("ws", "/repo");
     const other = workspace("other", "/other");
