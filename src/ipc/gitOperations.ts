@@ -2,6 +2,9 @@ import { reviewAccessGit, reviewGit } from "./gitReview";
 import { invoke } from "@tauri-apps/api/core";
 import type { GitReflog } from "./generated/gitOperations/GitReflog";
 import type { GitContact } from "./generated/gitOperations/GitContact";
+import type { GitSyncPreferences } from "./generated/gitOperations/GitSyncPreferences";
+import type { GitSyncOptions } from "./generated/gitOperations/GitSyncOptions";
+import type { GitSyncResult } from "./generated/gitOperations/GitSyncResult";
 import type { GitContactRequest } from "./generated/gitOperations/GitContactRequest";
 import type { GitInspection } from "./generated/gitOperations/GitInspection";
 import type { GitCommitPlan } from "./generated/gitOperations/GitCommitPlan";
@@ -118,6 +121,12 @@ export const gitOperations = {
     invoke<void>("git_operations_acknowledge_push", { owner, scope, id }),
   cancelContact: (owner: string, scope: string, token: string) =>
     invoke<void>("git_operations_cancel_contact", { owner, scope, token }),
+  syncOptions: (owner: string, scope: string, version: string, preferences: GitSyncPreferences, attempt: number) =>
+    invoke<GitSyncOptions>("git_operations_sync_options", { owner, scope, version, preferences, attempt }),
+  startSync: (owner: string, scope: string, version: string, intentId: string, receiptId: string) =>
+    invoke<GitSyncResult>("git_operations_start_sync", { owner, scope, version, intentId, receiptId }),
+  cancelSync: (owner: string, scope: string, intentId: string) =>
+    invoke<void>("git_operations_cancel_sync", { owner, scope, intentId }),
   planCommit: (owner: string, scope: string, request: GitCommitPlanRequest) =>
     invoke<GitCommitPlan>("git_operations_plan_commit", { owner, scope, request }),
   publishCommit: (owner: string, scope: string, request: GitStartRequest) =>

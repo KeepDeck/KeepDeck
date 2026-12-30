@@ -27,6 +27,9 @@ async function fixture() {
   let history!: (value: GitResult<GitGraphPage>) => void;
   const git = {
     branchSummary: vi.fn<GitOperations["branchSummary"]>().mockResolvedValue({ ok: false, error: "unavailable" }),
+    syncOptions: vi.fn<GitOperations["syncOptions"]>().mockResolvedValue({ ok: false, error: "unavailable" }),
+    startSync: vi.fn<GitOperations["startSync"]>().mockResolvedValue({ ok: false, error: "stale" }),
+    cancelSync: vi.fn<GitOperations["cancelSync"]>().mockResolvedValue(undefined),
     discover: vi.fn<GitOperations["discover"]>().mockResolvedValue(ok({ head, scope: "repo", linked: false, extent: "checkout" })),
     snapshot: vi.fn<GitOperations["snapshot"]>().mockResolvedValue(ok(snapshot)),
     graph: vi.fn<GitOperations["graph"]>().mockReturnValue(new Promise(resolve => { history = resolve; })),
@@ -51,7 +54,7 @@ async function fixture() {
   async function source(selection: string): Promise<FileSource> {
     await vi.waitFor(() => expect(graph.getSnapshot()?.tagComparison?.target).toBe(target.oid));
     return { kind: "commit", index: 0, scope: "repo", version: "refs", path: "notes", selection,
-      oid: target.oid, tagRevision: graph.getSnapshot()?.revision };
+      oid: target.oid, rangeRevision: graph.getSnapshot()?.revision };
   }
   const dispose = () => { preview.dispose(); graph.dispose(); session.dispose(); };
   return { git, graph, preview, history, source, dispose };

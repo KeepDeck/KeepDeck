@@ -369,6 +369,9 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
   let changed!: () => void;
   const git: GitOperations = {
     branchSummary: vi.fn<GitOperations["branchSummary"]>().mockResolvedValue({ ok: false, error: "unavailable" }),
+    syncOptions: vi.fn<GitOperations["syncOptions"]>().mockResolvedValue({ ok: false, error: "unavailable" }),
+    startSync: vi.fn<GitOperations["startSync"]>().mockResolvedValue({ ok: false, error: "stale" }),
+    cancelSync: vi.fn<GitOperations["cancelSync"]>().mockResolvedValue(undefined),
     tag: vi.fn(), planTag: vi.fn(), submodules: vi.fn(), planSubmodule: vi.fn(), stashes: vi.fn(), planStash: vi.fn(), discardPoints: vi.fn(), planDiscard: vi.fn(), exportRecovery: vi.fn(), resetPoints: vi.fn(), planReset: vi.fn(), reflog, worktrees, openWorktree, pickWorktreeParent, planWorktree,
     remotes, planRemote, planContact, inspectContact, cancelContact, acknowledgePush: vi.fn(),
     planBranch, startPlan, discover, snapshot: vi.fn<GitOperations["snapshot"]>().mockResolvedValue({ ok: true, value: state }),

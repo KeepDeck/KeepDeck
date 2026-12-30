@@ -1,4 +1,5 @@
 import type {
+  GitAccess, GitSyncOptions, GitSyncResult,
   GitBranchSummary, GitLocalView, GitTracePage, GitWorktreePlan, GitContact, GitCommitPlan, GitCommitResult,
   GitIndexAction, GitCommitPage, GitComparison, GitFile, GitGraphPage, GitTreePage, GitNotice, GitOperations, GitSetupAccess, GitResult,
   GitSubmodulePlan, GitDiscardPlan, GitRecoveryKind, GitResetPlan, GitStashPlan, GitTagPlan, GitRemotePlan, GitBranchPlan, GitIntegrationPlan, GitConflictOutcome, GitConflictAction, GitConflictFile, GitScope, GitSnapshot, WorkspaceRef,
@@ -39,6 +40,25 @@ type Source =
   | { stream: "compareCommit"; selection: string; index: number; signal?: AbortSignal }
   | { stream: "file" }
   | { stream: "plan"; branch?: boolean };
+type SyncGrant = { sync: string; kind: "fetch" | "pull" | "push" | "fetchAll"; access?: GitAccess };
+
+// Keep a private copy. Mutating a returned option must never change which
+// button, access mode or operation the host will accept.
+function grants(options: GitSyncOptions) {
+  const ids = new Map<string, SyncGrant>();
+  for (const kind of ["fetch", "pull", "push"] as const) {
+    for (const { intentId, access } of options[kind]) {
+      if (!intentId || ids.has(intentId)) return;
+      ids.set(intentId, { sync: intentId, kind, access });
+    }
+  }
+  if (options.fetchAll) {
+    if (ids.has(options.fetchAll)) return;
+    ids.set(options.fetchAll, { sync: options.fetchAll, kind: "fetchAll" });
+  }
+  return ids;
+}
+
 type Selection = {
   target: GitTarget;
   stopWaiting?: () => void;
@@ -48,6 +68,8 @@ type Selection = {
   reading?: boolean;
   checkingCommit?: symbol;
   checkingRemotes?: symbol;
+  sync?: { version: string; ids?: Map<string, SyncGrant> };
+  syncing?: string;
   checkingSubmodules?: symbol;
   checkingResetPoints?: symbol;
   checkingDiscardPoints?: symbol;
@@ -85,14 +107,17 @@ const maxResolutionBytes = 1_048_576;
 // A real mouse or keyboard activation of a mounted button. The event path
 // disappears after dispatch. Use the DOM method across adopted windows.
 const consumed = new WeakSet<Event>();
-function takeClick(click: MouseEvent, action: GitIndexAction | "commit" | "resolution" | GitConflictAction | { token: string } | { open: string } | { recovery: string } | { patch: string } | { reminder: string } | { setup: string } | "worktreeParent") {
+function takeClick(click: MouseEvent, action: GitIndexAction | "commit" | "resolution" | GitConflictAction | SyncGrant | { token: string } | { open: string } | { recovery: string } | { patch: string } | { reminder: string } | { setup: string } | "worktreeParent") {
   if (!click?.isTrusted || click.type !== "click" || click.defaultPrevented || consumed.has(click)) return false;
   try {
     const path = Event.prototype.composedPath.call(click);
     const button = path.find((node): node is HTMLButtonElement =>
       "localName" in node && node.localName === "button" && "dataset" in node);
     if (!button?.isConnected || button.matches(":disabled") || button.closest("[inert], [aria-disabled=true]")) return false;
-    if (typeof action === "object" && "setup" in action) {
+    if (typeof action === "object" && "sync" in action) {
+      if (button.dataset.gitSync !== action.sync || button.dataset.gitSyncKind !== action.kind ||
+          button.dataset.gitSyncAccess !== action.access) return false;
+    } else if (typeof action === "object" && "setup" in action) {
       if (button.dataset.gitSetup !== action.setup) return false;
     } else if (typeof action === "object" && "token" in action) {
       if (button.dataset.gitPlan !== action.token) return false;
@@ -258,7 +283,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
     // Do not retain file text after the plugin releases a comparison.
     const compared = new WeakMap<GitComparison, Attempt>();
     const reviews = new WeakMap<GitComparison, { selection: ReviewSelection; valid(): boolean }>();
-    const attempts = { history: 0, branchSummary: 0, search: 0, tree: 0, changes: 0, file: 0, local: 0, conflict: 0, plan: 0 };
+    const attempts = { history: 0, branchSummary: 0, search: 0, tree: 0, changes: 0, file: 0, local: 0, conflict: 0, plan: 0, sync: 0 };
     let revoked = false;
 
     function current(selection: Selection) {
@@ -335,6 +360,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
           selection.scope = value.scope;
           if ("repository" in value) {
             if (value.version !== selection.snapshot?.version) {
+              selection.sync = undefined;
               selection.checkingSubmodules = undefined;
               selection.recoveryPoints = undefined;
               selection.local = undefined;
@@ -352,6 +378,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
             selection.snapshot = { version: value.version, count: value.changes.length, rewrite };
             const version = value.repository?.graphVersion ?? null;
             if (version !== selection.graphVersion) {
+              selection.sync = undefined;
               selection.plan = undefined;
               selection.history = undefined;
               selection.branchSummary = undefined;
@@ -534,8 +561,9 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       }
     }
 
-    async function runOperation(selection: Selection, receiptId: string, run: () => Promise<GitConflictOutcome>):
-      Promise<GitResult<GitConflictOutcome> & { receiptId: string }> {
+    async function runOperation<T extends GitConflictOutcome | GitSyncResult>(
+      selection: Selection, receiptId: string, run: () => Promise<T>, uncertain: T,
+    ): Promise<GitResult<T> & { receiptId: string }> {
       selection.writing = true;
       try {
         const value = await run();
@@ -543,7 +571,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       } catch (error) {
         const result = failure(error);
         if (result.error === "unavailable" && error !== "unavailable") {
-          return { ok: true, value: "unknown", receiptId };
+          return { ok: true, value: uncertain, receiptId };
         }
         return { ...result, receiptId };
       } finally {
@@ -748,6 +776,53 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       },
       reflog: (scope, reference) => inspect(scope, "checkingReflog", (key, id) => ipc.reflog(key, id, reference)),
       remotes: scope => inspect(scope, "checkingRemotes", ipc.remotes),
+      async syncOptions(scope, version, preferences) {
+        const selection = selected;
+        if (!owner || !selection || !current(selection) || selection.scope !== scope) return failure("revoked");
+        if (selection.graphVersion == null) return failure("notCheckout");
+        if (selection.snapshot?.version !== version) return failure("stale");
+        if (selection.writing) return failure("busy");
+        const catalog: NonNullable<Selection["sync"]> = { version };
+        selection.sync = catalog;
+        try {
+          const value = await ipc.syncOptions(owner, scope, version, preferences, ++attempts.sync);
+          if (!current(selection)) return failure("revoked");
+          if (selection.sync !== catalog || value.scope !== scope || value.version !== version) return failure("stale");
+          catalog.ids = grants(value);
+          if (!catalog.ids) return failure("unavailable");
+          return { ok: true, value };
+        } catch (error) {
+          if (!current(selection)) return failure("revoked");
+          if (selection.sync !== catalog) return failure("stale");
+          const result = failure(error);
+          if (result.error === "revoked" || result.error === "changed") invalidate(selection, result.error);
+          return result;
+        }
+      },
+      async startSync(scope, version, intentId, click) {
+        const selection = selected;
+        const key = owner;
+        if (!key || !selection || !current(selection) || selection.scope !== scope) return failure("revoked");
+        if (selection.writing) return failure("busy");
+        const grant = selection.sync?.ids?.get(intentId);
+        if (!grant || selection.sync?.version !== version || selection.snapshot?.version !== version) return failure("stale");
+        if (!takeClick(click, grant)) return failure("revoked");
+        selection.sync = undefined;
+        selection.syncing = intentId;
+        const id = crypto.randomUUID();
+        try {
+          return await runOperation<GitSyncResult>(selection, id, () => ipc.startSync(key, scope, version, intentId, id),
+            { outcome: "unknown", updated: 0, fetched: [], failure: null });
+        } finally {
+          selection.syncing = undefined;
+        }
+      },
+      async cancelSync(scope, intentId) {
+        const selection = selected;
+        if (!owner || !selection || !current(selection) || selection.scope !== scope ||
+            !intentId || selection.syncing !== intentId) return;
+        await ipc.cancelSync(owner, scope, intentId);
+      },
       graph: (scope, version, next) => page("history", scope, version, next, ipc.graph),
       branchSummary: (scope, version, target) => versioned({ stream: "branchSummary" }, scope, version,
         (key, attempt) => ipc.branchSummary(key, scope, { version, attempt, next: null }, target)),
@@ -934,7 +1009,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         selection.plan = undefined;
         selection.parent = undefined;
         const id = crypto.randomUUID();
-        return runOperation(selection, id, () => ipc.startPlan(key, scope, { id, token }));
+        return runOperation(selection, id, () => ipc.startPlan(key, scope, { id, token }), "unknown");
       },
       async applyConflict(scope, version, action, token, click) {
         const selection = selected;
@@ -955,7 +1030,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         const attempt = selection.conflictAttempt = (selection.conflictAttempt ?? 0) + 1;
         selection.conflict = undefined;
         return runOperation(selection, receiptId, () =>
-          ipc.applyConflict(key, scope, { id: receiptId, version, action, token, attempt }));
+          ipc.applyConflict(key, scope, { id: receiptId, version, action, token, attempt }), "unknown");
       },
       async saveResolution(scope, version, index, token, text, click) {
         const selection = selected;

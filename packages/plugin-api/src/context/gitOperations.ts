@@ -701,6 +701,50 @@ export interface GitAmend {
 export type GitDirection = "fetch" | "push";
 export type GitAccess = "anonymous" | "systemCredentials" | "sshAgent";
 
+export type GitSyncStrategy = "ffOnly" | "merge" | "rebase";
+export type GitSyncReason = "chooseRemote" | "chooseAccess" | "differentAddress" | "differentBranch" | "publish";
+
+export interface GitSyncAccess {
+  remote: string;
+  address: string;
+  direction: GitDirection;
+  access: GitAccess;
+}
+
+export interface GitSyncPreferences {
+  remote: string | null;
+  pull: GitSyncStrategy;
+  /** Up to 64 exact remote, address and direction matches. */
+  access: GitSyncAccess[];
+}
+
+export interface GitSyncOption {
+  intentId: string;
+  remote: string;
+  address: string;
+  access: GitAccess;
+  reference: string | null;
+  primary: boolean;
+  reason: GitSyncReason | null;
+}
+
+export interface GitSyncOptions {
+  scope: string;
+  version: string;
+  fetch: GitSyncOption[];
+  pull: GitSyncOption[];
+  push: GitSyncOption[];
+  /** One explicit action for the complete, locally verified set of sources. */
+  fetchAll: string | null;
+}
+
+export interface GitSyncResult {
+  outcome: GitConflictOutcome;
+  updated: number;
+  fetched: string[];
+  failure: GitFailure | null;
+}
+
 export interface GitPendingPush {
   id: string;
   at: number;
@@ -849,6 +893,13 @@ export interface GitOperations {
    * after this resolves or inspection returns remoteCancelled. If delivery fails,
    * retry cancellation with the same token while the checkout is still open. */
   cancelContact(scope: string, token: string): Promise<void>;
+  /** Read local targets at snapshot.version. Supersedes only earlier sync options. */
+  syncOptions(scope: string, version: string, preferences: GitSyncPreferences): Promise<GitResult<GitSyncOptions>>;
+  /** Consume a matching data-git-sync button click once. Never replay a lost response. */
+  startSync(scope: string, version: string, intentId: string, click: MouseEvent):
+    Promise<GitResult<GitSyncResult> & { receiptId?: string }>;
+  /** Withdraw the active intent. Its startSync result determines the outcome. */
+  cancelSync(scope: string, intentId: string): Promise<void>;
   /** Prepare an amend or SSH-signed commit. The agent is contacted only on confirmation. */
   planCommit(scope: string, version: string, message: string, amend: boolean, publicKey: string | null):
     Promise<GitResult<GitCommitPlan>>;

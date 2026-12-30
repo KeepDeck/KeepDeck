@@ -2,7 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import type {
-  GitBranchSummary, GitBranchTarget,
+  GitBranchSummary, GitBranchTarget, GitSyncOptions, GitSyncPreferences, GitSyncResult,
   GitCommitPage, GitCommitRange, GitCommitRequirements, GitCommitResult, GitComparison, GitFailure, GitFile, GitGraphPage, GitLineRange, GitLocalView, GitTreePage,
   GitConflictFile, GitTreeDirectory, GitNotice, GitRangeChoice, GitScope, GitSearch, GitSnapshot, GitTracePage,
 } from "@keepdeck/plugin-api";
@@ -21,6 +21,9 @@ import type { GitTreePage as WireTree } from "../../ipc/generated/gitOperations/
 import type { GitTreeDirectory as WireDirectory } from "../../ipc/generated/gitOperations/GitTreeDirectory";
 import type { GitGraphPage as WirePage } from "../../ipc/generated/gitOperations/GitGraphPage";
 import type { GitBranchSummary as WireSummary } from "../../ipc/generated/gitOperations/GitBranchSummary";
+import type { GitSyncPreferences as WirePreferences } from "../../ipc/generated/gitOperations/GitSyncPreferences";
+import type { GitSyncOptions as WireOptions } from "../../ipc/generated/gitOperations/GitSyncOptions";
+import type { GitSyncResult as WireResult } from "../../ipc/generated/gitOperations/GitSyncResult";
 import type { GitSearch as WireSearch } from "../../ipc/generated/gitOperations/GitSearch";
 import type { GitFailure as WireFailure } from "../../ipc/generated/gitOperations/GitFailure";
 import type { GitNotice as WireNotice } from "../../ipc/generated/gitOperations/GitNotice";
@@ -84,9 +87,11 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function activate<T>(attribute: string, value: string, run: (click: MouseEvent) => Promise<T>) {
+function activate<T>(attribute: string, value: string, run: (click: MouseEvent) => Promise<T>,
+  setup?: (button: HTMLButtonElement) => void) {
   const button = document.createElement("button");
   button.dataset[attribute] = value;
+  setup?.(button);
   document.body.append(button);
   let result: Promise<T> | undefined;
   try {
@@ -117,6 +122,9 @@ function fixture(doors?: Parameters<typeof createGitOperations>[3]) {
     snapshot: vi.fn<typeof gitOperations.snapshot>().mockResolvedValue(snapshot("first")),
     graph: vi.fn<typeof gitOperations.graph>(),
     branchSummary: vi.fn<typeof gitOperations.branchSummary>(),
+    syncOptions: vi.fn<typeof gitOperations.syncOptions>(),
+    startSync: vi.fn<typeof gitOperations.startSync>(),
+    cancelSync: vi.fn<typeof gitOperations.cancelSync>().mockResolvedValue(undefined),
     search: vi.fn<typeof gitOperations.search>(),
     tree: vi.fn<typeof gitOperations.tree>(),
     changes: vi.fn<typeof gitOperations.changes>(),
@@ -1052,6 +1060,9 @@ describe("Git activation and scope", () => {
     expectTypeOf<GitSnapshot>().toEqualTypeOf<WireSnapshot>();
     expectTypeOf<GitGraphPage>().toEqualTypeOf<WirePage>();
     expectTypeOf<GitBranchSummary>().toEqualTypeOf<WireSummary>();
+    expectTypeOf<GitSyncPreferences>().toEqualTypeOf<WirePreferences>();
+    expectTypeOf<GitSyncOptions>().toEqualTypeOf<WireOptions>();
+    expectTypeOf<GitSyncResult>().toEqualTypeOf<WireResult>();
     expectTypeOf<GitSearch>().toEqualTypeOf<WireSearch>();
     expectTypeOf<GitTreePage>().toEqualTypeOf<WireTree>();
     expectTypeOf<GitTreeDirectory>().toEqualTypeOf<WireDirectory>();
@@ -1578,6 +1589,93 @@ describe("Git commit changes and file versions", () => {
     expect(await pending).toEqual(stale);
     expect(await another).toEqual(stale);
     expect(await compare(0)).toEqual(stale);
+  });
+});
+
+describe("Git sync intents", () => {
+  const preferences: GitSyncPreferences = { remote: null, pull: "ffOnly", access: [] };
+  const options = (intentId: string): GitSyncOptions => ({
+    scope: "first", version: "v", pull: [], push: [], fetchAll: null,
+    fetch: [{ intentId, remote: "origin", address: "https://example.test/a", access: "anonymous",
+      primary: true, reason: null, reference: null }],
+  });
+  const done: GitSyncResult = { outcome: "completed", updated: 1, fetched: ["origin"], failure: null };
+  async function setup() {
+    const { service, ipc } = fixture();
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.discover(workspace);
+    await service.snapshot("first");
+    const read = (choice = preferences) => service.syncOptions("first", "v", choice);
+    function start(id: string, buttonId = id, kind = "fetch", access = "anonymous", inert = false) {
+      return activate("gitSync", buttonId, click => service.startSync("first", "v", id, click), button => {
+        button.dataset.gitSyncKind = kind;
+        button.dataset.gitSyncAccess = access;
+        if (inert) button.setAttribute("inert", "");
+      });
+    }
+    return { ipc, service, read, start };
+  }
+
+  it("binds one live click to the latest operation and access and cancels only the running intent", async () => {
+    const { service, ipc, read, start } = await setup();
+    const catalog = options("one");
+    ipc.syncOptions.mockResolvedValueOnce(catalog);
+    await read();
+    catalog.fetch[0].access = "systemCredentials";
+    expect(await service.startSync("first", "v", "one", new MouseEvent("click"))).toEqual(revoked);
+    expect(await start("one", "other")).toEqual(revoked);
+    expect(await start("one", "one", "push")).toEqual(revoked);
+    expect(await start("one", "one", "fetch", "systemCredentials")).toEqual(revoked);
+    expect(await start("one", "one", "fetch", "anonymous", true)).toEqual(revoked);
+    expect(ipc.startSync).not.toHaveBeenCalled();
+    const applying = deferred<GitSyncResult>();
+    ipc.startSync.mockReturnValueOnce(applying.promise);
+    const result = start("one");
+    expect(ipc.startSync).toHaveBeenCalledOnce();
+    expect(await start("one")).toEqual({ ok: false, error: "busy" });
+    await service.cancelSync("first", "other");
+    await service.cancelSync("first", "one");
+    applying.resolve(done);
+    const reply = await result;
+    expect(reply).toMatchObject({ ok: true, value: done });
+    expect(reply.receiptId).toBeTruthy();
+    expect(ipc.startSync).toHaveBeenCalledExactlyOnceWith("owner", "first", "v", "one", reply.receiptId);
+    await service.cancelSync("first", "one");
+    expect(ipc.cancelSync).toHaveBeenCalledExactlyOnceWith("owner", "first", "one");
+    expect(await start("one")).toEqual(stale);
+  });
+
+  it("rejects obsolete catalogs even after restoring the same preferences and never retries a lost reply", async () => {
+    const { ipc, read, start } = await setup();
+    const first = deferred<GitSyncOptions>();
+    ipc.syncOptions.mockReturnValueOnce(first.promise).mockResolvedValueOnce(options("middle")).mockResolvedValueOnce(options("last"));
+    const previous = read();
+    await read({ ...preferences, remote: "upstream" });
+    const latest = read();
+    expect(await start("middle")).toEqual(stale);
+    expect((await latest).ok).toBe(true);
+    first.resolve(options("first"));
+    expect(await previous).toEqual(stale);
+    expect(ipc.syncOptions.mock.calls.map(args => args[4])).toEqual([1, 2, 3]);
+    expect(await start("first")).toEqual(stale);
+    ipc.startSync.mockRejectedValueOnce(new Error("lost"));
+    expect(await start("last")).toMatchObject({ ok: true, value: { outcome: "unknown" }, receiptId: expect.any(String) });
+    expect(await start("last")).toEqual(stale);
+    expect(ipc.startSync).toHaveBeenCalledOnce();
+  });
+
+  it("retires sync intents on a snapshot version cycle and scope release", async () => {
+    const { ipc, service, read, start } = await setup();
+    ipc.syncOptions.mockResolvedValue(options("id"));
+    await read();
+    ipc.snapshot.mockResolvedValueOnce({ ...checkout("first"), version: "other" });
+    await service.snapshot("first");
+    await service.snapshot("first");
+    expect(await start("id")).toEqual(stale);
+    await read();
+    service.close("first");
+    expect(await start("id")).toEqual(revoked);
+    expect(ipc.startSync).not.toHaveBeenCalled();
   });
 });
 
