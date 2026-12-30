@@ -104,6 +104,9 @@ export interface PluginExec {
    * prints more than 1 MiB: a part of an answer is none. A run that ends with
    * an error is `ok: false` with its stdout. What it says on stderr is
    * dropped.
+   *
+   * An external plugin's hook, `models.list` among them, is given up on after
+   * 10 seconds: a run it waits for has less time than that.
    */
   read(request: PluginExecReadRequest): Promise<PluginExecReadOutcome>;
 }
