@@ -8,16 +8,22 @@ type Side = SourceSelection["side"];
 // decides their actual visual order, including numbers and punctuation.
 const bidi = /[\u0590-\u08ff\u200f\u202a-\u202e\u2066-\u2069\ufb1d-\ufdff\ufe70-\ufeff\u{10800}-\u{10fff}\u{1e800}-\u{1eeff}]/u;
 
+interface Goal {
+  x: number;
+  /** A shared bidi boundary can be the left and right edge of different offsets. */
+  leftEdge?: boolean;
+}
+
 interface Destination {
   line: number;
   /** Negative rows count from the last fragment when entering from below. */
   row: number;
-  x: number;
+  goal: Goal;
 }
 
 export interface Caret {
   focus: number;
-  goal?: number;
+  goal?: Goal;
   /** At a soft break the same source offset has two visual positions. */
   trailing?: boolean;
   pending?: Destination | { steps: number };
@@ -105,10 +111,10 @@ function layout(cell: HTMLElement, source: SourceFile, line: number) {
     const column = Math.min(text.length, caret.focus - start);
     if (column > 0 && (column === text.length || caret.trailing)) {
       const previous = edges(column - 1);
-      return { x: previous.end, row: previous.row };
+      return { x: previous.end, row: previous.row, leftEdge: previous.end < previous.begin };
     }
     const next = edges(column);
-    return { x: next.begin, row: next.row };
+    return { x: next.begin, row: next.row, leftEdge: next.begin < next.end };
   }
   function rowStart(row: number) {
     let lo = 0;
@@ -121,14 +127,21 @@ function layout(cell: HTMLElement, source: SourceFile, line: number) {
     return lo;
   }
 
-  function nearestBidi(row: number, x: number): Caret {
+  function nearestBidi(row: number, goal: Goal): Caret {
+    const { x, leftEdge } = goal;
+    function score(left: number, right: number) {
+      // Prefer the side of the snapped glyph on exact ties. Apply this
+      // when narrowing ranges too, before either neighbour is discarded.
+      if (left <= x && x <= right && leftEdge !== undefined && (leftEdge ? x < right : left < x)) return -1;
+      return Math.max(left - x, x - right, 0);
+    }
     // A logical interval can occupy several disjoint visual runs. Compare
     // their individual boxes, never the gap inside their bounding rectangle.
     function distance(from: number, to: number) {
       let best = Infinity;
       for (const rect of span(from, to).getClientRects()) {
         if (!rect.width && visualRow(rect) !== row) continue;
-        best = Math.min(best, Math.max(rect.left - box.left - x, x - rect.right + box.left, 0));
+        best = Math.min(best, score(rect.left - box.left, rect.right - box.left));
       }
       return best;
     }
@@ -143,7 +156,7 @@ function layout(cell: HTMLElement, source: SourceFile, line: number) {
     let column = lo;
     for (let i = lo; i < hi; i++) {
       const part = glyph(i);
-      const delta = Math.max(part.left - x, x - part.right, 0);
+      const delta = score(part.left, part.right);
       if (delta < best) {
         best = delta;
         column = i;
@@ -154,11 +167,12 @@ function layout(cell: HTMLElement, source: SourceFile, line: number) {
     const edge = edges(first);
     const trailing = Math.abs(edge.end - x) < Math.abs(edge.begin - x);
     const offset = first + (trailing ? cluster?.segment.length ?? 0 : 0);
-    return { focus: start + offset, goal: x, trailing };
+    return { focus: start + offset, goal, trailing };
   }
 
-  function nearest(row: number, x: number): Caret {
-    if (mixed) return nearestBidi(row, x);
+  function nearest(row: number, goal: Goal): Caret {
+    if (mixed) return nearestBidi(row, goal);
+    const { x } = goal;
     // Find the insertion point in logarithmically many glyph measurements,
     // even for a single source line spanning thousands of fragments.
     let lo = 0;
@@ -170,7 +184,7 @@ function layout(cell: HTMLElement, source: SourceFile, line: number) {
       else hi = mid;
     }
     const column = clusterStart(text, lo);
-    return { focus: start + column, goal: x, trailing: column < text.length && glyph(column).row > row };
+    return { focus: start + column, goal, trailing: column < text.length && glyph(column).row > row };
   }
   return { point, nearest, last: last.row, box };
 }
@@ -182,7 +196,7 @@ export function hitCaret(cell: HTMLElement, source: SourceFile, line: number, x:
   const view = layout(cell, source, line);
   if (!view) return null;
   const row = Math.max(0, Math.min(view.last, Math.floor((y - view.box.top) / LINE_HEIGHT)));
-  const { focus, trailing } = view.nearest(row, x - view.box.left);
+  const { focus, trailing } = view.nearest(row, { x: x - view.box.left });
   return { focus, trailing };
 }
 
@@ -191,7 +205,7 @@ export function firstVisible(panel: HTMLElement, side: Side, source: SourceFile,
   const top = panel.getBoundingClientRect().top;
   if (cell && cell.getBoundingClientRect().top < top) {
     const view = layout(cell, source, line);
-    if (view) return view.nearest(Math.min(view.last, Math.floor((top - view.box.top) / LINE_HEIGHT)), 0).focus;
+    if (view) return view.nearest(Math.min(view.last, Math.floor((top - view.box.top) / LINE_HEIGHT)), { x: 0 }).focus;
   }
   return source.starts[line];
 }
@@ -208,28 +222,29 @@ export function vertical(panel: HTMLElement, side: Side, source: SourceFile, car
     const view = layout(cell, source, line);
     if (!view) return null;
     const point = view.point(caret);
-    target = { line, row: point.row + distance, x: caret.goal ?? point.x };
-    if (target.row >= 0 && target.row <= view.last) return view.nearest(target.row, target.x);
+    const goal = caret.goal ?? { x: point.x, leftEdge: point.leftEdge };
+    target = { line, row: point.row + distance, goal };
+    if (target.row >= 0 && target.row <= view.last) return view.nearest(target.row, goal);
     if (target.row < 0) target.line--;
     else {
       target.line++;
       target.row -= view.last + 1;
     }
   }
-  const { x } = target;
+  const { goal } = target;
   let { line, row } = target;
   while (line >= 0 && line <= last) {
     const cell = codeCell(panel, side, line);
     // Let the virtualizer mount the next window or open folded context.
-    if (!cell) return { focus: source.starts[line], goal: x, pending: { line, row, x } };
+    if (!cell) return { focus: source.starts[line], goal, pending: { line, row, goal } };
     const view = layout(cell, source, line);
     if (!view) return null;
     const next = row < 0 ? view.last + 1 + row : row;
-    if (next >= 0 && next <= view.last) return view.nearest(next, x);
+    if (next >= 0 && next <= view.last) return view.nearest(next, goal);
     line += next < 0 ? -1 : 1;
     row = next < 0 ? next : next - view.last - 1;
   }
-  return { focus: line < 0 ? 0 : source.text.length, goal: x };
+  return { focus: line < 0 ? 0 : source.text.length, goal };
 }
 
 export function paintCaret(panel: HTMLElement, cell: HTMLElement, source: SourceFile, line: number, caret: Caret, reveal: boolean) {

@@ -85,6 +85,11 @@ describe("CodeView", () => {
       key("ArrowRight");
       key("Home");
       expect(x()).toBe("40px");
+      key("ArrowDown", { shiftKey: true });
+      expect(copy()).toBe("אבגד\n");
+      key("ArrowUp", { shiftKey: true });
+      expect(copy()).toBe("");
+      expect(x()).toBe("40px");
       key("ArrowRight");
       key("ArrowRight");
       expect(x()).toBe("20px");
@@ -116,6 +121,32 @@ describe("CodeView", () => {
       expect(cell.style.getPropertyValue("--kd-caret-x")).toBe("10px");
       key("End", { shiftKey: true });
       expect(copy()).toBe("B");
+    } finally {
+      rects.mockRestore();
+    }
+  });
+
+  it.each([
+    { clientX: 9, down: "אבB\nA", suffix: "אבB" },
+    { clientX: 11, down: "B\nAאב", suffix: "B" },
+    { clientX: 29, down: "אבB\nA", suffix: "אבB" },
+    { clientX: 31, down: "B\nAאב", suffix: "B" },
+  ])("returns to the same logical edge at a bidi boundary from x=$clientX", async ({ clientX, down, suffix }) => {
+    await show("AאבB\nAאבB");
+    const cell = panel.querySelector<HTMLElement>('[data-line="0"]');
+    if (!cell) throw new Error("Missing first line");
+    const rects = glyphRects((_, col) => new DOMRect([0, 20, 10, 30][col], 0, 10, 20));
+    try {
+      act(() => {
+        cell.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX, clientY: 9 }));
+        window.dispatchEvent(new MouseEvent("mouseup"));
+      });
+      key("ArrowDown", { shiftKey: true });
+      expect(copy()).toBe(down);
+      key("ArrowUp", { shiftKey: true });
+      expect(copy()).toBe("");
+      key("End", { shiftKey: true });
+      expect(copy()).toBe(suffix);
     } finally {
       rects.mockRestore();
     }
