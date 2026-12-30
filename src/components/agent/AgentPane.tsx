@@ -18,6 +18,7 @@ import {
 import { activityBadge } from "../../presentation/activityBadge";
 import type { HoleForm } from "../../ipc/generated/terminal/HoleForm";
 import type { MinimizeRefusal } from "../../presentation/stage/minimize";
+import { startFailureText } from "../../presentation/lifecycleWords";
 import { holeForm } from "../../presentation/stage/holeForm";
 import type { TileStyle } from "../../presentation/stage/stageCss";
 import { useWallClock } from "../../ui/useWallClock";
@@ -455,7 +456,7 @@ export function AgentPane({
           <div className="pane__card" role="status">
             <span className="pane__exit-title">Couldn't start this agent</span>
             <span className="pane__exit-sub">
-              {planError ?? "Its spawn plan failed to build — see the log for details."}
+              {planError !== undefined ? startFailureText(planError) : "Its spawn plan failed to build — see the log for details."}
             </span>
             {onRetryPlan && (
               <button

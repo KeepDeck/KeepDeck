@@ -659,6 +659,12 @@ describe("AgentPane — plan-error tile", () => {
     act(() => root.unmount());
   });
 
+  it("says a plan refused for its model in words, not by its code", () => {
+    act(() => root.render(createElement(PaneUnderTest, { ...baseProps, body: "plan-failed" as PaneBody, planError: "model-command-refused" })));
+    expect(document.body.textContent).toContain("did not accept the chosen model");
+    expect(document.body.textContent).not.toContain("model-command-refused");
+  });
+
   it("renders the error tile (not 'Starting…') and fires onRetryPlan", () => {
     const onRetryPlan = vi.fn();
     act(() =>

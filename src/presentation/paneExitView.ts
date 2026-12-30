@@ -5,6 +5,8 @@
  * person. Everything the strip says and offers is decided here;
  * `PaneExitStrip` only maps it.
  */
+import { startFailureText } from "./lifecycleWords";
+
 export type StartAfterExit = "start" | "fresh";
 
 /** How the pane's program ended, as the session registry says. */
@@ -97,7 +99,7 @@ function occupiedView(occupied: PaneOccupied, canLeave: boolean): PaneExitView {
 function endedView(ended: PaneEnd | null, { canStart, canStartFresh, restart }: PaneExitInput): PaneExitView {
   return {
     title: !ended ? "Start paused" : ended.kind === "failed" ? "Agent didn't start" : "Agent exited",
-    detail: !ended ? "The original session could not be reopened." : ended.kind === "failed" ? ended.message : ended.code !== null ? `exit code ${ended.code}` : "terminated",
+    detail: !ended ? "The original session could not be reopened." : ended.kind === "failed" ? startFailureText(ended.message) : ended.code !== null ? `exit code ${ended.code}` : "terminated",
     actions: restart ? restartActions(canStart, canStartFresh, restart.restarting) : [],
     alerts: restart ? [...(restart.failed ? ["Start failed"] : []), ...(restart.refusal !== null ? [restart.refusal] : [])] : [],
   };

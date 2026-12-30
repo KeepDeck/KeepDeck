@@ -141,6 +141,18 @@ export function agentIntentOutcomeText(outcome: IntentOutcome, label: string): s
   return reason === null ? null : `${label} — ${reason}`;
 }
 
+/** Why an agent did not start, for a person: a code in its sentence, any
+ * other text as it came. */
+export function startFailureText(why: string): string {
+  switch (why) {
+    case "model-choice-not-carried":
+    case "model-command-refused":
+      return "This agent did not accept the chosen model. Try again or start a new agent with another model.";
+    default:
+      return why;
+  }
+}
+
 /** What the card of a wake by request that failed says, by what of it
  * failed: for its plan, its attempt's own why when the build gave one that
  * says anything — a blank one is no why. */
@@ -148,7 +160,7 @@ export function wakeFailedText(failed: WakeFailure, why: string | null): string 
   switch (failed) {
     case "plan":
       if (why === "resume-command-refused") return "The plugin cannot run its resume command. Your conversation is still saved.";
-      return why !== null && why.trim() !== "" ? why : "Its resume plan could not be prepared.";
+      return why !== null && why.trim() !== "" ? startFailureText(why) : "Its resume plan could not be prepared.";
     case "folder":
       return "Its folder could not be looked at.";
     case "folderGone":

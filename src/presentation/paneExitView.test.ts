@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { startFailureText } from "./lifecycleWords";
 import { paneExitView, type PaneExitInput, type PaneExitView } from "./paneExitView";
 
 const exited: PaneExitInput = {
@@ -53,6 +54,7 @@ describe("paneExitView — an ended program", () => {
     const failed = shown({ ended: { kind: "failed", message: "spawn codex: ENOENT" } });
     expect(failed.title).toBe("Agent didn't start");
     expect(failed.detail).toBe("spawn codex: ENOENT");
+    expect(shown({ ended: { kind: "failed", message: "model-choice-not-carried" } }).detail).toBe(startFailureText("model-choice-not-carried"));
   });
 
   it("restarts fresh when there is no session to come back to", () => {
