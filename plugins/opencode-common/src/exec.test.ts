@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { extractJson, plainText, tail } from "./exec";
+import { extractJson, plainText, runOpencode, tail } from "./exec";
+import { fakeOpencode } from "./fakeOpencode.test-support";
 
 /**
  * The scanner could not be reached without spawning something while it lived
@@ -61,5 +62,21 @@ describe("output as words", () => {
     expect(plainText("\x1b[91m\x1b[1mError: \x1b[0mSession not found: ses_1\r\n")).toBe(
       "Error: Session not found: ses_1\n",
     );
+  });
+});
+
+describe("a command held to a size", () => {
+  const printing = (text: string) => fakeOpencode({ generation: 2, answer: () => ({ text, code: 0 }) });
+
+  it("is stopped once it printed more, and gives no part of it", async () => {
+    const { ports, kills } = printing("x".repeat(11));
+    await expect(runOpencode(ports, ["api"], "/r", 1_000, 10)).rejects.toThrow("opencode api printed more than 10 bytes");
+    expect(kills.count).toBe(1);
+  });
+
+  it("gives all it printed up to there", async () => {
+    const { ports, kills } = printing("x".repeat(10));
+    expect(await runOpencode(ports, ["api"], "/r", 1_000, 10)).toEqual({ text: "x".repeat(10), code: 0 });
+    expect(kills.count).toBe(0);
   });
 });

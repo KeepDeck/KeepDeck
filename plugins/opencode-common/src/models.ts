@@ -19,6 +19,9 @@ const EMPTY_RETRIES = 5;
 const DEFAULT_WAIT_MS = 5_000;
 const LIST_BUDGET_MS = 40_000;
 
+/** How much of an answer is read: far past any real one. */
+const ANSWER_BYTES = 16 * 1024 * 1024;
+
 const UNREADABLE = "OpenCode gave no list of its models that can be read";
 const UNMADE = "OpenCode did not make a session on the chosen model";
 
@@ -36,7 +39,7 @@ const rowId = (providerID: string, id: string) => `${providerID}/${id}`;
 
 /** One request; null for one that failed or answered no JSON. */
 async function request(ports: ExecPorts, cwd: string, args: readonly string[], timeoutMs?: number): Promise<Record<string, unknown> | null> {
-  const run = await runOpencode(ports, ["api", ...args], cwd, timeoutMs);
+  const run = await runOpencode(ports, ["api", ...args], cwd, timeoutMs, ANSWER_BYTES);
   if (run.code !== null && run.code !== 0) return null;
   try {
     return parseJsonRecord(extractJson(plainText(run.text)));
@@ -49,7 +52,7 @@ const located = (path: string, cwd: string) => `${path}?${new URLSearchParams({ 
 
 async function offeredIn(ports: ExecPorts, cwd: string): Promise<Offered[]> {
   for (let retry = 0; ; retry += 1) {
-    const data = (await request(ports, cwd, ["GET", located("/api/model", cwd)]))?.data;
+    const data = (await request(ports, cwd, ["GET", located("/api/model", cwd)], LIST_BUDGET_MS))?.data;
     if (!Array.isArray(data)) throw new Error(UNREADABLE);
     if (data.length > 0 || retry === EMPTY_RETRIES) return readOffered(data);
     await new Promise((resolve) => setTimeout(resolve, EMPTY_RETRY_MS));
