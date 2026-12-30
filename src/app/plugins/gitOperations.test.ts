@@ -243,6 +243,31 @@ describe("Git activation and scope", () => {
     expect(ipc.startPlan).toHaveBeenCalledExactlyOnceWith("owner", "first", { id: expect.any(String), token: "apply" });
   });
 
+  it("rejects a late submodule checkout token even if the first stop request is lost", async () => {
+    const { ipc, service } = fixture();
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.discover(workspace);
+    await service.snapshot("first");
+    const selection = { path: "lib", index: "a".repeat(40), current: null, access: null };
+    const endpoint = { scope: "first", version: "v", address: "https://example.invalid/lib.git" };
+    ipc.planSubmodule.mockResolvedValue({ ...endpoint, token: "contact", name: "lib", direction: "fetch",
+      purpose: "submodule", access: "anonymous" });
+    await service.planSubmodule("first", "v", selection);
+    const arrival = deferred<Awaited<ReturnType<typeof ipc.inspectContact>>>();
+    ipc.inspectContact.mockReturnValueOnce(arrival.promise);
+    const pending = activate("gitPlan", "contact", e => service.inspectContact("first", "contact", e));
+    ipc.cancelContact.mockRejectedValueOnce(new Error("not delivered")).mockResolvedValue(undefined);
+    await expect(service.cancelContact("first", "contact")).rejects.toThrow("not delivered");
+    arrival.resolve({ ...endpoint, kind: "submodule", token: "late-apply",
+      path: selection.path, index: selection.index, current: selection.current });
+    expect(await pending).toEqual({ ok: false, error: "remoteCancelled" });
+    expect(await activate("gitPlan", "late-apply", e => service.startPlan("first", "late-apply", e))).toEqual(stale);
+    await service.cancelContact("first", "contact");
+    expect(ipc.cancelContact).toHaveBeenCalledTimes(2);
+    expect(ipc.inspectContact).toHaveBeenCalledOnce();
+    expect(ipc.startPlan).not.toHaveBeenCalled();
+  });
+
   it("does not grant a write for a comparison that would discard remote commits", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
