@@ -25,7 +25,8 @@
   background: var(--kd-strip);
 }
 .kdg-review-bar > :first-child { margin-inline-end: auto; }
-.kdg-review :is(select, input:not([type=checkbox]), textarea) {
+.kdg-review :is(.kdg-review-bar, .kdg-review-row) > .dropdown { min-width: 0; max-width: 100%; }
+.kdg-review :is(input:not([type=checkbox]), textarea) {
   font: inherit;
   color: var(--kd-text);
   background: var(--kd-tile);

@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type {
   GitReviewFailure, PaneSnapshot, ReviewAnchor, ReviewAuthor, ReviewPage, ReviewPost, ReviewRecipient, ReviewRound, ReviewSummary,
 } from "@keepdeck/plugin-api";
-import { Button, CloseIcon } from "@keepdeck/ui-kit";
+import { Button, CloseIcon, Dropdown } from "@keepdeck/ui-kit";
 import { Markdown } from "@keepdeck/ui-kit/Markdown";
 import { MarkdownEditor } from "@keepdeck/ui-kit/MarkdownEditor";
 import { currentSummary, reviewDrafts, type ReviewModel } from "./reviewModel";
@@ -64,9 +64,10 @@ export function authorName(author: ReviewAuthor, seats: ReviewRecipient[], panes
   return "Agent · " + (seat?.pane ?? author.assignmentUuid.slice(0, 8));
 }
 
-export function PublicOptions({ catalog }: { catalog: ReviewSummary[] }) {
-  return <>{catalog.map(item =>
-    <option key={item.current.reviewUid} value={item.current.reviewUid}>Review #{item.number} · Round {item.current.number}</option>)}</>;
+export function publicReviewOptions(catalog: ReviewSummary[]) {
+  return catalog.map(({ current, number }) => ({
+    value: current.reviewUid, label: `Review #${number} · Round ${current.number}`,
+  }));
 }
 
 export function Implementer({ active, grant, revoke, name, locked }: {
@@ -88,13 +89,13 @@ export function Implementer({ active, grant, revoke, name, locked }: {
         <Button size="sm" variant="ghost" disabled={locked} onClick={revoke}>Revoke</Button>
       </>}
       {grant && !!candidates.length && <>
-        <select aria-label="Choose implementer" disabled={locked} value={target?.assignmentUuid ?? ""}
-          onChange={event => setCandidate(event.target.value)}>
-          <option value="">Choose agent…</option>
-          {candidates.map(({ assignmentUuid }) => <option key={assignmentUuid} value={assignmentUuid}>
-            {name({ kind: "agent", assignmentUuid })}
-          </option>)}
-        </select>
+        <Dropdown ariaLabel="Choose implementer" size="sm" disabled={locked}
+          value={target?.assignmentUuid ?? ""} onChange={setCandidate} options={[
+            { value: "", label: "Choose agent…" },
+            ...candidates.map(({ assignmentUuid }) => ({
+              value: assignmentUuid, label: name({ kind: "agent", assignmentUuid }),
+            })),
+          ]} />
         <Button size="sm" disabled={locked || !target} onClick={() => target && void grant.assign(target.assignmentUuid)}>
           {active ? "Reassign" : "Assign"}
         </Button>
@@ -170,16 +171,20 @@ export function ReviewPanel({ model, panes, copy, close }: PanelProps) {
     }}>
       <div className="kdg-review-bar">
         {thread ? <Button variant="ghost" size="sm" disabled={locked} onClick={() => void model.openThread()}>← Threads</Button>
-          : <select aria-label="Review" disabled={locked} value={current?.reviewUid ?? ""} onChange={event => {
-            const id = event.target.value;
-            const publicReview = state.catalog.find(item => item.current.reviewUid === id);
-            void model.select(publicReview?.current ?? privateReviews.get(id), !!publicReview);
-          }}>
-            <option value="">New review</option>
-            {[...privateReviews.values()].map((item, index) =>
-              <option key={item.reviewUid} value={item.reviewUid}>Private draft {index + 1} · Round {item.number}</option>)}
-            <PublicOptions catalog={state.catalog} />
-          </select>}
+          : <Dropdown ariaLabel="Review" size="sm" disabled={locked}
+            value={current && (summary || privateReviews.has(current.reviewUid)) ? current.reviewUid : ""}
+            options={[
+              { value: "", label: "New review" },
+              ...[...privateReviews.values()].map((item, index) => ({
+                value: item.reviewUid, label: `Private draft ${index + 1} · Round ${item.number}`,
+              })),
+              ...publicReviewOptions(state.catalog),
+            ]}
+            onChange={id => {
+              if (id === (current?.reviewUid ?? "")) return;
+              const publicReview = state.catalog.find(item => item.current.reviewUid === id);
+              void model.select(publicReview?.current ?? privateReviews.get(id), !!publicReview);
+            }} />}
         {!!state.before && !thread && <Button size="sm" disabled={locked} onClick={() => void model.earlier()}>Earlier reviews</Button>}
         <Button size="sm" variant="ghost" disabled={locked} onClick={() => void model.refresh()}>Refresh</Button>
         <Button size="sm" variant="ghost" label="Close review" onClick={close}><CloseIcon /></Button>

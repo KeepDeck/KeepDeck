@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type { GitOperations, PaneSnapshot } from "@keepdeck/plugin-api";
-import { Button, CloseIcon } from "@keepdeck/ui-kit";
-import { authorName, Implementer, PublicOptions, reviewErrors } from "./ReviewPanel";
+import { Button, CloseIcon, Dropdown } from "@keepdeck/ui-kit";
+import { authorName, Implementer, publicReviewOptions, reviewErrors } from "./ReviewPanel";
 import { createReviewAccess, type AssignmentChanges } from "./reviewModel";
 
 export function ReviewAccess({ git, scope, panes, close, changes }: {
@@ -31,11 +31,9 @@ export function ReviewAccess({ git, scope, panes, close, changes }: {
         }
       }}>
       <div className="kdg-review-bar">
-        <select aria-label="Public review" disabled={loading} value={selected ?? ""}
-          onChange={event => void model.select(event.target.value)}>
-          <option value="" disabled>Choose a public review…</option>
-          <PublicOptions catalog={catalog} />
-        </select>
+        <Dropdown ariaLabel="Public review" size="sm" disabled={loading || !catalog.length}
+          value={selected ?? "Choose a public review…"} options={publicReviewOptions(catalog)}
+          onChange={uid => void model.select(uid)} />
         {before != null && <Button size="sm" disabled={loading}
           onClick={() => void model.earlier()}>Earlier reviews</Button>}
         <Button size="sm" variant="ghost" disabled={loading}

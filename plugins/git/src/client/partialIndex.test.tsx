@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import type { GitChange, GitComparison, GitOperations, GitSnapshot, PaneSnapshot, VisibleView } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
+import { pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { gitView } from "./view";
 
@@ -281,6 +282,19 @@ it("keeps the staged draft across a failed check and a retry without probing on 
   expect(field.value).toBe("Update notes");
 });
 
+async function reviewOptions(host: HTMLElement, label: string) {
+  const picker = present(pickerNamed(label, host), label);
+  await act(async () => picker.click());
+  const menu = present(document.getElementById(picker.getAttribute("aria-controls") ?? ""), label);
+  return [...menu.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+}
+
+async function choose(host: HTMLElement, label: string, text: string) {
+  const options = await reviewOptions(host, label);
+  const choice = present(options.find(item => item.textContent?.startsWith(text)), text);
+  await act(async () => choice.click());
+}
+
 it("switches private draft pages without composing against a hidden review", async () => {
   const { host, click, git } = await mount();
   const review = vi.mocked(git.review);
@@ -295,18 +309,18 @@ it("switches private draft pages without composing against a hidden review", asy
     .mockResolvedValueOnce(recent);
   await click("Unstaged, Modified, notes");
   await click("Code review");
-  const field = present(host.querySelector<HTMLSelectElement>('select[aria-label="Review"]'), "review");
-  act(() => {
-    field.value = "recent";
-    field.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  await choose(host, "Review", "Private draft");
   expect(host.querySelector(".kdg-publish")?.textContent).toContain("recent");
   await click("Older drafts");
-  expect(field.value).toBe("");
-  expect([...field.options].map(option => option.value)).toEqual(["", "earlier"]);
+  expect(pickerNamed("Review", host)?.textContent).toBe("New review");
   expect(host.querySelector(".kdg-publish")).toBeNull();
+  await choose(host, "Review", "Private draft");
+  expect(host.querySelector(".kdg-publish")?.textContent).toContain("earlier");
   await click("Newer drafts");
-  expect([...field.options].map(option => option.value)).toEqual(["", "recent"]);
+  await choose(host, "Review", "Private draft");
+  expect(host.querySelector(".kdg-publish")?.textContent).toContain("recent");
+  await choose(host, "Review", "New review");
+  expect(host.querySelector(".kdg-publish")).toBeNull();
 });
 
 it("checks a past publication in place and keeps retry available if the first request fails", async () => {
@@ -333,11 +347,7 @@ it("checks a past publication in place and keeps retry available if the first re
     } });
   await click("Unstaged, Modified, notes");
   await click("Code review");
-  const field = present(host.querySelector<HTMLSelectElement>('select[aria-label="Review"]'), "review");
-  await act(async () => {
-    field.value = "uid";
-    field.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  await choose(host, "Review", "Review #7 ");
   await click("Check delivery");
   const report = () => host.querySelector(".kdg-post [role=status]")?.textContent;
   expect(report()).toContain("Delivery status unavailable");
@@ -382,11 +392,7 @@ it("keeps a past reply and its round visible with the delivery report after Refr
     .mockResolvedValueOnce(receipts);
   await click("Unstaged, Modified, notes");
   await click("Code review");
-  const field = present(host.querySelector<HTMLSelectElement>('select[aria-label="Review"]'), "review");
-  await act(async () => {
-    field.value = "uid";
-    field.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  await choose(host, "Review", "Review #7 ");
   await click("Open thread · open");
   await click("Check delivery");
   expect(host.querySelector(".kdg-post [role=status]")?.textContent).toContain("Delivered");
@@ -419,17 +425,18 @@ it("revokes a public assignment from an older catalog page with no changes or di
   expect(access).not.toHaveBeenCalled();
   await click("Review access");
   await click("Earlier reviews");
-  const field = () => present(host.querySelector<HTMLSelectElement>('[aria-label="Public review"]'), "public reviews");
-  const selectOlder = () => act(async () => {
-    const select = field();
-    select.value = "older";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
+  const options = await reviewOptions(host, "Public review");
+  expect(options).toHaveLength(2);
+  expect(document.activeElement).toBe(options[0]);
+  await act(async () => {
+    options[0].dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
   });
-  expect([...field().options].map(item => item.value)).toEqual(["", "recent", "older"]);
-  await selectOlder();
+  expect(document.activeElement).toBe(pickerNamed("Public review", host));
+  await choose(host, "Public review", "Review #7 ");
   const panel = present(host.querySelector(".kdg-review-access"), "assignments");
   expect(panel.textContent).toContain("retired");
-  expect(panel.querySelector('[aria-label="Choose implementer"],textarea')).toBeNull();
+  expect(pickerNamed("Choose implementer", panel)).toBeNull();
+  expect(panel.querySelector("textarea")).toBeNull();
   expect(panel.textContent).not.toContain("New review");
   await click("Revoke");
   expect(panel.textContent).toContain("Assignment revoked");
@@ -442,8 +449,9 @@ it("revokes a public assignment from an older catalog page with no changes or di
   access.mockResolvedValueOnce({ ...scope, result: { kind: "reviews", items: [recent, older], before: null } })
     .mockImplementationOnce(() => new Promise(done => { resolve = done; }));
   await click("Review access");
-  await selectOlder();
+  await choose(host, "Public review", "Review #7 ");
   const reopened = present(host.querySelector(".kdg-review-access"), "reopened assignments");
+  expect(pickerNamed("Public review", host)?.disabled).toBe(true);
   expect(reopened.textContent).not.toContain("Assignment revoked");
   expect(reopened.textContent).not.toContain("No implementer assigned");
   await act(async () => resolve({ ...scope, result: {
@@ -478,6 +486,7 @@ it("retires the public catalog on workspace replacement even when the scope key 
     kind: "reviews", items: [{ current: { reviewUid: "old", number: 1 }, number: 55, snapshot: "s" }], before: null,
   } }));
   expect(host.textContent).toContain("No public reviews");
+  expect(pickerNamed("Public review", host)?.disabled).toBe(true);
   expect(host.textContent).not.toContain("Review #55");
   expect(access).toHaveBeenCalledTimes(2);
 });
@@ -497,13 +506,9 @@ it("keeps revocation available when the assigned agent is no longer in the check
     .mockResolvedValueOnce({ ...scope, result: { kind: "assignment", assignment: { assignmentUuid: null, epoch: "new" } } });
   await click("Unstaged, Modified, notes");
   await click("Code review");
-  const field = present(host.querySelector<HTMLSelectElement>('select[aria-label="Review"]'), "review");
-  await act(async () => {
-    field.value = "uid";
-    field.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  await choose(host, "Review", "Review #7 ");
   const revoke = button("Revoke");
-  expect(host.querySelector('[aria-label="Choose implementer"]')).toBeNull();
+  expect(pickerNamed("Choose implementer", host)).toBeNull();
   await click("Revoke");
   expect(review).toHaveBeenLastCalledWith(pairs[0], "s", {
     kind: "assign", current, assignmentUuid: null, expectedEpoch: "old",
@@ -528,17 +533,12 @@ it("shares the assignment epoch between review access and an open comparison", a
   const access = vi.mocked(git.reviewAccess).mockResolvedValueOnce(catalog)
     .mockResolvedValueOnce({ ...scope, result: { ...row, items: { kind: "rounds", rows: [] } } })
     .mockResolvedValueOnce({ ...scope, result: { kind: "assignment", assignment: { assignmentUuid: null, epoch: "second" } } });
-  const choose = (label: string, value: string) => act(async () => {
-    const field = present(host.querySelector<HTMLSelectElement>('select[aria-label="' + label + '"]'), label);
-    field.value = value;
-    field.dispatchEvent(new Event("change", { bubbles: true }));
-  });
   await click("Unstaged, Modified, notes");
   await click("Code review");
-  await choose("Review", "uid");
+  await choose(host, "Review", "Review #3 ");
   await click("Review access");
-  await choose("Public review", "uid");
-  await choose("Choose implementer", "seat");
+  await choose(host, "Public review", "Review #3 ");
+  await choose(host, "Choose implementer", "Code · p");
   await click("Assign");
   const accessPanel = present(host.querySelector(".kdg-review-access"), "access panel");
   const revoke = present([...accessPanel.querySelectorAll("button")].find(b => b.textContent === "Revoke"), "catalog revoke");
@@ -546,14 +546,14 @@ it("shares the assignment epoch between review access and an open comparison", a
   expect(access.mock.calls[access.mock.calls.length - 1]?.[1]).toEqual({ kind: "assign", current, assignmentUuid: null, expectedEpoch: "first" });
   await click("Close review access");
   expect(host.querySelector(".kdg-review-row strong + span")).toBeNull();
-  await choose("Choose implementer", "seat");
+  await choose(host, "Choose implementer", "Code · p");
   await click("Assign");
   expect(review.mock.calls[review.mock.calls.length - 1]?.[2]).toEqual({ kind: "assign", current, assignmentUuid: "seat", expectedEpoch: "second" });
 });
 
 it("distinguishes equally named implementers across assignment, title change, reassignment and revocation", async () => {
   const panes = ["pane-1", "pane-2"].map(id => ({ id, agentType: "codex", name: "Codex" }));
-  const { host, click, git, rename } = await mount(panes);
+  const { host, click, button, git, rename } = await mount(panes);
   const review = vi.mocked(git.review);
   const current = { reviewUid: "uid", number: 1 };
   const summary = { current, snapshot: "s", number: 3 };
@@ -567,27 +567,24 @@ it("distinguishes equally named implementers across assignment, title change, re
   for (const [index, assignmentUuid] of ["agent-1", "agent-0", null].entries()) {
     review.mockResolvedValueOnce({ ...scope, result: { kind: "assignment", assignment: { assignmentUuid, epoch: String(index) } } });
   }
-  const choose = (label: string, value: string) => act(async () => {
-    const field = present(host.querySelector<HTMLSelectElement>('select[aria-label="' + label + '"]'), label);
-    field.value = value;
-    field.dispatchEvent(new Event("change", { bubbles: true }));
-  });
   await click("Unstaged, Modified, notes");
   await click("Code review");
-  await choose("Review", "uid");
-  expect([...host.querySelectorAll('select[aria-label="Choose implementer"] option')].slice(1).map(o => o.textContent))
-    .toEqual(["Codex · pane-1", "Codex · pane-2"]);
-  await choose("Choose implementer", "agent-1");
+  await choose(host, "Review", "Review #3 ");
+  await choose(host, "Choose implementer", "Codex · pane-2");
+  await choose(host, "Choose implementer", "Choose agent");
+  expect(button("Assign").disabled).toBe(true);
+  await choose(host, "Choose implementer", "Codex · pane-2");
   await click("Assign");
   const assigned = () => host.querySelector(".kdg-review-row strong + span")?.textContent;
   expect(assigned()).toBe("Codex · pane-2");
   await rename([panes[0], { ...panes[1], name: "Reviewer" }]);
   expect(assigned()).toBe("Reviewer · pane-2");
-  await choose("Choose implementer", "agent-0");
+  await choose(host, "Choose implementer", "Codex · pane-1");
   await click("Reassign");
   expect(assigned()).toBe("Codex · pane-1");
   await click("Revoke");
-  expect(host.querySelector('select[aria-label="Choose implementer"]')?.children).toHaveLength(3);
+  expect((await reviewOptions(host, "Choose implementer")).slice(1).map(item => item.textContent))
+    .toEqual(["Codex · pane-1", "Reviewer · pane-2"]);
   expect(review.mock.calls.slice(-3).map(([, , action]) => action)).toEqual([
     { kind: "assign", current, assignmentUuid: "agent-1", expectedEpoch: null },
     { kind: "assign", current, assignmentUuid: "agent-0", expectedEpoch: "0" },
