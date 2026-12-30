@@ -8,7 +8,7 @@
 
 Reading local history and committing stay local. **Push** sends commits to a Git server. **Publish selected** shares review comments inside KeepDeck.
 
-[Find a commit](#find-and-compare-commits) · [Stage and commit](#stage-and-commit) · [Restore discarded changes](#discard-and-restore-files) · [Keyboard shortcuts](#keyboard-reference-for-macos)
+[Find a commit](#find-and-compare-commits) · [Compare tags](#compare-tags) · [Stage and commit](#stage-and-commit) · [Restore discarded changes](#discard-and-restore-files) · [Keyboard shortcuts](#keyboard-reference-for-macos)
 
 ## Choose a directory or change branches
 
@@ -44,6 +44,23 @@ Hover over the label or focus the commit with the keyboard to see the full list 
 In **Git navigation**, use the menu beside **Tags** to choose **Newest first** (the default), **Oldest first**, **Name A–Z** or **Name Z–A**. Date sorting uses the tagger date for annotated tags and the commit date for lightweight tags on commits. Tags without a known date come last in either date order. KeepDeck remembers the order per workspace.
 
 Drag dividers to resize columns or navigation groups. Double-click to reset sizes. **Message** fills the remaining width. Each open group scrolls separately. KeepDeck remembers sizes, collapsed groups, navigation visibility, diff mode and **Wrap** per workspace. Search text stays out of saved settings.
+
+### Compare tags
+
+In **Git navigation**, expand **Tags** and double-click a tag that points to a commit, or select it and press Return (Enter). The tag you open is the destination. **Auto** follows parent links through the graph, including both sides of merges, to find the nearest tagged ancestor. It skips other tags on the destination commit. Dates and the sort order in **Tags** have no effect.
+
+Suppose you open `v1.1` and the comparison shows `v1.0 → v1.1`.
+
+- The graph lists commits reachable from `v1.1` that aren't already in the history of `v1.0`.
+- The file list shows the net change from the snapshot at `v1.0` to the one at `v1.1`. Click a file to see its diff. A change made and then undone within the range can appear in the history while leaving the file unchanged.
+
+To change the start, click the name to the left of the arrow. Use **Find a tag** to pick another tag, or choose **Auto** to restore the nearest tagged ancestor.
+
+Choose **Beginning** to see the full history leading to the destination. If there's no tagged ancestor, **Auto** shows the same history with the message **No earlier tag**. In either case, choose a starting tag to see a file comparison.
+
+Click a commit message to inspect that commit. Click it again or choose **All changes** to return to the range. To open the destination commit directly, choose **View commit** or right-click the tag in navigation and choose **Show target commit**.
+
+Use **Back to history** to leave the comparison. Esc closes an open diff first, then clears a selected commit. With the range summary showing, Esc returns to history.
 
 ### Compare two snapshots
 
@@ -119,6 +136,7 @@ To let an agent present new rounds and mark fixes ready for review, use **Choose
 | Open list of names | Page Up / Page Down | Scroll the list. ↑ and ↓ still move between commits. |
 | Navigation filter | ↓ / Return | Focus / activate the first match |
 | Navigation row | ↑ ↓ / Return | Move between rows / activate the selected row |
+| Starting tag picker | ↑ ↓ / Return / Esc | Move between choices / choose a start / close without changing it |
 | Navigation heading | ← → | Collapse / expand the group |
 | Navigation row or commit | Shift+F10 | Open its context menu |
 | Column divider | ← → / Shift+← → / Home | Resize by 8 px / 32 px / reset columns |
