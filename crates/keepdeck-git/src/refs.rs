@@ -228,6 +228,48 @@ fn batch(
     (!output.truncated).then_some(output.bytes)
 }
 
+/// Compare direct targets by exact, fully qualified names, without listing
+/// the namespace or interpreting a name as a revision.
+#[cfg(unix)]
+pub fn matches<'a>(
+    repo: &Path,
+    refs: impl IntoIterator<Item = (&'a [u8], &'a str)>,
+    cancelled: &AtomicBool,
+) -> Result<bool, GitError> {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let mut args = vec!["show-ref", "--verify", "--hash", "--"]
+        .into_iter()
+        .map(OsStr::new)
+        .collect::<Vec<_>>();
+    let mut expected = Vec::new();
+    for (name, oid) in refs {
+        if !name.starts_with(b"refs/") || !is_commit_sha(oid) {
+            return Ok(false);
+        }
+        args.push(OsStr::from_bytes(name));
+        expected.extend_from_slice(oid.as_bytes());
+        expected.push(b'\n');
+    }
+    if expected.is_empty() {
+        return Ok(false);
+    }
+    let (git, shown) = guard::command_os(repo, args);
+    let result = cmd::run_interruptible(
+        git,
+        std::process::Stdio::null(),
+        shown,
+        Some(expected.len()),
+        Some(cmd::GIT_TIMEOUT),
+        Some(cancelled),
+    );
+    match result {
+        Ok(output) => Ok(!output.truncated && output.bytes == expected),
+        Err(GitError::Command { .. }) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 /// The picker sends these strings back as revisions, just like a typed
 /// base. Let Git retain enough of the namespace to disambiguate a tag.
 pub(crate) fn branches(repo: &Path, count: usize) -> Result<Vec<String>, GitError> {

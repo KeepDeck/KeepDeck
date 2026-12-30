@@ -255,6 +255,30 @@ impl Cursor {
             shared.state.lock().unwrap().end = Some(Ok(()));
             return Ok(Self { shared });
         };
+        Self::start(repo, args, input, width, selection)
+    }
+
+    /// Walk commits reachable from `to` except those reachable from `from`.
+    /// Only complete, same-format object IDs can become revision input.
+    pub fn range(repo: &Path, to: &str, from: Option<&str>) -> Result<Self, Error> {
+        let Some(from) = from else {
+            return Self::open(repo, [to], None);
+        };
+        if !is_commit_sha(to) || !is_commit_sha(from) || from.len() != to.len() {
+            return Err(Error::InvalidRecord);
+        }
+        let (args, selection) = arguments(None, to.len())?;
+        let input = format!("{to}\n^{from}\n").into_bytes();
+        Self::start(repo, args, input, to.len(), selection)
+    }
+
+    fn start(
+        repo: &Path,
+        args: Vec<OsString>,
+        input: Vec<u8>,
+        width: usize,
+        selection: Option<Selection>,
+    ) -> Result<Self, Error> {
         let (command, args) = guard::command_os(repo, args.iter().map(OsString::as_os_str));
         stream::start(command, args, input, width, selection)
     }

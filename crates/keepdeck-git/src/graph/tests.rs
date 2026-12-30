@@ -433,6 +433,17 @@ fn fixed_tips_walk_merge_and_nested_tag_once_in_both_object_formats() {
         let right = git(&["commit-tree", &tree, "-p", &root, "-m", "right"]);
         std::fs::write(repo.join("msg"), "界".repeat(90_000)).unwrap();
         let merge = git(&["commit-tree", &tree, "-p", &right, "-p", &left, "-F", "msg"]);
+        let mut range = Cursor::range(repo, &merge, Some(&left)).unwrap();
+        let first = range.next_page(1).unwrap();
+        assert!(first.has_more);
+        assert_eq!(first.rows[0].commit.sha, merge);
+        assert_eq!(first.rows[0].parents, [right.clone(), left.clone()]);
+        let rest = range.next_page(1).unwrap();
+        assert!(!rest.has_more);
+        assert_eq!(rest.rows[0].commit.sha, right);
+        assert!(Cursor::range(repo, &merge, Some("HEAD")).is_err());
+        let other_width = "a".repeat(if hash == "sha1" { 64 } else { 40 });
+        assert!(Cursor::range(repo, &merge, Some(&other_width)).is_err());
         git(&["update-ref", "refs/heads/main", &merge]);
         let other = git(&["commit-tree", &tree, "-m", "other"]);
         git(&["tag", "-am", "inner", "inner", &other]);
