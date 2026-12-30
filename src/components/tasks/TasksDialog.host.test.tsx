@@ -478,8 +478,9 @@ describe("the Tasks dialog, on the host", () => {
       return held && taskByKey(held, theirs.id)?.head.assignee;
     };
     await answered("it theirs", () => holder() === "peer-1");
+    // The board can show the new assignee before the intent reply closes the palette.
+    await answered("the palette closed", () => document.querySelector(".palette__field") === null);
     expect(document.querySelector(".tasks__detail")?.getAttribute("aria-label")).toBe(`Task ${mine.id}`);
-    expect(document.querySelector(".palette__field")).toBeNull();
   });
 
   it("moves the open task by ⌘K, its new status typed and Enter", async () => {
