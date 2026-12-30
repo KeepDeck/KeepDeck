@@ -1,14 +1,14 @@
 ## task_create
 Create a project task for your team by default
 - title (string, required): What to do, in one line (≤120 characters)
-- body (string): The brief, markdown (≤8192 characters); put a longer one in an artifact
+- body (string): Task brief in Markdown (≤8192 characters). State the goal, what to do, the expected result and the details needed to get it right. Say how to verify the result. Attach lengthy supporting material.
 - to (string): Use "project" for no team or an exact team ID from workspace.list in this project. Defaults to your team. Other destinations require board management rights and no assignee
 - assignment (string): Legacy "none" means to=project. Omit both to and assignee when using it
 - assignee (string): A role on your own team (impl-1). Omit for the team pool. Only yourself unless you manage tasks
 - priority (string): high | normal (default) | low. Only normal, unless you run the board
 - blockedBy (string): The new task must wait for these existing tasks to close. Provide their IDs, comma-separated.
 - blocks (string): One existing task (task-N) that must wait for the new task to close. Creation and linking succeed or fail together.
-- artifacts (string): Artifact ids, comma-separated
+- artifacts (string): Artifact IDs, comma-separated. Name the required sections in the brief.
 - labels (string): At most 5, comma-separated: lowercase words joined by dashes, ≤24 characters each
 - status (string): todo (default) | backlog. Use todo for all approved work, even if it starts later, is unassigned, or has dependencies. Use backlog for work the user deferred or findings outside the plan. A parent in backlog does not keep its subtasks from starting.
 - kind (string): Omit this field. Adding the first subtask makes a task an epic, even if it already has a parent.
@@ -45,7 +45,7 @@ Search the whole project, including closed tasks, by words in the title, brief a
 - limit (number): At most this many (20 by default)
 
 ## task_get
-Read a project task with its brief, comments, blockers, parent and copies. task.list scope=project parent=task-N lists its direct subtasks by status. Check issuable before starting. When present, waitingParent identifies the nearest ancestor preventing a start. Its blockers list is empty if only its blocked status is holding up the task. more counts entries available through task.history
+Read a project task with its brief, comments, blockers, parent and copies. The artifacts field lists attachment IDs. Read required material with artifact.read. task.list scope=project parent=task-N lists its direct subtasks by status. Check issuable before starting. When present, waitingParent identifies the nearest ancestor preventing a start. Its blockers list is empty if only its blocked status is holding up the task. more counts entries available through task.history
 - id (string, required): The task id (task-N)
 
 ## task_history
@@ -70,10 +70,10 @@ On your team, members can attach artifacts and comment. Assignees can also move 
 - assignee (string): A role on your team, or "pool" to remove just the role. If teamId is null, omit assignee until you take the task with task.transfer
 - priority (string): high | normal | low
 - title (string): A new title
-- body (string): A new brief
+- body (string): Full replacement brief in Markdown (≤8192 characters). Include the goal, what to do, the expected result, essential details and how to verify the result. Identify any required reading.
 - blockedBy (string): Ids of all the tasks it waits on, comma-separated: replaces the list, empty clears it. Also pass expectedBlockers
 - expectedBlockers (string): When replacing blockedBy, pass its original ids, comma-separated. Use "" if it was empty
-- artifacts (string): Artifact ids, comma-separated: replaces the list, empty clears it
+- artifacts (string): Artifact IDs, comma-separated: replaces the list, empty clears it. Name the required sections in the brief.
 - labels (string): Labels, comma-separated: replaces the list, empty clears it
 - parent (string): New parent (task-N) or "none" to detach. Also pass expectedParent. Board managers must be able to edit the task and both parents. Each can be on their team or open with no team
 - expectedParent (string): Current parent (task-N) or "none" if there is no parent
