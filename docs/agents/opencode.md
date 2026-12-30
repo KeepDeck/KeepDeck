@@ -305,6 +305,36 @@ recipe.
 - 1.x runs on no shared server: its list is empty, and a start on a chosen
   model is refused.
 
+### After `/new` (2.x, not Native)
+
+`/new` and `/clear` go to the home screen, keep the model and drop the
+variant: the next conversation runs on the one last picked for that model
+anywhere. KeepDeck opens it on the pair of the conversation left instead
+(`new-session.js`, checked on 2.6.4).
+
+- A keymap layer of ours covers `session.new` and `session.clear` in the TUI.
+  Our command notes the pair (`ui.model.current()`, a pick not yet sent
+  included) and returns `false`. **`false` passes the call on to the client's
+  own command, and `/new` in a KeepDeck pane now depends on that.** Check it
+  on each new release: by slash, by key and from the palette.
+- A covering command takes the place of the client's in the palette and the
+  slash list, so its entry is copied whole from `keymap.commands()`. One
+  difference stays: "New session" stands above "Switch session" under
+  Suggested.
+- Once the pane has left the conversation, the courier makes a session on
+  that pair and `tui.js` shows it, the way it does for mail
+  (`courier-policy.js`). It makes none when the home composer still has the
+  pair. Text the user is already typing wins, and that conversation starts
+  on OpenCode's own choice. A session nobody uses stays in the history.
+- The variant is not set through `ui.model.variant`: that writes the shared
+  `model.json`, so one pane would change the variant of every other.
+- **OpenCode Native has none of this and loses the variant.** On
+  0.1.0-preview.6 a covered command never reaches the client's own from the
+  slash list or the palette, with `false`, with a promise of it, or through
+  `keymap.dispatch` once ours is disabled: the user stays where they were.
+  Only the key goes on. So no layer is laid there, nor where the client is
+  not known to be opencode. Worth trying again on a later release.
+
 ## What OpenCode 2.x changes
 
 Read from the 2.0.32 and 2.1.2 source, and verified live on 2.1.2
@@ -356,7 +386,7 @@ Read from the 2.0.32 and 2.1.2 source, and verified live on 2.1.2
     binds to nor forwards the events of a background tab.
   - Mail follows `courier-policy.js`, as on 1.x: only into the session on
     screen, and after `/new` a ring makes a session in the left one's agent
-    and model. The 2.x server plugin cannot navigate, so the courier writes
+    and model (without a ring too, see "After `/new`"). The 2.x server plugin cannot navigate, so the courier writes
     `show.json` (`show-request.js`) and `tui.js` shows it, only while the
     home screen is up.
 - **Approval (OpenCode Native).** The Rust client asks before it runs the
