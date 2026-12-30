@@ -1,5 +1,6 @@
 import { errorMessage } from "@keepdeck/plugin-api";
 import { CLI_DEFAULT, modelNamed } from "../../domain/agents";
+import { teamFolder } from "../../domain/deck";
 import type { ArgSpec, CommandArgs, CommandRegistry, CommandSource } from "../../domain/commands";
 import type { ModelChoice } from "../../ipc/generated/lifecycle/ModelChoice";
 import type { ModelsAnswer } from "../../ipc/generated/model-catalog/ModelsAnswer";
@@ -11,7 +12,7 @@ import { MODEL_COMMAND_WORDS as words, modelRefusalWords, modelsListed, type Mod
 import type { ModelCatalogs } from "../modelCatalogs";
 import { requiredStr, str } from "./args";
 import type { CoreCommandDeps } from ".";
-import { targetAgentType, targetTeam, targetWorkspace, teamFolder } from "./targets";
+import { targetAgentType, targetTeam, targetWorkspace } from "./targets";
 
 /**
  * The model an agent is started on, as the commands take it, and the list an

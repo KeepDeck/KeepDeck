@@ -55,11 +55,6 @@ export function targetTeam(ws: Workspace, ref: string): Team {
   return resolved.value;
 }
 
-/** The directory a team works in, or its workspace's while it has none. */
-export function teamFolder(ws: Workspace, team: Team): string {
-  return team.location.kind === "attached" ? team.location.cwd : ws.cwd;
-}
-
 /** The agent a command names by its id. */
 export function targetAgentType(agents: readonly AgentInfo[], agentType: string): string {
   if (!agents.some((agent) => agent.id === agentType)) throw new CommandRefusal(`unknown agent type "${agentType}"`);

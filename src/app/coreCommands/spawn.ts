@@ -1,7 +1,7 @@
 import { CommandRefusal } from "../../presentation/commandFailure";
 import { agentSupportsNew, agentSupportsYolo } from "../../domain/agents";
 import type { CommandArgs, CommandRegistry, CommandSource } from "../../domain/commands";
-import { findPane, findTeam, findWorkspaceByRef, WORKSPACE_GONE_MESSAGE, type Workspace } from "../../domain/deck";
+import { findPane, findTeam, findWorkspaceByRef, teamFolder, WORKSPACE_GONE_MESSAGE, type Workspace } from "../../domain/deck";
 import type { AgentDraft, IntentOutcome, Site } from "../../domain/lifecycle";
 import { seatsOnTeam, type TeamSeat } from "../../domain/mail";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
@@ -19,7 +19,7 @@ import { deliverTask } from "./deliverTask";
 import { MODEL_ARGS, modelAsked, requireModel } from "./models";
 import { refusedBy } from "./refused";
 import type { CoreCommandDeps } from ".";
-import { requireUnarchived, targetAgentType, targetTeam, targetWorkspace, teamFolder, worktreeAhead } from "./targets";
+import { requireUnarchived, targetAgentType, targetTeam, targetWorkspace, worktreeAhead } from "./targets";
 
 /**
  * Landing agents and teams: `team.create`, a new team with its first agent,

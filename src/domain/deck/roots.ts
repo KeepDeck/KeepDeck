@@ -14,7 +14,7 @@
 import type { Pane } from "./panes/model";
 import { teamOfPane, teamsOf } from "./teams/collection";
 import { sameDirectory } from "./teams/claims";
-import type { TeamLocation, TeamProvisioning } from "./teams/model";
+import type { Team, TeamLocation, TeamProvisioning } from "./teams/model";
 import type { Workspace } from "./workspaces";
 
 /** The workspace half the projections read: its own directory and its
@@ -41,8 +41,18 @@ export function panePlacement(ws: Pick<DirectoryOwner, "teams">, pane: Pane): Te
  * local thin client runs in its team's directory like any other member.
  */
 export function paneExecutionCwd(ws: DirectoryOwner, pane: Pane): string | null {
-  const location = panePlacement(ws, pane);
+  return placedAt(panePlacement(ws, pane));
+}
+
+/** The directory of a placement, once it is there. */
+function placedAt(location: TeamLocation): string | null {
   return location.kind === "attached" ? location.cwd : null;
+}
+
+/** Where to ask what an agent offers a team: its directory, or the
+ * workspace's while the team has none. Not where its panes run. */
+export function teamFolder(ws: Pick<Workspace, "cwd">, team: Team): string {
+  return placedAt(team.location) ?? ws.cwd;
 }
 
 /** The branch a pane's work is on — its team's, whether the team owns a
