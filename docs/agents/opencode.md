@@ -326,6 +326,12 @@ anywhere. KeepDeck opens it on the pair of the conversation left instead
   (`courier-policy.js`). It makes none when the home composer still has the
   pair. Text the user is already typing wins, and that conversation starts
   on OpenCode's own choice. A session nobody uses stays in the history.
+- **Only in the pane's own folder.** From a session of another folder `/new`
+  can lead to that folder (`session.new_location: "inherit"`), so KeepDeck
+  makes nothing then and the variant is lost. The folders are compared as
+  OpenCode spells them. A session keeps the spelling it was made with, and
+  the client uses the resolved path: a session made through a symlink counts
+  as elsewhere.
 - The variant is not set through `ui.model.variant`: that writes the shared
   `model.json`, so one pane would change the variant of every other.
 - **OpenCode Native has none of this and loses the variant.** On

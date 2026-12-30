@@ -19,11 +19,16 @@ export function skillGate(context) {
   /** @type {(()=>void) | undefined} */
   let release;
   let stopped = false;
+  let open = false;
   return {
+    /** Whether the prompt takes input now. Commands of a global layer run
+     * while it does not. */
+    isOpen: () => open,
     /** @param {import("./shared-skills.js").Decision|"waiting"} state */
     set(state) {
       if (stopped) return;
-      if (state === "ready") {
+      open = state === "ready";
+      if (open) {
         release?.();
         release = undefined;
         return;
@@ -45,6 +50,7 @@ export function skillGate(context) {
     },
     stop() {
       stopped = true;
+      open = false;
       release?.();
       release = undefined;
     },
@@ -73,7 +79,9 @@ export function startPanel(path, context, router, dir, hasDraft) {
   const stops = [];
   let closed = false;
   let started = false;
-  const stopWatching = watchNewSession(context, router, (left) => began?.(left));
+  const stopWatching = watchNewSession(context, router, (left) => {
+    if (gate.isOpen()) began?.(left);
+  });
   const disconnect = connectPanel(path, router, client.session.message, bus, async (id, tool, roleMissing) => {
     if (!collect || visible(router) !== id) return "";
     await follower().showing(id, !tool);

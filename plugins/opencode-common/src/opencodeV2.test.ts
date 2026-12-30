@@ -71,6 +71,8 @@ function createContext(parents: Record<string, string | undefined> = {}) {
   const onCreate = { announce: true };
   /** The assistant messages opencode has saved, by id. */
   const messages: Record<string, unknown> = {};
+  /** Where a session lies, when that is not `/repo`. */
+  const locations: Record<string, unknown> = {};
   const context = {
     event: { subscribe: () => bus.subscribe() },
     session: {
@@ -79,6 +81,7 @@ function createContext(parents: Record<string, string | undefined> = {}) {
         parentID: parents[sessionID],
         agent: "build",
         model: { providerID: "fixture", id: "probe" },
+        location: sessionID in locations ? locations[sessionID] : { directory: "/repo" },
       }),
       message: {
         get: async ({ messageID }: { messageID: string }) => {
@@ -129,7 +132,7 @@ function createContext(parents: Record<string, string | undefined> = {}) {
       }),
     },
   };
-  return { context, bus, hooks, prompts, synthetics, writes, created, interrupted, onCreate, messages };
+  return { context, bus, hooks, prompts, synthetics, writes, created, interrupted, onCreate, messages, locations };
 }
 
 /** Taken before any case fakes timers: the test's own waiting is on real
@@ -1365,7 +1368,7 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
         const ctx = createContext();
         const host: unknown = ctx.context;
         if (!isV2Context(host)) throw new Error("the stand-in is no 2.x host");
-        const components = (await startReporting(host, present(readBridge(), "the bridge"))) as Partial<
+        const components = (await startReporting(host, present(readBridge(), "the bridge"), "/repo")) as Partial<
           Record<"onEvent" | "stop", (event?: unknown) => void> & { began: Began }
         >[];
         cleanups.push(follower().start(dir, process.ppid), () => components.forEach((each) => each?.stop?.()));
@@ -1399,7 +1402,7 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
           tui.stop();
         }
         await reported();
-        expect(created).toEqual([{ agent: "build", model }]);
+        expect(created).toEqual([{ location: { directory: "/repo" }, agent: "build", model }]);
         expect(ofType(deck.envelopes, "session.bound").map(binding)).toEqual([{ sessionId: "ses_made1", source: "new" }]);
         expect(prompts).toEqual([]);
         // Once: the next way home is no `/new`.
@@ -1423,7 +1426,7 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
           tui.stop();
         }
         await reported();
-        expect(created).toEqual([{ agent: "build", model }]);
+        expect(created).toEqual([{ location: { directory: "/repo" }, agent: "build", model }]);
         expect(prompts).toEqual([{ sessionID: "ses_made1", text: "after /new" }]);
       });
 
@@ -1438,6 +1441,56 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
         await advance(HEARTBEAT_MS);
         expect(created).toEqual([]);
         expect(existsSync(join(dir, "show.json"))).toBe(false);
+      });
+
+      it.each([
+        ["another folder", { directory: "/other" }],
+        ["a workspace of its own", { directory: "/repo", workspaceID: "wrk_1" }],
+        ["an unknown place", undefined],
+      ])("makes nothing when the conversation left lies in %s — a ring still opens one here", async (_where, location) => {
+        const { runNew, created, locations, prompts } = await onAInTui();
+        locations.ses_a = location;
+        runNew();
+        await goHome();
+        await advance(HEARTBEAT_MS);
+        expect(created).toEqual([]);
+
+        const tui = obedientTui();
+        try {
+          pending.push({ v: 1, prompt: "mail" });
+          ring();
+          await tui.showed;
+          await advance(HEARTBEAT_MS);
+          await until(() => prompts.length > 0);
+        } finally {
+          tui.stop();
+        }
+        expect(created).toEqual([
+          { location: { directory: "/repo" }, agent: "build", model: { providerID: "fixture", id: "probe" } },
+        ]);
+      });
+
+      it("makes nothing when the user went on while an earlier delivery held the queue", async () => {
+        const { runNew, created, context, bus } = await onAInTui();
+        let acknowledge!: () => void;
+        const prompt = context.session.prompt;
+        context.session.prompt = async (input) => {
+          await new Promise<void>((resolve) => (acknowledge = resolve));
+          return prompt(input);
+        };
+        pending.push({ v: 1, prompt: "slow" });
+        bus.push("session.execution.succeeded", { sessionID: "ses_a" });
+        await until(() => acknowledge !== undefined);
+        runNew();
+        await goHome();
+        await show({ route: "session", sessionID: "ses_b" });
+        await until(() => posted().includes("session.bound"));
+        deck.envelopes.length = 0;
+        await goHome();
+        acknowledge();
+        await reported();
+        await advance(HEARTBEAT_MS);
+        expect(created).toEqual([]);
       });
 
       it("makes nothing once another conversation came on screen", async () => {

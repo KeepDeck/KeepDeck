@@ -34,10 +34,11 @@ import { requestShow } from "./show-request.js";
 /** @typedef {{ content?: unknown, output?: unknown }} ToolResult */
 /** @typedef {{ sessionID?: string, parentID?: string, model?: { id?: string, providerID?: string }, tokens?: { input?: number, output?: number, reasoning?: number, cache?: { read?: number, write?: number } }, cost?: number, prompt?: { text?: string }, metadata?: Record<string, unknown>, status?: string, result?: ToolResult }} EventData */
 /** @typedef {{ type?: string, data?: EventData }} BusEvent */
-/** @typedef {{ model: { list: () => Promise<{ data?: Array<{ providerID: string, id: string, limit?: { context?: number } }> }> }, session: { get: (query: { sessionID: string }) => Promise<{ agent?: unknown, model?: unknown } | undefined>, create: (query: Record<string, unknown>) => Promise<{ id?: string } | undefined>, synthetic: (input: { sessionID: string, text: string, resume: boolean }) => Promise<unknown>, prompt: (input: { sessionID: string, text: string, metadata: Record<string, unknown> }) => Promise<unknown>, hook: (name: string, handler: (event: EventData) => Promise<void>) => Promise<unknown> }, tool: { hook: (name: string, handler: (event: EventData) => Promise<void>) => Promise<unknown> } }} Context */
+/** @typedef {{ model: { list: () => Promise<{ data?: Array<{ providerID: string, id: string, limit?: { context?: number } }> }> }, session: { get: (query: { sessionID: string }) => Promise<{ agent?: unknown, model?: unknown, location?: { directory?: string, workspaceID?: string } } | undefined>, create: (query: Record<string, unknown>) => Promise<{ id?: string } | undefined>, synthetic: (input: { sessionID: string, text: string, resume: boolean }) => Promise<unknown>, prompt: (input: { sessionID: string, text: string, metadata: Record<string, unknown> }) => Promise<unknown>, hook: (name: string, handler: (event: EventData) => Promise<void>) => Promise<unknown> }, tool: { hook: (name: string, handler: (event: EventData) => Promise<void>) => Promise<unknown> } }} Context */
 
 /** Older than this, a `/new` is not acted on: the user came back to the
- * conversation before the pane had left it, or was typing meanwhile. */
+ * conversation before the pane had left it, was typing meanwhile, or has had
+ * the home screen to themselves while an earlier delivery ran. */
 const BEGAN_FRESH_MS = 3_000;
 
 /** What marks a prompt this courier sent, for the prompt hook to pass by. */
@@ -178,15 +179,26 @@ export async function startCourierV2({ context, bridge, pane, resumed, directory
     leaving = undefined;
     return fresh && !pane.bound && pane.left === root ? left : undefined;
   };
+  /** Whether the conversation left lies where `createSession` makes one, as
+   * opencode spells both. From one in another folder, `/new` can lead to that
+   * folder (`session.new_location`), and a session made here would take the
+   * user out of it. One that cannot be read counts as elsewhere.
+   * @param {string} sessionID */
+  const isHere = async (sessionID) => {
+    const found = await context.session.get({ sessionID }).catch(() => undefined);
+    const location = found?.location;
+    return !!directory && location?.directory === directory && location.workspaceID === undefined;
+  };
   /** Collect where the user is now, or for a ring — after a `/new`, on the
    * pair it left. Without a ring a session is made only when opencode lost
-   * that pair.
+   * that pair. All of it is judged when the job's turn comes: the user may
+   * have gone on while it waited.
    * @param {boolean} rung */
-  const collectHere = (rung) => {
+  const collectHere = (rung) => enqueue(async () => {
     const left = takeLeft();
-    const began = left && (rung || !left.kept()) ? { model: left.model } : undefined;
-    return enqueue(() => policy.collect({ rung, began }));
-  };
+    const lost = left && (rung || !left.kept()) && await isHere(left.sessionID);
+    return policy.collect({ rung, began: lost ? { model: left.model } : undefined });
+  });
 
   // READY may precede the first screen. Remember a ring until the TUI
   // confirms home, then allow one route change (two polls) for a user
