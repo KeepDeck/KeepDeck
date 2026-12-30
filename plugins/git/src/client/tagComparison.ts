@@ -39,11 +39,15 @@ export function tagLabel(tag: GitTagRef) {
   return gitName(tag.name).replace(/^refs\/tags\//, "");
 }
 
+function startTagLabel(name: string) {
+  return name === "Auto" || name === "Beginning" ? "Tag · " + name : name;
+}
+
 export function startLabel(to: GitTagRef, from: GitTagFrom, range?: GitTagRange) {
-  if (from.kind === "tag") return tagLabel(from.tag);
+  if (from.kind === "tag") return startTagLabel(tagLabel(from.tag));
   if (from.kind === "start") return "Beginning";
   if (!range || !sameTag(to, range.to)) return "Auto";
-  return (range.from ? tagLabel(range.from) : "Beginning") + " · Auto";
+  return (range.from ? startTagLabel(tagLabel(range.from)) : "Beginning") + " · Auto";
 }
 
 export interface TagChoice {
@@ -61,7 +65,7 @@ export function tagChoices(tags: readonly Entry[], to: GitTagRef, from: GitTagFr
   for (const entry of tags) {
     if (!commitTag(entry) || sameName(entry.item.name, to.name)) continue;
     const tag = tagRef(entry.item);
-    choices.push({ key: entry.key, label: entry.label, value: { kind: "tag", tag },
+    choices.push({ key: entry.key, label: startTagLabel(entry.label), value: { kind: "tag", tag },
       selected: from.kind === "tag" && sameTag(tag, from.tag) });
   }
   return choices;

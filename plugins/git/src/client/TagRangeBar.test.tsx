@@ -80,8 +80,11 @@ it("filters beyond the virtual window and chooses an alias by its full raw ident
 it("keeps an automatic start visible and separates named tags from the two built-in choices", async () => {
   const other = tag("Beginning");
   const { choose, show } = setup([other, { ...tag("tree"), commit: null }]);
+  await show({ to, from: null });
+  const beginning = trigger().textContent;
   await show({ to, from: tagRef(other) });
   expect(trigger().textContent).toContain("Beginning");
+  expect(trigger().textContent).not.toBe(beginning);
   await act(async () => trigger().click());
   expect(options()).toHaveLength(3);
   await key("ArrowDown");
