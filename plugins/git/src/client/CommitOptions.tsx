@@ -69,7 +69,7 @@ function Approval({ plan, session, snapshot, disabled }: Props & { plan: GitComm
   </>;
 }
 
-export function CommitOptions(props: Props) {
+export function CommitOptions(props: Props & { editDisabled: boolean }) {
   const { state, session, snapshot, disabled } = props;
   const { amend = false, sign = false } = state.options ?? {};
   const review = state.commitReview;
@@ -77,11 +77,11 @@ export function CommitOptions(props: Props) {
   return <>
     <div className="kdg-options-row">
       {snapshot.head.kind !== "unborn" && <label className="kdg-choice">
-        <Checkbox checked={amend} disabled={disabled}
+        <Checkbox checked={amend} disabled={props.editDisabled}
           onChange={event => session.setCommitOptions({ amend: event.currentTarget.checked, sign })} />Amend last commit
       </label>}
       <label className="kdg-choice">
-        <Checkbox checked={sign} disabled={disabled}
+        <Checkbox checked={sign} disabled={props.editDisabled}
           onChange={event => session.setCommitOptions({ amend, sign: event.currentTarget.checked })} />Sign with SSH
       </label>
     </div>

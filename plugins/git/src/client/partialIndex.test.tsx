@@ -312,6 +312,54 @@ it("keeps a merge draft across files and refuses to overwrite an external resolu
   expect(host.textContent).not.toContain("Recover draft");
 });
 
+it("edits amend and signing through a background refresh without enabling publication", async () => {
+  const { host, git, typeDraft, refresh, commit, commitRequirements } = await mount();
+  commitRequirements.mockResolvedValue({ ok: true, value: { hooks: false, signing: false } });
+  const choices = () => [...host.querySelectorAll<HTMLInputElement>(".kdg-options-row .kd-checkbox")];
+  const toggle = async (index: number) => {
+    const option = choices()[index];
+    expect(option.disabled).toBe(false);
+    await act(async () => option.click());
+  };
+  await typeDraft("Initial message");
+  const snapshot = git.snapshot;
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  git.snapshot = async scope => { await pending; return snapshot(scope); };
+  await refresh();
+  await toggle(0);
+  await toggle(1);
+  await typeDraft("Changed subject\n\nDescription");
+  expect(choices().map(box => box.checked)).toEqual([true, true]);
+  expect(host.querySelector(".kdg-approval button")).toBeNull();
+  await toggle(0);
+  expect(choices().map(box => box.checked)).toEqual([false, true]);
+  await act(async () => release());
+  expect(choices().map(box => box.checked)).toEqual([false, true]);
+  await toggle(0);
+  await toggle(1);
+  expect(choices().map(box => box.checked)).toEqual([true, false]);
+  expect(host.querySelector("textarea")?.value).toBe("Changed subject\n\nDescription");
+  expect(git.planCommit).not.toHaveBeenCalled();
+  expect(commit).not.toHaveBeenCalled();
+});
+
+it("ignores an amendment prepared before the user changed signing", async () => {
+  const { host, git, typeDraft, click, commitRequirements } = await mount();
+  commitRequirements.mockResolvedValue({ ok: true, value: { hooks: false, signing: false } });
+  let finish!: (value: Awaited<ReturnType<GitOperations["planCommit"]>>) => void;
+  vi.mocked(git.planCommit).mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  const [amend, sign] = host.querySelectorAll<HTMLInputElement>(".kdg-options-row input");
+  await typeDraft("Updated");
+  await act(async () => amend.click());
+  await click("Review amendment");
+  await act(async () => sign.click());
+  await act(async () => finish({ ok: false, error: "unavailable" }));
+  expect(host.querySelector(".kdg-approval [role=alert]")).toBeNull();
+  expect(host.querySelector('.kdg-approval input[type="text"]')).not.toBeNull();
+  expect(git.publishCommit).not.toHaveBeenCalled();
+});
+
 it("commits once directly, keeping the draft until Git confirms publication", async () => {
   const { host, button, click, typeDraft, commit, commitRequirements, update } = await mount();
   commitRequirements.mockResolvedValue({ ok: true, value: { hooks: false, signing: false } });

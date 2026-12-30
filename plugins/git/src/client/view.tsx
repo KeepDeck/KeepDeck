@@ -188,6 +188,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
   }, [browser, revision]);
   const enabled = facts.place !== "hidden" && facts.interactive;
   const interactive = enabled && !state.switching;
+  const draftDisabled = !interactive || !!state.committing || !!state.applying;
   const integration = useIntegration(git, snapshot, interactive, facts.place);
   const [request, setForm] = useState<{ target: FormTarget; header: boolean; key: string }>();
   const restoreFocus = useRef<FormTarget | undefined>(undefined);
@@ -825,12 +826,12 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
                       )}
                       <label>
                         Commit message
-                        <textarea rows={2} {...noAutoCorrect} disabled={!interactive || state.committing} value={state.draft}
+                        <textarea rows={2} {...noAutoCorrect} disabled={draftDisabled} value={state.draft}
                           placeholder={state.options?.amend ? "Replacement commit message" : "Describe the staged changes"}
                           onChange={event => session.setDraft(event.currentTarget.value)} />
                       </label>
                       <CommitOptions key={JSON.stringify([snapshot.scope, facts.place, snapshot.version])}
-                        state={state} snapshot={snapshot} session={session} disabled={actions.busy} />
+                        state={state} snapshot={snapshot} session={session} editDisabled={draftDisabled} disabled={actions.busy} />
                       {!state.options && state.stagedChanged && hasStaged(snapshot.changes) && (
                         <div role="status" className="kdg-requirements">
                           Staged files changed. Open Preview to review them before committing.
