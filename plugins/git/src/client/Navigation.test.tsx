@@ -1950,6 +1950,29 @@ it("keeps export available under an index lock when the native picker returns fo
   expect(startPlan).not.toHaveBeenCalled();
 });
 
+it.each([true, false])("limits an export receipt to its own checkout when it settles before the switch (%s)", async early => {
+  const { panel, view, git } = await client();
+  const point = { id: "saved", timestamp: 100, count: 1 };
+  vi.mocked(git.discardPoints).mockResolvedValue({ ok: true, value: [point] });
+  vi.mocked(git.planDiscard).mockResolvedValue({ ok: false, error: "stale" });
+  let finish!: () => void;
+  vi.mocked(git.exportRecovery).mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({ ok: true, value: "private-copy" });
+  }));
+  await act(async () => fetchButton("Restore discarded changes…").click());
+  await act(async () => present(host.querySelector<HTMLButtonElement>(".kdg-stash-entry"), "point").click());
+  await act(async () => fetchButton("Export copies…").click());
+  if (early) {
+    await act(async () => finish());
+    expect(host.textContent).toContain("private-copy");
+  }
+  await act(async () => view.update({ ...panel, workspace: { ...workspace, instance: "next" } }));
+  expect(host.textContent).not.toContain("Exporting copies");
+  expect(fetchButton("Restore discarded changes…").disabled).toBe(false);
+  if (!early) await act(async () => finish());
+  expect(host.textContent).not.toContain("private-copy");
+});
+
 it("checks a saved point against the current checkout before offering to restore it", async () => {
   const { openCommit, confirm, git, startPlan } = await commitAction("Restore a reset point", []);
   const point = { id: "12345678-0000-4000-8000-000000000001", mode: "hard" as const, before: "a".repeat(40), after: "c".repeat(40),
@@ -1973,6 +1996,9 @@ it("checks a saved point against the current checkout before offering to restore
   expect(git.exportRecovery).toHaveBeenCalledExactlyOnceWith("scope", "status", "reset", point.id, expect.any(MouseEvent));
   expect(host.textContent).toContain("Export cancelled.");
   expect(host.querySelector('.kdg-plan-form [role="alert"]')).not.toBeNull();
+  await act(async () => fetchButton("All reset points").click());
+  await act(async () => present(host.querySelector<HTMLButtonElement>(".kdg-stash-entry"), "other point").click());
+  expect(host.textContent).not.toContain("Export cancelled.");
   expect(confirm()).toBeNull();
   expect(startPlan).not.toHaveBeenCalled();
 });

@@ -127,7 +127,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
   const [menu, setMenu] = useState<{
     point: { x: number; y: number }; item: GitItem; owner: HTMLElement;
   }>();
-  const copies = useRecoveryExport(git);
+  const copies = useRecoveryExport(git, scope);
   const exporting = copies.pending;
   const [copyFailed, setCopyFailed] = useState(false);
   const version = snapshot?.repository?.graphVersion;
@@ -499,7 +499,6 @@ function Panel({ session, graph, git, preview, clipboard }: {
       {scope?.recovery?.kind === "unavailable" && (
         <p className="kdg-note" role="status">Can’t read the recovery journal. Refresh before staging, unstaging or committing.</p>
       )}
-      {copies.notice}
       {copyFailed && <div className="kdg-note" role="alert">Couldn’t copy to the clipboard.{" "}
         <Button size="sm" onClick={() => setCopyFailed(false)}>Dismiss</Button>
       </div>}

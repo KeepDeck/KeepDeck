@@ -177,6 +177,28 @@ describe("Git activation and scope", () => {
       { version: "v", kind: "discard", id: "p" });
   });
 
+  it("excludes writes during a recovery export and drops its destination when the checkout closes", async () => {
+    const { ipc, service } = fixture();
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.discover(workspace);
+    await service.snapshot("first");
+    ipc.discardPoints.mockResolvedValue([{ id: "p", timestamp: 1, count: 1 }]);
+    await service.discardPoints("first", "v");
+    const oid = "a".repeat(40);
+    ipc.planReset.mockResolvedValue({ kind: "reset", operation: "reset", scope: "first", version: "v",
+      branch: "topic", before: "b".repeat(40), after: oid, token: "soft", changes: true, mode: "soft", files: [] });
+    expect((await service.planReset("first", "v", { kind: "reset", oid, mode: "soft" })).ok).toBe(true);
+    const dialog = deferred<string>();
+    ipc.exportRecovery.mockReturnValueOnce(dialog.promise);
+    const receipt = activate("gitRecovery", "discard/p", e => service.exportRecovery("first", "v", "discard", "p", e));
+    expect(await activate("gitPlan", "soft", e => service.startPlan("first", "soft", e)))
+      .toEqual({ ok: false, error: "busy" });
+    expect(ipc.startPlan).not.toHaveBeenCalled();
+    service.close("first");
+    dialog.resolve("private-copy");
+    expect(await receipt).toEqual(revoked);
+  });
+
   it("invalidates an earlier reset approval even when the new mode leaves everything unchanged", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));

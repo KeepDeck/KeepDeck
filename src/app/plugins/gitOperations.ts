@@ -49,7 +49,6 @@ type Selection = {
   checkingResetPoints?: symbol;
   checkingDiscardPoints?: symbol;
   recoveryPoints?: Partial<Record<GitRecoveryKind, Set<string>>>;
-  exportingRecovery?: boolean;
   checkingStashes?: symbol;
   checkingTag?: symbol;
   checkingReflog?: symbol;
@@ -881,17 +880,18 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
             !takeClick(click, { recovery: kind + "/" + id })) return failure("revoked");
         if ((kind !== "reset" && kind !== "discard") || selection.snapshot?.version !== version ||
             !selection.recoveryPoints?.[kind]?.has(id)) return failure("stale");
-        if (selection.exportingRecovery || selection.writing) return failure("busy");
-        selection.exportingRecovery = true;
+        if (selection.writing) return failure("busy");
+        selection.writing = true;
         try {
           const value = await ipc.exportRecovery(owner, scope, { kind, id, version });
-          return { ok: true, value };
+          return current(selection) ? { ok: true, value } : failure("revoked");
         } catch (error) {
+          if (!current(selection)) return failure("revoked");
           const result = failure(error);
-          if (current(selection) && (result.error === "changed" || result.error === "revoked")) invalidate(selection, result.error);
+          if (result.error === "changed" || result.error === "revoked") invalidate(selection, result.error);
           return result;
         } finally {
-          selection.exportingRecovery = false;
+          selection.writing = false;
         }
       },
       resetPoints: (scope, version) => points(scope, version, "reset", ipc.resetPoints),
