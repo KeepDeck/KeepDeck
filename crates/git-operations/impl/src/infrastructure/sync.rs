@@ -1,7 +1,11 @@
 //! A local catalog holds transport capabilities apart from the Review slot.
 //! The planner decides which one can be inspected and which write may follow.
 use super::{contact, content, journal, GitOperations, Pin};
-use crate::domain::{sync::Offers, wire::*, Approval, Catalog, Event, Observed, Reply};
+use crate::domain::{
+    sync::{Branch, Offers, Upstream},
+    wire::*,
+    Approval, Catalog, Event, Observed, Reply,
+};
 use keepdeck_git::{
     checkout::Checkout,
     operation::remote::{
@@ -132,11 +136,24 @@ pub(super) fn options(
             .as_deref()
             .and_then(|b| std::str::from_utf8(b).ok());
         let available = Available::read(checkout, branch, cancelled).map_err(contact::failure)?;
-        let upstream = if branch.is_some()
-            && snap.status.oid.is_some()
-            && snap.operation == Some(keepdeck_git::operation::Operation::None)
-        {
-            upstream::from_snapshot(checkout, snap).map_err(super::remote::failure)?
+        let current = branch
+            .zip(snap.status.oid.as_deref())
+            .filter(|_| snap.operation == Some(keepdeck_git::operation::Operation::None))
+            .map(|(name, head)| (name.to_owned(), head.to_owned()));
+        let branch = if let Some((name, head)) = current {
+            let upstream = upstream::from_snapshot(checkout, snap)
+                .map_err(super::remote::failure)?
+                .map(|u| Upstream {
+                    remote: u.target.remote,
+                    reference: u.target.merge,
+                    present: u.target.oid.is_some(),
+                });
+            Some(Branch {
+                name,
+                head,
+                upstream,
+                push_remote: available.push_remote,
+            })
         } else {
             None
         };
@@ -146,18 +163,23 @@ pub(super) fn options(
             previous: None,
         };
         let mut choices = Vec::new();
+        let mut pushes = Vec::new();
         for contact in available.contacts {
-            if contact.direction() != Direction::Fetch {
-                continue;
-            }
+            let (direction, purpose) = match contact.direction() {
+                Direction::Fetch => (GitDirection::Fetch, GitContactPurpose::Fetch),
+                Direction::Push if branch.is_some() => {
+                    (GitDirection::Push, GitContactPurpose::Check)
+                }
+                Direction::Push => continue,
+            };
             let token = id();
             let plan = GitContact {
-                purpose: GitContactPurpose::Fetch,
+                purpose,
                 scope: scope.clone(),
                 version: version.clone(),
                 token: token.clone(),
                 name: contact.name().to_owned(),
-                direction: GitDirection::Fetch,
+                direction,
                 access: match contact.access() {
                     Access::Anonymous => GitAccess::Anonymous,
                     Access::SystemCredentials => GitAccess::SystemCredentials,
@@ -166,17 +188,37 @@ pub(super) fn options(
                 address: contact.address().to_owned(),
             };
             prepared.contacts.insert(token, contact);
-            choices.push((plan, id()));
+            match direction {
+                GitDirection::Fetch => choices.push((plan, id())),
+                GitDirection::Push => pushes.push(plan),
+            }
         }
-        let offers = Offers::fetch(
+        let mut offers = Offers::fetch(
             scope,
             version,
             &preferences,
-            upstream.as_ref().map(|u| u.target.remote.as_str()),
+            branch
+                .as_ref()
+                .and_then(|b| b.upstream.as_ref())
+                .map(|u| u.remote.as_str()),
             available.remotes,
             choices.into_iter(),
             id(),
         );
+        if let Some(branch) = &branch {
+            let source = branch.upstream.as_ref().and_then(|u| {
+                offers
+                    .options
+                    .fetch
+                    .iter()
+                    .find(|f| f.remote == u.remote)
+                    .map(|f| f.address.clone())
+            });
+            for push in pushes {
+                let same = source.as_ref() == Some(&push.address);
+                offers.push(&preferences, branch, push, same);
+            }
+        }
         install(pin, prepared, cancelled)?;
         Ok(Observed::SyncOptions(Arc::new(offers)))
     })
@@ -257,7 +299,7 @@ pub(super) fn inspect(
     }
     let mut current = plan.clone();
     current.version.clone_from(&before.version);
-    let result = contact::inspect_prepared(checkout, &current, contact, cancelled, slot, journal)?;
+    let result = contact::inspect_prepared(checkout, &current, contact, cancelled, slot, journal);
     if cancelled.load(Ordering::Acquire) {
         return Err(RemoteCancelled);
     }
@@ -266,6 +308,7 @@ pub(super) fn inspect(
     {
         return Err(Stale);
     }
+    let result = result?;
     if let Observed::Approved(Approval::Fetch(fetch)) = &result {
         if more {
             held.previous = Some((before, fetch.clone()));

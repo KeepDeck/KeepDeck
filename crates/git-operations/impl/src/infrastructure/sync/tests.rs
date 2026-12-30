@@ -91,6 +91,49 @@ fn local_options_select_only_a_unique_or_explicit_source_and_pin_each_access() {
 }
 
 #[test]
+fn only_the_current_upstream_and_its_matching_push_address_can_be_primary() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let pin = init(dir);
+    let run = |args: &[&str]| git(dir, args, b"");
+    run(&["remote", "add", "one", A]);
+    run(&["remote", "add", "two", B]);
+    let initial = catalog(&pin, prefs());
+    assert!(!initial.push.is_empty());
+    assert!(initial.push.iter().all(|o| !o.primary
+        && o.reason == Some(GitSyncReason::Publish)
+        && o.reference.as_deref() == Some("refs/heads/main")));
+    run(&["config", "branch.main.remote", "two"]);
+    run(&["config", "branch.main.merge", "refs/heads/main"]);
+    run(&["update-ref", "refs/remotes/two/main", "HEAD"]);
+    let tracked = catalog(&pin, prefs());
+    assert_eq!(tracked.push.iter().filter(|o| o.primary).count(), 1);
+    assert!(tracked.push.iter().any(|o| o.primary
+        && o.remote == "two"
+        && o.access == GitAccess::Anonymous
+        && o.address == B));
+    run(&["config", "branch.main.pushRemote", "one"]);
+    assert!(!catalog(&pin, prefs()).push.iter().any(|o| o.primary));
+    run(&["config", "--unset", "branch.main.pushRemote"]);
+    run(&["remote", "set-url", "--push", "two", A]);
+    let redirected = catalog(&pin, prefs());
+    assert!(redirected.push.iter().any(|o| o.remote == "two"
+        && o.address == A
+        && !o.primary
+        && o.reason == Some(GitSyncReason::DifferentAddress)));
+    run(&["config", "--unset", "remote.two.pushurl"]);
+    run(&["config", "branch.main.merge", "refs/heads/trunk"]);
+    run(&["update-ref", "refs/remotes/two/trunk", "HEAD"]);
+    let other = catalog(&pin, prefs());
+    assert!(other.push.iter().any(|o| o.remote == "two"
+        && o.reference.as_deref() == Some("refs/heads/trunk")
+        && !o.primary
+        && o.reason == Some(GitSyncReason::DifferentBranch)));
+    run(&["checkout", "--detach", "-q"]);
+    assert!(catalog(&pin, prefs()).push.is_empty());
+}
+
+#[test]
 fn reconfigured_contacts_are_retired_before_transport() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

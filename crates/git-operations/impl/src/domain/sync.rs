@@ -8,6 +8,9 @@ use GitConflictOutcome as Outcome;
 use GitFailure::{Busy, RemoteCancelled, Stale};
 use GitSyncReason::{ChooseAccess, ChooseRemote};
 
+mod push;
+pub(crate) use push::{Branch, Upstream};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Inspection {
     Review,
@@ -30,6 +33,7 @@ pub(crate) struct Offers {
 struct Step {
     contact: Arc<GitContact>,
     receipt: String,
+    publish: bool,
 }
 
 impl GitSyncPreferences {
@@ -102,6 +106,7 @@ impl Offers {
                 Step {
                     contact: Arc::new(contact),
                     receipt,
+                    publish: false,
                 },
             );
         }
@@ -157,8 +162,14 @@ pub(super) struct Run {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Writing {
     run: Run,
-    count: u32,
+    change: Change,
     stopped: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Change {
+    Tracking(u32),
+    Push,
 }
 
 impl Run {
@@ -203,12 +214,17 @@ impl Run {
         }
     }
 
-    fn validate(&self, result: Reply) -> Result<(Approval, u32), GitFailure> {
-        let current = &self.steps.front().ok_or(Stale)?.contact;
+    fn validate(&self, result: Reply) -> Result<(Approval, Change), GitFailure> {
+        let step = self.steps.front().ok_or(Stale)?;
+        let current = &step.contact;
         let Observed::Approved(approval) = result? else {
             return Err(Stale);
         };
-        let count = match &approval {
+        let change = match &approval {
+            Approval::Push(plan) => {
+                step.check_push(plan)?;
+                Change::Push
+            }
             Approval::Fetch(p)
                 if p.contact == current.token
                     && p.scope == current.scope
@@ -224,11 +240,11 @@ impl Run {
                                 .is_some_and(|r| r.starts_with('/'))
                     }) =>
             {
-                p.changes.len() as u32
+                Change::Tracking(p.changes.len() as u32)
             }
             _ => return Err(Stale),
         };
-        Ok((approval, count))
+        Ok((approval, change))
     }
 }
 
@@ -297,8 +313,18 @@ impl Selection {
     ) -> Option<Writing> {
         let mut run = self.planner.direct.take()?;
         self.planner.pending = None;
-        let (plan, count) = match run.validate(result) {
-            Ok((_, 0)) => {
+        let (plan, change) = match run.validate(result) {
+            Err(GitFailure::RemoteAlreadyCurrent)
+                if run
+                    .steps
+                    .front()
+                    .is_some_and(|s| s.contact.direction == GitDirection::Push) =>
+            {
+                effects.push(Effect::StopPlan);
+                effects.push(Effect::Answer(ask, Ok(Observed::Synced(run.result))));
+                return None;
+            }
+            Ok((_, Change::Tracking(0))) => {
                 effects.push(Effect::StopPlan);
                 run.fetched(0);
                 run.advance(self, ask, effects);
@@ -321,7 +347,7 @@ impl Selection {
         });
         Some(Writing {
             run,
-            count,
+            change,
             stopped: false,
         })
     }
@@ -348,9 +374,9 @@ impl Writing {
         effects: &mut Vec<Effect>,
     ) {
         let mut run = self.run;
-        let reply = match result {
-            Ok(Outcome::Completed) => {
-                run.fetched(self.count);
+        let reply = match (self.change, result) {
+            (Change::Tracking(count), Ok(Outcome::Completed)) => {
+                run.fetched(count);
                 if run.steps.is_empty() {
                     Ok(Observed::Synced(run.result))
                 } else if self.stopped {
@@ -362,11 +388,11 @@ impl Writing {
                     run.error(GitFailure::Revoked)
                 }
             }
-            Ok(other) => {
+            (_, Ok(other)) => {
                 run.result.outcome = other;
                 Ok(Observed::Synced(run.result))
             }
-            Err(error) => run.error(error),
+            (_, Err(error)) => run.error(error),
         };
         effects.push(Effect::Answer(ask, reply));
     }
