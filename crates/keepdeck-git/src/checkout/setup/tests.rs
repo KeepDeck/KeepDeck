@@ -63,7 +63,7 @@ fn setup_on_another_device_uses_a_private_sibling_and_keeps_a_replacement() {
 
 #[test]
 fn setup_never_cleans_a_replacement_before_open_or_after_the_identity_check() {
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{symlink, DirBuilderExt};
     let parent = tempdir().unwrap();
     let device = parent.path().metadata().unwrap().dev();
     let scratch = Scratch::empty_in(parent.path()).unwrap();
