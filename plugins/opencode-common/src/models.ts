@@ -1,0 +1,88 @@
+/**
+ * The models OpenCode 2.x offers, asked of the shared server by `opencode api`.
+ *
+ * The rows hold the providers' keys, so nothing a command printed is ever
+ * logged or put into an error.
+ */
+import { isJsonRecord, parseJsonRecord, type ModelCatalog, type ModelRow } from "@keepdeck/plugin-api";
+import { extractJson, plainText, runOpencode, type ExecPorts } from "./exec";
+
+/** A server just started lists no model until it has read its providers. */
+const EMPTY_RETRY_MS = 500;
+const EMPTY_RETRIES = 5;
+
+const UNREADABLE = "OpenCode gave no list of its models that can be read";
+
+/** A model as the server names it, and its row in KeepDeck's list. */
+interface Offered {
+  providerID: string;
+  id: string;
+  row: ModelRow;
+}
+
+const isName = (value: unknown): value is string => typeof value === "string" && value !== "";
+
+/** The provider and the model in one id. A model's own id may hold slashes. */
+const rowId = (providerID: string, id: string) => `${providerID}/${id}`;
+
+/** One request; null for one that failed or answered no JSON. */
+async function request(ports: ExecPorts, cwd: string, ...args: string[]): Promise<Record<string, unknown> | null> {
+  const run = await runOpencode(ports, ["api", ...args], cwd);
+  if (run.code !== null && run.code !== 0) return null;
+  try {
+    return parseJsonRecord(extractJson(plainText(run.text)));
+  } catch {
+    return null;
+  }
+}
+
+const located = (path: string, cwd: string) => `${path}?${new URLSearchParams({ "location[directory]": cwd }).toString()}`;
+
+async function offeredIn(ports: ExecPorts, cwd: string): Promise<Offered[]> {
+  for (let retry = 0; ; retry += 1) {
+    const data = (await request(ports, cwd, "GET", located("/api/model", cwd)))?.data;
+    if (!Array.isArray(data)) throw new Error(UNREADABLE);
+    if (data.length > 0 || retry === EMPTY_RETRIES) return readOffered(data);
+    await new Promise((resolve) => setTimeout(resolve, EMPTY_RETRY_MS));
+  }
+}
+
+function readOffered(data: readonly unknown[]): Offered[] {
+  const offered = data.flatMap((item) => {
+    if (!isJsonRecord(item)) throw new Error(UNREADABLE);
+    return item.enabled === false || item.status === "deprecated" ? [] : [readModel(item)];
+  });
+  const named = new Map<string, number>();
+  for (const { row } of offered) named.set(row.label, (named.get(row.label) ?? 0) + 1);
+  return offered.map((model) =>
+    named.get(model.row.label) === 1 ? model : { ...model, row: { ...model.row, label: `${model.row.label} (${model.providerID})` } },
+  );
+}
+
+function readModel({ providerID, id, name, variants, experimental }: Record<string, unknown>): Offered {
+  if (!isName(providerID) || !isName(id)) throw new Error(UNREADABLE);
+  const efforts = Array.isArray(variants)
+    ? variants.flatMap((variant) => (isJsonRecord(variant) && isName(variant.id) ? [{ id: variant.id, label: variant.id }] : []))
+    : [];
+  const usual = isJsonRecord(experimental) ? experimental.defaultVariant : undefined;
+  return {
+    providerID,
+    id,
+    row: {
+      id: rowId(providerID, id),
+      label: isName(name) ? name : id,
+      efforts,
+      ...(isName(usual) && efforts.some((effort) => effort.id === usual) && { defaultEffort: usual }),
+    },
+  };
+}
+
+/** The models offered in `cwd`, on the server `ports` name. */
+export async function listModels(ports: ExecPorts, cwd: string): Promise<ModelCatalog> {
+  const models = (await offeredIn(ports, cwd)).map(({ row }) => row);
+  if (models.length === 0) return { models };
+  // The list is good without it.
+  const usual = (await request(ports, cwd, "GET", located("/api/model/default", cwd)).catch(() => null))?.data;
+  const defaultId = isJsonRecord(usual) && isName(usual.providerID) && isName(usual.id) ? rowId(usual.providerID, usual.id) : null;
+  return { models, ...(defaultId !== null && models.some(({ id }) => id === defaultId) && { defaultId }) };
+}

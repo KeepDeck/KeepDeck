@@ -19,6 +19,7 @@ import { opencodePresentations } from "./presentation";
 import { opencodeHistory, type HistoryPorts } from "./history";
 import { bareFloor, stageLaunch, type LaunchPorts } from "./launch";
 import { skillsConfigDirs, type LayoutPorts } from "./layout";
+import { listModels } from "./models";
 import { OPENCODE_MAIL_CHANNELS, opencodeRoleContext, renderOpencodeMail } from "./mail";
 import { OPENCODE_SESSION_ENV, sessionOpening, type OpeningPorts } from "./opening";
 import { attributeOpencodeEvent, normalizeOpencodeStatus } from "./status";
@@ -115,6 +116,11 @@ export function registerOpencode(
         },
       }),
       "bare.plan": bareFloor(client),
+      // 1.x runs on no shared server, so it has none to ask.
+      "models.list": async (input) => {
+        if (generationOf(input.cliVersion, client) === 1) return { models: [] };
+        return listModels({ ...ctx, service: await service.forModels(input) }, input.cwd);
+      },
     },
   });
 }
