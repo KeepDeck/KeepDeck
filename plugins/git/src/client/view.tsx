@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type SyntheticEvent } from "react";
 import type { GitBranchPlan, GitCommitRequirements, GitDiscardPlan, GitFailure, GitGraphRow, GitHead, GitSubmodulePlan, GitResetPlan, GitStashPlan, GitTagPlan, GitOperations, GitRemotePlan, GitWorktreePlan, PluginClipboard, ViewContribution } from "@keepdeck/plugin-api";
-import { BackIcon, Button, ContextMenu, GitBranchIcon, noAutoCorrect, RefreshIcon } from "@keepdeck/ui-kit";
+import { BackIcon, Button, ContextMenu, GitBranchIcon, RefreshIcon } from "@keepdeck/ui-kit";
+import { CommitMessage } from "./CommitMessage";
 import type { StepChange } from "@keepdeck/ui-kit/DiffView";
 import { isEventNode } from "@keepdeck/ui-kit/useAwayClose";
 import { RepositorySetup } from "./RepositorySetup";
@@ -824,12 +825,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
                           )}
                         </div>
                       )}
-                      <label>
-                        Commit message
-                        <textarea rows={2} {...noAutoCorrect} disabled={draftDisabled} value={state.draft}
-                          placeholder={state.options?.amend ? "Replacement commit message" : "Describe the staged changes"}
-                          onChange={event => session.setDraft(event.currentTarget.value)} />
-                      </label>
+                      <CommitMessage state={state} session={session} disabled={draftDisabled} />
                       <CommitOptions key={JSON.stringify([snapshot.scope, facts.place, snapshot.version])}
                         state={state} snapshot={snapshot} session={session} editDisabled={draftDisabled} disabled={actions.busy} />
                       {!state.options && state.stagedChanged && hasStaged(snapshot.changes) && (

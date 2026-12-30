@@ -8,6 +8,7 @@ import { hasStaged, workingRows } from "./workingRows";
 import type { Group } from "./navigationModel";
 import { readGraphWidths, type GraphWidths } from "./graphColumns";
 import { readGroupHeights, type GroupHeights } from "./groupHeights";
+import { readMessageHeight } from "./messageHeight";
 import { bindPreferences, readPreferences, type ViewPreferences } from "./viewPreferences";
 
 export interface SessionState extends Partial<ViewPreferences> {
@@ -729,6 +730,9 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
     },
     setTagOrder(tagOrder: ViewPreferences["tagOrder"]) {
       preferences.change({ tagOrder });
+    },
+    setMessageHeight(height: number | undefined) {
+      preferences.change({ messageHeight: readMessageHeight(height) });
     },
     retryRequirements() {
       if (active && !active.write) void checkDraft(active, true);

@@ -172,6 +172,7 @@ it("saves only display settings in order across a late load, slow write and recr
   first.fold(new Set(["branches"]));
   first.setGraphWidths({ graph: 135, author: 160 });
   first.setGroupHeights({ branches: 1.5, tags: 3 });
+  first.setMessageHeight(185);
   first.dispose();
   const second = createSession(fixture(), panel, storage);
   await until(second, s => !!s.snapshot);
@@ -182,11 +183,15 @@ it("saves only display settings in order across a late load, slow write and recr
   expect(write).toHaveBeenCalledTimes(2);
   expect(saved).toEqual({
     diffMode: "split", wrap: false, sidebarCollapsed: true, folded: ["branches"], tagOrder: "oldest",
-    graphWidths: { graph: 135, author: 160 }, groupHeights: { branches: 1.5, tags: 3 },
+    graphWidths: { graph: 135, author: 160 }, groupHeights: { branches: 1.5, tags: 3 }, messageHeight: 185,
   });
   expect(second.getSnapshot()).toMatchObject({ draft: "", wrap: false, sidebarCollapsed: true, tagOrder: "oldest",
     graphWidths: { graph: 135, author: 160 }, groupHeights: { branches: 1.5, tags: 3 } });
   expect(second.getSnapshot().folded).toEqual(new Set(["branches"]));
+  expect(second.getSnapshot().messageHeight).toBe(185);
+  second.setMessageHeight(undefined);
+  expect(second.getSnapshot().messageHeight).toBeUndefined();
+  await vi.waitFor(() => expect(saved).not.toHaveProperty("messageHeight"));
   second.dispose();
 });
 

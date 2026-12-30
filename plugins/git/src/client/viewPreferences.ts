@@ -4,6 +4,7 @@ import { readGraphWidths, type GraphWidths } from "./graphColumns";
 import { readGroupHeights, type GroupHeights } from "./groupHeights";
 import { groupKeys, type Group } from "./navigationModel";
 import { readTagOrder, type TagOrder } from "./tagOrder";
+import { readMessageHeight } from "./messageHeight";
 
 export interface ViewPreferences {
   diffMode: DiffMode;
@@ -13,6 +14,7 @@ export interface ViewPreferences {
   graphWidths: GraphWidths;
   groupHeights: GroupHeights;
   tagOrder: TagOrder;
+  messageHeight?: number;
 }
 
 export function readPreferences(value: Record<string, unknown> = {}): ViewPreferences {
@@ -25,6 +27,7 @@ export function readPreferences(value: Record<string, unknown> = {}): ViewPrefer
     graphWidths: readGraphWidths(value.graphWidths),
     groupHeights: readGroupHeights(value.groupHeights),
     tagOrder: readTagOrder(value.tagOrder),
+    messageHeight: readMessageHeight(value.messageHeight),
   };
 }
 
@@ -67,8 +70,10 @@ export function bindPreferences(storage: PluginStorage | undefined, { id, instan
         queued = true;
         enqueue(async store => {
           queued = false;
-          const { folded, ...settings } = { ...readPreferences(), ...local };
-          await store.workspace({ id, instance }).set("view", { ...settings, folded: [...folded] });
+          const { folded, messageHeight, ...settings } = { ...readPreferences(), ...local };
+          await store.workspace({ id, instance }).set("view", {
+            ...settings, folded: [...folded], ...(messageHeight === undefined ? {} : { messageHeight }),
+          });
         });
       }
       notify(patch);
