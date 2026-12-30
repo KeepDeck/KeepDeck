@@ -189,7 +189,12 @@ export function createFileOpenManager(
       const turn = ++latest;
       const bind = files?.begin();
       if (resolve && (!request.path.startsWith("/") || /\/(?:\.{1,2})?(?:\/|$)/.test(request.path))) {
-        request = { ...request, path: await resolve(request.path) };
+        try {
+          request = { ...request, path: await resolve(request.path) };
+        } catch (error) {
+          if (turn !== latest) return { via: "superseded", declined: false };
+          throw error;
+        }
       }
       const source = bind?.(request.path);
       if (turn !== latest || (source && !source.current())) {

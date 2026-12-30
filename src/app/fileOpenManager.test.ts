@@ -135,6 +135,18 @@ describe("terminal link ownership", () => {
     files.dispose();
   });
 
+  it("withholds a late expansion error after the next file gesture", async () => {
+    let fail!: (reason: Error) => void;
+    const system = vi.fn(async () => {});
+    const chain = createFileOpenManager(() => [], system, vi.fn(), undefined,
+      () => new Promise<string>((_, reject) => { fail = reject; }));
+    const first = chain.open({ path: "~/old" });
+    await chain.open({ path: "/new" });
+    fail(new Error("gone"));
+    expect(await first).toEqual({ via: "superseded", declined: false });
+    expect(system.mock.calls).toEqual([["/new"]]);
+  });
+
   it("retires a pending expansion even if the original workspace returns", async () => {
     const ws = workspace("ws", "/a");
     const deck = createDeckStore({ ...initialDeckState, activeId: ws.id, workspaces: [ws, workspace("b", "/b")] });
