@@ -1,6 +1,6 @@
 # Plugins v2
 
-Plugins v2 uses [API revision 105](../../packages/plugin-api/src/manifest/version.ts) and accepts a minimum revision of 100. The [external bridge protocol](../../src/plugins/external/rpc/protocol.ts) stays at revision 100 for both logic and views. Its historical `apiVersion` field identifies the wire format. The host can show an incompatible installation in Settings while keeping its code inactive. Existing plugin settings and session data keep their storage identities.
+Plugins v2 uses [API revision 106](../../packages/plugin-api/src/manifest/version.ts) and accepts a minimum revision of 100. The [external bridge protocol](../../src/plugins/external/rpc/protocol.ts) stays at revision 100 for both logic and views. Its historical `apiVersion` field identifies the wire format. The host can show an incompatible installation in Settings while keeping its code inactive. Existing plugin settings and session data keep their storage identities.
 
 ## The decision
 
@@ -155,7 +155,9 @@ For a rebase, `operation.onto` is the new base and `operation.head` is the commi
 
 `repository.resolved` lists paths with matching resolution evidence in the index for this operation. This can include automatic resolutions. Keeping our version may leave no staged diff. Git can also discard resolution evidence, so the list can be incomplete. Count unresolved files using the unmerged rows in `changes`. Never infer completion from the list of resolutions.
 
-Within one scope, compare `repository.graphVersion` to detect changes to HEAD, visible refs or the shallow history boundary. Editing and staging files leave this token stable. Discard it when changing scopes.
+Within one scope, compare `repository.graphVersion` to detect changes to HEAD, visible refs, the recorded creation point or the shallow history boundary. Editing and staging files leave this token stable. Discard it when changing scopes.
+
+Revision 106 adds optional `repository.creation` for the managed branch in the worktree that recorded it. Its `oid` pins the commit used at creation. Its `branch` is the full local name of the base branch when available, otherwise null. That branch may have moved. The private records stay out of `repository.refs` and the graph's starting points.
 
 `GitReference.tagDate` gives the tagger time of an annotated tag or the committer time of a lightweight tag’s target commit in Unix seconds. It is absent for branches, unavailable dates and older hosts. Sorting tags needs only the snapshot.
 
@@ -249,6 +251,14 @@ Pass the returned `next` once as the third argument to continue. Only `next === 
 
 On `stale`, discard the obsolete response. If the view still needs that history, refresh the snapshot and restart from the current version. A failed history read with `unavailable` also permits a fresh walk. Both leave the working tree and subscription usable. On `changed` or `revoked`, rediscover the selection. Folder selections cannot read checkout history.
 
+### Counting branch divergence
+
+Call `branchSummary(scope, repository.graphVersion, target)` with the current HEAD commit ID in `target.head`. For `target.base`, pass `{ kind: "ref", name, oid }` with the exact local or remote-tracking branch name and ID from the same snapshot. To use a pinned commit such as `repository.creation.oid`, pass `{ kind: "commit", oid }` with the full lowercase ID. The plugin chooses the base. The host computes the summary from local objects only.
+
+The result echoes the scope, graph version and target. `headOnly` counts commits in `base..head` and `baseOnly` counts commits in `head..base`, including merges. Only `mergeBase.kind === "unique"` supplies a common ancestor ID. Preserve the distinction between `none` and `multiple`. When `shallow` is true, counts and common ancestors describe only the available history.
+
+A new summary supersedes the previous summary without consuming a history, search or comparison cursor. Drop late results when the graph version changes or the view releases its scope.
+
 ### Searching history
 
 Call `search(scope, repository.graphVersion, query, next?)` to search the same tips independently of the visible pages. Use `{ kind: "text", text }` for a case-insensitive literal match in the recorded author name, email or full commit message, including text beyond the displayed fields. A query of four or more hexadecimal digits also matches a commit ID prefix up to the repository’s full ID length. Each matching commit appears once in topological order. Supply 1–4096 UTF-8 bytes without CR, LF or NUL.
@@ -260,6 +270,8 @@ Use `{ kind: "tip", oid }` to open a branch or tag outside the loaded pages. Use
 Use `{ kind: "tagRange", to, from }` to list commits reachable from `to` after excluding those reachable from the starting tag. Each tag needs the exact `refs/tags/` name and direct `oid` from the snapshot. Set `from` to `{ kind: "tag", tag }` for an explicit start or `{ kind: "start" }` to include all history reachable from `to`.
 
 With `{ kind: "auto" }`, the host follows all parents and picks the tagged ancestor with the fewest edges from the target commit. Ties use the full tag name in byte order. Other names for the target commit are skipped. The first page carries the confirmed `tagRange` even for an empty result. Its `from` is null when the walk includes all reachable history. Repeat the original query for the next page. If either endpoint moves, refresh the snapshot and restart.
+
+To open the commits counted by `headOnly`, call `search` with `{ kind: "branchRange", target, filter: null }` using the same target as [the branch summary](#counting-branch-divergence). A nonempty `filter` applies the text search rules within `base..head`. Opening this range replaces the current search and leaves unfiltered history available.
 
 Repeat the query with its single-use continuation. A new search or `{ kind: "clear" }` without a continuation cancels the last search. Clearing returns an empty page. The same 60-second inactivity limit and graph version rules apply to both walks.
 

@@ -395,8 +395,10 @@ export interface GitCommitRequirements {
 }
 
 export interface GitRepository {
-  /** HEAD, refs and shallow boundary. Editing or staging a file preserves it. */
+  /** HEAD, refs, creation point and shallow boundary. Editing or staging a file preserves it. */
   graphVersion: string;
+  /** Only present for the managed branch in the checkout that recorded it. */
+  creation?: GitBranchCreation;
   upstream: GitName | null;
   ahead: number | null;
   behind: number | null;
@@ -406,6 +408,38 @@ export interface GitRepository {
   stopMatch?: "start" | "step";
   /** Resolutions evidenced by the index for this operation. A path can match HEAD and have no status row. */
   resolved: GitName[];
+}
+
+export interface GitBranchCreation {
+  /** The pinned commit, independent of later movement of the base branch. */
+  oid: string;
+  /** Full local name of the base branch when available. */
+  branch: GitName | null;
+}
+
+export type GitHistoryBase =
+  | { kind: "ref"; name: GitName; oid: string }
+  | { kind: "commit"; oid: string };
+
+export interface GitBranchTarget {
+  /** Current HEAD commit ID from the same checkout snapshot as the base. */
+  head: string;
+  base: GitHistoryBase;
+}
+
+export type GitMergeBase = { kind: "unique"; oid: string } | { kind: "none" } | { kind: "multiple" };
+
+export interface GitBranchSummary {
+  scope: string;
+  version: string;
+  target: GitBranchTarget;
+  /** Commits in base..head, including merges. */
+  headOnly: number;
+  /** Commits in head..base. */
+  baseOnly: number;
+  mergeBase: GitMergeBase;
+  /** Counts and common ancestors are limited to locally available history. */
+  shallow: boolean;
 }
 
 export interface GitReference {
@@ -444,6 +478,8 @@ export type GitSearch =
   | { kind: "tip"; oid: string }
   /** Walk to excluding from. Auto selects the nearest tagged strict ancestor. */
   | { kind: "tagRange"; to: GitTagRef; from: GitTagFrom }
+  /** Walk base..head. A non-null filter applies the text query within that range. */
+  | { kind: "branchRange"; target: GitBranchTarget; filter: string | null }
   | { kind: "path"; path: GitName }
   | { kind: "clear" };
 
@@ -823,6 +859,8 @@ export interface GitOperations {
   /** Start at the latest snapshot's repository.graphVersion. Omit next to
    * restart. On stale, refresh the snapshot and start a new walk. */
   graph(scope: string, version: string, next?: string): Promise<GitResult<GitGraphPage>>;
+  /** Read divergence at repository.graphVersion. Only replaces the previous summary. */
+  branchSummary(scope: string, version: string, target: GitBranchTarget): Promise<GitResult<GitBranchSummary>>;
   /** Search independently of graph at repository.graphVersion. Repeat the
    * query with next. Starting a new query or clear replaces the last search. */
   search(scope: string, version: string, query: GitSearch, next?: string): Promise<GitResult<GitGraphPage>>;

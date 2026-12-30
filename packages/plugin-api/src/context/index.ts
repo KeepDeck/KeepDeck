@@ -245,6 +245,7 @@ export type {
   GitComparison, GitConflictBlock, GitConflictFile, GitConflictSide, GitContent, GitDetail, GitExtent, GitFailure, GitFile, GitFileVersion,
   GitGraphPage, GitGraphRow, GitHead, GitIndexAction, GitIndexChange, GitIndexRecovery, GitIndexResult, GitIndexSelection, GitLineEdit, GitLineRange, GitLocalView, GitMovement, GitName, GitNotice,
   GitOperation, GitOperations, GitSetupAccess, GitRebaseBackend, GitReference, GitRepository,
+  GitBranchCreation, GitHistoryBase, GitBranchTarget, GitMergeBase, GitBranchSummary,
   GitTraceMode, GitTracePage,
   GitResult, GitScope, GitSearch, GitSnapshot, GitStage, GitTreeDirectory, GitTreeEntry, GitTreeKind, GitTreePage,
 } from "./gitOperations.ts";

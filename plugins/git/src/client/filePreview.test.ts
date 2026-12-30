@@ -26,6 +26,7 @@ async function fixture() {
   };
   let history!: (value: GitResult<GitGraphPage>) => void;
   const git = {
+    branchSummary: vi.fn<GitOperations["branchSummary"]>().mockResolvedValue({ ok: false, error: "unavailable" }),
     discover: vi.fn<GitOperations["discover"]>().mockResolvedValue(ok({ head, scope: "repo", linked: false, extent: "checkout" })),
     snapshot: vi.fn<GitOperations["snapshot"]>().mockResolvedValue(ok(snapshot)),
     graph: vi.fn<GitOperations["graph"]>().mockReturnValue(new Promise(resolve => { history = resolve; })),

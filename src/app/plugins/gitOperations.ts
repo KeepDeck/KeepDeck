@@ -1,5 +1,5 @@
 import type {
-  GitLocalView, GitTracePage, GitWorktreePlan, GitContact, GitCommitPlan, GitCommitResult,
+  GitBranchSummary, GitLocalView, GitTracePage, GitWorktreePlan, GitContact, GitCommitPlan, GitCommitResult,
   GitIndexAction, GitCommitPage, GitComparison, GitFile, GitGraphPage, GitTreePage, GitNotice, GitOperations, GitSetupAccess, GitResult,
   GitSubmodulePlan, GitDiscardPlan, GitRecoveryKind, GitResetPlan, GitStashPlan, GitTagPlan, GitRemotePlan, GitBranchPlan, GitIntegrationPlan, GitConflictOutcome, GitConflictAction, GitConflictFile, GitScope, GitSnapshot, WorkspaceRef,
 } from "@keepdeck/plugin-api";
@@ -33,6 +33,7 @@ type Attempt = {
 };
 type Source =
   | { stream: PageStream; next: string | undefined; origin?: ReviewSource }
+  | { stream: "branchSummary" }
   | { stream: "local"; index: number; view: GitLocalView; signal?: AbortSignal }
   | { stream: "conflict"; index: number }
   | { stream: "compareCommit"; selection: string; index: number; signal?: AbortSignal }
@@ -68,6 +69,7 @@ type Selection = {
   graphVersion?: string | null;
   snapshot?: { version: string; count: number; rewrite?: string };
   history?: Attempt;
+  branchSummary?: Attempt;
   search?: Attempt;
   tree?: Attempt;
   changes?: Attempt;
@@ -256,7 +258,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
     // Do not retain file text after the plugin releases a comparison.
     const compared = new WeakMap<GitComparison, Attempt>();
     const reviews = new WeakMap<GitComparison, { selection: ReviewSelection; valid(): boolean }>();
-    const attempts = { history: 0, search: 0, tree: 0, changes: 0, file: 0, local: 0, conflict: 0, plan: 0 };
+    const attempts = { history: 0, branchSummary: 0, search: 0, tree: 0, changes: 0, file: 0, local: 0, conflict: 0, plan: 0 };
     let revoked = false;
 
     function current(selection: Selection) {
@@ -352,6 +354,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
             if (version !== selection.graphVersion) {
               selection.plan = undefined;
               selection.history = undefined;
+              selection.branchSummary = undefined;
               selection.search = undefined;
               selection.tree = undefined;
               selection.changes = undefined;
@@ -393,7 +396,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       }
     }
 
-    async function versioned<T extends Page | GitComparison | GitFile | GitTracePage | GitConflictFile | GitIntegrationPlan | GitBranchPlan | GitSubmodulePlan | GitDiscardPlan | GitResetPlan | GitStashPlan | GitTagPlan | GitRemotePlan | GitWorktreePlan | GitCommitPlan | GitContact>(
+    async function versioned<T extends Page | GitBranchSummary | GitComparison | GitFile | GitTracePage | GitConflictFile | GitIntegrationPlan | GitBranchPlan | GitSubmodulePlan | GitDiscardPlan | GitResetPlan | GitStashPlan | GitTagPlan | GitRemotePlan | GitWorktreePlan | GitCommitPlan | GitContact>(
       source: Source,
       scope: string,
       version: string,
@@ -746,6 +749,8 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       reflog: (scope, reference) => inspect(scope, "checkingReflog", (key, id) => ipc.reflog(key, id, reference)),
       remotes: scope => inspect(scope, "checkingRemotes", ipc.remotes),
       graph: (scope, version, next) => page("history", scope, version, next, ipc.graph),
+      branchSummary: (scope, version, target) => versioned({ stream: "branchSummary" }, scope, version,
+        (key, attempt) => ipc.branchSummary(key, scope, { version, attempt, next: null }, target)),
       search: (scope, version, query, next) => page("search", scope, version, next,
         (key, selectedScope, request) => ipc.search(key, selectedScope, request, query)),
       tree: (scope, version, directory, next) => page("tree", scope, version, next,

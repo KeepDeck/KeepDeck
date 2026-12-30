@@ -40,6 +40,7 @@ async function mount(panes: PaneSnapshot[] = [], discovery?: Promise<void>) {
   const applyConflict = vi.fn<GitOperations["applyConflict"]>();
   const saveResolution = vi.fn<GitOperations["saveResolution"]>();
   const git: GitOperations = {
+    branchSummary: vi.fn<GitOperations["branchSummary"]>().mockResolvedValue({ ok: false, error: "unavailable" }),
     discover: async () => {
       if (discovery) await discovery;
       return { ok: true, value: { scope: "scope", checkoutId: "checkout", head, linked: false, extent: "checkout" } };

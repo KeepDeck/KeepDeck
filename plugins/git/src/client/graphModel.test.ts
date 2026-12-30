@@ -22,6 +22,7 @@ async function fixture(lost = true, checkoutId?: string, tags: GitReference[] = 
     repository: { graphVersion, refs: [...refs], upstream: null, ahead: null, behind: null, resolved: [], operation: { kind: "none" } },
   });
   const git = {
+    branchSummary: vi.fn<GitOperations["branchSummary"]>().mockResolvedValue({ ok: false, error: "unavailable" }),
     discover: vi.fn<GitOperations["discover"]>().mockResolvedValue(ok({ head, scope: "repo", linked: false, extent: "checkout", checkoutId })),
     snapshot: vi.fn<GitOperations["snapshot"]>().mockResolvedValueOnce(ok(snapshot("a"))).mockResolvedValue(ok(snapshot("b"))),
     conflict: vi.fn(), applyConflict: vi.fn(), planIntegration: vi.fn(), planBranch: vi.fn(), worktrees: vi.fn(), pickWorktreeParent: vi.fn(), openWorktree: vi.fn(), planWorktree: vi.fn(),

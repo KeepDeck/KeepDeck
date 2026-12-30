@@ -53,6 +53,8 @@ import type { GitTraceRequest } from "./generated/gitOperations/GitTraceRequest"
 import type { GitTracePage } from "./generated/gitOperations/GitTracePage";
 import type { GitGraphPage } from "./generated/gitOperations/GitGraphPage";
 import type { GitGraphRequest } from "./generated/gitOperations/GitGraphRequest";
+import type { GitBranchSummary } from "./generated/gitOperations/GitBranchSummary";
+import type { GitBranchTarget } from "./generated/gitOperations/GitBranchTarget";
 import type { GitIndexDecision } from "./generated/gitOperations/GitIndexDecision";
 import type { GitIndexOutcome } from "./generated/gitOperations/GitIndexOutcome";
 import type { GitIndexPlan } from "./generated/gitOperations/GitIndexPlan";
@@ -128,6 +130,8 @@ export const gitOperations = {
     invoke<GitCommitRequirements>("git_operations_commit_requirements", { owner, scope }),
   graph: (owner: string, scope: string, request: GitGraphRequest) =>
     invoke<GitGraphPage>("git_operations_graph", { owner, scope, request }),
+  branchSummary: (owner: string, scope: string, request: GitGraphRequest, target: GitBranchTarget) =>
+    invoke<GitBranchSummary>("git_operations_branch_summary", { owner, scope, request, target }),
   search: (owner: string, scope: string, request: GitGraphRequest, query: GitSearch) =>
     invoke<GitGraphPage>("git_operations_search", { owner, scope, request, query }),
   tree: (owner: string, scope: string, request: GitGraphRequest, directory: GitTreeDirectory) =>
