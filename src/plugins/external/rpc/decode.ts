@@ -1,5 +1,6 @@
 import { PLUGIN_WIRE_VERSION } from "./protocol";
 import { satisfiesApiFloor, COMMAND_ARG_TYPES, COMMAND_ERROR_CODES, fitsArmCaps, isAgentPresentation, isJsonValue, readManifest } from "@keepdeck/plugin-api";
+import { modelChoiceOf } from "../../../domain/agents/modelChoice";
 import { isObjectLike } from "../../../domain/json";
 import type {
   AgentPresentation,
@@ -9,7 +10,6 @@ import type {
   ForkPlanInput,
   McpServerSpec,
   ModelCatalogInput,
-  ModelChoice,
   DownloadIntegrity,
   DownloadRequest,
   DownloadState,
@@ -135,15 +135,10 @@ export function optional<T>(
 
 // --------------------------------------------------------------- messages
 
-function isModelChoice(value: unknown): value is ModelChoice {
-  const named = (text: unknown) => isString(text) && text !== "";
-  return isObjectLike(value) && named(value.id) && (value.effort === undefined || named(value.effort));
-}
-
 /** An external plan carries a choice in its own process only: a native adapter
  * belongs to a built-in. */
 export function isWireModelDelivery(value: unknown): value is NonNullable<SpawnPlanOutput["modelDelivery"]> {
-  return isObjectLike(value) && value.via === "process" && isModelChoice(value.choice);
+  return isObjectLike(value) && value.via === "process" && modelChoiceOf(value.choice) !== null;
 }
 
 export function isWireSpawnPlanOutput(value: unknown): value is WireSpawnPlanOutput {
@@ -612,7 +607,7 @@ function assertSpawnPlanInput(value: unknown, what: string): asserts value is Sp
   optStr(v.branch, `${what}.branch`);
   optStr(v.cliVersion, `${what}.cliVersion`);
   optStr(v.role, `${what}.role`);
-  if (v.modelChoice !== undefined && !isModelChoice(v.modelChoice)) {
+  if (v.modelChoice !== undefined && modelChoiceOf(v.modelChoice) === null) {
     throw malformed(`${what}.modelChoice`, "expected an id and an optional effort, not empty");
   }
   if (v.yolo !== undefined) bool(v.yolo, `${what}.yolo`);
