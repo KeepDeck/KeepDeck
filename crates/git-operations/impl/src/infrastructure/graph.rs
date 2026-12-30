@@ -169,6 +169,7 @@ fn consume(
         None => {
             let filter = match query {
                 None => None,
+                Some(GitSearch::Text { text }) => Some(Filter::Text(text)),
                 Some(GitSearch::Message { text }) => Some(Filter::Message(text)),
                 Some(GitSearch::Author { text }) => Some(Filter::Author(text)),
                 Some(GitSearch::Sha { text }) => Some(Filter::Sha(text)),

@@ -5,6 +5,7 @@ mod record;
 mod stream;
 #[cfg(test)]
 mod tests;
+mod text;
 #[cfg(unix)]
 pub mod trace;
 
@@ -19,6 +20,7 @@ pub const MAX_ROWS: usize = 256;
 const PAGE_BYTES: usize = 512 * 1024;
 const START_BYTES: usize = 16 * 1024 * 1024;
 const QUEUE: usize = 8;
+const FORMAT: &str = "--format=%H%x00%P%x00%an%x00%at%x00%s";
 const ARGS: &[&str] = &[
     "--literal-pathspecs",
     "log",
@@ -33,12 +35,14 @@ const ARGS: &[&str] = &[
     "--no-textconv",
     // i18n.logOutputEncoding can introduce NULs inside fields.
     "--encoding=UTF-8",
-    "--format=%H%x00%P%x00%an%x00%at%x00%s",
+    FORMAT,
 ];
 
 /// Select rows without changing the walk's starting points or parent IDs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Filter {
+    /// Literal author, email or message match, or a commit ID prefix.
+    Text(String),
     /// Git's case-insensitive literal search over the full message.
     Message(String),
     /// The author header includes the email address.
@@ -51,37 +55,56 @@ pub enum Filter {
     Path(Vec<u8>),
 }
 
-// Keep revision input on stdin. Git searches the full text before any
-// display truncation; SHA prefixes only select rows of the fixed walk.
+enum Selection {
+    Sha(String),
+    Text(text::Query),
+}
+
+// Keep revision input on stdin. Combined text and SHA matches are selected
+// from a single walk, including when a full query happens to name a tip.
 fn arguments(
     filter: Option<&Filter>,
     width: usize,
-) -> Result<(Vec<OsString>, Option<String>), Error> {
-    let mut args: Vec<_> = ARGS.iter().map(OsString::from).collect();
-    let mut prefix = None;
+) -> Result<(Vec<OsString>, Option<Selection>), Error> {
+    let mut args: Vec<_> = ARGS
+        .iter()
+        .map(|&arg| {
+            if arg == FORMAT && matches!(filter, Some(Filter::Text(_))) {
+                format!("{FORMAT}%x00%an%x00%ae%x00%B").into()
+            } else {
+                OsString::from(arg)
+            }
+        })
+        .collect();
+    let mut selection = None;
     match filter {
         None | Some(Filter::Tip(_)) => (),
-        Some(Filter::Message(text) | Filter::Author(text)) => {
+        Some(Filter::Text(text) | Filter::Message(text) | Filter::Author(text)) => {
             if text.len() > 4096 {
                 return Err(Error::Limit);
             }
             if text.is_empty() || text.contains(['\0', '\n', '\r']) {
                 return Err(Error::InvalidRecord);
             }
-            let flag = if matches!(filter, Some(Filter::Message(_))) {
-                "--grep"
-            } else {
-                // %an displays the recorded name even when log.mailmap is on.
+            if matches!(filter, Some(Filter::Text(_))) {
                 args.push("--no-mailmap".into());
-                "--author"
-            };
-            args.extend(["-F".into(), "-i".into(), format!("{flag}={text}").into()]);
+                selection = Some(Selection::Text(text::Query::new(text, width)?));
+            } else {
+                let flag = if matches!(filter, Some(Filter::Message(_))) {
+                    "--grep"
+                } else {
+                    // %an displays the recorded name even when log.mailmap is on.
+                    args.push("--no-mailmap".into());
+                    "--author"
+                };
+                args.extend(["-F".into(), "-i".into(), format!("{flag}={text}").into()]);
+            }
         }
         Some(Filter::Sha(sha)) => {
             if sha.is_empty() || sha.len() > width || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return Err(Error::InvalidRecord);
             }
-            prefix = Some(sha.to_ascii_lowercase());
+            selection = Some(Selection::Sha(sha.to_ascii_lowercase()));
         }
         Some(Filter::Path(path)) => {
             if path.len() > 16 * 1024 {
@@ -121,7 +144,7 @@ fn arguments(
         }
     }
     args.push("--stdin".into());
-    Ok((args, prefix))
+    Ok((args, selection))
 }
 
 #[derive(Debug)]
@@ -210,13 +233,16 @@ impl Cursor {
                 input.push(b'\n');
             }
         }
-        let (mut args, prefix) = arguments(filter, width.unwrap_or(64))?;
+        let (mut args, selection) = arguments(filter, width.unwrap_or(64))?;
         // Only a pinned tip is already known to be reachable. For an exact
         // SHA keep the output filter too: a tag's own ID is not a commit ID.
         let tip = match filter {
             Some(Filter::Tip(oid)) if seen.contains(oid.as_str()) => Some(oid),
             Some(Filter::Tip(_)) => return Err(Error::InvalidRecord),
-            _ => prefix.as_ref().filter(|oid| seen.contains(oid.as_str())),
+            _ => match &selection {
+                Some(Selection::Sha(oid)) if seen.contains(oid.as_str()) => Some(oid),
+                _ => None,
+            },
         };
         if let Some(oid) = tip {
             input.clear();
@@ -230,7 +256,7 @@ impl Cursor {
             return Ok(Self { shared });
         };
         let (command, args) = guard::command_os(repo, args.iter().map(OsString::as_os_str));
-        stream::start(command, args, input, width, prefix)
+        stream::start(command, args, input, width, selection)
     }
 
     pub fn cancel_handle(&self) -> Cancel {

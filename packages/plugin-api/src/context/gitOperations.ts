@@ -419,6 +419,8 @@ export interface GitReference {
 }
 
 export type GitSearch =
+  /** Literal author, email or message match, also a commit ID prefix from four hex digits. */
+  | { kind: "text"; text: string }
   | { kind: "message"; text: string }
   | { kind: "author"; text: string }
   | { kind: "sha"; text: string }

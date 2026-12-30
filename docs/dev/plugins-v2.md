@@ -249,7 +249,9 @@ On `stale`, discard the obsolete response. If the view still needs that history,
 
 ### Searching history
 
-Call `search(scope, repository.graphVersion, query, next?)` to search the same tips independently of the visible pages. Choose `{ kind: "message", text }` for a literal match in the commit message, `{ kind: "author", text }` for author name or email, or `{ kind: "sha", text }` for a hexadecimal ID prefix. Use `{ kind: "path", path }` with a literal checkout-relative `GitName` for path history. This follows the path across merges without following renames. Results retain original parents, which may be absent from the matches.
+Call `search(scope, repository.graphVersion, query, next?)` to search the same tips independently of the visible pages. Use `{ kind: "text", text }` for a case-insensitive literal match in the recorded author name, email or full commit message, including text beyond the displayed fields. A query of four or more hexadecimal digits also matches a commit ID prefix up to the repository’s full ID length. Each matching commit appears once in topological order. Supply 1–4096 UTF-8 bytes without CR, LF or NUL.
+
+The narrower queries remain available. Choose `{ kind: "message", text }` for the commit message, `{ kind: "author", text }` for author name or email, or `{ kind: "sha", text }` for a hexadecimal ID prefix. Use `{ kind: "path", path }` with a literal checkout-relative `GitName` for path history. This follows the path across merges without following renames. Results retain original parents, which may be absent from the matches.
 
 Use `{ kind: "tip", oid }` to open a branch or tag outside the loaded pages. Use `GitReference.commit` for the graph badge and navigation, including nested tags. It is null for a tag without a known local commit. Keep `GitReference.oid` for the direct object ID, such as when copying the ID of an annotated tag. Only the current HEAD and commit targets from this snapshot are valid starting points. Tags on trees or blobs stay visible in the sidebar without a graph destination. A SHA search still matches commit IDs only.
 

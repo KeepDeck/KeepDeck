@@ -252,6 +252,7 @@ pub struct GitGraphRequest {
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 #[ts(export, export_to = "gitOperations/")]
 pub enum GitSearch {
+    Text { text: String },
     Message { text: String },
     Author { text: String },
     Sha { text: String },

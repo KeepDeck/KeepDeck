@@ -97,6 +97,11 @@ fn no_implicit_head_or_revision_expressions() {
     }
     let start = "a".repeat(40);
     for filter in [
+        Filter::Text(String::new()),
+        Filter::Text("one\rtwo".into()),
+        Filter::Text("one\ntwo".into()),
+        Filter::Text("a\0b".into()),
+        Filter::Text("é".repeat(2049)),
         Filter::Message(String::new()),
         Filter::Message("one\ntwo".into()),
         Filter::Author("a\0b".into()),
@@ -164,6 +169,7 @@ fn text_and_sha_search_the_fixed_walk_before_display_truncation() {
     git(dir, &["update-ref", "HEAD", &outside], b"");
     let search = |filter| matches_at(dir, &tip, filter);
     let text = search(Filter::Message("[match].*".into()));
+    assert_eq!(search(Filter::Text("[match].*".into())), text);
     assert_eq!(text.len(), 2);
     assert_eq!(text[0].commit.sha, tip);
     assert!(text[0].subject_truncated);
@@ -174,6 +180,77 @@ fn text_and_sha_search_the_fixed_walk_before_display_truncation() {
     assert_eq!(sha.len(), 1);
     assert_eq!(sha[0].commit.sha, other);
     assert!(search(Filter::Sha(outside)).is_empty());
+}
+
+#[test]
+fn combined_search_pages_each_hit_once_across_complete_fields() {
+    use support::git;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-q"], b"");
+    let tree = git(dir, &["mktree"], b"");
+    let root = git(dir, &["commit-tree", &tree], b"first\n\nNeedle");
+    let commit = |parent: &str, name: &str, email: &str, message: &str| {
+        git(
+            dir,
+            &[
+                "-c",
+                &format!("user.name={name}"),
+                "-c",
+                &format!("user.email={email}"),
+                "commit-tree",
+                &tree,
+                "-p",
+                parent,
+            ],
+            message.as_bytes(),
+        )
+    };
+    let long = "x".repeat(1500) + "NEEDLE";
+    let author = commit(&root, &long, "a@example.invalid", "author only");
+    let email = commit(&author, "B", "needle@example.invalid", "email only");
+    // The four-byte Deseret letter straddles the 32 KiB search window.
+    let body = "x".repeat(1024 * 1024 - 2) + "𐐀Ж界";
+    let large = commit(&email, "C", "c@example.invalid", &body);
+    let tip = commit(&large, "needle", "NEEDLE@example.invalid", "Needle");
+    let rows = matches_at(dir, &tip, Filter::Text("needle".into()));
+    let hits: Vec<_> = rows.iter().map(|row| row.commit.sha.as_str()).collect();
+    assert_eq!(hits, [tip.as_str(), &email, &author, &root]);
+    assert_eq!(rows[0].parents, [large.as_str()]);
+    assert!(rows[2].author_truncated);
+    let found = matches_at(dir, &tip, Filter::Text("𐐨ж界".into()));
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].commit.sha, large);
+    assert!(found[0].subject_truncated);
+}
+
+#[test]
+fn a_hex_query_also_searches_messages_even_when_it_names_a_pinned_tip() {
+    use support::git;
+    for format in ["sha1", "sha256"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        git(
+            dir,
+            &["init", "-q", &format!("--object-format={format}")],
+            b"",
+        );
+        let tree = git(dir, &["mktree"], b"");
+        let root = git(dir, &["commit-tree", &tree], b"root");
+        let tip = git(dir, &["commit-tree", &tree, "-p", &root], root.as_bytes());
+        for length in [3, 4, root.len()] {
+            let query = Filter::Text(root[..length].to_ascii_uppercase());
+            let mut cursor = Cursor::open(dir, [tip.as_str(), &root], Some(&query)).unwrap();
+            let page = cursor.next_page(1).unwrap();
+            assert_eq!(page.rows[0].commit.sha, tip);
+            assert_eq!(page.has_more, length >= 4);
+            if page.has_more {
+                let last = cursor.next_page(1).unwrap();
+                assert_eq!(last.rows[0].commit.sha, root);
+                assert!(!last.has_more);
+            }
+        }
+    }
 }
 
 #[test]
@@ -200,6 +277,8 @@ fn author_search_matches_the_displayed_name_even_with_a_mailmap() {
     assert_eq!(rows[0].commit.author, "Test");
     assert_eq!(search(Filter::Author("Test".into())), rows);
     assert!(search(Filter::Author("Mapped".into())).is_empty());
+    assert!(search(Filter::Text("alias@example.invalid".into())).is_empty());
+    assert_eq!(search(Filter::Text("TEST@example.invalid".into())), rows);
     assert_eq!(search(Filter::Message("Mapped".into())), rows);
     assert_eq!(search(Filter::Path(b"file".to_vec())), rows);
 }
@@ -321,8 +400,8 @@ fn cancel_stops_the_process_while_waiting_for_another_rare_sha_match() {
         while :; do printf '%040d\0\0a\0001\0other\0' 2 || exit; done
     "#,
     ]);
-    let mut cursor =
-        stream::start(command, vec![], vec![], 40, Some(format!("{:040}", 1))).unwrap();
+    let prefix = Selection::Sha(format!("{:040}", 1));
+    let mut cursor = stream::start(command, vec![], vec![], 40, Some(prefix)).unwrap();
     let cancel = cursor.cancel_handle();
     wait_for(&cancel, |s| !s.rows.is_empty());
     let read = std::thread::spawn(move || cursor.next_page(1));
