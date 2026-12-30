@@ -82,7 +82,7 @@ describe("the models of a 2.x server", () => {
   });
 
   it("are asked for again while a server just started lists none", async () => {
-    const { ports, runs } = server((run, before) => (before.length < 2 ? says({ location, data: [] }) : undefined));
+    const { ports, runs } = server((_run, before) => (before.length < 2 ? says({ location, data: [] }) : undefined));
     const listed = listModels(ports, CWD);
     await vi.advanceTimersByTimeAsync(1_000);
     expect((await listed).models).toHaveLength(3);
