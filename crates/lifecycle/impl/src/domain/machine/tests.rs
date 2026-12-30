@@ -67,6 +67,9 @@ fn consent_for_team_1() -> Consent {
     }
 }
 
+// Git supplies the tip and the identity of its reflog as one opaque observation.
+const BRANCH_OBSERVATION: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1:101:1:203:256:1700000000:123456789:1700000000:123456789";
+
 struct Sim {
     state: State,
     log: Vec<Effect>,
@@ -318,7 +321,7 @@ impl Sim {
     fn observed_branches(&self, op: OpId, path: Dir) -> Event {
         let names = self.state.ops[&op].teardown().unwrap().consent.folders.iter()
             .filter(|f| f.path == path)
-            .filter_map(|f| f.branch.clone().map(|name| (name, "a".repeat(40))))
+            .filter_map(|f| f.branch.clone().map(|name| (name, BRANCH_OBSERVATION.into())))
             .collect();
         Event::BranchesRead { op, path, result: Ok(names) }
     }
@@ -837,7 +840,7 @@ fn a_disband_deletes_its_folder_by_consent_and_forgets_its_tasks_and_mail() {
     let (repo, path) = (Dir::new("/repo"), Dir::new("/wt/kd-app-1"));
     assert!(sim.cleaned.contains(&Clean::Disarm { dir: path.clone() }));
     assert!(sim.cleaned.contains(&Clean::Checkout { repo: repo.clone(), path, discard: true }));
-    assert!(sim.cleaned.contains(&Clean::BranchAt { repo, name: "kd/app/1".into(), observation: "a".repeat(40) }));
+    assert!(sim.cleaned.contains(&Clean::BranchAt { repo, name: "kd/app/1".into(), observation: BRANCH_OBSERVATION.into() }));
     assert!(!sim.cleaned.iter().any(|clean| matches!(clean, Clean::Stores { .. })), "a team's close leaves the workspace's stores alone");
     assert!(!sim.carried.contains(&Cmd::DeleteTeamTasks { workspace: ws(), team: team("1") }));
     assert!(sim.carried.contains(&Cmd::ForgetPaneMail { workspace: ws(), pane: PaneId(1) }));
@@ -1127,7 +1130,8 @@ fn a_close_takes_over_a_creation_and_waits_for_its_git_step() {
     assert!(!sim.state.world.teams.contains_key(&team("n")));
     // The agreed ticket's checkout and branch go once git is done with them.
     assert!(sim.cleaned.contains(&Clean::Checkout { repo: ticket.repo.clone(), path: ticket.path.clone(), discard: true }), "{:?}", sim.cleaned);
-    assert!(sim.cleaned.contains(&Clean::Branch { repo: ticket.repo, name: ticket.branch }));
+    assert!(sim.cleaned.contains(&Clean::BranchAt { repo: ticket.repo, name: ticket.branch, observation: BRANCH_OBSERVATION.into() }), "{:?}", sim.cleaned);
+    assert!(!sim.cleaned.iter().any(|clean| matches!(clean, Clean::Branch { .. })), "the creation must not roll back a handed-over branch");
 }
 
 /// A creation a Close takes over while it is still choosing its place has
@@ -3818,7 +3822,10 @@ fn a_close_during_a_forks_binding_deletes_the_forks_checkout_by_its_consent_only
         let (mut sim, _op, pane, checkout) = forked_into_its_own_worktree();
         // The dialog's one box: every folder it offers, or none.
         let offer = super::queries::close_workspace_offer(&sim.state, &ws());
-        assert!(offer.folders.iter().any(|folder| folder.path == checkout), "the fork's checkout is offered");
+        let folder = offer.folders.iter().find(|folder| folder.path == checkout).expect("the fork's checkout is offered");
+        let name = folder.branch.clone().expect("the fork's branch");
+        assert!(name.starts_with("kd/app/"));
+        let branch = Clean::BranchAt { repo: folder.repo.clone(), name, observation: BRANCH_OBSERVATION.into() };
         let folders: Vec<Folder> = if ticked { offer.folders } else { Vec::new() };
         let close = sim.close(Intent::CloseWorkspace { workspace: ws(), consent: Consent { folders, ..Consent::default() } });
         // Its launch cancelled at the start boundary, the fork's pane is
@@ -3826,8 +3833,13 @@ fn a_close_during_a_forks_binding_deletes_the_forks_checkout_by_its_consent_only
         sim.drive_leaving(&|cmd| matches!(cmd, Cmd::ReportBinding { .. }));
         assert!(matches!(sim.answer(close), Some(Answer::Accepted { .. })), "ticked {ticked}: {:?}", sim.answer(close));
         let removed = sim.cleaned.iter().filter(|clean| matches!(clean, Clean::Checkout { path, .. } if *path == checkout)).count();
-        let branch = sim.cleaned.iter().any(|clean| matches!(clean, Clean::Branch { name, .. } if name.starts_with("kd/app/")));
-        assert_eq!((removed, branch), if ticked { (1, true) } else { (0, false) }, "ticked {ticked}: {:?}", sim.cleaned);
+        assert!(!sim.cleaned.iter().any(|clean| matches!(clean, Clean::Branch { .. })), "the fork must not roll back the branch");
+        assert_eq!(removed, usize::from(ticked), "ticked {ticked}: {:?}", sim.cleaned);
+        if ticked {
+            assert!(sim.cleaned.contains(&branch), "{:?}", sim.cleaned);
+        } else {
+            assert!(!sim.cleaned.iter().any(|clean| matches!(clean, Clean::BranchAt { .. })), "{:?}", sim.cleaned);
+        }
         assert!(sim.state.ops.is_empty(), "ticked {ticked}: {:#?}", sim.state.ops);
         assert!(!sim.state.world.panes.contains_key(&pane));
         assert!(sim.state.world.workspaces.is_empty());
