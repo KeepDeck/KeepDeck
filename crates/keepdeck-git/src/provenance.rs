@@ -275,18 +275,60 @@ fn admin_evidence(
 /// externally (the admin record carries the evidence until a prune) — but
 /// always BEFORE `git worktree remove`/`prune`, which destroy that record.
 pub fn created_branches(repo_path: &Path, worktree: &Path) -> Result<Vec<String>, GitError> {
-    Ok(created_branch_tips(repo_path, worktree)?
-        .into_iter()
-        .map(|(name, _)| name)
-        .collect())
+    created(repo_path, worktree, |_| Some(()), |name, _, _| name)
 }
 
-/// Return the latest OID from the very log that proves the birth. Looking up
-/// a name again later could authorize a different branch after name reuse.
-pub fn created_branch_tips(
+#[cfg(unix)]
+fn token(oid: &str, identity: &str) -> String {
+    format!("{oid}:{identity}")
+}
+
+/// Stamp the actual repository and branch log, not the checkout being
+/// removed. Its private directory will no longer exist at replay time.
+#[cfg(unix)]
+fn identity(checkout: &crate::checkout::Checkout, name: &str) -> Option<String> {
+    use keepdeck_fs::beneath::{open_dir, stat_beneath, stat_of, Kind};
+
+    let common = open_dir(&checkout.layout().common).ok()?;
+    let repo = stat_of(&common).ok()?;
+    let path = format!("logs/refs/heads/{name}");
+    let log = stat_beneath(&common, Path::new(&path)).ok()?;
+    (log.kind == Kind::File).then(|| format!(
+        "{}:{}:{}:{}:{}:{}:{}:{}:{}",
+        repo.dev, repo.ino, log.dev, log.ino, log.len,
+        log.changed.0, log.changed.1, log.modified.0, log.modified.1,
+    ))
+}
+
+/// Opaque to the cleanup journal. Git compares the original tip under its
+/// ref lock and the caller also verifies the same incarnation of the log.
+#[cfg(unix)]
+pub fn observation(checkout: &crate::checkout::Checkout, name: &str, oid: &str) -> Option<String> {
+    identity(checkout, name).map(|id| token(oid, &id))
+}
+
+#[cfg(unix)]
+pub fn created_branch_observations(
     repo_path: &Path,
     worktree: &Path,
 ) -> Result<Vec<(String, String)>, GitError> {
+    let checkout = crate::checkout::Checkout::open(repo_path)?;
+    let births = created(
+        checkout.selected(),
+        worktree,
+        |name| identity(&checkout, name),
+        |name, oid, id| (name, token(oid, &id)),
+    )?;
+    checkout.verify()?;
+    Ok(births)
+}
+
+fn created<T: PartialEq, U>(
+    repo_path: &Path,
+    worktree: &Path,
+    identity: impl Fn(&str) -> Option<T>,
+    capture: impl Fn(String, &str, T) -> U,
+) -> Result<Vec<U>, GitError> {
     let Some((head_log, fallback)) = head_evidence(repo_path, worktree)? else {
         return Ok(Vec::new());
     };
@@ -309,6 +351,9 @@ pub fn created_branch_tips(
         if !wanted.contains(branch.as_str()) {
             continue;
         }
+        let Some(before) = identity(&branch) else {
+            continue;
+        };
         let log = reflog(repo_path, &format!("refs/heads/{branch}"))?;
         let (Some(tip), Some(birth)) = (log.first(), log.last()) else {
             continue;
@@ -316,8 +361,9 @@ pub fn created_branch_tips(
         if trusted_creation(&birth.message)
             && is_created_here(&head_log, initial, &branch, (birth.ts, &birth.new_sha))
             && head::is_commit_sha(&tip.new_sha)
+            && identity(&branch).as_ref() == Some(&before)
         {
-            created.push((branch, tip.new_sha.clone()));
+            created.push(capture(branch, &tip.new_sha, before));
         }
     }
     Ok(created)

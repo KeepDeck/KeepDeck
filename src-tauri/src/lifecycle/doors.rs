@@ -61,7 +61,7 @@ impl Doors for AppDoors {
         match how {
             Clean::Checkout { repo, path: at, discard } => worktree::remove_planned_checkout(&self.locks, path(repo), path(at), *discard),
             Clean::Branch { repo, name } => worktree::remove_planned_branch(&self.locks, path(repo), name),
-            Clean::BranchAt { repo, name, oid } => worktree::remove_observed_branch(&self.locks, path(repo), name, oid),
+            Clean::BranchAt { repo, name, observation } => worktree::remove_observed_branch(&self.locks, path(repo), name, observation),
             Clean::TagHead { repo, path: at, tag } => worktree::tag_head(&self.locks, path(repo), path(at), tag),
             Clean::Disarm { dir } => self.stores.disarm(dir),
             Clean::Stores { workspace } => self.stores.forget(workspace),

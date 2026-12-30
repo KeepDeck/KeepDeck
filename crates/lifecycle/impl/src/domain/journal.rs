@@ -42,10 +42,10 @@ pub struct Removal {
     pub repo: Dir,
     pub path: Dir,
     pub branches: Vec<String>,
-    /// Only a tip from the same observation that proved the branch's
-    /// origin can authorize deletion. Older plans reserve names only.
+    /// Git binds the tip to the repository and the branch's own reflog.
+    /// Older plans (including OID-only `tips`) reserve names only.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub tips: BTreeMap<String, String>,
+    pub observations: BTreeMap<String, String>,
 }
 
 /// One step of an operation's tail that is done. What is not done yet is the

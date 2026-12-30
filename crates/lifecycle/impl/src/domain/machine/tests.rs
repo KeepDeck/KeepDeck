@@ -837,7 +837,7 @@ fn a_disband_deletes_its_folder_by_consent_and_forgets_its_tasks_and_mail() {
     let (repo, path) = (Dir::new("/repo"), Dir::new("/wt/kd-app-1"));
     assert!(sim.cleaned.contains(&Clean::Disarm { dir: path.clone() }));
     assert!(sim.cleaned.contains(&Clean::Checkout { repo: repo.clone(), path, discard: true }));
-    assert!(sim.cleaned.contains(&Clean::BranchAt { repo, name: "kd/app/1".into(), oid: "a".repeat(40) }));
+    assert!(sim.cleaned.contains(&Clean::BranchAt { repo, name: "kd/app/1".into(), observation: "a".repeat(40) }));
     assert!(!sim.cleaned.iter().any(|clean| matches!(clean, Clean::Stores { .. })), "a team's close leaves the workspace's stores alone");
     assert!(!sim.carried.contains(&Cmd::DeleteTeamTasks { workspace: ws(), team: team("1") }));
     assert!(sim.carried.contains(&Cmd::ForgetPaneMail { workspace: ws(), pane: PaneId(1) }));
@@ -870,8 +870,8 @@ fn a_close_plans_each_folder_before_its_first_step_and_removes_the_checkout_befo
     sim.flush_journals();
     let Some(Entry { work: Work::Close { removals, .. }, .. }) = sim.disk.get(&op) else { panic!("an entry") };
     assert_eq!(removals[0].branches, ["feature", "kd/app/1"]);
-    assert_eq!(removals[0].tips["feature"], "b".repeat(40));
-    assert!(!removals[0].tips.contains_key("kd/app/1"), "consent alone proves no tip");
+    assert_eq!(removals[0].observations["feature"], "b".repeat(40));
+    assert!(!removals[0].observations.contains_key("kd/app/1"), "consent alone proves no tip");
     // Plantings first, then the checkout, then its branches.
     let owed = sim.owed();
     assert!(owed.iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::Disarm { .. }, .. })));
@@ -885,7 +885,7 @@ fn a_close_plans_each_folder_before_its_first_step_and_removes_the_checkout_befo
     assert!(owed.iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::Checkout { .. }, .. })));
     assert!(!owed.iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::BranchAt { .. }, .. })), "branches wait for the checkout");
     sim.drive();
-    assert!(sim.cleaned.iter().any(|step| matches!(step, Clean::BranchAt { name, oid, .. } if name == "feature" && oid == &"b".repeat(40))));
+    assert!(sim.cleaned.iter().any(|step| matches!(step, Clean::BranchAt { name, observation, .. } if name == "feature" && observation == &"b".repeat(40))));
     assert!(!sim.cleaned.iter().any(|step| matches!(step, Clean::BranchAt { name, .. } if name == "kd/app/1")));
 }
 
@@ -2750,7 +2750,10 @@ fn a_restored_close_holds_its_branches_by_the_repository_its_entry_keeps() {
             teams: vec![team("1")],
             panes: vec![],
             consent: consent_for_team_1(),
-            removals: vec![crate::domain::journal::Removal { repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-1"), branches: vec!["feature".into()], tips: Default::default() }],
+            removals: vec![serde_json::from_value(json!({
+                "repo": "/repo", "path": "/wt/kd-app-1", "branches": ["feature"],
+                "tips": { "feature": "a".repeat(40) }
+            })).unwrap()],
             space: Some(Dir::new("/repo/.git")),
         },
         joined: vec![],
@@ -2771,7 +2774,7 @@ fn a_restored_close_holds_its_branches_by_the_repository_its_entry_keeps() {
         assert_eq!(super::queries::check(&sim.state, &other, &typed), None, "{branch}: not in an unrelated one");
     }
     sim.drive();
-    assert!(!sim.cleaned.iter().any(|step| matches!(step, Clean::BranchAt { .. } | Clean::Branch { .. })), "a legacy name has no observed tip");
+    assert!(!sim.cleaned.iter().any(|step| matches!(step, Clean::BranchAt { .. } | Clean::Branch { .. })), "a legacy tip cannot identify a branch");
 }
 
 #[test]

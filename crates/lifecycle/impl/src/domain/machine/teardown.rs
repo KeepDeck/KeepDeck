@@ -709,7 +709,7 @@ pub fn branches_read(state: &mut State, id: OpId, path: Dir, result: Result<Vec<
             branches.push(branch);
         }
     }
-    teardown.removals.push(Removal { repo: folder.repo, path, branches, tips: observed.into_iter().collect() });
+    teardown.removals.push(Removal { repo: folder.repo, path, branches, observations: observed.into_iter().collect() });
 }
 
 /// The steps of the cleanup, in their order: plantings out, checkouts, then
@@ -730,7 +730,7 @@ fn plan_steps(state: &mut State, id: OpId) {
     }
     for removal in &teardown.removals {
         plan.push(Step::Checkout { path: removal.path.clone() });
-        for name in removal.branches.iter().filter(|name| removal.tips.contains_key(*name)) {
+        for name in removal.branches.iter().filter(|name| removal.observations.contains_key(*name)) {
             plan.push(Step::Branch { repo: removal.repo.clone(), name: name.clone() });
         }
     }
@@ -773,7 +773,7 @@ fn runnable(teardown: &Teardown) -> Vec<Step> {
                 // The checkout this branch came with — not the first one of
                 // its repository: until that one is gone, git keeps the
                 // branch as checked out and its removal is a no-op.
-                let removal = teardown.removals.iter().find(|removal| &removal.repo == repo && removal.tips.contains_key(name));
+                let removal = teardown.removals.iter().find(|removal| &removal.repo == repo && removal.observations.contains_key(name));
                 !disarming
                     && removal.is_none_or(|removal| {
                         let checkout = Step::Checkout { path: removal.path.clone() };
@@ -1020,8 +1020,8 @@ pub fn work(state: &State, id: OpId, op: &Op, teardown: &Teardown, mut owed: Owe
                         Clean::Checkout { repo: removal.repo.clone(), path: path.clone(), discard: true }
                     }
                     Step::Branch { repo, name } => {
-                        let Some(oid) = teardown.removals.iter().filter(|r| &r.repo == repo).find_map(|r| r.tips.get(name)) else { continue };
-                        Clean::BranchAt { repo: repo.clone(), name: name.clone(), oid: oid.clone() }
+                        let Some(observation) = teardown.removals.iter().filter(|r| &r.repo == repo).find_map(|r| r.observations.get(name)) else { continue };
+                        Clean::BranchAt { repo: repo.clone(), name: name.clone(), observation: observation.clone() }
                     }
                     Step::Disarm { dir } => Clean::Disarm { dir: dir.clone() },
                     Step::Stores => Clean::Stores { workspace: op.workspace.clone() },

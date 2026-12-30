@@ -388,29 +388,53 @@ fn invalid_names_hidden_objects_moved_refs_and_replaced_checkouts_are_rejected()
 
 #[test]
 fn cleanup_compares_the_observed_branch_tip_and_keeps_reused_or_attached_names() {
-    use keepdeck_git::operation::branch::delete_observed;
+    use keepdeck_git::{operation::branch::delete_observed, provenance::observation};
 
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let old = init(root);
     git(root, &["branch", "topic"], b"");
     let checkout = Checkout::open(root).unwrap();
+    let first = observation(&checkout, "topic", &old).unwrap();
     commit(root, "later");
     git(root, &["branch", "-f", "topic", "HEAD"], b"");
     let tip = git(root, &["rev-parse", TOPIC], b"");
-    assert!(!delete_observed(&checkout, "topic", &old).unwrap());
+    assert!(!delete_observed(&checkout, "topic", &first).unwrap());
     assert_eq!(git(root, &["rev-parse", TOPIC], b""), tip);
-    assert!(!delete_observed(&checkout, "main", &tip).unwrap());
+    let main = observation(&checkout, "main", &tip).unwrap();
+    assert!(!delete_observed(&checkout, "main", &main).unwrap());
+    let direct = observation(&checkout, "topic", &tip).unwrap();
     git(root, &["symbolic-ref", TOPIC, MAIN], b"");
-    assert!(!delete_observed(&checkout, "topic", &tip).unwrap());
+    assert!(!delete_observed(&checkout, "topic", &direct).unwrap());
     assert_eq!(git(root, &["symbolic-ref", TOPIC], b""), MAIN);
     git(root, &["symbolic-ref", "--delete", TOPIC], b"");
     git(root, &["branch", "topic"], b"");
+    let same_tip = observation(&checkout, "topic", &tip).unwrap();
+    drop(checkout);
+    git(root, &["branch", "-D", "topic"], b"");
+    git(root, &["branch", "topic"], b"");
+    let checkout = Checkout::open(root).unwrap();
+    assert!(!delete_observed(&checkout, "topic", &same_tip).unwrap());
+    assert_eq!(git(root, &["rev-parse", TOPIC], b""), tip);
+    // Replace just the common directory while keeping the log inode.
+    let other_repo = observation(&checkout, "topic", &tip).unwrap();
+    drop(checkout);
+    let common = root.join(".git");
+    let previous = root.join("previous");
+    fs::rename(&common, &previous).unwrap();
+    fs::create_dir(&common).unwrap();
+    for entry in fs::read_dir(&previous).unwrap() {
+        let entry = entry.unwrap();
+        fs::rename(entry.path(), common.join(entry.file_name())).unwrap();
+    }
+    let checkout = Checkout::open(root).unwrap();
+    assert!(!delete_observed(&checkout, "topic", &other_repo).unwrap());
+    let current = observation(&checkout, "topic", &tip).unwrap();
     git(root, &["config", "branch.topic.description", "retain"], b"");
-    assert!(!delete_observed(&checkout, "topic", &tip).unwrap());
+    assert!(!delete_observed(&checkout, "topic", &current).unwrap());
     git(root, &["config", "--remove-section", "branch.topic"], b"");
-    assert!(delete_observed(&checkout, "topic", &tip).unwrap());
-    assert!(!delete_observed(&checkout, "topic", &tip).unwrap());
+    assert!(delete_observed(&checkout, "topic", &current).unwrap());
+    assert!(!delete_observed(&checkout, "topic", &current).unwrap());
 }
 
 #[test]

@@ -476,7 +476,7 @@ pub(crate) fn born_branches(locks: &RepoLocks, repo_path: &Path, path: &Path) ->
     if !path.exists() && is_registered_worktree(repo_path, path) != Some(true) {
         return Err(format!("{} is not a checkout of {}", path.display(), repo_path.display()));
     }
-    provenance::created_branch_tips(repo_path, path).map_err(|e| e.to_string())
+    provenance::created_branch_observations(repo_path, path).map_err(|e| e.to_string())
 }
 
 /// Remove a checkout by its plan. `discard`: its uncommitted work may go —
@@ -497,13 +497,13 @@ pub(crate) fn remove_planned_checkout(locks: &RepoLocks, repo_path: &Path, path:
     }
 }
 
-pub(crate) fn remove_observed_branch(locks: &RepoLocks, repo_path: &Path, name: &str, oid: &str) -> Result<(), String> {
+pub(crate) fn remove_observed_branch(locks: &RepoLocks, repo_path: &Path, name: &str, observation: &str) -> Result<(), String> {
     let lock = locks.for_repo(repo_path)?;
     let _guard = lock.write().expect("repository lock poisoned");
     let checkout = keepdeck_git::checkout::Checkout::open(repo_path).map_err(|e| e.to_string())?;
-    let deleted = keepdeck_git::operation::branch::delete_observed(&checkout, name, oid).map_err(|e| format!("{e:?}"))?;
+    let deleted = keepdeck_git::operation::branch::delete_observed(&checkout, name, observation).map_err(|e| format!("{e:?}"))?;
     if !deleted {
-        log::warn!("worktree: skipped conditional removal of {name:?} at {oid}");
+        log::warn!("worktree: skipped conditional removal of {name:?}");
     }
     Ok(())
 }
@@ -1869,7 +1869,16 @@ mod tests {
         let mut born = born_branches(&locks, &repo, &wt).expect("read");
         born.sort();
         let oid = git_out(&wt, &["rev-parse", "HEAD"]).trim().to_owned();
-        assert_eq!(born, [("kd/born-side".to_string(), oid.clone()), (branch, oid)]);
+        assert_eq!(born.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["kd/born-side", &branch]);
+        remove_planned_checkout(&locks, &repo, &wt, true).unwrap();
+        git(&repo, &["branch", "-D", &branch]);
+        git_at(&repo, 1_700_000_000, &["branch", &branch, &oid]);
+        let resumed = RepoLocks::default();
+        for (name, observation) in born {
+            remove_observed_branch(&resumed, &repo, &name, &observation).unwrap();
+        }
+        assert_eq!(git_out(&repo, &["rev-parse", &branch]).trim(), oid);
+        assert!(!repo::branch_exists(&repo, "kd/born-side").unwrap());
 
         let nowhere = repo.with_file_name("keepdeck-door-born-nowhere");
         assert!(born_branches(&locks, &repo, &nowhere).is_err(), "not a checkout");

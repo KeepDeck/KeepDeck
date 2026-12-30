@@ -599,9 +599,12 @@ fn create(
 /// Delete only the direct, unoccupied tip observed before checkout removal.
 /// A conditional ref transaction cannot also remove a config section. Keep
 /// configured branches intact rather than leaving settings for a future ref.
-pub fn delete_observed(checkout: &Checkout, name: &str, expected: &str) -> Result<bool, Error> {
+pub fn delete_observed(checkout: &Checkout, name: &str, observation: &str) -> Result<bool, Error> {
     let root = checkout.selected();
     check_name(root, name)?;
+    let Some((expected, _)) = observation.split_once(':') else {
+        return Ok(false);
+    };
     if !head::is_commit_sha(expected) {
         return Err(InvalidName);
     }
@@ -610,7 +613,10 @@ pub fn delete_observed(checkout: &Checkout, name: &str, expected: &str) -> Resul
         checkout.verify().map_err(|_| Changed)?;
         let rows = refs::read(root)?;
         let row = source(&rows, Some(&full), Some(expected))?.ok_or(Changed)?;
-        if row.oid != expected || section(&config(root)?, name).is_some() {
+        if row.oid != expected
+            || section(&config(root)?, name).is_some()
+            || crate::provenance::observation(checkout, name, expected).as_deref() != Some(observation)
+        {
             return Err(Changed);
         }
         if crate::repo::current_branch_bytes(root)?.as_deref() == Some(name.as_bytes()) {

@@ -462,8 +462,8 @@ pub enum Clean {
     Checkout { repo: Dir, path: Dir, discard: bool },
     /// Rollback of a branch created by a provisioning ticket.
     Branch { repo: Dir, name: String },
-    /// A close can delete only the observed tip of an attributed branch.
-    BranchAt { repo: Dir, name: String, oid: String },
+    /// A close can delete only the exact branch observed before removal.
+    BranchAt { repo: Dir, name: String, observation: String },
     Disarm { dir: Dir },
     /// This workspace's data, out of the stores of Rust.
     Stores { workspace: WorkspaceId },
