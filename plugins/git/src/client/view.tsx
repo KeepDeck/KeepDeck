@@ -35,6 +35,8 @@ import type { AssignmentChanges } from "./reviewModel";
 import { createFilePreview, type FilePreview, type FileSource } from "./filePreview";
 import type { Steps } from "./FileSteps";
 import { CommitFiles } from "./CommitFiles";
+import { TagFiles } from "./TagFiles";
+import { tagRef } from "./tagComparison";
 import { CommitOptions } from "./CommitOptions";
 import type { GitRangeChoice, PluginStorage } from "@keepdeck/plugin-api";
 import { direction, RangeHeader } from "./Range";
@@ -141,7 +143,9 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
   const previous = useRef<FileSource | null>(null);
   const { selected, replacing, selectedOid } = useSyncExternalStore(graph.history.subscribe, graph.history.getSnapshot);
   const search = useSyncExternalStore(graph.subscribe, graph.getSnapshot);
-  const holdingDetails = (!!replacing && !!selectedOid && !selected)
+  const tags = search?.query.kind === "tagRange" ? search : undefined;
+  const holdingDetails = (!!tags && tags.loading && tags.revision === undefined)
+    || (!tags && !!replacing && !!selectedOid && !selected)
     || (search?.mode === "tip" && search.loading && search.revision === undefined);
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const { facts, snapshot, scope, failure, loading, watchLost, teamId } = state;
@@ -275,14 +279,16 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
     leaveComparison();
     graph.history.select(row);
   }
-  function activate(item: NavigationItem) {
+  function activate(item: NavigationItem, targetOnly = false) {
     integration.close();
     setForm(undefined);
     if (!interactive) return;
     if (!wide) dismissDrawer();
     if ("oid" in item) {
       leaveComparison();
-      if (item.commit) graph.openTip(item.commit);
+      if (!item.commit) return;
+      if (!targetOnly && gitName(item.name).startsWith("refs/tags/")) graph.openTags(tagRef(item));
+      else graph.openTip(item.commit);
     } else if (!("remote" in item) && !item.standalone) session.select(item.teamId);
   }
   async function copy(value: string) {
@@ -294,6 +300,9 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
     }
   }
   const source = file?.source;
+  const tagFile = source?.kind === "commit" && source.tagRevision !== undefined;
+  const expiredTagFile = tagFile && file?.failure === "stale";
+  const diffChoice = tagFile ? tags?.tagComparison?.choice : choice;
   const merge = file && preview.mergeControls(file);
   const status = file?.merge?.status;
   const lines = file && !reviewing ? preview.lineControls(file) : undefined;
@@ -494,10 +503,11 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
             integration.close();
             return;
           }
-          if (!drawer && !file && !rebinding && !selected && graph.getSnapshot()?.mode !== "tip") return;
+          if (!drawer && !file && !rebinding && !selected && !tags && graph.getSnapshot()?.mode !== "tip") return;
           event.stopPropagation();
           if (drawer) dismissDrawer();
           else if (file || rebinding) preview.close();
+          else if (tags && selected) graph.history.select(null);
           else graph.workingTree();
         }
       }}>
@@ -755,12 +765,15 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
                       setDiffMode={session.setDiffMode} setWrap={session.setWrap}
                       discussion={repo && !reviewing && !file.unsupported && !lines?.status && file.comparison
                         ? { git, panes: workspace.panes, copy, inputs: preview.reviewInputs, changes: assignmentChanges } : undefined}
-                      path={file.source.path} versionLabel={choice ? direction(choice) : fileLabel(file.source)}
+                      path={file.source.path} versionLabel={diffChoice ? direction(diffChoice) : fileLabel(file.source)}
                       closeRef={closeDiff} stepRef={stepChange} onClose={preview.close} />
                     {file.failure ? (
                       <div className="kdg-note" role="status">
                         {file.failure === "stale" ? "The comparison is out of date." : problems[file.failure]}{" "}
-                        <Button size="sm" onClick={() => preview.open(file.source)}>Retry</Button>
+                        <Button size="sm" onClick={() => {
+                          if (expiredTagFile && tags?.query.kind === "tagRange") graph.openTags(tags.query.to, tags.query.from);
+                          else preview.open(file.source);
+                        }}>Retry</Button>
                       </div>
                     ) : !file.comparison && !lines?.draft && <p className="kdg-clean" role="status">Reading file…</p>}
                     </>}
@@ -772,7 +785,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
             )}
             <div className="kdg-inspector" inert={holdingDetails}
               onClickCapture={holdingDetails ? block : undefined} onKeyDownCapture={holdingDetails ? block : undefined}>
-              <Hold paused={holdingDetails}>
+              <Hold key={tags ? "tags" : "history"} paused={holdingDetails}>
               {repo && selected ? (
                 <section className="kdg-detail" aria-label="Commit details">
                   {browser?.visiting && <div className="kdg-toolbar">
@@ -801,6 +814,9 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
                       setRevision({ scope: snapshot.scope, version: repo.graphVersion, row: selected, parent, initial });
                     }} />
                 </section>
+              ) : repo && tags ? (
+                <TagFiles git={git} session={session} scope={snapshot.scope} version={repo.graphVersion}
+                  search={tags} navigation={navigation} open={preview.open} expired={expiredTagFile} />
               ) : (
                 <>
                   {!reviewing && preview.detachedDrafts().map(draft =>
@@ -864,7 +880,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
       <GitActivity key={targetOf(facts, teamId)} index={state.index} recent={state.recent} loading={loading}
         cancel={session.cancelIndex} refresh={session.refresh} showCommit={showCommit} previous={previousHeadAction} />
       {interactive && !switching && menu && <ContextMenu owner={menu.owner} at={menu.point} ariaLabel="Git actions"
-        actions={actionsFor(menu.item, workspace, inspect, activate, copy,
+        actions={actionsFor(menu.item, workspace, inspect, item => activate(item, true), copy,
           repo?.operation.kind === "none" && head?.kind === "branch" && !actions.busy && !preview.hasDrafts()
             ? target => { enterBody(); integration.open(target); } : undefined,
           canPlan && !actions.busy ? { current, tracking: graph.referenceGroups().tracking,
@@ -905,7 +921,7 @@ export function gitView(git: GitOperations, clipboard: Clipboard, storage?: Plug
     create(initial) {
       const session = createSession(git, initial, storage);
       const graph = createGraphModel(git, session, pages);
-      const preview = createFilePreview(git, session, graph.history);
+      const preview = createFilePreview(git, session, graph.history, graph);
       const isVisible = () => session.getSnapshot().facts.place !== "hidden";
       // The view instance survives moving its renderer to another document.
       let shown: string | undefined;

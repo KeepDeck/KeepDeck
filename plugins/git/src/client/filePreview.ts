@@ -4,6 +4,7 @@ import { workingRows } from "./workingRows";
 import { ReviewInputs } from "./reviewModel";
 import { lineAction, lineRanges, pickLines, sameLines, type LineDraft, type PickLines } from "./lineSelection";
 import type { History } from "./history";
+import type { GraphModel } from "./graphModel";
 import { targetOf, type Session } from "./session";
 
 export interface CommitLocation {
@@ -21,7 +22,7 @@ export type FileSource = {
   path: string;
 } & (
   | { kind: "local"; key: string; view: GitLocalView }
-  | { kind: "commit"; selection: string; oid: string; location?: CommitLocation }
+  | { kind: "commit"; selection: string; oid: string; location?: CommitLocation; tagRevision?: number }
 );
 
 export interface MergeEditor {
@@ -48,7 +49,8 @@ interface Preview {
 export type FilePreview = ReturnType<typeof createFilePreview>;
 export type OpenFile = (file: FileSource) => void;
 
-export function createFilePreview(git: GitOperations, session: Session, history: History) {
+export function createFilePreview(git: GitOperations, session: Session, history: History,
+  graph?: Pick<GraphModel, "getSnapshot" | "subscribe">) {
   const listeners = new Set<() => void>();
   let state: Preview | null = null;
   let reading: AbortController | undefined;
@@ -82,9 +84,21 @@ export function createFilePreview(git: GitOperations, session: Session, history:
 
   function current(source: FileSource) {
     const { snapshot } = session.getSnapshot();
-    return snapshot?.scope === source.scope &&
-      (source.kind === "commit" ? snapshot.repository?.graphVersion : snapshot.version) === source.version;
+    if (!snapshot || snapshot.scope !== source.scope) return false;
+    if (source.kind === "local") return snapshot.version === source.version;
+    if (snapshot.repository?.graphVersion !== source.version) return false;
+    if (source.tagRevision === undefined) return true;
+    const search = graph?.getSnapshot();
+    return search?.revision === source.tagRevision && search.tagComparison?.choice?.right === source.oid
+      && !history.getSnapshot().selected;
   }
+
+  // A range owns its diff across background pages, but a new search
+  // retires the selection even when the target commit stays the same.
+  const offSearch = graph?.subscribe(() => {
+    const source = state?.source;
+    if (source?.kind === "commit" && source.tagRevision !== undefined && !current(source)) publish(null);
+  });
 
   // Only the same live walk can request a version handoff. Retire the
   // comparison and its selection immediately, keeping only the raw paths.
@@ -104,7 +118,7 @@ export function createFilePreview(git: GitOperations, session: Session, history:
         publish(null);
       }
     }
-    if (source?.kind === "commit" && selected?.oid !== source.oid) publish(null);
+    if (source?.kind === "commit" && (source.tagRevision !== undefined ? !!selected : selected?.oid !== source.oid)) publish(null);
     if (bookmark && "oid" in bookmark.location && session.getSnapshot().snapshot &&
         !loading && selected?.oid !== bookmark.location.oid) bookmark = undefined;
   });
@@ -385,6 +399,7 @@ export function createFilePreview(git: GitOperations, session: Session, history:
       edits.clear();
       reviewInputs.pending.clear();
       editTarget = undefined;
+      offSearch?.();
       offHistory();
       unsubscribe();
       listeners.clear();
