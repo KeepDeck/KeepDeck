@@ -55,7 +55,10 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
   addBranch, addRemote, addWorktree, addTag, remotes, worktrees, covered, dismissForm }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [filter, setFilter] = useState("");
-  const [folded, setFolded] = useState(() => new Set(initialFolded));
+  // The workspace preference can arrive after mount. A filter has its
+  // own temporary folds and leaves the workspace choice untouched.
+  const [localFolds, setFolded] = useState(() => new Set<Group>());
+  const folded = filter ? localFolds : initialFolded ?? localFolds;
   const [top, setTop] = useState<string | null>(null);
   const [selected, setSelected] = useState<string>();
   const [focus, setFocus] = useState<{ key: string; how: typeof byKey } | null>(null);
@@ -85,7 +88,7 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
 
   function search(text: string) {
     setFilter(text);
-    setFolded(new Set(text ? undefined : initialFolded));
+    setFolded(new Set());
     setSelected(undefined);
   }
 
