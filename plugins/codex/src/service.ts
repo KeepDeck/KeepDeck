@@ -49,9 +49,13 @@ export const validateCodex: NonNullable<AgentHooks["service.validate"]> = async 
 
 export const connectCodex: NonNullable<AgentHooks["service.connect"]> = async (input) => {
   if (input.target) return null;
-  return { service: {
-    ...CODEX_SERVICE,
-    clientFlag: "--remote",
-    clientConfig: JSON.stringify(clientSettings(input)),
-  } };
+  return {
+    service: {
+      ...CODEX_SERVICE,
+      clientFlag: "--remote",
+      clientConfig: JSON.stringify(clientSettings(input)),
+    },
+    // The adapter starts the conversation on it and confirms it.
+    ...(input.modelChoice && { modelDelivery: { choice: input.modelChoice, via: "native" as const } }),
+  };
 };
