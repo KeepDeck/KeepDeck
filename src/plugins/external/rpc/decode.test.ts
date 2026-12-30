@@ -77,6 +77,13 @@ describe("wire decoders", () => {
     ).toThrow("malformed agent hook call output");
   });
 
+  it("reads no output for models.list alone", () => {
+    const call = (hook: string, output: unknown) => decodeHookCall({ agentId: "a", hook, input: {}, output });
+    expect(call("models.list", null).output).toBeNull();
+    expect(() => call("models.list", { command: "x", args: [], env: [] })).toThrow("malformed agent hook call output");
+    expect(() => call("spawn.plan", null)).toThrow("malformed agent hook call output");
+  });
+
   it("refuses an unknown history method", () => {
     expect(() =>
       decodeAgentHistoryCall({ agentId: "a", method: "erase", args: [] }),
@@ -230,6 +237,8 @@ describe("the shapes decoders used to pass unchecked (task-488)", () => {
     expect(decodeResumePlanInput(resume, "resume plan input")).toBe(resume);
     const fork = { ...resume, sourceCwd: "/src", transcriptPath: "/t.jsonl" };
     expect(decodeForkPlanInput(fork, "fork plan input")).toBe(fork);
+    const chosen = { ...spawn, modelChoice: { id: "alpha", effort: "high" } };
+    expect(decodeSpawnPlanInput(chosen, "spawn plan input")).toBe(chosen);
     const bare = { paneId: "p", workspace: spawn.workspace, cwd: "/w" };
     expect(decodeSpawnPlanInput(bare, "spawn plan input")).toBe(bare);
   });
@@ -254,6 +263,8 @@ describe("the shapes decoders used to pass unchecked (task-488)", () => {
       [{ ...spawn, workspace: { id: "ws-1" } }, "spawn plan input.workspace: expected a workspace ref"],
       [{ ...spawn, yolo: "yes" }, "spawn plan input.yolo: expected a boolean"],
       [{ ...spawn, role: 42 }, "spawn plan input.role: expected a string"],
+      [{ ...spawn, modelChoice: { id: "" } }, "spawn plan input.modelChoice"],
+      [{ ...spawn, modelChoice: { id: "alpha", effort: 3 } }, "spawn plan input.modelChoice"],
     ];
     for (const [input, message] of refused) {
       expect(() => decodeSpawnPlanInput(input, "spawn plan input")).toThrow(`malformed ${message}`);

@@ -50,6 +50,7 @@ export {
   isDeckServer,
   mapMcpServers,
   mcpHttpHeaders,
+  readModelCatalog,
 } from "./agents.ts";
 export type {
   AgentStatus,

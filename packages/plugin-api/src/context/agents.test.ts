@@ -4,6 +4,7 @@ import {
   fitsArmCaps,
   mapMcpServers,
   mcpHttpHeaders,
+  readModelCatalog,
   type CwdArm,
   type McpHttpServerSpec,
   type McpServerSpec,
@@ -44,6 +45,53 @@ const remote: McpHttpServerSpec = {
   transport: "http",
   url: "https://api.githubcopilot.com/mcp/",
 };
+
+describe("readModelCatalog", () => {
+  const low = { id: "low", label: "Low" };
+  const alpha = { id: "alpha", label: "Alpha", version: "2", resolvedId: "alpha-2", efforts: [low], defaultEffort: "low" };
+  const beta = { id: "beta", label: "Beta", efforts: [] };
+
+  it("keeps the known fields and loses the rest", () => {
+    const answer = {
+      models: [{ ...alpha, apiKey: "secret", efforts: [{ ...low, budget: 1 }] }, beta],
+      defaultId: "beta",
+      account: "secret",
+    };
+    expect(readModelCatalog(answer)).toEqual({ models: [alpha, beta], defaultId: "beta" });
+    expect(readModelCatalog({ models: [] })).toEqual({ models: [] });
+  });
+
+  it("takes a list right at every limit", () => {
+    const text = "x".repeat(256);
+    const efforts = Array.from({ length: 32 }, (_, i) => ({ id: `e${i}`, label: text }));
+    const models = Array.from({ length: 1000 }, (_, i) => ({ ...beta, id: `m${i}` }));
+    const full = { models: [{ ...beta, id: text, efforts }, ...models.slice(1)] };
+    expect(readModelCatalog(full)).toEqual(full);
+  });
+
+  it.each<[string, unknown]>([
+    ["no record", [alpha]],
+    ["no list", {}],
+    ["a row that is no record", { models: ["alpha"] }],
+    ["an empty id", { models: [{ ...alpha, id: "" }] }],
+    ["an id that is no string", { models: [{ ...alpha, id: 7 }] }],
+    ["an empty label", { models: [{ ...alpha, label: "" }] }],
+    ["a label that is no string", { models: [{ ...alpha, label: null }] }],
+    ["a version that is no string", { models: [{ ...alpha, version: 2 }] }],
+    ["a resolved id that is no string", { models: [{ ...alpha, resolvedId: {} }] }],
+    ["no efforts", { models: [{ id: "alpha", label: "Alpha" }] }],
+    ["an effort without a label", { models: [{ ...alpha, efforts: [{ id: "low" }] }] }],
+    ["two rows with one id", { models: [alpha, { ...beta, id: "alpha" }] }],
+    ["two efforts with one id", { models: [{ ...alpha, efforts: [low, { ...low, label: "Lower" }] }] }],
+    ["a default effort the row has not", { models: [{ ...alpha, defaultEffort: "high" }] }],
+    ["a default model the list has not", { models: [alpha], defaultId: "beta" }],
+    ["too many rows", { models: Array.from({ length: 1001 }, (_, i) => ({ ...beta, id: `m${i}` })) }],
+    ["too many efforts", { models: [{ ...beta, efforts: Array.from({ length: 33 }, (_, i) => ({ ...low, id: `e${i}` })) }] }],
+    ["too long a text", { models: [{ ...beta, version: "x".repeat(257) }] }],
+  ])("refuses %s", (_what, answer) => {
+    expect(readModelCatalog(answer)).toBeNull();
+  });
+});
 
 describe("mapMcpServers", () => {
   it("visits each server by its transport, in the order given", () => {

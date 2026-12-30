@@ -8,6 +8,8 @@ import type {
   CommandResult,
   ForkPlanInput,
   McpServerSpec,
+  ModelCatalogInput,
+  ModelChoice,
   DownloadIntegrity,
   DownloadRequest,
   DownloadState,
@@ -37,6 +39,7 @@ import type {
   RpcCall,
   SettingsSectionContribution,
   SpawnPlanInput,
+  SpawnPlanOutput,
   SpeechCaptureOptions,
   SpeechDevice,
   SpeechEngine,
@@ -132,6 +135,17 @@ export function optional<T>(
 
 // --------------------------------------------------------------- messages
 
+function isModelChoice(value: unknown): value is ModelChoice {
+  const named = (text: unknown) => isString(text) && text !== "";
+  return isObjectLike(value) && named(value.id) && (value.effort === undefined || named(value.effort));
+}
+
+/** An external plan carries a choice in its own process only: a native adapter
+ * belongs to a built-in. */
+export function isWireModelDelivery(value: unknown): value is NonNullable<SpawnPlanOutput["modelDelivery"]> {
+  return isObjectLike(value) && value.via === "process" && isModelChoice(value.choice);
+}
+
 export function isWireSpawnPlanOutput(value: unknown): value is WireSpawnPlanOutput {
   if (!isObjectLike(value)) return false;
   if (value.command !== null && !isString(value.command)) return false;
@@ -139,6 +153,7 @@ export function isWireSpawnPlanOutput(value: unknown): value is WireSpawnPlanOut
   if (value.envDefaults !== undefined && !isPairs(value.envDefaults)) return false;
   if (value.yolo !== undefined && typeof value.yolo !== "boolean") return false;
   if (value.roleCoverage !== undefined && value.roleCoverage !== "process" && value.roleCoverage !== "conversation") return false;
+  if (value.modelDelivery !== undefined && !isWireModelDelivery(value.modelDelivery)) return false;
   if (value.discard !== undefined) {
     if (!isObjectLike(value.discard)) return false;
     if (value.discard.onceStarted !== undefined && !isStringArray(value.discard.onceStarted)) return false;
@@ -169,8 +184,10 @@ function isArmShape(value: unknown): value is WireArmOutput {
 }
 
 /** A hook call's output in the shape ITS hook fills. */
-function hookOutput(hook: string, value: unknown): WireSpawnPlanOutput | WireArmOutput {
-  if (hook === "arm.plan") {
+function hookOutput(hook: string, value: unknown): WireHookCall["output"] {
+  if (hook === "models.list") {
+    if (value === null) return value;
+  } else if (hook === "arm.plan") {
     if (isWireArmOutput(value)) return value;
   } else if (isWireSpawnPlanOutput(value)) {
     return value;
@@ -595,6 +612,9 @@ function assertSpawnPlanInput(value: unknown, what: string): asserts value is Sp
   optStr(v.branch, `${what}.branch`);
   optStr(v.cliVersion, `${what}.cliVersion`);
   optStr(v.role, `${what}.role`);
+  if (v.modelChoice !== undefined && !isModelChoice(v.modelChoice)) {
+    throw malformed(`${what}.modelChoice`, "expected an id and an optional effort, not empty");
+  }
   if (v.yolo !== undefined) bool(v.yolo, `${what}.yolo`);
   if (v.skills !== undefined) {
     const skills = record(v.skills, `${what}.skills`);
@@ -643,6 +663,17 @@ export function decodeResumePlanInput(value: unknown, what: string): ResumePlanI
 export function decodeForkPlanInput(value: unknown, what: string): ForkPlanInput {
   assertForkPlanInput(value, what);
   return value;
+}
+
+export function decodeModelCatalogInput(value: unknown, what: string): ModelCatalogInput {
+  const v = record(value, what);
+  if (!isWorkspaceRef(v.workspace)) throw malformed(`${what}.workspace`, "expected a workspace ref");
+  const cliVersion = optStr(v.cliVersion, `${what}.cliVersion`);
+  return {
+    workspace: v.workspace,
+    cwd: str(v.cwd, `${what}.cwd`),
+    ...(cliVersion !== undefined ? { cliVersion } : {}),
+  };
 }
 
 export interface WirePage { offset: number; limit: number }

@@ -198,6 +198,70 @@ export interface ModelCatalog {
   defaultId?: string;
 }
 
+/** How much of a CLI's list is taken: far past any real one. */
+const MODELS_MAX = 1000;
+const EFFORTS_MAX = 32;
+const MODEL_TEXT_MAX = 256;
+
+/**
+ * API 105. A `models.list` answer rebuilt from its known fields, or null when
+ * it is malformed: the host's one rule for every plugin's list. A CLI may hand
+ * back whole records with keys in them, so nothing else is carried on.
+ */
+export function readModelCatalog(value: unknown): ModelCatalog | null {
+  if (!isJsonRecord(value)) return null;
+  const models = readRows(value.models, MODELS_MAX, readModelRow);
+  const { defaultId } = value;
+  if (!models || !isModelText(defaultId, models)) return null;
+  return { models, ...(defaultId !== undefined && { defaultId }) };
+}
+
+function readModelRow(row: Record<string, unknown>): ModelRow | null {
+  const { id, label, version, resolvedId, defaultEffort } = row;
+  const efforts = readRows(row.efforts, EFFORTS_MAX, readModelEffort);
+  if (!isModelName(id) || !isModelName(label) || !efforts) return null;
+  if (!isModelText(version) || !isModelText(resolvedId) || !isModelText(defaultEffort, efforts)) return null;
+  return {
+    id,
+    label,
+    ...(version !== undefined && { version }),
+    ...(resolvedId !== undefined && { resolvedId }),
+    efforts,
+    ...(defaultEffort !== undefined && { defaultEffort }),
+  };
+}
+
+function readModelEffort({ id, label }: Record<string, unknown>): ModelEffort | null {
+  return isModelName(id) && isModelName(label) ? { id, label } : null;
+}
+
+/** Every row read, or null when one is malformed or two share an id. */
+function readRows<T extends { id: string }>(
+  value: unknown,
+  max: number,
+  read: (row: Record<string, unknown>) => T | null,
+): T[] | null {
+  if (!Array.isArray(value) || value.length > max) return null;
+  const rows = new Map<string, T>();
+  for (const item of value) {
+    const row = isJsonRecord(item) ? read(item) : null;
+    if (!row || rows.has(row.id)) return null;
+    rows.set(row.id, row);
+  }
+  return [...rows.values()];
+}
+
+function isModelName(value: unknown): value is string {
+  return typeof value === "string" && value !== "" && value.length <= MODEL_TEXT_MAX;
+}
+
+/** An optional text; one that names a row must name one of `rows`. */
+function isModelText(value: unknown, rows?: readonly { id: string }[]): value is string | undefined {
+  if (value === undefined) return true;
+  if (typeof value !== "string" || value.length > MODEL_TEXT_MAX) return false;
+  return !rows || rows.some((row) => row.id === value);
+}
+
 /** API 105. Where the models are asked for: a CLI can offer others in another
  * directory or release. */
 export interface ModelCatalogInput {
