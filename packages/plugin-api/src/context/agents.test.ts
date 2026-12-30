@@ -88,6 +88,10 @@ describe("readModelCatalog", () => {
     ["too many rows", { models: Array.from({ length: 1001 }, (_, i) => ({ ...beta, id: `m${i}` })) }],
     ["too many efforts", { models: [{ ...beta, efforts: Array.from({ length: 33 }, (_, i) => ({ ...low, id: `e${i}` })) }] }],
     ["too long a text", { models: [{ ...beta, version: "x".repeat(257) }] }],
+    ["too long an id", { models: [{ ...beta, id: "x".repeat(257) }] }],
+    ["too long a label", { models: [{ ...beta, label: "x".repeat(257) }] }],
+    ["too long an effort's id", { models: [{ ...beta, efforts: [{ ...low, id: "x".repeat(257) }] }] }],
+    ["too long an effort's label", { models: [{ ...beta, efforts: [{ ...low, label: "x".repeat(257) }] }] }],
   ])("refuses %s", (_what, answer) => {
     expect(readModelCatalog(answer)).toBeNull();
   });
