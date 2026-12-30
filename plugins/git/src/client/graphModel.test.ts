@@ -59,6 +59,63 @@ it("recomputes lanes when a new walk replaces a preview of the same length", asy
   session.dispose();
 });
 
+it("searches only the last edit across a window move and retires replies before the next search starts", async () => {
+  const { graph, git, session } = await fixture(false);
+  let reply!: () => void;
+  git.search.mockImplementationOnce(() => new Promise(resolve => {
+    reply = () => resolve({ ok: false, error: "revoked" });
+  }));
+  vi.useFakeTimers();
+  try {
+    graph.find("message", "Ad", "typing");
+    vi.advanceTimersByTime(150);
+    graph.find("author", "Ada", "typing");
+    session.update({ ...panel, place: "window" });
+    vi.advanceTimersByTime(150);
+    expect(git.search).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(100);
+    expect(git.search).toHaveBeenCalledWith("repo", "a", { kind: "author", text: "Ada" }, undefined);
+    graph.find("author", "Adams", "typing");
+    reply();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(graph.getSnapshot()?.text).toBe("Adams");
+    expect(git.search.mock.calls.map(call => call[2].kind)).toEqual(["author", "clear", "author"]);
+  } finally {
+    graph.dispose();
+    session.dispose();
+    vi.useRealTimers();
+  }
+});
+
+it("keeps invalid queries and pending edits out of Git after navigation or a checkout change", async () => {
+  const { graph, git, session } = await fixture(false);
+  vi.useFakeTimers();
+  try {
+    graph.find("sha", "bad", "typing");
+    graph.find("sha", "bad!", "typing");
+    vi.advanceTimersByTime(250);
+    graph.find("sha", "a".repeat(41));
+    graph.find("path", "../outside");
+    graph.find("message", "pending", "typing");
+    graph.openTip("a".repeat(40));
+    vi.advanceTimersByTime(250);
+    expect(graph.history.getSnapshot().selected?.oid).toBe("a".repeat(40));
+    graph.find("message", "old checkout", "typing");
+    session.update({ ...panel, workspace: { ...panel.workspace, instance: "two" } });
+    await vi.advanceTimersByTimeAsync(250);
+    expect(session.getSnapshot().snapshot?.repository?.graphVersion).toBe("b");
+    expect(graph.getInput().text).toBe("");
+    graph.find("author", "hidden", "typing");
+    session.update({ place: "hidden" });
+    vi.advanceTimersByTime(250);
+    expect(git.search).not.toHaveBeenCalled();
+  } finally {
+    graph.dispose();
+    session.dispose();
+    vi.useRealTimers();
+  }
+});
+
 it("clears a revoked walk even after notifications stopped", async () => {
   const { git, graph, session } = await fixture();
   graph.find("message", "match");

@@ -73,6 +73,53 @@ async function fixture() {
   return { graph, history, session, pages, git, ready };
 }
 
+it("keeps IME edits private, submits once on Enter and cancels pending input on Escape", async () => {
+  const { graph, git, session } = await fixture();
+  installResizeObserver();
+  const restore = pinListViewport("kdg-commits", 204, 640, commitHeight);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await act(async () => root.render(<Graph graph={graph} snapshot={snapshot} onMenu={vi.fn()} />));
+    const field = present(host.querySelector("input"), "history search");
+    const set = present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set, "input setter");
+    function type(text: string, isComposing = false) {
+      act(() => {
+        set.call(field, text);
+        field.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing }));
+      });
+    }
+    function press(key: string, isComposing = false) {
+      act(() => { field.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, isComposing })); });
+    }
+    type("k");
+    type("ka", true);
+    press("Enter", true);
+    act(() => { vi.advanceTimersByTime(250); });
+    expect(git.search).not.toHaveBeenCalled();
+    type("か");
+    press("Enter");
+    expect(git.search).toHaveBeenCalledWith("repo", "g", { kind: "message", text: "か" }, undefined);
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    press("Enter");
+    expect(git.search).toHaveBeenCalledTimes(1);
+    type("next");
+    press("Escape");
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    expect(field.value).toBe("");
+    expect(graph.getSnapshot()).toBeNull();
+    expect(git.search.mock.calls.map(call => call[2].kind)).toEqual(["message", "clear"]);
+  } finally {
+    act(() => root.unmount());
+    vi.useRealTimers();
+    host.remove();
+    restore();
+    graph.dispose();
+    session.dispose();
+  }
+});
+
 it("restores absolute scroll, selection and a merge crossing an evicted page in the mounted graph", async () => {
   const { graph, history, session, git, ready } = await fixture();
   history.more();

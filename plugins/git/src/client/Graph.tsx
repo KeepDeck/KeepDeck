@@ -1,11 +1,11 @@
-import { memo, useState, useSyncExternalStore } from "react";
+import { memo, useRef, useSyncExternalStore } from "react";
 import type { GitGraphRow, GitSnapshot } from "@keepdeck/plugin-api";
 import { Button, CloseIcon, Dropdown, noAutoCorrect } from "@keepdeck/ui-kit";
 import { FixedList } from "@keepdeck/ui-kit/VirtualList";
 import type { OpenMenu } from "./objectMenu";
 import type { LaneRow } from "./lanes";
 import { Lane } from "./Lane";
-import type { GraphModel, SearchMode } from "./graphModel";
+import type { GraphModel } from "./graphModel";
 import { commitHeight } from "./graphWalk";
 import { submoduleNotice } from "./names";
 
@@ -26,39 +26,39 @@ export function commitDate(seconds: number) {
 
 function SearchBox({ graph }: { graph: GraphModel }) {
   const results = useSyncExternalStore(graph.subscribe, graph.getSnapshot);
-  const [mode, setMode] = useState<SearchMode>(results?.mode === "tip" ? "message" : results?.mode ?? "message");
-  const [text, setText] = useState(results?.mode === "tip" ? "" : results?.text ?? "");
-  function clear() {
-    setText("");
-    graph.clear();
-  }
-  const invalid = mode === "sha" && !!text && !/^[\da-f]{1,64}$/i.test(text);
-  function submit() {
-    if (!invalid && text) graph.find(mode, text);
-  }
+  const { mode, text, invalid } = useSyncExternalStore(graph.subscribe, graph.getInput);
+  const composing = useRef(false);
+  const hint = mode === "sha" ? "Enter a hexadecimal commit ID or prefix"
+    : mode === "path" ? "Enter a path relative to the repository root" : "Enter one line of up to 4096 bytes";
   return (
     <div className="kdg-find" role="search" aria-label="Search history">
       <Dropdown ariaLabel="Search by" size="sm" options={[...modes]} value={mode} onChange={value => {
         const option = modes.find(item => item.value === value);
-        if (option) setMode(option.value);
-        graph.clear();
+        if (option && option.value !== mode) graph.find(option.value, text, "typing");
       }} />
       <input {...noAutoCorrect} value={text} placeholder={placeholders[mode]} aria-label="Search history"
-        aria-invalid={invalid} title={invalid ? "Enter a hexadecimal commit ID or prefix" : undefined}
+        aria-invalid={invalid} title={invalid ? hint : undefined}
+        onCompositionStart={() => {
+          composing.current = true;
+          graph.find(mode, text, "composing");
+        }}
+        onCompositionEnd={event => {
+          composing.current = false;
+          graph.find(mode, event.currentTarget.value, "typing");
+        }}
         onChange={event => {
-          setText(event.currentTarget.value);
-          if (!event.currentTarget.value) graph.clear();
+          const ime = composing.current || ("isComposing" in event.nativeEvent && event.nativeEvent.isComposing);
+          graph.find(mode, event.currentTarget.value, ime ? "composing" : "typing");
         }}
         onKeyDown={event => {
-          if (event.nativeEvent.isComposing) return;
-          if (event.key === "Enter") submit();
+          if (composing.current || event.nativeEvent.isComposing) return;
+          if (event.key === "Enter" && text) graph.find(mode, text);
           else if (event.key === "Escape" && (text || results)) {
             event.stopPropagation();
-            clear();
+            graph.clear();
           }
         }} />
-      <Button size="sm" disabled={!text || invalid} onClick={submit}>Find</Button>
-      {(results || text) && <Button size="sm" variant="ghost" title="Clear search" onClick={clear}><CloseIcon /></Button>}
+      {(results || text) && <Button size="sm" variant="ghost" title="Clear search" onClick={graph.clear}><CloseIcon /></Button>}
     </div>
   );
 }
