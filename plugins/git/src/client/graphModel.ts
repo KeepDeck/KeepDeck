@@ -66,7 +66,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     if (!scope || !version) return;
     cancelTimer();
     matchPlace = position;
-    matches = createGraphWalk(false, position);
+    matches = createGraphWalk(query.kind === "tagRange", position);
     const start: Results = { query, text, fallback, mode: query.kind, rows: noCommits, loading: true };
     if (query.kind === "tagRange") {
       history.select(null);
@@ -246,8 +246,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     subscribeWidths: session.subscribe,
     getWidths: () => session.getSnapshot().graphWidths,
     saveWidths: session.setGraphWidths,
-    line: (row: GitGraphRow) => history.getSnapshot().rows.line(row),
-    width: () => history.getSnapshot().rows.width,
+    line: (row: GitGraphRow) => (shown?.rows ?? history.getSnapshot().rows).line(row),
     labels: (oid: string) => refs.labels.get(oid),
     rowRefs: () => painting ?? refs,
     referenceGroups: () => refs.groups,

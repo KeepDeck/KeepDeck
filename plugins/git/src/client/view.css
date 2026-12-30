@@ -161,6 +161,8 @@
 .kdg-inspector, .kdg-detail, .kdg-graph { flex-direction: column; }
 .kdg-graph {
   container: history / inline-size;
+  --kdg-query-height: calc(1lh + 25px);
+  --kdg-summary-height: 34px;
   background: var(--kd-strip);
 }
 .kdg-main + .kdg-inspector { flex: 0 0 clamp(270px, 30%, 440px); }
@@ -177,6 +179,8 @@
 .kdg-find {
   position: relative;
   flex: none;
+  box-sizing: border-box;
+  min-height: var(--kdg-query-height);
   padding: 6px 8px;
   border-bottom: 1px solid var(--kd-seam);
 }
@@ -242,7 +246,7 @@
   justify-content: space-between;
   border-bottom: 1px solid var(--kd-seam);
   height: auto;
-  min-height: 34px;
+  min-height: var(--kdg-summary-height);
 }
 .kdg-wip span { font-weight: normal; color: var(--kd-text-2); white-space: normal; text-align: right; }
 :is(.kdg-wip, .kdg-commit):hover { background: var(--kd-hover); }

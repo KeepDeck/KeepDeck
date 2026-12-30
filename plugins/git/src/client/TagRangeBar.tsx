@@ -14,11 +14,12 @@ interface Props {
   to: GitTagRef;
   from: GitTagFrom;
   range?: GitTagRange;
+  status?: string;
   loading: boolean;
   selected: boolean;
   onFrom(value: GitTagFrom): void;
   onBack(): void;
-  onTip(): void;
+  onTip?(): void;
   onSummary(): void;
 }
 
@@ -87,7 +88,7 @@ function StartPicker({ id, anchor, tags, to, from, onFrom, close }: Pick<Props, 
   </FloatingPanel>;
 }
 
-export function TagRangeBar({ tags, to, from, range, loading, selected, onFrom, onBack, onTip, onSummary }: Props) {
+export function TagRangeBar({ tags, to, from, range, loading, status, selected, onFrom, onBack, onTip, onSummary }: Props) {
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const id = useId();
@@ -104,8 +105,9 @@ export function TagRangeBar({ tags, to, from, range, loading, selected, onFrom, 
       <bdi dir="ltr" title={end}>{end}</bdi>
     </div>
     <div className="kdg-tag-actions">
+      <span role="status" title={status}>{status}</span>
       {selected && <Button size="sm" onClick={onSummary}>All changes</Button>}
-      <Button size="sm" onClick={onTip}>View commit</Button>
+      <Button size="sm" disabled={!onTip} onClick={() => onTip?.()}>View commit</Button>
     </div>
     {open && <StartPicker id={id} anchor={anchor} tags={tags} to={to} from={from}
       onFrom={onFrom} close={() => setOpen(false)} />}

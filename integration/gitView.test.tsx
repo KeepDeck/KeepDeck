@@ -48,6 +48,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     subjectTruncated: false, parents: [(i + 1).toString(16).padStart(40, "0")],
   }));
   const match = { ...commits[0], oid: "c".repeat(40), subject: "Missing from the first page" };
+  const priorTag = { name: "refs/tags/v1", oid: commits[1].oid };
   function comparison(scope: string, version: string, name: string): GitComparison {
     return {
       scope, version, before: null, edits: [{ before: 0, after: 0, removed: 0, added: 1 }],
@@ -70,6 +71,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
         ...["refs/heads/topic", "refs/remotes/origin/topic"].map(name =>
           ({ get name() { return refName(name); }, oid: head.oid, commit: head.oid, symbolic: null, upstream: null })),
         { name: "refs/tags/release", oid: "d".repeat(40), commit: match.oid, symbolic: null, upstream: null },
+        { ...priorTag, commit: priorTag.oid, symbolic: null, upstream: null },
       ], upstream: "origin/topic", ahead: 1, behind: 0, resolved: [], stopMatch: recordedStop ? "step" : undefined, operation: replaying
         ? { kind: "rewrite", status: { kind: "paused", id: "paused", branch: "topic", target: "d".repeat(40),
           group: 2, total: 3, oid: "e".repeat(40), message: "Replay", conflict: true, blocked: false, canAbort, canContinue: false } }
@@ -87,6 +89,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     })),
     search: vi.fn(async (_key: string, scope: string, _request: unknown, query: GitSearch) => ({
       scope, version: "v", rows: query.kind === "clear" ? [] : [match], next: null,
+      ...(query.kind === "tagRange" ? { tagRange: { to: query.to, from: priorTag } } : {}),
     })),
     changes: vi.fn(async (_key: string, scope: string, _request: unknown, range: GitCommitRange) => ({
       scope, version: "v", range, selection: "selection", next: null, changes: [{
@@ -96,7 +99,14 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     })),
     tree: vi.fn(), file: vi.fn(), fileTrace: vi.fn(),
     planCommit: vi.fn(), publishCommit: vi.fn(), cancelCommit: vi.fn(),
-    range: vi.fn(), exportPatch: vi.fn(), compareCommit: vi.fn(async (_key: string, scope: string) => comparison(scope, "v", "committed.txt")),
+    range: vi.fn(async (_key: string, scope: string) => ({
+      scope, version: "v", range: { commit: match.oid, parent: priorTag.oid },
+      selection: "tag-selection", next: null, changes: [{
+        index: 0, kind: "added" as const, score: null, before: null,
+        after: { path: "release.txt", mode: 33188, oid: "e".repeat(40) },
+      }],
+    })),
+    exportPatch: vi.fn(), compareCommit: vi.fn(async (_key: string, scope: string) => comparison(scope, "v", "committed.txt")),
     conflict: vi.fn().mockRejectedValue("resolutionUnsupported"), applyConflict: vi.fn(), planIntegration: vi.fn(), planBranch: vi.fn(), worktrees: vi.fn().mockResolvedValue([]), planWorktree: vi.fn(), remotes: vi.fn().mockResolvedValue([]), planRemote: vi.fn(),
     tag: vi.fn(), planTag: vi.fn(), submodules: vi.fn(), planSubmodule: vi.fn(), stashes: vi.fn(), planStash: vi.fn(), discardPoints: vi.fn(), planDiscard: vi.fn(), exportRecovery: vi.fn(), resetPoints: vi.fn(), planReset: vi.fn(), reflog: vi.fn(), planContact: vi.fn(), inspectContact: vi.fn(), acknowledgePush: vi.fn(), cancelContact: vi.fn(), startPlan: vi.fn(), saveResolution: vi.fn(), commit: vi.fn(), commitRequirements: vi.fn(), prepareIndex: vi.fn(), decideIndex: vi.fn(),
     review: vi.fn(), reviewAccess: vi.fn(), compareLocal: vi.fn(async (_key: string, scope: string, request: { version: string; index: number }) =>
@@ -335,9 +345,24 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     expect(writeText).toHaveBeenLastCalledWith("d".repeat(40));
     tag.focus();
     await key(tag, "Enter");
+    expect(detached.activeElement).toBe(nav);
+    expect(ipc.search).toHaveBeenLastCalledWith("owner-1", "scope-1", expect.anything(),
+      { kind: "tagRange", to: { name: "refs/tags/release", oid: "d".repeat(40) }, from: { kind: "auto" } });
+    expect(ipc.range).toHaveBeenLastCalledWith("owner-1", "scope-1", expect.anything(),
+      { kind: "direct", left: priorTag.oid, right: match.oid });
+    expect(host.querySelector('[aria-label="Tag changes"]')?.textContent).toContain("release.txt");
+    expect(host.querySelector(".kdg-find")).toBeNull();
+    expect(first().querySelector(".kdg-lines svg")).not.toBeNull();
+    await act(async () => first().click());
+    expect(host.querySelector(".kdg-meta code")?.textContent).toBe(match.oid);
+    const tagAction = (name: string) => present([...host.querySelectorAll<HTMLButtonElement>(".kdg-tag-actions button")]
+      .find(button => button.textContent === name), name);
+    await act(async () => tagAction("All changes").click());
+    expect(host.querySelector('[aria-label="Tag changes"]')?.textContent).toContain("release.txt");
+    await act(async () => tagAction("View commit").click());
     expect(ipc.search.mock.calls.some(([, , , query]) => query.kind === "tip" && query.oid === match.oid)).toBe(true);
     expect(host.querySelector(".kdg-meta code")?.textContent).toBe(match.oid);
-    expect(detached.activeElement).toBe(nav);
+    expect(host.querySelector(".kdg-tag-range")).toBeNull();
     await key(nav, "Escape");
     expect(field().value).toBe("A draft");
     path = "renamed.txt";
@@ -346,8 +371,9 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     await act(async () => { secondWindow.dispatchEvent(new secondWindow.Event("focus")); });
     expect(host.textContent).toContain("renamed.txt");
     expect(ipc.snapshot).toHaveBeenCalledTimes(2);
-    // Search, document moves and WIP all reuse the same tips.
-    expect(refName).toHaveBeenCalledTimes(2);
+    // The local branch was activated once. Search, document moves and WIP
+    // must not scan the two tracked refs again.
+    expect(refName.mock.calls).toEqual([["refs/heads/topic"], ["refs/remotes/origin/topic"], ["refs/heads/topic"]]);
     expect(ipc.wait).toHaveBeenCalledTimes(1);
     // Keep the renderer mounted while hiding the dock. A delayed local
     // preview belongs to the old scope, even for the same workspace path.

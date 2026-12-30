@@ -5,6 +5,7 @@ import { FixedList } from "@keepdeck/ui-kit/VirtualList";
 import type { OpenMenu } from "./objectMenu";
 import { Commit } from "./Commit";
 import { ColumnTable } from "./ColumnTable";
+import { TagRangeBar } from "./TagRangeBar";
 import type { GraphModel } from "./graphModel";
 import { commitHeight } from "./graphWalk";
 import { useGraphMotion } from "./useGraphMotion";
@@ -67,6 +68,7 @@ function Commits({ graph, onMenu }: { graph: GraphModel; onMenu: OpenMenu }) {
   const shown = graph.displayed();
   const matches = !!shown;
   const rows = shown?.rows ?? walk.rows;
+  const tags = results?.mode === "tagRange";
   const { loading, failure } = results ?? walk;
   const held = input.invalid || input.composing || (results ? results.revision === undefined : !!walk.replacing);
   const more = results ? graph.more : history.more;
@@ -79,10 +81,10 @@ function Commits({ graph, onMenu }: { graph: GraphModel; onMenu: OpenMenu }) {
       <div className="kdg-results" inert={held} aria-busy={loading}
         onClickCapture={held ? block : undefined} onContextMenuCapture={held ? block : undefined}
         onKeyDownCapture={held ? block : undefined}>
-        {rows.length > 0 ? (
+        {tags && held && failure ? null : rows.length > 0 ? (
           <FixedList
             className="kdg-commits"
-            ariaLabel={matches ? "Matching commits" : "Commit history"}
+            ariaLabel={tags ? "Commits between tags" : matches ? "Matching commits" : "Commit history"}
             items={rows}
             itemKey={keyOf}
             listRef={list}
@@ -93,17 +95,18 @@ function Commits({ graph, onMenu }: { graph: GraphModel; onMenu: OpenMenu }) {
             revealIndex={matches ? undefined : walk.revealIndex}
             onScrollTop={held ? undefined : position => graph.remember(matches, position)}
             render={(row, _index, tabIndex) => {
-              const line = matches ? undefined : graph.line(row);
+              const line = matches && !tags ? undefined : graph.line(row);
               return (
                 <Commit row={row} selected={row.oid === (walk.selected?.oid ?? walk.selectedOid)} tabIndex={tabIndex}
                   disabled={held} refs={refs.labels.get(row.oid)} tips={refs.tips.get(row.oid)} line={line}
-                  width={graph.width()} select={history.select} onMenu={onMenu} />
+                  width={rows.width} select={history.select} onMenu={onMenu} />
               );
             }}
           />
         ) : !failure && (loading && !shown?.revision ? <p className="kdg-loading" role="status">{results ? "Searching…" : "Reading commits…"}</p>
           : results?.next || (!results && walk.more) ? <Button size="sm" onClick={more}>Load more</Button>
-          : <p className="kdg-clean" role="status">{results?.mode === "tip" ? "This reference does not point to a commit." : matches ? "No matches" : "No commits yet"}</p>)}
+          : <p className="kdg-clean" role="status">{results?.mode === "tip" ? "This reference does not point to a commit."
+            : tags ? "No commits in this range" : matches ? "No matches" : "No commits yet"}</p>)}
       </div>
       {failure === "limit" ? <p className="kdg-note" role="status">This history is too wide to display.</p> : failure && (
         <div className="kdg-note" role="status">
@@ -117,15 +120,31 @@ function Commits({ graph, onMenu }: { graph: GraphModel; onMenu: OpenMenu }) {
 
 export const Graph = memo(function Graph({ graph, snapshot, onMenu }: { graph: GraphModel; snapshot: GitSnapshot; onMenu: OpenMenu }) {
   const { selected, selectedOid } = useSyncExternalStore(graph.history.subscribe, graph.history.getSnapshot);
+  const results = useSyncExternalStore(graph.subscribe, graph.getSnapshot);
+  const query = results?.query;
+  const tags = results?.tagComparison;
+  const commits = results?.rows.length ?? 0;
+  const more = results?.next || results?.loading;
   const count = snapshot.changes.length;
   const files = count + (count === 1 ? " file" : " files");
   const summary = !snapshot.submodulesUnchecked ? files : count ? files + " · " + submoduleNotice : submoduleNotice;
   return (
     <div className="kdg-graph">
-      <SearchBox graph={graph} />
-      <button type="button" className="kdg-wip" aria-pressed={!selected && !selectedOid} onClick={graph.workingTree}>
-        Working tree <span>{summary}</span>
-      </button>
+      {query?.kind === "tagRange" ? (
+        <TagRangeBar tags={graph.referenceGroups().tags} to={query.to} from={query.from}
+          range={tags?.range} loading={!!results?.loading && !tags} selected={!!selected || !!selectedOid}
+          status={!tags ? results?.failure ? "Comparison unavailable" : "Comparing tags…"
+            : String(commits) + (more ? "+" : "") + (commits === 1 && !more ? " commit" : " commits")}
+          onBack={graph.workingTree} onFrom={from => graph.openTags(query.to, from)}
+          onSummary={() => graph.history.select(null)} onTip={tags ? () => graph.openTip(tags.target) : undefined} />
+      ) : (
+        <>
+          <SearchBox graph={graph} />
+          <button type="button" className="kdg-wip" aria-pressed={!selected && !selectedOid} onClick={graph.workingTree}>
+            Working tree <span>{summary}</span>
+          </button>
+        </>
+      )}
       <ColumnTable graph={graph}>
         <Commits graph={graph} onMenu={onMenu} />
       </ColumnTable>
