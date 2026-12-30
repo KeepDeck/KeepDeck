@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 
 pub(crate) type Digest = [u8; 32];
 const LIMIT: usize = 128;
+pub(crate) const PUSH_REF_BYTES: usize = 4096;
 // Milliseconds since the epoch, up to the last representable JS Date.
 const LAST_DATE: u64 = 8_640_000_000_000_000;
 
@@ -138,7 +139,7 @@ impl Operation {
                 [push, destination]
                     .iter()
                     .all(|d| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit()))
-                    && reference.len() <= 4096
+                    && reference.len() <= PUSH_REF_BYTES
                     && !reference.chars().any(char::is_control)
                     && before != after
                     && match (before, after) {
@@ -556,10 +557,15 @@ impl Ledger {
         self.0.iter().rev().find(|r| r.checkout == checkout)
     }
 
-    // When no slot can be reclaimed, try one additional local namespace
-    // per opening. All its pending records can share one observation.
-    pub(crate) fn pressure_fetches(&self, checkout: Digest, cursor: usize) -> Vec<Record> {
-        if self.0.len() < LIMIT || self.0.iter().any(Record::reclaimable) {
+    // A reclaimable slot may still be too small for a new receipt.
+    // Probe at most one extra local namespace per opening.
+    pub(crate) fn pressure_fetches(
+        &self,
+        checkout: Digest,
+        cursor: usize,
+        byte_pressure: bool,
+    ) -> Vec<Record> {
+        if !byte_pressure && (self.0.len() < LIMIT || self.0.iter().any(Record::reclaimable)) {
             return Vec::new();
         }
         let mut groups = std::collections::BTreeMap::new();

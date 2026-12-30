@@ -126,17 +126,25 @@ impl Store {
         Ok(())
     }
 
+    // A checksum byte can grow from one decimal digit to three. Each
+    // active phase can become a tagged 32-byte digest plus its wrapper.
+    fn begin_reserve(&self) -> u64 {
+        64 + 144 * (self.active.len() as u64 + 1)
+    }
+
+    fn byte_pressure(&self) -> bool {
+        // A valid Push ref can double under JSON escaping. Allow another
+        // KiB for the receipt fields. This is only an observation trigger,
+        // never an admission decision, and survives reopening the journal.
+        const PUSH_BYTES: u64 = 2 * crate::domain::journal::PUSH_REF_BYTES as u64 + 1024;
+        self.stamp
+            .is_some_and(|s| s.len + self.begin_reserve() + PUSH_BYTES > MAX_BYTES)
+    }
+
     fn persist(&mut self, path: &Path, event: Event<'_>) -> io::Result<()> {
         self.refresh(path)?;
         let begin = matches!(event, Event::Begin { .. });
-        // Reserve growth before publication. A checksum byte can grow from
-        // one decimal digit to three. Each active phase can become a tagged
-        // 32-byte digest (129 JSON bytes plus its wrapper).
-        let reserve = if begin {
-            64 + 144 * (self.active.len() as u64 + 1)
-        } else {
-            0
-        };
+        let reserve = if begin { self.begin_reserve() } else { 0 };
         let mut records = update(&self.records, event).state.ok_or_else(invalid)?;
         loop {
             let disk = Disk {
@@ -647,7 +655,9 @@ impl Journal {
         };
         let earlier = store.records.earlier_interruption(checkout).cloned();
         let cursor = store.fetch_cursor.get(&checkout).copied().unwrap_or_default();
-        let candidates = store.records.pressure_fetches(checkout, cursor);
+        let candidates = store
+            .records
+            .pressure_fetches(checkout, cursor, store.byte_pressure());
         if !candidates.is_empty() {
             store.fetch_cursor.insert(checkout, cursor.wrapping_add(1));
         }
@@ -1353,6 +1363,62 @@ mod tests {
         let reopened = Journal::new(path);
         begin(&reopened, &checkout).unwrap().finish(false).unwrap();
         assert!(begin(&reopened, &checkout).is_ok());
+    }
+
+    #[test]
+    fn byte_pressure_observes_an_old_fetch_before_the_record_limit() {
+        use keepdeck_git::operation::remote::connection::{Access, Contact, Direction};
+        let (_home, checkout, path) = fixture();
+        let dir = checkout.selected();
+        git(dir, &["remote", "add", "origin", "https://example.invalid/repo"], b"");
+        git(dir, &["commit", "-qm", "root", "--allow-empty"], b"");
+        let remote = remote_hash("origin");
+        let destination = Contact::plan(&checkout, "origin", Direction::Fetch, Access::Anonymous)
+            .unwrap()
+            .evidence();
+        let tracking = fetch::observe(&checkout, &remote, &destination).unwrap();
+        let key = identity(&checkout).unwrap();
+        let mut store = Store::default();
+        for n in 1..=128 {
+            let operation = match n {
+                1 => Operation::Fetch {
+                    fetch: remote.clone(),
+                    destination: destination.clone(),
+                    after: [2; 32],
+                },
+                2..=27 => Operation::Push {
+                    push: "a".repeat(64),
+                    destination: "b".repeat(64),
+                    reference: format!("refs/tags/{}{n}", ("x".repeat(120) + "/").repeat(33)).into(),
+                    before: None,
+                    after: Some("c".repeat(40)),
+                },
+                _ => Operation::Index {
+                    action: GitIndexAction::Unstage,
+                    count: 3,
+                    lines: true,
+                },
+            };
+            let event = Event::Begin {
+                id: Uuid::from_u128(n).to_string(),
+                at: 1,
+                checkout: key,
+                stop: None,
+                operation,
+                context: if n == 1 { tracking } else { [1; 32] },
+                original: None,
+            };
+            if store.persist(&path, event).is_err() {
+                assert!(n > 29 && n < 128);
+                let reopened = Journal::new(path.clone());
+                assert!(recover(&checkout, &reopened).is_some());
+                let recovered = Journal::new(path);
+                begin(&recovered, &checkout).unwrap().finish(false).unwrap();
+                assert_eq!(recovered.pending(&checkout).unwrap().len(), 26);
+                return;
+            }
+        }
+        panic!("expected byte pressure before the record limit");
     }
 
     #[test]
