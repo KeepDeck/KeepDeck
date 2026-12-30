@@ -44,7 +44,7 @@ impl Roster {
         })
     }
 
-    fn unique(rows: &[SavedSeat]) -> Self {
+    pub(crate) fn unique(rows: &[SavedSeat]) -> Self {
         let mut panes = BTreeSet::new();
         let mut repeated = BTreeSet::new();
         let mut owners = BTreeMap::new();
@@ -68,6 +68,49 @@ impl Roster {
             !repeated.contains(&owner.pane) && !duplicates.contains(uuid.as_str())
         });
         Self(owners)
+    }
+
+    /// A deck saved without access to the authority can only narrow it.
+    pub(crate) fn restricted(mut self, allowed: &Self) -> Self {
+        self.0.retain(|id, owner| allowed.0.get(id) == Some(owner));
+        self
+    }
+
+    /// With no readable authority, a complete boot and every saved
+    /// revision must agree. An automatic empty save after a failed deck
+    /// load conveys no information about existing assignments.
+    pub(crate) fn retained(
+        rows: &[SavedSeat],
+        boot: Option<&(DeckFacts, StartFacts)>,
+        loaded: bool,
+        previous: Option<&Self>,
+    ) -> Option<Self> {
+        if !loaded && rows.is_empty() {
+            return None;
+        }
+        let mut allowed = Self::unique(rows);
+        if let Some((deck, facts)) = boot {
+            allowed = Self::restore(Some(allowed), deck, Some(facts), Load::Loaded, true);
+        }
+        if let Some(prior) = previous {
+            allowed = allowed.restricted(prior);
+        }
+        Some(allowed)
+    }
+
+    /// The machine started with no grants because the boot write failed.
+    /// Keep surviving boot seats alongside any newly issued candidates.
+    pub(crate) fn after_retry(
+        &self,
+        rows: &[SavedSeat],
+        change: Option<MembershipWrite>,
+    ) -> MembershipWrite {
+        let mut write = change.unwrap_or_else(|| MembershipWrite {
+            roster: Self::default(),
+            consumed: BTreeSet::new(),
+        });
+        write.roster.0.extend(Self::unique(rows).restricted(self).0);
+        write
     }
 
     /// Only the first complete, pre-registry document is imported. A full

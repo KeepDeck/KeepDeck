@@ -104,7 +104,7 @@ pub async fn deck_state_save(
         }
         state.value.prepare_memberships(&seats)
     };
-    let written = current.memberships.save(change, || save_atomic(&path, &json)).map_err(|e| e.to_string())?;
+    let written = current.memberships.save(&seats, change, || save_atomic(&path, &json)).map_err(|e| e.to_string())?;
     // A subsequent writer must see both the retired grants and the spent
     // candidates. A notification of equal bytes alone cannot issue either.
     if let Some(write) = written {
