@@ -143,7 +143,8 @@ describe("the rules against what the checks really load", () => {
     const suites = tracked.filter((file) => /\.host\.test\.tsx?$/.test(file));
     const { metafile } = await build({
       absWorkingDir: root, entryPoints: suites, bundle: true, write: false, metafile: true, outdir: "unused",
-      platform: "node", format: "esm", logLevel: "error", loader: { ".css": "empty" },
+      // We only read the input graph. Emit shared imports once across all host suites.
+      platform: "node", format: "esm", splitting: true, logLevel: "error", loader: { ".css": "empty" },
       plugins: [{
         name: "repository-only",
         setup({ onResolve, onLoad }) {
