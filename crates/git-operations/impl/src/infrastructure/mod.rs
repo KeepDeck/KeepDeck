@@ -31,11 +31,11 @@ mod worktree;
 pub use worktree::failure as worktree_failure;
 
 use crate::domain::wire::{
-    GitBranchSummary, GitBranchTarget,
-    GitCommitPage, GitCommitRange, GitCommitRequest, GitCommitRequirements, GitComparison,
-    GitExtent, GitFailure, GitFile, GitFileRequest, GitGraphPage, GitGraphRequest, GitHead,
-    GitLocalRequest, GitName, GitNotice, GitRangeChoice, GitRangeExport, GitScope, GitSearch,
-    GitSnapshot, GitTarget, GitTracePage, GitTraceRequest, GitTreeDirectory, GitTreePage,
+    GitBranchSummary, GitBranchTarget, GitCommitPage, GitCommitRange, GitCommitRequest,
+    GitCommitRequirements, GitComparison, GitExtent, GitFailure, GitFile, GitFileRequest,
+    GitGraphPage, GitGraphRequest, GitHead, GitLocalRequest, GitName, GitNotice, GitRangeChoice,
+    GitRangeExport, GitScope, GitSearch, GitSnapshot, GitTarget, GitTracePage, GitTraceRequest,
+    GitTreeDirectory, GitTreePage,
 };
 use crate::domain::{
     update, work, Catalog, ChangeSource, Effect, Event, Listing, Observed, Read, Reply, Revision,
@@ -321,7 +321,10 @@ impl GitOperations {
         request: GitGraphRequest,
         target: GitBranchTarget,
     ) -> Result<GitBranchSummary, GitFailure> {
-        match self.page(owner, key, request, Listing::Summary(target)).await? {
+        match self
+            .page(owner, key, request, Listing::Summary(target))
+            .await?
+        {
             Observed::Summary(summary) => Ok(summary),
             _ => Err(GitFailure::Unavailable),
         }
@@ -661,7 +664,14 @@ impl Effects<Effect, Event> for Handler {
                         }),
                     );
             }
-            Effect::InspectContact { ask, key, target, generation, plan, inspection } => {
+            Effect::InspectContact {
+                ask,
+                key,
+                target,
+                generation,
+                plan,
+                inspection,
+            } => {
                 let latest = self.latest.clone();
                 let journal = self.journal.clone();
                 let slot = contact::Slot::default();
@@ -763,9 +773,11 @@ impl Effects<Effect, Event> for Handler {
                         ask,
                         key,
                         move |pin, scope, cancelled| match catalog {
-                            Catalog::Sync { version, preferences, .. } => {
-                                sync::options(pin, scope, version, preferences, cancelled)
-                            }
+                            Catalog::Sync {
+                                version,
+                                preferences,
+                                ..
+                            } => sync::options(pin, scope, version, preferences, cancelled),
                             Catalog::Submodules { version } => submodule::read(pin, &version, cancelled),
                             Catalog::DiscardPoints { version } => discard::read(pin, &version, &journal, cancelled),
                             Catalog::ResetPoints { version } => reset::read(pin, &version, &journal, cancelled),
@@ -837,7 +849,10 @@ impl Effects<Effect, Event> for Handler {
                 let (stream, reader) = match listing {
                     Listing::Summary(target) => {
                         let pending = self.summary.insert(comparison::Pending::default());
-                        (Stream::Summary, Some(Reader::Summary(target, pending.0.clone())))
+                        (
+                            Stream::Summary,
+                            Some(Reader::Summary(target, pending.0.clone())),
+                        )
                     }
                     Listing::History | Listing::Search(_) => {
                         let (stream, walk, query) = if let Listing::Search(query) = listing {

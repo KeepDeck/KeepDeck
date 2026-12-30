@@ -59,7 +59,11 @@ impl Roots {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Catalog {
-    Sync { version: String, attempt: u64, preferences: wire::GitSyncPreferences },
+    Sync {
+        version: String,
+        attempt: u64,
+        preferences: wire::GitSyncPreferences,
+    },
     Remotes,
     Worktrees { opening: Option<String> },
     Reflog(Option<String>),
@@ -240,10 +244,19 @@ pub(crate) enum OperationWrite {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Event {
     StartSync {
-        ask: u64, owner: String, key: String, roots: Roots,
-        version: String, intent_id: String, receipt_id: String,
+        ask: u64,
+        owner: String,
+        key: String,
+        roots: Roots,
+        version: String,
+        intent_id: String,
+        receipt_id: String,
     },
-    CancelSync { owner: String, key: String, intent_id: String },
+    CancelSync {
+        owner: String,
+        key: String,
+        intent_id: String,
+    },
     Setup {
         owner: String,
         selection: u64,
@@ -736,12 +749,24 @@ impl State {
                     effects.push(Effect::Answer(ask, Ok(review)));
                 }
             }
-            Event::StartSync { ask, owner, key, roots, version, intent_id, receipt_id } => {
+            Event::StartSync {
+                ask,
+                owner,
+                key,
+                roots,
+                version,
+                intent_id,
+                receipt_id,
+            } => {
                 if let Some(selected) = self.reader(roots, &owner, &key, ask, true, effects) {
                     selected.start_sync(ask, version, intent_id, receipt_id, effects);
                 }
             }
-            Event::CancelSync { owner, key, intent_id } => {
+            Event::CancelSync {
+                owner,
+                key,
+                intent_id,
+            } => {
                 if self.owner.as_ref() == Some(&owner) {
                     if let Some(selected) = self.selected.as_mut().filter(|s| s.key == key) {
                         selected.cancel_sync(&intent_id, effects);
@@ -1094,7 +1119,12 @@ impl State {
                 roots,
             } => {
                 if let Some(current) = self.reader(roots, &owner, &key, ask, true, effects) {
-                    if let Catalog::Sync { version, attempt, preferences } = &catalog {
+                    if let Catalog::Sync {
+                        version,
+                        attempt,
+                        preferences,
+                    } = &catalog
+                    {
                         if let Err(error) = current.offer_sync(version, *attempt, preferences) {
                             effects.push(Effect::Answer(ask, Err(error)));
                             return;
@@ -1295,7 +1325,12 @@ impl State {
                         current.conflict.stop(GitFailure::Stale, effects);
                         // A tracking write can trigger its own snapshot. The
                         // next stage verifies the exact expected ref changes.
-                        if !current.planner.direct.as_ref().is_some_and(sync::Run::continuing) {
+                        if !current
+                            .planner
+                            .direct
+                            .as_ref()
+                            .is_some_and(sync::Run::continuing)
+                        {
                             current.planner.stop(GitFailure::Stale, effects);
                         }
                     }

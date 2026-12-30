@@ -253,7 +253,13 @@ fn creation_belongs_to_the_checked_out_branch_in_one_worktree() {
     let linked = path.as_path();
     git(
         repo,
-        &["worktree", "add", "-qb", "feature", linked.to_str().unwrap()],
+        &[
+            "worktree",
+            "add",
+            "-qb",
+            "feature",
+            linked.to_str().unwrap(),
+        ],
     );
     let main = Checkout::open(repo).unwrap();
     let checkout = Checkout::open(linked).unwrap();
@@ -264,13 +270,19 @@ fn creation_belongs_to_the_checked_out_branch_in_one_worktree() {
     git(linked, &["symbolic-ref", BASE_REF, "refs/heads/main"]);
     // Older records may lack the managed branch. A matching tip isn't proof.
     assert_eq!(read(&checkout, true).unwrap(), initial);
-    git(linked, &["symbolic-ref", MANAGED_BRANCH_REF, "refs/heads/feature"]);
+    git(
+        linked,
+        &["symbolic-ref", MANAGED_BRANCH_REF, "refs/heads/feature"],
+    );
     let before = keepdeck_git::spawns();
     let recorded = read(&checkout, true).unwrap();
     assert_eq!(keepdeck_git::spawns() - before, cost);
     assert_ne!(recorded.graph_version, initial.graph_version);
     assert_eq!(recorded.refs, initial.refs);
-    assert_eq!(recorded.refs, Some(keepdeck_git::refs::read(linked).unwrap()));
+    assert_eq!(
+        recorded.refs,
+        Some(keepdeck_git::refs::read(linked).unwrap())
+    );
     assert_eq!(
         recorded.creation,
         Some(keepdeck_git::refs::BranchCreation {
@@ -286,10 +298,19 @@ fn creation_belongs_to_the_checked_out_branch_in_one_worktree() {
     // Even the original branch has no creation record in another checkout.
     git(repo, &["checkout", "-q", "feature"]);
     assert!(read(&main, true).unwrap().creation.is_none());
-    git(repo, &["symbolic-ref", MANAGED_BRANCH_REF, "refs/heads/feature"]);
-    git(repo, &["symbolic-ref", BASE_AT_CREATION_REF, "refs/heads/main"]);
+    git(
+        repo,
+        &["symbolic-ref", MANAGED_BRANCH_REF, "refs/heads/feature"],
+    );
+    git(
+        repo,
+        &["symbolic-ref", BASE_AT_CREATION_REF, "refs/heads/main"],
+    );
     assert!(read(&main, true).unwrap().creation.is_none());
-    git(repo, &["update-ref", "--no-deref", BASE_AT_CREATION_REF, &root]);
+    git(
+        repo,
+        &["update-ref", "--no-deref", BASE_AT_CREATION_REF, &root],
+    );
     let point = read(&main, true).unwrap().creation.unwrap();
     assert_eq!(point.oid, root);
     assert_eq!(point.branch, None);

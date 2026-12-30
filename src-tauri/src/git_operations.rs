@@ -4,24 +4,20 @@
 use crate::window_frame::MAIN;
 use keepdeck_fsm_runtime::At;
 use keepdeck_git_operations::domain::wire::{
-    GitBranchSummary, GitBranchTarget,
-    GitSyncOptions, GitSyncPreferences, GitSyncResult,
-    GitSubmodule, GitSubmodulePreview, GitSubmoduleRequest,
-    GitResetPlan, GitResetPoint, GitResetRequest,
-    GitDiscardPlan, GitDiscardPoint, GitDiscardRequest, GitRecoveryExport,
-    GitStashEntry, GitStashPlan, GitStashRequest,
-    GitTag, GitTagPlan, GitTagRequest,
-    GitBranchPlan, GitBranchRefusal, GitBranchRequest, GitRemote, GitRemotePlan, GitRemoteRequest,
-    GitCommitPlan, GitCommitPlanRequest,
-    GitContact, GitContactRequest, GitInspection,
-    GitCommitPage, GitCommitRange, GitCommitRequest, GitCommitRequirements, GitCommitResult,
-    GitConflictActionRequest, GitConflictOutcome, GitIntegrationPlan, GitPlanRequest, GitStartRequest,
-    GitComparison, GitConflictFile, GitConflictRequest, GitFailure, GitFile, GitFileRequest,
-    GitRangeChoice, GitRangeExport, GitReflog,
-    GitGraphPage, GitGraphRequest, GitIndexDecision, GitIndexOutcome, GitIndexPlan,
-    GitIndexRequest, GitLocalCommitRequest, GitLocalRequest, GitNotice, GitResolutionOutcome,
-    GitResolutionRequest, GitScope, GitSearch, GitSnapshot, GitTarget, GitTreeDirectory,
-    GitTracePage, GitTraceRequest, GitTreePage, GitWorktree, GitWorktreePlan, GitWorktreeRequest,
+    GitBranchSummary, GitBranchTarget, GitSyncOptions, GitSyncPreferences, GitSyncResult,
+    GitSubmodule, GitSubmodulePreview, GitSubmoduleRequest, GitResetPlan, GitResetPoint,
+    GitResetRequest, GitDiscardPlan, GitDiscardPoint, GitDiscardRequest, GitRecoveryExport,
+    GitStashEntry, GitStashPlan, GitStashRequest, GitTag, GitTagPlan, GitTagRequest, GitBranchPlan,
+    GitBranchRefusal, GitBranchRequest, GitRemote, GitRemotePlan, GitRemoteRequest, GitCommitPlan,
+    GitCommitPlanRequest, GitContact, GitContactRequest, GitInspection, GitCommitPage,
+    GitCommitRange, GitCommitRequest, GitCommitRequirements, GitCommitResult,
+    GitConflictActionRequest, GitConflictOutcome, GitIntegrationPlan, GitPlanRequest,
+    GitStartRequest, GitComparison, GitConflictFile, GitConflictRequest, GitFailure, GitFile,
+    GitFileRequest, GitRangeChoice, GitRangeExport, GitReflog, GitGraphPage, GitGraphRequest,
+    GitIndexDecision, GitIndexOutcome, GitIndexPlan, GitIndexRequest, GitLocalCommitRequest,
+    GitLocalRequest, GitNotice, GitResolutionOutcome, GitResolutionRequest, GitScope, GitSearch,
+    GitSnapshot, GitTarget, GitTreeDirectory, GitTracePage, GitTraceRequest, GitTreePage,
+    GitWorktree, GitWorktreePlan, GitWorktreeRequest,
 };
 use keepdeck_git_operations::domain::Roots;
 use keepdeck_git_operations::infrastructure::GitOperations;
@@ -221,7 +217,8 @@ pub async fn git_operations_sync_options<R: Runtime>(
     attempt: u64,
 ) -> Result<GitSyncOptions, GitFailure> {
     main_page(&webview)?;
-    git.sync_options(owner, scope, version, preferences, attempt).await
+    git.sync_options(owner, scope, version, preferences, attempt)
+        .await
 }
 
 #[tauri::command]
@@ -235,7 +232,8 @@ pub async fn git_operations_start_sync<R: Runtime>(
     receipt_id: String,
 ) -> Result<GitSyncResult, GitFailure> {
     main_page(&webview)?;
-    git.start_sync(owner, scope, version, intent_id, receipt_id).await
+    git.start_sync(owner, scope, version, intent_id, receipt_id)
+        .await
 }
 
 #[tauri::command]
@@ -1048,12 +1046,16 @@ mod tests {
                     "query":{"kind":"author","text":"alice"}
                 });
                 assert_eq!(call("git_operations_search", search.clone()).unwrap(), page);
-                let branch_target = json!({"head":row["oid"],"base":{"kind":"commit","oid":row["oid"]}});
+                let branch_target =
+                    json!({"head":row["oid"],"base":{"kind":"commit","oid":row["oid"]}});
                 assert_eq!(
-                    call("git_operations_branch_summary", json!({
-                        "owner":owner, "scope":opened["scope"],
-                        "request":{"version":page["version"],"attempt":1}, "target":branch_target
-                    })),
+                    call(
+                        "git_operations_branch_summary",
+                        json!({
+                            "owner":owner, "scope":opened["scope"],
+                            "request":{"version":page["version"],"attempt":1}, "target":branch_target
+                        })
+                    ),
                     Ok(json!({
                         "scope":opened["scope"], "version":page["version"], "target":branch_target,
                         "headOnly":0, "baseOnly":0, "shallow":false,

@@ -136,7 +136,10 @@ impl Planner {
         self.inspecting = None;
         if let Some(ask) = self.pending.take() {
             effects.push(Effect::StopPlan);
-            let reply = self.direct.take().map_or(Err(reason), |run| run.error(reason));
+            let reply = self
+                .direct
+                .take()
+                .map_or(Err(reason), |run| run.error(reason));
             effects.push(Effect::Answer(ask, reply));
         }
     }

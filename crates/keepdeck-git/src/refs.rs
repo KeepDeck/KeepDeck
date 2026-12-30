@@ -478,7 +478,12 @@ mod tests {
         rows.extend(format!("{MANAGED_BRANCH_REF}\0{tip}\0refs/heads/").bytes());
         rows.extend(b"\xff\0\n");
         let valid = "2".repeat(64);
-        for oid in ["broken".to_owned(), "2".repeat(40), "0".repeat(64), valid.clone()] {
+        for oid in [
+            "broken".to_owned(),
+            "2".repeat(40),
+            "0".repeat(64),
+            valid.clone(),
+        ] {
             let mut raw = rows.clone();
             raw.extend(format!("{BASE_AT_CREATION_REF}\0{oid}\0\0\n").bytes());
             let listing = parse(&raw).unwrap();

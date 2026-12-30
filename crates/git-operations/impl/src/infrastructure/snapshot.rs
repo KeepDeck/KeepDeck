@@ -2,8 +2,8 @@
 //! Paths never cross this boundary as lossy strings.
 
 use crate::domain::wire::{
-    GitBranchCreation, GitChange, GitDetail, GitFailure, GitMovement, GitOperation, GitRebaseBackend,
-    GitReference, GitRepository, GitSnapshot, GitStage,
+    GitBranchCreation, GitChange, GitDetail, GitFailure, GitMovement, GitOperation,
+    GitRebaseBackend, GitReference, GitRepository, GitSnapshot, GitStage,
 };
 use keepdeck_git::operation::{Operation, RebaseBackend};
 use keepdeck_git::snapshot::{self, SnapshotError};

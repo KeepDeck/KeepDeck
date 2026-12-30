@@ -178,7 +178,13 @@ impl Contact {
         Ok(width)
     }
 
-    fn bound(name: String, address: String, direction: Direction, access: Access, width: usize) -> Result<Self, Error> {
+    fn bound(
+        name: String,
+        address: String,
+        direction: Direction,
+        access: Access,
+        width: usize,
+    ) -> Result<Self, Error> {
         if !config::valid_url(&address) {
             return Err(Error::Unsupported);
         }

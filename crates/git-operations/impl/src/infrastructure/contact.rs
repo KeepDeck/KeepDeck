@@ -200,9 +200,7 @@ pub(super) fn inspect_prepared(
         };
         lookup()?;
         let tips = content::checked(checkout, cancelled, || {
-            contact
-                .inspect(checkout, cancelled)
-                .map_err(failure)
+            contact.inspect(checkout, cancelled).map_err(failure)
         })?;
         let record = lookup()?;
         let crate::domain::journal::Operation::Push { reference, .. } = &record.operation else {
@@ -332,9 +330,7 @@ pub(super) fn inspect_prepared(
     if plan.purpose != GitContactPurpose::Check {
         let prune = plan.purpose == GitContactPurpose::Prune;
         let download = content::checked(checkout, cancelled, || {
-            contact
-                .fetch(checkout, prune, cancelled)
-                .map_err(failure)
+            contact.fetch(checkout, prune, cancelled).map_err(failure)
         })?;
         let plan = GitFetchPlan {
             scope: plan.scope.clone(),
@@ -364,9 +360,7 @@ pub(super) fn inspect_prepared(
         return Ok(Observed::Approved(Approval::Fetch(Arc::new(plan))));
     }
     let tips = content::checked(checkout, cancelled, || {
-        contact
-            .inspect(checkout, cancelled)
-            .map_err(failure)
+        contact.inspect(checkout, cancelled).map_err(failure)
     })?;
     let branches = tips
         .keys()
