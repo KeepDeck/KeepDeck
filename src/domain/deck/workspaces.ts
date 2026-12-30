@@ -3,6 +3,7 @@ import type {
   WorkspaceInstance,
   WorkspaceRef,
 } from "../workspaceInstance";
+import { sameModelChoice } from "../agents";
 import { appendPane, removePane, type Pane } from "./panes";
 import { suspendedAt } from "./panes/stamp";
 import { teamsOf } from "./teams/collection";
@@ -404,7 +405,7 @@ export function rememberModel(
   const ws = findWorkspaceByRef(workspaces, ref);
   if (!ws || ws.archived) return workspaces;
   const { [agentType]: before, ...others } = ws.lastModels ?? {};
-  if (before?.id === choice?.id && before?.effort === choice?.effort) return workspaces;
+  if (sameModelChoice(before, choice)) return workspaces;
   const lastModels = choice === null ? others : { ...others, [agentType]: choice };
   const { lastModels: _before, ...rest } = ws;
   const next: Workspace = Object.keys(lastModels).length > 0 ? { ...rest, lastModels } : rest;

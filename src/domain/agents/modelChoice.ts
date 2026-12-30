@@ -10,6 +10,11 @@ export function modelChoiceOf(value: unknown): ModelChoice | null {
   return named(value.effort) ? { id: value.id, effort: value.effort } : null;
 }
 
+/** Whether two choices are one; null is the CLI's own settings. */
+export function sameModelChoice(a: ModelChoice | null | undefined, b: ModelChoice | null | undefined): boolean {
+  return a?.id === b?.id && a?.effort === b?.effort;
+}
+
 /** How a command names no model: the agent's CLI starts on its own setting. */
 export const CLI_DEFAULT = "cli-default";
 const BY_ID = "id:";

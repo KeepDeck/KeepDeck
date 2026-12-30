@@ -3,6 +3,8 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentDialog } from "./AgentDialog";
+import type { ModelPickDeps } from "./useModelPick";
+import type { ModelsAnswer } from "../../ipc/generated/model-catalog/ModelsAnswer";
 import {
   installResizeObserver,
   pinListViewport,
@@ -24,6 +26,9 @@ import type {
   SessionPickRow,
 } from "../../domain/agents";
 import { present } from "@keepdeck/plugin-api/testing";
+
+/** An agent that offers no list of models: the dialog shows no field of one. */
+const NO_MODELS: ModelPickDeps = { lastModels: {}, askModels: async () => ({ kind: "notOffered" }) };
 
 // The session picker is a windowed list: happy-dom lays nothing out, so
 // its box is pinned at the stylesheet's height (180px) with a row's height.
@@ -262,6 +267,7 @@ describe("AgentDialog worktree location flow", () => {
           searchSessions: async () => ({ rows: [], total: 0 }),
           sessionClaim: () => null,
           liveOutside: async () => ({ ok: true, ids: new Set<string>() }),
+          models: NO_MODELS,
           onConfirm: (r: AgentDialogResult) => confirmed.push(r),
           onCancel: () => {},
           onYoloChange: () => {},
@@ -540,6 +546,7 @@ describe("AgentDialog agent picker", () => {
           searchSessions: async () => ({ rows: [], total: 0 }),
           sessionClaim: () => null,
           liveOutside: async () => ({ ok: true, ids: new Set<string>() }),
+          models: NO_MODELS,
           onConfirm: () => {},
           onCancel: () => {},
           onYoloChange: () => {},
@@ -594,6 +601,7 @@ describe("AgentDialog YOLO toggle", () => {
           searchSessions: async () => ({ rows: [], total: 0 }),
           sessionClaim: () => null,
           liveOutside: async () => ({ ok: true, ids: new Set<string>() }),
+          models: NO_MODELS,
           onConfirm: (r: AgentDialogResult) => confirmed.push(r),
           onCancel: () => {},
           onYoloChange: (on: boolean) => flips.push(on),
@@ -727,6 +735,7 @@ describe("AgentDialog start-from session picker", () => {
           searchSessions: async () => ({ rows: SESSIONS, total: SESSIONS.length }),
           sessionClaim: (session: { sessionId: string }) => (session.sessionId === "s-claimed" ? ("running" as const) : null),
           liveOutside: async () => ({ ok: true, ids: new Set<string>() }),
+          models: NO_MODELS,
           onConfirm: (r: AgentDialogResult) => confirmed.push(r),
           onCancel: () => {},
           onYoloChange: () => {},
@@ -825,8 +834,89 @@ describe("AgentDialog start-from session picker", () => {
       preset: { mode: "fork", handle: SESSIONS[0].handle, ranYolo: true },
     });
     expect(yoloBox().checked).toBe(true);
-    act(() => modeBtn("New session").click());
+    await act(async () => modeBtn("New session").click());
     expect(yoloBox().checked).toBe(false);
+  });
+
+  describe("the model a fresh member starts on", () => {
+    const row = (id: string) => ({ id, label: id.toUpperCase(), efforts: [{ id: "low", label: "Low" }, { id: "high", label: "High" }] });
+    const ready = (ids: string[], age: "fresh" | "refreshing", gap: "model" | null = null) =>
+      ({ kind: "ready", catalog: { models: ids.map(row) }, age, gap }) as const;
+    const field = (label: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>(".form__model-pick .dropdown__button")].find((button) =>
+        button.parentElement?.textContent?.startsWith(`${label}:`),
+      );
+    const value = (label: string) => field(label)?.querySelector(".dropdown__label")?.textContent;
+    const pick = async (label: string, option: string) => {
+      act(() => present(field(label), `the ${label} field`).click());
+      const row = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((o) => o.textContent === option);
+      await act(async () => present(row, `option ${option}`).click());
+    };
+    /** Lists that answer when the test says, and what they were asked. */
+    const lists = () => {
+      const asked: unknown[][] = [];
+      const waiting: ((answer: ModelsAnswer) => void)[] = [];
+      const askModels: ModelPickDeps["askModels"] = (...ask) => {
+        asked.push(ask);
+        return new Promise((resolve) => waiting.push(resolve));
+      };
+      const answer = (says: ModelsAnswer) => act(async () => present(waiting.shift(), "an ask").call(null, says));
+      return { asked, answer, askModels };
+    };
+
+    it("opens on the last choice for the agent and sends what was picked instead", async () => {
+      const { asked, answer, askModels } = lists();
+      const last = { id: "one", effort: "high" };
+      await mount({ models: { lastModels: { claude: last }, askModels } });
+      expect([value("Model"), value("Effort")]).toEqual(["one", "high"]);
+      expect(field("Model")?.disabled).toBe(true);
+      await answer(ready(["one", "two"], "fresh"));
+      expect(asked).toEqual([["claude", "held", last]]);
+
+      await pick("Model", "TWO");
+      await pick("Effort", "Low");
+      // A resume takes no model; the pick is there again on the way back.
+      await act(async () => modeBtn("Resume").click());
+      expect(field("Model")).toBeUndefined();
+      await act(async () => modeBtn("New session").click());
+      expect([value("Model"), value("Effort")]).toEqual(["TWO", "Low"]);
+      expect(asked).toHaveLength(1);
+      submit();
+      expect(confirmed.map((result) => result.modelChoice)).toEqual([{ id: "two", effort: "low" }]);
+    });
+
+    it("judges a pick made while a newer list is read by an answer about that pick", async () => {
+      const { asked, answer, askModels } = lists();
+      await mount({ models: { lastModels: { claude: { id: "one" } }, askModels } });
+      await answer(ready(["one", "two", "three"], "refreshing"));
+      await pick("Model", "TWO");
+      await answer(ready(["one"], "fresh"));
+      await pick("Model", "THREE");
+      // About "two", which is not the pick any more: nothing is said by it.
+      await answer(ready(["one"], "fresh", "model"));
+      expect(value("Model")).toBe("THREE");
+      expect(createBtn().disabled).toBe(false);
+      await answer(ready(["one"], "fresh", "model"));
+      expect(value("Model")).toBe("three, no longer offered");
+      expect(createBtn().disabled).toBe(true);
+      expect(asked.map(([, want, choice]) => [want, choice])).toEqual([
+        ["held", { id: "one" }],
+        ["fresh", { id: "one" }],
+        ["held", { id: "two" }],
+        ["held", { id: "three" }],
+      ]);
+      await pick("Model", "CLI's own settings");
+      submit();
+      expect(confirmed.map((result) => result.modelChoice)).toEqual([null]);
+    });
+
+    it("shows no field and sends nothing for an agent that offers no list", async () => {
+      await mount();
+      expect(field("Model")).toBeUndefined();
+      submit();
+      expect(confirmed).toHaveLength(1);
+      expect(confirmed[0]).not.toHaveProperty("modelChoice");
+    });
   });
 
   it("keeps the directory source array stable when the picker re-renders", async () => {
@@ -1112,6 +1202,7 @@ describe("AgentDialog start-from paging", () => {
           searchSessions,
           sessionClaim: () => null,
           liveOutside: async () => ({ ok: true, ids: new Set<string>() }),
+          models: NO_MODELS,
           onConfirm: () => {},
           onCancel: () => {},
           onYoloChange: () => {},
@@ -1177,6 +1268,7 @@ describe("AgentDialog start-from paging", () => {
           searchSessions,
           sessionClaim: () => null,
           liveOutside: async () => ({ ok: true, ids: new Set<string>() }),
+          models: NO_MODELS,
           onConfirm: () => {},
           onCancel: () => {},
           onYoloChange: () => {},
@@ -1237,6 +1329,7 @@ describe("AgentDialog start-from paging", () => {
           searchSessions,
           sessionClaim: () => null,
           liveOutside: async () => ({ ok: true, ids: new Set<string>() }),
+          models: NO_MODELS,
           onConfirm: () => {},
           onCancel: () => {},
           onYoloChange: () => {},
@@ -1289,6 +1382,7 @@ describe("AgentDialog start-from paging", () => {
           searchSessions,
           sessionClaim: () => null,
           liveOutside: async () => ({ ok: true, ids: new Set<string>() }),
+          models: NO_MODELS,
           onConfirm: () => {},
           onCancel: () => {},
           onYoloChange: () => {},
@@ -1389,6 +1483,7 @@ describe("AgentDialog cross-agent pick guard", () => {
           }),
           sessionClaim: () => null,
           liveOutside: async () => ({ ok: true, ids: new Set<string>() }),
+          models: NO_MODELS,
           onConfirm: (r: AgentDialogResult) => confirmed.push(r),
           onCancel: () => {},
           onYoloChange: () => {},
@@ -1504,6 +1599,7 @@ describe("remote gating (Experimental setting)", () => {
           searchSessions: async () => ({ rows: [], total: 0 }),
           sessionClaim: () => null,
           liveOutside: async () => ({ ok: true, ids: new Set<string>() }),
+          models: NO_MODELS,
           onConfirm: () => {},
           onCancel: () => {},
           onYoloChange: () => {},
@@ -1558,6 +1654,7 @@ describe("remote gating (Experimental setting)", () => {
           searchSessions: async () => ({ rows: [], total: 0 }),
           sessionClaim: () => null,
           liveOutside: async () => ({ ok: true, ids: new Set<string>() }),
+          models: NO_MODELS,
           onConfirm: (r: AgentDialogResult) => confirmed.push(r),
           onCancel: () => {},
           onYoloChange: () => {},
@@ -1698,6 +1795,7 @@ describe("AgentDialog picker ↔ sessionIndexManager (integration)", () => {
           searchSessions,
           sessionClaim: () => null,
           liveOutside: async () => ({ ok: true, ids: new Set<string>() }),
+          models: NO_MODELS,
           onConfirm: () => {},
           onCancel: () => {},
           onYoloChange: () => {},

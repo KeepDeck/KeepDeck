@@ -387,6 +387,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               searchSessions={agentFlow.searchSessions}
               sessionClaim={agentFlow.sessionClaim}
               liveOutside={liveOutside}
+              models={{ lastModels: agentFlow.dialog.lastModels ?? {}, askModels: agentFlow.askModels }}
               onConfirm={agentFlow.confirm}
               onCancel={agentFlow.cancel}
               onYoloChange={agentFlow.yoloToggled}
