@@ -513,6 +513,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
       {state.applying && <p className="kdg-note" role="status">Applying Git operation…</p>}
       <div className="kdg-workspace">
         {visible && <Navigation workspace={workspace} teamId={teamId} referenceGroups={graph.referenceGroups()}
+          onCheckout={canPlan && !actions.busy ? action => openForm({ type: "branch", action }) : undefined}
           initialFolded={state.folded} onFold={session.fold}
           covered={!!form && width < 520}
           dismissForm={form ? () => setForm(undefined) : undefined}
@@ -597,6 +598,8 @@ function Panel({ session, graph, git, preview, clipboard }: {
                 busy={actions.busy} close={closeForm} restore={oid => openForm({ type: "branch",
                   action: { kind: "restore", reference: target.reference, oid } })} />
             : <BranchForm git={git} snapshot={snapshot} target={target.action} busy={actions.busy}
+                revision={navigationRevision} remotes={remotes?.ok ? remotes.value : undefined}
+                openWorktree={tree => openForm({ type: "worktree", action: { kind: "open", tree } })}
                 workspace={workspace} teamId={teamId} leaving={leaving} close={closeForm} visit={id => activate({ teamId: id })}
                 start={startPlan} />}
         </NavigationForm>}
@@ -767,7 +770,8 @@ function Panel({ session, graph, git, preview, clipboard }: {
         actions={actionsFor(menu.item, workspace, inspect, activate, copy,
           repo?.operation.kind === "none" && head?.kind === "branch" && !actions.busy && !preview.hasDrafts()
             ? target => { enterBody(); integration.open(target); } : undefined,
-          canPlan && !actions.busy ? { current, open: action => openForm({ type: "branch", action }),
+          canPlan && !actions.busy ? { current, tracking: graph.referenceGroups().tracking,
+            open: action => openForm({ type: "branch", action }),
             reset: head && head.kind !== "unborn" ? oid => openForm({ type: "reset", oid }) : undefined,
             push: action => openForm({ type: "push", action }),
             tag: action => openForm({ type: "tag", action }),
