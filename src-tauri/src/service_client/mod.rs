@@ -2,7 +2,7 @@
 //! can subscribe on the existing service and attest calls made by that
 //! process. The host owns the lease, PTY registration and end of access.
 use crate::{bridge::{Admitted, Inbound, Report}, native_plugins::SERVICE_ADAPTERS, session_machine::SessionMachine};
-use keepdeck_lifecycle_api::{AttemptId, PaneId, SessionId};
+use keepdeck_lifecycle_api::{AttemptId, ModelChoice, PaneId, SessionId};
 use keepdeck_pty_sessions::domain::{sessions::Secret, wire::SpawnSpec};
 use keepdeck_pty_sessions::infrastructure::client::Activation;
 use keepdeck_pty_sessions::infrastructure::ServiceLease;
@@ -79,9 +79,17 @@ pub(crate) struct McpAdmission {
 type McpCaller = fn(Option<u32>, &Secret, Option<&str>, &str) -> Option<McpAdmission>;
 type HookCaller = fn(Option<u32>, Option<&str>, &Secret, &Inbound) -> Option<(PaneId, SessionId)>;
 
+/// What a connected adapter holds, and what it did with the model asked for.
+pub(crate) struct Connected {
+    pub client: Box<dyn Send>,
+    /// The model the service itself says the conversation runs on, never a
+    /// copy of the request. None when the spec asks for none.
+    pub applied: Option<ModelChoice>,
+}
+
 pub(crate) struct Adapter {
     pub plugin: &'static str,
-    pub connect: fn(Request<'_>) -> Result<Box<dyn Send>, String>,
+    pub connect: fn(Request<'_>) -> Result<Connected, String>,
     pub mcp: McpCaller,
     pub report: HookCaller,
     pub role_installed: fn(PaneId, SessionId, &str) -> bool,
@@ -93,6 +101,8 @@ pub(crate) fn role_installed(pane: PaneId, terminal: SessionId, conversation: &s
 
 #[cfg(feature = "host-harness")]
 mod harness;
+#[cfg(test)]
+pub(crate) mod testing;
 
 pub(crate) struct Client {
     #[cfg(feature = "host-harness")]
@@ -128,24 +138,39 @@ impl Drop for Client {
     }
 }
 
+/// The spec to open the terminal with, and what the service was made to hold
+/// for it.
+pub(crate) struct Prepared {
+    pub spec: SpawnSpec,
+    pub client: Option<Client>,
+    /// As in [`Connected`]; None where no adapter ran.
+    pub applied: Option<ModelChoice>,
+}
+
+impl Prepared {
+    fn without_client(spec: SpawnSpec) -> Self {
+        Self { spec, client: None, applied: None }
+    }
+}
+
 pub(crate) async fn prepare(
     sessions: &SessionMachine,
     attempt: AttemptId,
     pane: Option<PaneId>,
     mut spec: SpawnSpec,
     deliver: Deliver,
-) -> Result<(SpawnSpec, Option<Client>), String> {
+) -> Result<Prepared, String> {
     let admitted = spec.admits_client();
     let Some(plan) = spec.service.as_mut() else {
-        return Ok((spec, None));
+        return Ok(Prepared::without_client(spec));
     };
     let Some(config) = plan.client_config.take() else {
-        return Ok((spec, None));
+        return Ok(Prepared::without_client(spec));
     };
-    let adapter = SERVICE_ADAPTERS
-        .iter()
-        .find(|a| a.plugin == plan.plugin)
-        .ok_or("no built-in adapter for the requested service client")?;
+    let adapter = SERVICE_ADAPTERS.iter().find(|a| a.plugin == plan.plugin);
+    #[cfg(test)]
+    let adapter = adapter.or((plan.plugin == testing::PLUGIN).then_some(&testing::ADAPTER));
+    let adapter = adapter.ok_or("no built-in adapter for the requested service client")?;
     let pane = pane.ok_or("service client requires a pane")?;
     if !admitted {
         return Err("service client requires an authenticated pane".into());
@@ -176,7 +201,7 @@ pub(crate) async fn prepare(
             pending: Default::default(),
         });
         let reports = registration.clone();
-        let connection = (adapter.connect)(Request {
+        let Connected { client: connection, applied } = (adapter.connect)(Request {
             spec: &mut spec,
             config: &config,
             address: &lease.address()?,
@@ -186,9 +211,10 @@ pub(crate) async fn prepare(
             table,
         })?;
         let launch = launch::stage(&mut spec, profile.path(), activation)?;
-        Ok((
+        Ok(Prepared {
             spec,
-            Some(Client {
+            applied,
+            client: Some(Client {
                 #[cfg(feature = "host-harness")]
                 delay,
                 registration,
@@ -197,7 +223,7 @@ pub(crate) async fn prepare(
                 _profile: profile,
                 _lease: lease,
             }),
-        ))
+        })
     })
     .await
     .map_err(|_| "service client preparation failed")?

@@ -5,7 +5,7 @@
 //! the reply. A team pane also uses it to follow user starts after /new.
 use crate::{
     bridge::{Inbound, AGENT_STATUS_EVENT},
-    service_client::{Adapter, McpAdmission, Request},
+    service_client::{Adapter, Connected, McpAdmission, Request},
 };
 use keepdeck_lifecycle_api::{PaneId, SessionId};
 use keepdeck_pty::{parent_of, peer_pid, session_of};
@@ -516,7 +516,7 @@ fn wait_for_unload(socket: &mut Socket, id: &str, patience: Duration) -> Result<
     }
 }
 
-fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
+fn connect(request: Request<'_>) -> Result<Connected, String> {
     let Request {
         spec,
         config,
@@ -642,7 +642,7 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
             .map_err(|_| "cannot subscribe to Codex")?,
     );
     spec.args.extend(["resume".to_owned(), id.to_owned()]);
-    Ok(Box::new(connection))
+    Ok(Connected { client: Box::new(connection), applied: None })
 }
 
 #[cfg(test)]

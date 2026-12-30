@@ -109,23 +109,41 @@ pub enum ChoiceFault {
     Unasked,
 }
 
-/// Whether the plan carries what was `wanted`, by what it `said`. The two
-/// come from different owners, the start command and the plan, and neither
-/// stands in for the other.
+/// What a plan that carries the choice still has to show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Owed {
+    Nothing,
+    /// An adapter only promised it: no terminal opens before it says what it
+    /// really applied.
+    Confirmation,
+}
+
+/// Whether the plan carries what was `wanted`, by what it `said`, and what it
+/// owes. The two come from different owners, the start command and the plan,
+/// and neither stands in for the other.
 pub fn delivered(
     wanted: Option<&ModelChoice>,
     said: Option<&ModelDelivery>,
+) -> Result<Owed, ChoiceFault> {
+    confirmed(wanted, said.map(|said| &said.choice))?;
+    Ok(match said.map(|said| said.via) {
+        Some(Via::Native) => Owed::Confirmation,
+        Some(Via::Process) | None => Owed::Nothing,
+    })
+}
+
+/// Whether what was `applied` is what was `wanted`: the same model with the
+/// same effort, or nothing on either side.
+pub fn confirmed(
+    wanted: Option<&ModelChoice>,
+    applied: Option<&ModelChoice>,
 ) -> Result<(), ChoiceFault> {
-    match (wanted, said) {
+    match (wanted, applied) {
         (None, None) => Ok(()),
         (None, Some(_)) => Err(ChoiceFault::Unasked),
         (Some(_), None) => Err(ChoiceFault::Missing),
-        (Some(wanted), Some(said)) if *wanted != said.choice => Err(ChoiceFault::Different),
-        // An adapter's promise opens no terminal: nothing confirms it yet.
-        (Some(_), Some(said)) => match said.via {
-            Via::Process => Ok(()),
-            Via::Native => Err(ChoiceFault::Missing),
-        },
+        (Some(wanted), Some(applied)) if wanted != applied => Err(ChoiceFault::Different),
+        (Some(_), Some(_)) => Ok(()),
     }
 }
 

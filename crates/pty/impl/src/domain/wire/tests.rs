@@ -34,24 +34,26 @@ fn choice(id: &str, effort: Option<&str>) -> ModelChoice {
 #[test]
 fn a_plan_carries_only_the_choice_that_was_asked_for() {
     use ChoiceFault::{Different, Missing, Unasked};
-    let said = |id: &str, effort, via| Some(ModelDelivery { choice: choice(id, effort), via });
     let (plain, high) = (Some(choice("a", None)), Some(choice("a", Some("high"))));
     let table = [
         (None, None, Ok(())),
-        (plain.clone(), said("a", None, Via::Process), Ok(())),
-        (high.clone(), said("a", Some("high"), Via::Process), Ok(())),
+        (plain.clone(), plain.clone(), Ok(())),
+        (high.clone(), high.clone(), Ok(())),
         (plain.clone(), None, Err(Missing)),
-        (plain.clone(), said("b", None, Via::Process), Err(Different)),
-        (high.clone(), said("a", Some("low"), Via::Process), Err(Different)),
-        (high.clone(), said("a", None, Via::Process), Err(Different)),
-        (plain.clone(), said("a", Some("high"), Via::Process), Err(Different)),
-        (None, said("a", None, Via::Process), Err(Unasked)),
-        (None, said("a", None, Via::Native), Err(Unasked)),
-        (high.clone(), said("a", Some("high"), Via::Native), Err(Missing)),
-        (high, said("b", Some("high"), Via::Native), Err(Different)),
+        (None, plain.clone(), Err(Unasked)),
+        (plain.clone(), Some(choice("b", None)), Err(Different)),
+        (high.clone(), Some(choice("a", Some("low"))), Err(Different)),
+        (high.clone(), plain.clone(), Err(Different)),
+        (plain, high, Err(Different)),
     ];
-    for (wanted, said, answer) in table {
-        assert_eq!(delivered(wanted.as_ref(), said.as_ref()), answer, "{wanted:?} {said:?}");
+    for (wanted, held, answer) in table {
+        assert_eq!(confirmed(wanted.as_ref(), held.as_ref()), answer, "{wanted:?} {held:?}");
+        // A plan is read by the same rule, and an adapter's promise owes more.
+        for (via, owed) in [(Via::Process, Owed::Nothing), (Via::Native, Owed::Confirmation)] {
+            let said = held.clone().map(|choice| ModelDelivery { choice, via });
+            let owed = if said.is_some() { owed } else { Owed::Nothing };
+            assert_eq!(delivered(wanted.as_ref(), said.as_ref()), answer.map(|()| owed), "{wanted:?} {said:?}");
+        }
     }
 }
 

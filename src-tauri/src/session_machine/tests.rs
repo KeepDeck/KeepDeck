@@ -6,6 +6,7 @@
 use super::{link, OpenError, SessionMachine, Stopped};
 use crate::lifecycle::{AppDoors, Lifecycle};
 use crate::rpc_child::managed_tests::AnyScreen;
+use crate::service_client::testing;
 use keepdeck_fsm_runtime::request::Response;
 use keepdeck_lifecycle::infrastructure::requester::Requester;
 use crate::terminal_core::recording::RecordingWindow;
@@ -356,26 +357,121 @@ async fn a_launch_cancelled_at_the_boundary_never_starts() {
     assert!(matches!(heard, Ok(Ok(_))), "the lifecycle machine heard it did not start");
 }
 
+/// A pane's request over a service whose server leaves the file `asked`, its
+/// client connected by the test adapter: it applies `applied`.
 #[cfg(unix)]
-#[tokio::test(flavor = "multi_thread")]
-async fn a_model_the_plan_does_not_carry_starts_nothing_and_leaves_no_attempt() {
-    let rig = rig().await;
-    let asked = ModelChoice { id: "asked".into(), effort: None };
-    let spec = |model_delivery| SpawnSpec { model_choice: Some(asked.clone()), model_delivery, ..rig.spec("sleep 30") };
+fn served(rig: &Rig, applied: Option<&ModelChoice>) -> SpawnSpec {
+    let config = serde_json::to_string(&applied).unwrap();
+    SpawnSpec {
+        service: Some(SharedService {
+            client_config: Some(config),
+            client_arg_index: None,
+            channel_env: None,
+            handoff: None,
+            client_endpoint: None,
+            plugin: testing::PLUGIN.into(),
+            inherit_env: None,
+            key: "v1".into(),
+            command: "/bin/sh".into(),
+            args: vec!["-c".into(), r#"echo > "$ROOT/asked"; echo '{"url":"http://127.0.0.1:1234"}'; read line"#.into()],
+            env: vec![("ROOT".into(), rig.cwd.clone())],
+            ready: Readiness::JsonLine { field: "url".into(), password_env: "CLIENT_PASSWORD".into(), probe: None },
+            client_flag: "client".into(),
+        }),
+        secret: Some("made-up".into()),
+        mode: SessionMode::Pane,
+        ..rig.spec("sleep 30")
+    }
+}
+
+/// Opening `spec` for pane 1 is refused for `fault`: no process, no attempt.
+#[cfg(unix)]
+async fn refused_for(rig: &Rig, spec: SpawnSpec, fault: ChoiceFault) {
     let permit = rig.permit(1).await;
-    let refused = rig.open_as(permit, 1, spec(None), core(&rig.sessions)).await.expect_err("nothing says it is carried");
-    assert_eq!(refused, OpenError::NotStarted(NotStarted::ChoiceNotCarried(ChoiceFault::Missing)));
+    let refused = rig.open_as(permit, 1, spec, Arc::new(AnyScreen)).await.expect_err("it would not run on the model");
+    assert_eq!(refused, OpenError::NotStarted(NotStarted::ChoiceNotCarried(fault)));
     assert_eq!(refused.to_string(), "model-choice-not-carried");
     assert!(rig.sessions.machine.state().borrow().value.rows.is_empty(), "a process was started");
     let mut states = rig.lifecycle().machine().state();
     // The answer borrows the state: kept, it would hold the machine up.
     let heard = tokio::time::timeout(Duration::from_secs(5), states.wait_for(|at| at.value.attempts.is_empty())).await.map(|at| at.is_ok());
     assert_eq!(heard, Ok(true), "the lifecycle machine heard it did not start");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_model_the_plan_does_not_carry_starts_nothing_and_leaves_no_attempt() {
+    let rig = rig().await;
+    let asked = ModelChoice { id: "asked".into(), effort: None };
+    let unsaid = SpawnSpec { model_choice: Some(asked.clone()), ..served(&rig, Some(&asked)) };
+    refused_for(&rig, unsaid, ChoiceFault::Missing).await;
+    assert!(!std::path::Path::new(&rig.cwd).join("asked").exists(), "the service was asked first");
 
     let permit = rig.permit(1).await;
-    let carried = spec(Some(ModelDelivery { choice: asked.clone(), via: Via::Process }));
+    let model_delivery = Some(ModelDelivery { choice: asked.clone(), via: Via::Process });
+    let carried = SpawnSpec { model_choice: Some(asked), model_delivery, ..rig.spec("sleep 30") };
     let session = rig.open_as(permit, 1, carried, core(&rig.sessions)).await.expect("its plan carries it");
     assert_eq!(rig.sessions.stop_and_wait(session).await, Stopped::Exited);
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_promised_model_opens_the_terminal_only_once_the_adapter_applied_it() {
+    let rig = rig().await;
+    let asked = ModelChoice { id: "asked".into(), effort: Some("high".into()) };
+    let other = ModelChoice { effort: Some("low".into()), ..asked.clone() };
+    let over = |via, spec| SpawnSpec {
+        model_choice: Some(asked.clone()),
+        model_delivery: Some(ModelDelivery { choice: asked.clone(), via }),
+        ..spec
+    };
+    let let_go = std::path::Path::new(&rig.cwd).join(testing::LET_GO);
+
+    refused_for(&rig, over(Via::Native, rig.spec("sleep 30")), ChoiceFault::Missing).await;
+    assert!(!let_go.exists(), "no client could apply it");
+    for (via, applied, fault) in [
+        (Via::Native, None, ChoiceFault::Missing),
+        (Via::Native, Some(&other), ChoiceFault::Different),
+        (Via::Process, Some(&asked), ChoiceFault::Unasked),
+    ] {
+        refused_for(&rig, over(via, served(&rig, applied)), fault).await;
+        std::fs::remove_file(&let_go).expect("its client was let go");
+    }
+    refused_for(&rig, served(&rig, Some(&asked)), ChoiceFault::Unasked).await;
+    std::fs::remove_file(&let_go).expect("its client was let go");
+
+    let permit = rig.permit(1).await;
+    let kept = over(Via::Native, served(&rig, Some(&asked)));
+    let session = rig.open_as(permit, 1, kept, Arc::new(AnyScreen)).await.expect("the adapter applied it");
+    rig.sessions.stop_and_wait(session).await;
+}
+
+/// The close is the reason, whatever the adapter made of the model.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_launch_cancelled_while_its_model_is_applied_reads_as_cancelled() {
+    let rig = rig().await;
+    let folder = std::path::Path::new(&rig.cwd);
+    let asked = ModelChoice { id: "asked".into(), effort: None };
+    let spec = SpawnSpec {
+        model_choice: Some(asked.clone()),
+        model_delivery: Some(ModelDelivery { choice: asked, via: Via::Native }),
+        ..served(&rig, None)
+    };
+    std::fs::write(folder.join(testing::HOLD), "").unwrap();
+    let permit = rig.permit(1).await;
+    let opened = async {
+        tokio::join!(rig.open_as(permit, 1, spec, Arc::new(AnyScreen)), async {
+            while !folder.join(testing::CONNECTING).exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let attempt = *rig.lifecycle().machine().state().borrow().value.attempts.keys().next().expect("admitted");
+            rig.sessions.boundary.cancel(&[attempt]);
+            std::fs::remove_file(folder.join(testing::HOLD)).unwrap();
+        })
+    };
+    let (opened, ()) = tokio::time::timeout(Duration::from_secs(5), opened).await.expect("the launch answers");
+    assert_eq!(opened, Err(OpenError::NotStarted(NotStarted::Cancelled)));
 }
 
 /// A helper can own the folder before the terminal exists: a Close is told
