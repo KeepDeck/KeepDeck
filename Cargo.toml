@@ -12,6 +12,7 @@ members = [
     "crates/lifecycle/api",
     "crates/lifecycle/impl",
     "crates/limits/impl",
+    "crates/model-catalog/impl",
     "crates/terminal/api",
     "crates/terminal/impl",
     "crates/keepdeck-pty",

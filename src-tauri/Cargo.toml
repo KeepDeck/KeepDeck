@@ -66,6 +66,7 @@ keepdeck-lifecycle = { path = "../crates/lifecycle/impl" }
 keepdeck-lifecycle-api = { path = "../crates/lifecycle/api" }
 keepdeck-index = { path = "../crates/keepdeck-index" }
 keepdeck-limits = { path = "../crates/limits/impl" }
+keepdeck-model-catalog = { path = "../crates/model-catalog/impl" }
 keepdeck-tasks = { path = "../crates/tasks/impl" }
 keepdeck-roles = { path = "../crates/roles/impl" }
 # The app's window: the frame it keeps and its machine, whose build the
