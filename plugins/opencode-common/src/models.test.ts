@@ -38,9 +38,10 @@ const location = { directory: CWD };
 type Answer = (run: FakeRun, before: readonly FakeRun[]) => CommandRun | undefined;
 /** The server with DATA to offer; `other` answers in its place. A session is
  * made of whatever it is asked for, a model it does not have too. */
-const server = (other: Answer = () => undefined) => {
+const server = (other: Answer = () => undefined, hang?: (run: FakeRun) => boolean) => {
   const fake = fakeOpencode({
     generation: 2,
+    hang,
     answer: (run, before) => {
       const bent = other(run, before);
       if (bent) return bent;
@@ -102,6 +103,13 @@ describe("the models of a 2.x server", () => {
     const { models, ...rest } = await listModels(ports, CWD);
     expect(models).toHaveLength(3);
     expect(rest).toEqual({});
+  });
+
+  it("do not wait long for a default that does not come", async () => {
+    const { ports } = server(undefined, ({ args }) => args[2] === DEFAULT[2]);
+    const listed = listModels(ports, CWD);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await listed).toMatchObject({ models: [{ id: "stub/one" }, {}, {}] });
   });
 
   it.each([says({ data: DATA }, 1), says({ data: "sk-made-up" }), says({ data: ["sk-made-up"] }), { text: "sk-made-up", code: 0 }])(

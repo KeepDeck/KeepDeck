@@ -14,6 +14,10 @@ import { sameDirectory } from "./forkRecipe";
 const EMPTY_RETRY_MS = 500;
 const EMPTY_RETRIES = 5;
 
+/** How long the default model is waited for: the list is there by then, and
+ * one that comes too late is dropped by the host. */
+const DEFAULT_TIMEOUT_MS = 5_000;
+
 const UNREADABLE = "OpenCode gave no list of its models that can be read";
 const UNMADE = "OpenCode did not make a session on the chosen model";
 
@@ -30,8 +34,8 @@ const isName = (value: unknown): value is string => typeof value === "string" &&
 const rowId = (providerID: string, id: string) => `${providerID}/${id}`;
 
 /** One request; null for one that failed or answered no JSON. */
-async function request(ports: ExecPorts, cwd: string, ...args: string[]): Promise<Record<string, unknown> | null> {
-  const run = await runOpencode(ports, ["api", ...args], cwd);
+async function request(ports: ExecPorts, cwd: string, args: readonly string[], timeoutMs?: number): Promise<Record<string, unknown> | null> {
+  const run = await runOpencode(ports, ["api", ...args], cwd, timeoutMs);
   if (run.code !== null && run.code !== 0) return null;
   try {
     return parseJsonRecord(extractJson(plainText(run.text)));
@@ -44,7 +48,7 @@ const located = (path: string, cwd: string) => `${path}?${new URLSearchParams({ 
 
 async function offeredIn(ports: ExecPorts, cwd: string): Promise<Offered[]> {
   for (let retry = 0; ; retry += 1) {
-    const data = (await request(ports, cwd, "GET", located("/api/model", cwd)))?.data;
+    const data = (await request(ports, cwd, ["GET", located("/api/model", cwd)]))?.data;
     if (!Array.isArray(data)) throw new Error(UNREADABLE);
     if (data.length > 0 || retry === EMPTY_RETRIES) return readOffered(data);
     await new Promise((resolve) => setTimeout(resolve, EMPTY_RETRY_MS));
@@ -86,7 +90,7 @@ export async function listModels(ports: ExecPorts, cwd: string): Promise<ModelCa
   const models = (await offeredIn(ports, cwd)).map(({ row }) => row);
   if (models.length === 0) return { models };
   // The list is good without it.
-  const usual = (await request(ports, cwd, "GET", located("/api/model/default", cwd)).catch(() => null))?.data;
+  const usual = (await request(ports, cwd, ["GET", located("/api/model/default", cwd)], DEFAULT_TIMEOUT_MS).catch(() => null))?.data;
   const defaultId = isJsonRecord(usual) && isName(usual.providerID) && isName(usual.id) ? rowId(usual.providerID, usual.id) : null;
   return { models, ...(defaultId !== null && models.some(({ id }) => id === defaultId) && { defaultId }) };
 }
@@ -106,7 +110,7 @@ export async function prepareSession(ports: ExecPorts, cwd: string, choice: Mode
   }
   const { providerID, id } = model;
   const asked = { location: { directory: cwd }, model: { providerID, id, ...(effort !== undefined && { variant: effort }) } };
-  const made = (await request(ports, cwd, "POST", "/api/session", "--data", JSON.stringify(asked)))?.data;
+  const made = (await request(ports, cwd, ["POST", "/api/session", "--data", JSON.stringify(asked)]))?.data;
   if (!isJsonRecord(made) || !isName(made.id) || !isJsonRecord(made.model) || !isJsonRecord(made.location)) throw new Error(UNMADE);
   const took = made.model;
   const { directory } = made.location;
