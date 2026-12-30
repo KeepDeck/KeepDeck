@@ -170,6 +170,40 @@ fn an_unborn_head_stays_unborn_until_switch_and_uses_the_repository_object_width
 }
 
 #[test]
+fn unborn_restore_distinguishes_a_held_head_lock_from_an_unusable_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let tip = init(root);
+    git(root, &["switch", "--orphan", "empty"], b"");
+    let checkout = Checkout::open(root).unwrap();
+    let v = version(&checkout);
+    let action = restore("found");
+    let plan = preview(&checkout, &v, &action, &tip, None).unwrap();
+    let restore = || run(&checkout, &v, &action, &tip, None, &plan.evidence());
+    let private = &checkout.layout().private;
+    let log = fs::read(private.join("logs/HEAD")).unwrap();
+    let lock = private.join("HEAD.lock");
+    fs::write(&lock, "another writer").unwrap();
+    assert_eq!(restore(), Err(Error::Busy));
+    assert_eq!(fs::read(&lock).unwrap(), b"another writer");
+    fs::remove_file(&lock).unwrap();
+
+    fs::create_dir(&lock).unwrap();
+    assert_eq!(restore(), Err(Error::Unavailable));
+    fs::remove_dir(&lock).unwrap();
+
+    // Git can also refuse prepare after the HEAD.lock check. Its reply
+    // does not distinguish an occupied referent from a changed HEAD.
+    let referent = checkout.layout().common.join("refs/heads/empty.lock");
+    fs::write(&referent, "other branch writer").unwrap();
+    assert_eq!(restore(), Err(Error::Changed));
+    assert_eq!(fs::read(&referent).unwrap(), b"other branch writer");
+    assert!(!lock.exists());
+    assert_eq!(fs::read(private.join("logs/HEAD")).unwrap(), log);
+    assert_eq!(git(root, &["branch", "--list", "found"], b""), "");
+}
+
+#[test]
 fn an_unborn_linked_head_restores_to_shared_refs_without_changing_either_log() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
