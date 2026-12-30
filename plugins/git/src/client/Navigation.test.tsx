@@ -1186,14 +1186,43 @@ async function openReview(kind: "Fetch" | "Pull" | "Push") {
   await act(async () => fetchButton(kind === "Push" ? "Review outgoing commits" : "Review " + kind.toLowerCase()).click());
 }
 
-it("keeps the Pull choice local until the next primary click and restores focus on Escape", async () => {
-  const { git, planContact, inspectContact } = await client();
+async function quickPull() {
+  const actions = await client();
   const option = { remote: "origin", address: "https://example.test/a", access: "anonymous", reference: "refs/heads/topic",
     primary: true, reason: null } as const;
-  vi.mocked(git.syncOptions).mockImplementation(async (scope, version, settings) => ({
+  vi.mocked(actions.git.syncOptions).mockImplementation(async (scope, version, settings) => ({
     ok: true, value: { scope, version, fetch: [], push: [], fetchAll: null, pull: [{ ...option, intentId: settings.pull }] },
   }));
   await act(async () => present(host.querySelector<HTMLButtonElement>('[title="Refresh Git"]'), "refresh").click());
+  return actions;
+}
+
+it("explains a diverged fast-forward pull without changing strategy or retrying", async () => {
+  const { git, planContact, startPlan } = await quickPull();
+  vi.mocked(git.startSync).mockResolvedValueOnce({ ok: true, value: {
+    outcome: "partial", updated: 1, fetched: ["origin"], failure: "pullDiverged",
+  } });
+  await act(async () => syncButton("Pull").click());
+  const status = host.querySelector(".kdg-activity-bar [role=status]")?.textContent;
+  expect(status).toContain("Fetched origin");
+  expect(status).toContain("Branches have diverged");
+  expect(status).toContain("arrow next to Pull");
+  expect(status).toContain("Merge or Rebase");
+  expect(status).toContain("Review pull");
+  expect(host.querySelector(".kdg-sync-panel")).toBeNull();
+  await act(async () => syncButton("Pull options").click());
+  expect(fetchButton("Fast-forward only").getAttribute("aria-checked")).toBe("true");
+  await act(async () => fetchButton("Merge").click());
+  expect(syncButton("Pull").dataset.gitSync).toBe("merge");
+  expect(fetchButton("Review pull").disabled).toBe(false);
+  expect(git.startSync).toHaveBeenCalledExactlyOnceWith("scope", "status", "ffOnly", expect.any(MouseEvent));
+  expect(planContact).not.toHaveBeenCalled();
+  expect(startPlan).not.toHaveBeenCalled();
+  expect(git.planIntegration).not.toHaveBeenCalled();
+});
+
+it("keeps the Pull choice local until the next primary click and restores focus on Escape", async () => {
+  const { git, planContact, inspectContact } = await quickPull();
   const arrow = syncButton("Pull options");
   await act(async () => arrow.click());
   const menu = present(host.querySelector('.kdg-sync-panel[role="dialog"]'), "pull menu");
