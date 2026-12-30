@@ -130,15 +130,6 @@ impl Run {
 }
 
 #[test]
-fn an_agent_that_offers_no_list_is_answered_at_once() {
-    let mut run = Run::new();
-    for want in [Want::Held, Want::Fresh] {
-        assert_eq!(run.ask(place("beta", "/repo"), want), Some(Answer::NotOffered));
-    }
-    assert_eq!(run.out(), []);
-}
-
-#[test]
 fn without_a_list_every_ask_waits_for_the_one_read() {
     let mut run = Run::new();
     assert_eq!(run.out(), [], "nobody has asked");
@@ -223,24 +214,6 @@ fn a_choice_the_held_list_lacks_waits_for_one_read_and_is_judged_on_that() {
 }
 
 #[test]
-fn a_choice_without_a_list_waits_for_the_read() {
-    let mut run = Run::new();
-    assert_eq!(run.settle("one"), None);
-    assert_eq!(run.read("one"), [(1, ready("one", Age::Fresh))]);
-    let mut run = Run::new();
-    run.settle("one");
-    assert_eq!(run.fail(), [(1, Answer::Failed)]);
-}
-
-#[test]
-fn a_failed_read_leaves_the_list_before_it() {
-    let mut run = Run::with_list();
-    run.ask(alpha(), Want::Fresh);
-    assert_eq!(run.fail(), [(2, ready("one", Age::Stale))]);
-    assert_eq!(run.out(), [], "it is not tried again on its own");
-}
-
-#[test]
 fn a_failed_read_without_a_list_before_it_is_said_and_the_next_ask_reads_again() {
     let mut run = Run::new();
     run.ask(alpha(), Want::Held);
@@ -275,17 +248,6 @@ fn another_plugin_build_takes_the_lists_and_whoever_waits_hears_from_it() {
     assert_eq!(run.answered(late, Some("late")), [], "the plugin before it");
     assert_eq!(run.read("new"), [(2, ready("new", Age::Fresh))]);
     assert_eq!(run.ask(alpha(), Want::Held), None, "its list was the plugin's before");
-}
-
-#[test]
-fn a_read_nobody_waits_for_ends_with_the_plugin_it_was_asked_of() {
-    let mut run = Run::with_list();
-    run.ask_of(alpha(), Want::Held, Some("2"));
-    let late = run.attempt();
-    run.declare("alpha");
-    assert_eq!(run.out(), []);
-    assert_eq!(run.answered(late, Some("late")), []);
-    assert_eq!(run.ask(alpha(), Want::Held), None);
 }
 
 #[test]

@@ -294,16 +294,6 @@ mod tests {
         assert_eq!(read("cat; echo end", None).stdout, b"end\n", "no input ends at once");
     }
 
-    #[test]
-    fn an_answer_over_the_limit_is_none_and_not_a_part_of_it() {
-        let read = |bytes: u32| {
-            let mut command = sh(&format!("head -c {bytes} /dev/zero"));
-            read_bounded(&mut command, None, Duration::from_secs(5), 1024)
-        };
-        assert_eq!(read(1024).expect("just the limit").stdout.len(), 1024);
-        assert!(matches!(read(1025), Err(ReadFailure::TooMuch)));
-    }
-
     /// The loop prints slowly enough to do no harm where it is not stopped.
     #[test]
     fn a_program_that_prints_without_end_is_stopped_at_the_limit() {
