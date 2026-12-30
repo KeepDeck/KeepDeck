@@ -196,9 +196,11 @@ export function createHistory(git: GitOperations, session: Session, pages: First
       if (facts.place !== "hidden") {
         if (!reopening) pages.delete(key);
         if (!loading || failure || target !== position?.target || scope?.extent === "folder") position = undefined;
-      } else if (position) {
+      } else if (position?.top) {
         // Mounting a short preview would clamp the saved scroll offset.
         pages.delete(key);
+      } else {
+        position = undefined;
       }
       active = undefined;
       explicitSelection = false;

@@ -175,6 +175,7 @@ it("previews only the first page after a matching snapshot and resumes from the 
   await until(history, s => s.more);
   history.more();
   await until(history, s => !s.loading);
+  history.scrolled(0);
   history.select(row("first"));
   session.update({ place: "hidden" });
   expect(git.close).toHaveBeenCalledWith("root");
