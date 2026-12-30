@@ -308,8 +308,12 @@ it("compares tracked WIP first and exports only the newly selected list after op
   await act(async () => present(host.querySelector("summary"), "untracked files").click());
   await act(async () => present(host.querySelector<HTMLInputElement>(".kdg-range input"), "untracked").click());
   expect(git.range).toHaveBeenLastCalledWith("scope", "refs", { ...choice, untracked: true }, undefined);
-  await click("Export patch…");
-  expect(git.exportPatch).toHaveBeenCalledWith("scope", "refs", "all", expect.any(MouseEvent));
+  // The host checks the selection on the clicked button during this exact event.
+  const save = present(host.querySelector<HTMLButtonElement>('button[data-git-export="all"]'), "export selection");
+  const gesture = new MouseEvent("click", { bubbles: true });
+  await act(async () => { save.dispatchEvent(gesture); });
+  expect(git.exportPatch).toHaveBeenCalledWith("scope", "refs", "all", gesture);
+  expect(vi.mocked(git.exportPatch).mock.calls[0][3]).toBe(gesture);
   expect(host.textContent).toContain("Export cancelled.");
   vi.mocked(git.compareCommit).mockReturnValueOnce(new Promise(() => {}));
   await act(async () => present(host.querySelector<HTMLButtonElement>(".kdg-change"), "change").click());

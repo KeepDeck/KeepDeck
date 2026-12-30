@@ -29,6 +29,15 @@
 .kdg-panel > .kdg-toolbar > .kdg-target { max-width: 32%; }
 .kdg-panel > .kdg-toolbar > button:last-child, .kdg-toolbar-actions { margin-inline-start: auto; }
 .kdg-toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; flex: none; max-width: 100%; }
+@media (prefers-reduced-motion: no-preference) {
+  .kdg-refreshing > svg {
+    transform-origin: center;
+    animation: kdg-refresh 0.7s linear infinite;
+  }
+}
+@keyframes kdg-refresh {
+  to { transform: rotate(1turn); }
+}
 .kdg-branch { min-width: 0; color: var(--kd-text-2); }
 .kdg-branch > span { white-space: nowrap; }
 @container git-panel (width < 520px) {
@@ -158,6 +167,10 @@
   color: var(--kd-text-2);
 }
 .kdg-meta strong { color: var(--kd-text); }
+.kdg-commit-tools { flex-wrap: wrap; justify-content: space-between; align-items: baseline; row-gap: 5px; }
+.kdg-commit-tools > span { color: var(--kd-text-2); }
+.kdg-commit-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.kdg-commit-actions [role="status"] { flex-basis: 100%; contain: inline-size; overflow-wrap: anywhere; }
 .kdg-range { padding: 3px 8px; max-height: 35%; overflow: auto; overflow-wrap: anywhere; }
 .kdg-untracked { max-height: 120px; overflow: auto; margin-block: 4px; }
 .kdg-untracked bdi { display: block; white-space: pre; overflow: hidden; text-overflow: ellipsis; line-height: 24px; }

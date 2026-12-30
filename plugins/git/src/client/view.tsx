@@ -473,7 +473,8 @@ function Panel({ session, graph, git, preview, clipboard }: {
           {canPlan && current && <Button size="sm" variant="ghost" disabled={actions.busy}
             expanded={form?.target.type === "publish"}
             onClick={() => form?.target.type === "publish" ? closeForm() : openForm({ type: "publish" })}>Push</Button>}
-        <Button size="sm" variant="ghost" title="Refresh Git" disabled={!interactive || loading} onClick={session.refresh}>
+        <Button size="sm" variant="ghost" title="Refresh Git" className={loading ? "kdg-refreshing" : undefined}
+          disabled={!interactive || loading} onClick={session.refresh}>
           <RefreshIcon />
         </Button></div>}
       </header>

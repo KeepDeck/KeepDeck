@@ -56,6 +56,12 @@ function FileList({ git, scope, version, row: { oid, parents }, choice, parent, 
   const [cursor, setCursor] = useState<{ next: string; selection: string }>();
   const [files, setFiles] = useState<Files>({ rows: emptyRows(), loading: true });
   const pending = useRef<FileNavigation["source"] | null>(null);
+  const browseRef = useRef<HTMLButtonElement>(null);
+  const browsing = useRef(false);
+  useLayoutEffect(() => {
+    if (browsing.current && !browser && !navigation) browseRef.current?.focus({ preventScroll: true });
+    browsing.current = !!browser;
+  }, [browser, navigation]);
 
   useEffect(() => {
     let current = true;
@@ -126,13 +132,21 @@ function FileList({ git, scope, version, row: { oid, parents }, choice, parent, 
     }
   }
 
+  const base = choice?.kind === "mergeBase" && files.base
+    ? <span title={files.base}>Common base · {files.base.slice(0, 10)}</span>
+    : !choice && parents.length <= 1 && (parent
+      ? <span title={parent}>Parent · {parent.slice(0, 10)}</span> : <span>No visible parent</span>);
+  const browseFiles = !choice && browse;
+  const patch = !navigation && files.rows.length && !files.failure ? files.selection : undefined;
   return (
     <>
-      {choice?.kind === "mergeBase" && files.base && <div className="kdg-toolbar">
-        <span title={files.base}>Common base · {files.base.slice(0, 10)}</span>
+      {(base || browseFiles || patch) && <div className="kdg-toolbar kdg-commit-tools">
+        {base}
+        {(browseFiles || patch) && <div className="kdg-commit-actions">
+          {browseFiles && <Button ref={browseRef} size="sm" onClick={() => browseFiles(parent)}>Browse files</Button>}
+          {patch && <ExportPatch git={git} scope={scope} version={version} selection={patch} />}
+        </div>}
       </div>}
-      {!navigation && files.selection && !!files.rows.length && !files.failure &&
-        <ExportPatch git={git} scope={scope} version={version} selection={files.selection} />}
       {browse && file && <div className="kdg-toolbar">
         <Button size="sm" onClick={() => browse(parent, file)}>{file.before ? "Before deletion" : "Open file"}</Button>
       </div>}
@@ -170,25 +184,16 @@ export function CommitFiles(props: Props) {
   const { parents } = props.row;
   const [parent, setParent] = useState<string | null>(props.browser?.parent ?? parents[0] ?? null);
   const [attempt, setAttempt] = useState(0);
-  const browse = useRef<HTMLButtonElement>(null);
-  const browsing = useRef(false);
-  useLayoutEffect(() => {
-    if (browsing.current && !props.browser && !props.navigation) browse.current?.focus({ preventScroll: true });
-    browsing.current = !!props.browser;
-  }, [props.browser, props.navigation]);
   return (
     <>
-      {!props.choice && <div className="kdg-toolbar">
-        {parents.length > 1 ? (
-          <Dropdown ariaLabel="Compare with" size="sm" className="kdg-target" value={parent ?? ""}
-            options={parents.map((oid, i) => ({ value: oid, label: "Parent " + (i + 1) + " · " + oid.slice(0, 10) }))}
-            onChange={value => {
-              if (value === parent) return;
-              props.navigation?.close();
-              setParent(value);
-            }} />
-        ) : parent ? <span title={parent}>Parent · {parent.slice(0, 10)}</span> : <span>No visible parent</span>}
-        {props.browse && <Button ref={browse} size="sm" onClick={() => props.browse?.(parent)}>Browse files</Button>}
+      {!props.choice && parents.length > 1 && <div className="kdg-toolbar">
+        <Dropdown ariaLabel="Compare with" size="sm" className="kdg-target" value={parent ?? ""}
+          options={parents.map((oid, i) => ({ value: oid, label: "Parent " + (i + 1) + " · " + oid.slice(0, 10) }))}
+          onChange={value => {
+            if (value === parent) return;
+            props.navigation?.close();
+            setParent(value);
+          }} />
       </div>}
       <FileList {...props} key={parent + ":" + attempt} parent={parent} retry={() => {
         props.navigation?.close();

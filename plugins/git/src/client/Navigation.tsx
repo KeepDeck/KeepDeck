@@ -234,7 +234,6 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
               {row.current && <CheckIcon />}
               {row.group === "branches" && !row.current && <GitBranchIcon />}
               {"remote" in row.item && <small>Remote</small>}
-              {"standalone" in row.item && row.item.standalone && <small>Worktree</small>}
               <span className="kdg-nav-label">{row.label}</span>
               {row.detail && <span className="kdg-nav-detail">{row.detail}</span>}
             </button>

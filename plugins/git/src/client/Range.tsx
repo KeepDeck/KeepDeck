@@ -67,10 +67,11 @@ export function ExportPatch({ git, scope, version, selection }: {
       setPending(false);
     }
   }
-  return <div className="kdg-toolbar">
-    <button className="kd-btn kd-btn--sm" type="button" disabled={pending} data-git-export={selection}
+  const label = pending ? "Exporting…" : "Export patch…";
+  return <>
+    <Button size="sm" disabled={pending} data-git-export={selection} label={label}
       title="Save all files in this comparison to a new patch (up to 8 MiB)"
-      onClick={event => void save(event.nativeEvent)}>{pending ? "Exporting…" : "Export patch…"}</button>
+      onClick={event => void save(event.nativeEvent)}>{label}</Button>
     {message && <span role="status">{message}</span>}
-  </div>;
+  </>;
 }

@@ -1021,6 +1021,25 @@ it("stops after Fetch if the tracking ref no longer matches the observation", as
   expect(startPlan).toHaveBeenCalledOnce();
 });
 
+it("shows refresh activity only while the working tree is being read, including a failed read", async () => {
+  const { git, view, panel } = await client();
+  const refresh = () => present(host.querySelector<HTMLButtonElement>('[title="Refresh Git"]'), "refresh");
+  const reading = () => refresh().classList.contains("kdg-refreshing");
+  for (const result of [{ ok: true, value: snapshot([]) }, { ok: false, error: "unavailable" }] as const) {
+    let finish!: (value: GitResult<GitSnapshot>) => void;
+    vi.mocked(git.snapshot).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    await act(async () => refresh().click());
+    expect(refresh().disabled).toBe(true);
+    expect(reading()).toBe(true);
+    await act(async () => finish(result));
+    expect(reading()).toBe(false);
+    expect(refresh().disabled).toBe(false);
+  }
+  await act(async () => view.update({ ...panel, interactive: false }));
+  expect(refresh().disabled).toBe(true);
+  expect(reading()).toBe(false);
+});
+
 it("refreshes the push transport in place before inspecting a changed origin", async () => {
   const { remotes, planContact, cancelContact, inspectContact } = await client([], [origin]);
   await act(async () => fetchButton("Push").click());
@@ -1668,6 +1687,8 @@ it("joins directories by exact path and opens a separate worktree only through i
   ]);
   expect(worktrees).toHaveBeenCalledExactlyOnceWith("scope");
   expect(host.querySelectorAll(".kdg-nav-item")).toHaveLength(3);
+  expect(item("team").textContent).not.toContain("Worktree");
+  expect(item("team").querySelector(".kdg-nav-detail")?.textContent).toBe("topic");
   act(() => item("team").click());
   expect(host.querySelector("[data-git-open]")).toBeNull();
   key(item("team"), "Enter");
@@ -1804,6 +1825,7 @@ it("refreshes worktree locks after an external change even when the snapshot ver
   await act(async () => changed());
   expect(worktrees).toHaveBeenCalledTimes(2);
   expect(document.querySelector('[role="menuitem"]')).toBeNull();
+  expect(item("team").querySelector(".kdg-nav-detail")?.textContent).toBe("Locked · topic");
   const locked = menu("team");
   expect(locked("Move worktree").getAttribute("aria-disabled")).toBe("true");
   expect(locked("Unlock worktree")).toBeTruthy();
