@@ -58,7 +58,9 @@ interface Selection {
   waiting: boolean;
 }
 
-export function targetOf({ workspace }: VisibleView, teamId?: string) {
+export function targetOf(facts: ViewFacts, teamId?: string) {
+  if (facts.place === "hidden") return undefined;
+  const { workspace } = facts;
   const cwd = teamId === undefined ? workspace.cwd : workspace.teams.find((team) => team.id === teamId)?.cwd;
   return cwd ? JSON.stringify([workspace.id, workspace.instance, teamId, cwd]) : undefined;
 }
@@ -130,7 +132,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
 
   function start(facts: ViewFacts, teamId?: string, retryChange = true) {
     release();
-    const target = facts.place === "hidden" ? undefined : targetOf(facts, teamId);
+    const target = targetOf(facts, teamId);
     displayedCheckout = undefined;
     const selection = target ? { target, checkout: "", retryChange, reading: false, queued: false, waiting: false } : undefined;
     active = selection;
@@ -628,7 +630,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
           activity.operation(installation.checkout ?? selection.target, request.kind === "init" ? "initRepository" : "cloneRepository",
             reply.ok ? reply.value : "unknown");
         }
-        if (state.facts.place !== "hidden" && targetOf(state.facts, state.teamId) === selection.target) {
+        if (targetOf(state.facts, state.teamId) === selection.target) {
           if (installation.checkout && installation.checkout !== displayedCheckout) {
             publish({ setupStatus: undefined });
             return;

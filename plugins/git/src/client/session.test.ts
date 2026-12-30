@@ -58,6 +58,7 @@ it("blocks navigation during setup and keeps a late partial result with the orig
   await until(session, s => !!s.snapshot);
   reply.resolve(ok("partial"));
   await done;
+  expect(session.getSnapshot().setupStatus).toBeUndefined();
   expect(session.getSnapshot().recent).toEqual([]);
   session.select();
   await until(session, s => !!s.snapshot);
@@ -81,6 +82,8 @@ it("binds a setup reply received while hidden only to the first checkout opened 
   session.update({ place: "hidden" });
   reply.resolve(ok("partial"));
   await pending;
+  expect(session.getSnapshot().setupStatus).toBeUndefined();
+  expect(git.discover).toHaveBeenCalledOnce();
   session.update(panel);
   expect(session.getSnapshot().recent).toEqual([]);
   await until(session, s => !!s.snapshot);
