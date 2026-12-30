@@ -351,7 +351,7 @@ async fn a_launch_cancelled_at_the_boundary_never_starts() {
     assert_eq!(opened, Err(OpenError::NotStarted(NotStarted::Cancelled)));
     let mut states = rig.lifecycle().machine().state();
     let heard = tokio::time::timeout(Duration::from_secs(5), states.wait_for(|at| at.value.attempts.is_empty())).await;
-    assert!(heard.is_ok(), "the lifecycle machine heard it did not start");
+    assert!(matches!(heard, Ok(Ok(_))), "the lifecycle machine heard it did not start");
 }
 
 /// A helper can own the folder before the terminal exists: a Close is told
@@ -390,16 +390,20 @@ async fn a_launch_cancelled_while_its_client_is_prepared_is_waited_for() {
         tokio::time::timeout(Duration::from_secs(5), wait).await.expect(name);
     };
     let permit = rig.permit(1).await;
-    let (opened, ()) = tokio::join!(rig.open_as(permit, 1, spec, Arc::new(AnyScreen)), async {
-        written("waiting").await;
-        let attempt = *rig.lifecycle().machine().state().borrow().value.attempts.keys().next().expect("admitted");
-        assert_eq!(rig.sessions.boundary.cancel(&[attempt]), [attempt]);
-    });
+    let cancelled = async {
+        tokio::join!(rig.open_as(permit, 1, spec, Arc::new(AnyScreen)), async {
+            written("waiting").await;
+            let attempt = *rig.lifecycle().machine().state().borrow().value.attempts.keys().next().expect("admitted");
+            assert_eq!(rig.sessions.boundary.cancel(&[attempt]), [attempt]);
+        })
+    };
+    // Well before the service's own limit, whose failure reads the same.
+    let (opened, ()) = tokio::time::timeout(Duration::from_secs(5), cancelled).await.expect("the cancel ends the wait");
     assert_eq!(opened, Err(OpenError::NotStarted(NotStarted::Cancelled)));
     written("stopped").await;
     let mut states = rig.lifecycle().machine().state();
     let heard = tokio::time::timeout(Duration::from_secs(5), states.wait_for(|at| at.value.attempts.is_empty())).await;
-    assert!(heard.is_ok(), "the lifecycle machine heard it did not start");
+    assert!(matches!(heard, Ok(Ok(_))), "the lifecycle machine heard it did not start");
 }
 
 #[tokio::test(flavor = "multi_thread")]
