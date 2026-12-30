@@ -103,7 +103,11 @@ export function PdfView({ document }: { document: FsPreview }) {
   }, [document, page, attempt, pixels]);
 
   function jump(next: number) {
-    if (pages && next >= 1 && next <= pages && page !== next) setView({ page: next, pages });
+    if (!pages || next < 1 || next > pages || page === next) return;
+    // A page turn removes the failed page's Retry button.
+    const region = box.current;
+    if (region?.contains(region.ownerDocument.activeElement)) region.focus({ preventScroll: true });
+    setView({ page: next, pages });
   }
   return <section className="files__image" aria-label="PDF preview">
     {pages && <div className="files__zoom">

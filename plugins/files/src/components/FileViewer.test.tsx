@@ -349,6 +349,30 @@ describe("FileViewer", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it("keeps Escape in the PDF preview after leaving a failed page from Retry", async () => {
+    const path = "/repo/book.pdf";
+    const file = { ...fsFile(path, ""), isBinary: true, text: null };
+    const first = { kind: "pdf" as const, src: "data:image/png;base64,AAAA", width: 400, height: 600, page: 1, pages: 2 };
+    const render = vi.fn<FsPreview["render"]>()
+      .mockResolvedValueOnce(first)
+      .mockRejectedValueOnce("busy")
+      .mockResolvedValueOnce(first);
+    const { onClose } = await show(path, async () => ({ file, kind: "pdf", render }));
+    await press("Next page");
+    const retry = present(host.querySelector<HTMLButtonElement>('[role="alert"] button'), "Retry");
+    retry.focus();
+    const key = async (key: string) => act(async () => {
+      document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    });
+    await key("ArrowRight");
+    expect(document.activeElement).toBe(retry);
+    await key("ArrowLeft");
+    expect(host.querySelector("img")?.alt).toBe("Page 1 of 2");
+    expect(document.activeElement).toBe(host.querySelector('[aria-label="PDF page"]'));
+    await key("Escape");
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it.each(["locked", "invalid"])("keeps a %s PDF outside the page renderer on failure", async failure => {
     const path = "/repo/book.pdf";
     const file = { ...fsFile(path, ""), isBinary: true, text: null };
