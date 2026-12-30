@@ -209,8 +209,8 @@ fn combined_search_pages_each_hit_once_across_complete_fields() {
     let long = "x".repeat(1500) + "NEEDLE";
     let author = commit(&root, &long, "a@example.invalid", "author only");
     let email = commit(&author, "B", "needle@example.invalid", "email only");
-    // The four-byte Deseret letter straddles the 32 KiB search window.
-    let body = "x".repeat(1024 * 1024 - 2) + "𐐀Ж界";
+    // Split the four-byte Deseret letter across the first window boundary.
+    let body = "x".repeat(32 * 1024 - 2) + "𐐀Ж界" + &"y".repeat(1024 * 1024);
     let large = commit(&email, "C", "c@example.invalid", &body);
     let tip = commit(&large, "needle", "NEEDLE@example.invalid", "Needle");
     let rows = matches_at(dir, &tip, Filter::Text("needle".into()));
