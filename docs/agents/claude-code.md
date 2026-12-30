@@ -42,6 +42,12 @@ Nothing is written to `~/.claude`.
 - `--dangerously-skip-permissions` for permission-skipping panes; the plan
   says it starts in YOLO (`yoloSwitch`, plugin API 77).
 - `CLAUDE_CODE_DISABLE_ARTIFACT`, from a plugin setting, passed in env.
+- `--model <id>` and `--effort <level>` for a new conversation with a chosen
+  model. With an effort the inline settings also carry
+  `env: {"CLAUDE_CODE_EFFORT_LEVEL": ""}`: that variable in the user's own
+  settings outranks `--effort`, and emptied it does not (verified on
+  2.1.358). It is never set to the level, which would lock `/effort` for
+  the session. A resumed or forked conversation gets neither flag.
 
 The pane's YOLO badge follows the mode claude itself reports: every
 main-agent hook but `SessionStart` carries `permission_mode`, the EFFECTIVE
@@ -52,6 +58,34 @@ the launch.
 
 `stageLaunch` in `src/index.ts` is what every launch carries, through the
 shared `launchPlans`.
+
+## Models
+
+`src/models.ts` reads the list that Claude's own `/model` shows, from a
+short print-mode run in the pane's folder. Checked on 2.1.358 with a fresh
+`HOME`, a made-up API key and no network, where it took 18 s:
+
+```
+claude -p --input-format stream-json --output-format stream-json --verbose
+  --settings '{"disableAllHooks":true}' --strict-mcp-config --no-session-persistence
+```
+
+- Stdin is two `control_request` lines, `initialize` and `list_models`. Both
+  answers carry `models`; `list_models` counts, and `initialize` stands in
+  where that one fails. No turn is made and no login is needed.
+- `disableAllHooks` keeps the user's hooks from running.
+- `--strict-mcp-config` keeps the MCP servers of the user, the project and
+  the installed plugins from starting. Without these two switches a user's
+  `SessionStart` hook, a user's server and a plugin's server all started;
+  with them none did.
+- `ENABLE_CLAUDEAI_MCP_SERVERS=false`, in env, is for the connectors of the
+  user's claude.ai account (not checked: that needs a login).
+- `--no-session-persistence` keeps the run out of the session store.
+- A row has no field for its version: it is read from the description
+  ("Opus 5.6 · For complex work…"), and left out when that has another form.
+
+While it runs, `claude agents --json` lists it as an `interactive` session
+with an id of its own.
 
 ## Team roles
 
