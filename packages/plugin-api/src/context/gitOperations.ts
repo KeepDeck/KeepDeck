@@ -895,7 +895,10 @@ export interface GitOperations {
   cancelContact(scope: string, token: string): Promise<void>;
   /** Read local targets at snapshot.version. Supersedes only earlier sync options. */
   syncOptions(scope: string, version: string, preferences: GitSyncPreferences): Promise<GitResult<GitSyncOptions>>;
-  /** Consume a matching data-git-sync button click once. Never replay a lost response. */
+  /** Use the original click on a button carrying data-git-sync (intentId)
+   * and data-git-sync-kind (fetch, pull, push or fetchAll). Set
+   * data-git-sync-access to the offered access for a single destination.
+   * Omit that attribute for fetchAll. Never replay a lost response. */
   startSync(scope: string, version: string, intentId: string, click: MouseEvent):
     Promise<GitResult<GitSyncResult> & { receiptId?: string }>;
   /** Withdraw the active intent. Its startSync result determines the outcome. */
