@@ -108,8 +108,56 @@ async function mount(panes: PaneSnapshot[] = []) {
   const rename = (next: PaneSnapshot[]) => act(async () => {
     instance.update({ ...panel, workspace: { ...panel.workspace, panes: next } });
   });
-  return { host, button, click, render, reopen, rename, writeText, switchWorkspace, git, conflict, applyConflict, saveResolution, changeIndex, commit, commitRequirements, typeDraft, pairs, update, refresh };
+  return { host, instance, panel, button, click, render, reopen, rename, writeText, switchWorkspace, git, conflict, applyConflict, saveResolution, changeIndex, commit, commitRequirements, typeDraft, pairs, update, refresh };
 }
+
+it("keeps the existing rows inert through discovery and the expanded navigation lists", async () => {
+  const { host, instance, panel, git, button, render, pairs } = await mount();
+  const unpin = pinListViewport("kdg-nav-list", 312, 240, 26);
+  const Observer = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class extends Observer {
+    override observe(target: Element) {
+      if (target.classList.contains("kdg-panel")) Object.defineProperty(target, "clientWidth", { value: 1200 });
+      super.observe(target);
+    }
+  };
+  try {
+    const teams = [{ id: "team", name: "Team", cwd: "/team" }];
+    git.worktrees = async () => ({ ok: true, value: [] });
+    git.remotes = async () => ({ ok: true, value: [{ name: "origin", url: null, push: null }] });
+    await act(async () => instance.update({ ...panel, workspace: { ...panel.workspace, teams } }));
+    await render(1);
+    const file = button("Unstaged, Modified, notes");
+    const remote = button("origin");
+    let discover!: () => void;
+    let finish!: () => void;
+    git.discover = () => new Promise(resolve => {
+      discover = () => resolve({ ok: true, value: { scope: "new", checkoutId: "team", head, linked: true, extent: "checkout" } });
+    });
+    git.remotes = () => new Promise(resolve => { finish = () => resolve({ ok: true, value: [] }); });
+    git.snapshot = async scope => ({ ok: true, value: {
+      scope, version: "next", head, changes: [], submodulesUnchecked: false,
+      repository: { graphVersion: "v", refs: [], upstream: null, ahead: null, behind: null, resolved: [], operation: { kind: "none" } },
+    } });
+    git.graph = async (scope, version) => ({ ok: true, value: { scope, version, rows: [], next: null } });
+    await act(async () => { button("Team").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+    expect(host.querySelectorAll(".kdg-switch")).toHaveLength(1);
+    expect(file.isConnected && file.closest("[inert]") !== null).toBe(true);
+    await act(async () => file.click());
+    expect(pairs).toHaveLength(0);
+    await act(async () => discover());
+    expect(host.querySelectorAll(".kdg-switch")).toHaveLength(1);
+    expect(remote.isConnected && remote.closest("[inert]") !== null).toBe(true);
+    expect(host.textContent).not.toContain("Reading remotes");
+    await act(async () => finish());
+    expect(host.querySelector(".kdg-switch")).toBeNull();
+    expect(button("Team").closest("[inert]")).toBeNull();
+    expect(remote.isConnected).toBe(false);
+  } finally {
+    globalThis.ResizeObserver = Observer;
+    unpin();
+  }
+});
 
 it("keeps the explicit mode and wrapping across files and a hidden panel", async () => {
   const { click, button, reopen } = await mount();
