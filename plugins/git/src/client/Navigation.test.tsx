@@ -542,6 +542,38 @@ it("replaces a late submodule list after a watcher change with the same parent v
   expect(host.querySelector(".kdg-submodules strong bdi")?.textContent).toBe("lib");
 });
 
+it.each([true, false])("rechecks the selected submodule on focus and keeps the download only for the same target (%s)", async same => {
+  const { git, cancelContact, inspectContact, startPlan, confirm } = await client();
+  const scope = "scope", version = "status", address = "https://example.test/lib", index = "a".repeat(40);
+  vi.mocked(git.snapshot).mockResolvedValue({ ok: true, value: { ...snapshot([]), submodulesUnchecked: true } });
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  const row = { path: "lib", index, head: index, state: { kind: "uninitialized" } as const };
+  vi.mocked(git.submodules).mockResolvedValueOnce({ ok: true, value: [row] })
+    .mockResolvedValue({ ok: true, value: [{ ...row, index: same ? index : "b".repeat(40) }] });
+  vi.mocked(git.planSubmodule).mockResolvedValue({ ok: true, value: {
+    scope, version, purpose: "submodule", direction: "fetch", name: row.path, address, access: "anonymous", token: "contact",
+  } });
+  let finish!: () => void;
+  inspectContact.mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({ ok: true, value: { kind: "submodule", scope, version, path: row.path,
+      current: null, address, index, token: "apply" } });
+  }));
+  await act(async () => fetchButton("Submodules").click());
+  await act(async () => fetchButton("Review initialization").click());
+  await act(async () => fetchButton("Download for review").click());
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(git.submodules).toHaveBeenCalledTimes(2);
+  if (same) {
+    expect(host.textContent).toContain("Downloading into temporary storage");
+    expect(cancelContact).not.toHaveBeenCalled();
+  } else expect(cancelContact).toHaveBeenCalledExactlyOnceWith(scope, "contact");
+  await act(async () => finish());
+  expect(confirm()?.dataset.gitPlan).toBe(same ? "apply" : undefined);
+  expect(git.planSubmodule).toHaveBeenCalledOnce();
+  expect(inspectContact).toHaveBeenCalledOnce();
+  expect(startPlan).not.toHaveBeenCalled();
+});
+
 it("reviews a clean index gitlink, requests contact once and confirms its checkout separately", async () => {
   const { git, startPlan, confirm } = await client();
   const index = "a".repeat(40);
@@ -1232,6 +1264,11 @@ it.each(["remote", "submodule"])("retries only the stop request for a pending %s
   expect(host.textContent).toContain("Approval withdrawn");
   expect(host.textContent).toContain("may still be running");
   expect(cancelContact).toHaveBeenCalledOnce();
+  if (kind === "submodule") {
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(git.planSubmodule).toHaveBeenCalledOnce();
+    expect(cancelContact).toHaveBeenCalledOnce();
+  }
   await act(async () => fetchButton("Retry stop request").click());
   const token = kind === "remote" ? "check-1" : "contact";
   expect(cancelContact.mock.calls).toEqual([["scope", token], ["scope", token]]);

@@ -21,7 +21,17 @@ function matches(plan: GitSubmodulePlan, request: GitSubmoduleSelection) {
   return plan.path === request.path && plan.index === request.index && plan.current === request.current;
 }
 
-export function SubmoduleForm({ git, snapshot, writable, busy, leaving, close, start }: {
+function selection(row: GitSubmodule): GitSubmoduleSelection | undefined {
+  const { path, index, state } = row;
+  if (typeof path !== "string" || index === null || state.kind === "unknown") return;
+  if (state.kind === "uninitialized") return { path, index, current: null, access: null };
+  if (!state.staged && !state.unstaged && !state.untracked && !state.conflicted && !state.nested && state.oid !== index) {
+    return { path, index, current: state.oid, access: null };
+  }
+}
+
+export function SubmoduleForm({ git, snapshot, navigationRevision, writable, busy, leaving, close, start }: {
+  navigationRevision: number;
   git: Pick<GitOperations, "submodules" | "planSubmodule" | "inspectContact" | "cancelContact">;
   snapshot: GitSnapshot;
   writable: boolean;
@@ -42,14 +52,23 @@ export function SubmoduleForm({ git, snapshot, writable, busy, leaving, close, s
   const cancel = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => { cancel.current?.focus({ preventScroll: true }); }, []);
   useLayoutEffect(() => {
-    if (leaving) return;
+    if (leaving || stopping) return;
     let current = true;
     setList(undefined);
     void git.submodules(scope, version).then(result => {
-      if (current) setList(result);
+      if (!current) return;
+      setList(result);
+      // A focus or watch refresh owns the list, not the one-shot download.
+      // Keep the selection object (including its access choice) while valid.
+      if (result.ok) select(previous => {
+        if (!previous) return;
+        const row = result.value.find(entry => entry.path === previous.path);
+        const next = row && selection(row);
+        return next && next.index === previous.index && next.current === previous.current ? previous : undefined;
+      });
     }, () => { if (current) setList({ ok: false, error: "unavailable" }); });
     return () => { current = false; };
-  }, [scope, version, revision, git, leaving]);
+  }, [scope, version, navigationRevision, revision, git, leaving, stopping]);
 
   useLayoutEffect(() => {
     show(undefined);
@@ -82,7 +101,7 @@ export function SubmoduleForm({ git, snapshot, writable, busy, leaving, close, s
     };
   }, [scope, version, selected, git, leaving, writable, stopping]);
 
-  const disabled = busy || leaving || loading;
+  const disabled = busy || leaving || loading || (!!selected && !list?.ok);
   function download(contact: GitContact, click: MouseEvent) {
     if (!selected || disabled || active.current !== contact) return;
     setLoading(true);
@@ -115,8 +134,7 @@ export function SubmoduleForm({ git, snapshot, writable, busy, leaving, close, s
         : list.value.map(row => {
           const { path, state, index } = row;
           const child = state.kind === "checkout" ? state : undefined;
-          const update = child && !child.staged && !child.unstaged && !child.untracked &&
-            !child.conflicted && !child.nested && child.oid !== index;
+          const target = selection(row);
           return <div key={JSON.stringify(path)} className="kdg-plan-source kd-selectable">
             <strong><bdi>{gitName(path)}</bdi></strong>
             <span>{status(row)}</span>
@@ -125,14 +143,18 @@ export function SubmoduleForm({ git, snapshot, writable, busy, leaving, close, s
               : <code>Index {index}</code>}
             <code>Checkout {child?.oid ?? "—"}</code>
             {child && child.oid === index && <small>No update needed. HEAD stays as it is.</small>}
-            {writable && index !== null && typeof path === "string" && (state.kind === "uninitialized" || update) &&
-              <Button size="sm" disabled={disabled} onClick={() => select({ path, index, current: child?.oid ?? null, access: null })}>
+            {writable && target &&
+              <Button size="sm" disabled={disabled} onClick={() => select(target)}>
                 {child ? "Review update" : "Review initialization"}
               </Button>}
           </div>;
         })}
     </> : <>
       <strong><bdi>{gitName(selected.path)}</bdi></strong>
+      {!list ? <p role="status">Rechecking submodule…</p> : !list.ok && <>
+        <p role="alert">{reasons[list.error]}</p>
+        <Button size="sm" disabled={busy || leaving} onClick={() => reload(revision + 1)}>Reload list</Button>
+      </>}
       {selected.current ? <><code>Current {selected.current}</code>
         <p>After the update, HEAD will be detached. Branches keep their current commits.</p></>
         : <p>Initialization downloads the module, registers its URL in the parent config and stores its history under the parent Git directory.</p>}
