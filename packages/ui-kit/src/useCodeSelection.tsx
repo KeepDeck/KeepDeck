@@ -5,6 +5,10 @@ import { noAutoCorrect } from "./inputProps";
 import { LINE_HEIGHT } from "./useCodeLayout";
 import { codeCell, firstVisible, hitCaret, paintCaret, vertical, type Caret } from "./visualCaret";
 
+// A held key can repeat indefinitely before a virtual row mounts. Keep
+// the first few gestures and bound synchronous layout work on remount.
+const MAX_QUEUED_MOVES = 4;
+
 type Side = SourceSelection["side"];
 type ViewSelection = SourceSelection & Caret & {
   extend?: boolean;
@@ -208,9 +212,12 @@ export function useCodeSelection({ scrollRef, controlsRef, after, before, reveal
         if (steps && !command && selection?.pending) {
           event.preventDefault();
           const step = { steps, extend: event.shiftKey };
-          setRange(current => current?.pending
-            ? { ...current, queued: [...(current.queued ?? []), step] }
-            : current);
+          setRange(current => {
+            if (!current?.pending) return current;
+            const queued = current.queued ?? [];
+            if (queued.length >= MAX_QUEUED_MOVES) return current;
+            return { ...current, queued: [...queued, step] };
+          });
           return;
         }
         const next = steps && !command

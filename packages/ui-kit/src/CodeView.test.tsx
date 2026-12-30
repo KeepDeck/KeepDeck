@@ -234,6 +234,26 @@ describe("CodeView", () => {
     }
   });
 
+  it("bounds held Shift+Down while waiting for the retired origin", async () => {
+    const line = "abcd".repeat(100);
+    await show(line + "\n" + "next\n".repeat(500), true);
+    const rects = glyphRects((_, col) => new DOMRect(col % 4 * 10, Math.floor(col / 4) * 20, 10, 20));
+    try {
+      key("ArrowRight");
+      scroll(6000);
+      key("ArrowDown");
+      for (let i = 0; i < 64; i++) key("ArrowDown", { shiftKey: true, repeat: i > 0 });
+      expect(panel.querySelector('[data-line="0"]')).toBeNull();
+      rects.mockClear();
+      scroll(panel.scrollTop);
+      // One plain movement establishes the anchor, then four queued extensions.
+      expect(copy()).toBe(line.slice(5, 21));
+      expect(rects.mock.calls.length).toBeLessThan(100);
+    } finally {
+      rects.mockRestore();
+    }
+  });
+
   it("measures a retired long origin before taking a visual page step", async () => {
     const line = "abcd".repeat(4096);
     await show(line + "\n" + "next\n".repeat(500), true);
