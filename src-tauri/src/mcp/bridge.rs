@@ -210,6 +210,14 @@ fn error_reply(request_line: &str, code: i64, message: &str) -> String {
     error_line(request_line, serde_json::json!({ "code": code, "message": message }))
 }
 
+/// Reserved routes never reach Request::begin. Apply its id check before
+/// resolving a native call or requesting a decision from the page.
+fn native_id(line: &str, message: &serde_json::Value) -> Result<serde_json::Value, Reply> {
+    let id = message.get("id").ok_or(Reply::Nothing)?;
+    echoable_id(id.clone())
+        .ok_or_else(|| Reply::Line(request_failure(line, RequestError::InvalidRequest)))
+}
+
 fn request_failure(line: &str, error: RequestError) -> String {
     match error {
         RequestError::Parse => error_reply(line, -32700, "Invalid JSON"),

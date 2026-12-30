@@ -88,11 +88,11 @@ impl McpBridge {
         let params = &message["params"];
         let name = params["name"].as_str()?;
         let resolve = self.native.routes.get(name)?;
-        if message.get("id").is_none() {
-            return Some(Reply::Nothing);
-        }
+        let rpc_id = match native_id(&frame.line, &message) {
+            Ok(id) => id,
+            Err(reply) => return Some(reply),
+        };
         let run = || {
-            let rpc_id = echoable_id(message["id"].clone())?;
             if message["jsonrpc"] != "2.0" {
                 return None;
             }
@@ -230,37 +230,39 @@ mod tests {
     #[test]
     fn before_connection_no_fallback_to_the_page_even_for_an_invalid_frame() {
         let bridge = McpBridge::default();
-        for id in [
-            Value::Null,
-            json!(false),
-            json!([]),
-            json!(1.5),
-            json!("valid"),
+        for (id, expected, code) in [
+            (Value::Null, Value::Null, -32600),
+            (json!(false), Value::Null, -32600),
+            (json!([]), Value::Null, -32600),
+            (json!(1.5), Value::Null, -32600),
+            (json!(9007199254740992_u64), Value::Null, -32600),
+            (json!("valid"), json!("valid"), CALLER_REFUSED),
         ] {
             let msg = json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"keepdeck_git_changes"}});
             let mut r = frame(&msg.to_string());
-            assert!(matches!(
-                bridge.native_reply(
-                    &mut r,
-                    Instant::now() + REPLY_TIMEOUT,
-                    Arc::default(),
-                    None,
-                    |_| panic!()
-                ),
-                Some(Reply::Line(_))
-            ));
-            let mut r =
-                frame(r#"{"method":"tools/call","params":{"name":"keepdeck_git_changes"}}"#);
-            assert!(matches!(
-                bridge.native_reply(
-                    &mut r,
-                    Instant::now() + REPLY_TIMEOUT,
-                    Arc::default(),
-                    None,
-                    |_| panic!()
-                ),
-                Some(Reply::Nothing)
-            ));
+            let Some(Reply::Line(line)) = bridge.native_reply(
+                &mut r,
+                Instant::now() + REPLY_TIMEOUT,
+                Arc::default(),
+                None,
+                |_| panic!("unexpected challenge"),
+            ) else {
+                panic!("reserved request fell through");
+            };
+            let answer: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(answer.get("id"), Some(&expected));
+            assert_eq!(answer["error"]["code"], code);
         }
+        let mut r = frame(r#"{"method":"tools/call","params":{"name":"keepdeck_git_changes"}}"#);
+        assert!(matches!(
+            bridge.native_reply(
+                &mut r,
+                Instant::now() + REPLY_TIMEOUT,
+                Arc::default(),
+                None,
+                |_| panic!("unexpected challenge"),
+            ),
+            Some(Reply::Nothing)
+        ));
     }
 }

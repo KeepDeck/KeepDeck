@@ -29,14 +29,14 @@ impl McpBridge {
             "deck/builtin_call" => "tools/call",
             _ => return None,
         };
-        if msg.get("id").is_none() {
-            return Some(Reply::Nothing);
-        }
+        let id = match native_id(&frame.line, &msg) {
+            Ok(id) => id,
+            Err(reply) => return Some(reply),
+        };
         let prepare = || {
             if frame.via_service || msg["jsonrpc"] != "2.0" {
                 return None;
             }
-            let id = echoable_id(msg["id"].clone())?;
             let terminal = frame.session?;
             let leader = sessions.table.get(terminal)?.pid()?;
             let mut params = msg["params"].as_object()?.clone();
