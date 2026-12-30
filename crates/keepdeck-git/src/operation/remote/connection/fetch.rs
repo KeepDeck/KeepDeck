@@ -193,6 +193,11 @@ fn check_spelling(checkout: &Checkout, changes: &[Change]) -> Result<(), Error> 
             return Err(Unsupported);
         }
     }
+    let common = keepdeck_fs::beneath::open_dir(&checkout.layout().common).map_err(|_| Changed)?;
+    let names = changes.iter().filter(|row| row.new.is_some()).map(|row| row.reference.as_str());
+    if !branch::exact_parent_set(&common, names) {
+        return Err(Unsupported);
+    }
     Ok(())
 }
 

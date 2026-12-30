@@ -142,31 +142,65 @@ pub(super) fn conflicts(existing: &[u8], name: &[u8]) -> bool {
 // Check the actual spelling of each existing directory, including those
 // Git created while preparing its locks.
 pub(super) fn exact_parents(common: &std::fs::File, full: &str) -> bool {
+    exact_parent_set(common, [full])
+}
+
+// Each existing parent is listed once even when many tracking refs share
+// it. Only keep spellings requested by the batch, never the whole listing.
+pub(super) fn exact_parent_set<'a>(
+    common: &std::fs::File,
+    names: impl IntoIterator<Item = &'a str>,
+) -> bool {
     use keepdeck_fs::beneath::open_beneath;
-    let Ok(mut dir) = common.try_clone() else { return false };
-    let mut parts = full.split('/').peekable();
-    while let Some(part) = parts.next() {
-        if parts.peek().is_none() {
-            break;
-        }
-        let Ok(entries) = rustix::fs::Dir::read_from(&dir) else { return false };
-        let mut found = false;
-        for (i, entry) in entries.enumerate() {
-            if i >= crate::status::MAX_ENTRIES {
+    use std::collections::BTreeMap;
+    use std::io::ErrorKind;
+    use std::rc::Rc;
+    let Ok(root) = common.try_clone() else { return false };
+    let mut pending = vec![(Rc::new(root), "", names.into_iter().collect::<Vec<_>>())];
+    let mut remaining = crate::status::MAX_ENTRIES;
+    while let Some((parent, name, paths)) = pending.pop() {
+        let dir = if name.is_empty() {
+            parent
+        } else {
+            let Ok(child) = open_beneath(&parent, Path::new(name)) else { return false };
+            Rc::new(child)
+        };
+        let mut children = BTreeMap::new();
+        for path in paths {
+            let Some((part, tail)) = path.split_once('/') else { continue };
+            let (expected, _, group) = children.entry(folded(part)).or_insert((part, false, Vec::new()));
+            if *expected != part {
                 return false;
             }
+            group.push(tail);
+        }
+        if children.is_empty() {
+            continue;
+        }
+        let Ok(entries) = rustix::fs::Dir::read_from(&*dir) else { return false };
+        for entry in entries {
+            if remaining == 0 {
+                return false;
+            }
+            remaining -= 1;
             let Ok(entry) = entry else { return false };
-            let name = entry.file_name().to_bytes();
-            if name == part.as_bytes() {
-                found = true;
-            } else if conflicts(name, part.as_bytes()) {
-                return false;
+            let Ok(name) = std::str::from_utf8(entry.file_name().to_bytes()) else { continue };
+            if let Some((expected, found, _)) = children.get_mut(&folded(name)) {
+                if name != *expected {
+                    return false;
+                }
+                *found = true;
             }
         }
-        match open_beneath(&dir, Path::new(part)) {
-            Ok(child) if found => dir = child,
-            Err(error) if !found && error.kind() == std::io::ErrorKind::NotFound => return true,
-            _ => return false,
+        for (part, found, group) in children.into_values() {
+            if found {
+                pending.push((Rc::clone(&dir), part, group));
+            } else if !matches!(
+                open_beneath(&dir, Path::new(part)),
+                Err(error) if error.kind() == ErrorKind::NotFound
+            ) {
+                return false;
+            }
         }
     }
     true

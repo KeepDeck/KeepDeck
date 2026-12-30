@@ -66,6 +66,24 @@ fn publish_the_reviewed_pack_offline_and_prune_only_the_selected_packed_ref() {
 }
 
 #[test]
+fn fetch_rejects_an_empty_tracking_directory_alias_after_preview() {
+    let local = tempfile::tempdir().unwrap();
+    let dir = local.path();
+    let (checkout, old) = init(dir, "--object-format=sha1");
+    let remote = tempfile::tempdir().unwrap();
+    let tip = server(remote.path(), "--object-format=sha1");
+    git(remote.path(), &["update-ref", "refs/heads/feature/api", &tip], b"");
+    let plan = fetch(&checkout, remote.path(), false).unwrap();
+    let alias = dir.join(".git/refs/remotes/origin/Feature");
+    fs::create_dir(&alias).unwrap();
+    assert_eq!(plan.publish(&checkout), Err(Unsupported));
+    assert_eq!(fetch(&checkout, remote.path(), false).err(), Some(Unsupported));
+    assert!(alias.read_dir().unwrap().next().is_none());
+    assert_eq!(git(dir, &["rev-parse", MAIN], b""), old);
+    assert_eq!(git(dir, &["for-each-ref", "refs/remotes/origin/feature/api"], b""), "");
+}
+
+#[test]
 fn replacing_a_direct_ref_with_a_same_oid_alias_aborts_the_whole_prepared_batch() {
     let local = tempfile::tempdir().unwrap();
     let dir = local.path();
