@@ -7,6 +7,7 @@ import { readKimiLimits, type LimitsPorts } from "./limits";
 import { kimiPluginsDirectory } from "./home";
 import { KIMI_LIBRARY_ENV, kimiMcpEnv, kimiMcpWait } from "./mcp";
 import { createKimiModelTable } from "./models";
+import { kimiModelList, type ModelListPorts } from "./modelList";
 import { prepareSession, type PreparePorts } from "./prepare";
 import { kimiSkillsArgs } from "./skills";
 import {
@@ -123,6 +124,7 @@ export function setupNotification(state: SetupState): {
 export type KimiPorts = HistoryPorts &
   ForkPorts &
   LimitsPorts &
+  ModelListPorts &
   PreparePorts & {
     agents: PluginAgents;
     resources: PluginResources;
@@ -176,6 +178,7 @@ export async function registerKimi(ctx: KimiPorts): Promise<void> {
       }),
       // A plan that threw still launches kimi: in YOLO, when it was asked.
       "bare.plan": yoloFloor(YOLO_SWITCH),
+      "models.list": kimiModelList(ctx),
     },
   });
 
