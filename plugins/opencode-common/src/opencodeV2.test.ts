@@ -1113,6 +1113,24 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       return ctx;
     };
 
+    /** The TUI half — its own process, on real time: shows what it is asked
+     * to while on the home screen. */
+    const obedientTui = () => {
+      let tuiShowed!: () => void;
+      const showed = new Promise<void>((resolve) => (tuiShowed = resolve));
+      const timer = realSetInterval(() => {
+        try {
+          const request = JSON.parse(readFileSync(join(dir, "show.json"), "utf8"));
+          rmSync(join(dir, "show.json"));
+          screen({ route: "session", sessionID: request.sessionID });
+          tuiShowed();
+        } catch {
+          // Nothing asked yet.
+        }
+      }, 20);
+      return { showed, stop: () => realClearInterval(timer) };
+    };
+
     it("moves the pane to the session the user opens — the binding first, and stops nothing", async () => {
       const { bus, interrupted } = await onA();
       await show({ route: "session", sessionID: "ses_b" });
@@ -1311,30 +1329,17 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       const { created, prompts, synthetics } = await onA();
       await show({ route: "home" });
       await until(() => posted().includes("session.unbound"));
-      // The TUI half — its own process, on real time: shows what it is asked
-      // to while on the home screen.
-      let tuiShowed!: () => void;
-      const showed = new Promise<void>((resolve) => (tuiShowed = resolve));
-      const tui = realSetInterval(() => {
-        try {
-          const request = JSON.parse(readFileSync(join(dir, "show.json"), "utf8"));
-          rmSync(join(dir, "show.json"));
-          screen({ route: "session", sessionID: request.sessionID });
-          tuiShowed();
-        } catch {
-          // Nothing asked yet.
-        }
-      }, 20);
+      const tui = obedientTui();
       try {
         pending.push({ v: 1, context: "brief", prompt: "after /new" });
         ring();
         // The courier waits on its own clock for the session to come on
         // screen: once the TUI showed it, a heartbeat's time sees it there.
-        await showed;
+        await tui.showed;
         await advance(HEARTBEAT_MS);
         await until(() => prompts.length > 0);
       } finally {
-        realClearInterval(tui);
+        tui.stop();
       }
       expect(created).toEqual([{ agent: "build", model: { providerID: "fixture", id: "probe" } }]);
       // Into the session made for it: the brief as context, the words as a turn.
@@ -1345,6 +1350,105 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       expect(order.indexOf("session.bound")).toBeGreaterThanOrEqual(0);
       const askAt = deck.envelopes.findIndex((e) => e?.payload?.event?.type === "mail.ask");
       expect(askAt).toBeGreaterThan(order.indexOf("session.bound"));
+    });
+
+    describe("after the user's own /new (new-session.js)", () => {
+      const model = { providerID: "fixture", id: "probe", variant: "high" };
+      type Began = (left: { sessionID: string; model: typeof model; kept: () => boolean }) => void;
+
+      /** The pane on `ses_a` with the reporter and the courier in the
+       * terminal's own process, where the command is heard. */
+      const onAInTui = async () => {
+        const { isV2Context, startReporting } = await import("../resources/keepdeck-plugin/opencode-v2.js");
+        const { follower } = await import("../resources/keepdeck-plugin/follower.js");
+        const { readBridge } = await import("../resources/keepdeck-plugin/keepdeck-bridge.js");
+        const ctx = createContext();
+        const host: unknown = ctx.context;
+        if (!isV2Context(host)) throw new Error("the stand-in is no 2.x host");
+        const components = (await startReporting(host, present(readBridge(), "the bridge"))) as Partial<
+          Record<"onEvent" | "stop", (event?: unknown) => void> & { began: Began }
+        >[];
+        cleanups.push(follower().start(dir, process.ppid), () => components.forEach((each) => each?.stop?.()));
+        void (async () => {
+          for await (const event of ctx.bus.subscribe()) components.forEach((each) => each?.onEvent?.(event));
+        })();
+        ctx.bus.push("session.created", { sessionID: "ses_a" });
+        await show({ route: "session", sessionID: "ses_a" });
+        await reported();
+        deck.envelopes.length = 0;
+        asked.length = 0;
+        const began = present(components.find((each) => each?.began)?.began, "the courier's began");
+        return { ...ctx, runNew: (kept = false, sessionID = "ses_a") => began({ sessionID, model, kept: () => kept }) };
+      };
+      const goHome = async () => {
+        await show({ route: "home" });
+        await until(() => posted().includes("session.unbound"));
+        await reported();
+      };
+
+      it("opens the next conversation on the pair it left, with no prompt sent", async () => {
+        const { runNew, created, prompts } = await onAInTui();
+        const tui = obedientTui();
+        try {
+          runNew();
+          await goHome();
+          await tui.showed;
+          await advance(HEARTBEAT_MS);
+          await until(() => asks() > 0);
+        } finally {
+          tui.stop();
+        }
+        await reported();
+        expect(created).toEqual([{ agent: "build", model }]);
+        expect(ofType(deck.envelopes, "session.bound").map(binding)).toEqual([{ sessionId: "ses_made1", source: "new" }]);
+        expect(prompts).toEqual([]);
+        // Once: the next way home is no `/new`.
+        deck.envelopes.length = 0;
+        await goHome();
+        expect(created).toHaveLength(1);
+      });
+
+      it("makes one session for the command and a ring together, and delivers the mail once", async () => {
+        const { runNew, created, prompts } = await onAInTui();
+        const tui = obedientTui();
+        try {
+          pending.push({ v: 1, prompt: "after /new" });
+          runNew();
+          await goHome();
+          ring();
+          await tui.showed;
+          await advance(HEARTBEAT_MS);
+          await until(() => prompts.length > 0);
+        } finally {
+          tui.stop();
+        }
+        await reported();
+        expect(created).toEqual([{ agent: "build", model }]);
+        expect(prompts).toEqual([{ sessionID: "ses_made1", text: "after /new" }]);
+      });
+
+      it.each([
+        ["the composer still has the pair", (runNew: (kept?: boolean, id?: string) => void) => runNew(true)],
+        ["it was run in another conversation", (runNew: (kept?: boolean, id?: string) => void) => runNew(false, "ses_z")],
+        ["there was none", () => {}],
+      ])("makes nothing when %s", async (_when, act) => {
+        const { runNew, created } = await onAInTui();
+        act(runNew);
+        await goHome();
+        await advance(HEARTBEAT_MS);
+        expect(created).toEqual([]);
+        expect(existsSync(join(dir, "show.json"))).toBe(false);
+      });
+
+      it("makes nothing once another conversation came on screen", async () => {
+        const { runNew, created } = await onAInTui();
+        runNew();
+        await show({ route: "session", sessionID: "ses_b" });
+        await until(() => posted().includes("session.bound"));
+        await goHome();
+        await advance(HEARTBEAT_MS);
+        expect(created).toEqual([]);
+      });
     });
 
     it("trusts only its parent's record — its own pid's is not the TUI's", async () => {

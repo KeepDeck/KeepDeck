@@ -32,7 +32,7 @@ const setup = (pane: ReturnType<typeof paneOf>, first: Screen) => {
   let screen = first;
   const log: string[] = [];
   const adapter = {
-    selectionOf: vi.fn(async (id: string) => ({ agent: `agent-of-${id}` })),
+    selectionOf: vi.fn(async (id: string): Promise<{ agent: string; model?: string }> => ({ agent: `agent-of-${id}` })),
     createSession: vi.fn(async (): Promise<string | null> => "ses_made"),
     show: vi.fn(async (id: string) => {
       log.push(`show ${id}`);
@@ -116,6 +116,22 @@ describe("collecting", () => {
 });
 
 describe("mail on the home screen after /new", () => {
+  it("goes on with what the user's own /new left, without a ring, and lays it over the left one's selection", async () => {
+    const pane = paneOf(undefined, "ses_a");
+    const on = setup(pane, { kind: "home" });
+    on.adapter.show.mockImplementation(async (id: string) => {
+      on.show({ kind: "session", sessionID: id });
+      pane.root = id;
+    });
+    const began = { model: "the pair" };
+    await on.policy.collect({ began });
+    expect(on.adapter.createSession).toHaveBeenCalledWith({ agent: "agent-of-ses_a", model: "the pair" });
+    // A ring that came with it finds the pane there: no second session.
+    await on.policy.collect({ rung: true });
+    expect(on.adapter.createSession).toHaveBeenCalledOnce();
+    expect(on.deliverToPane).toHaveBeenCalledOnce();
+  });
+
   it("makes a session, shows it, and asks only once it is on screen and bound — in the left one's selection", async () => {
     const pane = paneOf(undefined, "ses_a");
     const on = setup(pane, { kind: "home" });
