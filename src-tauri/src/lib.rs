@@ -712,6 +712,7 @@ fn compose<R: tauri::Runtime>(
             skills::skills_delete,
             skills::skills_rename,
             exec_once::exec_run_once,
+            exec_once::exec_read,
             skills::skills_stage,
             roles::roles_subscribe,
             roles::roles_session,

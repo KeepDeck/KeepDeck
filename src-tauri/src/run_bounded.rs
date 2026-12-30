@@ -26,11 +26,16 @@
 //! - The child is a helper ([`keepdeck_proc`]): its kill reaches what it
 //!   started, and the app's exit stops it — the deadline lives on a thread
 //!   that dies with the app.
+//! - Input goes the same way, from a file with no name: a pipe would block
+//!   the app on a program that does not read, where a file waits for nobody
+//!   and ends by itself.
 //! - The read-back is through the descriptor already held — with no name
 //!   there is no path to re-open, and a path resolved twice can resolve to
 //!   two different things (the rule the inbox follows).
 
-use std::process::Command;
+use std::fs::File;
+use std::io::{self, Read as _, Seek as _, Write as _};
+use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 /// What a bounded run came back with: whether the child exited 0 within the
@@ -70,19 +75,88 @@ pub(crate) fn run_bounded(
     timeout: Duration,
     max_bytes: u64,
 ) -> Result<BoundedOutput, RunFailure> {
-    let refused = |e: std::io::Error| RunFailure::Refused(e.to_string());
     let mut sink = tempfile::tempfile().map_err(refused)?;
     // One description, shared: see the module comment on `reopen` vs
     // `try_clone`.
     let out = sink.try_clone().map_err(refused)?;
     let err = sink.try_clone().map_err(refused)?;
-    let mut child = keepdeck_proc::spawn(
-        command
-            .stdin(std::process::Stdio::null())
-            .stdout(out)
-            .stderr(err),
-    )
-    .map_err(refused)?;
+    let status = run(command.stdin(Stdio::null()).stdout(out).stderr(err), timeout)?;
+    // The child has EXITED by here, so a failure reading back what it said
+    // is not a failure to run it — and reporting it as one would send a
+    // reader looking for a start that happened. The exit status is the
+    // answer either way; an unreadable sink costs the output, not the run.
+    let said = read_back(&mut sink, max_bytes).unwrap_or_default();
+    Ok(BoundedOutput {
+        success: status.success(),
+        said,
+    })
+}
+
+/// What a run read for its answer came back with.
+#[derive(Debug)]
+pub(crate) struct BoundedAnswer {
+    pub(crate) success: bool,
+    /// All it wrote to stdout, and nothing of its stderr.
+    pub(crate) stdout: Vec<u8>,
+}
+
+/// Why a run read for its answer has none.
+#[derive(Debug)]
+pub(crate) enum ReadFailure {
+    Run(RunFailure),
+    /// It printed more than may be read: a part of an answer is none.
+    TooMuch,
+    /// It ended, and what it printed could not be read back.
+    Unreadable,
+}
+
+/// Run `command` for what it prints: `input` is its whole stdin, or it has
+/// none, and its stdout comes back whole or not at all. Its stderr is
+/// dropped. Bounded as [`run_bounded`] is.
+pub(crate) fn read_bounded(
+    command: &mut Command,
+    input: Option<&[u8]>,
+    timeout: Duration,
+    max_bytes: u64,
+) -> Result<BoundedAnswer, ReadFailure> {
+    let unmade = |e| ReadFailure::Run(refused(e));
+    let stdin = input.map_or_else(|| Ok(Stdio::null()), |text| holding(text).map(Stdio::from));
+    let mut sink = tempfile::tempfile().map_err(unmade)?;
+    let out = sink.try_clone().map_err(unmade)?;
+    let command = command.stdin(stdin.map_err(unmade)?).stdout(out).stderr(Stdio::null());
+    let status = run(command, timeout).map_err(ReadFailure::Run)?;
+    let stdout = read_back(&mut sink, max_bytes + 1).map_err(|_| ReadFailure::Unreadable)?;
+    if stdout.len() as u64 > max_bytes {
+        return Err(ReadFailure::TooMuch);
+    }
+    Ok(BoundedAnswer {
+        success: status.success(),
+        stdout,
+    })
+}
+
+/// A file with no name that holds `text`, to be read from its start.
+fn holding(text: &[u8]) -> io::Result<File> {
+    let mut file = tempfile::tempfile()?;
+    file.write_all(text)?;
+    file.rewind()?;
+    Ok(file)
+}
+
+fn read_back(sink: &mut File, max_bytes: u64) -> io::Result<Vec<u8>> {
+    let mut said = Vec::new();
+    sink.rewind()?;
+    sink.take(max_bytes).read_to_end(&mut said)?;
+    Ok(said)
+}
+
+fn refused(e: io::Error) -> RunFailure {
+    RunFailure::Refused(e.to_string())
+}
+
+/// Start `command`, its streams already given, and wait up to `timeout`.
+fn run(command: &mut Command, timeout: Duration) -> Result<ExitStatus, RunFailure> {
+    let mut child = keepdeck_proc::spawn(command).map_err(refused)?;
     // Out of time, or the wait itself failed — which says nothing about the
     // child, so it may well still be running. One exit, so the kill cannot
     // be right on one path and missing on the other: that is exactly how a
@@ -92,19 +166,7 @@ pub(crate) fn run_bounded(
         let _ = child.wait();
         return Err(RunFailure::TimedOut);
     };
-    use std::io::{Read as _, Seek as _};
-    // The child has EXITED by here, so a failure reading back what it said
-    // is not a failure to run it — and reporting it as one would send a
-    // reader looking for a start that happened. The exit status is the
-    // answer either way; an unreadable sink costs the output, not the run.
-    let mut said = Vec::new();
-    let _ = sink
-        .rewind()
-        .and_then(|()| (&sink).take(max_bytes).read_to_end(&mut said));
-    Ok(BoundedOutput {
-        success: status.success(),
-        said,
-    })
+    Ok(status)
 }
 
 #[cfg(test)]
@@ -190,6 +252,29 @@ mod tests {
         let output = run_bounded(&mut command, Duration::from_secs(5), 1024)
             .expect("output under the deadline");
         assert_eq!(output.said.len(), 1024);
+    }
+
+    /// Megabytes each way: a pipe would have blocked one side for good.
+    #[test]
+    fn a_program_gets_its_whole_input_and_its_stdout_comes_back_apart() {
+        let input = vec![b'x'; 1024 * 1024];
+        let read = |script: &str, input: Option<&[u8]>| {
+            read_bounded(&mut sh(script), input, Duration::from_secs(5), 1024 * 1024).expect("a timely sh answers")
+        };
+        let answer = read("echo noise >&2; cat; exit 3", Some(&input));
+        assert!(!answer.success);
+        assert!(answer.stdout == input, "{} bytes came back", answer.stdout.len());
+        assert_eq!(read("cat; echo end", None).stdout, b"end\n", "no input ends at once");
+    }
+
+    #[test]
+    fn an_answer_over_the_limit_is_none_and_not_a_part_of_it() {
+        let read = |bytes: u32| {
+            let mut command = sh(&format!("head -c {bytes} /dev/zero"));
+            read_bounded(&mut command, None, Duration::from_secs(5), 1024)
+        };
+        assert_eq!(read(1024).expect("just the limit").stdout.len(), 1024);
+        assert!(matches!(read(1025), Err(ReadFailure::TooMuch)));
     }
 
     #[test]

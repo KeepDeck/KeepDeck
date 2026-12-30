@@ -26,7 +26,8 @@ use super::catalog::Catalog;
 const GOOD_FOR: i64 = 5 * 60_000;
 
 /// Longer than any read may take by its own bounds: 10 s for a plugin's
-/// request, about 21 s for one that must start its helper first.
+/// request, about 21 s for one that must start its helper first, 40 s for a
+/// run of the CLI that is read.
 const DEADLINE: Duration = Duration::from_secs(45);
 
 /// The places held at once.

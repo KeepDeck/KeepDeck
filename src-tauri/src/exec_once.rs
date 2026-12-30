@@ -1,4 +1,5 @@
-//! One run per key at a time, for work a plugin asks the host to perform.
+//! One run per key at a time, for work a plugin asks the host to perform;
+//! and a run read for what it prints ([`exec_read`]), which has no key.
 //!
 //! A plugin knows what its CLI needs and when; it cannot spawn a process,
 //! so it hands the work over and the host performs it. This module is the
@@ -21,11 +22,13 @@
 //! learn how it went. Nothing here has to know what "needed" means.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 use std::time::Duration;
 
 use crate::keyed_locks::{KeyedLocks, PoisonPolicy};
+use crate::run_bounded::{read_bounded, BoundedAnswer, ReadFailure, RunFailure};
 
 /// How one request resolved. `joined` is not a failure and not a refusal:
 /// another caller's run covered this one, and `ok` reports how THAT run
@@ -115,7 +118,7 @@ impl OnceRunner {
     pub fn run(
         &self,
         key: &str,
-        program: &std::path::Path,
+        program: &Path,
         args: &[String],
         env: &[(String, String)],
         budget: Duration,
@@ -128,20 +131,16 @@ impl OnceRunner {
         if let Some(last) = self.seen(key).filter(|last| last.count > before) {
             return OnceOutcome { ran: false, ok: last.ok, said: last.said };
         }
-        let mut command = Command::new(program);
-        command.args(args).env("PATH", keepdeck_env::augmented_path());
-        for (name, value) in env {
-            command.env(name, value);
-        }
+        let mut command = child(program, args, env);
         let (ok, said) = match crate::run_bounded::run_bounded(&mut command, budget, 16 * 1024) {
             // Told apart on purpose: a refusal is instant and names a bad
             // request, while a timeout means it ran and would not stop.
             // Reporting the first as the second sends a reader hunting a
             // hang that never happened.
-            Err(crate::run_bounded::RunFailure::Refused(why)) => {
+            Err(RunFailure::Refused(why)) => {
                 (false, format!("could not start: {why}"))
             }
-            Err(crate::run_bounded::RunFailure::TimedOut) => (
+            Err(RunFailure::TimedOut) => (
                 false,
                 format!("did not finish within {}s and was killed", budget.as_secs()),
             ),
@@ -162,6 +161,17 @@ impl OnceRunner {
         entry.said = said.clone();
         OnceOutcome { ran: true, ok, said }
     }
+}
+
+/// `program` as a plugin's run starts it: `env` on top of the host's own, on
+/// the augmented spawn PATH.
+fn child(program: &Path, args: &[String], env: &[(String, String)]) -> Command {
+    let mut command = Command::new(program);
+    command.args(args).env("PATH", keepdeck_env::augmented_path());
+    for (name, value) in env {
+        command.env(name, value);
+    }
+    command
 }
 
 /// Loader variables a caller may never set. HYGIENE, NOT A BARRIER —
@@ -244,6 +254,18 @@ pub(crate) fn refuse_command(command: &str) -> Option<String> {
     None
 }
 
+/// The program `command` names, unless what was asked is refused.
+fn admitted(command: &str, env: &[(String, String)]) -> Result<PathBuf, String> {
+    if let Some(why) = refuse_command(command) {
+        return Err(format!("refused: {why}"));
+    }
+    if let Some(why) = env.iter().find_map(|(name, value)| refuse_pair(name, value)) {
+        return Err(format!("refused: {why}"));
+    }
+    keepdeck_env::find_program(command, keepdeck_env::augmented_path())
+        .ok_or_else(|| format!("{command} not found on PATH"))
+}
+
 /// How long one handed-over run may take.
 /// Generous on purpose: the host cannot know what the caller asked for, and
 /// a kill here should mean "hung", never "slower than we guessed".
@@ -270,14 +292,7 @@ pub async fn exec_run_once(
     args: Vec<String>,
     env: Vec<(String, String)>,
 ) -> Result<OnceOutcome, String> {
-    if let Some(why) = refuse_command(&command) {
-        return Err(format!("refused: {why}"));
-    }
-    if let Some(why) = env.iter().find_map(|(name, value)| refuse_pair(name, value)) {
-        return Err(format!("refused: {why}"));
-    }
-    let program = keepdeck_env::find_program(&command, keepdeck_env::augmented_path())
-        .ok_or_else(|| format!("{command} not found on PATH"))?;
+    let program = admitted(&command, &env)?;
     // The wait is measured in tens of seconds: it belongs on the blocking
     // pool, never on an async worker, and the runner is cloned out of the
     // State because a State cannot cross into a blocking task.
@@ -287,6 +302,71 @@ pub async fn exec_run_once(
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+/// A run a plugin wants the stdout of.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadRequest {
+    command: String,
+    #[serde(default)]
+    args: Vec<String>,
+    #[serde(default)]
+    env: Vec<(String, String)>,
+    cwd: Option<String>,
+    /// Its whole stdin; none means no input.
+    input: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadOutcome {
+    /// Whether it exited 0.
+    ok: bool,
+    stdout: String,
+}
+
+/// How long a run that is read may take: more than an agent CLI's slow start
+/// without a network (17 s seen), and less than the 45 s its answer is waited
+/// for where a list of models is read (`keepdeck-model-catalog`).
+const READ_BUDGET: Duration = Duration::from_secs(40);
+
+/// How much a run may print to be read.
+const READ_BYTES: u64 = 1024 * 1024;
+
+/// Run a command a plugin handed over to its end, and answer what it printed
+/// to stdout. Authorised where [`exec_run_once`] is, and refused for the same
+/// reasons; every ask is a run of its own.
+///
+/// A CLI may print keys, so nothing it printed goes into an error or the log.
+#[tauri::command(async)]
+pub async fn exec_read(request: ReadRequest) -> Result<ReadOutcome, String> {
+    let program = admitted(&request.command, &request.env)?;
+    tauri::async_runtime::spawn_blocking(move || read(&program, &request, READ_BUDGET))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn read(program: &Path, request: &ReadRequest, budget: Duration) -> Result<ReadOutcome, String> {
+    let ReadRequest { command: name, args, env, cwd, input } = request;
+    let mut command = child(program, args, env);
+    if let Some(cwd) = cwd {
+        command.current_dir(cwd);
+    }
+    let answer = read_bounded(&mut command, input.as_deref().map(str::as_bytes), budget, READ_BYTES);
+    answer
+        .map(|BoundedAnswer { success, stdout }| ReadOutcome {
+            ok: success,
+            stdout: String::from_utf8_lossy(&stdout).into_owned(),
+        })
+        .map_err(|failure| match failure {
+            ReadFailure::Run(RunFailure::Refused(why)) => format!("{name} could not start: {why}"),
+            ReadFailure::Run(RunFailure::TimedOut) => {
+                format!("{name} did not finish within {}s and was killed", budget.as_secs())
+            }
+            ReadFailure::TooMuch => format!("{name} printed more than {READ_BYTES} bytes"),
+            ReadFailure::Unreadable => format!("what {name} printed could not be read back"),
+        })
 }
 
 #[cfg(test)]
@@ -417,6 +497,36 @@ mod tests {
         // exactly half of the time.
         assert!(refuse_pair("FINE", "also fine").is_none());
         assert!(refuse_pair("FINE", "value\0evil").is_some());
+    }
+
+    /// A request as the page sends it.
+    fn request(script: &str, more: serde_json::Value) -> ReadRequest {
+        let mut request = serde_json::json!({ "command": "sh", "args": ["-c", script] });
+        request.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        serde_json::from_value(request).unwrap()
+    }
+
+    #[test]
+    fn a_read_run_gets_its_folder_env_and_input_and_gives_its_stdout_though_it_failed() {
+        let dir = tempfile::tempdir().expect("dir");
+        std::fs::write(dir.path().join("here"), "folder").unwrap();
+        let more = serde_json::json!({ "cwd": dir.path(), "env": [["KD_PROBE", "env"]], "input": "input" });
+        let asked = request(r#"echo noise >&2; cat here; printf " $KD_PROBE "; cat; exit 3"#, more);
+        let stdout = "folder env input".to_string();
+        assert_eq!(read(&sh(), &asked, BUDGET), Ok(ReadOutcome { ok: false, stdout }));
+    }
+
+    /// Whatever a CLI printed may be a key.
+    #[test]
+    fn a_read_run_without_an_answer_says_why_and_nothing_it_printed() {
+        let said = |script: &str, more: serde_json::Value, budget| read(&sh(), &request(script, more), budget).unwrap_err();
+        let none = || serde_json::json!({});
+        let slow = said("echo secret; echo secret >&2; sleep 30", none(), Duration::from_secs(1));
+        assert_eq!(slow, "sh did not finish within 1s and was killed");
+        let much = said("echo secret; head -c 1048576 /dev/zero", none(), BUDGET);
+        assert_eq!(much, "sh printed more than 1048576 bytes");
+        let nowhere = said("echo secret", serde_json::json!({ "cwd": "/nonexistent/keepdeck" }), BUDGET);
+        assert!(nowhere.starts_with("sh could not start: "), "{nowhere}");
     }
 
     #[test]
