@@ -12,6 +12,8 @@ interface Goal {
   x: number;
   /** A shared bidi boundary can be the left and right edge of different offsets. */
   leftEdge?: boolean;
+  /** Selection marks can change fractional glyph bounds on the return trip. */
+  origin?: { focus: number; trailing?: boolean };
 }
 
 interface Destination {
@@ -70,13 +72,13 @@ function layout(cell: HTMLElement, source: SourceFile, line: number) {
   function visualRow(rect: DOMRect) {
     return Math.floor((rect.top + rect.height / 2 - box.top) / LINE_HEIGHT);
   }
+  const mixed = bidi.test(text);
   function glyph(column: number) {
     const unit = span(column, column + 1);
-    let rect = unit.getBoundingClientRect();
-    // At a soft break WebKit can include a zero-width box on the previous
-    // row. Only inspect fragments for a tall union. A lone zero-width
-    // character still has a valid position.
-    if (rect.height > LINE_HEIGHT) {
+    // In WebKit a zero-width fragment can extend the union across a
+    // directional run on the same row, or across a soft break.
+    let rect = mixed ? undefined : unit.getBoundingClientRect();
+    if (!rect || rect.height > LINE_HEIGHT) {
       for (const part of unit.getClientRects()) {
         if (part.width && part.height) {
           rect = part;
@@ -84,12 +86,13 @@ function layout(cell: HTMLElement, source: SourceFile, line: number) {
         }
       }
     }
+    // Keep an isolated zero-width character measurable.
+    rect ??= unit.getBoundingClientRect();
     return { row: visualRow(rect), left: rect.left - box.left, right: rect.right - box.left, height: rect.height };
   }
   // An empty line is painted with a placeholder space.
   const last = glyph(Math.max(0, text.length - 1));
   if (!last.height) return null;
-  const mixed = bidi.test(text);
   function edges(column: number) {
     const cluster = mixed ? clusterAt(text, column) : undefined;
     const first = cluster?.index ?? column;
@@ -128,11 +131,17 @@ function layout(cell: HTMLElement, source: SourceFile, line: number) {
   }
 
   function nearestBidi(row: number, goal: Goal): Caret {
-    const { x, leftEdge } = goal;
+    const { x, leftEdge, origin } = goal;
+    if (origin && origin.focus >= start && origin.focus <= start + text.length && point(origin).row === row) {
+      return { ...origin, goal };
+    }
     function score(left: number, right: number) {
-      // Prefer the side of the snapped glyph on exact ties. Apply this
-      // when narrowing ranges too, before either neighbour is discarded.
-      if (left <= x && x <= right && leftEdge !== undefined && (leftEdge ? x < right : left < x)) return -1;
+      // Fractional boxes can overlap. An exact match on the requested
+      // physical edge wins over the interior of its neighbour.
+      if (leftEdge !== undefined && left < right) {
+        if (x === (leftEdge ? left : right)) return -2;
+        if (left < x && x < right) return -1;
+      }
       return Math.max(left - x, x - right, 0);
     }
     // A logical interval can occupy several disjoint visual runs. Compare
@@ -140,7 +149,7 @@ function layout(cell: HTMLElement, source: SourceFile, line: number) {
     function distance(from: number, to: number) {
       let best = Infinity;
       for (const rect of span(from, to).getClientRects()) {
-        if (!rect.width && visualRow(rect) !== row) continue;
+        if (!rect.width || !rect.height || visualRow(rect) !== row) continue;
         best = Math.min(best, score(rect.left - box.left, rect.right - box.left));
       }
       return best;
@@ -222,7 +231,9 @@ export function vertical(panel: HTMLElement, side: Side, source: SourceFile, car
     const view = layout(cell, source, line);
     if (!view) return null;
     const point = view.point(caret);
-    const goal = caret.goal ?? { x: point.x, leftEdge: point.leftEdge };
+    const goal = caret.goal ?? {
+      x: point.x, leftEdge: point.leftEdge, origin: { focus: caret.focus, trailing: caret.trailing },
+    };
     target = { line, row: point.row + distance, goal };
     if (target.row >= 0 && target.row <= view.last) return view.nearest(target.row, goal);
     if (target.row < 0) target.line--;

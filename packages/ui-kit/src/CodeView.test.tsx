@@ -152,13 +152,73 @@ describe("CodeView", () => {
     }
   });
 
+  it.each([
+    { clientX: 299, edge: 6.7998046875, offset: 1, wrap: false },
+    { clientX: 313, edge: 20, offset: 1, wrap: false },
+    { clientX: 301, edge: 6, offset: 3, wrap: false },
+    { clientX: 316, edge: 20.001953125, offset: 3, wrap: false },
+    { clientX: 301, edge: 6, offset: 3, wrap: true },
+  ])("uses the visible WebKit fragment at x=$clientX across bidi rows (soft wrap $wrap)", async ({
+    clientX, edge, offset, wrap,
+  }) => {
+    const row = "AאבB";
+    const text = row + (wrap ? "" : "\n") + row;
+    await show(text, true);
+    const cells = [...panel.querySelectorAll<HTMLElement>("[data-line]")];
+    cells.forEach((cell, index) => {
+      cell.getBoundingClientRect = () => new DOMRect(294, 12 + index * 20, 576, wrap ? 40 : 20);
+    });
+    // Positive fragments measured in WKWebView at 2x. A and ב overlap.
+    // Model an extra zero-width fragment on the far side of the RTL run.
+    const fragments = new Map<DOMRect, DOMRect[]>();
+    const rects = glyphRects((line, col) => {
+      const band = line + Math.floor(col / row.length);
+      const top = 15 + band * 20;
+      const i = col % row.length;
+      const left = [294, 307, 300, 314.001953125][i];
+      const width = [6.7998046875, 7, 8, 6.7998046875][i];
+      // An inline mark can move the original edge during the return trip.
+      const shift = !band && i === 2 && cells[0].querySelector("mark") ? 1 : 0;
+      const part = new DOMRect(left + shift, top, width, 13);
+      if (i !== 1 && i !== 3) return part;
+      const union = new DOMRect(300, top, part.right - 300, 13);
+      fragments.set(union, [new DOMRect(300, top, 0, 13), part]);
+      return union;
+    });
+    const pieces = vi.spyOn(Range.prototype, "getClientRects").mockImplementation(function (this: Range) {
+      const rect = this.getBoundingClientRect();
+      const parts = fragments.get(rect) ?? [rect];
+      return Object.assign(parts, { item: (i: number) => parts[i] ?? null });
+    });
+    try {
+      act(() => {
+        cells[0].dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX, clientY: 22 }));
+        window.dispatchEvent(new MouseEvent("mouseup"));
+      });
+      const x = () => parseFloat(cells[0].style.getPropertyValue("--kd-caret-x"));
+      expect(x()).toBeCloseTo(edge, 5);
+      key("ArrowDown", { shiftKey: true });
+      expect(copy()).toBe(text.slice(offset, text.length - row.length + offset));
+      key("ArrowUp", { shiftKey: true });
+      expect(copy()).toBe("");
+      expect(x()).toBeCloseTo(edge, 5);
+      key("End", { shiftKey: true });
+      expect(copy()).toBe(text.slice(offset, wrap ? text.length : row.length));
+    } finally {
+      pieces.mockRestore();
+      rects.mockRestore();
+    }
+  });
+
   it("narrows a long RTL run with range boxes before measuring individual glyphs", async () => {
     const line = "אבגד".repeat(4096);
     await show(line);
     const cell = panel.querySelector<HTMLElement>('[data-line="0"]');
     if (!cell) throw new Error("Missing first line");
     const rects = glyphRects((_, col) => new DOMRect((line.length - 1 - col) * 10, 0, 10, 20));
+    let units = 0;
     const ranges = vi.spyOn(Range.prototype, "getClientRects").mockImplementation(function (this: Range) {
+      if (this.endOffset - this.startOffset === 1) units++;
       const left = (line.length - this.endOffset) * 10;
       const rect = new DOMRect(left, 0, (this.endOffset - this.startOffset) * 10, 20);
       return Object.assign([rect], { item: (i: number) => i === 0 ? rect : null });
@@ -169,8 +229,10 @@ describe("CodeView", () => {
         window.dispatchEvent(new MouseEvent("mouseup"));
       });
       expect(cell.style.getPropertyValue("--kd-caret-x")).toBe("20px");
-      expect(ranges.mock.calls.length).toBeLessThan(32);
-      expect(rects.mock.calls.length).toBeLessThan(40);
+      // A single glyph now uses getClientRects too. Keep separate budgets
+      // for interval probes and individual glyph measurements.
+      expect(ranges.mock.calls.length - units).toBeLessThan(32);
+      expect(rects.mock.calls.length + units).toBeLessThan(40);
       key("End", { shiftKey: true });
       expect(copy()).toBe("גד");
     } finally {
