@@ -71,12 +71,17 @@ enum Grant {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Planner {
     attempt: u64,
-    pending: Option<u64>,
+    pub(super) pending: Option<u64>,
+    pub(super) direct: Option<super::sync::Run>,
     grant: Option<Grant>,
     inspecting: Option<String>,
 }
 
 impl Planner {
+    pub(super) fn idle(&self) -> bool {
+        self.pending.is_none() && self.grant.is_none()
+    }
+
     // A non-fast-forward comparison can authorize another inspection only.
     // Bind that request to the exact source, destination and reviewed remote tip.
     fn bind_force(&self, request: &mut Preview) -> bool {
@@ -135,7 +140,8 @@ impl Planner {
         self.inspecting = None;
         if let Some(ask) = self.pending.take() {
             effects.push(Effect::StopPlan);
-            effects.push(Effect::Answer(ask, Err(reason)));
+            let reply = self.direct.take().map_or(Err(reason), |run| run.error(reason));
+            effects.push(Effect::Answer(ask, reply));
         }
     }
 
@@ -176,7 +182,7 @@ impl Selection {
     pub(super) fn plan(&mut self, ask: u64, mut request: Preview, effects: &mut Vec<Effect>) {
         // ReadPlan replaces the pinned inputs, including the local child
         // checkout. An admitted writer may still be picking them up.
-        if self.index.writing() {
+        if self.index.writing() || self.planner.direct.is_some() {
             effects.push(Effect::Answer(ask, Err(GitFailure::Busy)));
             return;
         }
@@ -220,6 +226,7 @@ impl Selection {
         self.planner.pending = Some(ask);
         self.planner.inspecting = Some(token);
         effects.push(Effect::InspectContact {
+            inspection: super::sync::Inspection::Review,
             ask,
             key: self.key.clone(),
             target: self.target.clone(),

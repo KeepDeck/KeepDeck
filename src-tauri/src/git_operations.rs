@@ -5,6 +5,7 @@ use crate::window_frame::MAIN;
 use keepdeck_fsm_runtime::At;
 use keepdeck_git_operations::domain::wire::{
     GitBranchSummary, GitBranchTarget,
+    GitSyncOptions, GitSyncPreferences, GitSyncResult,
     GitSubmodule, GitSubmodulePreview, GitSubmoduleRequest,
     GitResetPlan, GitResetPoint, GitResetRequest,
     GitDiscardPlan, GitDiscardPoint, GitDiscardRequest, GitRecoveryExport,
@@ -207,6 +208,47 @@ pub async fn git_operations_plan_contact<R: Runtime>(
 ) -> Result<std::sync::Arc<GitContact>, GitFailure> {
     main_page(&webview)?;
     git.plan_contact(owner, scope, request).await
+}
+
+#[tauri::command]
+pub async fn git_operations_sync_options<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    version: String,
+    preferences: GitSyncPreferences,
+    attempt: u64,
+) -> Result<GitSyncOptions, GitFailure> {
+    main_page(&webview)?;
+    git.sync_options(owner, scope, version, preferences, attempt).await
+}
+
+#[tauri::command]
+pub async fn git_operations_start_sync<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    version: String,
+    intent_id: String,
+    receipt_id: String,
+) -> Result<GitSyncResult, GitFailure> {
+    main_page(&webview)?;
+    git.start_sync(owner, scope, version, intent_id, receipt_id).await
+}
+
+#[tauri::command]
+pub fn git_operations_cancel_sync<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    intent_id: String,
+) -> Result<(), GitFailure> {
+    main_page(&webview)?;
+    git.cancel_sync(owner, scope, intent_id);
+    Ok(())
 }
 
 #[tauri::command]

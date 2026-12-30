@@ -27,6 +27,8 @@ mod worktree;
 pub use worktree::*;
 mod contact;
 pub use contact::*;
+mod sync;
+pub use sync::*;
 mod reflog;
 pub use reflog::*;
 mod remote;

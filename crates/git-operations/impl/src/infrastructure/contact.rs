@@ -178,10 +178,21 @@ pub(super) fn inspect(
         .unwrap()
         .take_if(|p| p.token == plan.token)
         .ok_or(GitFailure::Stale)?;
+    inspect_prepared(checkout, plan, prepared.contact, cancelled, slot, journal)
+}
+
+pub(super) fn inspect_prepared(
+    checkout: &keepdeck_git::checkout::Checkout,
+    plan: &GitContact,
+    contact: Contact,
+    cancelled: &AtomicBool,
+    slot: Slot,
+    journal: &super::journal::Journal,
+) -> Reply {
     // No index or tree content is sent. Contact revalidates the effective
     // destination and credentials on both sides of the read.
     if let GitContactPurpose::ReconcilePush { id } = &plan.purpose {
-        let evidence = prepared.contact.evidence();
+        let evidence = contact.evidence();
         let lookup = || {
             journal
                 .push_for(checkout, id, &plan.name, &evidence)
@@ -189,8 +200,7 @@ pub(super) fn inspect(
         };
         lookup()?;
         let tips = content::checked(checkout, cancelled, || {
-            prepared
-                .contact
+            contact
                 .inspect(checkout, cancelled)
                 .map_err(failure)
         })?;
@@ -217,7 +227,7 @@ pub(super) fn inspect(
         force,
     } = &plan.purpose
     {
-        let destination = prepared.contact.evidence();
+        let destination = contact.evidence();
         let intent = match force {
             Some(lease) if lease.destination == destination => push::Intent::Force {
                 expected: &lease.expected,
@@ -233,8 +243,7 @@ pub(super) fn inspect(
             intent,
         };
         let comparison = content::checked(checkout, cancelled, || {
-            prepared
-                .contact
+            contact
                 .prepare_branch(checkout, request, cancelled)
                 .map_err(|error| match error {
                     push::BranchError::NeedFetch(_) => GitFailure::PushNeedsFetch,
@@ -282,7 +291,6 @@ pub(super) fn inspect(
     }
     if plan.direction == GitDirection::Push && plan.purpose != GitContactPurpose::Check {
         let send = content::checked(checkout, cancelled, || {
-            let contact = prepared.contact;
             match &plan.purpose {
                 GitContactPurpose::PublishTag { name, oid } => contact.prepare_tag(
                     checkout,
@@ -324,8 +332,7 @@ pub(super) fn inspect(
     if plan.purpose != GitContactPurpose::Check {
         let prune = plan.purpose == GitContactPurpose::Prune;
         let download = content::checked(checkout, cancelled, || {
-            prepared
-                .contact
+            contact
                 .fetch(checkout, prune, cancelled)
                 .map_err(failure)
         })?;
@@ -357,8 +364,7 @@ pub(super) fn inspect(
         return Ok(Observed::Approved(Approval::Fetch(Arc::new(plan))));
     }
     let tips = content::checked(checkout, cancelled, || {
-        prepared
-            .contact
+        contact
             .inspect(checkout, cancelled)
             .map_err(failure)
     })?;

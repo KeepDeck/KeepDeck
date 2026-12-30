@@ -23,6 +23,7 @@ mod snapshot;
 mod discard;
 mod reset;
 mod stash;
+mod sync;
 mod submodule;
 mod tag;
 mod tree;
@@ -104,6 +105,7 @@ struct Pin {
     checkout: OnceLock<Checkout>,
     commit: Mutex<Option<commit::Prepared>>,
     contact: Mutex<Option<contact::Prepared>>,
+    sync: Mutex<Option<sync::Prepared>>,
     submodule: Mutex<Option<(String, submodule::Held)>>,
     prepared: Mutex<Option<Arc<graph::Tips>>>,
     local: Mutex<Option<Arc<comparison::Local>>>,
@@ -659,7 +661,7 @@ impl Effects<Effect, Event> for Handler {
                         }),
                     );
             }
-            Effect::InspectContact { ask, key, target, generation, plan } => {
+            Effect::InspectContact { ask, key, target, generation, plan, inspection } => {
                 let latest = self.latest.clone();
                 let journal = self.journal.clone();
                 let slot = contact::Slot::default();
@@ -673,7 +675,14 @@ impl Effects<Effect, Event> for Handler {
                         if cancelled.load(Ordering::Acquire) {
                             return Err(GitFailure::RemoteCancelled);
                         }
-                        contact::inspect(pin, &plan, cancelled, slot, &journal)
+                        match inspection {
+                            crate::domain::sync::Inspection::Direct { more } => {
+                                sync::inspect(pin, &plan, cancelled, slot, &journal, more)
+                            }
+                            crate::domain::sync::Inspection::Review => {
+                                contact::inspect(pin, &plan, cancelled, slot, &journal)
+                            }
+                        }
                     }),
                 );
             }
@@ -751,6 +760,9 @@ impl Effects<Effect, Event> for Handler {
                         ask,
                         key,
                         move |pin, scope, cancelled| match catalog {
+                            Catalog::Sync { version, preferences, .. } => {
+                                sync::options(pin, scope, version, preferences, cancelled)
+                            }
                             Catalog::Submodules { version } => submodule::read(pin, &version, cancelled),
                             Catalog::DiscardPoints { version } => discard::read(pin, &version, &journal, cancelled),
                             Catalog::ResetPoints { version } => reset::read(pin, &version, &journal, cancelled),

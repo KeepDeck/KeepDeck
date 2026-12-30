@@ -1,0 +1,161 @@
+use super::*;
+use crate::infrastructure::tests::git;
+use std::path::Path;
+
+const A: &str = "https://a.example.invalid/owner/project";
+const B: &str = "https://b.example.invalid/owner/project";
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+
+fn init(dir: &Path) -> Pin {
+    git(dir, &["init", "-q", "-b", "main"], b"");
+    git(dir, &["commit", "--allow-empty", "-qm", "root"], b"");
+    let pin = Pin::default();
+    pin.checkout.set(Checkout::open(dir).unwrap()).unwrap();
+    pin
+}
+
+fn prefs() -> GitSyncPreferences {
+    GitSyncPreferences {
+        remote: None,
+        pull: GitSyncStrategy::FfOnly,
+        access: vec![],
+    }
+}
+
+fn catalog(pin: &Pin, preferences: GitSyncPreferences) -> GitSyncOptions {
+    let version = read(pin.checkout.get().unwrap()).unwrap().version;
+    let Observed::SyncOptions(offers) =
+        options(pin, "scope".into(), version, preferences, &ACTIVE).unwrap()
+    else {
+        panic!()
+    };
+    offers.options.clone()
+}
+
+#[test]
+fn local_options_select_only_a_unique_or_explicit_source_and_pin_each_access() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let pin = init(dir);
+    let run = |args: &[&str]| git(dir, args, b"");
+    assert!(catalog(&pin, prefs()).fetch.is_empty());
+    run(&["remote", "add", "one", A]);
+    let first = catalog(&pin, prefs());
+    assert_eq!(first.fetch.iter().filter(|o| o.primary).count(), 1);
+    assert!(first
+        .fetch
+        .iter()
+        .any(|o| o.primary && o.access == GitAccess::Anonymous && o.address == A));
+    assert!(first.fetch_all.is_none());
+    run(&["remote", "add", "two", B]);
+    let ambiguous = catalog(&pin, prefs());
+    assert!(!ambiguous.fetch.iter().any(|o| o.primary));
+    assert!(ambiguous.fetch_all.is_some());
+    run(&["config", "branch.main.remote", "two"]);
+    run(&["config", "branch.main.merge", "refs/heads/main"]);
+    assert!(catalog(&pin, prefs())
+        .fetch
+        .iter()
+        .any(|o| o.primary && o.remote == "two"));
+    let mut preferences = prefs();
+    preferences.remote = Some("one".into());
+    preferences.access.push(GitSyncAccess {
+        remote: "one".into(),
+        address: B.into(),
+        direction: GitDirection::Fetch,
+        access: GitAccess::SystemCredentials,
+    });
+    let chosen = catalog(&pin, preferences.clone());
+    assert!(chosen
+        .fetch
+        .iter()
+        .any(|o| o.primary && o.remote == "one" && o.access == GitAccess::Anonymous));
+    preferences.access[0].address = A.into();
+    preferences.access[0].direction = GitDirection::Push;
+    assert!(!catalog(&pin, preferences.clone())
+        .fetch
+        .iter()
+        .any(|o| o.primary && o.access == GitAccess::SystemCredentials));
+    preferences.access[0].direction = GitDirection::Fetch;
+    let granted = catalog(&pin, preferences);
+    if granted
+        .fetch
+        .iter()
+        .any(|o| o.remote == "one" && o.access == GitAccess::SystemCredentials)
+    {
+        assert!(granted
+            .fetch
+            .iter()
+            .any(|o| o.primary && o.remote == "one" && o.access == GitAccess::SystemCredentials));
+    }
+}
+
+#[test]
+fn reconfigured_contacts_are_retired_before_transport() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let pin = init(dir);
+    git(dir, &["remote", "add", "one", A], b"");
+    let options = catalog(&pin, prefs());
+    let contact = options.fetch.iter().find(|o| o.primary).unwrap();
+    let plan = GitContact {
+        purpose: GitContactPurpose::Fetch,
+        scope: options.scope,
+        version: options.version,
+        token: contact.intent_id.clone(),
+        name: contact.remote.clone(),
+        direction: GitDirection::Fetch,
+        access: contact.access,
+        address: contact.address.clone(),
+    };
+    git(
+        dir,
+        &["remote", "set-url", "one", "file:///unsupported"],
+        b"",
+    );
+    let journal =
+        journal::Journal::with_roots(dir.join("journal"), Arc::new(crate::domain::Roots::default));
+    let slot = contact::Slot::default();
+    assert_eq!(
+        inspect(&pin, &plan, &ACTIVE, slot.clone(), &journal, false),
+        Err(Stale)
+    );
+    assert!(slot.lock().unwrap().is_none());
+    assert!(!dir.join("journal").exists());
+}
+
+#[test]
+fn a_second_source_accepts_only_the_expected_tracking_changes() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let pin = init(dir);
+    let checkout = pin.checkout.get().unwrap();
+    git(dir, &["remote", "add", "one", A], b"");
+    let name = "refs/remotes/one/main";
+    git(dir, &["update-ref", name, "HEAD"], b"");
+    git(dir, &["symbolic-ref", "refs/remotes/one/HEAD", name], b"");
+    let before = read(checkout).unwrap();
+    let next = git(dir, &["commit-tree", "HEAD^{tree}", "-p", "HEAD"], b"new");
+    let plan = GitFetchPlan {
+        scope: "scope".into(),
+        version: before.version.clone(),
+        token: id(),
+        name: "one".into(),
+        heads: 1,
+        tip: None,
+        prune: false,
+        changes: vec![GitTrackingChange {
+            reference: name.into(),
+            old: before.status.oid.clone(),
+            new: Some(next.clone()),
+        }],
+        contact: id(),
+    };
+    git(dir, &["update-ref", name, &next], b"");
+    assert_eq!(
+        follows(before.clone(), &plan, &read(checkout).unwrap()),
+        Ok(())
+    );
+    git(dir, &["branch", "unrelated"], b"");
+    assert_eq!(follows(before, &plan, &read(checkout).unwrap()), Err(Stale));
+}

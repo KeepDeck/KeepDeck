@@ -1,6 +1,8 @@
 //! A contact is a local preview. Inspection, fetch and push use the approved
 //! endpoint only from an isolated bare repository.
 pub mod fetch;
+mod available;
+pub use available::Available;
 pub(crate) mod objects;
 pub mod push;
 use super::{config, root_with_cancel, Settings};
@@ -161,6 +163,22 @@ impl Contact {
         access: Access,
         cancelled: &AtomicBool,
     ) -> Result<Self, Error> {
+        let width = Self::width(checkout, cancelled)?;
+        let contact = Self::bound(name, address, direction, access, width)?;
+        root_with_cancel(checkout, Some(cancelled))?;
+        Ok(contact)
+    }
+
+    fn width(checkout: &Checkout, cancelled: &AtomicBool) -> Result<usize, Error> {
+        let (table, width) = operation::storage_with_cancel(checkout.selected(), Some(cancelled))
+            .map_err(|_| Error::Unavailable)?;
+        if table {
+            return Err(Error::Unsupported);
+        }
+        Ok(width)
+    }
+
+    fn bound(name: String, address: String, direction: Direction, access: Access, width: usize) -> Result<Self, Error> {
         if !config::valid_url(&address) {
             return Err(Error::Unsupported);
         }
@@ -178,12 +196,6 @@ impl Contact {
             }
             _ => return Err(Error::Unsupported),
         };
-        let (table, width) = operation::storage_with_cancel(checkout.selected(), Some(cancelled))
-            .map_err(|_| Error::Unavailable)?;
-        if table {
-            return Err(Error::Unsupported);
-        }
-        root_with_cancel(checkout, Some(cancelled))?;
         Ok(Self {
             name,
             address,

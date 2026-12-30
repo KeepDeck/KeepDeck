@@ -217,6 +217,14 @@ pub(super) fn check_tracking(
 /// tracking tip still has a configured target and can be fetched.
 pub fn read(checkout: &Checkout, version: &str) -> Result<Option<Current>, Error> {
     let snap = current(checkout, version)?;
+    from_snapshot(checkout, snap)
+}
+
+/// Reuse an already verified full observation when listing contact targets.
+pub fn from_snapshot(checkout: &Checkout, snap: Snapshot) -> Result<Option<Current>, Error> {
+    if snap.operation != Some(Operation::None) {
+        return Err(Busy);
+    }
     let branch = String::from_utf8(snap.status.branch.ok_or(Unsupported)?.into_vec())
         .map_err(|_| Unsupported)?;
     let state = State::new(checkout, snap.refs.ok_or(Unsupported)?)?;

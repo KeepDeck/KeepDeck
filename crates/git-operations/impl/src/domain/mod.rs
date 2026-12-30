@@ -15,6 +15,7 @@ pub(crate) mod reset;
 pub(crate) mod review;
 pub(crate) mod rewrite;
 pub(crate) mod stash;
+pub(crate) mod sync;
 pub(crate) mod tag_range;
 pub(crate) use graph::{ChangeSource, Listing, Revision, Stream};
 pub mod wire;
@@ -58,6 +59,7 @@ impl Roots {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Catalog {
+    Sync { version: String, attempt: u64, preferences: wire::GitSyncPreferences },
     Remotes,
     Worktrees { opening: Option<String> },
     Reflog(Option<String>),
@@ -71,6 +73,7 @@ pub(crate) enum Catalog {
 // Different branches replace each other in one bounded reflog slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum CatalogSlot {
+    Sync,
     Remotes,
     Worktrees,
     Reflog,
@@ -84,6 +87,7 @@ pub(crate) enum CatalogSlot {
 impl Catalog {
     pub(crate) fn slot(&self) -> CatalogSlot {
         match self {
+            Self::Sync { .. } => CatalogSlot::Sync,
             Self::Remotes => CatalogSlot::Remotes,
             Self::Worktrees { .. } => CatalogSlot::Worktrees,
             Self::Reflog(_) => CatalogSlot::Reflog,
@@ -112,6 +116,7 @@ struct Selection {
     comparison: comparison::Comparison,
     conflict: conflict::Conflict,
     planner: integration::Planner,
+    sync: sync::Options,
     index: index::Index,
 }
 
@@ -162,6 +167,7 @@ impl Selection {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct State {
+    sync_writes: BTreeMap<u64, sync::Writing>,
     owner: Option<String>,
     last_selection: u64,
     roots: Roots,
@@ -178,6 +184,8 @@ pub(crate) enum Observed {
     },
     Resolution(wire::GitResolutionOutcome),
     OperationResult(wire::GitConflictOutcome),
+    SyncOptions(Arc<sync::Offers>),
+    Synced(wire::GitSyncResult),
     Approved(Approval),
     BranchOccupied(Option<String>),
     CommitApproved(Arc<wire::GitCommitPlan>),
@@ -231,6 +239,11 @@ pub(crate) enum OperationWrite {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Event {
+    StartSync {
+        ask: u64, owner: String, key: String, roots: Roots,
+        version: String, intent_id: String, receipt_id: String,
+    },
+    CancelSync { owner: String, key: String, intent_id: String },
     Setup {
         owner: String,
         selection: u64,
@@ -491,6 +504,7 @@ pub(crate) enum Effect {
         target: GitTarget,
         generation: u64,
         plan: Arc<wire::GitContact>,
+        inspection: sync::Inspection,
     },
     StopPlan,
     ReadConflict {
@@ -722,6 +736,21 @@ impl State {
                     effects.push(Effect::Answer(ask, Ok(review)));
                 }
             }
+            Event::StartSync { ask, owner, key, roots, version, intent_id, receipt_id } => {
+                if let Some(selected) = self.reader(roots, &owner, &key, ask, true, effects) {
+                    selected.start_sync(ask, version, intent_id, receipt_id, effects);
+                }
+            }
+            Event::CancelSync { owner, key, intent_id } => {
+                if self.owner.as_ref() == Some(&owner) {
+                    if let Some(selected) = self.selected.as_mut().filter(|s| s.key == key) {
+                        selected.cancel_sync(&intent_id, effects);
+                    }
+                    for write in self.sync_writes.values_mut() {
+                        write.cancel(&key, &intent_id);
+                    }
+                }
+            }
             Event::Preview {
                 ask,
                 owner,
@@ -809,10 +838,15 @@ impl State {
                 }
             }
             Event::OperationApplied { ask, key, result } => {
-                if let Some(selected) = self.selected.as_mut().filter(|s| s.key == key) {
+                let mut selected = self.selected.as_mut().filter(|s| s.key == key);
+                if let Some(selected) = selected.as_mut() {
                     selected.index.finish_write(ask);
                 }
-                effects.push(Effect::Answer(ask, result.map(Observed::OperationResult)));
+                if let Some(write) = self.sync_writes.remove(&ask) {
+                    write.finish(selected, ask, result, effects);
+                } else {
+                    effects.push(Effect::Answer(ask, result.map(Observed::OperationResult)));
+                }
             }
             Event::SaveResolution {
                 ask,
@@ -970,6 +1004,7 @@ impl State {
                     comparison: comparison::Comparison::default(),
                     conflict: conflict::Conflict::default(),
                     planner: integration::Planner::default(),
+                    sync: Default::default(),
                     index: index::Index::default(),
                 });
                 effects.push(Effect::Probe {
@@ -1059,6 +1094,12 @@ impl State {
                 roots,
             } => {
                 if let Some(current) = self.reader(roots, &owner, &key, ask, true, effects) {
+                    if let Catalog::Sync { version, attempt, preferences } = &catalog {
+                        if let Err(error) = current.offer_sync(version, *attempt, preferences) {
+                            effects.push(Effect::Answer(ask, Err(error)));
+                            return;
+                        }
+                    }
                     if let Some(old) = current.catalogs.insert(catalog.slot(), ask) {
                         effects.push(Effect::StopCatalog(catalog.slot()));
                         effects.push(Effect::Answer(old, Err(GitFailure::Stale)));
@@ -1099,9 +1140,25 @@ impl State {
                 {
                     current.catalogs.remove(&catalog);
                     effects.push(Effect::StopCatalog(catalog));
+                    if let Ok(Observed::SyncOptions(offers)) = &result {
+                        if !current.comparison.matches(&offers.options.version) {
+                            effects.push(Effect::Answer(ask, Err(GitFailure::Stale)));
+                            return;
+                        }
+                        current.sync.offers = Some(offers.clone());
+                    }
                 } else if current.requirements == Some(ask) {
                     current.requirements = None;
                     effects.push(Effect::StopRequirements);
+                } else if current.planner.pending == Some(ask) && current.planner.direct.is_some() {
+                    let cause = result.as_ref().err().copied();
+                    if let Some(write) = current.inspected(ask, result, effects) {
+                        self.sync_writes.insert(ask, write);
+                    }
+                    if let Some(error @ (GitFailure::Revoked | GitFailure::Changed)) = cause {
+                        self.clear(error, effects);
+                    }
+                    return;
                 } else if current.planner.finish(ask, &result) {
                     if current.planner.transfer().is_none() {
                         effects.push(Effect::StopPlan);
@@ -1229,9 +1286,18 @@ impl State {
                 }
                 if let Ok(Observed::Snapshot(snapshot)) = &result {
                     if !current.comparison.matches(&snapshot.version) {
+                        current.sync.offers = None;
+                        if let Some(old) = current.catalogs.remove(&CatalogSlot::Sync) {
+                            effects.push(Effect::StopCatalog(CatalogSlot::Sync));
+                            effects.push(Effect::Answer(old, Err(GitFailure::Stale)));
+                        }
                         current.index.invalidate(GitFailure::Stale, effects);
                         current.conflict.stop(GitFailure::Stale, effects);
-                        current.planner.stop(GitFailure::Stale, effects);
+                        // A tracking write can trigger its own snapshot. The
+                        // next stage verifies the exact expected ref changes.
+                        if !current.planner.direct.as_ref().is_some_and(sync::Run::continuing) {
+                            current.planner.stop(GitFailure::Stale, effects);
+                        }
                     }
                     current.comparison.accept(&key, &snapshot.version, effects);
                     if let Some(repo) = &snapshot.repository {
@@ -1290,6 +1356,7 @@ pub(crate) fn work(state: &State) -> Owed<Effect, Event> {
 mod tests {
     mod graph;
     mod index;
+    mod sync;
     use super::*;
     use keepdeck_lifecycle_api::{LiveWorkspace, WorkspaceId};
     use std::collections::BTreeMap;
@@ -1658,6 +1725,7 @@ mod tests {
         assert_eq!(
             started.effects,
             [Effect::InspectContact {
+                inspection: crate::domain::sync::Inspection::Review,
                 ask: 3,
                 key: "1".into(),
                 target: target(),
