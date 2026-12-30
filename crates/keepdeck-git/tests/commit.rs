@@ -274,7 +274,7 @@ fn amend_refuses_an_unavailable_parent_at_a_shallow_boundary_before_approval() {
     fs::write(root.join(".git/shallow"), format!("{tip}\n")).unwrap();
     // Being shallow is not itself a reason to reject a locally available parent.
     let plan = prepare_amend(&checkout, &version(&checkout), "new subject").unwrap();
-    assert_eq!(plan.amend().unwrap().parents, [parent.clone()]);
+    assert_eq!(plan.amend().unwrap().parents, std::slice::from_ref(&parent));
     drop(plan);
     let loose = root.join(".git/objects").join(&parent[..2]).join(&parent[2..]);
     fs::rename(loose, root.join(".git/hidden-parent")).unwrap();

@@ -119,9 +119,9 @@ mod tests {
             "//example.org/x",
             "data:image/png;base64,AAAA",
             "/other.png",
-            &Url::from_file_path(root.join("other.png"))
+            Url::from_file_path(root.join("other.png"))
                 .unwrap()
-                .to_string(),
+                .as_str(),
         ] {
             assert!(
                 project_fs_read_image(doc.display().to_string(), src.into(), roots.clone())

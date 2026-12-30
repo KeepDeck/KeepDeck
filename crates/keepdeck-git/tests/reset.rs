@@ -328,7 +328,8 @@ fn a_pack_rejected_by_strict_verification_never_becomes_a_point() {
     let storage = private();
     let path = storage.path().join("point");
     let head = git(dir, &["rev-parse", "HEAD"], b"");
-    let tree = git(dir, &["rev-parse", "HEAD^{tree}"], b"");
+    let blob = git(dir, &["rev-parse", "HEAD:file"], b"");
+    let tree = support::tree(dir, &[("100644 blob", &blob, b"file")]);
     // A readable commit without an author is rejected by index-pack --strict.
     let bytes = format!("tree {tree}\nparent {head}\ncommitter A <a@b> 1234567890 +0000\n\nx\n");
     let bad = git(

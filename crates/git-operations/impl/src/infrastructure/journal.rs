@@ -199,6 +199,9 @@ fn persist_bytes(path: &Path, bytes: &[u8]) -> io::Result<Stat> {
     stat_beneath(&dir, Path::new(name))
 }
 
+/// Latest record, earlier interruption and fetch candidates for this checkout.
+type RecoveryRecords = (Record, Option<Record>, Vec<Record>);
+
 impl Journal {
     #[cfg(test)]
     fn new(path: PathBuf) -> Self {
@@ -643,7 +646,7 @@ impl Journal {
         store.persist(&self.path, Event::ObserveFetch { checkout: key, id, tracking })
     }
 
-    fn latest(&self, checkout: &Checkout) -> io::Result<Option<(Record, Option<Record>, Vec<Record>)>> {
+    fn latest(&self, checkout: &Checkout) -> io::Result<Option<RecoveryRecords>> {
         let checkout = identity(checkout)?;
         let mut store = self.lock()?;
         if store.active.contains(&checkout) {
