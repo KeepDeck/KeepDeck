@@ -281,7 +281,7 @@ fn linked(common: &Path, path: &Path) -> Result<(Identity, Identity), Error> {
     Ok((source, private))
 }
 
-fn clean(common: &Path, path: &Path) -> Result<(), Error> {
+fn clean(common: &Path, path: &Path) -> Result<Checkout, Error> {
     let checkout = Checkout::open(path).map_err(|_| Changed)?;
     let layout = checkout.layout();
     if layout.root != path || layout.common != common || layout.private == common {
@@ -306,7 +306,8 @@ fn clean(common: &Path, path: &Path) -> Result<(), Error> {
     {
         return Err(Dirty);
     }
-    checkout.verify().map_err(|_| Changed)
+    checkout.verify().map_err(|_| Changed)?;
+    Ok(checkout)
 }
 
 fn creation(checkout: &Checkout, commit: &str, branch: Option<(&str, bool)>) -> Result<(), Error> {
@@ -442,14 +443,18 @@ pub fn preview(checkout: &Checkout, action: &Action) -> Result<Plan, Error> {
             if row.source != Some(source) {
                 return Err(Changed);
             }
-            if matches!(action, Action::Move { .. } | Action::Remove { .. }) {
-                clean(common, &row.path)?;
-            }
             plan.head = row.head.clone().ok_or(Unsupported)?;
             plan.branch = row.branch.clone();
-            if matches!(action, Action::Remove { .. }) {
-                remove::check_head(checkout, &plan)?;
-                remove::check_nested(&row.path)?;
+            if matches!(action, Action::Move { .. } | Action::Remove { .. }) {
+                let target = clean(common, &row.path)?;
+                if identity(&target.layout().private)? != admin {
+                    return Err(Changed);
+                }
+                if matches!(action, Action::Remove { .. }) {
+                    remove::check_nested(&row.path)?;
+                    remove::check_head(checkout, &plan, Some(&target))?;
+                    target.verify().map_err(|_| Changed)?;
+                }
             }
             plan.path = row.path.clone();
             plan.source = Some(source);

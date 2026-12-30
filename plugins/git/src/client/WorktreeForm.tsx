@@ -204,7 +204,10 @@ export function WorktreeForm({ git, snapshot, trees, target, busy, leaving, clos
       </>}
       {failure && <p role="alert">{reasons[failure]}</p>}
       {review && !result && <p role="status">Checking worktree…</p>}
-      {result && !result.ok && <p role="alert">{reasons[result.error]}</p>}
+      {result && !result.ok && <p role="alert">{reasons[result.error]}
+        {kind === "remove" && result.error === "worktreeUnsupported"
+          && " Check this worktree’s HEAD reflog. Save any detached commits on a local branch or tag before trying again."}
+      </p>}
       {result?.ok && <>
         {result.value.action.kind === "create" && <strong><bdi>{gitName(result.value.action.branch)}</bdi></strong>}
         <p role="status">{consequence(result.value.action)}</p>

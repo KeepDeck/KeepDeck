@@ -37,7 +37,8 @@ fn observed(checkout: &Checkout, plan: &Plan) -> Result<ResultState, Error> {
             if source.is_some() || !absent(&plan.path) {
                 return Ok(Unknown);
             }
-            super::remove::check_head(checkout, plan)?;
+            // Only the saved tip is observable once Git removed the private log.
+            super::remove::check_head(checkout, plan, None)?;
             return Ok(Completed);
         }
         _ => &plan.path,

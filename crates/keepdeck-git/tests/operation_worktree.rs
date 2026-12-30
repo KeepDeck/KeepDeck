@@ -167,6 +167,51 @@ fn detached_removal_requires_a_surviving_ref_even_at_dispatch() {
 }
 
 #[test]
+fn removal_protects_abandoned_commits_on_both_sides_of_the_private_log() {
+    let repo = tempfile::tempdir().unwrap();
+    let (c, commit) = init(repo.path());
+    let parent = tempfile::tempdir().unwrap();
+    let path = parent.path().canonicalize().unwrap().join("detached");
+    git(
+        c.selected(),
+        &["worktree", "add", "--detach", path.to_str().unwrap(), "main"],
+        b"",
+    );
+    git(&path, &["commit", "--allow-empty", "-qm", "only here"], b"");
+    let abandoned = git(&path, &["rev-parse", "HEAD"], b"");
+    git(&path, &["switch", "--detach", "main"], b"");
+    let removal = Action::Remove { id: id(&c, &path) };
+    assert_eq!(preview(&c, &removal), Err(Error::Unsupported));
+
+    // Simulate expiry up to the switch and a long history after it. Only
+    // the old side outside the recovery UI's last page still names the commit.
+    let log = Checkout::open(&path).unwrap().layout().private.join("logs/HEAD");
+    let history = fs::read_to_string(&log).unwrap();
+    let switch = history.lines().next_back().unwrap();
+    assert!(switch.starts_with(&abandoned));
+    let later = format!("{commit} {commit} Test <test@example.invalid> 1700000000 +0000\treset\n");
+    fs::write(&log, format!("{switch}\n{}", later.repeat(2048))).unwrap();
+    assert_eq!(preview(&c, &removal), Err(Error::Unsupported));
+    git(&path, &["tag", "keep-old", &abandoned], b"");
+    preview(&c, &removal).unwrap();
+
+    // A clean attached branch can also acquire an unprotected commit
+    // between approval and dispatch without moving the selected HEAD.
+    git(&path, &["switch", "-c", "topic"], b"");
+    let attached = Action::Remove { id: id(&c, &path) };
+    let approved = preview(&c, &attached).unwrap();
+    git(&path, &["switch", "--detach", "HEAD"], b"");
+    git(&path, &["commit", "--allow-empty", "-qm", "later"], b"");
+    let later = git(&path, &["rev-parse", "HEAD"], b"");
+    git(&path, &["switch", "topic"], b"");
+    assert_eq!(run(&c, &approved), Err(Error::Unsupported));
+    assert!(fs::read_to_string(&log).unwrap().contains(&later));
+    git(&path, &["branch", "keep-later", &later], b"");
+    apply(&c, attached);
+    assert!(!path.exists());
+}
+
+#[test]
 fn removal_checks_for_nested_git_directories_and_files_hidden_from_status() {
     let repo = tempfile::tempdir().unwrap();
     let (c, _) = init(repo.path());

@@ -120,10 +120,21 @@ pub(super) fn reachable<'a>(
     id: &str,
     tips: impl Iterator<Item = &'a str>,
 ) -> Result<bool, Error> {
+    all_reachable(root, std::iter::once(id), tips)
+}
+
+/// One graph walk for the union of all positive commits.
+pub(super) fn all_reachable<'a, 'b>(
+    root: &Path,
+    ids: impl Iterator<Item = &'a str>,
+    tips: impl Iterator<Item = &'b str>,
+) -> Result<bool, Error> {
     let mut input = tempfile::tempfile().map_err(|_| Unavailable)?;
     {
         let mut out = BufWriter::new(&mut input);
-        writeln!(out, "{id}").map_err(|_| Unavailable)?;
+        for id in ids {
+            writeln!(out, "{id}").map_err(|_| Unavailable)?;
+        }
         for tip in tips {
             writeln!(out, "^{tip}").map_err(|_| Unavailable)?;
         }

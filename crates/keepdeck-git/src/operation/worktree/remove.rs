@@ -1,5 +1,5 @@
 use super::{Checkout, Error, Plan};
-use crate::{head, operation::plan, refs};
+use crate::{head, operation::plan, reflog, refs};
 use keepdeck_fs::beneath::{open_beneath, open_dir, stat_at, Kind};
 use rustix::fs::{Dir, FileType};
 use std::ffi::OsStr;
@@ -8,7 +8,11 @@ use std::path::Path;
 
 /// Removing the registration also drops its private HEAD and reflog.
 /// Only a direct shared ref can keep that history independently.
-pub(super) fn check_head(checkout: &Checkout, removal: &Plan) -> Result<(), Error> {
+pub(super) fn check_head(
+    checkout: &Checkout,
+    removal: &Plan,
+    target: Option<&Checkout>,
+) -> Result<(), Error> {
     if !head::is_commit_sha(&removal.head) {
         return Err(Error::Changed);
     }
@@ -16,7 +20,21 @@ pub(super) fn check_head(checkout: &Checkout, removal: &Plan) -> Result<(), Erro
     let refs = refs::read(root)?;
     if let Some(branch) = &removal.branch {
         plan::direct(&refs, &format!("refs/heads/{branch}"), &removal.head)?;
-        return Ok(());
+    }
+    let mut ids = match target {
+        Some(target) => reflog::private_commits(target).map_err(|error| match error {
+            reflog::Error::Changed => Error::Changed,
+            _ => Error::Unsupported,
+        })?,
+        None => Default::default(),
+    };
+    if removal.branch.is_some() {
+        ids.remove(&removal.head);
+        if ids.is_empty() {
+            return Ok(());
+        }
+    } else {
+        ids.insert(removal.head.clone());
     }
     plan::check_history(checkout)?;
     let tips = refs
@@ -24,7 +42,7 @@ pub(super) fn check_head(checkout: &Checkout, removal: &Plan) -> Result<(), Erro
         .filter(|r| r.symbolic.is_none())
         .filter(|r| r.name.starts_with(b"refs/heads/") || r.name.starts_with(b"refs/tags/"))
         .filter_map(|r| r.commit.as_deref());
-    if !plan::reachable(root, &removal.head, tips)? {
+    if !plan::all_reachable(root, ids.iter().map(String::as_str), tips)? {
         return Err(Error::Unsupported);
     }
     Ok(())

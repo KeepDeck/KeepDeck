@@ -1,8 +1,10 @@
 //! Bounded, local recovery history. Git's revision walk skips missing objects
 //! and cannot report the old side of the first surviving reflog record.
 use crate::{checkout::Checkout, cmd, operation, refs, GitError};
-use keepdeck_fs::beneath::{open_beneath, open_dir, stat_beneath, stat_of, Kind};
+use keepdeck_fs::beneath::{open_beneath, open_dir, stat_beneath, stat_of, Kind, Stat};
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
+use std::fs::File;
 use std::io::ErrorKind;
 use std::os::unix::fs::FileExt;
 use std::path::Path;
@@ -135,6 +137,52 @@ fn parse_record(line: &[u8], width: usize, allow_removal: bool) -> Option<Entry>
     })
 }
 
+fn open_log(dir: &File, path: &Path) -> Result<Option<(File, Stat)>, Error> {
+    let stamp = match stat_beneath(dir, path) {
+        Ok(stat) if stat.kind == Kind::File => stat,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        _ => return Err(Unavailable),
+    };
+    let file = open_beneath(dir, path).map_err(|_| Changed)?;
+    if stat_of(&file).ok() != Some(stamp) {
+        return Err(Changed);
+    }
+    Ok(Some((file, stamp)))
+}
+
+/// Removing the checkout drops the whole private log, including the old
+/// side of its oldest entry. A truncated page cannot establish safety.
+pub(crate) fn private_commits(checkout: &Checkout) -> Result<BTreeSet<String>, Error> {
+    const MAX_LOG: u64 = 16 * 1024 * 1024;
+    let (table, width) = operation::storage(checkout.selected()).map_err(|_| Unavailable)?;
+    if table {
+        return Err(Unsupported);
+    }
+    let dir = open_dir(&checkout.layout().private).map_err(|_| Changed)?;
+    let path = Path::new("logs/HEAD");
+    let mut ids = BTreeSet::new();
+    let Some((file, stamp)) = open_log(&dir, path)? else {
+        return Ok(ids);
+    };
+    if stamp.len > MAX_LOG {
+        return Err(Unsupported);
+    }
+    let mut bytes = vec![0; stamp.len as usize];
+    file.read_exact_at(&mut bytes, 0).map_err(|_| Changed)?;
+    for line in bytes.split_inclusive(|&b| b == b'\n') {
+        let line = line.strip_suffix(b"\n").ok_or(Changed)?;
+        let entry = parse_record(line, width, true).ok_or(Unsupported)?;
+        ids.extend(entry.previous);
+        if !entry.oid.bytes().all(|b| b == b'0') {
+            ids.insert(entry.oid);
+        }
+    }
+    if stat_beneath(&dir, path).ok() != Some(stamp) {
+        return Err(Changed);
+    }
+    Ok(ids)
+}
+
 fn tail(
     checkout: &Checkout,
     dir: &Path,
@@ -147,15 +195,9 @@ fn tail(
         entries: Vec::new(),
         truncated: false,
     };
-    let stamp = match stat_beneath(&dir, path) {
-        Ok(stat) if stat.kind == Kind::File => stat,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(page),
-        _ => return Err(Unavailable),
+    let Some((file, stamp)) = open_log(&dir, path)? else {
+        return Ok(page);
     };
-    let file = open_beneath(&dir, path).map_err(|_| Changed)?;
-    if stat_of(&file).ok() != Some(stamp) {
-        return Err(Changed);
-    }
     // One byte of overlap distinguishes a complete first row from a suffix.
     let offset = stamp.len.saturating_sub(BYTES as u64 + 1);
     let mut bytes = vec![0; (stamp.len - offset) as usize];
