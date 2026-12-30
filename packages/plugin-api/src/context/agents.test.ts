@@ -61,9 +61,17 @@ describe("readModelCatalog", () => {
     expect(readModelCatalog({ models: [] })).toEqual({ models: [] });
   });
 
+  it("carries what an effort does, and leaves out only a description it cannot use", () => {
+    const listed = (description: unknown) => ({ models: [{ ...alpha, efforts: [{ ...low, description }] }] });
+    expect(readModelCatalog(listed("Thinks less"))).toStrictEqual(listed("Thinks less"));
+    for (const bad of [undefined, null, 7, "", "x".repeat(257)]) {
+      expect(readModelCatalog(listed(bad))).toStrictEqual({ models: [alpha] });
+    }
+  });
+
   it("takes a list right at every limit", () => {
     const text = "x".repeat(256);
-    const efforts = Array.from({ length: 32 }, (_, i) => ({ id: `e${i}`, label: text }));
+    const efforts = Array.from({ length: 32 }, (_, i) => ({ id: `e${i}`, label: text, description: text }));
     const models = Array.from({ length: 1000 }, (_, i) => ({ ...beta, id: `m${i}` }));
     const full = { models: [{ ...beta, id: text, efforts }, ...models.slice(1)] };
     expect(readModelCatalog(full)).toEqual(full);

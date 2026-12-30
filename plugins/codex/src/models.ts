@@ -1,4 +1,4 @@
-import { isJsonRecord, parseJsonRecord, type AgentHooks, type ModelRow, type PluginRpc } from "@keepdeck/plugin-api";
+import { isJsonRecord, parseJsonRecord, type AgentHooks, type ModelEffort, type ModelRow, type PluginRpc } from "@keepdeck/plugin-api";
 import { CODEX_SERVICE } from "./service";
 
 /** Codex gives its whole list in one page (0.180.0): more pages than this is
@@ -54,15 +54,17 @@ function modelRow({
   defaultReasoningEffort: usual,
 }: Record<string, unknown>): ModelRow | null {
   if (typeof id !== "string" || typeof label !== "string" || !Array.isArray(levels)) return null;
-  const efforts: string[] = [];
+  const efforts: ModelEffort[] = [];
   for (const level of levels) {
-    if (!isJsonRecord(level) || typeof level.reasoningEffort !== "string") return null;
-    efforts.push(level.reasoningEffort);
+    if (!isJsonRecord(level)) return null;
+    const { reasoningEffort: effort, description } = level;
+    if (typeof effort !== "string") return null;
+    efforts.push({ id: effort, label: effort, ...(typeof description === "string" && { description }) });
   }
   return {
     id,
     label,
-    efforts: efforts.map((effort) => ({ id: effort, label: effort })),
-    ...(typeof usual === "string" && efforts.includes(usual) && { defaultEffort: usual }),
+    efforts,
+    ...(typeof usual === "string" && efforts.some(({ id }) => id === usual) && { defaultEffort: usual }),
   };
 }

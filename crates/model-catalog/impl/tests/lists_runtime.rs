@@ -31,7 +31,7 @@ fn catalog() -> CatalogForm {
         label: "One".into(),
         version: Some("1.5".into()),
         resolved_id: Some("one-5".into()),
-        efforts: vec![EffortForm { id: "low".into(), label: "Low".into() }],
+        efforts: vec![EffortForm { id: "low".into(), label: "Low".into(), description: Some("Thinks less".into()) }],
         default_effort: Some("low".into()),
     };
     CatalogForm { models: vec![row], default_id: Some("one".into()) }

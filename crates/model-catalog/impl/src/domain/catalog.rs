@@ -45,6 +45,8 @@ pub struct Row {
 pub struct Effort {
     pub id: String,
     pub label: String,
+    /// What the level does, in the CLI's own words.
+    pub description: Option<String>,
 }
 
 #[cfg(test)]
@@ -58,7 +60,7 @@ mod tests {
             label: id.into(),
             version: None,
             resolved_id: None,
-            efforts: efforts.iter().map(|id| Effort { id: (*id).into(), label: (*id).into() }).collect(),
+            efforts: efforts.iter().map(|id| Effort { id: (*id).into(), label: (*id).into(), description: None }).collect(),
             default_effort: None,
         };
         let catalog = Catalog { models: vec![row("one", &["low", "high"]), row("plain", &[])], default_id: None };

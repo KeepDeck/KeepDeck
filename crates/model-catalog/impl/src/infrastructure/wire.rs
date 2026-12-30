@@ -124,6 +124,9 @@ pub struct RowForm {
 pub struct EffortForm {
     pub id: String,
     pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub description: Option<String>,
 }
 
 impl From<Place> for PlaceForm {
@@ -189,14 +192,16 @@ impl From<Catalog> for CatalogForm {
 
 impl From<RowForm> for Row {
     fn from(RowForm { id, label, version, resolved_id, efforts, default_effort }: RowForm) -> Row {
-        let efforts = efforts.into_iter().map(|EffortForm { id, label }| Effort { id, label }).collect();
+        let effort = |EffortForm { id, label, description }| Effort { id, label, description };
+        let efforts = efforts.into_iter().map(effort).collect();
         Row { id, label, version, resolved_id, efforts, default_effort }
     }
 }
 
 impl From<Row> for RowForm {
     fn from(Row { id, label, version, resolved_id, efforts, default_effort }: Row) -> RowForm {
-        let efforts = efforts.into_iter().map(|Effort { id, label }| EffortForm { id, label }).collect();
+        let form = |Effort { id, label, description }| EffortForm { id, label, description };
+        let efforts = efforts.into_iter().map(form).collect();
         RowForm { id, label, version, resolved_id, efforts, default_effort }
     }
 }

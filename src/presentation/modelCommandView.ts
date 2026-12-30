@@ -12,11 +12,11 @@ import type { ModelsAnswer } from "../ipc/generated/model-catalog/ModelsAnswer";
 const FORMS = `${modelName("<id>")} with an id from agent.models, or ${CLI_DEFAULT} for what its CLI is set to`;
 
 export const MODEL_COMMAND_WORDS = {
-  list: "List the models an agent can start on, with the efforts of each. Answers state: ready, not-offered (the agent gives no list), failed or not-read-yet (call again)",
+  list: "List the models an agent can start on, with the efforts of each and, where its CLI says it, what an effort does. Answers state: ready, not-offered (the agent gives no list), failed or not-read-yet (call again)",
   agentType: "An installed agent's id, as workspace.list shows a pane's agentType",
   team: "Team id or name: lists what the agent offers in that team's directory; the workspace's when omitted",
   model: `The model it starts on, chosen on purpose: ${FORMS}. An agent that calls has to name one`,
-  effort: `How hard it is to think: one of the efforts agent.models lists for that model. Omitted, the CLI decides. Not with ${CLI_DEFAULT}`,
+  effort: `How it is to work: one of the efforts agent.models lists for that model. They differ in kind, not only in depth, so read their descriptions there first. Omitted, the CLI decides. Not with ${CLI_DEFAULT}`,
 } as const;
 
 /** The most models a refusal lists. */
@@ -74,13 +74,20 @@ export function modelAskedFor(choice: ModelChoice | undefined): { model: string;
   return { model: modelName(choice.id), ...(choice.effort !== undefined && { effort: choice.effort }) };
 }
 
+export interface ListedEffort {
+  /** As `team.add` takes it. */
+  effort: string;
+  /** What it does, in the CLI's own words. */
+  description?: string;
+}
+
 export interface ListedModel {
   /** As `team.add` takes it. */
   model: string;
   label: string;
   version?: string;
   resolvedId?: string;
-  efforts: string[];
+  efforts: ListedEffort[];
   defaultEffort?: string;
 }
 
@@ -105,7 +112,14 @@ export function modelsListed(agentType: string, answer: ModelsAnswer | null): Li
   return {
     agentType,
     state: "ready",
-    models: models.map(({ id, efforts, ...row }) => ({ model: modelName(id), ...row, efforts: efforts.map((effort) => effort.id) })),
+    models: models.map(({ id, efforts, ...row }) => ({
+      model: modelName(id),
+      ...row,
+      efforts: efforts.map((level) => ({
+        effort: level.id,
+        ...(level.description !== undefined && { description: level.description }),
+      })),
+    })),
     ...(defaultId !== undefined && { default: modelName(defaultId) }),
     ...(answer.age === "stale" && { stale: true }),
   };

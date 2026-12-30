@@ -175,6 +175,8 @@ export interface ModelChoice {
 export interface ModelEffort {
   id: string;
   label: string;
+  /** What the level does, in the CLI's own words. */
+  description?: string;
 }
 
 /** API 105. One model the CLI offers. */
@@ -231,8 +233,11 @@ function readModelRow(row: Record<string, unknown>): ModelRow | null {
   };
 }
 
-function readModelEffort({ id, label }: Record<string, unknown>): ModelEffort | null {
-  return isModelName(id) && isModelName(label) ? { id, label } : null;
+/** A description that cannot be shown is left out: the level is as good
+ * without it. */
+function readModelEffort({ id, label, description }: Record<string, unknown>): ModelEffort | null {
+  if (!isModelName(id) || !isModelName(label)) return null;
+  return { id, label, ...(isModelName(description) && { description }) };
 }
 
 /** Every row read, or null when one is malformed or two share an id. */
