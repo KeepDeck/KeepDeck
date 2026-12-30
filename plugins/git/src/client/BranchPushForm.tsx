@@ -23,7 +23,7 @@ export function BranchPushForm({ git, snapshot, session, branch, oid, busy, leav
 }) {
   const { scope } = snapshot;
   const list = useSettings(leaving ? undefined : { read: session.remotes, scope, revision });
-  const [selected, select] = useState<{ remote: string; name?: string }>(
+  const [selected, select] = useState<{ remote: string; name?: string } | undefined>(
     initialRemote ? { remote: initialRemote } : undefined);
   const [published, setPublished] = useState<GitPushPlan>();
   const [refresh, setRefresh] = useState(false);
