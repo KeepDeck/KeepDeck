@@ -41,6 +41,7 @@ describe("useModalRouter", () => {
     const { router, render } = mount();
     const focus = { workspaceId: "ws-1", taskId: "task-1" };
     act(() => router().showReview({
+      selection: Symbol(),
       workspace: { id: focus.workspaceId, instance: createWorkspaceInstance() },
       number: 7, choices: [{ thread: "thread", location: null }],
       current: () => true, subscribe: () => () => {},

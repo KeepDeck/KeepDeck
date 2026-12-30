@@ -504,6 +504,7 @@ describe("PluginHost", () => {
       tree: vi.fn(),
       changes: vi.fn(),
       range: vi.fn(), exportPatch: vi.fn(), compareCommit: vi.fn(),
+      cancelComparison: vi.fn(async () => {}),
       file: vi.fn(), fileTrace: vi.fn(),
       conflict: vi.fn(), applyConflict: vi.fn(), planIntegration: vi.fn(), planBranch: vi.fn(), worktrees: vi.fn().mockResolvedValue([]), planWorktree: vi.fn(), remotes: vi.fn(), planRemote: vi.fn(), tag: vi.fn(), planTag: vi.fn(), submodules: vi.fn(), planSubmodule: vi.fn(), stashes: vi.fn(), planStash: vi.fn(), discardPoints: vi.fn(), planDiscard: vi.fn(), exportRecovery: vi.fn(), resetPoints: vi.fn(), planReset: vi.fn(), reflog: vi.fn(), planContact: vi.fn(), inspectContact: vi.fn(), acknowledgePush: vi.fn(), cancelContact: vi.fn(),
       planCommit: vi.fn(), publishCommit: vi.fn(), cancelCommit: vi.fn(),
