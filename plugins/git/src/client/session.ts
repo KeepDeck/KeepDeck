@@ -1,6 +1,6 @@
 import type {
   GitBranchPlan, GitIntegrationPlan, GitConflictAction, GitCommitRequirements, GitFailure, GitHead, GitIndexAction, GitIndexChange, GitIndexResult, GitIndexSelection, GitOperations, GitSetupAccess, GitResult, GitScope, GitSnapshot,
-  GitCommitPlan, GitPushPlan, GitSubmodulePlan, GitDiscardPlan, GitResetPlan, GitStashPlan, GitTagPlan, GitFetchPlan, GitRemotePlan, GitWorktreePlan, PluginStorage, ViewFacts, VisibleView,
+  GitCommitPlan, GitPushPlan, GitSubmodulePlan, GitDiscardPlan, GitResetPlan, GitStashPlan, GitTagPlan, GitFetchPlan, GitRemotePlan, GitWorktreePlan, GitName, PluginStorage, ViewFacts, VisibleView,
 } from "@keepdeck/plugin-api";
 import { createActivity, remoteOperation, worktreeOperation, type Entry, type Operation } from "./activity";
 import { afterIndexChange, sameStaged, stagedEntries } from "./staged";
@@ -9,7 +9,7 @@ import type { Group } from "./navigationModel";
 import { readGraphWidths, type GraphWidths } from "./graphColumns";
 import { readGroupHeights, type GroupHeights } from "./groupHeights";
 import { readMessageHeight } from "./messageHeight";
-import { bindPreferences, readPreferences, type ViewPreferences } from "./viewPreferences";
+import { bindPreferences, readPreferences, withBranchBase, type ViewPreferences } from "./viewPreferences";
 
 export interface SessionState extends Partial<ViewPreferences> {
   settingsRevision?: number;
@@ -738,6 +738,9 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
     },
     setTagOrder(tagOrder: ViewPreferences["tagOrder"]) {
       preferences.change({ tagOrder });
+    },
+    setBranchBase(key: string, name: GitName | null) {
+      preferences.change({ branchBases: withBranchBase(state.branchBases, key, name) });
     },
     setMessageHeight(height: number | undefined) {
       preferences.change({ messageHeight: readMessageHeight(height) });

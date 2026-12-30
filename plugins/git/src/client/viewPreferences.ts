@@ -1,4 +1,4 @@
-import { isJsonRecord, type PluginStorage, type WorkspaceRef } from "@keepdeck/plugin-api";
+import { isJsonRecord, type GitName, type PluginStorage, type WorkspaceRef } from "@keepdeck/plugin-api";
 import type { DiffMode } from "@keepdeck/ui-kit/DiffView";
 import { readGraphWidths, type GraphWidths } from "./graphColumns";
 import { readGroupHeights, type GroupHeights } from "./groupHeights";
@@ -14,7 +14,37 @@ export interface ViewPreferences {
   graphWidths: GraphWidths;
   groupHeights: GroupHeights;
   tagOrder: TagOrder;
+  branchBases: ReadonlyMap<string, GitName | null>;
   messageHeight?: number;
+}
+
+// Most recently chosen checkout/branch pairs come last. An explicit Auto
+// must also win against a delayed preference read for the same branch.
+const maxBases = 32;
+export function withBranchBase(previous: ViewPreferences["branchBases"] | undefined, key: string, name: GitName | null) {
+  const bases = new Map(previous);
+  bases.delete(key);
+  bases.set(key, name);
+  const oldest = bases.keys().next();
+  if (bases.size > maxBases && !oldest.done) bases.delete(oldest.value);
+  return bases;
+}
+
+function readBases(value: unknown) {
+  const bases = new Map<string, GitName | null>();
+  if (!Array.isArray(value)) return bases;
+  for (const pair of value.slice(-maxBases)) {
+    if (!Array.isArray(pair) || pair.length !== 2) continue;
+    const [key, name] = pair;
+    if (typeof key !== "string" || key.length > 16384) continue;
+    if (name === null || (typeof name === "string" && name.length <= 4096 && /^refs\/(heads|remotes)\//.test(name))) {
+      bases.set(key, name);
+    } else if (isJsonRecord(name) && Array.isArray(name.bytes) && name.bytes.length <= 4096 &&
+      name.bytes.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255)) {
+      bases.set(key, { bytes: name.bytes });
+    }
+  }
+  return bases;
 }
 
 export function readPreferences(value: Record<string, unknown> = {}): ViewPreferences {
@@ -27,6 +57,7 @@ export function readPreferences(value: Record<string, unknown> = {}): ViewPrefer
     graphWidths: readGraphWidths(value.graphWidths),
     groupHeights: readGroupHeights(value.groupHeights),
     tagOrder: readTagOrder(value.tagOrder),
+    branchBases: readBases(value.branchBases),
     messageHeight: readMessageHeight(value.messageHeight),
   };
 }
@@ -58,7 +89,10 @@ export function bindPreferences(storage: PluginStorage | undefined, { id, instan
 
   enqueue(async store => {
     const saved = await store.workspace({ id, instance }).get("view", isJsonRecord);
-    local = { ...readPreferences(saved), ...local };
+    const initial = readPreferences(saved);
+    let branchBases = initial.branchBases;
+    for (const [key, name] of local.branchBases ?? []) branchBases = withBranchBase(branchBases, key, name);
+    local = { ...initial, ...local, branchBases };
     notify?.(local);
   });
 
@@ -70,9 +104,10 @@ export function bindPreferences(storage: PluginStorage | undefined, { id, instan
         queued = true;
         enqueue(async store => {
           queued = false;
-          const { folded, messageHeight, ...settings } = { ...readPreferences(), ...local };
+          const { folded, messageHeight, branchBases, ...settings } = { ...readPreferences(), ...local };
           await store.workspace({ id, instance }).set("view", {
             ...settings, folded: [...folded], ...(messageHeight === undefined ? {} : { messageHeight }),
+            ...(branchBases.size ? { branchBases: [...branchBases] } : {}),
           });
         });
       }

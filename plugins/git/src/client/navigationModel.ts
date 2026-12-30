@@ -46,6 +46,10 @@ function checkedOut(name: GitName, branch: GitName) {
     && branch.bytes.every((byte, i) => byte === name.bytes[prefix.length + i]);
 }
 
+export function referenceKey(name: GitName) {
+  return typeof name === "string" ? name : "bytes/" + name.bytes.join(",");
+}
+
 // The graph and the sidebar share one pass over the current tips.
 export function referenceIndex(snapshot?: GitSnapshot) {
   const groups: ReferenceGroups = { branches: [], remoteBranches: [], tags: [], tracking: new Map() };
@@ -87,7 +91,7 @@ export function referenceIndex(snapshot?: GitSnapshot) {
     }
     const detail = !ref.commit ? "No local commit" : ref.symbolic ? "→ " + gitName(ref.symbolic).replace(/^refs\/remotes\//, "") : undefined;
     groups[group].push({
-      key: typeof name === "string" ? name : "bytes/" + name.bytes.join(","),
+      key: referenceKey(name),
       group, label, detail, title: full,
       current, item: ref,
     });
