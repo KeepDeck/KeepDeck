@@ -69,6 +69,21 @@ describe("what a conversation ran on", () => {
     expect(journal.records["ws-1"][0]).toMatchObject({ state: "live", ran: { choice: HIGH, at: T1 } });
   });
 
+  it("is told anew by the workspace a conversation comes back to, though it said the same there before", () => {
+    const [low, T3] = [{ id: "alpha", effort: "low" }, "2026-07-19T13:00:00.000Z"];
+    const before = foldJournal([bound("ws-1", "s-1"), ran("ws-1", "s-1", HIGH, T0), bound("ws-2", "s-1"), ran("ws-2", "s-1", low, T1)]);
+    const back = bound("ws-1", "s-1", { paneId: "pane-9" });
+    const both = new Set(["ws-1", "ws-2"]);
+    for (const journal of [
+      withJournalEvent({ records: before, tail: [] }, back),
+      // Bound before the file was read.
+      hydrateJournalSlice(withJournalEvent(emptyJournal, back), before, both, T2),
+    ]) {
+      expect(lastRan([journal.records], "claude", "s-1")).toEqual(low);
+      expect(lastRan([withJournalEvent(journal, ran("ws-1", "s-1", HIGH, T3)).records], "claude", "s-1")).toEqual(HIGH);
+    }
+  });
+
   it("is looked up over every workspace and journal, the newest word first", () => {
     const here = foldJournal([bound("ws-1", "s-1"), ran("ws-1", "s-1", PLAIN, T1), bound("ws-2", "s-1"), ran("ws-2", "s-1", HIGH, T2)]);
     const stored = foldJournal([bound("ws-1", "s-2"), ran("ws-1", "s-2", PLAIN, T0), bound("ws-1", "s-3")]);

@@ -138,10 +138,10 @@ export function applyJournalEvent(
       const next: SessionRecord = {
         ...event.record,
         // A re-bound record keeps the title its last seal froze (until the
-        // next seal), the transcript path the reporter once delivered and
-        // what it ran on — a resume-minted binding knows none of them.
+        // next seal) and the transcript path the reporter once delivered —
+        // a resume-minted binding knows neither.
         title: event.record.title ?? prior?.title,
-        ...ranOf(event.record, prior),
+        ...ranOf(event.record, records),
         ...((event.record.transcriptPath ?? prior?.transcriptPath) !== undefined && {
           transcriptPath: event.record.transcriptPath ?? prior?.transcriptPath,
         }),
@@ -212,9 +212,11 @@ function replaceAt(
   return next;
 }
 
-/** What the first of these that knows it says a conversation ran on. */
-function ranOf(...records: (SessionRecordBase | undefined)[]): Pick<SessionRecordBase, "ran"> {
-  const ran = records.find((record) => record?.ran)?.ran;
+/** What a conversation bound anew goes on with: its own word, else the newest
+ * in `records`, from another workspace too. With an older one its next report
+ * could pass for a repeat, and the newer one of the other would stand. */
+function ranOf(record: SessionRecordBase, records: JournalRecords): Pick<SessionRecordBase, "ran"> {
+  const ran = record.ran ?? newestRan([records], record.agent, record.sessionId);
   return ran ? { ran } : {};
 }
 
@@ -304,8 +306,8 @@ export function hydrateJournalSlice(
       merged = {
         ...merged,
         [wsId]: idx >= 0
-          ? replaceAt(existing, idx, { ...record, ...ranOf(record, existing[idx]) })
-          : [...existing, record],
+          ? replaceAt(existing, idx, { ...record, ...ranOf(record, records) })
+          : [...existing, { ...record, ...ranOf(record, records) }],
       };
     }
   }
@@ -320,19 +322,24 @@ export function snapshotJournal(records: JournalRecords): JournalEvent[] {
   );
 }
 
-/** The model and the effort a conversation last ran on, over every workspace
- * that has a record of it, in any of `journals`: the newest word counts. */
+/** The model and the effort a conversation last ran on. */
 export function lastRan(
   journals: readonly JournalRecords[],
   agent: AgentType,
   sessionId: string,
 ): ModelChoice | undefined {
+  return newestRan(journals, agent, sessionId)?.choice;
+}
+
+/** The newest word of it, over every workspace that has a record of the
+ * conversation, in any of `journals`. */
+function newestRan(journals: readonly JournalRecords[], agent: AgentType, sessionId: string): Ran | undefined {
   let last: Ran | undefined;
   for (const record of journals.flatMap((records) => Object.values(records).flat())) {
     if (record.agent !== agent || record.sessionId !== sessionId || !record.ran) continue;
     if (!last || record.ran.at > last.at) last = record.ran;
   }
-  return last?.choice;
+  return last;
 }
 
 /** A workspace's records, newest binding first — the history list's order.
