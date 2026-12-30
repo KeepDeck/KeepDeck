@@ -74,13 +74,18 @@
 .kdg-status { width: 2ch; flex: none; text-align: center; font-family: var(--kd-font-mono); }
 .kdg-path { min-width: 0; overflow: hidden; white-space: pre; text-overflow: ellipsis; }
 
+.kdg-inspector:has(> .kdg-draft) { overflow-y: auto; }
+.kdg-inspector:has(> .kdg-draft) > .kdg-working { min-height: 58px; }
 .kdg-draft {
-  flex: none;
-  display: grid;
+  flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-height: 96px;
   max-height: 65%;
   overflow: auto;
   gap: 6px;
-  padding: 10px 8px 8px;
+  padding: 6px 8px 8px;
   border-top: 1px solid var(--kd-seam);
   color: var(--kd-text-2);
 }
@@ -105,7 +110,28 @@
 .kdg-requirements { display: flex; align-items: center; gap: 6px; }
 .kdg-requirements:empty { display: none; }
 
+.kdg-draft > :not(textarea) { flex: none; }
+.kdg-message-heading { display: flex; align-items: center; gap: 8px; }
+.kdg-message-resize {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  height: 18px;
+  cursor: row-resize;
+  touch-action: none;
+  user-select: none;
+}
+.kdg-message-resize::before {
+  content: "";
+  width: min(100%, 42px);
+  height: 4px;
+  border-radius: 2px;
+  background: var(--kd-seam-strong);
+}
+.kdg-message-resize:is(:hover, :focus-visible, [data-dragging="true"])::before { background: var(--kd-info); }
 .kdg-draft textarea {
+  box-sizing: border-box;
+  flex: 0 1 auto;
   min-width: 0;
   padding: 7px 9px;
   border: 1px solid var(--kd-seam-strong);
@@ -113,6 +139,8 @@
   background: var(--kd-tile);
   color: var(--kd-text);
   font: inherit;
+  line-height: 18px;
+  overflow: auto;
   resize: none;
 }
 
@@ -141,6 +169,7 @@
   .kdg-main { flex: 2; border: 0; border-bottom: 1px solid var(--kd-seam); }
   .kdg-main + .kdg-inspector { flex: 3; --kdg-enter: kdg-from-bottom; }
   .kdg-main:has(.kdg-preview) + .kdg-inspector { flex: 1; }
+  .kdg-main:has(.kdg-preview) + .kdg-inspector:has(> .kdg-draft) > .kdg-working { min-height: 0; }
   .kdg-main:has(.kdg-preview) + .kdg-inspector :is(.kdg-draft, .kdg-meta) { display: none; }
 }
 
