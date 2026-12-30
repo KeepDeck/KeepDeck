@@ -273,9 +273,15 @@ it("drops a late page on team switch and restores the original selection only on
   history.select(row("first"));
   history.more();
   session.select("review");
-  expect(loaded(history)).toEqual([]);
+  expect(loaded(history)).toEqual([row("first")]);
+  expect(history.getSnapshot()).toMatchObject({ selected: null, more: false, loading: false });
+  history.more();
+  history.select(row("first"));
+  expect(git.graph).toHaveBeenCalledTimes(2);
+  expect(history.getSnapshot().selected).toBeNull();
   resolve(page(["wrong"]));
-  await until(history, (s) => !!s.rows.length);
+  await until(session, s => s.snapshot?.scope === "review");
+  await until(history, s => !s.loading && !!s.rows.length);
   expect(loaded(history)).toEqual([row("first")]);
   expect(history.getSnapshot().selected).toBeNull();
   session.update({ place: "hidden" });

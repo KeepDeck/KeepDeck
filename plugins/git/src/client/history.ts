@@ -147,7 +147,7 @@ export function createHistory(git: GitOperations, session: Session, pages: First
   }
 
   function sync() {
-    const { facts, teamId, snapshot, scope, loading, failure } = session.getSnapshot();
+    const { facts, teamId, snapshot, scope, loading, failure, switching } = session.getSnapshot();
     const target = facts.place === "hidden" ? undefined : targetOf(facts, teamId);
     const first = pages.get(key);
     if (target !== refreshing?.target || failure) refreshing = undefined;
@@ -162,7 +162,11 @@ export function createHistory(git: GitOperations, session: Session, pages: First
       }
       active = undefined;
       explicitSelection = false;
-      if (state !== empty) publish(empty);
+      // The visible handoff can still paint its rows. No cursor, selection
+      // or pending read remains live, even if discovery reuses a scope key.
+      if (switching && state.rows.length) {
+        if (state.selected || state.loading || state.more || state.failure || state.preview) publish({ ...empty, rows: state.rows });
+      } else if (state !== empty) publish(empty);
       return;
     }
     const version = snapshot.repository.graphVersion;

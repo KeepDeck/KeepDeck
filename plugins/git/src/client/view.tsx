@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type SyntheticEvent } from "react";
 import type { GitBranchPlan, GitCommitRequirements, GitDiscardPlan, GitFailure, GitGraphRow, GitHead, GitSubmodulePlan, GitResetPlan, GitStashPlan, GitTagPlan, GitOperations, GitRemotePlan, GitWorktreePlan, PluginClipboard, ViewContribution } from "@keepdeck/plugin-api";
 import { BackIcon, Button, ContextMenu, GitBranchIcon, noAutoCorrect, RefreshIcon } from "@keepdeck/ui-kit";
 import type { StepChange } from "@keepdeck/ui-kit/DiffView";
@@ -51,8 +51,20 @@ import { hasStaged, workingRows } from "./workingRows";
 import { GitActivity } from "./GitActivity";
 import { firstStaged, WorkingTree } from "./WorkingTree";
 import "./view.css";
+import "./checkoutSwitch.css";
 
 const Changes = memo(WorkingTree);
+
+// Keep the last visible layout during discovery. Forms, menus and activity
+// live outside these boundaries and retire with the previous scope.
+const Hold = memo(function Hold({ children }: { paused: boolean; children: ReactNode }) {
+  return children;
+}, (_, next) => next.paused);
+
+function block(event: SyntheticEvent) {
+  event.preventDefault();
+  event.stopPropagation();
+}
 
 const problems = {
   ...sharedProblems,
@@ -153,7 +165,8 @@ function Panel({ session, graph, git, preview, clipboard }: {
     if (revision && !browser) setRevision(undefined);
     if (browser?.visiting) backToFile.current?.focus({ preventScroll: true });
   }, [browser, revision]);
-  const interactive = facts.place !== "hidden" && facts.interactive;
+  const enabled = facts.place !== "hidden" && facts.interactive;
+  const interactive = enabled && !state.switching;
   const integration = useIntegration(git, snapshot, interactive, facts.place);
   const [request, setForm] = useState<{ target: FormTarget; header: boolean; key: string }>();
   const restoreFocus = useRef<FormTarget["type"] | undefined>(undefined);
@@ -215,7 +228,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
-  useLayoutEffect(() => { setDrawer(false); }, [wide, interactive, facts.place]);
+  useLayoutEffect(() => { setDrawer(false); }, [wide, enabled, facts.place]);
   const navigationRevision = (state.settingsRevision ?? 0) + (state.worktreeRevision ?? 0);
   useLayoutEffect(() => { setMenu(undefined); }, [facts, version, snapshot?.scope, visible, navigationRevision]);
   const openMenu: OpenMenu = useCallback((point, item) => {
@@ -286,7 +299,8 @@ function Panel({ session, graph, git, preview, clipboard }: {
     const refresh = () => {
       // Returning with a copied URL must not replace the setup form
       // or dismiss an installation warning. Open still probes explicitly.
-      if (!exporting.current && !session.getSnapshot().setup) session.refresh();
+      const { setup, switching } = session.getSnapshot();
+      if (!exporting.current && !setup && !switching) session.refresh();
     };
     owner.addEventListener("focus", refresh);
     return () => owner.removeEventListener("focus", refresh);
@@ -301,6 +315,12 @@ function Panel({ session, graph, git, preview, clipboard }: {
   const creating = form?.target.type === "worktree" && form.target.action.kind === "create";
   const trees = useSettings(visible && canBrowse && snapshot && (showTrees || creating)
     ? { read: session.worktrees, scope: snapshot.scope, revision: navigationRevision } : undefined);
+  // Keep the navigation rows in place until the lists that were already
+  // expanded have either loaded or failed. A collapsed group reads nothing.
+  const [handoff, setHandoff] = useState(false);
+  const switching = !!state.switching || (handoff && visible && canBrowse &&
+    ((showTrees && !trees) || (showRemotes && !remotes)));
+  if (switching !== handoff) setHandoff(switching);
   if (facts.place === "hidden") return null;
   const { workspace } = facts;
   const head = snapshot?.head ?? scope?.head;
@@ -394,7 +414,10 @@ function Panel({ session, graph, git, preview, clipboard }: {
     </button>
   );
   return (
-    <section ref={panel} className="kdg-panel" aria-label="Git" inert={!interactive}
+    <div className="kdg-dock">
+    <section ref={panel} className="kdg-panel" aria-label="Git" inert={!interactive || switching}
+      onClickCapture={switching ? block : undefined} onDoubleClickCapture={switching ? block : undefined}
+      onContextMenuCapture={switching ? block : undefined} onKeyDownCapture={switching ? block : undefined}
       onKeyDown={event => {
         if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) {
           if (accessOpen && !menu && event.target === accessButton.current) {
@@ -419,6 +442,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
           else graph.workingTree();
         }
       }}>
+      <Hold paused={switching}>
       <header className="kdg-toolbar">
         {reviewing ? (
           <Button size="sm" variant="ghost" title="Back to changes" onClick={preview.close}><BackIcon /></Button>
@@ -478,6 +502,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
           <RefreshIcon />
         </Button></div>}
       </header>
+      </Hold>
       {accessOpen && <ReviewAccess git={git} scope={access.scope} changes={assignmentChanges}
         panes={workspace.panes} close={closeAccess} />}
       {scope?.extent === "folder" && <p className="kdg-note">
@@ -512,6 +537,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
         }} />}
       {state.applying && <p className="kdg-note" role="status">Applying Git operation…</p>}
       <div className="kdg-workspace">
+        <Hold paused={switching}>
         {visible && <Navigation workspace={workspace} teamId={teamId} referenceGroups={graph.referenceGroups()}
           onCheckout={canPlan && !actions.busy ? action => openForm({ type: "branch", action }) : undefined}
           initialFolded={state.folded} onFold={session.fold}
@@ -536,6 +562,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
             edit: remote => openForm({ type: "remote", action: { kind: "setUrl", remote } }),
           } : undefined}
           onTarget={teamId => activate({ teamId })} onReference={activate} onMenu={openMenu} />}
+        </Hold>
         {visible && snapshot && (!form || canShow(form.target)) && <NavigationForm key={activeKey} target={form?.target}>
           {(target, leaving) => target.type === "recovery"
             ? scope?.pendingPushes?.length ? <PushRecovery git={git} snapshot={snapshot} session={session}
@@ -603,8 +630,9 @@ function Panel({ session, graph, git, preview, clipboard }: {
                 workspace={workspace} teamId={teamId} leaving={leaving} close={closeForm} visit={id => activate({ teamId: id })}
                 start={startPlan} />}
         </NavigationForm>}
+        <Hold paused={!!state.switching}>
         {snapshot ? (
-          <div className="kdg-body" onPointerDownCapture={enterBody}
+          <div key={targetOf(facts, teamId)} className="kdg-body" onPointerDownCapture={enterBody}
             onFocusCapture={enterBody} onKeyDownCapture={event => {
               if (!source || !interactive || menu || event.defaultPrevented || event.nativeEvent.isComposing ||
                   event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -762,11 +790,12 @@ function Panel({ session, graph, git, preview, clipboard }: {
           <RepositorySetup key={targetOf(facts, teamId)} workspace={workspace} teamId={teamId}
             cwd={state.setup.cwd} status={state.setupStatus} session={session} />
         ) : loading && <p className="kdg-clean" role="status">Reading working tree…</p>}
+        </Hold>
       </div>
       {/* The result still matters if reading the new index fails. */}
       <GitActivity key={targetOf(facts, teamId)} index={state.index} recent={state.recent} loading={loading}
         cancel={session.cancelIndex} refresh={session.refresh} showCommit={showCommit} previous={previousHeadAction} />
-      {interactive && menu && <ContextMenu owner={menu.owner} at={menu.point} ariaLabel="Git actions"
+      {interactive && !switching && menu && <ContextMenu owner={menu.owner} at={menu.point} ariaLabel="Git actions"
         actions={actionsFor(menu.item, workspace, inspect, activate, copy,
           repo?.operation.kind === "none" && head?.kind === "branch" && !actions.busy && !preview.hasDrafts()
             ? target => { enterBody(); integration.open(target); } : undefined,
@@ -794,6 +823,10 @@ function Panel({ session, graph, git, preview, clipboard }: {
             },
           } : undefined)} onClose={() => setMenu(undefined)} />}
     </section>
+    {switching && <div className="kdg-switch" role="status">
+      <span className="kdg-refreshing"><RefreshIcon />Opening working directory…</span>
+    </div>}
+    </div>
   );
 }
 

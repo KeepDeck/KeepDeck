@@ -27,6 +27,7 @@ export interface SessionState {
   applying?: Operation;
   requirements?: GitCommitRequirements | "checking" | "unavailable";
   loading: boolean;
+  switching?: boolean;
   failure?: GitFailure;
   index?: { kind: "preparing" | "publishing" | "cancelling"; action: GitIndexAction };
   recent?: readonly Entry[];
@@ -131,6 +132,9 @@ export function createSession(git: GitOperations, initial: VisibleView) {
   }
 
   function start(facts: ViewFacts, teamId?: string, retryChange = true) {
+    const switching = facts.place !== "hidden" && state.facts.place !== "hidden" &&
+      facts.workspace.instance === state.facts.workspace.instance && facts.workspace.id === state.facts.workspace.id &&
+      (!!state.switching || (!!state.snapshot && teamId !== state.teamId));
     release();
     const target = targetOf(facts, teamId);
     displayedCheckout = undefined;
@@ -139,6 +143,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     publish({
       facts, teamId, setup: undefined, setupStatus: target && pendingSetups.has(target) ? "cancelling" : undefined,
       scope: undefined, snapshot: undefined, index: undefined, draft: "", requirements: undefined, loading: !!selection,
+      switching: switching && !!selection,
       options: undefined, cancellation: undefined, stagedChanged: false,
       applying: undefined, committing: false, recent: [],
       failure: !selection && facts.place !== "hidden" ? "revoked" : undefined, watchLost: false,
@@ -158,7 +163,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     release();
     if (failure === "changed") displayedCheckout = undefined;
     publish({
-      scope: undefined, snapshot: undefined, index: undefined, draft: "", stagedChanged: false, requirements: undefined, loading: false, failure,
+      scope: undefined, snapshot: undefined, index: undefined, draft: "", stagedChanged: false, requirements: undefined, loading: false, switching: false, failure,
       watchLost: false,
       applying: undefined, committing: false, cancellation: undefined, options: undefined,
       recent: failure === "changed" || failure === "revoked" ? [] : state.recent,
@@ -182,7 +187,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
           result.setup.close();
           return fail(selection, "revoked");
         }
-        publish({ setup: result.setup, loading: false, recent: activity.forTarget(selection.target) });
+        publish({ setup: result.setup, loading: false, switching: false, recent: activity.forTarget(selection.target) });
         return;
       }
       return fail(selection, result.error);
@@ -272,7 +277,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       stagedChanged = !sameStaged(draft.staged, current);
     }
     publish({
-      snapshot, loading: again, draft: draft?.message ?? "", stagedChanged, options: options.get(key), commitReview: undefined,
+      snapshot, loading: again, switching: false, draft: draft?.message ?? "", stagedChanged, options: options.get(key), commitReview: undefined,
       requirements: keepCheck ? state.requirements : undefined,
     });
     if (again) void read(selection, scope);

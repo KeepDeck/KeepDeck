@@ -1,0 +1,32 @@
+.kdg-dock {
+  display: flex;
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.kdg-switch {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--kd-canvas) 62%, transparent);
+  animation: kdg-switch-in 120ms ease-out 120ms backwards;
+}
+.kdg-switch > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  color: var(--kd-text);
+  background: var(--kd-tile);
+  border: 1px solid var(--kd-seam-strong);
+  border-radius: var(--kd-radius-control);
+  font-size: var(--kd-font-small);
+}
+@keyframes kdg-switch-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .kdg-switch { animation-duration: 0s; }
+}

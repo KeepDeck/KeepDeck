@@ -789,6 +789,34 @@ it("drops a pending hook check on hide and checks the restored draft on the new 
   session.dispose();
 });
 
+it("keeps a switch pending until the latest checkout settles and drops late scopes", async () => {
+  const git = fixture();
+  const session = createSession(git, panel);
+  await until(session, s => !!s.snapshot);
+  const old = session.getSnapshot();
+  const delayed = deferred<GitResult<GitScope>>();
+  const fresh = deferred<GitResult<GitSnapshot>>();
+  git.discover.mockReturnValueOnce(delayed.promise).mockResolvedValueOnce(ok(scope("again")));
+  git.snapshot.mockReturnValueOnce(fresh.promise);
+  session.select("review");
+  expect(session.getSnapshot()).toMatchObject({ switching: true, snapshot: undefined, scope: undefined });
+  session.select();
+  await until(session, s => s.scope?.scope === "again");
+  delayed.resolve(ok(scope("late")));
+  await delayed.promise;
+  expect(session.getSnapshot().switching).toBe(true);
+  if (old.snapshot) await session.changeIndex(old.snapshot, "stage", { kind: "files", indices: [0] }, new MouseEvent("click"));
+  expect(git.changeIndex).not.toHaveBeenCalled();
+  fresh.resolve({ ok: false, error: "unavailable" });
+  await until(session, s => !s.loading);
+  expect(session.getSnapshot()).toMatchObject({ switching: false, failure: "unavailable" });
+  expect(git.close.mock.calls).toEqual([["root"], ["late"], ["again"]]);
+  session.refresh();
+  await until(session, s => !!s.snapshot);
+  expect(git.waitForChange.mock.calls).toEqual([["root"], ["root"]]);
+  session.dispose();
+});
+
 it("reopens from fresh facts after hiding and keeps drafts with the selected directory and branch", async () => {
   const git = fixture();
   const notice = deferred<GitResult<"changed">>();
