@@ -69,6 +69,22 @@ describe("the pty_open wire contract", () => {
     });
   });
 
+  it("carries the model asked for and the one the plan names side by side, each as it came", async () => {
+    const base = { cols: 1, rows: 1, mode: "pane" as const };
+    const asked = { id: "asked", effort: "high" };
+    const said = { choice: { id: "said" }, via: "process" as const };
+    const sent = async (over: object) => {
+      tauri.invoke.mockClear();
+      await openSession({ ...base, ...over }, 1, PANE, () => {});
+      return tauri.invoke.mock.calls[0][1]?.spec;
+    };
+    const plain = { ...base, command: null, args: [], env: [], envDefaults: [], cwd: null };
+    expect(await sent({ modelChoice: asked, modelDelivery: said })).toStrictEqual({ ...plain, modelChoice: asked, modelDelivery: said });
+    expect(await sent({ modelChoice: asked })).toStrictEqual({ ...plain, modelChoice: asked });
+    expect(await sent({ modelDelivery: said })).toStrictEqual({ ...plain, modelDelivery: said });
+    expect(await sent({})).toStrictEqual(plain);
+  });
+
   it("omitted optionals cross the wire as their explicit defaults", async () => {
     await openSession({ cols: 1, rows: 1, mode: "bytes" }, 1, PANE, () => {});
     expect(tauri.invoke.mock.calls[0][1]?.spec).toEqual({

@@ -196,7 +196,7 @@ export async function buildFreshPlans(
       const cwd = paneExecutionCwd(workspace, pane);
       if (cwd === null) continue;
       op += 1;
-      await buildStartPlan(access, pane.agentType, paneSpawnFacts(workspace, pane, cwd, asks), context, null, { op, index: 0 }, () => true);
+      await buildStartPlan(access, pane.agentType, paneSpawnFacts(workspace, pane, cwd, asks), context, null, null, { op, index: 0 }, () => true);
     }
   }
 }

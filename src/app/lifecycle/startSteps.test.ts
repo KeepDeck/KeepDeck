@@ -25,7 +25,7 @@ function rig() {
     claimed: vi.fn(() => Promise.resolve()),
     measure: vi.fn((): ReturnType<StartStepPorts["measure"]> => Promise.resolve({ kind: "answered", size: { kind: "ready", grid: { cols: 120, rows: 40 } } })),
     slotFree: vi.fn(() => true),
-    launch: vi.fn((): { postbackMark: number } | null => ({ postbackMark: 2 })),
+    launch: vi.fn((_args: Parameters<StartStepPorts["launch"]>[0]): { postbackMark: number } | null => ({ postbackMark: 2 })),
     opened: vi.fn((): CommandId | null => OPEN),
     postbacks: vi.fn(() => 5),
     registry: vi.fn((): ReturnType<StartStepPorts["registry"]> => Promise.resolve("absent")),
@@ -92,10 +92,25 @@ describe("the start steps, as the machine commands them", () => {
     expect(await carry(probe)).toEqual({ kind: "start", result: { kind: "probed", result: "fault" } });
   });
 
+  it("hands on the model each command names, and none for a conversation carried on", async () => {
+    const { ports, carry } = rig();
+    const planned = { id: "planned", effort: "high" };
+    const opening = { id: "opening" };
+    await carry({ ...fresh, mode: { kind: "fresh", choice: planned } });
+    await carry({ ...open, mode: { kind: "fresh", choice: opening } });
+    expect(ports.build).toHaveBeenLastCalledWith(expect.objectContaining({ choice: planned }));
+    expect(ports.launch).toHaveBeenLastCalledWith(expect.objectContaining({ choice: opening }));
+    const mode = { kind: "resume" as const, source: SOURCE, origin: "manual" as const, retry: false };
+    await carry({ ...fresh, mode });
+    await carry({ ...open, mode });
+    expect(ports.build).toHaveBeenLastCalledWith(expect.objectContaining({ choice: null }));
+    expect(ports.launch).toHaveBeenLastCalledWith(expect.objectContaining({ choice: null }));
+  });
+
   it("builds a plan fresh or resuming, ready under its own command, and says why none was made", async () => {
     const { ports, carry } = rig();
     expect(await carry(fresh, { op: 9, index: 0 })).toEqual({ kind: "start", result: { kind: "prepared", result: { kind: "ready", plan: { op: 9, index: 0 } } } });
-    expect(ports.build).toHaveBeenCalledWith({ workspace: "ws-a", pane: "pane-1", run: 4, cwd: "/wt/kd-app-1", resume: null, plan: { op: 9, index: 0 }, stands: expect.any(Function) });
+    expect(ports.build).toHaveBeenCalledWith({ workspace: "ws-a", pane: "pane-1", run: 4, cwd: "/wt/kd-app-1", resume: null, choice: null, plan: { op: 9, index: 0 }, stands: expect.any(Function) });
     const resume: Cmd = { ...fresh, mode: { kind: "resume", source: SOURCE, origin: "restore", retry: true } };
     await carry(resume);
     expect(ports.build).toHaveBeenLastCalledWith(expect.objectContaining({ resume: { source: SOURCE, origin: "restore", retry: true } }));
@@ -197,6 +212,7 @@ describe("the start steps, as the machine commands them", () => {
     expect(await carry({ ...open, afterTerminal: 42 }, OPEN)).toEqual({ kind: "start", result: { kind: "handedOff", open: OPEN } });
     expect(ports.launch).toHaveBeenCalledWith({
       afterTerminal: 42,
+      choice: null,
       workspace: "ws-a",
       pane: "pane-1",
       cwd: "/wt/kd-app-1",

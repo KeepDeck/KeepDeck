@@ -18,7 +18,7 @@ import {
   contributionSupportsFork,
   contributionSupportsResume,
 } from "../../plugins/agents/implementation";
-import type { AgentContribution, ForkPlanInput } from "@keepdeck/plugin-api";
+import type { AgentContribution, ForkPlanInput, ModelChoice } from "@keepdeck/plugin-api";
 import type { InstalledPlugin } from "../../plugins/model/installed";
 import type { Contribution } from "../../plugins/registries/contributions";
 import type { PluginManager } from "../pluginManager";
@@ -131,16 +131,18 @@ export async function buildResumeSpec(
  * hook's own words — none when nothing was asked of a hook. */
 export type StartPlanBuilt = "ready" | "unavailable" | "unsupported" | "superseded" | { failed: string | null };
 
-/** Build `facts.paneId`'s plan for the machine's command `plan`: fresh, or
- * resuming a conversation. Ready only once it is built and delivered for
- * that command, with nothing overtaking it in between and the command still
- * standing. A throwing hook is the build's failure, said in the log. */
+/** Build `facts.paneId`'s plan for the machine's command `plan`: fresh, on
+ * the model of `choice` when one is asked for, or resuming a conversation.
+ * Ready only once it is built and delivered for that command, with nothing
+ * overtaking it in between and the command still standing. A throwing hook is
+ * the build's failure, said in the log. */
 export async function buildStartPlan(
   plugins: SpawnPluginAccess,
   agentType: string,
   facts: PaneSpawnFacts,
   ctx: SpawnPlanContext,
   resume: { sessionId: string; origin: ResumeOrigin; retry: boolean } | null,
+  choice: ModelChoice | null,
   plan: CommandId,
   stands: () => boolean,
 ): Promise<StartPlanBuilt> {
@@ -148,7 +150,7 @@ export async function buildStartPlan(
   if (!agent) return "unavailable";
   if (resume && !contributionSupportsResume(agent.entry)) return "unsupported";
   try {
-    await buildAndCache(facts.paneId, () => buildPlan(plugins, agent, facts, ctx, resume ? { kind: "resume", ...resume } : undefined), { command: plan, cwd: facts.cwd, stands });
+    await buildAndCache(facts.paneId, () => buildPlan(plugins, agent, facts, ctx, resume ? { kind: "resume", ...resume } : { kind: "spawn", ...(choice && { choice }) }), { command: plan, cwd: facts.cwd, stands });
   } catch (error) {
     const why = errorMessage(error);
     log.error("web:agents", `${facts.paneId} plan build failed: ${why}`);

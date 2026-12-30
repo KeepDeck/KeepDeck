@@ -16,7 +16,7 @@
  * different conversation, which is a product rule that survives replacing the
  * UI with a CLI.
  */
-import type { SpawnPlanOutput } from "@keepdeck/plugin-api";
+import type { ModelDelivery, SpawnPlanOutput } from "@keepdeck/plugin-api";
 import type { ResumeOrigin, UnconnectedLaunch } from "../../domain/agents";
 import type { SharedService } from "../../ipc/generated/pty/SharedService";
 import type { SpawnOptions } from "../../ipc/session";
@@ -66,6 +66,9 @@ export interface SpawnPlan {
   roleId?: string | null;
   /** Coverage reported by the plan that will actually run. */
   roleCoverage?: SpawnPlanOutput["roleCoverage"];
+  /** The plan's word of the model it carries, asked for or not: the core
+   * compares it with what the start command asked. */
+  modelDelivery?: ModelDelivery;
   library?: SpawnOptions["library"];
   service?: SharedService;
   /** Only a built-in client with a per-location channel can serve private calls. */

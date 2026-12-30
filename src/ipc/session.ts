@@ -53,6 +53,10 @@ export interface SpawnOptions {
   /** Where its output goes, for its life — named by whoever opens it: the
    * app's terminal core (`pane`), or the raw bytes to the page (`bytes`). */
   mode: SessionMode;
+  /** The model the start command asked for. */
+  modelChoice?: SpawnSpec["modelChoice"];
+  /** The model the plan says it carries. */
+  modelDelivery?: SpawnSpec["modelDelivery"];
 }
 
 /** A live session of the sessions machine. */
@@ -97,6 +101,8 @@ export async function openSession(
     rows: opts.rows,
     ...(opts.secret !== undefined && { secret: opts.secret }),
     mode: opts.mode,
+    ...(opts.modelChoice && { modelChoice: opts.modelChoice }),
+    ...(opts.modelDelivery && { modelDelivery: opts.modelDelivery }),
   };
   const id = await invoke<SessionId>("pty_open", {
     spec, permit, owner, onEvent: channel, ...(opts.library && { library: opts.library }),

@@ -144,7 +144,7 @@ describe("cwd plantings through the plan", () => {
     h.register(arming({ "spawn.plan": async () => held }));
     const [workspace] = ws([{ id: "pane-1", agentType: "claude" }]);
     const facts = paneSpawnFacts(workspace, workspace.panes[0], "/repo", { stagedSkills, mcpAccess, armCwd });
-    const building = buildStartPlan(plugins, "claude", facts, ctx, null, { op: 1, index: 0 }, () => true);
+    const building = buildStartPlan(plugins, "claude", facts, ctx, null, null, { op: 1, index: 0 }, () => true);
     dropPaneSpawnSpec("pane-1");
     release();
     expect(await building).toBe("superseded");
