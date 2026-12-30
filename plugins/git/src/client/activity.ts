@@ -1,4 +1,4 @@
-import type { GitBranchAction, GitRemoteAction, GitIntegrationKind, GitConflictAction, GitConflictOutcome,
+import type { GitBranchAction, GitRemoteAction, GitIntegrationKind, GitConflictAction, GitConflictOutcome, GitSyncResult,
   GitStashKind, GitFailure, GitIndexAction, GitIndexRecovery, GitIndexResult, GitIndexSelection, GitWorktreeAction } from "@keepdeck/plugin-api";
 import { headUnavailable } from "./names";
 
@@ -147,7 +147,7 @@ export const stashLabels = {
 } satisfies Record<GitStashKind, string>;
 
 export type Operation = "clearRewrite" | "discard" | "restoreDiscard" | "reset" | "restoreReset" | "initSubmodule" | "updateSubmodule" | GitStashKind | "createTag" | "deleteTag" | "publishBranch" | "forceBranch" | "publishTag" | "deleteRemoteTag" | "deleteRemoteBranch" | "fetch" | GitConflictAction["kind"] | GitIntegrationKind | GitBranchAction["kind"]
-  | "initRepository" | "cloneRepository" | ReturnType<typeof remoteOperation | typeof worktreeOperation>;
+  | "pull" | "initRepository" | "cloneRepository" | ReturnType<typeof remoteOperation | typeof worktreeOperation>;
 
 interface OperationEntry {
   id: number;
@@ -157,6 +157,7 @@ interface OperationEntry {
   previousHead?: string;
   stashOid?: string;
   fetchRemote?: string;
+  sync?: GitSyncResult;
   submodule?: { path?: string; oid: string };
   observation?: Pick<Extract<GitIndexRecovery, { kind: "integration" }>, "observed" | "index">;
   outcome: GitConflictOutcome | GitFailure | "failed";
@@ -225,7 +226,7 @@ export function createActivity() {
       }
     },
     operation(target: string, command: Operation, outcome: OperationEntry["outcome"], receiptId?: string,
-      details: Pick<OperationEntry, "previousHead" | "stashOid" | "submodule" | "fetchRemote"> = {}) {
+      details: Pick<OperationEntry, "previousHead" | "stashOid" | "submodule" | "fetchRemote" | "sync"> = {}) {
       record(target, { id: ++serial, at: Date.now(), action: "operation", command, outcome, receiptId, ...details });
     },
     commit(target: string, outcome: "applied" | "unknown" | GitFailure, oid?: string, receiptId?: string) {

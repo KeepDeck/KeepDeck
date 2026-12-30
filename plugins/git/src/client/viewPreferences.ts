@@ -5,6 +5,7 @@ import { readGroupHeights, type GroupHeights } from "./groupHeights";
 import { groupKeys, type Group } from "./navigationModel";
 import { readTagOrder, type TagOrder } from "./tagOrder";
 import { readMessageHeight } from "./messageHeight";
+import { readSyncSettings, withSync, type SyncSettings } from "./syncModel";
 
 export interface ViewPreferences {
   diffMode: DiffMode;
@@ -15,6 +16,7 @@ export interface ViewPreferences {
   groupHeights: GroupHeights;
   tagOrder: TagOrder;
   branchBases: ReadonlyMap<string, GitName | null>;
+  syncSettings: SyncSettings;
   messageHeight?: number;
 }
 
@@ -66,6 +68,7 @@ export function readPreferences(value: Record<string, unknown> = {}): ViewPrefer
     groupHeights: readGroupHeights(value.groupHeights),
     tagOrder: readTagOrder(value.tagOrder),
     branchBases: readBases(value.branchBases),
+    syncSettings: readSyncSettings(value.syncSettings),
     messageHeight: readMessageHeight(value.messageHeight),
   };
 }
@@ -100,7 +103,9 @@ export function bindPreferences(storage: PluginStorage | undefined, { id, instan
     const initial = readPreferences(saved);
     let branchBases = initial.branchBases;
     for (const [key, name] of local.branchBases ?? []) branchBases = withBranchBase(branchBases, key, name);
-    local = { ...initial, ...local, branchBases };
+    let syncSettings = initial.syncSettings;
+    for (const [key, value] of local.syncSettings ?? []) syncSettings = withSync(syncSettings, key, value);
+    local = { ...initial, ...local, branchBases, syncSettings };
     notify?.(local);
   });
 
@@ -112,10 +117,11 @@ export function bindPreferences(storage: PluginStorage | undefined, { id, instan
         queued = true;
         enqueue(async store => {
           queued = false;
-          const { folded, messageHeight, branchBases, ...settings } = { ...readPreferences(), ...local };
+          const { folded, messageHeight, branchBases, syncSettings, ...settings } = { ...readPreferences(), ...local };
           await store.workspace({ id, instance }).set("view", {
             ...settings, folded: [...folded], ...(messageHeight === undefined ? {} : { messageHeight }),
             ...(branchBases.size ? { branchBases: [...branchBases] } : {}),
+            ...(syncSettings.size ? { syncSettings: [...syncSettings] } : {}),
           });
         });
       }

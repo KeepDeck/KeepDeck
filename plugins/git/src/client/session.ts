@@ -1,4 +1,5 @@
 import type {
+  GitSyncOptions, GitSyncPreferences, GitSyncResult,
   GitBranchPlan, GitIntegrationPlan, GitConflictAction, GitCommitRequirements, GitFailure, GitHead, GitIndexAction, GitIndexChange, GitIndexResult, GitIndexSelection, GitOperations, GitSetupAccess, GitResult, GitScope, GitSnapshot,
   GitCommitPlan, GitPushPlan, GitSubmodulePlan, GitDiscardPlan, GitResetPlan, GitStashPlan, GitTagPlan, GitFetchPlan, GitRemotePlan, GitWorktreePlan, GitName, PluginStorage, ViewFacts, VisibleView,
 } from "@keepdeck/plugin-api";
@@ -10,8 +11,12 @@ import { readGraphWidths, type GraphWidths } from "./graphColumns";
 import { readGroupHeights, type GroupHeights } from "./groupHeights";
 import { readMessageHeight } from "./messageHeight";
 import { bindPreferences, readPreferences, withBranchBase, type ViewPreferences } from "./viewPreferences";
+import { chooseSync, defaultSync, withSync, type SyncChoice, type SyncKind } from "./syncModel";
 
 export interface SessionState extends Partial<ViewPreferences> {
+  sync?: GitResult<GitSyncOptions>;
+  syncPreferences?: GitSyncPreferences;
+  cancellingSync?: "available" | "requested" | "failed";
   settingsRevision?: number;
   worktreeRevision?: number;
   facts: ViewFacts;
@@ -46,6 +51,9 @@ interface CommitOptions {
 }
 
 interface Selection {
+  syncIntent?: string;
+  syncRead?: symbol;
+  transientSync?: GitSyncPreferences;
   target: string;
   checkout: string;
   draftKey?: string;
@@ -112,7 +120,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
   let state: SessionState = { ...readPreferences(), facts: initial, loading: false, watchLost: false, draft: "" };
   let workspaceId = initial.workspace.id;
   let instance = initial.workspace.instance;
-  let preferences = bindPreferences(storage, initial.workspace, publish);
+  let preferences = bindPreferences(storage, initial.workspace, applyPreferences);
   let active: Selection | undefined;
   let returningTeam: { target: string; checkoutId: string } | undefined;
   let opening = 0;
@@ -123,11 +131,47 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
 
   function publish(patch: Partial<SessionState>) {
     state = { ...state, ...patch };
+    if (state.loading || !state.snapshot || state.applying) state.sync = undefined;
+    if (!state.snapshot) state.syncPreferences = undefined;
+    if (!active?.syncIntent) state.cancellingSync = undefined;
     if (state.commitReview && !canPrepareCommit(state)) state.commitReview = undefined;
     for (const listener of listeners) listener();
   }
 
+  function applyPreferences(patch: Partial<ViewPreferences>) {
+    publish(patch);
+    if (patch.syncSettings) readSync();
+  }
+
+  function readSync() {
+    const selection = active;
+    const { scope, snapshot, syncSettings } = state;
+    if (!selection || state.loading || selection.write || state.applying || !snapshot ||
+        scope?.extent !== "checkout" || snapshot.repository?.operation.kind !== "none") return;
+    const syncPreferences = (scope.checkoutId ? syncSettings?.get(scope.checkoutId) : selection.transientSync) ?? defaultSync;
+    const request = selection.syncRead = Symbol();
+    const pending = git.syncOptions(scope.scope, snapshot.version, syncPreferences);
+    publish({ sync: undefined, syncPreferences });
+    void pending.catch(unavailable).then(sync => {
+      if (active === selection && request === selection.syncRead && snapshot === state.snapshot && !state.loading) {
+        publish({ sync });
+      }
+    });
+  }
+
+  function cancelSync() {
+    const selection = active;
+    if (!selection?.syncIntent || !state.scope || state.cancellingSync === "requested") return;
+    const id = selection.syncIntent;
+    const pending = git.cancelSync(state.scope.scope, id);
+    publish({ cancellingSync: "requested" });
+    void pending.catch(() => {
+      if (selection === active && id === selection.syncIntent) publish({ cancellingSync: "failed" });
+    });
+  }
+
   function release() {
+    cancelSync();
     cancelCommit();
     const previous = active;
     active = undefined;
@@ -305,6 +349,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
     else if (active === selection) {
       if (!selection.waiting && !state.watchLost) void wait(selection, scope);
       void checkDraft(selection);
+      readSync();
     }
   }
 
@@ -441,7 +486,8 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
   }
 
   type Plan = (GitPushPlan & { kind: "push" }) | (GitFetchPlan & { kind: "fetch" }) | GitIntegrationPlan | GitBranchPlan | GitSubmodulePlan | GitDiscardPlan | GitResetPlan | GitStashPlan | GitTagPlan | GitRemotePlan | GitWorktreePlan;
-  async function runOperation(snapshot: GitSnapshot, action: GitConflictAction | Plan,
+  type Sync = { kind: "sync"; operation: SyncKind | "fetchAll"; intentId: string };
+  async function runOperation(snapshot: GitSnapshot, action: GitConflictAction | Plan | Sync,
     token: string | null, click: MouseEvent) {
     const selection = active;
     const { scope, facts } = state;
@@ -450,6 +496,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
         scope.recovery?.kind === "unavailable" || !snapshot.repository || snapshot !== state.snapshot) return;
     const target = selection.checkout;
     const operation = action.kind === "rebase" && action.rewrite?.acknowledge ? "clearRewrite"
+      : action.kind === "sync" ? action.operation === "push" ? "publishBranch" : action.operation === "pull" ? "pull" : "fetch"
       : action.kind === "branch" ? action.action.kind
       : action.kind === "push" ? action.history ? action.history.mode === "force" ? "forceBranch" : "publishBranch"
         : action.reference.startsWith("refs/heads/") ? "deleteRemoteBranch"
@@ -464,11 +511,19 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
     // watcher reads until its single result, then observe even on failure.
     selection.write = new AbortController();
     let result: Awaited<ReturnType<GitOperations["applyConflict"]>>;
+    let sync: GitSyncResult | undefined;
     try {
-      const pending = "token" in action
+      if (action.kind === "sync") selection.syncIntent = action.intentId;
+      const pending = action.kind === "sync"
+        ? git.startSync(scope.scope, snapshot.version, action.intentId, click).then(reply => {
+          if (!reply.ok) return reply;
+          sync = reply.value;
+          return { ...reply, value: reply.value.outcome };
+        })
+        : "token" in action
         ? git.startPlan(scope.scope, action.token, click)
         : git.applyConflict(scope.scope, snapshot.version, action, token, click);
-      publish({ applying: operation });
+      publish({ applying: operation, cancellingSync: selection.syncIntent ? "available" : undefined });
       result = await pending;
     } catch {
       result = { ok: true, value: "unknown" };
@@ -476,6 +531,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
     pendingActions.delete(target);
     if (disposed) return;
     selection.write = undefined;
+    selection.syncIntent = undefined;
     if (result.ok && result.value === "completed" && action.kind === "branch") {
       renameDraft(target, snapshot.head, action);
     }
@@ -483,6 +539,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
       previousHead: "head" in action && action.kind !== "worktree" && operation !== "clearRewrite" ? action.head ?? undefined : undefined,
       stashOid: action.kind === "stash" ? action.oid : undefined,
       fetchRemote: action.kind === "fetch" ? action.name : undefined,
+      sync,
       submodule: action.kind === "submodule" ? { path: action.path, oid: action.index } : undefined,
     });
     if (displayedCheckout !== target) return;
@@ -491,7 +548,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
     // Discovery owns recovery reminders. A clear can retire the receipt
     // currently bound to this scope even if its acknowledgement was lost.
     if (result.ok && active && !active.write &&
-        (operation === "clearRewrite" || (action.kind === "push" && result.value === "unknown"))) {
+        (operation === "clearRewrite" || ((action.kind === "push" || operation === "publishBranch") && result.value === "unknown"))) {
       start(state.facts, state.teamId);
     } else if (active && state.scope) await read(active, state.scope);
     return result;
@@ -599,6 +656,24 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
       return true;
     },
     remotes: settings("readingRemotes", scope => git.remotes(scope)),
+    chooseSync(snapshot: GitSnapshot, choice: SyncChoice) {
+      if (!active || active.write || state.snapshot !== snapshot || state.loading || !state.scope) return;
+      if ("option" in choice && (!state.sync?.ok || !state.sync.value[choice.kind].includes(choice.option))) return;
+      const value = chooseSync(state.syncPreferences ?? defaultSync, choice);
+      if (state.scope.checkoutId) {
+        preferences.change({ syncSettings: withSync(state.syncSettings, state.scope.checkoutId, value) });
+      } else {
+        active.transientSync = value;
+        readSync();
+      }
+    },
+    startSync(snapshot: GitSnapshot, operation: Sync["operation"], intentId: string, click: MouseEvent) {
+      const catalog = state.sync?.ok && state.sync.value;
+      if (!catalog || (operation === "fetchAll" ? catalog.fetchAll !== intentId :
+          !catalog[operation].some(item => item.intentId === intentId))) return;
+      return runOperation(snapshot, { kind: "sync", operation, intentId }, null, click);
+    },
+    cancelSync,
     worktrees: settings("readingWorktrees", scope => git.worktrees(scope)),
     applyConflict(snapshot: GitSnapshot, action: GitConflictAction, token: string | null, click: MouseEvent) {
       return runOperation(snapshot, action, token, click);
@@ -632,7 +707,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
         workspaceId = facts.workspace.id;
         instance = facts.workspace.instance;
         state = { ...state, ...readPreferences() };
-        preferences = bindPreferences(storage, facts.workspace, publish);
+        preferences = bindPreferences(storage, facts.workspace, applyPreferences);
       }
       const teamId = changed ? undefined : state.teamId;
       if (state.facts.place === "hidden") {

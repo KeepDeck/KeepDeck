@@ -44,8 +44,22 @@ function describe(entry: Entry) {
       createTag: "Create tag", deleteTag: "Delete local tag",
       publishBranch: "Push branch", forceBranch: "Force push with lease", publishTag: "Publish tag", deleteRemoteTag: "Delete remote tag", deleteRemoteBranch: "Delete remote branch",
       clearRewrite: "Clear interrupted rebase",
+      pull: "Pull",
       fetch: entry.fetchRemote ? "Fetch · " + gitName(entry.fetchRemote) : "Fetch",
       merge: "Merge", rebase: "Rebase", cherryPick: "Cherry-pick", revert: "Revert" }[entry.command];
+    if (entry.sync) {
+      const { fetched, updated, failure } = entry.sync;
+      const sources = fetched.length ? " · " + fetched.map(item => gitName(item)).join(", ") : "";
+      if (entry.outcome === "empty") return name + sources + " · Already up to date.";
+      if (entry.outcome === "partial") {
+        return name + " · Fetched " + fetched.map(item => gitName(item)).join(", ") +
+          (entry.command === "pull" ? ". Integration incomplete." : ". Batch incomplete.") +
+          (failure ? " " + reasons[failure] : "");
+      }
+      if (entry.outcome === "completed" && entry.command === "fetch") {
+        return name + sources + " · Updated " + updated + (updated === 1 ? " ref." : " refs.");
+      }
+    }
     if (entry.command === "clearRewrite" && entry.outcome === "completed") {
       return "Interruption cleared. The rebase outcome remains unknown.";
     }

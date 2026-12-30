@@ -238,6 +238,69 @@ it("keeps local display choices when workspace storage is unavailable", async ()
   session.dispose();
 });
 
+const syncSnapshot: GitSnapshot = {
+  ...snapshot("root", "first", { kind: "branch", branch: "main", oid: "a".repeat(40) }),
+  repository: { graphVersion: "g", ahead: null, behind: null, refs: [], upstream: null, resolved: [], operation: { kind: "none" } },
+};
+const syncOption = { intentId: "private", remote: "origin", address: "https://example.test/a",
+  access: "systemCredentials", reference: "refs/heads/main", reason: "chooseAccess", primary: false } as const;
+const catalog = { scope: "root", version: "first", fetch: [syncOption], pull: [syncOption], push: [], fetchAll: null };
+
+it("keeps explicit sync choices within one checkout, without saving a grant or starting a contact", async () => {
+  const git = fixture();
+  git.snapshot.mockResolvedValue(ok(syncSnapshot));
+  git.syncOptions.mockResolvedValue(ok(catalog));
+  let saved: unknown;
+  const kv = slot(async () => saved, async (_key, value) => { saved = value; });
+  const storage: PluginStorage = { workspace: () => kv, global: slot(vi.fn()) };
+  const first = createSession(git, panel, storage);
+  await until(first, s => !!s.sync?.ok);
+  first.chooseSync(syncSnapshot, { kind: "fetch", option: syncOption });
+  first.chooseSync(syncSnapshot, { pull: "rebase" });
+  first.dispose();
+  const second = createSession(git, panel, storage);
+  await until(second, s => s.syncPreferences?.pull === "rebase" && !!s.sync?.ok);
+  expect(JSON.stringify(saved)).not.toContain("private");
+  expect(git.syncOptions).toHaveBeenLastCalledWith("root", "first", {
+    pull: "rebase", remote: "origin",
+    access: [{ remote: "origin", address: syncOption.address, direction: "fetch", access: "systemCredentials" }],
+  });
+  git.discover.mockResolvedValueOnce(ok({ ...scope("root"), checkoutId: "b".repeat(64) }));
+  second.invalidate("root", "changed");
+  await until(second, s => !!s.sync?.ok);
+  expect(git.syncOptions).toHaveBeenLastCalledWith("root", "first", { remote: null, pull: "ffOnly", access: [] });
+  expect(git.startSync).not.toHaveBeenCalled();
+  second.dispose();
+});
+
+it("rejects replaced sync grants and keeps the partial pull receipt after a single cancelled request", async () => {
+  const git = fixture();
+  git.snapshot.mockResolvedValue(ok(syncSnapshot));
+  const old = deferred<Awaited<ReturnType<GitOperations["syncOptions"]>>>();
+  git.syncOptions.mockReturnValueOnce(old.promise).mockResolvedValue(ok(catalog));
+  const result = deferred<Awaited<ReturnType<GitOperations["startSync"]>>>();
+  git.startSync.mockReturnValueOnce(result.promise);
+  const session = createSession(git, panel);
+  await until(session, s => !!s.snapshot);
+  session.chooseSync(syncSnapshot, { pull: "merge" });
+  await until(session, s => !!s.sync?.ok);
+  old.resolve(ok({ ...catalog, pull: [{ ...syncOption, intentId: "expired" }] }));
+  await old.promise;
+  const click = new MouseEvent("click");
+  session.startSync(syncSnapshot, "pull", "expired", click);
+  const done = session.startSync(syncSnapshot, "pull", syncOption.intentId, click);
+  session.startSync(syncSnapshot, "pull", syncOption.intentId, click);
+  expect(git.startSync).toHaveBeenCalledExactlyOnceWith("root", "first", syncOption.intentId, click);
+  session.cancelSync();
+  session.cancelSync();
+  expect(git.cancelSync).toHaveBeenCalledExactlyOnceWith("root", syncOption.intentId);
+  const partial = { outcome: "partial", updated: 1, fetched: ["origin"], failure: "remoteCancelled" } as const;
+  result.resolve({ ok: true, value: { ...partial, fetched: ["origin"] }, receiptId: "one" });
+  await done;
+  expect(session.getSnapshot().recent?.[0]).toMatchObject({ command: "pull", sync: partial, receiptId: "one" });
+  session.dispose();
+});
+
 it("publishes a current branch plan once and reconciles a lost reply on reopening", async () => {
   const git = fixture();
   const target = "a".repeat(40);
