@@ -676,6 +676,9 @@ impl Effects<Effect, Event> for Handler {
                             return Err(GitFailure::RemoteCancelled);
                         }
                         match inspection {
+                            crate::domain::sync::Inspection::Integrate { kind } => {
+                                sync::integrate(pin, &plan, kind, cancelled, &journal)
+                            }
                             crate::domain::sync::Inspection::Direct { more } => {
                                 sync::inspect(pin, &plan, cancelled, slot, &journal, more)
                             }

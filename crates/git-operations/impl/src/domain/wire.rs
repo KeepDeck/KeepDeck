@@ -229,6 +229,7 @@ pub enum GitFailure {
     RemoteAlreadyCurrent,
     RemoteMissing,
     RemoteMismatch,
+    PullDiverged,
     PushHooks,
     PushSigning,
     PushRejected,

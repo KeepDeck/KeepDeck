@@ -146,6 +146,7 @@ pub(super) fn options(
                 .map(|u| Upstream {
                     remote: u.target.remote,
                     reference: u.target.merge,
+                    tracking: u.target.reference,
                     present: u.target.oid.is_some(),
                 });
             Some(Branch {
@@ -206,6 +207,7 @@ pub(super) fn options(
             id(),
         );
         if let Some(branch) = &branch {
+            offers.pull(&preferences, branch, id);
             let source = branch.upstream.as_ref().and_then(|u| {
                 offers
                     .options
@@ -310,10 +312,69 @@ pub(super) fn inspect(
     }
     let result = result?;
     if let Observed::Approved(Approval::Fetch(fetch)) = &result {
-        if more {
+        if more && (plan.purpose == GitContactPurpose::Fetch || fetch.tip.is_some()) {
             held.previous = Some((before, fetch.clone()));
             install(pin, held, cancelled)?;
         }
+    }
+    Ok(result)
+}
+
+pub(super) fn integrate(
+    pin: &Pin,
+    plan: &GitContact,
+    kind: GitIntegrationKind,
+    cancelled: &AtomicBool,
+    journal: &journal::Journal,
+) -> Reply {
+    let checkout = pin.checkout.get().ok_or(Revoked)?;
+    let GitContactPurpose::Pull { reference } = &plan.purpose else {
+        return Err(Stale);
+    };
+    let held = pin
+        .sync
+        .lock()
+        .unwrap()
+        .take_if(|p| {
+            p.previous
+                .as_ref()
+                .is_some_and(|(_, fetch)| fetch.contact == plan.token)
+        })
+        .ok_or(Stale)?;
+    let (before, fetch) = held.previous.ok_or(Stale)?;
+    let tip = fetch.tip.as_ref().ok_or(GitFailure::RemoteMissing)?;
+    let fresh = read(checkout)?;
+    follows(before, &fetch, &fresh)?;
+    let version = fresh.version.clone();
+    let current = upstream::from_snapshot(checkout, fresh)
+        .map_err(super::remote::failure)?
+        .ok_or(Stale)?;
+    if current.target.remote != plan.name
+        || current.target.merge != *reference
+        || current.target.oid.as_ref() != Some(tip)
+        || Available::configuration(checkout).map_err(contact::failure)? != held.configuration
+    {
+        return Err(Stale);
+    }
+    let request = GitPlanRequest {
+        version,
+        kind,
+        target: tip.clone(),
+        reference: Some(current.target.reference),
+        rewrite: None,
+        mainline: None,
+        attempt: 0,
+    };
+    let result = super::integration::preview(
+        pin,
+        plan.scope.clone(),
+        crate::domain::Preview::Integration(request),
+        cancelled,
+        journal,
+        None,
+    )?;
+    if Available::configuration(checkout).map_err(contact::failure)? != held.configuration {
+        return Err(Stale);
     }
     Ok(result)
 }

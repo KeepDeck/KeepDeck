@@ -23,6 +23,7 @@ fn sending(present: bool) -> State {
             upstream: Some(Upstream {
                 remote: "a".into(),
                 reference: "refs/heads/main".into(),
+                tracking: "refs/remotes/a/main".into(),
                 present,
             }),
         },

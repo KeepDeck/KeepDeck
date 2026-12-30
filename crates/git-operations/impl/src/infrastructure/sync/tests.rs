@@ -50,6 +50,7 @@ fn local_options_select_only_a_unique_or_explicit_source_and_pin_each_access() {
     run(&["remote", "add", "two", B]);
     let ambiguous = catalog(&pin, prefs());
     assert!(!ambiguous.fetch.iter().any(|o| o.primary));
+    assert!(ambiguous.pull.is_empty());
     assert!(ambiguous.fetch_all.is_some());
     run(&["config", "branch.main.remote", "two"]);
     run(&["config", "branch.main.merge", "refs/heads/main"]);
@@ -66,6 +67,10 @@ fn local_options_select_only_a_unique_or_explicit_source_and_pin_each_access() {
         access: GitAccess::SystemCredentials,
     });
     let chosen = catalog(&pin, preferences.clone());
+    assert!(chosen.pull.iter().any(|o| o.primary
+        && o.remote == "two"
+        && o.reference.as_deref() == Some("refs/heads/main")
+        && chosen.fetch.iter().all(|f| f.intent_id != o.intent_id)));
     assert!(chosen
         .fetch
         .iter()
@@ -130,7 +135,83 @@ fn only_the_current_upstream_and_its_matching_push_address_can_be_primary() {
         && !o.primary
         && o.reason == Some(GitSyncReason::DifferentBranch)));
     run(&["checkout", "--detach", "-q"]);
-    assert!(catalog(&pin, prefs()).push.is_empty());
+    let detached = catalog(&pin, prefs());
+    assert!(detached.push.is_empty() && detached.pull.is_empty());
+}
+
+#[test]
+fn pull_checks_the_downloaded_tip_configuration_and_worktree_before_integration() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let pin = init(dir);
+    let checkout = pin.checkout.get().unwrap();
+    let run = |args: &[&str]| git(dir, args, b"");
+    run(&["remote", "add", "one", A]);
+    run(&["config", "branch.main.remote", "one"]);
+    run(&["config", "branch.main.merge", "refs/heads/trunk"]);
+    let tracking = "refs/remotes/one/trunk";
+    let tip = run(&["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "next"]);
+    run(&["update-ref", tracking, &tip]);
+    let journal =
+        journal::Journal::with_roots(dir.join("journal"), Arc::new(crate::domain::Roots::default));
+    // Transport has already advertised the tracking tip without moving it.
+    let downloaded = || {
+        let before = read(checkout).unwrap();
+        let contact = GitContact {
+            purpose: GitContactPurpose::Pull {
+                reference: "refs/heads/trunk".into(),
+            },
+            scope: "scope".into(),
+            name: "one".into(),
+            token: id(),
+            version: before.version.clone(),
+            direction: GitDirection::Fetch,
+            access: GitAccess::Anonymous,
+            address: A.into(),
+        };
+        let fetch = GitFetchPlan {
+            scope: contact.scope.clone(),
+            version: contact.version.clone(),
+            name: contact.name.clone(),
+            token: id(),
+            contact: contact.token.clone(),
+            heads: 1,
+            prune: false,
+            changes: vec![],
+            tip: Some(tip.clone()),
+        };
+        install(
+            &pin,
+            Prepared {
+                configuration: Available::configuration(checkout).unwrap(),
+                contacts: BTreeMap::new(),
+                previous: Some((before, Arc::new(fetch))),
+            },
+            &ACTIVE,
+        )
+        .unwrap();
+        contact
+    };
+    let preview =
+        |plan: &GitContact| integrate(&pin, plan, GitIntegrationKind::Merge, &ACTIVE, &journal);
+    assert!(
+        matches!(preview(&downloaded()),Ok(Observed::Approved(Approval::Integration(p)))
+        if p.relation==GitRelation::FastForward && p.target==tip && p.reference.as_deref()==Some(tracking))
+    );
+    let contact = downloaded();
+    run(&["update-ref", tracking, "HEAD"]);
+    assert_eq!(preview(&contact), Err(Stale));
+    run(&["update-ref", tracking, &tip]);
+    let contact = downloaded();
+    run(&["remote", "set-url", "one", B]);
+    assert_eq!(preview(&contact), Err(Stale));
+    run(&["remote", "set-url", "one", A]);
+    let path = dir.join("local");
+    std::fs::write(&path, b"local edit").unwrap();
+    run(&["add", "local"]);
+    assert_eq!(preview(&downloaded()), Err(GitFailure::OperationDirty));
+    assert_eq!(std::fs::read(path).unwrap(), b"local edit");
+    assert_eq!(run(&["show", ":local"]), "local edit");
 }
 
 #[test]

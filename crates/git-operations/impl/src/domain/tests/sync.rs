@@ -1,4 +1,5 @@
 use super::*;
+mod pull;
 mod push;
 use crate::domain::sync::Offers;
 use wire::{

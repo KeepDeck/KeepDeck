@@ -1,18 +1,5 @@
 use super::*;
 
-pub(crate) struct Branch {
-    pub name: String,
-    pub head: String,
-    pub push_remote: Option<String>,
-    pub upstream: Option<Upstream>,
-}
-
-pub(crate) struct Upstream {
-    pub remote: String,
-    pub reference: String,
-    pub present: bool,
-}
-
 impl Offers {
     pub(crate) fn push(
         &mut self,
@@ -66,7 +53,7 @@ impl Offers {
             Step {
                 contact: Arc::new(contact),
                 receipt: String::new(),
-                publish,
+                action: Action::Push { publish },
             },
         );
     }
@@ -75,6 +62,9 @@ impl Offers {
 impl Step {
     pub(super) fn check_push(&self, plan: &GitPushPlan) -> Result<(), GitFailure> {
         let c = &self.contact;
+        let Action::Push { publish } = &self.action else {
+            return Err(Stale);
+        };
         let GitContactPurpose::PublishBranch {
             branch,
             oid,
@@ -97,7 +87,7 @@ impl Step {
             return Err(Stale);
         }
         // An ordinary update cannot recreate a branch deleted since the snapshot.
-        if plan.before.is_none() && !self.publish {
+        if plan.before.is_none() && !publish {
             return Err(GitFailure::RemoteMissing);
         }
         if history.mode != GitPushMode::Normal || history.lost_total != 0 {

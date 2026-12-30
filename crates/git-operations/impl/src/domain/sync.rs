@@ -8,13 +8,29 @@ use GitConflictOutcome as Outcome;
 use GitFailure::{Busy, RemoteCancelled, Stale};
 use GitSyncReason::{ChooseAccess, ChooseRemote};
 
+mod pull;
 mod push;
-pub(crate) use push::{Branch, Upstream};
+use pull::Pull;
+
+pub(crate) struct Branch {
+    pub name: String,
+    pub head: String,
+    pub push_remote: Option<String>,
+    pub upstream: Option<Upstream>,
+}
+
+pub(crate) struct Upstream {
+    pub remote: String,
+    pub reference: String,
+    pub tracking: String,
+    pub present: bool,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Inspection {
     Review,
     Direct { more: bool },
+    Integrate { kind: GitIntegrationKind },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -33,7 +49,14 @@ pub(crate) struct Offers {
 struct Step {
     contact: Arc<GitContact>,
     receipt: String,
-    publish: bool,
+    action: Action,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Action {
+    Fetch,
+    Push { publish: bool },
+    Pull(Box<Pull>),
 }
 
 impl GitSyncPreferences {
@@ -106,7 +129,7 @@ impl Offers {
                 Step {
                     contact: Arc::new(contact),
                     receipt,
-                    publish: false,
+                    action: Action::Fetch,
                 },
             );
         }
@@ -170,6 +193,8 @@ pub(super) struct Writing {
 enum Change {
     Tracking(u32),
     Push,
+    Integrate,
+    Current,
 }
 
 impl Run {
@@ -197,8 +222,11 @@ impl Run {
             target: selected.target.clone(),
             generation: selected.generation,
             plan: step.contact.clone(),
-            inspection: Inspection::Direct {
-                more: self.steps.len() > 1,
+            inspection: match &step.action {
+                Action::Pull(pull) => pull.inspection(),
+                _ => Inspection::Direct {
+                    more: self.steps.len() > 1,
+                },
             },
         });
         selected.planner.pending = Some(ask);
@@ -206,21 +234,35 @@ impl Run {
     }
 
     fn fetched(&mut self, count: u32) {
-        let step = self.steps.pop_front().expect("active contact");
+        let step = self.steps.front_mut().expect("active contact");
         self.result.fetched.push(step.contact.name.clone());
         self.result.updated += count;
+        if let Action::Pull(pull) = &mut step.action {
+            if count > 0 {
+                step.receipt = std::mem::take(&mut pull.receipt);
+            }
+        } else {
+            self.steps.pop_front();
+        }
         if count > 0 {
             self.result.outcome = Outcome::Completed;
         }
     }
 
-    fn validate(&self, result: Reply) -> Result<(Approval, Change), GitFailure> {
-        let step = self.steps.front().ok_or(Stale)?;
+    fn validate(&mut self, result: Reply) -> Result<(Approval, Change), GitFailure> {
+        let continuing = self.continuing();
+        let step = self.steps.front_mut().ok_or(Stale)?;
         let current = &step.contact;
         let Observed::Approved(approval) = result? else {
             return Err(Stale);
         };
         let change = match &approval {
+            Approval::Integration(plan) => {
+                let Action::Pull(pull) = &step.action else {
+                    return Err(Stale);
+                };
+                pull.check(plan, &current.scope)?
+            }
             Approval::Push(plan) => {
                 step.check_push(plan)?;
                 Change::Push
@@ -229,8 +271,7 @@ impl Run {
                 if p.contact == current.token
                     && p.scope == current.scope
                     && p.name == current.name
-                    && (self.continuing() || p.version == current.version)
-                    && current.purpose == GitContactPurpose::Fetch
+                    && (continuing || p.version == current.version)
                     && !p.prune
                     && p.changes.iter().all(|c| {
                         c.new.is_some()
@@ -240,6 +281,13 @@ impl Run {
                                 .is_some_and(|r| r.starts_with('/'))
                     }) =>
             {
+                match &mut step.action {
+                    Action::Pull(pull) if !continuing => {
+                        pull.tip = Some(p.tip.clone().ok_or(GitFailure::RemoteMissing)?);
+                    }
+                    Action::Fetch => (),
+                    _ => return Err(Stale),
+                }
                 Change::Tracking(p.changes.len() as u32)
             }
             _ => return Err(Stale),
@@ -314,6 +362,12 @@ impl Selection {
         let mut run = self.planner.direct.take()?;
         self.planner.pending = None;
         let (plan, change) = match run.validate(result) {
+            Ok((_, Change::Current)) => {
+                effects.push(Effect::StopPlan);
+                run.result.outcome = Outcome::Empty;
+                effects.push(Effect::Answer(ask, Ok(Observed::Synced(run.result))));
+                return None;
+            }
             Err(GitFailure::RemoteAlreadyCurrent)
                 if run
                     .steps
@@ -338,6 +392,9 @@ impl Selection {
             }
         };
         let id = run.steps.front()?.receipt.clone();
+        if change == Change::Integrate {
+            effects.push(Effect::StopPlan);
+        }
         effects.push(Effect::RunOperation {
             ask,
             key: self.key.clone(),
