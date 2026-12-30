@@ -3,6 +3,7 @@
 
 mod record;
 mod stream;
+mod summary;
 #[cfg(test)]
 mod tests;
 mod text;
@@ -15,6 +16,9 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
+pub use summary::{branch_summary, BranchSummary, MergeBase};
+#[cfg(unix)]
+pub(crate) use summary::{counts, merge_base};
 
 pub const MAX_ROWS: usize = 256;
 const PAGE_BYTES: usize = 512 * 1024;
@@ -264,9 +268,7 @@ impl Cursor {
         let Some(from) = from else {
             return Self::open(repo, [to], None);
         };
-        if !is_commit_sha(to) || !is_commit_sha(from) || from.len() != to.len() {
-            return Err(Error::InvalidRecord);
-        }
+        summary::check_pair(from, to)?;
         let (args, selection) = arguments(None, to.len())?;
         let input = format!("{to}\n^{from}\n").into_bytes();
         Self::start(repo, args, input, to.len(), selection)

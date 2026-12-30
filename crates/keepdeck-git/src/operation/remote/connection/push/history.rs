@@ -3,7 +3,7 @@
 use super::{check_cancelled, ContactError, Error};
 use crate::{
     checkout::Checkout,
-    cmd, guard,
+    graph,
     operation::{
         self, branch, control,
         plan::{self, Entry},
@@ -11,7 +11,6 @@ use crate::{
     },
     snapshot::Snapshot,
 };
-use std::process::Stdio;
 use std::sync::atomic::AtomicBool;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -121,7 +120,7 @@ impl History {
     ) -> Result<Self, BranchError> {
         let snap = source(checkout, version, branch, oid)?;
         let dir = checkout.selected();
-        let range = if let Some(old) = before {
+        if let Some(old) = before {
             if operation::oid(old.as_bytes(), oid.len()).is_none()
                 || old.bytes().any(|b| b.is_ascii_uppercase())
             {
@@ -142,38 +141,12 @@ impl History {
             {
                 return Err(BranchError::NeedFetch(old.to_owned()));
             }
-            format!("{old}...{oid}")
-        } else {
-            oid.to_owned()
-        };
-        let (git, shown) = guard::command(
-            dir,
-            &[
-                "rev-list",
-                "--left-right",
-                "--count",
-                "--end-of-options",
-                &range,
-                "--",
-            ],
-        );
-        let counts = cmd::run_interruptible(
-            git,
-            Stdio::null(),
-            shown,
-            Some(64),
-            Some(cmd::GIT_TIMEOUT),
-            Some(cancelled),
-        )
-        .map_err(|_| ContactError::Unavailable)?;
-        let (left, right) = std::str::from_utf8(&counts.bytes)
-            .ok()
-            .filter(|_| !counts.truncated)
-            .and_then(|v| v.strip_suffix('\n'))
-            .and_then(|v| v.split_once('\t'))
-            .ok_or(ContactError::Failed)?;
-        let lost_total = left.parse().map_err(|_| ContactError::Failed)?;
-        let outgoing_total = right.parse().map_err(|_| ContactError::Failed)?;
+        }
+        let (lost_total, outgoing_total) =
+            graph::counts(dir, before, oid, cancelled).map_err(|err| match err {
+                graph::Error::InvalidRecord => ContactError::Failed,
+                _ => ContactError::Unavailable,
+            })?;
         if lost_total == 0 && outgoing_total == 0 || before.is_none() && lost_total != 0 {
             return Err(ContactError::Failed.into());
         }

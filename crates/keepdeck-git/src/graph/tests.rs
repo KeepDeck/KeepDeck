@@ -1,6 +1,7 @@
 use super::*;
 use crate::support;
 use std::process::Command;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 fn wait_for(cancel: &Cancel, ready: impl Fn(&State) -> bool) {
@@ -409,6 +410,131 @@ fn cancel_stops_the_process_while_waiting_for_another_rare_sha_match() {
     cancel.cancel();
     assert!(matches!(read.join().unwrap(), Err(Error::Cancelled)));
     wait_for(&cancel, |s| s.end.is_some());
+}
+
+#[test]
+fn invalid_or_cancelled_branch_ranges_never_start_git() {
+    let repo = Path::new(".");
+    let before = cmd::spawns();
+    let a = "a".repeat(40);
+    let active = AtomicBool::new(false);
+    let invalid: [(&str, &str); 5] = [
+        ("HEAD", "HEAD"),
+        ("--all", &a),
+        (&a, &format!("{}^", "a".repeat(39))),
+        (&"0".repeat(40), &a),
+        (&a, &"b".repeat(64)),
+    ];
+    for (base, head) in invalid {
+        assert!(matches!(
+            branch_summary(repo, base, head, &active),
+            Err(Error::InvalidRecord)
+        ));
+        assert!(matches!(
+            Cursor::range(repo, head, Some(base)),
+            Err(Error::InvalidRecord)
+        ));
+    }
+    assert!(matches!(
+        branch_summary(repo, &a, &a, &AtomicBool::new(true)),
+        Err(Error::Cancelled)
+    ));
+    assert_eq!(cmd::spawns(), before);
+}
+
+#[test]
+fn branch_counts_and_diff_boundary_are_independent() {
+    for hash in ["sha1", "sha256"] {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        let git = |args: &[&str]| support::git(repo, args, b"");
+        git(&[
+            "init",
+            "-q",
+            "-b",
+            "main",
+            &format!("--object-format={hash}"),
+        ]);
+        let tree = git(&["mktree"]);
+        let root = git(&["commit-tree", &tree, "-m", "root"]);
+        let base = git(&["commit-tree", &tree, "-p", &root, "-m", "base"]);
+        let head = git(&["commit-tree", &tree, "-p", &root, "-m", "topic"]);
+        let merge = git(&["commit-tree", &tree, "-p", &head, "-p", &base]);
+        let reverse = git(&["commit-tree", &tree, "-p", &base, "-p", &head]);
+        let newer = git(&["commit-tree", &tree, "-p", &base]);
+        let other = git(&["commit-tree", &tree, "-m", "unrelated"]);
+        let summary =
+            |a: &str, b: &str| branch_summary(repo, a, b, &AtomicBool::new(false)).unwrap();
+        let before = cmd::spawns();
+        assert_eq!(
+            summary(&head, &head),
+            BranchSummary {
+                ahead: 0,
+                behind: 0,
+                merge_base: MergeBase::Unique(head.clone()),
+            }
+        );
+        assert_eq!(cmd::spawns(), before);
+        for (left, right, ahead, behind, merge_base) in [
+            (&base, &merge, 2, 0, MergeBase::Unique(base.clone())),
+            (&merge, &base, 0, 2, MergeBase::Unique(base.clone())),
+            (&newer, &head, 1, 2, MergeBase::Unique(root.clone())),
+            (&newer, &merge, 2, 1, MergeBase::Unique(base.clone())),
+            (&reverse, &merge, 1, 1, MergeBase::Multiple),
+            (&other, &merge, 4, 1, MergeBase::None),
+        ] {
+            assert_eq!(
+                summary(left, right),
+                BranchSummary {
+                    ahead,
+                    behind,
+                    merge_base
+                }
+            );
+            let mut range = Cursor::range(repo, right, Some(left)).unwrap();
+            let page = range.next_page(128).unwrap();
+            assert!(!page.has_more);
+            assert_eq!(page.rows.len() as u64, ahead);
+        }
+    }
+}
+
+#[test]
+fn branch_pages_keep_both_tips_when_refs_move() {
+    use std::fmt::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    let git = |args: &[&str]| support::git(repo, args, b"");
+    git(&["init", "-q", "-b", "main"]);
+    let mut input = String::new();
+    for i in 0..=129 {
+        writeln!(
+            input,
+            "commit refs/heads/main\ncommitter Test <t@example.invalid> {} +0000\ndata 0\n",
+            1700000000 + i
+        )
+        .unwrap();
+    }
+    support::git(repo, &["fast-import", "--quiet"], input.as_bytes());
+    let head = git(&["rev-parse", "HEAD"]);
+    let base = git(&["rev-parse", "HEAD~129"]);
+    git(&["branch", "base", &base]);
+    let summary = branch_summary(repo, &base, &head, &AtomicBool::new(false)).unwrap();
+    assert_eq!((summary.ahead, summary.behind), (129, 0));
+    git(&["update-ref", "refs/heads/base", &head]);
+    git(&["update-ref", "refs/heads/main", &base]);
+    let before = cmd::spawns();
+    let mut cursor = Cursor::range(repo, &head, Some(&base)).unwrap();
+    let first = cursor.next_page(128).unwrap();
+    assert!(first.has_more);
+    assert_eq!(first.rows.len(), 128);
+    assert_eq!(first.rows[0].commit.sha, head);
+    let last = cursor.next_page(128).unwrap();
+    assert!(!last.has_more);
+    assert_eq!(last.rows.len(), 1);
+    assert_eq!(first.rows[127].parents, [last.rows[0].commit.sha.clone()]);
+    assert_eq!(last.rows[0].parents, [base]);
+    assert_eq!(cmd::spawns(), before + 1);
 }
 
 #[test]
