@@ -291,9 +291,18 @@ function Panel({ session, graph, git, preview, clipboard }: {
     owner.addEventListener("focus", refresh);
     return () => owner.removeEventListener("focus", refresh);
   }, [facts.place, session, exporting]);
+  const repo = snapshot?.repository;
+  const canBrowse = interactive && !!snapshot && !!repo && scope?.extent === "checkout";
+  const [showRemotes, setShowRemotes] = useState(false);
+  const checking = form?.target.type === "remote" && form.target.action.kind === "contact";
+  const remotes = useSettings(visible && canBrowse && snapshot && (showRemotes || checking)
+    ? { read: session.remotes, scope: snapshot.scope, revision: navigationRevision } : undefined);
+  const [showTrees, setShowTrees] = useState(false);
+  const creating = form?.target.type === "worktree" && form.target.action.kind === "create";
+  const trees = useSettings(visible && canBrowse && snapshot && (showTrees || creating)
+    ? { read: session.worktrees, scope: snapshot.scope, revision: navigationRevision } : undefined);
   if (facts.place === "hidden") return null;
   const { workspace } = facts;
-  const repo = snapshot?.repository;
   const head = snapshot?.head ?? scope?.head;
   const current = head?.kind === "branch" && typeof head.branch === "string" ? "refs/heads/" + head.branch : null;
   const upstream = form?.target.type === "pull" && current ? repo?.refs.find(r => r.name === current)?.upstream : null;
@@ -313,15 +322,6 @@ function Panel({ session, graph, git, preview, clipboard }: {
   const canPlan = interactive && scope?.extent === "checkout" && repo?.operation.kind === "none"
     && scope.recovery?.kind !== "unavailable" && !preview.hasDrafts();
   const canDiscard = canPlan && !scope?.indexLocked;
-  const canBrowse = interactive && !!snapshot && !!repo && scope?.extent === "checkout";
-  const [showRemotes, setShowRemotes] = useState(false);
-  const checking = form?.target.type === "remote" && form.target.action.kind === "contact";
-  const remotes = useSettings(visible && canBrowse && snapshot && (showRemotes || checking)
-    ? { read: session.remotes, scope: snapshot.scope, revision: navigationRevision } : undefined);
-  const [showTrees, setShowTrees] = useState(false);
-  const creating = form?.target.type === "worktree" && form.target.action.kind === "create";
-  const trees = useSettings(visible && canBrowse && snapshot && (showTrees || creating)
-    ? { read: session.worktrees, scope: snapshot.scope, revision: navigationRevision } : undefined);
   function canShow(target: FormTarget) {
     if (target.type === "submodule") return interactive && !!snapshot?.submodulesUnchecked;
     if (target.type === "discard") return target.restore ? canBrowse : canDiscard;
