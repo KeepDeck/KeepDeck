@@ -1320,7 +1320,7 @@ it.each(["remote", "submodule"])("retries only the stop request for a pending %s
     await act(async () => fetchButton("Submodules").click());
     await act(async () => fetchButton("Review initialization").click());
   }
-  let finish!: (value: GitResult<GitAdvertisement>) => void;
+  let finish!: (value: Awaited<ReturnType<GitOperations["inspectContact"]>>) => void;
   inspectContact.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
   cancelContact.mockRejectedValueOnce(new Error("not delivered"));
   await act(async () => fetchButton(kind === "remote" ? "Check remote" : "Download for review").click());
@@ -1336,8 +1336,12 @@ it.each(["remote", "submodule"])("retries only the stop request for a pending %s
   await act(async () => fetchButton("Retry stop request").click());
   const token = kind === "remote" ? "check-1" : "contact";
   expect(cancelContact.mock.calls).toEqual([["scope", token], ["scope", token]]);
-  await act(async () => finish({ ok: true, value: { scope: "scope", version: "status", branches: 37, tags: 1 } }));
+  await act(async () => finish(kind === "submodule"
+    ? { ok: true, value: { kind: "submodule", scope: "scope", version: "status", path: "lib", current: null,
+      address: "https://example.test/lib", index: "a".repeat(40), token: "late-apply" } }
+    : { ok: true, value: { scope: "scope", version: "status", branches: 37, tags: 1 } }));
   expect(host.textContent).toContain("Stop requested");
+  expect(ui.confirm()).toBeNull();
   expect(host.textContent).not.toContain("Branches 37");
   expect(inspectContact).toHaveBeenCalledOnce();
   expect(startPlan).not.toHaveBeenCalled();
