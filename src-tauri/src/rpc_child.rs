@@ -41,7 +41,7 @@ use crate::exec_once::refuse_command;
 use crate::session_machine::SessionMachine;
 use keepdeck_pty_sessions::domain::wire::SharedService;
 
-const IDLE_TIMEOUT: Duration = Duration::from_secs(2 * 60);
+const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(250);
