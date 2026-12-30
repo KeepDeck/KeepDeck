@@ -349,7 +349,8 @@ export function useAppController(runtime: AppRuntime) {
     onOpen: (row: NeedsYouRow) =>
       runtime.application.showPane(row.wsId, row.paneId),
   };
-  useMenuHotkeys({
+  const ready = !restoring && !waitingForHost && !!spawnCtx && !!settings;
+  useMenuHotkeys(ready ? {
     toggleTools: () => tools.current?.shortcut(),
     toggleToolsPin: () => tools.current?.pin(),
     openTasks: tasksDoors.open,
@@ -413,7 +414,7 @@ export function useAppController(runtime: AppRuntime) {
       if (target) paneViewActions.toggleMaximize(target.wsId, target.paneId);
     },
     openSettings: () => void modal.openSettings(),
-  });
+  } : null);
   const handleSelectWorkspace = (id: string) => {
     runtime.application.selectWorkspace(id);
   };
@@ -455,7 +456,7 @@ export function useAppController(runtime: AppRuntime) {
     onUp: openTeam ? () => void runtime.stageActions.leaveTeam(shownWs.id) : null,
   };
 
-  if (restoring || waitingForHost || !spawnCtx || !settings) {
+  if (!ready) {
     return { ready: false as const, waitingForHost };
   }
   /** The open team's shape, as the arrangement's snapshot says it. */
