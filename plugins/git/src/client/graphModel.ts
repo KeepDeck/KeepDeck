@@ -177,6 +177,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     line: (row: GitGraphRow) => history.getSnapshot().rows.line(row),
     width: () => history.getSnapshot().rows.width,
     labels: (oid: string) => refs.labels.get(oid),
+    tips: (oid: string) => refs.tips.get(oid),
     referenceGroups: () => refs.groups,
     place: (matches: boolean) => matches ? matchPlace?.top : history.place(),
     remember(matching: boolean, place: number) {

@@ -1,5 +1,6 @@
 import type { GitName, GitReference, GitRemote, GitSnapshot, GitWorktree, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import { gitName } from "./names";
+import type { CommitTip } from "./commitTips";
 
 export type NavigationItem = GitReference | { remote: GitRemote }
   | { teamId?: string; worktree?: GitWorktree; standalone?: false }
@@ -49,9 +50,18 @@ function checkedOut(name: GitName, branch: GitName) {
 export function referenceIndex(snapshot?: GitSnapshot) {
   const groups: ReferenceGroups = { branches: [], remoteBranches: [], tags: [], tracking: new Map() };
   const labels = new Map<string, string[]>();
-  if (!snapshot?.repository) return { labels, groups };
+  const tips = new Map<string, CommitTip[]>();
+  if (!snapshot?.repository) return { labels, groups, tips };
+  function addTip(oid: string, badge: string, tip: CommitTip) {
+    const names = labels.get(oid);
+    if (names) names.push(badge);
+    else labels.set(oid, [badge]);
+    const at = tips.get(oid);
+    if (at) at.push(tip);
+    else tips.set(oid, [tip]);
+  }
   const { head, repository } = snapshot;
-  if (head.kind !== "unborn") labels.set(head.oid, ["HEAD"]);
+  if (head.kind !== "unborn") addTip(head.oid, "HEAD", { kind: "head", label: "HEAD" });
   const upstream = repository.upstream && "refs/remotes/" + gitName(repository.upstream);
   for (const ref of repository.refs) {
     const name = ref.name;
@@ -59,14 +69,16 @@ export function referenceIndex(snapshot?: GitSnapshot) {
     const prefix = /^refs\/(heads|remotes|tags)\//.exec(full);
     const label = prefix ? full.slice(prefix[0].length) : full;
     const badge = full === upstream ? "↑ " + label : prefix?.[1] === "tags" ? "tag " + label : label;
-    if (ref.commit) {
-      const tips = labels.get(ref.commit);
-      if (tips) tips.push(badge);
-      else labels.set(ref.commit, [badge]);
+    if (!prefix) {
+      if (ref.commit) addTip(ref.commit, badge, { kind: "other", label });
+      continue;
     }
-    if (!prefix) continue;
     const group = prefix[1] === "heads" ? "branches" : prefix[1] === "remotes" ? "remoteBranches" : "tags";
     const current = group === "branches" && head.kind === "branch" && checkedOut(name, head.branch);
+    if (ref.commit) addTip(ref.commit, badge, {
+      kind: group === "branches" ? "branch" : group === "tags" ? "tag" : "remote",
+      label, current, upstream: full === upstream,
+    });
     if (group === "branches" && typeof ref.upstream === "string") {
       // Multiple local branches can follow the same remote tip. Never pick the first.
       groups.tracking.set(ref.upstream,
@@ -80,7 +92,7 @@ export function referenceIndex(snapshot?: GitSnapshot) {
       current, item: ref,
     });
   }
-  return { labels, groups };
+  return { labels, groups, tips };
 }
 
 export function freeBranches(snapshot: GitSnapshot, trees: GitWorktree[]) {

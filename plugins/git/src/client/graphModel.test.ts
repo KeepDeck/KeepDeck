@@ -39,6 +39,30 @@ async function fixture(lost = true) {
   return { git, session, graph, snapshot };
 }
 
+it("keeps all types of reference on a commit, peeling tags and preserving their names", async () => {
+  const { graph, git, session, snapshot } = await fixture();
+  const current = snapshot("next");
+  if (!current.repository) throw new Error("Missing test repository");
+  current.head = { kind: "branch", branch: "main", oid: hit.oid };
+  current.repository.upstream = "origin/main";
+  current.repository.refs = ["heads/main", "heads/kd/a", "remotes/origin/main", "tags/v1", "tags/latest"].map(name => ({
+    name: "refs/" + name, oid: name === "tags/v1" ? "b".repeat(40) : hit.oid,
+    commit: hit.oid, upstream: null, symbolic: null,
+  }));
+  git.snapshot.mockResolvedValue(ok(current));
+  session.refresh();
+  await vi.waitFor(() => expect(graph.tips(hit.oid)).toHaveLength(6));
+  const tips = graph.tips(hit.oid);
+  expect(tips?.map(t => [t.kind, t.label])).toEqual([
+    ["head", "HEAD"], ["branch", "main"], ["branch", "kd/a"], ["remote", "origin/main"], ["tag", "v1"], ["tag", "latest"],
+  ]);
+  expect(tips?.[1].current).toBe(true);
+  expect(tips?.[3].upstream).toBe(true);
+  expect(graph.tips("b".repeat(40))).toBeUndefined();
+  graph.dispose();
+  session.dispose();
+});
+
 it("recomputes lanes when a new walk replaces a preview of the same length", async () => {
   const { git, graph, session, snapshot } = await fixture(false);
   const original = graph.history.getSnapshot().rows.at(0);

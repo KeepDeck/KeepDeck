@@ -3,12 +3,13 @@ import type { GitGraphRow, GitSnapshot } from "@keepdeck/plugin-api";
 import { Button, CloseIcon, Dropdown, noAutoCorrect } from "@keepdeck/ui-kit";
 import { FixedList } from "@keepdeck/ui-kit/VirtualList";
 import type { OpenMenu } from "./objectMenu";
-import type { LaneRow } from "./lanes";
+import { Commit } from "./Commit";
 import { ColumnTable } from "./ColumnTable";
-import { Lane } from "./Lane";
 import type { GraphModel } from "./graphModel";
 import { commitHeight } from "./graphWalk";
 import { submoduleNotice } from "./names";
+
+export { commitDate } from "./Commit";
 
 const modes = [
   { value: "message", label: "Message" }, { value: "author", label: "Author" },
@@ -17,13 +18,7 @@ const modes = [
 const placeholders = {
   message: "Find a commit message", author: "Name or email", sha: "Full ID or prefix", path: "Path from repository root",
 };
-const dates = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const keyOf = (row: GitGraphRow) => row.oid;
-
-export function commitDate(seconds: number) {
-  const date = new Date(seconds * 1000);
-  return Number.isNaN(date.getTime()) ? "Unknown date" : dates.format(date);
-}
 
 function SearchBox({ graph }: { graph: GraphModel }) {
   const results = useSyncExternalStore(graph.subscribe, graph.getSnapshot);
@@ -64,52 +59,6 @@ function SearchBox({ graph }: { graph: GraphModel }) {
   );
 }
 
-const Commit = memo(function Commit({ row, selected, tabIndex, refs, line, width, select, onMenu }: {
-  onMenu: OpenMenu;
-  row: GitGraphRow;
-  selected: boolean;
-  tabIndex: number;
-  refs?: string[];
-  line?: LaneRow;
-  width: number;
-  select(row: GitGraphRow | null): void;
-}) {
-  const author = row.author + (row.authorTruncated ? "…" : "");
-  const subject = (row.subject || "(no subject)") + (row.subjectTruncated ? "…" : "");
-  const date = commitDate(row.timestamp);
-  return (
-    <button type="button" className="kdg-commit" aria-pressed={selected}
-      tabIndex={tabIndex}
-      title={[subject, refs?.join(" · "), author + " · " + date, row.oid].filter(Boolean).join("\n")}
-      onContextMenu={event => {
-        event.preventDefault();
-        event.stopPropagation();
-        event.currentTarget.focus({ preventScroll: true });
-        onMenu({ x: event.clientX, y: event.clientY }, row);
-      }}
-      onKeyDown={event => {
-        if (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey)) return;
-        event.preventDefault();
-        event.stopPropagation();
-        const rect = event.currentTarget.getBoundingClientRect();
-        onMenu({ x: rect.left + 12, y: rect.bottom }, row);
-      }}
-      onClick={event => {
-        event.currentTarget.focus({ preventScroll: true });
-        select(selected ? null : row);
-      }}>
-      <span className="kdg-lines">{line ? <Lane row={line} width={width} /> : <span aria-hidden="true" />}</span>
-      <span className="kdg-message">
-        <span className="kdg-refs" data-head={refs?.[0] === "HEAD"}>{refs?.join(" · ")}</span>
-        <bdi className="kdg-subject">{subject}</bdi>
-      </span>
-      <bdi className="kdg-author">{author}</bdi>
-      <span className="kdg-date">{date}</span>
-      <code>{row.oid.slice(0, 8)}</code>
-    </button>
-  );
-});
-
 function Commits({ graph, matches, onMenu }: { graph: GraphModel; matches: boolean; onMenu: OpenMenu }) {
   const { history } = graph;
   const walk = useSyncExternalStore(history.subscribe, history.getSnapshot);
@@ -136,7 +85,7 @@ function Commits({ graph, matches, onMenu }: { graph: GraphModel; matches: boole
             const line = matches ? undefined : graph.line(row);
             return (
               <Commit row={row} selected={row.oid === walk.selected?.oid} tabIndex={tabIndex}
-                refs={graph.labels(row.oid)} line={line} width={graph.width()} select={history.select} onMenu={onMenu} />
+                refs={graph.labels(row.oid)} tips={graph.tips(row.oid)} line={line} width={graph.width()} select={history.select} onMenu={onMenu} />
             );
           }}
         />
