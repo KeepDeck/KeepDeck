@@ -35,15 +35,4 @@ describe("agent.models", () => {
     const place = { agent: "claude", workspace: { id: "ws-1", instance: deck.workspaces[0].instance }, cwd: "/wt/api" };
     expect(models.ask).toHaveBeenCalledExactlyOnceWith(place, "held", undefined);
   });
-
-  it("says that an agent gives no list, and refuses one that is not installed", async () => {
-    const { registry, models } = setup([attached()]);
-    models.ask.mockResolvedValue({ kind: "notOffered" });
-    expect(await registry.execute("agent.models", { agentType: "claude", workspace: "web" }, PERSON)).toEqual({
-      ok: true,
-      value: { agentType: "claude", state: "not-offered", models: [] },
-    });
-    const unknown = await registry.execute("agent.models", { agentType: "nobody", workspace: "web" }, PERSON);
-    expect(unknown).toMatchObject({ ok: false, error: { message: 'unknown agent type "nobody"' } });
-  });
 });

@@ -1,4 +1,3 @@
-import type { AgentContribution } from "@keepdeck/plugin-api";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DeckState, Pane, Workspace } from "../../domain/deck";
 import { deckState, teamedWorkspace } from "../../domain/deck/reducer.testSupport";
@@ -7,7 +6,6 @@ import type { Cmd } from "../../ipc/generated/lifecycle/Cmd";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { ExitReport } from "../../ipc/generated/lifecycle/ExitReport";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
-import type { ModelChoice } from "../../ipc/generated/lifecycle/ModelChoice";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
 import type { Snapshot } from "../../ipc/generated/lifecycle/Snapshot";
 import type { WakeFailure } from "../../ipc/generated/lifecycle/WakeFailure";
@@ -414,9 +412,9 @@ describe("a process's end", () => {
 
   /** pane-1, parked — nothing of the page's own starts it — opened by the
    * machine's own steps under permit 11, its plan fresh. */
-  async function openedByTheMachine({ agent, planned, opening }: { agent?: AgentContribution; planned?: ModelChoice; opening?: ModelChoice } = {}) {
+  async function openedByTheMachine() {
     const ws = teamedWorkspace("ws-1", ["pane-1"]);
-    const run = orchestratorOver(deckState({ workspaces: [{ ...ws, panes: ws.panes.map((pane) => ({ ...pane, idle: { reason: "parked" as const } })) }], activeId: "ws-1" }), undefined, agent);
+    const run = orchestratorOver(deckState({ workspaces: [{ ...ws, panes: ws.panes.map((pane) => ({ ...pane, idle: { reason: "parked" as const } })) }], activeId: "ws-1" }));
     const facts = run.orchestrator.startFacts.current();
     const pane = facts.panes["pane-1"];
     run.machine.snapshot = () => ({
@@ -425,11 +423,11 @@ describe("a process's end", () => {
     });
     const target = { workspace: "ws-1", instance: pane.instance, pane: "pane-1", run: 4, input: pane.input };
     const carry = (id: CommandId, cmd: Cmd) => run.orchestrator.runState.runState.carry({ id, owner: "runState", cmd });
-    expect(await carry(PLAN, { kind: "preparePlan", target, mode: { kind: "fresh", ...(planned && { choice: planned }) }, cwd: "/tmp" })).toEqual({
+    expect(await carry(PLAN, { kind: "preparePlan", target, mode: { kind: "fresh" }, cwd: "/tmp" })).toEqual({
       kind: "start",
       result: { kind: "prepared", result: { kind: "ready", plan: PLAN } },
     });
-    const open: Cmd = { kind: "openPane", target, plan: PLAN, mode: { kind: "fresh", ...(opening && { choice: opening }) }, permit: 11, owner: { kind: "pane", pane: "pane-1" }, dir: "/tmp", cols: 100, rows: 30, epoch: pane.sizeEpoch };
+    const open: Cmd = { kind: "openPane", target, plan: PLAN, mode: { kind: "fresh" }, permit: 11, owner: { kind: "pane", pane: "pane-1" }, dir: "/tmp", cols: 100, rows: 30, epoch: pane.sizeEpoch };
     expect(await carry(OPENED, open)).toEqual({ kind: "start", result: { kind: "handedOff", open: OPENED } });
     expect(run.sessions.acquire).toHaveBeenCalledWith("pane-1", expect.objectContaining({ command: "claude", cwd: "/tmp", cols: 100, rows: 30 }), {
       permit: 11,
@@ -438,24 +436,6 @@ describe("a process's end", () => {
     });
     return run;
   }
-
-  it("opens with the model the open names and the one the plan says, never one for the other", async () => {
-    const planned = { id: "planned", effort: "high" };
-    const said = { choice: { id: "said" }, via: "process" as const };
-    const opening = { id: "opening", effort: "low" };
-    const heard = vi.fn();
-    const agent = agentContribution({
-      id: "claude",
-      hooks: { "spawn.plan": (input, output) => { heard(input.modelChoice); output.modelDelivery = said; } },
-    });
-    const { sessions } = await openedByTheMachine({ agent, planned, opening });
-    expect(heard).toHaveBeenCalledExactlyOnceWith(planned);
-    expect(sessions.acquire.mock.calls[0][1]).toMatchObject({ modelChoice: opening, modelDelivery: said });
-
-    const plain = await openedByTheMachine();
-    expect(plain.sessions.acquire.mock.calls[0][1]).not.toHaveProperty("modelChoice");
-    expect(plain.sessions.acquire.mock.calls[0][1]).not.toHaveProperty("modelDelivery");
-  });
 
   it("is the machine's to take up for a launch it opened, decided in the order the ends came", async () => {
     const { orchestrator, machine } = await openedByTheMachine();

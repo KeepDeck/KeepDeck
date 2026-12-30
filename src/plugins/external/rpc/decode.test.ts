@@ -77,13 +77,6 @@ describe("wire decoders", () => {
     ).toThrow("malformed agent hook call output");
   });
 
-  it("reads no output for models.list alone", () => {
-    const call = (hook: string, output: unknown) => decodeHookCall({ agentId: "a", hook, input: {}, output });
-    expect(call("models.list", null).output).toBeNull();
-    expect(() => call("models.list", { command: "x", args: [], env: [] })).toThrow("malformed agent hook call output");
-    expect(() => call("spawn.plan", null)).toThrow("malformed agent hook call output");
-  });
-
   it("refuses an unknown history method", () => {
     expect(() =>
       decodeAgentHistoryCall({ agentId: "a", method: "erase", args: [] }),

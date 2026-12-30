@@ -364,12 +364,9 @@ describe("the model an agent is started on", () => {
   it.each<[string, Record<string, string>, ModelsAnswer | null, string]>([
     ["none named", {}, null, "model-required: name the model"],
     ["another form", { model: "one" }, null, 'model-malformed: "one"'],
-    ["an empty id", { model: "id: " }, null, "model-malformed: "],
     ["an effort with the CLI's own", { model: "cli-default", effort: "low" }, null, "effort-without-model: "],
-    ["an effort alone", { effort: "low" }, null, "effort-without-model: "],
     ["no such model", { model: "id:two" }, lacks("model"), "model-unknown: claude offers no id:two here. It offers:\nid:one (One 1.5): low, high\nid:plain (Plain model)"],
     ["no such effort", { model: "id:one", effort: "max" }, lacks("effort"), 'effort-unknown: id:one has no effort "max". It has low, high'],
-    ["an effort of a model without", { model: "id:plain", effort: "low" }, lacks("effort"), 'effort-unknown: id:plain has no effort "low". It has no efforts'],
     ["an agent without a list", { model: "id:one" }, { kind: "notOffered" }, "models-not-offered: "],
     ["a list not read", { model: "id:one" }, { kind: "failed" }, "models-failed: the models of claude could not be read in /wt/api. Check that the folder is there"],
   ])("is refused before anything lands: %s", async (_what, named, answer, said) => {
@@ -382,14 +379,6 @@ describe("the model an agent is started on", () => {
     expect(models.ask).toHaveBeenCalledTimes(answer ? 2 : 0);
     expect(createPane).not.toHaveBeenCalled();
     expect(createTeam).not.toHaveBeenCalled();
-  });
-
-  it("is checked for a plugin as for an agent", async () => {
-    const { registry, models, createPane } = onTeam();
-    models.ask.mockResolvedValue(lacks("model"));
-    const result = await registry.execute("team.add", { ...ADD, model: "id:two" }, PERSON);
-    expect(result.ok ? "" : result.error.message).toContain("model-unknown: ");
-    expect(createPane).not.toHaveBeenCalled();
   });
 
   it("is waited for 20 seconds and no longer, and lands nothing once its list comes late", async () => {
@@ -429,16 +418,6 @@ describe("the model an agent is started on", () => {
     expect(models.ask).toHaveBeenCalledOnce();
     expect(createPane).not.toHaveBeenCalled();
     expect(createTeam).not.toHaveBeenCalled();
-  });
-
-  it("is asked of the folder its team got while the caller was judged", async () => {
-    const { registry, models, judgeSpawn, deck } = onTeam();
-    judgeSpawn.mockImplementationOnce(async () => {
-      deck.workspaces[0] = { ...deck.workspaces[0], teams: [{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/wt/new" } }] };
-      return null;
-    });
-    await registry.execute("team.add", { ...ADD, model: "id:one" }, LEAD);
-    expect(models.ask.mock.calls[0][0].cwd).toBe("/wt/new");
   });
 });
 

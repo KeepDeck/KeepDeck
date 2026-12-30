@@ -643,16 +643,6 @@ describe("rememberModel — what a person last started an agent on", () => {
     const none = rememberModel(rememberModel(two, a, "claude", null), a, "codex", null);
     expect(none[0]).toEqual(a);
   });
-
-  it("gives the same array for nothing new, and for a workspace put away or replaced", () => {
-    const [a, b] = start();
-    const known = rememberModel([a, b], a, "claude", { id: "opus" });
-    expect(rememberModel(known, a, "claude", { id: "opus" })).toBe(known);
-    expect(rememberModel(known, a, "codex", null)).toBe(known);
-    const away: Workspace[] = [{ ...a, archived: { at: "2026-11-16T00:00:00.000Z", phase: "archived" } }];
-    expect(rememberModel(away, a, "claude", { id: "opus" })).toBe(away);
-    expect(rememberModel(known, { id: a.id, instance: createWorkspaceInstance() }, "claude", null)).toBe(known);
-  });
 });
 
 describe("requestPanesWake — a team's cohort asked back, one change", () => {

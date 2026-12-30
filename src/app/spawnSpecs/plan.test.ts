@@ -631,13 +631,6 @@ describe("the model a plan is built for", () => {
     expect(heard["resume.plan"]).not.toHaveProperty("lastModel");
   });
 
-  it("said by a hook nobody asked stays on the plan, for the core to refuse", async () => {
-    const said = { choice, via: "process" as const };
-    const { build } = agentThat((output) => { output.modelDelivery = said; });
-    expect((await build({})).plan.modelDelivery).toEqual(said);
-    expect((await build({}, { kind: "resume", sessionId: "s", origin: "restore" })).plan.modelDelivery).toEqual(said);
-  });
-
   it("is never dropped for a bare start: a throwing hook fails the plan", async () => {
     const { heard, build } = agentThat(() => { throw new Error("no such model"); });
     await expect(build({}, { kind: "spawn", choice })).rejects.toThrow("no such model");

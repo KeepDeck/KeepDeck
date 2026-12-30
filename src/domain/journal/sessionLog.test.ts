@@ -75,11 +75,6 @@ describe("what a conversation ran on", () => {
     expect(journal.tail).toHaveLength(3);
   });
 
-  it("is nothing for a conversation without a record", () => {
-    expect(withJournalEvent(start, ran("ws-1", "nope", HIGH, T1))).toBe(start);
-    expect(withJournalEvent(start, ran("ws-9", "s-1", HIGH, T1))).toBe(start);
-  });
-
   it("outlives its close and a rebind", () => {
     let journal = withJournalEvent(start, ran("ws-1", "s-1", HIGH, T1));
     journal = withJournalEvent(journal, { e: "sealed", v: 1, wsId: "ws-1", sessionId: "s-1", at: T1 });

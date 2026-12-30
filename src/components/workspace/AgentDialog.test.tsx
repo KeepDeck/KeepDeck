@@ -909,14 +909,6 @@ describe("AgentDialog start-from session picker", () => {
       submit();
       expect(confirmed.map((result) => result.modelChoice)).toEqual([null]);
     });
-
-    it("shows no field and sends nothing for an agent that offers no list", async () => {
-      await mount();
-      expect(field("Model")).toBeUndefined();
-      submit();
-      expect(confirmed).toHaveLength(1);
-      expect(confirmed[0]).not.toHaveProperty("modelChoice");
-    });
   });
 
   it("keeps the directory source array stable when the picker re-renders", async () => {

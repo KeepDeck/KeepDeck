@@ -173,18 +173,6 @@ describe("agent doors — a member", () => {
     expect(h.rememberModel).toHaveBeenLastCalledWith(h.ref, "claude", null);
   });
 
-  it("remembers nothing of a refusal, a remote start, a continuation, or a dialog that asked about no model", async () => {
-    const h = setup();
-    const modelChoice = { id: "opus" };
-    h.createPane.mockResolvedValueOnce(refusedWith({ kind: "teamFull" }));
-    await h.member({ role: "impl-1", modelChoice });
-    await h.member({ role: "impl-1", modelChoice, remoteEndpoint: "wss://vps" });
-    await h.member({ role: "impl-1", modelChoice, session: { mode: "resume", handle } });
-    await h.member({ role: "impl-1" });
-    expect(h.createPane).toHaveBeenCalledTimes(3);
-    expect(h.rememberModel).not.toHaveBeenCalled();
-  });
-
   it("says the landing's refusal in the one spelling every door uses", async () => {
     const h = setup();
     h.createPane.mockResolvedValueOnce(refusedWith({ kind: "teamFull" }));

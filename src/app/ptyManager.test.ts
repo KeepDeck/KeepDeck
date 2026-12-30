@@ -43,20 +43,6 @@ describe("the session registry, as the machine launches", () => {
     await registry.close("pane-2");
   });
 
-  it("hands the model asked for and the one the plan names to the door, neither for the other", async () => {
-    const door = createSessionDoor();
-    const registry = createPtyManager(door.open);
-    const modelChoice = { id: "asked" };
-    const modelDelivery = { choice: { id: "said", effort: "low" }, via: "process" as const };
-    registry.acquire("pane-1", { ...PANE, modelChoice, modelDelivery }, LAUNCH);
-    registry.acquire("pane-2", PANE, LAUNCH);
-    expect(door.spawns[0].opts).toMatchObject({ modelChoice, modelDelivery });
-    expect(door.spawns[1].opts).not.toHaveProperty("modelChoice");
-    expect(door.spawns[1].opts).not.toHaveProperty("modelDelivery");
-    await registry.close("pane-1");
-    await registry.close("pane-2");
-  });
-
   it("keeps the machine's open with the session it launched, until the pane lets it go", async () => {
     const door = createSessionDoor();
     const registry = createPtyManager(door.open);

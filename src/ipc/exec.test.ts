@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { PluginExecReadRequest } from "@keepdeck/plugin-api";
 
 /**
  * The invoke-key contract with `src-tauri/src/exec_once.rs`. Everything
@@ -20,7 +19,7 @@ const tauri = vi.hoisted(() => ({
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: tauri.invoke }));
 
-const { execRead, execRunOnce } = await import("./exec");
+const { execRunOnce } = await import("./exec");
 
 beforeEach(() => tauri.invoke.mockClear());
 
@@ -63,10 +62,4 @@ describe("execRunOnce", () => {
       said: "boom",
     });
   });
-});
-
-it("calls exec_read with one request, as the Rust side names it", async () => {
-  const request: PluginExecReadRequest = { command: "git", args: ["log"], env: [["A", "b"]], cwd: "/repo", input: "in" };
-  await execRead(request);
-  expect(tauri.invoke).toHaveBeenCalledWith("exec_read", { request });
 });

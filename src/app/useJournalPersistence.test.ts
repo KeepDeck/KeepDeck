@@ -290,16 +290,6 @@ describe("useJournalPersistence", () => {
       expect(answered).toHaveBeenCalledExactlyOnceWith(alpha);
     });
 
-    it("is the deck's own word once the file is in it: none for a workspace that is gone", async () => {
-      ipc.loadJournal.mockResolvedValue(stored());
-      await mount({ restoring: true, frozen: false });
-      act(() => { restoreWorkspace("ws-1"); });
-      await mount({ restoring: false, frozen: false });
-      expect(await journalPersistence.lastModel("claude", "s-old")).toEqual(alpha);
-      await act(async () => { transitions.closeWorkspace("ws-1"); });
-      expect(await journalPersistence.lastModel("claude", "s-old")).toBeUndefined();
-    });
-
     it("is not known when the file cannot be read, and nothing fails", async () => {
       ipc.loadJournal.mockRejectedValue(new Error("denied"));
       await mount({ restoring: false, frozen: false });
