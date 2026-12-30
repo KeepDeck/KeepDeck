@@ -247,7 +247,9 @@ describe("runner and permission boundaries", () => {
           ]);
           continue;
         }
-        const expectedRunner = macJobs.has(name + ":" + id) ? "macos-26" : "ubuntu-24.04";
+        const windowsStderr = name === "git-stderr-windows.yml" && id === "inherited-stderr";
+        const expectedRunner = windowsStderr ? "windows-2025"
+          : macJobs.has(name + ":" + id) ? "macos-26" : "ubuntu-24.04";
         expect(job["runs-on"], name + ":" + id).toBe(expectedRunner);
         expect(job["timeout-minutes"]).toBeGreaterThan(0);
         expect(job["timeout-minutes"]).toBeLessThan(360);
