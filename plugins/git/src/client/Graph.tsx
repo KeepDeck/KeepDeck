@@ -5,6 +5,7 @@ import { FixedList } from "@keepdeck/ui-kit/VirtualList";
 import type { OpenMenu } from "./objectMenu";
 import { Commit } from "./Commit";
 import { ColumnTable } from "./ColumnTable";
+import { BranchBoundary, BranchRangeBar } from "./BranchRange";
 import { TagRangeBar } from "./TagRangeBar";
 import type { GraphModel } from "./graphModel";
 import { commitHeight } from "./graphWalk";
@@ -21,12 +22,13 @@ function SearchBox({ graph }: { graph: GraphModel }) {
   const composing = useRef(false);
   const field = useRef<HTMLInputElement>(null);
   const count = results?.rows.length ?? 0;
-  const status = invalid ? "Invalid query" : !results ? "" : results.loading && results.revision === undefined ? "Searching…"
-    : results.failure ? "Search failed" : results.mode === "tip" ? results.text.slice(0, 10)
+  const branch = results?.mode === "branchRange";
+  const status = invalid ? "Invalid query" : !results || (branch && !text) ? "" : results.loading && results.revision === undefined ? "Searching…"
+    : results.failure ? "Search failed" : results.mode === "tip" || results.mode === "sha" ? results.text.slice(0, 10)
       : String(count) + (results.next || results.loading ? "+" : "") + (count === 1 && !results.next && !results.loading ? " match" : " matches");
   return (
     <div className="kdg-find" role="search" aria-label="Search history">
-      <input {...noAutoCorrect} ref={field} value={text} placeholder="Find a commit, author, SHA or path" aria-label="Search history"
+      <input {...noAutoCorrect} ref={field} value={text} placeholder={branch ? "Find a commit, author or SHA" : "Find a commit, author, SHA or path"} aria-label="Search history"
         aria-invalid={invalid} title={invalid ? "Enter one line or a path relative to the repository root" : undefined}
         onCompositionStart={() => {
           composing.current = true;
@@ -45,12 +47,13 @@ function SearchBox({ graph }: { graph: GraphModel }) {
           if (event.key === "Enter" && text) graph.find(text);
           else if (event.key === "Escape" && (text || results)) {
             event.stopPropagation();
-            graph.clear();
+            if (branch && !text) graph.workingTree();
+            else graph.find("");
           }
         }} />
       <span className="kdg-matches" role="status">{status}</span>
-      <Button size="sm" variant="ghost" title="Clear search" disabled={!results && !text}
-        onClick={() => { graph.clear(); field.current?.focus({ preventScroll: true }); }}><CloseIcon /></Button>
+      <Button size="sm" variant="ghost" title="Clear search" disabled={(!results || branch) && !text}
+        onClick={() => { graph.find(""); field.current?.focus({ preventScroll: true }); }}><CloseIcon /></Button>
     </div>
   );
 }
@@ -69,6 +72,7 @@ function Commits({ graph, onMenu }: { graph: GraphModel; onMenu: OpenMenu }) {
   const matches = !!shown;
   const rows = shown?.rows ?? walk.rows;
   const tags = results?.mode === "tagRange";
+  const branch = results?.query.kind === "branchRange" && !results.query.filter;
   const { loading, failure } = results ?? walk;
   const held = input.invalid || input.composing || (results ? results.revision === undefined : !!walk.replacing);
   const more = results ? graph.more : history.more;
@@ -81,10 +85,10 @@ function Commits({ graph, onMenu }: { graph: GraphModel; onMenu: OpenMenu }) {
       <div className="kdg-results" inert={held} aria-busy={loading}
         onClickCapture={held ? block : undefined} onContextMenuCapture={held ? block : undefined}
         onKeyDownCapture={held ? block : undefined}>
-        {tags && held && failure ? null : rows.length > 0 ? (
+        {(tags || branch) && held && failure ? null : rows.length > 0 ? (
           <FixedList
             className="kdg-commits"
-            ariaLabel={tags ? "Commits between tags" : matches ? "Matching commits" : "Commit history"}
+            ariaLabel={tags ? "Commits between tags" : branch ? "Branch commits" : matches ? "Matching commits" : "Commit history"}
             items={rows}
             itemKey={keyOf}
             listRef={list}
@@ -95,7 +99,7 @@ function Commits({ graph, onMenu }: { graph: GraphModel; onMenu: OpenMenu }) {
             revealIndex={matches ? undefined : walk.revealIndex}
             onScrollTop={held ? undefined : position => graph.remember(matches, position)}
             render={(row, _index, tabIndex) => {
-              const line = matches && !tags ? undefined : graph.line(row);
+              const line = matches && !tags && !branch ? undefined : graph.line(row);
               return (
                 <Commit row={row} selected={row.oid === (walk.selected?.oid ?? walk.selectedOid)} tabIndex={tabIndex}
                   disabled={held} refs={refs.labels.get(row.oid)} tips={refs.tips.get(row.oid)} line={line}
@@ -106,7 +110,7 @@ function Commits({ graph, onMenu }: { graph: GraphModel; onMenu: OpenMenu }) {
         ) : !failure && (loading && !shown?.revision ? <p className="kdg-loading" role="status">{results ? "Searching…" : "Reading commits…"}</p>
           : results?.next || (!results && walk.more) ? <Button size="sm" onClick={more}>Load more</Button>
           : <p className="kdg-clean" role="status">{results?.mode === "tip" ? "This reference does not point to a commit."
-            : tags ? "No commits in this range" : matches ? "No matches" : "No commits yet"}</p>)}
+            : branch ? "No commits unique to this branch" : tags ? "No commits in this range" : matches ? "No matches" : "No commits yet"}</p>)}
       </div>
       {failure === "limit" ? <p className="kdg-note" role="status">This history is too wide to display.</p> : failure && (
         <div className="kdg-note" role="status">
@@ -140,14 +144,17 @@ export const Graph = memo(function Graph({ graph, snapshot, onMenu }: { graph: G
       ) : (
         <>
           <SearchBox graph={graph} />
-          <button type="button" className="kdg-wip" aria-pressed={!selected && !selectedOid} onClick={graph.workingTree}>
+          {query?.kind === "branchRange" ? (
+            <BranchRangeBar graph={graph} snapshot={snapshot} selected={!!selected || !!selectedOid} />
+          ) : <button type="button" className="kdg-wip" aria-pressed={!selected && !selectedOid} onClick={graph.workingTree}>
             Working tree <span>{summary}</span>
-          </button>
+          </button>}
         </>
       )}
       <ColumnTable graph={graph}>
         <Commits graph={graph} onMenu={onMenu} />
       </ColumnTable>
+      {query?.kind === "branchRange" && <BranchBoundary graph={graph} />}
     </div>
   );
 });

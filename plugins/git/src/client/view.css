@@ -40,7 +40,7 @@
 }
 .kdg-branch { min-width: 0; color: var(--kd-text-2); }
 .kdg-branch > span { white-space: nowrap; }
-@container git-panel (width < 520px) {
+@container git-panel (width < 800px) {
   .kdg-panel > .kdg-toolbar { flex-wrap: wrap; row-gap: 2px; }
   .kdg-panel > .kdg-toolbar > .kdg-target { max-width: calc(100% - 145px); }
   .kdg-branch { order: 1; flex-basis: 100%; }

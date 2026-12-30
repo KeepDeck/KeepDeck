@@ -149,6 +149,37 @@ it("retains a single completed page through typing, a late reply, failure and re
   session.dispose();
 });
 
+it("keeps a filtered branch walk pinned through a refresh and drops late results when selecting another base", async () => {
+  const { graph, git, session } = await fixture(false);
+  const first = { kind: "commit", oid: "b".repeat(40) } as const;
+  const second = { kind: "commit", oid: "d".repeat(40) } as const;
+  try {
+    graph.openBranch(first);
+    await vi.waitFor(() => expect(graph.getSnapshot()?.revision).toBeDefined());
+    graph.find("./docs/path");
+    const filtered = { kind: "branchRange", target: { head: "a".repeat(40), base: first }, filter: "./docs/path" };
+    expect(git.search).toHaveBeenLastCalledWith("repo", "a", filtered, undefined);
+    let reply!: () => void;
+    git.search.mockImplementationOnce(() => new Promise(resolve => {
+      reply = () => resolve(ok({ scope: "repo", version: "b", rows: [{ ...hit, subject: "old base" }], next: null }));
+    }));
+    session.refresh();
+    await vi.waitFor(() => expect(git.search).toHaveBeenLastCalledWith("repo", "b", filtered, undefined));
+    graph.openBranch(second);
+    reply();
+    await vi.waitFor(() => expect(graph.getSnapshot()?.rows.at(0)?.subject).toBe("match"));
+    graph.find("before\nafter");
+    expect(graph.getInput().invalid).toBe(true);
+    graph.find("");
+    expect(git.search).toHaveBeenLastCalledWith("repo", "b",
+      { kind: "branchRange", target: { head: "a".repeat(40), base: second }, filter: null }, undefined);
+    expect(git.search.mock.calls.every(([, , q]) => q.kind === "clear" || q.kind === "branchRange")).toBe(true);
+  } finally {
+    graph.dispose();
+    session.dispose();
+  }
+});
+
 it("searches only the last edit across a window move and retires replies before the next search starts", async () => {
   const { graph, git, session } = await fixture(false);
   let reply!: () => void;

@@ -3,7 +3,8 @@ import { referenceIndex } from "./navigationModel";
 import { gitName } from "./names";
 import { commitHeight, createGraphWalk, noCommits, type GraphPosition, type GraphRows } from "./graphWalk";
 import { createHistory, type FirstPages } from "./history";
-import { historyQuery, type HistoryQuery } from "./historyQuery";
+import { branchQuery, historyQuery, type HistoryQuery } from "./historyQuery";
+import { createBranchHistory, type BranchChoice } from "./branchHistory";
 import { targetOf, type Session } from "./session";
 import { confirmTagRange, resolveTagRange, sameTagRange, type TagComparison } from "./tagComparison";
 
@@ -44,6 +45,8 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
   let jump = 0;
   let checkout: string | undefined;
   let resume: { checkout: string; plan: HistoryQuery } | undefined;
+  const branch = createBranchHistory(git, session);
+  let choosing = false;
 
   const offSession = session.subscribe(sync);
   sync();
@@ -66,7 +69,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     if (!scope || !version) return;
     cancelTimer();
     matchPlace = position;
-    matches = createGraphWalk(query.kind === "tagRange", position);
+    matches = createGraphWalk(query.kind === "tagRange" || (query.kind === "branchRange" && !query.filter), position);
     const start: Results = { query, text, fallback, mode: query.kind, rows: noCommits, loading: true };
     if (query.kind === "tagRange") {
       history.select(null);
@@ -93,7 +96,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
   }
 
   function failed(current: Results, failure: GitFailure | "limit", cursor = false) {
-    if (current.mode === "tagRange" && failure === "stale") {
+    if ((current.mode === "tagRange" || current.mode === "branchRange") && failure === "stale") {
       // Old rows may still be painted. Neither their actions nor the
       // comparison are valid until a new first page confirms both tags.
       retire(cursor);
@@ -108,7 +111,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     if (request !== token || !results || !scope) return;
     request = undefined;
     if (!result.ok) {
-      const refresh = result.error === "stale" && results.mode !== "tagRange";
+      const refresh = result.error === "stale" && results.mode !== "tagRange" && results.mode !== "branchRange";
       failed(results, result.error);
       if (result.error === "revoked" || result.error === "changed") session.invalidate(scope, result.error);
       else if (refresh) session.refresh();
@@ -140,7 +143,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
       return;
     }
     const first = results.revision === undefined;
-    if (results.mode === "tip" && first) history.select(rows.at(0) ?? null);
+    if ((results.mode === "tip" || results.mode === "sha") && first) history.select(rows.at(0) ?? null);
     else if (!comparison) history.restoreFromMatches(page.rows);
     const id = results.revision ?? ++revision;
     shown = { rows, revision: id };
@@ -163,9 +166,16 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
       refs = referenceIndex(snapshot);
       upstream = remote;
     }
+    branch.sync(refs.groups);
+    const target = branch.getSnapshot().target;
     if (failure || (facts.place !== "hidden" && !loading && !current)) resume = undefined;
-    if (sameGraph) return;
-    let repeat = results?.query.kind === "tagRange" ? { query: results.query, text: "" }
+    if (sameGraph) {
+      // Preferences can arrive after the initial snapshot.
+      if (!choosing && results?.query.kind === "branchRange" && results.query.target !== target) openBranch();
+      return;
+    }
+    let repeat: HistoryQuery | undefined = results?.query.kind === "tagRange" || results?.query.kind === "branchRange"
+      ? { query: results.query, text: results.text }
       : input.invalid || input.composing ? undefined : historyQuery(input.text);
     if (!current && checkout && repeat && (facts.place === "hidden" || (loading && !failure))) {
       resume = { checkout, plan: repeat };
@@ -173,7 +183,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     checkout = current && access?.checkoutId
       ? JSON.stringify([targetOf(facts, teamId), access.checkoutId]) : undefined;
     if (!sameScope || !current) {
-      if (results?.mode === "tagRange") history.select(null);
+      if (results?.mode === "tagRange" || results?.mode === "branchRange") history.select(null);
       repeat = resume && checkout === resume.checkout ? resume.plan : undefined;
       input = repeat?.text ? { ...initialInput, text: repeat.text } : initialInput;
       // On resume there is no verified page to paint behind this query.
@@ -181,6 +191,10 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
       shown = repeat ? { rows: noCommits } : undefined;
     }
     if (current) resume = undefined;
+    if (current && repeat?.query.kind === "branchRange") {
+      repeat = target && branchQuery(target, repeat.text);
+      if (!repeat) input = initialInput;
+    }
     const delay = timer !== undefined;
     cancelTimer();
     scope = snapshot?.scope;
@@ -224,9 +238,10 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
 
   function find(text: string, when: "now" | "typing" | "composing" = "now") {
     if (!scope || !version) return;
-    if (!text && when !== "composing") return clear();
+    const range = results?.query.kind === "branchRange" ? results.query : undefined;
+    if (!range && !text && when !== "composing") return clear();
     const composing = when === "composing";
-    if (!composing && results && results.mode !== "tip" && results.text === text && !results.failure) {
+    if (!composing && !input.composing && !input.invalid && results && results.mode !== "tip" && results.text === text && !results.failure) {
       if (timer !== undefined && when === "now") {
         cancelTimer();
         read(results);
@@ -235,14 +250,60 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     }
     cancelTimer();
     retire();
-    const plan = composing ? undefined : historyQuery(text);
+    const plan = composing ? undefined : range ? branchQuery(range.target, text) : historyQuery(text);
     input = { text, invalid: !composing && !plan, composing };
-    if (plan) search(plan, undefined, when === "typing");
+    if (plan) {
+      if (range) history.select(null);
+      search(plan, undefined, when === "typing" && !!text);
+    } else if (range && results) publish({ ...results, next: undefined, loading: false });
     else publish(null);
+  }
+
+  function openBranch(choice?: BranchChoice) {
+    if (!scope || !version) return;
+    if (choice) {
+      choosing = true;
+      try { branch.choose(choice); } finally { choosing = false; }
+    }
+    const target = branch.getSnapshot().target;
+    history.select(null);
+    if (!target) return clear();
+    cancelTimer();
+    retire();
+    input = initialInput;
+    search({ text: "", query: { kind: "branchRange", target, filter: null } });
+  }
+
+  function locate(oid: string) {
+    const walk = history.getSnapshot();
+    const index = walk.replacing ? undefined : walk.rows.locate(oid);
+    const row = index === undefined ? undefined : walk.rows.at(index);
+    if (row?.oid === oid) {
+      jump++;
+      clear();
+      history.select(row, index);
+    } else if ((results?.mode === "tip" || results?.mode === "sha") && results.text === oid && !results.failure) {
+      const previous = results.rows.at(0);
+      if (previous) history.select(previous);
+    } else {
+      jump++;
+      cancelTimer();
+      retire();
+      input = initialInput;
+      // A merge base can be an ordinary ancestor without a ref. Tip lookup
+      // accepts only published tips. SHA search stays within the pinned graph.
+      search({ query: refs.labels.has(oid) ? { kind: "tip", oid } : { kind: "sha", text: oid }, text: oid });
+    }
   }
 
   return {
     history,
+    branch,
+    openBranch,
+    openMergeBase() {
+      const base = branch.getSnapshot().summary?.mergeBase;
+      if (base?.kind === "unique" && results?.mode === "branchRange") locate(base.oid);
+    },
     subscribeWidths: session.subscribe,
     getWidths: () => session.getSnapshot().graphWidths,
     saveWidths: session.setGraphWidths,
@@ -282,27 +343,10 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
       search({ query: { kind: "tagRange", to, from }, text: "" });
     },
     openTip(oid: string) {
-      if (!refs.labels.has(oid)) return;
-      const walk = history.getSnapshot();
-      const index = walk.replacing ? undefined : walk.rows.locate(oid);
-      const row = index === undefined ? undefined : walk.rows.at(index);
-      if (row?.oid === oid) {
-        jump++;
-        clear();
-        history.select(row, index);
-      } else if (results?.mode === "tip" && results.text === oid && !results.failure) {
-        const previous = results.rows.at(0);
-        if (previous) history.select(previous);
-      } else {
-        jump++;
-        cancelTimer();
-        retire();
-        input = initialInput;
-        search({ query: { kind: "tip", oid }, text: oid });
-      }
+      if (refs.labels.has(oid)) locate(oid);
     },
     workingTree() {
-      if (results?.mode === "tip" || results?.mode === "tagRange") clear();
+      if (results && ["tip", "sha", "tagRange", "branchRange"].includes(results.mode)) clear();
       history.select(null);
     },
     dispose() {
@@ -310,6 +354,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
       input = initialInput;
       offSession();
       offHistory();
+      branch.dispose();
       history.dispose();
       listeners.clear();
       shown = resume = undefined;

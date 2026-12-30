@@ -1,11 +1,17 @@
-import type { GitSearch } from "@keepdeck/plugin-api";
+import type { GitBranchTarget, GitSearch } from "@keepdeck/plugin-api";
 
-type Search = Extract<GitSearch, { kind: "text" | "tip" | "path" | "tagRange" }>;
+type Search = Extract<GitSearch, { kind: "text" | "tip" | "sha" | "path" | "tagRange" | "branchRange" }>;
 
 export interface HistoryQuery {
   text: string;
   query: Search;
   fallback?: boolean;
+}
+
+// A branch filter must never fall back to a walk over the entire repository.
+export function branchQuery(target: GitBranchTarget, text = ""): HistoryQuery | undefined {
+  if (text.length > 4096 || /[\0\r\n]/.test(text) || new TextEncoder().encode(text).length > 4096) return;
+  return { text, query: { kind: "branchRange", target, filter: text || null } };
 }
 
 // A leading ./ makes even extensionless paths unambiguous. For a filename

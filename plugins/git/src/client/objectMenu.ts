@@ -52,7 +52,7 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, inspect:
     tracking: ReferenceGroups["tracking"]; current: string | null; open(target: BranchTarget): void; reflog(reference: string | null): void },
   remotes?: { writable: boolean; open(target: RemoteSelection): void },
   worktrees?: { cwd?: string; writable: boolean; open(target: WorktreeTarget): void },
-  ranges?: { left?: string; version: string; pin(oid: string): void; show(choice: GitRangeChoice): void }): MenuAction[] {
+  ranges?: { left?: string; version: string; base?(oid: string): void; pin(oid: string): void; show(choice: GitRangeChoice): void }): MenuAction[] {
   function compare(oid: string): MenuAction[] {
     if (!ranges) return [];
     const { left, version, pin, show } = ranges;
@@ -99,6 +99,7 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, inspect:
   if ("parents" in item) return [
     { id: "inspect", label: "Show commit details", onSelect: () => inspect(item) },
     ...compare(item.oid),
+    ...ranges?.base ? [{ id: "historyBase", label: "Use as branch history base", onSelect: () => ranges.base?.(item.oid) }] : [],
     ...branchActions(item.oid, null),
     ...createWorktree(item.oid, null),
     ...branches?.tag ? [{ id: "createTag", label: "Create tag here…",

@@ -22,7 +22,7 @@ export type FileSource = {
   path: string;
 } & (
   | { kind: "local"; key: string; view: GitLocalView }
-  | { kind: "commit"; selection: string; oid: string; location?: CommitLocation; tagRevision?: number }
+  | { kind: "commit"; selection: string; oid: string; location?: CommitLocation; rangeRevision?: number }
 );
 
 export interface MergeEditor {
@@ -87,9 +87,10 @@ export function createFilePreview(git: GitOperations, session: Session, history:
     if (!snapshot || snapshot.scope !== source.scope) return false;
     if (source.kind === "local") return snapshot.version === source.version;
     if (snapshot.repository?.graphVersion !== source.version) return false;
-    if (source.tagRevision === undefined) return true;
+    if (source.rangeRevision === undefined) return true;
     const search = graph?.getSnapshot();
-    return search?.revision === source.tagRevision && search.tagComparison?.choice?.right === source.oid
+    const tip = search?.query.kind === "branchRange" ? search.query.target.head : search?.tagComparison?.choice?.right;
+    return search?.revision === source.rangeRevision && tip === source.oid
       && !history.getSnapshot().selected;
   }
 
@@ -97,7 +98,7 @@ export function createFilePreview(git: GitOperations, session: Session, history:
   // retires the selection even when the target commit stays the same.
   const offSearch = graph?.subscribe(() => {
     const source = state?.source;
-    if (source?.kind === "commit" && source.tagRevision !== undefined && !current(source)) publish(null);
+    if (source?.kind === "commit" && source.rangeRevision !== undefined && !current(source)) publish(null);
   });
 
   // Only the same live walk can request a version handoff. Retire the
@@ -118,7 +119,7 @@ export function createFilePreview(git: GitOperations, session: Session, history:
         publish(null);
       }
     }
-    if (source?.kind === "commit" && (source.tagRevision !== undefined ? !!selected : selected?.oid !== source.oid)) publish(null);
+    if (source?.kind === "commit" && (source.rangeRevision !== undefined ? !!selected : selected?.oid !== source.oid)) publish(null);
     if (bookmark && "oid" in bookmark.location && session.getSnapshot().snapshot &&
         !loading && selected?.oid !== bookmark.location.oid) bookmark = undefined;
   });

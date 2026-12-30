@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import type { GitContact, GitCommitRange, GitComparison, GitGraphPage, GitHead, GitSearch, GitSnapshot, ViewContribution, VisibleView } from "@keepdeck/plugin-api";
+import type { GitBranchSummary, GitBranchTarget, GitRangeChoice, GitContact, GitCommitRange, GitComparison, GitGraphPage, GitHead, GitSearch, GitSnapshot, ViewContribution, VisibleView } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { gitView } from "../plugins/git/src/client/view";
@@ -70,6 +70,9 @@ it("keeps the Git draft through a document move but drops it when the workspace 
       repository: { graphVersion: replaying ? "rewrite" : "v", refs: [
         ...["refs/heads/topic", "refs/remotes/origin/topic"].map(name =>
           ({ get name() { return refName(name); }, oid: head.oid, commit: head.oid, symbolic: null, upstream: null })),
+        ...["refs/remotes/origin/trunk", "refs/remotes/origin/HEAD"].map(name =>
+          ({ name, oid: commits[3].oid, commit: commits[3].oid,
+            symbolic: name.endsWith("/HEAD") ? "refs/remotes/origin/trunk" : null, upstream: null })),
         { name: "refs/tags/release", oid: "d".repeat(40), commit: match.oid, symbolic: null, upstream: null },
         { ...priorTag, commit: priorTag.oid, symbolic: null, upstream: null },
       ], upstream: "origin/topic", ahead: 1, behind: 0, resolved: [], stopMatch: recordedStop ? "step" : undefined, operation: replaying
@@ -87,8 +90,16 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     graph: vi.fn(async (_key: string, scope: string, { version }: { version: string }): Promise<GitGraphPage> => ({
       scope, version, rows: commits, next: null,
     })),
+    syncOptions: vi.fn(async (_key: string, scope: string, version: string) => ({
+      scope, version, fetch: [], push: [], pull: [], fetchAll: null,
+    })),
+    startSync: vi.fn(), cancelSync: vi.fn(),
+    branchSummary: vi.fn(async (_key: string, scope: string, request: { version: string }, target: GitBranchTarget): Promise<GitBranchSummary> => ({
+      scope, version: request.version, target, headOnly: 2, baseOnly: 1, shallow: false, mergeBase: { kind: "unique", oid: commits[2].oid },
+    })),
     search: vi.fn(async (_key: string, scope: string, _request: unknown, query: GitSearch) => ({
-      scope, version: "v", rows: query.kind === "clear" ? [] : [match], next: null,
+      scope, version: "v", rows: query.kind === "clear" ? [] :
+        query.kind === "branchRange" ? commits.slice(0, 2).filter(row => row.subject.includes(query.filter ?? "")) : [match], next: null,
       ...(query.kind === "tagRange" ? { tagRange: { to: query.to, from: priorTag } } : {}),
     })),
     changes: vi.fn(async (_key: string, scope: string, _request: unknown, range: GitCommitRange) => ({
@@ -99,11 +110,11 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     })),
     tree: vi.fn(), file: vi.fn(), fileTrace: vi.fn(),
     planCommit: vi.fn(), publishCommit: vi.fn(), cancelCommit: vi.fn(),
-    range: vi.fn(async (_key: string, scope: string) => ({
-      scope, version: "v", range: { commit: match.oid, parent: priorTag.oid },
+    range: vi.fn(async (_key: string, scope: string, _request: unknown, choice: GitRangeChoice) => ({
+      scope, version: "v", range: choice.kind === "direct" ? { commit: choice.right, parent: choice.left } : { commit: match.oid, parent: priorTag.oid },
       selection: "tag-selection", next: null, changes: [{
         index: 0, kind: "added" as const, score: null, before: null,
-        after: { path: "release.txt", mode: 33188, oid: "e".repeat(40) },
+        after: { path: choice.kind === "direct" && choice.right === head.oid ? "branch.txt" : "release.txt", mode: 33188, oid: "e".repeat(40) },
       }],
     })),
     exportPatch: vi.fn(), compareCommit: vi.fn(async (_key: string, scope: string) => comparison(scope, "v", "committed.txt")),
@@ -363,6 +374,32 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     expect(ipc.search.mock.calls.some(([, , , query]) => query.kind === "tip" && query.oid === match.oid)).toBe(true);
     expect(host.querySelector(".kdg-meta code")?.textContent).toBe(match.oid);
     expect(host.querySelector(".kdg-tag-range")).toBeNull();
+    await key(nav, "Escape");
+    expect(field().value).toBe("A draft");
+    // The branch counter compares to the repository default, independently
+    // of the current upstream. The aggregate diff starts at the merge base.
+    const counter = () => present(host.querySelector<HTMLButtonElement>(".kdg-branch-counter"), "branch history");
+    expect(counter().getAttribute("aria-label")).toBe("2 commits not on origin/trunk");
+    await act(async () => counter().click());
+    const base = { kind: "ref", name: "refs/remotes/origin/trunk", oid: commits[3].oid };
+    expect(ipc.search).toHaveBeenLastCalledWith("owner-1", "scope-1", expect.anything(),
+      { kind: "branchRange", target: { head: head.oid, base }, filter: null });
+    expect(host.querySelectorAll(".kdg-commit")).toHaveLength(2);
+    expect(host.querySelector(".kdg-wip")).toBeNull();
+    expect(host.querySelector(".kdg-boundary")?.textContent).toContain("1 only on origin/trunk");
+    expect(ipc.range).toHaveBeenLastCalledWith("owner-1", "scope-1", expect.anything(),
+      { kind: "direct", left: commits[2].oid, right: head.oid });
+    expect(host.querySelector('[aria-label="Branch changes"]')?.textContent).toContain("branch.txt");
+    await act(async () => change().click());
+    expect(host.querySelector(".kdg-preview")).not.toBeNull();
+    await key(closeDiff(), "Escape");
+    await act(async () => first().click());
+    expect(host.querySelector('[aria-label="Commit details"]')?.textContent).toContain("committed.txt");
+    await key(nav, "Escape");
+    expect(host.querySelector('[aria-label="Branch changes"]')?.textContent).toContain("branch.txt");
+    await act(async () => present(host.querySelector<HTMLButtonElement>(".kdg-boundary button"), "merge base").click());
+    expect(host.querySelector(".kdg-meta code")?.textContent).toBe(commits[2].oid);
+    expect(counter().getAttribute("aria-pressed")).toBe("false");
     await key(nav, "Escape");
     expect(field().value).toBe("A draft");
     path = "renamed.txt";
