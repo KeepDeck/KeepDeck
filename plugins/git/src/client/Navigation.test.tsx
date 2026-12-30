@@ -1255,7 +1255,8 @@ it("suggests Fetch after a successful quick Push without fetching automatically"
   const option = { remote: "origin", address: "https://example.test/a", access: "systemCredentials",
     reference: "refs/heads/topic", primary: true, reason: null, intentId: "send" } as const;
   vi.mocked(git.syncOptions).mockResolvedValue({ ok: true, value: {
-    scope: "scope", version: "status", fetch: [{ ...option, intentId: "read" }], pull: [], push: [option], fetchAll: null,
+    scope: "scope", version: "status", fetch: [{ ...option, intentId: "read", remote: "backup",
+      address: "https://example.test/backup", reference: null }], pull: [], push: [option], fetchAll: null,
   } });
   vi.mocked(git.startSync).mockResolvedValueOnce({ ok: true, value: {
     outcome: "completed", updated: 0, fetched: [], failure: null,
@@ -1263,11 +1264,38 @@ it("suggests Fetch after a successful quick Push without fetching automatically"
   await act(async () => present(host.querySelector<HTMLButtonElement>('[title="Refresh Git"]'), "refresh").click());
   await act(async () => syncButton("Push").click());
   const status = host.querySelector(".kdg-activity-bar [role=status]")?.textContent;
-  expect(status).toContain("Accepted by the server. Click Fetch to update the outgoing count.");
+  expect(status).toContain("Accepted by the server. Fetch from the upstream remote to refresh the outgoing count.");
   expect(git.startSync).toHaveBeenCalledExactlyOnceWith("scope", "status", "send", expect.any(MouseEvent));
   expect(planContact).not.toHaveBeenCalled();
   expect(inspectContact).not.toHaveBeenCalled();
   expect(host.querySelector(".kdg-sync-panel")).toBeNull();
+});
+
+it("keeps the main Push destination visible when remembering access for another remote", async () => {
+  const { git } = await client();
+  const option = { remote: "origin", address: "https://example.test/a", access: "anonymous",
+    reference: "refs/heads/topic", primary: true, reason: null, intentId: "send" } as const;
+  const fork = { ...option, remote: "fork", address: "https://example.test/b", primary: false, reason: "publish" } as const;
+  vi.mocked(git.syncOptions).mockResolvedValue({ ok: true, value: {
+    scope: "scope", version: "status", fetch: [], pull: [], fetchAll: null, push: [
+      option, { ...fork, intentId: "fork" }, { ...fork, intentId: "fork-auth", access: "systemCredentials" },
+    ],
+  } });
+  await act(async () => present(host.querySelector<HTMLButtonElement>('[title="Refresh Git"]'), "refresh").click());
+  act(() => syncButton("Push options").click());
+  const menu = present(host.querySelector(".kdg-sync-panel"), "push options");
+  expect(menu.textContent).not.toContain("Remember access");
+  act(() => syncButton("Connection").click());
+  expect(menu.textContent).toContain("The main Push button sends to origin/topic.");
+  expect(menu.textContent?.split("Remember access saves only the access method. The Push destination stays the same.")).toHaveLength(2);
+  await act(async () => syncButton("Remember fork · refs/heads/topic · System credentials · " + fork.address).click());
+  expect(git.syncOptions).toHaveBeenLastCalledWith("scope", "status", {
+    remote: null, pull: "ffOnly",
+    access: [{ remote: "fork", address: fork.address, access: "systemCredentials", direction: "push" }],
+  });
+  expect(menu.textContent).toContain("The main Push button sends to origin/topic.");
+  expect(syncButton("Push").dataset.gitSync).toBe("send");
+  expect(git.startSync).not.toHaveBeenCalled();
 });
 
 it("keeps the Pull choice local until the next primary click and restores focus on Escape", async () => {

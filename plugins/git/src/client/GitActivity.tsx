@@ -70,7 +70,8 @@ function describe(entry: Entry) {
         entry.command === "deleteRemoteTag" || entry.command === "deleteRemoteBranch") {
       if (entry.outcome === "completed") {
         if (entry.recovered) return name + " · Previously accepted by the server";
-        return name + " · Accepted by the server" + (entry.sync ? ". Click Fetch to update the outgoing count." : "");
+        return name + " · Accepted by the server" +
+          (entry.sync ? ". Fetch from the upstream remote to refresh the outgoing count." : "");
       }
       if (entry.outcome === "indexJournal") return name + " · " + pushJournalFailure;
       if (entry.outcome === "unknown") return name + " · Server update not confirmed. Inspect the push destination before trying again.";

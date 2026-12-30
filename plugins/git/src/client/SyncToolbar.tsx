@@ -193,6 +193,10 @@ function SyncMenu({ menu, change, close, run, git, session, state, snapshot, bus
         label="Connection" onClick={() => change({ kind, connection: !expanded })}>Connection…</Button>}
     </div>
     {denied && <p role="alert">{reasons.remoteCredentials}</p>}
+    {kind === "push" && expanded && primary &&
+      <p>The main Push button sends to <strong><bdi>{destination(primary)}</bdi></strong>.</p>}
+    {kind === "push" && expanded && choices?.some(option => !option.primary) &&
+      <p>Remember access saves only the access method. The Push destination stays the same.</p>}
     {!state.sync ? <p role="status">{checkingSettings}</p> :
       !state.sync.ok ? <p role="alert">{reasons[state.sync.error]}</p> :
       !choices?.length && <p>No quick action available. Check the remote and branch settings.</p>}
