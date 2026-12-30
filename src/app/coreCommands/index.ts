@@ -12,6 +12,7 @@ import type { McpLibrary } from "../mcpLibrary";
 import type { SkillsLibrary } from "../skillsLibrary";
 import type { Deck } from "../useDeck";
 import { registerMcpCommands } from "./mcp";
+import { registerModelCommands, type ModelsPort } from "./models";
 import { registerPaneCommands } from "./panes";
 import { registerRoleCommands, type RoleCommandPort } from "./roles";
 import { registerSkillsCommands } from "./skills";
@@ -89,6 +90,8 @@ export interface CoreCommandDeps {
    * catalog's refusal, or null when it may. Asked before either door above
    * is. */
   judgeSpawn(asker: Asker, onto: string | null, held: readonly Seat[], role: string): Promise<SpawnRefusal | null>;
+  /** The models each agent offers, for the doors above and `agent.models`. */
+  models: ModelsPort;
   /** The teams the lifecycle machine says work in a folder — what an
    * occupied directory is refused by, naming its team. */
   teamsIn(path: string): Promise<string[]>;
@@ -136,6 +139,7 @@ export function registerCoreCommands(
     ...registerWorkspaceCommands(registry, deps),
     ...registerPaneCommands(registry, deps),
     ...registerSpawnCommands(registry, deps),
+    ...registerModelCommands(registry, deps),
     ...registerTeamLifecycleCommands(registry, deps),
     ...registerSurfaceCommands(registry, deps),
     ...registerSkillsCommands(registry, { deck: deps.deck, skills: deps.skills }),

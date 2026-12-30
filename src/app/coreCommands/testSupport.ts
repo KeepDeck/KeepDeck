@@ -270,6 +270,12 @@ export function setup(workspaces: Workspace[]) {
    * the way. Who may start what is the catalog's, tested in
    * `keepdeck-roles`; a test that needs a refusal says which one it gives. */
   const judgeSpawn = vi.fn(async (_asker: Asker, _onto: string | null, _held: readonly TeamSeat[], _role: string): Promise<SpawnRefusal | null> => null);
+  /** The lists of models, as the machine that keeps them answers: by default
+   * one that has whatever it is asked for. Whether a list has a choice is
+   * tested in `keepdeck-model-catalog`; a test says what it lacks. */
+  const models = {
+    ask: vi.fn<CoreCommandDeps["models"]["ask"]>(async () => ({ kind: "ready", catalog: { models: [] }, age: "fresh", gap: null })),
+  };
   /** The machine's word on who works in a folder: here, the teams the deck
    * draws attached there. */
   const teamsIn = vi.fn(async (path: string) =>
@@ -316,6 +322,7 @@ export function setup(workspaces: Workspace[]) {
     createPane,
     createTeam,
     judgeSpawn,
+    models,
     teamsIn,
     activateTeam,
     requestDisbandTeam,
@@ -348,6 +355,7 @@ export function setup(workspaces: Workspace[]) {
     createPane,
     createTeam,
     judgeSpawn,
+    models,
     teamsIn,
     activateTeam,
     requestDisbandTeam,

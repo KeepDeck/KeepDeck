@@ -824,6 +824,7 @@ export function createAppRuntime(
     mcpLibrary: mcp.library,
     activityOf: (paneId) => statusTracker.getSnapshot().panes.get(paneId),
     judgeSpawn: rolesSpawn,
+    models: modelCatalogs,
     roles: { catalog: getRoleCatalog, create: createRole },
     teamsIn,
   });

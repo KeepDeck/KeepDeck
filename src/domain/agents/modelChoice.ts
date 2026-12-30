@@ -9,3 +9,21 @@ export function modelChoiceOf(value: unknown): ModelChoice | null {
   if (value.effort === undefined) return { id: value.id };
   return named(value.effort) ? { id: value.id, effort: value.effort } : null;
 }
+
+/** How a command names no model: the agent's CLI starts on its own setting. */
+export const CLI_DEFAULT = "cli-default";
+const BY_ID = "id:";
+
+/** A model as a command names it. The prefix keeps an agent's own ids apart
+ * from the word above. */
+export function modelName(id: string): string {
+  return `${BY_ID}${id}`;
+}
+
+/** The model a command names: its id, `CLI_DEFAULT`, or null for neither
+ * form. */
+export function modelNamed(name: string): { id: string } | typeof CLI_DEFAULT | null {
+  if (name === CLI_DEFAULT) return CLI_DEFAULT;
+  const id = name.startsWith(BY_ID) ? name.slice(BY_ID.length) : "";
+  return id.trim() ? { id } : null;
+}

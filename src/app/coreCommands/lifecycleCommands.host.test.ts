@@ -158,7 +158,7 @@ describe("the agents' lifecycle commands, on the host", () => {
     const ws = await d.workspaceUp();
     await uiOn(d);
     const ask = await driver(d);
-    const made = answered(await ask("team.create", { workspace: ws.id, agentType: STUB_AGENT, role: "lead" }));
+    const made = answered(await ask("team.create", { workspace: ws.id, agentType: STUB_AGENT, model: "cli-default", role: "lead" }));
     const paneId = text(made, "paneId");
     const teamId = text(made, "teamId");
     const worktree = worktreeIn(made);
@@ -177,7 +177,7 @@ describe("the agents' lifecycle commands, on the host", () => {
     const ws = await d.workspaceUp();
     await uiOn(d);
     const ask = await driver(d);
-    const one = answered(await ask("team.create", { workspace: ws.id, directory: "root", name: "one", agentType: STUB_AGENT, role: "lead" }));
+    const one = answered(await ask("team.create", { workspace: ws.id, directory: "root", name: "one", agentType: STUB_AGENT, model: "cli-default", role: "lead" }));
     await until("one is made at the root", () => attachedAt(d, text(one, "teamId")) === host().work);
     // Born with its member, under the role asked for: the team lands with
     // it seated, or not at all.
@@ -185,10 +185,10 @@ describe("the agents' lifecycle commands, on the host", () => {
     expect(member?.id).toBe(text(one, "paneId"));
     expect(member?.team.role).toBe("lead");
 
-    expect(refused(await ask("team.create", { workspace: ws.id, directory: "root", name: "two", agentType: STUB_AGENT, role: "lead" }))).toContain("one");
+    expect(refused(await ask("team.create", { workspace: ws.id, directory: "root", name: "two", agentType: STUB_AGENT, model: "cli-default", role: "lead" }))).toContain("one");
     expect(teamNamed(d.workspace(), "two")).toBeUndefined();
 
-    const two = answered(await ask("team.create", { workspace: ws.id, directory: "root", name: "two", shared: true, agentType: STUB_AGENT, role: "peer" }));
+    const two = answered(await ask("team.create", { workspace: ws.id, directory: "root", name: "two", shared: true, agentType: STUB_AGENT, model: "cli-default", role: "peer" }));
     await until("two shares the root", () => attachedAt(d, text(two, "teamId")) === host().work);
   });
 
@@ -198,7 +198,7 @@ describe("the agents' lifecycle commands, on the host", () => {
     await uiOn(d);
     const ask = await driver(d);
     const teams = d.workspace().teams?.length ?? 0;
-    expect(refused(await ask("team.create", { workspace: ws.id, directory: "root", name: "odd", agentType: STUB_AGENT, role: "wizard" }))).toContain("wizard");
+    expect(refused(await ask("team.create", { workspace: ws.id, directory: "root", name: "odd", agentType: STUB_AGENT, model: "cli-default", role: "wizard" }))).toContain("wizard");
     expect(d.workspace().teams?.length ?? 0).toBe(teams);
     expect(teamNamed(d.workspace(), "odd")).toBeUndefined();
   });
@@ -210,14 +210,14 @@ describe("the agents' lifecycle commands, on the host", () => {
     await uiOn(d);
     // The lead puts the member on its own team.
     const ask = asAgent(d, lead);
-    const added = answered(await ask("team.add", { workspace: ws.id, team: teamId, agentType: STUB_AGENT, role: "impl-1" }));
+    const added = answered(await ask("team.add", { workspace: ws.id, team: teamId, agentType: STUB_AGENT, model: "cli-default", role: "impl-1" }));
     const member = text(added, "paneId");
     await d.upAndBound(member);
     expect(d.pane(member).team.teamId).toBe(teamId);
     expect(d.launches(member).map(({ cwd }) => cwd)).toEqual(d.launches(lead).map(({ cwd }) => cwd));
 
     const panes = d.workspace().panes.length;
-    expect(refused(await ask("team.add", { workspace: ws.id, team: teamId, agentType: STUB_AGENT, role: "lead" }))).toContain('"lead" is taken on that team');
+    expect(refused(await ask("team.add", { workspace: ws.id, team: teamId, agentType: STUB_AGENT, model: "cli-default", role: "lead" }))).toContain('"lead" is taken on that team');
     expect(d.workspace().panes).toHaveLength(panes);
   });
 
@@ -241,7 +241,7 @@ describe("the agents' lifecycle commands, on the host", () => {
     expect(before.activeId).not.toBe(ws.id);
     expect(before.view).toMatchObject({ teamOpen: teamId, focus: [impl], select: lead });
 
-    const added = text(answered(await asAgent(d, lead)("team.add", { workspace: ws.id, team: teamId, agentType: STUB_AGENT, role: "impl-2" })), "paneId");
+    const added = text(answered(await asAgent(d, lead)("team.add", { workspace: ws.id, team: teamId, agentType: STUB_AGENT, model: "cli-default", role: "impl-2" })), "paneId");
     // Its asker waits for it: it starts though its workspace is not open.
     await d.upAndBound(added);
     expect(d.pane(added).team.teamId).toBe(teamId);
@@ -255,8 +255,8 @@ describe("the agents' lifecycle commands, on the host", () => {
     await uiOn(d);
     const ask = asAgent(d, lead);
     const both = await Promise.all([
-      ask("team.add", { workspace: ws.id, team: teamId, agentType: STUB_AGENT, role: "impl" }),
-      ask("team.add", { workspace: ws.id, team: teamId, agentType: STUB_AGENT, role: "impl" }),
+      ask("team.add", { workspace: ws.id, team: teamId, agentType: STUB_AGENT, model: "cli-default", role: "impl" }),
+      ask("team.add", { workspace: ws.id, team: teamId, agentType: STUB_AGENT, model: "cli-default", role: "impl" }),
     ]);
     const members = both.map((result) => text(answered(result), "paneId"));
     await until("both are on the team", () => members.every((member) => d.workspace().panes.some((pane) => pane.id === member)));
@@ -295,8 +295,8 @@ describe("the agents' lifecycle commands, on the host", () => {
       const ask = asAgent(d, await d.memberUp(teamId, "impl-1"));
       const before = untouched(d);
       const words = spawnRefusalWords({ kind: "power", refusal: { kind: "mayNot", power: "spawnAgents" } });
-      expect(refused(await ask("team.add", { workspace: ws.id, team: teamId, agentType: STUB_AGENT, role: "reviewer-1" }))).toBe(words);
-      expect(refused(await ask("team.create", { workspace: ws.id, directory: "root", shared: true, agentType: STUB_AGENT, role: "lead" }))).toBe(words);
+      expect(refused(await ask("team.add", { workspace: ws.id, team: teamId, agentType: STUB_AGENT, model: "cli-default", role: "reviewer-1" }))).toBe(words);
+      expect(refused(await ask("team.create", { workspace: ws.id, directory: "root", shared: true, agentType: STUB_AGENT, model: "cli-default", role: "lead" }))).toBe(words);
       expect(untouched(d)).toEqual(before);
     });
 
@@ -308,7 +308,7 @@ describe("the agents' lifecycle commands, on the host", () => {
       const other = await d.teamUp("other", { kind: "existing", cwd: folder });
       await uiOn(d);
       const before = untouched(d);
-      expect(refused(await asAgent(d, lead)("team.add", { workspace: ws.id, team: other, agentType: STUB_AGENT, role: "lead" }))).toBe(spawnRefusalWords({ kind: "otherTeam" }));
+      expect(refused(await asAgent(d, lead)("team.add", { workspace: ws.id, team: other, agentType: STUB_AGENT, model: "cli-default", role: "lead" }))).toBe(spawnRefusalWords({ kind: "otherTeam" }));
       expect(untouched(d)).toEqual(before);
     });
 
@@ -319,11 +319,11 @@ describe("the agents' lifecycle commands, on the host", () => {
       await uiOn(d);
       const ask = asAgent(d, peer);
       const before = untouched(d);
-      expect(refused(await ask("team.create", { workspace: ws.id, directory: "root", agentType: STUB_AGENT, role: "lead" }))).toBe(
+      expect(refused(await ask("team.create", { workspace: ws.id, directory: "root", agentType: STUB_AGENT, model: "cli-default", role: "lead" }))).toBe(
         spawnRefusalWords({ kind: "otherStanding", own: "peer", asked: "leads" }),
       );
       expect(untouched(d)).toEqual(before);
-      const added = text(answered(await ask("team.add", { workspace: ws.id, team: d.pane(peer).team.teamId, agentType: STUB_AGENT, role: "peer" })), "paneId");
+      const added = text(answered(await ask("team.add", { workspace: ws.id, team: d.pane(peer).team.teamId, agentType: STUB_AGENT, model: "cli-default", role: "peer" })), "paneId");
       expect(d.pane(added).team).toMatchObject({ teamId: d.pane(peer).team.teamId, role: "peer-2" });
     });
 
@@ -337,7 +337,7 @@ describe("the agents' lifecycle commands, on the host", () => {
       const elder: Shape = { place: { kind: "declares", standing: "peer", repeatable: true }, grants: ["spawnAgents", "manageBoard", "assignWork"] };
       expect(await rolesChange({ kind: "create", label: "Elder", summary: "guides", core: "", details: "You GUIDE.", shape: elder })).toEqual({ kind: "done", id: "elder" });
       const before = untouched(d);
-      expect(refused(await asAgent(d, peer)("team.add", { workspace: ws.id, team: d.pane(peer).team.teamId, agentType: STUB_AGENT, role: "elder" }))).toBe(
+      expect(refused(await asAgent(d, peer)("team.add", { workspace: ws.id, team: d.pane(peer).team.teamId, agentType: STUB_AGENT, model: "cli-default", role: "elder" }))).toBe(
         spawnRefusalWords({ kind: "power", refusal: { kind: "beyondOwn", excess: ["assignWork"] } }),
       );
       expect(untouched(d)).toEqual(before);
@@ -466,7 +466,7 @@ describe("the agents' lifecycle commands, on the host", () => {
       const listed = answered(await ask("roles.list", {}));
       expect(Reflect.get(listed, "roles")).toContainEqual(expect.objectContaining({ id: "deep-reviewer", pseudonym: "reviewer", grants: ["manageBoard"], origin: "own" }));
       expect(answered(await ask("roles.read", { id: "deep-reviewer" }))).toMatchObject({ label: "Deep Reviewer", charter: ["You READ deeply."] });
-      const added = text(answered(await ask("team.add", { workspace: ws.id, team: teamId, agentType: STUB_AGENT, role: "deep-reviewer" })), "paneId");
+      const added = text(answered(await ask("team.add", { workspace: ws.id, team: teamId, agentType: STUB_AGENT, model: "cli-default", role: "deep-reviewer" })), "paneId");
       expect(d.pane(added).team).toMatchObject({ teamId, role: "reviewer-1", roleId: "deep-reviewer" });
     });
 
@@ -734,7 +734,7 @@ describe("the agents' lifecycle commands, on the host", () => {
     expect(updated).toMatchObject({ workspaceId: ws.id, name: "renamed", mark: "R", worktreeBaseDir: base });
     expect(d.workspace()).toMatchObject({ name: "renamed", mark: "R", worktreeBaseDir: base });
 
-    const team = answered(await ask("team.create", { workspace: ws.id, name: "next", agentType: STUB_AGENT, role: "lead" }));
+    const team = answered(await ask("team.create", { workspace: ws.id, name: "next", agentType: STUB_AGENT, model: "cli-default", role: "lead" }));
     const worktree = worktreeIn(team);
     expect(worktree.path.startsWith(base)).toBe(true);
     await until("next is made under the new base", () => attachedAt(d, text(team, "teamId")) === worktree.path);
@@ -756,7 +756,7 @@ describe("the agents' lifecycle commands, on the host", () => {
     chmodSync(host().trees, 0o555);
     let teamId = "";
     try {
-      const team = answered(await ask("team.create", { workspace: ws.id, name: "blocked", agentType: STUB_AGENT, role: "lead" }));
+      const team = answered(await ask("team.create", { workspace: ws.id, name: "blocked", agentType: STUB_AGENT, model: "cli-default", role: "lead" }));
       teamId = text(team, "teamId");
       // The create failed, and the machine has let it go: the team's Retry
       // is open, as its menu reads it.
@@ -803,7 +803,7 @@ describe("the agents' lifecycle commands, on the host", () => {
     const ask = await driver(d);
     const teamUp = async (name: string) => {
       // Born with its lead, which rises once the worktree is made.
-      const made = answered(await ask("team.create", { workspace: ws.id, name, agentType: STUB_AGENT, role: "lead" }));
+      const made = answered(await ask("team.create", { workspace: ws.id, name, agentType: STUB_AGENT, model: "cli-default", role: "lead" }));
       const teamId = text(made, "teamId");
       const worktree = worktreeIn(made);
       await until(`${name} is made`, () => attachedAt(d, teamId) === worktree.path);

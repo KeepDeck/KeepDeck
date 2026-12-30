@@ -135,6 +135,7 @@ describe("application controller", () => {
       mcpLibrary: noMcp(),
       registry,
       judgeSpawn: async () => null,
+      models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
       teamsIn: async () => [],
     });
@@ -192,6 +193,7 @@ describe("application controller", () => {
       mcpLibrary: noMcp(),
       registry,
       judgeSpawn: async () => null,
+      models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
       teamsIn: async () => [],
     });
@@ -260,6 +262,7 @@ describe("application controller", () => {
         mcpLibrary: noMcp(),
         registry: createCommandRegistry(),
         judgeSpawn: async () => null,
+        models: { ask: async () => ({ kind: "notOffered" }) },
         roles: noRoles,
         teamsIn: async () => [],
       });
@@ -331,6 +334,7 @@ describe("application controller", () => {
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
       judgeSpawn: async () => null,
+      models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
       teamsIn: async () => [],
     });
@@ -383,6 +387,7 @@ describe("application controller", () => {
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
       judgeSpawn: async () => null,
+      models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
       teamsIn: async () => [],
     });
@@ -431,6 +436,7 @@ describe("application controller", () => {
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
       judgeSpawn: async () => null,
+      models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
       teamsIn: async () => [],
     });
@@ -524,6 +530,7 @@ describe("application controller", () => {
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
       judgeSpawn: async () => null,
+      models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
       teamsIn: async () => [],
     });
@@ -607,6 +614,7 @@ describe("application controller", () => {
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
       judgeSpawn: async () => null,
+      models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
       teamsIn: async () => [],
     });
@@ -632,6 +640,7 @@ describe("application controller", () => {
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
       judgeSpawn: async () => null,
+      models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
       teamsIn: async () => [],
     });
@@ -669,6 +678,7 @@ describe("application controller", () => {
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
       judgeSpawn: async () => null,
+      models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
       teamsIn: async () => [],
     });
@@ -694,6 +704,7 @@ describe("application controller", () => {
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
       judgeSpawn: async () => null,
+      models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
       teamsIn: async () => [],
     });
@@ -727,6 +738,7 @@ describe("application controller", () => {
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
       judgeSpawn: async () => null,
+      models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
       teamsIn: async () => [],
     });
@@ -757,6 +769,7 @@ describe("application controller", () => {
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
       judgeSpawn: async () => null,
+      models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
       teamsIn: async () => [],
     });
@@ -797,6 +810,7 @@ describe("application controller", () => {
       mcpLibrary: noMcp(),
       registry: createCommandRegistry(),
       judgeSpawn: async () => null,
+      models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
       teamsIn: async () => [],
     });

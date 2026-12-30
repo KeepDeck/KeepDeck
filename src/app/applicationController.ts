@@ -159,6 +159,8 @@ export interface ApplicationControllerDeps {
   activityOf?: (paneId: string) => PaneActivity | undefined;
   /** The role catalog's word on whether whoever asks may start an agent. */
   judgeSpawn: CoreCommandDeps["judgeSpawn"];
+  /** The models each agent offers. */
+  models: CoreCommandDeps["models"];
   /** The role catalog, for the roles commands. */
   roles: CoreCommandDeps["roles"];
   /** The teams the lifecycle machine says work in a folder. */
@@ -177,6 +179,7 @@ export function createApplicationController({
   registry = commands,
   activityOf = () => undefined,
   judgeSpawn,
+  models,
   roles,
   teamsIn,
 }: ApplicationControllerDeps): ApplicationController {
@@ -346,6 +349,7 @@ export function createApplicationController({
         createPane: orchestrator.createPane,
         createTeam: orchestrator.createTeam,
         judgeSpawn,
+        models,
         teamsIn,
         activateTeam,
         requestSuspendTeam: (wsId, teamId) => requireUi().requestSuspendTeam(wsId, teamId),
