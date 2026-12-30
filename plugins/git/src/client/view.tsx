@@ -539,7 +539,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
       {state.applying && <p className="kdg-note" role="status">Applying Git operation…</p>}
       <div className="kdg-workspace">
         <Hold paused={switching}>
-        {visible && <Navigation workspace={workspace} teamId={teamId} referenceGroups={graph.referenceGroups()}
+        {visible && <Navigation workspace={workspace} teamId={teamId} scope={snapshot?.scope} referenceGroups={graph.referenceGroups()}
           onCheckout={canPlan && !actions.busy ? action => openForm({ type: "branch", action }) : undefined}
           initialFolded={state.folded} onFold={session.fold}
           covered={!!form && width < 520}
@@ -686,7 +686,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
                         error={status && status !== "saving" && status !== "saved" && status !== "unknown" ? problems[status] : undefined} />
                     ) : <>
                     {file.unsupported && <p className="kdg-note" role="status">{problems[file.unsupported]}</p>}
-                    <Comparison comparison={lines?.draft?.comparison ?? file.comparison} controls={lines ?? undefined}
+                    <Comparison comparison={lines?.draft?.comparison ?? file.comparison} controls={lines ?? undefined} position={preview.scroll}
                       discussion={repo && !reviewing && !file.unsupported && !lines?.status && file.comparison
                         ? { git, panes: workspace.panes, copy, inputs: preview.reviewInputs, changes: assignmentChanges } : undefined}
                       path={file.source.path} versionLabel={choice ? direction(choice) : fileLabel(file.source)}
@@ -723,7 +723,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
                   </header>}
                   <CommitFiles key={JSON.stringify([snapshot.scope, repo.graphVersion, selected.oid, choice && comparison?.attempt])} choice={choice}
                     git={git} scope={snapshot.scope} version={repo.graphVersion} row={selected} invalidate={session.invalidate}
-                    session={session}
+                    session={session} resume={preview.commitLocation()} dismissResume={preview.close}
                     browser={browser && !browser.visiting ? browser : undefined}
                     open={source => {
                       if (!browser?.visiting) setRevision(undefined);
@@ -847,7 +847,10 @@ export function gitView(git: GitOperations, clipboard: Clipboard): ViewContribut
       const preview = createFilePreview(git, session, graph.history);
       const isVisible = () => session.getSnapshot().facts.place !== "hidden";
       return {
-        update: session.update,
+        update(facts) {
+          if (facts.place === "hidden") preview.suspend();
+          session.update(facts);
+        },
         dispose() { preview.dispose(); graph.dispose(); session.dispose(); },
         Component: function GitView() {
           // Unmount the hooks holding previous history pages while the dock

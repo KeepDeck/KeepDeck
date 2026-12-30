@@ -40,7 +40,7 @@ async function mount(panes: PaneSnapshot[] = []) {
   const applyConflict = vi.fn<GitOperations["applyConflict"]>();
   const saveResolution = vi.fn<GitOperations["saveResolution"]>();
   const git: GitOperations = {
-    discover: async () => ({ ok: true, value: { scope: "scope", head, linked: false, extent: "checkout" } }),
+    discover: async () => ({ ok: true, value: { scope: "scope", checkoutId: "checkout", head, linked: false, extent: "checkout" } }),
     snapshot: async () => ({ ok: true, value: snapshot }),
     planIntegration: vi.fn(), planBranch: vi.fn(), worktrees: vi.fn(), pickWorktreeParent: vi.fn(), openWorktree: vi.fn(), planWorktree: vi.fn(),
     remotes: vi.fn(), planRemote: vi.fn(), tag: vi.fn(), planTag: vi.fn(), submodules: vi.fn(), planSubmodule: vi.fn(), stashes: vi.fn(), planStash: vi.fn(), discardPoints: vi.fn(), planDiscard: vi.fn(), exportRecovery: vi.fn(), resetPoints: vi.fn(), planReset: vi.fn(), reflog: vi.fn(), planContact: vi.fn(), inspectContact: vi.fn(), acknowledgePush: vi.fn(), cancelContact: vi.fn(), startPlan: vi.fn(),
@@ -110,6 +110,22 @@ async function mount(panes: PaneSnapshot[] = []) {
   });
   return { host, button, click, render, reopen, rename, writeText, switchWorkspace, git, conflict, applyConflict, saveResolution, changeIndex, commit, commitRequirements, typeDraft, pairs, update, refresh };
 }
+
+it("resumes a working diff only while the matching checkout and snapshot still own the file", async () => {
+  const { host, click, reopen, pairs, update, git } = await mount();
+  await click("Unstaged, Modified, notes");
+  await reopen();
+  expect(host.querySelector(".kdg-preview")).not.toBeNull();
+  expect(pairs).toHaveLength(2);
+  update("new", [row]);
+  await reopen();
+  expect(host.querySelector(".kdg-preview")).toBeNull();
+  await click("Unstaged, Modified, notes");
+  git.discover = async () => ({ ok: true, value: { scope: "scope", checkoutId: "replacement", head, linked: false, extent: "checkout" } });
+  await reopen();
+  expect(host.querySelector(".kdg-preview")).toBeNull();
+  expect(pairs).toHaveLength(3);
+});
 
 it("makes deletion explicit and invalidates confirmation if the file row changes", async () => {
   const { host, click, update, conflict, applyConflict, refresh, button } = await mount();

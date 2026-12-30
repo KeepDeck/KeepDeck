@@ -24,7 +24,8 @@ function page(range: GitCommitRange, changes: GitCommitChange[], next: string | 
 }
 
 function source(index: number, selection = "list"): FileSource {
-  return { kind: "commit", scope: "scope", version: "refs", oid: commit, selection, index, path: "file-" + index };
+  return { kind: "commit", scope: "scope", version: "refs", oid: commit, selection, index, path: "file-" + index,
+    location: { oid: commit, parent: null, key: JSON.stringify([null, "file-" + index]) } };
 }
 
 function step(direction: "Previous" | "Next") {
@@ -205,10 +206,10 @@ const original: GitGraphRow = {
 };
 const origin = { ...original, oid: "e".repeat(40), parents: [], subject: "Original version", author: "Bob" };
 
-async function inspect(change: GitCommitChange, local: GitChange[] = [], rows = [original]) {
+async function inspectView(change: GitCommitChange, local: GitChange[] = [], rows = [original]) {
   const { git, changes } = fixture();
   const head = { kind: "detached" as const, oid: commit };
-  git.discover = async () => ({ ok: true, value: { scope: "scope", head, extent: "checkout", linked: false } });
+  git.discover = async () => ({ ok: true, value: { scope: "scope", checkoutId: "checkout", head, extent: "checkout", linked: false } });
   git.snapshot = async () => ({ ok: true, value: {
     scope: "scope", version: "dirty", head, changes: local, submodulesUnchecked: false,
     repository: { graphVersion: "refs", refs: [], upstream: null, ahead: null, behind: null, resolved: [], operation: { kind: "none" } },
@@ -220,17 +221,44 @@ async function inspect(change: GitCommitChange, local: GitChange[] = [], rows = 
     ok: true, value: { scope, version, file: { ...side(path), content: { kind: "text", text: "first\nsecond\n" } } },
   }));
   vi.mocked(git.compareCommit).mockResolvedValue({ ok: false, error: "unavailable" });
-  const view = gitView(git, { writeText: vi.fn() }).create({
-    place: "panel", interactive: true, selectedPaneId: null,
+  const panel = {
+    place: "panel" as const, interactive: true, selectedPaneId: null,
     workspace: { id: "ws", instance: "one", name: "Project", cwd: "/root", teams: [], panes: [] },
-  });
+  };
+  const view = gitView(git, { writeText: vi.fn() }).create(panel);
   const unpin = pinListViewport("kdg-commits", 204, 640, 34);
   const old = restore;
   restore = () => { view.dispose(); unpin(); old(); };
   await act(async () => root.render(<view.Component />));
   await act(async () => present(host.querySelector<HTMLButtonElement>(".kdg-commit"), "commit").click());
-  return git;
+  return { git, view, panel };
 }
+
+async function inspect(change: GitCommitChange, local: GitChange[] = [], rows = [original]) {
+  return (await inspectView(change, local, rows)).git;
+}
+
+it("reopens the same merge file through the new selection and forgets a missing file", async () => {
+  const { git, view, panel } = await inspectView(added(0));
+  const range = { commit, parent: parents[1] };
+  act(() => present(pickerNamed("Compare with", host), "parent picker").click());
+  await act(async () => present(document.querySelectorAll<HTMLButtonElement>('[role="option"]')[1], "second parent").click());
+  vi.mocked(git.compareCommit).mockReturnValueOnce(new Promise(() => {}));
+  await act(async () => present(host.querySelector<HTMLButtonElement>(".kdg-change"), "changed file").click());
+  const signal = vi.mocked(git.compareCommit).mock.calls[0][4];
+  await act(async () => view.update({ place: "hidden" }));
+  expect(signal?.aborted).toBe(true);
+  expect(host.querySelector(".kdg-panel")).toBeNull();
+  vi.mocked(git.changes).mockResolvedValueOnce(page(range, [{ ...added(1), index: 0 }, { ...added(0), index: 1 }], null, "fresh"));
+  await act(async () => view.update(panel));
+  expect(git.changes).toHaveBeenLastCalledWith("scope", "refs", range);
+  expect(git.compareCommit).toHaveBeenLastCalledWith("scope", "refs", "fresh", 1, expect.any(AbortSignal));
+  await act(async () => view.update({ place: "hidden" }));
+  vi.mocked(git.changes).mockResolvedValueOnce(page(range, [added(1)], null, "other"));
+  await act(async () => view.update(panel));
+  expect(git.compareCommit).toHaveBeenCalledTimes(2);
+  expect(host.querySelector(".kdg-preview")).toBeNull();
+});
 
 async function commitAction(label: string, index = 0) {
   act(() => { present(host.querySelectorAll(".kdg-commit")[index], "commit")

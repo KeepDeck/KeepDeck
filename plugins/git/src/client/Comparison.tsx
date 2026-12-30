@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, useSyncExternalStore, type Ref, type RefObject } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Ref, type RefObject } from "react";
 import { langFor } from "@keepdeck/code-kit";
 import type { GitComparison, GitFileVersion, GitOperations, PaneSnapshot } from "@keepdeck/plugin-api";
 import { Button, ChevronDownIcon, ChevronUpIcon, CloseIcon } from "@keepdeck/ui-kit";
@@ -65,6 +65,7 @@ type DiscussionTools = {
 };
 
 interface ComparisonProps {
+  position?: { top: number; left: number };
   discussion?: DiscussionTools;
   comparison: GitComparison | undefined;
   controls?: LineControls;
@@ -75,7 +76,7 @@ interface ComparisonProps {
   onClose(): void;
 }
 
-export function Comparison({ comparison, discussion, controls, path, versionLabel, closeRef, stepRef, onClose }: ComparisonProps) {
+export function Comparison({ comparison, discussion, controls, path, versionLabel, closeRef, stepRef, onClose, position }: ComparisonProps) {
   const [mode, setMode] = useState<DiffMode>("hunks");
   const [wrap, setWrap] = useState(true);
   const left = textOf(comparison?.before ?? null);
@@ -124,7 +125,7 @@ export function Comparison({ comparison, discussion, controls, path, versionLabe
         }} />
       )}
       {comparison && <Content key={path} comparison={comparison} left={left} right={right} mode={mode} wrap={wrap}
-        controls={controls} review={review} stepRef={canStep ? stepRef : null} />}
+        controls={controls} review={review} stepRef={canStep ? stepRef : null} position={position} />}
       {review && discussion && <Discussion model={review} tools={discussion} opener={opener} />}
     </>
   );
@@ -154,12 +155,25 @@ function Discussion({ model, opener, tools }: ReviewProps & { tools: DiscussionT
   ) : null;
 }
 
-function Content({ comparison, controls, review, left, right, mode, wrap, stepRef }: {
+function Content({ comparison, controls, review, left, right, mode, wrap, stepRef, position }: {
+  position?: ComparisonProps["position"];
   review?: ReviewModel;
   controls?: LineControls;
   comparison: GitComparison; left?: string; right?: string; mode: DiffMode; wrap: boolean; stepRef: Ref<StepChange>;
 }) {
   const scroll = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = scroll.current;
+    if (!position || !node) return;
+    node.scrollTop = position.top;
+    node.scrollLeft = position.left;
+    const remember = () => {
+      position.top = node.scrollTop;
+      position.left = node.scrollLeft;
+    };
+    node.addEventListener("scroll", remember);
+    return () => node.removeEventListener("scroll", remember);
+  }, [position]);
   const { before, after, edits } = comparison;
   const changeGutter = useChangeGutter(edits, controls, review);
   const summary = details(comparison);

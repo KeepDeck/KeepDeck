@@ -6,6 +6,14 @@ import { lineAction, lineRanges, pickLines, sameLines, type LineDraft, type Pick
 import type { History } from "./history";
 import { targetOf, type Session } from "./session";
 
+export interface CommitLocation {
+  oid: string;
+  parent: string | null;
+  key: string;
+}
+
+type Location = CommitLocation | { key: string; path: string; view: GitLocalView };
+
 export type FileSource = {
   scope: string;
   version: string;
@@ -13,7 +21,7 @@ export type FileSource = {
   path: string;
 } & (
   | { kind: "local"; key: string; view: GitLocalView }
-  | { kind: "commit"; selection: string; oid: string }
+  | { kind: "commit"; selection: string; oid: string; location?: CommitLocation }
 );
 
 export interface MergeEditor {
@@ -48,6 +56,20 @@ export function createFilePreview(git: GitOperations, session: Session, history:
   const edits = new Map<string, MergeEditor & { source: Local }>();
   let reviewInputs = new ReviewInputs();
   let editTarget: string | undefined;
+  let editCheckout: string | undefined;
+  let bookmark: { target: string; checkout: string; version: string; location: Location } | undefined;
+  let scroll = { top: 0, left: 0 };
+
+  // Called before session.update releases the checkout and clears history.
+  // Never save a row number, selection handle, diff or staged-line intent.
+  function suspend() {
+    const { scope } = session.getSnapshot();
+    const source = state?.source;
+    if (!source || !editTarget || !scope?.checkoutId || !current(source)) return;
+    const location = source.kind === "local"
+      ? { key: source.key, path: source.path, view: source.view } : source.location;
+    if (location) bookmark = { target: editTarget, checkout: scope.checkoutId, version: source.version, location };
+  }
 
   function publish(value: Preview | null) {
     reading?.abort();
@@ -66,7 +88,10 @@ export function createFilePreview(git: GitOperations, session: Session, history:
   // or graph version. Its diff must leave with the commit inspector.
   const offHistory = history.subscribe(() => {
     const source = state?.source;
-    if (source?.kind === "commit" && history.getSnapshot().selected?.oid !== source.oid) publish(null);
+    const { selected, loading } = history.getSnapshot();
+    if (source?.kind === "commit" && selected?.oid !== source.oid) publish(null);
+    if (bookmark && "oid" in bookmark.location && session.getSnapshot().snapshot &&
+        !loading && selected?.oid !== bookmark.location.oid) bookmark = undefined;
   });
 
   // Never reuse a status index from an older observation. An unrelated
@@ -74,19 +99,36 @@ export function createFilePreview(git: GitOperations, session: Session, history:
   const unsubscribe = session.subscribe(() => {
     // A dock hide releases the live grant, not the user's draft. A new
     // selection must read again before offering any write.
-    const { facts, teamId } = session.getSnapshot();
+    const { facts, teamId, snapshot, scope, failure, setup } = session.getSnapshot();
     if (facts.place !== "hidden") {
       const target = targetOf(facts, teamId);
-      if (editTarget !== target) {
+      if (editTarget !== target || (scope && editCheckout !== scope.checkoutId)) {
         edits.clear();
+        editCheckout = scope?.checkoutId;
         // Detach late results for the previous checkout, even at the same path.
         reviewInputs = new ReviewInputs();
       }
       editTarget = target;
+      if (bookmark && (target !== bookmark.target || failure || setup ||
+          (scope && scope.checkoutId !== bookmark.checkout))) bookmark = undefined;
+      if (bookmark && snapshot) {
+        const { location, version } = bookmark;
+        if ("oid" in location) {
+          if (snapshot.repository?.graphVersion !== version) bookmark = undefined;
+        } else {
+          bookmark = undefined;
+          if (snapshot.version === version) {
+            const row = workingRows(snapshot.changes).find(item => item.key === location.key);
+            if (row?.kind === "file") {
+              void load({ ...location, kind: "local", scope: snapshot.scope, version, index: row.index });
+              return;
+            }
+          }
+        }
+      }
     }
     if (!state || current(state.source)) return;
     const { source } = state;
-    const { snapshot } = session.getSnapshot();
     if (source.kind === "local" && snapshot?.scope === source.scope) {
       if (state.missingAt === snapshot.version || state.merge?.status === "saving") return;
       const row = workingRows(snapshot.changes).find(item => item.key === source.key);
@@ -281,8 +323,13 @@ export function createFilePreview(git: GitOperations, session: Session, history:
     };
   }
 
+  function commitLocation() {
+    if (bookmark && "oid" in bookmark.location) return bookmark.location;
+    return state?.source.kind === "commit" ? state.source.location : undefined;
+  }
+
   return {
-    lineControls, mergeControls, detachedDrafts,
+    lineControls, mergeControls, detachedDrafts, commitLocation,
     get reviewInputs() { return reviewInputs; },
     hasDrafts: () => edits.size > 0,
     async applyConflict(...args: Parameters<Session["applyConflict"]>) {
@@ -297,12 +344,24 @@ export function createFilePreview(git: GitOperations, session: Session, history:
       return () => { listeners.delete(listener); };
     },
     getSnapshot: () => state,
-    open(source: FileSource) { void load(source); },
-    close() { publish(null); },
+    suspend,
+    get scroll() { return scroll; },
+    open(source: FileSource) {
+      if (!current(source)) return;
+      const location = source.kind === "commit" && source.location;
+      const previous = commitLocation();
+      if (!location || !previous || location.oid !== previous.oid || location.parent !== previous.parent || location.key !== previous.key) {
+        scroll = { top: 0, left: 0 };
+      }
+      bookmark = undefined;
+      void load(source);
+    },
+    close() { bookmark = undefined; publish(null); },
     dispose() {
       reading?.abort();
       reading = undefined;
       state = null;
+      bookmark = undefined;
       edits.clear();
       reviewInputs.pending.clear();
       editTarget = undefined;

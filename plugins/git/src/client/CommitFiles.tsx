@@ -7,13 +7,15 @@ import { ChangeRow } from "./ChangeRow";
 import { FileSteps, type FileNavigation } from "./FileSteps";
 import { gitName } from "./names";
 import { createRows, emptyRows, type Rows } from "./rows";
-import type { OpenFile } from "./filePreview";
+import type { CommitLocation, OpenFile } from "./filePreview";
 import type { Session } from "./session";
 import type { RevisionFile } from "./RevisionBrowser";
 
 interface Props {
   git: GitOperations;
   session?: Session;
+  resume?: CommitLocation;
+  dismissResume?(): void;
   scope: string;
   version: string;
   row: GitGraphRow;
@@ -48,8 +50,9 @@ function pathOf({ kind, before, after }: GitCommitChange) {
 
 // The index is the host's immutable file ID within this comparison.
 const keyOf = (change: GitCommitChange) => String(change.index);
+const pathsOf = (change: GitCommitChange) => JSON.stringify([change.before?.path, change.after?.path]);
 
-function FileList({ git, session, scope, version, row: { oid, parents }, choice, parent, invalidate, open, browse, browser, navigation, retry }: Props & {
+function FileList({ git, session, scope, version, row: { oid, parents }, choice, parent, invalidate, open, browse, browser, navigation, retry, resume, dismissResume }: Props & {
   parent: string | null;
   retry(): void;
 }) {
@@ -57,6 +60,8 @@ function FileList({ git, session, scope, version, row: { oid, parents }, choice,
   const [cursor, setCursor] = useState<{ next: string; selection: string }>();
   const [files, setFiles] = useState<Files>({ rows: emptyRows(), loading: true });
   const pending = useRef<FileNavigation["source"] | null>(null);
+  const restoring = useRef(!choice && resume?.oid === oid && resume.parent === parent ? resume : undefined);
+  const scanned = useRef(0);
   const browseRef = useRef<HTMLButtonElement>(null);
   const browsing = useRef(false);
   useLayoutEffect(() => {
@@ -87,7 +92,9 @@ function FileList({ git, session, scope, version, row: { oid, parents }, choice,
         return;
       }
       const { selection, changes, next } = result.value;
-      if (cursor && selection !== cursor.selection) {
+      if (result.value.scope !== scope || result.value.version !== version ||
+          (!choice && (result.value.range.commit !== oid || result.value.range.parent !== parent)) ||
+          (cursor && selection !== cursor.selection)) {
         setFiles(previous => ({ ...previous, loading: false, failure: "stale" }));
         return;
       }
@@ -110,10 +117,26 @@ function FileList({ git, session, scope, version, row: { oid, parents }, choice,
 
   function show(change: GitCommitChange) {
     pending.current = null;
+    restoring.current = undefined;
     const side = change.after ?? change.before;
     if (side && files.selection) open({ kind: "commit", scope, version, oid, selection: files.selection,
+      location: choice ? undefined : { oid, parent, key: pathsOf(change) },
       index: change.index, path: gitName(side.path) });
   }
+
+  // Only a freshly returned file ID can address the new comparison.
+  // Follow the bounded change table once, including a merge's chosen parent.
+  useLayoutEffect(() => {
+    if (!restoring.current || restoring.current !== resume || files.loading) return;
+    const start = scanned.current;
+    while (scanned.current < files.rows.length) {
+      const item = files.rows.at(scanned.current++);
+      if (item && pathsOf(item) === restoring.current.key) return show(item);
+    }
+    if (!files.failure && files.next && scanned.current > start) return more();
+    restoring.current = undefined;
+    dismissResume?.();
+  });
 
   // Next can arrive during the list's own prefetch. Only the file that
   // requested the step may consume it when the page arrives.
@@ -191,7 +214,9 @@ function FileList({ git, session, scope, version, row: { oid, parents }, choice,
 // refresh keeps the chosen parent, while a new range starts at the top.
 export function CommitFiles(props: Props) {
   const { parents } = props.row;
-  const [parent, setParent] = useState<string | null>(props.browser?.parent ?? parents[0] ?? null);
+  const saved = props.resume?.oid === props.row.oid && !props.choice ? props.resume.parent : undefined;
+  const [parent, setParent] = useState<string | null>(props.browser?.parent ??
+    (saved && parents.includes(saved) ? saved : parents[0] ?? null));
   const [attempt, setAttempt] = useState(0);
   return (
     <>
@@ -201,6 +226,7 @@ export function CommitFiles(props: Props) {
           onChange={value => {
             if (value === parent) return;
             props.navigation?.close();
+            if (!props.navigation && props.resume) props.dismissResume?.();
             setParent(value);
           }} />
       </div>}
