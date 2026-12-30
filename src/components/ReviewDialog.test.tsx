@@ -14,7 +14,7 @@ it("selects the original lines, pages replies and hides the entire discussion on
   let live = true;
   let wake = () => {};
   const review: ReviewDestination = {
-    workspace, number: 7,
+    workspace, selection: Symbol(), number: 7,
     choices: [
       { thread: "first", location: null },
       { thread: "second", location: { path: "old.rs", side: "Before", lines: { start: 5, end: 7 } } },
@@ -61,7 +61,7 @@ it("keeps a removed task unavailable even before the board replaces its number",
   const sample = snapshot.tasks[0];
   publish(shownAt(1, 3));
   const review: ReviewDestination = {
-    workspace, number: 7, choices: [{ thread: "thread", location: null }],
+    workspace, selection: Symbol(), number: 7, choices: [{ thread: "thread", location: null }],
     current: () => true, subscribe: () => () => {},
     link: async () => "unavailable",
     thread: async () => ({

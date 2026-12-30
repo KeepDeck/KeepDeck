@@ -17,6 +17,8 @@ interface Selection extends ReviewScope {
 type ReviewSource = Extract<NotificationSource, { type: "review" }>;
 
 export interface ReviewDestination {
+  /** Local identity only. It can't open a review or authorize a request. */
+  selection: symbol;
   workspace: ReviewSource["workspace"];
   number: number;
   choices: ReviewChoice[];
@@ -28,10 +30,16 @@ export interface ReviewDestination {
 
 export function createReviewNotices(notify: NotificationCenter["notify"], port = reviewNotices) {
   let selected: Selection | undefined;
+  let selection = Symbol();
   let opening = 0;
   const listeners = new Set<() => void>();
+  function subscribe(listener: () => void) {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  }
   function replaceScope(scope: Selection | undefined) {
     selected = scope;
+    selection = Symbol();
     opening++;
     for (const listener of listeners) listener();
   }
@@ -69,6 +77,10 @@ export function createReviewNotices(notify: NotificationCenter["notify"], port =
   }
 
   return {
+    visibility: {
+      subscribe,
+      current: (id: symbol) => id === selection && !!selected && live(selected),
+    },
     select(scope: Selection) {
       replaceScope(scope);
       feed.refresh();
@@ -97,14 +109,12 @@ export function createReviewNotices(notify: NotificationCenter["notify"], port =
       if (turn !== opening || !live(scope)) return;
       if (!choices?.length) return show(null);
       show({
+        selection,
         workspace: source.workspace,
         number: source.number,
         choices,
         current: () => live(scope),
-        subscribe(listener) {
-          listeners.add(listener);
-          return () => listeners.delete(listener);
-        },
+        subscribe,
         async link(id, task) {
           if (!live(scope)) return false;
           return port.link(scope, source, id, task).then(

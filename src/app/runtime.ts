@@ -844,6 +844,7 @@ export function createAppRuntime(
     deckStore,
     drags,
     deckPersistence,
+    reviewVisibility: reviews.visibility,
     spawnContext,
     worktrees,
     skills,

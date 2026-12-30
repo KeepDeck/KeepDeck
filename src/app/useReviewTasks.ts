@@ -3,7 +3,7 @@ import type { Workspace } from "../domain/deck";
 import type { TaskFocus } from "../presentation/tasks/dialogState";
 import type { ReviewTask } from "../ipc/reviewNotices";
 import { heldBoard, taskByKey, type BoardView } from "../presentation/tasks/boardView";
-import { reviewTaskOutcome, reviewTitle } from "../presentation/reviewNoticeWords";
+import type { ReviewTaskResult } from "../presentation/reviewNoticeWords";
 import { mintTaskUid } from "./ids";
 import type { ReviewDestination } from "./reviewNotices";
 import { personIntent } from "./tasks/personIntent";
@@ -11,11 +11,16 @@ import type { BoardAccess } from "./tasks/useBoardDialog";
 import { useHeldBoard } from "./tasks/useHeldBoard";
 import { useOneSend } from "./tasks/useOneSend";
 
+export interface ReviewTaskAlert extends Pick<ReviewDestination, "selection" | "workspace" | "number"> {
+  result: ReviewTaskResult;
+  task?: string;
+}
+
 export interface TaskDoors {
   workspace: Workspace;
   tasks: BoardAccess;
   onOpenTask(focus: TaskFocus): void;
-  pushAlert(title: string, message: string): void;
+  pushAlert(alert: ReviewTaskAlert): void;
 }
 
 type AddedTask = ReviewTask & { available: boolean };
@@ -79,8 +84,10 @@ export function useReviewTasks(
 
   // Once Tasks has received the intent, closing the dialog cannot cancel it.
   // Keep the result visible without disclosing task data after revocation.
-  function notify(result: Parameters<typeof reviewTaskOutcome>[0], task?: string) {
-    pushAlert(reviewTitle(review.number), reviewTaskOutcome(review.current() ? result : "revoked", task));
+  function notify(result: ReviewTaskResult, task?: string) {
+    const { selection, number, workspace: { id, instance } } = review;
+    const origin = { selection, number, workspace: { id, instance } };
+    pushAlert(review.current() && result !== "revoked" ? { ...origin, result, task } : { ...origin, result: "revoked" });
   }
 
   function createIssue(reason: "uncertain" | "create") {

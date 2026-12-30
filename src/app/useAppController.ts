@@ -7,6 +7,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useAgentDialog } from "./useAgentDialog";
+import { useAppAlerts } from "./useAppAlerts";
 import { useAgentRunView } from "./useAgentRunView";
 import { useAgents } from "./useAgents";
 import { useArrangementSnapshot } from "./useArrangementSnapshot";
@@ -150,15 +151,8 @@ export function useAppController(runtime: AppRuntime) {
    * no workspace yet — the welcome screen's folder picker. */
   const newWorkspace = () =>
     presence.newWorkspace === "welcome" ? welcome.openFolder() : setCreating(true);
-  const [alerts, setAlerts] = useState<{ title: string; message: string }[]>([]);
-  const error = alerts[0] ?? null;
-  const [alertSeq, setAlertSeq] = useState(0);
-  const pushAlert = (title: string, message: string) =>
-    setAlerts((queue) => [...queue, { title, message }]);
-  const dismissAlert = () => {
-    setAlerts((queue) => queue.slice(1));
-    setAlertSeq((n) => n + 1);
-  };
+  const active = findWorkspace(deck.workspaces, deck.activeId) ?? null;
+  const { error, alertSeq, pushAlert, pushReviewAlert, dismissAlert } = useAppAlerts(active, runtime.reviewVisibility);
   const agentFlow = useAgentDialog(deck, agents, {
     onResumeFailed: (message) =>
       pushAlert("Could not resume the session", message),
@@ -227,7 +221,6 @@ export function useAppController(runtime: AppRuntime) {
     deck.selectPane(deck.activeId, paneId);
   useDragDrop(focusDroppedPane);
   usePaneDrag(focusDroppedPane);
-  const active = findWorkspace(deck.workspaces, deck.activeId) ?? null;
   const activeView = deck.viewOf(deck.activeId);
   const dockWindow = useDockWindow(pluginDockTabs.length ? active?.instance : undefined, covers.length > 0,
     (empty) => {
@@ -628,6 +621,7 @@ export function useAppController(runtime: AppRuntime) {
       : null,
     closeArtifacts: modal.closeArtifacts,
     review: modal.review,
+    pushReviewAlert,
     closeReview: modal.closeReview,
     openTasksFromReview: modal.openTasksFromReview,
     /** The Tasks door, gated like the artifacts one: null while the

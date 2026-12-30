@@ -128,6 +128,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
     paneViewActions,
     pluginTopBarActions,
     pushAlert,
+    pushReviewAlert,
     strip,
     markOf,
     workspaceCrumb,
@@ -499,7 +500,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
           )}
           {review && (
             <ReviewDialog review={review} workspace={active} onClose={closeReview} canClose={canCloseDialog}
-              tasks={tasks} onOpenTask={openTasksFromReview} pushAlert={pushAlert} />
+              tasks={tasks} onOpenTask={openTasksFromReview} pushAlert={pushReviewAlert} />
           )}
           {tasksOpen && (
             <TasksDialog

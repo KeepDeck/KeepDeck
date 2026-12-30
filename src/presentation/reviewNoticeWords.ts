@@ -1,7 +1,7 @@
 import type { GitName } from "../ipc/generated/gitOperations/GitName";
 
-export function reviewTitle(number: number): string {
-  return `Review ${number}`;
+export function reviewTitle(number: number | undefined): string {
+  return number === undefined ? "Review" : `Review ${number}`;
 }
 
 export const reviewUnavailable = "Open the original working directory in Git to view this review.";
@@ -23,12 +23,14 @@ export const reviewTaskIssue = {
   uncertain: "Check the board before creating another task. The save was not confirmed.",
 };
 
-export function reviewTaskOutcome(result: keyof typeof reviewTaskIssue | "linked" | "unavailable" | "revoked", key?: string) {
+export type ReviewTaskResult = keyof typeof reviewTaskIssue | "linked" | "unavailable" | "revoked";
+
+export function reviewTaskOutcome(result: ReviewTaskResult, key?: string) {
   switch (result) {
-    case "linked": return `Linked ${key} to the discussion.`;
+    case "linked": return key ? `Linked ${key} to the discussion.` : "The task was linked to the discussion.";
     case "unavailable": return "The discussion link was saved, but the task is unavailable.";
     case "revoked": return "Review access changed. Check the board and discussion before trying again.";
-    case "link": return `Could not confirm the link to ${key}. Check the discussion before retrying with that key.`;
+    case "link": return key ? `Could not confirm the link to ${key}. Check the discussion before retrying with that key.` : reviewTaskIssue.link;
     default: return reviewTaskIssue[result];
   }
 }
