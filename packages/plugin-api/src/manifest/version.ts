@@ -7,9 +7,11 @@
  * meeting it finds out why.
  *
  * Revision history:
- *   105 — An agent can list its models (`models.list`). Launch hooks receive an
+ *   105 — An agent can list its models (`models.list`), and say in an effort's
+ *        `description` what that level does. Launch hooks receive an
  *        optional modelChoice. A plan or shared client reports in modelDelivery
- *        that it carries the choice. `services.exec.read` runs a declared
+ *        that it carries the choice. `launchPlans` takes a `start` that makes
+ *        the conversation on it first. `services.exec.read` runs a declared
  *        command without a terminal and returns its stdout. The `team.add`
  *        and `team.create` commands take a model and an effort, optional for
  *        a plugin, and `agent.models` lists what an agent offers. Earlier

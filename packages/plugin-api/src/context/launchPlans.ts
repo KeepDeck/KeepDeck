@@ -13,6 +13,7 @@ import type {
   AgentHooks,
   ForkDiscard,
   ForkPlanInput,
+  ModelChoice,
   ResumePlanInput,
   SpawnPlanInput,
   SpawnPlanOutput,
@@ -30,6 +31,14 @@ export interface LaunchAdapter {
     input: SpawnPlanInput,
     output: SpawnPlanOutput,
   ): boolean | void | Promise<boolean | void>;
+  /** API 105. Makes the new conversation on the chosen model before the terminal, for
+   * a CLI whose flags cannot carry it, and answers with what opens it. Asked
+   * only when a model is chosen, with the staged plan at hand. Resolves once
+   * the CLI itself confirmed the pair; throwing stops the launch. */
+  start?(
+    input: SpawnPlanInput & { modelChoice: ModelChoice },
+    staged: Readonly<SpawnPlanOutput>,
+  ): ResumeLaunch | Promise<ResumeLaunch>;
   /** What opens a recorded session: its arguments, or its arguments and
    * the environment that tells the agent's own reporter which session it is
    * — for a CLI whose reporter cannot read the arguments it was started with.
@@ -87,23 +96,31 @@ export function yoloFloor(args: readonly string[]): NonNullable<AgentHooks["bare
   };
 }
 
+/** Put what opens a session onto the plan. */
+function open(launch: ResumeLaunch, output: SpawnPlanOutput): void {
+  if (isArgs(launch)) {
+    output.args.push(...launch);
+    return;
+  }
+  output.args.push(...launch.args);
+  for (const [key, value] of launch.env ?? []) output.env.push([key, value]);
+}
+
 /** The three plan hooks over one adapter. */
 export function launchPlans(
   adapter: LaunchAdapter,
 ): Required<Pick<AgentHooks, "spawn.plan" | "resume.plan" | "fork.plan">> {
   return {
     "spawn.plan": async (input, output) => {
-      await adapter.stage(input, output);
+      if (await adapter.stage(input, output)) return;
+      const { modelChoice } = input;
+      if (!modelChoice || !adapter.start) return;
+      open(await adapter.start({ ...input, modelChoice }, output), output);
+      output.modelDelivery = { choice: modelChoice, via: "process" };
     },
     "resume.plan": async (input, output) => {
       if (await adapter.stage(input, output)) return;
-      const launch = await adapter.resume(input);
-      if (isArgs(launch)) {
-        output.args.push(...launch);
-        return;
-      }
-      output.args.push(...launch.args);
-      for (const [key, value] of launch.env ?? []) output.env.push([key, value]);
+      open(await adapter.resume(input), output);
     },
     "fork.plan": async (input, output) => {
       if (await adapter.stage(input, output)) return;
