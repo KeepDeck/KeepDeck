@@ -80,7 +80,12 @@ describe("what a conversation ran on", () => {
       hydrateJournalSlice(withJournalEvent(emptyJournal, back), before, both, T2),
     ]) {
       expect(lastRan([journal.records], "claude", "s-1")).toEqual(low);
-      expect(lastRan([withJournalEvent(journal, ran("ws-1", "s-1", HIGH, T3)).records], "claude", "s-1")).toEqual(HIGH);
+      const said = withJournalEvent(journal, ran("ws-1", "s-1", HIGH, T3));
+      expect(lastRan([said.records], "claude", "s-1")).toEqual(HIGH);
+      expect(withJournalEvent(said, ran("ws-1", "s-1", HIGH, T3))).toBe(said);
+      // The file says so too.
+      const file = said.tail.reduce(applyJournalEvent, before);
+      expect(lastRan([file], "claude", "s-1")).toEqual(HIGH);
     }
   });
 
