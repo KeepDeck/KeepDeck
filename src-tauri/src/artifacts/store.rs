@@ -934,6 +934,26 @@ fn read_source(root: &Path, request: &PublishRequest<'_>) -> StoreResult<Vec<u8>
     }
 }
 
+/// An absolute spelling may enter the pane directory through an alias
+/// (e.g. /tmp for /private/tmp). Resolve only parent components until
+/// the exact cwd is reached. The suffix still needs every normal check.
+fn through_cwd_alias<'a>(declared: &'a Path, cwd: &Path) -> Option<&'a Path> {
+    use std::path::Component;
+
+    let mut prefix = PathBuf::new();
+    for part in declared.parent()?.components() {
+        match part {
+            Component::RootDir | Component::Normal(_) => prefix.push(part),
+            Component::CurDir => continue,
+            _ => return None,
+        }
+        if fs::canonicalize(&prefix).ok()? == cwd {
+            return declared.strip_prefix(prefix).ok();
+        }
+    }
+    None
+}
+
 /// §6 enforcement, per-call stateless: canonicalize both the requested
 /// path AND the pane-cwd boundary (symlink-aware — a `note.html` symlinked
 /// to `/etc/passwd` inside the pane's own cwd is the concrete defeat this
@@ -969,7 +989,9 @@ fn enforce_and_read(
     let relative = if declared.is_absolute() {
         declared.strip_prefix(boundary)
             .or_else(|_| declared.strip_prefix(&cwd))
-            .map_err(|_| outside())?
+            .ok()
+            .or_else(|| through_cwd_alias(declared, &cwd))
+            .ok_or_else(outside)?
     } else {
         declared
     };
@@ -1430,6 +1452,34 @@ mod tests {
             serde_json::to_value(read(Some(1))).unwrap(),
             serde_json::json!({ "kind": "version-file-missing" })
         );
+    }
+
+    #[test]
+    fn path_publish_accepts_an_alias_of_the_cwd_without_trusting_the_suffix() {
+        let (_store, dir, root) = store_with_root("alias");
+        let parent = dir.path().join("private");
+        let boundary = parent.join("repo");
+        fs::create_dir_all(&boundary).unwrap();
+        let alias = dir.path().join("alias");
+        std::os::unix::fs::symlink(&parent, &alias).unwrap();
+        let read = |file: &str| {
+            let path = alias.join(file);
+            enforce_and_read(&root, Some(&boundary), path.to_str().unwrap(), ArtifactFormat::Html)
+        };
+        assert_eq!(read("repo/page.html").unwrap_err().code, ArtifactFailure::SourceMissing);
+        fs::write(boundary.join("page.html"), b"page").unwrap();
+        assert_eq!(read("repo/page.html").unwrap(), b"page");
+
+        let secret = parent.join("secret.html");
+        std::os::unix::fs::symlink(&secret, boundary.join("link.html")).unwrap();
+        let check = || {
+            for file in ["secret.html", "repo/link.html", "repo/../secret.html"] {
+                assert_eq!(read(file).unwrap_err().code, ArtifactFailure::SourceOutside);
+            }
+        };
+        check();
+        fs::write(secret, b"private").unwrap();
+        check();
     }
 
     #[test]
