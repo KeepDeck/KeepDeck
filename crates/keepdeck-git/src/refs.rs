@@ -4,6 +4,7 @@
 #[cfg(unix)]
 pub(crate) mod transaction;
 
+use crate::worktree_base::{BASE_AT_CREATION_REF, BASE_REF, MANAGED_BRANCH_REF};
 use crate::{cmd, guard, head::is_commit_sha, GitError};
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
@@ -43,7 +44,39 @@ fn records(repo: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
 /// Snapshot the names, identities and links together. One incomplete result
 /// would make the missing refs look deleted, so never return a partial list.
 pub fn read(repo: &Path) -> Result<Vec<Reference>, GitError> {
-    Reader::new(repo).read()
+    Ok(Reader::new(repo).list(&[])?.public)
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub struct BranchCreation {
+    pub oid: String,
+    /// Full local name of the base branch, when its symbolic ref resolves.
+    pub branch: Option<Vec<u8>>,
+}
+
+#[derive(Default)]
+pub(crate) struct Listing {
+    pub public: Vec<Reference>,
+    managed: Option<(Vec<u8>, String)>,
+    pinned: Option<String>,
+    base: Option<Vec<u8>>,
+}
+
+impl Listing {
+    // A sibling branch can have the same tip. Match the complete symbolic
+    // destination against the verified local branch before using the pin.
+    #[cfg(unix)]
+    pub(crate) fn creation(&self, current: &Reference) -> Option<BranchCreation> {
+        let (name, oid) = self.managed.as_ref()?;
+        let pinned = self.pinned.as_ref()?;
+        if *name != current.name || *oid != current.oid || pinned.len() != oid.len() {
+            return None;
+        }
+        Some(BranchCreation {
+            oid: pinned.clone(),
+            branch: self.base.clone(),
+        })
+    }
 }
 
 /// One snapshot reads the names and direct targets twice. Reuse only the
@@ -61,19 +94,24 @@ impl<'a> Reader<'a> {
         }
     }
 
-    pub(crate) fn read(&self) -> Result<Vec<Reference>, GitError> {
-        let raw = records(
-            self.repo,
-            &[
-                "for-each-ref",
-                "--sort=refname",
-                "--format=%(refname)%00%(objectname)%00%(symref)%00%(upstream)",
-                "refs/heads/",
-                "refs/remotes/",
-                "refs/tags/",
-            ],
-        )?;
-        let mut refs = parse(&raw)?;
+    #[cfg(unix)]
+    pub(crate) fn read(&self) -> Result<Listing, GitError> {
+        self.list(&[MANAGED_BRANCH_REF, BASE_AT_CREATION_REF, BASE_REF])
+    }
+
+    fn list(&self, private: &[&str]) -> Result<Listing, GitError> {
+        let mut args = vec![
+            "for-each-ref",
+            "--sort=refname",
+            "--format=%(refname)%00%(objectname)%00%(symref)%00%(upstream)",
+            "refs/heads/",
+            "refs/remotes/",
+            "refs/tags/",
+        ];
+        args.extend_from_slice(private);
+        let raw = records(self.repo, &args)?;
+        let mut listing = parse(&raw)?;
+        let refs = &mut listing.public;
         let tags = self.tags.get_or_init(|| {
             let names = refs.iter().filter(|r| r.commit.is_none());
             let mut tags =
@@ -83,13 +121,13 @@ impl<'a> Reader<'a> {
             }
             tags
         });
-        for r in &mut refs {
+        for r in refs {
             if r.commit.is_none() {
                 r.commit = tags.commits.get(&r.oid).cloned();
                 r.tag_date = tags.dates.get(&r.oid).copied();
             }
         }
-        Ok(refs)
+        Ok(listing)
     }
 }
 
@@ -323,41 +361,58 @@ fn optional(bytes: &[u8]) -> Option<Vec<u8>> {
     (!bytes.is_empty()).then(|| bytes.to_vec())
 }
 
-fn parse(raw: &[u8]) -> Result<Vec<Reference>, GitError> {
+fn parse(raw: &[u8]) -> Result<Listing, GitError> {
+    let mut listing = Listing::default();
     if raw.is_empty() {
-        return Ok(Vec::new());
+        return Ok(listing);
     }
     // Git excludes LF and NUL from reference names. Never split on slash
     // or interpret a branch literally named HEAD as a symbolic reference.
-    raw.strip_suffix(b"\n")
-        .ok_or_else(invalid)?
-        .split(|b| *b == b'\n')
-        .map(|record| {
-            let mut fields = record.split(|b| *b == 0);
-            let name = fields
-                .next()
-                .filter(|name| name.starts_with(b"refs/"))
-                .ok_or_else(invalid)?;
-            let oid = fields
-                .next()
-                .and_then(|b| std::str::from_utf8(b).ok())
-                .filter(|oid| is_commit_sha(oid))
-                .ok_or_else(invalid)?;
-            let symbolic = fields.next().ok_or_else(invalid)?;
-            let upstream = fields.next().ok_or_else(invalid)?;
-            if fields.next().is_some() {
-                return Err(invalid());
+    let raw = raw.strip_suffix(b"\n").ok_or_else(invalid)?;
+    for record in raw.split(|b| *b == b'\n') {
+        let mut fields = record.split(|b| *b == 0);
+        let name = fields.next().ok_or_else(invalid)?;
+        let oid = fields
+            .next()
+            .and_then(|b| std::str::from_utf8(b).ok())
+            .filter(|oid| is_commit_sha(oid));
+        let symbolic = fields.next();
+        let upstream = fields.next();
+        // A pattern also matches children. Never expose private rows or
+        // let incomplete metadata discard an otherwise valid public list.
+        if name.starts_with(b"refs/worktree/") {
+            let (Some(oid), Some(target), Some(_), None) = (oid, symbolic, upstream, fields.next())
+            else {
+                continue;
+            };
+            if oid.bytes().all(|b| b == b'0') {
+                continue;
             }
-            Ok(Reference {
-                name: name.to_vec(),
-                oid: oid.to_owned(),
-                commit: (!name.starts_with(b"refs/tags/")).then(|| oid.to_owned()),
-                tag_date: None,
-                symbolic: optional(symbolic),
-                upstream: optional(upstream),
-            })
-        })
-        .collect()
+            if name == BASE_AT_CREATION_REF.as_bytes() && target.is_empty() {
+                listing.pinned = Some(oid.to_owned());
+            } else if target.starts_with(b"refs/heads/") && target.len() > b"refs/heads/".len() {
+                if name == MANAGED_BRANCH_REF.as_bytes() {
+                    listing.managed = Some((target.to_vec(), oid.to_owned()));
+                } else if name == BASE_REF.as_bytes() {
+                    listing.base = Some(target.to_vec());
+                }
+            }
+            continue;
+        }
+        if !name.starts_with(b"refs/") || fields.next().is_some() {
+            return Err(invalid());
+        }
+        let oid = oid.ok_or_else(invalid)?;
+        listing.public.push(Reference {
+            name: name.to_vec(),
+            oid: oid.to_owned(),
+            commit: (!name.starts_with(b"refs/tags/")).then(|| oid.to_owned()),
+            tag_date: None,
+            symbolic: optional(symbolic.ok_or_else(invalid)?),
+            upstream: optional(upstream.ok_or_else(invalid)?),
+        });
+    }
+    Ok(listing)
 }
 
 #[cfg(test)]
@@ -374,8 +429,32 @@ mod tests {
             raw.extend([b'1'; 64]);
             raw.extend(b"\0\0\n");
         }
-        let refs = parse(&raw).unwrap();
+        let refs = parse(&raw).unwrap().public;
         assert_ne!(refs[0].name, refs[1].name);
         assert!(parse(&raw[..raw.len() - 1]).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn creation_requires_the_exact_branch_bytes_and_a_full_direct_oid() {
+        let tip = "1".repeat(64);
+        let mut rows = Vec::new();
+        for byte in [0xfe, 0xff] {
+            rows.extend(b"refs/heads/");
+            rows.push(byte);
+            rows.extend(format!("\0{tip}\0\0\n").bytes());
+        }
+        rows.extend(format!("{MANAGED_BRANCH_REF}\0{tip}\0refs/heads/").bytes());
+        rows.extend(b"\xff\0\n");
+        let valid = "2".repeat(64);
+        for oid in ["broken".to_owned(), "2".repeat(40), "0".repeat(64), valid.clone()] {
+            let mut raw = rows.clone();
+            raw.extend(format!("{BASE_AT_CREATION_REF}\0{oid}\0\0\n").bytes());
+            let listing = parse(&raw).unwrap();
+            assert_eq!(listing.public.len(), 2);
+            assert!(listing.creation(&listing.public[0]).is_none());
+            let point = listing.creation(&listing.public[1]);
+            assert_eq!(point.map(|p| p.oid), (oid == valid).then_some(oid));
+        }
     }
 }

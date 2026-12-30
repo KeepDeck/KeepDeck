@@ -28,7 +28,8 @@ pub struct Snapshot {
     /// Readable worktree sides in status order, keyed by their original row.
     pub worktree: Vec<WorktreeFile>,
     pub refs: Option<Vec<Reference>>,
-    /// HEAD, visible refs and shallow boundary within this checkout.
+    pub creation: Option<refs::BranchCreation>,
+    /// HEAD, visible refs, creation point and shallow boundary within this checkout.
     pub graph_version: Option<String>,
     pub shallow: Option<Shallow>,
     pub operation: Option<Operation>,
@@ -161,21 +162,24 @@ fn observe(
     if repo::head_commit(path).map_err(|_| Unavailable)? != status.oid {
         return Err(Changed);
     }
-    let (refs, operation) = if let Some(reader) = references {
-        let refs = reader.read().map_err(|_| Unavailable)?;
-        if let Some(branch) = status.branch.as_deref() {
-            let current = refs
+    let (refs, creation, operation) = if let Some(reader) = references {
+        let listing = reader.read().map_err(|_| Unavailable)?;
+        let creation = if let Some(branch) = status.branch.as_deref() {
+            let current = listing
+                .public
                 .iter()
-                .find(|r| r.name.strip_prefix(b"refs/heads/") == Some(branch))
-                .map(|r| &r.oid);
-            if current != status.oid.as_ref() {
+                .find(|r| r.name.strip_prefix(b"refs/heads/") == Some(branch));
+            if current.map(|r| &r.oid) != status.oid.as_ref() {
                 return Err(Changed);
             }
-        }
+            current.and_then(|r| listing.creation(r))
+        } else {
+            None
+        };
         let operation = operation::read_inside_verification(checkout).map_err(|_| Unavailable)?;
-        (Some(refs), Some(operation))
+        (Some(listing.public), creation, Some(operation))
     } else {
-        (None, None)
+        (None, None, None)
     };
 
     static SEED: OnceLock<RandomState> = OnceLock::new();
@@ -184,7 +188,7 @@ fn observe(
     (selected.dev(), selected.ino()).hash(&mut hash);
     // Take the graph token before mixing in worktree state. Even a large
     // reference list only goes through the hasher once per observation.
-    (&status.branch, &status.oid, &refs).hash(&mut hash);
+    (&status.branch, &status.oid, &refs, &creation).hash(&mut hash);
     let shallow = refs.as_ref().map(|_| Shallow::read(checkout)).transpose()?;
     let graph_version = shallow.map(|boundary| {
         if let Some(stat) = boundary.0 {
@@ -207,6 +211,7 @@ fn observe(
         status,
         worktree: Vec::new(),
         refs,
+        creation,
         graph_version,
         shallow,
         operation,

@@ -4,6 +4,7 @@ use keepdeck_git::checkout::Checkout;
 use keepdeck_git::operation::Operation;
 use keepdeck_git::snapshot::{read, read_with_history, SnapshotError};
 use keepdeck_git::status::StatusKind;
+use keepdeck_git::worktree_base::{BASE_AT_CREATION_REF, BASE_REF, MANAGED_BRANCH_REF};
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
@@ -239,6 +240,59 @@ fn changes_in_refs_and_operation_are_visible_only_when_included() {
         Some(Operation::Merge { heads: vec![oid] })
     );
     assert_eq!(read(&checkout, false).unwrap(), restricted);
+}
+
+#[test]
+fn creation_belongs_to_the_checked_out_branch_in_one_worktree() {
+    let dir = committed();
+    let repo = dir.path();
+    let root = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["commit", "--allow-empty", "-qm", "tip"]);
+    let dest = tempdir().unwrap();
+    let path = dest.path().join("linked");
+    let linked = path.as_path();
+    git(
+        repo,
+        &["worktree", "add", "-qb", "feature", linked.to_str().unwrap()],
+    );
+    let main = Checkout::open(repo).unwrap();
+    let checkout = Checkout::open(linked).unwrap();
+    let before = keepdeck_git::spawns();
+    let initial = read(&checkout, true).unwrap();
+    let cost = keepdeck_git::spawns() - before;
+    git(linked, &["update-ref", BASE_AT_CREATION_REF, &root]);
+    git(linked, &["symbolic-ref", BASE_REF, "refs/heads/main"]);
+    // Older records may lack the managed branch. A matching tip isn't proof.
+    assert_eq!(read(&checkout, true).unwrap(), initial);
+    git(linked, &["symbolic-ref", MANAGED_BRANCH_REF, "refs/heads/feature"]);
+    let before = keepdeck_git::spawns();
+    let recorded = read(&checkout, true).unwrap();
+    assert_eq!(keepdeck_git::spawns() - before, cost);
+    assert_ne!(recorded.graph_version, initial.graph_version);
+    assert_eq!(recorded.refs, initial.refs);
+    assert_eq!(recorded.refs, Some(keepdeck_git::refs::read(linked).unwrap()));
+    assert_eq!(
+        recorded.creation,
+        Some(keepdeck_git::refs::BranchCreation {
+            oid: root.clone(),
+            branch: Some(b"refs/heads/main".to_vec()),
+        })
+    );
+    assert!(read(&checkout, false).unwrap().creation.is_none());
+    git(linked, &["checkout", "-qb", "other"]);
+    assert!(read(&checkout, true).unwrap().creation.is_none());
+    git(linked, &["checkout", "-q", "--detach"]);
+    assert!(read(&checkout, true).unwrap().creation.is_none());
+    // Even the original branch has no creation record in another checkout.
+    git(repo, &["checkout", "-q", "feature"]);
+    assert!(read(&main, true).unwrap().creation.is_none());
+    git(repo, &["symbolic-ref", MANAGED_BRANCH_REF, "refs/heads/feature"]);
+    git(repo, &["symbolic-ref", BASE_AT_CREATION_REF, "refs/heads/main"]);
+    assert!(read(&main, true).unwrap().creation.is_none());
+    git(repo, &["update-ref", "--no-deref", BASE_AT_CREATION_REF, &root]);
+    let point = read(&main, true).unwrap().creation.unwrap();
+    assert_eq!(point.oid, root);
+    assert_eq!(point.branch, None);
 }
 
 #[test]

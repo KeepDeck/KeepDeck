@@ -12,6 +12,8 @@ mod tag;
 pub use tag::*;
 mod branch;
 pub use branch::*;
+mod creation;
+pub use creation::*;
 mod comparison;
 mod integration;
 pub use integration::*;
@@ -359,6 +361,9 @@ pub enum GitStopMatch {
 #[ts(export, export_to = "gitOperations/")]
 pub struct GitRepository {
     pub graph_version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub creation: Option<GitBranchCreation>,
     pub upstream: Option<GitName>,
     pub ahead: Option<u32>,
     pub behind: Option<u32>,

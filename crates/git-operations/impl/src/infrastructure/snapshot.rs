@@ -2,8 +2,8 @@
 //! Paths never cross this boundary as lossy strings.
 
 use crate::domain::wire::{
-    GitChange, GitDetail, GitFailure, GitMovement, GitOperation, GitRebaseBackend, GitReference,
-    GitRepository, GitSnapshot, GitStage,
+    GitBranchCreation, GitChange, GitDetail, GitFailure, GitMovement, GitOperation, GitRebaseBackend,
+    GitReference, GitRepository, GitSnapshot, GitStage,
 };
 use keepdeck_git::operation::{Operation, RebaseBackend};
 use keepdeck_git::snapshot::{self, SnapshotError};
@@ -39,6 +39,10 @@ pub(super) fn read(
     ) {
         (true, Some(refs), Some(graph_version), Some(operation)) => Some(GitRepository {
             graph_version,
+            creation: observation.creation.map(|point| GitBranchCreation {
+                oid: point.oid,
+                branch: point.branch.map(Into::into),
+            }),
             upstream: status.upstream.map(|s| s.into_vec().into()),
             ahead: status.ahead,
             behind: status.behind,
