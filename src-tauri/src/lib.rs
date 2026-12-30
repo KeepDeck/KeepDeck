@@ -60,6 +60,7 @@ mod exec_once;
 mod keyed_locks;
 mod lifecycle;
 mod limits;
+mod model_catalog;
 mod session_machine;
 mod service_client;
 
@@ -80,6 +81,7 @@ mod window_frame;
 mod worktree;
 mod worktree_arm;
 
+use keepdeck_model_catalog::infrastructure::doors::ModelCatalogs;
 use keepdeck_usage::domain::port::PriceList;
 use keepdeck_usage::infrastructure::price_list::ModelsDev;
 use serde::Serialize;
@@ -443,6 +445,7 @@ fn compose<R: tauri::Runtime>(
                 tasks
             });
             let limits = tauri::async_runtime::block_on(async { limits::LimitsState::start() });
+            let model_catalogs = tauri::async_runtime::block_on(async { ModelCatalogs::start() });
             app.manage(lifecycle);
             app.manage(gate);
             app.manage(tasks);
@@ -472,6 +475,7 @@ fn compose<R: tauri::Runtime>(
             app.manage(sessions);
             app.manage(roles);
             app.manage(limits);
+            app.manage(model_catalogs);
             app.manage(usage);
             // The CLI bridge: agents report their session ids through this
             // run's door, which asks the sessions machine of every sender —
@@ -677,6 +681,10 @@ fn compose<R: tauri::Runtime>(
             limits::limits_read_ended,
             limits::limits_announced,
             limits::limits_peaks,
+            model_catalog::model_catalog_subscribe,
+            model_catalog::model_catalog_source,
+            model_catalog::model_catalog_read_ended,
+            model_catalog::model_catalog_ask,
             journal::journal_load,
             journal::journal_append,
             journal::journal_compact,
@@ -1169,6 +1177,8 @@ mod tests {
         "RolesState",
         // `let limits = … limits::LimitsState::start() …; app.manage(limits);`
         "LimitsState",
+        // `let model_catalogs = … ModelCatalogs::start() …; app.manage(model_catalogs);`
+        "ModelCatalogs",
         // `let usage = … usage::UsageState::start(prices) …; app.manage(usage);`
         "UsageState",
         // `arrangement::start(app)?`: `app.manage(… Arrangement::start_at(&home, reference()) …)`
