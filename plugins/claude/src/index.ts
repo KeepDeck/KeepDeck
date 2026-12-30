@@ -30,6 +30,7 @@ import {
   type PluginLogger,
   type PluginResources,
   type PluginSettings,
+  type ResumePlanInput,
   type SpawnPlanInput,
   type SpawnPlanOutput,
 } from "@keepdeck/plugin-api";
@@ -247,10 +248,9 @@ const MOD_PLUGIN_NAME = "keepdeck-reporter";
  * acceptance prompt — expected, it runs interactively in the pane. */
 const YOLO_SWITCH = ["--dangerously-skip-permissions"];
 
-/** The model a new conversation starts on, and its effort. */
-function modelArgs(choice: ModelChoice | undefined): string[] {
-  if (!choice) return [];
-  return ["--model", choice.id, ...(choice.effort ? ["--effort", choice.effort] : [])];
+/** The model a new conversation starts on, and the effort of any. */
+function modelArgs(choice: ModelChoice | undefined, effort: string | undefined): string[] {
+  return [...(choice ? ["--model", choice.id] : []), ...(effort ? ["--effort", effort] : [])];
 }
 
 /** The shared skills, loaded as a per-session LOCAL plugin this plugin
@@ -294,17 +294,22 @@ async function stageLaunch(
     log: Pick<PluginLogger, "warn">;
     skillsPlugin: SkillsPluginDirs;
   },
-  input: SpawnPlanInput,
+  input: SpawnPlanInput & Pick<ResumePlanInput, "lastModel">,
   output: SpawnPlanOutput,
 ): Promise<void> {
   const mod = await modArgs(ctx.resources);
+  // Claude brings a conversation back on the model of its last turn and
+  // forgets the effort. Only that is given back: the status line names the
+  // model of the moment, and with it `--model` would hold a user of `opusplan`
+  // on one of its two.
+  const effort = (input.modelChoice ?? input.lastModel)?.effort;
   output.args.push(
-    ...(await hookArgs(ctx.resources, mod.length > 0, input.modelChoice?.effort !== undefined)),
+    ...(await hookArgs(ctx.resources, mod.length > 0, effort !== undefined)),
     ...mod,
     ...(await skillsArgs(ctx, input)),
     ...mcpArgs(input.mcp),
     ...yoloSwitch(input, output, YOLO_SWITCH),
-    ...modelArgs(input.modelChoice),
+    ...modelArgs(input.modelChoice, effort),
   );
   if (input.modelChoice) output.modelDelivery = { choice: input.modelChoice, via: "process" };
   output.env.push(...artifactsEnv(await ctx.settings.read()));

@@ -47,7 +47,8 @@ Nothing is written to `~/.claude`.
   `env: {"CLAUDE_CODE_EFFORT_LEVEL": ""}`: that variable in the user's own
   settings outranks `--effort`, and emptied it does not (verified on
   2.1.358). It is never set to the level, which would lock `/effort` for
-  the session. A resumed or forked conversation gets neither flag.
+  the session. A resumed or forked conversation gets the effort alone, see
+  [below](#the-effort-of-a-resumed-conversation).
 
 The pane's YOLO badge follows the mode claude itself reports: every
 main-agent hook but `SessionStart` carries `permission_mode`, the EFFECTIVE
@@ -58,6 +59,34 @@ the launch.
 
 `stageLaunch` in `src/index.ts` is what every launch carries, through the
 shared `launchPlans`.
+
+## The effort of a resumed conversation
+
+Claude brings a conversation back on the model of its last turn and forgets
+the effort: it goes on at the user's saved default. This is so for `--resume`
+with and without `--fork-session`. The status line says both values, also
+after a `/model` or `/effort` with no turn after it, within about a second. So
+KeepDeck keeps what it last said with the conversation in the session journal
+and passes the effort back as `--effort`. Checked on 2.1.358 with no network
+and a stub API:
+
+- `effort.level` is `low`, `medium`, `high`, `xhigh` or `max`, and `--effort`
+  takes each. On a model without levels it is absent. `ultracode` shows as the
+  level under it and is not brought back.
+- No level stops a start. An unknown one is ignored. One that the model does
+  not have becomes the nearest it has, or nothing on a model without levels.
+- `model.id` keeps its context suffix, as in `claude-opus-4-6[1m]`.
+- **`--model` is not passed.** The status line names the model of the moment.
+  Under `opusplan` that is Opus in plan mode and Sonnet otherwise, with nothing
+  to tell `opusplan` by. Given back, it would hold the conversation on one of
+  them.
+
+Two cases stay as Claude leaves them:
+
+- `/model` with no turn after it: the conversation resumes on the model of its
+  last turn.
+- A conversation started on Sonnet by choice, while the user's own setting is
+  `opusplan`: resumed in plan mode it runs on Opus.
 
 ## Models
 

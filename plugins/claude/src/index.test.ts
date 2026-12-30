@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type {
   AgentContribution,
+  ModelChoice,
   SettingsSectionContribution,
   SpawnPlanInput,
   SpawnPlanOutput,
@@ -630,6 +631,32 @@ describe("a chosen model", () => {
     const at = out.args.indexOf("--model");
     expect(out.args.slice(at, at + 4)).toEqual(["--model", "alpha", "--effort", "high"]);
     expect([out.roleCoverage, out.modelDelivery?.via]).toEqual(["process", "process"]);
+  });
+});
+
+describe("a conversation that goes on", () => {
+  const source = { sessionId: "uuid-1", sourceCwd: "/old/worktree", transcriptPath: "/Users/u/.claude/projects/-old-worktree/uuid-1.jsonl" };
+  const launch = async (kind: "resume" | "fork", lastModel?: ModelChoice) => {
+    const out = output();
+    const { hooks } = activate(SESSION_HOOK);
+    const more = { ...input, ...source, ...(lastModel && { lastModel }) };
+    await present(hooks[`${kind}.plan`], `the ${kind}.plan hook`)(more, out);
+    return out;
+  };
+
+  it.each(["resume", "fork"] as const)("gets its last effort back on a %s, and no model", async (kind) => {
+    const plain = await launch(kind);
+    expect(plain.args).not.toContain("--effort");
+    const out = await launch(kind, { id: "claude-opus-5-6", effort: "high" });
+    expect(out.args[out.args.indexOf("--effort") + 1]).toBe("high");
+    expect(out.args).not.toContain("--model");
+    expect(out.modelDelivery).toBeUndefined();
+    const settings = JSON.parse(out.args[out.args.indexOf("--settings") + 1]);
+    expect(settings.env).toEqual({ CLAUDE_CODE_EFFORT_LEVEL: "" });
+    // A model without levels had none to forget.
+    const without = await launch(kind, { id: "claude-haiku-4-5" });
+    expect(without.args).not.toContain("--effort");
+    expect(JSON.parse(without.args[without.args.indexOf("--settings") + 1])).not.toHaveProperty("env");
   });
 });
 

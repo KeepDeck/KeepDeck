@@ -25,10 +25,11 @@ export interface LaunchAdapter {
    * What EVERY launch of this CLI carries, pushed onto `output` (args, env,
    * env defaults). Answers `true` when it settled the launch whole — a
    * remote attach that replaces the invocation — so no session is named
-   * after it and no fork surgery runs.
+   * after it and no fork surgery runs. A resume and a fork come with what
+   * their conversation last ran on, when the host knows it.
    */
   stage(
-    input: SpawnPlanInput,
+    input: SpawnPlanInput & Pick<ResumePlanInput, "lastModel">,
     output: SpawnPlanOutput,
   ): boolean | void | Promise<boolean | void>;
   /** API 105. Makes the new conversation on the chosen model before the terminal, for
