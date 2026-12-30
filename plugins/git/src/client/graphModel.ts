@@ -1,10 +1,11 @@
-import type { GitFailure, GitGraphRow, GitOperations } from "@keepdeck/plugin-api";
+import type { GitFailure, GitGraphRow, GitOperations, GitTagFrom, GitTagRef } from "@keepdeck/plugin-api";
 import { referenceIndex } from "./navigationModel";
 import { gitName } from "./names";
 import { commitHeight, createGraphWalk, noCommits, type GraphPosition, type GraphRows } from "./graphWalk";
 import { createHistory, type FirstPages } from "./history";
 import { historyQuery, type HistoryQuery } from "./historyQuery";
 import { targetOf, type Session } from "./session";
+import { confirmTagRange, resolveTagRange, sameTagRange, type TagComparison } from "./tagComparison";
 
 const initialInput = { text: "", invalid: false, composing: false };
 
@@ -15,6 +16,7 @@ interface Results extends HistoryQuery {
   next?: string;
   failure?: GitFailure | "limit";
   revision?: number;
+  tagComparison?: TagComparison;
 }
 
 export type GraphModel = ReturnType<typeof createGraphModel>;
@@ -41,7 +43,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
   let upstream: string | undefined;
   let jump = 0;
   let checkout: string | undefined;
-  let resume: { checkout: string; text: string } | undefined;
+  let resume: { checkout: string; plan: HistoryQuery } | undefined;
 
   const offSession = session.subscribe(sync);
   sync();
@@ -66,6 +68,14 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     matchPlace = position;
     matches = createGraphWalk(false, position);
     const start: Results = { query, text, fallback, mode: query.kind, rows: noCommits, loading: true };
+    if (query.kind === "tagRange") {
+      history.select(null);
+      const from = query.from.kind === "tag" ? query.from.tag : null;
+      if (!resolveTagRange(refs.groups.tags, { to: query.to, from })) {
+        publish({ ...start, loading: false, failure: "stale" });
+        return;
+      }
+    }
     if (!delay) return read(start);
     timer = setTimeout(() => {
       timer = undefined;
@@ -74,36 +84,56 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     publish(start);
   }
 
-  function read(previous: Results) {
+  function read(previous: Results, comparison = previous.tagComparison) {
     if (!scope || !version) return;
     clearing = undefined;
     request = Symbol();
-    void receive(request, git.search(scope, version, previous.query, matches.next()));
+    void receive(request, git.search(scope, version, previous.query, matches.next()), comparison);
     if (previous !== results || !previous.loading) publish({ ...previous, loading: true, next: undefined });
   }
 
+  function failed(current: Results, failure: GitFailure | "limit", cursor = false) {
+    if (current.mode === "tagRange" && failure === "stale") {
+      // Old rows may still be painted. Neither their actions nor the
+      // comparison are valid until a new first page confirms both tags.
+      retire(cursor);
+      history.select(null);
+      publish({ mode: current.mode, query: current.query, text: current.text, rows: noCommits, loading: false, failure });
+    } else publish({ ...current, loading: false, failure });
+  }
+
   // Never capture the old Results (and its pages) in a cancelled request.
-  async function receive(token: symbol, reply: ReturnType<GitOperations["search"]>) {
+  async function receive(token: symbol, reply: ReturnType<GitOperations["search"]>, comparison?: TagComparison) {
     const result = await reply.catch(() => ({ ok: false, error: "unavailable" } as const));
     if (request !== token || !results || !scope) return;
     request = undefined;
     if (!result.ok) {
-      publish({ ...results, loading: false, failure: result.error });
+      const refresh = result.error === "stale" && results.mode !== "tagRange";
+      failed(results, result.error);
       if (result.error === "revoked" || result.error === "changed") session.invalidate(scope, result.error);
-      else if (result.error === "stale") session.refresh();
+      else if (refresh) session.refresh();
       return;
     }
     const page = result.value;
     if (page.scope !== scope || page.version !== version) {
-      publish({ ...results, loading: false, failure: "stale" });
-      return;
+      return failed(results, "stale", !!page.next);
+    }
+    if (results.query.kind === "tagRange") {
+      // A rewind starts another native walk even when the displayed
+      // revision already exists. Only its first page carries the bounds.
+      if (page.tagRange && comparison && !sameTagRange(page.tagRange, comparison.range)) {
+        return failed(results, "stale", !!page.next);
+      }
+      if (matches.next() === undefined) {
+        comparison = page.tagRange && confirmTagRange(refs.groups.tags, results.query, page.tagRange);
+      }
+      if (!comparison) return failed(results, "stale", !!page.next);
+    } else if (page.tagRange) {
+      return failed(results, "stale");
     }
     const rows = matches.append(page);
-    if (!rows) return read(results);
-    if (typeof rows === "string") {
-      publish({ ...results, loading: false, failure: rows });
-      return;
-    }
+    if (!rows) return read(results, comparison);
+    if (typeof rows === "string") return failed(results, rows, !!page.next);
     if (results.fallback && !rows.length && !page.next) {
       const { text } = results;
       search({ text, query: { kind: "text", text } });
@@ -111,10 +141,11 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     }
     const first = results.revision === undefined;
     if (results.mode === "tip" && first) history.select(rows.at(0) ?? null);
-    else history.restoreFromMatches(page.rows);
+    else if (!comparison) history.restoreFromMatches(page.rows);
     const id = results.revision ?? ++revision;
     shown = { rows, revision: id };
-    publish({ ...results, rows, revision: id, loading: false, next: matches.more() ? matches.next() : undefined });
+    publish({ ...results, rows, revision: id, loading: false, next: matches.more() ? matches.next() : undefined,
+      tagComparison: comparison });
   }
 
   function sync() {
@@ -134,20 +165,22 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     }
     if (failure || (facts.place !== "hidden" && !loading && !current)) resume = undefined;
     if (sameGraph) return;
-    if (!current && checkout && input.text && !input.invalid && !input.composing &&
-        (facts.place === "hidden" || (loading && !failure))) {
-      resume = { checkout, text: input.text };
+    let repeat = results?.query.kind === "tagRange" ? { query: results.query, text: "" }
+      : input.invalid || input.composing ? undefined : historyQuery(input.text);
+    if (!current && checkout && repeat && (facts.place === "hidden" || (loading && !failure))) {
+      resume = { checkout, plan: repeat };
     }
     checkout = current && access?.checkoutId
       ? JSON.stringify([targetOf(facts, teamId), access.checkoutId]) : undefined;
     if (!sameScope || !current) {
-      input = resume && checkout === resume.checkout ? { ...initialInput, text: resume.text } : initialInput;
+      if (results?.mode === "tagRange") history.select(null);
+      repeat = resume && checkout === resume.checkout ? resume.plan : undefined;
+      input = repeat?.text ? { ...initialInput, text: repeat.text } : initialInput;
       // On resume there is no verified page to paint behind this query.
       // The unfiltered walk can finish first, even from its local preview.
-      shown = input.text ? { rows: noCommits } : undefined;
+      shown = repeat ? { rows: noCommits } : undefined;
     }
     if (current) resume = undefined;
-    const repeat = !input.composing && !input.invalid && historyQuery(input.text);
     const delay = timer !== undefined;
     cancelTimer();
     scope = snapshot?.scope;
@@ -164,8 +197,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
 
   // Invalidate the token synchronously, including during composition and
   // debounce. A late clear may invalidate only the scope that initiated it.
-  function retire() {
-    const cancel = results && (request || matches.next());
+  function retire(cancel = !!results && !!(request || matches.next())) {
     request = undefined;
     if (cancel && scope && version) {
       const closing = scope;
@@ -243,6 +275,13 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     },
     clear,
     jump: () => jump,
+    openTags(to: GitTagRef, from: GitTagFrom = { kind: "auto" }) {
+      if (!scope || !version) return;
+      cancelTimer();
+      retire();
+      input = initialInput;
+      search({ query: { kind: "tagRange", to, from }, text: "" });
+    },
     openTip(oid: string) {
       if (!refs.labels.has(oid)) return;
       const walk = history.getSnapshot();
@@ -264,7 +303,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
       }
     },
     workingTree() {
-      if (results?.mode === "tip") clear();
+      if (results?.mode === "tip" || results?.mode === "tagRange") clear();
       history.select(null);
     },
     dispose() {

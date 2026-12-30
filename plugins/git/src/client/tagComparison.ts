@@ -1,4 +1,4 @@
-import type { GitName, GitReference, GitTagFrom, GitTagRange, GitTagRef } from "@keepdeck/plugin-api";
+import type { GitName, GitRangeChoice, GitReference, GitSearch, GitTagFrom, GitTagRange, GitTagRef } from "@keepdeck/plugin-api";
 import { gitName } from "./names";
 import type { Entry } from "./navigationModel";
 
@@ -17,6 +17,10 @@ function sameTag(a: GitTagRef, b: GitTagRef) {
   return a.oid === b.oid && sameName(a.name, b.name);
 }
 
+export function sameTagRange(a: GitTagRange, b: GitTagRange) {
+  return sameTag(a.to, b.to) && (a.from === null ? b.from === null : !!b.from && sameTag(a.from, b.from));
+}
+
 function commitTag(entry: Entry): entry is Entry & { item: CommitTag } {
   return entry.group === "tags" && "commit" in entry.item && !!entry.item.commit;
 }
@@ -30,9 +34,32 @@ export function resolveTagRange(tags: readonly Entry[], range: GitTagRange):
   }
   const to = resolve(range.to);
   if (!to) return;
-  if (!range.from) return { to, from: null };
+  if (range.from === null) return { to, from: null };
   const from = resolve(range.from);
   if (from) return { to, from };
+}
+
+export interface TagComparison {
+  range: GitTagRange;
+  target: string;
+  choice?: Extract<GitRangeChoice, { kind: "direct" }>;
+}
+
+// The request pins direct tag objects. Only the matching snapshot can
+// supply the peeled commits for navigation and the file comparison.
+export function confirmTagRange(tags: readonly Entry[], query: Extract<GitSearch, { kind: "tagRange" }>,
+  range: GitTagRange): TagComparison | undefined {
+  if (!sameTag(query.to, range.to)) return;
+  if (query.from.kind === "start" && range.from !== null) return;
+  if (query.from.kind === "tag" && (!range.from || !sameTag(query.from.tag, range.from))) return;
+  const resolved = resolveTagRange(tags, range);
+  if (!resolved) return;
+  const target = resolved.to.commit;
+  if (!resolved.from) return { range, target };
+  const left = resolved.from.commit;
+  // An alias at the tip is a valid explicit choice but never a strict ancestor.
+  if (query.from.kind === "auto" && left === target) return;
+  return { range, target, choice: { kind: "direct", left, right: target } };
 }
 
 export function tagLabel(tag: GitTagRef) {

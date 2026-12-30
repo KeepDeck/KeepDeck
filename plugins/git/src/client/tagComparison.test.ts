@@ -1,7 +1,7 @@
 import type { GitReference } from "@keepdeck/plugin-api";
 import { expect, it } from "vitest";
 import type { Entry } from "./navigationModel";
-import { resolveTagRange, tagRef } from "./tagComparison";
+import { confirmTagRange, resolveTagRange, tagRef } from "./tagComparison";
 
 function entry(item: GitReference): Entry {
   return { group: "tags", key: JSON.stringify(item.name), title: "tag", current: false, label: "tag", item };
@@ -18,6 +18,13 @@ it("resolves the exact tag objects even when labels, direct targets and peeled c
   expect(result?.to).toBe(to);
   expect(result?.from).toBe(from);
   expect(resolveTagRange(tags, { ...range, from: null })).toEqual({ to, from: null });
+  const query = { kind: "tagRange", to: tagRef(to), from: { kind: "tag", tag: tagRef(from) } } as const;
+  expect(confirmTagRange(tags, query, range)?.choice).toEqual({ kind: "direct", left: from.commit, right: to.commit });
+  expect(confirmTagRange(tags, query, { ...range, to: range.from })).toBeUndefined();
+  expect(confirmTagRange(tags, query, { ...range, from: range.to })).toBeUndefined();
+  expect(confirmTagRange(tags, query, { ...range, from: null })).toBeUndefined();
+  expect(confirmTagRange(tags, { ...query, from: { kind: "start" } }, range)).toBeUndefined();
+  expect(confirmTagRange(tags, { ...query, from: { kind: "auto" } }, range)).toBeUndefined();
 });
 
 it("rejects a removed or retagged endpoint even when the previous commit is still reachable", () => {

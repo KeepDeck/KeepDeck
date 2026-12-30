@@ -1,8 +1,9 @@
 import { expect, it, vi } from "vitest";
-import type { GitGraphRow, GitOperations, GitSnapshot, VisibleView } from "@keepdeck/plugin-api";
+import type { GitGraphRow, GitOperations, GitReference, GitSnapshot, VisibleView } from "@keepdeck/plugin-api";
 import { createGraphModel } from "./graphModel";
 import { historyQuery } from "./historyQuery";
 import { createSession } from "./session";
+import { tagRef } from "./tagComparison";
 
 const panel: VisibleView = {
   place: "panel", interactive: true, selectedPaneId: null,
@@ -14,11 +15,11 @@ const hit: GitGraphRow = {
   subjectTruncated: false, authorTruncated: false,
 };
 
-async function fixture(lost = true, checkoutId?: string) {
+async function fixture(lost = true, checkoutId?: string, tags: GitReference[] = []) {
   const head = { kind: "detached", oid: "a".repeat(40) } as const;
-  const snapshot = (graphVersion: string): GitSnapshot => ({
+  const snapshot = (graphVersion: string, refs = tags): GitSnapshot => ({
     scope: "repo", version: "status", head, changes: [], submodulesUnchecked: false,
-    repository: { graphVersion, refs: [], upstream: null, ahead: null, behind: null, resolved: [], operation: { kind: "none" } },
+    repository: { graphVersion, refs: [...refs], upstream: null, ahead: null, behind: null, resolved: [], operation: { kind: "none" } },
   });
   const git = {
     discover: vi.fn<GitOperations["discover"]>().mockResolvedValue(ok({ head, scope: "repo", linked: false, extent: "checkout", checkoutId })),
@@ -275,6 +276,124 @@ it("refreshes stale search once and restores a selected hit outside the loaded g
   await vi.waitFor(() => expect(git.snapshot).toHaveBeenCalledTimes(2));
   expect(git.search.mock.calls.map(call => call[1])).toEqual(["a", "a", "b"]);
   expect(graph.history.getSnapshot().selected?.oid).toBe(hit.oid);
+  graph.dispose();
+  session.dispose();
+});
+
+const release = { name: "refs/tags/release/new", oid: "d".repeat(40), commit: hit.oid, symbolic: null, upstream: null };
+const base = { ...release, name: "refs/tags/first", oid: "e".repeat(40), commit: "f".repeat(40) };
+const alias = { ...release, name: "refs/tags/alias" };
+const range = { to: tagRef(release), from: tagRef(base) };
+
+it("keeps the confirmed range on continuation and returns from a selected commit to the same summary", async () => {
+  const { graph, git, session } = await fixture(false, undefined, [release, base]);
+  const page = { scope: "repo", version: "a", rows: [hit], next: null };
+  git.search.mockResolvedValueOnce(ok({ ...page, tagRange: range, next: "second" }))
+    .mockResolvedValueOnce(ok({ ...page, rows: [{ ...hit, oid: "b".repeat(40) }] }));
+  graph.history.select(hit);
+  graph.openTags(range.to);
+  expect(graph.history.getSnapshot().selected).toBeNull();
+  await vi.waitFor(() => expect(graph.getSnapshot()?.next).toBe("second"));
+  const first = graph.getSnapshot();
+  expect(first?.tagComparison).toEqual({ range, target: hit.oid, choice: { kind: "direct", left: base.commit, right: hit.oid } });
+  graph.history.select(hit);
+  graph.more();
+  await vi.waitFor(() => expect(graph.getSnapshot()?.rows.length).toBe(2));
+  expect(git.search).toHaveBeenLastCalledWith("repo", "a", { kind: "tagRange", to: range.to, from: { kind: "auto" } }, "second");
+  expect(graph.history.getSnapshot().selected).toBe(hit);
+  graph.history.select(null);
+  expect(graph.getSnapshot()?.revision).toBe(first?.revision);
+  expect(graph.getSnapshot()?.tagComparison).toBe(first?.tagComparison);
+  graph.workingTree();
+  expect(graph.getSnapshot()).toBeNull();
+  expect(graph.displayed()).toBeUndefined();
+  expect(git.graph).toHaveBeenCalledOnce();
+  graph.dispose();
+  session.dispose();
+});
+
+it("holds just the last confirmed rows across rapid tag changes and ignores replies after replacement or exit", async () => {
+  const { graph, git, session } = await fixture(false, undefined, [release, base, alias]);
+  const page = { scope: "repo", version: "a", rows: [hit], next: null, tagRange: range };
+  git.search.mockResolvedValueOnce(ok(page));
+  graph.openTags(range.to);
+  await vi.waitFor(() => expect(graph.getSnapshot()?.tagComparison).toBeDefined());
+  const painted = graph.displayed();
+  let releaseOld!: () => void;
+  git.search.mockImplementationOnce(() => new Promise(resolve => {
+    releaseOld = () => resolve({ ok: false, error: "revoked" });
+  }));
+  graph.openTags(range.to, { kind: "start" });
+  expect(graph.displayed()).toBe(painted);
+  const equal = { to: range.to, from: tagRef(alias) };
+  git.search.mockResolvedValueOnce(ok({ ...page, rows: [] })) // clear
+    .mockResolvedValueOnce(ok({ ...page, rows: [], tagRange: equal }));
+  graph.openTags(range.to, { kind: "tag", tag: equal.from });
+  expect(graph.getSnapshot()?.revision).toBeUndefined();
+  expect(graph.getSnapshot()?.tagComparison).toBeUndefined();
+  expect(graph.displayed()).toBe(painted);
+  releaseOld();
+  await vi.waitFor(() => expect(graph.getSnapshot()?.loading).toBe(false));
+  expect(graph.getSnapshot()?.revision).not.toBe(painted?.revision);
+  expect(graph.getSnapshot()?.tagComparison?.choice).toEqual({ kind: "direct", left: hit.oid, right: hit.oid });
+  expect(graph.displayed()?.rows.length).toBe(0);
+  let finish!: () => void;
+  git.search.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(ok(page)); }));
+  graph.openTags(range.to);
+  graph.workingTree();
+  finish();
+  await Promise.all(git.search.mock.results.map(call => call.value));
+  expect(git.search.mock.calls.map(call => call[2].kind)).toEqual(["tagRange", "tagRange", "clear", "tagRange", "tagRange", "clear"]);
+  expect(graph.getSnapshot()).toBeNull();
+  expect(graph.displayed()).toBeUndefined();
+  graph.dispose();
+  session.dispose();
+});
+
+it("refuses a replaced starting tag on a new graph version without retrying its name", async () => {
+  const { graph, git, session, snapshot } = await fixture(false, undefined, [release, base]);
+  git.search.mockResolvedValue(ok({ scope: "repo", version: "a", rows: [hit], next: null, tagRange: range }));
+  graph.openTags(range.to, { kind: "tag", tag: range.from });
+  await vi.waitFor(() => expect(graph.getSnapshot()?.tagComparison).toBeDefined());
+  graph.history.select(hit);
+  git.snapshot.mockResolvedValue(ok(snapshot("b", [release, { ...base, oid: "9".repeat(40) }])));
+  session.refresh();
+  await vi.waitFor(() => expect(graph.getSnapshot()?.failure).toBe("stale"));
+  expect(graph.getSnapshot()?.revision).toBeUndefined();
+  expect(graph.getSnapshot()?.tagComparison).toBeUndefined();
+  expect(graph.history.getSnapshot().selected).toBeNull();
+  expect(git.search).toHaveBeenCalledOnce();
+  graph.dispose();
+  session.dispose();
+});
+
+it("resumes auto for the same checkout only and rejects stale continuations without a refresh loop", async () => {
+  const { graph, git, session } = await fixture(false, "1".repeat(64), [release, base]);
+  git.search.mockImplementation(async (scope, version) => ok({ scope, version, rows: [hit], next: "next",
+    tagRange: version === "a" ? range : { to: range.to, from: null } }));
+  graph.openTags(range.to);
+  await vi.waitFor(() => expect(graph.getSnapshot()?.tagComparison?.choice).toBeDefined());
+  graph.history.select(hit);
+  session.update({ place: "hidden" });
+  session.update(panel);
+  await vi.waitFor(() => expect(graph.getSnapshot()?.tagComparison?.range.from).toBeNull());
+  expect(graph.getSnapshot()?.tagComparison?.choice).toBeUndefined();
+  expect(graph.history.getSnapshot().selected).toBeNull();
+  expect(git.search).toHaveBeenLastCalledWith("repo", "b", { kind: "tagRange", to: range.to, from: { kind: "auto" } }, undefined);
+  git.search.mockResolvedValueOnce({ ok: false, error: "stale" });
+  graph.more();
+  await vi.waitFor(() => expect(graph.getSnapshot()?.failure).toBe("stale"));
+  expect(graph.getSnapshot()?.tagComparison).toBeUndefined();
+  expect(graph.getSnapshot()?.revision).toBeUndefined();
+  expect(git.snapshot).toHaveBeenCalledTimes(2);
+  session.update({ place: "hidden" });
+  git.discover.mockResolvedValueOnce(ok({ head: { kind: "detached", oid: hit.oid },
+    scope: "repo", linked: false, extent: "checkout", checkoutId: "2".repeat(64) }));
+  session.update(panel);
+  await vi.waitFor(() => expect(graph.history.getSnapshot().rows.length).toBe(1));
+  expect(graph.getSnapshot()).toBeNull();
+  expect(graph.displayed()).toBeUndefined();
+  expect(git.search).toHaveBeenCalledTimes(3);
   graph.dispose();
   session.dispose();
 });

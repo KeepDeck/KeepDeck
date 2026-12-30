@@ -1,6 +1,6 @@
 import type { GitSearch } from "@keepdeck/plugin-api";
 
-type Search = Extract<GitSearch, { kind: "text" | "tip" | "path" }>;
+type Search = Extract<GitSearch, { kind: "text" | "tip" | "path" | "tagRange" }>;
 
 export interface HistoryQuery {
   text: string;
