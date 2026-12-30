@@ -5,6 +5,8 @@ import { targetOf, type Session } from "./session";
 export interface HistoryState {
   rows: GraphRows;
   rowsVersion?: string;
+  /** Same checkout, at the top. A missing former tip can mean a whole new page. */
+  prepend?: { from: string; count: number };
   replacing?: boolean;
   /** Paint only. No commit from a previous graph may be used for reads. */
   selectedOid?: string;
@@ -155,8 +157,19 @@ export function createHistory(git: GitOperations, session: Session, pages: First
     if (!walk.pages) remember(pages, key, walk, page.rows);
     walk.pages++;
     if (!rows) return read(walk);
+    let prepend: HistoryState["prepend"];
     if (walk.anchor) {
       const { top, oid } = walk.anchor;
+      const before = !top && state.rows.at(0);
+      const after = rows.at(0);
+      if (before && after && before.oid !== after.oid && state.rowsVersion) {
+        const index = rows.locate(before.oid);
+        // A reset to an older visible commit is not a prepend. For a large
+        // update, the first page is enough evidence: never walk just for motion.
+        if (index || (page.next && state.rows.locate(after.oid) === undefined)) {
+          prepend = { from: state.rowsVersion, count: index ?? page.rows.length };
+        }
+      }
       const index = Math.floor(top / commitHeight);
       const found = oid ? rows.locate(oid) : undefined;
       if (top > 0 && page.rows.length && walk.pages < replacementPages &&
@@ -177,7 +190,7 @@ export function createHistory(git: GitOperations, session: Session, pages: First
     const selected = state.selected && preview?.includes(state.selected)
       ? restored(page.rows, null) ?? (explicitSelection ? state.selected : null)
       : restored(page.rows) ?? (index === undefined ? null : rows.at(index) ?? null);
-    publish({ rows, rowsVersion: walk.version, selected, loading: false, more: walk.cursor.more() });
+    publish({ rows, rowsVersion: walk.version, prepend, selected, loading: false, more: walk.cursor.more() });
   }
 
   function sync() {

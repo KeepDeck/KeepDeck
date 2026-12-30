@@ -37,6 +37,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
   let version: string | undefined;
   let matchPlace: GraphPosition | undefined;
   let refs = referenceIndex();
+  let painting: Pick<typeof refs, "labels" | "tips"> | undefined;
   let upstream: string | undefined;
   let jump = 0;
   let checkout: string | undefined;
@@ -45,6 +46,9 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
   const offSession = session.subscribe(sync);
   sync();
   const history = createHistory(git, session, pages);
+  const offHistory = history.subscribe(() => {
+    if (!history.getSnapshot().replacing) painting = undefined;
+  });
 
   function publish(value: Results | null) {
     results = value;
@@ -117,15 +121,19 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     const { snapshot, facts, teamId, scope: access, failure, loading } = session.getSnapshot();
     const current = snapshot?.repository?.graphVersion;
     const sameGraph = scope === snapshot?.scope && version === current;
+    const sameScope = !!scope && scope === snapshot?.scope;
     const tracking = snapshot?.repository?.upstream;
     const remote = tracking ? gitName(tracking) : undefined;
     if (!sameGraph || upstream !== remote) {
+      // Refs for actions are always current. Keep the two display maps
+      // with the old rows until their replacement has arrived.
+      if (!sameScope || !current) painting = undefined;
+      else if (!sameGraph && !painting) painting = { labels: refs.labels, tips: refs.tips };
       refs = referenceIndex(snapshot);
       upstream = remote;
     }
     if (failure || (facts.place !== "hidden" && !loading && !current)) resume = undefined;
     if (sameGraph) return;
-    const sameScope = !!scope && scope === snapshot?.scope;
     if (!current && checkout && input.text && !input.invalid && !input.composing &&
         (facts.place === "hidden" || (loading && !failure))) {
       resume = { checkout, text: input.text };
@@ -209,7 +217,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     line: (row: GitGraphRow) => history.getSnapshot().rows.line(row),
     width: () => history.getSnapshot().rows.width,
     labels: (oid: string) => refs.labels.get(oid),
-    tips: (oid: string) => refs.tips.get(oid),
+    rowRefs: () => painting ?? refs,
     referenceGroups: () => refs.groups,
     place: (matching: boolean) => matching ? matchPlace?.top : history.place(),
     remember(matching: boolean, place: number) {
@@ -263,6 +271,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
       cancelTimer();
       input = initialInput;
       offSession();
+      offHistory();
       history.dispose();
       listeners.clear();
       shown = resume = undefined;
@@ -270,6 +279,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
       request = clearing = undefined;
       matches = createGraphWalk(false);
       refs = referenceIndex();
+      painting = undefined;
       scope = version = checkout = undefined;
     },
   };

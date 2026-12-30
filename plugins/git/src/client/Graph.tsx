@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef, useSyncExternalStore, type SyntheticEvent } from "react";
+import { memo, useRef, useSyncExternalStore, type SyntheticEvent } from "react";
 import type { GitGraphRow, GitSnapshot } from "@keepdeck/plugin-api";
 import { Button, CloseIcon, noAutoCorrect } from "@keepdeck/ui-kit";
 import { FixedList } from "@keepdeck/ui-kit/VirtualList";
@@ -7,6 +7,7 @@ import { Commit } from "./Commit";
 import { ColumnTable } from "./ColumnTable";
 import type { GraphModel } from "./graphModel";
 import { commitHeight } from "./graphWalk";
+import { useGraphMotion } from "./useGraphMotion";
 import { submoduleNotice } from "./names";
 
 export { commitDate } from "./Commit";
@@ -69,14 +70,9 @@ function Commits({ graph, onMenu }: { graph: GraphModel; onMenu: OpenMenu }) {
   const { loading, failure } = results ?? walk;
   const held = input.invalid || input.composing || (results ? results.revision === undefined : !!walk.replacing);
   const more = results ? graph.more : history.more;
-  const list = useRef<HTMLUListElement>(null);
   const revision = shown?.revision ?? walk.rowsVersion;
-  useLayoutEffect(() => {
-    const node = list.current;
-    if (!matches || !node?.animate || node.ownerDocument.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-    const animation = node.animate([{ opacity: 0.82 }, { opacity: 1 }], { duration: 140, easing: "ease-out" });
-    return () => animation.cancel();
-  }, [matches, revision]);
+  const list = useGraphMotion(revision, matches, walk.prepend);
+  const refs = graph.rowRefs();
 
   return (
     <>
@@ -100,7 +96,7 @@ function Commits({ graph, onMenu }: { graph: GraphModel; onMenu: OpenMenu }) {
               const line = matches ? undefined : graph.line(row);
               return (
                 <Commit row={row} selected={row.oid === (walk.selected?.oid ?? walk.selectedOid)} tabIndex={tabIndex}
-                  disabled={held} refs={graph.labels(row.oid)} tips={graph.tips(row.oid)} line={line}
+                  disabled={held} refs={refs.labels.get(row.oid)} tips={refs.tips.get(row.oid)} line={line}
                   width={graph.width()} select={history.select} onMenu={onMenu} />
               );
             }}

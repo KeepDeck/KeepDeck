@@ -371,6 +371,62 @@ it("bounds long subjects separately and refuses an unbounded live lane frontier"
   }
 });
 
+it("publishes new tips with their rows and caps a large insert at one short motion", async () => {
+  const { graph, git, session } = await fixture();
+  installResizeObserver();
+  const restore = pinListViewport("kdg-commits", 204, 640, commitHeight);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Graph graph={graph} snapshot={snapshot} onMenu={vi.fn()} />));
+    const list = present(host.querySelector<HTMLElement>(".kdg-commits"), "list");
+    const inner = present(list.querySelector("ul"), "rows");
+    const cancel = vi.fn();
+    const animate = vi.fn(() => ({ cancel }));
+    Object.defineProperty(inner, "animate", { value: animate });
+    const first = present(inner.querySelector(".kdg-commit"), "old head");
+    const refresh = async (version: string, start: number) => {
+      git.snapshot.mockResolvedValueOnce(ok({ ...snapshot, head: { ...head, oid: oid(start) },
+        repository: { ...present(snapshot.repository, "repository"), graphVersion: version } }));
+      let finish!: () => void;
+      git.graph.mockImplementationOnce(() => new Promise(resolve => {
+        finish = () => resolve(ok({ ...page(), version, rows: [row(start), ...page().rows.slice(0, 127)] }));
+      }));
+      await act(async () => session.refresh());
+      return finish;
+    };
+    const update = await refresh("first", 6000);
+    expect(inner.querySelector(".kdg-commit")).toBe(first);
+    expect(first.textContent).toContain("HEAD");
+    expect(graph.labels(oid(0))).toBeUndefined();
+    expect(first.hasAttribute("disabled")).toBe(true);
+    await act(async () => update());
+    expect(inner.querySelector('[data-index="1"] button')).toBe(first);
+    expect(first.textContent).not.toContain("HEAD");
+    expect(animate).toHaveBeenCalledWith(
+      [{ transform: "translateY(-34px)" }, { transform: "translateY(0px)" }], expect.objectContaining({ duration: 180 }),
+    );
+    const bulk = await refresh("bulk", 7000);
+    await act(async () => bulk());
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(animate).toHaveBeenLastCalledWith(
+      [{ transform: "translateY(-102px)" }, { transform: "translateY(0px)" }], expect.objectContaining({ duration: 220 }),
+    );
+    list.dispatchEvent(new Event("wheel"));
+    expect(cancel).toHaveBeenCalledTimes(2);
+    const refs = await refresh("refs", 7000);
+    await act(async () => refs());
+    expect(animate).toHaveBeenCalledTimes(2);
+    expect(git.graph).toHaveBeenCalledTimes(4);
+  } finally {
+    act(() => root.unmount());
+    restore();
+    host.remove();
+    graph.dispose();
+    session.dispose();
+  }
+});
+
 it("commits column widths only on release, supports cancellation and keeps the mounted history in place", async () => {
   const { graph, session } = await fixture();
   installResizeObserver();

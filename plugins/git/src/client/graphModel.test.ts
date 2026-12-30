@@ -52,14 +52,14 @@ it("keeps all types of reference on a commit, peeling tags and preserving their 
   }));
   git.snapshot.mockResolvedValue(ok(current));
   session.refresh();
-  await vi.waitFor(() => expect(graph.tips(hit.oid)).toHaveLength(6));
-  const tips = graph.tips(hit.oid);
+  await vi.waitFor(() => expect(graph.rowRefs().tips.get(hit.oid)).toHaveLength(6));
+  const tips = graph.rowRefs().tips.get(hit.oid);
   expect(tips?.map(t => [t.kind, t.label])).toEqual([
     ["head", "HEAD"], ["branch", "main"], ["branch", "kd/a"], ["remote", "origin/main"], ["tag", "v1"], ["tag", "latest"],
   ]);
   expect(tips?.[1].current).toBe(true);
   expect(tips?.[3].upstream).toBe(true);
-  expect(graph.tips("b".repeat(40))).toBeUndefined();
+  expect(graph.rowRefs().tips.get("b".repeat(40))).toBeUndefined();
   graph.dispose();
   session.dispose();
 });
