@@ -8,7 +8,7 @@
 
 Reading local history and committing stay local. **Push** sends commits to a Git server. **Publish selected** shares review comments inside KeepDeck.
 
-[Find a commit](#find-and-compare-commits) · [Compare tags](#compare-tags) · [Stage and commit](#stage-and-commit) · [Restore discarded changes](#discard-and-restore-files) · [Keyboard shortcuts](#keyboard-reference-for-macos)
+[Find a commit](#find-and-compare-commits) · [Branch history](#read-branch-history) · [Compare tags](#compare-tags) · [Stage and commit](#stage-and-commit) · [Restore discarded changes](#discard-and-restore-files) · [Keyboard shortcuts](#keyboard-reference-for-macos)
 
 ## Choose a directory or change branches
 
@@ -44,6 +44,22 @@ Hover over the label or focus the commit with the keyboard to see the full list 
 In **Git navigation**, use the menu beside **Tags** to choose **Newest first** (the default), **Oldest first**, **Name A–Z** or **Name Z–A**. Date sorting uses the tagger date for annotated tags and the commit date for lightweight tags on commits. Tags without a known date come last in either date order. KeepDeck remembers the order per workspace.
 
 Drag dividers to resize columns or navigation groups. Double-click to reset sizes. **Message** fills the remaining width. Each open group scrolls separately. KeepDeck remembers sizes, collapsed groups, navigation visibility, diff mode and **Wrap** per workspace. Search text stays out of saved settings.
+
+### Read branch history
+
+Click the commit count beside the current branch. Suppose you started `topic` from `trunk` and made two commits. With local `trunk` as the base, **2 commits not on trunk** opens those two commits. Pushing them to `origin/topic` leaves the count at two. The ↑ and ↓ counts compare your branch with its upstream, such as `origin/topic`.
+
+Click the base name to the left of the arrow above the graph, or **Choose base** if KeepDeck couldn't identify one.
+
+- **Default branch** uses the local target of `origin/HEAD`. Without it, KeepDeck uses another remote's default only when it can identify exactly one. Use **Find a branch** to choose a local or remote-tracking branch yourself. KeepDeck remembers that choice for the current branch in this working copy.
+- **Worktree creation**, when available, uses the commit KeepDeck recorded when it created the worktree. This point stays fixed as branches move.
+- To use a specific commit for this comparison, right-click it in the graph and choose **Use as branch history base**.
+
+The graph lists commits reachable from your current tip but absent from the base's history. Search by message, author or SHA within that list. **Branch changes · Merge base → HEAD** shows the net file changes since the best common ancestor. Two commits that undo each other can leave the file list empty. Open **Working tree** in full history to see uncommitted edits.
+
+Click **Merge base** to locate that ancestor. Merging `trunk` into `topic` can move it forward. If you need the original starting point, choose **Worktree creation** or the original commit. With **Multiple merge bases** or **No common ancestor**, choose a shared starting commit or another base to compare files. In a shallow checkout, **local** means counts and comparisons use only downloaded history. **No local merge base** can mean you need more history.
+
+Click a commit to inspect it. Choose **All changes** to return to the branch comparison. Click the count again or choose **Back to history** to leave it.
 
 ### Compare tags
 
