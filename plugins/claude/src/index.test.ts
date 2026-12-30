@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type {
   AgentContribution,
   SettingsSectionContribution,
+  SpawnPlanInput,
   SpawnPlanOutput,
 } from "@keepdeck/plugin-api";
 import { mergeSectionValues } from "@keepdeck/plugin-api";
@@ -576,6 +577,58 @@ describe("claude fork.plan", () => {
     const agent = activate({ ...SESSION_HOOK, ...STATUS_HOOK });
     expect(agent.status?.mail?.render).toBe(renderClaudeMail);
     expect(agent.status?.mail?.channels).toBe(CLAUDE_MAIL_CHANNELS);
+  });
+});
+
+describe("a chosen model", () => {
+  const settingsOf = (out: SpawnPlanOutput) => {
+    expect(out.args.filter((arg) => arg === "--settings")).toHaveLength(1);
+    return JSON.parse(present(out.args[out.args.indexOf("--settings") + 1], "the settings"));
+  };
+  const spawn = async (resources: Record<string, string> | null, more: Partial<SpawnPlanInput>) => {
+    const out = output();
+    await present(activate(resources).hooks["spawn.plan"], "the spawn.plan hook")({ ...input, ...more }, out);
+    return out;
+  };
+
+  it("without an effort is the model's flag alone, and the plan says it carries it", async () => {
+    const plain = await spawn(SESSION_HOOK, {});
+    expect(plain.modelDelivery).toBeUndefined();
+    const modelChoice = { id: "alpha" };
+    const out = await spawn(SESSION_HOOK, { modelChoice });
+    expect(out).toEqual({
+      ...plain,
+      args: [...plain.args, "--model", "alpha"],
+      modelDelivery: { choice: modelChoice, via: "process" },
+    });
+  });
+
+  it("with an effort empties the variable that would win over it, though no reporter resolves", async () => {
+    const modelChoice = { id: "alpha", effort: "high" };
+    const bare = await spawn(null, { modelChoice });
+    expect(settingsOf(bare)).toEqual({ env: { CLAUDE_CODE_EFFORT_LEVEL: "" } });
+    expect(bare.args.slice(2)).toEqual(["--model", "alpha", "--effort", "high"]);
+    expect(bare.env).toEqual([]);
+    expect(bare.modelDelivery).toEqual({ choice: modelChoice, via: "process" });
+  });
+
+  it("goes with the role, YOLO, skills and MCP servers, in one set of settings", async () => {
+    const out = await spawn({ ...SESSION_HOOK, ...STATUS_HOOK }, {
+      modelChoice: { id: "alpha", effort: "high" },
+      role: "charter",
+      cliVersion: "2.1.358",
+      yolo: true,
+      skills: { dir: "/kd/staging/ws-1/skills", skills: [{ name: "review", content: "" }] },
+      mcp: { servers: [{ name: "keepdeck", transport: "stdio", command: "/bin/keepdeck", args: [] }] },
+    });
+    const settings = settingsOf(out);
+    expect(Object.keys(settings).sort()).toEqual(["env", "hooks"]);
+    for (const flag of ["--plugin-dir", "--mcp-config", "--dangerously-skip-permissions", "--append-system-prompt-file"]) {
+      expect(out.args).toContain(flag);
+    }
+    const at = out.args.indexOf("--model");
+    expect(out.args.slice(at, at + 4)).toEqual(["--model", "alpha", "--effort", "high"]);
+    expect([out.roleCoverage, out.modelDelivery?.via]).toEqual(["process", "process"]);
   });
 });
 
