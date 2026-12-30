@@ -114,19 +114,14 @@ fn dates<'a>(
     } else {
         // Git aborts on a missing object. Feed only known names, as literal
         // full ref names cannot contain Git's wildcard characters.
-        batch(
-            repo,
-            &["for-each-ref", format, "--stdin"],
-            MAX_BYTES,
-            None,
-            |writer| {
-                for tag in tags.filter(|r| !missing.contains(&r.oid)) {
-                    writer.write_all(&tag.name)?;
-                    writer.write_all(b"\n")?;
-                }
-                Ok(())
-            },
-        )?
+        let names: Vec<_> = tags
+            .filter(|r| !missing.contains(&r.oid))
+            .map(|r| r.name.as_slice())
+            .collect();
+        if names.is_empty() {
+            return None;
+        }
+        named_dates(repo, format, &names)?
     };
     Some(
         std::str::from_utf8(&raw)
@@ -137,6 +132,37 @@ fn dates<'a>(
                 Some((oid.to_owned(), stamp.parse().ok()?))
             })
             .collect(),
+    )
+}
+
+fn named_dates(repo: &Path, format: &str, names: &[&[u8]]) -> Option<Vec<u8>> {
+    // Apple Git 2.39 lacks for-each-ref --stdin. Use plain arguments
+    // when they fit comfortably below the platform's exec limit.
+    #[cfg(unix)]
+    {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        if names.iter().map(|name| name.len() + 1).sum::<usize>() <= 128 * 1024 {
+            let args = [OsStr::new("for-each-ref"), OsStr::new(format)]
+                .into_iter()
+                .chain(names.iter().map(|name| OsStr::from_bytes(name)));
+            let (git, shown) = guard::command_os(repo, args);
+            let output = guard::run(git, shown, MAX_BYTES).ok()?;
+            return (!output.truncated).then_some(output.bytes);
+        }
+    }
+    batch(
+        repo,
+        &["for-each-ref", format, "--stdin"],
+        MAX_BYTES,
+        None,
+        |writer| {
+            for name in names {
+                writer.write_all(name)?;
+                writer.write_all(b"\n")?;
+            }
+            Ok(())
+        },
     )
 }
 
@@ -209,10 +235,6 @@ fn batch(
         let mut writer = BufWriter::new(&mut input);
         write(&mut writer).ok()?;
         writer.flush().ok()?;
-    }
-    // Empty stdin would select all refs in for-each-ref.
-    if input.stream_position().ok()? == 0 {
-        return None;
     }
     input.rewind().ok()?;
     let (git, shown) = guard::command(repo, args);
