@@ -408,7 +408,15 @@ export const normalizeClaudeStatusline: UsageNormalizer = (payload, at) => {
     reportedAt: at,
   };
 
-  return { account, pane, accountActivity: apiActivity(sessionId, cost, apiDurationMs) };
+  const model = isJsonRecord(line.model) ? asNonEmptyString(line.model.id) : undefined;
+  // Absent on a model without levels.
+  const effort = isJsonRecord(line.effort) ? asNonEmptyString(line.effort.level) : undefined;
+  return {
+    account,
+    pane,
+    accountActivity: apiActivity(sessionId, cost, apiDurationMs),
+    ...(sessionId && model && { runsOn: { sessionId, choice: { id: model, ...(effort && { effort }) } } }),
+  };
 };
 
 /**

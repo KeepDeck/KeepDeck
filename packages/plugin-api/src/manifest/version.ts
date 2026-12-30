@@ -11,12 +11,14 @@
  *        `description` what that level does. Launch hooks receive an
  *        optional modelChoice. A plan or shared client reports in modelDelivery
  *        that it carries the choice. `launchPlans` takes a `start` that makes
- *        the conversation on it first. `services.exec.read` runs a declared
- *        command without a terminal and returns its stdout. The `team.add`
- *        and `team.create` commands take a model and an effort, optional for
- *        a plugin, and `agent.models` lists what an agent offers. Earlier
- *        revisions are incompatible: an external plugin built for one stays
- *        inactive until it is rebuilt.
+ *        the conversation on it first. A usage normalizer can say in `runsOn`
+ *        what a conversation runs on, and its next resume or fork gets that
+ *        as `lastModel`. `services.exec.read` runs a declared command without a
+ *        terminal and returns its stdout. The `team.add` and `team.create`
+ *        commands take a model and an effort, optional for a plugin, and
+ *        `agent.models` lists what an agent offers. Earlier revisions are
+ *        incompatible: an external plugin built for one stays inactive until
+ *        it is rebuilt.
  *   104 — Git reports worktreePathUnresolved and worktreeArchived,
  *        distinguishes blocked replay steps and supports acknowledging an
  *        interrupted interactive rebase after external recovery. Empty picks

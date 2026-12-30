@@ -1,4 +1,4 @@
-import { isJsonRecord, type UsageCall } from "@keepdeck/plugin-api";
+import { isJsonRecord, type ModelChoice, type UsageCall } from "@keepdeck/plugin-api";
 import { onUsageReport } from "../ipc/usage";
 import type { BridgeReport } from "../ipc/bridgeReport";
 import type { UsageLane, UsageLaneContext } from "./usageChannelSource";
@@ -10,6 +10,8 @@ export interface UsageReportRoutes {
   restored(receive: (report: BridgeReport) => void): void;
   book(paneId: string, calls: readonly UsageCall[], sessionId?: string): void;
   link(paneId: string, ids: readonly string[], sessionId?: string): void;
+  /** What a pane's main conversation runs on now. */
+  ran(paneId: string, sessionId: string, choice: ModelChoice): void;
   /** An agent reported at this time, whether or not it used anything. */
   heard(at: number): void;
 }
@@ -30,11 +32,12 @@ export function createUsageReportsLane(
     apply: (paneId, payload, { terminalId }) => {
       const carried = usage.report(paneId, payload);
       // A subagent's reading, marked by the host's tailer, is of its own
-      // context: the role stands in the main conversation's.
+      // context and model: the role stands in the main conversation's.
       const ofSubagent = isJsonRecord(payload) && payload.subagent === true;
       if (!ofSubagent && terminalId !== undefined && carried?.sessionId && carried.usedTokens !== undefined) {
         routes.measured?.(paneId, terminalId, carried.sessionId, carried.usedTokens);
       }
+      if (!ofSubagent && carried?.runsOn) routes.ran(paneId, carried.runsOn.sessionId, carried.runsOn.choice);
       if (carried?.claim) limits.claim(carried.claim);
       if (carried?.reportedAt !== undefined) routes.heard(carried.reportedAt);
       if (carried?.calls?.length) routes.book(paneId, carried.calls, carried.sessionId);

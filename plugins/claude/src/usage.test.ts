@@ -34,6 +34,19 @@ const FULL = {
 const AT = 1_738_400_000_000;
 
 describe("normalizeClaudeStatusline", () => {
+  it("says what the conversation runs on, by claude's own ids", () => {
+    const runsOn = (line: Record<string, unknown>) => normalizeClaudeStatusline(report({ ...FULL, ...line }), AT)?.runsOn;
+    // As 2.1.358 sends them: a model without levels has no `effort`.
+    expect(runsOn({ model: { id: "claude-opus-4-6[1m]", display_name: "Opus 4.6" }, effort: { level: "xhigh" } })).toStrictEqual({
+      sessionId: "abc-123",
+      choice: { id: "claude-opus-4-6[1m]", effort: "xhigh" },
+    });
+    expect(runsOn({})).toStrictEqual({ sessionId: "abc-123", choice: { id: "claude-opus-4-8" } });
+    for (const line of [{ model: { display_name: "Opus" } }, { model: undefined }, { session_id: "" }]) {
+      expect(runsOn(line)).toBeUndefined();
+    }
+  });
+
   it("maps the documented payload to account windows and pane usage", () => {
     const result = normalizeClaudeStatusline(report(FULL), AT);
     expect(result?.account).toEqual({

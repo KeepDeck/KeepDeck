@@ -18,13 +18,15 @@ const call: UsageCall = {
   tokens: { input: 1, cacheRead: 0, cacheWrite: 0, output: 1 },
 };
 
-describe("whose context a report measures", () => {
+describe("whose context and model a report tells of", () => {
   let hear: (report: BridgeReport) => void;
   const measured = vi.fn();
+  const ran = vi.fn();
   const book = vi.fn();
 
   beforeEach(() => {
     measured.mockReset();
+    ran.mockReset();
     book.mockReset();
     vi.mocked(onUsageReport).mockImplementation(async (listener) => {
       hear = listener;
@@ -36,6 +38,7 @@ describe("whose context a report measures", () => {
       account: null,
       pane: { agent: "codex", reportedAt: at, context: { usedPct: 20, usedTokens: 53_000 } },
       calls: [call],
+      runsOn: { sessionId: "s-1", choice: { id: "alpha", effort: "high" } },
     }));
     const attribution = createPaneAttribution({ workspaces: () => [], reports: () => true, swapSources: () => [] });
     vi.spyOn(attribution, "admitsReport").mockReturnValue(true);
@@ -50,7 +53,7 @@ describe("whose context a report measures", () => {
         tailOf: () => undefined,
         companionOf: () => undefined,
       },
-      { measured, book, link: () => {}, heard: () => {}, restored: () => {} },
+      { measured, ran, book, link: () => {}, heard: () => {}, restored: () => {} },
     );
   });
 
@@ -58,8 +61,10 @@ describe("whose context a report measures", () => {
     const payload = { agent: "codex", session: "s-1", catchUp: false };
     hear({ paneId: "pane-1", terminalId: 7, payload: { ...payload, subagent: true } });
     expect(measured).not.toHaveBeenCalled();
+    expect(ran).not.toHaveBeenCalled();
     expect(book).toHaveBeenCalledWith("pane-1", [call], "s-1");
     hear({ paneId: "pane-1", terminalId: 7, payload });
     expect(measured.mock.calls).toEqual([["pane-1", 7, "s-1", 53_000]]);
+    expect(ran.mock.calls).toEqual([["pane-1", "s-1", { id: "alpha", effort: "high" }]]);
   });
 });
