@@ -114,7 +114,30 @@ fn attribute<'a>(tag: &'a Tag, key: &str) -> Option<&'a str> {
 }
 
 fn screen_style(tag: &Tag) -> bool {
-    page::screen_style(attribute(tag, "media"), attribute(tag, "disabled").is_some())
+    use cssparser::{Delimiter, ParseError, Parser, ParserInput};
+
+    let disabled = attribute(tag, "disabled").is_some();
+    let media = attribute(tag, "media").unwrap_or_default().trim();
+    if media.is_empty() {
+        return page::screen_style(disabled, None);
+    }
+    // CSS commas separate independent queries only at the top level.
+    let mut input = ParserInput::new(media);
+    let mut parser = Parser::new(&mut input);
+    while !parser.is_exhausted() {
+        let medium: std::result::Result<_, ParseError<'_, ()>> =
+            parser.parse_until_after(Delimiter::Comma, |query| {
+                let start = query.position();
+                query.expect_ident()?;
+                let kind = query.slice_from(start).trim();
+                query.expect_exhausted()?;
+                Ok(kind)
+            });
+        if medium.is_ok_and(|kind| page::screen_style(disabled, Some(kind))) {
+            return true;
+        }
+    }
+    false
 }
 
 impl Builder<'_> {
