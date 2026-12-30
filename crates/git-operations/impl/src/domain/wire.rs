@@ -14,6 +14,8 @@ mod branch;
 pub use branch::*;
 mod creation;
 pub use creation::*;
+mod history;
+pub use history::*;
 mod comparison;
 mod integration;
 pub use integration::*;

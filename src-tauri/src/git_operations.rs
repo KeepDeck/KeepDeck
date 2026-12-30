@@ -4,6 +4,7 @@
 use crate::window_frame::MAIN;
 use keepdeck_fsm_runtime::At;
 use keepdeck_git_operations::domain::wire::{
+    GitBranchSummary, GitBranchTarget,
     GitSubmodule, GitSubmodulePreview, GitSubmoduleRequest,
     GitResetPlan, GitResetPoint, GitResetRequest,
     GitDiscardPlan, GitDiscardPoint, GitDiscardRequest, GitRecoveryExport,
@@ -607,6 +608,19 @@ pub async fn git_operations_graph<R: Runtime>(
 }
 
 #[tauri::command]
+pub async fn git_operations_branch_summary<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitGraphRequest,
+    target: GitBranchTarget,
+) -> Result<GitBranchSummary, GitFailure> {
+    main_page(&webview)?;
+    git.branch_summary(owner, scope, request, target).await
+}
+
+#[tauri::command]
 pub async fn git_operations_search<R: Runtime>(
     webview: Webview<R>,
     git: tauri::State<'_, GitOperations>,
@@ -992,6 +1006,18 @@ mod tests {
                     "query":{"kind":"author","text":"alice"}
                 });
                 assert_eq!(call("git_operations_search", search.clone()).unwrap(), page);
+                let target = json!({"head":row["oid"],"base":{"kind":"commit","oid":row["oid"]}});
+                assert_eq!(
+                    call("git_operations_branch_summary", json!({
+                        "owner":owner, "scope":opened["scope"],
+                        "request":{"version":page["version"],"attempt":1}, "target":target
+                    })),
+                    Ok(json!({
+                        "scope":opened["scope"], "version":page["version"], "target":target,
+                        "headOnly":0, "baseOnly":0, "shallow":false,
+                        "mergeBase":{"kind":"unique","oid":row["oid"]}
+                    }))
+                );
                 search["query"] = json!({"kind":"clear"});
                 search["request"]["attempt"] = json!(2);
                 assert_eq!(

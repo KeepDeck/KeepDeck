@@ -1,4 +1,7 @@
 use super::{content, Pin};
+mod branch;
+pub(super) use branch::summary;
+use crate::domain::history::Branches;
 use crate::domain::tag_range::Tags;
 use crate::domain::wire::{
     GitFailure, GitGraphPage, GitGraphRow, GitName, GitSearch, GitTagFrom, GitTagRange, GitTagRef,
@@ -25,6 +28,10 @@ pub(super) struct Tips {
     pub(super) version: String,
     starts: Vec<String>,
     tags: Tags,
+    branches: Branches,
+    head: Option<String>,
+    branch: Option<Box<[u8]>>,
+    creation: Option<keepdeck_git::refs::BranchCreation>,
     boundary: Shallow,
 }
 
@@ -42,15 +49,21 @@ pub(super) fn prepare(pin: &Pin, snapshot: &Snapshot) -> Result<(), GitFailure> 
         return Ok(());
     }
     let mut tags = Tags::default();
+    let mut branches = Branches::default();
     for r in snapshot.refs.iter().flatten() {
         if let Some(commit) = &r.commit {
             tags.insert(&r.name, &r.oid, commit);
+            branches.insert(&r.name, commit);
         }
     }
     let tips = Tips {
         version: version.clone(),
         starts: starts(snapshot).map(str::to_owned).collect(),
         tags,
+        branches,
+        head: snapshot.status.oid.clone(),
+        branch: snapshot.status.branch.clone(),
+        creation: snapshot.creation.clone(),
         boundary: snapshot.shallow.ok_or(GitFailure::Changed)?,
     };
     *pin.prepared.lock().unwrap() = Some(Arc::new(tips));

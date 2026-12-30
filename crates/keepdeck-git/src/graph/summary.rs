@@ -1,6 +1,7 @@
 //! Divergence of pinned commits. No graph rows or ref lookups are needed.
 
-use super::{cmd, guard, is_commit_sha, Error};
+use super::{cmd, guard, is_commit_sha, Error, GitError};
+use std::io::{BufWriter, Seek, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -29,6 +30,68 @@ pub(super) fn check_pair(base: &str, head: &str) -> Result<(), Error> {
         return Err(Error::InvalidRecord);
     }
     Ok(())
+}
+
+/// Check the exact object type before walking. Revision walks alone peel
+/// tags and may produce no commits for a tree or blob.
+pub fn contains_commit<'a>(
+    repo: &Path,
+    id: &str,
+    tips: impl Iterator<Item = &'a str> + Clone,
+    cancelled: &AtomicBool,
+) -> Result<bool, Error> {
+    if !is_commit_sha(id) {
+        return Ok(false);
+    }
+    match guard::read_with_cancel(repo, &["cat-file", "-t", id], 16, Some(cancelled)) {
+        Ok(out) if !out.truncated && out.bytes == b"commit\n" => {}
+        Ok(_) | Err(GitError::Command { .. }) => return Ok(false),
+        Err(error) => return Err(error.into()),
+    }
+    if tips.clone().any(|tip| tip == id) {
+        return Ok(true);
+    }
+    all_reachable(repo, std::iter::once(id), tips, Some(cancelled))
+}
+
+pub(crate) fn all_reachable<'a, 'b>(
+    repo: &Path,
+    ids: impl Iterator<Item = &'a str>,
+    tips: impl Iterator<Item = &'b str>,
+    cancelled: Option<&AtomicBool>,
+) -> Result<bool, Error> {
+    let io = |error| Error::Git(GitError::Spawn(error));
+    let mut input = tempfile::tempfile().map_err(io)?;
+    {
+        let mut out = BufWriter::new(&mut input);
+        let mut write = |prefix: &str, oid: &str| {
+            if !is_commit_sha(oid) {
+                return Err(Error::InvalidRecord);
+            }
+            writeln!(out, "{prefix}{oid}").map_err(io)
+        };
+        for id in ids {
+            write("", id)?;
+        }
+        for tip in tips {
+            write("^", tip)?;
+        }
+        out.flush().map_err(io)?;
+    }
+    input.rewind().map_err(io)?;
+    let (command, shown) = guard::command(repo, &["rev-list", "--max-count=1", "--stdin"]);
+    let result = cmd::run_interruptible(
+        command,
+        input.into(),
+        shown,
+        Some(65),
+        Some(cmd::GIT_TIMEOUT),
+        cancelled,
+    )?;
+    if result.truncated {
+        return Err(Error::Limit);
+    }
+    Ok(result.bytes.is_empty())
 }
 
 /// The caller verifies both commit IDs against its checkout snapshot.

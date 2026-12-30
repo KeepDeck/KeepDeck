@@ -9,7 +9,7 @@ use crate::{
     GitError,
 };
 use keepdeck_fs::beneath::{open_dir, stat_beneath};
-use std::io::{BufWriter, ErrorKind, Seek, Write};
+use std::io::ErrorKind;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
@@ -129,31 +129,7 @@ pub(super) fn all_reachable<'a, 'b>(
     ids: impl Iterator<Item = &'a str>,
     tips: impl Iterator<Item = &'b str>,
 ) -> Result<bool, Error> {
-    let mut input = tempfile::tempfile().map_err(|_| Unavailable)?;
-    {
-        let mut out = BufWriter::new(&mut input);
-        for id in ids {
-            writeln!(out, "{id}").map_err(|_| Unavailable)?;
-        }
-        for tip in tips {
-            writeln!(out, "^{tip}").map_err(|_| Unavailable)?;
-        }
-        out.flush().map_err(|_| Unavailable)?;
-    }
-    input.rewind().map_err(|_| Unavailable)?;
-    let (command, shown) = guard::command(root, &["rev-list", "--max-count=1", "--stdin"]);
-    let result = cmd::run_interruptible(
-        command,
-        input.into(),
-        shown,
-        Some(65),
-        Some(cmd::GIT_TIMEOUT),
-        None,
-    )?;
-    if result.truncated {
-        return Err(Unavailable);
-    }
-    Ok(result.bytes.is_empty())
+    crate::graph::all_reachable(root, ids, tips, None).map_err(|_| Unavailable)
 }
 
 fn common_base(root: &Path, head: &str, target: &str) -> Result<String, Error> {

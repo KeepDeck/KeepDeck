@@ -412,6 +412,59 @@ fn replacing_a_commit_cancels_its_diff_but_not_an_independent_file() {
 }
 
 #[test]
+fn summary_replacement_and_late_results_leave_the_search_cursor_alone() {
+    use crate::domain::wire::{GitBranchTarget, GitHistoryBase, GitSearch};
+    let mut state = opened();
+    let target = GitBranchTarget {
+        head: "a".repeat(40),
+        base: GitHistoryBase::Commit { oid: "b".repeat(40) },
+    };
+    let search = |ask, next| {
+        let mut event = read(ask, 1, next);
+        if let Event::Graph { listing, .. } = &mut event {
+            *listing = Listing::Search(GitSearch::Text { text: "hit".into() });
+        }
+        event
+    };
+    let summary = |ask, attempt, next| {
+        let mut event = read(ask, attempt, next);
+        if let Event::Graph { listing, .. } = &mut event {
+            *listing = Listing::Summary(target.clone());
+        }
+        event
+    };
+    step(&mut state, search(2, None));
+    assert!(matches!(step(&mut state, summary(3, 1, None)).as_slice(),
+        [Effect::ReadPage { listing: Listing::Summary(_), .. }]));
+    assert_eq!(step(&mut state, summary(4, 2, Some("next"))), [stale(4)]);
+    let newer = step(&mut state, summary(5, 2, None));
+    assert!(matches!(newer.as_slice(), [
+        Effect::StopWalk(Stream::Summary),
+        Effect::Answer(3, Err(GitFailure::Stale)),
+        Effect::ReadPage { ask: 5, .. }
+    ]));
+    let late = Event::Page {
+        stream: Stream::Summary, ask: 3, key: "1".into(), attempt: 1,
+        roots: roots(1), result: Err(GitFailure::Changed),
+    };
+    assert!(step(&mut state, late).is_empty());
+    let mut result = page(2, 1, "matches");
+    if let Event::Page { stream, .. } = &mut result {
+        *stream = Stream::Search;
+    }
+    step(&mut state, result);
+    assert!(matches!(
+        step(&mut state, search(6, Some("matches"))).as_slice(),
+        [Effect::ReadPage { open: false, .. }]
+    ));
+    let stop = step(&mut state, Event::Revoke(None));
+    for (stream, ask) in [(Stream::Search, 6), (Stream::Summary, 5)] {
+        assert!(stop.contains(&Effect::StopWalk(stream)));
+        assert!(stop.contains(&Effect::Answer(ask, Err(GitFailure::Revoked))));
+    }
+}
+
+#[test]
 fn replacing_or_clearing_search_leaves_the_history_continuation_intact() {
     use crate::domain::wire::GitSearch;
     let mut state = opened();

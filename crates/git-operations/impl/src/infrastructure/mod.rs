@@ -30,6 +30,7 @@ mod worktree;
 pub use worktree::failure as worktree_failure;
 
 use crate::domain::wire::{
+    GitBranchSummary, GitBranchTarget,
     GitCommitPage, GitCommitRange, GitCommitRequest, GitCommitRequirements, GitComparison,
     GitExtent, GitFailure, GitFile, GitFileRequest, GitGraphPage, GitGraphRequest, GitHead,
     GitLocalRequest, GitName, GitNotice, GitRangeChoice, GitRangeExport, GitScope, GitSearch,
@@ -170,6 +171,7 @@ impl GitOperations {
             preload: None,
             walk: None,
             search: None,
+            summary: None,
             tree: None,
             local: None,
             comparison: None,
@@ -306,6 +308,19 @@ impl GitOperations {
     ) -> Result<GitGraphPage, GitFailure> {
         match self.page(owner, key, request, Listing::History).await? {
             Observed::Page(page) => Ok(page),
+            _ => Err(GitFailure::Unavailable),
+        }
+    }
+
+    pub async fn branch_summary(
+        &self,
+        owner: String,
+        key: String,
+        request: GitGraphRequest,
+        target: GitBranchTarget,
+    ) -> Result<GitBranchSummary, GitFailure> {
+        match self.page(owner, key, request, Listing::Summary(target)).await? {
+            Observed::Summary(summary) => Ok(summary),
             _ => Err(GitFailure::Unavailable),
         }
     }
@@ -486,6 +501,7 @@ impl GitOperations {
 
 enum Reader {
     History(Arc<graph::Shared>, Option<GitSearch>),
+    Summary(GitBranchTarget, Arc<AtomicBool>),
     Tree(tree::Reader, GitTreeDirectory),
     Changes(Arc<revision::Table>, ChangeSource, Arc<AtomicBool>),
 }
@@ -495,6 +511,9 @@ impl Reader {
         match self {
             Self::History(shared, query) => {
                 graph::read(pin, tips, &shared, scope, query).map(Observed::Page)
+            }
+            Self::Summary(target, cancelled) => {
+                graph::summary(pin, tips, scope, target, &cancelled).map(Observed::Summary)
             }
             Self::Changes(table, range, cancelled) => table
                 .page(pin, scope, tips.version.clone(), range, &cancelled)
@@ -546,6 +565,7 @@ struct Handler {
     preload: Option<graph::Walk>,
     walk: Option<graph::Walk>,
     search: Option<graph::Walk>,
+    summary: Option<comparison::Pending>,
     tree: Option<tree::Walk>,
     local: Option<Arc<comparison::Local>>,
     comparison: Option<comparison::Pending>,
@@ -789,6 +809,7 @@ impl Effects<Effect, Event> for Handler {
             }
             Effect::StopWalk(Stream::History) => self.walk = None,
             Effect::StopWalk(Stream::Search) => self.search = None,
+            Effect::StopWalk(Stream::Summary) => self.summary = None,
             Effect::StopWalk(Stream::Tree) => self.tree = None,
             Effect::StopWalk(Stream::Changes) => self.changes = None,
             Effect::ReadPage {
@@ -799,6 +820,10 @@ impl Effects<Effect, Event> for Handler {
                 listing,
             } => {
                 let (stream, reader) = match listing {
+                    Listing::Summary(target) => {
+                        let pending = self.summary.insert(comparison::Pending::default());
+                        (Stream::Summary, Some(Reader::Summary(target, pending.0.clone())))
+                    }
                     Listing::History | Listing::Search(_) => {
                         let (stream, walk, query) = if let Listing::Search(query) = listing {
                             (Stream::Search, &mut self.search, Some(query))
@@ -888,6 +913,8 @@ impl Effects<Effect, Event> for Handler {
                     self.publishing = None;
                     self.preload = None;
                     self.walk = None;
+                    self.search = None;
+                    self.summary = None;
                     self.tree = None;
                     self.tips = None;
                     self.comparison = None;

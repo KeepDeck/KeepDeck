@@ -67,15 +67,46 @@ impl Listing {
     // destination against the verified local branch before using the pin.
     #[cfg(unix)]
     pub(crate) fn creation(&self, current: &Reference) -> Option<BranchCreation> {
+        self.creation_for(&current.name, &current.oid)
+    }
+
+    fn creation_for(&self, branch: &[u8], head: &str) -> Option<BranchCreation> {
         let (name, oid) = self.managed.as_ref()?;
         let pinned = self.pinned.as_ref()?;
-        if *name != current.name || *oid != current.oid || pinned.len() != oid.len() {
+        if name != branch || oid != head || pinned.len() != oid.len() {
             return None;
         }
         Some(BranchCreation {
             oid: pinned.clone(),
             branch: self.base.clone(),
         })
+    }
+}
+
+impl BranchCreation {
+    /// Recheck only the worktree-private records, including the managed
+    /// branch identity even when a sibling branch has the same tip.
+    pub fn matches(
+        &self,
+        repo: &Path,
+        branch: &[u8],
+        head: &str,
+        cancelled: &AtomicBool,
+    ) -> Result<bool, GitError> {
+        let out = guard::read_with_cancel(
+            repo,
+            &[
+                "for-each-ref",
+                "--format=%(refname)%00%(objectname)%00%(symref)%00%(upstream)",
+                MANAGED_BRANCH_REF,
+                BASE_AT_CREATION_REF,
+                BASE_REF,
+            ],
+            MAX_BYTES,
+            Some(cancelled),
+        )?;
+        let name = [b"refs/heads/".as_slice(), branch].concat();
+        Ok(!out.truncated && parse(&out.bytes)?.creation_for(&name, head).as_ref() == Some(self))
     }
 }
 
@@ -304,7 +335,7 @@ pub fn matches<'a>(
         .collect::<Vec<_>>();
     let mut expected = Vec::new();
     for (name, oid) in refs {
-        if !name.starts_with(b"refs/") || !is_commit_sha(oid) {
+        if (name != b"HEAD" && !name.starts_with(b"refs/")) || !is_commit_sha(oid) {
             return Ok(false);
         }
         args.push(OsStr::from_bytes(name));

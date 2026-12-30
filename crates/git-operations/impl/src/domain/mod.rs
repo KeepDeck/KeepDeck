@@ -7,6 +7,7 @@ pub(crate) mod comparison;
 pub(crate) use integration::{Approval, Preview};
 mod conflict;
 mod graph;
+pub(crate) mod history;
 pub(crate) mod index;
 mod integration;
 pub(crate) mod journal;
@@ -199,6 +200,7 @@ pub(crate) enum Observed {
     Worktrees(Vec<wire::GitWorktree>),
     CommitResult(wire::GitCommitResult),
     Page(GitGraphPage),
+    Summary(wire::GitBranchSummary),
     Tree(GitTreePage),
     Changes(wire::GitCommitPage),
     Patch(Vec<u8>),

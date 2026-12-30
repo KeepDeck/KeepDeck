@@ -1,7 +1,8 @@
 //! History, search, changes and directory navigation share a graph version, but each has
 //! its own ordering, continuation and lifetime. IO stays in the handler.
 use super::wire::{
-    GitCommitRange, GitCommitRequest, GitFileRequest, GitGraphPage, GitSearch, GitTreeDirectory,
+    GitBranchTarget, GitCommitRange, GitCommitRequest, GitFileRequest, GitGraphPage, GitSearch,
+    GitTreeDirectory,
 };
 use super::{Effect, Event, GitFailure, GitGraphRequest, Observed, Owed, Reply};
 use std::time::Duration;
@@ -10,6 +11,7 @@ use std::time::Duration;
 pub(crate) enum Listing {
     History,
     Search(GitSearch),
+    Summary(GitBranchTarget),
     Tree(GitTreeDirectory),
     Changes(ChangeSource),
 }
@@ -24,6 +26,7 @@ pub(crate) enum ChangeSource {
 pub(crate) enum Stream {
     History,
     Search,
+    Summary,
     Tree,
     Changes,
 }
@@ -42,6 +45,7 @@ pub(super) struct Graph {
     warming: bool,
     history: Walk,
     search: Walk,
+    summary: Walk,
     query: Option<GitSearch>,
     tree: Walk,
     changes: Walk,
@@ -160,6 +164,7 @@ impl Graph {
         match stream {
             Stream::History => &mut self.history,
             Stream::Search => &mut self.search,
+            Stream::Summary => &mut self.summary,
             Stream::Tree => &mut self.tree,
             Stream::Changes => &mut self.changes,
         }
@@ -168,6 +173,7 @@ impl Graph {
     pub(super) fn stop(&mut self, reason: GitFailure, effects: &mut Vec<Effect>) {
         self.history.stop(Stream::History, reason, effects);
         self.search.stop(Stream::Search, reason, effects);
+        self.summary.stop(Stream::Summary, reason, effects);
         self.query = None;
         self.tree.stop(Stream::Tree, reason, effects);
         self.changes.stop(Stream::Changes, reason, effects);
@@ -197,6 +203,7 @@ impl Graph {
         let stream = match &listing {
             Listing::Tree(_) => Stream::Tree,
             Listing::History => Stream::History,
+            Listing::Summary(_) => Stream::Summary,
             Listing::Search(query) => {
                 if request.next.is_some() && self.query.as_ref() != Some(query) {
                     effects.push(Effect::Answer(ask, Err(GitFailure::Stale)));

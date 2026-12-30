@@ -16,9 +16,9 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
-pub use summary::{branch_summary, BranchSummary, MergeBase};
 #[cfg(unix)]
-pub(crate) use summary::{counts, merge_base};
+pub(crate) use summary::{all_reachable, counts, merge_base};
+pub use summary::{branch_summary, contains_commit, BranchSummary, MergeBase};
 
 pub const MAX_ROWS: usize = 256;
 const PAGE_BYTES: usize = 512 * 1024;

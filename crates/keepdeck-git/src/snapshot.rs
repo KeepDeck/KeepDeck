@@ -57,6 +57,10 @@ use SnapshotError::{Changed, Unavailable};
 pub struct Shallow(Option<Stat>);
 
 impl Shallow {
+    pub fn is_shallow(&self) -> bool {
+        self.0.is_some()
+    }
+
     fn read(checkout: &Checkout) -> Result<Self, SnapshotError> {
         let common = open_dir(&checkout.layout().common).map_err(|_| Unavailable)?;
         match stat_beneath(&common, Path::new("shallow")) {
