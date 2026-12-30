@@ -34,7 +34,9 @@ function fixture(state: GitSnapshot) {
   const root = createRoot(host);
   act(() => root.render(<Panel />));
   const button = (text: string) => present([...host.querySelectorAll("button")].find(b => b.textContent === text), text);
-  return { host, start, plan: git.planIntegration, button, close() { act(() => root.unmount()); host.remove(); } };
+  return { host, start, plan: git.planIntegration, button,
+    update(next: GitSnapshot) { state = next; act(() => root.render(<Panel />)); },
+    close() { act(() => root.unmount()); host.remove(); } };
 }
 
 it("requires a fresh review after reordering and dropping a commit", async () => {
@@ -107,6 +109,34 @@ it("shows a clean detached edit and rechecks the replacement message before cont
     expect(plan).toHaveBeenLastCalledWith("scope", "version", "rebase", base, null,
       { kind: "resume", id: "paused", abort: false, message: "Revised" });
     expect(button("Continue rebase").getAttribute("data-git-plan")).toBe("new");
+  } finally { close(); }
+});
+
+it("keeps a continuation draft but retires the approval when only abort eligibility changes", async () => {
+  const paused = (canAbort: boolean, group = 1): GitSnapshot => ({ ...snapshot, head: { kind: "detached", oid: base },
+    repository: { refs: [], graphVersion: "g", upstream: null, ahead: null, behind: null, resolved: [],
+      operation: { kind: "rewrite", status: { kind: "paused", branch: "topic", target: base, oid: a, id: "paused",
+        group, total: 2, message: "One", conflict: false, blocked: false, canContinue: true, canAbort } } } });
+  const { host, button, plan, close, update } = fixture(paused(true));
+  try {
+    const resume = { id: "paused", group: 1, abort: false, stamp: "verified" };
+    plan.mockResolvedValue({ ok: true, value: { ...common, token: "check", rewrite: { steps, groups, resume } } });
+    await act(async () => button("Review continuation").click());
+    const field = present(host.querySelector("textarea"), "message");
+    const set = present(Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set, "value setter");
+    act(() => { set.call(field, "Handwritten"); field.dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(async () => button("Review plan").click());
+    expect(button("Continue rebase").getAttribute("data-git-plan")).toBe("check");
+    update(paused(false));
+    expect(button("Review abort").disabled).toBe(true);
+    expect(host.querySelector("[data-git-plan]")).toBeNull();
+    expect(host.querySelector("textarea")?.value).toBe("Handwritten");
+    expect(plan).toHaveBeenCalledTimes(2);
+    await act(async () => button("Review continuation").click());
+    expect(plan).toHaveBeenLastCalledWith("scope", "version", "rebase", base, null,
+      { kind: "resume", id: "paused", abort: false, message: "Handwritten" });
+    update(paused(true, 2));
+    expect(host.querySelector("textarea, [data-git-plan]")).toBeNull();
   } finally { close(); }
 });
 

@@ -18,8 +18,17 @@ export function useIntegration(git: Pick<GitOperations, "planIntegration">, snap
   const [preview, setPreview] = useState<Preview>();
   const graph = snapshot?.repository?.graphVersion;
   const operation = snapshot?.repository?.operation;
-  const rewrite = operation?.kind === "rewrite" ? JSON.stringify(operation.status) : undefined;
+  const status = operation?.kind === "rewrite" ? operation.status : undefined;
+  const paused = status?.kind === "paused" ? status : undefined;
+  const rewrite = JSON.stringify(paused ? { ...paused, canAbort: undefined } : status);
   useLayoutEffect(() => setPreview(undefined), [interactive, place, snapshot?.scope, snapshot?.version, graph, rewrite]);
+  // Restore eligibility can change while the same group is paused. Retire
+  // the confirmation and any pending reply, but keep the message editable.
+  useLayoutEffect(() => setPreview(current => {
+    const draft = current?.target.rewrite;
+    return current?.original && draft?.kind === "resume" && !draft.abort && draft.message !== null
+      ? { target: current.target, original: current.original, pending: false } : undefined;
+  }), [paused?.canAbort]);
   return {
     preview,
     close: () => setPreview(undefined),
@@ -34,6 +43,12 @@ export function useIntegration(git: Pick<GitOperations, "planIntegration">, snap
       if (target.parents && target.parents.length > 1 && !target.mainline) {
         setPreview({ target, pending: false });
         return;
+      }
+      const draft = preview?.target.rewrite;
+      if (target.rewrite?.kind === "resume" && !target.rewrite.abort && target.rewrite.message === null &&
+          draft?.kind === "resume" && !draft.abort && draft.id === target.rewrite.id && draft.message !== null &&
+          preview && preview.target.oid === target.oid) {
+        target = preview.target;
       }
       const sameDraft = target === preview?.target;
       const request: Preview = { target, pending: true, original: sameDraft ? preview?.original : undefined };
