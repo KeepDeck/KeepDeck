@@ -4,6 +4,10 @@ import { targetOf, type Session } from "./session";
 
 export interface HistoryState {
   rows: GraphRows;
+  rowsVersion?: string;
+  replacing?: boolean;
+  /** Paint only. No commit from a previous graph may be used for reads. */
+  selectedOid?: string;
   preview?: readonly GitGraphRow[];
   loading: boolean;
   more: boolean;
@@ -43,7 +47,12 @@ interface Walk {
   pages: number;
   restartAfter: number;
   replaying?: boolean;
+  anchor?: { top: number; oid?: string };
 }
+
+// A changed graph has no reusable cursors or known extent. Look at most
+// one resident window ahead, even when the previous walk was much deeper.
+const replacementPages = 16;
 
 const empty: HistoryState = { rows: noCommits, loading: false, more: false, selected: null };
 
@@ -91,11 +100,16 @@ export function createHistory(git: GitOperations, session: Session, pages: First
   function read(walk: Walk, preview?: GitGraphRow[]): void {
     const { scope, version } = walk;
     const next = walk.cursor.next();
-    if (preview) {
+    if (walk.anchor) {
+      if (!state.replacing) publish({
+        ...empty, rows: state.rows, rowsVersion: state.rowsVersion,
+        loading: true, replacing: true, selectedOid: state.selected?.oid,
+      });
+    } else if (preview) {
       const rows = createGraphWalk(true).append({ scope, version, rows: preview, next: null });
       if (!rows || typeof rows === "string") return read(walk);
       publish({
-        rows, selected: restored(preview, null),
+        rows, rowsVersion: version, selected: restored(preview, null),
         preview, loading: true, more: false,
       });
     } else if (!walk.pages || !state.loading) {
@@ -118,32 +132,51 @@ export function createHistory(git: GitOperations, session: Session, pages: First
     if (!result.ok) {
       pages.delete(key);
       if (result.error === "changed" || result.error === "revoked") return session.invalidate(scope, result.error);
-      if (result.error === "stale" && !walk.replaying && walk.pages > walk.restartAfter) {
+      if (result.error === "stale" && !walk.anchor && !walk.replaying && walk.pages > walk.restartAfter) {
         if (preview) publish({ ...withoutRows(), loading: true });
         if (active === walk) refresh(walk);
         return;
       }
-      publish({ ...(preview ? withoutRows() : state), loading: false, failure: result.error });
+      publish({ ...(preview || walk.anchor ? withoutRows() : state), loading: false, failure: result.error });
       return;
     }
     const page = result.value;
+    if (page.scope !== walk.scope || page.version !== walk.version) {
+      pages.delete(key);
+      publish({ ...withoutRows(), failure: "stale" });
+      return;
+    }
     const rows = walk.cursor.append(page);
     if (typeof rows === "string") {
-      publish({ ...state, loading: false, more: false, failure: rows });
+      publish({ ...(walk.anchor ? withoutRows() : state), loading: false, more: false, failure: rows });
       return;
     }
     if (!walk.pages) remember(pages, key, walk, page.rows);
     walk.pages++;
     if (!rows) return read(walk);
+    if (walk.anchor) {
+      const { top, oid } = walk.anchor;
+      const index = Math.floor(top / commitHeight);
+      const found = oid ? rows.locate(oid) : undefined;
+      if (top > 0 && page.rows.length && walk.pages < replacementPages &&
+          rows.end < (found ?? index) + 128 && walk.cursor.advance()) {
+        return read(walk);
+      }
+      const at = Math.max(rows.first, Math.min(found ?? index, rows.end - 1));
+      position = top && rows.length ? {
+        target: walk.target, version: walk.version, length: rows.length, top: at * commitHeight + top % commitHeight,
+      } : undefined;
+      walk.anchor = undefined;
+    }
     // A resumed window may contain the selected commit on an earlier page.
-    const oid = walk.replaying && selections.get(walk.target);
+    const oid = (walk.replaying || state.replacing) && selections.get(walk.target);
     const index = oid ? rows.locate(oid) : undefined;
     walk.replaying = false;
     // Rebind a preview selection by oid, but keep independent search hits.
     const selected = state.selected && preview?.includes(state.selected)
       ? restored(page.rows, null) ?? (explicitSelection ? state.selected : null)
       : restored(page.rows) ?? (index === undefined ? null : rows.at(index) ?? null);
-    publish({ rows, selected, loading: false, more: walk.cursor.more() });
+    publish({ rows, rowsVersion: walk.version, selected, loading: false, more: walk.cursor.more() });
   }
 
   function sync() {
@@ -174,13 +207,17 @@ export function createHistory(git: GitOperations, session: Session, pages: First
     const sameGraph = active?.scope === scope.scope && active.version === version && active.target === target;
     if (!refreshing && sameGraph) return;
     if (!sameGraph) explicitSelection = false;
+    const top = position?.top ?? 0;
+    const anchor = active?.scope === scope.scope && active.target === target && active.version !== version && state.rows.length
+      ? active.anchor ?? { top, oid: top ? state.rows.at(Math.floor(top / commitHeight))?.oid : undefined }
+      : undefined;
     if (position && (position.target !== target || position.version !== version)) position = undefined;
     const preview = !position && !active && first?.target === target && first.version === version ? first.rows : undefined;
     if (!preview) pages.delete(key);
     // Scrolling can immediately request the same pages after a restart.
     // Only recover automatically again once we get past the failed page.
     active = {
-      target, scope: scope.scope, version, cursor: createGraphWalk(true, position),
+      target, scope: scope.scope, version, cursor: createGraphWalk(true, position), anchor,
       pages: 0, restartAfter: refreshing?.pages ?? -1, replaying: !!position,
     };
     refreshing = undefined;
@@ -189,10 +226,13 @@ export function createHistory(git: GitOperations, session: Session, pages: First
 
   function select(row: GitGraphRow | null, revealIndex?: number) {
     if (!active) return;
+    if (row && state.replacing && state.rows.line(row)) return;
     explicitSelection = !!row;
     if (row) selections.set(active.target, row.oid);
     else selections.delete(active.target);
-    if (state.selected !== row || state.revealIndex !== revealIndex) publish({ ...state, selected: row, revealIndex });
+    if (state.selected !== row || state.revealIndex !== revealIndex || state.selectedOid) {
+      publish({ ...state, selected: row, selectedOid: undefined, revealIndex });
+    }
   }
 
   const unsubscribe = session.subscribe(sync);
@@ -219,7 +259,7 @@ export function createHistory(git: GitOperations, session: Session, pages: First
     place: () => active && position?.top,
     scrolled(top: number) {
       const index = Math.floor(top / commitHeight);
-      if (!active || !(index >= 0 && index < state.rows.length)) return;
+      if (!active || state.replacing || !(index >= 0 && index < state.rows.length)) return;
       position = { target: active.target, version: active.version, top, length: state.rows.length };
       if (state.revealIndex !== undefined) publish({ ...state, revealIndex: undefined });
       if (!state.failure && !state.preview && !refreshing && active.cursor.seek(index, state.loading)) read(active);

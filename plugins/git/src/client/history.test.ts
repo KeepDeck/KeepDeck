@@ -3,6 +3,7 @@ import type {
   GitGraphPage, GitGraphRow, GitHead, GitOperations, GitResult, GitSnapshot, VisibleView,
 } from "@keepdeck/plugin-api";
 import { createHistory, type FirstPages, type History } from "./history";
+import { commitHeight } from "./graphWalk";
 import { createSession, targetOf } from "./session";
 
 const panel: VisibleView = {
@@ -294,6 +295,57 @@ it("drops a late page on team switch and restores the original selection only on
   history.more();
   await until(history, (s) => !s.loading);
   expect(history.getSnapshot().selected).toEqual(row("first"));
+});
+
+it("keeps the previous graph inert until the newest version restores the reading anchor and selection", async () => {
+  const { git, session, history } = fixture();
+  git.graph.mockResolvedValueOnce(page(["first", "anchor", "chosen"], "old"));
+  await until(history, s => s.more);
+  const previous = history.getSnapshot().rows;
+  history.scrolled(commitHeight + 7);
+  history.select(row("chosen"));
+  let late!: (value: GitResult<GitGraphPage>) => void;
+  let fresh!: (value: GitResult<GitGraphPage>) => void;
+  git.graph.mockReturnValueOnce(new Promise(resolve => { late = resolve; }))
+    .mockReturnValueOnce(new Promise(resolve => { fresh = resolve; }));
+  const lengths: number[] = [];
+  const off = history.subscribe(() => lengths.push(history.getSnapshot().rows.length));
+  for (const version of ["g2", "g3"]) {
+    git.snapshot.mockResolvedValueOnce(ok(snapshot("root", version)));
+    session.refresh();
+    await until(session, s => s.snapshot?.repository?.graphVersion === version);
+    expect(history.getSnapshot()).toMatchObject({ rowsVersion: "g1", selected: null, selectedOid: "chosen", replacing: true });
+    expect(history.getSnapshot().rows).toBe(previous);
+    history.more();
+    history.scrolled(0);
+    history.select(previous.at(0) ?? null);
+    expect(history.getSnapshot().selected).toBeNull();
+  }
+  git.graph.mockResolvedValueOnce(page(["anchor", "chosen"], null, "root", "g3"));
+  fresh(page(["new", "first"], "fresh", "root", "g3"));
+  await until(history, s => !s.loading);
+  late({ ok: false, error: "revoked" });
+  await Promise.all(git.graph.mock.results.map(result => result.value));
+  off();
+  expect(lengths).not.toContain(0);
+  expect(history.getSnapshot()).toMatchObject({ rowsVersion: "g3", selected: row("chosen") });
+  expect(history.place()).toBe(2 * commitHeight + 7);
+  expect(git.graph.mock.calls).toEqual([["root", "g1"], ["root", "g2"], ["root", "g3"], ["root", "g3", "fresh"]]);
+  history.scrolled(0);
+  git.snapshot.mockResolvedValueOnce(ok(snapshot("root", "g4")));
+  git.graph.mockResolvedValueOnce(page(["latest"], null, "root", "g4"));
+  session.refresh();
+  await until(history, s => s.rowsVersion === "g4");
+  expect(history.place() ?? 0).toBe(0);
+  expect(history.getSnapshot().selected).toBeNull();
+  git.snapshot.mockResolvedValueOnce(ok(snapshot("root", "g5")));
+  git.graph.mockResolvedValueOnce({ ok: false, error: "unavailable" });
+  session.refresh();
+  await until(history, s => !!s.failure);
+  expect(history.getSnapshot().replacing).toBeFalsy();
+  expect(loaded(history)).toEqual([]);
+  history.dispose();
+  session.dispose();
 });
 
 it("selects search hits outside the loaded graph and clears them without changing pagination", async () => {
