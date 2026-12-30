@@ -956,25 +956,25 @@ it("orders all tag aliases before virtualization and keeps the filter and headin
   expect(heading.textContent).toContain("122");
   expect(shown().length).toBeLessThan(122);
   expect(shown().slice(0, 3)).toEqual(["release/b", "release/c", "v117"]);
-  const input = filter("release/");
+  await act(async () => { filter("release/"); });
   expect(shown()).toEqual(["release/b", "release/c", "release/z", "release/a"]);
-  act(() => trigger.click());
+  await act(async () => trigger.click());
   expect(options().map(button => button.textContent)).toEqual(["Newest first", "Oldest first", "Name A–Z", "Name Z–A"]);
   expect(options()[0].getAttribute("aria-selected")).toBe("true");
   key(options()[0], "ArrowDown");
   expect(document.activeElement).toBe(options()[1]);
-  act(() => options()[1].click());
+  await act(async () => options()[1].click());
   expect(document.activeElement).toBe(trigger);
   expect(shown()).toEqual(["release/z", "release/b", "release/c", "release/a"]);
   for (const index of [2, 3]) {
-    act(() => trigger.click());
+    await act(async () => trigger.click());
     expect(options()[index - 1].getAttribute("aria-selected")).toBe("true");
-    act(() => options()[index].click());
+    await act(async () => options()[index].click());
     const names = ["release/a", "release/b", "release/c", "release/z"];
     expect(shown()).toEqual(index === 2 ? names : names.reverse());
   }
   expect(heading.getAttribute("aria-expanded")).toBe("true");
-  expect(input.value).toBe("release/");
+  expect(host.querySelector<HTMLInputElement>(".kdg-nav-filter input")?.value).toBe("release/");
   expect(git.search).not.toHaveBeenCalled();
 });
 
