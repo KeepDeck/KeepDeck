@@ -3412,6 +3412,7 @@ version = "0.1.0"
 dependencies = [
  "keepdeck-fsm",
  "keepdeck-fsm-runtime",
+ "keepdeck-lifecycle-api",
  "keepdeck-purity",
  "serde",
  "tokio",

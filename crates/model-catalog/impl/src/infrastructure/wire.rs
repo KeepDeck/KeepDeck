@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::domain::catalog::{Catalog, Effort, Row};
+use crate::domain::catalog::{Catalog, Effort, Gap, Row};
 use crate::domain::lists::{Age, Answer, Place, Want, WorkspaceRef};
 
 /// Read the agent's models at this place, and answer by this attempt.
@@ -42,6 +42,8 @@ pub enum WantForm {
     Held,
     /// One read from now on, or being read now.
     Fresh,
+    /// The list that is held, if it has the choice; else as `Fresh`.
+    Settled,
 }
 
 /// A read's list, and the CLI's version it was read with; null where that is
@@ -60,9 +62,20 @@ pub struct ReadForm {
 pub enum AnswerForm {
     /// No plugin offers a list for this agent.
     NotOffered,
-    Ready { catalog: CatalogForm, age: AgeForm },
+    /// `gap` is what the list lacks of the choice asked with.
+    Ready { catalog: CatalogForm, age: AgeForm, gap: Option<GapForm> },
     /// No list is held, and the read failed.
     Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "model-catalog/", rename = "ModelsGap")]
+pub enum GapForm {
+    /// It has no such model.
+    Model,
+    /// It has the model, which has no such level.
+    Effort,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, TS)]
@@ -130,6 +143,7 @@ impl From<WantForm> for Want {
         match want {
             WantForm::Held => Want::Held,
             WantForm::Fresh => Want::Fresh,
+            WantForm::Settled => Want::Settled,
         }
     }
 }
@@ -145,13 +159,17 @@ impl From<Answer> for AnswerForm {
         match answer {
             Answer::NotOffered => AnswerForm::NotOffered,
             Answer::Failed => AnswerForm::Failed,
-            Answer::Ready { catalog, age } => {
+            Answer::Ready { catalog, age, gap } => {
                 let age = match age {
                     Age::Fresh => AgeForm::Fresh,
                     Age::Refreshing => AgeForm::Refreshing,
                     Age::Stale => AgeForm::Stale,
                 };
-                AnswerForm::Ready { catalog: Catalog::clone(&catalog).into(), age }
+                let gap = gap.map(|gap| match gap {
+                    Gap::Model => GapForm::Model,
+                    Gap::Effort => GapForm::Effort,
+                });
+                AnswerForm::Ready { catalog: Catalog::clone(&catalog).into(), age, gap }
             }
         }
     }

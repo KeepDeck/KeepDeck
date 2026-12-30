@@ -7,6 +7,7 @@ use std::sync::Arc;
 use keepdeck_model_catalog::infrastructure::doors::ModelCatalogs;
 use keepdeck_model_catalog::infrastructure::page::Page;
 use keepdeck_model_catalog::infrastructure::wire::{AnswerForm, PlaceForm, ReadAsk, ReadForm, WantForm};
+use keepdeck_lifecycle_api::ModelChoice;
 use tauri::ipc::Channel;
 use tauri::State;
 
@@ -40,14 +41,15 @@ pub fn model_catalog_read_ended(lists: State<ModelCatalogs>, attempt: u64, read:
     lists.read_ended(attempt, read);
 }
 
-/// The agent's models at this place; `version` is its CLI's, where the page
-/// knows it.
+/// The agent's models at this place, and what they lack of `choice`;
+/// `version` is its CLI's, where the page knows it.
 #[tauri::command]
 pub async fn model_catalog_ask(
     lists: State<'_, ModelCatalogs>,
     place: PlaceForm,
     want: WantForm,
+    choice: Option<ModelChoice>,
     version: Option<String>,
 ) -> Result<AnswerForm, ()> {
-    Ok(lists.ask(place, want, version).await)
+    Ok(lists.ask(place, want, choice, version).await)
 }

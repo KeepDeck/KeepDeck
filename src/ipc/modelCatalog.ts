@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { ModelCatalog } from "@keepdeck/plugin-api";
+import type { ModelChoice } from "./generated/lifecycle/ModelChoice";
 import type { ModelsAnswer } from "./generated/model-catalog/ModelsAnswer";
 import type { ModelsPlace } from "./generated/model-catalog/ModelsPlace";
 import type { ModelsReadAsk } from "./generated/model-catalog/ModelsReadAsk";
@@ -29,7 +30,13 @@ export async function modelCatalogReadEnded(
   await invoke("model_catalog_read_ended", { attempt, read });
 }
 
-/** The agent's models at `place`; `version` is its CLI's, where it is known. */
-export function modelCatalogAsk(place: ModelsPlace, want: ModelsWant, version: string | null): Promise<ModelsAnswer> {
-  return invoke<ModelsAnswer>("model_catalog_ask", { place, want, version });
+/** The agent's models at `place`, and what they lack of `choice`; `version` is
+ * its CLI's, where it is known. */
+export function modelCatalogAsk(
+  place: ModelsPlace,
+  want: ModelsWant,
+  choice: ModelChoice | null,
+  version: string | null,
+): Promise<ModelsAnswer> {
+  return invoke<ModelsAnswer>("model_catalog_ask", { place, want, choice, version });
 }

@@ -21,7 +21,12 @@ fn catalog(id: &str) -> Catalog {
 }
 
 fn ready(id: &str, age: Age) -> Answer {
-    Answer::Ready { catalog: Arc::new(catalog(id)), age }
+    Answer::Ready { catalog: Arc::new(catalog(id)), age, gap: None }
+}
+
+/// The list without the model it was asked for.
+fn lacking(id: &str, age: Age) -> Answer {
+    Answer::Ready { catalog: Arc::new(catalog(id)), age, gap: Some(Gap::Model) }
 }
 
 struct Run {
@@ -61,10 +66,20 @@ impl Run {
     }
 
     fn ask_of(&mut self, place: Place, want: Want, version: Option<&str>) -> Option<Answer> {
+        self.ask_for(None, place, want, version)
+    }
+
+    /// `alpha` asked whether it has the model named.
+    fn settle(&mut self, id: &str) -> Option<Answer> {
+        self.ask_for(Some(id), alpha(), Want::Settled, Some("1"))
+    }
+
+    fn ask_for(&mut self, id: Option<&str>, place: Place, want: Want, version: Option<&str>) -> Option<Answer> {
+        let choice = id.map(|id| ModelChoice { id: id.into(), effort: None });
         self.asks += 1;
         let ask = AskId(self.asks);
         let version = version.map(String::from);
-        let mut answers = self.send(Event::Asked { ask, place, want, version, now: self.now });
+        let mut answers = self.send(Event::Asked { ask, place, want, choice, version, now: self.now });
         assert!(answers.iter().all(|(of, _)| *of == ask.0) && answers.len() <= 1, "{answers:?}");
         answers.pop().map(|(_, answer)| answer)
     }
@@ -180,6 +195,39 @@ fn whoever_wants_a_fresh_list_waits_for_a_read_though_one_is_held() {
     assert_eq!(run.ask(alpha(), Want::Fresh), None);
     assert_eq!(run.attempt(), out, "it joins the read that is out");
     assert_eq!(run.read("two"), [2, 4].map(|ask| (ask, ready("two", Age::Fresh))));
+}
+
+#[test]
+fn a_choice_the_held_list_has_is_settled_at_once_though_the_list_is_due() {
+    let mut run = Run::with_list();
+    assert_eq!(run.settle("one"), Some(ready("one", Age::Fresh)));
+    assert_eq!(run.out(), []);
+    run.now += 5 * MIN + 1;
+    assert_eq!(run.settle("one"), Some(ready("one", Age::Refreshing)));
+    run.fail();
+    assert_eq!(run.settle("one"), Some(ready("one", Age::Refreshing)), "the last read failed");
+}
+
+#[test]
+fn a_choice_the_held_list_lacks_waits_for_one_read_and_is_judged_on_that() {
+    let mut run = Run::with_list();
+    assert_eq!(run.settle("two"), None, "the list is good, and lacks it");
+    assert_eq!(run.settle("three"), None);
+    assert_eq!(run.ask_for(Some("two"), alpha(), Want::Held, Some("1")), Some(lacking("one", Age::Fresh)), "who does not wait is told");
+    assert_eq!(run.read("two"), [(2, ready("two", Age::Fresh)), (3, lacking("two", Age::Fresh))]);
+    assert_eq!(run.out(), [], "one read, though the choice is still lacking");
+    run.settle("three");
+    assert_eq!(run.fail(), [(5, lacking("two", Age::Stale))]);
+}
+
+#[test]
+fn a_choice_without_a_list_waits_for_the_read() {
+    let mut run = Run::new();
+    assert_eq!(run.settle("one"), None);
+    assert_eq!(run.read("one"), [(1, ready("one", Age::Fresh))]);
+    let mut run = Run::new();
+    run.settle("one");
+    assert_eq!(run.fail(), [(1, Answer::Failed)]);
 }
 
 #[test]

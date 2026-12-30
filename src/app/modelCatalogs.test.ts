@@ -57,9 +57,14 @@ describe("who offers a list", () => {
     add("alpha", async () => CATALOG);
     add("beta");
     void catalogs.ask(PLACE, "held");
+    void catalogs.ask(PLACE, "settled", { id: "one" });
     expect(await said()).toEqual([]);
     hear();
-    expect(await said()).toEqual([["source", "alpha", true], ["ask", PLACE, "held", "1.0.0"]]);
+    expect(await said()).toEqual([
+      ["source", "alpha", true],
+      ["ask", PLACE, "held", null, "1.0.0"],
+      ["ask", PLACE, "settled", { id: "one" }, "1.0.0"],
+    ]);
   });
 
   it("is told again when a plugin goes, comes back or is replaced, and not when another changes", async () => {

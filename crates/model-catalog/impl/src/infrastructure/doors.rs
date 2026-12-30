@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use keepdeck_fsm_runtime::request::{PendingReplies, Requester, Response};
 use keepdeck_fsm_runtime::Runtime;
+use keepdeck_lifecycle_api::ModelChoice;
 
 use super::handler::Handler;
 use super::now;
@@ -46,10 +47,12 @@ impl ModelCatalogs {
         self.machine.send(Event::Read { attempt, answer: read.map(Into::into), now: now() });
     }
 
-    /// The agent's models at `place`; `version` is its CLI's, where it is
-    /// known without asking the CLI. A machine that is gone reads nothing.
-    pub async fn ask(&self, place: PlaceForm, want: WantForm, version: Option<String>) -> AnswerForm {
-        let asked = self.machine.request(|ask| Event::Asked { ask, place: place.into(), want: want.into(), version, now: now() });
+    /// The agent's models at `place`, and what they lack of `choice`;
+    /// `version` is its CLI's, where it is known without asking the CLI. A
+    /// machine that is gone reads nothing.
+    pub async fn ask(&self, place: PlaceForm, want: WantForm, choice: Option<ModelChoice>, version: Option<String>) -> AnswerForm {
+        let asked =
+            self.machine.request(|ask| Event::Asked { ask, place: place.into(), want: want.into(), choice, version, now: now() });
         match asked.await {
             Response::Replied(answer) => answer.into(),
             Response::NotSent | Response::Unanswered => AnswerForm::Failed,

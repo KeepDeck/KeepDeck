@@ -5,6 +5,8 @@
 //!   a read that failed is not tried again on its own.
 //! - Whoever can do with the list that is held gets it at once. One that is
 //!   due is read again meanwhile, and the answer says so.
+//! - A choice is held against the list its ask is answered with. A list that
+//!   lacks it may only be old, so whoever wants it settled waits for one read.
 //! - One read at a time for a place: whoever asks while it is out waits for
 //!   it, or goes on with the list held.
 //! - A failed read takes no list away. The next ask reads again.
@@ -20,7 +22,9 @@ use std::time::Duration;
 
 use keepdeck_fsm::{stay, to, Next, Owed};
 
-use super::catalog::Catalog;
+use keepdeck_lifecycle_api::ModelChoice;
+
+use super::catalog::{Catalog, Gap};
 
 /// How long a list counts as good, in milliseconds.
 const GOOD_FOR: i64 = 5 * 60_000;
@@ -57,13 +61,16 @@ pub enum Want {
     Held,
     /// One read from now on, or being read now.
     Fresh,
+    /// The list that is held, if it has the choice; else as `Fresh`.
+    Settled,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Answer {
     /// No plugin offers a list for this agent.
     NotOffered,
-    Ready { catalog: Arc<Catalog>, age: Age },
+    /// `gap` is what this list lacks of the choice asked with.
+    Ready { catalog: Arc<Catalog>, age: Age, gap: Option<Gap> },
     /// No list is held, and the read failed.
     Failed,
 }
@@ -85,11 +92,17 @@ struct List {
     read_at: i64,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct Waiting {
+    ask: AskId,
+    choice: Option<ModelChoice>,
+}
+
 /// A read that is out, and who waits for it.
 #[derive(Clone, Debug, PartialEq)]
 struct Out {
     attempt: u64,
-    waiting: Vec<AskId>,
+    waiting: Vec<Waiting>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -120,8 +133,9 @@ pub enum Event {
     Gone { agent: String },
     /// Whoever told of the agents tells of them anew.
     PageAnew,
-    /// `version` is the CLI's, where it is known without asking the CLI.
-    Asked { ask: AskId, place: Place, want: Want, version: Option<String>, now: i64 },
+    /// `choice` is what the list is to have, where that is asked; `version`
+    /// is the CLI's, where it is known without asking the CLI.
+    Asked { ask: AskId, place: Place, want: Want, choice: Option<ModelChoice>, version: Option<String>, now: i64 },
     /// The read of the attempt named ended: with a list and the CLI's version
     /// it was read with, or without.
     Read { attempt: u64, answer: Option<(Catalog, Option<String>)>, now: i64 },
@@ -140,7 +154,9 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
         Event::Declared { agent } => next.declared(agent),
         Event::Gone { agent } => next.gone(&agent),
         Event::PageAnew => next.anew(),
-        Event::Asked { ask, place, want, version, now } => next.asked(ask, place, want, version.as_deref(), now),
+        Event::Asked { ask, place, want, choice, version, now } => {
+            next.asked(Waiting { ask, choice }, place, want, version.as_deref(), now)
+        }
         Event::Read { attempt, answer, now } => {
             let list = answer.map(|(catalog, version)| List { catalog: Arc::new(catalog), version, read_at: now });
             next.ended(attempt, list)
@@ -199,29 +215,32 @@ impl State {
         all(waited, &Answer::Failed)
     }
 
-    fn asked(&mut self, ask: AskId, place: Place, want: Want, version: Option<&str>, now: i64) -> Answers {
+    fn asked(&mut self, asked: Waiting, place: Place, want: Want, version: Option<&str>, now: i64) -> Answers {
         if !self.offered.contains(&place.agent) {
-            return vec![(ask, Answer::NotOffered)];
+            return vec![(asked.ask, Answer::NotOffered)];
         }
         self.asks += 1;
         let held = self.places.entry(place).or_default();
         held.asked = self.asks;
         let due = held.due(version, now);
-        let at_once = held.list.as_ref().filter(|_| want == Want::Held).map(|list| {
-            let age = if due { Age::Refreshing } else { Age::Fresh };
-            Answer::Ready { catalog: Arc::clone(&list.catalog), age }
-        });
+        let enough = |list: &&List| match want {
+            Want::Held => true,
+            Want::Fresh => false,
+            Want::Settled => list.gap(&asked).is_none(),
+        };
+        let age = if due { Age::Refreshing } else { Age::Fresh };
+        let at_once = held.list.as_ref().filter(enough).map(|list| (asked.ask, list.answer(&asked, age)));
         if at_once.is_none() || due {
             let out = held.out.get_or_insert_with(|| {
                 self.attempt += 1;
                 Out { attempt: self.attempt - 1, waiting: Vec::new() }
             });
             if at_once.is_none() {
-                out.waiting.push(ask);
+                out.waiting.push(asked);
             }
         }
         self.push_out();
-        at_once.map(|answer| (ask, answer)).into_iter().collect()
+        at_once.into_iter().collect()
     }
 
     fn ended(&mut self, attempt: u64, list: Option<List>) -> Answers {
@@ -232,19 +251,17 @@ impl State {
         let waited = held.out.take().map_or_else(Vec::new, |out| out.waiting);
         held.failed = list.is_none();
         held.list = list.or(held.list.take());
-        let answer = match &held.list {
-            Some(list) => {
-                let age = if held.failed { Age::Stale } else { Age::Fresh };
-                Answer::Ready { catalog: Arc::clone(&list.catalog), age }
-            }
+        let age = if held.failed { Age::Stale } else { Age::Fresh };
+        let answers = match &held.list {
+            Some(list) => waited.iter().map(|asked| (asked.ask, list.answer(asked, age))).collect(),
             None => {
                 let place = place.clone();
                 self.places.remove(&place);
-                Answer::Failed
+                all(waited, &Answer::Failed)
             }
         };
         self.push_out();
-        all(waited, &answer)
+        answers
     }
 
     /// No more places than may be held: those asked for longest ago go
@@ -255,6 +272,16 @@ impl State {
             let Some(oldest) = idle.min_by_key(|(_, held)| held.asked).map(|(place, _)| place.clone()) else { return };
             self.places.remove(&oldest);
         }
+    }
+}
+
+impl List {
+    fn gap(&self, asked: &Waiting) -> Option<Gap> {
+        self.catalog.gap(asked.choice.as_ref()?)
+    }
+
+    fn answer(&self, asked: &Waiting, age: Age) -> Answer {
+        Answer::Ready { catalog: Arc::clone(&self.catalog), age, gap: self.gap(asked) }
     }
 }
 
@@ -269,6 +296,6 @@ impl Held {
     }
 }
 
-fn all(asks: impl IntoIterator<Item = AskId>, answer: &Answer) -> Answers {
-    asks.into_iter().map(|ask| (ask, answer.clone())).collect()
+fn all(waited: impl IntoIterator<Item = Waiting>, answer: &Answer) -> Answers {
+    waited.into_iter().map(|Waiting { ask, .. }| (ask, answer.clone())).collect()
 }

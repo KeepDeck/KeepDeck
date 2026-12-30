@@ -1,4 +1,5 @@
 import { errorMessage, readModelCatalog, type AgentContribution } from "@keepdeck/plugin-api";
+import type { ModelChoice } from "../ipc/generated/lifecycle/ModelChoice";
 import type { ModelsAnswer } from "../ipc/generated/model-catalog/ModelsAnswer";
 import type { ModelsPlace } from "../ipc/generated/model-catalog/ModelsPlace";
 import type { ModelsReadAsk } from "../ipc/generated/model-catalog/ModelsReadAsk";
@@ -35,9 +36,9 @@ export interface ModelCatalogs {
   /** Hear what the page is asked to read, and tell who offers a list. Once
    * per page life. */
   start(): Promise<void>;
-  /** The agent's models at `place`. One that came as `refreshing` is had
-   * anew by asking for a `fresh` one. */
-  ask(place: ModelsPlace, want: ModelsWant): Promise<ModelsAnswer>;
+  /** The agent's models at `place`, and what they lack of `choice`. A list
+   * that came as `refreshing` is had anew by asking for a `fresh` one. */
+  ask(place: ModelsPlace, want: ModelsWant, choice?: ModelChoice): Promise<ModelsAnswer>;
   dispose(): void;
 }
 
@@ -116,10 +117,10 @@ export function createModelCatalogs(agents: ModelsAgentsPort, doors: ModelCatalo
 
   return {
     start,
-    async ask(place, want) {
+    async ask(place, want, choice) {
       await start();
       await telling;
-      return doors.ask(place, want, doors.knownVersion(place.agent));
+      return doors.ask(place, want, choice ?? null, doors.knownVersion(place.agent));
     },
     dispose() {
       disposed = true;
