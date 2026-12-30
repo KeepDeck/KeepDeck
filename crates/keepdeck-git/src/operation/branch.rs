@@ -172,8 +172,8 @@ pub(super) fn exact_parents(common: &std::fs::File, full: &str) -> bool {
     true
 }
 
-// A freshly written decomposed name can be reported under a different
-// spelling even when Git has no other ref to collide with.
+// Git on macOS can recompose a decomposed name both when listing
+// loose refs and when parsing a branch argument, even for packed refs.
 pub(super) fn representable(root: &Path, full: &str) -> bool {
     !cfg!(target_os = "macos")
         || unicode_normalization::is_nfc(full)
@@ -393,6 +393,9 @@ fn inspect(
     ) {
         let name = local(reference)?;
         check_name(root, name)?;
+        if !representable(root, name) {
+            return Err(InvalidName);
+        }
         if Some(name) == branch && !matches!(action, Action::Rename { .. }) {
             return Err(Active);
         }
@@ -698,20 +701,27 @@ fn execute(
         "--no-overwrite-ignore",
         "--no-recurse-submodules",
     ];
+    // Pin the setting that allowed a decomposed argument through inspect.
+    // A concurrent config edit must not redirect argv to a neighbouring ref.
+    let branch_command = |args: &[&str]| {
+        if cfg!(target_os = "macos") && args.iter().any(|arg| !unicode_normalization::is_nfc(arg)) {
+            let mut exact = vec!["-c", "core.precomposeunicode=false"];
+            exact.extend_from_slice(args);
+            control::command(root, &exact)
+        } else {
+            control::command(root, args)
+        }
+    };
     let command = match action {
         Action::Create { .. } | Action::Restore { .. } => None,
-        Action::Rename { name } => Some(control::command(
-            root,
-            &["branch", "-m", "--", local(reference)?, name],
-        )?),
-        Action::Delete => Some(control::command(
-            root,
-            &["branch", "-d", "--", local(reference)?],
-        )?),
+        Action::Rename { name } => Some(branch_command(&[
+            "branch", "-m", "--", local(reference)?, name,
+        ])?),
+        Action::Delete => Some(branch_command(&["branch", "-d", "--", local(reference)?])?),
         Action::Switch => {
             let mut args = switch.to_vec();
             args.extend(["--", local(reference)?]);
-            Some(control::command(root, &args)?)
+            Some(branch_command(&args)?)
         }
         Action::Detach => {
             let mut args = switch.to_vec();

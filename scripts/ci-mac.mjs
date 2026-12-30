@@ -32,6 +32,7 @@ export const MAC_CODE = [
     home: "crates/keepdeck-git/", crate: "keepdeck-git",
     tests: [
       "conflict::save::", "conflict::resolve::",
+      "precomposition_cannot_redirect_a_local_branch_command_to_a_packed_neighbor",
       "three_blocks_keep_literal_markers_crlf_and_no_final_lf_after_a_manual_save",
       "external_edits_replacements_and_staging_make_the_old_save_stale",
       "neither_leaf_nor_ancestor_links_can_redirect_saves",
