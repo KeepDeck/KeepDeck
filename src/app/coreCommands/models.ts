@@ -72,6 +72,7 @@ export async function requireModel(models: ModelsPort, place: ModelsPlace, choic
   const agentType = place.agent;
   const answer = await askInTime(models, place, "settled", choice);
   if (answer === null) throw refused({ kind: "notReadYet", agentType });
+  if (answer.kind === "failed") throw refused({ kind: "failed", agentType, cwd: place.cwd });
   if (answer.kind !== "ready") throw refused({ kind: answer.kind, agentType });
   if (answer.gap === null) return;
   throw refused({ kind: answer.gap === "model" ? "unknown" : "effortUnknown", agentType, choice, catalog: answer.catalog });

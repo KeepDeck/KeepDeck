@@ -371,11 +371,11 @@ describe("the model an agent is started on", () => {
     ["no such effort", { model: "id:one", effort: "max" }, lacks("effort"), 'effort-unknown: id:one has no effort "max". It has low, high'],
     ["an effort of a model without", { model: "id:plain", effort: "low" }, lacks("effort"), 'effort-unknown: id:plain has no effort "low". It has no efforts'],
     ["an agent without a list", { model: "id:one" }, { kind: "notOffered" }, "models-not-offered: "],
-    ["a list not read", { model: "id:one" }, { kind: "failed" }, "models-failed: "],
+    ["a list not read", { model: "id:one" }, { kind: "failed" }, "models-failed: the models of claude could not be read in /wt/api. Check that the folder is there"],
   ])("is refused before anything lands: %s", async (_what, named, answer, said) => {
     const { registry, models, createPane, createTeam } = onTeam();
     if (answer) models.ask.mockResolvedValue(answer);
-    for (const [command, args] of [["team.add", ADD], ["team.create", CREATE]] as const) {
+    for (const [command, args] of [["team.add", ADD], ["team.create", { ...CREATE, directory: "/wt/api" }]] as const) {
       const result = await registry.execute(command, { ...args, ...named }, LEAD);
       expect(result.ok ? "" : result.error.message, command).toContain(said);
     }

@@ -26,7 +26,9 @@ export type ModelRefusal =
   | { kind: "required" | "effortWithoutModel" }
   | { kind: "malformed"; model: string }
   | { kind: "unknown" | "effortUnknown"; agentType: string; choice: ModelChoice; catalog: ModelCatalog }
-  | { kind: "notOffered" | "failed" | "notReadYet"; agentType: string };
+  | { kind: "notOffered" | "notReadYet"; agentType: string }
+  /** `cwd` is the folder the list was asked for in. */
+  | { kind: "failed"; agentType: string; cwd: string };
 
 export function modelRefusalWords(refusal: ModelRefusal): string {
   switch (refusal.kind) {
@@ -47,7 +49,7 @@ export function modelRefusalWords(refusal: ModelRefusal): string {
     case "notOffered":
       return `models-not-offered: ${refusal.agentType} gives no list of its models, so it starts only with model ${CLI_DEFAULT}`;
     case "failed":
-      return `models-failed: the models of ${refusal.agentType} could not be read. Try again, or use model ${CLI_DEFAULT}`;
+      return `models-failed: the models of ${refusal.agentType} could not be read in ${refusal.cwd}. Check that the folder is there and try again, or use model ${CLI_DEFAULT}`;
     case "notReadYet":
       return `models-not-read-yet: the models of ${refusal.agentType} are still being read. Make the same call again`;
   }
