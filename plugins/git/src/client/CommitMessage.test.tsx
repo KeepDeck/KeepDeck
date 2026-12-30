@@ -43,7 +43,7 @@ function key(target: HTMLElement, key: string) {
 
 it("keeps a single multiline draft through edits, amendment and a return from another view", () => {
   const { field } = show();
-  expect(field.rows).toBe(6);
+  expect(field.getAttribute("rows")).toBe("6");
   expect(field.style.height).toBe("124px");
   expect(field.hasAttribute("maxlength")).toBe(false);
   const draft = "New title\n\n" + "Very long line ".repeat(200) + "\n\nLast line\n";
