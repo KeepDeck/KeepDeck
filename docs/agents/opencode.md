@@ -271,6 +271,40 @@ are `src/forkRecipe.ts`):
 - A clone carries the root conversation only: no subagent sessions, and no
   snapshots, so diff/undo of turns from before the fork may fail in it.
 
+## A chosen model and effort (2.x and Native)
+
+Checked on opencode 2.6.4 and opencode-native 0.1.0-preview.6, with a `HOME`
+of its own, a made-up provider and no network.
+
+Neither client takes a model or a variant on its command line. So KeepDeck
+makes the session first and the terminal opens it with `-s <id>`, as it opens
+a resumed one (`src/models.ts`). Both ask the shared server through
+`opencode api`, on the same recipe as a pane's (`serverRecipe` in
+`src/service.ts`): the host keeps one server per plugin and refuses a second
+recipe.
+
+- **The list** is `GET /api/model` for the pane's folder, and
+  `GET /api/model/default`. A server just started lists nothing on the first
+  ask and everything half a second later, so an empty list is asked for again.
+  Each command is a client of its own, and the server stops with its last
+  client. The commands of one read therefore share a `handoff`: the host keeps
+  the server from one to the next, and for 5 s after the last. Without it each
+  command started a server of its own, and the list stayed empty.
+- **The rows hold API keys** (`settings.apiKey`). Only the id, the name and
+  the variants are taken, and no log or error repeats what a command printed.
+- **The start** is `POST /api/session` with the folder and the model, sent
+  once. OpenCode takes a model or a variant it does not have and repeats it
+  back, so the choice is looked up in the list first.
+- The terminal shows the pair, and still does after it was closed without a
+  message and the server was started again. A session whose terminal never
+  opened stays in OpenCode's store.
+- **OpenCode's default moves.** Where the user's config names no `model`, its
+  default is the model chosen last, in every folder, and a session made this
+  way counts as a choice, as switching the model by hand does. With a `model`
+  in the config the default stays.
+- 1.x runs on no shared server: its list is empty, and a start on a chosen
+  model is refused.
+
 ## What OpenCode 2.x changes
 
 Read from the 2.0.32 and 2.1.2 source, and verified live on 2.1.2
