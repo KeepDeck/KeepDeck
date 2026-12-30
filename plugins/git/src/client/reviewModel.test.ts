@@ -102,6 +102,7 @@ it("retires the old draft cursors immediately after saving, even if the newest p
     .mockResolvedValueOnce(reply({ kind: "drafts", before: 30, items: [] }))
     .mockResolvedValueOnce(catalog)
     .mockResolvedValueOnce(reply({ kind: "drafts", before: 14, items: [draft] }))
+    .mockResolvedValueOnce(history)
     .mockResolvedValueOnce(reply({ kind: "draft", draft: saved }))
     .mockRejectedValueOnce(new Error("lost page"))
     .mockResolvedValueOnce(reply({ kind: "drafts", before: 31, items: [saved] }))
@@ -110,6 +111,7 @@ it("retires the old draft cursors immediately after saving, even if the newest p
   const model = createReview({ review }, file);
   await model.refresh();
   await model.turnDraftPage("older");
+  await model.select(current);
   model.pick("after", 0, false);
   model.body("New");
   await model.save();
@@ -119,7 +121,7 @@ it("retires the old draft cursors immediately after saving, even if the newest p
   expect(model.getSnapshot().olderDrafts).toBeUndefined();
   await model.turnDraftPage("older");
   await model.turnDraftPage("newer");
-  expect(review).toHaveBeenCalledTimes(5);
+  expect(review).toHaveBeenCalledTimes(6);
   await model.refresh();
   expect(model.getSnapshot()).toMatchObject({ olderDrafts: 31, draftCursors: [], drafts: [saved] });
   expect(review.mock.calls.filter(([, , action]) => action.kind === "create")).toHaveLength(1);
