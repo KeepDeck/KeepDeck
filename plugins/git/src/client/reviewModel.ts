@@ -320,7 +320,7 @@ export function createReview(
   }
 
   async function list(id: number, draftCursors: number[] = []) {
-    const before = draftCursors.at(-1);
+    const before = draftCursors.length === 0 ? undefined : draftCursors[draftCursors.length - 1];
     const result = await request(id, { kind: "list", before });
     if (result?.kind !== "drafts") {
       // A revoked selection cannot keep showing the previous private page.

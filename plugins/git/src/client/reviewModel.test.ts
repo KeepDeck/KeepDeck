@@ -46,12 +46,13 @@ it("bounds a full page after saving and never carries an invisible selection to 
   expect(model.getSnapshot().drafts).toHaveLength(16);
   expect(model.getSnapshot().selected).toEqual(["draft", "1"]);
   await model.turnDraftPage("older");
-  expect(review.mock.calls.at(-1)?.slice(1)).toEqual(["s", { kind: "list", before: 2 }]);
+  expect(review).toHaveBeenLastCalledWith(file, "s", { kind: "list", before: 2 });
   expect(model.getSnapshot().drafts).toEqual([page[15]]);
   expect(model.getSnapshot().selected).toEqual([]);
   await model.publish();
   expect(review).toHaveBeenCalledTimes(5);
   await model.turnDraftPage("newer");
+  expect(review).toHaveBeenLastCalledWith(file, "s", { kind: "list", before: undefined });
   expect(model.getSnapshot()).toMatchObject({ drafts: [], failure: "denied", draftCursors: [] });
   expect(model.getSnapshot().snapshot).toBeUndefined();
 });
