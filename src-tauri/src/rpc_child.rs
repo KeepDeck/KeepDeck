@@ -696,6 +696,14 @@ fn pump_stdout(label: &str, stdout: impl Read, generation: u64, events: &Sender<
     }
 }
 
+/// Take out of `inherited` what names a pane. KeepDeck may itself run in one,
+/// and a reporter in the child would speak for that pane.
+fn without_pane(command: &mut Command, inherited: impl Iterator<Item = OsString>) {
+    for name in inherited.filter(|name| name.as_encoded_bytes().starts_with(b"KEEPDECK_")) {
+        command.env_remove(name);
+    }
+}
+
 impl ServerLauncher for StdioLauncher {
     fn start(
         &self,
@@ -704,6 +712,7 @@ impl ServerLauncher for StdioLauncher {
     ) -> Result<Box<dyn ServerTransport>, String> {
         let label = self.label.clone();
         let mut command = Command::new(&self.command.program);
+        without_pane(&mut command, std::env::vars_os().map(|(name, _)| name));
         command
             .args(&self.command.args)
             .envs(self.command.env.iter().cloned())
@@ -1901,6 +1910,14 @@ mod tests {
             command.env.push((OsString::from(name), value.to_os_string()));
         }
         RpcChild::new(stdio_config(&declared, command))
+    }
+
+    #[test]
+    fn a_child_inherits_nothing_that_names_a_pane() {
+        let mut command = Command::new("server");
+        without_pane(&mut command, ["KEEPDECK_BRIDGE", "HOME", "KEEPDECK_PANE", "MY_KEEPDECK_"].map(OsString::from).into_iter());
+        let removed: Vec<_> = command.get_envs().map(|(name, value)| (name.to_str().unwrap(), value)).collect();
+        assert_eq!(removed, [("KEEPDECK_BRIDGE", None), ("KEEPDECK_PANE", None)]);
     }
 
     #[cfg(unix)]
