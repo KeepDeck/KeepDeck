@@ -4,7 +4,7 @@ import type { GitComparison, GitFileVersion, GitOperations, PaneSnapshot } from 
 import { Button, ChevronDownIcon, ChevronUpIcon, CloseIcon } from "@keepdeck/ui-kit";
 import { DiffView, type DiffMode, type StepChange } from "@keepdeck/ui-kit/DiffView";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
-import { createReview, type ReviewInputs, type ReviewModel } from "./reviewModel";
+import { createReview, type AssignmentChanges, type ReviewInputs, type ReviewModel } from "./reviewModel";
 import { ReviewPanel } from "./ReviewPanel";
 import { gitName } from "./names";
 import { LineTools, useChangeGutter, type LineControls } from "./LineTools";
@@ -58,6 +58,7 @@ function textOf(file: GitFileVersion | null) {
 
 type DiscussionTools = {
   inputs: ReviewInputs;
+  changes?: AssignmentChanges;
   git: Pick<GitOperations, "review">;
   panes: PaneSnapshot[];
   copy(text: string): Promise<void>;
@@ -82,9 +83,10 @@ export function Comparison({ comparison, discussion, controls, path, versionLabe
   const available = !!comparison?.edits && left !== undefined && right !== undefined && !!(left || right);
   const git = discussion?.git;
   const inputs = discussion?.inputs;
+  const changes = discussion?.changes;
   const opener = useRef<HTMLButtonElement>(null);
-  const review = useMemo(() => available && comparison && git ? createReview(git, comparison, inputs) : undefined,
-    [available, comparison, git, inputs]);
+  const review = useMemo(() => available && comparison && git ? createReview(git, comparison, inputs, changes) : undefined,
+    [available, comparison, git, inputs, changes]);
   const canStep = available && mode !== "file" && !!comparison.edits?.length;
 
   return (

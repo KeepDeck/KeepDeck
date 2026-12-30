@@ -1,6 +1,6 @@
 import type { GitComparison, GitOperations, GitReviewResult, ReviewDraft, ReviewThread } from "@keepdeck/plugin-api";
 import { expect, it, vi } from "vitest";
-import { createReview, createReviewAccess, ReviewInputs } from "./reviewModel";
+import { createReview, createReviewAccess, ReviewInputs, type AssignmentChanges } from "./reviewModel";
 
 const file: GitComparison = {
   scope: "scope", version: "version", before: null, edits: [],
@@ -347,6 +347,24 @@ it("retries a failed receipt check with the same publication, including on Refre
   expect(actions.filter(a => a.kind === "deliveries")).toEqual(
     Array(3).fill({ kind: "deliveries", publicationId: "batch" }),
   );
+});
+
+it("does not restore a revoked assignment from a late thread page or retain observers", async () => {
+  const changes: AssignmentChanges = new Set();
+  let resolve!: (value: Awaited<ReturnType<GitOperations["review"]>>) => void;
+  const review = vi.fn<GitOperations["review"]>().mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  const model = createReview({ review }, file, new ReviewInputs(), changes);
+  const stop = model.subscribe(() => {});
+  const read = model.select(current);
+  const revoked = { assignmentUuid: null, epoch: "second" };
+  for (const listener of changes) listener(current, revoked);
+  for (const listener of changes) listener({ ...current, reviewUid: "another" });
+  resolve(reply({ kind: "review", review: summary, assignment: { assignmentUuid: "seat", epoch: "first" },
+    items: { kind: "threads", rows: [root] }, next: null }));
+  await read;
+  expect(model.getSnapshot()).toMatchObject({ assignment: revoked, threads: [root] });
+  stop();
+  expect(changes.size).toBe(0);
 });
 
 it.each(["denied", "conflict", "unavailable"] as const)("does not replay a %s public revocation", async error => {

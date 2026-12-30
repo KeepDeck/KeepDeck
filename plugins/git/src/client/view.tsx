@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { GitBranchPlan, GitCommitRequirements, GitDiscardPlan, GitFailure, GitGraphRow, GitHead, GitSubmodulePlan, GitResetPlan, GitStashPlan, GitTagPlan, GitOperations, GitRemotePlan, GitWorktreePlan, PluginClipboard, ViewContribution } from "@keepdeck/plugin-api";
 import { BackIcon, Button, ContextMenu, GitBranchIcon, noAutoCorrect, RefreshIcon } from "@keepdeck/ui-kit";
 import type { StepChange } from "@keepdeck/ui-kit/DiffView";
@@ -29,6 +29,7 @@ import { NavigationForm } from "./NavigationForm";
 import { ConflictEditor } from "./ConflictEditor";
 import { Comparison } from "./Comparison";
 import { ReviewAccess } from "./ReviewAccess";
+import type { AssignmentChanges } from "./reviewModel";
 import { createFilePreview, type FilePreview, type FileSource } from "./filePreview";
 import type { Steps } from "./FileSteps";
 import { CommitFiles } from "./CommitFiles";
@@ -175,6 +176,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
   const [access, setAccess] = useState<typeof scope>();
   // Scope objects belong to a single discovery, even if a test host reuses
   // an opaque key after the workspace or team changes.
+  const assignmentChanges = useMemo<AssignmentChanges | undefined>(() => scope && new Set(), [scope]);
   const accessOpen = !!access && access === scope && interactive && !reviewing && !state.cancellation;
   useLayoutEffect(() => {
     if (access && !accessOpen) setAccess(undefined);
@@ -484,7 +486,8 @@ function Panel({ session, graph, git, preview, clipboard }: {
           <RefreshIcon />
         </Button></div>}
       </header>
-      {accessOpen && <ReviewAccess git={git} scope={access.scope} panes={workspace.panes} close={closeAccess} />}
+      {accessOpen && <ReviewAccess git={git} scope={access.scope} changes={assignmentChanges}
+        panes={workspace.panes} close={closeAccess} />}
       {scope?.extent === "folder" && <p className="kdg-note">
         <bdi className="kd-selectable">{directory?.cwd && gitName(directory.cwd)}</bdi> · Only changes in this folder are shown. Open the working tree root for repository actions.
       </p>}
@@ -662,7 +665,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
                     {file.unsupported && <p className="kdg-note" role="status">{problems[file.unsupported]}</p>}
                     <Comparison comparison={lines?.draft?.comparison ?? file.comparison} controls={lines ?? undefined}
                       discussion={repo && !reviewing && !file.unsupported && !lines?.status && file.comparison
-                        ? { git, panes: workspace.panes, copy, inputs: preview.reviewInputs } : undefined}
+                        ? { git, panes: workspace.panes, copy, inputs: preview.reviewInputs, changes: assignmentChanges } : undefined}
                       path={file.source.path} versionLabel={choice ? direction(choice) : fileLabel(file.source)}
                       closeRef={closeDiff} stepRef={stepChange} onClose={preview.close} />
                     {file.failure ? (

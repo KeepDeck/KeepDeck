@@ -64,6 +64,11 @@ export function mergeCatalog(existing: ReviewSummary[], incoming: ReviewSummary[
   return [...existing, ...incoming.filter(item => !seen.has(item.current.reviewUid))];
 }
 
+// Live assignment changes stay within a checkout. Keep no roster, draft
+// or past assignment here, and let the host check every write.
+type AssignmentChange = (current: ReviewRound, assignment?: ReviewAssignment) => void;
+export type AssignmentChanges = Set<AssignmentChange>;
+
 type Access = {
   catalog: ReviewSummary[];
   before?: number | null;
@@ -78,7 +83,9 @@ const empty: Access = { catalog: [], seats: [] };
 
 /** One explicit visit to the public review catalog. No comparison, draft
  * text or grant operation is retained by this controller. */
-export function createReviewAccess(git: Pick<GitOperations, "reviewAccess">, scope: string) {
+export function createReviewAccess(
+  git: Pick<GitOperations, "reviewAccess">, scope: string, changes: AssignmentChanges = new Set(),
+) {
   let state = empty;
   let active = false;
   let pending: GitReviewAccessAction | undefined;
@@ -87,6 +94,14 @@ export function createReviewAccess(git: Pick<GitOperations, "reviewAccess">, sco
     state = value;
     for (const listener of listeners) listener();
   }
+
+  let assignmentRevision = 0;
+  const changed: AssignmentChange = (current, assignment) => {
+    if (state.selected !== current.reviewUid) return;
+    assignmentRevision++;
+    const selected = state.catalog.find(item => item.current.reviewUid === state.selected);
+    set({ ...state, revoked: false, assignment: selected?.current.number === current.number ? assignment : undefined });
+  };
 
   async function request(action: GitReviewAccessAction) {
     if (!active || pending) return;
@@ -97,8 +112,16 @@ export function createReviewAccess(git: Pick<GitOperations, "reviewAccess">, sco
       ...(action.kind === "review" && { selected: action.reviewUid }),
       loading: true, assignment: earlier ? state.assignment : undefined, failure: undefined, revoked: false,
     });
+    const revision = assignmentRevision;
     const answer = await git.reviewAccess(scope, action)
       .catch(() => ({ ok: false, error: "unavailable" } as const));
+    // A revoke can settle after the access panel was closed. A lost
+    // receipt also invalidates the old grant in any open comparison.
+    if (action.kind === "assign") {
+      const revoked = answer.ok && answer.result.kind === "assignment" && answer.result.assignment.assignmentUuid === null
+        ? answer.result.assignment : undefined;
+      for (const listener of changes) if (listener !== changed) listener(action.current, revoked);
+    }
     if (pending !== action) return;
     pending = undefined;
     const done = { ...state, loading: false };
@@ -113,7 +136,10 @@ export function createReviewAccess(git: Pick<GitOperations, "reviewAccess">, sco
     }
     if (action.kind === "review" && result.kind === "review" && result.review.current.reviewUid === action.reviewUid) {
       const catalog = state.catalog.map(item => item.current.reviewUid === action.reviewUid ? result.review : item);
-      return set({ ...done, catalog, seats, assignment: result.assignment });
+      const sameRound = state.catalog.find(item => item.current.reviewUid === action.reviewUid)?.current.number
+        === result.review.current.number;
+      return set({ ...done, catalog, seats,
+        assignment: revision === assignmentRevision ? result.assignment : sameRound ? state.assignment : undefined });
     }
     if (action.kind === "assign" && result.kind === "assignment" && result.assignment.assignmentUuid === null) {
       return set({ ...done, seats, assignment: result.assignment, revoked: true });
@@ -126,8 +152,9 @@ export function createReviewAccess(git: Pick<GitOperations, "reviewAccess">, sco
     getSnapshot: () => state,
     start() {
       active = true;
+      changes.add(changed);
       void request({ kind: "reviews" });
-      return () => { active = false; pending = undefined; state = empty; };
+      return () => { active = false; pending = undefined; state = empty; changes.delete(changed); };
     },
     refresh() { return request({ kind: "reviews" }); },
     earlier() {
@@ -166,7 +193,9 @@ function toggle(items: string[], id: string) {
 }
 
 /** One controller per comparison. Never load a snapshot in response to scrolling or focus. */
-export function createReview(git: Pick<GitOperations, "review">, file: GitComparison, inputs = new ReviewInputs()) {
+export function createReview(
+  git: Pick<GitOperations, "review">, file: GitComparison, inputs = new ReviewInputs(), changes: AssignmentChanges = new Set(),
+) {
   const { pending, removals } = inputs;
   let state: State = { ...initial, recovered: [...pending.values()] };
   let inputId: string | undefined;
@@ -258,7 +287,15 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
     }
   }
 
+  let assignmentRevision = 0;
+  const assignmentChanged: AssignmentChange = (current, assignment) => {
+    if (state.current?.reviewUid !== current.reviewUid) return;
+    assignmentRevision++;
+    set({ assignment: state.current.number === current.number ? assignment : undefined });
+  };
+
   async function page(id: number, reviewUid: string, cursor: ReviewPage) {
+    const revision = assignmentRevision;
     const result = await request(id, { kind: "review", reviewUid, page: cursor });
     if (result?.kind !== "review") return;
     const { review, items, next } = result;
@@ -270,7 +307,7 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
     }
     const patch: Partial<State> = {
       current: review.current,
-      assignment: result.assignment,
+      assignment: revision === assignmentRevision ? result.assignment : changed ? undefined : state.assignment,
       catalog: [review, ...state.catalog.filter(item => item.current.reviewUid !== reviewUid)],
       next: { ...state.next, [items.kind]: next },
     };
@@ -454,7 +491,9 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
         kind: "assign", current, assignmentUuid, expectedEpoch: assignment?.epoch ?? null,
       });
       // A lost response can mean a successful change. Reload before another grant.
-      set({ assignment: result?.kind === "assignment" ? result.assignment : undefined });
+      const updated = result?.kind === "assignment" ? result.assignment : undefined;
+      set({ assignment: updated });
+      for (const listener of changes) if (listener !== assignmentChanged) listener(current, updated);
     });
   }
 
@@ -479,12 +518,16 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
     subscribe(fn: () => void) {
       listeners.add(fn);
       if (listeners.size === 1) {
+        changes.add(assignmentChanged);
         removals.add(pruneRecovered);
         pruneRecovered();
       }
       return () => {
         listeners.delete(fn);
-        if (!listeners.size) removals.delete(pruneRecovered);
+        if (!listeners.size) {
+          changes.delete(assignmentChanged);
+          removals.delete(pruneRecovered);
+        }
       };
     },
     getSnapshot: () => state,

@@ -2,12 +2,13 @@ import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type { GitOperations, PaneSnapshot } from "@keepdeck/plugin-api";
 import { Button, CloseIcon } from "@keepdeck/ui-kit";
 import { authorName, Implementer, PublicOptions, reviewErrors } from "./ReviewPanel";
-import { createReviewAccess } from "./reviewModel";
+import { createReviewAccess, type AssignmentChanges } from "./reviewModel";
 
-export function ReviewAccess({ git, scope, panes, close }: {
+export function ReviewAccess({ git, scope, panes, close, changes }: {
+  changes?: AssignmentChanges;
   git: Pick<GitOperations, "reviewAccess">; scope: string; panes: PaneSnapshot[]; close(): void;
 }) {
-  const model = useMemo(() => createReviewAccess(git, scope), [git, scope]);
+  const model = useMemo(() => createReviewAccess(git, scope, changes), [git, scope, changes]);
   const state = useSyncExternalStore(model.subscribe, model.getSnapshot);
   const panel = useRef<HTMLElement>(null);
   useLayoutEffect(() => {

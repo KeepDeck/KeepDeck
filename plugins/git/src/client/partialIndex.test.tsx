@@ -511,6 +511,46 @@ it("keeps revocation available when the assigned agent is no longer in the check
   expect(revoke.isConnected).toBe(false);
 });
 
+it("shares the assignment epoch between review access and an open comparison", async () => {
+  const { host, click, git } = await mount([{ id: "p", name: "Code", agentType: "codex" }]);
+  const current = { reviewUid: "uid", number: 2 };
+  const summary = { current, snapshot: "s", number: 3 };
+  const scope = { ok: true as const, snapshot: "s", recipients: [{ pane: "p", assignmentUuid: "seat" }] };
+  const catalog = { ...scope, result: { kind: "reviews" as const, items: [summary], before: null } };
+  const row = { kind: "review" as const, review: summary, assignment: null, next: null };
+  const review = vi.mocked(git.review)
+    .mockResolvedValueOnce({ ...scope, result: { kind: "drafts", before: null, items: [] } })
+    .mockResolvedValueOnce(catalog)
+    .mockResolvedValueOnce({ ...scope, result: { ...row, items: { kind: "threads", rows: [] } } });
+  for (const epoch of ["first", "last"]) {
+    review.mockResolvedValueOnce({ ...scope, result: { kind: "assignment", assignment: { assignmentUuid: "seat", epoch } } });
+  }
+  const access = vi.mocked(git.reviewAccess).mockResolvedValueOnce(catalog)
+    .mockResolvedValueOnce({ ...scope, result: { ...row, items: { kind: "rounds", rows: [] } } })
+    .mockResolvedValueOnce({ ...scope, result: { kind: "assignment", assignment: { assignmentUuid: null, epoch: "second" } } });
+  const choose = (label: string, value: string) => act(async () => {
+    const field = present(host.querySelector<HTMLSelectElement>('select[aria-label="' + label + '"]'), label);
+    field.value = value;
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await click("Unstaged, Modified, notes");
+  await click("Code review");
+  await choose("Review", "uid");
+  await click("Review access");
+  await choose("Public review", "uid");
+  await choose("Choose implementer", "seat");
+  await click("Assign");
+  const accessPanel = present(host.querySelector(".kdg-review-access"), "access panel");
+  const revoke = present([...accessPanel.querySelectorAll("button")].find(b => b.textContent === "Revoke"), "catalog revoke");
+  await act(async () => revoke.click());
+  expect(access.mock.calls.at(-1)?.[1]).toEqual({ kind: "assign", current, assignmentUuid: null, expectedEpoch: "first" });
+  await click("Close review access");
+  expect(host.querySelector(".kdg-review-row strong + span")).toBeNull();
+  await choose("Choose implementer", "seat");
+  await click("Assign");
+  expect(review.mock.calls.at(-1)?.[2]).toEqual({ kind: "assign", current, assignmentUuid: "seat", expectedEpoch: "second" });
+});
+
 it("distinguishes equally named implementers across assignment, title change, reassignment and revocation", async () => {
   const panes = ["pane-1", "pane-2"].map(id => ({ id, agentType: "codex", name: "Codex" }));
   const { host, click, git, rename } = await mount(panes);
