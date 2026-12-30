@@ -594,6 +594,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
         {visible && <Navigation workspace={workspace} teamId={teamId} scope={snapshot?.scope} referenceGroups={graph.referenceGroups()}
           onCheckout={canPlan && !actions.busy ? action => openForm({ type: "branch", action }) : undefined}
           initialFolded={state.folded} onFold={session.fold}
+          tagOrder={state.tagOrder} onTagOrder={session.setTagOrder}
           groupHeights={state.groupHeights} onGroupHeights={session.setGroupHeights}
           covered={!!form && width < 520}
           dismissForm={form ? () => setForm(undefined) : undefined}
