@@ -1,12 +1,12 @@
 use super::{content, Pin};
 mod branch;
-pub(super) use branch::summary;
 use crate::domain::history::Branches;
 use crate::domain::tag_range::Tags;
 use crate::domain::wire::{
     GitFailure, GitGraphPage, GitGraphRow, GitName, GitSearch, GitTagFrom, GitTagRange, GitTagRef,
 };
 use crate::domain::GRAPH_PAGE_SIZE;
+pub(super) use branch::summary;
 use keepdeck_git::checkout::Checkout;
 use keepdeck_git::graph::{Cancel, Cursor, Error, Filter, Row};
 use keepdeck_git::snapshot::{Shallow, Snapshot};
@@ -239,6 +239,43 @@ fn resolve_range(
     })
 }
 
+fn start(
+    checkout: &Checkout,
+    tips: &Tips,
+    range: Option<&GitTagRange>,
+    query: Option<GitSearch>,
+) -> Result<Cursor, GitFailure> {
+    let dir = checkout.selected();
+    let filter = match query {
+        Some(GitSearch::BranchRange { target, filter }) => {
+            return Cursor::range_with_text(dir, &target.head, target.base.oid(), filter)
+                .map_err(failure);
+        }
+        Some(GitSearch::TagRange { .. }) => {
+            let range = range.ok_or(GitFailure::Stale)?;
+            let to = tips.tags.commit(&range.to)?;
+            let from = range
+                .from
+                .as_ref()
+                .map(|tag| tips.tags.commit(tag))
+                .transpose()?;
+            return Cursor::range(dir, to, from).map_err(failure);
+        }
+        None => None,
+        Some(GitSearch::Text { text }) => Some(Filter::Text(text)),
+        Some(GitSearch::Message { text }) => Some(Filter::Message(text)),
+        Some(GitSearch::Author { text }) => Some(Filter::Author(text)),
+        Some(GitSearch::Sha { text }) => Some(Filter::Sha(text)),
+        Some(GitSearch::Tip { oid }) => Some(Filter::Tip(oid)),
+        Some(GitSearch::Path { path }) => Some(Filter::Path(match path {
+            GitName::Text(path) => path.into_bytes(),
+            GitName::Raw { bytes } => bytes,
+        })),
+        Some(GitSearch::Clear) => return Err(GitFailure::Stale),
+    };
+    Cursor::open(dir, tips.starts.iter().map(String::as_str), filter.as_ref()).map_err(failure)
+}
+
 fn consume(
     checkout: &Checkout,
     tips: &Tips,
@@ -246,49 +283,16 @@ fn consume(
     query: Option<GitSearch>,
 ) -> Result<keepdeck_git::graph::Page, GitFailure> {
     let slot = &shared.slot;
-    let open = |filter: Option<&Filter>| -> Result<Cursor, GitFailure> {
-        let cursor = Cursor::open(
-            checkout.selected(),
-            tips.starts.iter().map(String::as_str),
-            filter,
-        )
-        .map_err(failure)?;
+    let open = |query| -> Result<Cursor, GitFailure> {
+        let cursor = start(checkout, tips, shared.range.get(), query)?;
         // Release may have arrived during open, before we had a handle.
         slot.lock().unwrap().publish(&cursor)?;
         Ok(cursor)
     };
     let ready = slot.lock().unwrap().take()?;
-    let (mut cursor, preloaded) = match (ready, shared.range.get()) {
-        (Some(cursor), _) => cursor,
-        (None, Some(range)) => {
-            let to = tips.tags.commit(&range.to)?;
-            let from = range
-                .from
-                .as_ref()
-                .map(|tag| tips.tags.commit(tag))
-                .transpose()?;
-            let cursor = Cursor::range(checkout.selected(), to, from).map_err(failure)?;
-            slot.lock().unwrap().publish(&cursor)?;
-            (cursor, false)
-        }
-        (None, None) => {
-            let filter = match query {
-                None => None,
-                Some(GitSearch::Text { text }) => Some(Filter::Text(text)),
-                Some(GitSearch::Message { text }) => Some(Filter::Message(text)),
-                Some(GitSearch::Author { text }) => Some(Filter::Author(text)),
-                Some(GitSearch::Sha { text }) => Some(Filter::Sha(text)),
-                Some(GitSearch::Tip { oid }) => Some(Filter::Tip(oid)),
-                Some(GitSearch::Path { path }) => Some(Filter::Path(match path {
-                    GitName::Text(path) => path.into_bytes(),
-                    GitName::Raw { bytes } => bytes,
-                })),
-                Some(GitSearch::Clear | GitSearch::TagRange { .. }) => {
-                    return Err(GitFailure::Stale)
-                }
-            };
-            (open(filter.as_ref())?, false)
-        }
+    let (mut cursor, preloaded) = match ready {
+        Some(cursor) => cursor,
+        None => (open(query)?, false),
     };
     let page = match cursor.next_page(GRAPH_PAGE_SIZE) {
         // A speculative log can exit after open. Only its first page may
@@ -326,6 +330,13 @@ pub(super) fn read(
     verify(checkout, tips, &shared.cancelled)?;
     let first = shared.range.get().is_none();
     let result = (|| {
+        if let Some(GitSearch::BranchRange { target, .. }) = &query {
+            let target = target.clone();
+            let opening = matches!(*shared.slot.lock().unwrap(), Slot::Opening);
+            return branch::checked(checkout, tips, &target, &shared.cancelled, opening, || {
+                consume(checkout, tips, shared, query)
+            });
+        }
         if let (true, Some(GitSearch::TagRange { to, from })) = (first, &query) {
             let range = resolve_range(checkout, &tips.tags, shared, to, from)?;
             shared.range.set(range).map_err(|_| GitFailure::Stale)?;

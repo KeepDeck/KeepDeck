@@ -268,8 +268,19 @@ impl Cursor {
         let Some(from) = from else {
             return Self::open(repo, [to], None);
         };
+        Self::range_with_text(repo, to, from, None)
+    }
+
+    /// Apply the regular text matcher to the fixed walk. Even a query
+    /// naming an exact tip cannot change the positive or negative revision.
+    pub fn range_with_text(
+        repo: &Path,
+        to: &str,
+        from: &str,
+        text: Option<String>,
+    ) -> Result<Self, Error> {
         summary::check_pair(from, to)?;
-        let (args, selection) = arguments(None, to.len())?;
+        let (args, selection) = arguments(text.map(Filter::Text).as_ref(), to.len())?;
         let input = format!("{to}\n^{from}\n").into_bytes();
         Self::start(repo, args, input, to.len(), selection)
     }

@@ -256,13 +256,32 @@ pub struct GitGraphRequest {
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 #[ts(export, export_to = "gitOperations/")]
 pub enum GitSearch {
-    Text { text: String },
-    Message { text: String },
-    Author { text: String },
-    Sha { text: String },
-    Tip { oid: String },
-    TagRange { to: GitTagRef, from: GitTagFrom },
-    Path { path: GitName },
+    Text {
+        text: String,
+    },
+    Message {
+        text: String,
+    },
+    Author {
+        text: String,
+    },
+    Sha {
+        text: String,
+    },
+    Tip {
+        oid: String,
+    },
+    TagRange {
+        to: GitTagRef,
+        from: GitTagFrom,
+    },
+    BranchRange {
+        target: GitBranchTarget,
+        filter: Option<String>,
+    },
+    Path {
+        path: GitName,
+    },
     Clear,
 }
 
