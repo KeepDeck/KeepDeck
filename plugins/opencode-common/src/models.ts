@@ -51,10 +51,12 @@ async function request(ports: ExecPorts, cwd: string, args: readonly string[], t
 const located = (path: string, cwd: string) => `${path}?${new URLSearchParams({ "location[directory]": cwd }).toString()}`;
 
 async function offeredIn(ports: ExecPorts, cwd: string): Promise<Offered[]> {
+  const until = Date.now() + LIST_BUDGET_MS;
   for (let retry = 0; ; retry += 1) {
-    const data = (await request(ports, cwd, ["GET", located("/api/model", cwd)], LIST_BUDGET_MS))?.data;
+    const data = (await request(ports, cwd, ["GET", located("/api/model", cwd)], until - Date.now()))?.data;
     if (!Array.isArray(data)) throw new Error(UNREADABLE);
-    if (data.length > 0 || retry === EMPTY_RETRIES) return readOffered(data);
+    const last = retry === EMPTY_RETRIES || Date.now() + EMPTY_RETRY_MS >= until;
+    if (data.length > 0 || last) return readOffered(data);
     await new Promise((resolve) => setTimeout(resolve, EMPTY_RETRY_MS));
   }
 }

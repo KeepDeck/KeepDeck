@@ -103,6 +103,16 @@ describe("the models of a 2.x server", () => {
     expect(runs).toHaveLength(6);
   });
 
+  it("are given up on after 40 seconds in all, however often it listed none before", async () => {
+    const none: Answer = () => (vi.setSystemTime(Date.now() + 30_000), says({ location, data: [] }));
+    const { ports, runs, kills } = server(none, (run) => runs.indexOf(run) > 0);
+    const refused = expect(listModels(ports, CWD)).rejects.toThrow("timed out");
+    await vi.advanceTimersByTimeAsync(10_000);
+    await refused;
+    expect(runs).toHaveLength(2);
+    expect(kills.count).toBe(1);
+  });
+
   it.each([says({ error: "sk-made-up" }, 1), says({ message: "sk-made-up" })])("stand without a default that cannot be read", async (answer) => {
     const { ports } = server(({ args }) => (args[2] === DEFAULT[2] ? answer : undefined));
     const { models, ...rest } = await listModels(ports, CWD);
