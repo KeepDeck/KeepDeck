@@ -57,7 +57,7 @@ describe("the model fields", () => {
     const { effort } = shown(state({ id: "big", effort: "team" }, ready()));
     expect(effort).toEqual({
       rows: [
-        { value: "", name: words.modelDefault, aside: "Low" },
+        { value: "", name: words.own },
         { value: "low", name: "Low" },
         { value: "team", name: "Team", description: "Hands work to other agents" },
       ],

@@ -12,7 +12,6 @@ export const MODEL_PICK_WORDS = {
   model: "Model",
   effort: "Effort",
   own: "CLI's own settings",
-  modelDefault: "Model's default",
   reading: "Reading the models…",
   failed: "Could not read the models. Reopen this dialog to try again.",
   stale: "Could not refresh the models. This list may be out of date.",
@@ -137,7 +136,6 @@ function effortField(
   idle: boolean,
   gone: boolean,
 ): PickField | null {
-  const usual = row?.efforts.find(({ id }) => id === row.defaultEffort);
   const listed = (row?.efforts ?? []).map(
     ({ id, label, description }): PickRow => ({ value: id, name: label, ...(description !== undefined && { description }) }),
   );
@@ -146,7 +144,9 @@ function effortField(
   if (levels.length === 0) return null;
   const value = pick.effort ?? NOT_CHOSEN;
   return {
-    rows: [{ value: NOT_CHOSEN, name: MODEL_PICK_WORDS.modelDefault, ...(usual && { aside: usual.label }) }, ...levels],
+    // No level beside it: the person's own config may name another than the
+    // model's default, and the list knows only that one.
+    rows: [{ value: NOT_CHOSEN, name: MODEL_PICK_WORDS.own }, ...levels],
     value,
     idle,
     hint: levels.find((level) => level.value === value)?.description ?? null,
