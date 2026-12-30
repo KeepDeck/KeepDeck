@@ -68,16 +68,20 @@ export function createModelCatalogs(agents: ModelsAgentsPort, doors: ModelCatalo
   };
 
   const tellSources = (): void => {
+    const offered = new Map<string, ModelsHook>();
+    for (const { entry } of agents.list()) {
+      const hook = entry.hooks["models.list"];
+      if (hook) offered.set(entry.id, hook);
+    }
     for (const agent of [...told.keys()]) {
-      if (hookOf(agent)) continue;
+      if (offered.has(agent)) continue;
       told.delete(agent);
       tell(agent, false);
     }
-    for (const { entry } of agents.list()) {
-      const hook = entry.hooks["models.list"];
-      if (!hook || told.get(entry.id) === hook) continue;
-      told.set(entry.id, hook);
-      tell(entry.id, true);
+    for (const [agent, hook] of offered) {
+      if (told.get(agent) === hook) continue;
+      told.set(agent, hook);
+      tell(agent, true);
     }
   };
 
