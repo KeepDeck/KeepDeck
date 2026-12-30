@@ -222,7 +222,8 @@ it("resizes two visible lists across a folded heading without committing interme
     vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 156));
   }
   const capture = vi.fn();
-  Object.assign(divider, { setPointerCapture: capture, hasPointerCapture: () => true, releasePointerCapture: vi.fn() });
+  const release = vi.fn();
+  Object.assign(divider, { setPointerCapture: capture, hasPointerCapture: () => true, releasePointerCapture: release });
   function pointer(type: string, clientY: number) {
     act(() => { divider.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 7, button: 0, clientY })); });
   }
@@ -234,9 +235,21 @@ it("resizes two visible lists across a folded heading without committing interme
   expect(branches.hasAttribute("inert")).toBe(true);
   key(divider, "Escape");
   expect(branches.style.flexGrow).toBe(initial);
+  expect(release).toHaveBeenCalledExactlyOnceWith(7);
   pointer("pointerdown", 120);
   pointer("pointermove", 68);
   pointer("lostpointercapture", 68);
+  expect(branches.style.flexGrow).toBe(initial);
+  expect(release).toHaveBeenCalledOnce();
+  pointer("pointerdown", 120);
+  pointer("pointercancel", 68);
+  pointer("pointerup", 68);
+  expect(release).toHaveBeenCalledTimes(2);
+  pointer("pointerdown", 120);
+  pointer("pointermove", 68);
+  render({});
+  pointer("pointerup", 68);
+  expect(release).toHaveBeenCalledTimes(3);
   expect(branches.style.flexGrow).toBe(initial);
   pointer("pointerdown", 120);
   pointer("pointermove", 94);
