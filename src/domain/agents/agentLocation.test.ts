@@ -5,7 +5,6 @@ import {
   classifyLocation,
   dialogStartingYolo,
   isKnownBaseBranch,
-  presetPick,
   type PathProbe,
   type SessionPickRow,
 } from "./agentLocation";
@@ -147,15 +146,6 @@ describe("what the deck says outranks the probe", () => {
 
   it("an occupied path can never be created", () => {
     expect(canCreateAgent("occupied", "some-branch")).toBe(false);
-  });
-});
-
-describe("presetPick", () => {
-  const handle = { agent: "claude", sessionId: "s-1", cwd: "/repo" };
-
-  it("knows how a preset ran — it is a pane's own session, absent YOLO meaning off", () => {
-    expect(presetPick({ mode: "fork", handle: { ...handle, yolo: true } }).ranYolo).toBe(true);
-    expect(presetPick({ mode: "fork", handle }).ranYolo).toBe(false);
   });
 });
 

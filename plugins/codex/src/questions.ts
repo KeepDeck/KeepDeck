@@ -8,6 +8,18 @@ type Record = Readonly<{ [key: string]: unknown }>;
 export interface DecoderState {
   /** The TUI owns the ending only while a root record is active. */
   readonly program?: "working" | "blocked";
+  /** Whether the shared server has the main chat at work: in a turn, or
+   * between two of a goal's. Absent while it says nothing. The terminal
+   * speaks of the chat on screen, this never does. */
+  readonly serverActive?: boolean;
+  /** Stop ran while the terminal or the server owned the ending, and no
+   * request followed. */
+  readonly stopped?: boolean;
+  /** What took the terminal off the running turn while the server had it at
+   * work: the turn's own ending, seen before the server told, or a side chat.
+   * Only the first word can be the turn's. It still need not be: a side chat
+   * opened with a message says nothing before its answer ends. */
+  readonly leftOn?: "done" | "error" | "side";
   /** A main prompt or sampling hook confirmed asyncQuestions.turn. A
    * PostToolUse hook on its own cannot identify the current request. */
   readonly confirmedTurn?: boolean;
@@ -25,6 +37,9 @@ export function decoderState(value: unknown): DecoderState | undefined {
   return (
     isJsonRecord(value) &&
     (value.program === undefined || value.program === "working" || value.program === "blocked") &&
+    (value.serverActive === undefined || typeof value.serverActive === "boolean") &&
+    (value.stopped === undefined || typeof value.stopped === "boolean") &&
+    (value.leftOn === undefined || value.leftOn === "done" || value.leftOn === "error" || value.leftOn === "side") &&
     (value.confirmedTurn === undefined || typeof value.confirmedTurn === "boolean") &&
     (value.contextAt === undefined || typeof value.contextAt === "number") &&
     (value.mode === undefined || typeof value.mode === "string") &&
@@ -85,6 +100,9 @@ export function codexQuestionStatus(
   // retires the previous questions also identifies the next request.
   const starts = edge?.kind === "turn-start" ||
     (edge?.kind === "turn-observed" && hook?.hook_event_name !== "Stop");
+  if (state?.stopped && (ends || confirmed || starts)) state = { ...state, stopped: undefined };
+  // A goal's next turn can begin behind the side chat.
+  if (state?.leftOn && (ends || starts)) state = { ...state, leftOn: undefined };
   if (confirmed || starts || asks?.turn !== asked?.turn) {
     state = { ...state, confirmedTurn: confirmed };
   }

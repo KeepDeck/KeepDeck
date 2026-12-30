@@ -260,7 +260,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               journal={deck.journal.records}
               onContinueSession={(wsId, teamId, mode, record, role) => {
                 const ws = findWorkspace(deck.workspaces, wsId);
-                if (ws) agentFlow.continueSession(ws, teamId, { mode, handle: record }, role);
+                if (ws) agentFlow.continueSession(ws, teamId, mode, record, role);
               }}
               browserShared={browserShared}
               onSelectPane={deck.selectPane}
@@ -372,6 +372,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               held={dialogHeld(agentFlow.dialog, deck.workspaces)}
               defaultAgentType={agentFlow.dialog.defaultAgentType}
               preset={agentFlow.dialog.preset}
+              role={agentFlow.dialog.role}
               defaultYolo={agentFlow.dialog.defaultYolo}
               remoteEnabled={agentFlow.dialog.remoteEnabled}
               repo={agentFlow.dialog.repo}

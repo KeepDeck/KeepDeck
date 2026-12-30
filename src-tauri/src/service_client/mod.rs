@@ -1,7 +1,7 @@
 //! Optional native preparation for a built-in service client. A plugin
 //! can subscribe on the existing service and attest calls made by that
 //! process. The host owns the lease, PTY registration and end of access.
-use crate::{bridge::Inbound, native_plugins::SERVICE_ADAPTERS, session_machine::SessionMachine};
+use crate::{bridge::{Admitted, Inbound, Report}, native_plugins::SERVICE_ADAPTERS, session_machine::SessionMachine};
 use keepdeck_lifecycle_api::{PaneId, SessionId};
 use keepdeck_pty_sessions::domain::{sessions::Secret, wire::SpawnSpec};
 use keepdeck_pty_sessions::infrastructure::client::Activation;
@@ -12,12 +12,59 @@ use std::sync::Arc;
 pub(crate) mod launch;
 pub(crate) use launch::run_if_waiting;
 
+pub(crate) type Deliver = Box<dyn Fn(Admitted<Report>) + Send + Sync>;
+pub(crate) type Status = Box<dyn Fn(u32, serde_json::Value) + Send + Sync>;
+
+/// A native adapter can identify a process and project its status, but
+/// cannot choose which pane or terminal receives the report.
+struct Registration {
+    gate: Arc<Activation>,
+    deliver: Deliver,
+    // A resumed conversation can start working before its TUI. Keep only
+    // the latest snapshot until a live terminal can vouch for it.
+    pending: std::sync::Mutex<Option<(u32, serde_json::Value)>>,
+}
+
+impl Registration {
+    fn activate(&self, id: SessionId) {
+        let mut pending = self.pending.lock().unwrap();
+        self.gate.activate(id);
+        if let Some((pid, payload)) = pending.take() {
+            self.publish(pid, payload);
+        }
+    }
+
+    fn observe(&self, pid: u32, payload: serde_json::Value) {
+        let mut pending = self.pending.lock().unwrap();
+        if self.gate.pending() {
+            *pending = Some((pid, payload));
+        } else {
+            drop(pending);
+            self.publish(pid, payload);
+        }
+    }
+
+    fn publish(&self, pid: u32, payload: serde_json::Value) {
+        if let Some(id) = self.gate.live_session() {
+            (self.deliver)(Admitted {
+                terminal_id: Some(id),
+                report: Report {
+                    pane_id: self.gate.pane.to_string(),
+                    reporter: Some(pid.to_string()),
+                    payload,
+                },
+            });
+        }
+    }
+}
+
 pub(crate) struct Request<'a> {
     pub spec: &'a mut SpawnSpec,
     pub config: &'a str,
     pub address: &'a str,
     pub profile: &'a Path,
     pub activation: Arc<Activation>,
+    pub status: Status,
     pub table: std::sync::Weak<keepdeck_pty_sessions::infrastructure::table::Table>,
 }
 
@@ -50,7 +97,7 @@ mod harness;
 pub(crate) struct Client {
     #[cfg(feature = "host-harness")]
     delay: bool,
-    activation: Arc<Activation>,
+    registration: Arc<Registration>,
     launch: tokio::task::JoinHandle<()>,
     _connection: Box<dyn Send>,
     _profile: tempfile::TempDir,
@@ -59,7 +106,7 @@ pub(crate) struct Client {
 
 impl Client {
     pub fn registration(&self) -> impl FnOnce(SessionId) + Send + 'static {
-        let activation = Arc::downgrade(&self.activation);
+        let activation = Arc::downgrade(&self.registration);
         #[cfg(feature = "host-harness")]
         let delay = self.delay;
         move |id| {
@@ -76,7 +123,7 @@ impl Client {
 
 impl Drop for Client {
     fn drop(&mut self) {
-        self.activation.revoke();
+        self.registration.gate.revoke();
         self.launch.abort();
     }
 }
@@ -85,6 +132,7 @@ pub(crate) async fn prepare(
     sessions: &SessionMachine,
     pane: Option<PaneId>,
     mut spec: SpawnSpec,
+    deliver: Deliver,
 ) -> Result<(SpawnSpec, Option<Client>), String> {
     let admitted = spec.admits_client();
     let Some(plan) = spec.service.as_mut() else {
@@ -117,21 +165,28 @@ pub(crate) async fn prepare(
                 .live_tag(id.0)
                 .and_then(|tag| tag.owner.pane())
         }));
+        let registration = Arc::new(Registration {
+            gate: activation.clone(),
+            deliver,
+            pending: Default::default(),
+        });
+        let reports = registration.clone();
         let connection = (adapter.connect)(Request {
             spec: &mut spec,
             config: &config,
             address: &lease.address()?,
             profile: profile.path(),
             activation: activation.clone(),
+            status: Box::new(move |pid, payload| reports.observe(pid, payload)),
             table,
         })?;
-        let launch = launch::stage(&mut spec, profile.path(), activation.clone())?;
+        let launch = launch::stage(&mut spec, profile.path(), activation)?;
         Ok((
             spec,
             Some(Client {
                 #[cfg(feature = "host-harness")]
                 delay,
-                activation,
+                registration,
                 launch,
                 _connection: connection,
                 _profile: profile,
@@ -164,4 +219,30 @@ pub(crate) fn report(
     SERVICE_ADAPTERS
         .iter()
         .find_map(|adapter| (adapter.report)(peer, reporter, secret, inbound))
+}
+
+#[test]
+fn status_belongs_to_the_registered_lifetime_only() {
+    use serde_json::json;
+    let gate = Arc::new(Activation::new(PaneId(5), |_| Some(PaneId(5))));
+    let (send, received) = std::sync::mpsc::channel();
+    let status = Registration {
+        gate: gate.clone(),
+        deliver: Box::new(move |report| send.send(report).unwrap()),
+        pending: Default::default(),
+    };
+    status.observe(42, json!("old"));
+    status.observe(42, json!("pending"));
+    assert!(received.try_recv().is_err());
+    status.activate(SessionId(7));
+    assert_eq!(received.try_recv().unwrap().report.payload, "pending");
+    status.observe(42, json!("live"));
+    gate.revoke();
+    status.observe(42, json!("retired"));
+    let admitted = received.try_recv().unwrap();
+    assert_eq!(admitted.terminal_id, Some(SessionId(7)));
+    assert_eq!(admitted.report.pane_id, PaneId(5).to_string());
+    assert_eq!(admitted.report.reporter.as_deref(), Some("42"));
+    assert_eq!(admitted.report.payload, "live");
+    assert!(received.try_recv().is_err());
 }

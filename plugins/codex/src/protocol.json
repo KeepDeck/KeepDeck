@@ -5,7 +5,6 @@
     "UserPromptSubmit": "user_prompt_submit",
     "PreModelRequest": "pre_model_request",
     "Stop": "stop",
-    "PermissionRequest": "permission_request",
     "PostToolUse": "post_tool_use",
     "Interrupt": "interrupt",
     "PostCompact": "post_compact"

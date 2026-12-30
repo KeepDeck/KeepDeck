@@ -401,6 +401,56 @@ describe("Codex terminal lifecycle", () => {
     expect(announcements).toEqual(["done"]);
   });
 
+  it("waits for approval by the terminal's word alone, and hands mail over once the prompt is gone", async () => {
+    const h = await setup(codex);
+    h.program("working", 110);
+    // Codex's own reviewer decides, and may refuse: no tool then completes.
+    h.emit("PermissionRequest", 120);
+    h.emit("PreModelRequest", 130, false, { kind: "sampling", turn_id: "one" });
+    expect(h.states).toEqual([]);
+    h.emit("PermissionRequest", 140);
+    h.program("blocked", 150, { reason: "permission" });
+    h.send();
+    // A tool that ran beside the one asked about, and a message sent earlier.
+    h.emit("PostToolUse", 160, true);
+    h.emit("UserPromptSubmit", 170);
+    h.press(180);
+    expect(h.activity()).toEqual({ state: "waiting", since: 150, reason: "permission" });
+    expect(h.manager.waiting("pane")).toBe(1);
+    h.program("working", 190);
+    h.emit("PostToolUse", 200, true);
+    expect(h.reply.mock.calls.map((call) => call[2])).toEqual(["", expect.stringContaining("Check the parser")]);
+    expect(h.states).toEqual(["waiting", "working"]);
+  });
+
+  it.each([
+    ["an empty side chat", ["working", "idle"] as const],
+    ["a side chat that finished", ["working", "done"] as const],
+    ["one whose result was seen", ["working", "done", "idle"] as const],
+  ])("shows an approval though the terminal never said working: after %s", async (_, before) => {
+    // On Codex 0.180.0 an empty /side reports idle and a finished one
+    // reports done. Returning to the parent can go straight to blocked.
+    const h = await setup(codex, false);
+    before.forEach((state, index) => h.program(state, 110 + index * 10));
+    h.states.length = 0;
+    h.program("blocked", 150, { reason: "permission" });
+    expect(h.activity()).toEqual({ state: "waiting", since: 150, reason: "permission" });
+    h.program("working", 170);
+    h.program("done", 180);
+    expect(h.states).toEqual(["waiting", "working", "done"]);
+  });
+
+  it.each(["permission", "question"])("ends a %s wait that closed while an editor held the terminal", async (reason) => {
+    const h = await setup(codex, false);
+    h.program("working", 110);
+    h.program("done", 120);
+    h.program("blocked", 130, { reason });
+    h.program("clear", 140, { app: null });
+    expect(h.activity()).toMatchObject({ state: "waiting", reason });
+    h.program("working", 150);
+    expect(h.activity()).toEqual({ state: "working", since: 150 });
+  });
+
   it("keeps the result of a second turn after a provisional Stop", async () => {
     const h = await setup(codex);
     h.program("working", 110);
@@ -470,18 +520,15 @@ describe("verified status → mail handover → delivered hook reply", () => {
   });
 
   it("a codex subagent neither moves the pane nor takes its mail", async () => {
-    // Verified live on codex 0.163.0: a subagent's UserPromptSubmit,
-    // PermissionRequest and PostToolUse reach the pane's reporter with the
-    // root's session id; only agent_id tells them apart.
+    // Verified live on codex 0.163.0: a subagent's UserPromptSubmit and
+    // PostToolUse reach the pane's reporter with the root's session id; only
+    // agent_id tells them apart.
     const h = await setup(dialects[1]);
-    h.emit("PermissionRequest", 150);
-    expect(h.activity()?.state).toBe("waiting");
     h.send();
     const child = { agent_id: "019f-child", agent_type: "default" };
     h.emit("UserPromptSubmit", 200, true, child);
-    h.emit("PermissionRequest", 210, false, child);
     h.emit("PostToolUse", 220, true, child);
-    expect(h.activity()).toMatchObject({ state: "waiting", since: 150 });
+    expect(h.activity()).toEqual({ state: "working", since: 100 });
     // Each ask is answered — with nothing, so its hook does not wait out a
     // timeout — and the message stays queued.
     const bodies = () => h.reply.mock.calls.map((call) => call[2]);

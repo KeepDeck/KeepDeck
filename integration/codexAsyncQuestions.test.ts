@@ -173,26 +173,18 @@ it("announces a question once, though the terminal reports one of its own over i
   expect(deck.state()).toBe("working");
 });
 
-it("shows an approval over the question, and the question again however the approval ends", () => {
-  deck.prompt("t1", "build it");
-  deck.ask("t1", "one");
-  deck.hook("PermissionRequest", "t1");
-  deck.tool("t1");
-  expect(deck.shown).toEqual(["working", "question", "permission", "question"]);
-  // By the user's key, which only the deck sees: the next hook puts it right.
-  deck.hook("PermissionRequest", "t1");
-  deck.tracker.answered("pane", clock += 10);
-  expect(deck.state()).toBe("working");
-  deck.tool("t1");
-  expect(deck.state()).toBe("question");
-});
-
 it("keeps a blocking Plan question apart from the ones beside it", () => {
   deck.prompt("t1", "plan it");
   deck.record({ type: "turn_context", payload: { collaboration_mode: { mode: "plan" } } });
   deck.ask("t1", "beside");
   deck.record({ type: "response_item", payload: { type: "function_call", name: "request_user_input", call_id: "blocking" } });
   deck.prompt("t1", envelope(id("beside")));
+  expect(deck.state()).toBe("question");
+  // The rollout can reach the pane before the first terminal report, or
+  // before the one that follows an editor.
+  deck.program("working");
+  deck.program("clear");
+  deck.program("working");
   expect(deck.state()).toBe("question");
   deck.record({ type: "response_item", payload: { type: "function_call_output", call_id: "blocking" } });
   expect(deck.state()).toBe("working");
@@ -221,7 +213,13 @@ it("keeps the terminal's prompt over the question, and brings the question back 
   deck.ask("t1", "two");
   deck.program("blocked", "permission");
   deck.prompt("t1", envelope(id("two")));
+  // A tool that ran beside the one asked about answers nothing.
+  deck.tool("t1");
   expect(deck.state()).toBe("permission");
+  deck.program("working");
+  expect(deck.shown).toEqual(["working", "question", "permission", "question"]);
+  // Nor does the terminal, given back by an editor.
+  deck.program("clear");
   deck.program("working");
   expect(deck.state()).toBe("question");
   // All of them do: the prompt's end leaves nothing to ask.
@@ -242,10 +240,10 @@ it("a goal's next turn retires the last one's question, though the terminal says
   expect(deck.state()).toBe("working");
 });
 
-it.each(["done", "idle"])("the terminal's %s ends the wait", (word) => {
+it("the terminal's done ends the wait", () => {
   deck.program("working");
   deck.prompt("t1", "build it");
   deck.ask("t1", "one");
-  deck.program(word);
+  deck.program("done");
   expect(deck.state()).toBe("done");
 });
