@@ -1,3 +1,4 @@
+import type { ModelChoice } from "@keepdeck/plugin-api";
 import type { AgentType } from "../agents";
 
 /**
@@ -38,6 +39,14 @@ export interface SessionRecordBase {
    * itself, so nothing deduped and every one reached disk. The moment a
    * session was bound does not change because its agent compacted. */
   boundAt: string;
+  /** The model and the effort it last ran on, as its agent said, and since
+   * when. Absent when the agent never said. */
+  ran?: Ran;
+}
+
+export interface Ran {
+  choice: ModelChoice;
+  at: string;
 }
 
 /** Live-vs-closed is a state, not parallel optional fields: a `live` record
@@ -95,6 +104,8 @@ export type JournalEvent =
   | { e: "sealed"; v: 1; wsId: string; sessionId: string; title?: string; at: string }
   | { e: "deleted"; v: 1; wsId: string; sessionId: string; at: string }
   | { e: "wsDeleted"; v: 1; wsId: string; at: string }
+  /** The conversation goes on with this model and effort. */
+  | ({ e: "ran"; v: 1; wsId: string; sessionId: string } & Ran)
   /** A full record verbatim — written ONLY by compaction, which rewrites the
    * log as the folded state (a closed record can't be expressed as
    * bound+sealed: its `paneId` is gone). */
@@ -127,9 +138,10 @@ export function applyJournalEvent(
       const next: SessionRecord = {
         ...event.record,
         // A re-bound record keeps the title its last seal froze (until the
-        // next seal) and the transcript path the reporter once delivered —
-        // a resume-minted binding knows neither.
+        // next seal), the transcript path the reporter once delivered and
+        // what it ran on — a resume-minted binding knows none of them.
         title: event.record.title ?? prior?.title,
+        ...ranOf(event.record, prior),
         ...((event.record.transcriptPath ?? prior?.transcriptPath) !== undefined && {
           transcriptPath: event.record.transcriptPath ?? prior?.transcriptPath,
         }),
@@ -153,6 +165,13 @@ export function applyJournalEvent(
         endedAt: event.at,
       };
       if (recordsEqual(prior, next)) return records;
+      return { ...records, [event.wsId]: replaceAt(list, idx, next) };
+    }
+    case "ran": {
+      const list = records[event.wsId];
+      const idx = list?.findIndex((r) => r.sessionId === event.sessionId) ?? -1;
+      if (!list || idx < 0 || sameChoice(list[idx].ran?.choice, event.choice)) return records;
+      const next = { ...list[idx], ran: { choice: event.choice, at: event.at } };
       return { ...records, [event.wsId]: replaceAt(list, idx, next) };
     }
     case "deleted": {
@@ -193,6 +212,16 @@ function replaceAt(
   return next;
 }
 
+/** What the first of these that knows it says a conversation ran on. */
+function ranOf(...records: (SessionRecordBase | undefined)[]): Pick<SessionRecordBase, "ran"> {
+  const ran = records.find((record) => record?.ran)?.ran;
+  return ran ? { ran } : {};
+}
+
+function sameChoice(a: ModelChoice | undefined, b: ModelChoice | undefined): boolean {
+  return a?.id === b?.id && a?.effort === b?.effort;
+}
+
 function recordsEqual(a: SessionRecord, b: SessionRecord): boolean {
   return (
     a.state === b.state &&
@@ -204,6 +233,8 @@ function recordsEqual(a: SessionRecord, b: SessionRecord): boolean {
     a.title === b.title &&
     a.transcriptPath === b.transcriptPath &&
     a.boundAt === b.boundAt &&
+    a.ran?.at === b.ran?.at &&
+    sameChoice(a.ran?.choice, b.ran?.choice) &&
     (a.state === "live" ? b.state === "live" && a.paneId === b.paneId : true) &&
     (a.state === "closed" ? b.state === "closed" && a.endedAt === b.endedAt : true)
   );
@@ -246,7 +277,7 @@ export function flushJournalTail(
  *   record back to live) — each demotion queues its `sealed` event so the
  *   file converges and the next boot folds them as closed already;
  * - records bound in THIS run before the load resolved win over their loaded
- *   versions.
+ *   versions, and take from those what they ran on until they say it anew.
  */
 export function hydrateJournalSlice(
   current: JournalSlice,
@@ -276,7 +307,9 @@ export function hydrateJournalSlice(
       const idx = existing.findIndex((r) => r.sessionId === record.sessionId);
       merged = {
         ...merged,
-        [wsId]: idx >= 0 ? replaceAt(existing, idx, record) : [...existing, record],
+        [wsId]: idx >= 0
+          ? replaceAt(existing, idx, { ...record, ...ranOf(record, existing[idx]) })
+          : [...existing, record],
       };
     }
   }
@@ -289,6 +322,21 @@ export function snapshotJournal(records: JournalRecords): JournalEvent[] {
   return Object.entries(records).flatMap(([wsId, list]) =>
     list.map((record): JournalEvent => ({ e: "record", v: 1, wsId, record })),
   );
+}
+
+/** The model and the effort a conversation last ran on, over every workspace
+ * that has a record of it, in any of `journals`: the newest word counts. */
+export function lastRan(
+  journals: readonly JournalRecords[],
+  agent: AgentType,
+  sessionId: string,
+): ModelChoice | undefined {
+  let last: Ran | undefined;
+  for (const record of journals.flatMap((records) => Object.values(records).flat())) {
+    if (record.agent !== agent || record.sessionId !== sessionId || !record.ran) continue;
+    if (!last || record.ran.at > last.at) last = record.ran;
+  }
+  return last?.choice;
 }
 
 /** A workspace's records, newest binding first — the history list's order.

@@ -1,3 +1,4 @@
+import type { ModelChoice } from "@keepdeck/plugin-api";
 import { describe, expect, it } from "vitest";
 import {
   applyJournalEvent,
@@ -6,6 +7,7 @@ import {
   foldJournal,
   hydrateJournalSlice,
   journalRows,
+  lastRan,
   withJournalEvent,
   type JournalEvent,
   type JournalRecords,
@@ -31,6 +33,50 @@ const bound = (
     paneId: "pane-1",
     ...over,
   },
+});
+
+const ran = (wsId: string, sessionId: string, choice: ModelChoice, at: string): JournalEvent =>
+  ({ e: "ran", v: 1, wsId, sessionId, choice, at });
+
+const HIGH: ModelChoice = { id: "alpha", effort: "high" };
+const PLAIN: ModelChoice = { id: "plain" };
+
+describe("what a conversation ran on", () => {
+  const start = withJournalEvent(emptyJournal, bound("ws-1", "s-1"));
+
+  it("is recorded once for any number of equal reports, and again when it changes", () => {
+    let journal = withJournalEvent(start, ran("ws-1", "s-1", HIGH, T1));
+    expect(journal.records["ws-1"][0].ran).toEqual({ choice: HIGH, at: T1 });
+    const told = journal;
+    for (let i = 0; i < 100; i += 1) journal = withJournalEvent(journal, ran("ws-1", "s-1", { ...HIGH }, T2));
+    expect(journal).toBe(told);
+    // A model without an effort leaves none of the old one.
+    journal = withJournalEvent(journal, ran("ws-1", "s-1", PLAIN, T2));
+    expect(journal.records["ws-1"][0].ran).toEqual({ choice: PLAIN, at: T2 });
+    expect(journal.tail).toHaveLength(3);
+  });
+
+  it("is nothing for a conversation without a record", () => {
+    expect(withJournalEvent(start, ran("ws-1", "nope", HIGH, T1))).toBe(start);
+    expect(withJournalEvent(start, ran("ws-9", "s-1", HIGH, T1))).toBe(start);
+  });
+
+  it("outlives its close and a rebind", () => {
+    let journal = withJournalEvent(start, ran("ws-1", "s-1", HIGH, T1));
+    journal = withJournalEvent(journal, { e: "sealed", v: 1, wsId: "ws-1", sessionId: "s-1", at: T1 });
+    expect(journal.records["ws-1"][0]).toMatchObject({ state: "closed", ran: { choice: HIGH, at: T1 } });
+    journal = withJournalEvent(journal, bound("ws-1", "s-1", { paneId: "pane-9" }));
+    expect(journal.records["ws-1"][0]).toMatchObject({ state: "live", ran: { choice: HIGH, at: T1 } });
+  });
+
+  it("is looked up over every workspace and journal, the newest word first", () => {
+    const here = foldJournal([bound("ws-1", "s-1"), ran("ws-1", "s-1", PLAIN, T1), bound("ws-2", "s-1"), ran("ws-2", "s-1", HIGH, T2)]);
+    const stored = foldJournal([bound("ws-1", "s-2"), ran("ws-1", "s-2", PLAIN, T0), bound("ws-1", "s-3")]);
+    expect(lastRan([here, stored], "claude", "s-1")).toEqual(HIGH);
+    expect(lastRan([here, stored], "claude", "s-2")).toEqual(PLAIN);
+    expect(lastRan([here, stored], "claude", "s-3")).toBeUndefined();
+    expect(lastRan([here, stored], "codex", "s-1")).toBeUndefined();
+  });
 });
 
 describe("applyJournalEvent", () => {
@@ -204,6 +250,19 @@ describe("foldJournal / flushJournalTail", () => {
 });
 
 describe("hydrateJournalSlice", () => {
+  it("gives a record bound before the file was read what the file says it ran on, unless it knows better", () => {
+    const loaded = foldJournal([bound("ws-1", "s-1"), ran("ws-1", "s-1", HIGH, T0)]);
+    const early = withJournalEvent(emptyJournal, bound("ws-1", "s-1", { paneId: "pane-7" }));
+    const live = new Set(["ws-1"]);
+    expect(hydrateJournalSlice(early, loaded, live, T1).records["ws-1"]).toMatchObject([
+      { paneId: "pane-7", ran: { choice: HIGH, at: T0 } },
+    ]);
+    const spoke = withJournalEvent(early, ran("ws-1", "s-1", PLAIN, T1));
+    expect(hydrateJournalSlice(spoke, loaded, live, T1).records["ws-1"]).toMatchObject([
+      { paneId: "pane-7", ran: { choice: PLAIN, at: T1 } },
+    ]);
+  });
+
   it("prunes orphan workspaces, demotes live records, and lets this run's records win", () => {
     const loaded: JournalRecords = {
       "ws-1": [

@@ -63,6 +63,17 @@ describe("deckReducer journal", () => {
     expect(bound.journal.tail).toHaveLength(1);
   });
 
+  it("keeps what the pane's own conversation runs on, and drops a word of another", () => {
+    const bound = boundState();
+    const word = { type: "conversationRan", paneId: "pane-1", sessionId: "s-1", choice: { id: "alpha", effort: "high" }, at: AT } as const;
+    const told = deckReducer(bound, word);
+    expect(told.journal.records["ws-1"][0].ran).toEqual({ choice: word.choice, at: AT });
+    expect(deckReducer(told, { ...word, at: "later" })).toBe(told);
+    for (const late of [{ ...word, sessionId: "s-0" }, { ...word, paneId: "pane-2" }, { ...word, paneId: "gone" }]) {
+      expect(deckReducer(bound, late)).toBe(bound);
+    }
+  });
+
   it("uses a worktree pane's own cwd and branch", () => {
     const bound = deckReducer(
       state({ workspaces: [journalWorkspace()], activeId: "ws-1" }),

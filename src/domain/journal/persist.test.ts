@@ -31,6 +31,7 @@ const EVENTS: JournalEvent[] = [
     },
   },
   { e: "sealed", v: 1, wsId: "ws-1", sessionId: "s-1", title: "auth bug", at: T },
+  { e: "ran", v: 1, wsId: "ws-1", sessionId: "s-1", choice: { id: "alpha", effort: "high" }, at: T },
   { e: "deleted", v: 1, wsId: "ws-1", sessionId: "s-1", at: T },
   { e: "wsDeleted", v: 1, wsId: "ws-1", at: T },
   {
@@ -70,6 +71,17 @@ describe("journal line codec", () => {
     expect(decoded.foreign).toBe(0);
   });
 
+  it("a malformed word of what it ran on costs that word, never the record", () => {
+    const record = { agent: "claude", sessionId: "s", cwd: "/x", boundAt: T, state: "closed", endedAt: T };
+    const line = (ran: unknown) => JSON.stringify({ e: "record", v: 1, wsId: "ws-1", record: { ...record, ran } });
+    for (const ran of [undefined, null, "alpha", { choice: { id: "" }, at: T }, { choice: { id: "alpha" } }]) {
+      expect(decodeJournalLines([line(ran)]).events).toStrictEqual([{ e: "record", v: 1, wsId: "ws-1", record }]);
+    }
+    const ran = { e: "ran", v: 1, wsId: "ws-1", sessionId: "s", choice: { id: "alpha" }, at: T };
+    const bad = [{ ...ran, choice: { id: "alpha", effort: 7 } }, { ...ran, sessionId: undefined }, { ...ran, at: undefined }];
+    expect(decodeJournalLines(bad.map((event) => JSON.stringify(event)))).toEqual({ events: [], garbage: 3, foreign: 0 });
+  });
+
   it("classifies a newer build's lines as foreign, not garbage", () => {
     const decoded = decodeJournalLines([
       '{"e":"renamed","v":1,"wsId":"ws-1","at":"t"}',
@@ -97,6 +109,7 @@ describe("journal line codec", () => {
           cwd: "/repo",
           title: "polish",
           boundAt: T,
+          ran: { choice: { id: "alpha", effort: "high" }, at: T },
           state: "closed",
           endedAt: T,
         },

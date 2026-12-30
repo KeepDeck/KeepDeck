@@ -86,6 +86,8 @@ export type DeckAction =
       /** The outgoing session's journal title, as for `closeAgent`. */
       sealTitle?: string;
     }
+  /** The pane's agent says what its conversation runs on now. */
+  | { type: "conversationRan"; paneId: string; sessionId: string; choice: ModelChoice; at: string }
   | {
       type: "setWorkspacePluginSlot";
       wsId: string;

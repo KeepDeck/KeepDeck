@@ -512,6 +512,15 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
       }
       return { ...state, workspaces, journal };
     }
+    case "conversationRan": {
+      const { paneId, sessionId, choice, at } = action;
+      const ws = state.workspaces.find((w) => w.panes.some((p) => p.id === paneId));
+      // Only of the conversation the pane is in: a late word of the one it
+      // left is dropped, since a current one comes again on its own.
+      if (!ws || findPane(state.workspaces, ws.id, paneId)?.session?.id !== sessionId) return state;
+      const journal = withJournalEvent(state.journal, { e: "ran", v: 1, wsId: ws.id, sessionId, choice, at });
+      return journal === state.journal ? state : { ...state, journal };
+    }
     case "createTeam":
       return withWorkspaces(state, createTeam(state.workspaces, action.wsId, action.team));
     case "resolveTeamProvisioning":

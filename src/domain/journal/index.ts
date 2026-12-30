@@ -6,6 +6,7 @@ export {
   handleFromHit,
   hydrateJournalSlice,
   journalRows,
+  lastRan,
   snapshotJournal,
   withJournalEvent,
   type JournalEvent,
