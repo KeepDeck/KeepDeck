@@ -1,11 +1,11 @@
 //! Exact tag identities and the shortest path to a tagged strict ancestor.
 use super::wire::{GitFailure, GitTagRef};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub(crate) struct Tags {
-    by_name: HashMap<Vec<u8>, (String, String)>,
-    by_commit: HashMap<String, GitTagRef>,
+    by_name: BTreeMap<Vec<u8>, (String, String)>,
+    by_commit: BTreeMap<String, GitTagRef>,
 }
 
 impl Tags {
@@ -42,7 +42,7 @@ impl Tags {
     }
 
     pub(crate) fn previous(&self, tip: &str) -> Previous<'_> {
-        let mut pending = HashMap::new();
+        let mut pending = BTreeMap::new();
         if self.by_commit.len() > 1 {
             pending.insert(tip.to_owned(), 0);
         }
@@ -58,7 +58,7 @@ impl Tags {
 // arrives its shortest distance is final. Retain only the pending frontier.
 pub(crate) struct Previous<'a> {
     tags: &'a Tags,
-    pending: HashMap<String, usize>,
+    pending: BTreeMap<String, usize>,
     best: Option<(usize, &'a GitTagRef)>,
 }
 

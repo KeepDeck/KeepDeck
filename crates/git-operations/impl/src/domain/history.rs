@@ -1,10 +1,10 @@
 //! Branch history is scoped to the accepted checkout, including raw names.
 use super::wire::{GitBranchTarget, GitFailure, GitHistoryBase};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub(crate) struct Branches {
-    by_name: HashMap<Vec<u8>, String>,
+    by_name: BTreeMap<Vec<u8>, String>,
 }
 
 #[derive(Clone, Copy)]
