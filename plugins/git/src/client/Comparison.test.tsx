@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
-import { act, createRef } from "react";
+import { act, createRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as codeKit from "@keepdeck/code-kit";
 import type { GitComparison, GitContent, GitFileVersion, GitName } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
-import type { StepChange } from "@keepdeck/ui-kit/DiffView";
+import type { DiffMode, StepChange } from "@keepdeck/ui-kit/DiffView";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { Comparison } from "./Comparison";
 
@@ -32,10 +32,16 @@ function file(content: GitContent, path: GitName = "notes", mode = 0o100644): Gi
   return { path, mode, oid: null, content };
 }
 
+function Viewer({ comparison }: { comparison: GitComparison }) {
+  const [diffMode, setDiffMode] = useState<DiffMode>("hunks");
+  const [wrap, setWrap] = useState(true);
+  return <Comparison comparison={comparison} diffMode={diffMode} setDiffMode={setDiffMode} wrap={wrap} setWrap={setWrap}
+    path="notes" versionLabel="Unstaged" closeRef={null} stepRef={stepRef} onClose={() => {}} />;
+}
+
 function show(before: GitFileVersion | null, after: GitFileVersion | null, edits: GitComparison["edits"]) {
   return act(async () => {
-    root.render(<Comparison comparison={{ scope: "scope", version: "v", before, after, edits }}
-      path="notes" versionLabel="Unstaged" closeRef={null} stepRef={stepRef} onClose={() => {}} />);
+    root.render(<Viewer comparison={{ scope: "scope", version: "v", before, after, edits }} />);
   });
 }
 

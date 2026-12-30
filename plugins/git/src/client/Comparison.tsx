@@ -65,6 +65,10 @@ type DiscussionTools = {
 };
 
 interface ComparisonProps {
+  diffMode: DiffMode;
+  wrap: boolean;
+  setDiffMode(mode: DiffMode): void;
+  setWrap(wrap: boolean): void;
   position?: { top: number; left: number };
   discussion?: DiscussionTools;
   comparison: GitComparison | undefined;
@@ -76,9 +80,11 @@ interface ComparisonProps {
   onClose(): void;
 }
 
-export function Comparison({ comparison, discussion, controls, path, versionLabel, closeRef, stepRef, onClose, position }: ComparisonProps) {
-  const [mode, setMode] = useState<DiffMode>("hunks");
-  const [wrap, setWrap] = useState(true);
+export function Comparison({ comparison, discussion, controls, path, versionLabel, closeRef, stepRef, onClose, position,
+  diffMode, setDiffMode, wrap, setWrap }: ComparisonProps) {
+  // A line review needs a gutter. Only an explicit tab choice changes the preference.
+  const [reviewHunks, setReviewHunks] = useState(false);
+  const mode = reviewHunks && diffMode === "file" ? "hunks" : diffMode;
   const left = textOf(comparison?.before ?? null);
   const right = textOf(comparison?.after ?? null);
   const available = !!comparison?.edits && left !== undefined && right !== undefined && !!(left || right);
@@ -95,7 +101,10 @@ export function Comparison({ comparison, discussion, controls, path, versionLabe
       <header className="kdg-toolbar">
         <bdi dir="ltr" className="kdg-target" title={path}>{path}</bdi>
         {available && <Segmented className="kdg-modes" ariaLabel="Diff view" size="sm"
-          options={modes} value={mode} onChange={setMode} />}
+          options={modes} value={mode} onChange={value => {
+            setReviewHunks(false);
+            setDiffMode(value);
+          }} />}
         <div className="kdg-options">
           {canStep && (
             <div className="kdg-change-steps" role="group" aria-label="Change navigation">
@@ -111,7 +120,7 @@ export function Comparison({ comparison, discussion, controls, path, versionLabe
           )}
           {review && <ReviewToggle model={review} opener={opener} />}
           {available && <Button className="kdg-wrap" size="sm" pressed={wrap}
-            onClick={() => setWrap(value => !value)}>Wrap</Button>}
+            onClick={() => setWrap(!wrap)}>Wrap</Button>}
           <span className="kdg-version">{versionLabel}</span>
         </div>
         <Button className="kdg-close" ref={closeRef} size="sm" variant="ghost" title="Close diff" onClick={onClose}>
@@ -120,7 +129,7 @@ export function Comparison({ comparison, discussion, controls, path, versionLabe
       </header>
       {controls && (mode !== "file" || controls.status) && (
         <LineTools controls={controls} onReview={() => {
-          if (mode === "file") setMode("hunks");
+          if (mode === "file") setReviewHunks(true);
           controls.review();
         }} />
       )}

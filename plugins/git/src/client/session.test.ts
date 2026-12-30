@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { expect, it, vi } from "vitest";
-import type { GitHead, GitIndexResult, GitOperations, GitResult, GitScope, GitSnapshot, VisibleView } from "@keepdeck/plugin-api";
+import type { GitHead, GitIndexResult, GitOperations, GitResult, GitScope, GitSnapshot, PluginKV, PluginStorage, VisibleView } from "@keepdeck/plugin-api";
 import { canCommit, canPrepareCommit, createSession } from "./session";
 import { createFilePreview } from "./filePreview";
 import { createHistory } from "./history";
@@ -135,6 +135,97 @@ async function until<T>(session: { getSnapshot(): T; subscribe(listener: () => v
     });
   });
 }
+
+function slot(read: () => Promise<unknown>, write: PluginKV["set"] = vi.fn()): PluginKV {
+  return {
+    async get<T>(_key: string, accepts: (value: unknown) => value is T) {
+      const value = await read();
+      return accepts(value) ? value : undefined;
+    },
+    set: write,
+    delete: vi.fn(),
+  };
+}
+
+it("saves only display settings in order across a late load, slow write and recreation", async () => {
+  const load = deferred<unknown>();
+  const writing = deferred<void>();
+  const finish = deferred<void>();
+  let saved: unknown;
+  const write = vi.fn<PluginKV["set"]>().mockImplementationOnce(async (_key, value) => {
+    writing.resolve();
+    await finish.promise;
+    saved = value;
+  }).mockImplementation(async (_key, value) => { saved = value; });
+  const kv = slot(() => saved ? Promise.resolve(saved) : load.promise, write);
+  const storage: PluginStorage = { workspace: vi.fn(() => kv), global: slot(vi.fn()) };
+  const first = createSession(fixture(), panel, storage);
+  await until(first, s => !!s.snapshot);
+  first.setDraft("private");
+  first.setDiffMode("split");
+  first.setWrap(false);
+  load.resolve({ diffMode: "inline", wrap: true, sidebarCollapsed: true, folded: ["tags"], query: "private" });
+  await writing.promise;
+  expect(first.getSnapshot()).toMatchObject({ diffMode: "split", wrap: false, sidebarCollapsed: true });
+  expect(first.getSnapshot().folded).toEqual(new Set(["tags"]));
+  first.fold(new Set(["branches"]));
+  first.setGraphWidths({ graph: 135, message: 400 });
+  first.setGroupHeights({ branches: 1.5, tags: 3 });
+  first.dispose();
+  const second = createSession(fixture(), panel, storage);
+  await until(second, s => !!s.snapshot);
+  expect(write).toHaveBeenCalledOnce();
+  finish.resolve();
+  await until(second, s => s.diffMode === "split");
+  expect(storage.workspace).toHaveBeenCalledWith({ id: "ws", instance: "one" });
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(saved).toEqual({
+    diffMode: "split", wrap: false, sidebarCollapsed: true, folded: ["branches"],
+    graphWidths: { graph: 135, message: 400 }, groupHeights: { branches: 1.5, tags: 3 },
+  });
+  expect(second.getSnapshot()).toMatchObject({ draft: "", wrap: false, sidebarCollapsed: true,
+    graphWidths: { graph: 135, message: 400 }, groupHeights: { branches: 1.5, tags: 3 } });
+  expect(second.getSnapshot().folded).toEqual(new Set(["branches"]));
+  second.dispose();
+});
+
+it("isolates late workspace preferences and rejects malformed fields independently", async () => {
+  const load = deferred<unknown>();
+  const old = slot(() => load.promise);
+  const fresh = slot(async () => ({
+    diffMode: "bad", wrap: 0, sidebarCollapsed: "yes", folded: ["tags", "invalid", 123],
+    graphWidths: { graph: -1, refs: 160, message: 90000 }, groupHeights: { branches: 3, tags: -1 },
+  }));
+  const storage: PluginStorage = { workspace: ref => ref.id === "ws" ? old : fresh, global: slot(vi.fn()) };
+  const session = createSession(fixture(), panel, storage);
+  session.toggleSidebar();
+  session.setDiffMode("file");
+  session.update({ ...panel, workspace: { ...panel.workspace, id: "different" } });
+  expect(session.getSnapshot()).toMatchObject({ diffMode: "hunks", sidebarCollapsed: false });
+  await until(session, s => s.graphWidths?.refs === 160);
+  load.resolve({ diffMode: "inline", wrap: false });
+  const previous = createSession(fixture(), panel, storage);
+  await until(previous, s => s.wrap === false);
+  expect(session.getSnapshot()).toMatchObject({ diffMode: "hunks", wrap: true, sidebarCollapsed: false });
+  expect(session.getSnapshot().folded).toEqual(new Set(["tags"]));
+  expect(session.getSnapshot().graphWidths).toEqual({ refs: 160 });
+  expect(session.getSnapshot().groupHeights).toEqual({ branches: 3 });
+  expect(old.set).toHaveBeenCalledOnce();
+  expect(fresh.set).not.toHaveBeenCalled();
+  previous.dispose();
+  session.dispose();
+});
+
+it("keeps local display choices when workspace storage is unavailable", async () => {
+  const failing = slot(async () => { throw new Error("offline"); }, async () => { throw new Error("offline"); });
+  const storage: PluginStorage = { workspace: () => failing, global: slot(vi.fn()) };
+  const session = createSession(fixture(), panel, storage);
+  session.setDiffMode("inline");
+  session.toggleSidebar();
+  await until(session, s => !!s.snapshot);
+  expect(session.getSnapshot()).toMatchObject({ diffMode: "inline", wrap: true, sidebarCollapsed: true });
+  session.dispose();
+});
 
 it("publishes a current branch plan once and reconciles a lost reply on reopening", async () => {
   const git = fixture();

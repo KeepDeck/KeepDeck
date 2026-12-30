@@ -111,6 +111,19 @@ async function mount(panes: PaneSnapshot[] = []) {
   return { host, button, click, render, reopen, rename, writeText, switchWorkspace, git, conflict, applyConflict, saveResolution, changeIndex, commit, commitRequirements, typeDraft, pairs, update, refresh };
 }
 
+it("keeps the explicit mode and wrapping across files and a hidden panel", async () => {
+  const { click, button, reopen } = await mount();
+  await click("Unstaged, Modified, notes");
+  await click("Split");
+  await click("Wrap");
+  await click("Close diff");
+  await click("Staged, Modified, notes");
+  expect(button("Split").getAttribute("aria-checked")).toBe("true");
+  await reopen();
+  expect(button("Split").getAttribute("aria-checked")).toBe("true");
+  expect(button("Wrap").getAttribute("aria-pressed")).toBe("false");
+});
+
 it("resumes a working diff only while the matching checkout and snapshot still own the file", async () => {
   const { host, click, reopen, pairs, update, git } = await mount();
   await click("Unstaged, Modified, notes");
@@ -768,6 +781,8 @@ it("keeps stale choices through a remount and requires review of the new pair an
   expect(changeIndex).toHaveBeenCalledTimes(2);
   await click("Clear");
   expect(host.querySelector(".kdg-preview")).toBeNull();
+  await click("Unstaged, Modified, other");
+  expect(button("File").getAttribute("aria-checked")).toBe("true");
 });
 
 it("blocks old coordinates when only the mode changes and drops them on a switch of side", async () => {

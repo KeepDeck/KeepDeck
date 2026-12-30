@@ -34,7 +34,7 @@ import { createFilePreview, type FilePreview, type FileSource } from "./filePrev
 import type { Steps } from "./FileSteps";
 import { CommitFiles } from "./CommitFiles";
 import { CommitOptions } from "./CommitOptions";
-import type { GitRangeChoice } from "@keepdeck/plugin-api";
+import type { GitRangeChoice, PluginStorage } from "@keepdeck/plugin-api";
 import { direction, RangeHeader } from "./Range";
 import { RevisionBrowser, type RevisionFile } from "./RevisionBrowser";
 import { commitDate, Graph } from "./Graph";
@@ -542,6 +542,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
         {visible && <Navigation workspace={workspace} teamId={teamId} scope={snapshot?.scope} referenceGroups={graph.referenceGroups()}
           onCheckout={canPlan && !actions.busy ? action => openForm({ type: "branch", action }) : undefined}
           initialFolded={state.folded} onFold={session.fold}
+          groupHeights={state.groupHeights} onGroupHeights={session.setGroupHeights}
           covered={!!form && width < 520}
           dismissForm={form ? () => setForm(undefined) : undefined}
           addBranch={canPlan ? addControl({ type: "branch", action: {
@@ -687,6 +688,9 @@ function Panel({ session, graph, git, preview, clipboard }: {
                     ) : <>
                     {file.unsupported && <p className="kdg-note" role="status">{problems[file.unsupported]}</p>}
                     <Comparison comparison={lines?.draft?.comparison ?? file.comparison} controls={lines ?? undefined} position={preview.scroll}
+                      key={file.source.kind === "local" ? file.source.key : "commit"}
+                      diffMode={state.diffMode ?? "hunks"} wrap={state.wrap ?? true}
+                      setDiffMode={session.setDiffMode} setWrap={session.setWrap}
                       discussion={repo && !reviewing && !file.unsupported && !lines?.status && file.comparison
                         ? { git, panes: workspace.panes, copy, inputs: preview.reviewInputs, changes: assignmentChanges } : undefined}
                       path={file.source.path} versionLabel={choice ? direction(choice) : fileLabel(file.source)}
@@ -835,14 +839,14 @@ function Panel({ session, graph, git, preview, clipboard }: {
   );
 }
 
-export function gitView(git: GitOperations, clipboard: Clipboard): ViewContribution {
+export function gitView(git: GitOperations, clipboard: Clipboard, storage?: PluginStorage): ViewContribution {
   const pages: FirstPages = new Map();
   return {
     id: "git",
     label: "Git",
     detachable: true,
     create(initial) {
-      const session = createSession(git, initial);
+      const session = createSession(git, initial, storage);
       const graph = createGraphModel(git, session, pages);
       const preview = createFilePreview(git, session, graph.history);
       const isVisible = () => session.getSnapshot().facts.place !== "hidden";

@@ -1,17 +1,18 @@
 import type {
   GitBranchPlan, GitIntegrationPlan, GitConflictAction, GitCommitRequirements, GitFailure, GitHead, GitIndexAction, GitIndexChange, GitIndexResult, GitIndexSelection, GitOperations, GitSetupAccess, GitResult, GitScope, GitSnapshot,
-  GitCommitPlan, GitPushPlan, GitSubmodulePlan, GitDiscardPlan, GitResetPlan, GitStashPlan, GitTagPlan, GitFetchPlan, GitRemotePlan, GitWorktreePlan, ViewFacts, VisibleView,
+  GitCommitPlan, GitPushPlan, GitSubmodulePlan, GitDiscardPlan, GitResetPlan, GitStashPlan, GitTagPlan, GitFetchPlan, GitRemotePlan, GitWorktreePlan, PluginStorage, ViewFacts, VisibleView,
 } from "@keepdeck/plugin-api";
 import { createActivity, remoteOperation, worktreeOperation, type Entry, type Operation } from "./activity";
 import { afterIndexChange, sameStaged, stagedEntries } from "./staged";
 import { hasStaged, workingRows } from "./workingRows";
 import type { Group } from "./navigationModel";
+import { readGraphWidths, type GraphWidths } from "./graphColumns";
+import { readGroupHeights, type GroupHeights } from "./groupHeights";
+import { bindPreferences, readPreferences, type ViewPreferences } from "./viewPreferences";
 
-export interface SessionState {
+export interface SessionState extends Partial<ViewPreferences> {
   settingsRevision?: number;
   worktreeRevision?: number;
-  sidebarCollapsed?: boolean;
-  folded?: ReadonlySet<Group>;
   facts: ViewFacts;
   teamId?: string;
   scope?: GitScope;
@@ -95,7 +96,7 @@ export function canCommit(state: SessionState) {
   return !state.stagedChanged && canPreviewCommit(state);
 }
 
-export function createSession(git: GitOperations, initial: VisibleView) {
+export function createSession(git: GitOperations, initial: VisibleView, storage?: PluginStorage) {
   const listeners = new Set<() => void>();
   const drafts = new Map<string, { message: string; staged?: ReturnType<typeof stagedEntries> }>();
   // Keep the user's intent with the draft, never a key or a grant. A move
@@ -105,8 +106,10 @@ export function createSession(git: GitOperations, initial: VisibleView) {
   const pendingCommits = new Set<string>();
   const pendingSetups = new Map<string, { checkout?: string }>();
   const activity = createActivity();
-  let state: SessionState = { facts: initial, loading: false, watchLost: false, draft: "" };
+  let state: SessionState = { ...readPreferences(), facts: initial, loading: false, watchLost: false, draft: "" };
+  let workspaceId = initial.workspace.id;
   let instance = initial.workspace.instance;
+  let preferences = bindPreferences(storage, initial.workspace, publish);
   let active: Selection | undefined;
   let returningTeam: { target: string; checkoutId: string } | undefined;
   let opening = 0;
@@ -614,8 +617,15 @@ export function createSession(git: GitOperations, initial: VisibleView) {
         }
         return;
       }
-      const teamId = instance === facts.workspace.instance ? state.teamId : undefined;
-      instance = facts.workspace.instance;
+      const changed = workspaceId !== facts.workspace.id || instance !== facts.workspace.instance;
+      if (changed) {
+        preferences.dispose();
+        workspaceId = facts.workspace.id;
+        instance = facts.workspace.instance;
+        state = { ...state, ...readPreferences() };
+        preferences = bindPreferences(storage, facts.workspace, publish);
+      }
+      const teamId = changed ? undefined : state.teamId;
       if (state.facts.place === "hidden") {
         start(facts, returningTeam && returningTeam.target === targetOf(facts, teamId) ? teamId : undefined);
       } else if (state.teamId !== teamId
@@ -700,10 +710,22 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       }
     },
     toggleSidebar() {
-      if (!disposed) publish({ sidebarCollapsed: !state.sidebarCollapsed });
+      preferences.change({ sidebarCollapsed: !state.sidebarCollapsed });
     },
     fold(folded: ReadonlySet<Group>) {
-      if (!disposed) publish({ folded });
+      preferences.change({ folded });
+    },
+    setDiffMode(diffMode: ViewPreferences["diffMode"]) {
+      preferences.change({ diffMode });
+    },
+    setWrap(wrap: boolean) {
+      preferences.change({ wrap });
+    },
+    setGraphWidths(widths: GraphWidths) {
+      preferences.change({ graphWidths: readGraphWidths(widths) });
+    },
+    setGroupHeights(heights: GroupHeights) {
+      preferences.change({ groupHeights: readGroupHeights(heights) });
     },
     retryRequirements() {
       if (active && !active.write) void checkDraft(active, true);
@@ -723,6 +745,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     dispose() {
       if (disposed) return;
       disposed = true;
+      preferences.dispose();
       release();
       pendingCommits.clear();
       options.clear();
