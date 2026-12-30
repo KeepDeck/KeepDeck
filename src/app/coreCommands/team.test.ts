@@ -37,7 +37,7 @@ const FROM_LEAD: CommandSource = { kind: "external", client: "mcp", pane: { id: 
 describe("who may start an agent", () => {
   it("is the catalog's to judge, asked by the seat of the agent calling — for a new team, onto none", async () => {
     const { registry, judgeSpawn, createTeam } = setup([teamed()]);
-    const made = await registry.execute("team.create", { workspace: "web", agentType: "claude", directory: "/elsewhere", role: "lead" }, FROM_LEAD);
+    const made = await registry.execute("team.create", { workspace: "web", agentType: "claude", model: "cli-default", directory: "/elsewhere", role: "lead" }, FROM_LEAD);
     expect(made.ok).toBe(true);
     expect(judgeSpawn).toHaveBeenCalledExactlyOnceWith({ kind: "agent", seat: { address: "lead", roleId: null }, teamId: "team-1" }, null, [], "lead");
     expect(createTeam).toHaveBeenCalledOnce();
@@ -55,7 +55,7 @@ describe("who may start an agent", () => {
     const { registry, judgeSpawn, createTeam, deck } = setup([teamed()]);
     const refusal: SpawnRefusal = { kind: "power", refusal: { kind: "mayNot", power: "spawnAgents" } };
     judgeSpawn.mockResolvedValueOnce(refusal);
-    const made = await registry.execute("team.create", { workspace: "web", agentType: "claude", directory: "/elsewhere", role: "lead" }, FROM_LEAD);
+    const made = await registry.execute("team.create", { workspace: "web", agentType: "claude", model: "cli-default", directory: "/elsewhere", role: "lead" }, FROM_LEAD);
     expect(made.ok).toBe(false);
     expect(message(made)).toBe(spawnRefusalWords(refusal));
     expect(createTeam).not.toHaveBeenCalled();
@@ -65,8 +65,8 @@ describe("who may start an agent", () => {
   it("starts nothing for an outside call no pane on the deck holds, and asks nobody", async () => {
     const { registry, judgeSpawn, createTeam, createPane } = setup([teamed()]);
     const gone: CommandSource = { kind: "external", client: "mcp", pane: { id: "p9", workspaceId: "ws-1", label: "Claude" } };
-    const made = await registry.execute("team.create", { workspace: "web", agentType: "claude", directory: "/elsewhere", role: "lead" }, gone);
-    const added = await registry.execute("team.add", { workspace: "web", agentType: "claude", team: "team-1", role: "impl-1" }, gone);
+    const made = await registry.execute("team.create", { workspace: "web", agentType: "claude", model: "cli-default", directory: "/elsewhere", role: "lead" }, gone);
+    const added = await registry.execute("team.add", { workspace: "web", agentType: "claude", model: "cli-default", team: "team-1", role: "impl-1" }, gone);
     for (const result of [made, added]) {
       expect(result.ok).toBe(false);
       expect(message(result)).toContain("only an agent pane can start agents");
@@ -360,7 +360,7 @@ describe("team.add", () => {
   it("asks the catalog's judge onto the team it named, and an agent onto another team is refused before anything is asked of the machine", async () => {
     const { registry, deck, createPane, judgeSpawn } = setup([teamed()]);
     judgeSpawn.mockResolvedValueOnce({ kind: "otherTeam" });
-    const refused = await registry.execute("team.add", { workspace: "web", agentType: "claude", team: "api", role: "impl-1" }, FROM_LEAD);
+    const refused = await registry.execute("team.add", { workspace: "web", agentType: "claude", model: "cli-default", team: "api", role: "impl-1" }, FROM_LEAD);
     expect(judgeSpawn).toHaveBeenCalledExactlyOnceWith({ kind: "agent", seat: { address: "lead", roleId: null }, teamId: "team-1" }, "team-1", [{ address: "lead", roleId: null }], "impl-1");
     expect(refused.ok).toBe(false);
     expect(message(refused)).toBe(spawnRefusalWords({ kind: "otherTeam" }));

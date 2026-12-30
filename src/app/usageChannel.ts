@@ -2,6 +2,7 @@ import type {
   AgentContribution,
   AgentUsage,
 } from "@keepdeck/plugin-api";
+import { createDeckActions } from "./deckActions";
 import type { DeckStore } from "./deckStore";
 import { limitsAgentRuns, limitsPageHidden, limitsReadEnded, limitsSource } from "../ipc/limits";
 import { usageBookCalls, usageBound, usageReported } from "../ipc/usageBooking";
@@ -105,7 +106,7 @@ export function createUsageChannel(
   const lanes: UsageLane[] = [
     calls,
     tails,
-    createUsageReportsLane(context, { book: calls.book, link: tails.link, heard: reportTimes.heard, restored: tails.replay, measured }),
+    createUsageReportsLane(context, { book: calls.book, link: tails.link, heard: reportTimes.heard, restored: tails.replay, ran: createDeckActions(deck).conversationRan, measured }),
     reportTimes,
     createLimitsReaderLane(context, {
       feed: limits.feed,

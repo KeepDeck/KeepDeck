@@ -15,9 +15,12 @@ import { describe, expect, it } from "vitest";
 
 const SRC = fileURLToPath(new URL("../../", import.meta.url));
 
-/** The one copy allowed to stand, with the reason it may: the journal wants
- * a workspace attribution and the path it runs on never sees a null. */
+/** The copies allowed to stand, with the reason each may: the journal wants
+ * a workspace attribution and the path it runs on never sees a null; and a
+ * team's list of models is asked for before its directory is there, which
+ * says nothing of where a pane runs. */
 const ALLOWED = new Map([
+  ["domain/deck/roots.ts", "return placedAt(team.location) ?? ws.cwd;"],
   ["domain/deck/reducer.ts", "cwd: paneExecutionCwd(ws, pane) ?? ws.cwd,"],
 ]);
 

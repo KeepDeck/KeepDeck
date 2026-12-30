@@ -95,7 +95,10 @@ function makeStub(): { ctx: PluginContext; infos: string[] } {
         writeText: async () => {},
         readText: async () => "",
       },
-      exec: { runOnce: async () => ({ ran: true, ok: true, said: "" }) },
+      exec: {
+        runOnce: async () => ({ ran: true, ok: true, said: "" }),
+        read: async () => ({ ok: true, stdout: "" }),
+      },
       rpc: { request: async () => ({ result: "{}", sentAt: 1 }) },
       http: { get: async () => ({ status: 200, body: "{}", truncated: false, sentAt: 1 }) },
       env: { get: async () => null },

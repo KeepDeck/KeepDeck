@@ -3121,6 +3121,7 @@ dependencies = [
  "keepdeck-lifecycle-api",
  "keepdeck-limits",
  "keepdeck-mcp-connections",
+ "keepdeck-model-catalog",
  "keepdeck-proc",
  "keepdeck-pty",
  "keepdeck-pty-sessions",
@@ -3403,6 +3404,19 @@ dependencies = [
  "tracing",
  "ts-rs",
  "uuid",
+]
+
+[[package]]
+name = "keepdeck-model-catalog"
+version = "0.1.0"
+dependencies = [
+ "keepdeck-fsm",
+ "keepdeck-fsm-runtime",
+ "keepdeck-lifecycle-api",
+ "keepdeck-purity",
+ "serde",
+ "tokio",
+ "ts-rs",
 ]
 
 [[package]]

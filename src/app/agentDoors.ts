@@ -10,6 +10,7 @@
  * QUESTION carrying the create to issue once the person answers — so the
  * door holds no retry of its own.
  */
+import type { ModelChoice } from "@keepdeck/plugin-api";
 import type { AgentDialogResult, AgentDialogTarget } from "../domain/agents";
 import type { SessionHandle } from "../domain/journal";
 import { findTeam, findWorkspaceByRef, NO_AGENT_MESSAGE, recordedOnTeam, WORKSPACE_GONE_MESSAGE, type DirectoryHolder, type Workspace } from "../domain/deck";
@@ -60,6 +61,8 @@ export interface AgentDoorsDeps {
   orchestrator: Pick<AgentOrchestrator, "createTeam" | "createPane" | "resumeSession" | "forkSession">;
   deck: {
     workspaces(): Workspace[];
+    /** The dialog opens on it next time; null = the CLI's own settings. */
+    rememberModel(ref: WorkspaceRef, agentType: string, choice: ModelChoice | null): void;
   };
   /** The stage's writer: the team just made is entered — where the
    * person's attention is. */
@@ -160,6 +163,10 @@ export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
         role,
         asker: "user",
       });
+      const { modelChoice, remoteEndpoint } = result;
+      if (seated.kind === "accepted" && modelChoice !== undefined && !remoteEndpoint) {
+        deck.rememberModel(workspace, agentType, modelChoice);
+      }
       return answered("member", seated);
     },
   };

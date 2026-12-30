@@ -57,6 +57,10 @@ export interface PaneSpawnSpec {
   /** Where its output goes, for the session's life: the app's terminal core,
    * or the raw bytes to the views attached here. */
   mode: SessionMode;
+  /** The model the start command asked for, and what the plan says it
+   * carries: the core opens nothing when they differ. */
+  modelChoice?: SpawnOptions["modelChoice"];
+  modelDelivery?: SpawnOptions["modelDelivery"];
 }
 
 /** The launch lease a spawn spends: the permit the machine granted, and the
@@ -394,6 +398,8 @@ export function createPtyManager(open: OpenSession): PtyManager {
         rows: spec.rows,
         secret: spec.secret,
         mode: spec.mode,
+        ...(spec.modelChoice && { modelChoice: spec.modelChoice }),
+        ...(spec.modelDelivery && { modelDelivery: spec.modelDelivery }),
       },
       launch.permit,
       launch.owner,

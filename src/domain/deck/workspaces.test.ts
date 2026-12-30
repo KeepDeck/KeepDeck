@@ -11,6 +11,7 @@ import {
   findWorkspace,
   findWorkspaceOfPane,
   moveWorkspace,
+  rememberModel,
   parentDir,
   stepPlaces,
   updateWorkspace,
@@ -627,6 +628,20 @@ describe("suspendPanes — a team's cohort, one change", () => {
     const before = start();
     expect(suspendPanes(before, "a", ["a-p4", "nope"], AT)).toBe(before);
     expect(suspendPanes(before, "a", [], AT)).toBe(before);
+  });
+});
+
+describe("rememberModel — what a person last started an agent on", () => {
+  const start = () => [ws("a", []), ws("b", [])];
+
+  it("keeps one entry an agent, forgets it for the CLI's own settings, and leaves no empty record", () => {
+    const [a, b] = start();
+    const one = rememberModel([a, b], a, "claude", { id: "opus", effort: "high" });
+    const two = rememberModel(one, a, "codex", { id: "gpt" });
+    expect(two[0].lastModels).toEqual({ claude: { id: "opus", effort: "high" }, codex: { id: "gpt" } });
+    expect(two[1]).toBe(b);
+    const none = rememberModel(rememberModel(two, a, "claude", null), a, "codex", null);
+    expect(none[0]).toEqual(a);
   });
 });
 

@@ -102,7 +102,7 @@ const keepdeckServerPlugin = (ctx: LaunchPorts): OpencodeLaunch => ({
  * `resources.path` answers about files, so the directory is found through its
  * entry — which also keeps a bundle missing the entry from injecting a
  * directory opencode cannot load. */
-async function pluginDir(ctx: LaunchPorts): Promise<string | null> {
+async function pluginDir(ctx: Pick<LaunchPorts, "resources">): Promise<string | null> {
   const entry = await ctx.resources.path("keepdeck-plugin/index.js");
   return entry ? entry.slice(0, -"/index.js".length) : null;
 }
@@ -286,6 +286,14 @@ const invocationV1 = part((input, draft) => {
 export function localServerConfig(config: Record<string, unknown> = {}) {
   const experimental = isJsonRecord(config.experimental) ? config.experimental : {};
   return { ...config, experimental: { ...experimental, location_idle_timeout: false } };
+}
+
+/** The config the shared 2.x server runs on, as a local pane's launch leaves
+ * it once what is the pane's own is out; null when this bundle does not ship
+ * the plugin. */
+export async function sharedServerConfig(ctx: Pick<LaunchPorts, "resources">): Promise<Record<string, unknown> | null> {
+  const dir = await pluginDir(ctx);
+  return dir ? localServerConfig({ plugin: [dir] }) : null;
 }
 
 // The host inserts --server when the shared process has passed its readiness probe.

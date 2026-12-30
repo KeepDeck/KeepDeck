@@ -25,10 +25,12 @@ import {
   mailAskArgs,
   shellQuote,
   type KeepDeckPlugin,
+  type ModelChoice,
   type PluginAgents,
   type PluginLogger,
   type PluginResources,
   type PluginSettings,
+  type ResumePlanInput,
   type SpawnPlanInput,
   type SpawnPlanOutput,
 } from "@keepdeck/plugin-api";
@@ -55,6 +57,7 @@ import { claudeUsageProof } from "./usageProof";
 import { forkClaudeSession, type ClaudeForkStore } from "./fork";
 import { claudeHistory, type HistoryPorts } from "./history";
 import { claudeLiveSessions, type LiveSessionsPorts } from "./liveSessions";
+import { claudeModels, type ModelsPorts } from "./models";
 import { skillsPluginDirs, type SkillsPluginDirs, type SkillsPluginPorts } from "./skillsPlugin";
 
 /**
@@ -73,9 +76,12 @@ import { skillsPluginDirs, type SkillsPluginDirs, type SkillsPluginPorts } from 
  */
 const HOOK_TIMEOUT_SECONDS = 10;
 
+/** The variable that outranks `--effort`, and `/effort` in the session too. */
+const EFFORT_VAR = "CLAUDE_CODE_EFFORT_LEVEL";
+
 /** The `--settings` args arming both reporters — the SessionStart identity
  * hook and the statusLine usage reporter; each degrades independently when
- * its script is missing (`[]` only when neither resolves). The inline JSON
+ * its script is missing (`[]` when there is nothing to set). The inline JSON
  * MERGES with the user's settings (hooks merge per event; verified on
  * 2.1.198), but `statusLine` is a single object with no merge story and
  * `--settings` outranks every settings file a user edits (a managed policy
@@ -89,6 +95,8 @@ async function hookArgs(
   resources: PluginResources,
   /** Whether this launch loads KeepDeck's Mod — the settings then keep it on. */
   withMod: boolean,
+  /** Whether this launch starts on a chosen effort. */
+  withEffort: boolean,
 ): Promise<string[]> {
   const session = await resources.path("kd-session-hook.sh");
   const status = await resources.path("kd-status-hook.sh");
@@ -212,6 +220,11 @@ async function hookArgs(
     // managed policy still wins over any of this.
     settings.enabledPlugins = { [`${MOD_PLUGIN_NAME}@inline`]: true };
   }
+  if (withEffort) {
+    // The user's own settings may hold it, and it would win over the choice.
+    // Emptied, never set to the level: that would lock `/effort`.
+    settings.env = { [EFFORT_VAR]: "" };
+  }
   if (Object.keys(settings).length === 0) return [];
   return ["--settings", JSON.stringify(settings)];
 }
@@ -235,6 +248,11 @@ const MOD_PLUGIN_NAME = "keepdeck-reporter";
  * acceptance prompt — expected, it runs interactively in the pane. */
 const YOLO_SWITCH = ["--dangerously-skip-permissions"];
 
+/** The model a new conversation starts on, and the effort of any. */
+function modelArgs(choice: ModelChoice | undefined, effort: string | undefined): string[] {
+  return [...(choice ? ["--model", choice.id] : []), ...(effort ? ["--effort", effort] : [])];
+}
+
 /** The shared skills, loaded as a per-session LOCAL plugin this plugin
  * builds (skillsPlugin.ts). A directory that could not be built costs the
  * pane its skills, not its launch. */
@@ -254,7 +272,7 @@ async function skillsArgs(
 /**
  * Everything a launch of this CLI carries before its own arguments are
  * chosen — the two reporters, the staged skills, the injected MCP servers,
- * the YOLO flag — and the environment the user's deck-side choices ride in
+ * the YOLO flag, the chosen model — and the environment the user's deck-side choices ride in
  * (the artifacts switch).
  *
  * One place, because it was three. The same lines stood in `spawn.plan`,
@@ -276,17 +294,24 @@ async function stageLaunch(
     log: Pick<PluginLogger, "warn">;
     skillsPlugin: SkillsPluginDirs;
   },
-  input: SpawnPlanInput,
+  input: SpawnPlanInput & Pick<ResumePlanInput, "lastModel">,
   output: SpawnPlanOutput,
 ): Promise<void> {
   const mod = await modArgs(ctx.resources);
+  // Claude brings a conversation back on the model of its last turn and
+  // forgets the effort. Only that is given back: the status line names the
+  // model of the moment, and with it `--model` would hold a user of `opusplan`
+  // on one of its two.
+  const effort = (input.modelChoice ?? input.lastModel)?.effort;
   output.args.push(
-    ...(await hookArgs(ctx.resources, mod.length > 0)),
+    ...(await hookArgs(ctx.resources, mod.length > 0, effort !== undefined)),
     ...mod,
     ...(await skillsArgs(ctx, input)),
     ...mcpArgs(input.mcp),
     ...yoloSwitch(input, output, YOLO_SWITCH),
+    ...modelArgs(input.modelChoice, effort),
   );
+  if (input.modelChoice) output.modelDelivery = { choice: input.modelChoice, via: "process" };
   output.env.push(...artifactsEnv(await ctx.settings.read()));
   // The snapshot flag is needed even on a fresh process: a resume may
   // otherwise inherit the original session's system instructions.
@@ -308,6 +333,7 @@ async function stageLaunch(
 /** What the plugin needs from the host — the parts of its context it uses. */
 export type ClaudePorts = HistoryPorts &
   LiveSessionsPorts &
+  ModelsPorts &
   SkillsPluginPorts & {
     agents: PluginAgents;
     resources: PluginResources;
@@ -364,6 +390,7 @@ export function registerClaude(ctx: ClaudePorts): void {
       }),
       // A plan that threw still launches claude: in YOLO, when it was asked.
       "bare.plan": yoloFloor(YOLO_SWITCH),
+      "models.list": claudeModels(ctx),
     },
   });
   // The switch for claude's OWN artifacts ([`ARTIFACTS_FIELD`]). The label

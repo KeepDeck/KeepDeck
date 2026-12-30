@@ -86,7 +86,7 @@ describe("subscribeSpawnSpecs — the cache tells its readers", () => {
 
   it("announces a plan built for the machine's start", async () => {
     const [workspace] = ws([{ id: "pane-1", agentType: "claude" }]);
-    await buildStartPlan(plugins, "claude", paneSpawnFacts(workspace, workspace.panes[0], "/repo", { stagedSkills }), ctx, null, { op: 1, index: 0 }, () => true);
+    await buildStartPlan(plugins, "claude", paneSpawnFacts(workspace, workspace.panes[0], "/repo", { stagedSkills }), ctx, null, null, { op: 1, index: 0 }, () => true);
     expect(heard).toBeGreaterThan(0);
   });
 

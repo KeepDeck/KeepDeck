@@ -4,7 +4,7 @@ import { createPluginViews, type ViewRegistration } from "./pluginViews";
 import { historyStores } from "./historyStores";
 import { invoke } from "@tauri-apps/api/core";
 import { projectPreviewOpen, projectPreviewRender } from "../ipc/filePreview";
-import { execRunOnce } from "../ipc/exec";
+import { execRead, execRunOnce } from "../ipc/exec";
 import { pluginRpcRequest, pluginRpcStop } from "../ipc/rpc";
 import { pluginsSqliteQuery } from "../ipc/history";
 import { findWorkspaceByRef, workspaceDirectories } from "../domain/deck";
@@ -341,7 +341,7 @@ export function createPluginManager(
    * is scope-aware here (the gate injects the scope it derived from the
    * manifest); this backend turns that scope into concrete roots. */
   const serviceBackend: ServiceBackends = {
-    exec: { runOnce: (request) => execRunOnce(request) },
+    exec: { runOnce: (request) => execRunOnce(request), read: (request) => execRead(request) },
     rpc: {
       request: (pluginId, server, method, params) =>
         pluginRpcRequest(pluginId, server, method, params),

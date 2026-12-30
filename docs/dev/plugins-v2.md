@@ -1,6 +1,6 @@
 # Plugins v2
 
-Plugins v2 uses [API revision 104](../../packages/plugin-api/src/manifest/version.ts) and accepts a minimum revision of 100. The [external bridge protocol](../../src/plugins/external/rpc/protocol.ts) stays at revision 100 for both logic and views. Its historical `apiVersion` field identifies the wire format. The host can show an incompatible installation in Settings while keeping its code inactive. Existing plugin settings and session data keep their storage identities.
+Plugins v2 uses [API revision 105](../../packages/plugin-api/src/manifest/version.ts) and accepts a minimum revision of 100. The [external bridge protocol](../../src/plugins/external/rpc/protocol.ts) stays at revision 100 for both logic and views. Its historical `apiVersion` field identifies the wire format. The host can show an incompatible installation in Settings while keeping its code inactive. Existing plugin settings and session data keep their storage identities.
 
 ## The decision
 

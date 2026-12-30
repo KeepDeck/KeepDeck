@@ -74,6 +74,10 @@ export function sessionOpening(ports: OpeningPorts) {
   };
 
   return {
+    /** How a session known to be there opens. */
+    open: (sessionId: string, cliVersion: string | undefined): ResumeLaunch =>
+      OPENERS[generationOf(cliVersion, ports.client)].resume(sessionId),
+
     async resume(input: ResumePlanInput): Promise<ResumeLaunch> {
       const generation = generationOf(input.cliVersion, ports.client);
       const opener = OPENERS[generation];

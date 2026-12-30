@@ -271,6 +271,76 @@ are `src/forkRecipe.ts`):
 - A clone carries the root conversation only: no subagent sessions, and no
   snapshots, so diff/undo of turns from before the fork may fail in it.
 
+## A chosen model and effort (2.x and Native)
+
+Checked on opencode 2.6.4 and opencode-native 0.1.0-preview.6, with a `HOME`
+of its own, a made-up provider and no network.
+
+Neither client takes a model or a variant on its command line. So KeepDeck
+makes the session first and the terminal opens it with `-s <id>`, as it opens
+a resumed one (`src/models.ts`). Both ask the shared server through
+`opencode api`, on the same recipe as a pane's (`serverRecipe` in
+`src/service.ts`): the host keeps one server per plugin and refuses a second
+recipe.
+
+- **The list** is `GET /api/model` for the pane's folder, and
+  `GET /api/model/default`. A server just started lists nothing on the first
+  ask and everything half a second later, so an empty list is asked for again.
+  Each command is a client of its own, and the server stops with its last
+  client. The commands of one read therefore share a `handoff`: the host keeps
+  the server from one to the next, and for 5 s after the last. Without it each
+  command started a server of its own, and the list stayed empty.
+- **The rows hold API keys** (`settings.apiKey`). Only the id, the name and
+  the variants are taken, and no log or error repeats what a command printed.
+- **The start** is `POST /api/session` with the folder and the model, sent
+  once. OpenCode takes a model or a variant it does not have and repeats it
+  back, so the choice is looked up in the list first.
+- The terminal shows the pair, and still does after it was closed without a
+  message and the server was started again. A session whose terminal never
+  opened stays in OpenCode's store.
+- **OpenCode's default moves.** Where the user's config names no `model`, its
+  default is the model chosen last, in every folder, and a session made this
+  way counts as a choice, as switching the model by hand does. With a `model`
+  in the config the default stays.
+- 1.x runs on no shared server: its list is empty, and a start on a chosen
+  model is refused.
+
+### After `/new` (2.x, not Native)
+
+`/new` and `/clear` go to the home screen, keep the model and drop the
+variant: the next conversation runs on the one last picked for that model
+anywhere. KeepDeck opens it on the pair of the conversation left instead
+(`new-session.js`, checked on 2.6.4).
+
+- A keymap layer of ours covers `session.new` and `session.clear` in the TUI.
+  Our command notes the pair (`ui.model.current()`, a pick not yet sent
+  included) and returns `false`. **`false` passes the call on to the client's
+  own command, and `/new` in a KeepDeck pane now depends on that.** Check it
+  on each new release: by slash, by key and from the palette.
+- A covering command takes the place of the client's in the palette and the
+  slash list, so its entry is copied whole from `keymap.commands()`. One
+  difference stays: "New session" stands above "Switch session" under
+  Suggested.
+- Once the pane has left the conversation, the courier makes a session on
+  that pair and `tui.js` shows it, the way it does for mail
+  (`courier-policy.js`). It makes none when the home composer still has the
+  pair. Text the user is already typing wins, and that conversation starts
+  on OpenCode's own choice. A session nobody uses stays in the history.
+- **Only in the pane's own folder.** From a session of another folder `/new`
+  can lead to that folder (`session.new_location: "inherit"`), so KeepDeck
+  makes nothing then and the variant is lost. The folders are compared as
+  OpenCode spells them. A session keeps the spelling it was made with, and
+  the client uses the resolved path: a session made through a symlink counts
+  as elsewhere.
+- The variant is not set through `ui.model.variant`: that writes the shared
+  `model.json`, so one pane would change the variant of every other.
+- **OpenCode Native has none of this and loses the variant.** On
+  0.1.0-preview.6 a covered command never reaches the client's own from the
+  slash list or the palette, with `false`, with a promise of it, or through
+  `keymap.dispatch` once ours is disabled: the user stays where they were.
+  Only the key goes on. So no layer is laid there, nor where the client is
+  not known to be opencode. Worth trying again on a later release.
+
 ## What OpenCode 2.x changes
 
 Read from the 2.0.32 and 2.1.2 source, and verified live on 2.1.2
@@ -322,7 +392,7 @@ Read from the 2.0.32 and 2.1.2 source, and verified live on 2.1.2
     binds to nor forwards the events of a background tab.
   - Mail follows `courier-policy.js`, as on 1.x: only into the session on
     screen, and after `/new` a ring makes a session in the left one's agent
-    and model. The 2.x server plugin cannot navigate, so the courier writes
+    and model (without a ring too, see "After `/new`"). The 2.x server plugin cannot navigate, so the courier writes
     `show.json` (`show-request.js`) and `tui.js` shows it, only while the
     home screen is up.
 - **Approval (OpenCode Native).** The Rust client asks before it runs the

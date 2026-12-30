@@ -7,6 +7,16 @@
  * meeting it finds out why.
  *
  * Revision history:
+ *   105 — An agent can list its models (`models.list`), and say in an effort's
+ *        `description` what that level does. Launch hooks receive an
+ *        optional modelChoice. A plan or shared client reports in modelDelivery
+ *        that it carries the choice. `launchPlans` takes a `start` that makes
+ *        the conversation on it first. A usage normalizer can say in `runsOn`
+ *        what a conversation runs on, and its next resume or fork gets that
+ *        as `lastModel`. `services.exec.read` runs a declared command without a
+ *        terminal and returns its stdout. The `team.add` and `team.create`
+ *        commands take a model and an effort, optional for a plugin, and
+ *        `agent.models` lists what an agent offers.
  *   104 — Git reports worktreePathUnresolved and worktreeArchived,
  *        distinguishes blocked replay steps and supports acknowledging an
  *        interrupted interactive rebase after external recovery. Empty picks
@@ -45,7 +55,7 @@
  * The team.create and team.add commands now require an explicit agentType
  * for each new member. Their argument specs are available from the registry.
  */
-export const API_VERSION = 104;
+export const API_VERSION = 105;
 
 /** Oldest contract the current host can execute. Raise only for a breaking change. */
 export const MIN_COMPATIBLE_API_VERSION = 100;

@@ -89,7 +89,7 @@ export function fakePluginContext(fake: PluginContextFake = {}): PluginContext {
     },
     services: {
       sessions: { spawn: unfaked("services.sessions.spawn"), ...services.sessions },
-      exec: { runOnce: unfaked("services.exec.runOnce"), ...services.exec },
+      exec: { runOnce: unfaked("services.exec.runOnce"), read: unfaked("services.exec.read"), ...services.exec },
       rpc: { request: unfaked("services.rpc.request"), ...services.rpc },
       http: { get: unfaked("services.http.get"), ...services.http },
       env: { get: unfaked("services.env.get"), ...services.env },

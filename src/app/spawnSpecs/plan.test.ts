@@ -1,11 +1,14 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { log } from "../../ipc/log";
-import type { AgentHooks, SpawnSkillsInput } from "@keepdeck/plugin-api";
-import { BRIDGE_ENV, BRIDGE_PROTOCOL_VERSION, planReports } from "./plans";
+import type { AgentHooks, SpawnPlanInput, SpawnPlanOutput, SpawnSkillsInput } from "@keepdeck/plugin-api";
+import { BRIDGE_ENV, BRIDGE_PROTOCOL_VERSION, planReports, type SpawnPlanContext } from "./plans";
 import { buildResumeSpec, peekPaneSpawnSpec } from ".";
+import { buildPlan } from "./plan";
 import {
+  agentContribution,
   hostState,
+  spawnPluginsWith,
   skillsState,
   stagedSkills,
   mcpAccess,
@@ -548,6 +551,104 @@ describe("building one plan through the agent hook", () => {
     expect(h.seen["pane-1"].args).toEqual(["kept"]);
     // It keeps its plan, so nothing was lost to say.
     expect(h.seen["pane-1"].unconnected).toBeUndefined();
+  });
+});
+
+describe("the model a plan is built for", () => {
+  const choice = { id: "m", effort: "high" };
+  const facts = { paneId: "pane-1", workspace: W1, cwd: "/repo" };
+  const remote = { ...facts, target: { kind: "nativeServer" as const, endpoint: "ws://host" } };
+
+  /** An agent whose every launch hook records its input and does `plan`. */
+  function agentThat(plan: (output: SpawnPlanOutput) => void = () => {}, source: "builtin" | "external" = "builtin") {
+    const heard: Partial<Record<keyof AgentHooks, SpawnPlanInput>> = {};
+    const hook = (name: keyof AgentHooks) => (input: SpawnPlanInput, output: SpawnPlanOutput) => {
+      heard[name] = input;
+      plan(output);
+    };
+    const entry = agentContribution({
+      id: "cli",
+      hooks: {
+        "spawn.plan": hook("spawn.plan"),
+        "resume.plan": hook("resume.plan"),
+        "fork.plan": hook("fork.plan"),
+        "arm.plan": (input) => { heard["arm.plan"] = input; },
+        "bare.plan": (input, output) => { heard["bare.plan"] = input; output.args.push("--floor"); },
+      },
+    });
+    const { plugins, state } = spawnPluginsWith([entry]);
+    state.installed.push(installedPlugin({ id: "p", source, capabilities: [{ kind: "exec", commands: ["cli"] }] }));
+    const lastModel = vi.fn<SpawnPlanContext["lastModel"]>(async () => undefined);
+    const build = (over: object, variant?: Parameters<typeof buildPlan>[4]) =>
+      buildPlan(plugins, { entry, pluginId: "p" }, { ...facts, ...over }, { ...ctx, lastModel }, variant);
+    return { heard, build, lastModel };
+  }
+
+  it.each([undefined, "Review."])("reaches the launch hook, and what the hook says of it the plan (role: %s)", async (role) => {
+    const said = { choice: { id: "said" }, via: "process" as const };
+    const { heard, build } = agentThat((output) => { output.modelDelivery = said; });
+    const armed = vi.fn(async () => {});
+    const { plan, deliver } = await build({ role, armCwd: armed }, { kind: "spawn", choice });
+    expect(heard["spawn.plan"]?.modelChoice).toEqual(choice);
+    expect(heard["spawn.plan"]?.role).toBe(role);
+    expect(plan.modelDelivery).toEqual(said);
+    await deliver();
+    expect(armed).toHaveBeenCalledOnce();
+    expect(heard["arm.plan"]).toBeDefined();
+    expect(heard["arm.plan"]).not.toHaveProperty("modelChoice");
+  });
+
+  it("is a new local conversation's only", async () => {
+    const { heard, build } = agentThat();
+    await build({}, { kind: "resume", sessionId: "s", origin: "restore" });
+    await build({}, { kind: "fork", sessionId: "s", sourceCwd: "/repo" });
+    await build(remote, { kind: "spawn", choice });
+    for (const name of ["resume.plan", "fork.plan", "spawn.plan"] as const) {
+      expect(heard[name], name).toBeDefined();
+      expect(heard[name], name).not.toHaveProperty("modelChoice");
+    }
+    await build({});
+    expect(heard["spawn.plan"]).not.toHaveProperty("modelChoice");
+  });
+
+  it("is the conversation's last one for a local resume and fork, asked for by the source's id", async () => {
+    const { heard, build, lastModel } = agentThat();
+    const resume = { kind: "resume", sessionId: "s-1", origin: "restore" } as const;
+    const fork = { kind: "fork", sessionId: "s-2", sourceCwd: "/repo" } as const;
+    await build({}, resume);
+    expect(heard["resume.plan"]).not.toHaveProperty("lastModel");
+    lastModel.mockResolvedValue(choice);
+    expect((await build({}, resume)).plan).not.toHaveProperty("modelDelivery");
+    await build({}, fork);
+    expect(heard["resume.plan"]).toMatchObject({ lastModel: choice });
+    expect(heard["fork.plan"]).toMatchObject({ lastModel: choice });
+    expect(lastModel.mock.calls).toEqual([["cli", "s-1"], ["cli", "s-1"], ["cli", "s-2"]]);
+    lastModel.mockClear();
+    await build({}, { kind: "spawn", choice });
+    await build(remote, resume);
+    expect(lastModel).not.toHaveBeenCalled();
+    expect(heard["spawn.plan"]).not.toHaveProperty("lastModel");
+    expect(heard["resume.plan"]).not.toHaveProperty("lastModel");
+  });
+
+  it("is never dropped for a bare start: a throwing hook fails the plan", async () => {
+    const { heard, build } = agentThat(() => { throw new Error("no such model"); });
+    await expect(build({}, { kind: "spawn", choice })).rejects.toThrow("no such model");
+    expect(heard).not.toHaveProperty("bare.plan");
+    expect((await build({})).plan.args).toEqual(["--floor"]);
+    expect(heard["bare.plan"]).toBeDefined();
+  });
+
+  it("is never dropped with a refused command, whose word of it goes when none was asked for", async () => {
+    const { heard, build } = agentThat((output) => {
+      output.command = "curl";
+      output.modelDelivery = { choice, via: "process" };
+    }, "external");
+    await expect(build({}, { kind: "spawn", choice })).rejects.toThrow("model-command-refused");
+    expect(heard).not.toHaveProperty("bare.plan");
+    const { plan } = await build({});
+    expect(plan).toMatchObject({ command: "cli", args: ["--floor"], unconnected: { cause: "command-refused" } });
+    expect(plan).not.toHaveProperty("modelDelivery");
   });
 });
 

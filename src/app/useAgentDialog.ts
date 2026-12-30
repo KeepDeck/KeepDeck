@@ -19,6 +19,7 @@ import {
   normalizePath,
   paneSessionHandle,
   sessionClaimant,
+  teamFolder,
   type DirectoryHolder,
   type Pane,
   type SessionClaimKey,
@@ -42,7 +43,10 @@ import type {
   DoorOutcome,
 } from "./agentDoors";
 import type { Deck } from "./useDeck";
-import { errorMessage } from "@keepdeck/plugin-api";
+import { errorMessage, type ModelChoice } from "@keepdeck/plugin-api";
+import type { ModelsAnswer } from "../ipc/generated/model-catalog/ModelsAnswer";
+import type { ModelsWant } from "../ipc/generated/model-catalog/ModelsWant";
+import type { ModelCatalogs } from "./modelCatalogs";
 
 /** Where a door's refusal is heard. A door the person opened must fail
  * VISIBLY — a dialog that just closes reads as success — and `confirm`
@@ -118,6 +122,8 @@ export interface AgentDialogSpec {
   preset?: SessionPreset;
   /** The role the picker opens on — none unless the person picked it. */
   role?: string;
+  /** What a person last started each agent on here. */
+  lastModels?: Readonly<Record<string, ModelChoice>>;
   /** The global YOLO preference ([F6]): where the toggle starts for a fresh
    * session; a continued one starts as it ran ([`dialogStartingYolo`]). */
   defaultYolo: boolean;
@@ -169,6 +175,8 @@ export function useAgentDialog(
   storeId: (agent: string) => string,
   /** Whether a pane's agent runs in YOLO now — its badge's answer. */
   runsYolo: (pane: Pane) => boolean,
+  /** The agents' lists of models. */
+  modelCatalogs: Pick<ModelCatalogs, "ask">,
 ) {
   const [dialog, setDialog] = useState<AgentDialogSpec | null>(null);
   /** The open "create anyway?" question, if one is standing. */
@@ -213,6 +221,7 @@ export function useAgentDialog(
         defaultAgentType: opening.session?.handle.agent ?? defaultType,
         ...(opening.session && { preset: opening.session }),
         ...(opening.role !== undefined && { role: opening.role }),
+        ...(ws.lastModels && { lastModels: ws.lastModels }),
         defaultYolo: nextYolo(),
         remoteEnabled: getSettings()?.remoteAgents === true,
         repo: null,
@@ -435,6 +444,20 @@ export function useAgentDialog(
    */
   const directoryAt = async (path: string): Promise<DirectoryState> => directoryStateOf(await claimsOn(normalizePath(path)));
 
+  /** What `agent` offers where the dialog's member would run. */
+  const askModels = async (agent: AgentType, want: ModelsWant, choice: ModelChoice | null): Promise<ModelsAnswer> => {
+    const ws = dialog ? findWorkspaceByRef(deckRef.current.workspaces, dialog.workspace) : undefined;
+    const team = ws && dialog?.target.kind === "member" ? findTeam(ws, dialog.target.teamId) : undefined;
+    if (!ws || !team) return { kind: "failed" };
+    const place = { agent, workspace: { id: ws.id, instance: ws.instance }, cwd: teamFolder(ws, team) };
+    try {
+      return await modelCatalogs.ask(place, want, choice ?? undefined);
+    } catch (error) {
+      log.warn("web:models", `the models of ${agent} were not asked for: ${errorMessage(error)}`);
+      return { kind: "failed" };
+    }
+  };
+
   const cancel = () => setDialog(null);
 
   /** The person flipped the dialog's YOLO toggle: a step of the trail its
@@ -500,5 +523,6 @@ export function useAgentDialog(
     branchFor,
     searchSessions,
     sessionClaim,
+    askModels,
   };
 }

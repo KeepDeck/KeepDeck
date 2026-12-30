@@ -19,7 +19,7 @@ use keepdeck_lifecycle::infrastructure::requester::Requester as LifecycleRequest
 use keepdeck_lifecycle_api::{PaneId, SessionId};
 use keepdeck_pty_sessions::domain::mode::Writer;
 use keepdeck_pty_sessions::domain::screens::Screens;
-use keepdeck_pty_sessions::domain::wire::{SessionEvent, SpawnSpec, Stopped};
+use keepdeck_pty_sessions::domain::wire::{confirmed, delivered, ChoiceFault, Owed, SessionEvent, SpawnSpec, Stopped};
 use keepdeck_pty_sessions::infrastructure::boundary::NotStarted;
 use keepdeck_pty_sessions::infrastructure::sessions::NotDriven;
 use std::collections::HashMap;
@@ -67,6 +67,8 @@ impl std::fmt::Display for OpenError {
         match self {
             OpenError::Refused(refusal) => write!(f, "refused: {refusal:?}"),
             OpenError::Unavailable => write!(f, "the lifecycle machine is not there"),
+            // A code the page puts into words.
+            OpenError::NotStarted(NotStarted::ChoiceNotCarried(_)) => write!(f, "model-choice-not-carried"),
             OpenError::NotStarted(why) => write!(f, "not started: {why:?}"),
         }
     }
@@ -261,7 +263,19 @@ async fn start_admitted(
     on_event: impl FnMut(SessionEvent) -> bool + Send + 'static,
     output: Output,
 ) -> Result<SessionId, NotStarted> {
-    sessions.boundary.check(tag.attempt)?;
+    let attempt = tag.attempt;
+    sessions.boundary.claim(attempt)?;
+    let refused = |fault: ChoiceFault| {
+        log::warn!("{attempt:?} not started: it would not run on the model asked for: {fault:?}");
+        NotStarted::ChoiceNotCarried(fault)
+    };
+    let owed = delivered(spec.model_choice.as_ref(), spec.model_delivery.as_ref()).map_err(refused)?;
+    // What an adapter has to have applied: nothing, unless the plan leaves
+    // the choice to it.
+    let expected = match owed {
+        Owed::Confirmation => spec.model_choice.clone(),
+        Owed::Nothing => None,
+    };
     if spec.service.as_ref().is_some_and(|service| match &tag.owner {
         LaunchOwner::Pane { .. } => false,
         LaunchOwner::Plugin { plugin, .. } => {
@@ -273,9 +287,11 @@ async fn start_admitted(
         return Err(NotStarted::Failed("the launch owner cannot use this shared service".into()));
     }
     let pane = tag.owner.pane();
-    let (spec, mut client) = crate::service_client::prepare(sessions, pane, spec, output.status)
+    let crate::service_client::Prepared { spec, mut client, applied } = crate::service_client::prepare(sessions, attempt, pane, spec, output.status)
         .await
-        .map_err(NotStarted::Failed)?;
+        .map_err(|why| sessions.check(attempt).err().unwrap_or(NotStarted::Failed(why)))?;
+    confirmed(expected.as_ref(), applied.as_ref())
+        .map_err(|fault| sessions.check(attempt).err().unwrap_or_else(|| refused(fault)))?;
     let activate = client.as_ref().map(|t| t.registration());
     let mut on_event = on_event;
     let deliver = move |event| {
@@ -284,7 +300,7 @@ async fn start_admitted(
         }
         on_event(event)
     };
-    let session = sessions.open(tag.attempt, tag, pane, spec, deliver, output.screens).await?;
+    let session = sessions.open(attempt, tag, pane, spec, deliver, output.screens).await?;
     if let Some(register) = activate {
         register(session);
     }

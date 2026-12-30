@@ -23,6 +23,7 @@ import { codexHistory, type HistoryPorts } from "./history";
 import { icon } from "./icon";
 import { codexPresentation } from "./presentation";
 import { mcpArgs } from "./mcp";
+import { codexModels } from "./models";
 import { connectCodex, validateCodex } from "./service";
 import { processArgs } from "./process";
 import { cliArgs } from "./trust";
@@ -256,6 +257,7 @@ export function registerCodex(ctx: CodexPorts): void {
       "arm.plan": (input, output) => {
         output.cwd.push(...codexArms(input.skills));
       },
+      "models.list": codexModels(ctx.services.rpc),
     },
   });
 }

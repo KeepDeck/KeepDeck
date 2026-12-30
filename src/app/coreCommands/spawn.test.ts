@@ -18,6 +18,7 @@ import {
   paneProvisioning,
 } from "../../domain/deck";
 import type { CommandSource } from "../../domain/commands";
+import type { ModelsAnswer } from "../../ipc/generated/model-catalog/ModelsAnswer";
 import { intentOutcomeText } from "../../presentation/lifecycleWords";
 import { deliverTask } from "./deliverTask";
 import { workspaceArchivedMessage } from "./targets";
@@ -64,9 +65,9 @@ describe("a new agent, as a door starts it", () => {
     const lead: CommandSource = { kind: "external", client: "mcp", pane: { id: "p1", workspaceId: "ws-1", label: "Claude" } };
     const results = [
       await registry.execute("team.create", { role: "lead", workspace: "web", agentType: "claude", directory: "/elsewhere" }, PERSON),
-      await registry.execute("team.create", { role: "lead", workspace: "web", agentType: "claude", directory: "/apart" }, lead),
+      await registry.execute("team.create", { role: "lead", workspace: "web", agentType: "claude", model: "cli-default", directory: "/apart" }, lead),
       await registry.execute("team.add", { role: "impl-1", workspace: "web", agentType: "claude", team: "team-1" }, PERSON),
-      await registry.execute("team.add", { role: "impl-2", workspace: "web", agentType: "claude", team: "team-1" }, lead),
+      await registry.execute("team.add", { role: "impl-2", workspace: "web", agentType: "claude", model: "cli-default", team: "team-1" }, lead),
     ];
     expect(results.map((result) => result.ok)).toEqual([true, true, true, true]);
     expect(createTeam.mock.calls.map(([request]) => request.member?.asker)).toEqual(["user", "agent"]);
@@ -310,6 +311,113 @@ describe("a new agent, as a door starts it", () => {
     // The task text is PASTED, and its Enter asked of the terminal as its
     // own write after it — a CR inside the paste would be content, not Enter.
     expect(paneTerminals.sent).toEqual([{ session: 4, input: { kind: "paste", text: "fix the header", submit: true, by: "deck" } }]);
+  });
+});
+
+describe("the model an agent is started on", () => {
+  const LEAD: CommandSource = { kind: "external", client: "mcp", pane: { id: "p1", workspaceId: "ws-1", label: "Claude" } };
+  const catalog = {
+    models: [
+      { id: "one", label: "One", version: "1.5", efforts: [{ id: "low", label: "Low" }, { id: "high", label: "High" }] },
+      { id: "plain", label: "Plain\nmodel", efforts: [] },
+    ],
+  };
+  const lacks = (gap: "model" | "effort"): ModelsAnswer => ({ kind: "ready", catalog, age: "fresh", gap });
+  const onTeam = () =>
+    setup([
+      workspace({
+        teams: [{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/wt/api" } }],
+        panes: [{ id: "p1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } }],
+      }),
+    ]);
+  const CREATE = { role: "lead", workspace: "web", agentType: "claude" };
+  const ADD = { role: "impl-1", workspace: "web", agentType: "claude", team: "team-1" };
+
+  it("is asked of the list where the agent will work, goes with it, and is repeated as asked for", async () => {
+    const { registry, models, createPane, createTeam, deck } = onTeam();
+    const place = { agent: "claude", workspace: { id: "ws-1", instance: deck.workspaces[0].instance } };
+    const choice = { id: "one", effort: "high" };
+    const added = await registry.execute("team.add", { ...ADD, model: "id:one", effort: "high" }, LEAD);
+    expect(models.ask).toHaveBeenLastCalledWith({ ...place, cwd: "/wt/api" }, "settled", choice);
+    expect(createPane.mock.calls[0][0].pane.modelChoice).toEqual(choice);
+    expect(added).toMatchObject({ ok: true, value: { model: "id:one", effort: "high" } });
+
+    for (const [directory, cwd] of [["/elsewhere", "/elsewhere"], ["root", "/repo"], [undefined, "/repo"]]) {
+      const made = await registry.execute("team.create", { ...CREATE, ...(directory && { directory }), shared: true, model: "id:one" }, PERSON);
+      expect(made).toMatchObject({ ok: true, value: { model: "id:one" } });
+      expect(models.ask).toHaveBeenLastCalledWith({ ...place, cwd }, "settled", { id: "one" });
+    }
+    expect(createTeam.mock.calls[0][0].member?.pane.modelChoice).toEqual({ id: "one" });
+  });
+
+  it("is the CLI's own for an agent that says so and a plugin that says nothing, and no list is asked", async () => {
+    const { registry, models, createPane } = onTeam();
+    const results = [
+      await registry.execute("team.add", { ...ADD, model: "cli-default" }, LEAD),
+      await registry.execute("team.add", { ...ADD, role: "impl-2" }, PERSON),
+    ];
+    for (const result of results) expect(result).toMatchObject({ ok: true, value: { model: "cli-default" } });
+    for (const [{ pane }] of createPane.mock.calls) expect(pane).not.toHaveProperty("modelChoice");
+    expect(models.ask).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, Record<string, string>, ModelsAnswer | null, string]>([
+    ["none named", {}, null, "model-required: name the model"],
+    ["another form", { model: "one" }, null, 'model-malformed: "one"'],
+    ["an effort with the CLI's own", { model: "cli-default", effort: "low" }, null, "effort-without-model: "],
+    ["no such model", { model: "id:two" }, lacks("model"), "model-unknown: claude offers no id:two here. It offers:\nid:one (One 1.5): low, high\nid:plain (Plain model)"],
+    ["no such effort", { model: "id:one", effort: "max" }, lacks("effort"), 'effort-unknown: id:one has no effort "max". It has low, high'],
+    ["an agent without a list", { model: "id:one" }, { kind: "notOffered" }, "models-not-offered: "],
+    ["a list not read", { model: "id:one" }, { kind: "failed" }, "models-failed: the models of claude could not be read in /wt/api. Check that the folder is there"],
+  ])("is refused before anything lands: %s", async (_what, named, answer, said) => {
+    const { registry, models, createPane, createTeam } = onTeam();
+    if (answer) models.ask.mockResolvedValue(answer);
+    for (const [command, args] of [["team.add", ADD], ["team.create", { ...CREATE, directory: "/wt/api" }]] as const) {
+      const result = await registry.execute(command, { ...args, ...named }, LEAD);
+      expect(result.ok ? "" : result.error.message, command).toContain(said);
+    }
+    expect(models.ask).toHaveBeenCalledTimes(answer ? 2 : 0);
+    expect(createPane).not.toHaveBeenCalled();
+    expect(createTeam).not.toHaveBeenCalled();
+  });
+
+  it("is waited for 20 seconds and no longer, and lands nothing once its list comes late", async () => {
+    vi.useFakeTimers();
+    const { registry, models, createPane } = onTeam();
+    let read!: (answer: ModelsAnswer) => void;
+    models.ask.mockReturnValue(new Promise((resolve) => (read = resolve)));
+    let said: string | null = null;
+    void registry.execute("team.add", { ...ADD, model: "id:one" }, LEAD).then((result) => (said = result.ok ? "" : result.error.message));
+    await vi.advanceTimersByTimeAsync(19_999);
+    expect(said).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(said).toContain("models-not-read-yet: ");
+    read({ kind: "ready", catalog, age: "fresh", gap: null });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(createPane).not.toHaveBeenCalled();
+  });
+
+  it("does not land in a workspace that went while its list was read", async () => {
+    const { registry, models, createPane, deck } = onTeam();
+    models.ask.mockImplementation(async () => {
+      deck.workspaces.splice(0, 1);
+      return { kind: "ready", catalog, age: "fresh", gap: null };
+    });
+    const result = await registry.execute("team.add", { ...ADD, model: "id:one" }, LEAD);
+    expect(result).toMatchObject({ ok: false, error: { message: WORKSPACE_GONE_MESSAGE } });
+    expect(createPane).not.toHaveBeenCalled();
+  });
+
+  it.each([["team.add", ADD], ["team.create", CREATE]] as const)("does not land by %s once whoever called was closed while its list was read", async (command, args) => {
+    const { registry, models, createPane, createTeam, deck } = onTeam();
+    models.ask.mockImplementation(async () => {
+      deck.workspaces[0] = { ...deck.workspaces[0], panes: [] };
+      return { kind: "ready", catalog, age: "fresh", gap: null };
+    });
+    expect(await registry.execute(command, { ...args, model: "id:one" }, LEAD)).toMatchObject({ ok: false });
+    expect(models.ask).toHaveBeenCalledOnce();
+    expect(createPane).not.toHaveBeenCalled();
+    expect(createTeam).not.toHaveBeenCalled();
   });
 });
 

@@ -86,6 +86,7 @@ impl Host {
             panes: [(
                 pane,
                 StartPane {
+                    choice: None,
                     assignment_uuid: Some(uuid.into()),
                     workspace: ws(),
                     instance,

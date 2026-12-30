@@ -18,13 +18,15 @@ function deferred() {
 /** The per-pane inbox port, stubbed. */
 const perPaneDir = (paneId: string) => Promise.resolve(`/bridge/run-1/${paneId}`);
 
+const lastModel = async () => ({ id: "alpha" });
+
 /** Let the source's `.catch().then()` chain run. */
 const settle = () => Promise.resolve().then().then().then();
 
 describe("createSpawnContextSource", () => {
   it("reads null until the boot load settles — callers must not spawn blind", async () => {
     const { promise, resolve } = deferred();
-    const source = createSpawnContextSource(() => promise, perPaneDir);
+    const source = createSpawnContextSource(lastModel, () => promise, perPaneDir);
     expect(source.get()).toBeNull();
 
     resolve({ bridgeDir: "/bridge/run-1", bridgeSocket: "/bridge/a1b2c" });
@@ -39,7 +41,7 @@ describe("createSpawnContextSource", () => {
 
   it("notifies subscribers when the context arrives", async () => {
     const { promise, resolve } = deferred();
-    const source = createSpawnContextSource(() => promise, perPaneDir);
+    const source = createSpawnContextSource(lastModel, () => promise, perPaneDir);
     const listener = vi.fn();
     source.subscribe(listener);
 
@@ -52,19 +54,19 @@ describe("createSpawnContextSource", () => {
     // Staying null would freeze the deck's first paint forever: the gate reads
     // "still loading", and nothing else is coming.
     const { promise, reject } = deferred();
-    const source = createSpawnContextSource(() => promise, perPaneDir);
+    const source = createSpawnContextSource(lastModel, () => promise, perPaneDir);
     const listener = vi.fn();
     source.subscribe(listener);
 
     reject(new Error("no host"));
     await settle();
-    expect(source.get()).toEqual(EMPTY_SPAWN_CONTEXT);
+    expect(source.get()).toEqual({ ...EMPTY_SPAWN_CONTEXT, lastModel });
     expect(listener).toHaveBeenCalledTimes(1);
   });
 
   it("stops notifying an unsubscribed listener", async () => {
     const { promise, resolve } = deferred();
-    const source = createSpawnContextSource(() => promise, perPaneDir);
+    const source = createSpawnContextSource(lastModel, () => promise, perPaneDir);
     const listener = vi.fn();
     source.subscribe(listener)();
 

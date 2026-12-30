@@ -113,16 +113,37 @@ where
     T: Clone + PartialEq + Send + Sync + 'static,
 {
     /// A native background operation shares the PTY pool without creating
-    /// a terminal, inheriting a pane identity or touching the screen.
+    /// a terminal, inheriting a pane identity or touching the screen. The
+    /// wait ends with its page, and with its `attempt` when it is for one.
     pub async fn acquire_service(
         &self,
         plan: &crate::domain::wire::SharedService,
+        attempt: Option<AttemptId>,
     ) -> Result<super::ServiceLease, String> {
-        let epoch = self.page_epoch.load(Ordering::Acquire);
-        self.table
-            .services
-            .acquire(plan, || self.page_epoch.load(Ordering::Acquire) != epoch)
-            .await
+        let epoch = self.launch_epoch();
+        let cancelled = || match attempt {
+            Some(attempt) => self.check_since(epoch, attempt).is_err(),
+            None => self.page_epoch.load(Ordering::Acquire) != epoch,
+        };
+        self.table.services.acquire(plan, cancelled).await
+    }
+
+    /// Whether a launch may go on: its page is still there and nothing
+    /// cancelled its attempt.
+    pub fn check(&self, attempt: AttemptId) -> Result<(), NotStarted> {
+        self.check_since(self.launch_epoch(), attempt)
+    }
+
+    fn check_since(&self, epoch: u64, attempt: AttemptId) -> Result<(), NotStarted> {
+        if self.page_epoch.load(Ordering::Acquire) != epoch {
+            return Err(NotStarted::Cancelled);
+        }
+        self.boundary.check(attempt)
+    }
+
+    fn launch_epoch(&self) -> u64 {
+        self.launching_page
+            .unwrap_or_else(|| self.page_epoch.load(Ordering::Acquire))
     }
 
     /// Keep a preparatory operation's service through binding or rollback.
@@ -294,7 +315,7 @@ where
         sessions::after_caller_wait(verdict).map(|(pane, id)| (pane, SessionId(id)))
     }
 
-    /// The spawn door, for an attempt already admitted: the start boundary,
+    /// The spawn door, for an attempt its caller claimed: the start boundary,
     /// held across the OS spawn and the handle's transfer to the table; for a
     /// Pane session its screen, opened at the spec's size before any output;
     /// then the report to this machine, under `tag`, as the terminal of
@@ -310,9 +331,7 @@ where
         mut page: impl FnMut(SessionEvent) -> bool + Send + 'static,
         screens: Arc<dyn Screens>,
     ) -> Result<SessionId, NotStarted> {
-        let epoch = self
-            .launching_page
-            .unwrap_or_else(|| self.page_epoch.load(Ordering::Acquire));
+        let epoch = self.launch_epoch();
         if self.page_epoch.load(Ordering::Acquire) != epoch {
             return Err(NotStarted::Cancelled);
         }
@@ -371,13 +390,8 @@ where
         // A service belongs to all the waiters. Never hold a launch
         // boundary lock or a blocking-pool thread while waiting for it.
         let lease = if let Some(plan) = &spec.service {
-            this.boundary.preparing(attempt)?;
-            let check = || {
-                if this.page_epoch.load(Ordering::Acquire) != epoch {
-                    return Err(NotStarted::Cancelled);
-                }
-                this.boundary.check(attempt)
-            };
+            this.boundary.check(attempt)?;
+            let check = || this.check_since(epoch, attempt);
             Some(
                 this.table
                     .services

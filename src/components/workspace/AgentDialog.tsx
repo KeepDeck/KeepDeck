@@ -27,6 +27,8 @@ import { noAutoCorrect } from "../../ui/inputProps";
 import { ModalOverlay } from "../../ui/ModalOverlay";
 import type { Page } from "../../app/usePagedSessionSearch";
 import { useSessionPicker } from "./useSessionPicker";
+import { ModelFields } from "./ModelFields";
+import { useModelPick, type ModelPickDeps } from "./useModelPick";
 import { WorktreeLocationField } from "./WorktreeLocationField";
 import { useWorktreeLocation } from "./useWorktreeLocation";
 import { Dropdown } from "../../ui/Dropdown";
@@ -128,6 +130,9 @@ export interface AgentDialogProps {
   liveOutside(
     agent: AgentType,
   ): Promise<{ ok: true; ids: ReadonlySet<string> } | { ok: false }>;
+  /** The models a fresh local member can start on ([`useModelPick`]).
+   * Injected — the dialog stays free of IPC. */
+  models: ModelPickDeps;
   onConfirm(result: AgentDialogResult): void;
   onCancel(): void;
   /** The person flipped the YOLO toggle. Required, like `remoteEnabled`: a
@@ -165,6 +170,7 @@ export function AgentDialog({
   searchSessions,
   sessionClaim,
   liveOutside,
+  models,
   onConfirm,
   onCancel,
   onYoloChange,
@@ -333,6 +339,7 @@ export function AgentDialog({
   // non-remote agent silently drops it (the Where section hides), and the
   // submitted value is gated here so an unsupported agent never gets a target.
   const remote = where === "remote" && canRemote;
+  const modelPick = useModelPick(member && startMode === "new" && !remote ? agentType : null, models);
   const endpointOk = remoteValid(endpoint, remote ? remoteSchemes : null);
   const { kind, baseOk } = location;
   // A pick is only usable for the CURRENTLY selected agent. Switching agents
@@ -373,6 +380,7 @@ export function AgentDialog({
     : agentBlock === null &&
       agentStartsBy(agents, agentType, startMode) &&
       roleAddress !== null &&
+      !modelPick.view?.blocked &&
       (remote
         ? endpointOk
         : startMode === "resume"
@@ -393,6 +401,7 @@ export function AgentDialog({
               location: location.buildLocation(),
               yolo: yolo && supportsYolo,
               ...(remote && endpointOk ? { remoteEndpoint: endpoint.trim() } : {}),
+              ...(modelPick.view && { modelChoice: modelPick.pick }),
               ...(startMode !== "new" &&
                 validPick && {
                   session: { mode: startMode, handle: validPick.handle },
@@ -468,6 +477,8 @@ export function AgentDialog({
             )}
           </>
         )}
+
+        <ModelFields {...modelPick} />
 
         {member && (
           <>

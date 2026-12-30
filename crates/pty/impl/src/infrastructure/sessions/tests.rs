@@ -74,6 +74,8 @@ fn spec(script: &str, mode: SessionMode) -> SpawnSpec {
         rows: 30,
         secret: None,
         mode,
+        model_choice: None,
+        model_delivery: None,
     }
 }
 
@@ -543,6 +545,8 @@ async fn open_printing(
         rows: 24,
         secret: Some(secret.into()),
         mode: SessionMode::Bytes,
+        model_choice: None,
+        model_delivery: None,
     };
     let session = sessions
         .open(
@@ -950,6 +954,7 @@ async fn connect(
 ) -> Result<SessionId, NotStarted> {
     let service = launch.service.as_mut().unwrap();
     service.args[1].insert_str(0, "cd \"$FIXTURE_ROOT\" || exit 1; ");
+    machine.boundary.claim(AttemptId(pane))?;
     machine
         .open(
             AttemptId(pane),
@@ -992,7 +997,7 @@ async fn a_background_reader_and_a_terminal_hold_the_same_generation() {
     reader.client_flag.clear();
     reader.client_arg_index = Some(2);
     let (rpc, pane) = tokio::join!(
-        machine.acquire_service(&reader),
+        machine.acquire_service(&reader, None),
         connect(&machine, 1, shared_spec(root))
     );
     let rpc = rpc.unwrap();
@@ -1001,7 +1006,7 @@ async fn a_background_reader_and_a_terminal_hold_the_same_generation() {
     assert!(!root.join("stops").exists());
     assert_eq!(rpc.address().unwrap(), "http://127.0.0.1:1234");
     reader.key = "other".into();
-    assert!(machine.acquire_service(&reader).await.is_err());
+    assert!(machine.acquire_service(&reader, None).await.is_err());
     rpc.release().await;
     wait_for_lines(&root.join("stops"), 1).await;
     assert_eq!(

@@ -1,5 +1,6 @@
 import { PLUGIN_WIRE_VERSION } from "./protocol";
 import { satisfiesApiFloor, COMMAND_ARG_TYPES, COMMAND_ERROR_CODES, fitsArmCaps, isAgentPresentation, isJsonValue, readManifest } from "@keepdeck/plugin-api";
+import { modelChoiceOf } from "../../../domain/agents/modelChoice";
 import { isObjectLike } from "../../../domain/json";
 import type {
   AgentPresentation,
@@ -8,6 +9,7 @@ import type {
   CommandResult,
   ForkPlanInput,
   McpServerSpec,
+  ModelCatalogInput,
   DownloadIntegrity,
   DownloadRequest,
   DownloadState,
@@ -28,6 +30,8 @@ import type {
   HttpAnswer,
   HttpGet,
   PluginExecOutcome,
+  PluginExecReadOutcome,
+  PluginExecReadRequest,
   PluginExecRequest,
   PluginNotifyInput,
   PluginManifest,
@@ -37,6 +41,7 @@ import type {
   RpcCall,
   SettingsSectionContribution,
   SpawnPlanInput,
+  SpawnPlanOutput,
   SpeechCaptureOptions,
   SpeechDevice,
   SpeechEngine,
@@ -132,6 +137,12 @@ export function optional<T>(
 
 // --------------------------------------------------------------- messages
 
+/** An external plan carries a choice in its own process only: a native adapter
+ * belongs to a built-in. */
+export function isWireModelDelivery(value: unknown): value is NonNullable<SpawnPlanOutput["modelDelivery"]> {
+  return isObjectLike(value) && value.via === "process" && modelChoiceOf(value.choice) !== null;
+}
+
 export function isWireSpawnPlanOutput(value: unknown): value is WireSpawnPlanOutput {
   if (!isObjectLike(value)) return false;
   if (value.command !== null && !isString(value.command)) return false;
@@ -139,6 +150,7 @@ export function isWireSpawnPlanOutput(value: unknown): value is WireSpawnPlanOut
   if (value.envDefaults !== undefined && !isPairs(value.envDefaults)) return false;
   if (value.yolo !== undefined && typeof value.yolo !== "boolean") return false;
   if (value.roleCoverage !== undefined && value.roleCoverage !== "process" && value.roleCoverage !== "conversation") return false;
+  if (value.modelDelivery !== undefined && !isWireModelDelivery(value.modelDelivery)) return false;
   if (value.discard !== undefined) {
     if (!isObjectLike(value.discard)) return false;
     if (value.discard.onceStarted !== undefined && !isStringArray(value.discard.onceStarted)) return false;
@@ -169,8 +181,10 @@ function isArmShape(value: unknown): value is WireArmOutput {
 }
 
 /** A hook call's output in the shape ITS hook fills. */
-function hookOutput(hook: string, value: unknown): WireSpawnPlanOutput | WireArmOutput {
-  if (hook === "arm.plan") {
+function hookOutput(hook: string, value: unknown): WireHookCall["output"] {
+  if (hook === "models.list") {
+    if (value === null) return value;
+  } else if (hook === "arm.plan") {
     if (isWireArmOutput(value)) return value;
   } else if (isWireSpawnPlanOutput(value)) {
     return value;
@@ -346,6 +360,17 @@ export function decodeExecRequest(value: unknown): PluginExecRequest {
     command: str(v.command, "exec request command"),
     ...(v.args !== undefined ? { args: strArray(v.args, "exec request args") } : {}),
     ...(v.env !== undefined ? { env: pairs(v.env, "exec request env") } : {}),
+  };
+}
+
+export function decodeExecReadRequest(value: unknown): PluginExecReadRequest {
+  const v = record(value, "exec read request");
+  return {
+    command: str(v.command, "exec read request command"),
+    ...(v.args !== undefined ? { args: strArray(v.args, "exec read request args") } : {}),
+    ...(v.env !== undefined ? { env: pairs(v.env, "exec read request env") } : {}),
+    ...(v.cwd !== undefined ? { cwd: str(v.cwd, "exec read request cwd") } : {}),
+    ...(v.input !== undefined ? { input: str(v.input, "exec read request input") } : {}),
   };
 }
 
@@ -582,6 +607,12 @@ function assertMcpServer(value: unknown, what: string): asserts value is McpServ
   throw malformed(`${what}.transport`, `expected "stdio" or "http"`);
 }
 
+function assertModel(value: unknown, what: string): void {
+  if (value !== undefined && modelChoiceOf(value) === null) {
+    throw malformed(what, "expected an id and an optional effort, not empty");
+  }
+}
+
 /**
  * A spawn plan's input, every field the contract names — the staged skills
  * directories, each injected MCP server, the remote target — checked, each
@@ -595,6 +626,7 @@ function assertSpawnPlanInput(value: unknown, what: string): asserts value is Sp
   optStr(v.branch, `${what}.branch`);
   optStr(v.cliVersion, `${what}.cliVersion`);
   optStr(v.role, `${what}.role`);
+  assertModel(v.modelChoice, `${what}.modelChoice`);
   if (v.yolo !== undefined) bool(v.yolo, `${what}.yolo`);
   if (v.skills !== undefined) {
     const skills = record(v.skills, `${what}.skills`);
@@ -620,7 +652,9 @@ function assertSpawnPlanInput(value: unknown, what: string): asserts value is Sp
 
 function assertResumePlanInput(value: unknown, what: string): asserts value is ResumePlanInput {
   assertSpawnPlanInput(value, what);
-  str(record(value, what).sessionId, `${what}.sessionId`);
+  const v = record(value, what);
+  str(v.sessionId, `${what}.sessionId`);
+  assertModel(v.lastModel, `${what}.lastModel`);
 }
 
 function assertForkPlanInput(value: unknown, what: string): asserts value is ForkPlanInput {
@@ -643,6 +677,17 @@ export function decodeResumePlanInput(value: unknown, what: string): ResumePlanI
 export function decodeForkPlanInput(value: unknown, what: string): ForkPlanInput {
   assertForkPlanInput(value, what);
   return value;
+}
+
+export function decodeModelCatalogInput(value: unknown, what: string): ModelCatalogInput {
+  const v = record(value, what);
+  if (!isWorkspaceRef(v.workspace)) throw malformed(`${what}.workspace`, "expected a workspace ref");
+  const cliVersion = optStr(v.cliVersion, `${what}.cliVersion`);
+  return {
+    workspace: v.workspace,
+    cwd: str(v.cwd, `${what}.cwd`),
+    ...(cliVersion !== undefined ? { cliVersion } : {}),
+  };
 }
 
 export interface WirePage { offset: number; limit: number }
@@ -716,6 +761,10 @@ export function isGitChangedFiles(value: unknown): value is GitChangedFile[] {
 
 export function isExecOutcome(value: unknown): value is PluginExecOutcome {
   return isObjectLike(value) && isBoolean(value.ran) && isBoolean(value.ok) && isString(value.said);
+}
+
+export function isExecReadOutcome(value: unknown): value is PluginExecReadOutcome {
+  return isObjectLike(value) && isBoolean(value.ok) && isString(value.stdout);
 }
 
 export function isSpeechEngines(value: unknown): value is SpeechEngine[] {

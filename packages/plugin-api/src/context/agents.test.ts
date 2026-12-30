@@ -4,6 +4,7 @@ import {
   fitsArmCaps,
   mapMcpServers,
   mcpHttpHeaders,
+  readModelCatalog,
   type CwdArm,
   type McpHttpServerSpec,
   type McpServerSpec,
@@ -44,6 +45,42 @@ const remote: McpHttpServerSpec = {
   transport: "http",
   url: "https://api.githubcopilot.com/mcp/",
 };
+
+describe("readModelCatalog", () => {
+  const low = { id: "low", label: "Low" };
+  const alpha = { id: "alpha", label: "Alpha", version: "2", resolvedId: "alpha-2", efforts: [low], defaultEffort: "low" };
+  const beta = { id: "beta", label: "Beta", efforts: [] };
+
+  it("keeps the known fields and loses the rest", () => {
+    const answer = {
+      models: [{ ...alpha, apiKey: "secret", efforts: [{ ...low, budget: 1 }] }, beta],
+      defaultId: "beta",
+      account: "secret",
+    };
+    expect(readModelCatalog(answer)).toEqual({ models: [alpha, beta], defaultId: "beta" });
+    expect(readModelCatalog({ models: [] })).toEqual({ models: [] });
+  });
+
+  it("carries what an effort does, and leaves out only a description it cannot use", () => {
+    const listed = (description: unknown) => ({ models: [{ ...alpha, efforts: [{ ...low, description }] }] });
+    expect(readModelCatalog(listed("Thinks less"))).toStrictEqual(listed("Thinks less"));
+    for (const bad of [undefined, null, 7, "", "x".repeat(257)]) {
+      expect(readModelCatalog(listed(bad))).toStrictEqual({ models: [alpha] });
+    }
+  });
+
+  it.each<[string, unknown]>([
+    ["no list", {}],
+    ["an empty id", { models: [{ ...alpha, id: "" }] }],
+    ["an effort without a label", { models: [{ ...alpha, efforts: [{ id: "low" }] }] }],
+    ["two rows with one id", { models: [alpha, { ...beta, id: "alpha" }] }],
+    ["a default effort the row has not", { models: [{ ...alpha, defaultEffort: "high" }] }],
+    ["too many rows", { models: Array.from({ length: 1001 }, (_, i) => ({ ...beta, id: `m${i}` })) }],
+    ["too long a text", { models: [{ ...beta, version: "x".repeat(257) }] }],
+  ])("refuses %s", (_what, answer) => {
+    expect(readModelCatalog(answer)).toBeNull();
+  });
+});
 
 describe("mapMcpServers", () => {
   it("visits each server by its transport, in the order given", () => {

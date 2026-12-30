@@ -72,7 +72,7 @@ export interface LegacyDownloadMigration {
 export type Capability =
   /** Run the listed commands — in a PTY session (`sessions.spawn`, or
    * `sessions.spawnTerminal` in a terminal the host keeps) or without one
-   * (`exec.runOnce`). Entries are matched against the command about to
+   * (`exec.runOnce`, `exec.read`). Entries are matched against the command about to
    * run, by exact name or by the last segment of a path.
    *
    * There is no wildcard. An earlier version of this sentence promised that

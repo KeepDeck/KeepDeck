@@ -1,7 +1,10 @@
+import { readModelCatalog } from "@keepdeck/plugin-api";
 import type {
   AgentHistory,
   AgentHooks,
   Disposable,
+  ModelCatalog,
+  ModelCatalogInput,
   PluginContext,
   SpeechCapture,
   SpawnArmOutput,
@@ -129,6 +132,15 @@ export function createHostDispatch(
     const planted = sanitizeArmOutput(await hooks.call(call, "arm.plan"));
     if (!planted) throw new Error("arm.plan returned malformed plantings");
     output.cwd = planted.cwd;
+  }
+
+  /** `models.list` through the same channel. It fills no output: the list is
+   * its answer. */
+  async function callModelsHook(agentId: string, input: ModelCatalogInput): Promise<ModelCatalog> {
+    const call: WireHookCall = { agentId, hook: "models.list", input, output: null };
+    const catalog = readModelCatalog(await hooks.call(call, "models.list"));
+    if (!catalog) throw new Error("models.list returned a malformed catalog");
+    return catalog;
   }
 
   function callHistory(
@@ -341,6 +353,10 @@ export function createHostDispatch(
         // from a hostile realm never lands on the host object.
         if (name === "arm.plan") {
           hooks["arm.plan"] = (input, output) => callArmHook(id, input, output);
+          continue;
+        }
+        if (name === "models.list") {
+          hooks["models.list"] = (input) => callModelsHook(id, input);
           continue;
         }
         if (

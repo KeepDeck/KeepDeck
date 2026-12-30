@@ -12,6 +12,7 @@ import {
   resetUpdateNotifications,
 } from "./notificationProducers";
 import { createAgentStatusTracker } from "./agentStatusTracker";
+import { startFailureText } from "../presentation/lifecycleWords";
 import { maybeRecord, statusEdge } from "../testing/values.test-support";
 
 const center = vi.hoisted(() => ({
@@ -183,6 +184,10 @@ describe("pane producers", () => {
         body: "ENOENT · Alpha",
         tag: "pane:pane-1:spawn",
       }),
+    );
+    notifyAgentSpawnFailed(deckWith(), "ws-1", "pane-1", "model-choice-not-carried", agents);
+    expect(center.notify).toHaveBeenLastCalledWith(
+      expect.objectContaining({ body: `${startFailureText("model-choice-not-carried")} · Alpha` }),
     );
   });
 });

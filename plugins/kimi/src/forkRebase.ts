@@ -1,4 +1,4 @@
-import { isJsonRecord } from "@keepdeck/plugin-api";
+import { isJsonRecord, parseJsonRecord, type ModelChoice } from "@keepdeck/plugin-api";
 
 /**
  * What a cross-directory fork must change in a cloned kimi session, as pure
@@ -28,10 +28,13 @@ import { isJsonRecord } from "@keepdeck/plugin-api";
  *
  * The prompt is not edited: its wording is kimi's and changes with kimi. It
  * is dropped instead, and kimi renders a fresh default profile for the new
- * directory when the main agent comes up without one. A fork is a new
- * session, so the profile, model and thinking the old one had chosen reset
- * with it. Subagents' prompts stay: kimi does not re-render a child's, and
- * resuming an old subagent inside a fork is not a case worth losing it for.
+ * directory when the main agent comes up without one. The profile the old one
+ * had chosen resets with it, and so would the model and the thinking: kimi
+ * binds the defaults of config.toml, whatever the records left in the wire
+ * say. So the pair is read out of the source here (`pairOfWire`) and set on
+ * the clone anew (`restorePair`). Subagents' prompts stay: kimi does not
+ * re-render a child's, and resuming an old subagent inside a fork is not a
+ * case worth losing it for.
  */
 
 /** Where the clone now lives. */
@@ -120,18 +123,34 @@ export function rebaseWire(
     .join("\n");
 }
 
+/** The model and the effort a main agent's wire leaves its conversation on,
+ * folded as kimi folds it: a bind without a model keeps the one before it.
+ * Undefined where no record names a model. */
+export function pairOfWire(text: string): ModelChoice | undefined {
+  let id: string | undefined;
+  let effort: string | undefined;
+  for (const line of text.split("\n")) {
+    // Most of a wire is conversation, and long: not worth parsing.
+    if (!line.includes('"profile.bind"') && !line.includes('"config.update"')) continue;
+    const record = parseJsonRecord(line);
+    if (record?.type !== "profile.bind" && record?.type !== "config.update") continue;
+    id = named(record.modelAlias) ?? id;
+    // `thinkingLevel` is the name older kimis gave it.
+    effort = named(record.thinkingEffort) ?? named(record.thinkingLevel) ?? effort;
+  }
+  if (id === undefined) return undefined;
+  return effort === undefined ? { id } : { id, effort };
+}
+
+const named = (value: unknown) => (typeof value === "string" && value !== "" ? value : undefined);
+
 function rebaseWireLine(
   line: string,
   isMain: boolean,
   workspaceId: string,
 ): string {
-  let record: unknown;
-  try {
-    record = JSON.parse(line);
-  } catch {
-    return line;
-  }
-  if (!isJsonRecord(record)) return line;
+  const record = parseJsonRecord(line);
+  if (!record) return line;
 
   if (record.type === "runtime.set_binding" && typeof record.workspaceId === "string") {
     return JSON.stringify({ ...record, workspaceId });

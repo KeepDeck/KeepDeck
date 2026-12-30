@@ -13,7 +13,7 @@ import type {
   WireAgentHistoryCall,
   WireSpawnPlanOutput,
 } from "./protocol";
-import { isObjectLike, isPairs, isStringArray, isWireArmOutput } from "./decode";
+import { isObjectLike, isPairs, isStringArray, isWireArmOutput, isWireModelDelivery } from "./decode";
 
 /**
  * The boundary's rebuild rules. Nothing a realm says is passed through: every
@@ -104,6 +104,8 @@ export function sanitizePlanOutput(value: unknown): WireSpawnPlanOutput | null {
   const yolo = v.yolo;
   const roleCoverage = v.roleCoverage;
   if (roleCoverage !== undefined && roleCoverage !== "process" && roleCoverage !== "conversation") return null;
+  const modelDelivery = v.modelDelivery;
+  if (modelDelivery !== undefined && !isWireModelDelivery(modelDelivery)) return null;
   if (yolo !== undefined && typeof yolo !== "boolean") return null;
   const rawDiscard = v.discard;
   if (rawDiscard !== undefined && !isObjectLike(rawDiscard)) return null;
@@ -121,6 +123,15 @@ export function sanitizePlanOutput(value: unknown): WireSpawnPlanOutput | null {
     ...(envDefaultsOk !== undefined ? { envDefaults: envDefaultsOk } : {}),
     ...(yolo === true && { yolo }),
     ...(roleCoverage && { roleCoverage }),
+    ...(modelDelivery && {
+      modelDelivery: {
+        choice: {
+          id: modelDelivery.choice.id,
+          ...(modelDelivery.choice.effort !== undefined && { effort: modelDelivery.choice.effort }),
+        },
+        via: modelDelivery.via,
+      },
+    }),
     ...(discard !== undefined && {
       discard: {
         ...(onceStarted !== undefined && { onceStarted }),

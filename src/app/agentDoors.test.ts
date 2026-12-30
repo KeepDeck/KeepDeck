@@ -40,9 +40,10 @@ function setup(ws: Workspace = workspace(), teamsAt: Record<string, string[]> = 
   const forkSession = vi.fn(async () => accepted());
   const teamsIn = vi.fn(async (path: string) => teamsAt[path] ?? []);
   const enterTeam = vi.fn(async () => ({ kind: "done" as const }));
+  const rememberModel = vi.fn();
   const doors = createAgentDoors({
     orchestrator: { createPane, createTeam, resumeSession, forkSession },
-    deck: { workspaces: () => [ws] },
+    deck: { workspaces: () => [ws], rememberModel },
     stage: { enterTeam },
     teamsIn,
   });
@@ -55,7 +56,7 @@ function setup(ws: Workspace = workspace(), teamsAt: Record<string, string[]> = 
       target: { kind: "member", teamId: "team-1", teamName: "api", cwd },
       result: { ...fresh(), ...result },
     });
-  return { doors, ref, createPane, createTeam, resumeSession, forkSession, teamsIn, enterTeam, team, member };
+  return { doors, ref, createPane, createTeam, resumeSession, forkSession, teamsIn, enterTeam, rememberModel, team, member };
 }
 
 describe("agent doors — a new team", () => {
@@ -160,6 +161,16 @@ describe("agent doors — a member", () => {
     // The door enters nothing itself: what the person sees of the member
     // is its landing's.
     expect(h.enterTeam).not.toHaveBeenCalled();
+  });
+
+  it("remembers what an accepted fresh member was started on, the CLI's own settings too", async () => {
+    const h = setup();
+    const modelChoice = { id: "opus", effort: "high" };
+    await h.member({ role: "impl-1", modelChoice });
+    expect(h.createPane).toHaveBeenCalledWith(expect.objectContaining({ pane: { agentType: "claude", name: "", yolo: false, modelChoice } }));
+    expect(h.rememberModel).toHaveBeenLastCalledWith(h.ref, "claude", modelChoice);
+    await h.member({ role: "impl-1", modelChoice: null });
+    expect(h.rememberModel).toHaveBeenLastCalledWith(h.ref, "claude", null);
   });
 
   it("says the landing's refusal in the one spelling every door uses", async () => {

@@ -283,6 +283,27 @@ describe("agent hooks over the RPC seam", () => {
     await expect(answer(true)).rejects.toThrow("malformed");
   });
 
+  it("carries a guest's word that its own process has the chosen model, and no other", async () => {
+    const h = harness();
+    await h.dispatch.call("agents.register", [1, entry]);
+    const choice = { id: "alpha", effort: "high" };
+    const input = { paneId: "pane-1", workspace: { id: "ws-1", instance: "workspace-instance-1" }, cwd: "/repo", modelChoice: choice };
+    const answer = async (modelDelivery: unknown) => {
+      const out = output();
+      const running = present(h.agent().hooks["spawn.plan"], "the spawn.plan hook")(input, out);
+      const id = Number(h.pushes[h.pushes.length - 1].channel.slice("hook:".length));
+      await h.dispatch.call("agents.hookResult", [id, { ok: true, output: { ...out, modelDelivery } }]);
+      await running;
+      return out.modelDelivery;
+    };
+    expect(await answer({ choice: { ...choice, extra: 1 }, via: "process", extra: 1 })).toEqual({ choice, via: "process" });
+    expect(await answer({ choice: { id: "alpha" }, via: "process" })).toEqual({ choice: { id: "alpha" }, via: "process" });
+    // A native adapter belongs to a built-in plugin.
+    await expect(answer({ choice, via: "native" })).rejects.toThrow("malformed");
+    await expect(answer({ choice: { id: "" }, via: "process" })).rejects.toThrow("malformed");
+    await expect(answer({ choice: { id: "alpha", effort: "" }, via: "process" })).rejects.toThrow("malformed");
+  });
+
   it("a malformed realm output rejects instead of reaching the spawn", async () => {
     const h = harness();
     await h.dispatch.call("agents.register", [1, entry]);

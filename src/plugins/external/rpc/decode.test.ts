@@ -230,6 +230,10 @@ describe("the shapes decoders used to pass unchecked (task-488)", () => {
     expect(decodeResumePlanInput(resume, "resume plan input")).toBe(resume);
     const fork = { ...resume, sourceCwd: "/src", transcriptPath: "/t.jsonl" };
     expect(decodeForkPlanInput(fork, "fork plan input")).toBe(fork);
+    const continued = { ...fork, lastModel: { id: "alpha", effort: "high" } };
+    expect(decodeForkPlanInput(continued, "fork plan input")).toBe(continued);
+    const chosen = { ...spawn, modelChoice: { id: "alpha", effort: "high" } };
+    expect(decodeSpawnPlanInput(chosen, "spawn plan input")).toBe(chosen);
     const bare = { paneId: "p", workspace: spawn.workspace, cwd: "/w" };
     expect(decodeSpawnPlanInput(bare, "spawn plan input")).toBe(bare);
   });
@@ -254,11 +258,14 @@ describe("the shapes decoders used to pass unchecked (task-488)", () => {
       [{ ...spawn, workspace: { id: "ws-1" } }, "spawn plan input.workspace: expected a workspace ref"],
       [{ ...spawn, yolo: "yes" }, "spawn plan input.yolo: expected a boolean"],
       [{ ...spawn, role: 42 }, "spawn plan input.role: expected a string"],
+      [{ ...spawn, modelChoice: { id: "" } }, "spawn plan input.modelChoice"],
+      [{ ...spawn, modelChoice: { id: "alpha", effort: 3 } }, "spawn plan input.modelChoice"],
     ];
     for (const [input, message] of refused) {
       expect(() => decodeSpawnPlanInput(input, "spawn plan input")).toThrow(`malformed ${message}`);
     }
     expect(() => decodeResumePlanInput(spawn, "resume plan input")).toThrow("malformed resume plan input.sessionId: expected a string");
+    expect(() => decodeResumePlanInput({ ...spawn, sessionId: "s", lastModel: { id: "" } }, "resume plan input")).toThrow("malformed resume plan input.lastModel");
     expect(() => decodeForkPlanInput({ ...spawn, sessionId: "s" }, "fork plan input")).toThrow("malformed fork plan input.sourceCwd: expected a string");
   });
 });

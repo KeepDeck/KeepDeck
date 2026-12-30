@@ -325,16 +325,16 @@ describe("the plan builders — live pane, resume, fork", () => {
     const facts = { paneId: "pane-4", workspace: W1, cwd: "/repo" };
     const asked = { op: 5, index: 0 };
     const resume = { sessionId: "old-id", origin: "restore" as const, retry: false };
-    expect(await buildStartPlan(plugins, "claude", facts, ctx, null, asked, STANDS)).toBe("unavailable");
+    expect(await buildStartPlan(plugins, "claude", facts, ctx, null, null, asked, STANDS)).toBe("unavailable");
     const spawnOnly = pluginRegistries.agents.add("test-plugin", { ...adopting, hooks: { "spawn.plan": adopting.hooks?.["spawn.plan"] } });
-    expect(await buildStartPlan(plugins, "claude", facts, ctx, resume, asked, STANDS)).toBe("unsupported");
-    expect(await buildStartPlan(plugins, "claude", facts, ctx, null, asked, STANDS)).toBe("ready");
+    expect(await buildStartPlan(plugins, "claude", facts, ctx, resume, null, asked, STANDS)).toBe("unsupported");
+    expect(await buildStartPlan(plugins, "claude", facts, ctx, null, null, asked, STANDS)).toBe("ready");
     expect(askedPlanOf("pane-4")).toEqual({ command: asked, cwd: "/repo" });
     spawnOnly.dispose();
     register(adopting);
     let named = askedPlanOf("pane-4");
     const unsubscribe = subscribeSpawnSpecs(() => { named = askedPlanOf("pane-4"); });
-    const replacing = buildStartPlan(plugins, "claude", facts, ctx, resume, { op: 6, index: 0 }, STANDS);
+    const replacing = buildStartPlan(plugins, "claude", facts, ctx, resume, null, { op: 6, index: 0 }, STANDS);
     expect(named).toBeNull();
     expect(await replacing).toBe("ready");
     unsubscribe();
@@ -374,7 +374,7 @@ describe("the plan builders — live pane, resume, fork", () => {
       },
     });
     const facts = { paneId: "pane-7", workspace: W1, cwd: "/repo" };
-    const building = buildStartPlan(plugins, "claude", facts, ctx, null, { op: 10, index: 0 }, () => !taken);
+    const building = buildStartPlan(plugins, "claude", facts, ctx, null, null, { op: 10, index: 0 }, () => !taken);
     await entered(1);
     taken = true;
     present(releases[0], "the held spawn hook")();
@@ -391,7 +391,7 @@ describe("the plan builders — live pane, resume, fork", () => {
         taken = true;
         return Promise.resolve();
       },
-    }, ctx, null, { op: 11, index: 0 }, () => !taken);
+    }, ctx, null, null, { op: 11, index: 0 }, () => !taken);
     await entered(2);
     present(releases[1], "the held spawn hook")();
     expect(await delivering).toBe("superseded");
@@ -433,7 +433,7 @@ describe("the plan builders — live pane, resume, fork", () => {
     });
     const facts = { paneId: "pane-10", workspace: W1, cwd: "/repo" };
     const resume = { sessionId: "old-id", origin: "manual" as const, retry: false };
-    expect(await buildStartPlan(plugins, "claude", facts, ctx, resume, { op: 12, index: 0 }, () => !taken)).toEqual({ failed: expect.stringContaining("the transcript store moved") });
+    expect(await buildStartPlan(plugins, "claude", facts, ctx, resume, null, { op: 12, index: 0 }, () => !taken)).toEqual({ failed: expect.stringContaining("the transcript store moved") });
     expect(isPaneSpawnSpecPending("pane-10")).toBe(false);
   });
 
@@ -459,8 +459,8 @@ describe("the plan builders — live pane, resume, fork", () => {
     });
     const facts = { paneId: "pane-5", workspace: W1, cwd: "/repo" };
     // Its why, the hook's own words: what the card of a wake it fails says.
-    expect(await buildStartPlan(plugins, "claude", facts, ctx, { sessionId: "gone", origin: "manual", retry: false }, { op: 7, index: 0 }, STANDS)).toEqual({ failed: expect.stringContaining("the transcript store moved") });
-    const building = buildStartPlan(plugins, "claude", facts, ctx, { sessionId: "old-id", origin: "manual", retry: false }, { op: 8, index: 0 }, STANDS);
+    expect(await buildStartPlan(plugins, "claude", facts, ctx, { sessionId: "gone", origin: "manual", retry: false }, null, { op: 7, index: 0 }, STANDS)).toEqual({ failed: expect.stringContaining("the transcript store moved") });
+    const building = buildStartPlan(plugins, "claude", facts, ctx, { sessionId: "old-id", origin: "manual", retry: false }, null, { op: 8, index: 0 }, STANDS);
     await vi.waitFor(() => {
       if (!release) throw new Error("hook not entered yet");
     });

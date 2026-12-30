@@ -110,6 +110,42 @@ describe("launchPlans", () => {
     expect(resume.env).toEqual([["WHICH", "s1"]]);
   });
 
+  it("makes a new conversation on a chosen model before the terminal, and says the plan carries it", async () => {
+    const modelChoice = { id: "alpha", effort: "high" };
+    const start = vi.fn<NonNullable<LaunchAdapter["start"]>>(async (_input, staged) => {
+      expect(staged.args).toEqual(["--common"]);
+      return { args: ["-s", "made"], env: [["WHICH", "made"]] };
+    });
+    const cli = { ...adapter(), start };
+    const chosen = output();
+    await launchPlans(cli)["spawn.plan"]({ ...input, modelChoice }, chosen);
+    expect(chosen).toEqual({
+      command: "cli",
+      args: ["--common", "-s", "made"],
+      env: [["WHICH", "made"]],
+      modelDelivery: { choice: modelChoice, via: "process" },
+    });
+    expect(start).toHaveBeenCalledExactlyOnceWith({ ...input, modelChoice }, chosen);
+
+    const plain = output();
+    await launchPlans(cli)["spawn.plan"](input, plain);
+    expect(plain).toEqual({ command: "cli", args: ["--common"], env: [] });
+    expect(start).toHaveBeenCalledOnce();
+  });
+
+  it("claims no model for a CLI that has no such start, for a settled launch, or for a start that failed", async () => {
+    const chosen = { ...input, modelChoice: { id: "alpha" } };
+    const start = vi.fn(async () => {
+      throw new Error("no such model");
+    });
+    const [without, settled, failed] = [output(), output(), output()];
+    await launchPlans(adapter())["spawn.plan"](chosen, without);
+    await launchPlans({ ...adapter(true), start })["spawn.plan"](chosen, settled);
+    expect(start).not.toHaveBeenCalled();
+    await expect(launchPlans({ ...adapter(), start })["spawn.plan"](chosen, failed)).rejects.toThrow("no such model");
+    for (const plan of [without, settled, failed]) expect(plan.modelDelivery).toBeUndefined();
+  });
+
   it("lets a failed fork surgery reject the plan", async () => {
     const failing = { ...adapter(), fork: vi.fn(async () => { throw new Error("disk full"); }) };
     await expect(

@@ -19,8 +19,10 @@ import type { Dir } from "../../ipc/generated/lifecycle/Dir";
 import type { ExitReport } from "../../ipc/generated/lifecycle/ExitReport";
 import type { LaunchOwner } from "../../ipc/generated/lifecycle/LaunchOwner";
 import type { MeasureResult } from "../../ipc/generated/lifecycle/MeasureResult";
+import type { ModelChoice } from "../../ipc/generated/lifecycle/ModelChoice";
 import type { Outcome } from "../../ipc/generated/lifecycle/Outcome";
 import type { PermitId } from "../../ipc/generated/lifecycle/PermitId";
+import type { PlanMode } from "../../ipc/generated/lifecycle/PlanMode";
 import type { PlanResult } from "../../ipc/generated/lifecycle/PlanResult";
 import type { RegistryResult } from "../../ipc/generated/lifecycle/RegistryResult";
 import type { RunId } from "../../ipc/generated/lifecycle/RunId";
@@ -45,14 +47,15 @@ export interface StartStepPorts {
   /** Whether `dir` is there. */
   probe(dir: Dir): Promise<{ exists: boolean }>;
   /** Build the pane's plan in `cwd` for the machine's command `plan`, of
-   * its attempt `run`: fresh, or resuming `resume` — installed only while
-   * it `stands`. */
+   * its attempt `run`: fresh, on the model of `choice` when one is asked
+   * for, or resuming `resume` — installed only while it `stands`. */
   build(args: {
     workspace: string;
     pane: string;
     run: RunId;
     cwd: string;
     resume: { source: SessionKey; origin: "restore" | "manual"; retry: boolean } | null;
+    choice: ModelChoice | null;
     plan: CommandId;
     stands: () => boolean;
   }): Promise<StartPlanBuilt>;
@@ -70,7 +73,8 @@ export interface StartStepPorts {
   /** Open the pane's process with its plan, in `cwd`, at `cols`×`rows`,
    * under the machine's permit and open — a resumed one's plan marked with
    * whose resume it is now: the plan's own mark of the conversation's
-   * messages, as it was opened; none when there was nothing to open. */
+   * messages, as it was opened; none when there was nothing to open. `choice`
+   * is the model this open asks for, never the plan's word of it. */
   launch(args: {
     workspace: string;
     pane: string;
@@ -82,6 +86,7 @@ export interface StartStepPorts {
     open: CommandId;
     afterTerminal?: number;
     origin: "restore" | "manual" | null;
+    choice: ModelChoice | null;
   }): { postbackMark: number } | null;
   /** The machine's command that opened the pane's process, while the page
    * holds it. */
@@ -117,6 +122,11 @@ function start(result: StartResult): Outcome {
   return { kind: "start", result };
 }
 
+/** The model a command asks its pane to start on: a new conversation's only. */
+function choiceOf(mode: PlanMode): ModelChoice | null {
+  return mode.kind === "fresh" ? (mode.choice ?? null) : null;
+}
+
 export function createStartSteps(ports: StartStepPorts): StartSteps {
   /** Each launch handed over, by pane, until its end is reported: what it
    * is reported under. */
@@ -146,7 +156,7 @@ export function createStartSteps(ports: StartStepPorts): StartSteps {
     // A fork's plan is the fork step's, built before this pane's start.
     if (mode.kind === "fork") return ownerRefused({ kind: "notAsked" });
     const resume = mode.kind === "resume" ? { source: mode.source, origin: mode.origin, retry: mode.retry } : null;
-    const built = await ports.build({ workspace: target.workspace, pane: target.pane, run: target.run, cwd, resume, plan: id, stands: () => held(id, target) === null });
+    const built = await ports.build({ workspace: target.workspace, pane: target.pane, run: target.run, cwd, resume, choice: choiceOf(mode), plan: id, stands: () => held(id, target) === null });
     const stale = held(id, target);
     if (stale) return stale;
     if (built === "superseded") return start({ kind: "stale", seq: ports.facts.seq() });
@@ -209,7 +219,7 @@ export function createStartSteps(ports: StartStepPorts): StartSteps {
     // A remote pane's permit names no folder; it runs where its plan was
     // built for.
     const cwd = cmd.dir ?? plan.cwd;
-    const launched = ports.launch({ workspace: target.workspace, pane, cwd, cols: cmd.cols, rows: cmd.rows, permit: cmd.permit, owner: cmd.owner, open: id, afterTerminal: cmd.afterTerminal, origin });
+    const launched = ports.launch({ workspace: target.workspace, pane, cwd, cols: cmd.cols, rows: cmd.rows, permit: cmd.permit, owner: cmd.owner, open: id, afterTerminal: cmd.afterTerminal, origin, choice: choiceOf(cmd.mode) });
     if (!launched) return stale;
     // A launch whose slot no longer holds it has ended: told or not, no
     // end of it is reported any more.

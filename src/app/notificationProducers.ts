@@ -11,6 +11,7 @@ import {
   type PaneActivity,
 } from "../domain/status";
 import { activityBadge } from "../presentation/activityBadge";
+import { startFailureText } from "../presentation/lifecycleWords";
 import { unconnectedLaunchView } from "../presentation/unconnectedLaunchView";
 import type { SpawnPlan } from "./spawnSpecs";
 import { workspaceInstanceOf } from "../domain/workspaceInstance";
@@ -107,7 +108,7 @@ export function notifyAgentSpawnFailed(
   if (!ctx) return;
   notify({
     title: `${ctx.title} failed to start`,
-    body: `${message} · ${ctx.wsName}`,
+    body: `${startFailureText(message)} · ${ctx.wsName}`,
     severity: "error",
     source: { type: "pane", workspace: ctx.workspace, paneId },
     tag: `pane:${paneId}:spawn`,

@@ -16,8 +16,8 @@
  * different conversation, which is a product rule that survives replacing the
  * UI with a CLI.
  */
-import type { SpawnPlanOutput } from "@keepdeck/plugin-api";
-import type { ResumeOrigin, UnconnectedLaunch } from "../../domain/agents";
+import type { ModelChoice, ModelDelivery, SpawnPlanOutput } from "@keepdeck/plugin-api";
+import type { AgentType, ResumeOrigin, UnconnectedLaunch } from "../../domain/agents";
 import type { SharedService } from "../../ipc/generated/pty/SharedService";
 import type { SpawnOptions } from "../../ipc/session";
 
@@ -51,6 +51,9 @@ export interface SpawnPlanContext {
    * a file, because it runs deck-to-pane and the surface cannot push. Asked
    * per spawn, because it has to exist before the agent that watches it. */
   paneBridgeDir(paneId: string): Promise<string>;
+  /** The model and the effort a conversation last ran on. Never rejects:
+   * undefined when nobody knows. */
+  lastModel(agent: AgentType, sessionId: string): Promise<ModelChoice | undefined>;
 }
 
 /** A context with the bridge off — safe boot fallback. */
@@ -58,6 +61,7 @@ export const EMPTY_SPAWN_CONTEXT: SpawnPlanContext = {
   bridgeDir: "",
   bridgeSocket: "",
   paneBridgeDir: () => Promise.reject(new Error("the bridge is unavailable")),
+  lastModel: async () => undefined,
 };
 
 /** What a pane's PTY spawn needs beyond the pane itself. */
@@ -66,6 +70,9 @@ export interface SpawnPlan {
   roleId?: string | null;
   /** Coverage reported by the plan that will actually run. */
   roleCoverage?: SpawnPlanOutput["roleCoverage"];
+  /** The plan's word of the model it carries, asked for or not: the core
+   * compares it with what the start command asked. */
+  modelDelivery?: ModelDelivery;
   library?: SpawnOptions["library"];
   service?: SharedService;
   /** Only a built-in client with a per-location channel can serve private calls. */

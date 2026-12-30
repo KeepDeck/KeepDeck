@@ -208,6 +208,7 @@ export type WireSessionEvent =
  * across the wire. */
 export interface WireSpawnPlanOutput {
   roleCoverage?: SpawnPlanOutput["roleCoverage"];
+  modelDelivery?: SpawnPlanOutput["modelDelivery"];
   command: string | null;
   args: string[];
   env: [string, string][];
@@ -235,8 +236,9 @@ export interface WireHookCall {
   agentId: string;
   hook: string;
   input: unknown;
-  /** A plan's output for the plan hooks, the plantings for `arm.plan`. */
-  output: WireSpawnPlanOutput | WireArmOutput;
+  /** A plan's output for the plan hooks, the plantings for `arm.plan`, null
+   * for `models.list`: it fills nothing and answers its list. */
+  output: WireSpawnPlanOutput | WireArmOutput | null;
 }
 
 /* A read-only call into an external agent's history provider. */

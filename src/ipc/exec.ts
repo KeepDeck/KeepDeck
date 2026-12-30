@@ -1,5 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { PluginExecOutcome, PluginExecRequest } from "@keepdeck/plugin-api";
+import type {
+  PluginExecOutcome,
+  PluginExecReadOutcome,
+  PluginExecReadRequest,
+  PluginExecRequest,
+} from "@keepdeck/plugin-api";
 
 /**
  * Hand one bounded, terminal-less run to the host (mirrors the Rust
@@ -20,4 +25,11 @@ export async function execRunOnce(
     args: request.args ?? [],
     env: request.env ?? [],
   });
+}
+
+/** One bounded run read for its stdout (mirrors the Rust `exec_read`).
+ * Authorised and refused as {@link execRunOnce} is. */
+export async function execRead(request: PluginExecReadRequest): Promise<PluginExecReadOutcome> {
+  const { command, args, env, cwd, input } = request;
+  return await invoke<PluginExecReadOutcome>("exec_read", { request: { command, args, env, cwd, input } });
 }

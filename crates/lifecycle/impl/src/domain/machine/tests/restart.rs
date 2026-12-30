@@ -140,7 +140,7 @@ fn reassigning_the_live_seat_expects_its_inputs_to_change_on_either_side_of_save
         sim.save();
         sim.accepted_op(ask);
         if !facts_first { changed(&mut sim); }
-        assert!(matches!(&sim.steps(1)[..], [due] if matches!(due.cmd, Cmd::PreparePlan { mode: PlanMode::Fresh, .. })), "{facts_first}: {:?}", sim.stage(1));
+        assert!(matches!(&sim.steps(1)[..], [due] if matches!(due.cmd, Cmd::PreparePlan { mode: PlanMode::Fresh { choice: None }, .. })), "{facts_first}: {:?}", sim.stage(1));
     }
 }
 

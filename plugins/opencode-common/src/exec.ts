@@ -49,19 +49,23 @@ export class StillRunning extends Error {}
  * spawn failure, or once the process is over after `timeoutMs` — its
  * stop awaited to the end, a spawn still on its way included, so the caller
  * cleans up only after it. A stop that could not be confirmed rejects with
- * [`StillRunning`]. */
+ * [`StillRunning`]. One that prints more than `maxBytes` is stopped the same
+ * way, and what it printed is let go of. */
 export async function runOpencode(
   ctx: ExecPorts,
   args: readonly string[],
   cwd?: string,
   timeoutMs = RUN_TIMEOUT_MS,
+  maxBytes = Infinity,
 ): Promise<CommandRun> {
   // Both 2.x clients run session commands with the matching server CLI.
   // The host supplies --server and OPENCODE_PASSWORD at the PTY boundary.
   const command = ctx.service ? "opencode" : ctx.client ?? "opencode";
   const chunks: Uint8Array[] = [];
+  let printed = 0;
   return new Promise((resolve, reject) => {
     let settled = false;
+    let stopping = false;
     const finish = (fn: () => void) => {
       if (settled) return;
       settled = true;
@@ -74,30 +78,39 @@ export async function runOpencode(
         ...(ctx.service && { service: ctx.service }),
       },
       (event) => {
-        if (event.type === "output") chunks.push(event.bytes);
-        else finish(() => resolve({ text: decode(chunks), code: event.code }));
+        if (event.type !== "output") {
+          // Stopped for what it printed: a part of an answer is none.
+          if (printed <= maxBytes) finish(() => resolve({ text: decode(chunks), code: event.code }));
+          return;
+        }
+        printed += event.bytes.length;
+        if (printed <= maxBytes) return void chunks.push(event.bytes);
+        chunks.length = 0;
+        stop(`printed more than ${maxBytes} bytes`);
       },
     );
     const named = `${command} ${args.slice(0, 2).join(" ")}`;
-    const timer = setTimeout(() => {
+    const stop = (why: string) => {
       // A settled run has nothing to stop — its exit beat the timer.
-      if (settled) return;
+      if (settled || stopping) return;
+      stopping = true;
       // The process — one whose spawn is still on its way too — is stopped
       // and its end awaited BEFORE the rejection: the caller then removes
       // what this very process may still be reading or writing.
       void spawned.then(
         (handle) =>
           handle.close().then(
-            () => finish(() => reject(new Error(`${named} timed out after ${timeoutMs}ms`))),
+            () => finish(() => reject(new Error(`${named} ${why}`))),
             (cause: unknown) =>
               finish(() =>
-                reject(new StillRunning(`${named} timed out, and its stop could not be confirmed (${String(cause)})`)),
+                reject(new StillRunning(`${named} ${why}, and its stop could not be confirmed (${String(cause)})`)),
               ),
           ),
         // It never started: there is nothing running to wait for.
-        () => finish(() => reject(new Error(`${named} timed out after ${timeoutMs}ms`))),
+        () => finish(() => reject(new Error(`${named} ${why}`))),
       );
-    }, timeoutMs);
+    };
+    const timer = setTimeout(() => stop(`timed out after ${timeoutMs}ms`), timeoutMs);
     spawned.catch((e: unknown) => finish(() => reject(e instanceof Error ? e : new Error(String(e)))));
   });
 }

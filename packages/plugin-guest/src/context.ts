@@ -24,6 +24,7 @@ import {
   decodeSpawnPlanInput,
   decodeResumePlanInput,
   decodeForkPlanInput,
+  decodeModelCatalogInput,
   isSpeechLevel,
   isWorkspaceEvent,
   str,
@@ -468,6 +469,11 @@ export function buildGuestContext(
           if (!isWireArmOutput(output)) throw new Error("arm.plan: the call carried no plantings to fill");
           await fn(decodeSpawnPlanInput(input, "arm plan input"), output);
           break;
+        }
+        case "models.list": {
+          const fn = hooks?.["models.list"];
+          if (!fn) throw missing();
+          return { output: await fn(decodeModelCatalogInput(input, "model catalog input")) };
         }
         default:
           throw missing();

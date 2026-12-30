@@ -1,10 +1,11 @@
 import { CommandRefusal } from "../../presentation/commandFailure";
 import { agentSupportsNew, agentSupportsYolo } from "../../domain/agents";
 import type { CommandArgs, CommandRegistry, CommandSource } from "../../domain/commands";
-import { findPane, findTeam, findWorkspaceByRef, WORKSPACE_GONE_MESSAGE, type Workspace } from "../../domain/deck";
+import { findPane, findTeam, findWorkspaceByRef, teamFolder, WORKSPACE_GONE_MESSAGE, type Workspace } from "../../domain/deck";
 import type { AgentDraft, IntentOutcome, Site } from "../../domain/lifecycle";
 import { seatsOnTeam, type TeamSeat } from "../../domain/mail";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
+import { MODEL_COMMAND_WORDS, modelAskedFor } from "../../presentation/modelCommandView";
 import { spawnRefusalWords } from "../../presentation/rosterWords";
 import { commandAsker } from "../asker";
 import { sharedDirectoryRefusal } from "../sharedDirectoryMessage";
@@ -15,9 +16,10 @@ import { inspectRepo } from "../../ipc/worktree";
 import { nextYolo } from "../newAgentDefaults";
 import { requiredStr, str } from "./args";
 import { deliverTask } from "./deliverTask";
+import { MODEL_ARGS, modelAsked, requireModel } from "./models";
 import { refusedBy } from "./refused";
 import type { CoreCommandDeps } from ".";
-import { requireUnarchived, targetTeam, targetWorkspace, worktreeAhead } from "./targets";
+import { requireUnarchived, targetAgentType, targetTeam, targetWorkspace, worktreeAhead } from "./targets";
 
 /**
  * Landing agents and teams: `team.create`, a new team with its first agent,
@@ -45,12 +47,12 @@ const AGENT_TYPE_ARG = {
   name: "agentType",
   type: "string",
   required: true,
-  description: "An installed agent's id, as workspace.list shows a pane's agentType",
+  description: MODEL_COMMAND_WORDS.agentType,
 } as const;
 
 export function registerSpawnCommands(
   registry: CommandRegistry,
-  deps: Pick<CoreCommandDeps, "deck" | "agents" | "createPane" | "createTeam" | "judgeSpawn" | "teamsIn">,
+  deps: Pick<CoreCommandDeps, "deck" | "agents" | "createPane" | "createTeam" | "judgeSpawn" | "teamsIn" | "models">,
 ): (() => void)[] {
   /**
    * That whoever calls may start an agent under `role` onto team `onto`,
@@ -70,18 +72,23 @@ export function registerSpawnCommands(
   }
 
   /**
-   * What every create shares — the agent and its mode, the pane and its
-   * name, the task, the landing and its refusals — so the doors differ only
+   * What every create shares — the agent, its model and its mode, the pane
+   * and its name, the task, the landing and its refusals — so the doors differ only
    * in HOW the pane lands: onto a team, or as a new team's first member.
    * What the person sees of it is not the door's: the step that seats it
    * lands it by who asked (stage/landing). `land` asks for it against the
    * LIVE workspace, since a repo inspect is an await the workspace can
    * close across, and checks it is still live before the machine is asked
-   * anything.
+   * anything. `folder` is where the agent's models are asked for, and
+   * `judge` is asked again after that wait: whoever called may be gone by
+   * then, or hold another role.
    */
   async function recruit(
     args: CommandArgs,
+    source: CommandSource,
     paneName: string | undefined,
+    folder: (ws: Workspace) => string,
+    judge: (ws: Workspace) => Promise<Asker>,
     land: (asked: { current: Workspace; workspace: WorkspaceRef; pane: AgentDraft; live: () => Workspace }) => Promise<{ landed: IntentOutcome; joined?: string }>,
   ) {
     const deck = deps.deck();
@@ -96,11 +103,16 @@ export function registerSpawnCommands(
       // Archived across the await: refused like at the door.
       return requireUnarchived(current);
     };
-    const agentType = requiredStr(args, "agentType");
-    if (!agents.some((a) => a.id === agentType))
-      throw new CommandRefusal(`unknown agent type "${agentType}"`);
+    const agentRef = requiredStr(args, "agentType");
+    const modelChoice = modelAsked(args, source);
+    const agentType = targetAgentType(agents, agentRef);
     if (!agentSupportsNew(agents, agentType)) {
       throw new CommandRefusal(`agent type "${agentType}" does not support new sessions`);
+    }
+    // Before anything lands: a refusal leaves no team, seat or folder.
+    if (modelChoice) {
+      await requireModel(deps.models, { agent: agentType, workspace, cwd: folder(ws) }, modelChoice);
+      await judge(live());
     }
 
     // An explicit answer wins; without one the global default reaches
@@ -111,7 +123,7 @@ export function registerSpawnCommands(
     const yolo = (typeof asked === "boolean" ? asked : nextYolo()) && agentSupportsYolo(agents, agentType);
     // As resolved: the member's draft at the door writes it the way a pane
     // is kept.
-    const pane: AgentDraft = { agentType, name: paneName, yolo };
+    const pane: AgentDraft = { agentType, name: paneName, yolo, ...(modelChoice && { modelChoice }) };
 
     // Every refusal — a full team, a gone workspace, a held place, a role
     // that is taken or unknown — is said in the one spelling every door
@@ -136,6 +148,7 @@ export function registerSpawnCommands(
       workspaceId: workspace.id,
       teamId,
       agentType,
+      ...modelAskedFor(modelChoice),
       // The worktree ahead is the TEAM's, read off the pane as the deck
       // now holds it.
       worktree: held ? worktreeAhead(current, held) : null,
@@ -182,6 +195,7 @@ export function registerSpawnCommands(
         },
         ROLE_ARG,
         AGENT_TYPE_ARG,
+        ...MODEL_ARGS,
         { name: "paneName", type: "string", description: "The first agent's pane name" },
         {
           name: "yolo",
@@ -205,8 +219,10 @@ export function registerSpawnCommands(
         const directory = str(args, "directory");
         const role = requiredStr(args, "role");
         // A new team holds nobody.
-        const asker = await judged(source, null, [], role);
-        const answer = await recruit(args, str(args, "paneName"), async ({ current, workspace, pane, live }) => {
+        const judge = () => judged(source, null, [], role);
+        const asker = await judge();
+        const folder = (ws: Workspace) => (directory === undefined || directory === "root" ? ws.cwd : directory);
+        const answer = await recruit(args, source, str(args, "paneName"), folder, judge, async ({ current, workspace, pane, live }) => {
           // Where a team goes when nobody names a folder is the host's
           // rule, the dialog's defaults: a new worktree where one can be
           // made, else the root — where a team already there still refuses
@@ -249,6 +265,7 @@ export function registerSpawnCommands(
           description: "Team id or name (see workspace.list teams) — an agent adds to its own team only",
         },
         AGENT_TYPE_ARG,
+        ...MODEL_ARGS,
         { name: "name", type: "string", description: "Pane name" },
         ROLE_ARG,
         {
@@ -263,9 +280,13 @@ export function registerSpawnCommands(
       run: async (args, source) => {
         const role = requiredStr(args, "role");
         const ws = targetWorkspace(deps.deck(), requiredStr(args, "workspace"));
-        const team = targetTeam(ws, requiredStr(args, "team")).id;
-        const asker = await judged(source, team, seatsOnTeam(ws, team), role);
-        return recruit(args, str(args, "name"), async ({ workspace, pane }) => ({
+        const onto = targetTeam(ws, requiredStr(args, "team"));
+        const team = onto.id;
+        const judge = (current: Workspace) => judged(source, team, seatsOnTeam(current, team), role);
+        const asker = await judge(ws);
+        // The team as it is by then: its folder may have come meanwhile.
+        const folder = (current: Workspace) => teamFolder(current, findTeam(current, team) ?? onto);
+        return recruit(args, source, str(args, "name"), folder, judge, async ({ workspace, pane }) => ({
           landed: await deps.createPane({ workspace, pane, team, role, asker: asker.kind }),
           joined: team,
         }));

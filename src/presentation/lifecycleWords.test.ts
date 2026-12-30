@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { TEAM_FULL_MESSAGE } from "../domain/deck";
 import type { NoAnswer, OwnerRefusal, Refusal, Standing } from "../domain/lifecycle";
-import { intentOutcomeText, noAnswerText, ownerRefusalText, provisioningFailureText, refusalText, restartOutcomeText, standingNotice, wakeFailedText } from "./lifecycleWords";
+import { intentOutcomeText, noAnswerText, ownerRefusalText, provisioningFailureText, refusalText, restartOutcomeText, standingNotice, startFailureText, wakeFailedText } from "./lifecycleWords";
 import { sessionHeldText } from "./resumeWords";
 
 const refusals: Refusal[] = [
@@ -42,6 +42,15 @@ describe("the lifecycle's words", () => {
     expect(own.trim()).not.toBe("");
     expect(wakeFailedText("plan", "")).toBe(own);
     expect(wakeFailedText("plan", " \n ")).toBe(own);
+  });
+
+  it("say a start refused for its model in one sentence, and any other failure as it came", () => {
+    const sentence = "This agent did not accept the chosen model. Try again or start a new agent with another model.";
+    for (const code of ["model-choice-not-carried", "model-command-refused"]) {
+      expect(startFailureText(code)).toBe(sentence);
+      expect(wakeFailedText("plan", code)).toBe(sentence);
+    }
+    expect(startFailureText("not started: NoScreen")).toBe("not started: NoScreen");
   });
 
   it("explains refusals in the context of the requested restart", () => {

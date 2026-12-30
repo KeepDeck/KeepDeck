@@ -59,7 +59,7 @@ describe("the agent dialog, on the host", () => {
       const shown = useDeck(d.runtime.deckStore);
       const { agents } = useAgentsFrom(d.runtime.plugins);
       const view = useAgentRunView(d.runtime.orchestrator);
-      return useAgentDialog(shown, agents, notices, view.blocked, d.runtime.agentDoors, d.runtime.sessionIndex.storeId, runsYolo);
+      return useAgentDialog(shown, agents, notices, view.blocked, d.runtime.agentDoors, d.runtime.sessionIndex.storeId, runsYolo, d.runtime.modelCatalogs);
     });
     unmount = mounted.unmount;
     return { flow: mounted.current, failures };

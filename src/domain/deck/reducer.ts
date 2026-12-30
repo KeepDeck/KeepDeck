@@ -16,6 +16,7 @@ import {
   findWorkspace,
   closeWorkspace,
   moveWorkspace,
+  rememberModel,
   updateWorkspace,
   resolveActiveId,
   restoreWorkspace,
@@ -206,6 +207,8 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
       const result = updateWorkspace(state.workspaces, action.ref, action.patch);
       return result.ok ? withWorkspaces(state, result.workspaces) : state;
     }
+    case "rememberModel":
+      return withWorkspaces(state, rememberModel(state.workspaces, action.ref, action.agentType, action.choice));
     case "moveWorkspace":
       // moveWorkspace returns the same ref on a no-op move → skip the re-render.
       return withWorkspaces(
@@ -508,6 +511,15 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
         return state;
       }
       return { ...state, workspaces, journal };
+    }
+    case "conversationRan": {
+      const { paneId, sessionId, choice, at } = action;
+      const ws = state.workspaces.find((w) => w.panes.some((p) => p.id === paneId));
+      // Only of the conversation the pane is in: a late word of the one it
+      // left is dropped, since a current one comes again on its own.
+      if (!ws || findPane(state.workspaces, ws.id, paneId)?.session?.id !== sessionId) return state;
+      const journal = withJournalEvent(state.journal, { e: "ran", v: 1, wsId: ws.id, sessionId, choice, at });
+      return journal === state.journal ? state : { ...state, journal };
     }
     case "createTeam":
       return withWorkspaces(state, createTeam(state.workspaces, action.wsId, action.team));

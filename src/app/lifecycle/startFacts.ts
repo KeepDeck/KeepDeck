@@ -187,7 +187,7 @@ export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
     const { teamId, role, roleId } = pane.team;
     const built = canonical([
       ws.id, ws.instance, teamId, role, roleId, pane.agentType,
-      plugin, pane.yolo ?? null, remoteEndpointOf(pane),
+      plugin, pane.yolo ?? null, pane.modelChoice ?? null, remoteEndpointOf(pane),
     ]);
     const restKey = canonical([built, cwd, paneBranch(ws, pane) ?? null]);
     const inputKey = canonical([restKey, conversation]);
@@ -267,7 +267,7 @@ export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
           ...(pane.team.assignmentUuid !== undefined && { assignmentUuid: pane.team.assignmentUuid }),
           available: agents.has(agent), supportsResume: agents.get(agent)?.supportsResume ?? false,
           remote: remoteEndpointOf(pane) !== null, cwd, idle: startIdleOf(pane.idle),
-          conversation, bound: pane.session !== undefined, input, sizeEpoch, ...processOf(pane.id),
+          conversation, bound: pane.session !== undefined, choice: pane.modelChoice ?? null, input, sizeEpoch, ...processOf(pane.id),
         };
         // A changed deck revision alone already advances the set number.
         if (!moved && !sameFact(rows.get(pane.id), fact)) moved = true;

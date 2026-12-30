@@ -8,6 +8,7 @@
 //! admission cannot revive it.
 
 use super::table::Table;
+use crate::domain::wire::ChoiceFault;
 use keepdeck_lifecycle_api::{AttemptId, SessionId};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
@@ -33,6 +34,8 @@ pub enum NotStarted {
     AlreadyStarted,
     /// The start itself failed.
     Failed(String),
+    /// The plan does not carry the model that was asked for.
+    ChoiceNotCarried(ChoiceFault),
     /// A Pane session had no screen to open: its process was stopped.
     NoScreen,
     /// The process started but cleanup could not confirm its exit. The
@@ -72,9 +75,11 @@ impl Boundary {
             .clone()
     }
 
-    /// From here a helper can already own the worktree. A Close waits for
-    /// either registration or NotStarted, including the last helper's reap.
-    pub(super) fn preparing(&self, attempt: AttemptId) -> Result<(), NotStarted> {
+    /// Taken once per attempt, by whoever launches it and before anything
+    /// is prepared: from here a helper can already own the worktree. A Close
+    /// waits for either registration or NotStarted, including the last
+    /// helper's reap.
+    pub fn claim(&self, attempt: AttemptId) -> Result<(), NotStarted> {
         let record = self.record(attempt);
         let mut state = record.lock().expect("attempt");
         match *state {

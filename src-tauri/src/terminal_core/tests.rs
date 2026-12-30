@@ -354,6 +354,8 @@ async fn open(
         rows: size.rows,
         secret: None,
         mode: SessionMode::Pane,
+        model_choice: None,
+        model_delivery: None,
     };
     let tag = Tag {
         owner: LaunchOwner::Pane { pane: PaneId(n) },
@@ -985,6 +987,8 @@ async fn an_unclaimed_open_releases_its_screen_on_a_live_page() {
         rows: 24,
         secret: None,
         mode: SessionMode::Pane,
+        model_choice: None,
+        model_delivery: None,
     };
     let mut pending = Box::pin(open(
         &rig.sessions, &lifecycle, permit, LaunchOwner::Pane { pane: PaneId(1) },

@@ -57,7 +57,7 @@ describe("codex account limits", () => {
           params: { clientInfo: { name: "keepdeck", title: "KeepDeck" } },
           then: "initialized",
         },
-        methods: ["account/rateLimits/read"],
+        methods: ["account/rateLimits/read", "model/list"],
       },
     ]);
   });
@@ -96,6 +96,11 @@ describe("codex plugin hooks", () => {
     expect(JSON.parse(clientConfig ?? "null").role).toBe("private instructions");
     expect(JSON.stringify(recipe)).not.toContain("private instructions");
     expect(client.roleCoverage).toBeUndefined();
+    // The adapter reads the model from the host's request, not from here.
+    expect(client).not.toHaveProperty("modelDelivery");
+    const modelChoice = { id: "gpt-6.3-astra", effort: "high" };
+    const chosen = present(await connect({ ...local, role: "private instructions", modelChoice }, output()), "client");
+    expect(chosen).toStrictEqual({ ...client, modelDelivery: { choice: modelChoice, via: "native" } });
     for (const cliVersion of ["0.177.0", "0.177.4", "0.178.0", "0.179.1", "0.180.0-alpha.8", "0.180.0", "1.0.0", undefined]) {
       const updated = { ...local, cliVersion };
       await validate(updated);

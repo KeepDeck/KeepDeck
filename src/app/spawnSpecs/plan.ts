@@ -8,6 +8,7 @@ import {
   type ForkPlanInput,
   type ForkPreparation,
   type McpServerSpec,
+  type ModelChoice,
   type SpawnArmOutput,
   type SpawnPlanInput,
   type SpawnPlanOutput,
@@ -261,7 +262,7 @@ async function prepareService(plugin: string, scope: ForkScope): Promise<ForkPre
 /** What a plan is FOR — fresh spawn, resume, or fork. Resume/fork carry
  * their session facts; the hook that runs is the variant's. */
 type PlanVariant =
-  | { kind: "spawn" }
+  | { kind: "spawn"; choice?: ModelChoice }
   | {
       kind: "resume";
       sessionId: string;
@@ -271,8 +272,8 @@ type PlanVariant =
   | { kind: "fork"; sessionId: string; sourceCwd: string; transcriptPath?: string; preparation?: ForkScope };
 
 /** Only an ordinary fresh local launch may fall back to bare. Continuing a
- * session, targeting a remote or requiring a managed service must preserve
- * the requested mode even when the hook fails. */
+ * session, targeting a remote, requiring a managed service or starting on a
+ * chosen model must preserve what was asked for even when the hook fails. */
 export async function buildPlan(
   plugins: SpawnPluginAccess,
   agent: { entry: AgentContribution; pluginId: string },
@@ -394,16 +395,25 @@ export async function buildPlan(
       `${entry.id}: remote target requires a spawn.plan implementation`,
     );
   }
-  // Only launch hooks see the role. The shared cwd and bare fallback
-  // receive the original input even after a failure.
-  const launch = facts.role ? { ...base, role: facts.role } : base;
+  // A model is chosen for a new local conversation only.
+  const choice = variant.kind === "spawn" && !facts.target ? variant.choice : undefined;
+  // Only launch hooks see the role and the model. The shared cwd and bare
+  // fallback receive the original input even after a failure.
+  const launch: SpawnPlanInput = {
+    ...base,
+    ...(facts.role && { role: facts.role }),
+    ...(choice && { modelChoice: choice }),
+  };
+  // For a CLI that forgets part of it. Nobody asks for it now, so the plan
+  // answers for no model.
+  const lastModel = variant.kind !== "spawn" && !facts.target ? await ctx.lastModel(entry.id, variant.sessionId) : undefined;
   // A fork can modify the session store. Check the plugin's prerequisites
   // before allowing any such hook to run.
   if (connect) await entry.hooks["service.validate"]?.(launch);
   try {
     if (variant.kind === "resume") {
       await entry.hooks["resume.plan"]?.(
-        { ...launch, sessionId: variant.sessionId },
+        { ...launch, sessionId: variant.sessionId, ...(lastModel && { lastModel }) },
         output,
       );
     } else if (variant.kind === "fork") {
@@ -411,6 +421,7 @@ export async function buildPlan(
         ...launch,
         sessionId: variant.sessionId,
         sourceCwd: variant.sourceCwd,
+        ...(lastModel && { lastModel }),
         ...(connect && variant.preparation && { preparation: await prepareService(pluginId, variant.preparation) }),
         ...(variant.transcriptPath !== undefined && {
           transcriptPath: variant.transcriptPath,
@@ -421,7 +432,7 @@ export async function buildPlan(
       await entry.hooks["spawn.plan"]?.(launch, output);
     }
   } catch (e) {
-    if (variant.kind !== "spawn" || facts.target || connect) throw e;
+    if (variant.kind !== "spawn" || facts.target || connect || choice) throw e;
     const error = errorMessage(e);
     log.warn("web:agents", `${entry.id} spawn.plan failed — bare spawn: ${error}`);
     // A bare spawn still RUNS the CLI, so the file-fed half is still owed: a
@@ -464,10 +475,13 @@ export async function buildPlan(
       // Bare arguments cannot reopen a conversation. Reject before
       // installing a plan that would silently start a different one.
       if (variant.kind === "resume") throw new Error("resume-command-refused");
+      // Nor can they carry a model.
+      if (choice) throw new Error("model-command-refused");
       unconnected = { cause: "command-refused", pluginId, command: output.command ?? "$SHELL" };
       const floor = await bareFloor(entry, base);
       output.command = entry.detect.bin;
       delete output.roleCoverage;
+      delete output.modelDelivery;
       output.args = floor.args;
       output.yolo = floor.yolo;
       output.env = [];
@@ -505,6 +519,7 @@ export async function buildPlan(
     output.envDefaults = client.envDefaults ?? output.envDefaults;
   }
   const roleCoverage = client ? client.roleCoverage : output.roleCoverage;
+  const modelDelivery = client ? client.modelDelivery : output.modelDelivery;
   const env = paneEnv(entry.id, mcpEnv, output.env, bridge);
   // Only a fork's surgery leaves scaffolding: a spawn or resume that declared
   // some is ignored. The removal is the lifecycle's, made as the plugin, held
@@ -524,6 +539,7 @@ export async function buildPlan(
       command: output.command,
       ...(facts.roleId !== undefined && facts.role ? { roleId: facts.roleId } : {}),
       ...(facts.role && roleCoverage ? { roleCoverage } : {}),
+      ...(modelDelivery && { modelDelivery }),
       ...(service && { service }),
       ...(owner?.source === "builtin" && service?.channelEnv && service.clientConfig === undefined && {
         panel: client?.clientBridgeEnv ? "worker" as const : "terminal" as const,

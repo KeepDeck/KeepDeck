@@ -18,6 +18,7 @@ import {
   createJournalPersistence,
   type JournalPersistence,
 } from "./journalPersistence";
+import type { ModelChoice } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 
 const ipc = vi.hoisted(() => ({
@@ -269,6 +270,31 @@ describe("useJournalPersistence", () => {
     ipc.loadJournal.mockRejectedValue(new Error("denied"));
     await mount({ restoring: false, frozen: false });
     expect(await journalPersistence.read).toBeNull();
+  });
+
+  describe("what a conversation last ran on", () => {
+    const alpha = { id: "alpha", effort: "high" };
+    const said = (choice: ModelChoice) =>
+      encodeJournalEvent({ e: "ran", v: 1, wsId: "ws-1", sessionId: "s-old", choice, at: T });
+    const stored = () => [storedLine("ws-1", "s-old"), said(alpha)];
+
+    it("waits for the file, and is known before the deck has taken it", async () => {
+      let give: (lines: string[]) => void = () => {};
+      ipc.loadJournal.mockReturnValue(new Promise((resolve) => { give = resolve; }));
+      await mount({ restoring: true, frozen: false });
+      const answered = vi.fn();
+      void journalPersistence.lastModel("claude", "s-old").then(answered);
+      await act(async () => {});
+      expect(answered).not.toHaveBeenCalled();
+      await act(async () => give(stored()));
+      expect(answered).toHaveBeenCalledExactlyOnceWith(alpha);
+    });
+
+    it("is not known when the file cannot be read, and nothing fails", async () => {
+      ipc.loadJournal.mockRejectedValue(new Error("denied"));
+      await mount({ restoring: false, frozen: false });
+      expect(await journalPersistence.lastModel("claude", "s-old")).toBeUndefined();
+    });
   });
 
   it("compacts a long, mostly-garbage log before hydrating", async () => {

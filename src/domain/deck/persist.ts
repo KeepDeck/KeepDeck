@@ -1,3 +1,5 @@
+import type { ModelChoice } from "@keepdeck/plugin-api";
+import { modelChoiceOf } from "../agents";
 import { emptyJournal } from "../journal";
 import type { DeckState, WorkspaceView } from "./reducer";
 import { ALL_TEAMS } from "./workspaceView";
@@ -111,6 +113,7 @@ export function serializeDeck(
       ...(ws.mark !== undefined && { mark: ws.mark }),
       cwd: ws.cwd,
       worktreeBaseDir: ws.worktreeBaseDir,
+      ...(ws.lastModels !== undefined && { lastModels: ws.lastModels }),
       // Sparse: only a workspace put away carries the marker, written whole.
       ...(ws.archived !== undefined && { archived: ws.archived }),
       // Sparse: a workspace the person left at its defaults writes no view.
@@ -144,6 +147,7 @@ export function serializeDeck(
           agentType: p.agentType,
           // Sparse: only the armed mode hits disk.
           ...(p.yolo === true && { yolo: true }),
+          ...(p.modelChoice !== undefined && { modelChoice: p.modelChoice }),
           // The pane's own placement is a remote endpoint or nothing: its
           // directory is its team's, written on the team above.
           ...(p.location !== undefined && { remoteEndpoint: p.location.endpoint }),
@@ -367,6 +371,7 @@ const WS_KNOWN_KEYS: ReadonlySet<string> = new Set([
   "mark",
   "cwd",
   "worktreeBaseDir",
+  "lastModels",
   // NOT listed: "setup" — deck v5's one-time worktree command, retired with
   // the create-time agent batch that was its only runner. Leaving it unknown
   // routes an older document's value into `extras`, so it survives every save
@@ -377,6 +382,17 @@ const WS_KNOWN_KEYS: ReadonlySet<string> = new Set([
   "view",
   "archived",
 ]);
+
+/** The remembered models, each entry on its own: one that names no choice is
+ * dropped, and that agent opens on its CLI's own settings. */
+function readLastModels(value: unknown): Record<string, ModelChoice> | undefined {
+  if (!isJsonRecord(value)) return undefined;
+  const kept = Object.entries(value).flatMap(([agent, stored]) => {
+    const choice = modelChoiceOf(stored);
+    return choice ? [[agent, choice] as const] : [];
+  });
+  return kept.length > 0 ? Object.fromEntries(kept) : undefined;
+}
 
 /** The groups folded on each team's board: a list for each team the
  * workspace has, and nothing where one was never written — folding nothing
@@ -426,6 +442,7 @@ const PANE_KNOWN_KEYS: ReadonlySet<string> = new Set([
   "id",
   "agentType",
   "yolo",
+  "modelChoice",
   "remoteEndpoint",
   "name",
   "autoTitle",
@@ -493,6 +510,8 @@ function readWorkspace(value: unknown): Workspace | null {
     const parsed = parseWorkspaceMark(value.mark);
     if ("mark" in parsed && parsed.mark !== undefined) ws.mark = parsed.mark;
   }
+  const lastModels = readLastModels(value.lastModels);
+  if (lastModels) ws.lastModels = lastModels;
   const extras = collectExtras(value, WS_KNOWN_KEYS);
   if (Object.keys(extras).length > 0) ws.extras = extras;
   return ws;
@@ -604,6 +623,10 @@ function readPane(
   if (typeof value.remoteEndpoint === "string" && value.remoteEndpoint) {
     pane.location = { kind: "remote", endpoint: value.remoteEndpoint };
   }
+  // One this build cannot read is none: the pane starts with its agent's
+  // own model.
+  const choice = modelChoiceOf(value.modelChoice);
+  if (choice && !pane.location) pane.modelChoice = choice;
   if (typeof value.name === "string") pane.name = value.name;
   if (typeof value.autoTitle === "string") pane.autoTitle = value.autoTitle;
   const session = value.session;

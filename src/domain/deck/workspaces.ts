@@ -1,7 +1,9 @@
+import type { ModelChoice } from "@keepdeck/plugin-api";
 import type {
   WorkspaceInstance,
   WorkspaceRef,
 } from "../workspaceInstance";
+import { sameModelChoice } from "../agents";
 import { appendPane, removePane, type Pane } from "./panes";
 import { suspendedAt } from "./panes/stamp";
 import { teamsOf } from "./teams/collection";
@@ -45,6 +47,10 @@ export interface Workspace {
   /** Base folder holding this workspace's per-agent git worktrees; `null` when
    * agents run directly in `cwd` (no isolation). */
   worktreeBaseDir: string | null;
+  /** The model each agent type was last started on here by a person, which
+   * the "Add member" dialog opens on. No entry = the CLI's own settings. An
+   * agent's choice leaves it alone. */
+  lastModels?: Record<string, ModelChoice>;
   /** Per-plugin persisted state, one opaque slot per plugin id. The slot's
    * CONTENT is the owning plugin's business — never inspected here, like an
    * unknown `agentType` below the persistence boundary — only the bag SHAPE
@@ -383,6 +389,27 @@ export function updateWorkspace(
     ok: true,
     workspaces: changed ? workspaces.map((w) => (w === ws ? next : w)) : workspaces,
   };
+}
+
+/**
+ * Remember what a person last started `agentType` on in one workspace
+ * lifetime; null forgets it, for the CLI's own settings. A workspace replaced
+ * or put away is left alone, and nothing new gives the same array.
+ */
+export function rememberModel(
+  workspaces: Workspace[],
+  ref: WorkspaceRef,
+  agentType: string,
+  choice: ModelChoice | null,
+): Workspace[] {
+  const ws = findWorkspaceByRef(workspaces, ref);
+  if (!ws || ws.archived) return workspaces;
+  const { [agentType]: before, ...others } = ws.lastModels ?? {};
+  if (sameModelChoice(before, choice)) return workspaces;
+  const lastModels = choice === null ? others : { ...others, [agentType]: choice };
+  const { lastModels: _before, ...rest } = ws;
+  const next: Workspace = Object.keys(lastModels).length > 0 ? { ...rest, lastModels } : rest;
+  return workspaces.map((w) => (w === ws ? next : w));
 }
 
 /** Set a pane's manual display name; an empty name clears it, reverting to the

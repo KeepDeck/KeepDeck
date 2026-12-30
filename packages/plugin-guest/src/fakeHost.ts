@@ -332,7 +332,11 @@ export function createFakeHost(
         writeText: async () => {},
         readText: async () => "",
       },
-      exec: { runOnce: async () => ({ ran: true, ok: true, said: "" }) },
+      exec: {
+        runOnce: async () => ({ ran: true, ok: true, said: "" }),
+        // Echoes the request back, so a round trip shows it crossed whole.
+        read: async (request) => ({ ok: true, stdout: JSON.stringify(request) }),
+      },
       // Echoes the params back as the result, so a round trip shows both
       // directions crossed whole.
       rpc: { request: async (call) => ({ result: JSON.stringify(call.params ?? null), sentAt: 1 }) },

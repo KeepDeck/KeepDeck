@@ -1,0 +1,24 @@
+[package]
+name = "keepdeck-model-catalog"
+version = "0.1.0"
+edition = "2021"
+description = "The models each agent offers: the last list read of every agent and folder, kept in memory, and the machine on keepdeck-fsm that says when to read one again."
+
+[dependencies]
+# The machine is written against it.
+keepdeck-fsm = { path = "../../keepdeck-fsm" }
+# The choice of a model that is held against a list.
+keepdeck-lifecycle-api = { path = "../../lifecycle/api" }
+# The infrastructure only, and a test holds the domain to that: the machine
+# run with its handler, and the forms that cross to the page.
+keepdeck-fsm-runtime = { path = "../../keepdeck-fsm-runtime" }
+serde = { version = "1", features = ["derive"] }
+# The TS side of the wire, written into the webview's source by `cargo test`
+# (TS_RS_EXPORT_DIR, .cargo/config.toml).
+ts-rs = "12"
+
+[dev-dependencies]
+# The domain held pure, read from its source.
+keepdeck-purity = { path = "../../keepdeck-purity" }
+# The machine run on the runtime under paused time.
+tokio = { version = "1", features = ["macros", "rt", "test-util", "time"] }

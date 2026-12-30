@@ -61,7 +61,9 @@ export function createCourierPolicy({ pane, screen, ask, adapter, deliverToPane 
 
   /**
    * Mail for a pane on the home screen: what the user
-   * would do — a session, shown, then the words — and the user sees it.
+   * would do — a session, shown, then the words — and the user sees it. After
+   * the user's own `/new` (`began`) the session itself is the point: it goes
+   * on with what they left, and there may be no words to deliver.
    *
    * The ORDER is what makes it safe. The session is made and shown first;
    * only once the TUI shows it, and its binding has reached the deck, is the
@@ -70,13 +72,15 @@ export function createCourierPolicy({ pane, screen, ask, adapter, deliverToPane 
    * than after it. A conversation the user starts meanwhile is the one on
    * screen; this one stops (`theirs`).
    */
-  const viaHome = async () => {
+  /** @param {boolean} rung @param {Partial<Selection>} [began] */
+  const viaHome = async (rung, began) => {
     if (homeFailed || pane.bound) return;
     theirs = false;
     let chosen;
     if (pane.left) chosen = await adapter.selectionOf(pane.left);
     else if (adapter.initialSelection !== undefined) chosen = adapter.initialSelection;
     else return;
+    if (began) chosen = { ...chosen, ...began };
     if (theirs || pane.bound || screen().kind !== "home") return;
     creating = [];
     /** @type {string | null} */
@@ -102,7 +106,8 @@ export function createCourierPolicy({ pane, screen, ask, adapter, deliverToPane 
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     if (!shown() || theirs) {
-      homeFailed = true;
+      // Without a ring none follows by itself, and mail may still open one.
+      homeFailed = rung;
       return;
     }
     await drained();
@@ -133,16 +138,19 @@ export function createCourierPolicy({ pane, screen, ask, adapter, deliverToPane 
      * otherwise whether any does, and every `/new` would leave an empty
      * session behind. A bound pane on its startup screen is still opening
      * its own session (resume or fork).
+     *
+     * `began`: the user ran `/new`, and opencode lost part of what they had
+     * chosen. The session is made then without a ring, with that in it.
      */
-    /** @param {{ rung?: boolean }} [options] */
-    async collect({ rung = false } = {}) {
+    /** @param {{ rung?: boolean, began?: Partial<Selection> }} [options] */
+    async collect({ rung = false, began } = {}) {
       const now = screen();
       if (now.kind !== "home") homeFailed = false;
       if (visibleOn(now, pane)) return deliverToPane();
       if (now.kind !== "home") return;
       if (pane.bound) return;
       if (pane.left === undefined && adapter.initialSelection === undefined) return deliverToPane();
-      if (rung) return viaHome();
+      if (rung || began) return viaHome(rung, began);
     },
 
     /** A root session appeared — told at once, not in turn: one the user

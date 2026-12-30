@@ -1,8 +1,10 @@
 //! What a session's doors take from the page and give it back: the spawn
 //! request, the events of a live session, the end of an exact-session stop —
-//! and the two readings of the request that are rules: which program it runs,
-//! and whether a session holds its secret.
+//! and the readings of the request that are rules: which program it runs,
+//! whether a session holds its secret, and whether its plan carries the model
+//! that was asked for.
 
+use keepdeck_lifecycle_api::ModelChoice;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -76,6 +78,75 @@ pub struct WebSocketProbe {
     pub then: String,
 }
 
+/// A plan's word that it carries a model choice.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "pty/")]
+pub struct ModelDelivery {
+    pub choice: ModelChoice,
+    #[ts(inline)]
+    pub via: Via,
+}
+
+/// What carries the choice to the agent.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum Via {
+    /// The arguments or the environment of the plan's own process.
+    Process,
+    /// The plugin's native adapter, once it runs.
+    Native,
+}
+
+/// How a plan's word departs from what was asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChoiceFault {
+    /// A choice was asked for, and nothing says it is carried.
+    Missing,
+    /// Another model or another effort is carried.
+    Different,
+    /// A choice is carried that nobody asked for.
+    Unasked,
+}
+
+/// What a plan that carries the choice still has to show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Owed {
+    Nothing,
+    /// An adapter only promised it: no terminal opens before it says what it
+    /// really applied.
+    Confirmation,
+}
+
+/// Whether the plan carries what was `wanted`, by what it `said`, and what it
+/// owes. The two come from different owners, the start command and the plan,
+/// and neither stands in for the other.
+pub fn delivered(
+    wanted: Option<&ModelChoice>,
+    said: Option<&ModelDelivery>,
+) -> Result<Owed, ChoiceFault> {
+    confirmed(wanted, said.map(|said| &said.choice))?;
+    Ok(match said.map(|said| said.via) {
+        Some(Via::Native) => Owed::Confirmation,
+        Some(Via::Process) | None => Owed::Nothing,
+    })
+}
+
+/// Whether what was `applied` is what was `wanted`: the same model with the
+/// same effort, or nothing on either side.
+pub fn confirmed(
+    wanted: Option<&ModelChoice>,
+    applied: Option<&ModelChoice>,
+) -> Result<(), ChoiceFault> {
+    match (wanted, applied) {
+        (None, None) => Ok(()),
+        (None, Some(_)) => Err(ChoiceFault::Unasked),
+        (Some(_), None) => Err(ChoiceFault::Missing),
+        (Some(wanted), Some(applied)) if wanted != applied => Err(ChoiceFault::Different),
+        (Some(_), Some(_)) => Ok(()),
+    }
+}
+
 /// The spawn request on the wire. `command` defaults to the user's shell.
 /// camelCase like every multi-word wire DTO: Tauri's own case conversion
 /// covers command PARAMETER names only — struct FIELDS are raw serde, and a
@@ -107,6 +178,14 @@ pub struct SpawnSpec {
     /// as every session was before the mode.
     #[serde(default)]
     pub mode: SessionMode,
+    /// The model the start command asked for.
+    #[serde(default)]
+    #[ts(optional)]
+    pub model_choice: Option<ModelChoice>,
+    /// What the plan says it carries of it.
+    #[serde(default)]
+    #[ts(optional)]
+    pub model_delivery: Option<ModelDelivery>,
 }
 
 impl SpawnSpec {

@@ -56,7 +56,10 @@ function fakeBackend() {
       writeText: vi.fn(async () => {}),
       readText: vi.fn(async () => ""),
     },
-    exec: { runOnce: vi.fn(async () => ({ ran: true, ok: true, said: "" })) },
+    exec: {
+      runOnce: vi.fn(async () => ({ ran: true, ok: true, said: "" })),
+      read: vi.fn(async () => ({ ok: true, stdout: "" })),
+    },
     rpc: {
       request: vi.fn(async () => ({ result: "{}", sentAt: 1 })),
       stop: vi.fn(async () => {}),
@@ -1052,7 +1055,9 @@ describe("createCapabilityGate — exec.runOnce", () => {
     expect(() => gate.exec.runOnce({ ...request, command: "curl" })).toThrow(
       /requires an "exec" capability/,
     );
+    expect(() => gate.exec.read({ command: "curl" })).toThrow(/requires an "exec" capability/);
     expect(backend.exec.runOnce).not.toHaveBeenCalled();
+    expect(backend.exec.read).not.toHaveBeenCalled();
   });
 
   it("refuses every command when the manifest declares no exec at all", () => {

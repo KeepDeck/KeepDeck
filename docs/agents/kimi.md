@@ -146,6 +146,41 @@ why a pane's MCP client counts when its PARENT runs in the pane's terminal
 (see [README](README.md), report origin). Verified live on 2.2.0
 (2026-10-20, task-424).
 
+## A chosen model and effort
+
+Checked on 2.11.0 with a `HOME` of its own, a made-up provider and no network.
+
+Kimi has no flag for the effort of a new session. So KeepDeck makes the
+session first and the terminal opens it with `--session <id>`
+(`src/prepare.ts`). It asks `kimi acp`, one child the host keeps for all
+panes (`exec.servers` in the manifest):
+
+1. `session/new` with the pane's folder by its **real path**. Kimi's terminal
+   refuses a session made under another spelling; started through a symlink it
+   opens one made under the real path.
+2. `session/set_config_option`, `model`, then `thinking` for the effort. The
+   levels depend on the model, so the model goes first. Each answer lists the
+   options as they stand, and the start goes on only if the value asked for is
+   there. An unknown model is error -32603, an unknown effort -32602.
+3. `session/close`, also after a failure: two processes must not hold one
+   session.
+
+- The first request of a child took about 2 s, a session 0.1 to 0.6 s.
+- The footer shows the pair, and still does when the terminal is closed
+  without a message and the session is opened again.
+- `config.toml` is not written. A model added to it while the child runs is
+  taken.
+- Without an effort Kimi chooses one itself.
+- A session whose terminal never opened stays in Kimi's store.
+- The child gets none of KeepDeck's variables, so the companion's hooks are
+  silent in it.
+
+The list (`src/modelList.ts`) is `kimi provider list --json`. Its `providers`
+hold API keys, so only `models` is read and nothing of the output is logged.
+A row's `overrides` beat its own fields, as they do in Kimi: an effort they
+leave out is refused. "off", and the "on" of a model that thinks without
+levels, are not offered.
+
 ## `/new` binds the pane to the new session
 
 `/new` and `/clear` fire SessionStart at once with `source: startup` from
@@ -327,7 +362,29 @@ things remember the old place, and all three are rewritten in the clone:
    every resume. The clone replaces `profile.bind` line for line with an
    empty `config.update`, a no-op, and strips the profile fields from
    `config.update`. With no saved prompt, Kimi renders a fresh one for the
-   new directory, and the profile, model and thinking reset to defaults.
+   new directory, and the profile resets to the default.
+
+Without a saved profile Kimi also binds the model and the thinking anew, from
+the defaults of `config.toml`, whatever the records left in the wire say. So
+the clone is put on the source's pair (`restorePair` in `src/prepare.ts`,
+measured on 2.11.0):
+
+1. The pair is read out of the source's main wire as Kimi folds it: the last
+   `modelAlias` and `thinkingEffort` of `profile.bind` and `config.update`.
+2. `kimi acp` opens the clone with `session/resume`. `session/load` would do
+   too, but it replays the whole history, and the host stops a child that
+   writes a line over 1 MB.
+3. Model, then `thinking`, then `session/close`. Both are always set. The
+   answer to `session/resume` already names them as the current ones, yet a
+   terminal that opens the clone without them set anew is on the defaults,
+   and with the model alone it is on that model's default effort.
+
+A pair Kimi no longer takes, or a clone `kimi acp` cannot open, does not cost
+the person the fork: it opens on Kimi's defaults, and the log has a warning.
+If `session/close` fails, the fork fails and the clone is removed, since two
+processes must not hold one session. The clone's prompt is rendered by
+`kimi acp`, in the new directory; the staged skills reach the model as with a
+session made on a chosen model.
 
 Wires are rewritten line for line: Kimi addresses records by line number and
 stops reading at the first line that does not parse. Subagent prompts are

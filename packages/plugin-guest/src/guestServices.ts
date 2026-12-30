@@ -16,6 +16,7 @@ import {
   decodeWith,
   isBoolean,
   isExecOutcome,
+  isExecReadOutcome,
   isFsFile,
   isFsEntries,
   isGitBlobAnswer,
@@ -236,6 +237,10 @@ export function createGuestServices({
         rpc
           .call("services.exec.runOnce", [request])
           .then((value) => decodeWith(value, isExecOutcome, "exec outcome")),
+      read: (request) =>
+        rpc
+          .call("services.exec.read", [request])
+          .then((value) => decodeWith(value, isExecReadOutcome, "exec read outcome")),
     },
     rpc: {
       request: (call) =>

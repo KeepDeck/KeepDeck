@@ -2,11 +2,12 @@ import {
   isJsonRecord,
   sha256Hex,
   type ForkPlanInput,
+  type ModelChoice,
   type PluginFs,
   type PluginFsWrite,
 } from "@keepdeck/plugin-api";
 import { isSessionBucket } from "./buckets";
-import { rebaseState, rebaseWire } from "./forkRebase";
+import { pairOfWire, rebaseState, rebaseWire } from "./forkRebase";
 
 /** What a fork needs from the host: reading the source session, and the
  * store surgery that writes its clone. */
@@ -23,6 +24,8 @@ export interface ForkPorts {
 export interface KimiFork {
   sessionId: string;
   clone: string;
+  /** What the source was on, which the clone does not keep by itself. */
+  pair?: ModelChoice;
 }
 
 /**
@@ -107,8 +110,9 @@ export async function kimiForkPlan(
   // conversation files. A failure before the index line takes the clone back
   // out — throwing leaves the store as it was — and none can leave a
   // half-alive session.
+  let pair: ModelChoice | undefined;
   try {
-    await clone(ctx, { srcSessionDir, dstSessionDir, workspaceId, state: rebased.state, workDirKey }, input);
+    pair = await clone(ctx, { srcSessionDir, dstSessionDir, workspaceId, state: rebased.state, workDirKey }, input);
   } catch (error) {
     await ctx.services.fsWrite.remove(dstSessionDir).catch(() => {});
     throw error;
@@ -126,21 +130,22 @@ export async function kimiForkPlan(
       workDir: input.cwd,
     }),
   );
-  return { sessionId: newId, clone: dstSessionDir };
+  return { sessionId: newId, clone: dstSessionDir, pair };
 }
 
-/** Lay the clone out and read it back — everything before the index line. */
+/** Lay the clone out and read it back — everything before the index line.
+ * Returns the pair the source was on. */
 async function clone(
   ctx: ForkPorts,
   at: { srcSessionDir: string; dstSessionDir: string; workspaceId: string; state: unknown; workDirKey: string },
   input: ForkPlanInput,
-): Promise<void> {
+): Promise<ModelChoice | undefined> {
   const { srcSessionDir, dstSessionDir, workspaceId, state, workDirKey } = at;
   // The clone is the WHOLE session dir, not a fixed file list: real sessions
   // carry blobs/ (pasted images the wire references by blobref:), tasks/,
   // plans/ and agents/agent-N/ subagent trees — a wire-only copy would
   // dangle. state.json is skipped here (the rebased version lands last).
-  await copyTree(ctx, srcSessionDir, dstSessionDir, workspaceId);
+  const pair = await copyTree(ctx, srcSessionDir, dstSessionDir, workspaceId);
   await ctx.services.fsWrite.writeFile(`${dstSessionDir}/state.json`, JSON.stringify(state, null, 2));
 
   // Read the clone back before the index line makes it findable: a session
@@ -172,6 +177,7 @@ async function clone(
       }, not ${input.cwd} — not activating it`,
     );
   }
+  return pair;
 }
 
 /** Copy every file under `srcDir` into the mirrored path under `dstDir`,
@@ -180,20 +186,21 @@ async function clone(
  * rather than copied: it names the workspace the agent runs in. Depth-first
  * via the read `fs` capability; symlinks are skipped (kimi's store has none,
  * and following one out of the store would be refused by write containment
- * anyway). */
+ * anyway). Returns the pair the main agent's wire leaves off on. */
 async function copyTree(
   ctx: ForkPorts,
   srcDir: string,
   dstDir: string,
   workspaceId: string,
   relative = "",
-): Promise<void> {
+): Promise<ModelChoice | undefined> {
+  let pair: ModelChoice | undefined;
   const entries = await ctx.services.fs.readDir(srcDir);
   for (const entry of entries) {
     const dst = `${dstDir}/${entry.name}`;
     const path = `${relative}${entry.name}`;
     if (entry.kind === "dir") {
-      await copyTree(ctx, entry.path, dst, workspaceId, `${path}/`);
+      pair = (await copyTree(ctx, entry.path, dst, workspaceId, `${path}/`)) ?? pair;
     } else if (entry.kind === "file") {
       if (path === "state.json") continue;
       const agent = path.match(/^agents\/([^/]+)\/wire\.jsonl$/)?.[1];
@@ -202,9 +209,11 @@ async function copyTree(
       } else {
         const text = await readWholeText(ctx, entry.path);
         await ctx.services.fsWrite.writeFile(dst, rebaseWire(text, agent, workspaceId));
+        if (agent === "main") pair = pairOfWire(text);
       }
     }
   }
+  return pair;
 }
 
 /** A whole file as text, window by window — a wire outgrows any single read.

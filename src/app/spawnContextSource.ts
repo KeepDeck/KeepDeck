@@ -28,6 +28,7 @@ export interface SpawnContextSource {
 }
 
 export function createSpawnContextSource(
+  lastModel: SpawnPlanContext["lastModel"],
   // The DTO half only — a pane's own directory is a CALL, not a constant,
   // so it is composed here rather than carried across the IPC boundary.
   load: () => Promise<SpawnContextDto> = spawnContext,
@@ -36,7 +37,7 @@ export function createSpawnContextSource(
   let ctx: SpawnPlanContext | null = null;
   const listeners = new Set<() => void>();
   void load()
-    .then((dto) => ({ ...dto, paneBridgeDir: perPaneDir }))
+    .then((dto) => ({ ...dto, paneBridgeDir: perPaneDir, lastModel }))
     .catch((e) => {
       // Identity mechanisms silently off is exactly the state that burned an
       // hour once — make the degradation visible.
@@ -44,7 +45,7 @@ export function createSpawnContextSource(
         "web:spawn-context",
         `load failed, identity off: ${errorMessage(e)}`,
       );
-      return EMPTY_SPAWN_CONTEXT;
+      return { ...EMPTY_SPAWN_CONTEXT, lastModel };
     })
     .then((loaded) => {
       ctx = loaded;

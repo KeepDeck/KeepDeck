@@ -11,6 +11,7 @@ import {
   decodeCopyOptions,
   decodeDownloadRequest,
   decodeDownloadTarget,
+  decodeExecReadRequest,
   decodeExecRequest,
   decodeHttpGet,
   decodeRpcCall,
@@ -94,6 +95,7 @@ export function createServiceHandlers({
   return {
     "services.exec.runOnce": ([request]) =>
       ctx.services.exec.runOnce(decodeExecRequest(request)),
+    "services.exec.read": ([request]) => ctx.services.exec.read(decodeExecReadRequest(request)),
     "services.rpc.request": ([call]) => ctx.services.rpc.request(decodeRpcCall(call)),
     "services.http.get": ([request]) => ctx.services.http.get(decodeHttpGet(request)),
     "services.env.get": ([name]) => ctx.services.env.get(str(name, "env.get name")),

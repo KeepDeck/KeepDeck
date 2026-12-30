@@ -7,6 +7,7 @@
 export * from "./agentLocation";
 export * from "./agents";
 export * from "./features";
+export * from "./modelChoice";
 export * from "./sessionAttribution";
 export * from "./spawnPlans";
 export * from "./unconnectedLaunch";

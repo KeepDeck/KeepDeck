@@ -52,6 +52,21 @@ describe("shared server launch", () => {
     expect((await buildPlan(plugins, agent, facts, ctx)).plan.roleCoverage).toBeUndefined();
   });
 
+  it("credits only the final client with the model it carries", async () => {
+    const { plugins, agent, facts, shared, spawn } = setup();
+    const choice = { id: "m", effort: "high" };
+    const said = { choice, via: "process" as const };
+    spawn.mockImplementation((_, output: SpawnPlanOutput) => { output.modelDelivery = said; });
+    const build = () => buildPlan(plugins, agent, facts, ctx, { kind: "spawn", choice });
+    expect((await build()).plan.modelDelivery).toBeUndefined();
+    expect(shared).toHaveBeenCalledWith(expect.objectContaining({ modelChoice: choice }), expect.anything());
+    const native = { choice: { id: "other" }, via: "native" as const };
+    shared.mockResolvedValueOnce({ ...client, modelDelivery: native });
+    expect((await build()).plan.modelDelivery).toEqual(native);
+    shared.mockResolvedValueOnce(null);
+    expect((await build()).plan.modelDelivery).toEqual(said);
+  });
+
   it("keeps installed instructions when only the hook bridge is unavailable", async () => {
     const { plugins, agent, facts, spawn } = setup("external");
     spawn.mockImplementation((_, output: SpawnPlanOutput) => { output.roleCoverage = "process"; });
@@ -263,7 +278,7 @@ describe("shared server launch", () => {
   it("never installs a direct or bare plan on refusal or hook failure", async () => {
     const { plugins, agent, facts, shared, spawn } = setup();
     const bare = agent.entry.hooks["bare.plan"] = vi.fn();
-    const start = () => buildStartPlan(plugins, agent.entry.id, facts, ctx, null, { op: 1, index: 0 }, () => true);
+    const start = () => buildStartPlan(plugins, agent.entry.id, facts, ctx, null, null, { op: 1, index: 0 }, () => true);
     shared.mockRejectedValue(new Error("unsupported service"));
     expect(await start()).toEqual({ failed: "unsupported service" });
     spawn.mockRejectedValue(new Error("cannot prepare"));

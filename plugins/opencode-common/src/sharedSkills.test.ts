@@ -35,9 +35,12 @@ it("holds input until admitted and keeps it blocked through a reconnect conflict
   gate.set("waiting");
   expect(push).toHaveBeenCalledOnce();
   expect(release).not.toHaveBeenCalled();
+  expect(gate.isOpen()).toBe(false);
   gate.set("ready");
   expect(release).toHaveBeenCalledOnce();
+  expect(gate.isOpen()).toBe(true);
   gate.set("waiting");
+  expect(gate.isOpen()).toBe(false);
   gate.set("conflict");
   expect(push).toHaveBeenCalledTimes(2);
   expect(release).toHaveBeenCalledOnce();

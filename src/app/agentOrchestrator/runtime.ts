@@ -5,6 +5,7 @@ import { matchesPlannedRole } from "../spawnSpecs/role";
 import { findTeam, findWorkspace, type AgentLifecycle, type Pane, type PaneSuspendRefusal, type TeamActs, type Workspace } from "../../domain/deck";
 import type { ExitReport } from "../../ipc/generated/lifecycle/ExitReport";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
+import type { ModelChoice } from "../../ipc/generated/lifecycle/ModelChoice";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
 import type { StartView } from "../../ipc/generated/lifecycle/StartView";
 import type { Grid } from "../../ipc/generated/terminal/Grid";
@@ -117,8 +118,10 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
   }
 
   /** Open `pane`'s process with `plan`, in `cwd`, at `size`, under `launch`
-   * — the agent's own command when the plan names none. */
-  function openSession(pane: Pane, plan: SpawnPlan, cwd: string, size: Grid, launch: PaneLaunch): void {
+   * — the agent's own command when the plan names none. The model asked for
+   * comes from the command and the one carried from the plan: the core
+   * compares the two. */
+  function openSession(pane: Pane, plan: SpawnPlan, cwd: string, size: Grid, launch: PaneLaunch, choice: ModelChoice | null): void {
     sessions.acquire(
       pane.id,
       {
@@ -136,6 +139,8 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
         // An agent's pane is a terminal in the window's core: it reads the
         // program's bytes, draws the pane's views and takes its input.
         mode: "pane",
+        ...(choice && { modelChoice: choice }),
+        ...(plan.modelDelivery && { modelDelivery: plan.modelDelivery }),
       },
       launch,
     );
@@ -178,13 +183,13 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     due: (id) => machine.due(id),
     permitOf: (pane) => startView(pane)?.permit ?? null,
     probe,
-    async build({ workspace, pane, run, cwd, resume, plan, stands }) {
+    async build({ workspace, pane, run, cwd, resume, choice, plan, stands }) {
       const at = paneAt(workspace, pane);
       if (!at) return "superseded";
       const ctx = spawnContext.get();
       if (!ctx) return { failed: null };
       const resumed = resume && { sessionId: resume.source.session, origin: resume.origin, retry: resume.retry };
-      const built = await buildStartPlan(plugins, at.pane.agentType, factsOf(at.ws, at.pane, cwd), ctx, resumed, plan, stands);
+      const built = await buildStartPlan(plugins, at.pane.agentType, factsOf(at.ws, at.pane, cwd), ctx, resumed, choice, plan, stands);
       // What the card of this attempt says, should the machine hold its
       // wake as failed: this build's why — none for one that gave none —
       // and only while its command stands, never over a newer one's.
@@ -199,7 +204,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
       return at ? firstSize.ask(at.ws, at.pane) : Promise.reject(new Error("the pane is not on the deck"));
     },
     slotFree: (pane) => sessions.state(pane).kind === "none",
-    launch({ workspace, pane, cwd, cols, rows, permit, owner, open, afterTerminal, origin }) {
+    launch({ workspace, pane, cwd, cols, rows, permit, owner, open, afterTerminal, origin, choice }) {
       const at = paneAt(workspace, pane);
       const plan = peekPaneSpawnSpec(pane);
       if (!at || !plan) return null;
@@ -209,7 +214,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
       }
       if (origin) markPaneResumeOrigin(pane, origin);
       if (afterTerminal !== undefined) deps.releaseTerminal(pane, afterTerminal);
-      openSession(at.pane, plan, cwd, { cols, rows }, { permit, owner, open });
+      openSession(at.pane, plan, cwd, { cols, rows }, { permit, owner, open }, choice);
       return { postbackMark: plan.postbackMark ?? postbackCount(pane) };
     },
     opened: (pane) => sessions.opened(pane),

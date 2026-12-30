@@ -201,6 +201,27 @@ text survived. Stop cannot extend a turn to deliver a role.
 
 See [shared services](shared-services.md) for the TUI's `/new` handshake.
 
+## The model of a new conversation
+
+A pane started on a chosen model gets it through the native adapter, not
+through flags: the adapter opens the conversation before the terminal starts.
+It sends `model` and, when one was chosen, `model_reasoning_effort` with
+`thread/start`, and hands the host the pair that Codex names in its reply. The
+terminal opens only when that is the chosen one. An effort nobody chose comes
+from the user's `config.toml` and is not compared.
+
+Codex forgets the pair of a conversation without a message when its server
+stops, and resumes it on `config.toml`. So the adapter repeats the pair in
+`thread/settings/update`. **It must follow `thread/name/set`**, which creates
+the conversation's file. Sent before it, the request succeeds and saves
+nothing, and `thread/read` shows no difference until the server restarts.
+Checked on Codex 0.180.0; the request is in the source of every supported
+release. The pair saved this way includes the effort `config.toml` had at the
+start.
+
+A resume keeps the conversation's own pair. A fork is opened on the pair of
+its source. `model/list` gives the models to choose from (`src/models.ts`).
+
 ## Hooks
 
 | Event | Used for | Asks for mail |

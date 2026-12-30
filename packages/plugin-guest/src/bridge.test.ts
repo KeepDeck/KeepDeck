@@ -2,7 +2,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import type {
   Disposable,
   KeepDeckPlugin,
+  ModelCatalog,
+  ModelCatalogInput,
   PluginContext,
+  PluginExecReadRequest,
   PluginSessionEvent,
   SpeechLevel,
   SpeechStartOptions,
@@ -93,6 +96,17 @@ describe("external plugin bridge", () => {
     expect(host.agents).toEqual([
       { id: "ag", label: "Ag", detect: { bin: "ag" }, hooks: {} },
     ]);
+  });
+
+  it("carries a run to be read to the host whole, and refuses one that is malformed", async () => {
+    const { ctxReady } = wireCapturingCtx();
+    const { exec } = (await ctxReady).services;
+    const request: PluginExecReadRequest = { command: "git", args: ["log"], env: [["A", "b"]], cwd: "/repo", input: "in" };
+    const { ok, stdout } = await exec.read(request);
+    expect([ok, JSON.parse(stdout)]).toEqual([true, request]);
+    const malformed = { command: "git" };
+    Reflect.set(malformed, "input", 7);
+    await expect(exec.read(malformed)).rejects.toThrow("input");
   });
 
   it("reports `failed` when a guest attempts a second view registration", async () => {
@@ -583,6 +597,44 @@ describe("external plugin bridge", () => {
     await expect(host.fileOpeners[0].open({ path: "/x" })).rejects.toThrow(
       "realm broke",
     );
+  });
+
+  it("asks a guest's agent for its models: the question crosses, the list comes back", async () => {
+    const seen: ModelCatalogInput[] = [];
+    let answer = (): ModelCatalog => ({ models: [] });
+    const { host, bridge } = wire({
+      activate(ctx) {
+        ctx.agents.register({
+          id: "ag",
+          label: "Ag",
+          detect: { bin: "ag" },
+          hooks: {
+            "models.list": async (input) => {
+              seen.push(input);
+              return answer();
+            },
+          },
+        });
+      },
+    });
+    await bridge.activated;
+    const list = present(host.agents[0].hooks["models.list"], "the models.list hook");
+    const input = { workspace: W1, cwd: "/repo", cliVersion: "1.2.3" };
+    const alpha = { id: "alpha", label: "Alpha", version: "2", efforts: [{ id: "high", label: "High" }], defaultEffort: "high" };
+
+    const kept = { ...alpha, apiKey: "secret" };
+    answer = () => ({ models: [kept], defaultId: "alpha" });
+    await expect(list(input)).resolves.toEqual({ models: [alpha], defaultId: "alpha" });
+    expect(seen).toEqual([input]);
+    answer = () => ({ models: [] });
+    await expect(list(input)).resolves.toEqual({ models: [] });
+    // Neither a malformed list nor a failure reads as an empty one.
+    answer = () => ({ models: [{ ...alpha, label: "" }] });
+    await expect(list(input)).rejects.toThrow("malformed");
+    answer = () => {
+      throw new Error("not signed in");
+    };
+    await expect(list(input)).rejects.toThrow("not signed in");
   });
 
   it("an external overlay crosses as an iframe document; visibility follows", async () => {

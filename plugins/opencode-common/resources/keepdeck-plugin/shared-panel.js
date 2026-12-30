@@ -3,6 +3,7 @@ import { isRecord } from "./guards.js";
 import { follower } from "./follower.js";
 import { terminalPid } from "./foreground.js";
 import { readBridge } from "./keepdeck-bridge.js";
+import { watchNewSession } from "./new-session.js";
 import { connectPanel, visible } from "./shared-client.js";
 import { paneSession } from "./pane-session.js";
 import { startReporting } from "./opencode-v2.js";
@@ -18,11 +19,16 @@ export function skillGate(context) {
   /** @type {(()=>void) | undefined} */
   let release;
   let stopped = false;
+  let open = false;
   return {
+    /** Whether the prompt takes input now. Commands of a global layer run
+     * while it does not. */
+    isOpen: () => open,
     /** @param {import("./shared-skills.js").Decision|"waiting"} state */
     set(state) {
       if (stopped) return;
-      if (state === "ready") {
+      open = state === "ready";
+      if (open) {
         release?.();
         release = undefined;
         return;
@@ -44,6 +50,7 @@ export function skillGate(context) {
     },
     stop() {
       stopped = true;
+      open = false;
       release?.();
       release = undefined;
     },
@@ -65,11 +72,16 @@ export function startPanel(path, context, router, dir, hasDraft) {
     ? context.location.directory : undefined;
   /** @type {((id:string, tool:boolean, roleMissing:boolean)=>Promise<string>) | undefined} */
   let collect;
+  /** @type {((left: import("./new-session.js").Left) => void) | undefined} */
+  let began;
   const gate = skillGate(context);
   /** @type {Array<()=>void>} */
   const stops = [];
   let closed = false;
   let started = false;
+  const stopWatching = watchNewSession(context, router, (left) => {
+    if (gate.isOpen()) began?.(left);
+  });
   const disconnect = connectPanel(path, router, client.session.message, bus, async (id, tool, roleMissing) => {
     if (!collect || visible(router) !== id) return "";
     await follower().showing(id, !tool);
@@ -89,6 +101,9 @@ export function startPanel(path, context, router, dir, hasDraft) {
     for (const component of active) {
       if (typeof component.boundary === "function") {
         collect = /** @type {(id:string, tool:boolean, roleMissing:boolean)=>Promise<string>} */ (component.boundary);
+      }
+      if (typeof component.began === "function") {
+        began = /** @type {(left: import("./new-session.js").Left) => void} */ (component.began);
       }
       const stop = component.stop;
       if (typeof stop === "function") {
@@ -141,6 +156,7 @@ export function startPanel(path, context, router, dir, hasDraft) {
   }
   function stopReporting() {
     closed = true;
+    stopWatching();
     for (const stop of stops.splice(0)) stop();
   }
   return () => {

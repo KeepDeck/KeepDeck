@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentDialog } from "./AgentDialog";
+import type { ModelPickDeps } from "./useModelPick";
 import { ROLE_WORDS, roleChoiceView } from "../../presentation/roleChoiceView";
 import { forkPickLine } from "../../presentation/sessionResumeView";
 import type { SessionPreset } from "../../presentation/sessionPickView";
@@ -20,6 +21,9 @@ import type { AgentDialogResult, AgentDialogTarget, PathProbe } from "../../doma
 import { roleById } from "../../domain/mail";
 import { NO_AGENT_MESSAGE } from "../../domain/deck";
 import { present } from "@keepdeck/plugin-api/testing";
+
+/** An agent that offers no list of models: the dialog shows no field of one. */
+const NO_MODELS: ModelPickDeps = { lastModels: {}, askModels: async () => ({ kind: "notOffered" }) };
 
 // The same seams the main suite pins: the worktree ipc behind the resume
 // gate, the index manager behind the runtime, and one agent in the catalog
@@ -119,6 +123,7 @@ describe("AgentDialog targets", () => {
           searchSessions: async () => ({ rows: [], total: 0 }),
           sessionClaim: () => null,
           liveOutside: async () => ({ ok: true, ids: new Set<string>() }),
+          models: NO_MODELS,
           onConfirm: (r: AgentDialogResult) => confirmed.push(r),
           onCancel: () => {},
           onYoloChange: () => {},

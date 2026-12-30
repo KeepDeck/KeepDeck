@@ -1,3 +1,4 @@
+import type { ModelChoice } from "@keepdeck/plugin-api";
 import {
   findPane,
   findTeam,
@@ -126,6 +127,9 @@ function buildDeckActions(store: DeckStore) {
       if (!verdict.ok) return verdict;
       return { ok: true, workspaces: dispatch({ type: "updateWorkspace", ref, patch }).workspaces };
     },
+    /** What a person last started an agent on; null = the CLI's own settings. */
+    rememberModel: (ref: WorkspaceRef, agentType: string, choice: ModelChoice | null) =>
+      dispatch({ type: "rememberModel", ref, agentType, choice }),
     moveWorkspace: (id: string, place: WorkspacePlace) =>
       dispatch({ type: "moveWorkspace", id, place }),
     closeAgent: (wsId: string, paneId: string) =>
@@ -232,6 +236,8 @@ function buildDeckActions(store: DeckStore) {
       dispatch({ type: "joinTeam", wsId, paneId, teamId, role, roleId }),
     dissolveTeam: (wsId: string, teamId: string) =>
       dispatch({ type: "dissolveTeam", wsId, teamId }),
+    conversationRan: (paneId: string, sessionId: string, choice: ModelChoice) =>
+      dispatch({ type: "conversationRan", paneId, sessionId, choice, at: nowIso() }),
     hydrateJournal: (records: JournalRecords) =>
       dispatch({ type: "hydrateJournal", records, at: nowIso() }),
     journalFlushed: (count: number) => dispatch({ type: "journalFlushed", count }),

@@ -61,7 +61,10 @@ function fakeDeps() {
       writeText: vi.fn(async () => {}),
       readText: vi.fn(async () => ""),
     },
-    exec: { runOnce: vi.fn(async () => ({ ran: true, ok: true, said: "" })) },
+    exec: {
+      runOnce: vi.fn(async () => ({ ran: true, ok: true, said: "" })),
+      read: vi.fn(async () => ({ ok: true, stdout: "" })),
+    },
     rpc: { request: vi.fn() },
     http: { get: vi.fn() },
     env: { get: vi.fn() },

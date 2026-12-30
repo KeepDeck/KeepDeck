@@ -2,7 +2,9 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type {
   AgentContribution,
+  ModelChoice,
   SettingsSectionContribution,
+  SpawnPlanInput,
   SpawnPlanOutput,
 } from "@keepdeck/plugin-api";
 import { mergeSectionValues } from "@keepdeck/plugin-api";
@@ -74,6 +76,7 @@ function activate(
       },
       sessionStore: { read: absent("sessionStore") },
       sessions: { spawn: absent("sessions") },
+      exec: { read: absent("exec") },
     },
   });
   if (!agent) throw new Error("plugin registered no agent");
@@ -576,6 +579,72 @@ describe("claude fork.plan", () => {
     const agent = activate({ ...SESSION_HOOK, ...STATUS_HOOK });
     expect(agent.status?.mail?.render).toBe(renderClaudeMail);
     expect(agent.status?.mail?.channels).toBe(CLAUDE_MAIL_CHANNELS);
+  });
+});
+
+describe("a chosen model", () => {
+  const settingsOf = (out: SpawnPlanOutput) => {
+    expect(out.args.filter((arg) => arg === "--settings")).toHaveLength(1);
+    return JSON.parse(present(out.args[out.args.indexOf("--settings") + 1], "the settings"));
+  };
+  const spawn = async (resources: Record<string, string> | null, more: Partial<SpawnPlanInput>) => {
+    const out = output();
+    await present(activate(resources).hooks["spawn.plan"], "the spawn.plan hook")({ ...input, ...more }, out);
+    return out;
+  };
+
+  it("with an effort empties the variable that would win over it, though no reporter resolves", async () => {
+    const modelChoice = { id: "alpha", effort: "high" };
+    const bare = await spawn(null, { modelChoice });
+    expect(settingsOf(bare)).toEqual({ env: { CLAUDE_CODE_EFFORT_LEVEL: "" } });
+    expect(bare.args.slice(2)).toEqual(["--model", "alpha", "--effort", "high"]);
+    expect(bare.env).toEqual([]);
+    expect(bare.modelDelivery).toEqual({ choice: modelChoice, via: "process" });
+  });
+
+  it("goes with the role, YOLO, skills and MCP servers, in one set of settings", async () => {
+    const out = await spawn({ ...SESSION_HOOK, ...STATUS_HOOK }, {
+      modelChoice: { id: "alpha", effort: "high" },
+      role: "charter",
+      cliVersion: "2.1.358",
+      yolo: true,
+      skills: { dir: "/kd/staging/ws-1/skills", skills: [{ name: "review", content: "" }] },
+      mcp: { servers: [{ name: "keepdeck", transport: "stdio", command: "/bin/keepdeck", args: [] }] },
+    });
+    const settings = settingsOf(out);
+    expect(Object.keys(settings).sort()).toEqual(["env", "hooks"]);
+    for (const flag of ["--plugin-dir", "--mcp-config", "--dangerously-skip-permissions", "--append-system-prompt-file"]) {
+      expect(out.args).toContain(flag);
+    }
+    const at = out.args.indexOf("--model");
+    expect(out.args.slice(at, at + 4)).toEqual(["--model", "alpha", "--effort", "high"]);
+    expect([out.roleCoverage, out.modelDelivery?.via]).toEqual(["process", "process"]);
+  });
+});
+
+describe("a conversation that goes on", () => {
+  const source = { sessionId: "uuid-1", sourceCwd: "/old/worktree", transcriptPath: "/Users/u/.claude/projects/-old-worktree/uuid-1.jsonl" };
+  const launch = async (kind: "resume" | "fork", lastModel?: ModelChoice) => {
+    const out = output();
+    const { hooks } = activate(SESSION_HOOK);
+    const more = { ...input, ...source, ...(lastModel && { lastModel }) };
+    await present(hooks[`${kind}.plan`], `the ${kind}.plan hook`)(more, out);
+    return out;
+  };
+
+  it.each(["resume", "fork"] as const)("gets its last effort back on a %s, and no model", async (kind) => {
+    const plain = await launch(kind);
+    expect(plain.args).not.toContain("--effort");
+    const out = await launch(kind, { id: "claude-opus-5-6", effort: "high" });
+    expect(out.args[out.args.indexOf("--effort") + 1]).toBe("high");
+    expect(out.args).not.toContain("--model");
+    expect(out.modelDelivery).toBeUndefined();
+    const settings = JSON.parse(out.args[out.args.indexOf("--settings") + 1]);
+    expect(settings.env).toEqual({ CLAUDE_CODE_EFFORT_LEVEL: "" });
+    // A model without levels had none to forget.
+    const without = await launch(kind, { id: "claude-haiku-4-5" });
+    expect(without.args).not.toContain("--effort");
+    expect(JSON.parse(without.args[without.args.indexOf("--settings") + 1])).not.toHaveProperty("env");
   });
 });
 

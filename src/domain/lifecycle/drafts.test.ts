@@ -71,4 +71,18 @@ describe("a draft read back from the machine", () => {
     expect(paneDraftOf({ ...full, location: { kind: "local" } })).toBeNull();
     expect(paneDraftOf({ ...full, session: {} })).toBeNull();
   });
+
+  it("gives a pane its model only for a conversation it begins here, and is nothing when the model is damaged", () => {
+    const modelChoice = { id: "alpha", effort: "high" };
+    const location = { kind: "remote" as const, endpoint: "http://vps" };
+    const agent = { agentType: "claude", modelChoice };
+    expect(paneDraftOf(memberDraft(agent, "lead", "user"))).toEqual({ agentType: "claude", role: "lead", modelChoice });
+    expect(memberDraft({ ...agent, location }, "lead", "user")).not.toHaveProperty("modelChoice");
+    expect(memberDraft(agent, "lead", "user", "s-1")).not.toHaveProperty("modelChoice");
+    const draft = { agentType: "claude", role: "lead" };
+    expect(paneDraftOf({ ...draft, location, modelChoice })).toEqual({ ...draft, location });
+    for (const damaged of [null, "alpha", {}, { id: "" }, { id: "alpha", effort: "" }, { id: "alpha", effort: 3 }]) {
+      expect(paneDraftOf({ ...draft, modelChoice: damaged })).toBeNull();
+    }
+  });
 });

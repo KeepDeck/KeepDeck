@@ -5,9 +5,9 @@
 //! the reply. A team pane also uses it to follow user starts after /new.
 use crate::{
     bridge::{Inbound, AGENT_STATUS_EVENT},
-    service_client::{Adapter, McpAdmission, Request},
+    service_client::{Adapter, Connected, McpAdmission, Request},
 };
-use keepdeck_lifecycle_api::{PaneId, SessionId};
+use keepdeck_lifecycle_api::{ModelChoice, PaneId, SessionId};
 use keepdeck_pty::{parent_of, peer_pid, session_of};
 use keepdeck_pty_sessions::domain::{sessions::Secret, wire::SpawnSpec};
 use keepdeck_pty_sessions::infrastructure::client::Activation;
@@ -330,6 +330,110 @@ fn fresh_permissions(
     Ok(fresh)
 }
 
+/// Ask for a conversation on `choice`: Codex takes what is not named here from
+/// the user's configuration.
+fn choose(params: &mut Value, choice: &ModelChoice) {
+    params["model"] = json!(choice.id);
+    if let Some(effort) = &choice.effort {
+        params["config"]["model_reasoning_effort"] = json!(effort);
+    }
+}
+
+/// The model and the effort the server names for a conversation. None when it
+/// names no model; no effort when the conversation leaves it to the
+/// configuration.
+fn named_pair(said: &Value) -> Result<Option<ModelChoice>, ()> {
+    let text = |value: &Value| match value {
+        Value::Null => Ok(None),
+        Value::String(text) if !text.is_empty() => Ok(Some(text.clone())),
+        _ => Err(()),
+    };
+    let effort = text(&said["reasoningEffort"])?;
+    Ok(text(&said["model"])?.map(|id| ModelChoice { id, effort }))
+}
+
+/// The pair of a saved conversation. The server answers for one it has not
+/// loaded too, and with a change made after the last turn. None when Codex has
+/// saved no pair, as before the first message: its own resume then opens on the
+/// configuration as well.
+fn source_pair(socket: &mut Socket, id: &str) -> Result<Option<ModelChoice>, String> {
+    const UNREAD: &str = "Cannot read the model settings of the source conversation";
+    const UNREPORTED: &str = "This Codex does not report the model settings of a conversation";
+    let params = json!({"threadId":id, "includeTurns":false});
+    let read = rpc(socket, 8, "thread/read", params).map_err(|_| UNREAD)?;
+    let thread = &read["thread"];
+    if thread["id"] != id {
+        return Err(UNREAD.into());
+    }
+    if thread.get("model").is_none() || thread.get("reasoningEffort").is_none() {
+        return Err(UNREPORTED.into());
+    }
+    named_pair(thread).map_err(|()| UNREAD.into())
+}
+
+/// What the reply that opens a conversation must repeat.
+struct Expected {
+    /// The project's permissions, as `fresh_permissions` returned them.
+    permissions: Option<Value>,
+    /// The pair of the conversation a fork was made from, if it has one.
+    pair: Option<ModelChoice>,
+}
+
+impl Expected {
+    fn check(&self, result: &Value) -> Result<(), String> {
+        if self.permissions.as_ref().is_some_and(|fresh| {
+            [
+                "approvalPolicy",
+                "approvalsReviewer",
+                "sandbox",
+                "activePermissionProfile",
+            ]
+            .iter()
+            .any(|key| result[*key] != fresh[*key])
+        }) {
+            return Err("Codex did not restore the current project's permissions".into());
+        }
+        if self.pair.as_ref().is_some_and(|pair| {
+            result["model"] != pair.id
+                || pair
+                    .effort
+                    .as_ref()
+                    .is_some_and(|effort| result["reasoningEffort"] != *effort)
+        }) {
+            return Err("The fork did not keep the source conversation's model settings".into());
+        }
+        Ok(())
+    }
+}
+
+/// Put into `params` the permissions the conversation opens with and, for a
+/// fork, the source's model and effort: Codex would take those two from the
+/// user's configuration.
+fn settle(
+    socket: &mut Socket,
+    operation: &Operation,
+    auto: bool,
+    params: &mut Value,
+    version: &Version,
+) -> Result<Expected, String> {
+    let mut expected = Expected { permissions: None, pair: None };
+    if auto {
+        params["approvalPolicy"] = json!("never");
+        params["sandbox"] = json!("danger-full-access");
+    } else if !matches!(operation, Operation::Start) {
+        expected.permissions = Some(fresh_permissions(socket, params, version)?);
+    }
+    if let Operation::Fork { id } = operation {
+        expected.pair = source_pair(socket, id)?;
+        if let Some(pair) = &expected.pair {
+            choose(params, pair);
+        } else {
+            log::info!("Codex saved no model for the source conversation, so its fork opens on the configured one");
+        }
+    }
+    Ok(expected)
+}
+
 /// Read only effective settings, after Codex has selected the applicable
 /// project layers. A missing result or malformed setting is not permission
 /// to replace the user’s instructions.
@@ -417,7 +521,24 @@ fn wait_for_unload(socket: &mut Socket, id: &str, patience: Duration) -> Result<
     }
 }
 
-fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
+/// Save a new conversation, with the pair it was started on when that was
+/// chosen. Codex keeps an empty conversation only once it has a name, and
+/// saves a pair only for one it keeps: asked before, it agrees and saves
+/// nothing, and the next server resumes on the user's configuration.
+fn save(socket: &mut Socket, id: &str, chosen: Option<&ModelChoice>) -> Result<(), String> {
+    let name = format!("KeepDeck · {}", id.rsplit('-').next().unwrap_or(id));
+    rpc(socket, 3, "thread/name/set", json!({"threadId":id,"name":name}))?;
+    if let Some(pair) = chosen {
+        let mut params = json!({"threadId":id,"model":pair.id});
+        if let Some(effort) = &pair.effort {
+            params["effort"] = json!(effort);
+        }
+        rpc(socket, 10, "thread/settings/update", params)?;
+    }
+    Ok(())
+}
+
+fn connect(request: Request<'_>) -> Result<Connected, String> {
     let Request {
         spec,
         config,
@@ -429,7 +550,6 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
     } = request;
     let settings: Settings =
         serde_json::from_str(config).map_err(|_| "invalid Codex client plan")?;
-    let auto = settings.auto;
     let server = address.strip_prefix("unix://").ok_or("invalid socket")?;
     let (mut socket, pid, version) = server_connection(Path::new(server))?;
     let grant = Arc::new(Grant {
@@ -468,13 +588,7 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
         }
     }
     let mut params = json!({"cwd":spec.cwd, "config":config});
-    let mut defaults = None;
-    if auto {
-        params["approvalPolicy"] = json!("never");
-        params["sandbox"] = json!("danger-full-access");
-    } else if !matches!(settings.operation, Operation::Start) {
-        defaults = Some(fresh_permissions(&mut socket, &mut params, &version)?);
-    }
+    let expected = settle(&mut socket, &settings.operation, settings.auto, &mut params, &version)?;
     let starts = matches!(settings.operation, Operation::Start);
     let pane = || {
         let role = settings.role.as_deref().filter(|s| !s.is_empty())?;
@@ -507,20 +621,14 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
             }
         }
     }
+    // A resume and a fork go on with the pair of their conversation.
+    let choice = spec.model_choice.as_ref().filter(|_| starts);
+    if let Some(choice) = choice {
+        choose(&mut params, choice);
+    }
     let method = open(&settings.operation, &mut params)?;
     let result = rpc(&mut socket, 2, method, params)?;
-    if defaults.is_some_and(|fresh| {
-        [
-            "approvalPolicy",
-            "approvalsReviewer",
-            "sandbox",
-            "activePermissionProfile",
-        ]
-        .iter()
-        .any(|key| result[*key] != fresh[*key])
-    }) {
-        return Err("Codex did not restore the current project's permissions".into());
-    }
+    expected.check(&result)?;
     let id = result["thread"]["id"]
         .as_str()
         .filter(|id| !id.is_empty())
@@ -534,6 +642,17 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
         }
         _ => {}
     }
+    // What Codex says the chosen conversation runs on.
+    let held = match choice {
+        Some(_) => named_pair(&result)
+            .map_err(|()| "Cannot read the model settings of the new conversation")?,
+        None => None,
+    };
+    // An effort nobody chose is the configuration's, and nobody's to confirm.
+    let applied = held.clone().map(|held| ModelChoice {
+        effort: held.effort.filter(|_| choice.is_some_and(|choice| choice.effort.is_some())),
+        ..held
+    });
     connection.grant.control.bind(id, installed, None);
     // A resumed thread can already be working when the RPC returns.
     // The control connection consumes any earlier notifications in rpc.
@@ -544,13 +663,7 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
         }));
     }
     if starts {
-        // An empty thread has no rollout until it has a name or a first turn.
-        rpc(
-            &mut socket,
-            3,
-            "thread/name/set",
-            json!({"threadId":id,"name":format!("KeepDeck · {}", id.rsplit('-').next().unwrap_or(id))}),
-        )?;
+        save(&mut socket, id, held.as_ref())?;
         // Read only now: starting a conversation that may write makes the
         // server trust its main checkout.
         let read = folder_config(&mut socket, spec);
@@ -561,7 +674,7 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
             .map_err(|_| "cannot subscribe to Codex")?,
     );
     spec.args.extend(["resume".to_owned(), id.to_owned()]);
-    Ok(Box::new(connection))
+    Ok(Connected { client: Box::new(connection), applied })
 }
 
 #[cfg(test)]
@@ -686,6 +799,43 @@ mod tests {
         peer.join().unwrap();
     }
 
+    #[test]
+    fn a_fork_reads_the_pair_of_its_source_or_refuses() {
+        let unread = Err("Cannot read the model settings of the source conversation");
+        let unreported = Err("This Codex does not report the model settings of a conversation");
+        for (thread, expected) in [
+            (json!({"id":"s","model":"m","reasoningEffort":"high"}), Ok(Some(("m", Some("high"))))),
+            (json!({"id":"s","model":"m","reasoningEffort":null}), Ok(Some(("m", None)))),
+            (json!({"id":"s","model":"m"}), unreported),
+            (json!({"id":"s","reasoningEffort":"high"}), unreported),
+            (json!({"id":"s","model":"","reasoningEffort":"high"}), unread),
+            (json!({"id":"s","model":"m","reasoningEffort":""}), unread),
+            (json!({"id":"other","model":"m","reasoningEffort":"high"}), unread),
+            (json!({"id":"s","model":null,"reasoningEffort":null}), Ok(None)),
+        ] {
+            let (client, server) = UnixStream::pair().unwrap();
+            let result = json!({"thread":thread});
+            // Answers one request and hangs up: a second one would fail.
+            let peer = std::thread::spawn(move || {
+                let role = tungstenite::protocol::Role::Server;
+                let mut socket = Socket::from_raw_socket(server, role, None);
+                let request: Value =
+                    serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+                assert_eq!(request["method"], "thread/read");
+                assert_eq!(request["params"]["threadId"], "s");
+                let reply = json!({"id":request["id"], "result":result});
+                socket.send(Message::text(reply.to_string())).unwrap();
+            });
+            let role = tungstenite::protocol::Role::Client;
+            let read = source_pair(&mut Socket::from_raw_socket(client, role, None), "s");
+            peer.join().unwrap();
+            let read = read.as_ref().map(|pair| {
+                pair.as_ref().map(|pair| (pair.id.as_str(), pair.effort.as_deref()))
+            });
+            assert_eq!(read.map_err(String::as_str), expected, "{thread}");
+        }
+    }
+
     /// A stock app-server, the one KEEPDECK_TEST_CODEX names (0.177.0 or
     /// later), in a disposable CODEX_HOME holding `config`. No model is
     /// contacted. Stopped when dropped.
@@ -702,14 +852,27 @@ mod tests {
             let home = tempfile::tempdir_in("/tmp").unwrap();
             std::fs::write(home.path().join("config.toml"), config).unwrap();
             let socket = home.path().join("s");
+            let process = Self::listen(&binary, home.path(), &socket);
+            Some(Self { home, socket, process })
+        }
+
+        fn listen(binary: &str, home: &Path, socket: &Path) -> keepdeck_proc::Helper {
             let mut command = std::process::Command::new(binary);
             command
                 .args(["app-server", "--listen", &format!("unix://{}", socket.display())])
-                .env("CODEX_HOME", home.path())
+                .env("CODEX_HOME", home)
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null());
-            let process = keepdeck_proc::spawn(&mut command).unwrap();
-            Some(Self { home, socket, process })
+            keepdeck_proc::spawn(&mut command).unwrap()
+        }
+
+        /// A new process on the same home, with no conversation loaded.
+        fn restart(&mut self) {
+            self.process.kill_tree();
+            let _ = self.process.wait();
+            let _ = std::fs::remove_file(&self.socket);
+            let binary = std::env::var("KEEPDECK_TEST_CODEX").unwrap();
+            self.process = Self::listen(&binary, self.home.path(), &self.socket);
         }
     }
 
@@ -740,25 +903,28 @@ mod tests {
         socket
     }
 
+    /// A new conversation with one turn of history, recorded without a model.
+    fn one_turn(socket: &mut Socket) -> String {
+        let started = rpc(socket, 2, "thread/start", json!({"cwd":"/tmp"})).unwrap();
+        let id = started["thread"]["id"].as_str().unwrap().to_owned();
+        rpc(socket, 3, "thread/name/set", json!({"threadId":id,"name":"history"})).unwrap();
+        rpc(socket, 4, "thread/shellCommand", json!({"threadId":id,"command":"echo history"}))
+            .unwrap();
+        loop {
+            let Message::Text(text) = socket.read().unwrap() else { continue };
+            if serde_json::from_str::<Value>(&text).unwrap()["method"] == "turn/completed" {
+                return id;
+            }
+        }
+    }
+
     #[test]
     fn a_real_codex_resumes_and_forks_a_conversation_without_its_history() {
         let Some(server) = RealServer::start("model = \"gpt-5\"\n") else {
             return;
         };
         let connect = || real_client(&server.socket);
-        // One turn of history, recorded without a model.
-        let mut socket = connect();
-        let started = rpc(&mut socket, 2, "thread/start", json!({"cwd":"/tmp"})).unwrap();
-        let id = started["thread"]["id"].as_str().unwrap().to_owned();
-        rpc(&mut socket, 3, "thread/name/set", json!({"threadId":id,"name":"history"})).unwrap();
-        rpc(&mut socket, 4, "thread/shellCommand", json!({"threadId":id,"command":"echo history"}))
-            .unwrap();
-        loop {
-            let Message::Text(text) = socket.read().unwrap() else { continue };
-            if serde_json::from_str::<Value>(&text).unwrap()["method"] == "turn/completed" {
-                break;
-            }
-        }
+        let id = one_turn(&mut connect());
         let read = rpc(&mut connect(), 2, "thread/read", json!({"threadId":id,"includeTurns":true}))
             .unwrap();
         assert_eq!(read["thread"]["turns"].as_array().map(Vec::len), Some(1));
@@ -774,6 +940,216 @@ mod tests {
             assert_eq!(opened["thread"]["turns"], json!([]), "{method}");
             let opened_id = opened["thread"]["id"].as_str().unwrap();
             assert_eq!(opened_id == id, matches!(operation, Operation::Resume { .. }), "{method}");
+        }
+    }
+
+    #[test]
+    fn a_real_codex_forks_a_conversation_on_its_own_model_and_effort() {
+        let config = "model = \"gpt-6.3-sol\"\nmodel_reasoning_effort = \"low\"\n";
+        let Some(mut server) = RealServer::start(config) else {
+            return;
+        };
+        let mut socket = real_client(&server.socket);
+        let empty = rpc(&mut socket, 2, "thread/start", json!({"cwd":"/tmp"})).unwrap();
+        let empty = empty["thread"]["id"].as_str().unwrap().to_owned();
+        rpc(&mut socket, 3, "thread/name/set", json!({"threadId":empty,"name":"empty"})).unwrap();
+        let shell_only = one_turn(&mut socket);
+        let id = one_turn(&mut socket);
+        // The user picks another pair and sends nothing after it.
+        let picked = json!({"threadId":id,"model":"gpt-6.3-astra","effort":"high"});
+        rpc(&mut socket, 10, "thread/settings/update", picked).unwrap();
+        let path = server.socket.clone();
+        let fork = |source: &str, auto: bool| {
+            let (mut control, _, version) = server_connection(&path).unwrap();
+            let operation = Operation::Fork { id: source.to_owned() };
+            let mut params = json!({"cwd":"/tmp","config":{"thread_unload_delay_secs":0}});
+            let expected = settle(&mut control, &operation, auto, &mut params, &version).unwrap();
+            let method = open(&operation, &mut params).unwrap();
+            let fork = rpc(&mut control, 2, method, params).unwrap();
+            assert_eq!(fork["thread"]["turns"], json!([]));
+            let id = fork["thread"]["id"].as_str().expect("the fork has an id");
+            assert!(!id.is_empty() && id != source, "{id:?}");
+            expected.check(&fork).unwrap();
+            (fork["model"].clone(), fork["reasoningEffort"].clone())
+        };
+        let picked = (json!("gpt-6.3-astra"), json!("high"));
+        for auto in [false, true] {
+            assert_eq!(fork(&id, auto), picked, "loaded, auto: {auto}");
+        }
+        drop(socket);
+        server.restart();
+        drop(real_client(&server.socket));
+        for auto in [false, true] {
+            assert_eq!(fork(&id, auto), picked, "on disk, auto: {auto}");
+        }
+        // Codex saves no pair before the first message.
+        for source in [&empty, &shell_only] {
+            assert_eq!(fork(source, false), (json!("gpt-6.3-sol"), json!("low")));
+        }
+    }
+
+    /// Connect a pane in `folder` to the server at `path`, as the host does for
+    /// `operation` with `choice`; the conversation its terminal resumes too.
+    fn connected(
+        path: &Path,
+        folder: &Path,
+        operation: Value,
+        choice: Option<&ModelChoice>,
+    ) -> Result<(Connected, String), String> {
+        let pane = PaneId(1);
+        let profile = tempfile::tempdir_in("/tmp").unwrap();
+        let mut spec = shared_pane(folder);
+        spec.model_choice = choice.cloned();
+        spec.secret = Some("made-up".into());
+        let bridge = json!({"pane":pane.to_string(), "token":"made-up"}).to_string();
+        spec.env = vec![("KEEPDECK_BRIDGE".into(), bridge)];
+        let config = json!({"socket":"/nowhere", "library":[], "auto":true,
+            "operation":operation, "role":null});
+        let connected = connect(Request {
+            spec: &mut spec,
+            config: &config.to_string(),
+            address: &format!("unix://{}", path.display()),
+            profile: profile.path(),
+            activation: Arc::new(Activation::new(pane, |_| None)),
+            status: Box::new(|_, _| {}),
+            table: Weak::new(),
+        })?;
+        let [.., resume, id] = &spec.args[..] else { panic!("{:?}", spec.args) };
+        assert_eq!(resume, "resume");
+        Ok((connected, id.clone()))
+    }
+
+    fn pair(id: &str, effort: Option<&str>) -> ModelChoice {
+        ModelChoice { id: id.into(), effort: effort.map(Into::into) }
+    }
+
+    /// A server for one connection at `path` that opens every conversation
+    /// with `opened` and refuses the method `refuses`. Answers what it was
+    /// asked, once the client is gone.
+    fn scripted(
+        path: &Path,
+        opened: Value,
+        refuses: &'static str,
+    ) -> std::thread::JoinHandle<Vec<(String, Value)>> {
+        let listener = std::os::unix::net::UnixListener::bind(path).unwrap();
+        std::thread::spawn(move || {
+            let mut socket = tungstenite::accept(listener.accept().unwrap().0).unwrap();
+            let mut asked = Vec::new();
+            while let Ok(message) = socket.read() {
+                let Message::Text(text) = message else { continue };
+                let request: Value = serde_json::from_str(&text).unwrap();
+                let method = request["method"].as_str().unwrap().to_owned();
+                let result = match method.as_str() {
+                    "initialize" => json!({"userAgent":"keepdeck/0.180.0 (test)"}),
+                    "thread/start" | "thread/resume" => opened.clone(),
+                    "thread/unsubscribe" => json!({"status":"notLoaded"}),
+                    "config/read" => json!({"config":{}}),
+                    _ => json!({}),
+                };
+                if !request["id"].is_null() {
+                    let kind = if method == refuses { "error" } else { "result" };
+                    let reply = json!({"id":request["id"], kind:result});
+                    socket.send(Message::text(reply.to_string())).unwrap();
+                }
+                asked.push((method, request["params"].clone()));
+            }
+            asked
+        })
+    }
+
+    #[tokio::test]
+    async fn a_start_asks_for_the_chosen_pair_and_answers_with_the_one_codex_names() {
+        let said = |model: Value, effort: Value| json!({"thread":{"id":"t-1"},"model":model,"reasoningEffort":effort});
+        let (high, plain) = (pair("m", Some("high")), pair("m", None));
+        for (choice, opened, saved, applied) in [
+            (None, said(json!("sol"), json!("low")), None, None),
+            (Some(&high), said(json!("m"), json!("high")), Some(json!({"threadId":"t-1","model":"m","effort":"high"})), Some(high.clone())),
+            // The effort of the configuration is saved, and not compared.
+            (Some(&plain), said(json!("m"), json!("low")), Some(json!({"threadId":"t-1","model":"m","effort":"low"})), Some(plain.clone())),
+            (Some(&plain), said(json!("m"), Value::Null), Some(json!({"threadId":"t-1","model":"m"})), Some(plain.clone())),
+            (Some(&high), said(json!("sol"), json!("low")), Some(json!({"threadId":"t-1","model":"sol","effort":"low"})), Some(pair("sol", Some("low")))),
+            (Some(&high), said(json!("m"), Value::Null), Some(json!({"threadId":"t-1","model":"m"})), Some(plain.clone())),
+            (Some(&high), said(Value::Null, Value::Null), None, None),
+        ] {
+            let folder = tempfile::tempdir_in("/tmp").unwrap();
+            let path = folder.path().join("s");
+            let server = scripted(&path, opened.clone(), "");
+            let (connection, id) = connected(&path, folder.path(), json!({"kind":"start"}), choice).unwrap();
+            assert_eq!(id, "t-1");
+            assert_eq!(connection.applied, applied, "{choice:?} {opened}");
+            drop(connection);
+            let asked = tokio::task::spawn_blocking(|| server.join().unwrap()).await.unwrap();
+            let methods: Vec<_> = asked.iter().map(|(method, _)| method.as_str()).collect();
+            let update = saved.is_some().then_some("thread/settings/update");
+            let expected: Vec<_> = ["initialize", "initialized", "thread/start", "thread/name/set"]
+                .into_iter().chain(update).chain(["config/read"]).collect();
+            assert_eq!(methods, expected, "{choice:?} {opened}");
+            let start = &asked[2].1;
+            assert_eq!(start.get("model"), choice.map(|choice| json!(choice.id)).as_ref());
+            let effort = choice.and_then(|choice| choice.effort.as_ref());
+            assert_eq!(start["config"].get("model_reasoning_effort"), effort.map(|effort| json!(effort)).as_ref());
+            if let Some(saved) = saved {
+                assert_eq!(asked[4].1, saved);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_pair_codex_misreports_or_does_not_save_starts_nothing() {
+        for (effort, refuses, why) in [
+            (json!(""), "", "Cannot read the model settings of the new conversation"),
+            (json!("high"), "thread/settings/update", "thread/settings/update refused"),
+        ] {
+            let folder = tempfile::tempdir_in("/tmp").unwrap();
+            let path = folder.path().join("s");
+            let _server = scripted(&path, json!({"thread":{"id":"t-1"},"model":"m","reasoningEffort":effort}), refuses);
+            let start = connected(&path, folder.path(), json!({"kind":"start"}), Some(&pair("m", Some("high"))));
+            assert_eq!(start.err().as_deref(), Some(why));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_resume_goes_on_with_its_own_pair_and_confirms_none() {
+        let folder = tempfile::tempdir_in("/tmp").unwrap();
+        let path = folder.path().join("s");
+        let server = scripted(&path, json!({"thread":{"id":"t-2"},"model":"m","reasoningEffort":"high"}), "");
+        let resume = json!({"kind":"resume","id":"t-2"});
+        let (connection, _) = connected(&path, folder.path(), resume, Some(&pair("m", Some("high")))).unwrap();
+        assert_eq!(connection.applied, None);
+        drop(connection);
+        let asked = tokio::task::spawn_blocking(|| server.join().unwrap()).await.unwrap();
+        assert!(asked.iter().all(|(method, params)| {
+            method != "thread/settings/update" && params.get("model").is_none()
+        }), "{asked:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_real_codex_starts_on_the_chosen_pair_and_keeps_it_over_a_restart() {
+        let config = "model = \"gpt-6.3-sol\"\nmodel_reasoning_effort = \"low\"\n";
+        let Some(mut server) = RealServer::start(config) else {
+            return;
+        };
+        drop(real_client(&server.socket));
+        let folder = tempfile::tempdir_in("/tmp").unwrap();
+        let start = |choice: Option<ModelChoice>| {
+            let (connection, id) =
+                connected(&server.socket, folder.path(), json!({"kind":"start"}), choice.as_ref()).unwrap();
+            assert_eq!(connection.applied, choice);
+            id
+        };
+        let started = [
+            (start(Some(pair("gpt-6.3-astra", Some("high")))), pair("gpt-6.3-astra", Some("high"))),
+            (start(Some(pair("gpt-6.3-astra", None))), pair("gpt-6.3-astra", Some("low"))),
+        ];
+        let plain = start(None);
+        let mut socket = real_client(&server.socket);
+        assert_eq!(source_pair(&mut socket, &plain), Ok(Some(pair("gpt-6.3-sol", Some("low")))));
+        drop(socket);
+        server.restart();
+        let mut socket = real_client(&server.socket);
+        for (n, (id, kept)) in started.into_iter().enumerate() {
+            let resumed = rpc(&mut socket, 20 + n as u64, "thread/resume", json!({"threadId":id})).unwrap();
+            assert_eq!(named_pair(&resumed), Ok(Some(kept)));
         }
     }
 

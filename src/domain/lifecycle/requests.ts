@@ -40,6 +40,7 @@ export function agentDraftFromRequest(agentType: string, request: AgentDialogRes
     agentType,
     name: request.name,
     yolo: request.yolo,
+    ...(request.modelChoice && { modelChoice: request.modelChoice }),
     ...(request.remoteEndpoint && { location: { kind: "remote", endpoint: request.remoteEndpoint } }),
   };
 }

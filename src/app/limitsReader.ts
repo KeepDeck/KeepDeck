@@ -4,6 +4,7 @@ import type { AccountReport } from "../ipc/generated/limits/AccountReport";
 import type { limitsAgentRuns, limitsPageHidden, limitsReadEnded, limitsSource } from "../ipc/limits";
 import { log } from "../ipc/log";
 import type { LimitsFeed } from "./limitsFeed";
+import { createReadLog } from "./readLog";
 import type { UsageLane, UsageLaneContext } from "./usageChannelSource";
 import { usageSourceTimestamp } from "./usageProvenance";
 
@@ -17,10 +18,6 @@ export interface LimitsReaderDoors {
   hidden: typeof limitsPageHidden;
   readEnded: typeof limitsReadEnded;
 }
-
-/** How an agent's last read went: it gave an account, it threw, or what it
- * gave is no account. */
-type Went = "read" | "failed" | "unreadable";
 
 /**
  * Reads an agent's limits when asked, once per ask, and tells what decides
@@ -37,7 +34,7 @@ export function createLimitsReaderLane(
   const told = new Map<string, LimitsSource>();
   /** The agents told to be running. */
   let running: ReadonlySet<string> = new Set();
-  const went = new Map<string, Went>();
+  const note = createReadLog("web:limits", "limits");
 
   const tell = (what: string, sent: Promise<void>): void => {
     void sent.catch((error: unknown) => log.warn("web:limits", `${what} was not told: ${errorMessage(error)}`));
@@ -69,15 +66,6 @@ export function createLimitsReaderLane(
   };
 
   const tellHidden = (): void => tell("whether the page is hidden", doors.hidden(document.hidden));
-
-  /** Say it once when an agent's reads stop working and once when they work
-   * again: they come every minute, and a line for each would bury the log. */
-  const note = (agent: string, now: Went, why: string): void => {
-    const before = went.get(agent) ?? "read";
-    went.set(agent, now);
-    if (now === before) return;
-    log.info("web:limits", now === "read" ? `${agent}'s limits are read again` : `${agent}'s limits cannot be read: ${why}`);
-  };
 
   const read = async (agent: string): Promise<AccountReport | null> => {
     const source = declarations.current().get(agent)?.limits;

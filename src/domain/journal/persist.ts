@@ -1,4 +1,5 @@
-import type { JournalEvent, SessionRecord, SessionRecordBase } from "./sessionLog";
+import { modelChoiceOf } from "../agents";
+import type { JournalEvent, Ran, SessionRecord, SessionRecordBase } from "./sessionLog";
 import { isJsonRecord } from "@keepdeck/plugin-api";
 
 /**
@@ -50,7 +51,7 @@ function readJournalEvent(value: unknown): JournalEvent | "foreign" | null {
   if (typeof e !== "string" || typeof v !== "number") return null;
   if (typeof wsId !== "string" || wsId === "") return null;
   const known = e === "bound" || e === "sealed" || e === "deleted" ||
-    e === "wsDeleted" || e === "record";
+    e === "wsDeleted" || e === "ran" || e === "record";
   if (!known || v !== 1) return "foreign";
   switch (e) {
     case "bound": {
@@ -81,11 +82,22 @@ function readJournalEvent(value: unknown): JournalEvent | "foreign" | null {
       if (typeof value.at !== "string") return null;
       return { e, v: 1, wsId, at: value.at };
     }
+    case "ran": {
+      const ran = readRan(value);
+      if (!ran || typeof value.sessionId !== "string") return null;
+      return { e, v: 1, wsId, sessionId: value.sessionId, ...ran };
+    }
     case "record": {
       const record = readSessionRecord(value.record);
       return record ? { e, v: 1, wsId, record } : null;
     }
   }
+}
+
+function readRan(value: unknown): Ran | null {
+  if (!isJsonRecord(value) || typeof value.at !== "string") return null;
+  const choice = modelChoiceOf(value.choice);
+  return choice && { choice, at: value.at };
 }
 
 function readRecordBase(value: unknown): SessionRecordBase | null {
@@ -100,11 +112,13 @@ function readRecordBase(value: unknown): SessionRecordBase | null {
   ) {
     return null;
   }
+  const ran = readRan(value.ran);
   return {
     agent,
     sessionId,
     cwd,
     boundAt,
+    ...(ran && { ran }),
     ...(typeof value.branch === "string" && { branch: value.branch }),
     ...(typeof value.team === "string" && value.team && { team: value.team }),
     ...(value.yolo === true && { yolo: true }),

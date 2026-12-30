@@ -7,6 +7,8 @@ import { readKimiLimits, type LimitsPorts } from "./limits";
 import { kimiPluginsDirectory } from "./home";
 import { KIMI_LIBRARY_ENV, kimiMcpEnv, kimiMcpWait } from "./mcp";
 import { createKimiModelTable } from "./models";
+import { kimiModelList, type ModelListPorts } from "./modelList";
+import { prepareSession, restorePair, type PreparePorts } from "./prepare";
 import { kimiSkillsArgs } from "./skills";
 import {
   launchPlans,
@@ -90,6 +92,9 @@ async function stageLaunch(
   }
 }
 
+/** What opens a session kimi has. */
+const openSession = (sessionId: string) => ["--session", sessionId];
+
 export function setupNotification(state: SetupState): {
   title: string;
   body: string;
@@ -118,7 +123,9 @@ export function setupNotification(state: SetupState): {
 /** What the plugin needs from the host — the parts of its context it uses. */
 export type KimiPorts = HistoryPorts &
   ForkPorts &
-  LimitsPorts & {
+  LimitsPorts &
+  ModelListPorts &
+  PreparePorts & {
     agents: PluginAgents;
     resources: PluginResources;
     settings: Pick<PluginSettings, "registerSection">;
@@ -159,17 +166,29 @@ export async function registerKimi(ctx: KimiPorts): Promise<void> {
     hooks: {
       ...launchPlans({
         stage: (input, output) => stageLaunch(ctx.services, input, output),
-        resume: (input) => ["--session", input.sessionId],
+        start: async ({ cwd, modelChoice }) => openSession(await prepareSession(ctx, cwd, modelChoice)),
+        resume: (input) => openSession(input.sessionId),
         // The clone is all a fork leaves in kimi's store besides its index
         // line, which kimi skips once the clone is gone: a rollback, before
         // the fork starts or after, takes the clone.
         fork: async (input) => {
           const fork = await kimiForkPlan(ctx, input);
-          return { args: ["--session", fork.sessionId], discard: { ifNeverStarted: [fork.clone] } };
+          if (fork.pair) {
+            const warn = (what: string) =>
+              ctx.log.warn(`kimi fork of ${input.sessionId} goes on with kimi's default: ${what}`);
+            try {
+              await restorePair(ctx, input.cwd, fork.sessionId, fork.pair, warn);
+            } catch (error) {
+              await ctx.services.fsWrite.remove(fork.clone).catch(() => {});
+              throw error;
+            }
+          }
+          return { args: openSession(fork.sessionId), discard: { ifNeverStarted: [fork.clone] } };
         },
       }),
       // A plan that threw still launches kimi: in YOLO, when it was asked.
       "bare.plan": yoloFloor(YOLO_SWITCH),
+      "models.list": kimiModelList(ctx),
     },
   });
 

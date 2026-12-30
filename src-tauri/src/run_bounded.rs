@@ -26,12 +26,19 @@
 //! - The child is a helper ([`keepdeck_proc`]): its kill reaches what it
 //!   started, and the app's exit stops it — the deadline lives on a thread
 //!   that dies with the app.
+//! - Input goes the same way, from a file with no name: a pipe would block
+//!   the app on a program that does not read, where a file waits for nobody
+//!   and ends by itself.
 //! - The read-back is through the descriptor already held — with no name
 //!   there is no path to re-open, and a path resolved twice can resolve to
 //!   two different things (the rule the inbox follows).
 
-use std::process::Command;
+use std::fs::File;
+use std::io::{self, Read as _, Seek as _, Write as _};
+use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
+
+use keepdeck_proc::Helper;
 
 /// What a bounded run came back with: whether the child exited 0 within the
 /// budget, and up to `max_bytes` of what it said on either stream. A caller
@@ -70,41 +77,123 @@ pub(crate) fn run_bounded(
     timeout: Duration,
     max_bytes: u64,
 ) -> Result<BoundedOutput, RunFailure> {
-    let refused = |e: std::io::Error| RunFailure::Refused(e.to_string());
     let mut sink = tempfile::tempfile().map_err(refused)?;
     // One description, shared: see the module comment on `reopen` vs
     // `try_clone`.
     let out = sink.try_clone().map_err(refused)?;
     let err = sink.try_clone().map_err(refused)?;
-    let mut child = keepdeck_proc::spawn(
-        command
-            .stdin(std::process::Stdio::null())
-            .stdout(out)
-            .stderr(err),
-    )
-    .map_err(refused)?;
-    // Out of time, or the wait itself failed — which says nothing about the
-    // child, so it may well still be running. One exit, so the kill cannot
-    // be right on one path and missing on the other: that is exactly how a
-    // process was left behind here.
-    let Some(status) = child.wait_until(Instant::now() + timeout) else {
-        child.kill_tree();
-        let _ = child.wait();
-        return Err(RunFailure::TimedOut);
-    };
-    use std::io::{Read as _, Seek as _};
+    let status = run(command.stdin(Stdio::null()).stdout(out).stderr(err), timeout, Helper::wait_until)?;
     // The child has EXITED by here, so a failure reading back what it said
     // is not a failure to run it — and reporting it as one would send a
     // reader looking for a start that happened. The exit status is the
     // answer either way; an unreadable sink costs the output, not the run.
-    let mut said = Vec::new();
-    let _ = sink
-        .rewind()
-        .and_then(|()| (&sink).take(max_bytes).read_to_end(&mut said));
+    let said = read_back(&mut sink, max_bytes).unwrap_or_default();
     Ok(BoundedOutput {
         success: status.success(),
         said,
     })
+}
+
+/// What a run read for its answer came back with.
+#[derive(Debug)]
+pub(crate) struct BoundedAnswer {
+    pub(crate) success: bool,
+    /// All it wrote to stdout, and nothing of its stderr.
+    pub(crate) stdout: Vec<u8>,
+}
+
+/// Why a run read for its answer has none.
+#[derive(Debug)]
+pub(crate) enum ReadFailure {
+    Run(RunFailure),
+    /// It printed more than may be read: a part of an answer is none.
+    TooMuch,
+    /// It ended, and what it printed could not be read back.
+    Unreadable,
+}
+
+/// Run `command` for what it prints: `input` is its whole stdin, or it has
+/// none, and its stdout comes back whole or not at all. Its stderr is
+/// dropped. Bounded as [`run_bounded`] is, and stopped as soon as it is seen
+/// to have printed more than `max_bytes`: one that prints without end would
+/// fill the disk until its time is over.
+pub(crate) fn read_bounded(
+    command: &mut Command,
+    input: Option<&[u8]>,
+    timeout: Duration,
+    max_bytes: u64,
+) -> Result<BoundedAnswer, ReadFailure> {
+    let unmade = |e| ReadFailure::Run(refused(e));
+    let stdin = input.map_or_else(|| Ok(Stdio::null()), |text| holding(text).map(Stdio::from));
+    let mut sink = tempfile::tempfile().map_err(unmade)?;
+    let out = sink.try_clone().map_err(unmade)?;
+    let command = command.stdin(stdin.map_err(unmade)?).stdout(out).stderr(Stdio::null());
+    let too_much = || sink.metadata().is_ok_and(|file| file.len() > max_bytes);
+    let status = run(command, timeout, |child, deadline| wait_unless(child, deadline, too_much))
+        .map_err(|failure| if too_much() { ReadFailure::TooMuch } else { ReadFailure::Run(failure) })?;
+    let stdout = read_back(&mut sink, max_bytes + 1).map_err(|_| ReadFailure::Unreadable)?;
+    if stdout.len() as u64 > max_bytes {
+        return Err(ReadFailure::TooMuch);
+    }
+    Ok(BoundedAnswer {
+        success: status.success(),
+        stdout,
+    })
+}
+
+/// A file with no name that holds `text`, to be read from its start.
+fn holding(text: &[u8]) -> io::Result<File> {
+    let mut file = tempfile::tempfile()?;
+    file.write_all(text)?;
+    file.rewind()?;
+    Ok(file)
+}
+
+fn read_back(sink: &mut File, max_bytes: u64) -> io::Result<Vec<u8>> {
+    let mut said = Vec::new();
+    sink.rewind()?;
+    sink.take(max_bytes).read_to_end(&mut said)?;
+    Ok(said)
+}
+
+fn refused(e: io::Error) -> RunFailure {
+    RunFailure::Refused(e.to_string())
+}
+
+/// How often a run is looked at while its output is held to a limit.
+const LOOK: Duration = Duration::from_millis(50);
+
+/// [`Helper::wait_until`], given up early once `stop` holds.
+fn wait_unless(child: &mut Helper, deadline: Instant, stop: impl Fn() -> bool) -> Option<ExitStatus> {
+    loop {
+        let look = deadline.min(Instant::now() + LOOK);
+        let ended = child.wait_until(look);
+        // Back without an exit before it was due: the wait itself failed.
+        let failed = Instant::now() < look;
+        if ended.is_some() || failed || look == deadline || stop() {
+            return ended;
+        }
+    }
+}
+
+/// Start `command`, its streams already given, and `wait` for its exit up to
+/// `timeout`. One it gave up on is killed.
+fn run(
+    command: &mut Command,
+    timeout: Duration,
+    wait: impl FnOnce(&mut Helper, Instant) -> Option<ExitStatus>,
+) -> Result<ExitStatus, RunFailure> {
+    let mut child = keepdeck_proc::spawn(command).map_err(refused)?;
+    // Out of time, or the wait itself failed — which says nothing about the
+    // child, so it may well still be running. One exit, so the kill cannot
+    // be right on one path and missing on the other: that is exactly how a
+    // process was left behind here.
+    let Some(status) = wait(&mut child, Instant::now() + timeout) else {
+        child.kill_tree();
+        let _ = child.wait();
+        return Err(RunFailure::TimedOut);
+    };
+    Ok(status)
 }
 
 #[cfg(test)]
@@ -190,6 +279,29 @@ mod tests {
         let output = run_bounded(&mut command, Duration::from_secs(5), 1024)
             .expect("output under the deadline");
         assert_eq!(output.said.len(), 1024);
+    }
+
+    /// Megabytes each way: a pipe would have blocked one side for good.
+    #[test]
+    fn a_program_gets_its_whole_input_and_its_stdout_comes_back_apart() {
+        let input = vec![b'x'; 1024 * 1024];
+        let read = |script: &str, input: Option<&[u8]>| {
+            read_bounded(&mut sh(script), input, Duration::from_secs(5), 1024 * 1024).expect("a timely sh answers")
+        };
+        let answer = read("echo noise >&2; cat; exit 3", Some(&input));
+        assert!(!answer.success);
+        assert!(answer.stdout == input, "{} bytes came back", answer.stdout.len());
+        assert_eq!(read("cat; echo end", None).stdout, b"end\n", "no input ends at once");
+    }
+
+    /// The loop prints slowly enough to do no harm where it is not stopped.
+    #[test]
+    fn a_program_that_prints_without_end_is_stopped_at_the_limit() {
+        let mut command = sh("while :; do echo more; done");
+        let since = Instant::now();
+        let answer = read_bounded(&mut command, None, Duration::from_secs(20), 1024);
+        assert!(matches!(answer, Err(ReadFailure::TooMuch)), "{answer:?}");
+        assert!(since.elapsed() < Duration::from_secs(5), "stopped after {:?}", since.elapsed());
     }
 
     #[test]

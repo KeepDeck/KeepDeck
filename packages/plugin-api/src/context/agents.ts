@@ -165,6 +165,125 @@ export interface AgentIconPath {
   fillRule?: "evenodd";
 }
 
+/** API 105. A model and, when it has levels, an effort. Ids are the CLI's own. */
+export interface ModelChoice {
+  id: string;
+  effort?: string;
+}
+
+/** API 105. One level a model can run at. */
+export interface ModelEffort {
+  id: string;
+  label: string;
+  /** What the level does, in the CLI's own words. */
+  description?: string;
+}
+
+/** API 105. One model the CLI offers. */
+export interface ModelRow {
+  id: string;
+  label: string;
+  /** Shown beside the label. */
+  version?: string;
+  /** What an alias stands for now, when the CLI says it. */
+  resolvedId?: string;
+  /** Empty: this model has no levels. */
+  efforts: readonly ModelEffort[];
+  /** The id of one of `efforts`. */
+  defaultEffort?: string;
+}
+
+/** API 105. What `models.list` answers. */
+export interface ModelCatalog {
+  models: readonly ModelRow[];
+  /** The id of the row the CLI starts on when nothing is chosen. */
+  defaultId?: string;
+}
+
+/** How much of a CLI's list is taken: far past any real one. */
+const MODELS_MAX = 1000;
+const EFFORTS_MAX = 32;
+const MODEL_TEXT_MAX = 256;
+
+/**
+ * API 105. A `models.list` answer rebuilt from its known fields, or null when
+ * it is malformed: the host's one rule for every plugin's list. A CLI may hand
+ * back whole records with keys in them, so nothing else is carried on.
+ */
+export function readModelCatalog(value: unknown): ModelCatalog | null {
+  if (!isJsonRecord(value)) return null;
+  const models = readRows(value.models, MODELS_MAX, readModelRow);
+  const { defaultId } = value;
+  if (!models || !isModelText(defaultId, models)) return null;
+  return { models, ...(defaultId !== undefined && { defaultId }) };
+}
+
+function readModelRow(row: Record<string, unknown>): ModelRow | null {
+  const { id, label, version, resolvedId, defaultEffort } = row;
+  const efforts = readRows(row.efforts, EFFORTS_MAX, readModelEffort);
+  if (!isModelName(id) || !isModelName(label) || !efforts) return null;
+  if (!isModelText(version) || !isModelText(resolvedId) || !isModelText(defaultEffort, efforts)) return null;
+  return {
+    id,
+    label,
+    ...(version !== undefined && { version }),
+    ...(resolvedId !== undefined && { resolvedId }),
+    efforts,
+    ...(defaultEffort !== undefined && { defaultEffort }),
+  };
+}
+
+/** A description that cannot be shown is left out: the level is as good
+ * without it. */
+function readModelEffort({ id, label, description }: Record<string, unknown>): ModelEffort | null {
+  if (!isModelName(id) || !isModelName(label)) return null;
+  return { id, label, ...(isModelName(description) && { description }) };
+}
+
+/** Every row read, or null when one is malformed or two share an id. */
+function readRows<T extends { id: string }>(
+  value: unknown,
+  max: number,
+  read: (row: Record<string, unknown>) => T | null,
+): T[] | null {
+  if (!Array.isArray(value) || value.length > max) return null;
+  const rows = new Map<string, T>();
+  for (const item of value) {
+    const row = isJsonRecord(item) ? read(item) : null;
+    if (!row || rows.has(row.id)) return null;
+    rows.set(row.id, row);
+  }
+  return [...rows.values()];
+}
+
+function isModelName(value: unknown): value is string {
+  return typeof value === "string" && value !== "" && value.length <= MODEL_TEXT_MAX;
+}
+
+/** An optional text; one that names a row must name one of `rows`. */
+function isModelText(value: unknown, rows?: readonly { id: string }[]): value is string | undefined {
+  if (value === undefined) return true;
+  if (typeof value !== "string" || value.length > MODEL_TEXT_MAX) return false;
+  return !rows || rows.some((row) => row.id === value);
+}
+
+/** API 105. Where the models are asked for: a CLI can offer others in another
+ * directory or release. */
+export interface ModelCatalogInput {
+  workspace: WorkspaceRef;
+  cwd: string;
+  /** As in {@link SpawnPlanInput.cliVersion}. */
+  cliVersion?: string;
+}
+
+/** API 105. A plan's word that it carries the choice.
+ * "process": the arguments or environment of this plan carry the choice.
+ * "native": the plugin's native adapter applies it and confirms it itself. */
+export interface ModelDelivery {
+  choice: ModelChoice;
+  via: "process" | "native";
+}
+
 export interface AgentHooks {
   /** For built-ins with service.connect, check local launch
    * requirements before any spawn, resume or fork hook can change a store.
@@ -234,6 +353,10 @@ export interface AgentHooks {
     input: SpawnPlanInput,
     output: SpawnArmOutput,
   ): void | Promise<void>;
+  /** API 105. The models this CLI offers. Rejects when the list cannot be
+   * read. An empty list is an answer, not an error. The reason of a rejection
+   * goes to the log, so it must not carry the CLI's output. */
+  "models.list"?(input: ModelCatalogInput): Promise<ModelCatalog>;
 }
 
 /** One thing a plugin wants in the pane's cwd. `path` is relative
@@ -284,6 +407,9 @@ export interface SpawnPlanInput {
    * the user's instructions only for this launch. Never write these to
    * a shared profile, service configuration or project file. */
   role?: string;
+  /** API 105. The model to start on. Present only on a new local
+   * conversation. Absent means the CLI's own settings. */
+  modelChoice?: ModelChoice;
   /** Present for a managed local launch only. The native adapter
    * can open the conversation before the client enters its PTY. */
   serviceOperation?: { kind: "start" } | { kind: "resume" | "fork"; id: string };
@@ -482,6 +608,10 @@ export function mcpHttpHeaders(
 export interface ResumePlanInput extends SpawnPlanInput {
   /** The recorded session to resume. */
   sessionId: string;
+  /** API 105. The model and the effort this conversation last ran on, as
+   * its normalizer said in `runsOn`. For a CLI that forgets part of it. Nobody
+   * asked for it now: the plan reports no `modelDelivery`. */
+  lastModel?: ModelChoice;
 }
 
 /** A cheap store enumeration entry — everything derivable WITHOUT opening
@@ -629,6 +759,9 @@ export interface ForkPlanInput extends SpawnPlanInput {
   preparation?: ForkPreparation;
   /** The source session being forked. */
   sessionId: string;
+  /** API 105. The model and the effort the source last ran on, as its
+   * normalizer said in `runsOn`. As for a resume, nobody asked for it now. */
+  lastModel?: ModelChoice;
   /** The directory the session was recorded in. It may no longer exist —
    * recipes operate on the agent's store, never on the original dir. */
   sourceCwd: string;
@@ -645,6 +778,9 @@ export interface ForkPlanInput extends SpawnPlanInput {
 export interface SharedClientPlan {
   /** Coverage of the final client, independent of the standalone plan. */
   roleCoverage?: SpawnPlanOutput["roleCoverage"];
+  /** API 105. Set only if this client really carries `modelChoice`,
+   * independent of the standalone plan. */
+  modelDelivery?: ModelDelivery;
   service: {
     key: string;
     command: string;
@@ -698,6 +834,9 @@ export interface SpawnPlanOutput {
    * or developer instructions for the process or its first conversation.
    * Leave absent when the host still needs to deliver the full role. */
   roleCoverage?: "process" | "conversation";
+  /** API 105. Set only if this plan really carries `modelChoice`. Only a
+   * shared client can leave it to a native adapter. */
+  modelDelivery?: ModelDelivery & { via: "process" };
   /** Program to run; `null` = the user's shell. */
   command: string | null;
   args: string[];

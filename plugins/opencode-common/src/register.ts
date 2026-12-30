@@ -19,6 +19,7 @@ import { opencodePresentations } from "./presentation";
 import { opencodeHistory, type HistoryPorts } from "./history";
 import { bareFloor, stageLaunch, type LaunchPorts } from "./launch";
 import { skillsConfigDirs, type LayoutPorts } from "./layout";
+import { listModels, prepareSession } from "./models";
 import { OPENCODE_MAIL_CHANNELS, opencodeRoleContext, renderOpencodeMail } from "./mail";
 import { OPENCODE_SESSION_ENV, sessionOpening, type OpeningPorts } from "./opening";
 import { attributeOpencodeEvent, normalizeOpencodeStatus } from "./status";
@@ -101,6 +102,16 @@ export function registerOpencode(
           if (!settled) await prepareLocal?.(input, output);
           return settled;
         },
+        // Neither client takes a model on its command line: its session is
+        // made on the chosen one first, on the server the terminal joins.
+        async start(input, staged) {
+          const { cwd, cliVersion, modelChoice } = input;
+          if (generationOf(cliVersion, client) === 1) {
+            throw new Error("OpenCode 1.x cannot start on a chosen model. Install OpenCode 2.6.4 or later, or start it on its own settings.");
+          }
+          const recipe = await service.prepare(input, staged);
+          return opening.open(await prepareSession({ ...ctx, service: recipe }, cwd, modelChoice), cliVersion);
+        },
         // Both ask the store first where the session lives, and refuse one
         // this pane's opencode would open as something else (opening.ts).
         // A fork copies the session INTO the pane's directory (fork.ts), or
@@ -108,13 +119,18 @@ export function registerOpencode(
         resume: (input) => opening.resume(input),
         async fork(input, output) {
           if (generationOf(input.cliVersion, client) === 1) return opening.fork(input);
-          const recipe = await service.prepareFork(input, output);
+          const recipe = await service.prepare(input, output, input.preparation?.handoff);
           const args = await opening.fork(input, recipe);
           output.env.push([OPENCODE_SESSION_ENV, args[1]]);
           return args;
         },
       }),
       "bare.plan": bareFloor(client),
+      // 1.x runs on no shared server, so it has none to ask.
+      "models.list": async (input) => {
+        if (generationOf(input.cliVersion, client) === 1) return { models: [] };
+        return listModels({ ...ctx, service: await service.forModels(input) }, input.cwd);
+      },
     },
   });
 }
