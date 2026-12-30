@@ -208,7 +208,14 @@ it("replays the text only for the same verified checkout after the dock reopens"
   session.update({ place: "hidden" });
   expect(graph.displayed()).toBeUndefined();
   expect(graph.getSnapshot()).toBeNull();
+  let resume!: () => void;
+  git.search.mockImplementationOnce((scope, version) => new Promise(resolve => {
+    resume = () => resolve(ok({ scope, version, rows: [hit], next: "next" }));
+  }));
   session.update(panel);
+  await vi.waitFor(() => expect(graph.history.getSnapshot().rows.length).toBe(1));
+  expect(graph.displayed()?.rows.length).toBe(0);
+  resume();
   await vi.waitFor(() => expect(graph.getSnapshot()?.next).toBe("next"));
   expect(graph.getInput().text).toBe("latest");
   expect(git.search).toHaveBeenLastCalledWith("repo", "b", { kind: "text", text: "latest" }, undefined);

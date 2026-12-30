@@ -28,7 +28,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
   let results: Results | null = null;
   // Only a completed page replaces the painted results. Never chain old
   // result objects or retain their cursors while typing the next query.
-  let shown: { rows: GraphRows; revision: number } | undefined;
+  let shown: { rows: GraphRows; revision?: number } | undefined;
   let revision = 0;
   let matches = createGraphWalk(false);
   let request: symbol | undefined;
@@ -134,7 +134,9 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
       ? JSON.stringify([targetOf(facts, teamId), access.checkoutId]) : undefined;
     if (!sameScope || !current) {
       input = resume && checkout === resume.checkout ? { ...initialInput, text: resume.text } : initialInput;
-      shown = undefined;
+      // On resume there is no verified page to paint behind this query.
+      // The unfiltered walk can finish first, even from its local preview.
+      shown = input.text ? { rows: noCommits } : undefined;
     }
     if (current) resume = undefined;
     const repeat = !input.composing && !input.invalid && historyQuery(input.text);

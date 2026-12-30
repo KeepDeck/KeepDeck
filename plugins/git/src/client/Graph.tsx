@@ -105,7 +105,7 @@ function Commits({ graph, onMenu }: { graph: GraphModel; onMenu: OpenMenu }) {
               );
             }}
           />
-        ) : !failure && (loading && !shown ? <p className="kdg-loading" role="status">Reading commits…</p>
+        ) : !failure && (loading && !shown?.revision ? <p className="kdg-loading" role="status">{results ? "Searching…" : "Reading commits…"}</p>
           : results?.next || (!results && walk.more) ? <Button size="sm" onClick={more}>Load more</Button>
           : <p className="kdg-clean" role="status">{results?.mode === "tip" ? "This reference does not point to a commit." : matches ? "No matches" : "No commits yet"}</p>)}
       </div>
