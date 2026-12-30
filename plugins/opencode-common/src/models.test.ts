@@ -38,10 +38,15 @@ const location = { directory: CWD };
 type Answer = (run: FakeRun, before: readonly FakeRun[]) => CommandRun | undefined;
 /** The server with DATA to offer; `other` answers in its place. A session is
  * made of whatever it is asked for, a model it does not have too. */
-const server = (other: Answer = () => undefined, hang?: (run: FakeRun) => boolean) => {
+const server = (
+  other: Answer = () => undefined,
+  hang?: (run: FakeRun) => boolean,
+  spawnAfter?: (run: FakeRun) => Promise<void> | undefined,
+) => {
   const fake = fakeOpencode({
     generation: 2,
     hang,
+    spawnAfter,
     answer: (run, before) => {
       const bent = other(run, before);
       if (bent) return bent;
@@ -110,6 +115,18 @@ describe("the models of a 2.x server", () => {
     const listed = listModels(ports, CWD);
     await vi.advanceTimersByTimeAsync(5_000);
     expect(await listed).toMatchObject({ models: [{ id: "stub/one" }, {}, {}] });
+  });
+
+  it("are given before the host stops waiting, though they came late and the default's command cannot be stopped", async () => {
+    const slow: Answer = ({ args }) => {
+      if (args[2] === LIST[2]) vi.setSystemTime(Date.now() + 38_000);
+      return undefined;
+    };
+    const isDefault = ({ args }: FakeRun) => args[2] === DEFAULT[2];
+    const { ports } = server(slow, isDefault, (run) => (isDefault(run) ? new Promise(() => {}) : undefined));
+    const listed = listModels(ports, CWD);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect((await listed).models).toHaveLength(3);
   });
 
   it.each([says({ data: DATA }, 1), says({ data: "sk-made-up" }), says({ data: ["sk-made-up"] }), { text: "sk-made-up", code: 0 }])(

@@ -14,9 +14,10 @@ import { sameDirectory } from "./forkRecipe";
 const EMPTY_RETRY_MS = 500;
 const EMPTY_RETRIES = 5;
 
-/** How long the default model is waited for: the list is there by then, and
- * one that comes too late is dropped by the host. */
-const DEFAULT_TIMEOUT_MS = 5_000;
+/** How long the default model is waited for once the list is there, and when
+ * the list goes without it: the host drops one that takes 45 s. */
+const DEFAULT_WAIT_MS = 5_000;
+const LIST_BUDGET_MS = 40_000;
 
 const UNREADABLE = "OpenCode gave no list of its models that can be read";
 const UNMADE = "OpenCode did not make a session on the chosen model";
@@ -85,13 +86,23 @@ function readModel({ providerID, id, name, variants, experimental }: Record<stri
   };
 }
 
+/** The id of the model OpenCode starts on in `cwd`; null when it does not say
+ * within `waitMs`. The end of a command stopped then is not waited for. */
+async function defaultIn(ports: ExecPorts, cwd: string, waitMs: number): Promise<string | null> {
+  if (waitMs <= 0) return null;
+  const said = request(ports, cwd, ["GET", located("/api/model/default", cwd)], waitMs).catch(() => null);
+  const late = new Promise<null>((resolve) => setTimeout(resolve, waitMs, null));
+  const usual = (await Promise.race([said, late]))?.data;
+  return isJsonRecord(usual) && isName(usual.providerID) && isName(usual.id) ? rowId(usual.providerID, usual.id) : null;
+}
+
 /** The models offered in `cwd`, on the server `ports` name. */
 export async function listModels(ports: ExecPorts, cwd: string): Promise<ModelCatalog> {
+  const asked = Date.now();
   const models = (await offeredIn(ports, cwd)).map(({ row }) => row);
   if (models.length === 0) return { models };
   // The list is good without it.
-  const usual = (await request(ports, cwd, ["GET", located("/api/model/default", cwd)], DEFAULT_TIMEOUT_MS).catch(() => null))?.data;
-  const defaultId = isJsonRecord(usual) && isName(usual.providerID) && isName(usual.id) ? rowId(usual.providerID, usual.id) : null;
+  const defaultId = await defaultIn(ports, cwd, Math.min(DEFAULT_WAIT_MS, asked + LIST_BUDGET_MS - Date.now()));
   return { models, ...(defaultId !== null && models.some(({ id }) => id === defaultId) && { defaultId }) };
 }
 
