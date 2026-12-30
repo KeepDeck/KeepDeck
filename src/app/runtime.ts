@@ -154,8 +154,10 @@ import { createRole, getRoleCatalog } from "./roleCatalogManager";
 import { getSettings, initSettings, subscribeSettings } from "./settingsManager";
 import { createSpawnContextSource } from "./spawnContextSource";
 import { limitsAnnounced, limitsClaim, limitsPaneAnew, limitsSubscribe } from "../ipc/limits";
+import { modelCatalogAsk, modelCatalogReadEnded, modelCatalogSource, modelCatalogSubscribe } from "../ipc/modelCatalog";
 import { createLimitsFeed } from "./limitsFeed";
 import { createLimitsIntake } from "./limitsIntake";
+import { createModelCatalogs } from "./modelCatalogs";
 import { createNoticeCarrier } from "./noticeCarrier";
 import { createPaneUsage } from "./paneUsage";
 import { createUsageChannel } from "./usageChannel";
@@ -481,6 +483,15 @@ export function createAppRuntime(
   // panes' sessions say of them on its way there.
   const limits = createLimitsFeed(limitsSubscribe);
   const limitsIntake = createLimitsIntake({ claim: limitsClaim, anew: limitsPaneAnew });
+  // The models each agent offers: the page's one door to the lists.
+  const modelCatalogs = createModelCatalogs(plugins.pluginRegistries.agents, {
+    subscribe: modelCatalogSubscribe,
+    source: modelCatalogSource,
+    readEnded: modelCatalogReadEnded,
+    ask: modelCatalogAsk,
+    cliVersion: plugins.agentCliVersion,
+    knownVersion: plugins.agentBinVersion,
+  });
   const figures = { ask: usageAsk, ledger: usageLedger };
   const usageFeed = createUsageFeed<StatsTab>(figures);
   const streakFeed = createUsageFeed<"streak">(figures);
@@ -867,6 +878,7 @@ export function createAppRuntime(
     statusTracker,
     sessionIndex,
     limits,
+    modelCatalogs,
     usageFeed,
     streakFeed,
     usageRepair,
@@ -972,6 +984,7 @@ export function createAppRuntime(
         uptimeSeconds: () => performance.now() / 1000,
         info: (message) => log.info("web:ipc", message),
       });
+      void modelCatalogs.start();
       usageRepair.start();
       usageReadings.start();
       bannerClicks ??= listenBannerClicks(notificationCenter, application);
@@ -998,6 +1011,7 @@ export function createAppRuntime(
       noticeCarrier?.dispose();
       ipcHealth?.dispose();
       usageChannel?.dispose();
+      modelCatalogs.dispose();
       usageRepair.dispose();
       usageReadings.dispose();
       statusChannel?.dispose();
