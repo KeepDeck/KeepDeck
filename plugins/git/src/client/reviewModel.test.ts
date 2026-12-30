@@ -75,7 +75,7 @@ it("keeps the published review in the picker when its first thread read fails", 
   model.pick("after", 0, false);
   model.body("Continue this review");
   await model.save();
-  expect(review.mock.calls.at(-1)?.[2]).toMatchObject({ kind: "create", review: current });
+  expect(review.mock.calls[review.mock.calls.length - 1]?.[2]).toMatchObject({ kind: "create", review: current });
 });
 
 it("clears a private selection that disappears before the catalog fails", async () => {
@@ -93,7 +93,7 @@ it("clears a private selection that disappears before the catalog fails", async 
   model.pick("after", 0, false);
   model.body("Start a new review");
   await model.save();
-  expect(review.mock.calls.at(-1)?.[2]).toMatchObject({ kind: "create", review: undefined });
+  expect(review.mock.calls[review.mock.calls.length - 1]?.[2]).toMatchObject({ kind: "create", review: undefined });
 });
 
 it("retires the old draft cursors immediately after saving, even if the newest page is unavailable", async () => {
@@ -233,10 +233,10 @@ it("drops a removed Notify recipient on refresh without selecting its replacemen
   model.toggleRecipient("seat");
   model.toggleDraft("draft");
   await model.publish();
-  expect(review.mock.calls.at(-1)?.[2]).toMatchObject({ kind: "publish", recipients: [] });
+  expect(review.mock.calls[review.mock.calls.length - 1]?.[2]).toMatchObject({ kind: "publish", recipients: [] });
   model.toggleRecipient("replacement");
   await model.publish();
-  expect(review.mock.calls.at(-1)?.[2]).toMatchObject({
+  expect(review.mock.calls[review.mock.calls.length - 1]?.[2]).toMatchObject({
     kind: "publish", recipients: [{ kind: "agent", assignmentUuid: "replacement" }],
   });
 });
@@ -259,11 +259,11 @@ it("keeps an earlier selection in the picker and refreshes the exact round a new
   await model.refresh();
   const state = model.getSnapshot();
   expect(state.catalog.filter(item => item.current.reviewUid === state.current?.reviewUid)).toEqual([summary]);
-  expect(review.mock.calls.at(-1)?.[2]).toMatchObject({ kind: "review", reviewUid: current.reviewUid });
+  expect(review.mock.calls[review.mock.calls.length - 1]?.[2]).toMatchObject({ kind: "review", reviewUid: current.reviewUid });
   model.pick("after", 0, false);
   model.body("Text");
   await model.save();
-  expect(review.mock.calls.at(-1)?.[2]).toMatchObject({ kind: "create", review: current });
+  expect(review.mock.calls[review.mock.calls.length - 1]?.[2]).toMatchObject({ kind: "create", review: current });
 });
 
 it("bounds unsent text without evicting earlier input or reusing its review or coordinates", () => {

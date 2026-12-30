@@ -223,7 +223,7 @@ it("requires a fresh preview for a replaced staged blob with the same MM status"
   expect(host.textContent).toContain("Open Preview");
   expect(button("Commit").disabled).toBe(true);
   await click("Preview");
-  expect(pairs.at(-1)?.version).toBe("replacement");
+  expect(pairs[pairs.length - 1]?.version).toBe("replacement");
   expect(commit).not.toHaveBeenCalled();
   const event = await click("Commit");
   expect(commit).toHaveBeenCalledExactlyOnceWith("scope", "replacement", "Keep my message", event);
@@ -397,7 +397,7 @@ it("keeps a past reply and its round visible with the delivery report after Refr
   expect(report).toContain("Reply · Round 1 · Retry after a timeout");
   expect(report).toContain("Delivered");
   expect(report).not.toContain("-id");
-  expect(review.mock.calls.at(-1)?.[2]).toEqual({ kind: "deliveries", publicationId: "receipt-id" });
+  expect(review.mock.calls[review.mock.calls.length - 1]?.[2]).toEqual({ kind: "deliveries", publicationId: "receipt-id" });
 });
 
 it("revokes a public assignment from an older catalog page with no changes or diff", async () => {
@@ -543,12 +543,12 @@ it("shares the assignment epoch between review access and an open comparison", a
   const accessPanel = present(host.querySelector(".kdg-review-access"), "access panel");
   const revoke = present([...accessPanel.querySelectorAll("button")].find(b => b.textContent === "Revoke"), "catalog revoke");
   await act(async () => revoke.click());
-  expect(access.mock.calls.at(-1)?.[1]).toEqual({ kind: "assign", current, assignmentUuid: null, expectedEpoch: "first" });
+  expect(access.mock.calls[access.mock.calls.length - 1]?.[1]).toEqual({ kind: "assign", current, assignmentUuid: null, expectedEpoch: "first" });
   await click("Close review access");
   expect(host.querySelector(".kdg-review-row strong + span")).toBeNull();
   await choose("Choose implementer", "seat");
   await click("Assign");
-  expect(review.mock.calls.at(-1)?.[2]).toEqual({ kind: "assign", current, assignmentUuid: "seat", expectedEpoch: "second" });
+  expect(review.mock.calls[review.mock.calls.length - 1]?.[2]).toEqual({ kind: "assign", current, assignmentUuid: "seat", expectedEpoch: "second" });
 });
 
 it("distinguishes equally named implementers across assignment, title change, reassignment and revocation", async () => {
