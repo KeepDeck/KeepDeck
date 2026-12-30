@@ -50,103 +50,137 @@ pub fn read(repo: &Path) -> Result<Vec<Reference>, GitError> {
 /// immutable object lookup by OID, never names or results across refreshes.
 pub(crate) struct Reader<'a> {
     repo: &'a Path,
-    commits: OnceCell<HashMap<String, String>>,
+    tags: OnceCell<Tags>,
 }
 
 impl<'a> Reader<'a> {
     pub(crate) fn new(repo: &'a Path) -> Self {
         Self {
             repo,
-            commits: OnceCell::new(),
+            tags: OnceCell::new(),
         }
     }
 
     pub(crate) fn read(&self) -> Result<Vec<Reference>, GitError> {
-        let list = |date: &str| {
-            records(
-                self.repo,
-                &[
-                    "for-each-ref",
-                    "--sort=refname",
-                    &format!(
-                        "--format=%(refname)%00%(objectname)%00%(symref)%00%(upstream)%00{date}"
-                    ),
-                    "refs/heads/",
-                    "refs/remotes/",
-                    "refs/tags/",
-                ],
-            )
-        };
-        // A missing direct object can abort the entire listing when Git
-        // reads creator dates. Retry without reading objects, never use a prefix.
-        let raw = match list("%(creatordate:unix)") {
-            Err(GitError::Command {
-                status: Some(128), ..
-            }) => list("")?,
-            result => result?,
-        };
+        let raw = records(
+            self.repo,
+            &[
+                "for-each-ref",
+                "--sort=refname",
+                "--format=%(refname)%00%(objectname)%00%(symref)%00%(upstream)",
+                "refs/heads/",
+                "refs/remotes/",
+                "refs/tags/",
+            ],
+        )?;
         let mut refs = parse(&raw)?;
-        let commits = self.commits.get_or_init(|| {
-            let tags = refs
-                .iter()
-                .filter(|r| r.commit.is_none())
-                .map(|r| r.oid.as_str());
-            peel(self.repo, tags, None).unwrap_or_default()
+        let tags = self.tags.get_or_init(|| {
+            let names = refs.iter().filter(|r| r.commit.is_none());
+            let mut tags =
+                lookup(self.repo, names.clone().map(|r| r.oid.as_str()), None).unwrap_or_default();
+            if let Some(dates) = dates(self.repo, names, &tags.missing) {
+                tags.dates = dates;
+            }
+            tags
         });
         for r in &mut refs {
             if r.commit.is_none() {
-                r.commit = commits.get(&r.oid).cloned();
+                r.commit = tags.commits.get(&r.oid).cloned();
+                r.tag_date = tags.dates.get(&r.oid).copied();
             }
         }
         Ok(refs)
     }
 }
 
-// Keep direct references even when peeling fails.
+#[derive(Default)]
+struct Tags {
+    commits: HashMap<String, String>,
+    dates: HashMap<String, i64>,
+    missing: HashSet<String>,
+}
+
+// Creator dates require reading objects. Keep that work off branches and
+// out of the second observation. Join by direct OID even if a ref moved.
+fn dates<'a>(
+    repo: &Path,
+    mut tags: impl Iterator<Item = &'a Reference>,
+    missing: &HashSet<String>,
+) -> Option<HashMap<String, i64>> {
+    let format = "--format=%(objectname) %(creatordate:unix)";
+    let raw = if missing.is_empty() {
+        tags.next()?;
+        records(repo, &["for-each-ref", format, "refs/tags/"]).ok()?
+    } else {
+        // Git aborts on a missing object. Feed only known names, as literal
+        // full ref names cannot contain Git's wildcard characters.
+        batch(
+            repo,
+            &["for-each-ref", format, "--stdin"],
+            MAX_BYTES,
+            None,
+            |writer| {
+                for tag in tags.filter(|r| !missing.contains(&r.oid)) {
+                    writer.write_all(&tag.name)?;
+                    writer.write_all(b"\n")?;
+                }
+                Ok(())
+            },
+        )?
+    };
+    Some(
+        std::str::from_utf8(&raw)
+            .ok()?
+            .lines()
+            .filter_map(|line| {
+                let (oid, stamp) = line.split_once(' ')?;
+                Some((oid.to_owned(), stamp.parse().ok()?))
+            })
+            .collect(),
+    )
+}
+
+// Asking for objecttype in for-each-ref can fail the entire listing on
+// a missing object. Keep direct references even when peeling fails.
 pub(crate) fn peel<'a>(
     repo: &Path,
     oids: impl Iterator<Item = &'a str>,
     cancelled: Option<&AtomicBool>,
 ) -> Option<HashMap<String, String>> {
+    lookup(repo, oids, cancelled).map(|tags| tags.commits)
+}
+
+fn lookup<'a>(
+    repo: &Path,
+    oids: impl Iterator<Item = &'a str>,
+    cancelled: Option<&AtomicBool>,
+) -> Option<Tags> {
     let mut seen = HashSet::new();
     let unique: Vec<_> = oids.filter(|oid| seen.insert(*oid)).collect();
     if unique.is_empty() {
-        return Some(HashMap::new());
+        return Some(Tags::default());
     }
     // Both requests and replies use full hex OIDs, never revision or ref names.
-    let mut input = tempfile::tempfile().ok()?;
-    {
-        let mut writer = BufWriter::new(&mut input);
-        for oid in &unique {
-            writeln!(writer, "{oid}^{{}}").ok()?;
-        }
-        writer.flush().ok()?;
-    }
-    input.rewind().ok()?;
-    let (git, shown) = guard::command(
+    let raw = batch(
         repo,
         &[
             "cat-file",
             "--buffer",
             "--batch-check=%(objectname) %(objecttype)",
         ],
-    );
-    let output = cmd::run_interruptible(
-        git,
-        input.into(),
-        shown,
-        Some(MAX_BYTES.min(unique.len() * 80)),
-        Some(cmd::GIT_TIMEOUT),
+        MAX_BYTES.min(unique.len() * 80),
         cancelled,
-    )
-    .ok()?;
-    if output.truncated {
-        return None;
-    }
-    let mut rows = std::str::from_utf8(output.bytes.strip_suffix(b"\n")?)
+        |writer| {
+            for oid in &unique {
+                writeln!(writer, "{oid}^{{}}")?;
+            }
+            Ok(())
+        },
+    )?;
+    let mut rows = std::str::from_utf8(raw.strip_suffix(b"\n")?)
         .ok()?
         .split('\n');
-    let mut commits = HashMap::new();
+    let mut tags = Tags::default();
     for oid in unique {
         let row = rows.next()?;
         if let Some(target) = row.strip_suffix(" commit") {
@@ -154,11 +188,44 @@ pub(crate) fn peel<'a>(
                 && is_commit_sha(target)
                 && !target.bytes().all(|b| b == b'0')
             {
-                commits.insert(oid.to_owned(), target.to_owned());
+                tags.commits.insert(oid.to_owned(), target.to_owned());
             }
+        } else if row.ends_with(" missing") {
+            tags.missing.insert(oid.to_owned());
         }
     }
-    rows.next().is_none().then_some(commits)
+    rows.next().is_none().then_some(tags)
+}
+
+fn batch(
+    repo: &Path,
+    args: &[&str],
+    limit: usize,
+    cancelled: Option<&AtomicBool>,
+    write: impl FnOnce(&mut dyn Write) -> std::io::Result<()>,
+) -> Option<Vec<u8>> {
+    let mut input = tempfile::tempfile().ok()?;
+    {
+        let mut writer = BufWriter::new(&mut input);
+        write(&mut writer).ok()?;
+        writer.flush().ok()?;
+    }
+    // Empty stdin would select all refs in for-each-ref.
+    if input.stream_position().ok()? == 0 {
+        return None;
+    }
+    input.rewind().ok()?;
+    let (git, shown) = guard::command(repo, args);
+    let output = cmd::run_interruptible(
+        git,
+        input.into(),
+        shown,
+        Some(limit),
+        Some(cmd::GIT_TIMEOUT),
+        cancelled,
+    )
+    .ok()?;
+    (!output.truncated).then_some(output.bytes)
 }
 
 /// The picker sends these strings back as revisions, just like a typed
@@ -214,20 +281,14 @@ fn parse(raw: &[u8]) -> Result<Vec<Reference>, GitError> {
                 .ok_or_else(invalid)?;
             let symbolic = fields.next().ok_or_else(invalid)?;
             let upstream = fields.next().ok_or_else(invalid)?;
-            let date = fields.next().ok_or_else(invalid)?;
-            let tag = name.starts_with(b"refs/tags/");
             if fields.next().is_some() {
                 return Err(invalid());
             }
             Ok(Reference {
                 name: name.to_vec(),
                 oid: oid.to_owned(),
-                commit: (!tag).then(|| oid.to_owned()),
-                tag_date: if tag {
-                    std::str::from_utf8(date).ok().and_then(|s| s.parse().ok())
-                } else {
-                    None
-                },
+                commit: (!name.starts_with(b"refs/tags/")).then(|| oid.to_owned()),
+                tag_date: None,
                 symbolic: optional(symbolic),
                 upstream: optional(upstream),
             })
@@ -247,7 +308,7 @@ mod tests {
             raw.push(byte);
             raw.push(0);
             raw.extend([b'1'; 64]);
-            raw.extend(b"\0\0\0\n");
+            raw.extend(b"\0\0\n");
         }
         let refs = parse(&raw).unwrap();
         assert_ne!(refs[0].name, refs[1].name);

@@ -386,6 +386,9 @@ fn tags_keep_direct_targets_but_only_local_commits_decorate_history() {
         assert!(find(name).commit.is_none());
     }
     assert_eq!(find("refs/tags/direct").oid, other);
+    assert_eq!(find("refs/tags/direct").tag_date, None);
+    assert!(find("refs/tags/light").tag_date.is_some());
+    assert!(find("refs/tags/tree").tag_date.is_some());
     let local = support::git(
         dir,
         &[
@@ -407,7 +410,7 @@ fn tags_keep_direct_targets_but_only_local_commits_decorate_history() {
 
 #[cfg(unix)]
 #[test]
-fn thousands_of_tag_targets_share_one_batch_across_both_snapshot_passes() {
+fn thousands_of_tag_targets_share_one_peel_and_one_date_read_across_both_passes() {
     use keepdeck_git::{checkout::Checkout, snapshot, spawns};
     use std::fmt::Write;
     let tmp = tempfile::tempdir().unwrap();
@@ -438,8 +441,9 @@ fn thousands_of_tag_targets_share_one_batch_across_both_snapshot_passes() {
     fs::write(dir.join(".git/packed-refs"), packed).unwrap();
     let start = spawns();
     let tagged = snapshot::read(&checkout, true).unwrap();
-    assert_eq!(spawns() - start, baseline + 1);
+    assert_eq!(spawns() - start, baseline + 2);
     let refs = tagged.refs.unwrap();
     assert_eq!(refs.len(), 10_241);
+    assert_eq!(refs[1].tag_date, Some(1_700_002_047));
     assert!(refs.iter().all(|r| r.commit.as_ref() == Some(&r.oid)));
 }
