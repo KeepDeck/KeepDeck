@@ -213,7 +213,7 @@ export function firstVisible(panel: HTMLElement, side: Side, source: SourceFile,
 export function vertical(panel: HTMLElement, side: Side, source: SourceFile, caret: Caret, steps: number, last: number): Caret | null {
   let target = caret.pending;
   if (!target || "steps" in target) {
-    const distance = steps + (target?.steps ?? 0);
+    const distance = target?.steps ?? steps;
     const line = Math.min(last, rowFor(source, caret.focus));
     const cell = codeCell(panel, side, line);
     // Scrolling can retire the origin independently of the selection. Keep

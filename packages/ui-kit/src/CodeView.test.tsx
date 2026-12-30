@@ -215,6 +215,25 @@ describe("CodeView", () => {
     }
   });
 
+  it("anchors Shift+Down at the result of a pending Down after the origin remounts", async () => {
+    await show("abcdefghijkl\n" + "next\n".repeat(500), true);
+    const rects = glyphRects((_, col) => new DOMRect(col % 4 * 10, Math.floor(col / 4) * 20, 10, 20));
+    try {
+      key("ArrowRight");
+      scroll(6000);
+      expect(panel.querySelector('[data-line="0"]')).toBeNull();
+      key("ArrowDown");
+      expect(panel.querySelector('[data-line="0"]')).toBeNull();
+      key("ArrowDown", { shiftKey: true });
+      scroll(panel.scrollTop);
+      expect(copy()).toBe("fghi");
+      key("ArrowUp", { shiftKey: true });
+      expect(copy()).toBe("");
+    } finally {
+      rects.mockRestore();
+    }
+  });
+
   it("measures a retired long origin before taking a visual page step", async () => {
     const line = "abcd".repeat(4096);
     await show(line + "\n" + "next\n".repeat(500), true);

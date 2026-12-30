@@ -6,7 +6,10 @@ import { LINE_HEIGHT } from "./useCodeLayout";
 import { codeCell, firstVisible, hitCaret, paintCaret, vertical, type Caret } from "./visualCaret";
 
 type Side = SourceSelection["side"];
-type ViewSelection = SourceSelection & Caret & { extend?: boolean };
+type ViewSelection = SourceSelection & Caret & {
+  extend?: boolean;
+  queued?: { steps: number; extend: boolean }[];
+};
 interface Options {
   scrollRef: RefObject<HTMLElement | null>;
   controlsRef?: RefObject<HTMLElement | null>;
@@ -73,9 +76,23 @@ export function useCodeSelection({ scrollRef, controlsRef, after, before, reveal
     const cell = codeCell(panel, side, line);
     if (!cell) return;
     if (selection.pending) {
-      const next = vertical(panel, side, source, selection, 0, last);
+      let next = vertical(panel, side, source, selection, 0, last);
       if (next) {
-        move({ source, side, ...next, extend: selection.extend, anchor: selection.extend ? selection.anchor : next.focus });
+        // Resolve each unshifted move before using its result as an anchor.
+        // Another virtual window may be needed partway through the queue.
+        let extend = selection.extend;
+        let anchor = extend ? selection.anchor : next.focus;
+        const queued = selection.queued ?? [];
+        let index = 0;
+        while (!next.pending && index < queued.length) {
+          const step = queued[index++];
+          const moved = vertical(panel, side, source, next, step.steps, last);
+          if (!moved) break;
+          next = moved;
+          extend = step.extend;
+          if (!extend) anchor = next.focus;
+        }
+        move({ source, side, ...next, extend, anchor, queued: queued.slice(index) });
         return;
       }
     }
@@ -188,6 +205,14 @@ export function useCodeSelection({ scrollRef, controlsRef, after, before, reveal
         const page = Math.max(1, Math.floor(panel.clientHeight / LINE_HEIGHT) - 1);
         const steps = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1
           : event.key === "PageUp" ? -page : event.key === "PageDown" ? page : 0;
+        if (steps && !command && selection?.pending) {
+          event.preventDefault();
+          const step = { steps, extend: event.shiftKey };
+          setRange(current => current?.pending
+            ? { ...current, queued: [...(current.queued ?? []), step] }
+            : current);
+          return;
+        }
         const next = steps && !command
           ? vertical(panel, revision, file, selection ?? { focus: at }, steps, lastLine(file)) : null;
         let focus = next?.focus ?? moveCaret(file, at, event.key, page, command);
