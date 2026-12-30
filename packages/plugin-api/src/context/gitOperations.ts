@@ -841,7 +841,7 @@ export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" |
   | "worktreePathUnresolved" | "worktreeArchived"
   | "remoteInvalid" | "remoteUrl" | "remoteExists" | "remoteUnsupported" | "remotePruneHead"
   | "remoteAlreadyCurrent" | "remoteMissing" | "remoteMismatch" | "pushHooks" | "pushSigning" | "pushRejected" | "pushNeedsFetch"
-  | "remoteCredentials" | "remoteCancelled" | "remoteTooLarge" | "remoteTimeout" | "remoteFailed"
+  | "remoteCredentials" | "remoteCancelled" | "remoteTooLarge" | "remoteTimeout" | "remoteFailed" | "pullDiverged"
   | "cloneEntryLimit" | "clonePathLimit" | "cloneListingLimit"
   | "tagInvalid" | "tagMessage" | "tagExists" | "tagUnsupported" | "tagIdentity" | "tagSigning"
   | "branchInvalid" | "branchExists" | "branchActive" | "branchUnmerged" | "branchOccupied" | "branchReserved"

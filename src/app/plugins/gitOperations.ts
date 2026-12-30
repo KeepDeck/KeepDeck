@@ -201,6 +201,7 @@ function failure(error: unknown): { ok: false; error: GitFailure } {
     case "pushSigning":
     case "pushNeedsFetch":
     case "pushRejected":
+    case "pullDiverged":
     case "remoteCredentials":
     case "remoteCancelled":
     case "remoteTooLarge":
