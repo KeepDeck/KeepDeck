@@ -111,7 +111,7 @@ fn applied(result: Outcome) -> Event {
 }
 
 #[test]
-fn one_click_never_replaces_review_or_reuses_a_contact() {
+fn one_click_never_replaces_a_pending_review_or_reuses_a_contact() {
     let mut state = selected();
     let review = Event::Preview {
         ask: 3,
@@ -152,6 +152,127 @@ fn one_click_never_replaces_review_or_reuses_a_contact() {
     );
     assert!(matches!(step(&mut state,inspected("a",false)).as_slice(),
         [Effect::StopPlan,Effect::Answer(2,Ok(Observed::Synced(r)))] if r.outcome==Outcome::Empty && r.updated==0 && r.fetched==["a"]));
+}
+
+fn confirmed(token: &str) -> Event {
+    Event::StartPlan {
+        ask: 5,
+        key: "1".into(),
+        owner: "owner".into(),
+        roots: roots(1),
+        request: wire::GitStartRequest {
+            id: "review".into(),
+            token: token.into(),
+        },
+    }
+}
+
+#[test]
+fn closing_branch_preview_allows_sync_but_only_a_valid_click_retires_the_grant() {
+    let mut state = selected();
+    let branch = wire::GitBranchPlan {
+        scope: "1".into(),
+        version: "v".into(),
+        token: "switch".into(),
+        action: wire::GitBranchAction::Switch,
+        head: Some("a".repeat(40)),
+        target: "b".repeat(40),
+        reference: Some("refs/heads/topic".into()),
+        branch: Some("main".into()),
+        evidence: "local".into(),
+    };
+    let preview = Event::Preview {
+        ask: 3,
+        owner: "owner".into(),
+        key: "1".into(),
+        roots: roots(1),
+        request: Preview::Branch(wire::GitBranchRequest {
+            version: branch.version.clone(),
+            action: branch.action.clone(),
+            target: branch.target.clone(),
+            reference: branch.reference.clone(),
+            attempt: 1,
+        }),
+    };
+    step(&mut state, preview);
+    step(
+        &mut state,
+        Event::ReadFinished {
+            ask: 3,
+            key: "1".into(),
+            roots: roots(1),
+            result: Ok(Observed::Approved(Approval::Branch(Arc::new(branch)))),
+        },
+    );
+    // Cancel closes the form locally. The domain only sees a catalog refresh.
+    let offers = state
+        .selected
+        .as_ref()
+        .unwrap()
+        .sync
+        .offers
+        .clone()
+        .unwrap();
+    let catalog = Event::Catalog {
+        ask: 4,
+        key: "1".into(),
+        owner: "owner".into(),
+        roots: roots(1),
+        catalog: Catalog::Sync {
+            version: "v".into(),
+            attempt: 1,
+            preferences: preferences(),
+        },
+    };
+    assert!(matches!(
+        step(&mut state, catalog).as_slice(),
+        [Effect::ReadCatalog { .. }]
+    ));
+    step(
+        &mut state,
+        Event::ReadFinished {
+            ask: 4,
+            key: "1".into(),
+            roots: roots(1),
+            result: Ok(Observed::SyncOptions(offers)),
+        },
+    );
+    assert_eq!(
+        step(&mut state, start(6, "foreign")),
+        [Effect::Answer(6, Err(GitFailure::Stale))]
+    );
+    let mut writing = state.clone();
+    assert!(matches!(
+        step(&mut writing, confirmed("switch")).as_slice(),
+        [Effect::RunOperation { .. }]
+    ));
+    assert_eq!(
+        step(&mut writing, start(2, "a")),
+        [Effect::Answer(2, Err(GitFailure::Busy))]
+    );
+
+    assert!(matches!(
+        step(&mut state, start(2, "a")).as_slice(),
+        [Effect::InspectContact { .. }]
+    ));
+    step(&mut state, inspected("a", false));
+    assert_eq!(
+        step(&mut state, confirmed("switch")),
+        [Effect::Answer(5, Err(GitFailure::Stale))]
+    );
+}
+
+#[test]
+fn replacing_a_prepared_transfer_releases_it_before_the_new_inspection() {
+    let mut state = selected();
+    state.selected.as_mut().unwrap().planner.pending = Some(2);
+    step(&mut state, inspected("a", true));
+    assert!(matches!(step(&mut state,start(3,"b")).as_slice(),
+        [Effect::StopPlan,Effect::InspectContact{plan,..}] if plan.name=="b"));
+    assert_eq!(
+        step(&mut state, confirmed("write")),
+        [Effect::Answer(5, Err(GitFailure::Stale))]
+    );
 }
 
 #[test]

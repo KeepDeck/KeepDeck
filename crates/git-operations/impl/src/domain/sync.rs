@@ -267,12 +267,15 @@ impl Selection {
             effects.push(Effect::Answer(ask, Err(Stale)));
             return;
         };
-        if !self.planner.idle() || self.index.busy() {
+        if self.planner.pending.is_some() || self.index.busy() {
             effects.push(Effect::Answer(ask, Err(Busy)));
         } else if let Some(run) = offers
             .claim(id, receipt)
             .filter(|_| self.comparison.matches(&version))
         {
+            // Closing a preview can leave its grant behind. Only a valid
+            // click supersedes it and releases any prepared transfer.
+            self.planner.stop(Stale, effects);
             run.advance(self, ask, effects);
         } else {
             effects.push(Effect::Answer(ask, Err(Stale)));

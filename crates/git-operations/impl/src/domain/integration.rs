@@ -78,10 +78,6 @@ pub(super) struct Planner {
 }
 
 impl Planner {
-    pub(super) fn idle(&self) -> bool {
-        self.pending.is_none() && self.grant.is_none()
-    }
-
     // A non-fast-forward comparison can authorize another inspection only.
     // Bind that request to the exact source, destination and reviewed remote tip.
     fn bind_force(&self, request: &mut Preview) -> bool {
