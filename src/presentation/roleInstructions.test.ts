@@ -50,9 +50,13 @@ describe("what a role is told", () => {
     expect(text).not.toContain("task.create");
   });
 
-  it("explains board writes without asking agents for assignment versions", () => {
-    const text = told("lead");
+  it("keeps planning guidance in the board manager's full instructions", () => {
+    const { text, reminder } = roleFormsOf(shipped, "lead");
     for (const command of ["task.update", "task.comment", "task.transfer to=<your teamId>"]) expect(text).toContain(command);
+    for (const field of ["blockedBy", "blocks", "issuable", "waitingParent"]) {
+      expect(text).toContain(field);
+      expect(reminder).not.toContain(field);
+    }
     expect(text).toContain("plan open tasks without a team");
     expect(told("impl")).not.toContain("plan open tasks without a team");
     expect(text).not.toMatch(/assignmentV/i);

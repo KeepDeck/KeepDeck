@@ -110,13 +110,13 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
         assignment: 'Legacy "none" means to=project. Omit both to and assignee when using it',
         assignee: "A role on your own team (impl-1). Omit for the team pool. Only yourself unless you manage tasks",
         priority: `${rules.priorities.map((priority) => (priority === USUAL_PRIORITY ? `${priority} (default)` : priority)).join(" | ")}. Only ${USUAL_PRIORITY}, unless you run the board`,
-        blockedBy: "Ids of the tasks it waits on, comma-separated",
-        blocks: "An existing task (task-N) that must wait for this one. Creation and linking succeed or fail together",
+        blockedBy: "The new task must wait for these existing tasks to close. Provide their IDs, comma-separated.",
+        blocks: "One existing task (task-N) that must wait for the new task to close. Creation and linking succeed or fail together.",
         artifacts: "Artifact ids, comma-separated",
         labels: `At most ${caps.labels}, comma-separated: lowercase words joined by dashes, ≤${caps.label} characters each`,
-        status: "todo (default) | backlog. In backlog it waits until moved to todo; its subtasks do not",
-        kind: "Leave out: a task with subtasks is an epic",
-        parent: "An open parent (task-N) on your team. For an open parent with no team, board managers can create a subtask on their team or use to=project",
+        status: "todo (default) | backlog. Use todo for all approved work, even if it starts later, is unassigned, or has dependencies. Use backlog for work the user deferred or findings outside the plan. A parent in backlog does not keep its subtasks from starting.",
+        kind: "Omit this field. Adding the first subtask makes a task an epic, even if it already has a parent.",
+        parent: "An open parent (task-N) on your team. The parent can itself be a subtask. Tasks can nest to any depth. For an open parent with no team, board managers can create a subtask on their team or use to=project",
       },
     },
     duplicate: {
@@ -147,7 +147,7 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
       },
     },
     get: {
-      title: "Read a project task with its brief, comments, blockers, parent and copies. task.list scope=project parent=task-N lists its direct subtasks by status. waitingParent shows what holds it up. more counts entries available through task.history",
+      title: "Read a project task with its brief, comments, blockers, parent and copies. task.list scope=project parent=task-N lists its direct subtasks by status. Check issuable before starting. When present, waitingParent identifies the nearest ancestor preventing a start. Its blockers list is empty if only its blocked status is holding up the task. more counts entries available through task.history",
       args: { id },
     },
     history: {
@@ -172,7 +172,7 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
       title: "On your team, members can attach artifacts and comment. Assignees can also move their tasks and set labels. Board managers can edit other fields too. On open tasks without a team in this project, they can edit the title, brief, priority, labels, blockers and artifacts, and comment",
       args: {
         id,
-        status: `${rules.statuses.join(" | ")}. Your own task: ${stepsWords(rules.steps)}. Starting a team pool task takes it. On their team, board managers can move between open statuses, accept (review → done), reopen and cancel. Returning to todo or backlog clears the role. For open tasks with no team, managers can move backlog ↔ todo or cancel. Use task.transfer to=<your teamId> before other moves. Starting a task requires closing its blockers and its parents' blockers, and advances its parents too. Close subtasks before closing their parent`,
+        status: `${rules.statuses.join(" | ")}. Your own task: ${stepsWords(rules.steps)}. Starting a team pool task takes it. On their team, board managers can move between open statuses, accept (review → done), reopen and cancel. Returning to todo or backlog clears the role. For open tasks with no team, managers can move backlog ↔ todo or cancel. Use task.transfer to=<your teamId> before other moves. A task can start only when its own blockers and all ancestor blockers are closed and no ancestor is in blocked status. Starting work moves ancestors in todo or backlog to in-progress. If an ancestor later becomes blocked or has an open blocker, work already in progress or in review can continue. Close subtasks before closing their parent.`,
         assignee: `A role on your team, or "${rules.pool}" to remove just the role. If teamId is null, omit assignee until you take the task with task.transfer`,
         priority: priorities,
         title: "A new title",

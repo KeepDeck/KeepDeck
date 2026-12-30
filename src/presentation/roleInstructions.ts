@@ -94,6 +94,9 @@ function sectionWords(section: Section, own: Charter): SectionWords {
         details: [
           "You can plan open tasks without a team. Use task.brief for your team and task.search or task.list scope=project for related work. To take a task, use task.transfer to=<your teamId>.",
           "Use task.create for your team by default. To create for another team or leave work open to any team, set to=<teamId> or to=project and omit assignee.",
+          "Put every step of an approved plan in todo, even if it starts later, has no assignee, or depends on other tasks. Reserve backlog for work the user deferred and findings outside the plan. Move them to todo once approved.",
+          "Use parent to break work into independently verifiable subtasks. Tasks can nest to any depth. A task with subtasks is an epic and can itself be a subtask. Close subtasks before closing their parent.",
+          "Use blockedBy or blocks when one task must wait for another. Check issuable in task.list before handing out work. If an ancestor prevents a start, task.get identifies it in waitingParent.",
           "When teamId is null and the task is open, you can edit its title, brief, priority, labels, blockers and artifacts, comment, and add or move subtasks from your team or without a team. You can move it between backlog and todo or cancel it. Other status changes require a transfer first.",
           "Use task.transfer to=<teamId> or to=project for an open task on your team. Use exact team IDs from workspace.list. The receiving team assigns a role with task.update. Copy or reopen only tasks on your team. Notify people by mail. The board sends no messages.",
         ],
