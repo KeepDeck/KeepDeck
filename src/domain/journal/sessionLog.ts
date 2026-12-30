@@ -134,12 +134,40 @@ export function applyJournalEvent(
   records: JournalRecords,
   event: JournalEvent,
 ): JournalRecords {
+  const list = records[event.wsId] ?? [];
+  if (event.e === "wsDeleted") return event.wsId in records ? withoutWorkspace(records, event.wsId) : records;
+  const sessionId = sessionOf(event);
+  const idx = list.findIndex((r) => r.sessionId === sessionId);
+  const prior = idx >= 0 ? list[idx] : undefined;
+  const next = recordAfter(prior, event);
+  if (next === prior) return records;
+  if (next) return { ...records, [event.wsId]: idx >= 0 ? replaceAt(list, idx, next) : [...list, next] };
+  const rest = list.filter((r) => r.sessionId !== sessionId);
+  return rest.length > 0 ? { ...records, [event.wsId]: rest } : withoutWorkspace(records, event.wsId);
+}
+
+/** An event about one conversation. */
+type SessionEvent = Exclude<JournalEvent, { e: "wsDeleted" }>;
+
+const sessionOf = (event: SessionEvent): string =>
+  event.e === "bound" || event.e === "record" ? event.record.sessionId : event.sessionId;
+
+function withoutWorkspace(records: JournalRecords, wsId: string): JournalRecords {
+  const { [wsId]: _gone, ...rest } = records;
+  return rest;
+}
+
+/** What `event` makes of its conversation's record: the SAME one when nothing
+ * changes, none once it is deleted. */
+function recordAfter(prior: SessionRecord | undefined, event: SessionEvent): SessionRecord | undefined {
+  const next = changed(prior, event);
+  return prior && next && recordsEqual(prior, next) ? prior : next;
+}
+
+function changed(prior: SessionRecord | undefined, event: SessionEvent): SessionRecord | undefined {
   switch (event.e) {
-    case "bound": {
-      const list = records[event.wsId] ?? [];
-      const idx = list.findIndex((r) => r.sessionId === event.record.sessionId);
-      const prior = idx >= 0 ? list[idx] : undefined;
-      const next: SessionRecord = {
+    case "bound":
+      return {
         ...event.record,
         // A re-bound record keeps the title its last seal froze (until the
         // next seal), the transcript path the reporter once delivered and
@@ -152,57 +180,23 @@ export function applyJournalEvent(
         }),
         state: "live",
       };
-      if (prior && recordsEqual(prior, next)) return records;
-      const nextList = idx >= 0 ? replaceAt(list, idx, next) : [...list, next];
-      return { ...records, [event.wsId]: nextList };
-    }
     case "sealed": {
-      const list = records[event.wsId];
-      const idx = list?.findIndex((r) => r.sessionId === event.sessionId) ?? -1;
-      if (!list || idx < 0) return records;
-      const prior = list[idx];
+      if (!prior) return undefined;
       const { paneId: _pane, ...base } =
         prior.state === "live" ? prior : { ...prior, paneId: "" };
-      const next: SessionRecord = {
+      return {
         ...base,
         title: event.title ?? prior.title,
         state: "closed",
         endedAt: event.at,
       };
-      if (recordsEqual(prior, next)) return records;
-      return { ...records, [event.wsId]: replaceAt(list, idx, next) };
     }
-    case "ran": {
-      const list = records[event.wsId];
-      const idx = list?.findIndex((r) => r.sessionId === event.sessionId) ?? -1;
-      if (!list || idx < 0) return records;
-      const next = { ...list[idx], ran: { choice: event.choice, at: event.at } };
-      return { ...records, [event.wsId]: replaceAt(list, idx, next) };
-    }
-    case "deleted": {
-      const list = records[event.wsId];
-      if (!list?.some((r) => r.sessionId === event.sessionId)) return records;
-      const nextList = list.filter((r) => r.sessionId !== event.sessionId);
-      if (nextList.length === 0) {
-        const { [event.wsId]: _gone, ...rest } = records;
-        return rest;
-      }
-      return { ...records, [event.wsId]: nextList };
-    }
-    case "wsDeleted": {
-      if (!(event.wsId in records)) return records;
-      const { [event.wsId]: _gone, ...rest } = records;
-      return rest;
-    }
-    case "record": {
-      const list = records[event.wsId] ?? [];
-      const idx = list.findIndex((r) => r.sessionId === event.record.sessionId);
-      const prior = idx >= 0 ? list[idx] : undefined;
-      if (prior && recordsEqual(prior, event.record)) return records;
-      const nextList =
-        idx >= 0 ? replaceAt(list, idx, event.record) : [...list, event.record];
-      return { ...records, [event.wsId]: nextList };
-    }
+    case "ran":
+      return prior && { ...prior, ran: { choice: event.choice, at: event.at } };
+    case "deleted":
+      return undefined;
+    case "record":
+      return event.record;
   }
 }
 
@@ -242,6 +236,7 @@ function recordsEqual(a: SessionRecord, b: SessionRecord): boolean {
     a.transcriptPath === b.transcriptPath &&
     a.boundAt === b.boundAt &&
     a.ran?.at === b.ran?.at &&
+    a.ran?.before === b.ran?.before &&
     sameModelChoice(a.ran?.choice, b.ran?.choice) &&
     (a.state === "live" ? b.state === "live" && a.paneId === b.paneId : true) &&
     (a.state === "closed" ? b.state === "closed" && a.endedAt === b.endedAt : true)
@@ -260,11 +255,23 @@ export function withJournalEvent(
   return { records, tail: [...journal.tail, event] };
 }
 
-/** Fold a loaded event sequence (journal.jsonl) into records. */
+/** Fold a loaded event sequence (journal.jsonl) into records, as
+ * {@link applyJournalEvent} does one by one. The file holds every session
+ * there was, so each is found by its id and no list is copied. */
 export function foldJournal(events: JournalEvent[]): JournalRecords {
-  let records: JournalRecords = {};
-  for (const event of events) records = applyJournalEvent(records, event);
-  return records;
+  const folded = new Map<string, Map<string, SessionRecord>>();
+  for (const event of events) {
+    if (event.e === "wsDeleted") {
+      folded.delete(event.wsId);
+      continue;
+    }
+    const sessions = folded.get(event.wsId) ?? new Map<string, SessionRecord>();
+    const sessionId = sessionOf(event);
+    const next = recordAfter(sessions.get(sessionId), event);
+    if (next) folded.set(event.wsId, sessions.set(sessionId, next));
+    else if (sessions.delete(sessionId) && sessions.size === 0) folded.delete(event.wsId);
+  }
+  return Object.fromEntries([...folded].map(([wsId, sessions]) => [wsId, [...sessions.values()]]));
 }
 
 /** The persistence hook appended the first `count` tail events to disk. */

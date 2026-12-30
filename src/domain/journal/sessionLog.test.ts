@@ -41,6 +41,25 @@ const ran = (wsId: string, sessionId: string, choice: ModelChoice, at: string): 
 const HIGH: ModelChoice = { id: "alpha", effort: "high" };
 const PLAIN: ModelChoice = { id: "plain" };
 
+describe("the file read at once", () => {
+  it("comes to what its events make one by one, in the same order", () => {
+    const record = (sessionId: string) => ({ agent: "claude" as const, sessionId, cwd: "/r", boundAt: "1", paneId: "p-1" });
+    const bound = (wsId: string, sessionId: string): JournalEvent => ({ e: "bound", v: 1, wsId, record: record(sessionId) });
+    const gone = (wsId: string, sessionId: string): JournalEvent => ({ e: "deleted", v: 1, wsId, sessionId, at: "2" });
+    const events: JournalEvent[] = [
+      bound("a", "1"), bound("b", "1"), bound("a", "2"), bound("c", "1"),
+      { e: "ran", v: 1, wsId: "a", sessionId: "2", choice: { id: "m" }, at: "2" },
+      { e: "sealed", v: 1, wsId: "a", sessionId: "2", at: "3", title: "t" },
+      gone("a", "1"), bound("a", "1"), bound("a", "2"),
+      gone("b", "1"), gone("b", "unknown"), bound("b", "2"),
+      { e: "wsDeleted", v: 1, wsId: "c", at: "4" },
+    ];
+    const file = foldJournal(events);
+    expect(JSON.stringify(file)).toBe(JSON.stringify(events.reduce(applyJournalEvent, {})));
+    expect(Object.entries(file).map(([wsId, list]) => [wsId, ...list.map((r) => r.sessionId)])).toEqual([["a", "2", "1"], ["b", "2"]]);
+  });
+});
+
 describe("what a conversation ran on", () => {
   const start = withJournalEvent(emptyJournal, bound("ws-1", "s-1"));
 
