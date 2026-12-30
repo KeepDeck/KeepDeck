@@ -58,7 +58,7 @@ export const remoteRefusals = {
   remoteUrl: "Use a supported HTTPS or SSH address without credentials or URL parameters.",
   remoteExists: "That remote name or tracking namespace is already in use.",
   remoteAlreadyCurrent: "The server already has this exact version.",
-  pullDiverged: "Branches have diverged. Fast-forward isn’t possible. Click the arrow next to Pull, choose Merge or Rebase, then select Review pull.",
+  pullDiverged: "Branches have diverged. Choose Merge or Rebase under the Pull arrow, then click Pull. Review pull is optional.",
   pushNeedsFetch: "Fetch the remote branch before comparing it with your commits.",
   remoteMissing: "The server didn’t advertise this reference. Nothing was deleted.",
   remoteMismatch: "The remote reference points to a different object. No changes were sent.",

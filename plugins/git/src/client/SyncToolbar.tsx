@@ -14,6 +14,7 @@ import { defaultSync, primarySync, syncDestinations, type SyncKind } from "./syn
 import { TrackingForm } from "./TrackingForm";
 
 const labels = { fetch: "Fetch", pull: "Pull", push: "Push" };
+const checkingSettings = "Checking local settings…";
 const reviews = { fetch: "Review fetch", pull: "Review pull", push: "Review outgoing commits" };
 const strategies = { ffOnly: "FF only", merge: "Merge", rebase: "Rebase" };
 const access = { anonymous: "Anonymous", sshAgent: "SSH agent", systemCredentials: "System credentials" };
@@ -104,10 +105,10 @@ export function SyncToolbar(props: Props) {
     const expanded = menu?.kind === kind;
     const running = state.cancellingSync && state.applying === (kind === "push" ? "publishBranch" : kind);
     const stopping = state.cancellingSync === "requested";
-    const title = name + (kind === "pull" ? " · " + strategies[strategy] : "") +
+    const title = !state.sync && !busy ? checkingSettings : name + (kind === "pull" ? " · " + strategies[strategy] : "") +
       (choice ? " · " + target(choice) : " · Choose options");
     return <div className="kdg-split" data-kind={kind}>
-      <Button size="sm" variant="ghost" label={name} title={title} disabled={busy}
+      <Button size="sm" variant="ghost" label={name} title={title} disabled={busy || !state.sync}
         data-git-sync={choice?.intentId} data-git-sync-kind={choice && kind} data-git-sync-access={choice?.access}
         expanded={choice ? undefined : expanded} controls={!choice && expanded ? id : undefined}
         onClick={event => choice ? run(kind, choice.intentId, event.nativeEvent) : toggle(kind, event.currentTarget)}>
@@ -192,7 +193,7 @@ function SyncMenu({ menu, change, close, run, git, session, state, snapshot, bus
         label="Connection" onClick={() => change({ kind, connection: !expanded })}>Connection…</Button>}
     </div>
     {denied && <p role="alert">{reasons.remoteCredentials}</p>}
-    {!state.sync ? <p role="status">Checking local settings…</p> :
+    {!state.sync ? <p role="status">{checkingSettings}</p> :
       !state.sync.ok ? <p role="alert">{reasons[state.sync.error]}</p> :
       !choices?.length && <p>No quick action available. Check the remote and branch settings.</p>}
     {expanded && choices && syncDestinations(choices).map(({ key, first, choices: options }) =>

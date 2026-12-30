@@ -1206,9 +1206,8 @@ it("explains a diverged fast-forward pull without changing strategy or retrying"
   const status = host.querySelector(".kdg-activity-bar [role=status]")?.textContent;
   expect(status).toContain("Fetched origin");
   expect(status).toContain("Branches have diverged");
-  expect(status).toContain("arrow next to Pull");
-  expect(status).toContain("Merge or Rebase");
-  expect(status).toContain("Review pull");
+  expect(status).toContain("Choose Merge or Rebase under the Pull arrow, then click Pull.");
+  expect(status).toContain("Review pull is optional.");
   expect(host.querySelector(".kdg-sync-panel")).toBeNull();
   await act(async () => syncButton("Pull options").click());
   expect(fetchButton("Fast-forward only").getAttribute("aria-checked")).toBe("true");
@@ -1219,6 +1218,56 @@ it("explains a diverged fast-forward pull without changing strategy or retrying"
   expect(planContact).not.toHaveBeenCalled();
   expect(startPlan).not.toHaveBeenCalled();
   expect(git.planIntegration).not.toHaveBeenCalled();
+  await act(async () => syncButton("Pull").click());
+  expect(git.startSync).toHaveBeenLastCalledWith("scope", "status", "merge", expect.any(MouseEvent));
+  expect(git.startSync).toHaveBeenCalledTimes(2);
+  expect(planContact).not.toHaveBeenCalled();
+});
+
+it("keeps the arrows available while checking local settings and opens options for an absent target", async () => {
+  const { git } = await client();
+  let finish!: (value: Awaited<ReturnType<GitOperations["syncOptions"]>>) => void;
+  vi.mocked(git.syncOptions).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await act(async () => present(host.querySelector<HTMLButtonElement>('[title="Refresh Git"]'), "refresh").click());
+  for (const kind of ["Fetch", "Pull", "Push"]) {
+    const main = syncButton(kind);
+    expect(main.disabled).toBe(true);
+    expect(main.title).toBe("Checking local settings…");
+    act(() => main.click());
+    expect(host.querySelector(".kdg-sync-panel")).toBeNull();
+    const arrow = syncButton(kind + " options");
+    expect(arrow.disabled).toBe(false);
+    act(() => arrow.click());
+    expect(host.querySelector(".kdg-sync-panel [role=status]")?.textContent).toBe(main.title);
+    act(() => arrow.click());
+  }
+  await act(async () => finish({ ok: true, value: {
+    scope: "scope", version: "status", fetch: [], pull: [], push: [], fetchAll: null,
+  } }));
+  expect(syncButton("Pull").disabled).toBe(false);
+  act(() => syncButton("Pull").click());
+  expect(fetchButton("Set upstream").disabled).toBe(false);
+  expect(git.startSync).not.toHaveBeenCalled();
+});
+
+it("suggests Fetch after a successful quick Push without fetching automatically", async () => {
+  const { git, planContact, inspectContact } = await client();
+  const option = { remote: "origin", address: "https://example.test/a", access: "systemCredentials",
+    reference: "refs/heads/topic", primary: true, reason: null, intentId: "send" } as const;
+  vi.mocked(git.syncOptions).mockResolvedValue({ ok: true, value: {
+    scope: "scope", version: "status", fetch: [{ ...option, intentId: "read" }], pull: [], push: [option], fetchAll: null,
+  } });
+  vi.mocked(git.startSync).mockResolvedValueOnce({ ok: true, value: {
+    outcome: "completed", updated: 0, fetched: [], failure: null,
+  } });
+  await act(async () => present(host.querySelector<HTMLButtonElement>('[title="Refresh Git"]'), "refresh").click());
+  await act(async () => syncButton("Push").click());
+  const status = host.querySelector(".kdg-activity-bar [role=status]")?.textContent;
+  expect(status).toContain("Accepted by the server. Click Fetch to update the outgoing count.");
+  expect(git.startSync).toHaveBeenCalledExactlyOnceWith("scope", "status", "send", expect.any(MouseEvent));
+  expect(planContact).not.toHaveBeenCalled();
+  expect(inspectContact).not.toHaveBeenCalled();
+  expect(host.querySelector(".kdg-sync-panel")).toBeNull();
 });
 
 it("keeps the Pull choice local until the next primary click and restores focus on Escape", async () => {
