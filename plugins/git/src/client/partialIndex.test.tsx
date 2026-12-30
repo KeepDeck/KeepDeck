@@ -295,7 +295,7 @@ it("switches private draft pages without composing against a hidden review", asy
     .mockResolvedValueOnce(recent);
   await click("Unstaged, Modified, notes");
   await click("Code review");
-  const field = host.querySelector<HTMLSelectElement>('select[aria-label="Review"]')!;
+  const field = present(host.querySelector<HTMLSelectElement>('select[aria-label="Review"]'), "review");
   act(() => {
     field.value = "recent";
     field.dispatchEvent(new Event("change", { bubbles: true }));
