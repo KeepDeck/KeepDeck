@@ -5,6 +5,7 @@ import type {
   ModelCatalog,
   ModelCatalogInput,
   PluginContext,
+  PluginExecReadRequest,
   PluginSessionEvent,
   SpeechLevel,
   SpeechStartOptions,
@@ -95,6 +96,17 @@ describe("external plugin bridge", () => {
     expect(host.agents).toEqual([
       { id: "ag", label: "Ag", detect: { bin: "ag" }, hooks: {} },
     ]);
+  });
+
+  it("carries a run to be read to the host whole, and refuses one that is malformed", async () => {
+    const { ctxReady } = wireCapturingCtx();
+    const { exec } = (await ctxReady).services;
+    const request: PluginExecReadRequest = { command: "git", args: ["log"], env: [["A", "b"]], cwd: "/repo", input: "in" };
+    const { ok, stdout } = await exec.read(request);
+    expect([ok, JSON.parse(stdout)]).toEqual([true, request]);
+    const malformed = { command: "git" };
+    Reflect.set(malformed, "input", 7);
+    await expect(exec.read(malformed)).rejects.toThrow("input");
   });
 
   it("reports `failed` when a guest attempts a second view registration", async () => {

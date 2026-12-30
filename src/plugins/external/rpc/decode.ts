@@ -30,6 +30,8 @@ import type {
   HttpAnswer,
   HttpGet,
   PluginExecOutcome,
+  PluginExecReadOutcome,
+  PluginExecReadRequest,
   PluginExecRequest,
   PluginNotifyInput,
   PluginManifest,
@@ -358,6 +360,17 @@ export function decodeExecRequest(value: unknown): PluginExecRequest {
     command: str(v.command, "exec request command"),
     ...(v.args !== undefined ? { args: strArray(v.args, "exec request args") } : {}),
     ...(v.env !== undefined ? { env: pairs(v.env, "exec request env") } : {}),
+  };
+}
+
+export function decodeExecReadRequest(value: unknown): PluginExecReadRequest {
+  const v = record(value, "exec read request");
+  return {
+    command: str(v.command, "exec read request command"),
+    ...(v.args !== undefined ? { args: strArray(v.args, "exec read request args") } : {}),
+    ...(v.env !== undefined ? { env: pairs(v.env, "exec read request env") } : {}),
+    ...(v.cwd !== undefined ? { cwd: str(v.cwd, "exec read request cwd") } : {}),
+    ...(v.input !== undefined ? { input: str(v.input, "exec read request input") } : {}),
   };
 }
 
@@ -742,6 +755,10 @@ export function isGitChangedFiles(value: unknown): value is GitChangedFile[] {
 
 export function isExecOutcome(value: unknown): value is PluginExecOutcome {
   return isObjectLike(value) && isBoolean(value.ran) && isBoolean(value.ok) && isString(value.said);
+}
+
+export function isExecReadOutcome(value: unknown): value is PluginExecReadOutcome {
+  return isObjectLike(value) && isBoolean(value.ok) && isString(value.stdout);
 }
 
 export function isSpeechEngines(value: unknown): value is SpeechEngine[] {

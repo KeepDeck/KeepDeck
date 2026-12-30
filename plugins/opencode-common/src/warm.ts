@@ -25,7 +25,7 @@ import { isJsonRecord } from "@keepdeck/plugin-api";
  * and the log. */
 export interface WarmPorts {
   log: Pick<PluginLogger, "warn">;
-  services: { fs: Pick<PluginFs, "readFile" | "readDir">; exec: PluginExec };
+  services: { fs: Pick<PluginFs, "readFile" | "readDir">; exec: Pick<PluginExec, "runOnce"> };
 }
 
 /** What one look at the dir concluded. */

@@ -15,8 +15,8 @@ import type { PluginSpeech } from "./speech.ts";
  */
 export interface PluginServices {
   readonly sessions: PluginSessions;
-  /** Run a declared command WITHOUT a terminal, bounded, and at most once
-   * per key at a time. Gated by the same `exec` capability as
+  /** Run a declared command WITHOUT a terminal, bounded: for its effect, at
+   * most once per key at a time, or for what it prints. Gated by the same `exec` capability as
    * `sessions.spawn` and by the same rule (`execCovers`), because it is the
    * same permission asked for a quieter shape: a plugin that may run a
    * command in a pane may run it without one. */
@@ -96,6 +96,16 @@ export interface PluginExec {
    * whether the work is needed, and the host does not second-guess it.
    */
   runOnce(request: PluginExecRequest): Promise<PluginExecOutcome>;
+  /**
+   * API 105. Run a declared command to its end and read its stdout. Every
+   * call is a run of its own.
+   *
+   * Rejects when the command cannot start, does not end within 40 seconds, or
+   * prints more than 1 MiB: a part of an answer is none. A run that ends with
+   * an error is `ok: false` with its stdout. What it says on stderr is
+   * dropped.
+   */
+  read(request: PluginExecReadRequest): Promise<PluginExecReadOutcome>;
 }
 
 export interface PluginExecRequest {
@@ -117,6 +127,26 @@ export interface PluginExecOutcome {
   ok: boolean;
   /** The tail of what a failing run said; empty when it succeeded. */
   said: string;
+}
+
+/** API 105. */
+export interface PluginExecReadRequest {
+  /** Program NAME, covered by a declared `exec` capability. */
+  command: string;
+  args?: string[];
+  /** Extra environment for the child, on top of the host's own. */
+  env?: [string, string][];
+  cwd?: string;
+  /** Its whole stdin; the end of input follows. Absent: no input. */
+  input?: string;
+}
+
+/** API 105. */
+export interface PluginExecReadOutcome {
+  /** Whether the run exited 0. */
+  ok: boolean;
+  /** All it printed there. It may hold keys: never log it whole. */
+  stdout: string;
 }
 
 /**

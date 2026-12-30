@@ -9,7 +9,8 @@
  * Revision history:
  *   105 — An agent can list its models (`models.list`). Launch hooks receive an
  *        optional modelChoice. A plan or shared client reports in modelDelivery
- *        that it carries the choice. Earlier revisions are incompatible: an
+ *        that it carries the choice. `services.exec.read` runs a declared
+ *        command without a terminal and returns its stdout. Earlier revisions are incompatible: an
  *        external plugin built for one stays inactive until it is rebuilt.
  *   104 — Git reports worktreePathUnresolved and worktreeArchived,
  *        distinguishes blocked replay steps and supports acknowledging an

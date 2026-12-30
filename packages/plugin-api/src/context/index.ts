@@ -218,6 +218,8 @@ export type {
   PluginTerminalHandle,
   PluginExec,
   PluginExecOutcome,
+  PluginExecReadOutcome,
+  PluginExecReadRequest,
   PluginExecRequest,
   PluginRpc,
   RpcAnswer,

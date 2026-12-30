@@ -285,9 +285,13 @@ export function createCapabilityGate(
         spawnOpts.command === spawnOpts.service.command,
         "Only built-in service utilities may attach to their own server");
     }
+    admitExec(door, subject);
+  }
+
+  function admitExec(door: string, command: string): void {
     admit(
-      execCovers(manifest.capabilities, subject),
-      `${door}: "${subject}" requires an "exec" capability covering it, which the manifest does not declare`,
+      execCovers(manifest.capabilities, command),
+      `${door}: "${command}" requires an "exec" capability covering it, which the manifest does not declare`,
     );
   }
 
@@ -304,10 +308,7 @@ export function createCapabilityGate(
     },
     exec: {
       runOnce(request) {
-        admit(
-          execCovers(manifest.capabilities, request.command),
-          `exec.runOnce: "${request.command}" requires an "exec" capability covering it, which the manifest does not declare`,
-        );
+        admitExec("exec.runOnce", request.command);
         // The single-flight key is namespaced by the plugin that asked.
         // Keys are caller-chosen strings, so two plugins could otherwise
         // collide — and a collision hands one plugin the other's run
@@ -317,6 +318,10 @@ export function createCapabilityGate(
           ...request,
           key: `${manifest.id}:${request.key}`,
         });
+      },
+      read(request) {
+        admitExec("exec.read", request.command);
+        return backend.exec.read(request);
       },
     },
     rpc: {
