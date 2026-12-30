@@ -104,7 +104,7 @@ fn an_unsaved_conversation_clear_rechecks_the_restored_pane_instead_of_waiting_f
             result: StartResult::Probed { result: ProbeResult::Present },
         }));
         let plans = sim.steps(1);
-        assert!(matches!(&plans[..], [due] if matches!(due.cmd, Cmd::PreparePlan { mode: PlanMode::Fresh, .. })), "{plans:?}");
+        assert!(matches!(&plans[..], [due] if matches!(due.cmd, Cmd::PreparePlan { mode: PlanMode::Fresh { .. }, .. })), "{plans:?}");
     }
 }
 
