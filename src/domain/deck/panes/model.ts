@@ -12,6 +12,7 @@
  * survived only because `paneId` is a hoisted function declaration: turn it
  * into a const arrow and the import order decides whether the app boots.
  */
+import type { ModelChoice } from "@keepdeck/plugin-api";
 import type { AgentType, ResumeOrigin } from "../../agents";
 
 /** The agent session a pane is bound to — the resume key ([F7]/[F8]). Bound at
@@ -120,6 +121,9 @@ export interface Pane {
    * at creation from the dialog/form choice and persisted: a revive or resume
    * must come back in the mode the user created the pane with. */
   yolo?: boolean;
+  /** The model it begins each new conversation with. Fixed at creation and
+   * persisted. Absent, the agent uses its own; a remote pane never has one. */
+  modelChoice?: ModelChoice;
   /** User-set display name; overrides everything ([F11] manual rename). */
   name?: string;
   /** Auto title from the terminal (OSC 0/1/2), shown when there's no manual

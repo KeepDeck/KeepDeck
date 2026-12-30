@@ -6,6 +6,8 @@
  * command that writes it, read here, field by field, the way every
  * persisted shape is read.
  */
+import type { ModelChoice } from "@keepdeck/plugin-api";
+import { modelChoiceOf } from "../agents";
 import { isObjectLike, isOneOf } from "../json";
 import type { PaneLocation } from "../deck";
 
@@ -25,6 +27,9 @@ export interface PaneDraft {
   role: string;
   name?: string;
   yolo?: boolean;
+  /** The model it begins its conversations with; none leaves it to the
+   * agent. A remote pane has none: its server chooses. */
+  modelChoice?: ModelChoice;
   location?: PaneLocation;
   /** The recorded conversation it resumes, if any — one pane at a time may. */
   session?: { id: string };
@@ -57,7 +62,8 @@ export type MemberDraft = PaneDraft & { landing: MemberLanding };
  * who asked for it, and the member it stands after, when one is given.
  * Producers hand on what they know (a name as typed, a YOLO that may be an
  * explicit false); this is where it is written the way a pane is kept:
- * trimmed, a blank name none, YOLO only when on.
+ * trimmed, a blank name none, YOLO only when on, a model only for a
+ * conversation it begins on this machine.
  */
 export function memberDraft(agent: AgentDraft, role: string, asker: MemberAsker, session?: string, after?: string): MemberDraft {
   const name = agent.name?.trim();
@@ -66,6 +72,7 @@ export function memberDraft(agent: AgentDraft, role: string, asker: MemberAsker,
     role,
     ...(name && { name }),
     ...(agent.yolo && { yolo: true }),
+    ...(agent.modelChoice && !agent.location && session === undefined && { modelChoice: agent.modelChoice }),
     ...(agent.location && { location: agent.location }),
     ...(session !== undefined && { session: { id: session } }),
     landing: { asker, ...(after !== undefined && { after }) },
@@ -105,6 +112,11 @@ export function paneDraftOf(value: unknown): PaneDraft | null {
     const location = locationOf(value.location);
     if (!location) return null;
     draft.location = location;
+  }
+  if (value.modelChoice !== undefined) {
+    const choice = modelChoiceOf(value.modelChoice);
+    if (!choice) return null;
+    if (!draft.location) draft.modelChoice = choice;
   }
   if (value.session !== undefined) {
     if (!isObjectLike(value.session) || !text(value.session.id)) return null;

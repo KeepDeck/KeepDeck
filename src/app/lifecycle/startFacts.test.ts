@@ -338,6 +338,12 @@ describe("the page's start facts", () => {
     world.changed();
     expect(one().input).toBe(4);
     expect(facts.current().panes["pane-2"].input).toBe(1);
+    change((p) => ({ ...p, modelChoice: { id: "alpha" } }));
+    expect(one()).toMatchObject({ choice: { id: "alpha" }, input: 5 });
+    change((p) => ({ ...p, modelChoice: { id: "alpha", effort: "high" } }));
+    expect(one()).toMatchObject({ choice: { id: "alpha", effort: "high" }, input: 6 });
+    change((p) => ({ ...p, location: { kind: "remote", endpoint: "http://vps" } }));
+    expect(one().choice).toBeNull();
   });
 
   it("retires a pending plan when the seat or the role at the same address changes", () => {

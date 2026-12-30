@@ -3,6 +3,7 @@ import { emptyJournal } from "../journal";
 import { createWorkspaceInstance } from "../workspaceInstance";
 import type { Pane } from "./panes";
 import type { DeckState } from "./reducer";
+import { deckState, teamedWorkspace } from "./reducer.testSupport";
 import { paneExecutionCwd, paneProvisioning } from "./roots";
 import type { Team } from "./teams";
 import { restoreWorkspace } from "./workspaces";
@@ -309,6 +310,29 @@ describe("pane YOLO mode across a restart", () => {
       .replace('"yolo":true', '"yolo":"yes"');
     const [pane] = okDeck(json).state.workspaces[0].panes;
     expect(pane.yolo).toBeUndefined();
+  });
+});
+
+describe("a pane's model across a restart", () => {
+  const stored = (extra: Record<string, unknown>) => {
+    const doc = JSON.parse(serializeDeck(deckState({ workspaces: [teamedWorkspace("ws-1", ["pane-1"])], activeId: "ws-1" })));
+    Object.assign(doc.workspaces[0].panes[0], extra);
+    return okDeck(JSON.stringify(doc)).state;
+  };
+
+  it("keeps the one it was made with", () => {
+    const modelChoice = { id: "alpha", effort: "high" };
+    const state = stored({ modelChoice });
+    expect(state.workspaces[0].panes[0].modelChoice).toEqual(modelChoice);
+    expect(okDeck(serializeDeck(state)).state.workspaces[0].panes[0].modelChoice).toEqual(modelChoice);
+  });
+
+  it("loads the pane without one that is damaged, or that stands on a remote pane, and never saves it again", () => {
+    for (const extra of [{ modelChoice: "alpha" }, { modelChoice: { id: "alpha", effort: 3 } }, { modelChoice: { id: "alpha" }, remoteEndpoint: "ws://vps:4500" }]) {
+      const state = stored(extra);
+      expect(state.workspaces[0].panes[0]).not.toHaveProperty("modelChoice");
+      expect(serializeDeck(state)).not.toContain("modelChoice");
+    }
   });
 });
 

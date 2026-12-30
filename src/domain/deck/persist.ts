@@ -1,3 +1,4 @@
+import { modelChoiceOf } from "../agents";
 import { emptyJournal } from "../journal";
 import type { DeckState, WorkspaceView } from "./reducer";
 import { ALL_TEAMS } from "./workspaceView";
@@ -144,6 +145,7 @@ export function serializeDeck(
           agentType: p.agentType,
           // Sparse: only the armed mode hits disk.
           ...(p.yolo === true && { yolo: true }),
+          ...(p.modelChoice !== undefined && { modelChoice: p.modelChoice }),
           // The pane's own placement is a remote endpoint or nothing: its
           // directory is its team's, written on the team above.
           ...(p.location !== undefined && { remoteEndpoint: p.location.endpoint }),
@@ -426,6 +428,7 @@ const PANE_KNOWN_KEYS: ReadonlySet<string> = new Set([
   "id",
   "agentType",
   "yolo",
+  "modelChoice",
   "remoteEndpoint",
   "name",
   "autoTitle",
@@ -604,6 +607,10 @@ function readPane(
   if (typeof value.remoteEndpoint === "string" && value.remoteEndpoint) {
     pane.location = { kind: "remote", endpoint: value.remoteEndpoint };
   }
+  // One this build cannot read is none: the pane starts with its agent's
+  // own model.
+  const choice = modelChoiceOf(value.modelChoice);
+  if (choice && !pane.location) pane.modelChoice = choice;
   if (typeof value.name === "string") pane.name = value.name;
   if (typeof value.autoTitle === "string") pane.autoTitle = value.autoTitle;
   const session = value.session;
