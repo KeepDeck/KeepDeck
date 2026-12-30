@@ -4,9 +4,11 @@
 
 1. Open **Git** in the dock. Check the directory and branch at the top. **Folder only** means you need to open the working tree root for history and repository actions.
 2. Click a file under **Unstaged** to see edits since staging. **Staged** shows what will go into the next commit. The same file can appear in both groups.
-3. Close the diff and click a commit in the graph. Pick a changed file to see its diff. Close it and click **Working tree** to return to local changes.
+3. Close the diff and click a commit message in the graph. Pick a changed file to see its diff. Close it and click **Working tree** to return to local changes.
 
 Reading local history and committing stay local. **Push** sends commits to a Git server. **Publish selected** shares review comments inside KeepDeck.
+
+[Find a commit](#find-and-compare-commits) · [Stage and commit](#stage-and-commit) · [Restore discarded changes](#discard-and-restore-files) · [Keyboard shortcuts](#keyboard-reference-for-macos)
 
 ## Choose a directory or change branches
 
@@ -22,11 +24,32 @@ If another worktree holds the branch, check its path. Open the named team or wor
 
 ## Find and compare commits
 
-In **Find a commit, author, SHA or path**, type words from the message, an author name or email, or at least four hexadecimal digits of a SHA. Text matching ignores case. A name like `README.md` or `src/view.tsx` first searches path history, including deleted files, then falls back to text. Use `./Makefile` or `./docs` to insist on a path relative to the repository root.
+Type in **Find a commit, author, SHA or path**. Search starts after a short pause. Press Return to search immediately or Esc to clear the field.
+
+| Example | What KeepDeck looks for |
+| --- | --- |
+| `fix login` or `alex@example.com` | The exact phrase anywhere in the commit message, author name or email, ignoring case. |
+| `a31f` | The same text fields plus commit SHAs starting with those digits. Use at least four hexadecimal digits for a SHA prefix. |
+| `README.md`, `Makefile` or `src/view.tsx` | History for that path, including deleted files. If the path has no matches, KeepDeck tries the text search. |
+| `./docs` or `./build` | Only the history of that file or directory relative to the repository root. Use this form for names that could also be ordinary words. |
+
+A **+** after the match count means there may be more results. Scroll to the end or choose **Load more** when offered.
+
+### Read branches and tags on a commit
+
+Look in **Branch / tag** or, in a narrow graph, beside the message. A tag icon means at least one tag points to the commit. **+3** means three more names share that commit. The current branch and its `HEAD` marker count once.
+
+Hover over the label or focus the commit with the keyboard to see the full list of branches, remote-tracking branches and tags. Click the label or press → to pin the list. Scroll inside the list or use Page Up and Page Down. Press Esc or click outside to close it. Click the message to inspect the commit.
+
+In **Git navigation**, use the menu beside **Tags** to choose **Newest first** (the default), **Oldest first**, **Name A–Z** or **Name Z–A**. Date sorting uses the tagger date for annotated tags and the commit date for lightweight tags on commits. Tags without a known date come last in either date order. KeepDeck remembers the order per workspace.
 
 Drag dividers to resize columns or navigation groups. Double-click to reset sizes. **Message** fills the remaining width. Each open group scrolls separately. KeepDeck remembers sizes, collapsed groups, navigation visibility, diff mode and **Wrap** per workspace. Search text stays out of saved settings.
 
-Right-click a starting commit or branch and choose **Select for comparison**. Right-click the destination and choose **Compare … → this commit** for the difference between the two snapshots. **Compare from common base with …** shows what the destination changed since the branches split. **Compare with working tree** compares the clicked commit with staged and unstaged edits combined. Expand **Untracked files** to include them.
+### Compare two snapshots
+
+Right-click a starting commit or branch and choose **Select for comparison**. Right-click the destination and choose **Compare … → this commit** for the difference between the two snapshots. **Compare from common base with …** shows what the destination changed since the branches split.
+
+**Compare with working tree** compares the clicked commit with staged and unstaged edits combined. To include untracked files, expand **Untracked files** and check **Include these untracked files**.
 
 ### Example — merging main into feature
 
@@ -45,7 +68,23 @@ Viewing a parent changes only the diff. **Cherry-pick into current branch…** a
 
 For a whole file, use **+** beside the filename. For part of a modified text file, open **Hunks**, **Inline** or **Split**. Select added and removed lines in the margin, or use **≡** for a hunk. Choose **Stage selected**. In **Staged**, use **Unstage selected** to leave those edits in the working file. Partial staging needs a tracked regular file with unchanged path and mode.
 
-Enter a **Commit message**, check **Preview**, then choose **Commit**. If the staged files change, review them again. **Amend last commit** replaces the previous commit. **Sign with SSH** requires configured SSH signing. Use Git in a terminal for commit hooks or other signing formats.
+Write a title in **Commit message**. Leave a blank line before the optional description. You can paste the whole message into this field. It starts at six lines when space permits. Drag the handle above the field to resize it, or double-click the handle to reset it. KeepDeck remembers your preferred height per workspace. In a short dock, scroll the commit area to reach the actions.
+
+For a regular unsigned commit, leave both checkboxes clear. Choose **Preview**, check the staged files, then choose **Commit**. If the staged files change, review them again. Selecting either checkbox replaces **Preview** and **Commit** with a separate review.
+
+- **Amend last commit** replaces the current tip and rewrites history. You can amend just the message. Choose **Review amendment**, verify the commit being replaced, check **Replace this commit**, then choose **Amend commit**.
+- **Sign with SSH** requires SSH signing in Git. Paste the public `ssh-ed25519` line from the `.pub` file for a key loaded in your SSH agent. Check the displayed fingerprint, select **Sign with this key**, then choose **Sign and commit**. Never paste a private key.
+- With both options selected, paste the public key, check **Replace this commit** and **Sign with this key** after reviewing the details, then choose **Sign and amend**.
+
+Use Git in a terminal for commit hooks or other signing formats.
+
+## Discard and restore files
+
+In **Working tree**, choose **Discard…** above the file list. Select whole files, choose **Review selected**, check the proposed changes and confirm **Discard changes**. Tracked files return to their staged versions. **Selected untracked files are deleted.** Staged changes stay in the index.
+
+KeepDeck saves a recovery point before discarding. In the same working directory, choose **Restore discarded changes…** above the file list. Pick a point by time and file count. Compare **Now** and **After** for each file, check **Restore the working files as shown**, then choose **Restore files**.
+
+Later edits can block automatic recovery. To inspect the saved files separately, choose **Export copies…** and select a folder outside Git repositories. The export leaves the working tree and index untouched.
 
 ## Fetch, pull and push
 
@@ -75,13 +114,17 @@ To let an agent present new rounds and mark fixes ready for review, use **Choose
 
 | Focus | Keys | Action |
 | --- | --- | --- |
-| History search | Return / Esc | Search immediately / clear and return to history |
+| History search | Return / Esc | Search immediately / clear search |
+| Commit with a branch or tag | → / Esc | Pin the list of names / close it |
+| Open list of names | Page Up / Page Down | Scroll the list. ↑ and ↓ still move between commits. |
 | Navigation filter | ↓ / Return | Focus / activate the first match |
 | Navigation row | ↑ ↓ / Return | Move between rows / activate the selected row |
 | Navigation heading | ← → | Collapse / expand the group |
 | Navigation row or commit | Shift+F10 | Open its context menu |
 | Column divider | ← → / Shift+← → / Home | Resize by 8 px / 32 px / reset columns |
 | Group divider | ↑ ↓ / Esc during drag | Resize groups / cancel drag |
+| Commit message resize handle | ↑ ↓ / Return / Esc during drag | Grow or shrink by one line / reset height / cancel drag |
+| Checkbox | Space | Toggle the focused option |
 | Diff, file controls or changed file row | ↑ ↓ / ← | Previous or next file / close diff. Mode tabs and conflict views keep their own left arrow. |
 | Diff, file controls or file list | ⌥↑ ⌥↓ | Previous or next change or conflict when step controls are available |
 | Line selection or comment button | Shift-click or Shift+Return | Extend the selected range |
