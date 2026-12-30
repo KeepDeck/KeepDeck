@@ -25,6 +25,8 @@ const RULES = [
   [/\.rs$/, "rust"],
   [/(^|\/)package\.json$/, "rust"],
   [/^(src|integration)\/.*\.json$/, "rust"],
+  // The native route test embeds the declarations agents see.
+  [/^src\/app\/mcp\/gitTools\.ts$/, "rust"],
   [/^src\/ipc\/generated\//, "rust"],
   [/^packages\/plugin-api\/(conformance|src\/context)\//, "rust"],
   [/^plugins\/claude\/conformance\//, "rust"],

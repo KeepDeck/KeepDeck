@@ -72,12 +72,12 @@ const RESOURCE_JS = ["plugins/*/resources/**/*.js"];
 const CONFIG_TS = ["*.config.ts"];
 /** The plain JavaScript this repo authors outside plugin resources, by the
  * runtime it runs in — which decides the globals it may name (task-582). */
-const NODE_JS = ["scripts/**/*.mjs", "eslint.config.js", "src/testing/host/*.mjs"];
-const BROWSER_JS = ["src/plugins/bridges/**/*.js", "src-tauri/src/artifacts/refresh.js"];
-/** The reporters' shared wire, loaded inside agent CLIs: it may name no
- * runtime at all (keepdeck-wire.js says why), so it gets the language's own
- * globals and nothing else. */
-const NEUTRAL_JS = ["resources/reporters/**/*.js"];
+const NODE_JS = ["scripts/**/*.mjs", "eslint.config.js", "src/testing/host/*.mjs", "benchmarks/highlight/*.mjs"];
+// The Node launcher in webkit.mjs also defines the functions it sends to WebKit.
+const BROWSER_JS = ["src/plugins/bridges/**/*.js", "src-tauri/src/artifacts/refresh.js", "benchmarks/highlight/webkit.mjs"];
+/** The reporters' shared wire and the engines shared between Node and a
+ * WebKit worker use only the language's own globals. */
+const NEUTRAL_JS = ["resources/reporters/**/*.js", "benchmarks/highlight/engines/*.mjs"];
 const BAN_TS_COMMENT = ["error", { "ts-expect-error": true, "ts-ignore": true, "ts-nocheck": true, "ts-check": false }];
 
 /**
