@@ -40,6 +40,7 @@ describe("what a changed file needs", () => {
     ["scripts/ci-release.mjs", "checks"],
     ["scripts/ci-mac.mjs", "rust"],
     ["scripts/ci-rust.mjs", "rust"],
+    ["scripts/lib/git-test-env.mjs", "rust"],
     ["scripts/tools.test-support.mjs", "checks"],
     [".github/actions/setup/action.yml", "rust"],
     ["scripts/ci-archive.sh", "rust"],
@@ -74,6 +75,7 @@ describe("what only a Mac can check", () => {
     ["crates/new/impl/src/lib.rs", '#[cfg(target_os = "macos")]', MAC_CRATES],
     ["Cargo.lock", "", MAC_CRATES],
     [".cargo/config.toml", "", MAC_CRATES],
+    ["scripts/lib/git-test-env.mjs", "", MAC_CRATES],
   ])("%s", (file, text, crates) => expect(macCratesOf(file, text)).toEqual(crates));
 
   it("tests only the crates it is given, by the tests listed for them, and lints the app that calls them too", () => {

@@ -11,6 +11,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, normalize, relative } from "node:path";
 import { changesOf, levelOf } from "./ci-changes.mjs";
 import { isEntryPoint } from "./lib/entry.mjs";
+import { gitTestEnv } from "./lib/git-test-env.mjs";
 import { isRecord } from "./lib/guards.mjs";
 
 /** @typedef {{ name: string, dir: string, needs: readonly string[] }} Crate */
@@ -159,10 +160,10 @@ export function mayInvoke(changed, dir) {
     && readFileSync(join(dir, file), "utf8").includes("invoke"));
 }
 
-/** @param {string} program @param {readonly string[]} args */
-function run(program, args) {
+/** @param {string} program @param {readonly string[]} args @param {NodeJS.ProcessEnv} [env] */
+function run(program, args, env = process.env) {
   console.log(`${program} ${args.join(" ")}`);
-  return spawnSync(program, args, { stdio: "inherit" }).status === 0;
+  return spawnSync(program, args, { stdio: "inherit", env }).status === 0;
 }
 
 if (isEntryPoint(import.meta.url)) {
@@ -174,7 +175,8 @@ if (isEntryPoint(import.meta.url)) {
     console.error(crates ? `Crates to check: ${crates.join(", ") || "none"}` : "Crates to check: all");
     process.stdout.write(`rust=${crates?.length !== 0}\ncommands=${!changed || mayInvoke(changed, dir)}\n`);
   } else if (mode === "test" || mode === "clippy" || mode === "bench") {
-    if (!commandsFor(mode, crates).every((args) => run("cargo", args))) process.exitCode = 1;
+    const env = mode === "test" ? gitTestEnv(process.env) : process.env;
+    if (!commandsFor(mode, crates).every((args) => run("cargo", args, env))) process.exitCode = 1;
   } else if (mode === "build") {
     if (!buildCommands().every((args) => run("cargo", args))) process.exitCode = 1;
   } else if (mode === "types" && exported) {

@@ -9,6 +9,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isEntryPoint } from "./lib/entry.mjs";
+import { gitTestEnv } from "./lib/git-test-env.mjs";
 
 /**
  * Where code for macOS lives, a crate that tests it and its tests, by a part
@@ -91,6 +92,8 @@ export function isMacCode(file, text) {
  * @returns {readonly string[]}
  */
 export function macCratesOf(file, text) {
+  // The shared Git environment reaches every Mac test process.
+  if (file === "scripts/lib/git-test-env.mjs") return MAC_CRATES;
   // What every crate is built with.
   if (/^(Cargo\.(toml|lock)|rust-toolchain\.toml|\.cargo\/.*)$/.test(file)) return MAC_CRATES;
   const code = MAC_CODE.filter(({ home }) => file.startsWith(home));
@@ -118,7 +121,8 @@ if (isEntryPoint(import.meta.url)) {
   const exports = mkdtempSync(join(tmpdir(), "kd-exports-"));
   const passed = commandsFor(asked.length > 0 ? asked : MAC_CRATES).every((args) => {
     console.log(`cargo ${args.join(" ")}`);
-    return spawnSync("cargo", args, { stdio: "inherit", env: { ...process.env, TS_RS_EXPORT_DIR: exports } }).status === 0;
+    const env = args[0] === "test" ? gitTestEnv(process.env) : process.env;
+    return spawnSync("cargo", args, { stdio: "inherit", env: { ...env, TS_RS_EXPORT_DIR: exports } }).status === 0;
   });
   rmSync(exports, { recursive: true, force: true });
   if (!passed) process.exitCode = 1;
