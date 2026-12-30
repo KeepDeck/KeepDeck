@@ -102,7 +102,7 @@ const said = (run: CommandRun, line: string) => linesOf(run).includes(line);
 /** `/private/tmp` and `/tmp` are one directory on macOS, and 1.x records
  * the canonical one (measured: an import run in `/tmp/…` records
  * `/private/tmp/…`). */
-const sameDirectory = (recorded: string, asked: string) =>
+export const sameDirectory = (recorded: string, asked: string) =>
   recorded === asked || recorded === `/private${asked}`;
 
 /** A message 1.x may leave out of a clone: an answer that never finished

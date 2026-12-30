@@ -152,6 +152,7 @@ export function servicePlan(ctx: ServicePorts & { resources: PluginResources }, 
       ...(native && { clientBridgeEnv: "OPENCODE_KEEPDECK_BRIDGE" }),
       ...((native || skills || library.length > 0) && { env }),
       ...(direct.roleCoverage && { roleCoverage: direct.roleCoverage }),
+      ...(direct.modelDelivery && { modelDelivery: direct.modelDelivery }),
       args: [...direct.args],
     };
   };

@@ -3,7 +3,7 @@ import { readModelCatalog } from "@keepdeck/plugin-api";
 import type { CommandRun } from "./exec";
 import { fakeOpencode, type FakeRun } from "./fakeOpencode.test-support";
 import { forkService } from "./forkService.test-support";
-import { listModels } from "./models";
+import { listModels, prepareSession } from "./models";
 
 const CWD = "/repo a";
 const AT = "?location%5Bdirectory%5D=%2Frepo+a";
@@ -112,4 +112,47 @@ describe("the models of a 2.x server", () => {
       expect(warns).toEqual([]);
     },
   );
+});
+
+describe("a session made on a chosen model", () => {
+  const POST = (model: Record<string, string>) => ["api", "POST", "/api/session", "--data", JSON.stringify({ location, model })];
+
+  it("is looked up, then made once, with a variant only where an effort is chosen", async () => {
+    const { ports, runs } = server();
+    expect(await prepareSession(ports, CWD, { id: "stub/one", effort: "careful" })).toBe("ses_made");
+    expect(await prepareSession(ports, CWD, { id: "stub/org/two" })).toBe("ses_made");
+    expect(commands(runs)).toEqual([
+      LIST,
+      POST({ providerID: "stub", id: "one", variant: "careful" }),
+      LIST,
+      POST({ providerID: "stub", id: "org/two" }),
+    ]);
+  });
+
+  it.each([
+    [{ id: "stub/none" }, 'OpenCode does not offer the model "stub/none" here'],
+    [{ id: "stub/old" }, 'OpenCode does not offer the model "stub/old" here'],
+    [{ id: "stub/one", effort: "max" }, 'OpenCode does not offer the effort "max" for "stub/one"'],
+  ])("is refused for %j, which OpenCode itself would take, and none is made", async (choice, words) => {
+    const { ports, runs } = server();
+    await expect(prepareSession(ports, CWD, choice)).rejects.toThrow(new Error(words));
+    expect(commands(runs)).toEqual([LIST]);
+  });
+
+  const made = { id: "ses_made", location, model: { providerID: "stub", id: "one", variant: "careful" } };
+  it.each([
+    says({ data: made }, 1),
+    { text: "sk-made-up", code: 0 },
+    says({ data: { ...made, id: "" } }),
+    says({ data: { ...made, model: { ...made.model, id: "two" } } }),
+    says({ data: { ...made, model: { ...made.model, providerID: "other" } } }),
+    says({ data: { ...made, model: { ...made.model, variant: "default" } } }),
+    says({ data: { ...made, location: { directory: "/elsewhere" } } }),
+  ])("is refused on an answer that does not confirm it, and not asked for again (%#)", async (answer) => {
+    const { ports, runs } = server(asks("POST", answer));
+    await expect(prepareSession(ports, CWD, { id: "stub/one", effort: "careful" })).rejects.toThrow(
+      /^OpenCode did not make a session on the chosen model$/,
+    );
+    expect(runs).toHaveLength(2);
+  });
 });

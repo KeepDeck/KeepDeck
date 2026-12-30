@@ -1,7 +1,7 @@
 import { statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import type { AgentContribution, SpawnPlanOutput } from "@keepdeck/plugin-api";
+import type { AgentContribution, SpawnPlanInput, SpawnPlanOutput } from "@keepdeck/plugin-api";
 import {
   fakeOpencode,
   fakeOpencodeSettings,
@@ -262,6 +262,87 @@ describe("shared OpenCode server", () => {
     expect([lead.role, lead.roleCoverage]).toEqual(["<keepdeck_role>\nLead\n</keepdeck_role>", "process"]);
     expect([bare.role, bare.roleCoverage]).toEqual([undefined, undefined]);
     expect(lead.service).toEqual(bare.service);
+  });
+
+  describe.each(["opencode", "opencode-native"] as const)("the models of %s", (client) => {
+    const native = client === "opencode-native";
+    const launch = { ...connected, cliVersion: native ? "0.1.0" : "2.6.4" };
+    const modelChoice = { id: "stub/one", effort: "careful" };
+    /** The client over a server that offers one model, and each command it
+     * was asked to run with the server it was to run on. */
+    const setup = () => {
+      const says = (data: unknown) => ({ text: JSON.stringify({ data }), code: 0 });
+      const model = { providerID: "stub", id: "one", variants: [{ id: "careful" }] };
+      const services = opencodeServices({
+        generation: 2,
+        answer: ({ args: [command, method] }) =>
+          command !== "api"
+            ? { text: "opencode v2.6.4", code: 0 }
+            : method === "GET"
+              ? says([model])
+              : says({ id: "ses_made", location: { directory: "/repo" }, model: { ...modelChoice, providerID: "stub", id: "one", variant: "careful" } }),
+      });
+      const spawn = vi.spyOn(services.sessions, "spawn");
+      const agent = activate("/App/resources", services, {}, client);
+      const asked = () => spawn.mock.calls.map(([{ args, service }]) => ({ args, service })).filter(({ args }) => args?.[0] === "api");
+      const plan = async (input: SpawnPlanInput) => {
+        const direct = output();
+        await present(agent.hooks["spawn.plan"], "spawn.plan")(input, direct);
+        const shared = present(await present(agent.hooks["service.connect"], "service.connect")(input, direct), "shared");
+        return { ...shared, env: Object.fromEntries(shared.env ?? direct.env) };
+      };
+      return { agent, asked, plan };
+    };
+
+    it("are read on a pane's own server, kept through the read", async () => {
+      const { agent, asked, plan } = setup();
+      const list = present(agent.hooks["models.list"], "models.list");
+      const { service: pane } = await plan({ ...launch, yolo: true, skills: { dir: "/staging/skills", skills: [] } });
+      expect(asked()).toEqual([]);
+      const { cwd, workspace, cliVersion } = launch;
+      expect((await list({ cwd, workspace, cliVersion })).models).toHaveLength(1);
+      await list({ cwd, workspace, cliVersion });
+      const servers = asked().map(({ service }) => present(service, "a server"));
+      expect(servers).toHaveLength(4);
+      for (const { handoff, ...recipe } of servers) {
+        expect(recipe).toEqual(pane);
+        expect(handoff).toBeTruthy();
+      }
+      // One for each read, for all of its commands.
+      expect(servers[0].handoff).toBe(servers[1].handoff);
+      expect(servers[2].handoff).not.toBe(servers[0].handoff);
+    });
+
+    it("start the terminal on a session made on the chosen one, on the server that made it", async () => {
+      const { asked, plan } = setup();
+      const started = await plan({ ...launch, modelChoice });
+      expect(started.args).toEqual(["-s", "ses_made"]);
+      expect(started.env[OPENCODE_SESSION_ENV]).toBe("ses_made");
+      expect(started.env.OPENCODE_KEEPDECK_SESSION).toBe(native ? "ses_made" : undefined);
+      expect(started.modelDelivery).toEqual({ choice: modelChoice, via: "process" });
+      expect(asked().map(({ args }) => args?.[1])).toEqual(["GET", "POST"]);
+      for (const { service } of asked()) expect(service).toEqual(started.service);
+      expect(started.service.handoff).toBeTruthy();
+      expect(JSON.stringify(started.service)).not.toContain("ses_made");
+    });
+
+    it("leave a start without a choice as it was", async () => {
+      const { asked, plan } = setup();
+      const started = await plan(launch);
+      expect(started.args).toEqual([]);
+      expect(started.service.handoff).toBeUndefined();
+      expect(started.modelDelivery).toBeUndefined();
+      expect(asked()).toEqual([]);
+    });
+  });
+
+  it.each(["1.19.6", undefined])("has no models and no start on one for OpenCode %s, and starts no server", async (cliVersion) => {
+    // `activate` without services: a command would reject.
+    const agent = activate("/App/resources");
+    const { cwd, workspace } = input;
+    expect(await present(agent.hooks["models.list"], "models.list")({ cwd, workspace, cliVersion })).toEqual({ models: [] });
+    const spawn = present(agent.hooks["spawn.plan"], "spawn.plan");
+    await expect(spawn({ ...input, cliVersion, modelChoice: { id: "stub/one" } }, output())).rejects.toThrow("cannot start on a chosen model");
   });
 
   it("shares by default on Native and skips the opencode probe when disabled", async () => {
