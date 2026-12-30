@@ -130,7 +130,11 @@ export function ReviewPanel({ model, panes, copy, close }: PanelProps) {
     return <Markdown className="kd-md" text={text} mode="message" onCopyCode={copy} onOpenUrl={url => void copy(url)} />;
   }
   function report() {
+    const origin = !state.delivery?.messageId && state.delivery?.origin;
     return <div className="kdg-review-row" role="status">
+      {origin && <span>
+        {origin.reply ? "Reply" : "Comment"} · Round {origin.round} · <bdi>{origin.excerpt}</bdi>
+      </span>}
       {state.deliveryFailure && <span>Delivery status unavailable</span>}
       {state.receipts?.map(row => <span key={row.recipient.kind === "user" ? "user" : row.recipient.assignmentUuid}>
         {name(row.recipient)} · {delivery[row.status]}

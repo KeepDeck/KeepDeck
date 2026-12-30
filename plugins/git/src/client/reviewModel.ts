@@ -5,7 +5,11 @@ import type {
 } from "@keepdeck/plugin-api";
 
 type Span = { side: ReviewAnchor["side"]; first: number; end: number; origin: number };
-type Delivery = { publicationId: string; messageId?: string };
+type Delivery = {
+  publicationId: string;
+  messageId?: string;
+  origin?: { round: number; reply: boolean; excerpt: string };
+};
 // A checkout may retain unfinished text while its comparison and grant are
 // discarded. Never retain a GitComparison, a target range or a review key here.
 type Unsent = { id: string; path: ReviewAnchor["path"]; body: string };
@@ -150,6 +154,11 @@ export function currentSummary(state: State) {
 
 export function reviewDrafts(state: State) {
   return state.drafts.filter(d => d.message.reviewUid === state.current?.reviewUid && d.round === state.current?.number);
+}
+
+function deliveryExcerpt(text: string) {
+  const chars = Array.from(text.trim().slice(0, 193));
+  return chars.length > 96 ? chars.slice(0, 96).join("") + "…" : chars.join("");
 }
 
 function toggle(items: string[], id: string) {
@@ -333,7 +342,7 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
       if (state.delivery && !state.failure) {
         // Refresh closes a thread, so show the report in the review even if
         // the reply from which it was requested is now off the page.
-        await receipts(id, { publicationId: state.delivery.publicationId });
+        await receipts(id, { ...state.delivery, messageId: undefined });
       }
     });
   }
@@ -505,6 +514,11 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
     check(post?: ReviewPost) {
       const target = post ? post.publicationId && {
         publicationId: post.publicationId, messageId: post.revision.message.messageId,
+        origin: {
+          round: post.revision.round,
+          reply: state.replies.includes(post),
+          excerpt: deliveryExcerpt(post.revision.body),
+        },
       } : state.delivery;
       if (target) return run(id => receipts(id, target));
     },

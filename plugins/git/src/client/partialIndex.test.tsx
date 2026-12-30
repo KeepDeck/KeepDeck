@@ -348,6 +348,58 @@ it("checks a past publication in place and keeps retry available if the first re
     .toEqual(Array(2).fill({ kind: "deliveries", publicationId: "past" }));
 });
 
+it("keeps a past reply and its round visible with the delivery report after Refresh closes the thread", async () => {
+  const { host, click, git } = await mount();
+  const review = vi.mocked(git.review);
+  const scope = { snapshot: "s", recipients: [], ok: true as const };
+  const summary = { current: { reviewUid: "uid", number: 2 }, number: 7, snapshot: "s" };
+  const revision = {
+    message: { reviewUid: "uid", messageId: "root" }, body: "Original", threadId: "thread",
+    round: 1, version: 1, anchor: null,
+  };
+  const drafts = { ...scope, result: { kind: "drafts" as const, before: null, items: [] } };
+  const catalog = { ...scope, result: { kind: "reviews" as const, before: null, items: [summary] } };
+  const page = { kind: "review" as const, review: summary, assignment: null, next: null };
+  const author = { kind: "user" as const };
+  const threads = { ...scope, result: {
+    ...page, items: { kind: "threads" as const, rows: [{
+      root: { author, revision }, status: "open" as const, version: 0,
+      canMarkReady: false, canDecide: false, canReopen: false,
+    }] },
+  } };
+  const receipts = { ...scope, result: {
+    kind: "deliveries" as const, items: [{ recipient: author, status: "delivered" as const }],
+  } };
+  review.mockResolvedValueOnce(drafts).mockResolvedValueOnce(catalog).mockResolvedValueOnce(threads)
+    .mockResolvedValueOnce({ ...scope, result: { ...page, items: { kind: "replies", rows: [{
+      author, publicationId: "receipt-id", revision: {
+        ...revision, message: { reviewUid: "uid", messageId: "reply-id" }, body: "Retry after a timeout",
+      },
+    }] } } })
+    .mockResolvedValueOnce({ ...scope, result: { ...page, items: { kind: "decisions", rows: [] } } })
+    .mockResolvedValueOnce(receipts)
+    .mockResolvedValueOnce(drafts).mockResolvedValueOnce(catalog).mockResolvedValueOnce(threads)
+    .mockResolvedValueOnce(receipts);
+  await click("Unstaged, Modified, notes");
+  await click("Code review");
+  const field = present(host.querySelector<HTMLSelectElement>('select[aria-label="Review"]'), "review");
+  await act(async () => {
+    field.value = "uid";
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await click("Open thread · open");
+  await click("Check delivery");
+  expect(host.querySelector(".kdg-post [role=status]")?.textContent).toContain("Delivered");
+  const refresh = present([...host.querySelectorAll<HTMLButtonElement>(".kdg-review-bar button")]
+    .find(button => button.textContent === "Refresh"), "refresh review");
+  await act(async () => refresh.click());
+  const report = host.querySelector(".kdg-review-body > [role=status]")?.textContent;
+  expect(report).toContain("Reply · Round 1 · Retry after a timeout");
+  expect(report).toContain("Delivered");
+  expect(report).not.toContain("-id");
+  expect(review.mock.calls.at(-1)?.[2]).toEqual({ kind: "deliveries", publicationId: "receipt-id" });
+});
+
 it("revokes a public assignment from an older catalog page with no changes or diff", async () => {
   const { host, click, button, git, pairs, update, refresh } = await mount();
   update("clean", []);
