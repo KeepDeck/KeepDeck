@@ -40,9 +40,9 @@ import { RevisionBrowser, type RevisionFile } from "./RevisionBrowser";
 import { commitDate, Graph } from "./Graph";
 import { createGraphModel, type GraphModel } from "./graphModel";
 import type { FirstPages } from "./history";
-import { gitName, headUnavailable } from "./names";
+import { gitName } from "./names";
 import { canCommit, canPreviewCommit, createSession, targetOf, type Session } from "./session";
-import { tagRefusals, traceProblems, rangeProblems, branchRefusals, commitRefusals, indexRefusals, remoteRefusals, resolutionRefusals, worktreeRefusals } from "./activity";
+import { sharedProblems } from "./activity";
 import { hasMarkers } from "./resolutionOptions";
 import { FileResolution, type ActionControls } from "./ConflictActions";
 import { IntegrationPreview, useIntegration } from "./IntegrationPreview";
@@ -54,24 +54,15 @@ import "./view.css";
 
 const Changes = memo(WorkingTree);
 
-const problems: Record<GitFailure, string> = {
-  ...tagRefusals,
-  ...rangeProblems,
-  ...traceProblems,
-  ...worktreeRefusals,
-  ...remoteRefusals,
-  ...branchRefusals,
-  ...indexRefusals,
-  ...commitRefusals,
-  ...resolutionRefusals,
+const problems = {
+  ...sharedProblems,
   unavailable: "Couldn’t read this repository.",
   revoked: "This working directory is no longer available.",
   changed: "The repository changed while Git was reading it.",
   notCheckout: "No Git working tree found in this directory.",
-  headUnavailable,
   busy: "Git is still reading the working tree.",
   stale: "The working tree changed. Refresh to see the latest files.",
-};
+} satisfies Record<GitFailure, string>;
 
 function branchLabel(head: GitHead) {
   if (head.kind === "detached") return "Detached at " + head.oid.slice(0, 10);

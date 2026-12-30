@@ -1,5 +1,6 @@
 import type { GitBranchAction, GitRemoteAction, GitIntegrationKind, GitConflictAction, GitConflictOutcome,
   GitStashKind, GitFailure, GitIndexAction, GitIndexRecovery, GitIndexResult, GitIndexSelection, GitWorktreeAction } from "@keepdeck/plugin-api";
+import { headUnavailable } from "./names";
 
 export const traceProblems = {
   traceTooLarge: "This file or its history exceeds the size limit.",
@@ -35,7 +36,7 @@ export function worktreeOperation(kind: GitWorktreeAction["kind"]) {
   return `worktree.${kind}` as const;
 }
 
-export const tagRefusals = {
+const tagRefusals = {
   tagInvalid: "Enter a valid tag name.",
   tagExists: "A tag with this name already exists.",
   tagMessage: "Enter a tag message up to 64 KiB.",
@@ -77,7 +78,7 @@ export function remoteOperation(kind: GitRemoteAction["kind"]) {
   return kind === "rename" ? "renameRemote" : kind;
 }
 
-export const branchRefusals = {
+const branchRefusals = {
   branchInvalid: "Enter a valid local branch name.",
   branchExists: "A branch with that name already exists.",
   branchActive: "This branch is checked out here. Switch to another branch first.",
@@ -91,7 +92,7 @@ export const branchLabels = {
   delete: "Delete branch", detach: "Detach HEAD",
 } satisfies Record<GitBranchAction["kind"], string>;
 
-export const resolutionRefusals = {
+const resolutionRefusals = {
   operationDirty: "Local edits could be overwritten. Inspect the working tree before proceeding.",
   operationUnsupported: "This operation needs manual attention. Check Git settings and finish in a terminal.",
   operationUnresolved: "Resolve all conflicts before continuing.",
@@ -109,12 +110,25 @@ export const indexRefusals = {
 type Receipt = Extract<GitIndexRecovery, { kind: "receipt" }>;
 type Outcome = GitIndexResult | GitFailure;
 
-export const commitRefusals = {
+const commitRefusals = {
   commitSigning: "Couldn’t sign. Check that the matching Ed25519 key is available in your SSH agent.",
   commitCancelled: "Commit cancelled. Your draft is still here.",
   commitUnsupported: "Commit blocked. Check hooks, signing and operations in progress.",
   commitIdentity: "Set your Git user.name and user.email before committing.",
   commitMessage: "Enter a commit message of up to 64 KiB without NUL characters.",
+};
+
+export const sharedProblems = {
+  ...tagRefusals,
+  ...rangeProblems,
+  ...traceProblems,
+  ...worktreeRefusals,
+  ...remoteRefusals,
+  ...branchRefusals,
+  ...indexRefusals,
+  ...commitRefusals,
+  ...resolutionRefusals,
+  headUnavailable,
 };
 
 interface IndexEntry {

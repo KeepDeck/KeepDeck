@@ -1,29 +1,21 @@
+import type { GitFailure } from "@keepdeck/plugin-api";
 import { Button, ChevronDownIcon, ChevronUpIcon } from "@keepdeck/ui-kit";
 import { useId, useRef, useState } from "react";
-import { stashLabels, tagRefusals, rangeProblems, branchLabels, branchRefusals, commitRefusals, indexRefusals, remoteLabels, remoteRefusals, resolutionRefusals,
-  worktreeLabels, worktreeRefusals, type Entry } from "./activity";
-import { gitName, headUnavailable } from "./names";
+import { branchLabels, indexRefusals, remoteLabels, sharedProblems, stashLabels, worktreeLabels, type Entry } from "./activity";
+import { gitName } from "./names";
 import type { SessionState } from "./session";
 import "./activity.css";
 
 export const reasons = {
-  ...tagRefusals,
-  ...rangeProblems,
-  ...worktreeRefusals,
-  ...remoteRefusals,
-  ...branchRefusals,
-  ...indexRefusals,
-  ...commitRefusals,
-  ...resolutionRefusals,
+  ...sharedProblems,
   busy: "The index is busy. Wait for Git to finish, then refresh.",
   changed: "The checkout changed. Refresh before trying again.",
   stale: "Changes are out of date. Check the refreshed file list.",
   revoked: "The working directory is no longer available.",
   notCheckout: "Open the root of the working tree.",
-  headUnavailable,
   unavailable: "Git couldn’t update this selection. Check the files and repository settings.",
   unknown: "Result unknown. Check the index before trying again.",
-};
+} satisfies Record<GitFailure | "unknown", string>;
 
 export const pushJournalFailure = "Couldn’t save the recovery record. Nothing was pushed.";
 
