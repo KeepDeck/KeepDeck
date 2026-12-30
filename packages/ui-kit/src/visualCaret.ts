@@ -61,10 +61,24 @@ function layout(cell: HTMLElement, source: SourceFile, line: number) {
     range.setEnd(last.node, to - last.start);
     return range;
   }
+  function visualRow(rect: DOMRect) {
+    return Math.floor((rect.top + rect.height / 2 - box.top) / LINE_HEIGHT);
+  }
   function glyph(column: number) {
-    const rect = span(column, column + 1).getBoundingClientRect();
-    const row = Math.floor((rect.top + rect.height / 2 - box.top) / LINE_HEIGHT);
-    return { row, left: rect.left - box.left, right: rect.right - box.left, height: rect.height };
+    const unit = span(column, column + 1);
+    let rect = unit.getBoundingClientRect();
+    // At a soft break WebKit can include a zero-width box on the previous
+    // row. Only inspect fragments for a tall union. A lone zero-width
+    // character still has a valid position.
+    if (rect.height > LINE_HEIGHT) {
+      for (const part of unit.getClientRects()) {
+        if (part.width && part.height) {
+          rect = part;
+          break;
+        }
+      }
+    }
+    return { row: visualRow(rect), left: rect.left - box.left, right: rect.right - box.left, height: rect.height };
   }
   // An empty line is painted with a placeholder space.
   const last = glyph(Math.max(0, text.length - 1));
@@ -113,6 +127,7 @@ function layout(cell: HTMLElement, source: SourceFile, line: number) {
     function distance(from: number, to: number) {
       let best = Infinity;
       for (const rect of span(from, to).getClientRects()) {
+        if (!rect.width && visualRow(rect) !== row) continue;
         best = Math.min(best, Math.max(rect.left - box.left - x, x - rect.right + box.left, 0));
       }
       return best;

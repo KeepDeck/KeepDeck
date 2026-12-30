@@ -152,7 +152,16 @@ describe("CodeView", () => {
     await show("abcdefghijkl", true);
     const cell = panel.querySelector<HTMLElement>('[data-line="0"]');
     if (!cell) throw new Error("Missing first line");
-    const rects = glyphRects((_, col) => new DOMRect(col % 4 * 10, Math.floor(col / 4) * 20, 10, 20));
+    // WebKit reports a trailing box on row zero along with the first
+    // character of row one. Their union has its centre on row zero.
+    const union = new DOMRect(0, 3, 40, 33);
+    const rects = glyphRects((_, col) => col === 4 ? union
+      : new DOMRect(col % 4 * 10, Math.floor(col / 4) * 20 + 3, 10, 13));
+    const pieces = vi.spyOn(Range.prototype, "getClientRects").mockImplementation(function (this: Range) {
+      const rect = this.getBoundingClientRect();
+      const parts = rect === union ? [new DOMRect(40, 3, 0, 13), new DOMRect(0, 23, 10, 13)] : [rect];
+      return Object.assign(parts, { item: (i: number) => parts[i] ?? null });
+    });
     const click = (clientX: number, clientY: number) => act(() => {
       cell.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX, clientY }));
       window.dispatchEvent(new MouseEvent("mouseup"));
@@ -170,6 +179,7 @@ describe("CodeView", () => {
       expect(point()).toEqual(["0px", "40px"]);
       expect(copy()).toBe("efgh");
     } finally {
+      pieces.mockRestore();
       rects.mockRestore();
     }
   });
