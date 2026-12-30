@@ -58,6 +58,35 @@ it("reports refusal and retries a lost receipt without bringing a dismissed revi
   carrier.dispose();
 });
 
+it.each([false, true])("retries the same publication in a fresh bell after losing the page before its receipt (cleared %s)", async cleared => {
+  const { carrier, scope, center, port } = setup();
+  let interrupt!: () => void;
+  port.received.mockImplementationOnce(() => new Promise<void>((_, reject) => {
+    interrupt = () => reject(new Error("page closed before commit"));
+  }));
+  await vi.waitFor(() => expect(port.received).toHaveBeenCalledWith(scope, notice, true));
+  const entry = { tag: "review:unique", source: { type: "review", review: "r", publication: "p", number: 7 } };
+  expect(center.getNotifications()).toMatchObject([entry]);
+  if (cleared) center.clearAllNotifications();
+  carrier.dispose();
+  interrupt();
+
+  // The replacement page starts with no in-memory history. The store
+  // still offers the original delivery until its receipt commits.
+  const next = createNotificationCenter();
+  const resumed = createReviewNotices(next.notify, port);
+  const reopened = { ...scope, owner: "replacement" };
+  resumed.select(reopened);
+  resumed.start();
+  try {
+    await vi.waitFor(() => expect(port.received).toHaveBeenCalledWith(reopened, notice, true));
+    expect(next.getNotifications()).toMatchObject([entry]);
+    expect(center.getNotifications()).toHaveLength(cleared ? 0 : 1);
+    expect(port.received).toHaveBeenCalledTimes(2);
+    expect(banner).not.toHaveBeenCalled();
+  } finally { resumed.dispose(); }
+});
+
 it("continues the batch while a receipt repeatedly fails and retries only on wake", async () => {
   const { carrier, scope, center, port, refresh } = setup();
   const next = { ...notice, id: "next", publication: "next-publication", number: 8 };

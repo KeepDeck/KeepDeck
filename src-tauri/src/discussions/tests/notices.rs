@@ -87,12 +87,13 @@ fn a_restarted_agent_collects_the_original_link_without_a_diff_and_only_a_receiv
         publication_id: batch.id.clone(),
     };
     work.presentation = Presentation::Unavailable;
-    let user = |req| {
+    let user = |host: &Host, req| {
         host.db
             .user(host.page(), work.clone(), req, deadline())
             .unwrap()
     };
-    let Reply::Deliveries(rows) = run(&host, &repo, user(report.clone()), None).unwrap() else {
+    let Reply::Deliveries(rows) = run(&host, &repo, user(&host, report.clone()), None).unwrap()
+    else {
         panic!()
     };
     assert_eq!(rows.len(), 2);
@@ -119,11 +120,23 @@ fn a_restarted_agent_collects_the_original_link_without_a_diff_and_only_a_receiv
             deadline()
         )
         .is_err());
+    // Showing or dismissing a bell entry does not commit its receipt.
+    // Reopening the store must offer the same notice until then.
+    let pending_user = |host: &Host| {
+        let reply = run(host, &repo, user(host, Request::Inbox), None).unwrap();
+        serde_json::to_value(bridge::page_answer(reply).unwrap()).unwrap()
+    };
+    let pending = pending_user(&host);
+    assert_eq!(pending.as_array().unwrap().len(), 1);
+    assert_eq!(pending[0]["publication"], batch.id);
+    drop(host);
+    let host = Host::open(dir.path(), FIRST, Forget::default().gate());
+    assert_eq!(pending_user(&host), pending);
     let page = host.page();
     let Reply::Delivery(person) = run(
         &host,
         &repo,
-        user(deliver.clone()),
+        user(&host, deliver.clone()),
         Some(Box::new(move |to, item| {
             assert!(matches!(to,Destination::InApp{page:at} if at==page));
             Ack::Accepted {
@@ -135,6 +148,7 @@ fn a_restarted_agent_collects_the_original_link_without_a_diff_and_only_a_receiv
         panic!()
     };
     assert_eq!(person.status, DeliveryStatus::Delivered);
+    assert_eq!(pending[0]["id"], person.notice.id);
     drop(host);
 
     // All changes disappeared. A different assignment in the same seat
@@ -158,6 +172,7 @@ fn a_restarted_agent_collects_the_original_link_without_a_diff_and_only_a_receiv
     drop(other);
 
     let host = restart(FIRST);
+    assert_eq!(pending_user(&host), serde_json::json!([]));
     let open = |request| {
         let ticket = host
             .db
