@@ -43,7 +43,8 @@ function readBases(value: unknown) {
   const entries: unknown[] = value;
   for (const pair of entries.slice(-maxBases)) {
     if (!Array.isArray(pair) || pair.length !== 2) continue;
-    const [key, name]: unknown[] = pair;
+    const parts: unknown[] = pair;
+    const [key, name] = parts;
     if (typeof key !== "string" || key.length > 16384) continue;
     if (name === null || (typeof name === "string" && name.length <= 4096 && /^refs\/(heads|remotes)\//.test(name))) {
       bases.set(key, name);
