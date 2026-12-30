@@ -9,6 +9,8 @@
 //!   lacks it may only be old, so whoever wants it settled waits for one read.
 //! - One read at a time for a place: whoever asks while it is out waits for
 //!   it, or goes on with the list held.
+//! - A few places are read at once. The others wait their turn, and whoever
+//!   asked for them waits with them.
 //! - A failed read takes no list away. The next ask reads again.
 //! - An answer of a read given up on, or of a plugin since replaced, is
 //!   dropped.
@@ -36,6 +38,10 @@ const DEADLINE: Duration = Duration::from_secs(45);
 
 /// The places held at once.
 const PLACES: usize = 32;
+
+/// The reads that run at once: each may be a process of its CLI, and all the
+/// work owed is compared on every event.
+const READS: usize = 8;
 
 /// One lifetime of a workspace: its id may name another later.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -98,7 +104,7 @@ struct Waiting {
     choice: Option<ModelChoice>,
 }
 
-/// A read that is out, and who waits for it.
+/// A read that is out or waits its turn, and who waits for it.
 #[derive(Clone, Debug, PartialEq)]
 struct Out {
     attempt: u64,
@@ -167,10 +173,16 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
     answers.into_iter().fold(next, |next, (ask, answer)| next.run(Effect::Answer { ask, answer }))
 }
 
-/// The reads that are out, each with its deadline.
+/// The reads that run, each with its deadline: those wanted first. A later
+/// one has a higher attempt, so it never takes the turn of one that runs.
 pub fn work(state: &State) -> Owed<Effect, Event> {
-    let out = state.places.iter().filter_map(|(place, held)| Some((place, held.out.as_ref()?.attempt)));
-    out.fold(Owed::nothing(), |owed, (place, attempt)| {
+    let mut reads: Vec<_> = state.places.iter().filter_map(|(place, held)| Some((held.out.as_ref()?.attempt, place))).collect();
+    if reads.len() > READS {
+        reads.select_nth_unstable_by_key(READS, |(attempt, _)| *attempt);
+        reads.truncate(READS);
+    }
+    reads.sort_unstable_by_key(|(attempt, _)| *attempt);
+    reads.into_iter().fold(Owed::nothing(), |owed, (attempt, place)| {
         owed.run(Effect::Read { attempt, place: place.clone() }).after(DEADLINE, Event::TimeOver(attempt))
     })
 }

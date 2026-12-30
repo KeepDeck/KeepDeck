@@ -89,14 +89,16 @@ impl Run {
         self.ask_of(place, want, Some("1"))
     }
 
-    /// The reads the state owes, each with the deadline beside it.
+    /// The reads the state owes, eight at most, each with the deadline beside it.
     fn out(&self) -> Vec<(u64, Place)> {
-        let reads: Vec<_> = self
+        let mut reads: Vec<_> = self
             .state
             .places
             .iter()
             .filter_map(|(place, held)| held.out.as_ref().map(|out| (out.attempt, place.clone())))
             .collect();
+        reads.sort_by_key(|(attempt, _)| *attempt);
+        reads.truncate(8);
         let owed = reads.iter().fold(Owed::nothing(), |owed, (attempt, place)| {
             owed.run(Effect::Read { attempt: *attempt, place: place.clone() })
                 .after(Duration::from_secs(45), Event::TimeOver(*attempt))
@@ -336,13 +338,18 @@ fn one_place_too_many_pushes_out_the_one_asked_for_longest_ago() {
 }
 
 #[test]
-fn places_that_are_all_being_read_are_kept_until_they_are_answered() {
+fn many_places_are_read_a_few_at_once_in_the_order_they_were_asked_for() {
+    let nth = |n: u64| place("alpha", &format!("/{:02}", 39 - n));
     let mut run = Run::new();
     for n in 0..40 {
-        assert_eq!(run.ask(place("alpha", &format!("/{n:02}")), Want::Held), None);
+        assert_eq!(run.ask(nth(n), Want::Held), None);
     }
-    for (attempt, _) in run.out() {
-        assert_eq!(run.answered(attempt, Some("one")).len(), 1);
+    for n in 0..40 {
+        let running: Vec<_> = (n..40).take(8).map(|n| (n, nth(n))).collect();
+        assert_eq!(run.out(), running, "one starts as one ends");
+        let answered = if n == 3 { run.send(Event::TimeOver(n)) } else { run.answered(n, Some("one")) };
+        assert_eq!(answered.len(), 1, "whoever waited is answered");
     }
+    assert_eq!(run.out(), []);
     assert_eq!(run.state.places.len(), 32);
 }
