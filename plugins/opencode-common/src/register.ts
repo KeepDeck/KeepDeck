@@ -108,7 +108,7 @@ export function registerOpencode(
         resume: (input) => opening.resume(input),
         async fork(input, output) {
           if (generationOf(input.cliVersion, client) === 1) return opening.fork(input);
-          const recipe = await service.prepareFork(input, output);
+          const recipe = await service.prepare(input, output, input.preparation?.handoff);
           const args = await opening.fork(input, recipe);
           output.env.push([OPENCODE_SESSION_ENV, args[1]]);
           return args;
