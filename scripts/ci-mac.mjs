@@ -29,10 +29,20 @@ export const MAC_CODE = [
     ],
   },
   {
+    home: "crates/file-preview/impl/", crate: "keepdeck-file-preview",
+    tests: ["domain::pdf::", "infrastructure::tests::"],
+  },
+  {
     home: "crates/keepdeck-git/", crate: "keepdeck-git",
     tests: [
       "conflict::save::", "conflict::resolve::",
       "precomposition_cannot_redirect_a_local_branch_command_to_a_packed_neighbor",
+      "only_a_specific_transport_can_reach_the_endpoint",
+      "cancellation_during_address_verification_takes_priority_over_local_failures",
+      "push_rejects_ambiguous_directory_spelling_and_symbolic_users",
+      "filter_foreign_ref_bytes_without_hiding_branch_aliases",
+      "local_peer_advertises_exact_names_and_an_empty_result_is_distinct_from_failure",
+      "operation::remote::connection::push::tests::publish::",
       "three_blocks_keep_literal_markers_crlf_and_no_final_lf_after_a_manual_save",
       "external_edits_replacements_and_staging_make_the_old_save_stale",
       "neither_leaf_nor_ancestor_links_can_redirect_saves",
