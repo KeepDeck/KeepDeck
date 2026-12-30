@@ -338,9 +338,9 @@ struct Pair {
 }
 
 /// The pair of a saved conversation. The server answers for one it has not
-/// loaded too, and with a change made after the last turn. None for one with no
-/// turns that is not loaded: Codex saved no pair for it, and its resume opens on
-/// the configuration as well.
+/// loaded too, and with a change made after the last turn. None when Codex has
+/// saved no pair, as before the first message: its own resume then opens on the
+/// configuration as well.
 fn source_pair(socket: &mut Socket, id: &str) -> Result<Option<Pair>, String> {
     const UNREAD: &str = "Cannot read the model settings of the source conversation";
     const UNREPORTED: &str = "This Codex does not report the model settings of a conversation";
@@ -358,15 +358,7 @@ fn source_pair(socket: &mut Socket, id: &str) -> Result<Option<Pair>, String> {
     };
     match model {
         Value::String(model) if !model.is_empty() => Ok(Some(Pair { model: model.clone(), effort })),
-        Value::Null => {
-            let params = json!({"threadId":id, "limit":1});
-            let turns = rpc(socket, 10, "thread/turns/list", params).map_err(|_| UNREAD)?;
-            if turns["data"].as_array().is_some_and(Vec::is_empty) {
-                Ok(None)
-            } else {
-                Err(UNREAD.into())
-            }
-        }
+        Value::Null => Ok(None),
         _ => Err(UNREAD.into()),
     }
 }
@@ -431,7 +423,7 @@ fn settle(
                 params["config"]["model_reasoning_effort"] = json!(effort);
             }
         } else {
-            log::info!("Codex fork of an empty conversation opens on the configured model");
+            log::info!("Codex saved no model for the source conversation, so its fork opens on the configured one");
         }
     }
     Ok(expected)
@@ -779,32 +771,27 @@ mod tests {
     fn a_fork_reads_the_pair_of_its_source_or_refuses() {
         let unread = Err("Cannot read the model settings of the source conversation");
         let unreported = Err("This Codex does not report the model settings of a conversation");
-        let unsaved = || json!({"id":"s","model":null,"reasoningEffort":null});
-        // The turns are asked for only when the model is null.
-        for (thread, turns, expected) in [
-            (json!({"id":"s","model":"m","reasoningEffort":"high"}), None, Ok(Some(("m", Some("high"))))),
-            (json!({"id":"s","model":"m","reasoningEffort":null}), None, Ok(Some(("m", None)))),
-            (json!({"id":"s","model":"m"}), None, unreported),
-            (json!({"id":"s","reasoningEffort":"high"}), None, unreported),
-            (json!({"id":"s","model":"","reasoningEffort":"high"}), None, unread),
-            (json!({"id":"other","model":"m","reasoningEffort":"high"}), None, unread),
-            (unsaved(), Some(json!([])), Ok(None)),
-            (unsaved(), Some(json!([{"id":"turn"}])), unread),
+        for (thread, expected) in [
+            (json!({"id":"s","model":"m","reasoningEffort":"high"}), Ok(Some(("m", Some("high"))))),
+            (json!({"id":"s","model":"m","reasoningEffort":null}), Ok(Some(("m", None)))),
+            (json!({"id":"s","model":"m"}), unreported),
+            (json!({"id":"s","reasoningEffort":"high"}), unreported),
+            (json!({"id":"s","model":"","reasoningEffort":"high"}), unread),
+            (json!({"id":"other","model":"m","reasoningEffort":"high"}), unread),
+            (json!({"id":"s","model":null,"reasoningEffort":null}), Ok(None)),
         ] {
             let (client, server) = UnixStream::pair().unwrap();
-            let read = json!({"thread":thread});
+            let result = json!({"thread":thread});
+            // Answers one request and hangs up: a second one would fail.
             let peer = std::thread::spawn(move || {
                 let role = tungstenite::protocol::Role::Server;
                 let mut socket = Socket::from_raw_socket(server, role, None);
-                let page = turns.map(|turns| ("thread/turns/list", json!({"data":turns})));
-                for (method, result) in std::iter::once(("thread/read", read)).chain(page) {
-                    let request: Value =
-                        serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
-                    assert_eq!(request["method"], method);
-                    assert_eq!(request["params"]["threadId"], "s");
-                    let reply = json!({"id":request["id"], "result":result});
-                    socket.send(Message::text(reply.to_string())).unwrap();
-                }
+                let request: Value =
+                    serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+                assert_eq!(request["method"], "thread/read");
+                assert_eq!(request["params"]["threadId"], "s");
+                let reply = json!({"id":request["id"], "result":result});
+                socket.send(Message::text(reply.to_string())).unwrap();
             });
             let role = tungstenite::protocol::Role::Client;
             let read = source_pair(&mut Socket::from_raw_socket(client, role, None), "s");
@@ -933,6 +920,7 @@ mod tests {
         let empty = rpc(&mut socket, 2, "thread/start", json!({"cwd":"/tmp"})).unwrap();
         let empty = empty["thread"]["id"].as_str().unwrap().to_owned();
         rpc(&mut socket, 3, "thread/name/set", json!({"threadId":empty,"name":"empty"})).unwrap();
+        let shell_only = one_turn(&mut socket);
         let id = one_turn(&mut socket);
         // The user picks another pair and sends nothing after it.
         let picked = json!({"threadId":id,"model":"gpt-6.3-astra","effort":"high"});
@@ -960,8 +948,10 @@ mod tests {
         for auto in [false, true] {
             assert_eq!(fork(&id, auto), picked, "on disk, auto: {auto}");
         }
-        // Codex saves no pair before the first turn.
-        assert_eq!(fork(&empty, false), (json!("gpt-6.3-sol"), json!("low")));
+        // Codex saves no pair before the first message.
+        for source in [&empty, &shell_only] {
+            assert_eq!(fork(source, false), (json!("gpt-6.3-sol"), json!("low")));
+        }
     }
 
     /// A shared pane's spawn request in `cwd`, as the page sends it.
