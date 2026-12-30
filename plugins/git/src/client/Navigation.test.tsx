@@ -1748,6 +1748,71 @@ it("retries a failed address search in folded Remotes without clearing the filte
   }
 });
 
+it("keeps sidebar rows in place during refresh without using old worktrees or remote settings", async () => {
+  const others = Array.from({ length: 12 }, (_, i) => ({ ...origin, name: "extra-" + i }));
+  const { remotes, worktrees, changed, menu, openWorktree, planBranch } = await client([ref("refs/heads/next")],
+    [origin, ...others], [linked, { ...linked, id: "assigned", path: "/team" }]);
+  const list = present(host.querySelector(".kdg-nav-list"), "navigation list");
+  act(() => {
+    list.scrollTop = 52;
+    list.dispatchEvent(new Event("scroll"));
+  });
+  const remote = item("origin");
+  const tree = item("team");
+  remote.focus();
+  let finishRemotes!: (value: GitResult<GitRemote[]>) => void;
+  let finishTrees!: (value: GitResult<GitWorktree[]>) => void;
+  remotes.mockReturnValueOnce(new Promise(resolve => { finishRemotes = resolve; }));
+  worktrees.mockReturnValueOnce(new Promise(resolve => { finishTrees = resolve; }));
+  await act(async () => changed());
+  expect(host.textContent).not.toContain("Reading remotes");
+  expect(item("origin")).toBe(remote);
+  expect(item("team")).toBe(tree);
+  expect(document.activeElement).toBe(remote);
+  expect(list.scrollTop).toBe(52);
+  key(remote, "Enter");
+  key(tree, "ContextMenu");
+  await doubleClick("team");
+  menu("origin");
+  expect(document.querySelector('[role="menuitem"]')).toBeNull();
+  expect(host.querySelector(".kdg-form-sheet")).toBeNull();
+  expect(openWorktree).not.toHaveBeenCalled();
+  const visit = menu("First")("Open working directory");
+  expect(document.body.textContent).not.toContain("Remove worktree");
+  key(visit, "Escape");
+  await doubleClick("next");
+  expect(planBranch).toHaveBeenCalledOnce();
+  key(present(host.querySelector(".kdg-branch-form"), "checkout"), "Escape");
+  await act(async () => {
+    finishRemotes({ ok: false, error: "unavailable" });
+    finishTrees({ ok: true, value: [{ ...linked, path: "/other/fresh" }] });
+  });
+  expect(host.textContent).toContain("Couldn’t read remotes");
+  expect(item("origin").getAttribute("aria-disabled")).toBe("true");
+  expect(item("fresh").getAttribute("aria-disabled")).toBeNull();
+  await act(async () => changed());
+  expect(item("origin").getAttribute("aria-disabled")).toBeNull();
+});
+
+it("drops the previous checkout's sidebar on failed discovery of its replacement lists", async () => {
+  const { discover, git, changed, worktrees, remotes, open } = await client([], [origin], [linked]);
+  let finish!: (value: GitResult<GitRemote[]>) => void;
+  remotes.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await act(async () => changed());
+  const next = { ...snapshot([]), scope: "new" };
+  discover.mockResolvedValueOnce({ ok: true, value: { scope: next.scope, head: next.head, linked: true, extent: "checkout" } });
+  vi.mocked(git.snapshot).mockResolvedValueOnce({ ok: true, value: next });
+  remotes.mockResolvedValue({ ok: false, error: "unavailable" });
+  worktrees.mockResolvedValue({ ok: false, error: "unavailable" });
+  await doubleClick("First");
+  await open();
+  await act(async () => finish({ ok: true, value: [{ ...origin, name: "obsolete" }] }));
+  const nav = present(host.querySelector(".kdg-navigation"), "navigation");
+  expect(nav.textContent).toContain("Couldn’t read worktrees");
+  expect(nav.textContent).toContain("Couldn’t read remotes");
+  expect(nav.querySelector('[aria-label="origin"], [aria-label="obsolete"], [aria-label="team"]')).toBeNull();
+});
+
 it("demands fresh settings only when expanded and ignores a late settings read", async () => {
   const { remotes, menu, planRemote, startPlan } = await client([], [origin, { name: "hidden", url: null, push: null }]);
   const group = present([...host.querySelectorAll<HTMLButtonElement>(".kdg-nav-group")]

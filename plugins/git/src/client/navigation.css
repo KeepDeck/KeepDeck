@@ -58,6 +58,7 @@
 }
 .kdg-nav-count { margin-left: auto; font-weight: normal; font-variant-numeric: tabular-nums; }
 .kdg-nav-item { padding-left: 28px; }
+.kdg-nav-item[aria-disabled="true"] { cursor: default; }
 .kdg-nav-item svg { flex: none; margin-left: -19px; color: var(--kd-text-2); }
 .kdg-nav-item[aria-current] svg { color: var(--kd-ok-strong); }
 .kdg-nav-item[aria-current] .kdg-nav-label { font-weight: 600; }

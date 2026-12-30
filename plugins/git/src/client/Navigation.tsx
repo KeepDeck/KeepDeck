@@ -16,6 +16,7 @@ interface AddControl {
 
 interface Props {
   workspace: WorkspaceSnapshot;
+  scope?: string;
   teamId?: string;
   referenceGroups: ReferenceGroups;
   initialFolded?: ReadonlySet<Group>;
@@ -53,7 +54,19 @@ function Add({ control, type }: { control: AddControl; type: "branch" | "remote"
     aria-expanded={control.expanded} disabled={control.disabled} onClick={control.toggle}><PlusIcon /></button>;
 }
 
-export function Navigation({ workspace, teamId, referenceGroups, initialFolded, onFold, onTarget, onReference, onCheckout, onMenu,
+// Retain the last visible rows for layout only. Closing a group or changing
+// checkout discards the old display, even if a previous read is still pending.
+function useDisplayRows<T>(scope: string | undefined, list?: GitResult<T[]>) {
+  const [shown, setShown] = useState<{ scope: string; rows: T[] }>();
+  const rows = list?.ok ? list.value : undefined;
+  useLayoutEffect(() => {
+    if (scope && rows) setShown({ scope, rows });
+    else setShown(previous => previous?.scope === scope ? previous : undefined);
+  }, [scope, rows]);
+  return rows ?? (shown && shown.scope === scope ? shown.rows : undefined);
+}
+
+export function Navigation({ workspace, scope, teamId, referenceGroups, initialFolded, onFold, onTarget, onReference, onCheckout, onMenu,
   addBranch, addRemote, addWorktree, addTag, remotes, worktrees, covered, dismissForm }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [filter, setFilter] = useState("");
@@ -83,10 +96,18 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
     return () => visible?.(false);
   }, [visible, showTrees]);
   const trees = showTrees ? worktrees?.list : undefined;
+  const remoteRows = useDisplayRows(needRemotes ? scope : undefined, list);
+  const treeRows = useDisplayRows(showTrees ? scope : undefined, trees);
   const rows = useMemo(() => navigationRows({
-    directories: directories(workspace, teamId, trees?.ok ? trees.value : undefined), ...referenceGroups,
-    remotes: list?.ok ? list.value.map(remoteEntry) : [],
-  }, filter, folded, canAdd, showRemotes, canTag), [workspace, teamId, referenceGroups, filter, folded, canAdd, showRemotes, canTag, list, trees]);
+    directories: directories(workspace, teamId, treeRows), ...referenceGroups,
+    remotes: remoteRows?.map(remoteEntry) ?? [],
+  }, filter, folded, canAdd, showRemotes, canTag), [workspace, teamId, referenceGroups, filter, folded, canAdd, showRemotes, canTag, remoteRows, treeRows]);
+
+  function available(item: NavigationItem): NavigationItem | undefined {
+    if ("remote" in item) return list?.ok ? item : undefined;
+    if ("worktree" in item && !trees?.ok) return item.standalone ? undefined : { teamId: item.teamId };
+    return item;
+  }
 
   function search(text: string) {
     setFilter(text);
@@ -102,7 +123,9 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
     if (!filter) onFold(next);
   }
 
-  function activate({ item, key, current }: Entry, doubleClick = false) {
+  function activate({ item: displayed, key, current }: Entry, doubleClick = false) {
+    const item = available(displayed);
+    if (!item) return;
     setSelected(key);
     if ("oid" in item) {
       const checkout = doubleClick && onCheckout && branchCheckout(item, referenceGroups.tracking, current);
@@ -116,6 +139,7 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
   }
 
   function select(button: HTMLButtonElement, row: Entry) {
+    if (!available(row.item)) return;
     dismissForm?.();
     // WebKit can leave the keyboard in the filter after a button click.
     button.focus({ preventScroll: true });
@@ -135,8 +159,10 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
       const rect = event.currentTarget.getBoundingClientRect();
       event.preventDefault();
       event.stopPropagation();
+      const item = available(row.item);
+      if (!item) return;
       setSelected(row.key);
-      onMenu({ x: rect.left + 12, y: rect.bottom }, row.item);
+      onMenu({ x: rect.left + 12, y: rect.bottom }, item);
       return;
     }
     if (event.shiftKey) return;
@@ -199,15 +225,7 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
             else if (!event.repeat) activate(first);
           }} />
       </div>
-      {showTrees && trees && !trees.ok && <p className="kdg-nav-empty" role="status">
-        Couldn’t read worktrees. Refresh to retry.
-      </p>}
-      {incomplete && <p className="kdg-nav-empty" role="status">
-        {list ? "Couldn’t read remotes. Choose Refresh Git to retry." : "Reading remotes…"}
-      </p>}
       {rows.length ? (
-        // A filter mounts a fresh list. Within it only a manual toggle
-        // replaces the folded set, so incoming refs never start a fold.
         <VirtualList key={filter} easeKey={folded} items={rows} itemKey={keyOf} estimate={height}
           className="kdg-nav-list" ariaLabel="Directories and references"
           spacer={{ as: "ul", className: "kdg-nav-rows" }} item={{ as: "li" }}
@@ -227,6 +245,7 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
             </div>
           ) : (
             <button type="button" className="kdg-nav-item" title={row.title} aria-label={row.label}
+              aria-disabled={!available(row.item) || undefined}
               aria-description={"oid" in row.item && !row.item.commit ? row.detail : undefined}
               aria-pressed={selected === row.key} aria-current={row.current || undefined}
               tabIndex={row.key === top ? 0 : -1}
@@ -235,8 +254,10 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
               onContextMenu={event => {
                 event.preventDefault();
                 event.stopPropagation();
+                const item = available(row.item);
+                if (!item) return;
                 select(event.currentTarget, row);
-                onMenu({ x: event.clientX, y: event.clientY }, row.item);
+                onMenu({ x: event.clientX, y: event.clientY }, item);
               }}>
               {row.current && <CheckIcon />}
               {row.group === "branches" && !row.current && <GitBranchIcon />}
@@ -246,6 +267,12 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
             </button>
           )} />
       ) : !incomplete && <p className="kdg-nav-empty" role="status">No matches</p>}
+      {trees && !trees.ok && <p className="kdg-nav-empty" role="status">
+        Couldn’t read worktrees. Refresh to retry.
+      </p>}
+      {incomplete && (list || !remoteRows) && <p className="kdg-nav-empty" role="status">
+        {list ? "Couldn’t read remotes. Choose Refresh Git to retry." : "Reading remotes…"}
+      </p>}
     </nav>
   );
 }
