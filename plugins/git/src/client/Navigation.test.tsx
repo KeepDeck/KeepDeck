@@ -1577,7 +1577,8 @@ it("keeps Remotes available when folding an address match without tracking refs"
 
 it("retries a failed address search in folded Remotes without clearing the filter", async () => {
   const { remotes } = await client([], [origin]);
-  const input = filter("example.test");
+  filter(origin.url);
+  const currentFilter = () => host.querySelector<HTMLInputElement>(".kdg-nav-filter input")?.value;
   const heading = () => present([...host.querySelectorAll<HTMLButtonElement>(".kdg-nav-group")]
     .find(button => button.textContent?.includes("Remotes")), "remotes heading");
   act(() => heading().click());
@@ -1587,13 +1588,29 @@ it("retries a failed address search in folded Remotes without clearing the filte
   const nav = present(host.querySelector(".kdg-navigation"), "navigation");
   expect(nav.textContent).toContain("Couldn’t read remotes. Choose Refresh Git to retry.");
   expect(nav.textContent).not.toContain("No matches");
-  expect(input.value).toBe("example.test");
+  expect(currentFilter()).toBe(origin.url);
+  const updated = { ...origin, url: origin.url + "/updated" };
+  remotes.mockResolvedValue({ ok: true, value: [updated] });
   await refresh();
   expect(nav.textContent).not.toContain("Couldn’t read remotes");
   expect(heading().getAttribute("aria-expanded")).toBe("false");
-  expect(input.value).toBe("example.test");
-  act(() => heading().click());
-  expect(host.querySelector('.kdg-nav-item[aria-label="origin"]')?.getAttribute("title")).toContain(origin.url);
+  expect(currentFilter()).toBe(origin.url);
+  // Retry remounts a folded list. Its opening frame has zero height,
+  // so the virtualizer mounts the first result only as the fold grows.
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"] });
+  try {
+    act(() => heading().click());
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(heading().getAttribute("aria-expanded")).toBe("true");
+    expect(currentFilter()).toBe(origin.url);
+    const active = [...nav.querySelectorAll<HTMLButtonElement>('.kdg-nav-item[aria-label="origin"]')]
+      .filter(row => !row.closest('[inert], [aria-hidden="true"]'));
+    expect(active).toHaveLength(1);
+    expect(active[0].querySelector(".kdg-nav-detail")?.textContent).toBe(updated.url);
+    expect(active[0].title).toBe("Fetch " + updated.url + "\nPush " + updated.push);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("demands fresh settings only when expanded and ignores a late settings read", async () => {
