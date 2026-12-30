@@ -322,7 +322,7 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
   }));
   const startPlan = vi.fn<GitOperations["startPlan"]>().mockResolvedValue({ ok: true, value: "completed" });
   const discover = vi.fn<GitOperations["discover"]>().mockResolvedValue({
-    ok: true, value: { scope: state.scope, head: state.head, linked: false, extent: "checkout", pendingPushes },
+    ok: true, value: { scope: state.scope, checkoutId: "checkout", head: state.head, linked: false, extent: "checkout", pendingPushes },
   });
   if (setup) discover.mockResolvedValueOnce({ ok: false, error: "notCheckout", setup });
   const remotes = vi.fn<GitOperations["remotes"]>().mockResolvedValue({ ok: true, value: configured });
@@ -1968,6 +1968,60 @@ const linked: GitWorktree = {
   id: "linked", path: "/other/team", head: "d".repeat(40), branch: "topic",
   main: false, bare: false, prunable: false, locked: false,
 };
+
+it.each(["restore", "leave"] as const)("holds directory names through a changed snapshot and respects focus (%s)", async mode => {
+  const main = { ...linked, path: "/root", main: true, id: "main", branch: "main" };
+  const { git, worktrees, discover, changed } = await client([], [], [main, linked]);
+  const row = item("team");
+  const rootRow = item("Project");
+  const panel = present(host.querySelector(".kdg-panel"), "Git panel");
+  function held() {
+    expect(panel.hasAttribute("inert")).toBe(true);
+    expect(panel.hasAttribute("data-opening")).toBe(false);
+    expect(panel.hasAttribute("data-enter")).toBe(false);
+    expect(item("Project")).toBe(rootRow);
+    expect(rootRow.querySelector(".kdg-nav-detail")?.textContent).toBe("Main · main");
+    expect(item("team")).toBe(row);
+    expect(row.querySelector(".kdg-nav-detail")?.textContent).toBe("topic");
+  }
+  const next = { ...snapshot([]), scope: "renewed", version: "after" };
+  let grant!: () => void;
+  let read!: () => void;
+  let list!: () => void;
+  discover.mockImplementationOnce(() => new Promise(resolve => {
+    grant = () => resolve({ ok: true, value: {
+      scope: next.scope, checkoutId: "checkout", head: next.head, linked: false, extent: "checkout",
+    } });
+  }));
+  vi.mocked(git.snapshot).mockResolvedValueOnce({ ok: false, error: "changed" })
+    .mockImplementationOnce(() => new Promise(resolve => { read = () => resolve({ ok: true, value: next }); }));
+  worktrees.mockImplementation(scope => new Promise(resolve => {
+    if (scope === next.scope) list = () => resolve({ ok: true, value: [main, { ...linked, id: "updated", branch: "new" }] });
+  }));
+  git.graph = () => new Promise(() => {});
+  row.focus();
+  await act(async () => changed());
+  held();
+  row.blur(); // happy-dom does not blur descendants of an inert element.
+  await doubleClick("team");
+  expect(host.querySelector(".kdg-form-sheet")).toBeNull();
+  await act(async () => grant());
+  held();
+  await act(async () => read());
+  held();
+  if (mode === "leave") {
+    const other = host.appendChild(document.createElement("button"));
+    other.focus();
+    other.blur();
+  }
+  await act(async () => list());
+  expect(panel.hasAttribute("inert")).toBe(false);
+  expect(panel.hasAttribute("data-enter")).toBe(false);
+  expect(item("team")).toBe(row);
+  expect(row.querySelector(".kdg-nav-detail")?.textContent).toBe("new");
+  expect(document.activeElement).toBe(mode === "restore" ? row : document.body);
+  expect(git.close).toHaveBeenCalledExactlyOnceWith("scope");
+});
 
 it("keeps a focused working directory across new tips but opens only its latest registration", async () => {
   const { worktrees, changed, openWorktree } = await client([], [], [linked]);

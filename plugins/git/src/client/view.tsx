@@ -6,6 +6,7 @@ import type { StepChange } from "@keepdeck/ui-kit/DiffView";
 import { isEventNode } from "@keepdeck/ui-kit/useAwayClose";
 import { RepositorySetup } from "./RepositorySetup";
 import { Navigation } from "./Navigation";
+import { useDirectoryFocus } from "./useDirectoryFocus";
 import { useSettings } from "./useSettings";
 import type { NavigationItem } from "./navigationModel";
 import { actionsFor, type BranchTarget, type GitItem, type OpenMenu, type RemoteSelection, type PushTarget, type TagTarget, type TrackingTarget, type WorktreeTarget } from "./objectMenu";
@@ -343,10 +344,12 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
     ? { read: session.worktrees, scope: snapshot.scope, revision: navigationRevision } : undefined);
   // Keep the navigation rows in place until the lists that were already
   // expanded have either loaded or failed. A collapsed group reads nothing.
-  const [handoff, setHandoff] = useState(false);
-  const switching = !!state.switching || (handoff && visible && canBrowse &&
-    ((showTrees && !trees) || (showRemotes && !remotes)));
-  if (switching !== handoff) setHandoff(switching);
+  const [handoff, setHandoff] = useState<"switch" | "recheck">();
+  const pendingLists = visible && canBrowse && ((showTrees && !trees) || (showRemotes && !remotes));
+  const hold = state.switching ? (state.rechecking ? "recheck" : "switch") : pendingLists ? handoff : undefined;
+  if (hold !== handoff) setHandoff(hold);
+  const switching = !!hold;
+  useDirectoryFocus(panel, session, hold === "recheck");
   const opening = !snapshot && loading && !state.switching;
   const waiting = switching || opening;
   const ready = !waiting && (snapshot || state.setup) ? targetOf(facts, teamId) : undefined;
@@ -887,7 +890,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
             },
           } : undefined)} onClose={() => setMenu(undefined)} />}
     </section>
-    <CheckoutOverlay waiting={waiting} />
+    <CheckoutOverlay waiting={waiting && hold !== "recheck"} />
     </div>
   );
 }

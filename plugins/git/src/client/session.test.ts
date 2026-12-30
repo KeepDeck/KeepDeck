@@ -1105,6 +1105,35 @@ it("retries a revoked initial discovery only when the same directory is explicit
   session.dispose();
 });
 
+it.each(["replacement", "revoked"] as const)("retires a displayed checkout as soon as discovery reports %s", async reason => {
+  const git = fixture();
+  const session = createSession(git, panel);
+  await until(session, s => !!s.snapshot);
+  session.setDraft("old branch");
+  const probe = deferred<GitResult<GitScope>>();
+  const fresh = deferred<GitResult<GitSnapshot>>();
+  git.discover.mockReturnValueOnce(probe.promise);
+  git.snapshot.mockResolvedValueOnce({ ok: false, error: "changed" }).mockReturnValueOnce(fresh.promise);
+  session.refresh();
+  await until(session, s => !!s.rechecking);
+  expect(session.getSnapshot()).toMatchObject({ switching: true, scope: undefined, snapshot: undefined, draft: "" });
+  expect(git.close).toHaveBeenCalledExactlyOnceWith("root");
+  probe.resolve(reason === "revoked" ? { ok: false, error: "revoked" }
+    : ok({ ...scope("new"), checkoutId: "other" }));
+  await until(session, s => !s.rechecking);
+  expect(session.getSnapshot()).toMatchObject({ switching: false, snapshot: undefined, draft: "" });
+  if (reason === "replacement") {
+    fresh.resolve(ok(snapshot("new", "after")));
+    await until(session, s => !!s.snapshot);
+    expect(session.getSnapshot().draft).toBe("");
+  } else {
+    expect(session.getSnapshot().failure).toBe("revoked");
+    expect(git.snapshot).toHaveBeenCalledTimes(2);
+  }
+  expect(git.discover).toHaveBeenCalledTimes(2);
+  session.dispose();
+});
+
 it("retries a checkout replacement once and never reclaims a revoked scope", async () => {
   const git = fixture();
   git.discover.mockResolvedValueOnce(ok(scope("old"))).mockResolvedValueOnce(ok(scope("again")));

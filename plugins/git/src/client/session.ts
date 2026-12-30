@@ -30,6 +30,8 @@ export interface SessionState extends Partial<ViewPreferences> {
   requirements?: GitCommitRequirements | "checking" | "unavailable";
   loading: boolean;
   switching?: boolean;
+  /** Display identity only, while a changed scope is being replaced. */
+  rechecking?: string;
   failure?: GitFailure;
   index?: { kind: "preparing" | "publishing" | "cancelling"; action: GitIndexAction };
   recent?: readonly Entry[];
@@ -137,11 +139,15 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
   }
 
   function start(facts: ViewFacts, teamId?: string, retryChange = true) {
+    const target = targetOf(facts, teamId);
+    // Changed retires the native selection even for a racing snapshot.
+    // Only the mounted view may survive, never its handles or plans.
+    const rechecking = !retryChange && target && active?.target === target && state.snapshot &&
+      state.scope?.extent === "checkout" ? state.scope.checkoutId : undefined;
     const switching = facts.place !== "hidden" && state.facts.place !== "hidden" &&
       facts.workspace.instance === state.facts.workspace.instance && facts.workspace.id === state.facts.workspace.id &&
-      (!!state.switching || (!!state.snapshot && teamId !== state.teamId));
+      (!!rechecking || (!!state.switching && !state.rechecking) || (!!state.snapshot && teamId !== state.teamId));
     release();
-    const target = targetOf(facts, teamId);
     if (facts.place !== "hidden" && returningTeam?.target !== target) returningTeam = undefined;
     displayedCheckout = undefined;
     const selection = target ? { target, checkout: "", retryChange, reading: false, queued: false, waiting: false } : undefined;
@@ -149,7 +155,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
     publish({
       facts, teamId, setup: undefined, setupStatus: target && pendingSetups.has(target) ? "cancelling" : undefined,
       scope: undefined, snapshot: undefined, index: undefined, draft: "", requirements: undefined, loading: !!selection,
-      switching: switching && !!selection,
+      switching: switching && !!selection, rechecking,
       options: undefined, cancellation: undefined, stagedChanged: false,
       applying: undefined, committing: false, recent: [],
       failure: !selection && facts.place !== "hidden" ? "revoked" : undefined, watchLost: false,
@@ -170,7 +176,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
     if (failure === "changed") displayedCheckout = undefined;
     publish({
       scope: undefined, snapshot: undefined, index: undefined, draft: "", stagedChanged: false, requirements: undefined, loading: false, switching: false, failure,
-      watchLost: false,
+      watchLost: false, rechecking: undefined,
       applying: undefined, committing: false, cancellation: undefined, options: undefined,
       recent: failure === "changed" || failure === "revoked" ? [] : state.recent,
     });
@@ -199,7 +205,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
           result.setup.close();
           return fail(selection, "revoked");
         }
-        publish({ setup: result.setup, loading: false, switching: false, recent: activity.forTarget(selection.target) });
+        publish({ setup: result.setup, loading: false, switching: false, rechecking: undefined, recent: activity.forTarget(selection.target) });
         return;
       }
       return fail(selection, result.error);
@@ -219,6 +225,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
     activity.restore(checkout, scope.recovery);
     selection.draftKey = draftKey(checkout, scope.head);
     publish({
+      ...(state.rechecking && identity !== state.rechecking ? { switching: false, rechecking: undefined } : {}),
       scope, recent: activity.forTarget(checkout, scope.recovery, scope.earlierRecovery),
       applying: pendingActions.get(checkout), committing: pendingCommits.has(checkout),
       draft: drafts.get(selection.draftKey)?.message ?? "",
@@ -290,7 +297,8 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
       stagedChanged = !sameStaged(draft.staged, current);
     }
     publish({
-      snapshot, loading: again, switching: false, draft: draft?.message ?? "", stagedChanged, options: options.get(key), commitReview: undefined,
+      snapshot, loading: again, switching: false, rechecking: undefined,
+      draft: draft?.message ?? "", stagedChanged, options: options.get(key), commitReview: undefined,
       requirements: keepCheck ? state.requirements : undefined,
     });
     if (again) void read(selection, scope);
