@@ -311,10 +311,29 @@ async fn refuse_a_linked_worktree_as_the_archive_directory() {
     assert_eq!(fs::read_dir(archive).unwrap().count(), 2);
 }
 
+#[tokio::test]
+async fn refuse_reset_journal_in_a_separate_git_dir_before_creating_its_parent() {
+    let repo = tempfile::tempdir().unwrap();
+    let external = tempfile::tempdir().unwrap();
+    let admin = external.path().join("admin");
+    let oid = fixture(repo.path());
+    git(repo.path(), &["init", "-q", "--separate-git-dir", admin.to_str().unwrap()]);
+    assert!(repo.path().join(".git").is_file());
+    let alias = external.path().join("alias");
+    std::os::unix::fs::symlink(&admin, &alias).unwrap();
+    let home = alias.join("missing");
+    refuse_reset(repo.path(), oid, &home).await;
+    assert!(!admin.join("missing").exists());
+}
+
 async fn refuse_storage(home: &Path) {
     let repo = tempfile::tempdir().unwrap();
     let oid = fixture(repo.path());
-    let (ops, owner, scope, _) = open(repo.path(), home).await;
+    refuse_reset(repo.path(), oid, home).await;
+}
+
+async fn refuse_reset(dir: &Path, oid: String, home: &Path) {
+    let (ops, owner, scope, _) = open(dir, home).await;
     let version = ops
         .snapshot(owner.clone(), scope.clone())
         .await
@@ -348,5 +367,5 @@ async fn refuse_storage(home: &Path) {
         Err(GitFailure::IndexJournal)
     );
     assert!(!home.join("journal.json").exists());
-    assert_eq!(fs::read(repo.path().join("file")).unwrap(), b"working");
+    assert_eq!(fs::read(dir.join("file")).unwrap(), b"working");
 }

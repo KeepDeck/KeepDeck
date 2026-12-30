@@ -18,6 +18,7 @@ use keepdeck_fs::beneath::open_dir;
 use keepdeck_git::{
     checkout::Checkout,
     index::{reset, Error},
+    layout::Layout,
     operation::control::Outcome,
     snapshot,
 };
@@ -97,16 +98,18 @@ impl From<reset::Mode> for GitResetMode {
     }
 }
 
-pub(super) struct Directory {
+pub(super) struct Directory<'a> {
+    layout: &'a Layout,
     pub path: PathBuf,
     pub prefix: String,
 }
 
-impl Directory {
-    pub(super) fn new(c: &Checkout, journal: &Journal) -> Result<Self, GitFailure> {
+impl<'a> Directory<'a> {
+    pub(super) fn new(c: &'a Checkout, journal: &Journal) -> Result<Self, GitFailure> {
         let path = journal.reset_dir();
         let key = identity(c).map_err(|_| IndexJournal)?;
         Ok(Self {
+            layout: c.layout(),
             path,
             prefix: format!("{:x}-", Sha256::digest(key)),
         })
@@ -140,6 +143,13 @@ impl Directory {
             return Err(IndexJournal);
         }
         let location = parent.canonicalize().map_err(|_| IndexJournal)?.join(suffix);
+        // A separate git-dir need not have a .git marker in any ancestor.
+        // Reject it before the first receipt can create the journal parent.
+        for dir in [&self.layout.common, &self.layout.private] {
+            if location.starts_with(dir) || dir.starts_with(&location) {
+                return Err(IndexJournal);
+            }
+        }
         // Includes unregistered and linked worktrees reached through a symlink.
         for ancestor in location.ancestors() {
             let marker = fs::symlink_metadata(ancestor.join(".git"));
