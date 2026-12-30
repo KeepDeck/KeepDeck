@@ -146,6 +146,41 @@ why a pane's MCP client counts when its PARENT runs in the pane's terminal
 (see [README](README.md), report origin). Verified live on 2.2.0
 (2026-10-20, task-424).
 
+## A chosen model and effort
+
+Checked on 2.11.0 with a `HOME` of its own, a made-up provider and no network.
+
+Kimi has no flag for the effort of a new session. So KeepDeck makes the
+session first and the terminal opens it with `--session <id>`
+(`src/prepare.ts`). It asks `kimi acp`, one child the host keeps for all
+panes (`exec.servers` in the manifest):
+
+1. `session/new` with the pane's folder by its **real path**. Kimi's terminal
+   refuses a session made under another spelling; started through a symlink it
+   opens one made under the real path.
+2. `session/set_config_option`, `model`, then `thinking` for the effort. The
+   levels depend on the model, so the model goes first. Each answer lists the
+   options as they stand, and the start goes on only if the value asked for is
+   there. An unknown model is error -32603, an unknown effort -32602.
+3. `session/close`, also after a failure: two processes must not hold one
+   session.
+
+- The first request of a child took about 2 s, a session 0.1 to 0.6 s.
+- The footer shows the pair, and still does when the terminal is closed
+  without a message and the session is opened again.
+- `config.toml` is not written. A model added to it while the child runs is
+  taken.
+- Without an effort Kimi chooses one itself.
+- A session whose terminal never opened stays in Kimi's store.
+- The child gets none of KeepDeck's variables, so the companion's hooks are
+  silent in it.
+
+The list (`src/modelList.ts`) is `kimi provider list --json`. Its `providers`
+hold API keys, so only `models` is read and nothing of the output is logged.
+A row's `overrides` beat its own fields, as they do in Kimi: an effort they
+leave out is refused. "off", and the "on" of a model that thinks without
+levels, are not offered.
+
 ## `/new` binds the pane to the new session
 
 `/new` and `/clear` fire SessionStart at once with `source: startup` from
