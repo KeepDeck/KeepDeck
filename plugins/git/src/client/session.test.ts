@@ -95,6 +95,33 @@ it("binds a setup reply received while hidden only to the first checkout opened 
   session.dispose();
 });
 
+it("clears cancellation without showing a late setup result in a replacement checkout at the same path", async () => {
+  const git = fixture();
+  const reply = deferred<GitResult<"partial">>();
+  const setup = { cwd: "/repo", run: vi.fn(() => reply.promise), close: vi.fn() };
+  git.discover.mockResolvedValueOnce({ ok: false, error: "notCheckout", setup });
+  const session = createSession(git, panel);
+  try {
+    await until(session, s => !!s.setup);
+    const pending = session.setup({ kind: "init" }, new MouseEvent("click"));
+    session.update({ place: "hidden" });
+    session.update(panel);
+    await until(session, s => s.snapshot?.scope === "root");
+    const replacement = { ...scope("replacement"), checkoutId: "b".repeat(64) };
+    git.discover.mockResolvedValueOnce(ok(replacement));
+    session.invalidate("root", "changed");
+    await until(session, s => s.snapshot?.scope === replacement.scope);
+    expect(session.getSnapshot()).toMatchObject({ scope: replacement, setupStatus: "cancelling" });
+
+    reply.resolve(ok("partial"));
+    await pending;
+    expect(session.getSnapshot().setupStatus).toBeUndefined();
+    expect(session.getSnapshot()).toMatchObject({ scope: replacement, snapshot: { scope: replacement.scope }, recent: [] });
+  } finally {
+    session.dispose();
+  }
+});
+
 async function until(session: Session, ready: (state: SessionState) => boolean) {
   if (ready(session.getSnapshot())) return;
   await new Promise<void>((resolve) => {
