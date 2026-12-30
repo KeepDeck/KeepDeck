@@ -642,6 +642,16 @@ it("reviews a clean index gitlink, requests contact once and confirms its checko
   expect(startPlan).toHaveBeenCalledExactlyOnceWith(scope, "apply", expect.any(MouseEvent));
 });
 
+it("makes the Activity hint conditional when the shared stash list is stale", async () => {
+  const { git, startPlan } = await client();
+  vi.mocked(git.stashes).mockResolvedValue({ ok: false, error: "stale" });
+  await act(async () => fetchButton("Stash").click());
+  const alert = host.querySelector('.kdg-stash [role="alert"]');
+  expect(alert?.textContent).toContain("Check refs/stash and its reflog");
+  expect(alert?.textContent).toContain("Activity may show the saved commit in the working directory where you started");
+  expect(startPlan).not.toHaveBeenCalled();
+});
+
 it("keeps an untracked stash selection tied to its snapshot when rows move", async () => {
   const { git, confirm, startPlan } = await client();
   const files = (version: string, paths: string[]): GitSnapshot => ({
