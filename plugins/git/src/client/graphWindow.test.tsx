@@ -404,13 +404,13 @@ it("publishes new tips with their rows and caps a large insert at one short moti
     expect(inner.querySelector('[data-index="1"] button')).toBe(first);
     expect(first.textContent).not.toContain("HEAD");
     expect(animate).toHaveBeenCalledWith(
-      [{ transform: "translateY(-34px)" }, { transform: "translateY(0px)" }], expect.objectContaining({ duration: 180 }),
+      [{ transform: "translateY(-34px)" }, { transform: "translateY(0px)" }], expect.objectContaining({ duration: 200 }),
     );
     const bulk = await refresh("bulk", 7000);
     await act(async () => bulk());
     expect(cancel).toHaveBeenCalledOnce();
     expect(animate).toHaveBeenLastCalledWith(
-      [{ transform: "translateY(-102px)" }, { transform: "translateY(0px)" }], expect.objectContaining({ duration: 220 }),
+      [{ transform: "translateY(-102px)" }, { transform: "translateY(0px)" }], expect.objectContaining({ duration: 200 }),
     );
     list.dispatchEvent(new Event("wheel"));
     expect(cancel).toHaveBeenCalledTimes(2);

@@ -37,7 +37,7 @@ export function useGraphMotion(revision: string | number | undefined, matches: b
     const animation = matches
       ? node.animate([{ opacity: 0.82 }, { opacity: 1 }], { duration: 140, easing: "ease-out" })
       : node.animate([{ transform: "translateY(-" + distance + "px)" }, { transform: "translateY(0px)" }], {
-        duration: 160 + count * 20, easing: "cubic-bezier(.22,.61,.36,1)",
+        duration: 200, easing: "cubic-bezier(.22,.61,.36,1)",
       });
     const cancel = () => {
       if (active.current?.animation !== animation) return;
