@@ -1,29 +1,20 @@
-import type { GitFailure, GitGraphRow, GitOperations, GitSearch } from "@keepdeck/plugin-api";
+import type { GitFailure, GitGraphRow, GitOperations } from "@keepdeck/plugin-api";
 import { referenceIndex } from "./navigationModel";
 import { gitName } from "./names";
 import { commitHeight, createGraphWalk, noCommits, type GraphPosition, type GraphRows } from "./graphWalk";
 import { createHistory, type FirstPages } from "./history";
-import type { Session } from "./session";
+import { historyQuery, type HistoryQuery } from "./historyQuery";
+import { targetOf, type Session } from "./session";
 
-type SearchMode = Exclude<GitSearch["kind"], "clear" | "tip">;
-const initialInput = { mode: "message" as SearchMode, text: "", invalid: false };
+const initialInput = { text: "", invalid: false, composing: false };
 
-function invalidQuery(mode: SearchMode, text: string, width: number) {
-  if (!text) return false;
-  if (mode === "sha") return text.length > width || /[^\da-f]/i.test(text);
-  if (text.includes("\0")) return true;
-  const bytes = new TextEncoder().encode(text).length;
-  if (mode === "path") return bytes > 16 * 1024 || text.split("/").some(part => !part || part === "." || part === "..");
-  return bytes > 4096 || /[\r\n]/.test(text);
-}
-
-interface Results {
-  mode: SearchMode | "tip";
-  text: string;
+interface Results extends HistoryQuery {
+  mode: HistoryQuery["query"]["kind"];
   rows: GraphRows;
   loading: boolean;
   next?: string;
   failure?: GitFailure | "limit";
+  revision?: number;
 }
 
 export type GraphModel = ReturnType<typeof createGraphModel>;
@@ -35,14 +26,21 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
   let input = initialInput;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let results: Results | null = null;
+  // Only a completed page replaces the painted results. Never chain old
+  // result objects or retain their cursors while typing the next query.
+  let shown: { rows: GraphRows; revision: number } | undefined;
+  let revision = 0;
   let matches = createGraphWalk(false);
   let request: symbol | undefined;
+  let clearing: symbol | undefined;
   let scope: string | undefined;
   let version: string | undefined;
   let matchPlace: GraphPosition | undefined;
   let refs = referenceIndex();
   let upstream: string | undefined;
   let jump = 0;
+  let checkout: string | undefined;
+  let resume: { checkout: string; text: string } | undefined;
 
   const offSession = session.subscribe(sync);
   sync();
@@ -53,20 +51,30 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     for (const listener of listeners) listener();
   }
 
-  function search(mode: Results["mode"], text: string, position?: GraphPosition) {
+  function cancelTimer() {
+    clearTimeout(timer);
+    timer = undefined;
+  }
+
+  function search({ query, text, fallback }: HistoryQuery, position?: GraphPosition, delay = false) {
     if (!scope || !version) return;
+    cancelTimer();
     matchPlace = position;
     matches = createGraphWalk(false, position);
-    read({ mode, text, rows: noCommits, loading: true });
+    const start: Results = { query, text, fallback, mode: query.kind, rows: noCommits, loading: true };
+    if (!delay) return read(start);
+    timer = setTimeout(() => {
+      timer = undefined;
+      if (results === start) read(start);
+    }, 220);
+    publish(start);
   }
 
   function read(previous: Results) {
     if (!scope || !version) return;
-    const { mode, text } = previous;
-    const query: GitSearch = mode === "tip" ? { kind: mode, oid: text }
-      : mode === "path" ? { kind: mode, path: text } : { kind: mode, text };
+    clearing = undefined;
     request = Symbol();
-    void receive(request, git.search(scope, version, query, matches.next()));
+    void receive(request, git.search(scope, version, previous.query, matches.next()));
     if (previous !== results || !previous.loading) publish({ ...previous, loading: true, next: undefined });
   }
 
@@ -81,92 +89,114 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
       else if (result.error === "stale") session.refresh();
       return;
     }
-    const rows = matches.append(result.value);
+    const page = result.value;
+    if (page.scope !== scope || page.version !== version) {
+      publish({ ...results, loading: false, failure: "stale" });
+      return;
+    }
+    const rows = matches.append(page);
     if (!rows) return read(results);
     if (typeof rows === "string") {
       publish({ ...results, loading: false, failure: rows });
       return;
     }
-    const { mode, text } = results;
-    if (mode === "tip" && !results.rows.length) history.select(rows.at(0) ?? null);
-    else history.restoreFromMatches(result.value.rows);
-    publish({ mode, text, rows, loading: false, next: matches.more() ? matches.next() : undefined });
+    if (results.fallback && !rows.length && !page.next) {
+      const { text } = results;
+      search({ text, query: { kind: "text", text } });
+      return;
+    }
+    const first = results.revision === undefined;
+    if (results.mode === "tip" && first) history.select(rows.at(0) ?? null);
+    else history.restoreFromMatches(page.rows);
+    const id = results.revision ?? ++revision;
+    shown = { rows, revision: id };
+    publish({ ...results, rows, revision: id, loading: false, next: matches.more() ? matches.next() : undefined });
   }
 
   function sync() {
-    const snapshot = session.getSnapshot().snapshot;
+    const { snapshot, facts, teamId, scope: access, failure, loading } = session.getSnapshot();
     const current = snapshot?.repository?.graphVersion;
     const sameGraph = scope === snapshot?.scope && version === current;
-    // The upstream setting can change without moving any of the tips.
     const tracking = snapshot?.repository?.upstream;
     const remote = tracking ? gitName(tracking) : undefined;
     if (!sameGraph || upstream !== remote) {
       refs = referenceIndex(snapshot);
       upstream = remote;
     }
+    if (failure || (facts.place !== "hidden" && !loading && !current)) resume = undefined;
     if (sameGraph) return;
-    if (scope !== snapshot?.scope || !current) {
-      cancelTimer();
-      input = initialInput;
+    const sameScope = !!scope && scope === snapshot?.scope;
+    if (!current && checkout && input.text && !input.invalid && !input.composing &&
+        (facts.place === "hidden" || (loading && !failure))) {
+      resume = { checkout, text: input.text };
     }
-    const repeat = scope === snapshot?.scope && current && results;
+    checkout = current && access?.checkoutId
+      ? JSON.stringify([targetOf(facts, teamId), access.checkoutId]) : undefined;
+    if (!sameScope || !current) {
+      input = resume && checkout === resume.checkout ? { ...initialInput, text: resume.text } : initialInput;
+      shown = undefined;
+    }
+    if (current) resume = undefined;
+    const repeat = !input.composing && !input.invalid && historyQuery(input.text);
+    const delay = timer !== undefined;
+    cancelTimer();
     scope = snapshot?.scope;
     version = current;
     matchPlace = undefined;
-    request = undefined;
-    if (repeat && repeat.mode !== "tip") search(repeat.mode, repeat.text);
+    request = clearing = undefined;
+    if (current && repeat) search(repeat, undefined, delay);
     else {
       matches = createGraphWalk(false);
+      shown = undefined;
       publish(null);
     }
   }
 
-  function cancelTimer() {
-    clearTimeout(timer);
-    timer = undefined;
-  }
-
+  // Invalidate the token synchronously, including during composition and
+  // debounce. A late clear may invalidate only the scope that initiated it.
   function retire() {
-    if (results && scope && version && (request || matches.next())) {
+    const cancel = results && (request || matches.next());
+    request = undefined;
+    if (cancel && scope && version) {
       const closing = scope;
       const token = Symbol();
-      request = token;
+      clearing = token;
       void git.search(closing, version, { kind: "clear" }).then(result => {
-        if (request === token && !result.ok && (result.error === "changed" || result.error === "revoked")) {
+        if (clearing === token && !result.ok && (result.error === "changed" || result.error === "revoked")) {
           session.invalidate(closing, result.error);
         }
       }, () => {});
     }
-    if (results) {
-      matchPlace = undefined;
-      matches = createGraphWalk(false);
-    }
-    publish(null);
+    matchPlace = undefined;
+    matches = createGraphWalk(false);
   }
 
   function clear() {
     cancelTimer();
-    input = { ...initialInput, mode: input.mode };
+    input = initialInput;
+    resume = undefined;
     retire();
+    shown = undefined;
+    publish(null);
   }
 
-  function find(mode: SearchMode, text: string, when: "now" | "typing" | "composing" = "now") {
+  function find(text: string, when: "now" | "typing" | "composing" = "now") {
     if (!scope || !version) return;
-    cancelTimer();
-    if (results?.mode === mode && results.text === text) return;
-    const snapshot = session.getSnapshot().snapshot;
-    const width = snapshot?.head.kind === "unborn" ? snapshot.repository?.refs[0]?.oid.length : snapshot?.head.oid.length;
-    const invalid = when !== "composing" && invalidQuery(mode, text, width ?? 64);
-    input = { mode, text, invalid };
-    if (text && !invalid && when !== "composing") {
-      if (when === "now") return search(mode, text);
-      timer = setTimeout(() => {
-        timer = undefined;
-        search(mode, text);
-      }, 220);
+    if (!text && when !== "composing") return clear();
+    const composing = when === "composing";
+    if (!composing && results && results.mode !== "tip" && results.text === text && !results.failure) {
+      if (timer !== undefined && when === "now") {
+        cancelTimer();
+        read(results);
+      }
+      return;
     }
-    // Drop the previous walk immediately. Its answer must not win during the pause.
+    cancelTimer();
     retire();
+    const plan = composing ? undefined : historyQuery(text);
+    input = { text, invalid: !composing && !plan, composing };
+    if (plan) search(plan, undefined, when === "typing");
+    else publish(null);
   }
 
   return {
@@ -179,11 +209,11 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     labels: (oid: string) => refs.labels.get(oid),
     tips: (oid: string) => refs.tips.get(oid),
     referenceGroups: () => refs.groups,
-    place: (matches: boolean) => matches ? matchPlace?.top : history.place(),
+    place: (matching: boolean) => matching ? matchPlace?.top : history.place(),
     remember(matching: boolean, place: number) {
       if (!matching) return history.scrolled(place);
       const index = Math.floor(place / commitHeight);
-      if (!results || !(index >= 0 && index < results.rows.length)) return;
+      if (results?.revision === undefined || !(index >= 0 && index < results.rows.length)) return;
       matchPlace = { top: place, length: results.rows.length };
       if (!results.failure && matches.seek(index, results.loading)) read(results);
     },
@@ -193,28 +223,34 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     },
     getSnapshot: () => results,
     getInput: () => input,
+    displayed: () => shown,
     find,
     retry() {
-      if (results?.failure) search(results.mode, results.text, matchPlace);
+      if (results?.failure) search(results, matchPlace);
     },
     more() {
-      if (results?.next && matches.advance()) read(results);
+      if (results?.next && !results.failure && matches.advance()) read(results);
     },
     clear,
     jump: () => jump,
     openTip(oid: string) {
       if (!refs.labels.has(oid)) return;
-      cancelTimer();
-      input = initialInput;
-      jump++;
-      const index = history.getSnapshot().rows.locate(oid);
-      const row = index === undefined ? undefined : history.getSnapshot().rows.at(index);
+      const walk = history.getSnapshot();
+      const index = walk.replacing ? undefined : walk.rows.locate(oid);
+      const row = index === undefined ? undefined : walk.rows.at(index);
       if (row?.oid === oid) {
+        jump++;
         clear();
         history.select(row, index);
+      } else if (results?.mode === "tip" && results.text === oid && !results.failure) {
+        const previous = results.rows.at(0);
+        if (previous) history.select(previous);
       } else {
-        history.select(null);
-        search("tip", oid);
+        jump++;
+        cancelTimer();
+        retire();
+        input = initialInput;
+        search({ query: { kind: "tip", oid }, text: oid });
       }
     },
     workingTree() {
@@ -227,11 +263,12 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
       offSession();
       history.dispose();
       listeners.clear();
+      shown = resume = undefined;
       results = null;
-      request = undefined;
+      request = clearing = undefined;
       matches = createGraphWalk(false);
       refs = referenceIndex();
-      scope = version = undefined;
+      scope = version = checkout = undefined;
     },
   };
 }

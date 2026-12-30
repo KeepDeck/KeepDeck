@@ -192,7 +192,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     expect(ipc.cancelComparison).toHaveBeenCalledExactlyOnceWith("owner-1", "scope-1", true, 6);
     const first = () => present(host.querySelector<HTMLButtonElement>(".kdg-commit"), "commit");
     expect(first().textContent).toContain("HEAD · topic · ↑ origin/topic");
-    expect(first().querySelector("svg")).not.toBeNull();
+    expect(first().querySelector(".kdg-lines svg")).not.toBeNull();
     expect(host.querySelectorAll(".kdg-commit").length).toBeLessThan(30);
     await act(async () => first().click());
     expect(host.querySelector("textarea")).toBeNull();
@@ -244,9 +244,10 @@ it("keeps the Git draft through a document move but drops it when the workspace 
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
-    expect(ipc.search).toHaveBeenCalledWith("owner-1", "scope-1", expect.anything(), { kind: "message", text: "Missing" });
+    expect(ipc.search).toHaveBeenCalledWith("owner-1", "scope-1", expect.anything(), { kind: "text", text: "Missing" });
     expect(first().textContent).toContain(match.subject);
-    expect(first().querySelector("svg")).toBeNull();
+    expect(first().querySelector(".kdg-lines svg")).toBeNull();
+    expect(first().querySelector(".kdg-tip-tag")).not.toBeNull();
     await act(async () => first().click());
     expect(host.querySelector(".kdg-meta")?.textContent).toContain(match.oid);
     expect(ipc.changes).toHaveBeenLastCalledWith("owner-1", "scope-1", expect.anything(),

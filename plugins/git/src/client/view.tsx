@@ -140,7 +140,9 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
   const closeDiff = useRef<HTMLButtonElement>(null);
   const previous = useRef<FileSource | null>(null);
   const { selected, replacing, selectedOid } = useSyncExternalStore(graph.history.subscribe, graph.history.getSnapshot);
-  const holdingDetails = !!replacing && !!selectedOid && !selected;
+  const search = useSyncExternalStore(graph.subscribe, graph.getSnapshot);
+  const holdingDetails = (!!replacing && !!selectedOid && !selected)
+    || (search?.mode === "tip" && search.loading && search.revision === undefined);
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const { facts, snapshot, scope, failure, loading, watchLost, teamId } = state;
   // A rename above the watched root can escape the native watcher. Listen
@@ -168,14 +170,13 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
   const target = comparison?.choice.kind === "working" ? comparison.choice.left : comparison?.choice.right;
   const choice = comparison?.key === graphKey && target === selected?.oid &&
     (comparison.choice.kind !== "working" || comparison.choice.version === snapshot?.version) ? comparison.choice : undefined;
-  const search = useSyncExternalStore(graph.subscribe, graph.getSnapshot);
   useLayoutEffect(() => {
     if (pinned && !left) setPinned(undefined);
     if (!comparison || choice) return;
-    if (comparison.key === graphKey && !selected && search?.loading && search.mode === "tip" && search.text === target) return;
+    if (comparison.key === graphKey && search?.loading && search.mode === "tip" && search.text === target) return;
     setComparison(undefined);
     if (file?.source.kind === "commit") preview.close();
-  }, [pinned, left, comparison, choice, graphKey, selected, search, target, file, preview]);
+  }, [pinned, left, comparison, choice, graphKey, search, target, file, preview]);
   // Keep the original file mounted while inspecting one of its commits.
   // A new checkout, graph version or unrelated selection retires the visit.
   const [revision, setRevision] = useState<{

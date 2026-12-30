@@ -174,7 +174,23 @@
 }
 
 .kdg-find, .kdg-wip { display: flex; align-items: center; gap: 8px; }
-.kdg-find { flex: none; padding: 6px 8px; border-bottom: 1px solid var(--kd-seam); }
+.kdg-find {
+  position: relative;
+  flex: none;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--kd-seam);
+}
+.kdg-find .kd-btn { position: absolute; right: 12px; }
+.kdg-find .kd-btn:disabled { visibility: hidden; }
+.kdg-find .kdg-matches {
+  position: absolute;
+  right: 42px;
+  max-width: 100px;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--kd-font-small);
+  color: var(--kd-text-2);
+  pointer-events: none;
+}
 .kdg-find input {
   flex: 1;
   min-width: 0;
@@ -183,8 +199,9 @@
   background: var(--kd-canvas);
   border: 1px solid var(--kd-seam-strong);
   border-radius: var(--kd-radius-control);
-  padding: 5px 8px;
+  padding: 5px 36px 5px 8px;
 }
+.kdg-find:has(.kdg-matches:not(:empty)) input { padding-right: 140px; }
 .kdg-find input[aria-invalid="true"] { border-color: var(--kd-err); }
 .kdg-meta {
   display: grid;
@@ -204,7 +221,8 @@
 .kdg-untracked { max-height: 120px; overflow: auto; margin-block: 4px; }
 .kdg-untracked bdi { display: block; white-space: pre; overflow: hidden; text-overflow: ellipsis; line-height: 24px; }
 .kdg-range summary { cursor: pointer; }
-.kdg-matches, .kdg-loading { margin: 0; padding: 5px 9px; color: var(--kd-text-2); }
+.kdg-loading { margin: 0; padding: 5px 9px; color: var(--kd-text-2); }
+.kdg-results { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 .kdg-commits { flex: 1; min-height: 0; overflow: auto; }
 .kdg-wip, .kdg-commit {
   flex: none;
@@ -236,6 +254,10 @@
 .kdg-meta code, .kdg-commit code { color: var(--kd-text-2); font-family: var(--kd-font-mono); }
 @container history (width < 480px) {
   .kdg-find { gap: 4px; padding-inline: 5px; }
+}
+@container history (width < 340px) {
+  .kdg-find .kdg-matches { clip-path: inset(50%); }
+  .kdg-find:has(.kdg-matches:not(:empty)) input { padding-right: 36px; }
 }
 
 .kdg-file-steps {

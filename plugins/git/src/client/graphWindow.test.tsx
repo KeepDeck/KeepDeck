@@ -100,7 +100,7 @@ it("keeps IME edits private, submits once on Enter and cancels pending input on 
     expect(git.search).not.toHaveBeenCalled();
     type("か");
     press("Enter");
-    expect(git.search).toHaveBeenCalledWith("repo", "g", { kind: "message", text: "か" }, undefined);
+    expect(git.search).toHaveBeenCalledWith("repo", "g", { kind: "text", text: "か" }, undefined);
     await act(async () => { await vi.advanceTimersByTimeAsync(250); });
     press("Enter");
     expect(git.search).toHaveBeenCalledTimes(1);
@@ -109,7 +109,7 @@ it("keeps IME edits private, submits once on Enter and cancels pending input on 
     await act(async () => { await vi.advanceTimersByTimeAsync(250); });
     expect(field.value).toBe("");
     expect(graph.getSnapshot()).toBeNull();
-    expect(git.search.mock.calls.map(call => call[2].kind)).toEqual(["message", "clear"]);
+    expect(git.search.mock.calls.map(call => call[2].kind)).toEqual(["text", "clear"]);
   } finally {
     act(() => root.unmount());
     vi.useRealTimers();
@@ -180,7 +180,7 @@ it("restores absolute scroll, selection and a merge crossing an evicted page in 
 
 it("retargets a delayed search replay, ignores cancelled replies, and drops active pages on hide", async () => {
   const { graph, history, session, git, pages, ready } = await fixture();
-  graph.find("message", "commit");
+  graph.find("commit");
   await ready();
   while (graph.getSnapshot()?.next) {
     graph.more();
@@ -214,10 +214,10 @@ it("retargets a delayed search replay, ignores cancelled replies, and drops acti
   graph.remember(true, 0);
   graph.clear();
   expect(git.search).toHaveBeenLastCalledWith("repo", "g", { kind: "clear" });
-  graph.find("author", "A");
+  graph.find("A");
   reply();
   await ready();
-  expect(graph.getSnapshot()?.mode).toBe("author");
+  expect(graph.getSnapshot()?.mode).toBe("text");
   expect(graph.getSnapshot()?.rows.length).toBe(128);
   const kept = present(history.getSnapshot().rows.at(4000), "resident");
   session.update({ place: "hidden" });
@@ -233,7 +233,7 @@ it("retargets a delayed search replay, ignores cancelled replies, and drops acti
 
 it("restores the requested row and pixel offset after expired graph and search cursors", async () => {
   const { graph, history, session, git, ready } = await fixture();
-  graph.find("message", "commit");
+  graph.find("commit");
   await ready();
   while (history.getSnapshot().more) {
     history.more();
@@ -261,7 +261,7 @@ it("restores the requested row and pixel offset after expired graph and search c
   await ready();
   expect(graph.place(true)).toBe(top);
   expect(graph.getSnapshot()?.rows.at(4000)?.oid).toBe(oid(4000));
-  graph.find("author", "A");
+  graph.find("A");
   await ready();
   expect(graph.place(true)).toBeUndefined();
   expect(graph.getSnapshot()?.rows.length).toBe(128);

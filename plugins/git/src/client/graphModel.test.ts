@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import type { GitGraphRow, GitOperations, GitSnapshot, VisibleView } from "@keepdeck/plugin-api";
 import { createGraphModel } from "./graphModel";
+import { historyQuery } from "./historyQuery";
 import { createSession } from "./session";
 
 const panel: VisibleView = {
@@ -13,14 +14,14 @@ const hit: GitGraphRow = {
   subjectTruncated: false, authorTruncated: false,
 };
 
-async function fixture(lost = true) {
+async function fixture(lost = true, checkoutId?: string) {
   const head = { kind: "detached", oid: "a".repeat(40) } as const;
   const snapshot = (graphVersion: string): GitSnapshot => ({
     scope: "repo", version: "status", head, changes: [], submodulesUnchecked: false,
     repository: { graphVersion, refs: [], upstream: null, ahead: null, behind: null, resolved: [], operation: { kind: "none" } },
   });
   const git = {
-    discover: vi.fn<GitOperations["discover"]>().mockResolvedValue(ok({ head, scope: "repo", linked: false, extent: "checkout" })),
+    discover: vi.fn<GitOperations["discover"]>().mockResolvedValue(ok({ head, scope: "repo", linked: false, extent: "checkout", checkoutId })),
     snapshot: vi.fn<GitOperations["snapshot"]>().mockResolvedValueOnce(ok(snapshot("a"))).mockResolvedValue(ok(snapshot("b"))),
     conflict: vi.fn(), applyConflict: vi.fn(), planIntegration: vi.fn(), planBranch: vi.fn(), worktrees: vi.fn(), pickWorktreeParent: vi.fn(), openWorktree: vi.fn(), planWorktree: vi.fn(),
     remotes: vi.fn(), planRemote: vi.fn(), tag: vi.fn(), planTag: vi.fn(), submodules: vi.fn(), planSubmodule: vi.fn(), stashes: vi.fn(), planStash: vi.fn(), discardPoints: vi.fn(), planDiscard: vi.fn(), exportRecovery: vi.fn(), resetPoints: vi.fn(), planReset: vi.fn(), reflog: vi.fn(), planContact: vi.fn(), inspectContact: vi.fn(), acknowledgePush: vi.fn(), cancelContact: vi.fn(), startPlan: vi.fn(), saveResolution: vi.fn(), commit: vi.fn(), commitRequirements: vi.fn(), waitForChange: vi.fn<GitOperations["waitForChange"]>().mockResolvedValue(ok("lost")),
@@ -83,6 +84,66 @@ it("recomputes lanes when a new walk replaces a preview of the same length", asy
   session.dispose();
 });
 
+it("searches literal paths and keeps hex words, human names and email addresses in the combined walk", () => {
+  for (const text of ["deadbeef", "Alice", "A. B.", "sam@example.org", "Fix parser.ts", "линия 12"]) {
+    expect(historyQuery(text)?.query).toEqual({ kind: "text", text });
+  }
+  for (const path of ["README.md", "Makefile", "src/a b.txt", ".gitignore", "docs/путь", "src/[foo]*"]) {
+    expect(historyQuery(path)?.query).toEqual({ kind: "path", path });
+  }
+  expect(historyQuery("./notes")?.query).toEqual({ kind: "path", path: "notes" });
+  expect(historyQuery("src/")?.query).toEqual({ kind: "path", path: "src" });
+  for (const path of ["/outside", "a//b", "../x", "./", "x/../y", "x/./y", "a\0b", "a\nb", "가".repeat(1500)]) {
+    expect(historyQuery(path)).toBeUndefined();
+  }
+});
+
+it("tries the text walk once when an ambiguous path misses, and honors an explicit path", async () => {
+  const { graph, git, session } = await fixture(false);
+  git.search.mockImplementation(async (scope, version, query) => ok({
+    scope, version, rows: query.kind === "text" ? [hit] : [], next: null,
+  }));
+  graph.find("release/one");
+  await vi.waitFor(() => expect(graph.getSnapshot()?.rows.at(0)).toEqual(hit));
+  graph.find("./release/one");
+  await vi.waitFor(() => expect(graph.getSnapshot()?.loading).toBe(false));
+  expect(graph.getSnapshot()?.rows.length).toBe(0);
+  expect(git.search.mock.calls.map(call => call[2])).toEqual([
+    { kind: "path", path: "release/one" }, { kind: "text", text: "release/one" }, { kind: "path", path: "release/one" },
+  ]);
+  graph.dispose();
+  session.dispose();
+});
+
+it("retains a single completed page through typing, a late reply, failure and retry", async () => {
+  const { graph, git, session } = await fixture(false);
+  git.search.mockResolvedValueOnce(ok({ scope: "repo", version: "a", rows: [hit], next: null }));
+  graph.find("hit");
+  await vi.waitFor(() => expect(graph.displayed()?.rows.at(0)).toEqual(hit));
+  const old = graph.displayed();
+  let release!: () => void;
+  git.search.mockImplementationOnce(() => new Promise(resolve => {
+    release = () => resolve(ok({ scope: "repo", version: "a", rows: [], next: null }));
+  }));
+  graph.find("pending");
+  expect(graph.displayed()).toBe(old);
+  graph.find("new", "typing");
+  expect(graph.displayed()).toBe(old);
+  git.search.mockResolvedValueOnce({ ok: false, error: "unavailable" });
+  graph.find("new");
+  release();
+  await vi.waitFor(() => expect(graph.getSnapshot()?.failure).toBe("unavailable"));
+  expect(graph.displayed()).toBe(old);
+  git.search.mockResolvedValueOnce(ok({ scope: "repo", version: "a", rows: [], next: null }));
+  graph.retry();
+  await vi.waitFor(() => expect(graph.displayed()?.rows.length).toBe(0));
+  expect(graph.getSnapshot()?.text).toBe("new");
+  graph.clear();
+  expect(graph.displayed()).toBeUndefined();
+  graph.dispose();
+  session.dispose();
+});
+
 it("searches only the last edit across a window move and retires replies before the next search starts", async () => {
   const { graph, git, session } = await fixture(false);
   let reply!: () => void;
@@ -91,19 +152,19 @@ it("searches only the last edit across a window move and retires replies before 
   }));
   vi.useFakeTimers();
   try {
-    graph.find("message", "Ad", "typing");
+    graph.find("Ad", "typing");
     vi.advanceTimersByTime(150);
-    graph.find("author", "Ada", "typing");
+    graph.find("Ada", "typing");
     session.update({ ...panel, place: "window" });
     vi.advanceTimersByTime(150);
     expect(git.search).not.toHaveBeenCalled();
     vi.advanceTimersByTime(100);
-    expect(git.search).toHaveBeenCalledWith("repo", "a", { kind: "author", text: "Ada" }, undefined);
-    graph.find("author", "Adams", "typing");
+    expect(git.search).toHaveBeenCalledWith("repo", "a", { kind: "text", text: "Ada" }, undefined);
+    graph.find("Adams", "typing");
     reply();
     await vi.advanceTimersByTimeAsync(250);
     expect(graph.getSnapshot()?.text).toBe("Adams");
-    expect(git.search.mock.calls.map(call => call[2].kind)).toEqual(["author", "clear", "author"]);
+    expect(git.search.mock.calls.map(call => call[2].kind)).toEqual(["text", "clear", "text"]);
   } finally {
     graph.dispose();
     session.dispose();
@@ -115,21 +176,21 @@ it("keeps invalid queries and pending edits out of Git after navigation or a che
   const { graph, git, session } = await fixture(false);
   vi.useFakeTimers();
   try {
-    graph.find("sha", "bad", "typing");
-    graph.find("sha", "bad!", "typing");
+    graph.find("bad", "typing");
+    graph.find("a\0b", "typing");
     vi.advanceTimersByTime(250);
-    graph.find("sha", "a".repeat(41));
-    graph.find("path", "../outside");
-    graph.find("message", "pending", "typing");
+    graph.find("a".repeat(4097));
+    graph.find("../outside");
+    graph.find("pending", "typing");
     graph.openTip("a".repeat(40));
     vi.advanceTimersByTime(250);
     expect(graph.history.getSnapshot().selected?.oid).toBe("a".repeat(40));
-    graph.find("message", "old checkout", "typing");
+    graph.find("old checkout", "typing");
     session.update({ ...panel, workspace: { ...panel.workspace, instance: "two" } });
     await vi.advanceTimersByTimeAsync(250);
     expect(session.getSnapshot().snapshot?.repository?.graphVersion).toBe("b");
     expect(graph.getInput().text).toBe("");
-    graph.find("author", "hidden", "typing");
+    graph.find("hidden", "typing");
     session.update({ place: "hidden" });
     vi.advanceTimersByTime(250);
     expect(git.search).not.toHaveBeenCalled();
@@ -140,9 +201,53 @@ it("keeps invalid queries and pending edits out of Git after navigation or a che
   }
 });
 
+it("replays the text only for the same verified checkout after the dock reopens", async () => {
+  const { graph, git, session } = await fixture(false, "1".repeat(64));
+  graph.find("latest");
+  await vi.waitFor(() => expect(graph.getSnapshot()?.next).toBe("next"));
+  session.update({ place: "hidden" });
+  expect(graph.displayed()).toBeUndefined();
+  expect(graph.getSnapshot()).toBeNull();
+  session.update(panel);
+  await vi.waitFor(() => expect(graph.getSnapshot()?.next).toBe("next"));
+  expect(graph.getInput().text).toBe("latest");
+  expect(git.search).toHaveBeenLastCalledWith("repo", "b", { kind: "text", text: "latest" }, undefined);
+  session.update({ place: "hidden" });
+  git.discover.mockResolvedValueOnce(ok({ head: { kind: "detached", oid: hit.oid },
+    scope: "repo", linked: false, extent: "checkout", checkoutId: "2".repeat(64) }));
+  session.update(panel);
+  await vi.waitFor(() => expect(graph.history.getSnapshot().rows.length).toBe(1));
+  expect(graph.getInput().text).toBe("");
+  expect(graph.displayed()).toBeUndefined();
+  expect(git.search).toHaveBeenCalledTimes(2);
+  graph.dispose();
+  session.dispose();
+});
+
+it("keeps a debounced edit pending when the graph version changes", async () => {
+  const { graph, git, session } = await fixture(false);
+  vi.useFakeTimers();
+  try {
+    graph.find("old", "typing");
+    session.refresh();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(session.getSnapshot().snapshot?.repository?.graphVersion).toBe("b");
+    graph.find("new", "typing");
+    await vi.advanceTimersByTimeAsync(150);
+    expect(git.search).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(git.search).toHaveBeenCalledOnce();
+    expect(git.search).toHaveBeenCalledWith("repo", "b", { kind: "text", text: "new" }, undefined);
+  } finally {
+    graph.dispose();
+    session.dispose();
+    vi.useRealTimers();
+  }
+});
+
 it("clears a revoked walk even after notifications stopped", async () => {
   const { git, graph, session } = await fixture();
-  graph.find("message", "match");
+  graph.find("match");
   await vi.waitFor(() => expect(graph.getSnapshot()?.next).toBe("next"));
   git.search.mockResolvedValueOnce({ ok: false, error: "revoked" });
   graph.clear();
@@ -155,7 +260,7 @@ it("clears a revoked walk even after notifications stopped", async () => {
 
 it("refreshes stale search once and restores a selected hit outside the loaded graph", async () => {
   const { git, graph, session } = await fixture(false);
-  graph.find("message", "match");
+  graph.find("match");
   await vi.waitFor(() => expect(graph.getSnapshot()?.next).toBe("next"));
   graph.history.select(hit);
   git.search.mockResolvedValueOnce({ ok: false, error: "stale" });
@@ -182,6 +287,8 @@ it("opens a pinned tip outside the loaded rows without displacing a later choice
   expect(git.search).toHaveBeenCalledWith("repo", "b", { kind: "tip", oid: hit.oid }, undefined);
   const walks = git.graph.mock.calls.length;
   graph.openTip(hit.oid);
+  expect(git.search).toHaveBeenCalledOnce();
+  expect(graph.history.getSnapshot().selected?.oid).toBe(hit.oid);
   graph.openTip("a".repeat(40));
   await Promise.all(git.search.mock.results.map(call => call.value));
   expect(graph.history.getSnapshot().selected?.oid).toBe("a".repeat(40));
