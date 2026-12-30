@@ -442,6 +442,30 @@ it("offers the new branch checkout on create and no ambiguous shortcut on rename
   expect(startPlan).not.toHaveBeenCalled();
 });
 
+it("uses the native worktree ID for Rename and never guesses when two checkouts conflict", async () => {
+  const { menu, panel, view, planBranch, review, worktrees, startPlan } = await client([ref("refs/heads/feature")],
+    [], [{ ...linked, path: "/third", branch: "new/sub" }]);
+  await act(async () => view.update({ ...panel, workspace: { ...panel.workspace, teams: [
+    ...panel.workspace.teams, { id: "three", name: "Third", cwd: "/third", branch: "new/sub" },
+  ] } }));
+  planBranch.mockResolvedValueOnce({ ok: false, error: "branchOccupied", occupied: null })
+    .mockResolvedValueOnce({ ok: false, error: "branchOccupied", occupied: "linked" })
+    .mockResolvedValueOnce({ ok: false, error: "branchOccupied", occupied: "retired" });
+  const rename = menu("feature")("Rename branch");
+  await act(async () => rename.click());
+  const form = () => present(host.querySelector(".kdg-branch-form"), "branch form");
+  const calls = worktrees.mock.calls.length;
+  await review("new");
+  expect(form().textContent).not.toContain("Open ");
+  expect(worktrees).toHaveBeenCalledTimes(calls);
+  await review("NEW");
+  expect(form().textContent).toContain("Open Third");
+  expect(form().textContent).not.toContain("Open First");
+  await review("New");
+  expect(form().textContent).not.toContain("Open ");
+  expect(startPlan).not.toHaveBeenCalled();
+});
+
 it("keeps conflicting names and dirty switches out of the write path", async () => {
   const { menu, planBranch, review, confirm, startPlan } = await client([ref("refs/heads/feature")]);
   const rename = menu("feature")("Rename branch");

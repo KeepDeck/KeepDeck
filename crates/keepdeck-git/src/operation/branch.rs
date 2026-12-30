@@ -32,8 +32,28 @@ pub enum Error {
     Exists,
     Active,
     Unmerged,
-    /// The caller must check access before offering to open this checkout.
-    Occupied(PathBuf),
+    /// Only a unique registration can identify a worktree to visit.
+    Occupied(Option<Occupant>),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Occupant {
+    path: PathBuf,
+    listing: u64,
+}
+
+impl Occupant {
+    /// Resolve only for a user-facing preview. Ordinary ref guards never
+    /// inspect another worktree. A changed listing loses the shortcut.
+    pub fn worktree_id(&self, checkout: &Checkout) -> Option<String> {
+        let (rows, listing) = super::worktree::read(checkout).ok()?;
+        if self.listing != listing {
+            return None;
+        }
+        rows.into_iter()
+            .find(|row| row.path == self.path && !row.bare && !row.prunable)
+            .map(|row| row.id)
+    }
 }
 
 use Error::*;

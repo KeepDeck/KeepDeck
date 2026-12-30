@@ -1,6 +1,6 @@
 use super::{content, GitOperations, Pin, Reply};
 use crate::domain::{
-    wire::{GitBranchAction, GitBranchPlan, GitBranchRequest, GitFailure},
+    wire::{GitBranchAction, GitBranchPlan, GitBranchRefusal, GitBranchRequest, GitFailure},
     Approval, Event, Observed, Preview,
 };
 use keepdeck_git::operation::branch;
@@ -13,7 +13,7 @@ impl GitOperations {
         owner: String,
         key: String,
         request: GitBranchRequest,
-    ) -> Result<Arc<GitBranchPlan>, GitFailure> {
+    ) -> Result<Arc<GitBranchPlan>, GitBranchRefusal> {
         match self
             .request(|ask| Event::Preview {
                 ask,
@@ -25,7 +25,8 @@ impl GitOperations {
             .await?
         {
             Observed::Approved(Approval::Branch(plan)) => Ok(plan),
-            _ => Err(GitFailure::Unavailable),
+            Observed::BranchOccupied(occupied) => Err(GitBranchRefusal::Occupied { occupied }),
+            _ => Err(GitFailure::Unavailable.into()),
         }
     }
 }
@@ -66,27 +67,33 @@ pub(super) fn preview(
     cancelled: &AtomicBool,
 ) -> Reply {
     let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
-    let plan = content::checked(checkout, cancelled, || {
-        branch::preview(
+    content::checked(checkout, cancelled, || {
+        let plan = match branch::preview(
             checkout,
             &request.version,
             &(&request.action).into(),
             &request.target,
             request.reference.as_deref(),
-        )
-        .map_err(failure)
-    })?;
-    Ok(Observed::Approved(Approval::Branch(Arc::new(
-        GitBranchPlan {
-            scope,
-            token: Uuid::new_v4().to_string(),
-            version: request.version,
-            action: request.action,
-            reference: request.reference,
-            evidence: plan.evidence(),
-            head: plan.head,
-            target: plan.target,
-            branch: plan.branch,
-        },
-    ))))
+        ) {
+            Ok(plan) => plan,
+            Err(branch::Error::Occupied(owner)) => {
+                let id = owner.and_then(|owner| owner.worktree_id(checkout));
+                return Ok(Observed::BranchOccupied(id));
+            }
+            Err(error) => return Err(failure(error)),
+        };
+        Ok(Observed::Approved(Approval::Branch(Arc::new(
+            GitBranchPlan {
+                scope,
+                token: Uuid::new_v4().to_string(),
+                version: request.version,
+                action: request.action,
+                reference: request.reference,
+                evidence: plan.evidence(),
+                head: plan.head,
+                target: plan.target,
+                branch: plan.branch,
+            },
+        ))))
+    })
 }

@@ -744,6 +744,20 @@ describe("Git activation and scope", () => {
     expect(ipc.startPlan).toHaveBeenLastCalledWith("owner", "first", { id: expect.any(String), token: "revert" });
   });
 
+  it("forwards the worktree ID only for a current branch refusal", async () => {
+    const { ipc, service } = fixture();
+    ipc.snapshot.mockResolvedValue(checkout("first"));
+    await service.discover(workspace);
+    await service.snapshot("first");
+    const plan = () => service.planBranch("first", "v", { kind: "rename", name: "new" }, "tip", "refs/heads/topic");
+    ipc.planBranch.mockRejectedValueOnce({ occupied: "linked" }).mockRejectedValueOnce({ occupied: null })
+      .mockRejectedValueOnce("branchOccupied");
+    expect(await plan()).toEqual({ ok: false, error: "branchOccupied", occupied: "linked" });
+    expect(await plan()).toEqual({ ok: false, error: "branchOccupied", occupied: null });
+    expect(await plan()).toEqual({ ok: false, error: "branchOccupied" });
+    expect(ipc.startPlan).not.toHaveBeenCalled();
+  });
+
   it("shares one confirmation between branch and integration plans and checks the button token", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));

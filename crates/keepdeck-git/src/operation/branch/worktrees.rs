@@ -36,13 +36,18 @@ fn reserved(dir: &File, names: &[&str]) -> Result<bool, Error> {
 
 // Stay under the common Git directory. Never follow a registered worktree
 // path to inspect a different checkout.
-fn reservations(checkout: &Checkout, main: &Path, names: &[&str]) -> Result<(), Error> {
+fn reservations(
+    checkout: &Checkout,
+    main: &Path,
+    names: &[&str],
+    mut occupy: impl FnMut(&Path) -> Result<(), Error>,
+) -> Result<(), Error> {
     each_admin(checkout, |admin, primary| {
         if !reserved(admin, names)? {
             return Ok(());
         }
         if primary {
-            return Err(Occupied(main.to_owned()));
+            return occupy(main);
         }
         let pointer = marker(admin, "gitdir", 8192)?.ok_or(Busy)?;
         let path = Path::new(OsStr::from_bytes(
@@ -51,7 +56,7 @@ fn reservations(checkout: &Checkout, main: &Path, names: &[&str]) -> Result<(), 
         if !path.is_absolute() || !path.ends_with(".git") {
             return Err(Busy);
         }
-        Err(Occupied(path.parent().ok_or(Busy)?.to_owned()))
+        occupy(path.parent().ok_or(Busy)?)
     })
 }
 
@@ -256,6 +261,14 @@ fn check_selection(
     let bytes = listing(checkout)?;
     let entries = parse(&bytes)?;
     let mut selected = false;
+    let mut occupied: Option<std::path::PathBuf> = None;
+    let mut occupy = |path: &Path| {
+        if occupied.as_deref().is_some_and(|other| other != path) {
+            return Err(Occupied(None));
+        }
+        occupied = Some(path.to_owned());
+        Ok(())
+    };
     for (i, entry) in entries.iter().enumerate() {
         let Entry {
             path, branch, gone, ..
@@ -269,18 +282,23 @@ fn check_selection(
             }
             selected = true;
         } else if branch.is_some_and(|b| names.iter().any(|n| super::conflicts(b, n.as_bytes()))) {
-            return Err(if gone {
-                Busy
-            } else {
-                Occupied(path.to_owned())
-            });
+            if gone {
+                return Err(Busy);
+            }
+            occupy(path)?;
         }
     }
     if !selected {
         return Err(Changed);
     }
     if !names.is_empty() {
-        reservations(checkout, entries[0].path, names)?;
+        reservations(checkout, entries[0].path, names, occupy)?;
+    }
+    if let Some(path) = occupied {
+        return Err(Occupied(Some(super::Occupant {
+            path,
+            listing: crate::operation::fingerprint(&bytes),
+        })));
     }
     Ok(bytes)
 }

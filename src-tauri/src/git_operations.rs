@@ -9,7 +9,7 @@ use keepdeck_git_operations::domain::wire::{
     GitDiscardPlan, GitDiscardPoint, GitDiscardRequest, GitRecoveryExport,
     GitStashEntry, GitStashPlan, GitStashRequest,
     GitTag, GitTagPlan, GitTagRequest,
-    GitBranchPlan, GitBranchRequest, GitRemote, GitRemotePlan, GitRemoteRequest,
+    GitBranchPlan, GitBranchRefusal, GitBranchRequest, GitRemote, GitRemotePlan, GitRemoteRequest,
     GitCommitPlan, GitCommitPlanRequest,
     GitContact, GitContactRequest, GitInspection,
     GitCommitPage, GitCommitRange, GitCommitRequest, GitCommitRequirements, GitCommitResult,
@@ -528,7 +528,7 @@ pub async fn git_operations_plan_branch<R: Runtime>(
     owner: String,
     scope: String,
     request: GitBranchRequest,
-) -> Result<std::sync::Arc<GitBranchPlan>, GitFailure> {
+) -> Result<std::sync::Arc<GitBranchPlan>, GitBranchRefusal> {
     main_page(&webview)?;
     git.plan_branch(owner, scope, request).await
 }

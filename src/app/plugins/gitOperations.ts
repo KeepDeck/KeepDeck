@@ -4,6 +4,7 @@ import type {
   GitSubmodulePlan, GitDiscardPlan, GitRecoveryKind, GitResetPlan, GitStashPlan, GitTagPlan, GitRemotePlan, GitBranchPlan, GitIntegrationPlan, GitConflictOutcome, GitConflictAction, GitConflictFile, GitScope, GitSnapshot, WorkspaceRef,
 } from "@keepdeck/plugin-api";
 import type { GitFailure } from "../../ipc/generated/gitOperations/GitFailure";
+import type { GitBranchRefusal } from "../../ipc/generated/gitOperations/GitBranchRefusal";
 import type { GitIndexSelection as WireSelection } from "../../ipc/generated/gitOperations/GitIndexSelection";
 import type { GitGraphRequest } from "../../ipc/generated/gitOperations/GitGraphRequest";
 import type { GitTarget } from "../../ipc/generated/gitOperations/GitTarget";
@@ -35,7 +36,8 @@ type Source =
   | { stream: "local"; index: number; view: GitLocalView; signal?: AbortSignal }
   | { stream: "conflict"; index: number }
   | { stream: "compareCommit"; selection: string; index: number; signal?: AbortSignal }
-  | { stream: "plan" | "file" };
+  | { stream: "file" }
+  | { stream: "plan"; branch?: boolean };
 type Selection = {
   target: GitTarget;
   stopWaiting?: () => void;
@@ -483,6 +485,10 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         // A failed continuation consumes its token. Earlier change rows
         // remain available until the list is replaced or the graph changes.
         if (!pending.rows) selection[stream] = undefined;
+        if (source.stream === "plan" && source.branch && error && typeof error === "object" && "occupied" in error) {
+          const refusal: GitBranchRefusal = { occupied: typeof error.occupied === "string" ? error.occupied : null };
+          return { ok: false, error: "branchOccupied", occupied: refusal.occupied };
+        }
         const result = failure(error);
         if (result.error === "revoked" || result.error === "changed") invalidate(selection, result.error);
         return result;
@@ -907,7 +913,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         versioned({ stream: "plan" }, scope, version,
           (key, attempt) => ipc.planTag(key, scope, { version, action, attempt })),
       planBranch: (scope, version, action, target, reference) =>
-        versioned({ stream: "plan" }, scope, version,
+        versioned({ stream: "plan", branch: true }, scope, version,
           (key, attempt) => ipc.planBranch(key, scope, { version, action, target, reference, attempt })),
       async startPlan(scope, token, click) {
         const selection = selected;

@@ -437,6 +437,43 @@ fn cleanup_compares_the_observed_branch_tip_and_keeps_reused_or_attached_names()
     assert!(!delete_observed(&checkout, "topic", &current).unwrap());
 }
 
+fn assert_occupied(checkout: &Checkout, path: &Path, error: Error) {
+    let Error::Occupied(Some(owner)) = error else {
+        panic!("expected a unique occupied worktree, got {error:?}");
+    };
+    let rows = keepdeck_git::operation::worktree::list(checkout).unwrap();
+    let row = rows.iter().find(|r| r.path == path).unwrap();
+    assert_eq!(owner.worktree_id(checkout).as_ref(), Some(&row.id));
+}
+
+#[test]
+fn rename_identifies_only_a_unique_worktree_across_case_and_prefix_conflicts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let tip = init(root);
+    let checkout = Checkout::open(root).unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let parent = other.path().canonicalize().unwrap();
+    let source = parent.join("source");
+    let destination = parent.join("destination");
+    git(root, &["worktree", "add", "-b", "topic", source.to_str().unwrap()], b"");
+    git(root, &["worktree", "add", "--detach", destination.to_str().unwrap()], b"");
+    let rename = Action::Rename { name: "new".into() };
+    let check = || preview(&checkout, &version(&checkout), &rename, &tip, Some(TOPIC));
+    for name in ["NEW", "new/sub"] {
+        let error = check().unwrap_err();
+        assert_occupied(&checkout, &source, error.clone());
+        let Error::Occupied(Some(previous)) = error else { unreachable!() };
+        git(&destination, &["switch", "--orphan", name], b"");
+        assert!(previous.worktree_id(&checkout).is_none());
+        assert_eq!(check(), Err(Error::Occupied(None)));
+        git(&source, &["switch", "--detach"], b"");
+        assert_occupied(&checkout, &destination, check().unwrap_err());
+        git(&source, &["switch", "topic"], b"");
+        git(&destination, &["switch", "--detach", "main"], b"");
+    }
+}
+
 #[test]
 fn an_unborn_branch_in_another_checkout_holds_both_sides_of_a_ref_prefix() {
     let tmp = tempfile::tempdir().unwrap();
@@ -456,9 +493,10 @@ fn an_unborn_branch_in_another_checkout_holds_both_sides_of_a_ref_prefix() {
     for name in ["release", "release/v1/fix"] {
         let rename = Action::Rename { name: name.into() };
         for action in [create(name), rename] {
-            assert_eq!(
-                preview(&checkout, &v, &action, &tip, Some(TOPIC)),
-                Err(Error::Occupied(linked.clone()))
+            assert_occupied(
+                &checkout,
+                &linked,
+                preview(&checkout, &v, &action, &tip, Some(TOPIC)).unwrap_err(),
             );
         }
     }
@@ -488,30 +526,26 @@ fn a_linked_checkout_holds_its_branch_even_after_preview() {
         ],
         b"",
     );
-    assert_eq!(
-        run(
-            &checkout,
-            &v,
-            &Action::Switch,
-            &first,
-            Some(TOPIC),
-            &plan.evidence()
-        ),
-        Err(Error::Occupied(linked.clone()))
+    assert_occupied(
+        &checkout,
+        &linked,
+        run(&checkout, &v, &Action::Switch, &first, Some(TOPIC), &plan.evidence()).unwrap_err(),
     );
     for action in [Action::Rename { name: "new".into() }, Action::Delete] {
-        assert_eq!(
-            preview(&checkout, &v, &action, &first, Some(TOPIC)),
-            Err(Error::Occupied(linked.clone()))
+        assert_occupied(
+            &checkout,
+            &linked,
+            preview(&checkout, &v, &action, &first, Some(TOPIC)).unwrap_err(),
         );
     }
     assert_eq!(git(&linked, &["symbolic-ref", "HEAD"], b""), TOPIC);
     git(&linked, &["switch", "-q", "--detach"], b"");
     let admin = Checkout::open(&linked).unwrap().layout().private.clone();
     fs::write(admin.join("BISECT_START"), "topic\n").unwrap();
-    assert_eq!(
-        preview(&checkout, &v, &Action::Switch, &first, Some(TOPIC)),
-        Err(Error::Occupied(linked))
+    assert_occupied(
+        &checkout,
+        &linked,
+        preview(&checkout, &v, &Action::Switch, &first, Some(TOPIC)).unwrap_err(),
     );
 }
 

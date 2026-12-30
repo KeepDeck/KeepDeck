@@ -748,7 +748,8 @@ export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" |
   | "busy" | "stale" | "indexTooLarge" | "indexUnsupported" | "indexJournal" | "resetStorageFull"
   | "commitMessage" | "commitUnsupported" | "commitIdentity" | "commitSigning" | "commitCancelled"
   | "resolutionUnsupported" | "resolutionTooLarge" | "operationDirty" | "operationUnresolved" | "operationUnsupported";
-export type GitResult<T> = { ok: true; value: T } | { ok: false; error: GitFailure };
+export type GitResult<T> = { ok: true; value: T } | { ok: false; error: GitFailure }
+  | { ok: false; error: "branchOccupied"; occupied: string | null };
 
 /** Bound to one checked directory without a repository. A setup click is
  * single-use. Reopen to inspect the outcome before another attempt. */

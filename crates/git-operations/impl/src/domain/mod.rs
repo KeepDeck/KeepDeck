@@ -177,6 +177,7 @@ pub(crate) enum Observed {
     Resolution(wire::GitResolutionOutcome),
     OperationResult(wire::GitConflictOutcome),
     Approved(Approval),
+    BranchOccupied(Option<String>),
     CommitApproved(Arc<wire::GitCommitPlan>),
     Contact(Arc<wire::GitContact>),
     PushChecked(wire::GitPushCheck),

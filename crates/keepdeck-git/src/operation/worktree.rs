@@ -147,7 +147,7 @@ impl Plan {
     }
 }
 
-fn read(checkout: &Checkout) -> Result<(Vec<Row>, u64), Error> {
+pub(super) fn read(checkout: &Checkout) -> Result<(Vec<Row>, u64), Error> {
     if checkout.layout().root != checkout.selected() {
         return Err(Unsupported);
     }

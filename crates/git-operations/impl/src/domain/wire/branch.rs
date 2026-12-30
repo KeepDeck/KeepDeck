@@ -59,3 +59,19 @@ impl std::fmt::Debug for GitBranchPlan {
         f.debug_struct("GitBranchPlan").finish_non_exhaustive()
     }
 }
+
+/// Ordinary errors retain their string representation. Only a branch
+/// preview can suggest a registered worktree, without disclosing a path.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
+#[serde(untagged)]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitBranchRefusal {
+    Failure(super::GitFailure),
+    Occupied { occupied: Option<String> },
+}
+
+impl From<super::GitFailure> for GitBranchRefusal {
+    fn from(error: super::GitFailure) -> Self {
+        Self::Failure(error)
+    }
+}

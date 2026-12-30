@@ -26,7 +26,7 @@ function matches(plan: GitBranchPlan, scope: string, version: string, target: Br
 }
 
 export function BranchForm({ git, snapshot, target, busy, leaving, workspace, teamId, visit, start, close }: {
-  git: Pick<GitOperations, "planBranch">;
+  git: Pick<GitOperations, "planBranch" | "worktrees">;
   snapshot: GitSnapshot;
   target: BranchTarget;
   busy: boolean;
@@ -64,12 +64,28 @@ export function BranchForm({ git, snapshot, target, busy, leaving, workspace, te
     return () => { active = false; };
   }, [git, scope, version, target, review, name, leaving, oid, reference, kind, named]);
 
+  const owner = result && !result.ok && "occupied" in result ? result.occupied : undefined;
+  const [ownerPath, setOwnerPath] = useState<string>();
+  useLayoutEffect(() => {
+    setOwnerPath(undefined);
+    if (!owner || leaving) return;
+    let active = true;
+    void git.worktrees(scope).then(rows => {
+      if (!active || !rows.ok) return;
+      const matches = rows.value.filter(row => row.id === owner && !row.bare && !row.prunable);
+      if (matches.length === 1) setOwnerPath(matches[0].path);
+    }, () => {});
+    return () => { active = false; };
+  }, [git, scope, owner, leaving]);
+
   const plan = result?.ok ? result.value : undefined;
   const cwd = teamId === undefined ? workspace.cwd : workspace.teams.find(team => team.id === teamId)?.cwd;
-  const candidates = kind === "rename" ? [local, name] : [named ? name : local];
+  // Older hosts have no worktree ID. Rename checks two names and cannot
+  // identify the conflicting checkout from the requested spelling alone.
   const occupied = result && !result.ok && result.error === "branchOccupied"
     ? workspace.teams.filter(team => team.id !== teamId && team.cwd && team.cwd !== cwd &&
-      team.branch && candidates.includes(team.branch)) : [];
+      (owner !== undefined ? team.cwd === ownerPath
+        : kind !== "rename" && team.branch && team.branch === (named ? name : local))) : [];
   const other = occupied.length === 1 ? occupied[0] : undefined;
   const head = plan?.branch ? gitName(plan.branch) : plan?.head ? "Detached HEAD" : "No commits";
   const canReview = !busy && !!name && (kind !== "rename" || name !== local);
