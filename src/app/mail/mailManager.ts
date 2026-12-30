@@ -109,7 +109,7 @@ export type InboxMail = Mail & { reviewLink?: ReviewAddress };
 
 interface ReviewCheck {
   current(): boolean;
-  approved: ReadonlySet<string>;
+  delivered: ReadonlyMap<ReviewRoute, ReadonlySet<string> | null>;
 }
 
 export interface ReviewRoute {
@@ -238,7 +238,8 @@ export interface MailManagerDeps {
 export interface MailManager {
   /** Keep a link for the admitted recipient's explicit read only. */
   acceptReview(paneId: string, route: ReviewRoute, id: string, link: ReviewAddress, body: string, mode: "history" | "unread"): boolean;
-  checkedReviews(paneId: string, all: boolean, session?: number): Promise<ReviewCheck> | null;
+  /** The caller checks receipts outside the owner. Revalidate before taking mail. */
+  reviewRoutes(paneId: string, all: boolean, session?: number): { routes: readonly ReviewRoute[]; current(): boolean } | null;
   /** Accept a message, then try to place it immediately. */
   send(request: MailSendRequest): MailSendResult;
   /** Say something to a pane as the DECK, not as another agent.
@@ -724,11 +725,10 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
   /** How much this pane has not been given: still queued, plus delivered and
    * never asked for. One definition, so the number an answer reports and the
    * number a hand-over frame prints cannot disagree. */
-  function waitingFor(paneId: string, reviews?: ReadonlySet<string>): number {
+  function waitingFor(paneId: string, readable = (entry: InboxEntry) => !entry.review || entry.review.route.current()): number {
     const queued = queues.get(paneId)?.length ?? 0;
     const unread = (inboxes.get(paneId) ?? []).filter(
-      (entry) => entry.state === "unread" && (!entry.review ||
-        (entry.review.route.current() && (!reviews || reviews.has(entry.mail.id)))),
+      (entry) => entry.state === "unread" && readable(entry),
     ).length;
     return queued + unread;
   }
@@ -1048,7 +1048,7 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
       return inboxes.get(paneId)?.some(entry => entry.mail === mail) === true;
     },
 
-    checkedReviews(paneId, all, session) {
+    reviewRoutes(paneId, all, session) {
       if (session === undefined || disposed || closed(paneId)) return null;
       const entries = inboxes.get(paneId) ?? [];
       const routes = new Set<ReviewRoute>();
@@ -1058,20 +1058,14 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
         }
       }
       if (!routes.size) return null;
-      const approved = new Set<string>();
-      return Promise.all([...routes].map(async route => {
-        const delivered = await route.delivered();
-        if (!delivered || !route.current()) return;
-        for (const { mail, review } of entries) {
-          if (review?.route === route && delivered.has(review.id)) approved.add(mail.id);
-        }
-      })).then(() => ({
-        approved,
+      const selected = [...routes];
+      return {
+        routes: selected,
         // A clear replaces the journal, even if the seat was reused. Check
         // again synchronously when consuming *any* of this pane's mail.
         current: () => !disposed && !closed(paneId) && inboxes.get(paneId) === entries
-          && [...routes].every(route => route.current()),
-      }));
+          && selected.every(route => route.current()),
+      };
     },
 
     announce(paneId, kind, body, quiet = false) {
@@ -1244,7 +1238,8 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
       // has been waiting longest by definition.
       const held = inboxes.get(paneId) ?? [];
       const readable = (entry: InboxEntry) => !entry.review || (
-        !disposed && !closed(paneId) && entry.review.route.current() && options?.reviews?.approved.has(entry.mail.id)
+        !disposed && !closed(paneId) && entry.review.route.current() &&
+        options?.reviews?.delivered.get(entry.review.route)?.has(entry.review.id) === true
       );
       const unread = held.filter((entry) => entry.state === "unread" && readable(entry));
       for (const entry of unread) {
@@ -1291,7 +1286,7 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
       // A notice may have been queued above, and the queue just moved under
       // whatever timer was armed for it.
       drain();
-      return { messages, waiting: waitingFor(paneId, options?.reviews?.approved ?? new Set()) };
+      return { messages, waiting: waitingFor(paneId, readable) };
     },
 
     waiting(paneId) {

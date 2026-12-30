@@ -319,16 +319,19 @@ export function registerMailCommands(
       ],
       run: async (args, source) => {
         const reader = requireSender(source);
-        const checks = deps.mail.checkedReviews(reader.paneId, args.all === true, source.kind === "external" ? source.session : undefined);
-        const reviews = checks ? await checks : undefined;
+        const all = args.all === true;
+        const check = deps.mail.reviewRoutes(reader.paneId, all, source.kind === "external" ? source.session : undefined);
+        const reviews = check ? {
+          current: check.current,
+          delivered: new Map(await Promise.all(check.routes.map(async route =>
+            [route, await route.delivered()] as const))),
+        } : undefined;
         // A pane reads its OWN inbox and cannot name another's. There is no
         // argument for whose mail to read, which is the cheapest possible
         // form of that rule. Its team decides how every sender is addressed
         // in the answer — see `wire`.
         const readerTeam = readerTeamOf(deps, reader);
-        const { messages, waiting } = deps.mail.inbox(reader.paneId, {
-          all: args.all === true, reviews,
-        });
+        const { messages, waiting } = deps.mail.inbox(reader.paneId, { all, reviews });
         return {
           messages: messages.map((mail) => wire(mail, readerTeam)),
           // Said in the answer because the alternative is an agent that
