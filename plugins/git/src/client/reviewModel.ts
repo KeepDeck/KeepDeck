@@ -270,6 +270,12 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
     return true;
   }
 
+  function clearMissingSelection() {
+    if (state.current && !currentSummary(state) && !reviewDrafts(state).length) {
+      set({ ...emptyReview, current: undefined, delivery: undefined, deliveryFailure: undefined, receipts: undefined });
+    }
+  }
+
   function turnDraftPage(direction: "newer" | "older") {
     const { olderDrafts, draftCursors, body, thread, edit } = state;
     if (body.trim() || thread || edit) return;
@@ -277,10 +283,7 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
     const cursors = direction === "older" && olderDrafts
       ? [...draftCursors, olderDrafts] : draftCursors.slice(0, -1);
     return run(async id => {
-      if (!await list(id, cursors)) return;
-      if (state.current && !currentSummary(state) && !reviewDrafts(state).length) {
-        set({ ...emptyReview, current: undefined, delivery: undefined, receipts: undefined });
-      }
+      if (await list(id, cursors)) clearMissingSelection();
     });
   }
 
@@ -301,13 +304,14 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
       set({ assignment: undefined });
       if (!await list(id)) return;
       await catalog(id);
+      // A successful draft read can remove the last option for a private
+      // review, even when the subsequent public catalog read fails.
+      clearMissingSelection();
       if (state.failure) return;
       const current = state.current;
       if (current && currentSummary(state)) {
         set({ ...emptyThread, next: {} });
         await page(id, current.reviewUid, { kind: "threads", after: 0 });
-      } else if (current && !reviewDrafts(state).length) {
-        set({ ...emptyReview, current: undefined, delivery: undefined, receipts: undefined });
       }
       if (state.delivery && !state.failure) {
         // Refresh closes a thread, so show the report in the review even if
@@ -368,12 +372,14 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
       const drafts = [draft, ...state.drafts.filter(d => d.message.messageId !== messageId)];
       // Local saves may fill a page before the first navigation. Get a fresh
       // server cursor instead of dropping a draft from the middle of the list.
-      const reload = !edit && (state.draftCursors.length > 0 || drafts.length > 16);
+      const reload = !edit && (state.olderDrafts === undefined || state.draftCursors.length > 0 || drafts.length > 16);
       forgetInput();
       set({
         inputLimit: undefined, current: { reviewUid: draft.message.reviewUid, number: draft.round },
         body: "", span: undefined, edit: undefined, notice: "saved",
-        drafts: reload ? [draft] : drafts,
+        // The saved draft belongs to the newest page. Its neighbors and
+        // cursor are unknown until the list read succeeds.
+        ...(reload ? { drafts: [draft], draftCursors: [], olderDrafts: undefined } : { drafts }),
         selected: reload ? [messageId] : [...selected],
       });
       if (reload && await list(id)) {
@@ -389,10 +395,10 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
   }
 
   function publish() {
-    const { current, recipients } = state;
+    const { current, recipients, snapshot } = state;
     const selected = reviewDrafts(state).filter(d => state.selected.includes(d.message.messageId))
       .map(d => ({ messageId: d.message.messageId, version: d.version }));
-    if (!current || !selected.length || state.body.trim()) return;
+    if (!current || !snapshot || !selected.length || state.body.trim()) return;
     const command = {
       kind: "publish", reviewUid: current.reviewUid, round: current.number, selected,
       recipients: recipients.map(assignmentUuid => ({ kind: "agent" as const, assignmentUuid })),
@@ -403,6 +409,8 @@ export function createReview(git: Pick<GitOperations, "review">, file: GitCompar
       const delivery = recipients.length ? { publicationId: result.publication.id } : undefined;
       set({
         ...emptyThread, notice: "published", selected: [], recipients: [], edit: undefined,
+        // The last private option goes away now, before threads can reload.
+        catalog: currentSummary(state) ? state.catalog : [{ current, number: result.publication.number, snapshot }, ...state.catalog],
         delivery, receipts: undefined, deliveryFailure: undefined, next: {},
         drafts: state.drafts.filter(d => !selected.some(item => d.message.messageId === item.messageId)),
       });

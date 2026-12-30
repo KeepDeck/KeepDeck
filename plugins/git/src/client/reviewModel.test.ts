@@ -56,6 +56,75 @@ it("bounds a full page after saving and never carries an invisible selection to 
   expect(model.getSnapshot().snapshot).toBeUndefined();
 });
 
+it("keeps the published review in the picker when its first thread read fails", async () => {
+  const review = vi.fn<GitOperations["review"]>()
+    .mockResolvedValueOnce(reply({ kind: "drafts", before: null, items: [draft] }))
+    .mockResolvedValueOnce(reply({ kind: "reviews", before: null, items: [] }))
+    .mockResolvedValueOnce(reply({ kind: "publication", publication: { id: "batch", reviewUid: "uid", number: 78, round: 2 } }))
+    .mockRejectedValueOnce(new Error("unavailable"))
+    .mockResolvedValueOnce(reply({ kind: "draft", draft }));
+  const model = createReview({ review }, file);
+  await model.refresh();
+  model.select(current, false);
+  model.toggleDraft("draft");
+  await model.publish();
+  expect(model.getSnapshot()).toMatchObject({
+    failure: "unavailable", notice: "published", drafts: [], catalog: [summary], current,
+  });
+  model.pick("after", 0, false);
+  model.body("Continue this review");
+  await model.save();
+  expect(review.mock.calls.at(-1)?.[2]).toMatchObject({ kind: "create", review: current });
+});
+
+it("clears a private selection that disappears before the catalog fails", async () => {
+  const review = vi.fn<GitOperations["review"]>()
+    .mockResolvedValueOnce(reply({ kind: "drafts", before: null, items: [draft] }))
+    .mockResolvedValueOnce(reply({ kind: "reviews", before: null, items: [] }))
+    .mockResolvedValueOnce(reply({ kind: "drafts", before: null, items: [] }))
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(reply({ kind: "draft", draft }));
+  const model = createReview({ review }, file);
+  await model.refresh();
+  model.select(current, false);
+  await model.refresh();
+  expect(model.getSnapshot().current).toBeUndefined();
+  model.pick("after", 0, false);
+  model.body("Start a new review");
+  await model.save();
+  expect(review.mock.calls.at(-1)?.[2]).toMatchObject({ kind: "create", review: undefined });
+});
+
+it("retires the old draft cursors immediately after saving, even if the newest page is unavailable", async () => {
+  const saved = { ...draft, body: "New", message: { ...draft.message, messageId: "new" } };
+  const catalog = reply({ kind: "reviews", before: null, items: [summary] });
+  const review = vi.fn<GitOperations["review"]>()
+    .mockResolvedValueOnce(reply({ kind: "drafts", before: 30, items: [] }))
+    .mockResolvedValueOnce(catalog)
+    .mockResolvedValueOnce(reply({ kind: "drafts", before: 14, items: [draft] }))
+    .mockResolvedValueOnce(reply({ kind: "draft", draft: saved }))
+    .mockRejectedValueOnce(new Error("lost page"))
+    .mockResolvedValueOnce(reply({ kind: "drafts", before: 31, items: [saved] }))
+    .mockResolvedValueOnce(catalog)
+    .mockResolvedValueOnce(history);
+  const model = createReview({ review }, file);
+  await model.refresh();
+  await model.turnDraftPage("older");
+  model.pick("after", 0, false);
+  model.body("New");
+  await model.save();
+  expect(model.getSnapshot()).toMatchObject({
+    failure: "unavailable", notice: "saved", drafts: [saved], draftCursors: [], selected: ["new"],
+  });
+  expect(model.getSnapshot().olderDrafts).toBeUndefined();
+  await model.turnDraftPage("older");
+  await model.turnDraftPage("newer");
+  expect(review).toHaveBeenCalledTimes(5);
+  await model.refresh();
+  expect(model.getSnapshot()).toMatchObject({ olderDrafts: 31, draftCursors: [], drafts: [saved] });
+  expect(review.mock.calls.filter(([, , action]) => action.kind === "create")).toHaveLength(1);
+});
+
 it("grants explicitly on a published review and reloads the assignment after a lost revocation receipt", async () => {
   const review = vi.fn<GitOperations["review"]>()
     .mockResolvedValueOnce(reply({ kind: "drafts", before: null, items: [] }))
