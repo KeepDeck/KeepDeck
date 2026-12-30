@@ -1,6 +1,6 @@
 import type { GitFetchPlan, GitOperations, GitPushPlan, GitSnapshot } from "@keepdeck/plugin-api";
 import { Button, Dropdown, noAutoCorrect } from "@keepdeck/ui-kit";
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useState } from "react";
 import { ContactForm } from "./ContactForm";
 import { pushJournalFailure, reasons } from "./GitActivity";
 import { gitName } from "./names";
@@ -22,8 +22,7 @@ export function BranchPushForm({ git, snapshot, session, branch, oid, busy, leav
 }) {
   const { scope } = snapshot;
   const list = useSettings(leaving ? undefined : { read: session.remotes, scope, revision });
-  const [selected, select] = useState<string>();
-  const [name, rename] = useState<string>();
+  const [selected, select] = useState<{ remote: string; name?: string }>();
   const [published, setPublished] = useState<GitPushPlan>();
   const [refresh, setRefresh] = useState(false);
   const [writing, setWriting] = useState(false);
@@ -33,8 +32,16 @@ export function BranchPushForm({ git, snapshot, session, branch, oid, busy, leav
   const refs = snapshot.repository?.refs ?? [];
   const current = refs.find(r => r.name === "refs/heads/" + branch)?.upstream ?? null;
   const upstream = typeof current === "string" ? resolveTracking(current, choices) : undefined;
-  const remote = choices.find(r => r.name === (published?.name ?? selected ?? upstream?.remote ?? "origin"))
+  const remote = choices.find(r => r.name === (published?.name ?? selected?.remote ?? upstream?.remote ?? "origin"))
     ?? (published ? undefined : choices[0]);
+  // Never send the old draft to a fallback remote, even for the first
+  // preview after refresh. A pending settings read is not a removal.
+  const name = selected && selected.remote === remote?.name ? selected.name : undefined;
+  useLayoutEffect(() => {
+    if (list?.ok && !published && selected && selected.remote !== remote?.name) {
+      select(remote && { remote: remote.name });
+    }
+  }, [list, published, selected, remote]);
   const destination = name ?? (upstream && remote?.name === upstream.remote
     ? upstream.merge.slice("refs/heads/".length) : branch);
   const reference = "refs/heads/" + destination;
@@ -96,10 +103,10 @@ export function BranchPushForm({ git, snapshot, session, branch, oid, busy, leav
   const fields = <>
     <div className="kdg-plan-source kd-selectable"><span>Local branch</span><bdi>{gitName(branch)}</bdi><code>{oid}</code></div>
     <Dropdown ariaLabel="Push destination" size="sm" value={remote.name} disabled={disabled}
-      onChange={value => { select(value); rename(undefined); }}
+      onChange={value => select({ remote: value })}
       options={choices.map(r => ({ value: r.name, label: gitName(r.name) }))} />
     <label>Remote branch<input {...noAutoCorrect} disabled={disabled} value={destination}
-      onChange={event => rename(event.currentTarget.value)} /></label>
+      onChange={event => select({ remote: remote.name, name: event.currentTarget.value })} /></label>
   </>;
   // Authentication consent and a consumed force comparison belong to
   // one visit to this destination, even when switching back to it.

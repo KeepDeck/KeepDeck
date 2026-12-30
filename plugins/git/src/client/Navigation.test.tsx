@@ -1019,6 +1019,36 @@ async function choosePushDestination(name: string) {
   await act(async () => option.click());
 }
 
+it("drops a typed branch when the selected push destination disappears on refresh", async () => {
+  const backup = { name: "backup", url: "https://backup.test/project", push: null };
+  const { remotes, planContact, inspectContact, startPlan } = await client([], [origin, backup]);
+  await act(async () => fetchButton("Push").click());
+  await choosePushDestination("backup");
+  const field = () => present(host.querySelector<HTMLInputElement>(".kdg-contact-form input"), "remote branch");
+  const set = present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set, "input setter");
+  await act(async () => {
+    set.call(field(), "private-draft");
+    field().dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const refresh = () => act(async () => present(host.querySelector<HTMLButtonElement>('[title="Refresh Git"]'), "refresh").click());
+  await refresh();
+  expect(field().value).toBe("private-draft");
+  remotes.mockResolvedValue({ ok: true, value: [origin] });
+  planContact.mockClear();
+  await refresh();
+  expect(field().value).toBe("topic");
+  expect(planContact).toHaveBeenLastCalledWith("scope", "status", "origin", "push", "sshAgent",
+    { publishBranch: { branch: "topic", oid: "c".repeat(40), reference: "refs/heads/topic" } });
+  for (const call of planContact.mock.calls) {
+    if (call[2] === "origin") expect(call[5]).toMatchObject({ publishBranch: { reference: "refs/heads/topic" } });
+  }
+  remotes.mockResolvedValue({ ok: true, value: [origin, backup] });
+  await refresh();
+  expect(field().value).toBe("topic");
+  expect(inspectContact).not.toHaveBeenCalled();
+  expect(startPlan).not.toHaveBeenCalled();
+});
+
 it("requires new credentials and a new comparison on returning to a push destination", async () => {
   const { planContact, inspectContact, startPlan } = await client([], [
     { ...origin, push: null }, { name: "backup", url: "https://backup.test/project", push: null },
