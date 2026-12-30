@@ -151,6 +151,24 @@ it.each([
   expect(history.getSnapshot().rows.length).toBe(cached ? count : 0);
 });
 
+it("drops the preview and selection if the checkout at the same path was replaced", async () => {
+  const { git, session, history } = fixture();
+  await until(history, s => !!s.rows.length);
+  history.select(row("first"));
+  session.update({ place: "hidden" });
+  git.discover.mockResolvedValueOnce(ok({ scope: "new", checkoutId: "b".repeat(64), head, linked: false, extent: "checkout" as const }));
+  const previews: string[] = [];
+  history.subscribe(() => {
+    if (history.getSnapshot().preview) previews.push("cached");
+  });
+  session.update(panel);
+  await until(history, s => !!s.rows.length && !s.loading);
+  expect(previews).toEqual([]);
+  expect(history.getSnapshot().selected).toBeNull();
+  history.dispose();
+  session.dispose();
+});
+
 it("previews only the first page after a matching snapshot and resumes from the new walk", async () => {
   const { git, session, history } = fixture();
   git.graph.mockResolvedValueOnce(page(["first"], "old")).mockResolvedValueOnce(page(["second"], "unused"));

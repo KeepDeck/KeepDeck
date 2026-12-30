@@ -108,6 +108,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
   let state: SessionState = { facts: initial, loading: false, watchLost: false, draft: "" };
   let instance = initial.workspace.instance;
   let active: Selection | undefined;
+  let returningTeam: { target: string; checkoutId: string } | undefined;
   let opening = 0;
   // A watch failure can release the scope before publication replies.
   // Never carry the previous binding into a new discovery.
@@ -131,7 +132,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     if (state.scope) git.close(state.scope.scope);
   }
 
-  function start(facts: ViewFacts, teamId?: string, retryChange = true) {
+  function start(facts: ViewFacts, teamId?: string, retryChange = true, expectedCheckout?: string) {
     const switching = facts.place !== "hidden" && state.facts.place !== "hidden" &&
       facts.workspace.instance === state.facts.workspace.instance && facts.workspace.id === state.facts.workspace.id &&
       (!!state.switching || (!!state.snapshot && teamId !== state.teamId));
@@ -149,7 +150,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       failure: !selection && facts.place !== "hidden" ? "revoked" : undefined, watchLost: false,
     });
     if (selection && active === selection && facts.place !== "hidden") {
-      void discover(selection, facts, teamId);
+      void discover(selection, facts, teamId, expectedCheckout);
     }
   }
 
@@ -170,14 +171,16 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     });
   }
 
-  async function discover(selection: Selection, { workspace }: VisibleView, teamId?: string) {
+  async function discover(selection: Selection, { workspace }: VisibleView, teamId?: string, expectedCheckout?: string) {
     const { id, instance } = workspace;
     selection.discovery = new AbortController();
     const result = await git.discover({ id, instance }, teamId, selection.discovery.signal).catch(unavailable);
     selection.discovery = undefined;
-    if (active !== selection) {
+    if (active !== selection || (expectedCheckout && (!result.ok || result.value.extent !== "checkout"
+        || result.value.checkoutId !== expectedCheckout))) {
       if (result.ok) git.close(result.value.scope);
       else if ("setup" in result) result.setup?.close();
+      if (active === selection) start(state.facts);
       return;
     }
     if (!result.ok) {
@@ -597,12 +600,21 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     update(facts: ViewFacts) {
       if (disposed) return;
       if (facts.place === "hidden") {
-        if (state.facts.place !== "hidden") start(facts, state.teamId);
+        if (state.facts.place !== "hidden") {
+          returningTeam = active && state.teamId && state.scope?.extent === "checkout" && state.scope.checkoutId
+            ? { target: active.target, checkoutId: state.scope.checkoutId } : undefined;
+          start(facts, state.teamId);
+        }
         return;
       }
       const teamId = instance === facts.workspace.instance ? state.teamId : undefined;
       instance = facts.workspace.instance;
-      if (state.facts.place === "hidden" || state.teamId !== teamId
+      if (state.facts.place === "hidden") {
+        const resume = returningTeam;
+        returningTeam = undefined;
+        if (resume && resume.target === targetOf(facts, teamId)) start(facts, teamId, true, resume.checkoutId);
+        else start(facts);
+      } else if (state.teamId !== teamId
         || targetOf(state.facts, teamId) !== targetOf(facts, teamId)) {
         start(facts, teamId);
       } else {
@@ -712,8 +724,10 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       options.clear();
       drafts.clear();
       activity.clear();
-      listeners.clear();
+      returningTeam = undefined;
       state = { facts: { place: "hidden" }, draft: "", loading: false, watchLost: false };
+      for (const listener of listeners) listener();
+      listeners.clear();
     },
   };
 }

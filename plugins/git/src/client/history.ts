@@ -60,6 +60,7 @@ export function createHistory(git: GitOperations, session: Session, pages: First
   const key = Symbol();
   const listeners = new Set<() => void>();
   const selections = new Map<string, string>();
+  const checkouts = new Map<string, string | undefined>();
   let state = empty;
   let explicitSelection = false;
   let active: Walk | undefined;
@@ -182,6 +183,12 @@ export function createHistory(git: GitOperations, session: Session, pages: First
   function sync() {
     const { facts, teamId, snapshot, scope, loading, failure, switching } = session.getSnapshot();
     const target = facts.place === "hidden" ? undefined : targetOf(facts, teamId);
+    if (target && scope?.extent === "checkout" && checkouts.get(target) !== scope.checkoutId) {
+      if (pages.get(key)?.target === target) pages.delete(key);
+      if (position?.target === target) position = undefined;
+      selections.delete(target);
+      checkouts.set(target, scope.checkoutId);
+    }
     const first = pages.get(key);
     if (target !== refreshing?.target || failure) refreshing = undefined;
     if (!target || scope?.extent !== "checkout" || snapshot?.scope !== scope.scope || !snapshot.repository) {
@@ -276,6 +283,7 @@ export function createHistory(git: GitOperations, session: Session, pages: First
       pages.delete(key);
       state = empty;
       selections.clear();
+      checkouts.clear();
       listeners.clear();
     },
   };

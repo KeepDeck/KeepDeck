@@ -791,7 +791,8 @@ it("drops a pending hook check on hide and checks the restored draft on the new 
 
 it("keeps a switch pending until the latest checkout settles and drops late scopes", async () => {
   const git = fixture();
-  const session = createSession(git, panel);
+  const teams = [...panel.workspace.teams, { id: "third", cwd: "/third", name: "Third" }];
+  const session = createSession(git, { ...panel, workspace: { ...panel.workspace, teams } });
   await until(session, s => !!s.snapshot);
   const old = session.getSnapshot();
   const delayed = deferred<GitResult<GitScope>>();
@@ -800,7 +801,7 @@ it("keeps a switch pending until the latest checkout settles and drops late scop
   git.snapshot.mockReturnValueOnce(fresh.promise);
   session.select("review");
   expect(session.getSnapshot()).toMatchObject({ switching: true, snapshot: undefined, scope: undefined });
-  session.select();
+  session.select("third");
   await until(session, s => s.scope?.scope === "again");
   delayed.resolve(ok(scope("late")));
   await delayed.promise;
@@ -814,6 +815,46 @@ it("keeps a switch pending until the latest checkout settles and drops late scop
   session.refresh();
   await until(session, s => !!s.snapshot);
   expect(git.waitForChange.mock.calls).toEqual([["root"], ["root"]]);
+  session.dispose();
+});
+
+it.each(["hide", "dispose"])("releases a pending handoff on %s and closes its late scope", async reason => {
+  const git = fixture();
+  const session = createSession(git, panel);
+  await until(session, s => !!s.snapshot);
+  const pending = deferred<GitResult<GitScope>>();
+  git.discover.mockReturnValueOnce(pending.promise);
+  session.select("review");
+  expect(session.getSnapshot().switching).toBe(true);
+  if (reason === "hide") session.update({ place: "hidden" });
+  else session.dispose();
+  pending.resolve(ok(scope("late")));
+  await pending.promise;
+  await Promise.resolve();
+  expect(session.getSnapshot().switching).toBeFalsy();
+  expect(git.close.mock.calls).toEqual([["root"], ["late"]]);
+  expect(git.waitForChange).toHaveBeenCalledOnce();
+  session.dispose();
+});
+
+it.each(["removed", "moved", "replaced", "unavailable"])("returns to the root when the hidden team is %s", async reason => {
+  const git = fixture();
+  const session = createSession(git, panel);
+  await until(session, s => !!s.snapshot);
+  git.discover.mockResolvedValueOnce(ok(scope("team")));
+  session.select("review");
+  await until(session, s => s.snapshot?.scope === "team");
+  session.update({ place: "hidden" });
+  if (reason === "replaced") git.discover.mockResolvedValueOnce(ok({ ...scope("other"), checkoutId: "b".repeat(64) }));
+  if (reason === "unavailable") git.discover.mockResolvedValueOnce({ ok: false, error: "revoked" });
+  const teams = reason === "removed" ? [] : reason === "moved"
+    ? [{ ...panel.workspace.teams[0], cwd: "/new" }] : panel.workspace.teams;
+  session.update({ ...panel, workspace: { ...panel.workspace, teams } });
+  await until(session, s => s.snapshot?.scope === "root");
+  expect(session.getSnapshot().teamId).toBeUndefined();
+  expect(git.discover).toHaveBeenLastCalledWith({ id: "ws", instance: "one" }, undefined, expect.any(AbortSignal));
+  if (reason === "replaced") expect(git.close).toHaveBeenCalledWith("other");
+  expect(git.snapshot.mock.calls.map(([id]) => id)).toEqual(["root", "team", "root"]);
   session.dispose();
 });
 
@@ -836,12 +877,16 @@ it("reopens from fresh facts after hiding and keeps drafts with the selected dir
   expect(session.getSnapshot().scope).toBeUndefined();
   expect(git.close.mock.calls).toEqual([["root"], ["team"]]);
   session.refresh();
+  git.discover.mockResolvedValueOnce(ok(scope("resumed")));
+  session.update(panel);
+  await until(session, s => s.snapshot?.scope === "resumed");
+  expect(session.getSnapshot()).toMatchObject({ teamId: "review", draft: "review draft" });
   session.update({ ...panel, workspace: { ...panel.workspace, teams: [] } });
   expect(session.getSnapshot().failure).toBe("revoked");
   const removed = session.getSnapshot();
   session.select("review");
   expect(session.getSnapshot()).toBe(removed);
-  expect(git.discover).toHaveBeenCalledTimes(2);
+  expect(git.discover).toHaveBeenCalledTimes(3);
   git.discover.mockResolvedValueOnce(ok(scope("moved")));
   session.update({ ...panel, workspace: { ...panel.workspace, teams: [{ ...panel.workspace.teams[0], cwd: "/new" }] } });
   await until(session, (s) => s.snapshot?.scope === "moved");
