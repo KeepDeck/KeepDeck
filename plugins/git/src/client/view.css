@@ -144,7 +144,7 @@
   .kdg-main:has(.kdg-preview) + .kdg-inspector :is(.kdg-draft, .kdg-meta) { display: none; }
 }
 
-.kdg-find, .kdg-wip, .kdg-commit { display: flex; align-items: center; gap: 8px; }
+.kdg-find, .kdg-wip { display: flex; align-items: center; gap: 8px; }
 .kdg-find { flex: none; padding: 6px 8px; border-bottom: 1px solid var(--kd-seam); }
 .kdg-find input {
   flex: 1;
@@ -181,7 +181,7 @@
   flex: none;
   width: 100%;
   height: 34px;
-  padding: 0 10px;
+  padding: 0;
   border: 0;
   text-align: left;
   font: inherit;
@@ -190,6 +190,7 @@
   white-space: nowrap;
 }
 .kdg-wip {
+  padding-inline: 10px;
   font-weight: 600;
   justify-content: space-between;
   border-bottom: 1px solid var(--kd-seam);
@@ -204,28 +205,7 @@
 }
 :is(.kdg-wip, .kdg-commit):focus-visible { outline: 1px solid var(--kd-focus); outline-offset: -1px; }
 .kdg-meta code, .kdg-commit code { color: var(--kd-text-2); font-family: var(--kd-font-mono); }
-.kdg-lines { flex: none; }
-.kdg-refs, .kdg-subject, .kdg-author, .kdg-matches { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.kdg-refs {
-  flex: none;
-  max-width: 30%;
-  padding: 2px 5px;
-  color: var(--kd-info);
-  background: var(--kd-working-tint);
-  border-radius: var(--kd-radius-control);
-}
-.kdg-refs[data-head="true"] { background: var(--kd-ok-tint); color: var(--kd-ok-strong); }
-.kdg-subject { flex: 1; min-width: 10ch; }
-.kdg-author, .kdg-date { color: var(--kd-text-2); }
-.kdg-author { flex: 0 0 15%; }
-.kdg-date { flex: 0 0 22ch; font-variant-numeric: tabular-nums; }
-@container history (width < 810px) {
-  .kdg-commits { --kdg-enter: kdg-from-top; }
-  .kdg-date { display: none; }
-}
 @container history (width < 480px) {
-  .kdg-commits { --kdg-enter: kdg-from-left; }
-  .kdg-author { display: none; }
   .kdg-find { gap: 4px; padding-inline: 5px; }
 }
 
@@ -294,7 +274,7 @@
 /* Change the animation name at each breakpoint. Keep it on the stable
    panes so changing files or mounting virtual rows cannot restart it. */
 @media (prefers-reduced-motion: no-preference) {
-  .kdg-main + .kdg-inspector, .kdg-preview > header, .kdg-commits {
+  .kdg-main + .kdg-inspector, .kdg-preview > header {
     animation: var(--kdg-enter, kdg-from-right) var(--kd-disclosure-motion);
   }
 }

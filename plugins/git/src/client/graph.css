@@ -1,0 +1,91 @@
+.kdg-table {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.kdg-columns, .kdg-commits { scrollbar-gutter: stable; }
+.kdg-columns, .kdg-commit {
+  display: grid;
+  align-items: center;
+  grid-template-columns: var(--kdg-columns);
+}
+.kdg-columns {
+  flex: none;
+  height: 26px;
+  overflow: hidden;
+  color: var(--kd-text-2);
+  background: var(--kd-tile);
+  border-bottom: 1px solid var(--kd-seam);
+  font-size: var(--kd-font-small);
+  font-weight: 500;
+}
+.kdg-column {
+  position: relative;
+  height: 100%;
+  display: flex;
+  align-items: center;
+}
+.kdg-column-handle {
+  position: absolute;
+  z-index: 1;
+  inset: 0 -5px 0 auto;
+  width: 10px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.kdg-column-handle::after {
+  content: "";
+  position: absolute;
+  inset: 5px auto 5px 4px;
+  width: 1px;
+  background: var(--kd-seam-strong);
+}
+.kdg-column-handle:is(:hover, :focus-visible, [data-dragging])::after {
+  inset-block: 0;
+  width: 2px;
+  background: var(--kd-focus);
+}
+.kdg-column-handle:focus-visible { outline: none; }
+.kdg-column > span, .kdg-commit :is(bdi, .kdg-date, code, .kdg-refs), .kdg-matches {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.kdg-column > span, .kdg-commit :is(.kdg-author, .kdg-date, code, .kdg-message) { padding-inline: 8px; }
+.kdg-lines { padding-inline: 5px; overflow: hidden; }
+.kdg-lane { max-width: 100%; }
+.kdg-lines > span {
+  display: block;
+  width: 8px;
+  height: 8px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--kd-info);
+}
+.kdg-message {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.kdg-refs {
+  flex: none;
+  max-width: 36%;
+  padding: 2px 5px;
+  color: var(--kd-info);
+  background: var(--kd-working-tint);
+  border-radius: var(--kd-radius-control);
+}
+.kdg-refs[data-head="true"] { background: var(--kd-ok-tint); color: var(--kd-ok-strong); }
+.kdg-table:not([data-columns~="refs"]) .kdg-refs:empty { display: none; }
+.kdg-table[data-columns~="refs"] .kdg-message { display: contents; }
+.kdg-table[data-columns~="refs"] .kdg-refs { justify-self: start; max-width: calc(100% - 14px); margin-inline: 7px; }
+.kdg-table[data-columns~="refs"] .kdg-refs:empty { visibility: hidden; }
+.kdg-table[data-columns~="refs"] .kdg-subject { padding-inline: 8px; }
+.kdg-author, .kdg-date { color: var(--kd-text-2); }
+.kdg-date { font-variant-numeric: tabular-nums; }
+.kdg-table:not([data-columns~="date"]) .kdg-date,
+.kdg-table:not([data-columns~="author"]) .kdg-author,
+.kdg-table:not([data-columns~="sha"]) .kdg-commit code { display: none; }

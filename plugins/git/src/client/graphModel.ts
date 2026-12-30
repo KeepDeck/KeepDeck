@@ -171,6 +171,9 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
 
   return {
     history,
+    subscribeWidths: session.subscribe,
+    getWidths: () => session.getSnapshot().graphWidths,
+    saveWidths: session.setGraphWidths,
     line: (row: GitGraphRow) => history.getSnapshot().rows.line(row),
     width: () => history.getSnapshot().rows.width,
     labels: (oid: string) => refs.labels.get(oid),

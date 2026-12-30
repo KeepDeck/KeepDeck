@@ -169,7 +169,7 @@ it("saves only display settings in order across a late load, slow write and recr
   expect(first.getSnapshot()).toMatchObject({ diffMode: "split", wrap: false, sidebarCollapsed: true });
   expect(first.getSnapshot().folded).toEqual(new Set(["tags"]));
   first.fold(new Set(["branches"]));
-  first.setGraphWidths({ graph: 135, message: 400 });
+  first.setGraphWidths({ graph: 135, author: 160 });
   first.setGroupHeights({ branches: 1.5, tags: 3 });
   first.dispose();
   const second = createSession(fixture(), panel, storage);
@@ -181,10 +181,10 @@ it("saves only display settings in order across a late load, slow write and recr
   expect(write).toHaveBeenCalledTimes(2);
   expect(saved).toEqual({
     diffMode: "split", wrap: false, sidebarCollapsed: true, folded: ["branches"],
-    graphWidths: { graph: 135, message: 400 }, groupHeights: { branches: 1.5, tags: 3 },
+    graphWidths: { graph: 135, author: 160 }, groupHeights: { branches: 1.5, tags: 3 },
   });
   expect(second.getSnapshot()).toMatchObject({ draft: "", wrap: false, sidebarCollapsed: true,
-    graphWidths: { graph: 135, message: 400 }, groupHeights: { branches: 1.5, tags: 3 } });
+    graphWidths: { graph: 135, author: 160 }, groupHeights: { branches: 1.5, tags: 3 } });
   expect(second.getSnapshot().folded).toEqual(new Set(["branches"]));
   second.dispose();
 });
@@ -194,7 +194,7 @@ it("isolates late workspace preferences and rejects malformed fields independent
   const old = slot(() => load.promise);
   const fresh = slot(async () => ({
     diffMode: "bad", wrap: 0, sidebarCollapsed: "yes", folded: ["tags", "invalid", 123],
-    graphWidths: { graph: -1, refs: 160, message: 90000 }, groupHeights: { branches: 3, tags: -1 },
+    graphWidths: { graph: -1, refs: 160, author: 90000 }, groupHeights: { branches: 3, tags: -1 },
   }));
   const storage: PluginStorage = { workspace: ref => ref.id === "ws" ? old : fresh, global: slot(vi.fn()) };
   const session = createSession(fixture(), panel, storage);

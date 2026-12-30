@@ -370,3 +370,46 @@ it("bounds long subjects separately and refuses an unbounded live lane frontier"
     else expect(result).toBe("limit");
   }
 });
+
+it("commits column widths only on release, supports cancellation and keeps the mounted history in place", async () => {
+  const { graph, session } = await fixture();
+  installResizeObserver();
+  const restore = pinListViewport("kdg-commits", 204, 640, commitHeight);
+  const unpin = pinListViewport("kdg-columns", 26, 640);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Graph graph={graph} snapshot={snapshot} onMenu={vi.fn()} />));
+    const list = present(host.querySelector<HTMLElement>(".kdg-commits"), "list");
+    const handle = present(host.querySelector<HTMLElement>('[aria-label="Graph column width"]'), "graph separator");
+    handle.setPointerCapture = vi.fn();
+    handle.releasePointerCapture = vi.fn();
+    const previous = Number(handle.getAttribute("aria-valuenow"));
+    const pointer = (kind: string, clientX: number) => act(() => {
+      handle.dispatchEvent(new PointerEvent(kind, { bubbles: true, pointerId: 7, clientX, button: 0 }));
+    });
+    const key = (key: string) => act(() => { handle.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); });
+    pointer("pointerdown", 10);
+    pointer("pointermove", 36);
+    expect(handle.getAttribute("aria-valuenow")).toBe(String(previous + 26));
+    expect(graph.getWidths()?.graph).toBeUndefined();
+    key("Escape");
+    pointer("pointerup", 36);
+    expect(handle.getAttribute("aria-valuenow")).toBe(String(previous));
+    pointer("pointerdown", 20);
+    pointer("pointerup", 44);
+    expect(graph.getWidths()?.graph).toBe(previous + 24);
+    key("ArrowLeft");
+    expect(graph.getWidths()?.graph).toBe(previous + 16);
+    act(() => { handle.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+    expect(graph.getWidths()).toEqual({});
+    expect(host.querySelector(".kdg-commits")).toBe(list);
+  } finally {
+    act(() => root.unmount());
+    unpin();
+    restore();
+    host.remove();
+    graph.dispose();
+    session.dispose();
+  }
+});

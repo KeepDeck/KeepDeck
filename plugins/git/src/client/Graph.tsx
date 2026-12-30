@@ -4,6 +4,7 @@ import { Button, CloseIcon, Dropdown, noAutoCorrect } from "@keepdeck/ui-kit";
 import { FixedList } from "@keepdeck/ui-kit/VirtualList";
 import type { OpenMenu } from "./objectMenu";
 import type { LaneRow } from "./lanes";
+import { ColumnTable } from "./ColumnTable";
 import { Lane } from "./Lane";
 import type { GraphModel } from "./graphModel";
 import { commitHeight } from "./graphWalk";
@@ -97,9 +98,11 @@ const Commit = memo(function Commit({ row, selected, tabIndex, refs, line, width
         event.currentTarget.focus({ preventScroll: true });
         select(selected ? null : row);
       }}>
-      {line && <span className="kdg-lines" style={{ width: Math.max(line.width, Math.min(width, 90)) }}><Lane row={line} /></span>}
-      {refs && <span className="kdg-refs" data-head={refs[0] === "HEAD"}>{refs.join(" · ")}</span>}
-      <bdi className="kdg-subject">{subject}</bdi>
+      <span className="kdg-lines">{line ? <Lane row={line} width={width} /> : <span aria-hidden="true" />}</span>
+      <span className="kdg-message">
+        <span className="kdg-refs" data-head={refs?.[0] === "HEAD"}>{refs?.join(" · ")}</span>
+        <bdi className="kdg-subject">{subject}</bdi>
+      </span>
       <bdi className="kdg-author">{author}</bdi>
       <span className="kdg-date">{date}</span>
       <code>{row.oid.slice(0, 8)}</code>
@@ -164,7 +167,9 @@ export const Graph = memo(function Graph({ graph, snapshot, onMenu }: { graph: G
       <button type="button" className="kdg-wip" aria-pressed={!selected} onClick={graph.workingTree}>
         Working tree <span>{summary}</span>
       </button>
-      <Commits key={results ? results.mode + ":" + results.text : "graph"} graph={graph} matches={!!results} onMenu={onMenu} />
+      <ColumnTable graph={graph}>
+        <Commits key={results ? results.mode + ":" + results.text : "graph"} graph={graph} matches={!!results} onMenu={onMenu} />
+      </ColumnTable>
     </div>
   );
 });
