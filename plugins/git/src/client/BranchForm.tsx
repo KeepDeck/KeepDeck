@@ -1,4 +1,4 @@
-import type { GitBranchAction, GitBranchPlan, GitOperations, GitResult, GitSnapshot, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { GitBranchAction, GitBranchPlan, GitOperations, GitSnapshot, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import { Button, noAutoCorrect } from "@keepdeck/ui-kit";
 import { useLayoutEffect, useRef, useState } from "react";
 import { branchLabels } from "./activity";
@@ -7,6 +7,8 @@ import { gitName } from "./names";
 import { ConfirmPlan } from "./NavigationForm";
 import type { BranchTarget } from "./objectMenu";
 import "./branchForm.css";
+
+type BranchResult = Awaited<ReturnType<GitOperations["planBranch"]>>;
 
 function consequence(plan: GitBranchPlan) {
   switch (plan.action.kind) {
@@ -42,7 +44,7 @@ export function BranchForm({ git, snapshot, target, busy, leaving, workspace, te
   const named = kind === "create" || kind === "restore" || kind === "rename";
   const [name, setName] = useState(kind === "rename" ? local ?? "" : "");
   const [review, setReview] = useState(!named);
-  const [result, setResult] = useState<GitResult<GitBranchPlan>>();
+  const [result, setResult] = useState<BranchResult>();
   const input = useRef<HTMLInputElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const label = branchLabels[kind];
@@ -55,7 +57,8 @@ export function BranchForm({ git, snapshot, target, busy, leaving, workspace, te
     if (!review || !oid || leaving) return;
     let active = true;
     const action: GitBranchAction = named ? { kind, name } : { kind };
-    function accept(value: GitResult<GitBranchPlan>) {
+    setResult(undefined);
+    function accept(value: BranchResult) {
       if (!active) return;
       setResult(value.ok && !matches(value.value, scope, version, target, action) ? { ok: false, error: "stale" } : value);
     }
@@ -72,20 +75,16 @@ export function BranchForm({ git, snapshot, target, busy, leaving, workspace, te
     let active = true;
     void git.worktrees(scope).then(rows => {
       if (!active || !rows.ok) return;
-      const matches = rows.value.filter(row => row.id === owner && !row.bare && !row.prunable);
-      if (matches.length === 1) setOwnerPath(matches[0].path);
+      const matches = rows.value.filter(row => row.id === owner);
+      if (matches.length === 1 && !matches[0].bare && !matches[0].prunable) setOwnerPath(matches[0].path);
     }, () => {});
     return () => { active = false; };
   }, [git, scope, owner, leaving]);
 
   const plan = result?.ok ? result.value : undefined;
   const cwd = teamId === undefined ? workspace.cwd : workspace.teams.find(team => team.id === teamId)?.cwd;
-  // Older hosts have no worktree ID. Rename checks two names and cannot
-  // identify the conflicting checkout from the requested spelling alone.
-  const occupied = result && !result.ok && result.error === "branchOccupied"
-    ? workspace.teams.filter(team => team.id !== teamId && team.cwd && team.cwd !== cwd &&
-      (owner !== undefined ? team.cwd === ownerPath
-        : kind !== "rename" && team.branch && team.branch === (named ? name : local))) : [];
+  const occupied = owner && ownerPath && ownerPath !== cwd
+    ? workspace.teams.filter(team => team.id !== teamId && team.cwd === ownerPath) : [];
   const other = occupied.length === 1 ? occupied[0] : undefined;
   const head = plan?.branch ? gitName(plan.branch) : plan?.head ? "Detached HEAD" : "No commits";
   const canReview = !busy && !!name && (kind !== "rename" || name !== local);

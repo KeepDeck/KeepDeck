@@ -404,12 +404,16 @@ it("saves the old side of a reset on a new branch and disables missing objects",
 it("protects the current branch and opens only a matching assigned worktree on refusal", async () => {
   const { menu, discover, planBranch, startPlan } = await client([
     ref("refs/heads/topic"), ref("refs/heads/other"), ref("refs/heads/feature"),
+  ], [], [
+    { ...linked, id: "unassigned", path: "/unassigned", branch: "other" },
+    { ...linked, path: "/team", branch: "feature" },
   ]);
   const active = menu("topic");
   expect(active("Delete branch").getAttribute("aria-disabled")).toBe("true");
   expect(active("Switch branch").getAttribute("aria-disabled")).toBe("true");
   key(active("Delete branch"), "Escape");
-  planBranch.mockResolvedValue({ ok: false, error: "branchOccupied" });
+  planBranch.mockResolvedValueOnce({ ok: false, error: "branchOccupied", occupied: "unassigned" })
+    .mockResolvedValueOnce({ ok: false, error: "branchOccupied", occupied: "linked" });
   const other = menu("other")("Switch branch");
   await act(async () => other.click());
   expect(host.textContent).toContain("another working directory");
@@ -423,12 +427,37 @@ it("protects the current branch and opens only a matching assigned worktree on r
   expect(discover.mock.calls[1][1]).toBe("one");
 });
 
+it.each(["no ID", "duplicate ID", "bare", "prunable", "shared directory"])(
+  "withholds a Switch shortcut despite an exact branch name with %s", async mode => {
+    const row = { ...linked, path: "/team", branch: "feature", bare: mode === "bare", prunable: mode === "prunable" };
+    const { menu, panel, view, planBranch, worktrees, startPlan } = await client([ref("refs/heads/feature")],
+      [], mode === "duplicate ID" ? [row, { ...row, path: "/another", prunable: true }] : [row]);
+    if (mode === "shared directory") {
+      await act(async () => view.update({ ...panel, workspace: { ...panel.workspace, teams: [
+        ...panel.workspace.teams, { id: "three", name: "Third", cwd: "/team", branch: "feature" },
+      ] } }));
+    }
+    const calls = worktrees.mock.calls.length;
+    planBranch.mockResolvedValueOnce(mode === "no ID" ? { ok: false, error: "branchOccupied" }
+      : { ok: false, error: "branchOccupied", occupied: "linked" });
+    const change = menu("feature")("Switch branch");
+    await act(async () => change.click());
+    const form = present(host.querySelector(".kdg-branch-form"), "switch");
+    expect(form.textContent).toContain("another working directory");
+    expect(form.textContent).not.toContain("Open ");
+    if (mode === "no ID") expect(worktrees).toHaveBeenCalledTimes(calls);
+    expect(startPlan).not.toHaveBeenCalled();
+  },
+);
+
 it("offers the new branch checkout on create and no ambiguous shortcut on rename", async () => {
-  const { add, menu, panel, view, planBranch, review, startPlan } = await client([ref("refs/heads/feature")]);
+  const { add, menu, panel, view, planBranch, review, startPlan } = await client([ref("refs/heads/feature")],
+    [], [{ ...linked, path: "/third", branch: "new" }]);
   await act(async () => view.update({ ...panel, workspace: { ...panel.workspace, teams: [
     ...panel.workspace.teams, { id: "three", name: "Third", cwd: "/third", branch: "new" },
   ] } }));
-  planBranch.mockResolvedValue({ ok: false, error: "branchOccupied" });
+  planBranch.mockResolvedValueOnce({ ok: false, error: "branchOccupied", occupied: "linked" })
+    .mockResolvedValueOnce({ ok: false, error: "branchOccupied", occupied: null });
   act(() => add().click());
   await review("new");
   const form = () => present(host.querySelector(".kdg-branch-form"), "branch form");

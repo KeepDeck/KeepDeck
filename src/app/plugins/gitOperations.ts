@@ -487,7 +487,10 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         if (!pending.rows) selection[stream] = undefined;
         if (source.stream === "plan" && source.branch && error && typeof error === "object" && "occupied" in error) {
           const refusal: GitBranchRefusal = { occupied: typeof error.occupied === "string" ? error.occupied : null };
-          return { ok: false, error: "branchOccupied", occupied: refusal.occupied };
+          const result: Awaited<ReturnType<GitOperations["planBranch"]>> = {
+            ok: false, error: "branchOccupied", occupied: refusal.occupied,
+          };
+          return result;
         }
         const result = failure(error);
         if (result.error === "revoked" || result.error === "changed") invalidate(selection, result.error);

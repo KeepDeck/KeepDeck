@@ -748,8 +748,7 @@ export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" |
   | "busy" | "stale" | "indexTooLarge" | "indexUnsupported" | "indexJournal" | "resetStorageFull"
   | "commitMessage" | "commitUnsupported" | "commitIdentity" | "commitSigning" | "commitCancelled"
   | "resolutionUnsupported" | "resolutionTooLarge" | "operationDirty" | "operationUnresolved" | "operationUnsupported";
-export type GitResult<T> = { ok: true; value: T } | { ok: false; error: GitFailure }
-  | { ok: false; error: "branchOccupied"; occupied: string | null };
+export type GitResult<T> = { ok: true; value: T } | { ok: false; error: GitFailure };
 
 /** Bound to one checked directory without a repository. A setup click is
  * single-use. Reopen to inspect the outcome before another attempt. */
@@ -850,9 +849,10 @@ export interface GitOperations {
   /** Recent local movements, newest first. Null selects this working directory's HEAD.
    * A new read supersedes any pending reflog read in this scope, even for another source. */
   reflog(scope: string, reference: string | null): Promise<GitResult<GitReflog>>;
-  /** For restore, supply one complete OID from the local reflog and its source reference. */
+  /** For restore, supply one complete OID from the local reflog and its source reference.
+   * Only a unique occupied worktree can supply an ID to match against worktrees(). */
   planBranch(scope: string, version: string, action: GitBranchAction, target: string, reference: string | null):
-    Promise<GitResult<GitBranchPlan>>;
+    Promise<GitResult<GitBranchPlan> | { ok: false; error: "branchOccupied"; occupied: string | null }>;
   /** Read configured names even before the first fetch. Local only. */
   remotes(scope: string): Promise<GitResult<GitRemote[]>>;
   worktrees(scope: string): Promise<GitResult<GitWorktree[]>>;
