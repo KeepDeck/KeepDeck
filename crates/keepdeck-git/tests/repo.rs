@@ -282,6 +282,45 @@ fn the_reference_snapshot_distinguishes_same_named_tags_tracking_and_local_heads
 }
 
 #[test]
+fn tag_dates_use_the_direct_creator_without_dating_branches_or_trees() {
+    for format in ["sha1", "sha256"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        git(
+            dir,
+            &[
+                "init",
+                "-q",
+                "-b",
+                "main",
+                &format!("--object-format={format}"),
+            ],
+        );
+        support::git(
+            dir,
+            &["fast-import", "--quiet"],
+            b"commit refs/heads/main\nauthor Test <a@example.invalid> 1600000000 +0000\n\
+              committer Test <c@example.invalid> 1700000000 +0000\ndata 0\n\n\
+              tag release/annotated\nfrom refs/heads/main\n\
+              tagger Test <t@example.invalid> 1700000123 +0000\ndata 0\n\n",
+        );
+        git(dir, &["tag", "release/light"]);
+        git(dir, &["tag", "tree", "HEAD^{tree}"]);
+        let refs = keepdeck_git::refs::read(dir).unwrap();
+        let date = |name: &str| {
+            refs.iter()
+                .find(|r| r.name == name.as_bytes())
+                .unwrap()
+                .tag_date
+        };
+        assert_eq!(date("refs/heads/main"), None);
+        assert_eq!(date("refs/tags/release/annotated"), Some(1_700_000_123));
+        assert_eq!(date("refs/tags/release/light"), Some(1_700_000_000));
+        assert_eq!(date("refs/tags/tree"), None);
+    }
+}
+
+#[test]
 fn tags_keep_direct_targets_but_only_local_commits_decorate_history() {
     use keepdeck_git::refs::read;
     let tmp = tempfile::tempdir().unwrap();

@@ -48,6 +48,7 @@ pub(super) fn read(
                     name: reference.name.into(),
                     oid: reference.oid,
                     commit: reference.commit,
+                    tag_date: reference.tag_date,
                     symbolic: reference.symbolic.map(Into::into),
                     upstream: reference.upstream.map(Into::into),
                 })

@@ -19,6 +19,9 @@ pub struct Reference {
     pub oid: String,
     /// Branch tip, or the locally available commit behind all tag layers.
     pub commit: Option<String>,
+    /// Tagger time for an annotated tag, committer time for a lightweight
+    /// commit tag. Unix seconds, absent for non-tags and unknown dates.
+    pub tag_date: Option<i64>,
     /// Where a symbolic reference such as refs/remotes/origin/HEAD points.
     pub symbolic: Option<Vec<u8>>,
     /// The full tracking name, including when its last known ref is gone.
@@ -59,17 +62,29 @@ impl<'a> Reader<'a> {
     }
 
     pub(crate) fn read(&self) -> Result<Vec<Reference>, GitError> {
-        let raw = records(
-            self.repo,
-            &[
-                "for-each-ref",
-                "--sort=refname",
-                "--format=%(refname)%00%(objectname)%00%(symref)%00%(upstream)",
-                "refs/heads/",
-                "refs/remotes/",
-                "refs/tags/",
-            ],
-        )?;
+        let list = |date: &str| {
+            records(
+                self.repo,
+                &[
+                    "for-each-ref",
+                    "--sort=refname",
+                    &format!(
+                        "--format=%(refname)%00%(objectname)%00%(symref)%00%(upstream)%00{date}"
+                    ),
+                    "refs/heads/",
+                    "refs/remotes/",
+                    "refs/tags/",
+                ],
+            )
+        };
+        // A missing direct object can abort the entire listing when Git
+        // reads creator dates. Retry without reading objects, never use a prefix.
+        let raw = match list("%(creatordate:unix)") {
+            Err(GitError::Command {
+                status: Some(128), ..
+            }) => list("")?,
+            result => result?,
+        };
         let mut refs = parse(&raw)?;
         let commits = self.commits.get_or_init(|| {
             let tags = refs
@@ -87,8 +102,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-// Asking for objecttype in for-each-ref can fail the entire listing on
-// a missing object. Keep direct references even when peeling fails.
+// Keep direct references even when peeling fails.
 pub(crate) fn peel<'a>(
     repo: &Path,
     oids: impl Iterator<Item = &'a str>,
@@ -200,13 +214,20 @@ fn parse(raw: &[u8]) -> Result<Vec<Reference>, GitError> {
                 .ok_or_else(invalid)?;
             let symbolic = fields.next().ok_or_else(invalid)?;
             let upstream = fields.next().ok_or_else(invalid)?;
+            let date = fields.next().ok_or_else(invalid)?;
+            let tag = name.starts_with(b"refs/tags/");
             if fields.next().is_some() {
                 return Err(invalid());
             }
             Ok(Reference {
                 name: name.to_vec(),
                 oid: oid.to_owned(),
-                commit: (!name.starts_with(b"refs/tags/")).then(|| oid.to_owned()),
+                commit: (!tag).then(|| oid.to_owned()),
+                tag_date: if tag {
+                    std::str::from_utf8(date).ok().and_then(|s| s.parse().ok())
+                } else {
+                    None
+                },
                 symbolic: optional(symbolic),
                 upstream: optional(upstream),
             })
@@ -226,7 +247,7 @@ mod tests {
             raw.push(byte);
             raw.push(0);
             raw.extend([b'1'; 64]);
-            raw.extend(b"\0\0\n");
+            raw.extend(b"\0\0\0\n");
         }
         let refs = parse(&raw).unwrap();
         assert_ne!(refs[0].name, refs[1].name);

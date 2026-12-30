@@ -368,11 +368,15 @@ pub struct GitRepository {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "gitOperations/")]
 pub struct GitReference {
     pub name: GitName,
     pub oid: String,
     pub commit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub tag_date: Option<i64>,
     pub symbolic: Option<GitName>,
     pub upstream: Option<GitName>,
 }

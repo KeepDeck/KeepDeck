@@ -414,6 +414,8 @@ export interface GitReference {
   oid: string;
   /** Target for commit navigation. Null when a tag has no known local commit. */
   commit: string | null;
+  /** Unix seconds from the tagger or, for lightweight tags, the target commit's committer. */
+  tagDate?: number;
   symbolic: GitName | null;
   upstream: GitName | null;
 }

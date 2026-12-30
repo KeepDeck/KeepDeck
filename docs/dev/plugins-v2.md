@@ -157,6 +157,8 @@ For a rebase, `operation.onto` is the new base and `operation.head` is the commi
 
 Within one scope, compare `repository.graphVersion` to detect changes to HEAD, visible refs or the shallow history boundary. Editing and staging files leave this token stable. Discard it when changing scopes.
 
+`GitReference.tagDate` gives the tagger time of an annotated tag or the committer time of a lightweight tag’s target commit in Unix seconds. It is absent for branches, unavailable dates and older hosts. Sorting tags needs only the snapshot.
+
 ### Updating the index
 
 Only the required built-in Git view has access to `changeIndex`. Call it synchronously in the click handler of a native button with `data-git-index="stage"` or `data-git-index="unstage"`. Pass the original mouse event (including a keyboard-generated click), an abort signal and a callback for the start of publication. A synthetic event, a reused click, a folder scope or a superseded selection cannot authorize a change. The trusted main page checks the click. No external plugin, command or MCP handler receives this port.
