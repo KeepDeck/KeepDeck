@@ -164,9 +164,10 @@ it("saves only display settings in order across a late load, slow write and recr
   first.setDraft("private");
   first.setDiffMode("split");
   first.setWrap(false);
-  load.resolve({ diffMode: "inline", wrap: true, sidebarCollapsed: true, folded: ["tags"], query: "private" });
+  first.setTagOrder("oldest");
+  load.resolve({ diffMode: "inline", wrap: true, sidebarCollapsed: true, folded: ["tags"], tagOrder: "nameAsc", query: "private" });
   await writing.promise;
-  expect(first.getSnapshot()).toMatchObject({ diffMode: "split", wrap: false, sidebarCollapsed: true });
+  expect(first.getSnapshot()).toMatchObject({ diffMode: "split", wrap: false, sidebarCollapsed: true, tagOrder: "oldest" });
   expect(first.getSnapshot().folded).toEqual(new Set(["tags"]));
   first.fold(new Set(["branches"]));
   first.setGraphWidths({ graph: 135, author: 160 });
@@ -180,10 +181,10 @@ it("saves only display settings in order across a late load, slow write and recr
   expect(storage.workspace).toHaveBeenCalledWith({ id: "ws", instance: "one" });
   expect(write).toHaveBeenCalledTimes(2);
   expect(saved).toEqual({
-    diffMode: "split", wrap: false, sidebarCollapsed: true, folded: ["branches"],
+    diffMode: "split", wrap: false, sidebarCollapsed: true, folded: ["branches"], tagOrder: "oldest",
     graphWidths: { graph: 135, author: 160 }, groupHeights: { branches: 1.5, tags: 3 },
   });
-  expect(second.getSnapshot()).toMatchObject({ draft: "", wrap: false, sidebarCollapsed: true,
+  expect(second.getSnapshot()).toMatchObject({ draft: "", wrap: false, sidebarCollapsed: true, tagOrder: "oldest",
     graphWidths: { graph: 135, author: 160 }, groupHeights: { branches: 1.5, tags: 3 } });
   expect(second.getSnapshot().folded).toEqual(new Set(["branches"]));
   second.dispose();
@@ -193,20 +194,21 @@ it("isolates late workspace preferences and rejects malformed fields independent
   const load = deferred<unknown>();
   const old = slot(() => load.promise);
   const fresh = slot(async () => ({
-    diffMode: "bad", wrap: 0, sidebarCollapsed: "yes", folded: ["tags", "invalid", 123],
+    diffMode: "bad", wrap: 0, sidebarCollapsed: "yes", folded: ["tags", "invalid", 123], tagOrder: "bad",
     graphWidths: { graph: -1, refs: 160, author: 90000 }, groupHeights: { branches: 3, tags: -1 },
   }));
   const storage: PluginStorage = { workspace: ref => ref.id === "ws" ? old : fresh, global: slot(vi.fn()) };
   const session = createSession(fixture(), panel, storage);
   session.toggleSidebar();
   session.setDiffMode("file");
+  session.setTagOrder("nameDesc");
   session.update({ ...panel, workspace: { ...panel.workspace, id: "different" } });
-  expect(session.getSnapshot()).toMatchObject({ diffMode: "hunks", sidebarCollapsed: false });
+  expect(session.getSnapshot()).toMatchObject({ diffMode: "hunks", sidebarCollapsed: false, tagOrder: "newest" });
   await until(session, s => s.graphWidths?.refs === 160);
-  load.resolve({ diffMode: "inline", wrap: false });
+  load.resolve({ diffMode: "inline", wrap: false, tagOrder: "oldest" });
   const previous = createSession(fixture(), panel, storage);
   await until(previous, s => s.wrap === false);
-  expect(session.getSnapshot()).toMatchObject({ diffMode: "hunks", wrap: true, sidebarCollapsed: false });
+  expect(session.getSnapshot()).toMatchObject({ diffMode: "hunks", wrap: true, sidebarCollapsed: false, tagOrder: "newest" });
   expect(session.getSnapshot().folded).toEqual(new Set(["tags"]));
   expect(session.getSnapshot().graphWidths).toEqual({ refs: 160 });
   expect(session.getSnapshot().groupHeights).toEqual({ branches: 3 });

@@ -66,6 +66,7 @@
 }
 
 .kdg-nav-heading { display: flex; flex: 0 0 26px; }
+.kdg-tag-order { flex: none; align-items: center; border-top: 1px solid var(--kd-seam); }
 .kdg-nav-add {
   display: grid;
   place-items: center;

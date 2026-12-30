@@ -727,6 +727,9 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
     setGroupHeights(heights: GroupHeights) {
       preferences.change({ groupHeights: readGroupHeights(heights) });
     },
+    setTagOrder(tagOrder: ViewPreferences["tagOrder"]) {
+      preferences.change({ tagOrder });
+    },
     retryRequirements() {
       if (active && !active.write) void checkDraft(active, true);
     },

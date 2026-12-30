@@ -3,6 +3,7 @@ import type { DiffMode } from "@keepdeck/ui-kit/DiffView";
 import { readGraphWidths, type GraphWidths } from "./graphColumns";
 import { readGroupHeights, type GroupHeights } from "./groupHeights";
 import { groupKeys, type Group } from "./navigationModel";
+import { readTagOrder, type TagOrder } from "./tagOrder";
 
 export interface ViewPreferences {
   diffMode: DiffMode;
@@ -11,6 +12,7 @@ export interface ViewPreferences {
   folded: ReadonlySet<Group>;
   graphWidths: GraphWidths;
   groupHeights: GroupHeights;
+  tagOrder: TagOrder;
 }
 
 export function readPreferences(value: Record<string, unknown> = {}): ViewPreferences {
@@ -22,6 +24,7 @@ export function readPreferences(value: Record<string, unknown> = {}): ViewPrefer
     folded: new Set(Array.isArray(folded) ? groupKeys.filter(group => folded.includes(group)) : []),
     graphWidths: readGraphWidths(value.graphWidths),
     groupHeights: readGroupHeights(value.groupHeights),
+    tagOrder: readTagOrder(value.tagOrder),
   };
 }
 
@@ -64,10 +67,8 @@ export function bindPreferences(storage: PluginStorage | undefined, { id, instan
         queued = true;
         enqueue(async store => {
           queued = false;
-          const { diffMode, wrap, sidebarCollapsed, folded, graphWidths, groupHeights } = { ...readPreferences(), ...local };
-          await store.workspace({ id, instance }).set("view", {
-            diffMode, wrap, sidebarCollapsed, folded: [...folded], graphWidths, groupHeights,
-          });
+          const { folded, ...settings } = { ...readPreferences(), ...local };
+          await store.workspace({ id, instance }).set("view", { ...settings, folded: [...folded] });
         });
       }
       notify(patch);
