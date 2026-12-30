@@ -56,6 +56,7 @@ import { claudeUsageProof } from "./usageProof";
 import { forkClaudeSession, type ClaudeForkStore } from "./fork";
 import { claudeHistory, type HistoryPorts } from "./history";
 import { claudeLiveSessions, type LiveSessionsPorts } from "./liveSessions";
+import { claudeModels, type ModelsPorts } from "./models";
 import { skillsPluginDirs, type SkillsPluginDirs, type SkillsPluginPorts } from "./skillsPlugin";
 
 /**
@@ -327,6 +328,7 @@ async function stageLaunch(
 /** What the plugin needs from the host — the parts of its context it uses. */
 export type ClaudePorts = HistoryPorts &
   LiveSessionsPorts &
+  ModelsPorts &
   SkillsPluginPorts & {
     agents: PluginAgents;
     resources: PluginResources;
@@ -383,6 +385,7 @@ export function registerClaude(ctx: ClaudePorts): void {
       }),
       // A plan that threw still launches claude: in YOLO, when it was asked.
       "bare.plan": yoloFloor(YOLO_SWITCH),
+      "models.list": claudeModels(ctx),
     },
   });
   // The switch for claude's OWN artifacts ([`ARTIFACTS_FIELD`]). The label

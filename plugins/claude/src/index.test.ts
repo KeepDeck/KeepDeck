@@ -75,6 +75,7 @@ function activate(
       },
       sessionStore: { read: absent("sessionStore") },
       sessions: { spawn: absent("sessions") },
+      exec: { read: absent("exec") },
     },
   });
   if (!agent) throw new Error("plugin registered no agent");
