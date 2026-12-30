@@ -349,7 +349,8 @@ export interface AgentHooks {
     output: SpawnArmOutput,
   ): void | Promise<void>;
   /** API 105. The models this CLI offers. Rejects when the list cannot be
-   * read. An empty list is an answer, not an error. */
+   * read. An empty list is an answer, not an error. The reason of a rejection
+   * goes to the log, so it must not carry the CLI's output. */
   "models.list"?(input: ModelCatalogInput): Promise<ModelCatalog>;
 }
 
