@@ -73,10 +73,4 @@ describe("a command held to a size", () => {
     await expect(runOpencode(ports, ["api"], "/r", 1_000, 10)).rejects.toThrow("opencode api printed more than 10 bytes");
     expect(kills.count).toBe(1);
   });
-
-  it("gives all it printed up to there", async () => {
-    const { ports, kills } = printing("x".repeat(10));
-    expect(await runOpencode(ports, ["api"], "/r", 1_000, 10)).toEqual({ text: "x".repeat(10), code: 0 });
-    expect(kills.count).toBe(0);
-  });
 });

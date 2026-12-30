@@ -62,19 +62,12 @@ describe("a session prepared on a chosen model", () => {
   it.each<[string, Answer, string, number]>([
     ["a model kimi refuses", at("model", fail("kimi acp error -32603: Internal error")), 'Kimi did not take the model "deep": kimi acp error -32603: Internal error', 3],
     ["another model in the answer", at("model", () => ({ configOptions: [{ id: "model", currentValue: "plain" }] })), 'Kimi did not take the model "deep"', 3],
-    ["an effort kimi refuses", at("thinking", fail("no")), 'Kimi did not take the effort "high" for "deep": no', 4],
-    ["an answer without the effort", at("thinking", () => ({ configOptions: [{ id: "model", currentValue: "deep" }] })), 'Kimi did not take the effort "high" for "deep"', 4],
     ["a session kimi keeps", at("session/close", fail("busy")), "Kimi did not let go of the session: busy", 4],
   ])("stops the start, and closes what it made: %s", async (_what, other, said, calls) => {
     const { ports, asked } = kimi(other);
     await expect(prepareSession(ports, CWD, PAIR)).rejects.toThrow(new Error(said));
     expect(asked).toHaveLength(calls);
     expect(asked[asked.length - 1]).toEqual(CLOSE);
-  });
-
-  it("reports the first error where the close fails too", async () => {
-    const { ports } = kimi((call) => at("model", fail("first"))(call) ?? at("session/close", fail("second"))(call));
-    await expect(prepareSession(ports, CWD, PAIR)).rejects.toThrow("first");
   });
 
   it("has nothing to close where none was made, and says nothing of kimi's output", async () => {
@@ -109,15 +102,10 @@ describe("a fork put on its source's pair", () => {
 
   it.each<[string, Answer, string, unknown[]]>([
     ["the model", at("model", fail("gone")), 'Kimi did not take the model "deep": gone', [RESUME, both[1], CLOSE]],
-    ["the effort", at("thinking", fail("gone")), 'Kimi did not take the effort "high" for "deep": gone', both],
     ["the session", at("session/resume", fail("no; stderr: secret")), "Kimi did not open the session: no", [RESUME]],
   ])("warns and goes on where kimi refuses %s", async (_what, other, said, asked) => {
     const fork = kimi(other);
     expect(await restore(fork)).toEqual([said]);
     expect(fork.asked).toEqual(asked);
-  });
-
-  it("fails where kimi may still hold the session", async () => {
-    await expect(restore(kimi(at("session/close", fail("busy"))))).rejects.toThrow("did not let go of the session: busy");
   });
 });

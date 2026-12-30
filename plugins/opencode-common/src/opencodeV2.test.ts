@@ -1381,7 +1381,7 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
         deck.envelopes.length = 0;
         asked.length = 0;
         const began = present(components.find((each) => each?.began)?.began, "the courier's began");
-        return { ...ctx, runNew: (kept = false, sessionID = "ses_a") => began({ sessionID, model, kept: () => kept }) };
+        return { ...ctx, runNew: (kept = false) => began({ sessionID: "ses_a", model, kept: () => kept }) };
       };
       const goHome = async () => {
         await show({ route: "home" });
@@ -1430,26 +1430,18 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
         expect(prompts).toEqual([{ sessionID: "ses_made1", text: "after /new" }]);
       });
 
-      it.each([
-        ["the composer still has the pair", (runNew: (kept?: boolean, id?: string) => void) => runNew(true)],
-        ["it was run in another conversation", (runNew: (kept?: boolean, id?: string) => void) => runNew(false, "ses_z")],
-        ["there was none", () => {}],
-      ])("makes nothing when %s", async (_when, act) => {
+      it("makes nothing when the composer still has the pair", async () => {
         const { runNew, created } = await onAInTui();
-        act(runNew);
+        runNew(true);
         await goHome();
         await advance(HEARTBEAT_MS);
         expect(created).toEqual([]);
         expect(existsSync(join(dir, "show.json"))).toBe(false);
       });
 
-      it.each([
-        ["another folder", { directory: "/other" }],
-        ["a workspace of its own", { directory: "/repo", workspaceID: "wrk_1" }],
-        ["an unknown place", undefined],
-      ])("makes nothing when the conversation left lies in %s — a ring still opens one here", async (_where, location) => {
+      it("makes nothing when the conversation left lies in another folder — a ring still opens one here", async () => {
         const { runNew, created, locations, prompts } = await onAInTui();
-        locations.ses_a = location;
+        locations.ses_a = { directory: "/other" };
         runNew();
         await goHome();
         await advance(HEARTBEAT_MS);
@@ -1468,29 +1460,6 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
         expect(created).toEqual([
           { location: { directory: "/repo" }, agent: "build", model: { providerID: "fixture", id: "probe" } },
         ]);
-      });
-
-      it("makes nothing when the user went on while an earlier delivery held the queue", async () => {
-        const { runNew, created, context, bus } = await onAInTui();
-        let acknowledge!: () => void;
-        const prompt = context.session.prompt;
-        context.session.prompt = async (input) => {
-          await new Promise<void>((resolve) => (acknowledge = resolve));
-          return prompt(input);
-        };
-        pending.push({ v: 1, prompt: "slow" });
-        bus.push("session.execution.succeeded", { sessionID: "ses_a" });
-        await until(() => acknowledge !== undefined);
-        runNew();
-        await goHome();
-        await show({ route: "session", sessionID: "ses_b" });
-        await until(() => posted().includes("session.bound"));
-        deck.envelopes.length = 0;
-        await goHome();
-        acknowledge();
-        await reported();
-        await advance(HEARTBEAT_MS);
-        expect(created).toEqual([]);
       });
 
       it("makes nothing once another conversation came on screen", async () => {

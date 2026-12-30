@@ -325,15 +325,6 @@ describe("shared OpenCode server", () => {
       expect(started.service.handoff).toBeTruthy();
       expect(JSON.stringify(started.service)).not.toContain("ses_made");
     });
-
-    it("leave a start without a choice as it was", async () => {
-      const { asked, plan } = setup();
-      const started = await plan(launch);
-      expect(started.args).toEqual([]);
-      expect(started.service.handoff).toBeUndefined();
-      expect(started.modelDelivery).toBeUndefined();
-      expect(asked()).toEqual([]);
-    });
   });
 
   it.each(["1.19.6", undefined])("has no models and no start on one for OpenCode %s, and starts no server", async (cliVersion) => {

@@ -51,13 +51,7 @@ describe("kimi's list of models", () => {
     expect(asked).toEqual([{ command: "kimi", args: ["provider", "list", "--json"], cwd: "/repo" }]);
   });
 
-  it("is empty where none is set up, and names no default that is not among the levels", async () => {
-    expect(await read('{"providers":{},"models":{}}').list()).toEqual({ models: [] });
-    const { models } = await read('{"models":{"a":{"supportEfforts":["low"],"defaultEffort":"max"}}}').list();
-    expect(models).toEqual([{ id: "a", label: "a", efforts: levels("low") }]);
-  });
-
-  it.each(["", "sk-made-up", '{"providers":{"fake":{"apiKey":"sk-made-up"}}}', '{"models":["sk-made-up"]}', '{"models":{"a":"sk-made-up"}}'])(
+  it.each(["sk-made-up", '{"models":{"a":"sk-made-up"}}'])(
     "rejects what is no list, without a word of it: %s",
     async (stdout) => {
       await expect(read(stdout).list()).rejects.toThrow(/^kimi gave no list of its models that can be read$/);

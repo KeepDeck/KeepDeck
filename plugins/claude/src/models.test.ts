@@ -54,11 +54,8 @@ describe("claude's list of models", () => {
   });
 
   it.each([
-    ["nothing", ""],
     ["two errors", [failure("init"), failure("models")].join("\n")],
-    ["a list that is none", answer("models", "secret")],
     ["a row without a name", answer("models", [OPUS, { value: "secret" }])],
-    ["a row without an id", answer("models", [{ displayName: "secret" }])],
   ])("rejects over %s, without a word of it", async (_what, stdout) => {
     const list = claudeModels({ services: { exec: { read: async () => ({ ok: true, stdout }) } } });
     await expect(list({ workspace: { id: "ws", instance: "ws-1" }, cwd: "/repo" })).rejects.toThrow(

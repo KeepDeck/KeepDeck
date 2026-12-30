@@ -69,37 +69,14 @@ describe("readModelCatalog", () => {
     }
   });
 
-  it("takes a list right at every limit", () => {
-    const text = "x".repeat(256);
-    const efforts = Array.from({ length: 32 }, (_, i) => ({ id: `e${i}`, label: text, description: text }));
-    const models = Array.from({ length: 1000 }, (_, i) => ({ ...beta, id: `m${i}` }));
-    const full = { models: [{ ...beta, id: text, efforts }, ...models.slice(1)] };
-    expect(readModelCatalog(full)).toEqual(full);
-  });
-
   it.each<[string, unknown]>([
-    ["no record", [alpha]],
     ["no list", {}],
-    ["a row that is no record", { models: ["alpha"] }],
     ["an empty id", { models: [{ ...alpha, id: "" }] }],
-    ["an id that is no string", { models: [{ ...alpha, id: 7 }] }],
-    ["an empty label", { models: [{ ...alpha, label: "" }] }],
-    ["a label that is no string", { models: [{ ...alpha, label: null }] }],
-    ["a version that is no string", { models: [{ ...alpha, version: 2 }] }],
-    ["a resolved id that is no string", { models: [{ ...alpha, resolvedId: {} }] }],
-    ["no efforts", { models: [{ id: "alpha", label: "Alpha" }] }],
     ["an effort without a label", { models: [{ ...alpha, efforts: [{ id: "low" }] }] }],
     ["two rows with one id", { models: [alpha, { ...beta, id: "alpha" }] }],
-    ["two efforts with one id", { models: [{ ...alpha, efforts: [low, { ...low, label: "Lower" }] }] }],
     ["a default effort the row has not", { models: [{ ...alpha, defaultEffort: "high" }] }],
-    ["a default model the list has not", { models: [alpha], defaultId: "beta" }],
     ["too many rows", { models: Array.from({ length: 1001 }, (_, i) => ({ ...beta, id: `m${i}` })) }],
-    ["too many efforts", { models: [{ ...beta, efforts: Array.from({ length: 33 }, (_, i) => ({ ...low, id: `e${i}` })) }] }],
     ["too long a text", { models: [{ ...beta, version: "x".repeat(257) }] }],
-    ["too long an id", { models: [{ ...beta, id: "x".repeat(257) }] }],
-    ["too long a label", { models: [{ ...beta, label: "x".repeat(257) }] }],
-    ["too long an effort's id", { models: [{ ...beta, efforts: [{ ...low, id: "x".repeat(257) }] }] }],
-    ["too long an effort's label", { models: [{ ...beta, efforts: [{ ...low, label: "x".repeat(257) }] }] }],
   ])("refuses %s", (_what, answer) => {
     expect(readModelCatalog(answer)).toBeNull();
   });

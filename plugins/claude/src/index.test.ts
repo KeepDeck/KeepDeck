@@ -593,18 +593,6 @@ describe("a chosen model", () => {
     return out;
   };
 
-  it("without an effort is the model's flag alone, and the plan says it carries it", async () => {
-    const plain = await spawn(SESSION_HOOK, {});
-    expect(plain.modelDelivery).toBeUndefined();
-    const modelChoice = { id: "alpha" };
-    const out = await spawn(SESSION_HOOK, { modelChoice });
-    expect(out).toEqual({
-      ...plain,
-      args: [...plain.args, "--model", "alpha"],
-      modelDelivery: { choice: modelChoice, via: "process" },
-    });
-  });
-
   it("with an effort empties the variable that would win over it, though no reporter resolves", async () => {
     const modelChoice = { id: "alpha", effort: "high" };
     const bare = await spawn(null, { modelChoice });

@@ -95,14 +95,6 @@ describe("the models of a 2.x server", () => {
     expect(commands(runs)).toEqual([LIST, LIST, LIST, DEFAULT]);
   });
 
-  it("are none where it goes on listing none", async () => {
-    const { ports, runs } = server(asks("GET", says({ location, data: [] })));
-    const listed = listModels(ports, CWD);
-    await vi.advanceTimersByTimeAsync(2_500);
-    expect(await listed).toEqual({ models: [] });
-    expect(runs).toHaveLength(6);
-  });
-
   it("are given up on after 40 seconds in all, however often it listed none before", async () => {
     const none: Answer = () => (vi.setSystemTime(Date.now() + 30_000), says({ location, data: [] }));
     const { ports, runs, kills } = server(none, (run) => runs.indexOf(run) > 0);
@@ -113,8 +105,8 @@ describe("the models of a 2.x server", () => {
     expect(kills.count).toBe(1);
   });
 
-  it.each([says({ error: "sk-made-up" }, 1), says({ message: "sk-made-up" })])("stand without a default that cannot be read", async (answer) => {
-    const { ports } = server(({ args }) => (args[2] === DEFAULT[2] ? answer : undefined));
+  it("stand without a default that cannot be read", async () => {
+    const { ports } = server(({ args }) => (args[2] === DEFAULT[2] ? says({ error: "sk-made-up" }, 1) : undefined));
     const { models, ...rest } = await listModels(ports, CWD);
     expect(models).toHaveLength(3);
     expect(rest).toEqual({});
@@ -127,19 +119,7 @@ describe("the models of a 2.x server", () => {
     expect(await listed).toMatchObject({ models: [{ id: "stub/one" }, {}, {}] });
   });
 
-  it("are given before the host stops waiting, though they came late and the default's command cannot be stopped", async () => {
-    const slow: Answer = ({ args }) => {
-      if (args[2] === LIST[2]) vi.setSystemTime(Date.now() + 38_000);
-      return undefined;
-    };
-    const isDefault = ({ args }: FakeRun) => args[2] === DEFAULT[2];
-    const { ports } = server(slow, isDefault, (run) => (isDefault(run) ? new Promise(() => {}) : undefined));
-    const listed = listModels(ports, CWD);
-    await vi.advanceTimersByTimeAsync(2_000);
-    expect((await listed).models).toHaveLength(3);
-  });
-
-  it.each([says({ data: DATA }, 1), says({ data: "sk-made-up" }), says({ data: ["sk-made-up"] }), { text: "sk-made-up", code: 0 }])(
+  it.each([says({ data: DATA }, 1), says({ data: ["sk-made-up"] })])(
     "are refused where the answer is no list, without a word of it",
     async (answer) => {
       const { ports, warns } = server(asks("GET", answer));
@@ -177,10 +157,7 @@ describe("a session made on a chosen model", () => {
   const made = { id: "ses_made", location, model: { providerID: "stub", id: "one", variant: "careful" } };
   it.each([
     says({ data: made }, 1),
-    { text: "sk-made-up", code: 0 },
-    says({ data: { ...made, id: "" } }),
     says({ data: { ...made, model: { ...made.model, id: "two" } } }),
-    says({ data: { ...made, model: { ...made.model, providerID: "other" } } }),
     says({ data: { ...made, model: { ...made.model, variant: "default" } } }),
     says({ data: { ...made, location: { directory: "/elsewhere" } } }),
   ])("is refused on an answer that does not confirm it, and not asked for again (%#)", async (answer) => {

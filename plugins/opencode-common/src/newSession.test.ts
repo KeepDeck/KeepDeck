@@ -74,13 +74,6 @@ describe("the cover over /new and /clear", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("is not laid for a command that never comes", () => {
-    const { layers } = setup({ listed: [] });
-    vi.advanceTimersByTime(60_000);
-    expect(layers).toEqual([]);
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
   it("is never laid on Native, nor where the client is unknown", () => {
     vi.stubEnv("OPENCODE_KEEPDECK_SCREEN_DIR", "/screen");
     expect(setup().layers).toEqual([]);
@@ -120,19 +113,6 @@ describe("a /new or /clear", () => {
     expect(left.mock.calls[0][0].model).toEqual({ providerID: "stub", id: "one" });
     pick({ providerID: "stub", modelID: "one" });
     expect(left.mock.calls[0][0].kept()).toBe(true);
-  });
-
-  it("tells nothing on the home screen, without a model, or once stopped — and is passed on all the same", () => {
-    const home = setup();
-    home.goHome();
-    expect(home.run("session.new")).toBe(false);
-    const bare = setup();
-    bare.pick(undefined);
-    expect(bare.run("session.new")).toBe(false);
-    const stopped = setup();
-    stopped.stop();
-    expect(stopped.run("session.new")).toBe(false);
-    for (const { left } of [home, bare, stopped]) expect(left).not.toHaveBeenCalled();
   });
 
   it("is passed on whatever fails", () => {

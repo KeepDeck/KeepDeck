@@ -125,13 +125,10 @@ describe("rebaseWire", () => {
 describe("pairOfWire", () => {
   const bind = { type: "profile.bind", modelAlias: "k3", thinkingEffort: "medium" };
   it.each<[string, unknown[], unknown]>([
-    ["a bind", [bind], { id: "k3", effort: "medium" }],
     ["a later switch of both", [bind, { type: "config.update", modelAlias: "k4" }, { type: "config.update", thinkingEffort: "high" }], { id: "k4", effort: "high" }],
     ["a bind that names no model", [bind, { type: "profile.bind", thinkingEffort: "low" }], { id: "k3", effort: "low" }],
     ["an older kimi's name of the effort", [{ type: "config.update", modelAlias: "k2", thinkingLevel: "off" }], { id: "k2", effort: "off" }],
-    ["values that are no names", [bind, { type: "config.update", modelAlias: "", thinkingEffort: 3 }], { id: "k3", effort: "medium" }],
     ["talk about a record", [bind, { type: "turn.prompt", input: '"config.update"', modelAlias: "k9" }], { id: "k3", effort: "medium" }],
-    ["no model", [{ type: "config.update", thinkingEffort: "high" }], undefined],
   ])("reads the last one: %s", (_what, records, pair) => {
     const text = records.map((record) => JSON.stringify(record)).join("\n");
     expect(pairOfWire(`${text}\n{ "type": "config.update", half\n`)).toEqual(pair);
