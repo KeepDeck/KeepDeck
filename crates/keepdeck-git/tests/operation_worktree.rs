@@ -268,6 +268,46 @@ fn a_new_checkout_at_the_same_path_needs_a_new_selection() {
 }
 
 #[test]
+fn re_registering_the_same_empty_directory_invalidates_the_old_selection() {
+    use std::os::unix::fs::MetadataExt;
+
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    git(root, &["init", "-qb", "main"], b"");
+    git(root, &["commit", "--allow-empty", "-qm", "root"], b"");
+    let c = Checkout::open(root).unwrap();
+    let parent = tempfile::tempdir().unwrap();
+    let path = parent.path().canonicalize().unwrap().join("topic");
+    let moved = path.with_file_name("offline");
+    let name = path.to_str().unwrap();
+    git(root, &["branch", "topic"], b"");
+    let add = || git(root, &["worktree", "add", "-q", name, "topic"], b"");
+    add();
+    let old = list(&c).unwrap().into_iter().find(|r| r.path == path).unwrap();
+    let original = Checkout::open(&path).unwrap();
+    let admin = &original.layout().private;
+    let previous = fs::metadata(admin).unwrap();
+    let source = fs::metadata(&path).unwrap();
+    let lock = admin.join("HEAD.lock");
+    fs::write(&lock, b"").unwrap();
+    assert_eq!(id(&c, &path), old.id);
+    assert_eq!(old.verify_open(&c), Err(Error::Busy));
+    fs::remove_file(lock).unwrap();
+
+    // Keep the old descriptor open through prune to prevent inode reuse.
+    fs::rename(&path, &moved).unwrap();
+    git(root, &["worktree", "prune", "--expire=now"], b"");
+    fs::rename(&moved, &path).unwrap();
+    fs::remove_file(path.join(".git")).unwrap();
+    add();
+    assert_eq!(fs::metadata(&path).unwrap().ino(), source.ino());
+    assert_ne!(fs::metadata(admin).unwrap().ino(), previous.ino());
+    assert_eq!(old.verify_open(&c), Err(Error::Changed));
+    assert_eq!(preview(&c, &Action::Remove { id: old.id }), Err(Error::Changed));
+    apply(&c, Action::Remove { id: id(&c, &path) });
+}
+
+#[test]
 fn locking_needs_no_commit_signature_and_accepts_explicit_absolute_paths() {
     let repo = tempfile::tempdir().unwrap();
     let (c, _) = init(repo.path());

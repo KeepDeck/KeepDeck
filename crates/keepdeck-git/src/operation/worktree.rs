@@ -8,6 +8,7 @@ use super::{control, exists, fingerprint, marker, Operation};
 use crate::{checkout::Checkout, cmd, guard, head, refs, repo, status, worktree_base, GitError};
 pub use apply::{reconcile, run, ResultState};
 use keepdeck_fs::beneath::{open_dir, Kind};
+use std::fs::{File, Metadata};
 use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -43,7 +44,8 @@ pub enum Action {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Row {
     pub id: String,
-    source: Option<Identity>,
+    source: Option<Stamp>,
+    admin: Option<Stamp>,
     pub path: PathBuf,
     pub head: Option<String>,
     pub branch: Option<String>,
@@ -101,13 +103,26 @@ impl From<control::Error> for Error {
 
 type Identity = (u64, u64);
 
-fn identity(path: &Path) -> Result<Identity, Error> {
+type Stamp = (Identity, Option<std::time::SystemTime>);
+
+fn stamp(meta: &Metadata) -> Stamp {
+    ((meta.dev(), meta.ino()), meta.created().ok())
+}
+
+fn directory(path: &Path) -> Result<File, Error> {
     let dir = open_dir(path).map_err(|_| Changed)?;
-    let meta = dir.metadata().map_err(|_| Changed)?;
     if path.canonicalize().map_err(|_| Changed)? != path {
         return Err(Changed);
     }
-    Ok((meta.dev(), meta.ino()))
+    Ok(dir)
+}
+
+fn directory_stamp(path: &Path) -> Result<Stamp, Error> {
+    Ok(stamp(&directory(path)?.metadata().map_err(|_| Changed)?))
+}
+
+fn identity(path: &Path) -> Result<Identity, Error> {
+    Ok(directory_stamp(path)?.0)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
@@ -163,11 +178,21 @@ fn read(checkout: &Checkout) -> Result<(Vec<Row>, u64), Error> {
             .symlink_metadata()
             .ok()
             .filter(|m| m.is_dir())
-            .map(|m| ((m.dev(), m.ino()), m.created().ok()));
+            .map(|m| stamp(&m));
+        // A new registration may reuse the root itself. A busy marker
+        // does not change the registration or invalidate a listing.
+        let admin = if index == 0 || entry.gone || source.is_none() {
+            None
+        } else {
+            registration(&checkout.layout().common, entry.path)
+                .ok()
+                .map(|(_, admin, _)| admin)
+        };
         let key = fingerprint((
             &checkout.layout().common,
             entry.path,
             source,
+            admin,
             entry.head,
             &branch,
             entry.locked,
@@ -176,7 +201,8 @@ fn read(checkout: &Checkout) -> Result<(Vec<Row>, u64), Error> {
         ));
         rows.push(Row {
             id: format!("{key:016x}"),
-            source: source.map(|(identity, _)| identity),
+            source,
+            admin,
             path: entry.path.to_owned(),
             head: entry.head.map(str::to_owned),
             branch,
@@ -198,24 +224,37 @@ pub fn list(checkout: &Checkout) -> Result<Vec<Row>, Error> {
 }
 
 impl Row {
+    fn linked(&self, common: &Path) -> Result<(Identity, Identity), Error> {
+        let (source, admin, dir) = registration(common, &self.path)?;
+        if self.source != Some(source) || self.admin != Some(admin) {
+            return Err(Changed);
+        }
+        for file in ["HEAD.lock", "index.lock", "BISECT_START"] {
+            if exists(&dir, file, Kind::File)? {
+                return Err(Busy);
+            }
+        }
+        Ok((source.0, admin.0))
+    }
+
     /// A locked registration can outlive its volume, or name a directory
-    /// now occupied by an unrelated repository. Check only the chosen row.
+    /// now occupied by an unrelated repository.
     pub fn verify_open(&self, checkout: &Checkout) -> Result<(), Error> {
-        if self.bare || self.prunable || self.source != Some(identity(&self.path)?) {
+        if self.bare || self.prunable || self.source != Some(directory_stamp(&self.path)?) {
             return Err(Changed);
         }
         let common = &checkout.layout().common;
         let admin = if self.main {
             identity(common)?
         } else {
-            linked(common, &self.path)?.1
+            self.linked(common)?.1
         };
         let target = Checkout::open(&self.path).map_err(|_| Changed)?;
         let layout = target.layout();
         if layout.root != self.path
             || layout.common != *common
             || identity(&layout.private)? != admin
-            || self.source != Some(identity(target.selected())?)
+            || self.source != Some(directory_stamp(target.selected())?)
         {
             return Err(Changed);
         }
@@ -252,9 +291,9 @@ fn destination(path: &Path, rows: &[Row], common: &Path) -> Result<Identity, Err
 // Read only the routing markers before asking Git anything in a linked
 // directory. Its private directory must be a direct child of our common
 // worktrees directory, pointing back at this exact .git file.
-fn linked(common: &Path, path: &Path) -> Result<(Identity, Identity), Error> {
-    let source = identity(path)?;
-    let root = open_dir(path).map_err(|_| Changed)?;
+fn registration(common: &Path, path: &Path) -> Result<(Stamp, Stamp, File), Error> {
+    let root = directory(path)?;
+    let source = stamp(&root.metadata().map_err(|_| Changed)?);
     let pointer = marker(&root, ".git", 8192)?.ok_or(Changed)?;
     let admin = std::str::from_utf8(&pointer)
         .ok()
@@ -265,20 +304,15 @@ fn linked(common: &Path, path: &Path) -> Result<(Identity, Identity), Error> {
     if admin.parent() != Some(common.join("worktrees").as_path()) {
         return Err(Unsupported);
     }
-    let private = identity(admin)?;
-    let dir = open_dir(admin).map_err(|_| Changed)?;
+    let dir = directory(admin)?;
+    let private = stamp(&dir.metadata().map_err(|_| Changed)?);
     let back = marker(&dir, "gitdir", 8192)?.ok_or(Changed)?;
     if back.strip_suffix(b"\n") != Some(path.join(".git").as_os_str().as_encoded_bytes())
         || marker(&dir, "commondir", 64)?.as_deref() != Some(b"../..\n")
     {
         return Err(Changed);
     }
-    for file in ["HEAD.lock", "index.lock", "BISECT_START"] {
-        if exists(&dir, file, Kind::File)? {
-            return Err(Busy);
-        }
-    }
-    Ok((source, private))
+    Ok((source, private, dir))
 }
 
 fn clean(common: &Path, path: &Path) -> Result<Checkout, Error> {
@@ -439,10 +473,7 @@ pub fn preview(checkout: &Checkout, action: &Action) -> Result<Plan, Error> {
             if let Action::Move { path, .. } = action {
                 plan.parent = Some(destination(path, &rows, common)?);
             }
-            let (source, admin) = linked(common, &row.path)?;
-            if row.source != Some(source) {
-                return Err(Changed);
-            }
+            let (source, admin) = row.linked(common)?;
             plan.head = row.head.clone().ok_or(Unsupported)?;
             plan.branch = row.branch.clone();
             if matches!(action, Action::Move { .. } | Action::Remove { .. }) {

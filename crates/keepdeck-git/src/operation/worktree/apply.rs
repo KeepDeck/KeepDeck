@@ -1,4 +1,4 @@
-use super::{control, identity, linked, list, preview, Action, Checkout, Error, Error::*, Plan};
+use super::{control, identity, list, preview, Action, Checkout, Error, Error::*, Plan};
 use crate::{guard, repo};
 use std::io::ErrorKind;
 use std::path::Path;
@@ -66,7 +66,7 @@ fn observed(checkout: &Checkout, plan: &Plan) -> Result<ResultState, Error> {
             },
         );
     };
-    let (source, admin) = linked(common, at)?;
+    let (source, admin) = row.linked(common)?;
     if plan.source.is_some_and(|id| id != source)
         || plan.admin.is_some_and(|id| id != admin)
         || row.main
