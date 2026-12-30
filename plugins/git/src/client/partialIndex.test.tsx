@@ -367,12 +367,14 @@ it("revokes a public assignment from an older catalog page with no changes or di
   expect(access).not.toHaveBeenCalled();
   await click("Review access");
   await click("Earlier reviews");
-  const field = present(host.querySelector<HTMLSelectElement>('[aria-label="Public review"]'), "public reviews");
-  expect([...field.options].map(item => item.value)).toEqual(["", "recent", "older"]);
-  await act(async () => {
-    field.value = "older";
-    field.dispatchEvent(new Event("change", { bubbles: true }));
+  const field = () => present(host.querySelector<HTMLSelectElement>('[aria-label="Public review"]'), "public reviews");
+  const selectOlder = () => act(async () => {
+    const select = field();
+    select.value = "older";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
   });
+  expect([...field().options].map(item => item.value)).toEqual(["", "recent", "older"]);
+  await selectOlder();
   const panel = present(host.querySelector(".kdg-review-access"), "assignments");
   expect(panel.textContent).toContain("retired");
   expect(panel.querySelector('[aria-label="Choose implementer"],textarea')).toBeNull();
@@ -380,17 +382,34 @@ it("revokes a public assignment from an older catalog page with no changes or di
   await click("Revoke");
   expect(panel.textContent).toContain("Assignment revoked");
   expect(panel.textContent).not.toContain("Revoke");
+  await click("Close review access");
+  expect(panel.isConnected).toBe(false);
+  expect(document.activeElement).toBe(button("Review access"));
+
+  let resolve!: (value: Awaited<ReturnType<GitOperations["reviewAccess"]>>) => void;
+  access.mockResolvedValueOnce({ ...scope, result: { kind: "reviews", items: [recent, older], before: null } })
+    .mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  await click("Review access");
+  await selectOlder();
+  const reopened = present(host.querySelector(".kdg-review-access"), "reopened assignments");
+  expect(reopened.textContent).not.toContain("Assignment revoked");
+  expect(reopened.textContent).not.toContain("No implementer assigned");
+  await act(async () => resolve({ ...scope, result: {
+    kind: "review", review: older, assignment: { assignmentUuid: null, epoch: "new" },
+    items: { kind: "rounds", rows: [] }, next: null,
+  } }));
+  expect(reopened.querySelector('[role="status"]')?.textContent).toBe("No implementer assigned.");
+  expect(reopened.textContent).not.toContain("Revoke");
   expect(access.mock.calls).toEqual([
     ["scope", { kind: "reviews" }],
     ["scope", { kind: "reviews", before: 11 }],
     ["scope", { kind: "review", reviewUid: "older", page: { kind: "rounds", after: 0 } }],
     ["scope", { kind: "assign", current, expectedEpoch: "old", assignmentUuid: null }],
+    ["scope", { kind: "reviews" }],
+    ["scope", { kind: "review", reviewUid: "older", page: { kind: "rounds", after: 0 } }],
   ]);
   expect(git.review).not.toHaveBeenCalled();
   expect(pairs).toEqual([]);
-  await click("Close review access");
-  expect(panel.isConnected).toBe(false);
-  expect(document.activeElement).toBe(button("Review access"));
 });
 
 it("retires the public catalog on workspace replacement even when the scope key is reused", async () => {
