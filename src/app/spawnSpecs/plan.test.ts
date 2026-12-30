@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { log } from "../../ipc/log";
 import type { AgentHooks, SpawnPlanInput, SpawnPlanOutput, SpawnSkillsInput } from "@keepdeck/plugin-api";
-import { BRIDGE_ENV, BRIDGE_PROTOCOL_VERSION, planReports } from "./plans";
+import { BRIDGE_ENV, BRIDGE_PROTOCOL_VERSION, planReports, type SpawnPlanContext } from "./plans";
 import { buildResumeSpec, peekPaneSpawnSpec } from ".";
 import { buildPlan } from "./plan";
 import {
@@ -578,9 +578,10 @@ describe("the model a plan is built for", () => {
     });
     const { plugins, state } = spawnPluginsWith([entry]);
     state.installed.push(installedPlugin({ id: "p", source, capabilities: [{ kind: "exec", commands: ["cli"] }] }));
+    const lastModel = vi.fn<SpawnPlanContext["lastModel"]>(async () => undefined);
     const build = (over: object, variant?: Parameters<typeof buildPlan>[4]) =>
-      buildPlan(plugins, { entry, pluginId: "p" }, { ...facts, ...over }, ctx, variant);
-    return { heard, build };
+      buildPlan(plugins, { entry, pluginId: "p" }, { ...facts, ...over }, { ...ctx, lastModel }, variant);
+    return { heard, build, lastModel };
   }
 
   it.each([undefined, "Review."])("reaches the launch hook, and what the hook says of it the plan (role: %s)", async (role) => {
@@ -608,6 +609,26 @@ describe("the model a plan is built for", () => {
     }
     await build({});
     expect(heard["spawn.plan"]).not.toHaveProperty("modelChoice");
+  });
+
+  it("is the conversation's last one for a local resume and fork, asked for by the source's id", async () => {
+    const { heard, build, lastModel } = agentThat();
+    const resume = { kind: "resume", sessionId: "s-1", origin: "restore" } as const;
+    const fork = { kind: "fork", sessionId: "s-2", sourceCwd: "/repo" } as const;
+    await build({}, resume);
+    expect(heard["resume.plan"]).not.toHaveProperty("lastModel");
+    lastModel.mockResolvedValue(choice);
+    expect((await build({}, resume)).plan).not.toHaveProperty("modelDelivery");
+    await build({}, fork);
+    expect(heard["resume.plan"]).toMatchObject({ lastModel: choice });
+    expect(heard["fork.plan"]).toMatchObject({ lastModel: choice });
+    expect(lastModel.mock.calls).toEqual([["cli", "s-1"], ["cli", "s-1"], ["cli", "s-2"]]);
+    lastModel.mockClear();
+    await build({}, { kind: "spawn", choice });
+    await build(remote, resume);
+    expect(lastModel).not.toHaveBeenCalled();
+    expect(heard["spawn.plan"]).not.toHaveProperty("lastModel");
+    expect(heard["resume.plan"]).not.toHaveProperty("lastModel");
   });
 
   it("said by a hook nobody asked stays on the plan, for the core to refuse", async () => {

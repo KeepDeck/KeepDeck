@@ -404,13 +404,16 @@ export async function buildPlan(
     ...(facts.role && { role: facts.role }),
     ...(choice && { modelChoice: choice }),
   };
+  // For a CLI that forgets part of it. Nobody asks for it now, so the plan
+  // answers for no model.
+  const lastModel = variant.kind !== "spawn" && !facts.target ? await ctx.lastModel(entry.id, variant.sessionId) : undefined;
   // A fork can modify the session store. Check the plugin's prerequisites
   // before allowing any such hook to run.
   if (connect) await entry.hooks["service.validate"]?.(launch);
   try {
     if (variant.kind === "resume") {
       await entry.hooks["resume.plan"]?.(
-        { ...launch, sessionId: variant.sessionId },
+        { ...launch, sessionId: variant.sessionId, ...(lastModel && { lastModel }) },
         output,
       );
     } else if (variant.kind === "fork") {
@@ -418,6 +421,7 @@ export async function buildPlan(
         ...launch,
         sessionId: variant.sessionId,
         sourceCwd: variant.sourceCwd,
+        ...(lastModel && { lastModel }),
         ...(connect && variant.preparation && { preparation: await prepareService(pluginId, variant.preparation) }),
         ...(variant.transcriptPath !== undefined && {
           transcriptPath: variant.transcriptPath,

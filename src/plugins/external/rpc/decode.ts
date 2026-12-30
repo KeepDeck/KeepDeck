@@ -607,6 +607,12 @@ function assertMcpServer(value: unknown, what: string): asserts value is McpServ
   throw malformed(`${what}.transport`, `expected "stdio" or "http"`);
 }
 
+function assertModel(value: unknown, what: string): void {
+  if (value !== undefined && modelChoiceOf(value) === null) {
+    throw malformed(what, "expected an id and an optional effort, not empty");
+  }
+}
+
 /**
  * A spawn plan's input, every field the contract names — the staged skills
  * directories, each injected MCP server, the remote target — checked, each
@@ -620,9 +626,7 @@ function assertSpawnPlanInput(value: unknown, what: string): asserts value is Sp
   optStr(v.branch, `${what}.branch`);
   optStr(v.cliVersion, `${what}.cliVersion`);
   optStr(v.role, `${what}.role`);
-  if (v.modelChoice !== undefined && modelChoiceOf(v.modelChoice) === null) {
-    throw malformed(`${what}.modelChoice`, "expected an id and an optional effort, not empty");
-  }
+  assertModel(v.modelChoice, `${what}.modelChoice`);
   if (v.yolo !== undefined) bool(v.yolo, `${what}.yolo`);
   if (v.skills !== undefined) {
     const skills = record(v.skills, `${what}.skills`);
@@ -648,7 +652,9 @@ function assertSpawnPlanInput(value: unknown, what: string): asserts value is Sp
 
 function assertResumePlanInput(value: unknown, what: string): asserts value is ResumePlanInput {
   assertSpawnPlanInput(value, what);
-  str(record(value, what).sessionId, `${what}.sessionId`);
+  const v = record(value, what);
+  str(v.sessionId, `${what}.sessionId`);
+  assertModel(v.lastModel, `${what}.lastModel`);
 }
 
 function assertForkPlanInput(value: unknown, what: string): asserts value is ForkPlanInput {

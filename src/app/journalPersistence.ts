@@ -1,5 +1,6 @@
 import {
   foldJournal,
+  lastRan,
   snapshotJournal,
   type JournalRecords,
 } from "../domain/journal";
@@ -13,7 +14,8 @@ import { log } from "../ipc/log";
 import { createDeckActions } from "./deckActions";
 import type { DeckPersistence } from "./deckPersistence";
 import type { DeckStore } from "./deckStore";
-import { errorMessage } from "@keepdeck/plugin-api";
+import type { AgentType } from "../domain/agents";
+import { errorMessage, type ModelChoice } from "@keepdeck/plugin-api";
 
 interface LoadedJournal {
   records: JournalRecords;
@@ -27,9 +29,15 @@ export interface StoredJournal {
   foreign: boolean;
 }
 
+/** What a conversation last ran on, or undefined when nobody knows. */
+export type LastModel = (agent: AgentType, sessionId: string) => Promise<ModelChoice | undefined>;
+
 export interface JournalPersistence {
   /** The file as it was read; null when it could not be. */
   read: Promise<StoredJournal | null>;
+  /** The model and the effort a conversation last ran on. It waits for the
+   * file; one that cannot be read tells nothing. */
+  lastModel: LastModel;
   dispose(): void;
 }
 
@@ -150,6 +158,12 @@ export function createJournalPersistence(
 
   return {
     read,
+    async lastModel(agent, sessionId) {
+      const stored = await read;
+      const { records } = deck.getSnapshot().journal;
+      // Once the file is in the deck, only the deck is current.
+      return lastRan(hydrated || !stored ? [records] : [records, stored.records], agent, sessionId);
+    },
     dispose() {
       if (disposed) return;
       disposed = true;

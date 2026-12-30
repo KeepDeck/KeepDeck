@@ -608,6 +608,10 @@ export function mcpHttpHeaders(
 export interface ResumePlanInput extends SpawnPlanInput {
   /** The recorded session to resume. */
   sessionId: string;
+  /** API 105. The model and the effort this conversation last ran on, as
+   * its normalizer said in `runsOn`. For a CLI that forgets part of it. Nobody
+   * asked for it now: the plan reports no `modelDelivery`. */
+  lastModel?: ModelChoice;
 }
 
 /** A cheap store enumeration entry — everything derivable WITHOUT opening
@@ -755,6 +759,9 @@ export interface ForkPlanInput extends SpawnPlanInput {
   preparation?: ForkPreparation;
   /** The source session being forked. */
   sessionId: string;
+  /** API 105. The model and the effort the source last ran on, as its
+   * normalizer said in `runsOn`. As for a resume, nobody asked for it now. */
+  lastModel?: ModelChoice;
   /** The directory the session was recorded in. It may no longer exist —
    * recipes operate on the agent's store, never on the original dir. */
   sourceCwd: string;

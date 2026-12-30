@@ -479,7 +479,7 @@ export function createAppRuntime(
     warn: (message) => log.warn("web:usage", message),
   });
   let sessionBinding: ReturnType<typeof createSessionBinding> | null = null;
-  const spawnContext = createSpawnContextSource();
+  const spawnContext = createSpawnContextSource(journalPersistence.lastModel);
   // How the providers' limits stand, as the core tells it, and what the
   // panes' sessions say of them on its way there.
   const limits = createLimitsFeed(limitsSubscribe);
