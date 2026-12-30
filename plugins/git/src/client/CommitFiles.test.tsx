@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import type {
-  GitChange, GitCommitChange, GitCommitPage, GitCommitRange, GitGraphRow, GitName, GitOperations, GitResult,
+  GitChange, GitCommitChange, GitCommitPage, GitCommitRange, GitComparison, GitGraphPage, GitGraphRow, GitName, GitOperations, GitResult,
 } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
@@ -209,10 +209,11 @@ const origin = { ...original, oid: "e".repeat(40), parents: [], subject: "Origin
 async function inspectView(change: GitCommitChange, local: GitChange[] = [], rows = [original]) {
   const { git, changes } = fixture();
   const head = { kind: "detached" as const, oid: commit };
+  let graphVersion = "refs";
   git.discover = async () => ({ ok: true, value: { scope: "scope", checkoutId: "checkout", head, extent: "checkout", linked: false } });
   git.snapshot = async () => ({ ok: true, value: {
     scope: "scope", version: "dirty", head, changes: local, submodulesUnchecked: false,
-    repository: { graphVersion: "refs", refs: [], upstream: null, ahead: null, behind: null, resolved: [], operation: { kind: "none" } },
+    repository: { graphVersion, refs: [], upstream: null, ahead: null, behind: null, resolved: [], operation: { kind: "none" } },
   } });
   git.waitForChange = () => new Promise(() => {});
   git.graph = async () => ({ ok: true, value: { scope: "scope", version: "refs", rows, next: null } });
@@ -231,7 +232,10 @@ async function inspectView(change: GitCommitChange, local: GitChange[] = [], row
   restore = () => { view.dispose(); unpin(); old(); };
   await act(async () => root.render(<view.Component />));
   await act(async () => present(host.querySelector<HTMLButtonElement>(".kdg-commit"), "commit").click());
-  return { git, view, panel };
+  return { git, view, panel, refresh: (version: string) => act(async () => {
+    graphVersion = version;
+    window.dispatchEvent(new Event("focus"));
+  }) };
 }
 
 async function inspect(change: GitCommitChange, local: GitChange[] = [], rows = [original]) {
@@ -258,6 +262,50 @@ it("reopens the same merge file through the new selection and forgets a missing 
   await act(async () => view.update(panel));
   expect(git.compareCommit).toHaveBeenCalledTimes(2);
   expect(host.querySelector(".kdg-preview")).toBeNull();
+});
+
+it.each(["restore", "dismiss", "parent removed", "file removed"])("holds a historical diff through graph refresh: %s", async outcome => {
+  const { git, refresh } = await inspectView(added(0));
+  const range = { commit, parent: parents[1] };
+  act(() => present(pickerNamed("Compare with", host), "parent picker").click());
+  await act(async () => present(document.querySelectorAll<HTMLButtonElement>('[role="option"]')[1], "second parent").click());
+  const comparison = (version: string): GitResult<GitComparison> => ({ ok: true, value: {
+    scope: "scope", version, before: null, after: { ...side("file-0"), content: { kind: "text", text: "contents" } },
+    edits: [{ before: 0, after: 0, removed: 0, added: 1 }],
+  } });
+  let finishDiff!: (value: GitResult<GitComparison>) => void;
+  vi.mocked(git.compareCommit).mockResolvedValueOnce(comparison("refs"))
+    .mockReturnValueOnce(new Promise(resolve => { finishDiff = resolve; }));
+  await act(async () => present(host.querySelector<HTMLButtonElement>(".kdg-change"), "changed file").click());
+  const previous = present(host.querySelector(".kdg-preview"), "diff");
+  let finishGraph!: (value: GitResult<GitGraphPage>) => void;
+  git.graph = () => new Promise(resolve => { finishGraph = resolve; });
+  await refresh("updated");
+  expect(previous.isConnected).toBe(true);
+  expect(previous.hasAttribute("inert")).toBe(true);
+  expect(host.querySelector(".kdg-inspector")?.hasAttribute("inert")).toBe(true);
+  expect(git.compareCommit).toHaveBeenCalledOnce();
+  if (outcome === "dismiss") {
+    await act(async () => { present(host.querySelector(".kdg-panel"), "panel")
+      .dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  }
+  const changes = outcome === "file removed" ? [] : [{ ...added(1), index: 0 }, { ...added(0), index: 1 }];
+  vi.mocked(git.changes).mockImplementationOnce(async (scope, version, range) => ({
+    ok: true, value: { scope, version, range, selection: "fresh", changes, next: null },
+  }));
+  const row = outcome === "parent removed" ? { ...original, parents: [parents[0]] } : original;
+  await act(async () => finishGraph({ ok: true, value: { scope: "scope", version: "updated", rows: [origin, row], next: null } }));
+  if (outcome !== "restore") {
+    expect(git.compareCommit).toHaveBeenCalledOnce();
+    expect(host.querySelector(".kdg-preview")).toBeNull();
+    return;
+  }
+  expect(git.changes).toHaveBeenLastCalledWith("scope", "updated", range);
+  expect(git.compareCommit).toHaveBeenLastCalledWith("scope", "updated", "fresh", 1, expect.any(AbortSignal));
+  expect(previous.isConnected && previous.hasAttribute("inert")).toBe(true);
+  await act(async () => finishDiff(comparison("updated")));
+  expect(host.querySelector(".kdg-preview")?.hasAttribute("inert")).toBe(false);
+  expect(host.querySelector(".kdg-preview .kdg-target")?.textContent).toBe("file-0");
 });
 
 async function commitAction(label: string, index = 0) {

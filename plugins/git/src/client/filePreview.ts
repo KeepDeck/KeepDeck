@@ -33,6 +33,7 @@ export interface MergeEditor {
 }
 
 interface Preview {
+  rebinding?: boolean;
   merge?: MergeEditor;
   unsupported?: "resolutionTooLarge" | "resolutionUnsupported";
   source: FileSource;
@@ -58,6 +59,7 @@ export function createFilePreview(git: GitOperations, session: Session, history:
   let editTarget: string | undefined;
   let editCheckout: string | undefined;
   let bookmark: { target: string; checkout: string; version: string; location: Location } | undefined;
+  let replacing: CommitLocation | undefined;
   let scroll = { top: 0, left: 0 };
 
   // Called before session.update releases the checkout and clears history.
@@ -84,11 +86,24 @@ export function createFilePreview(git: GitOperations, session: Session, history:
       (source.kind === "commit" ? snapshot.repository?.graphVersion : snapshot.version) === source.version;
   }
 
-  // A failed refresh can drop a restored commit without changing scope
-  // or graph version. Its diff must leave with the commit inspector.
+  // Only the same live walk can request a version handoff. Retire the
+  // comparison and its selection immediately, keeping only the raw paths.
   const offHistory = history.subscribe(() => {
     const source = state?.source;
-    const { selected, loading } = history.getSnapshot();
+    const { selected, loading, replacing: pending, selectedOid } = history.getSnapshot();
+    if (pending && selectedOid && source?.kind === "commit" && source.oid === selectedOid && source.location) {
+      replacing = source.location;
+      publish(null);
+      return;
+    }
+    if (replacing) {
+      if (pending && selectedOid === replacing.oid) return;
+      if (selected?.oid !== replacing.oid || (replacing.parent === null
+        ? selected.parents.length !== 0 : !selected.parents.includes(replacing.parent))) {
+        replacing = undefined;
+        publish(null);
+      }
+    }
     if (source?.kind === "commit" && selected?.oid !== source.oid) publish(null);
     if (bookmark && "oid" in bookmark.location && session.getSnapshot().snapshot &&
         !loading && selected?.oid !== bookmark.location.oid) bookmark = undefined;
@@ -150,13 +165,13 @@ export function createFilePreview(git: GitOperations, session: Session, history:
     publish(null);
   });
 
-  async function load(source: FileSource, intent: "open" | "review" | "clear" = "open") {
+  async function load(source: FileSource, intent: "open" | "review" | "clear" | "rebind" = "open") {
     if (!current(source)) return;
     const previous = state?.source;
     const draft = intent !== "clear" && previous?.kind === "local" && source.kind === "local" &&
       previous.key === source.key && previous.scope === source.scope ? state?.draft : undefined;
     if (draft && intent === "open" && previous?.version === source.version && !state?.failure) return;
-    const pending = { source, draft, loading: true };
+    const pending = { source, draft, loading: true, rebinding: intent === "rebind" };
     publish(pending);
     if (state !== pending) return;
     const { scope, version, index } = source;
@@ -324,6 +339,7 @@ export function createFilePreview(git: GitOperations, session: Session, history:
   }
 
   function commitLocation() {
+    if (replacing) return replacing;
     if (bookmark && "oid" in bookmark.location) return bookmark.location;
     return state?.source.kind === "commit" ? state.source.location : undefined;
   }
@@ -344,23 +360,27 @@ export function createFilePreview(git: GitOperations, session: Session, history:
       return () => { listeners.delete(listener); };
     },
     getSnapshot: () => state,
+    isRebinding: () => !!replacing || !!state?.rebinding,
     suspend,
     get scroll() { return scroll; },
     open(source: FileSource) {
       if (!current(source)) return;
       const location = source.kind === "commit" && source.location;
       const previous = commitLocation();
-      if (!location || !previous || location.oid !== previous.oid || location.parent !== previous.parent || location.key !== previous.key) {
-        scroll = { top: 0, left: 0 };
-      }
+      const same = location && previous && location.oid === previous.oid && location.parent === previous.parent &&
+        location.key === previous.key;
+      if (!same) scroll = { top: 0, left: 0 };
+      const rebind = same && !!replacing;
+      replacing = undefined;
       bookmark = undefined;
-      void load(source);
+      void load(source, rebind ? "rebind" : "open");
     },
-    close() { bookmark = undefined; publish(null); },
+    close() { replacing = undefined; bookmark = undefined; publish(null); },
     dispose() {
       reading?.abort();
       reading = undefined;
       state = null;
+      replacing = undefined;
       bookmark = undefined;
       edits.clear();
       reviewInputs.pending.clear();

@@ -115,6 +115,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
   session: Session; graph: GraphModel; git: GitOperations; preview: FilePreview;
 }) {
   const file = useSyncExternalStore(preview.subscribe, preview.getSnapshot);
+  const rebinding = useSyncExternalStore(preview.subscribe, preview.isRebinding);
   const closeDiff = useRef<HTMLButtonElement>(null);
   const previous = useRef<FileSource | null>(null);
   const { selected, replacing, selectedOid } = useSyncExternalStore(graph.history.subscribe, graph.history.getSnapshot);
@@ -436,10 +437,10 @@ function Panel({ session, graph, git, preview, clipboard }: {
             integration.close();
             return;
           }
-          if (!drawer && !file && !selected && graph.getSnapshot()?.mode !== "tip") return;
+          if (!drawer && !file && !rebinding && !selected && graph.getSnapshot()?.mode !== "tip") return;
           event.stopPropagation();
           if (drawer) dismissDrawer();
-          else if (file) preview.close();
+          else if (file || rebinding) preview.close();
           else graph.workingTree();
         }
       }}>
@@ -662,7 +663,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
             {(repo || file) && (
               <div className="kdg-main">
                 {repo && (
-                  <div className="kdg-history" inert={!!file || !!browser && !browser.visiting}>
+                  <div className="kdg-history" inert={rebinding || !!file || !!browser && !browser.visiting}>
                     <Graph key={snapshot.scope} graph={graph} snapshot={snapshot} onMenu={openMenu} />
                   </div>
                 )}
@@ -673,8 +674,11 @@ function Panel({ session, graph, git, preview, clipboard }: {
                     setRevision({ ...browser, visiting: row.oid });
                     graph.history.select(row, graph.history.getSnapshot().rows.locate(row.oid));
                   }} />}
-                {file && (
-                  <section className="kdg-preview" aria-label="Changes in file">
+                {(file || rebinding) && (
+                  <section className="kdg-preview" aria-label="Changes in file" inert={rebinding}
+                    onClickCapture={rebinding ? block : undefined} onKeyDownCapture={rebinding ? block : undefined}>
+                    <Hold paused={rebinding}>
+                    {file && <>
                     {conflict && <FileResolution key={JSON.stringify([file.source.scope, file.source.version,
                       file.source.index, file.merge?.file.token])} change={conflict} index={file.source.index}
                       rebase={replaying} controls={actions}
@@ -702,6 +706,8 @@ function Panel({ session, graph, git, preview, clipboard }: {
                       </div>
                     ) : !file.comparison && !lines?.draft && <p className="kdg-clean" role="status">Reading file…</p>}
                     </>}
+                    </>}
+                    </Hold>
                   </section>
                 )}
               </div>
