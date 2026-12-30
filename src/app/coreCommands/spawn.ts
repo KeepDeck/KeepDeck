@@ -79,13 +79,16 @@ export function registerSpawnCommands(
    * lands it by who asked (stage/landing). `land` asks for it against the
    * LIVE workspace, since a repo inspect is an await the workspace can
    * close across, and checks it is still live before the machine is asked
-   * anything. `folder` is where the agent's models are asked for.
+   * anything. `folder` is where the agent's models are asked for, and
+   * `judge` is asked again after that wait: whoever called may be gone by
+   * then, or hold another role.
    */
   async function recruit(
     args: CommandArgs,
     source: CommandSource,
     paneName: string | undefined,
     folder: (ws: Workspace) => string,
+    judge: (ws: Workspace) => Promise<Asker>,
     land: (asked: { current: Workspace; workspace: WorkspaceRef; pane: AgentDraft; live: () => Workspace }) => Promise<{ landed: IntentOutcome; joined?: string }>,
   ) {
     const deck = deps.deck();
@@ -107,7 +110,10 @@ export function registerSpawnCommands(
       throw new CommandRefusal(`agent type "${agentType}" does not support new sessions`);
     }
     // Before anything lands: a refusal leaves no team, seat or folder.
-    if (modelChoice) await requireModel(deps.models, { agent: agentType, workspace, cwd: folder(ws) }, modelChoice);
+    if (modelChoice) {
+      await requireModel(deps.models, { agent: agentType, workspace, cwd: folder(ws) }, modelChoice);
+      await judge(live());
+    }
 
     // An explicit answer wins; without one the global default reaches
     // this surface like every other creation path. Either way it is
@@ -213,9 +219,10 @@ export function registerSpawnCommands(
         const directory = str(args, "directory");
         const role = requiredStr(args, "role");
         // A new team holds nobody.
-        const asker = await judged(source, null, [], role);
+        const judge = () => judged(source, null, [], role);
+        const asker = await judge();
         const folder = (ws: Workspace) => (directory === undefined || directory === "root" ? ws.cwd : directory);
-        const answer = await recruit(args, source, str(args, "paneName"), folder, async ({ current, workspace, pane, live }) => {
+        const answer = await recruit(args, source, str(args, "paneName"), folder, judge, async ({ current, workspace, pane, live }) => {
           // Where a team goes when nobody names a folder is the host's
           // rule, the dialog's defaults: a new worktree where one can be
           // made, else the root — where a team already there still refuses
@@ -275,8 +282,11 @@ export function registerSpawnCommands(
         const ws = targetWorkspace(deps.deck(), requiredStr(args, "workspace"));
         const onto = targetTeam(ws, requiredStr(args, "team"));
         const team = onto.id;
-        const asker = await judged(source, team, seatsOnTeam(ws, team), role);
-        return recruit(args, source, str(args, "name"), (current) => teamFolder(current, onto), async ({ workspace, pane }) => ({
+        const judge = (current: Workspace) => judged(source, team, seatsOnTeam(current, team), role);
+        const asker = await judge(ws);
+        // The team as it is by then: its folder may have come meanwhile.
+        const folder = (current: Workspace) => teamFolder(current, findTeam(current, team) ?? onto);
+        return recruit(args, source, str(args, "name"), folder, judge, async ({ workspace, pane }) => ({
           landed: await deps.createPane({ workspace, pane, team, role, asker: asker.kind }),
           joined: team,
         }));

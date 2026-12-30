@@ -418,6 +418,28 @@ describe("the model an agent is started on", () => {
     expect(result).toMatchObject({ ok: false, error: { message: WORKSPACE_GONE_MESSAGE } });
     expect(createPane).not.toHaveBeenCalled();
   });
+
+  it.each([["team.add", ADD], ["team.create", CREATE]] as const)("does not land by %s once whoever called was closed while its list was read", async (command, args) => {
+    const { registry, models, createPane, createTeam, deck } = onTeam();
+    models.ask.mockImplementation(async () => {
+      deck.workspaces[0] = { ...deck.workspaces[0], panes: [] };
+      return { kind: "ready", catalog, age: "fresh", gap: null };
+    });
+    expect(await registry.execute(command, { ...args, model: "id:one" }, LEAD)).toMatchObject({ ok: false });
+    expect(models.ask).toHaveBeenCalledOnce();
+    expect(createPane).not.toHaveBeenCalled();
+    expect(createTeam).not.toHaveBeenCalled();
+  });
+
+  it("is asked of the folder its team got while the caller was judged", async () => {
+    const { registry, models, judgeSpawn, deck } = onTeam();
+    judgeSpawn.mockImplementationOnce(async () => {
+      deck.workspaces[0] = { ...deck.workspaces[0], teams: [{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/wt/new" } }] };
+      return null;
+    });
+    await registry.execute("team.add", { ...ADD, model: "id:one" }, LEAD);
+    expect(models.ask.mock.calls[0][0].cwd).toBe("/wt/new");
+  });
 });
 
 describe("deliverTask", () => {
