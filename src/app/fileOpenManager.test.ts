@@ -230,6 +230,32 @@ describe("terminal link ownership", () => {
     files.dispose();
   });
 
+  it("coalesces repeated claims and fails closed only for scopes that missed an eviction", () => {
+    const outer = workspace("ws", "/repo");
+    const state = { ...initialDeckState, activeId: outer.id, workspaces: [outer] };
+    const deck = createDeckStore(state);
+    const files = createFileAccess(deck);
+    const visit = (cwd: string) => {
+      const nested = workspace("other", cwd);
+      deck.dispatch({ type: "hydrate", state: { ...state, workspaces: [outer, nested] } });
+      deck.dispatch({ type: "hydrate", state });
+    };
+    const idle = files.capture("/repo/file");
+    const shadowed = files.capture("/repo/nested/file");
+    for (let i = 0; i < 300; i++) visit("/repo/nested");
+    expect(idle.current()).toBe(true);
+    expect(shadowed.current()).toBe(false);
+    const missed = files.begin();
+    for (let i = 0; i < 300; i++) {
+      visit("/repo/other-" + i);
+      expect(idle.current()).toBe(true);
+    }
+    expect(missed("/repo/file").current()).toBe(false);
+    expect(shadowed.current()).toBe(false);
+    expect(files.capture("/repo/file").current()).toBe(true);
+    files.dispose();
+  });
+
   it.each(["switch", "reattach", "replace"])("drops the old assignment after a %s even at the same path", async reason => {
     const ws = workspace("ws", "/repo");
     const other = workspace("other", "/other");

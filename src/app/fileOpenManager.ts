@@ -40,16 +40,25 @@ export function createFileAccess(
   const contains = (dir: string, name: string) => name === dir || name.startsWith(dir + "/");
 
   // A nested root can appear and disappear between two reads of a scope.
-  // Keep only new claims, linked forward so dropping old scopes releases
-  // their history. The manager holds only the tail.
-  type Claims = { next?: { dir: string; after: Claims } };
-  let tail: Claims = {};
+  // Keep the latest claim per directory in arrival order. Scopes retain
+  // only their position. Missing an evicted claim retires the scope.
+  const claimLimit = 256;
+  const claims = new Map<string, number>();
+  let sequence = 0;
+  let evicted = 0;
   let tracked = deck.workspaceRoots();
   function claim(dir: string) {
     if (!dir) return;
-    const after = {};
-    tail.next = { dir, after };
-    tail = after;
+    claims.delete(dir);
+    claims.set(dir, ++sequence);
+    if (claims.size > claimLimit) {
+      const oldest = claims.entries().next();
+      if (!oldest.done) {
+        const [name, position] = oldest.value;
+        evicted = position;
+        claims.delete(name);
+      }
+    }
   }
   function followRoots() {
     const roots = deck.workspaceRoots();
@@ -80,7 +89,8 @@ export function createFileAccess(
     if (active !== activeId || shown?.instance !== next?.instance) {
       active = activeId;
       epoch++;
-      tail = {};
+      claims.clear();
+      evicted = sequence;
       tracked = deck.workspaceRoots();
     } else {
       followRoots();
@@ -128,7 +138,7 @@ export function createFileAccess(
 
   function begin() {
     const turn = epoch;
-    const start = tail;
+    const start = sequence;
     const roots = deck.workspaceRoots();
     const workspace = shown;
     const visible = grants;
@@ -136,19 +146,19 @@ export function createFileAccess(
       const original = owner(path, roots, workspace, visible);
       const target = original?.target;
       const name = pathName(path);
-      let seen: Claims | null = start;
+      let seen = start;
       return {
         target,
         subscribe: deck.subscribe,
         current() {
-          if (disposed || turn !== epoch || original === undefined || !seen) return false;
-          while (seen.next) {
-            const { dir } = seen.next;
-            if (dir.length >= (original?.dir.length ?? 0) && contains(dir, name)) {
-              seen = null;
-              return false;
+          if (disposed || turn !== epoch || original === undefined || seen < evicted) return false;
+          if (seen !== sequence) {
+            for (const [dir, position] of claims) {
+              if (position > seen && dir.length >= (original?.dir.length ?? 0) && contains(dir, name)) {
+                return false;
+              }
             }
-            seen = seen.next.after;
+            seen = sequence;
           }
           const now = owner(path, deck.workspaceRoots(), shown, grants);
           if (!original || !now) return original === now;
