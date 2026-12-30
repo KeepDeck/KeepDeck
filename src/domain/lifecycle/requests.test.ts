@@ -59,4 +59,10 @@ describe("agentDraftFromRequest", () => {
       location: { kind: "remote", endpoint: "wss://vps" },
     });
   });
+
+  it("carries a chosen model, and nothing for the CLI's own settings", () => {
+    const modelChoice = { id: "opus", effort: "high" };
+    expect(agentDraftFromRequest("claude", request({ modelChoice })).modelChoice).toEqual(modelChoice);
+    expect(agentDraftFromRequest("claude", request({ modelChoice: null }))).not.toHaveProperty("modelChoice");
+  });
 });

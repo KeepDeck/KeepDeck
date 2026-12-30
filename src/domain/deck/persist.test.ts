@@ -1551,3 +1551,26 @@ describe("a workspace's own letters on disk", () => {
     expect(okDeck(doc(7)).state.workspaces[0].mark).toBeUndefined();
   });
 });
+
+describe("the remembered models on disk", () => {
+  const doc = (lastModels?: unknown) =>
+    JSON.stringify({
+      version: DECK_STATE_VERSION,
+      activeId: "ws-1",
+      workspaces: [{ id: "ws-1", name: "web", cwd: "/a", worktreeBaseDir: null, panes: [], lastModels }],
+    });
+
+  it("come back as saved, without an entry that names no choice", () => {
+    const lastModels = { claude: { id: "opus", effort: "high" }, codex: { id: "gpt" } };
+    const read = okDeck(doc({ ...lastModels, kimi: { id: "" }, opencode: "gpt" })).state;
+    expect(read.workspaces[0].lastModels).toEqual(lastModels);
+    expect(JSON.parse(serializeDeck(read)).workspaces[0].lastModels).toEqual(lastModels);
+  });
+
+  it.each([undefined, "opus", {}, { claude: 7 }])("are none for %j, and none are written", (stored) => {
+    const read = okDeck(doc(stored)).state;
+    expect(read.workspaces).toHaveLength(1);
+    expect(read.workspaces[0].lastModels).toBeUndefined();
+    expect(serializeDeck(read)).not.toContain("lastModels");
+  });
+});

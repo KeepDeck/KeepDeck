@@ -1,3 +1,4 @@
+import type { ModelChoice } from "@keepdeck/plugin-api";
 import { startingYolo, type AgentType } from "./agents";
 import type { SessionHandle } from "../journal";
 
@@ -195,6 +196,9 @@ export interface AgentDialogResult {
    * agent whose plugin declares remote support (the dialog gates the option),
    * and only for a fresh session — remote resume/fork is a later step. */
   remoteEndpoint?: string;
+  /** The model a fresh local member starts on; null = picked to go by its
+   * CLI's own settings. Absent = no model was asked about. */
+  modelChoice?: ModelChoice | null;
   /** Continue an existing session instead of starting fresh: resume runs it
    * in its recorded cwd (`location` is then advisory only), fork copies it
    * into the chosen location. Absent = a fresh conversation. */

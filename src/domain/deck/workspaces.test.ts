@@ -11,6 +11,7 @@ import {
   findWorkspace,
   findWorkspaceOfPane,
   moveWorkspace,
+  rememberModel,
   parentDir,
   stepPlaces,
   updateWorkspace,
@@ -627,6 +628,30 @@ describe("suspendPanes — a team's cohort, one change", () => {
     const before = start();
     expect(suspendPanes(before, "a", ["a-p4", "nope"], AT)).toBe(before);
     expect(suspendPanes(before, "a", [], AT)).toBe(before);
+  });
+});
+
+describe("rememberModel — what a person last started an agent on", () => {
+  const start = () => [ws("a", []), ws("b", [])];
+
+  it("keeps one entry an agent, forgets it for the CLI's own settings, and leaves no empty record", () => {
+    const [a, b] = start();
+    const one = rememberModel([a, b], a, "claude", { id: "opus", effort: "high" });
+    const two = rememberModel(one, a, "codex", { id: "gpt" });
+    expect(two[0].lastModels).toEqual({ claude: { id: "opus", effort: "high" }, codex: { id: "gpt" } });
+    expect(two[1]).toBe(b);
+    const none = rememberModel(rememberModel(two, a, "claude", null), a, "codex", null);
+    expect(none[0]).toEqual(a);
+  });
+
+  it("gives the same array for nothing new, and for a workspace put away or replaced", () => {
+    const [a, b] = start();
+    const known = rememberModel([a, b], a, "claude", { id: "opus" });
+    expect(rememberModel(known, a, "claude", { id: "opus" })).toBe(known);
+    expect(rememberModel(known, a, "codex", null)).toBe(known);
+    const away: Workspace[] = [{ ...a, archived: { at: "2026-11-16T00:00:00.000Z", phase: "archived" } }];
+    expect(rememberModel(away, a, "claude", { id: "opus" })).toBe(away);
+    expect(rememberModel(known, { id: a.id, instance: createWorkspaceInstance() }, "claude", null)).toBe(known);
   });
 });
 

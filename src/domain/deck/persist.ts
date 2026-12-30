@@ -1,3 +1,4 @@
+import type { ModelChoice } from "@keepdeck/plugin-api";
 import { modelChoiceOf } from "../agents";
 import { emptyJournal } from "../journal";
 import type { DeckState, WorkspaceView } from "./reducer";
@@ -112,6 +113,7 @@ export function serializeDeck(
       ...(ws.mark !== undefined && { mark: ws.mark }),
       cwd: ws.cwd,
       worktreeBaseDir: ws.worktreeBaseDir,
+      ...(ws.lastModels !== undefined && { lastModels: ws.lastModels }),
       // Sparse: only a workspace put away carries the marker, written whole.
       ...(ws.archived !== undefined && { archived: ws.archived }),
       // Sparse: a workspace the person left at its defaults writes no view.
@@ -369,6 +371,7 @@ const WS_KNOWN_KEYS: ReadonlySet<string> = new Set([
   "mark",
   "cwd",
   "worktreeBaseDir",
+  "lastModels",
   // NOT listed: "setup" — deck v5's one-time worktree command, retired with
   // the create-time agent batch that was its only runner. Leaving it unknown
   // routes an older document's value into `extras`, so it survives every save
@@ -379,6 +382,17 @@ const WS_KNOWN_KEYS: ReadonlySet<string> = new Set([
   "view",
   "archived",
 ]);
+
+/** The remembered models, each entry on its own: one that names no choice is
+ * dropped, and that agent opens on its CLI's own settings. */
+function readLastModels(value: unknown): Record<string, ModelChoice> | undefined {
+  if (!isJsonRecord(value)) return undefined;
+  const kept = Object.entries(value).flatMap(([agent, stored]) => {
+    const choice = modelChoiceOf(stored);
+    return choice ? [[agent, choice] as const] : [];
+  });
+  return kept.length > 0 ? Object.fromEntries(kept) : undefined;
+}
 
 /** The groups folded on each team's board: a list for each team the
  * workspace has, and nothing where one was never written — folding nothing
@@ -496,6 +510,8 @@ function readWorkspace(value: unknown): Workspace | null {
     const parsed = parseWorkspaceMark(value.mark);
     if ("mark" in parsed && parsed.mark !== undefined) ws.mark = parsed.mark;
   }
+  const lastModels = readLastModels(value.lastModels);
+  if (lastModels) ws.lastModels = lastModels;
   const extras = collectExtras(value, WS_KNOWN_KEYS);
   if (Object.keys(extras).length > 0) ws.extras = extras;
   return ws;

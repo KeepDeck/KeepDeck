@@ -19,6 +19,7 @@ import { listenBannerClicks } from "./bannerClicks";
 import { createAgentDoors } from "./agentDoors";
 import type { DeckPage } from "../ipc/state";
 import { createDeckPersistence } from "./deckPersistence";
+import { createDeckActions } from "./deckActions";
 import { createDeckStore } from "./deckStore";
 import { cancelDragOnDeck } from "./deckDragCancel";
 import { createDragManager } from "../ui/dragManager";
@@ -1056,6 +1057,7 @@ export function createAppRuntime(
       orchestrator,
       deck: {
         workspaces: () => deckStore.getSnapshot().workspaces,
+        rememberModel: createDeckActions(deckStore).rememberModel,
       },
       stage: stageActions,
       teamsIn,

@@ -1,3 +1,4 @@
+import type { ModelChoice } from "@keepdeck/plugin-api";
 import type { JournalRecords } from "../journal";
 import type { WorkspaceInstance } from "../workspaceInstance";
 import type { Pane, PaneSession } from "./panes";
@@ -12,6 +13,7 @@ export type DeckAction =
   | { type: "createWorkspace"; workspace: Workspace; at: string }
   | { type: "addAgentPane"; id: string; pane: Pane }
   | { type: "updateWorkspace"; ref: WorkspaceRef; patch: WorkspacePatch }
+  | { type: "rememberModel"; ref: WorkspaceRef; agentType: string; choice: ModelChoice | null }
   | { type: "moveWorkspace"; id: string; place: WorkspacePlace }
   /** `sealTitle` is the title the pane's journal record freezes with — what
    * its header showed, named by the dispatcher, which can see the agent

@@ -16,6 +16,7 @@ import {
   findWorkspace,
   closeWorkspace,
   moveWorkspace,
+  rememberModel,
   updateWorkspace,
   resolveActiveId,
   restoreWorkspace,
@@ -206,6 +207,8 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
       const result = updateWorkspace(state.workspaces, action.ref, action.patch);
       return result.ok ? withWorkspaces(state, result.workspaces) : state;
     }
+    case "rememberModel":
+      return withWorkspaces(state, rememberModel(state.workspaces, action.ref, action.agentType, action.choice));
     case "moveWorkspace":
       // moveWorkspace returns the same ref on a no-op move → skip the re-render.
       return withWorkspaces(
