@@ -257,6 +257,7 @@ pub enum GitSearch {
     Author { text: String },
     Sha { text: String },
     Tip { oid: String },
+    TagRange { to: GitTagRef, from: GitTagFrom },
     Path { path: GitName },
     Clear,
 }
@@ -312,6 +313,9 @@ pub struct GitGraphPage {
     pub version: String,
     pub rows: Vec<GitGraphRow>,
     pub next: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tag_range: Option<GitTagRange>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]

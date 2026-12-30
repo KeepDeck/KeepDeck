@@ -228,6 +228,7 @@ impl Graph {
                         scope: key,
                         version: request.version,
                         rows: vec![],
+                        tag_range: None,
                         next: None,
                     })),
                 ));

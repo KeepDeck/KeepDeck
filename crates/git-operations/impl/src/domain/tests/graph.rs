@@ -47,6 +47,7 @@ fn page(ask: u64, attempt: u64, token: &str) -> Event {
             scope: "1".into(),
             version: "v".into(),
             rows: vec![],
+            tag_range: None,
             next: Some(token.into()),
         })),
     }

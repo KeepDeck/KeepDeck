@@ -420,6 +420,20 @@ export interface GitReference {
   upstream: GitName | null;
 }
 
+/** A full refs/tags/ name and its direct object ID from the same snapshot. */
+export interface GitTagRef {
+  name: GitName;
+  oid: string;
+}
+
+export type GitTagFrom = { kind: "auto" } | { kind: "start" } | { kind: "tag"; tag: GitTagRef };
+
+export interface GitTagRange {
+  to: GitTagRef;
+  /** Null includes the full history reachable from to. */
+  from: GitTagRef | null;
+}
+
 export type GitSearch =
   /** Literal author, email or message match, also a commit ID prefix from four hex digits. */
   | { kind: "text"; text: string }
@@ -428,6 +442,8 @@ export type GitSearch =
   | { kind: "sha"; text: string }
   /** Full commit ID from GitReference.commit or HEAD in the current snapshot. */
   | { kind: "tip"; oid: string }
+  /** Walk to excluding from. Auto selects the nearest tagged strict ancestor. */
+  | { kind: "tagRange"; to: GitTagRef; from: GitTagFrom }
   | { kind: "path"; path: GitName }
   | { kind: "clear" };
 
@@ -435,6 +451,8 @@ export interface GitGraphPage {
   scope: string;
   version: string;
   rows: GitGraphRow[];
+  /** Confirmed endpoints on the first page of a tag range, even when empty. */
+  tagRange?: GitTagRange;
   /** Single-use continuation. Only null marks the end of history. */
   next: string | null;
 }

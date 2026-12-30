@@ -1,5 +1,8 @@
 use super::{content, Pin};
-use crate::domain::wire::{GitFailure, GitGraphPage, GitGraphRow, GitName, GitSearch};
+use crate::domain::tag_range::Tags;
+use crate::domain::wire::{
+    GitFailure, GitGraphPage, GitGraphRow, GitName, GitSearch, GitTagFrom, GitTagRange, GitTagRef,
+};
 use crate::domain::GRAPH_PAGE_SIZE;
 use keepdeck_git::checkout::Checkout;
 use keepdeck_git::graph::{Cancel, Cursor, Error, Filter, Row};
@@ -15,12 +18,13 @@ fn starts(snapshot: &Snapshot) -> impl Iterator<Item = &str> {
         .chain(snapshot.status.oid.as_deref())
 }
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use uuid::Uuid;
 
 pub(super) struct Tips {
     pub(super) version: String,
     starts: Vec<String>,
+    tags: Tags,
     boundary: Shallow,
 }
 
@@ -37,9 +41,16 @@ pub(super) fn prepare(pin: &Pin, snapshot: &Snapshot) -> Result<(), GitFailure> 
     {
         return Ok(());
     }
+    let mut tags = Tags::default();
+    for r in snapshot.refs.iter().flatten() {
+        if let Some(commit) = &r.commit {
+            tags.insert(&r.name, &r.oid, commit);
+        }
+    }
     let tips = Tips {
         version: version.clone(),
         starts: starts(snapshot).map(str::to_owned).collect(),
+        tags,
         boundary: snapshot.shallow.ok_or(GitFailure::Changed)?,
     };
     *pin.prepared.lock().unwrap() = Some(Arc::new(tips));
@@ -57,6 +68,7 @@ pub(super) struct Walk {
 pub(super) struct Shared {
     cancelled: AtomicBool,
     slot: Mutex<Slot>,
+    range: OnceLock<GitTagRange>,
 }
 
 impl Shared {
@@ -104,6 +116,14 @@ impl Drop for Walk {
 }
 
 impl Slot {
+    fn reopen(&mut self) -> Result<(), GitFailure> {
+        if !matches!(self, Self::Live { .. }) {
+            return Err(GitFailure::Stale);
+        }
+        *self = Self::Opening;
+        Ok(())
+    }
+
     fn take(&mut self) -> Result<Option<(Cursor, bool)>, GitFailure> {
         match self {
             Self::Opening => Ok(None),
@@ -145,6 +165,67 @@ fn failure(error: Error) -> GitFailure {
     }
 }
 
+fn verify_range(checkout: &Checkout, shared: &Shared) -> Result<(), GitFailure> {
+    let Some(range) = shared.range.get() else {
+        return Ok(());
+    };
+    let refs = std::iter::once(&range.to)
+        .chain(range.from.as_ref())
+        .map(|r| (r.name.bytes(), r.oid.as_str()));
+    let result = keepdeck_git::refs::matches(checkout.selected(), refs, &shared.cancelled);
+    if shared.cancelled.load(Ordering::Acquire) {
+        return Err(GitFailure::Stale);
+    }
+    match result {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(GitFailure::Stale),
+        Err(_) => Err(GitFailure::Unavailable),
+    }
+}
+
+fn resolve_range(
+    checkout: &Checkout,
+    tags: &Tags,
+    shared: &Shared,
+    to: &GitTagRef,
+    from: &GitTagFrom,
+) -> Result<GitTagRange, GitFailure> {
+    let tip = tags.commit(to)?;
+    let from = match from {
+        GitTagFrom::Start => None,
+        GitTagFrom::Tag { tag } => {
+            tags.commit(tag)?;
+            Some(tag.clone())
+        }
+        GitTagFrom::Auto => {
+            let mut previous = tags.previous(tip);
+            if !previous.complete() {
+                let mut cursor = Cursor::open(checkout.selected(), [tip], None).map_err(failure)?;
+                shared.slot.lock().unwrap().publish(&cursor)?;
+                while !previous.complete() {
+                    let page = cursor.next_page(GRAPH_PAGE_SIZE).map_err(failure)?;
+                    for row in page.rows {
+                        previous.visit(&row.commit.sha, row.parents);
+                        if previous.complete() {
+                            break;
+                        }
+                    }
+                    if !page.has_more {
+                        break;
+                    }
+                }
+                drop(cursor);
+                shared.slot.lock().unwrap().reopen()?;
+            }
+            previous.result()
+        }
+    };
+    Ok(GitTagRange {
+        to: to.clone(),
+        from,
+    })
+}
+
 fn consume(
     checkout: &Checkout,
     tips: &Tips,
@@ -164,9 +245,20 @@ fn consume(
         Ok(cursor)
     };
     let ready = slot.lock().unwrap().take()?;
-    let (mut cursor, preloaded) = match ready {
-        Some(cursor) => cursor,
-        None => {
+    let (mut cursor, preloaded) = match (ready, shared.range.get()) {
+        (Some(cursor), _) => cursor,
+        (None, Some(range)) => {
+            let to = tips.tags.commit(&range.to)?;
+            let from = range
+                .from
+                .as_ref()
+                .map(|tag| tips.tags.commit(tag))
+                .transpose()?;
+            let cursor = Cursor::range(checkout.selected(), to, from).map_err(failure)?;
+            slot.lock().unwrap().publish(&cursor)?;
+            (cursor, false)
+        }
+        (None, None) => {
             let filter = match query {
                 None => None,
                 Some(GitSearch::Text { text }) => Some(Filter::Text(text)),
@@ -178,7 +270,9 @@ fn consume(
                     GitName::Text(path) => path.into_bytes(),
                     GitName::Raw { bytes } => bytes,
                 })),
-                Some(GitSearch::Clear) => return Err(GitFailure::Stale),
+                Some(GitSearch::Clear | GitSearch::TagRange { .. }) => {
+                    return Err(GitFailure::Stale)
+                }
             };
             (open(filter.as_ref())?, false)
         }
@@ -189,13 +283,7 @@ fn consume(
         Err(Error::Git(GitError::Command { .. })) if preloaded => {
             drop(cursor);
             verify(checkout, tips, &shared.cancelled)?;
-            {
-                let mut state = slot.lock().unwrap();
-                if !matches!(*state, Slot::Live { .. }) {
-                    return Err(GitFailure::Stale);
-                }
-                *state = Slot::Opening;
-            }
+            slot.lock().unwrap().reopen()?;
             cursor = open(None)?;
             cursor.next_page(GRAPH_PAGE_SIZE).map_err(failure)?
         }
@@ -223,12 +311,28 @@ pub(super) fn read(
     }
     let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
     verify(checkout, tips, &shared.cancelled)?;
-    let result = consume(checkout, tips, shared, query);
+    let first = shared.range.get().is_none();
+    let result = (|| {
+        if let (true, Some(GitSearch::TagRange { to, from })) = (first, &query) {
+            let range = resolve_range(checkout, &tips.tags, shared, to, from)?;
+            shared.range.set(range).map_err(|_| GitFailure::Stale)?;
+        }
+        verify_range(checkout, shared)?;
+        let page = consume(checkout, tips, shared, query);
+        verify_range(checkout, shared)?;
+        page
+    })();
+    // A changed checkout takes precedence even if resolving a tag failed.
     verify(checkout, tips, &shared.cancelled)?;
     let page = result?;
     Ok(GitGraphPage {
         scope,
         version: tips.version.clone(),
+        tag_range: if first {
+            shared.range.get().cloned()
+        } else {
+            None
+        },
         rows: page.rows.into_iter().map(Into::into).collect(),
         next: page.has_more.then(|| Uuid::new_v4().to_string()),
     })
@@ -253,6 +357,116 @@ mod tests {
     use super::*;
     use crate::infrastructure::{snapshot, tests::git};
     use std::path::Path;
+
+    #[test]
+    fn tag_ranges_pin_direct_ids_and_recheck_both_ends_across_pages() {
+        use std::fmt::Write;
+        for format in ["sha1", "sha256"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = tmp.path();
+            let run = |args: &[&str]| git(dir, args, b"");
+            run(&[
+                "init",
+                "-q",
+                "-b",
+                "main",
+                &format!("--object-format={format}"),
+            ]);
+            let mut commits = String::new();
+            for i in 0..=GRAPH_PAGE_SIZE + 1 {
+                writeln!(
+                    commits,
+                    "commit refs/heads/main\ncommitter Test <t@example.invalid> {} +0000\ndata 0\n",
+                    1700000000 + i
+                )
+                .unwrap();
+            }
+            git(dir, &["fast-import", "--quiet"], commits.as_bytes());
+            let root = run(&["rev-list", "--max-parents=0", "HEAD"]);
+            run(&["tag", "-am", "base", "old", &root]);
+            run(&["tag", "-am", "top", "release/new"]);
+            run(&["tag", "alias"]);
+            run(&["tag", "tree", "HEAD^{tree}"]);
+            let tag = |name: &str| GitTagRef {
+                name: GitName::Text(name.to_owned()),
+                oid: run(&["rev-parse", name]),
+            };
+            let old = tag("refs/tags/old");
+            let new = tag("refs/tags/release/new");
+            let pin = Pin::default();
+            pin.checkout.set(Checkout::open(dir).unwrap()).unwrap();
+            snapshot::read(&pin, None, "scope".into(), true, None).unwrap();
+            let tips = pin.prepared.lock().unwrap().clone().unwrap();
+            let page = |shared: &Shared, to: &GitTagRef, from| {
+                read(
+                    &pin,
+                    &tips,
+                    shared,
+                    "scope".into(),
+                    Some(GitSearch::TagRange {
+                        to: to.clone(),
+                        from,
+                    }),
+                )
+            };
+            let auto = |shared: &Shared| page(shared, &new, GitTagFrom::Auto);
+            let walk = Walk::default();
+            let first = auto(&walk.shared).unwrap();
+            assert_eq!(first.rows.len(), GRAPH_PAGE_SIZE);
+            assert!(first.next.is_some());
+            assert_eq!(
+                first.tag_range,
+                Some(GitTagRange {
+                    to: new.clone(),
+                    from: Some(old.clone())
+                })
+            );
+            let end = auto(&walk.shared).unwrap();
+            assert_eq!(end.rows.len(), 1);
+            assert_eq!(end.rows[0].parents, [root.clone()]);
+            assert!(end.next.is_none() && end.tag_range.is_none());
+
+            let once = |to: &GitTagRef, from| page(&Walk::default().shared, to, from);
+            let equal = once(
+                &new,
+                GitTagFrom::Tag {
+                    tag: tag("refs/tags/alias"),
+                },
+            )
+            .unwrap();
+            assert!(equal.rows.is_empty() && equal.tag_range.unwrap().from.is_some());
+            let earliest = once(&old, GitTagFrom::Auto).unwrap();
+            assert_eq!(earliest.rows[0].oid, root);
+            assert_eq!(earliest.tag_range.unwrap().from, None);
+            assert_eq!(
+                once(&new, GitTagFrom::Start)
+                    .unwrap()
+                    .tag_range
+                    .unwrap()
+                    .from,
+                None
+            );
+            let forged = GitTagRef {
+                name: new.name.clone(),
+                oid: run(&["rev-parse", "HEAD"]),
+            };
+            for bad in [forged, tag("refs/heads/main"), tag("refs/tags/tree")] {
+                assert_eq!(once(&bad, GitTagFrom::Start), Err(GitFailure::Stale));
+                assert_eq!(
+                    once(&new, GitTagFrom::Tag { tag: bad }),
+                    Err(GitFailure::Stale)
+                );
+            }
+            for name in ["refs/tags/old", "refs/tags/release/new"] {
+                let walk = Walk::default();
+                assert!(auto(&walk.shared).unwrap().next.is_some());
+                let oid = run(&["rev-parse", name]);
+                run(&["update-ref", name, "HEAD~1"]);
+                assert_eq!(auto(&walk.shared), Err(GitFailure::Stale));
+                run(&["update-ref", name, &oid]);
+            }
+        }
+    }
 
     #[test]
     fn history_and_tip_search_share_only_commit_targets_of_pinned_refs() {

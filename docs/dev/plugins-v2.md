@@ -257,6 +257,10 @@ The narrower queries remain available. Choose `{ kind: "message", text }` for th
 
 Use `{ kind: "tip", oid }` to open a branch or tag outside the loaded pages. Use `GitReference.commit` for the graph badge and navigation, including nested tags. It is null for a tag without a known local commit. Keep `GitReference.oid` for the direct object ID, such as when copying the ID of an annotated tag. Only the current HEAD and commit targets from this snapshot are valid starting points. Tags on trees or blobs stay visible in the sidebar without a graph destination. A SHA search still matches commit IDs only.
 
+Use `{ kind: "tagRange", to, from }` to list commits reachable from `to` after excluding those reachable from the starting tag. Each tag needs the exact `refs/tags/` name and direct `oid` from the snapshot. Set `from` to `{ kind: "tag", tag }` for an explicit start or `{ kind: "start" }` to include all history reachable from `to`.
+
+With `{ kind: "auto" }`, the host follows all parents and picks the tagged ancestor with the fewest edges from the target commit. Ties use the full tag name in byte order. Other names for the target commit are skipped. The first page carries the confirmed `tagRange` even for an empty result. Its `from` is null when the walk includes all reachable history. Repeat the original query for the next page. If either endpoint moves, refresh the snapshot and restart.
+
 Repeat the query with its single-use continuation. A new search or `{ kind: "clear" }` without a continuation cancels the last search. Clearing returns an empty page. The same 60-second inactivity limit and graph version rules apply to both walks.
 
 ### Browsing a commit
