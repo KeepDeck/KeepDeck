@@ -66,6 +66,24 @@ function block(event: SyntheticEvent) {
   event.stopPropagation();
 }
 
+function CheckoutOverlay({ waiting }: { waiting: boolean }) {
+  const [delayed, setDelayed] = useState(false);
+  useLayoutEffect(() => {
+    if (!waiting) {
+      setDelayed(false);
+      return;
+    }
+    const timer = setTimeout(() => setDelayed(true), 120);
+    return () => clearTimeout(timer);
+  }, [waiting]);
+  const visible = waiting && delayed;
+  return (
+    <div className="kdg-switch" role={visible ? "status" : undefined} aria-hidden={!visible}>
+      <span className={visible ? "kdg-refreshing" : undefined}><RefreshIcon />Opening working directory…</span>
+    </div>
+  );
+}
+
 const problems = {
   ...sharedProblems,
   unavailable: "Couldn’t read this repository.",
@@ -110,7 +128,8 @@ type FormTarget = { type: "publish" } | { type: "recovery" } | { type: "fetch" }
   | { type: "reflog"; reference: string | null }
   | { type: "worktree"; action: WorktreeTarget };
 
-function Panel({ session, graph, git, preview, clipboard }: {
+function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
+  firstDisplay(target: string): boolean;
   clipboard: Clipboard;
   session: Session; graph: GraphModel; git: GitOperations; preview: FilePreview;
 }) {
@@ -323,6 +342,20 @@ function Panel({ session, graph, git, preview, clipboard }: {
   const switching = !!state.switching || (handoff && visible && canBrowse &&
     ((showTrees && !trees) || (showRemotes && !remotes)));
   if (switching !== handoff) setHandoff(switching);
+  const opening = !snapshot && loading && !state.switching;
+  const waiting = switching || opening;
+  const ready = !waiting && (snapshot || state.setup) ? targetOf(facts, teamId) : undefined;
+  useLayoutEffect(() => {
+    const node = panel.current;
+    if (!node) return;
+    if (!ready) {
+      delete node.dataset.enter;
+      return;
+    }
+    if (firstDisplay(ready) && !node.ownerDocument.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      node.dataset.enter = "checkout";
+    }
+  }, [firstDisplay, ready]);
   if (facts.place === "hidden") return null;
   const { workspace } = facts;
   const head = snapshot?.head ?? scope?.head;
@@ -417,9 +450,13 @@ function Panel({ session, graph, git, preview, clipboard }: {
   );
   return (
     <div className="kdg-dock">
-    <section ref={panel} className="kdg-panel" aria-label="Git" inert={!interactive || switching}
-      onClickCapture={switching ? block : undefined} onDoubleClickCapture={switching ? block : undefined}
-      onContextMenuCapture={switching ? block : undefined} onKeyDownCapture={switching ? block : undefined}
+    <section ref={panel} className="kdg-panel" aria-label="Git" inert={!interactive || waiting}
+      data-opening={opening || undefined} aria-busy={waiting}
+      onAnimationEnd={event => {
+        if (event.target === event.currentTarget && event.animationName === "kdg-checkout-in") delete event.currentTarget.dataset.enter;
+      }}
+      onClickCapture={waiting ? block : undefined} onDoubleClickCapture={waiting ? block : undefined}
+      onContextMenuCapture={waiting ? block : undefined} onKeyDownCapture={waiting ? block : undefined}
       onKeyDown={event => {
         if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) {
           if (accessOpen && !menu && event.target === accessButton.current) {
@@ -804,7 +841,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
         ) : state.setup ? (
           <RepositorySetup key={targetOf(facts, teamId)} workspace={workspace} teamId={teamId}
             cwd={state.setup.cwd} status={state.setupStatus} session={session} />
-        ) : loading && <p className="kdg-clean" role="status">Reading working tree…</p>}
+        ) : null}
         </Hold>
       </div>
       {/* The result still matters if reading the new index fails. */}
@@ -838,9 +875,7 @@ function Panel({ session, graph, git, preview, clipboard }: {
             },
           } : undefined)} onClose={() => setMenu(undefined)} />}
     </section>
-    {switching && <div className="kdg-switch" role="status">
-      <span className="kdg-refreshing"><RefreshIcon />Opening working directory…</span>
-    </div>}
+    <CheckoutOverlay waiting={waiting} />
     </div>
   );
 }
@@ -856,6 +891,13 @@ export function gitView(git: GitOperations, clipboard: Clipboard, storage?: Plug
       const graph = createGraphModel(git, session, pages);
       const preview = createFilePreview(git, session, graph.history);
       const isVisible = () => session.getSnapshot().facts.place !== "hidden";
+      // The view instance survives moving its renderer to another document.
+      let shown: string | undefined;
+      function firstDisplay(target: string) {
+        if (shown === target) return false;
+        shown = target;
+        return true;
+      }
       return {
         update(facts) {
           if (facts.place === "hidden") preview.suspend();
@@ -866,7 +908,8 @@ export function gitView(git: GitOperations, clipboard: Clipboard, storage?: Plug
           // Unmount the hooks holding previous history pages while the dock
           // is hidden. Moving between panel and window keeps the view visible.
           const visible = useSyncExternalStore(session.subscribe, isVisible);
-          return visible ? <Panel session={session} graph={graph} git={git} preview={preview} clipboard={clipboard} /> : null;
+          return visible ? <Panel session={session} graph={graph} git={git} preview={preview}
+            clipboard={clipboard} firstDisplay={firstDisplay} /> : null;
         },
       };
     },

@@ -4,7 +4,10 @@
   flex: 1;
   min-width: 0;
   min-height: 0;
+  overflow: clip;
 }
+
+.kdg-panel[data-opening] { visibility: hidden; }
 
 .kdg-switch {
   position: absolute;
@@ -13,7 +16,14 @@
   display: grid;
   place-items: center;
   background: color-mix(in srgb, var(--kd-canvas) 62%, transparent);
-  animation: kdg-switch-in 120ms ease-out 120ms backwards;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+}
+.kdg-switch[aria-hidden="false"] {
+  pointer-events: auto;
+  opacity: 1;
+  visibility: visible;
 }
 .kdg-switch > span {
   display: flex;
@@ -26,7 +36,16 @@
   border-radius: var(--kd-radius-control);
   font-size: var(--kd-font-small);
 }
-@keyframes kdg-switch-in { from { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) {
-  .kdg-switch { animation-duration: 0s; }
+@media (prefers-reduced-motion: no-preference) {
+  .kdg-switch { transition: opacity 100ms ease-out, visibility 0s linear 100ms; }
+  .kdg-switch[aria-hidden="false"] { transition: opacity 120ms ease-out; }
+  .kdg-panel[data-enter] { animation: kdg-checkout-in var(--kd-disclosure-motion); }
+  /* Keep breakpoint animations for later changes to the open panel. */
+  .kdg-panel:is([aria-busy="true"], [data-enter]) :is(.kdg-navigation, .kdg-inspector, .kdg-preview > header) {
+    animation-duration: 0s;
+  }
+}
+@keyframes kdg-checkout-in {
+  from { opacity: .6; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
