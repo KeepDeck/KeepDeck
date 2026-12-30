@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { Workspace } from "../domain/deck";
 import type { TaskFocus } from "../presentation/tasks/dialogState";
-import { heldBoard, taskByKey } from "../presentation/tasks/boardView";
+import type { ReviewTask } from "../ipc/reviewNotices";
+import { heldBoard, taskByKey, type BoardView } from "../presentation/tasks/boardView";
 import { reviewTaskOutcome, reviewTitle } from "../presentation/reviewNoticeWords";
 import { mintTaskUid } from "./ids";
 import type { ReviewDestination } from "./reviewNotices";
@@ -17,13 +18,21 @@ export interface TaskDoors {
   pushAlert(title: string, message: string): void;
 }
 
+type AddedTask = ReviewTask & { available: boolean };
+
+function linkedHead(view: BoardView | null, uid: string, added?: AddedTask) {
+  const head = heldBoard(view)?.tasks[uid]?.head;
+  if (head?.uid !== uid) return undefined;
+  if (added && (!added.available || added.life !== view?.life || added.task !== head.id)) return undefined;
+  return head;
+}
+
 export function useReviewTasks(
   { workspace, tasks, onOpenTask, pushAlert }: TaskDoors, review: ReviewDestination,
   thread: string, linked: readonly string[], deny: (value: true) => void,
 ) {
   const board = useHeldBoard(tasks.feed, workspace.id);
-  const [added, setAdded] = useState<string[]>([]);
-  const [unavailable, setUnavailable] = useState<string[]>([]);
+  const [added, setAdded] = useState<Map<string, AddedTask>>(() => new Map());
   const [key, setKey] = useState("");
   const [retry, setRetry] = useState<{ uid: string; life: number } | null>(null);
   const [title, setTitle] = useState("");
@@ -36,9 +45,34 @@ export function useReviewTasks(
     return () => { here.current = false; };
   }, [tasks]);
 
+  // A failed post-write read and a removal both withhold the link.
+  // A new feed observation can prompt a read, but cannot prove freshness
+  // on its own: a queued board may still predate the removal.
+  useLayoutEffect(() => {
+    const pending = [...added.values()].filter(item => !item.available);
+    if (!pending.length) return;
+    return tasks.feed.listen(event => {
+      if (event.ws !== workspace.id || (event.kind !== "board" && event.kind !== "delta") || !review.current()) return;
+      const fresh = tasks.feed.view(workspace.id);
+      if (!fresh) return;
+      for (const item of pending) {
+        const { uid, task, life } = item;
+        if (fresh.life !== life || linkedHead(fresh, uid)?.id !== task) continue;
+        void tasks.doors.task(workspace.id, task, { kind: "details" }).then(row => {
+          if (!here.current || !review.current() || tasks.feed.view(workspace.id) !== fresh
+            || row.life !== life || row.version < fresh.version || row.answer.kind !== "details"
+            || row.answer.task.uid !== uid || row.answer.task.id !== task) return;
+          setAdded(previous => previous.get(uid) === item
+            ? new Map(previous).set(uid, { ...item, available: true }) : previous);
+        }, () => { /* Keep the link withheld until another board update. */ });
+      }
+    });
+  }, [added, review, tasks, workspace.id]);
+
   const current = () => here.current && review.current();
-  const uids = [...new Set([...linked, ...added])];
-  const life = tasks.feed.view(workspace.id)?.life;
+  const uids = [...new Set([...linked, ...added.keys()])];
+  const view = tasks.feed.view(workspace.id);
+  const life = view?.life;
   const found = board && taskByKey(board, key.trim())?.head;
   const candidate = retry && (retry.uid !== found?.uid || retry.life !== life) ? null : found;
   const canLink = candidate && !uids.includes(candidate.uid);
@@ -73,8 +107,7 @@ export function useReviewTasks(
       }
     }
     if (!here.current) return notify(result === "unavailable" ? "unavailable" : "linked", task);
-    if (result === "unavailable") setUnavailable(previous => [...previous, uid]);
-    setAdded(previous => [...previous, uid]);
+    setAdded(previous => new Map(previous).set(uid, { task, uid, life, available: result !== "unavailable" }));
     setIssue(null);
     setRetry(null);
     setKey("");
@@ -82,10 +115,10 @@ export function useReviewTasks(
 
   return {
     available: !!board,
-    linked: uids.map(uid => unavailable.includes(uid) ? undefined : board?.tasks[uid]?.head),
+    linked: uids.map(uid => linkedHead(view, uid, added.get(uid))),
     open(uid: string) {
-      const now = heldBoard(tasks.feed.view(workspace.id))?.tasks[uid]?.head;
-      if (current() && !unavailable.includes(uid) && now?.uid === uid) onOpenTask({ workspaceId: workspace.id, taskId: now.id, expanded: true });
+      const now = linkedHead(tasks.feed.view(workspace.id), uid, added.get(uid));
+      if (current() && now) onOpenTask({ workspaceId: workspace.id, taskId: now.id, expanded: true });
     },
     sending, issue, title, setTitle, key,
     setKey(value: string) {

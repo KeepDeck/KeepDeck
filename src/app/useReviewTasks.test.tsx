@@ -59,6 +59,55 @@ it("confirms a lost receipt only when the thread contains the selected UID", asy
   }
 });
 
+it("rechecks an unavailable link on fresh board data and never follows a recycled number", async () => {
+  const workspace = teamedWorkspaces()[0];
+  const { snapshot } = heldAt(1, 3);
+  const sample = snapshot.tasks[0];
+  const { id, uid } = sample.head;
+  const task = { id, uid, body: "", bodyV: 1, briefs: [], comments: [], log: [], handIn: null };
+  const lookup = vi.fn<TaskDoors["tasks"]["doors"]["task"]>()
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ life: 1, version: 5, rev: null,
+      answer: { kind: "details", task: { ...task, uid: "other" } } })
+    .mockResolvedValueOnce({ life: 1, version: 6, rev: null, answer: { kind: "details", task } });
+  const { access, publish } = boardRig({ task: lookup });
+  const show = (version: number, life = 1, head = sample.head) => publish({
+    kind: "board", ws: workspace.id, life, version,
+    stage: { kind: "ready", board: { ...snapshot, tasks: [{ ...sample, head }] } },
+  });
+  show(3);
+  const { read, close, onOpenTask } = await mountTasks(workspace, {
+    workspace, number: 7, choices: [], current: () => true, subscribe: () => () => {},
+    link: async () => "unavailable", thread: vi.fn(),
+  }, access);
+  try {
+    act(() => read().setKey(id));
+    await act(async () => read().attach());
+    expect(lookup).not.toHaveBeenCalled();
+    for (const version of [4, 5]) {
+      await act(async () => show(version));
+      expect(read().linked).toEqual([undefined]);
+      read().open(uid);
+      expect(onOpenTask).not.toHaveBeenCalled();
+    }
+    await act(async () => show(6));
+    expect(lookup).toHaveBeenCalledTimes(3);
+    expect(read().linked).toEqual([sample.head]);
+    const open = read().open;
+    open(uid);
+    expect(onOpenTask).toHaveBeenCalledWith({ workspaceId: workspace.id, taskId: id, expanded: true });
+    act(() => show(7, 1, { ...sample.head, uid: "other" }));
+    expect(read().linked).toEqual([undefined]);
+    open(uid);
+    act(() => show(1, 2));
+    expect(read().linked).toEqual([undefined]);
+    open(uid);
+    expect(onOpenTask).toHaveBeenCalledTimes(1);
+  } finally {
+    close();
+  }
+});
+
 it("only links the selected UID, creates from a typed title once and keeps the key on a failed link", async () => {
   const workspace = teamedWorkspaces()[0];
   const sample = heldAt(1, 3).snapshot.tasks[0];
