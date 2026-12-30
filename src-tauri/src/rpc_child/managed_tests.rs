@@ -136,6 +136,8 @@ async fn pane(sessions: &SessionMachine, plan: &SharedService, root: &Path) -> S
         rows: 24,
         secret: Some("pane-secret".into()),
         mode: SessionMode::Pane,
+        model_choice: None,
+        model_delivery: None,
     };
     sessions
         .open(attempt, tag, Some(pane), spec, |_| true, Arc::new(AnyScreen))

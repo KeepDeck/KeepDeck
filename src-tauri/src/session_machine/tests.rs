@@ -16,11 +16,11 @@ use keepdeck_lifecycle::domain::ids::{PaneId, PermitId, TeamId, WorkspaceId};
 use keepdeck_lifecycle::domain::machine::{Event, LaunchOwner, LeaseAsk, Load};
 use keepdeck_lifecycle::domain::model::{Answer, Refusal};
 use keepdeck_lifecycle::domain::world::{DeckFacts, PaneFacts, TeamAtFacts, TeamFacts, WorkspaceFacts};
-use keepdeck_lifecycle_api::SessionId;
+use keepdeck_lifecycle_api::{ModelChoice, SessionId};
 use keepdeck_pty_sessions::domain::mode::{Refused, SessionMode, Writer};
 use keepdeck_pty_sessions::domain::screens::Screens;
 use keepdeck_pty_sessions::domain::sessions::{Event as SessionEventIn, STOP_GRACE};
-use keepdeck_pty_sessions::domain::wire::{Readiness, SessionEvent, SharedService, SpawnSpec};
+use keepdeck_pty_sessions::domain::wire::{ChoiceFault, ModelDelivery, Readiness, SessionEvent, SharedService, SpawnSpec, Via};
 use keepdeck_pty_sessions::infrastructure::boundary::NotStarted;
 use keepdeck_pty_sessions::infrastructure::sessions::NotDriven;
 use std::sync::Arc;
@@ -145,6 +145,8 @@ impl Rig {
             rows: 24,
             secret: None,
             mode: SessionMode::Bytes,
+            model_choice: None,
+            model_delivery: None,
         }
     }
 
@@ -352,6 +354,28 @@ async fn a_launch_cancelled_at_the_boundary_never_starts() {
     let mut states = rig.lifecycle().machine().state();
     let heard = tokio::time::timeout(Duration::from_secs(5), states.wait_for(|at| at.value.attempts.is_empty())).await;
     assert!(matches!(heard, Ok(Ok(_))), "the lifecycle machine heard it did not start");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_model_the_plan_does_not_carry_starts_nothing_and_leaves_no_attempt() {
+    let rig = rig().await;
+    let asked = ModelChoice { id: "asked".into(), effort: None };
+    let spec = |model_delivery| SpawnSpec { model_choice: Some(asked.clone()), model_delivery, ..rig.spec("sleep 30") };
+    let permit = rig.permit(1).await;
+    let refused = rig.open_as(permit, 1, spec(None), core(&rig.sessions)).await.expect_err("nothing says it is carried");
+    assert_eq!(refused, OpenError::NotStarted(NotStarted::ChoiceNotCarried(ChoiceFault::Missing)));
+    assert_eq!(refused.to_string(), "model-choice-not-carried");
+    assert!(rig.sessions.machine.state().borrow().value.rows.is_empty(), "a process was started");
+    let mut states = rig.lifecycle().machine().state();
+    // The answer borrows the state: kept, it would hold the machine up.
+    let heard = tokio::time::timeout(Duration::from_secs(5), states.wait_for(|at| at.value.attempts.is_empty())).await.map(|at| at.is_ok());
+    assert_eq!(heard, Ok(true), "the lifecycle machine heard it did not start");
+
+    let permit = rig.permit(1).await;
+    let carried = spec(Some(ModelDelivery { choice: asked.clone(), via: Via::Process }));
+    let session = rig.open_as(permit, 1, carried, core(&rig.sessions)).await.expect("its plan carries it");
+    assert_eq!(rig.sessions.stop_and_wait(session).await, Stopped::Exited);
 }
 
 /// A helper can own the folder before the terminal exists: a Close is told

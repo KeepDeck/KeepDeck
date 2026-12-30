@@ -27,6 +27,34 @@ fn a_native_client_requires_the_panes_secret_and_no_handoff() {
     }
 }
 
+fn choice(id: &str, effort: Option<&str>) -> ModelChoice {
+    ModelChoice { id: id.into(), effort: effort.map(Into::into) }
+}
+
+#[test]
+fn a_plan_carries_only_the_choice_that_was_asked_for() {
+    use ChoiceFault::{Different, Missing, Unasked};
+    let said = |id: &str, effort, via| Some(ModelDelivery { choice: choice(id, effort), via });
+    let (plain, high) = (Some(choice("a", None)), Some(choice("a", Some("high"))));
+    let table = [
+        (None, None, Ok(())),
+        (plain.clone(), said("a", None, Via::Process), Ok(())),
+        (high.clone(), said("a", Some("high"), Via::Process), Ok(())),
+        (plain.clone(), None, Err(Missing)),
+        (plain.clone(), said("b", None, Via::Process), Err(Different)),
+        (high.clone(), said("a", Some("low"), Via::Process), Err(Different)),
+        (high.clone(), said("a", None, Via::Process), Err(Different)),
+        (plain.clone(), said("a", Some("high"), Via::Process), Err(Different)),
+        (None, said("a", None, Via::Process), Err(Unasked)),
+        (None, said("a", None, Via::Native), Err(Unasked)),
+        (high.clone(), said("a", Some("high"), Via::Native), Err(Missing)),
+        (high, said("b", Some("high"), Via::Native), Err(Different)),
+    ];
+    for (wanted, said, answer) in table {
+        assert_eq!(delivered(wanted.as_ref(), said.as_ref()), answer, "{wanted:?} {said:?}");
+    }
+}
+
 /// The webview sends camelCase keys; the FIELD names are raw serde (no
 /// Tauri conversion) — this pins the wire shape end to end, especially
 /// the multi-word `envDefaults`. The sending side's wrapper must pin the
@@ -48,7 +76,9 @@ fn spawn_spec_deserializes_the_webviews_camel_case_wire() {
             "cwd": "/repo",
             "cols": 80,
             "rows": 24,
-            "secret": "s-pane"
+            "secret": "s-pane",
+            "modelChoice": {"id": "asked", "effort": "high"},
+            "modelDelivery": {"choice": {"id": "said"}, "via": "native"}
         }"#,
     )
     .unwrap();
@@ -65,6 +95,11 @@ fn spawn_spec_deserializes_the_webviews_camel_case_wire() {
         )],
     );
     assert_eq!(spec.secret.as_deref(), Some("s-pane"));
+    assert_eq!(spec.model_choice, Some(choice("asked", Some("high"))));
+    assert_eq!(
+        spec.model_delivery,
+        Some(ModelDelivery { choice: choice("said", None), via: Via::Native })
+    );
     // And the snake_case spelling must NOT be accepted silently.
     let wrong: SpawnSpec = serde_json::from_str(
         r#"{"command": null, "args": [], "env": [],
@@ -81,6 +116,8 @@ fn spawn_spec_deserializes_the_webviews_camel_case_wire() {
         rows: 1,
         secret: None,
         mode: SessionMode::default(),
+        model_choice: None,
+        model_delivery: None,
     });
     assert!(wrong.env_defaults.is_empty());
 }
@@ -93,6 +130,7 @@ fn a_spawn_spec_without_a_mode_reads_as_bytes_and_a_pane_one_as_pane() {
         "cwd": null, "cols": 80, "rows": 24}"#;
     let spec: SpawnSpec = serde_json::from_str(before).expect("the page's spec reads");
     assert_eq!(spec.mode, SessionMode::Bytes);
+    assert_eq!((spec.model_choice, spec.model_delivery), (None, None));
     let pane = r#"{"command": null, "cwd": null, "cols": 80, "rows": 24, "mode": "pane"}"#;
     let spec: SpawnSpec = serde_json::from_str(pane).expect("a Pane spec reads");
     assert_eq!(spec.mode, SessionMode::Pane);

@@ -74,6 +74,8 @@ fn spec(script: &str, mode: SessionMode) -> SpawnSpec {
         rows: 30,
         secret: None,
         mode,
+        model_choice: None,
+        model_delivery: None,
     }
 }
 
@@ -543,6 +545,8 @@ async fn open_printing(
         rows: 24,
         secret: Some(secret.into()),
         mode: SessionMode::Bytes,
+        model_choice: None,
+        model_delivery: None,
     };
     let session = sessions
         .open(

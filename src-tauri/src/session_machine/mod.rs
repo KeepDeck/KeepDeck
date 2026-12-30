@@ -19,7 +19,7 @@ use keepdeck_lifecycle::infrastructure::requester::Requester as LifecycleRequest
 use keepdeck_lifecycle_api::{PaneId, SessionId};
 use keepdeck_pty_sessions::domain::mode::Writer;
 use keepdeck_pty_sessions::domain::screens::Screens;
-use keepdeck_pty_sessions::domain::wire::{SessionEvent, SpawnSpec, Stopped};
+use keepdeck_pty_sessions::domain::wire::{delivered, SessionEvent, SpawnSpec, Stopped};
 use keepdeck_pty_sessions::infrastructure::boundary::NotStarted;
 use keepdeck_pty_sessions::infrastructure::sessions::NotDriven;
 use std::collections::HashMap;
@@ -67,6 +67,8 @@ impl std::fmt::Display for OpenError {
         match self {
             OpenError::Refused(refusal) => write!(f, "refused: {refusal:?}"),
             OpenError::Unavailable => write!(f, "the lifecycle machine is not there"),
+            // A code the page puts into words.
+            OpenError::NotStarted(NotStarted::ChoiceNotCarried(_)) => write!(f, "model-choice-not-carried"),
             OpenError::NotStarted(why) => write!(f, "not started: {why:?}"),
         }
     }
@@ -263,6 +265,10 @@ async fn start_admitted(
 ) -> Result<SessionId, NotStarted> {
     let attempt = tag.attempt;
     sessions.boundary.claim(attempt)?;
+    delivered(spec.model_choice.as_ref(), spec.model_delivery.as_ref()).map_err(|fault| {
+        log::warn!("{attempt:?} not started: its plan does not carry the model asked for: {fault:?}");
+        NotStarted::ChoiceNotCarried(fault)
+    })?;
     if spec.service.as_ref().is_some_and(|service| match &tag.owner {
         LaunchOwner::Pane { .. } => false,
         LaunchOwner::Plugin { plugin, .. } => {
