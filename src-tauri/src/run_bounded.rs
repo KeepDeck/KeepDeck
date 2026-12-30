@@ -38,6 +38,8 @@ use std::io::{self, Read as _, Seek as _, Write as _};
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
+use keepdeck_proc::Helper;
+
 /// What a bounded run came back with: whether the child exited 0 within the
 /// budget, and up to `max_bytes` of what it said on either stream. A caller
 /// that only parses output may ignore `success` (a banner printed by a
@@ -80,7 +82,7 @@ pub(crate) fn run_bounded(
     // `try_clone`.
     let out = sink.try_clone().map_err(refused)?;
     let err = sink.try_clone().map_err(refused)?;
-    let status = run(command.stdin(Stdio::null()).stdout(out).stderr(err), timeout)?;
+    let status = run(command.stdin(Stdio::null()).stdout(out).stderr(err), timeout, Helper::wait_until)?;
     // The child has EXITED by here, so a failure reading back what it said
     // is not a failure to run it — and reporting it as one would send a
     // reader looking for a start that happened. The exit status is the
@@ -112,7 +114,9 @@ pub(crate) enum ReadFailure {
 
 /// Run `command` for what it prints: `input` is its whole stdin, or it has
 /// none, and its stdout comes back whole or not at all. Its stderr is
-/// dropped. Bounded as [`run_bounded`] is.
+/// dropped. Bounded as [`run_bounded`] is, and stopped as soon as it is seen
+/// to have printed more than `max_bytes`: one that prints without end would
+/// fill the disk until its time is over.
 pub(crate) fn read_bounded(
     command: &mut Command,
     input: Option<&[u8]>,
@@ -124,7 +128,9 @@ pub(crate) fn read_bounded(
     let mut sink = tempfile::tempfile().map_err(unmade)?;
     let out = sink.try_clone().map_err(unmade)?;
     let command = command.stdin(stdin.map_err(unmade)?).stdout(out).stderr(Stdio::null());
-    let status = run(command, timeout).map_err(ReadFailure::Run)?;
+    let too_much = || sink.metadata().is_ok_and(|file| file.len() > max_bytes);
+    let status = run(command, timeout, |child, deadline| wait_unless(child, deadline, too_much))
+        .map_err(|failure| if too_much() { ReadFailure::TooMuch } else { ReadFailure::Run(failure) })?;
     let stdout = read_back(&mut sink, max_bytes + 1).map_err(|_| ReadFailure::Unreadable)?;
     if stdout.len() as u64 > max_bytes {
         return Err(ReadFailure::TooMuch);
@@ -154,14 +160,35 @@ fn refused(e: io::Error) -> RunFailure {
     RunFailure::Refused(e.to_string())
 }
 
-/// Start `command`, its streams already given, and wait up to `timeout`.
-fn run(command: &mut Command, timeout: Duration) -> Result<ExitStatus, RunFailure> {
+/// How often a run is looked at while its output is held to a limit.
+const LOOK: Duration = Duration::from_millis(50);
+
+/// [`Helper::wait_until`], given up early once `stop` holds.
+fn wait_unless(child: &mut Helper, deadline: Instant, stop: impl Fn() -> bool) -> Option<ExitStatus> {
+    loop {
+        let look = deadline.min(Instant::now() + LOOK);
+        let ended = child.wait_until(look);
+        // Back without an exit before it was due: the wait itself failed.
+        let failed = Instant::now() < look;
+        if ended.is_some() || failed || look == deadline || stop() {
+            return ended;
+        }
+    }
+}
+
+/// Start `command`, its streams already given, and `wait` for its exit up to
+/// `timeout`. One it gave up on is killed.
+fn run(
+    command: &mut Command,
+    timeout: Duration,
+    wait: impl FnOnce(&mut Helper, Instant) -> Option<ExitStatus>,
+) -> Result<ExitStatus, RunFailure> {
     let mut child = keepdeck_proc::spawn(command).map_err(refused)?;
     // Out of time, or the wait itself failed — which says nothing about the
     // child, so it may well still be running. One exit, so the kill cannot
     // be right on one path and missing on the other: that is exactly how a
     // process was left behind here.
-    let Some(status) = child.wait_until(Instant::now() + timeout) else {
+    let Some(status) = wait(&mut child, Instant::now() + timeout) else {
         child.kill_tree();
         let _ = child.wait();
         return Err(RunFailure::TimedOut);
@@ -275,6 +302,16 @@ mod tests {
         };
         assert_eq!(read(1024).expect("just the limit").stdout.len(), 1024);
         assert!(matches!(read(1025), Err(ReadFailure::TooMuch)));
+    }
+
+    /// The loop prints slowly enough to do no harm where it is not stopped.
+    #[test]
+    fn a_program_that_prints_without_end_is_stopped_at_the_limit() {
+        let mut command = sh("while :; do echo more; done");
+        let since = Instant::now();
+        let answer = read_bounded(&mut command, None, Duration::from_secs(20), 1024);
+        assert!(matches!(answer, Err(ReadFailure::TooMuch)), "{answer:?}");
+        assert!(since.elapsed() < Duration::from_secs(5), "stopped after {:?}", since.elapsed());
     }
 
     #[test]
