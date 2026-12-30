@@ -7,6 +7,7 @@ use crate::domain::ids::{CommandId, OpId, PaneId, PermitId, TeamId, WorkspaceId}
 use crate::domain::machine::LaunchOwner;
 use crate::domain::journal::Discard;
 use crate::domain::model::{Draft, RunId, SessionKey, StartIdle, WakeOrigin};
+use keepdeck_lifecycle_api::ModelChoice;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -92,7 +93,12 @@ pub enum WakeEdit {
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub enum PlanMode {
-    Fresh,
+    /// `choice`: the model it begins with; none leaves it to the agent.
+    Fresh {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        choice: Option<ModelChoice>,
+    },
     /// `retry`: the one quiet retry a refused restore earned.
     Resume { source: SessionKey, origin: WakeOrigin, retry: bool },
     Fork,
@@ -527,10 +533,10 @@ mod tests {
         assert_eq!(Cmd::SetWake { target: target.clone(), edit: WakeEdit::Park, expected: StartIdle::Ready, conversation: None }.owner(), Owner::Deck);
         assert_eq!(Cmd::MarkSuspended { workspace: ws(), pane, put_back: true }.owner(), Owner::Deck);
         assert_eq!(Cmd::ProbeDir { target: target.clone(), dir: Dir::new("/wt") }.owner(), Owner::RunState);
-        assert_eq!(Cmd::PreparePlan { target: target.clone(), mode: PlanMode::Fresh, cwd: Dir::new("/wt") }.owner(), Owner::RunState);
+        assert_eq!(Cmd::PreparePlan { target: target.clone(), mode: PlanMode::Fresh { choice: None }, cwd: Dir::new("/wt") }.owner(), Owner::RunState);
         let plan = CommandId { op: OpId(6), index: 0 };
         assert_eq!(Cmd::Measure { target: target.clone(), plan, pass: Pass::Before, epoch: 1 }.owner(), Owner::RunState);
-        let open = Cmd::OpenPane { target, after_terminal: None, plan, mode: PlanMode::Fresh, permit: PermitId(1), owner: LaunchOwner::Pane { pane }, dir: Some(Dir::new("/wt")), cols: 80, rows: 24, epoch: 1 };
+        let open = Cmd::OpenPane { target, after_terminal: None, plan, mode: PlanMode::Fresh { choice: None }, permit: PermitId(1), owner: LaunchOwner::Pane { pane }, dir: Some(Dir::new("/wt")), cols: 80, rows: 24, epoch: 1 };
         assert_eq!(open.owner(), Owner::RunState);
         assert_eq!(Cmd::DeleteTeamTasks { workspace: ws(), team }.owner(), Owner::Boards);
         assert_eq!(Cmd::ForgetPaneMail { workspace: ws(), pane }.owner(), Owner::Mail);
@@ -607,7 +613,7 @@ mod tests {
         let wire = json!({ "kind": "measure", "target": wire_target, "plan": { "op": 9, "index": 0 }, "pass": { "kind": "after", "permit": 4 }, "epoch": 3 });
         assert_eq!(serde_json::to_value(&measure).unwrap(), wire);
         assert_eq!(serde_json::from_value::<Cmd>(wire).unwrap(), measure);
-        let open = Cmd::OpenPane { target, after_terminal: None, plan, mode: PlanMode::Fresh, permit: PermitId(4), owner: LaunchOwner::Remote { pane: PaneId(3) }, dir: None, cols: 120, rows: 40, epoch: 3 };
+        let open = Cmd::OpenPane { target, after_terminal: None, plan, mode: PlanMode::Fresh { choice: None }, permit: PermitId(4), owner: LaunchOwner::Remote { pane: PaneId(3) }, dir: None, cols: 120, rows: 40, epoch: 3 };
         let wire = json!({
             "kind": "openPane",
             "target": wire_target,
@@ -621,6 +627,10 @@ mod tests {
             "epoch": 3,
         });
         assert_eq!(serde_json::to_value(&open).unwrap(), wire);
+        let fresh = PlanMode::Fresh { choice: Some(ModelChoice { id: "alpha".into(), effort: None }) };
+        let wire_fresh = json!({ "kind": "fresh", "choice": { "id": "alpha" } });
+        assert_eq!(serde_json::to_value(&fresh).unwrap(), wire_fresh);
+        assert_eq!(serde_json::from_value::<PlanMode>(wire_fresh).unwrap(), fresh);
         assert_eq!(serde_json::from_value::<Cmd>(wire).unwrap(), open);
         for (result, wire) in [
             (MeasureResult::Grid { cols: 120, rows: 40, epoch: 3 }, json!({ "kind": "grid", "cols": 120, "rows": 40, "epoch": 3 })),

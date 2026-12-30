@@ -38,7 +38,7 @@ function doors(ws: Workspace = deck(), take: string[] = []) {
   const pane: StartPane = {
     workspace: ws.id, instance: ws.instance, agent: "claude", team: "team-1", remote: false,
     available: true, supportsResume: true, cwd: "/tmp", idle: { kind: "ready" },
-    conversation: { agent: "claude", session: "s-1" }, bound: true, input: 2, sizeEpoch: 0,
+    conversation: { agent: "claude", session: "s-1" }, bound: true, choice: null, input: 2, sizeEpoch: 0,
     plan: null, slot: { kind: "live", open: { op: 3, index: 0 }, session: 11 },
   };
   const target: RestartTarget = {

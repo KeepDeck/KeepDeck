@@ -16,7 +16,7 @@ use crate::domain::dir::Dir;
 use crate::domain::ids::{AskId, AttemptId, CommandId, OpId, PaneId, PermitId, TeamId, WorkspaceId};
 use crate::domain::model::{Answer, ExitAction, ExitReport, Minted, Refusal, RestartMode, RunId, SessionKey, StartIdle, WakeFrom, WakeOrigin};
 use crate::domain::world::TeamAt;
-use keepdeck_lifecycle_api::SessionId;
+use keepdeck_lifecycle_api::{ModelChoice, SessionId};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
@@ -91,6 +91,9 @@ pub struct StartPane {
     /// binding no resume takes and none of its starts makes.
     #[serde(default)]
     pub bound: bool,
+    /// The model it was made with, for a conversation it begins here.
+    #[serde(default)]
+    pub choice: Option<ModelChoice>,
     /// Moves with whatever its plan is built from.
     pub input: u32,
     /// Moves with whatever its first size is measured from.
@@ -532,7 +535,7 @@ fn judge(read: &Reading, pane: PaneId, row: Option<&StartRow>) -> Decision {
     }
     if let (Some(row), Some(fact)) = (row, fact) {
         if matches!(row.debt, Some(Debt::StartAgain | Debt::Restart { pinned: true, .. })) && !matches!(row.stage, Stage::Held { .. })
-            && mode_of(&row.stage).is_some_and(|mode| !fits(mode, fact) || *mode == PlanMode::Fresh && bound(fact)
+            && mode_of(&row.stage).is_some_and(|mode| !fits(mode, fact) || matches!(mode, PlanMode::Fresh { .. }) && bound(fact)
                     || matches!(row.debt, Some(Debt::Restart { mode: RestartMode::Resume, .. })) && !fact.supports_resume) {
             return then(Cause::Facts, NextStart::Cancel);
         }
@@ -1079,7 +1082,7 @@ fn releasing(state: &State, pane: PaneId, fact: &StartPane, row: &StartRow) -> D
 fn source_of(launch: &Launch) -> Option<&SessionKey> {
     match &launch.mode {
         PlanMode::Resume { source, .. } => Some(source),
-        PlanMode::Fresh | PlanMode::Fork => None,
+        PlanMode::Fresh { .. } | PlanMode::Fork => None,
     }
 }
 
@@ -1296,7 +1299,7 @@ fn prepare(read: &Reading, pane: PaneId, row: Option<&StartRow>, fact: &StartPan
             // A failed probe is never permission to discard the requested session.
             ProbeResult::Fault => then(Cause::WakeFailed, NextStart::Move(Stage::Held { cause: Hold::WakeFailed { failed: WakeFailure::Folder } })),
         },
-        Stage::Build { mode: PlanMode::Fresh } if waking => then(Cause::Ready, NextStart::SetWake(WakeEdit::ClearIdle)),
+        Stage::Build { mode: PlanMode::Fresh { .. } } if waking => then(Cause::Ready, NextStart::SetWake(WakeEdit::ClearIdle)),
         // A conversation the pane no longer has is not carried on.
         Stage::Build { mode } if !fits(mode, fact) => then(Cause::Ready, NextStart::Move(again(stage, Some(fact), chosen))),
         Stage::Build { mode } => then(Cause::Ready, NextStart::Prepare(mode.clone())),
@@ -1366,7 +1369,7 @@ fn mode_for(debt: Option<Debt>, fact: &StartPane) -> PlanMode {
     // A pane on a server starts there anew: its conversation is its
     // endpoint's, not one this machine carries on.
     if fact.remote {
-        return PlanMode::Fresh;
+        return fresh(fact);
     }
     let resume = |origin| fact.conversation.clone().map(|source| PlanMode::Resume { source, origin, retry: false });
     let mode = match (debt, &fact.idle) {
@@ -1375,7 +1378,13 @@ fn mode_for(debt: Option<Debt>, fact: &StartPane) -> PlanMode {
         (_, StartIdle::Waking { origin, .. }) => resume(*origin),
         _ => None,
     };
-    mode.unwrap_or(PlanMode::Fresh)
+    mode.unwrap_or_else(|| fresh(fact))
+}
+
+/// A new conversation for the pane, with the model it was made with. One on
+/// a server is begun there, by that server's own choice.
+fn fresh(fact: &StartPane) -> PlanMode {
+    PlanMode::Fresh { choice: if fact.remote { None } else { fact.choice.clone() } }
 }
 
 /// A plan made for a restore that the person asked for while it was made:
@@ -1479,7 +1488,7 @@ fn permit_of(stage: &Stage) -> Option<PermitId> {
 fn fits(mode: &PlanMode, fact: &StartPane) -> bool {
     match mode {
         PlanMode::Resume { source, .. } => !fact.remote && fact.conversation.as_ref() == Some(source),
-        PlanMode::Fresh | PlanMode::Fork => true,
+        PlanMode::Fresh { .. } | PlanMode::Fork => true,
     }
 }
 
@@ -2334,7 +2343,8 @@ pub(super) fn restart_failed(state: &mut State, pane: PaneId) {
     if !matches!(row.debt, Some(Debt::Restart { pinned: true, .. })) {
         return;
     }
-    let mode = mode_of(&row.stage).cloned().unwrap_or(PlanMode::Fresh);
+    let fact = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane));
+    let mode = mode_of(&row.stage).cloned().unwrap_or_else(|| fact.map_or(PlanMode::Fresh { choice: None }, fresh));
     row.debt = None;
     hold(state, pane, Hold::Choose { mode });
 }
@@ -2446,7 +2456,7 @@ fn start_again(read: &Reading, pane: PaneId, fact: &StartPane) -> Result<Woken, 
         Some(source) if !fact.remote && fact.supports_resume && source.agent == fact.agent && !source.session.is_empty() => PlanMode::Resume {
             source: source.clone(), origin: WakeOrigin::Manual, retry: false,
         },
-        None if !fact.bound => PlanMode::Fresh,
+        None if !fact.bound => fresh(fact),
         _ => return Err(Refusal::Busy),
     };
     let run = RunId(OpId(state.next.op.upcoming()));

@@ -98,6 +98,18 @@ pub struct LiveDirectory {
     pub generation: u64,
 }
 
+/// The model a pane's agent is started with, and how hard it is to think:
+/// the agent's own names for both.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct ModelChoice {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub effort: Option<String>,
+}
+
 /// How the deck loaded, as TS says at the handshake.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
