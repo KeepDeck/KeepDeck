@@ -31,7 +31,8 @@ impl<'a> Conditions<'a> {
             if condition.len() >= prefix.len() && condition[..prefix.len()].eq_ignore_ascii_case(prefix) {
                 if let Some(tail) = condition[prefix.len()..].strip_prefix(b"./") {
                     let source = origin.canonicalize().map_err(|_| invalid())?;
-                    absolute.extend_from_slice(prefix);
+                    // Let Git decide whether the condition name is recognized.
+                    absolute.extend_from_slice(&condition[..prefix.len()]);
                     for &byte in source.parent().ok_or_else(invalid)?.as_os_str().as_bytes() {
                         if matches!(byte, b'*' | b'?' | b'[' | b'\\') {
                             absolute.push(b'\\');
@@ -85,4 +86,49 @@ impl<'a> Conditions<'a> {
         }
         Ok(())
     }
+}
+
+#[test]
+fn relative_gitdir_conditions_preserve_case_and_watch_only_active_paths() {
+    use crate::checkout::Checkout;
+    use std::{env, process::Command};
+
+    const CHILD: &str = "KEEPDECK_TEST_RELATIVE_GITDIR";
+    if let Some(home) = env::var_os(CHILD) {
+        let home = PathBuf::from(home);
+        let repo = home.join("repo");
+        let checkout = Checkout::open(&repo).unwrap();
+        let frozen = super::Frozen::capture(&repo, checkout.layout()).unwrap();
+        fs::write(home.join("inactive"), "[core]\nfilemode = false\n").unwrap();
+        frozen.verify().unwrap();
+        fs::write(home.join("active"), "[core]\nfilemode = false\n").unwrap();
+        assert!(frozen.verify().is_err());
+        return;
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().canonicalize().unwrap();
+    let repo = home.join("repo");
+    fs::create_dir(&repo).unwrap();
+    crate::support::git(&repo, &["init", "-qb", "main"], b"");
+    fs::write(
+        home.join(".gitconfig"),
+        "[includeIf \"GitDir:./repo/.git\"]\n path = %(prefix)/share/gitconfig\n path = inactive\n\
+         [includeIf \"gitdir/i:./REPO/.GIT\"]\n path = active\n",
+    )
+    .unwrap();
+    let status = Command::new(env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "guard::frozen::includes::relative_gitdir_conditions_preserve_case_and_watch_only_active_paths",
+        ])
+        .env_clear()
+        .env("PATH", env::var_os("PATH").unwrap())
+        .env("HOME", &home)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env(CHILD, &home)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(home.join("active").is_file());
 }
