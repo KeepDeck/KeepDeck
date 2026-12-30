@@ -8,7 +8,8 @@ import { prefix, resolveTracking } from "./tracking";
 import type { Session } from "./session";
 import { useSettings } from "./useSettings";
 
-export function BranchPushForm({ git, snapshot, session, branch, oid, busy, leaving, revision, close, track }: {
+export function BranchPushForm({ git, snapshot, session, branch, oid, busy, leaving, revision, close, track, initialRemote }: {
+  initialRemote?: string;
   git: GitOperations;
   snapshot: GitSnapshot;
   session: Session;
@@ -22,7 +23,8 @@ export function BranchPushForm({ git, snapshot, session, branch, oid, busy, leav
 }) {
   const { scope } = snapshot;
   const list = useSettings(leaving ? undefined : { read: session.remotes, scope, revision });
-  const [selected, select] = useState<{ remote: string; name?: string }>();
+  const [selected, select] = useState<{ remote: string; name?: string }>(
+    initialRemote ? { remote: initialRemote } : undefined);
   const [published, setPublished] = useState<GitPushPlan>();
   const [refresh, setRefresh] = useState(false);
   const [writing, setWriting] = useState(false);
@@ -33,13 +35,13 @@ export function BranchPushForm({ git, snapshot, session, branch, oid, busy, leav
   const current = refs.find(r => r.name === "refs/heads/" + branch)?.upstream ?? null;
   const upstream = typeof current === "string" ? resolveTracking(current, choices) : undefined;
   const remote = choices.find(r => r.name === (published?.name ?? selected?.remote ?? upstream?.remote ?? "origin"))
-    ?? (published ? undefined : choices[0]);
+    ?? (published || (initialRemote && selected?.remote === initialRemote) ? undefined : choices[0]);
   // Never send the old draft to a fallback remote, even for the first
   // preview after refresh. A pending settings read is not a removal.
   const name = selected && selected.remote === remote?.name ? selected.name : undefined;
   useLayoutEffect(() => {
-    if (list?.ok && !published && selected && selected.remote !== remote?.name) {
-      select(remote && { remote: remote.name });
+    if (list?.ok && !published && selected && remote && selected.remote !== remote.name) {
+      select({ remote: remote.name });
     }
   }, [list, published, selected, remote]);
   const destination = name ?? (upstream && remote?.name === upstream.remote
@@ -73,7 +75,7 @@ export function BranchPushForm({ git, snapshot, session, branch, oid, busy, leav
     {published && <p>Server accepted the push to <bdi>{gitName(published.reference)}</bdi>.</p>}
     {failure ? <p role="alert">{failure}</p> : writing ? <p role="status">{published ? "Updating tracking references…" : "Pushing…"}</p> :
       !list ? <p role="status">Reading remotes…</p> : !list.ok ? <p role="alert">{reasons[list.error]}</p> :
-        <p>{published ? "The original push destination is unavailable." : "Add a remote in the navigation panel first."}</p>}
+        <p>{published || initialRemote ? "The original push destination is unavailable." : "Add a remote in the navigation panel first."}</p>}
   </section>;
 
   if (published) {

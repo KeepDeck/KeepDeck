@@ -11,6 +11,17 @@ export function primarySync(options: GitSyncOptions | undefined, kind: SyncKind)
   return targets?.length === 1 ? targets[0] : undefined;
 }
 
+export function syncDestinations(options: GitSyncOption[]) {
+  const grouped = new Map<string, { key: string; first: GitSyncOption; choices: GitSyncOption[] }>();
+  for (const option of options) {
+    const key = JSON.stringify([option.remote, option.reference, option.address]);
+    const previous = grouped.get(key);
+    if (previous) previous.choices.push(option);
+    else grouped.set(key, { key, first: option, choices: [option] });
+  }
+  return [...grouped.values()];
+}
+
 // The provider owns address validation. Persist only public addresses, never
 // userinfo from an HTTPS URL, query parameters, SSH keys or an intent.
 const bytes = new TextEncoder();

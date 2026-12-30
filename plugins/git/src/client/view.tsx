@@ -12,8 +12,7 @@ import type { NavigationItem } from "./navigationModel";
 import { actionsFor, type BranchTarget, type GitItem, type OpenMenu, type RemoteSelection, type PushTarget, type TagTarget, type TrackingTarget, type WorktreeTarget } from "./objectMenu";
 import { WorktreeForm } from "./WorktreeForm";
 import { PushRecovery } from "./PushRecovery";
-import { FetchForm } from "./FetchForm";
-import { PullForm } from "./PullForm";
+import { SyncToolbar } from "./SyncToolbar";
 import { ConnectionForm } from "./ContactForm";
 import { SubmoduleForm } from "./SubmoduleForm";
 import { useRecoveryExport } from "./RecoveryExport";
@@ -22,7 +21,6 @@ import { ResetForm } from "./ResetForm";
 import { StashForm } from "./StashForm";
 import { TagForm } from "./TagForm";
 import { TrackingForm } from "./TrackingForm";
-import { BranchPushForm } from "./BranchPushForm";
 import { PushForm } from "./PushForm";
 import { RemoteForm } from "./RemoteForm";
 import { ReflogForm } from "./ReflogForm";
@@ -122,9 +120,8 @@ function commitNotice(requirements: GitCommitRequirements | "checking" | "unavai
 }
 
 type Clipboard = Pick<PluginClipboard, "writeText">;
-type FormTarget = { type: "publish" } | { type: "recovery" } | { type: "fetch" } | { type: "branch"; action: BranchTarget } | { type: "remote"; action: RemoteSelection }
+type FormTarget = { type: "recovery" } | { type: "branch"; action: BranchTarget } | { type: "remote"; action: RemoteSelection }
   | { type: "push"; action: PushTarget }
-  | { type: "pull" }
   | { type: "submodule" }
   | { type: "discard"; restore: boolean }
   | { type: "reset"; oid: string | null }
@@ -229,9 +226,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
     if (target?.type === "tag" && target.action.kind === "create") {
       return JSON.stringify([checkoutKey, snapshot?.head, target.action.commit]);
     }
-    const type = target?.type;
-    if (type === "stash") return JSON.stringify([checkoutKey, snapshot?.head]);
-    return type === "pull" || type === "fetch" || type === "publish" ? checkoutKey : formKey;
+    return target?.type === "stash" ? JSON.stringify([checkoutKey, snapshot?.head]) : formKey;
   }
   const activeKey = keyFor(request?.target);
   const form = request?.key === activeKey && interactive ? request : undefined;
@@ -389,7 +384,6 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
   const { workspace } = facts;
   const head = snapshot?.head ?? scope?.head;
   const current = head?.kind === "branch" && typeof head.branch === "string" ? "refs/heads/" + head.branch : null;
-  const upstream = form?.target.type === "pull" && current ? repo?.refs.find(r => r.name === current)?.upstream : null;
   const name = head && branchLabel(head);
   const directory = teamId === undefined ? workspace : workspace.teams.find(team => team.id === teamId);
   const first = repo && snapshot && workingRows(snapshot.changes)[0];
@@ -571,19 +565,16 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
           {canPlan && head && head.kind !== "unborn" &&
             <Button size="sm" variant="ghost" disabled={actions.busy} expanded={form?.target.type === "stash"}
               onClick={() => form?.target.type === "stash" ? closeForm() : openForm({ type: "stash" })}>Stash</Button>}
-          {canPlan && <Button size="sm" variant="ghost" disabled={actions.busy}
-            expanded={form?.target.type === "fetch"}
-            onClick={() => form?.target.type === "fetch" ? closeForm() : openForm({ type: "fetch" })}>Fetch</Button>}
-          {canPlan && current && <Button size="sm" variant="ghost" disabled={actions.busy}
-            expanded={form?.target.type === "pull"}
-            onClick={() => form?.target.type === "pull" ? closeForm() : openForm({ type: "pull" })}>Pull</Button>}
-          {canPlan && current && <Button size="sm" variant="ghost" disabled={actions.busy}
-            expanded={form?.target.type === "publish"}
-            onClick={() => form?.target.type === "publish" ? closeForm() : openForm({ type: "publish" })}>Push</Button>}
-        <Button size="sm" variant="ghost" title="Refresh Git" className={loading ? "kdg-refreshing" : undefined}
-          disabled={!interactive || loading} onClick={session.refresh}>
-          <RefreshIcon />
-        </Button></div>}
+          <div className="kdg-sync-row">
+            {canPlan && snapshot && <SyncToolbar key={JSON.stringify([checkoutKey, snapshot.head])}
+              git={git} snapshot={snapshot} session={session} state={state} busy={actions.busy}
+              review={target => { enterBody(); integration.open(target); }} />}
+            <Button size="sm" variant="ghost" title="Refresh Git" className={loading ? "kdg-refreshing" : undefined}
+              disabled={!interactive || loading} onClick={session.refresh}>
+              <RefreshIcon />
+            </Button>
+          </div>
+        </div>}
       </header>
       </Hold>
       {accessOpen && <ReviewAccess git={git} scope={access.scope} changes={assignmentChanges}
@@ -618,7 +609,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
           preview.close();
           graph.workingTree();
         }} />}
-      {state.applying && <p className="kdg-note" role="status">Applying Git operation…</p>}
+      {state.applying && !state.cancellingSync && <p className="kdg-note" role="status">Applying Git operation…</p>}
       <div className="kdg-workspace">
         <Hold paused={switching}>
         {visible && <Navigation workspace={workspace} teamId={teamId} scope={snapshot?.scope} referenceGroups={graph.referenceGroups()}
@@ -652,29 +643,6 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
           {(target, leaving) => target.type === "recovery"
             ? scope?.pendingPushes?.length ? <PushRecovery git={git} snapshot={snapshot} session={session}
                 reminders={scope.pendingPushes} busy={actions.busy} leaving={leaving} close={closeForm} /> : null
-            : target.type === "publish"
-            ? snapshot.head.kind === "branch" && typeof snapshot.head.branch === "string"
-              ? <BranchPushForm key={JSON.stringify([snapshot.head.branch, snapshot.head.oid])}
-                  branch={snapshot.head.branch} oid={snapshot.head.oid} git={git} session={session} snapshot={snapshot}
-                  revision={state.settingsRevision ?? 0}
-                  busy={actions.busy} leaving={leaving} close={closeForm} track={(suggested, upstream) => {
-                    if (snapshot.head.kind === "branch" && typeof snapshot.head.branch === "string") {
-                      openForm({ type: "tracking", action: { kind: "setUpstream", branch: snapshot.head.branch, upstream, suggested } });
-                    }
-                  }} /> : null
-            : target.type === "pull"
-            ? snapshot.head.kind === "branch" && typeof snapshot.head.branch === "string"
-              ? <PullForm key={JSON.stringify([snapshot.head.branch, snapshot.head.oid, upstream])}
-                  branch={snapshot.head.branch} upstream={typeof upstream === "string" ? upstream : null}
-                  session={session} git={git} snapshot={snapshot} busy={actions.busy} leaving={leaving} close={closeForm}
-                  track={() => {
-                    if (snapshot.head.kind === "branch" && typeof snapshot.head.branch === "string") {
-                      openForm({ type: "tracking", action: { kind: "setUpstream", branch: snapshot.head.branch,
-                        upstream: typeof upstream === "string" ? upstream : null } });
-                    }
-                  }} review={target => { enterBody(); integration.open(target); }} /> : null
-            : target.type === "fetch"
-            ? <FetchForm session={session} git={git} snapshot={snapshot} busy={actions.busy} leaving={leaving} close={closeForm} />
             : target.type === "worktree"
             ? <WorktreeForm git={git} trees={trees} snapshot={snapshot} target={target.action} busy={actions.busy}
                 leaving={leaving} revision={navigationRevision} close={closeForm} start={startPlan} />

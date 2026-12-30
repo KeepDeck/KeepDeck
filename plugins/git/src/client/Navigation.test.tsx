@@ -1176,6 +1176,101 @@ function fetchButton(label: string) {
   return present([...host.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === label), label);
 }
 
+function syncButton(label: string) {
+  return present([...host.querySelectorAll<HTMLButtonElement>(".kdg-sync button")]
+    .find(button => button.getAttribute("aria-label") === label), label);
+}
+
+async function openReview(kind: "Fetch" | "Pull" | "Push") {
+  await act(async () => syncButton(kind + " options").click());
+  await act(async () => fetchButton(kind === "Push" ? "Review outgoing commits" : "Review " + kind.toLowerCase()).click());
+}
+
+it("keeps the Pull choice local until the next primary click and restores focus on Escape", async () => {
+  const { git, planContact, inspectContact } = await client();
+  const option = { remote: "origin", address: "https://example.test/a", access: "anonymous", reference: "refs/heads/topic",
+    primary: true, reason: null } as const;
+  vi.mocked(git.syncOptions).mockImplementation(async (scope, version, settings) => ({
+    ok: true, value: { scope, version, fetch: [], push: [], fetchAll: null, pull: [{ ...option, intentId: settings.pull }] },
+  }));
+  await act(async () => present(host.querySelector<HTMLButtonElement>('[title="Refresh Git"]'), "refresh").click());
+  const arrow = syncButton("Pull options");
+  await act(async () => arrow.click());
+  const menu = present(host.querySelector('.kdg-sync-panel[role="dialog"]'), "pull menu");
+  expect(menu.textContent).toContain("origin/topic");
+  expect(menu.textContent).not.toContain("https://example.test/a");
+  act(() => syncButton("Connection").click());
+  expect(menu.textContent).toContain("https://example.test/a");
+  expect(host.querySelector(".kdg-form-sheet")).toBeNull();
+  await act(async () => fetchButton("Rebase").click());
+  expect(syncButton("Pull").textContent).toContain("Rebase");
+  expect(git.startSync).not.toHaveBeenCalled();
+  expect(planContact).not.toHaveBeenCalled();
+  expect(inspectContact).not.toHaveBeenCalled();
+  key(menu, "Escape");
+  expect(document.activeElement).toBe(arrow);
+  expect(menu.isConnected).toBe(false);
+  const main = syncButton("Pull");
+  expect(main.dataset.gitSyncAccess).toBe("anonymous");
+  expect(main.dataset.gitSyncKind).toBe("pull");
+  expect(main.dataset.gitSync).toBe("rebase");
+  const click = new MouseEvent("click", { bubbles: true });
+  await act(async () => { main.dispatchEvent(click); main.click(); });
+  expect(git.startSync).toHaveBeenCalledExactlyOnceWith("scope", "status", "rebase", click);
+});
+
+it("shows each fetch address once before remembering access and submits only the complete all-remotes grant", async () => {
+  const { git } = await client();
+  const source = { remote: "origin", address: "https://example.test/a", access: "anonymous", reference: null,
+    reason: "chooseRemote", primary: false, intentId: "read" } as const;
+  const backup = { ...source, remote: "backup", address: "https://example.test/b", intentId: "backup" };
+  vi.mocked(git.syncOptions).mockImplementation(async (scope, version, settings) => {
+    const saved = settings.access[0]?.access === "systemCredentials";
+    return { ok: true, value: { scope, version, pull: [], push: [], fetchAll: saved ? "all" : null, fetch: [
+      { ...source, reason: saved ? "chooseAccess" : "chooseRemote" },
+      { ...source, access: "systemCredentials", intentId: "credentials", primary: saved, reason: saved ? null : "chooseAccess" },
+      backup,
+    ] } };
+  });
+  await act(async () => present(host.querySelector<HTMLButtonElement>('[title="Refresh Git"]'), "refresh").click());
+  act(() => syncButton("Fetch").click());
+  const menu = present(host.querySelector(".kdg-sync-panel"), "fetch");
+  expect(menu.textContent?.split(source.address)).toHaveLength(2);
+  expect(menu.textContent).toContain(backup.address);
+  await act(async () => syncButton("Remember origin · System credentials · " + source.address).click());
+  expect(git.startSync).not.toHaveBeenCalled();
+  expect(syncButton("Fetch").dataset.gitSync).toBe("credentials");
+  const all = fetchButton("Fetch all remotes");
+  expect(all.dataset.gitSyncAccess).toBeUndefined();
+  expect(all.dataset.gitSyncKind).toBe("fetchAll");
+  await act(async () => all.click());
+  expect(git.startSync).toHaveBeenCalledExactlyOnceWith("scope", "status", "all", expect.any(MouseEvent));
+});
+
+it("requires explicit publication and closes the options on repeat or outside press", async () => {
+  const { git } = await client();
+  const option = { remote: "fork", address: "git@example.test:project", access: "sshAgent", reference: "refs/heads/new",
+    primary: false, reason: "publish", intentId: "publish" } as const;
+  vi.mocked(git.syncOptions).mockResolvedValue({ ok: true,
+    value: { scope: "scope", version: "status", fetch: [], pull: [], fetchAll: null, push: [option] } });
+  await act(async () => present(host.querySelector<HTMLButtonElement>('[title="Refresh Git"]'), "refresh").click());
+  const main = syncButton("Push");
+  expect(main.dataset.gitSync).toBeUndefined();
+  act(() => main.click());
+  expect(host.querySelector(".kdg-sync-panel")?.textContent).toContain("publish a new branch");
+  act(() => main.click());
+  expect(host.querySelector(".kdg-sync-panel")).toBeNull();
+  act(() => syncButton("Push options").click());
+  act(() => { host.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); });
+  expect(host.querySelector(".kdg-sync-panel")).toBeNull();
+  act(() => main.click());
+  expect(git.startSync).not.toHaveBeenCalled();
+  const publish = present(host.querySelector<HTMLButtonElement>('.kdg-sync-panel [data-git-sync="publish"]'), "publish");
+  expect(publish.dataset.gitSyncAccess).toBe("sshAgent");
+  await act(async () => publish.click());
+  expect(git.startSync).toHaveBeenCalledExactlyOnceWith("scope", "status", "publish", expect.any(MouseEvent));
+});
+
 async function pull(relation: "fastForward" | "diverged", changes: boolean, missing = false) {
   const upstream = "refs/remotes/team/fork/main";
   const tip = "d".repeat(40);
@@ -1189,7 +1284,7 @@ async function pull(relation: "fastForward" | "diverged", changes: boolean, miss
       published: kind === "rebase", commits: [{ oid: tip, subject: kind === "rebase" ? "Local commit" : "Incoming commit" }],
     },
   }));
-  await act(async () => fetchButton("Pull").click());
+  await openReview("Pull");
   expect(planContact).toHaveBeenLastCalledWith("scope", "status", "team/fork", "fetch", "anonymous",
     { pull: { reference: "refs/heads/main" } });
   expect(inspectContact).not.toHaveBeenCalled();
@@ -1270,7 +1365,7 @@ it("shows refresh activity only while the working tree is being read, including 
 
 it("refreshes the push transport in place before inspecting a changed origin", async () => {
   const { remotes, planContact, cancelContact, inspectContact } = await client([], [origin]);
-  await act(async () => fetchButton("Push").click());
+  await openReview("Push");
   expect(planContact.mock.calls[planContact.mock.calls.length - 1]?.[4]).toBe("sshAgent");
   const address = "https://new.test/project";
   remotes.mockResolvedValue({ ok: true, value: [{ ...origin, push: address }] });
@@ -1298,7 +1393,7 @@ async function choosePushDestination(name: string) {
 it("drops a typed branch when the selected push destination disappears on refresh", async () => {
   const backup = { name: "backup", url: "https://backup.test/project", push: null };
   const { remotes, planContact, inspectContact, startPlan } = await client([], [origin, backup]);
-  await act(async () => fetchButton("Push").click());
+  await openReview("Push");
   await choosePushDestination("backup");
   const field = () => present(host.querySelector<HTMLInputElement>(".kdg-contact-form input"), "remote branch");
   const set = present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set, "input setter");
@@ -1329,7 +1424,7 @@ it("requires new credentials and a new comparison on returning to a push destina
   const { planContact, inspectContact, startPlan } = await client([], [
     { ...origin, push: null }, { name: "backup", url: "https://backup.test/project", push: null },
   ]);
-  await act(async () => fetchButton("Push").click());
+  await openReview("Push");
   await act(async () => contactButton("System credentials").click());
   const before = "a".repeat(40);
   const after = "c".repeat(40);
@@ -1360,7 +1455,7 @@ it("reviews outgoing commits and offers tracking only after a successful branch 
   const { planContact, inspectContact, startPlan, planRemote } = await client([
     ref("refs/heads/topic"), ref("refs/remotes/origin/topic"),
   ], [origin]);
-  await act(async () => fetchButton("Push").click());
+  await openReview("Push");
   const oid = "c".repeat(40);
   const reference = "refs/heads/topic";
   expect(planContact).toHaveBeenLastCalledWith("scope", "status", "origin", "push", "sshAgent",
@@ -1388,7 +1483,7 @@ it("reviews outgoing commits and offers tracking only after a successful branch 
 
 it("distinguishes Git counts from the preview window and prevents force with unreviewed losses", async () => {
   const { inspectContact, startPlan } = await client([], [origin]);
-  await act(async () => fetchButton("Push").click());
+  await openReview("Push");
   const commits = (side: string) => Array.from({ length: 256 }, (_, i) => ({
     oid: i === 255 ? side.repeat(40) : side + (i + 1).toString(16).padStart(39, "0"), subject: "commit",
   }));
@@ -1411,7 +1506,7 @@ it("distinguishes Git counts from the preview window and prevents force with unr
 
 it.each([true, false])("requires a fresh inspection and matching lease to force push (changed tip %s)", async changed => {
   const { planContact, inspectContact, startPlan } = await client([], [origin]);
-  await act(async () => fetchButton("Push").click());
+  await openReview("Push");
   const before = "a".repeat(40);
   const after = "c".repeat(40);
   const reference = "refs/heads/topic";
@@ -1505,7 +1600,7 @@ it.each(["publishTag", "deleteTag"] as const)("reviews %s against the push URL a
 
 async function reviewAllRemotes() {
   const { git, planContact, inspectContact, startPlan } = await client([], [origin, { ...origin, name: "backup" }]);
-  await act(async () => fetchButton("Fetch").click());
+  await openReview("Fetch");
   const choose = present(host.querySelector<HTMLButtonElement>('[aria-label="Fetch remotes"] [aria-haspopup="listbox"]'), "remote");
   await act(async () => choose.click());
   const all = present([...document.querySelectorAll<HTMLElement>('[role="option"]')]
@@ -1560,7 +1655,7 @@ it("reviews pruning before updating, refreshes the graph and keeps a separate re
 
 it("cancels the approved download without changing any tracking ref", async () => {
   const { inspectContact, startPlan, cancelContact } = await client([], [origin]);
-  await act(async () => fetchButton("Fetch").click());
+  await openReview("Fetch");
   await act(async () => fetchButton("Review destination").click());
   inspectContact.mockResolvedValueOnce({ ok: true, value: {
     scope: "scope", version: "status", token: "update", name: "origin", heads: 1, prune: false,
