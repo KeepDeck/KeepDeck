@@ -127,7 +127,7 @@ Click the **name** of an action to run it. Click its **arrow** to change options
 | --- | --- |
 | **Fetch** | Downloads commits and updates your local view of the remote branches, such as `origin/topic`. Your current branch, staged changes and files stay where they are. |
 | **Pull** | Fetches from the current branch’s upstream and brings those commits into your branch and files. You can click **Pull** directly, even if you just ran **Fetch**. |
-| **Push** | Sends commits on the current branch to its matching branch on the server. Uncommitted edits stay local. **Fetch** refreshes the ↑ and ↓ counts after a push. |
+| **Push** | Sends commits on the current branch to its matching branch on the server. Uncommitted edits stay local. Fetch from the upstream remote to refresh the ↑ and ↓ counts. |
 
 ### Choose how to pull
 
@@ -143,7 +143,9 @@ If **Activity** says the fetch succeeded but integration stopped, the downloaded
 
 If KeepDeck needs a choice, the button opens its menu. Use **Set upstream** under **Pull** to connect a local branch to a remote branch. Check the destination before **Publish branch**, which can create a branch on the server. If the branch name or push address differs, choose the destination explicitly.
 
-Open **Connection…** to see the address and available access methods. HTTPS starts with **Anonymous**. **System credentials** can send your saved credentials to the displayed address. SSH uses your agent and requires a trusted host key. Use the action beside a method once, or choose **Remember access** and then click the main button. KeepDeck remembers your choice separately for downloading and pushing. It saves no passwords or keys.
+Open **Connection…** to see addresses and access methods. HTTPS starts with **Anonymous**. **System credentials** can send your saved credentials to the displayed address. SSH uses your agent and requires a trusted host key. **Remember access** saves the method for this address and direction. KeepDeck saves no passwords or keys.
+
+**Remember access** leaves the Push destination unchanged. For example, if the button targets `origin/topic`, remembering credentials for `fork` still leaves the button pointing to `origin/topic`. To send to `fork`, click the action in the `fork` row. Hover over the main **Push** button to verify its destination before using it.
 
 Use **Remember source and access** under **Fetch** to choose a default remote. **Pull** still follows the current branch’s upstream. With multiple configured sources, **Fetch all remotes** runs through the listed servers in order. If one fails, earlier updates stay applied.
 
