@@ -29,3 +29,31 @@ it("limits dragging to the adjacent visible columns at either end of the range",
     expect(sizes).toMatchObject({ date: table.sizes.date, graph: table.sizes.graph, sha: table.sizes.sha });
   }
 });
+
+it("transfers only the edited pair's preferred widths when the dock compresses them", () => {
+  const saved = { graph: 448, refs: 146, author: 266, date: 202, sha: 98 };
+  const narrow = graphLayout(720, saved);
+  const pair = columnPair(narrow, narrow.keys.indexOf("author"));
+  if (!pair) throw new Error("Missing author separator");
+  expect(pair.preferences(0)).toBeUndefined();
+  const next = readGraphWidths(pair.preferences(16));
+  const released = graphLayout(720, next).sizes;
+  expect(released).toEqual({ ...narrow.sizes, author: narrow.sizes.author + 16, date: narrow.sizes.date - 16 });
+  expect(pair.resize(16)).toEqual(released);
+  // The dock fitted half the preferred excess above each minimum.
+  expect(graphLayout(1450, next).sizes).toMatchObject({ ...saved, author: 298, date: 170 });
+});
+
+it("resizes only the message neighbour and leaves responsive defaults unset", () => {
+  const saved = { graph: 448, refs: 146, author: 266, date: 202, sha: 98 };
+  const narrow = graphLayout(720, saved);
+  const pair = columnPair(narrow, narrow.keys.indexOf("message"));
+  if (!pair) throw new Error("Missing message separator");
+  const next = readGraphWidths(pair.preferences(16));
+  expect(next).toEqual({ ...saved, author: 226 });
+  expect(graphLayout(720, next).sizes.author).toBe(narrow.sizes.author - 16);
+  expect(graphLayout(1450, next).sizes).toMatchObject(next);
+
+  const dock = graphLayout(640, { refs: 150 });
+  expect(columnPair(dock, 0)?.preferences(8)).toEqual({ refs: 150, graph: 78 });
+});

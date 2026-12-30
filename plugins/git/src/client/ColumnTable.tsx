@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
-import { columnLabels, columnPair, graphLayout, type GraphWidths } from "./graphColumns";
+import { columnLabels, columnPair, graphLayout } from "./graphColumns";
 import type { GraphModel } from "./graphModel";
 import { useResizeDrag } from "./useResizeDrag";
 import "./graph.css";
@@ -26,13 +26,8 @@ export function ColumnTable({ graph, children }: { graph: GraphModel; children: 
   const style: CSSProperties & { "--kdg-columns": string } = { "--kdg-columns": template };
 
   function save(pair: Pair, dx: number) {
-    const resized = pair.resize(dx);
-    if (resized[pair.left] === pair.width) return;
-    const next: GraphWidths = { ...widths };
-    for (const key of layout.keys) {
-      if (key !== "message") next[key] = resized[key];
-    }
-    graph.saveWidths(next);
+    const next = pair.preferences(dx);
+    if (next) graph.saveWidths(next);
   }
 
   return (

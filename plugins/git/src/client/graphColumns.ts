@@ -1,6 +1,7 @@
 const columns = ["graph", "refs", "message", "author", "date", "sha"] as const;
 type GraphColumn = Exclude<typeof columns[number], "message">;
 export type GraphWidths = Partial<Record<GraphColumn, number>>;
+const maxWidth = 4096;
 
 export function readGraphWidths(value: unknown): GraphWidths {
   const widths: GraphWidths = {};
@@ -8,7 +9,7 @@ export function readGraphWidths(value: unknown): GraphWidths {
   for (const column of columns) {
     if (column === "message") continue;
     const width: unknown = Object.getOwnPropertyDescriptor(value, column)?.value;
-    if (typeof width === "number" && Number.isInteger(width) && width > 0 && width <= 4096) widths[column] = width;
+    if (typeof width === "number" && Number.isInteger(width) && width > 0 && width <= maxWidth) widths[column] = width;
   }
   return widths;
 }
@@ -23,7 +24,7 @@ const minimum = { graph: 48, refs: 70, message: 94, author: 66, date: 72, sha: 5
 // when a narrow dock can't fit their saved sizes, without rewriting them.
 export function graphLayout(width: number, saved: GraphWidths = {}) {
   const keys = columns.filter(key => width >= visibleAt[key]);
-  const sizes = {
+  const preferred = {
     graph: width >= 440 ? 70 : 52, refs: 148, message: 0,
     author: Math.min(196, Math.round(width * 0.16)), date: 178, sha: 82,
   };
@@ -32,10 +33,12 @@ export function graphLayout(width: number, saved: GraphWidths = {}) {
   for (const key of keys) {
     required += minimum[key];
     if (key === "message") continue;
-    sizes[key] = Math.max(minimum[key], saved[key] ?? sizes[key]);
-    extra += sizes[key] - minimum[key];
+    preferred[key] = Math.max(minimum[key], saved[key] ?? preferred[key]);
+    extra += preferred[key] - minimum[key];
   }
-  const scale = extra ? Math.max(0, Math.min(1, (width - required) / extra)) : 1;
+  const available = Math.max(0, width - required);
+  const scale = extra ? Math.min(1, available / extra) : 1;
+  const sizes = { ...preferred };
   let remaining = width;
   for (const key of keys) {
     if (key === "message") continue;
@@ -43,11 +46,11 @@ export function graphLayout(width: number, saved: GraphWidths = {}) {
     remaining -= sizes[key];
   }
   sizes.message = Math.max(0, remaining);
-  return { keys, sizes };
+  return { keys, sizes, width, saved, preferred, available, extra, scale };
 }
 
 export function columnPair(layout: ReturnType<typeof graphLayout>, index: number) {
-  const { keys, sizes } = layout;
+  const { keys, sizes, preferred, saved, scale } = layout;
   const left = keys[index];
   const right = keys[index + 1];
   if (!right) return;
@@ -55,11 +58,37 @@ export function columnPair(layout: ReturnType<typeof graphLayout>, index: number
   const min = minimum[left];
   const max = total - minimum[right];
   if (max <= min) return;
+
+  function preferences(delta: number): GraphWidths | undefined {
+    const width = Math.min(max, Math.max(min, sizes[left] + Math.round(delta)));
+    if (width === sizes[left]) return;
+    if (left !== "message" && right !== "message") {
+      // Transfer the drag in preferred pixels. Keeping the sum unchanged
+      // preserves the scale of every other visible column.
+      const sum = preferred[left] + preferred[right];
+      const moved = preferred[left] + Math.round((width - sizes[left]) / scale);
+      const next = Math.max(min, sum - maxWidth, Math.min(moved, maxWidth, sum - minimum[right]));
+      if (next === preferred[left]) return;
+      return { ...saved, [left]: next, [right]: sum - next };
+    }
+
+    // Message absorbs the remainder, so changing its neighbour changes
+    // the scale too. Invert visible = available * extra / (others + extra).
+    const key = left === "message" ? right : left;
+    const wanted = (left === "message" ? total - width : width) - minimum[key];
+    const others = layout.extra - (preferred[key] - minimum[key]);
+    const remaining = layout.available - wanted;
+    if (remaining <= 0 && others > 0) return;
+    const extra = others <= remaining ? wanted : Math.ceil(wanted * others / remaining);
+    const next = Math.min(maxWidth, minimum[key] + extra);
+    if (next !== preferred[key]) return { ...saved, [key]: next };
+  }
+
   return {
-    left, right, min, max, width: sizes[left],
+    left, right, min, max, preferences,
     resize(delta: number) {
-      const width = Math.min(max, Math.max(min, sizes[left] + Math.round(delta)));
-      return { ...sizes, [left]: width, [right]: total - width };
+      const next = preferences(delta);
+      return next ? graphLayout(layout.width, next).sizes : sizes;
     },
   };
 }
