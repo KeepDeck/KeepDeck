@@ -23,6 +23,12 @@ interface FixedListProps<T> {
   onScrollTop?(top: number): void;
 }
 
+function rowWindow(top: number, height: number, spare: number, rowHeight: number) {
+  const first = Math.max(0, Math.floor(top / rowHeight));
+  const last = height ? Math.ceil((top + height) / rowHeight) + spare : 0;
+  return { first, last, from: Math.max(0, first - spare), height };
+}
+
 // For pages of equal-height rows. Keep revision stable across appends.
 // Row offsets and keyboard destinations are arithmetic, so adding a page
 // never measures, scans or rekeys the already loaded prefix.
@@ -33,16 +39,20 @@ export function FixedList<T>({
   const box = useRef<HTMLDivElement>(null);
   const start = useRef(initialTop);
   const run = useRef<ScrollRun | null>(null);
-  const [{ first, last, from }, setRange] = useState({ first: 0, last: 0, from: 0 });
+  const dataset = useRef(revision);
+  const [range, setRange] = useState({ revision, first: 0, last: 0, from: 0, height: 0 });
+  // Render the replacement at its own position on the very first commit.
+  // Otherwise a large prepend unmounts the focused row before scrollTop moves.
+  const { first, last, from } = range.revision === revision ? range
+    : rowWindow(initialTop, range.height, SPARE_ROWS, rowHeight);
   const pending = useRef<number | null>(null);
   useFocusHandoff(box);
 
   const measure = useCallback((top: number, height: number, spare: number) => {
-    const next = Math.max(0, Math.floor(top / rowHeight));
-    const end = height ? Math.ceil((top + height) / rowHeight) + spare : 0;
-    const begin = Math.max(0, next - spare);
-    setRange(before => next === before.first && end === before.last && begin === before.from
-      ? before : { first: next, last: end, from: begin });
+    const next = rowWindow(top, height, spare, rowHeight);
+    const current = dataset.current;
+    setRange(before => current === before.revision && next.first === before.first && next.last === before.last
+      && next.from === before.from && height === before.height ? before : { ...next, revision: current });
   }, [rowHeight]);
 
   useLayoutEffect(() => {
@@ -69,7 +79,6 @@ export function FixedList<T>({
   const selected = revealIndex !== undefined && revealIndex >= 0 && revealIndex < items.length
     ? revealIndex : undefined;
   const previous = useRef<number | undefined>(undefined);
-  const dataset = useRef(revision);
   useLayoutEffect(() => {
     const list = box.current;
     if (!list || dataset.current === revision) return;
@@ -78,7 +87,7 @@ export function FixedList<T>({
     previous.current = undefined;
     start.current = initialTop;
     list.scrollTop = initialTop;
-    run.current = movedItselfTo(null, list.scrollTop);
+    run.current = null;
     measure(list.scrollTop, list.clientHeight, SPARE_ROWS);
   }, [revision, initialTop, measure]);
   useLayoutEffect(() => {

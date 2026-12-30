@@ -22,13 +22,14 @@ it("repositions a replacement before paint without recycling a keyed, focused ro
     const list = present(host.querySelector<HTMLElement>(".revisions"), "list");
     const focus = present(list.querySelector<HTMLElement>('[data-index="50"] button'), "first row");
     focus.focus();
-    show(2, 1043);
-    expect(list.scrollTop).toBe(1043);
+    // The new index is outside the previous render window.
+    show(32, 1643);
+    expect(list.scrollTop).toBe(1643);
     expect(document.activeElement).toBe(focus);
-    expect(inner.current?.querySelector('[data-index="52"] button')).toBe(focus);
-    show(2, 0, 300);
-    expect(list.scrollTop).toBe(1043);
-    show(3, 0);
+    expect(inner.current?.querySelector('[data-index="82"] button')).toBe(focus);
+    show(32, 0, 300);
+    expect(list.scrollTop).toBe(1643);
+    show(33, 0);
     expect(list.scrollTop).toBe(0);
     expect(inner.current?.querySelector('[data-index="0"]')).not.toBeNull();
   } finally {
