@@ -71,6 +71,8 @@ export function createGraphWalk(draw: boolean, position?: GraphPosition) {
   let goal = 0;
   let until = 0;
   let next: string | undefined;
+  // Rewinding can reopen a cursor even after the total was confirmed.
+  let complete = false;
   if (position) seek(Math.floor(position.top / commitHeight), true);
 
   // Continuations are single-use and forward-only. Replaying the same
@@ -124,7 +126,10 @@ export function createGraphWalk(draw: boolean, position?: GraphPosition) {
     next = page.next ?? undefined;
     // A replay must make progress toward the previously observed extent.
     if (end < length && (!next || !rows.length)) return "stale";
-    if (end >= length) length = end;
+    if (end >= length) {
+      length = end;
+      complete = !next;
+    }
     if (goal < (chunks[0]?.start ?? 0)) {
       rewind();
       return null;
@@ -141,7 +146,7 @@ export function createGraphWalk(draw: boolean, position?: GraphPosition) {
   return {
     seek, append,
     next: () => next,
-    more: () => !!next,
+    more: () => !complete && !!next,
     advance() {
       if (!next) return false;
       goal = length;
