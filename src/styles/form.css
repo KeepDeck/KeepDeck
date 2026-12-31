@@ -274,7 +274,8 @@
   color: var(--kd-text-3);
 }
 
-/* What a level does, in the CLI's own words: under its name in the list. */
+/* What a model or a level is for, in the CLI's own words: under its name in
+   the list. */
 .form__model-description {
   display: block;
   font-size: var(--kd-font-small);
