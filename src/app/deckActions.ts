@@ -22,6 +22,7 @@ import type { JournalRecords } from "../domain/journal";
 import { nextAutoTitle } from "../presentation/paneAutoTitle";
 import type { DeckStore } from "./deckStore";
 import { mintWorkspaceId } from "./ids";
+import { paneAddress } from "./paneAddress";
 
 /**
  * Every transition the app can ask of the deck, bound to one store — but
@@ -71,6 +72,11 @@ export type FrameKeyAction = keyof Pick<
 const nowIso = () => new Date().toISOString();
 
 const byStore = new WeakMap<DeckStore, DeckActions>();
+
+// A spinner can send many frames against the same deck. Use its shared
+// pane index after a no-op, so one real title change never builds an index
+// for the workspaces it is about to replace.
+const decksWithUnchangedTitle = new WeakSet<Workspace[]>();
 
 export function createDeckActions(store: DeckStore): DeckActions {
   const existing = byStore.get(store);
@@ -169,10 +175,15 @@ function buildDeckActions(store: DeckStore) {
       dispatch({ type: "renamePane", wsId, paneId, name }),
     setPaneAutoTitle: (wsId: string, paneId: string, title: string) => {
       const state = store.getSnapshot();
-      const pane = findPane(state.workspaces, wsId, paneId);
+      const { workspaces } = state;
+      const at = decksWithUnchangedTitle.has(workspaces) ? paneAddress(workspaces, paneId) : undefined;
+      const pane = at?.ws.id === wsId ? at.pane : findPane(workspaces, wsId, paneId);
       if (!pane) return state;
       const next = nextAutoTitle(pane, title, store.titleAgents());
-      if (next === pane.autoTitle) return state;
+      if (next === pane.autoTitle) {
+        if (!at) decksWithUnchangedTitle.add(workspaces);
+        return state;
+      }
       return dispatch({ type: "setPaneAutoTitle", wsId, paneId, title: next ?? "" });
     },
     /** Settle a team's roster — name and every member's role — as one
