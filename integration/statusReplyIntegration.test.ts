@@ -100,9 +100,9 @@ async function setup(dialect = dialects[0], prompt = true) {
     { subscribe(fn) { tell = fn; return () => { tell = () => {}; }; } });
   disposers.push(() => { channel.dispose(); manager.dispose(); });
   await Promise.resolve();
-  const emit = (name: string, at: number, ask = false, extra: Record<string, unknown> = {}) => {
+  const emit = (name: string, at: number, ask = false, extra: Record<string, unknown> = {}, terminalId = 9) => {
     now = at;
-    present(ipc.handler, "the registered hook handler")({ paneId: "pane", payload: {
+    present(ipc.handler, "the registered hook handler")({ paneId: "pane", terminalId, payload: {
       agent: dialect.agent, ...(ask ? { reply: "correlation" } : {}),
       event: { hook_event_name: name, session_id: "s1", notification_type: "permission_prompt", ...extra },
     } });
@@ -121,8 +121,10 @@ async function setup(dialect = dialects[0], prompt = true) {
   tracker.subscribe(() => states.push(activity()?.state ?? "absent"));
   const send = () => manager.send({ roleId: null, team: [], from:{ paneId: "lead", workspaceId: "ws", label: "Lead", role: "lead", team: { id: "team-1" } },
     toPaneId: "pane", kind: "task", body: "Check the parser" });
+  const bind = (id: string) => deck.dispatch({ type: "setPaneSession", wsId: "ws-1", paneId: "pane",
+    session: { id, boundAt: "2026-01-01T00:00:00Z" }, at: "2026-01-01T00:00:00Z" });
   const rebind = () => { tracker.sessionChanged("pane"); began("pane"); };
-  return { tracker, activity, manager, reply, emit, program, press, rebind, states, send, resolve, reject,
+  return { tracker, activity, manager, reply, emit, program, press, bind, rebind, states, send, resolve, reject,
     released, channel, die: () => { live = false; } };
 }
 
@@ -140,10 +142,10 @@ describe("terminal reports → agent plugin", () => {
     h.program("working", 104, { app: "build", id: "tests", progress: 10 });
     expect(h.activity()).toEqual({ state: "working", since: 104 });
     expect(normalize).toHaveBeenCalledWith(
-      { app: "build", state: "working", id: "tests", progress: 10, reason: null }, 104, undefined,
+      { app: "build", state: "working", id: "tests", progress: 10, reason: null }, 104, undefined, "initial",
     );
     h.program("clear", 105, { app: null });
-    expect(normalize).toHaveBeenLastCalledWith(expect.objectContaining({ state: "clear" }), 105, undefined);
+    expect(normalize).toHaveBeenLastCalledWith(expect.objectContaining({ state: "clear" }), 105, undefined, "initial");
     normalize.mockClear();
     h.die();
     h.program("done", 106, { app: "build" });
@@ -156,6 +158,95 @@ describe("terminal reports → agent plugin", () => {
 describe("Claude Code terminal lifecycle", () => {
   const claude = { agent: "claude", status: CLAUDE, version: "2.1.347" };
   const root = { app: "claude-code" };
+
+  it.each(["blocked", "clear", "idle"])("returns to the prompt after trust when the root last said %s", async (last) => {
+    const h = await setup(claude, false);
+    h.program("blocked", 110, { ...root, reason: "permission" });
+    h.press(115);
+    if (last !== "blocked") h.program(last, 120, root);
+    h.press(125);
+    expect(h.activity()?.state).toBe(last === "idle" ? "ready" : "waiting");
+    h.send();
+    h.manager.announce("pane", "team", "You are impl-1");
+    if (last === "clear") h.bind("s1");
+    h.emit("SessionStart", 130, true, { source: "startup" });
+    if (last !== "clear") h.bind("s1");
+    h.resolve(true);
+    await flush();
+    expect(h.activity()).toEqual({ state: "ready", since: last === "idle" ? 120 : 130 });
+    expect(h.states).toEqual(["waiting", "ready"]);
+    expect(h.reply.mock.calls[0]?.[2]).toContain("You are impl-1");
+    expect(h.manager.waiting("pane")).toBe(1);
+    h.rebind();
+    expect(h.activity()?.state).toBe("ready");
+  });
+
+  it("waits for the terminal to settle a launch dialog on resume", async () => {
+    const h = await setup(claude, false);
+    h.program("blocked", 110, { ...root, reason: "permission" });
+    h.emit("SessionStart", 120, true, { source: "resume" });
+    h.emit("SessionStart", 125, false, { source: "startup" });
+    expect(h.activity()?.state).toBe("waiting");
+    h.program("idle", 130, root);
+    h.resolve(true);
+    await flush();
+    expect(h.states).toEqual(["waiting", "ready"]);
+  });
+
+  it.each(["working", "idle"])("keeps an ordinary permission after the root already reported %s", async (phase) => {
+    const h = await setup(claude, false);
+    h.program(phase, 100, root);
+    h.program("blocked", 110, { ...root, reason: "permission" });
+    h.emit("SessionStart", 130, false, { source: "startup" });
+    expect(h.activity()).toEqual({ state: "waiting", since: 110, reason: "permission" });
+  });
+
+  it.each(["UserPromptSubmit", "PostToolBatch"])("keeps a wait after %s, even during its mail reply", async (event) => {
+    const h = await setup(claude, false);
+    h.program("blocked", 110, { ...root, reason: "permission" });
+    h.emit(event, 120, true);
+    h.emit("SessionStart", 130, false, { source: "startup" });
+    h.resolve(true);
+    await flush();
+    expect(h.activity()).toEqual({ state: "waiting", since: 110, reason: "permission" });
+  });
+
+  it("leaves a hook's permission in place across an ordinary startup and a repeated terminal report", async () => {
+    const h = await setup(claude, false);
+    h.emit("Notification", 110);
+    h.emit("SessionStart", 120, false, { source: "startup" });
+    h.program("blocked", 125, { ...root, reason: "permission" });
+    h.emit("SessionStart", 130, false, { source: "startup" });
+    expect(h.activity()).toEqual({ state: "waiting", since: 110, reason: "permission" });
+  });
+
+  it("requires the same terminal and the conversation bound while the startup hook awaits its reply", async () => {
+    const h = await setup(claude, false);
+    h.program("blocked", 110, { ...root, reason: "permission" });
+    h.emit("SessionStart", 120, false, { source: "startup" }, 8);
+    expect(h.activity()?.state).toBe("waiting");
+    h.emit("SessionStart", 130, true, { source: "startup" });
+    h.bind("other");
+    h.resolve(true);
+    await flush();
+    expect(h.activity()?.state).toBe("waiting");
+    h.emit("SessionStart", 140, false, { source: "startup", session_id: "other" });
+    expect(h.activity()).toEqual({ state: "ready", since: 140 });
+  });
+
+  it("keeps a second identical terminal dialog reported while startup awaits its reply", async () => {
+    const h = await setup(claude, false);
+    h.program("blocked", 110, { ...root, reason: "permission" });
+    h.emit("SessionStart", 120, true, { source: "startup" });
+    h.program("blocked", 120, { ...root, reason: "permission" });
+    h.resolve(true);
+    await flush();
+    h.press(125);
+    expect(h.activity()).toEqual({ state: "waiting", since: 110, reason: "permission" });
+    h.rebind();
+    h.emit("SessionStart", 140, false, { source: "startup" });
+    expect(h.activity()?.state).toBe("waiting");
+  });
 
   it("reports a bare session, including dialogs, Esc and errors, without invoking hook replies", async () => {
     const h = await setup(claude, false);

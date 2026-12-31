@@ -1,4 +1,4 @@
-import type { AgentStatusEvent, StatusNormalizer } from "@keepdeck/plugin-api";
+import type { AgentStatusEvent, LaunchDialog, StatusNormalizer, StatusReduction } from "@keepdeck/plugin-api";
 import { isCalm, reduceStatus, type PaneStatus } from "../domain/status";
 
 /** Decode in file order, without committing either plugin state or activity.
@@ -11,13 +11,15 @@ export function normalizeStatusBatch(
   reply?: string,
   contextOnly = false,
   scope?: { conversation: string | null; previous: PaneStatus | null; reconcile: boolean },
-): { events: AgentStatusEvent[]; state: unknown; unmatched?: true; confirmed?: unknown } {
+  launchDialog?: LaunchDialog,
+): { events: AgentStatusEvent[]; launchChange?: StatusReduction["launchDialog"]; state: unknown; unmatched?: true; confirmed?: unknown } {
+  let launchChange: StatusReduction["launchDialog"];
   let confirmed: unknown;
   let unmatched = false;
   let state = initial;
   const events: AgentStatusEvent[] = [];
   for (const payload of payloads) {
-    const result = normalize(payload, at, { reply, state, conversation: scope?.conversation });
+    const result = normalize(payload, at, { reply, state, conversation: scope?.conversation, launchDialog });
     if (!result) continue;
     const edges = result.kind === "status-reduction" ? result.events : [result];
     if (result.kind === "status-reduction" && result.diagnostic === "unmatched-failure") {
@@ -45,8 +47,11 @@ export function normalizeStatusBatch(
         }
       }
     }
-    if (result.kind === "status-reduction") state = result.state;
+    if (result.kind === "status-reduction") {
+      state = result.state;
+      if (result.launchDialog !== undefined) launchChange = result.launchDialog;
+    }
     if (!contextOnly) events.push(...edges);
   }
-  return { events, state, ...(unmatched ? { unmatched: true } : {}), ...(confirmed !== undefined ? { confirmed } : {}) };
+  return { events, state, launchChange, ...(unmatched ? { unmatched: true } : {}), ...(confirmed !== undefined ? { confirmed } : {}) };
 }

@@ -2,6 +2,9 @@ import {
   CARRIED_RECORD,
   type AgentPermissionMode,
   type AgentStatusEvent,
+  type LaunchDialog,
+  type ProgramStatus,
+  type StatusReduction,
   type StatusNormalizer,
   isJsonRecord,
 } from "@keepdeck/plugin-api";
@@ -88,10 +91,17 @@ export interface StatusSnapshot {
   modes: ReadonlyMap<string, AgentPermissionMode>;
 }
 
+interface TerminalReportScope {
+  /** The binding can arrive while a hook's reply is in flight. */
+  conversation(): string | null;
+  program?: ProgramStatus;
+  dismiss(record: ProgramStatus): void;
+}
+
 export interface AgentStatusTracker {
   /** Preview without publishing, then finish once the hook reply is known.
    * A cleared/replaced pane or a newer turn invalidates the pending result. */
-  prepare(paneId: string, payload: unknown, at?: number, conversation?: string | null): {
+  prepare(paneId: string, payload: unknown, at?: number, conversation?: string | null, terminal?: TerminalReportScope): {
     activity: PaneActivity | null;
     /** The report says the context was rebuilt just now. Never so for a
      * replay of a store's older records. */
@@ -156,6 +166,22 @@ export function createAgentStatusTracker(): AgentStatusTracker {
   // only the mode reaches the snapshot.
   const modes = new Map<string, PaneMode>();
   const programWaits = new WeakSet<PaneActivity>();
+  // Undefined on a fresh process, false after startup or a rebind. A
+  // report awaiting a reply keeps the identity of the dialog it previewed.
+  const launchDialogs = new Map<string, false | {
+    record: ProgramStatus;
+    phase: "open" | "terminal-only";
+    before: PaneStatus | null;
+    wait: PaneStatus;
+  }>();
+  function fold(paneId: string, current: PaneStatus | null, edge: AgentStatusEvent): PaneStatus | null {
+    const dialog = launchDialogs.get(paneId);
+    if (dialog && edge.kind === "ready" && edge.dismissLaunchDialog && current === dialog.wait) {
+      return reduceStatus(dialog.before, edge);
+    }
+    return reduceStatus(current, edge);
+  }
+
   let serviceApprovals: ReadonlySet<string> | undefined;
   function setApproval(paneId: string, waiting: boolean): boolean {
     if ((serviceApprovals?.has(paneId) ?? false) === waiting) return false;
@@ -235,7 +261,10 @@ export function createAgentStatusTracker(): AgentStatusTracker {
    * reducer as its single answer. An edge the fold absorbs comes back as the
    * SAME object and stops here, without a store write.
    */
-  function apply(paneId: string, edges: readonly AgentStatusEvent[], cause: string, prompt = false): void {
+  function apply(
+    paneId: string, edges: readonly AgentStatusEvent[], cause: string,
+    report?: { prompt: boolean; terminal?: TerminalReportScope; launchChange?: StatusReduction["launchDialog"] },
+  ): void {
     const previous = statuses.get(paneId) ?? null;
     const modeBefore = modes.get(paneId) ?? null;
     let next = previous;
@@ -247,10 +276,20 @@ export function createAgentStatusTracker(): AgentStatusTracker {
         continue;
       }
       const before = next;
-      next = reduceStatus(before, edge);
+      next = fold(paneId, before, edge);
+      const dialog = launchDialogs.get(paneId);
+      if (report?.terminal?.program && next && edge.kind === "waiting" &&
+          (report.launchChange === "open" || report.launchChange === "terminal-only")) {
+        const original = dialog && dialog.wait === before ? dialog.before : before;
+        launchDialogs.set(paneId, { record: report.terminal.program, phase: report.launchChange, before: original, wait: next });
+      }
+      if (dialog && edge.kind === "ready" && edge.dismissLaunchDialog && dialog.wait === before && next !== before) {
+        launchDialogs.set(paneId, false);
+        report?.terminal?.dismiss(dialog.record);
+      }
       explain(paneId, before, edge, next, cause);
     }
-    if (prompt && next?.activity.state === "waiting" && next.activity !== previous?.activity) {
+    if (report?.prompt && next?.activity.state === "waiting" && next.activity !== previous?.activity) {
       programWaits.add(next.activity);
     }
     if (next === previous && mode === modeBefore) return;
@@ -339,7 +378,9 @@ export function createAgentStatusTracker(): AgentStatusTracker {
     };
   }
 
-  function prepare(paneId: string, payload: unknown, at = receivedNow(), conversation?: string | null) {
+  function prepare(
+    paneId: string, payload: unknown, at = receivedNow(), conversation?: string | null, terminal?: TerminalReportScope,
+  ) {
     const previous = statuses.get(paneId) ?? null;
     const ignored = { activity: previous?.activity ?? null, compacted: false, finish() {} };
     if (!isJsonRecord(payload) || typeof payload.agent !== "string") return ignored;
@@ -357,11 +398,18 @@ export function createAgentStatusTracker(): AgentStatusTracker {
       const held = decoderStates.get(paneId);
       return held?.normalize === normalize ? held.state : undefined;
     };
-    const normalizeAll = (reply?: string) => normalizeStatusBatch(
+    const received = launchDialogs.get(paneId);
+    // A hook without verified PTY scope can report work, but cannot dismiss
+    // a dialog. Historical records do not describe this process's launch.
+    const verifiedDialog = terminal && received && received.wait === previous ? received.phase : "initial";
+    const launchDialog = received === false || payload.reconcile === true || payload.contextOnly === true
+      ? undefined : verifiedDialog;
+    const normalizeAll = (reply?: string, dialog: LaunchDialog | undefined = launchDialog) => normalizeStatusBatch(
       normalize, payloads, at, stateNow(), reply, payload.contextOnly === true,
       conversation === undefined ? undefined : {
-        conversation, previous: statuses.get(paneId) ?? null, reconcile: payload.reconcile === true,
-      },
+        conversation: terminal?.conversation() ?? conversation, previous: statuses.get(paneId) ?? null,
+        reconcile: payload.reconcile === true,
+      }, dialog,
     );
     const label = () => statusPayloadLabel(payload, eventNamers.get(agent)?.(payload) ?? null);
     const initial = normalizeAll();
@@ -374,6 +422,11 @@ export function createAgentStatusTracker(): AgentStatusTracker {
         }
       });
     }
+    if (initial.launchChange === "closed") launchDialogs.set(paneId, false);
+    if (received && initial.launchChange === "terminal-only" && received.phase !== "terminal-only") {
+      launchDialogs.set(paneId, { ...received, phase: "terminal-only" });
+    }
+    const expectedDialog = launchDialogs.get(paneId);
     const edges = initial.events;
     const approval = payload.kind === "service.status" && conversation && payload.session === conversation
       ? payload.attention === "permission" && payload.active === true : undefined;
@@ -385,7 +438,7 @@ export function createAgentStatusTracker(): AgentStatusTracker {
     if (compacted) {
       for (const listener of [...rebuilt]) listener(paneId);
     }
-    const preview = edges.reduce(reduceStatus, previous);
+    const preview = edges.reduce((state, edge) => fold(paneId, state, edge), previous);
     if (!epochs.has(paneId) || (preview !== previous && edges.some((edge) =>
       edge.kind === "turn-start" || edge.kind === "turn-observed"))) {
       epochs.set(paneId, {});
@@ -409,7 +462,7 @@ export function createAgentStatusTracker(): AgentStatusTracker {
           // of the conversation it opened can land first. What it says of a
           // turn is the old conversation's; that the agent is at its prompt
           // is true of the new one too.
-          const kept = normalizeAll(reply).events.filter(survivesSessionChange);
+          const kept = normalizeAll(reply, "initial").events.filter(survivesSessionChange);
           if (kept.length > 0) apply(paneId, kept, label());
           return;
         }
@@ -424,7 +477,13 @@ export function createAgentStatusTracker(): AgentStatusTracker {
         }
         // Rebase decoding on the latest committed checkpoint: metadata can
         // arrive while a hook reply is in flight. Preview never consumed it.
-        const settled = normalizeAll(reply);
+        const currentDialog = launchDialogs.get(paneId);
+        // A late hook cannot claim a replacement dialog. A restriction to
+        // terminal evidence received while it waited still stands.
+        const scope = currentDialog === expectedDialog ? launchDialog
+          : currentDialog && currentDialog.phase === "terminal-only" ? "terminal-only" : "initial";
+        const settled = normalizeAll(reply, scope);
+        if (settled.launchChange === "closed") launchDialogs.set(paneId, false);
         if (settled.state === undefined) decoderStates.delete(paneId);
         else decoderStates.set(paneId, { normalize, state: settled.state });
         // A delayed start must not overwrite a newer wait or ending. Once
@@ -435,7 +494,7 @@ export function createAgentStatusTracker(): AgentStatusTracker {
             ? { kind: "turn-observed", at: edge.at } : edge);
         if (approval !== undefined) setApproval(paneId, approval);
         const prompt = payload.kind === "program.status" && isJsonRecord(payload.record) && payload.record.state === "blocked";
-        apply(paneId, guarded, label(), prompt);
+        apply(paneId, guarded, label(), { prompt, terminal, launchChange: settled.launchChange });
         if (serviceApprovals !== snapshot.serviceApprovals) commit(statuses);
       },
     };
@@ -463,12 +522,15 @@ export function createAgentStatusTracker(): AgentStatusTracker {
       // What an answer may resolve is the domain's call, next to the fold
       // that reads the same edge from an agent — asking it here in a second
       // spelling is how the two readings drift apart.
-      if (!answerResolves(statuses.get(paneId)?.activity ?? null)) return;
+      const dialog = launchDialogs.get(paneId);
+      const current = statuses.get(paneId);
+      if ((dialog && dialog.wait === current) || !answerResolves(current?.activity ?? null)) return;
       apply(paneId, [{ kind: "resumed", at }], "answered in the deck");
     },
 
     clear(paneId) {
       epochs.delete(paneId);
+      launchDialogs.delete(paneId);
       lifetimes.delete(paneId);
       generations.delete(paneId);
       decoderStates.delete(paneId);
@@ -493,6 +555,7 @@ export function createAgentStatusTracker(): AgentStatusTracker {
       // The process lives on: a report held from before is told apart by its
       // generation, not dropped with a lifetime.
       epochs.delete(paneId);
+      launchDialogs.set(paneId, false);
       generations.delete(paneId);
       decoderStates.delete(paneId);
       const previous = statuses.get(paneId) ?? null;

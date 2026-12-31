@@ -51,8 +51,9 @@ export type AgentStatusEvent =
    * plugin that loads after a prompt given at spawn) is absorbed, and the
    * turn's own ending says when it is over. Never carded, never announced —
    * an agent coming up needs nobody. Never from a context rebuild either:
-   * an automatic one runs inside a turn (`context-compacted` is that edge). */
-  | { kind: "ready"; at: number }
+   * an automatic one runs inside a turn (`context-compacted` is that edge).
+   * A decoder may dismiss the initial dialog identified in its launch scope. */
+  | { kind: "ready"; at: number; dismissLaunchDialog?: true }
   /** The user submitted a prompt — the turn is running. */
   | { kind: "turn-start"; at: number }
   /** A store confirms that a new request entered execution. Unlike a prompt
@@ -149,6 +150,10 @@ export type AgentStatusEvent =
    * per process, starting over when the process does. */
   | { kind: "permission-mode"; at: number; mode: AgentPermissionMode };
 
+/** Before any turn, a plugin may identify a terminal dialog and the sources
+ * that can confirm its dismissal. Absent outside the launch window. */
+export type LaunchDialog = "initial" | "open" | "terminal-only";
+
 /** A plugin's immutable decoding checkpoint, scoped to one pane generation.
  * Correlating a tool result with its call or reading a mode set by an earlier
  * record belongs to the CLI adapter, not to the host's activity rules. */
@@ -156,6 +161,10 @@ export interface StatusReduction {
   readonly kind: "status-reduction";
   readonly state: unknown;
   readonly events: readonly AgentStatusEvent[];
+  /** Identify this terminal wait, restrict its dismissal to the terminal,
+   * or end the launch window. A restriction takes effect at receipt, even
+   * while a hook awaits its mail reply. */
+  readonly launchDialog?: Exclude<LaunchDialog, "initial"> | "closed";
   readonly diagnostic?: "unmatched-failure";
   /** A main request seen in the initial store drain can confirm a live
    * prompt. Merge only that fact into the live checkpoint, never replay
@@ -205,6 +214,8 @@ export type StatusNormalizer = (
     /** Conversation bound to the reporting terminal. Null while unverified,
      * absent on hosts that predate this check. */
     readonly conversation?: string | null;
+    /** The verified PTY's launch dialog, when it owns one. */
+    readonly launchDialog?: LaunchDialog;
   },
 ) => StatusNormalization;
 
@@ -221,7 +232,7 @@ export interface AgentStatus {
    * for mail. Both normalizers share the same per-pane checkpoint. */
   program?: {
     readonly app: string | null;
-    normalize(report: ProgramStatus, at: number, state: unknown): StatusNormalization;
+    normalize(report: ProgramStatus, at: number, state: unknown, launchDialog?: LaunchDialog): StatusNormalization;
   };
   /** Normalize this agent's bridge status payloads (hook reporters, the
    * host tailer's interrupt markers — whatever its reporters emit). */

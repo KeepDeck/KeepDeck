@@ -58,6 +58,7 @@ export type {
   DeliverableMail,
   MailReplyInput,
   MailReplyRenderer,
+  LaunchDialog,
   ProgramStatus,
   StatusNormalizer,
   StatusNormalization,

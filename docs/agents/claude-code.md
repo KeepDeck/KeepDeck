@@ -183,6 +183,14 @@ command that will wake the session. A foreground answer can finish first.
 The plugin keeps that confirmation in case the terminal withdraws its report.
 A root `clear` alone supplies no verdict.
 
+At launch, a root `blocked` with explicit `kind=permission` can be the
+folder trust dialog. KeepDeck shows Needs approval until the same terminal
+reports `idle` or its main agent reports `SessionStart(source=startup)` for
+the current conversation. Either confirmation shows Ready without starting
+a turn, including after a root `clear`. On `source=resume`, the terminal's
+`idle` confirms dismissal. The first idle prompt, evidence of work, or a
+change of conversation ends this special handling.
+
 `blocked` distinguishes questions from permission requests. Returning to
 `idle` during work signals interruption. An `idle` after a result preserves
 that result. Named reports, including background task cleanup, leave the

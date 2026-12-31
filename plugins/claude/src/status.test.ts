@@ -16,6 +16,11 @@ describe("Claude Code terminal records", () => {
   const report = (state: string, previous?: unknown, id: string | null = null) =>
     claudeProgram.normalize({ app: "claude-code", state, reason: null, id, progress: null }, 200, previous);
 
+  it.each(["auth", "question", null])("keeps a %s dialog distinct from folder trust", (reason) => {
+    const dialog = { app: "claude-code", state: "blocked", id: null, reason, progress: null };
+    expect(claudeProgram.normalize(dialog, 100, undefined, "initial")).toMatchObject({ launchDialog: "closed" });
+  });
+
   it("leaves the root alone when a background task reports or clears its own result", () => {
     for (const state of ["working", "done", "error", "clear"]) {
       expect(report(state, undefined, "bash/task")).toBeNull();
@@ -242,6 +247,17 @@ describe("normalizeClaudeStatus", () => {
         String(source),
       ).toBeNull();
     }
+  });
+
+  it.each([
+    { source: "compact", session_id: "s" },
+    { source: "startup", session_id: "s", agent_id: "child" },
+    { source: "startup" },
+  ])("requires the main startup hook to dismiss a launch dialog ($source, $session_id)", (fields) => {
+    const hook = wrap({ hook_event_name: "SessionStart", ...fields });
+    const result = normalizeClaudeStatus(hook, 100, { launchDialog: "open" });
+    const events = result?.kind === "status-reduction" ? result.events : [result];
+    expect(events).not.toContainEqual(expect.objectContaining({ dismissLaunchDialog: true }));
   });
 
   it("parks the turn while claude reports background work in flight", () => {

@@ -136,7 +136,7 @@ export function createAgentStatusChannel(
     if (!normalizer) {
       const bridge = admittedNormalizer(status);
       normalizer = (payload, at, context) => payload instanceof ProgramReport
-        ? status.program?.normalize(payload.record, at, context?.state) ?? null
+        ? status.program?.normalize(payload.record, at, context?.state, context?.launchDialog) ?? null
         : bridge(payload, at, context);
       admittedFor.set(status, normalizer);
     }
@@ -229,7 +229,8 @@ export function createAgentStatusChannel(
       const live = process.kind === "live" && terminalId !== undefined && terminalId === process.session;
       const hook = isJsonRecord(payload) && payload.event !== undefined;
       const conversation = live && bound && (hook || store === bound) ? bound : null;
-      const pending = tracker.prepare(paneId, payload, undefined, conversation);
+      const pending = tracker.prepare(paneId, payload, undefined, conversation,
+        live && hook ? terminalScope(paneId, terminalId) : undefined);
       if (pending.compacted && terminalId !== undefined && store) storeCompacted?.(paneId, terminalId, store);
       const answered = expectAsk(paneId, payload);
       const finish = (reply?: string) => {
@@ -263,13 +264,22 @@ export function createAgentStatusChannel(
   // the binding of a new conversation, which resets the plugin checkpoint.
   // Keep only the live root, never replay a result into another conversation.
   const roots = new Map<SessionId, { record: ProgramStatus; delivered: boolean }>();
-  function deliver(id: string, agentType: string, record: ProgramStatus): void {
+  function terminalScope(id: string, session: SessionId, program?: ProgramStatus) {
+    return {
+      program,
+      conversation: () => paneOf(id)?.session?.id ?? null,
+      dismiss(record: ProgramStatus) {
+        if (roots.get(session)?.record === record) roots.delete(session);
+      },
+    };
+  }
+  function deliver(id: string, agentType: string, session: SessionId, record: ProgramStatus): void {
     const program = declaring.get(agentType)?.program;
     if (!program) return;
     if (record.app === program.app || (record.app === null && record.state === "clear")) {
       const active = tracker.getSnapshot().panes.get(id)?.state;
       if (record.state === "error" && active !== "working" && active !== "waiting") return;
-      tracker.report(id, new ProgramReport(agentType, record));
+      tracker.prepare(id, new ProgramReport(agentType, record), undefined, undefined, terminalScope(id, session, record)).finish();
     }
   }
 
@@ -311,9 +321,9 @@ export function createAgentStatusChannel(
     if (kind !== "live" || !agentType || !declaring.has(agentType)) return;
     if (sessions.canReport(id)) tracker.started(id);
     const root = session == null ? undefined : roots.get(session);
-    if (root && (!root.delivered || rebound)) {
+    if (session != null && root && (!root.delivered || rebound)) {
       root.delivered = true;
-      deliver(id, agentType, root.record);
+      deliver(id, agentType, session, root.record);
     }
   }
 
@@ -349,7 +359,7 @@ export function createAgentStatusChannel(
     const pane = paneOf(id);
     if (!pane) return;
     root.delivered = true;
-    deliver(id, pane.agentType, record);
+    deliver(id, pane.agentType, fact.session, record);
   });
 
   // Some agents report an approval prompt and stay silent until the command

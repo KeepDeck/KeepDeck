@@ -14,6 +14,7 @@ import {
   type MailChannel,
   type MailReplyRenderer,
   type StatusNormalizer,
+  type StatusReduction,
 } from "@keepdeck/plugin-api";
 import { claudeTail, readGoalCheck, type GoalCheck } from "./tail";
 
@@ -229,18 +230,30 @@ class TurnFacts {
  * wakes. A named record can disappear while the root is still busy. */
 export const claudeProgram: NonNullable<AgentStatus["program"]> = {
   app: "claude-code",
-  normalize(report, at, previous) {
+  normalize(report, at, previous, launchDialog) {
     if (report.id !== null) return null;
     const before = previous instanceof TurnFacts ? previous : undefined;
     const program = before?.program;
     const active = program && program.phase !== "settled";
+    let launchChange: StatusReduction["launchDialog"];
     const update = (phase: Program["phase"] | undefined, ...events: AgentStatusEvent[]) => {
       const ended = phase === "settled";
       const fresh = program?.phase === "settled" && (phase === "working" || phase === "blocked");
       const state = new TurnFacts(fresh ? undefined : before?.promptId, ended ? undefined : before?.boundary,
         ended ? undefined : before?.goal, phase && { phase, at });
-      return { kind: "status-reduction" as const, state, events };
+      return { kind: "status-reduction" as const, state, events, launchDialog: launchChange };
     };
+    if (launchDialog !== undefined) {
+      if (report.state === "idle") {
+        // No turn ran behind a launch dialog. The root is at the prompt,
+        // even on installations without a SessionStart reporter.
+        if (launchDialog === "initial") launchChange = "closed";
+        return update(undefined, { kind: "ready", at, ...(launchDialog !== "initial" && { dismissLaunchDialog: true }) });
+      }
+      if (report.state === "blocked" && report.reason === "permission") {
+        launchChange = launchDialog === "terminal-only" ? "terminal-only" : "open";
+      } else if (report.state !== "clear") launchChange = "closed";
+    }
     switch (report.state) {
       case "working":
         if (program?.phase === "working") return null;
@@ -343,6 +356,25 @@ export const normalizeClaudeStatus: StatusNormalizer = (payload, at, context) =>
     fact = hookFact(event, at);
   }
 
+  let launchChange: StatusReduction["launchDialog"];
+  const launch = context?.launchDialog;
+  const toolBatch = decoded.source === "hook" && decoded.event.hook_event_name === "PostToolBatch";
+  if (launch !== undefined && (fact || toolBatch)) {
+    const opened = decoded.source === "hook" && fact?.kind === "ready" && attributeClaudeEvent(payload)?.actor === "main";
+    if (opened && launch === "open" && decoded.event.source === "startup") {
+      fact = { kind: "ready", at, dismissLaunchDialog: true };
+      program = undefined;
+    } else if (opened && launch !== "initial" && (decoded.event.source === "resume" || launch === "terminal-only")) {
+      // A resumed conversation may still be behind the dialog. Only its
+      // terminal can confirm it is ready, even if a startup hook arrives late.
+      launchChange = "terminal-only";
+    } else {
+      // A prompt is evidence even when the active OSC phase suppresses its
+      // edge. Record it before an asynchronous hook reply can be overtaken.
+      launchChange = "closed";
+    }
+  }
+
   let edge: AgentStatusEvent | null;
   if (fact?.kind === "stop" || fact?.kind === "turn-end") {
     ({ boundary, edge } = joinBoundary(boundary, fact));
@@ -381,11 +413,11 @@ export const normalizeClaudeStatus: StatusNormalizer = (payload, at, context) =>
   const mode = modeEdge(payload, at);
   const changed = promptId !== before?.promptId || boundary !== before?.boundary || goal !== before?.goal ||
     program !== before?.program;
-  if (!mode && !changed) return edge;
+  if (!mode && !changed && launchChange === undefined) return edge;
   const state = changed ? new TurnFacts(promptId, boundary, goal, program) : before;
   const events = edge ? [edge] : [];
   if (mode) events.push(mode);
-  return { kind: "status-reduction", state, events };
+  return { kind: "status-reduction", state, events, launchDialog: launchChange };
 };
 
 /**
