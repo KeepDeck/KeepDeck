@@ -973,6 +973,25 @@ fn a_release_that_moves_no_weight_or_leaves_a_part_none_lays_nothing() {
     let bits = Shape::Custom(split(Axis::Across, vec![(0.6, leaf(1)), (1.4, leaf(2))]));
     let pair = ask(&[1, 2], &[], (1, 2), WIDE, false);
     assert_eq!(release(&bits, &pair, 0.0), None, "to the bit");
+    // At 1400 px of tile width the divider is 7 px from even. At 900 px
+    // it is within the snap distance, but returning to the press keeps it.
+    let close = Shape::Custom(split(
+        Axis::Across,
+        vec![(707.0, leaf(1)), (693.0, leaf(2))],
+    ));
+    let narrow = ask(
+        &[1, 2],
+        &[],
+        (1, 2),
+        StageArea {
+            width: 900.0 + CHROME.gap,
+            ..WIDE
+        },
+        false,
+    );
+    assert_eq!(release(&close, &narrow, 0.0), None, "back at the press");
+    let snapped = release(&close, &narrow, -1.0).expect("a release that snaps");
+    assert_eq!(weights_beside(&snapped, 1), [700.0, 700.0]);
     // 2 spans 545.6 px: past it, 2 would weigh nothing or less.
     assert_eq!(release(&shape, &asked, 545.6), None);
     assert_eq!(release(&shape, &asked, 600.0), None);

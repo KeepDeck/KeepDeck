@@ -393,9 +393,9 @@ fn track_of(press: &Press, rev: u64, area: &StageArea, cell: &CellFacts) -> Opti
 /// after the boundary to its part before it, `by` px of the pair's in that
 /// picture — or, within [`SNAP`] px of a place of one kind where every
 /// moving divider stands its parts in equal shares ([`Equal`]), each
-/// landed there, when the track counted with `cell` reaches each. None when
-/// that changes nothing: no such divider, no weight moved, or a part left
-/// with none.
+/// landed there, when the track counted with `cell` reaches each. At zero
+/// travel the weights stand as they were. None when that changes nothing:
+/// no such divider, no weight moved, or a part left with none.
 pub fn released(
     shape: &Shape,
     chrome: &Chrome,
@@ -426,7 +426,8 @@ fn reshaped(picture: &Picture, lay: impl FnOnce(&mut Tree) -> Option<()>) -> Opt
 /// pair's in the picture — or, within [`SNAP`] px of a place of one kind
 /// where every moving divider stands its parts in equal shares, each landed
 /// there ([`Shares::land`]), when the track counted with `cell` reaches
-/// each. None when a pair stands in no split of `tree`, or no tile moves.
+/// each. At zero travel the weights stand as they were. None when a pair
+/// stands in no split of `tree`, or no tile moves on a nonzero release.
 fn shares_on(
     press: &Press,
     tree: &mut Tree,
@@ -434,6 +435,9 @@ fn shares_on(
     cell: &CellFacts,
     by: f64,
 ) -> Option<()> {
+    if by == 0.0 {
+        return Some(());
+    }
     let Ways { before, after, .. } = press.ways(area, cell)?;
     let reach = -before.least..=after.least;
     let shares = press

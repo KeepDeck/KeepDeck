@@ -158,12 +158,8 @@ pub fn corner_released(
     let picture = picture(chrome, shape, &ask.frame)?;
     let (across, down) = presses(&picture, ask, chrome.gap)?;
     reshaped(&picture, |tree| {
-        for (press, by) in [(&across, by.across), (&down, by.down)] {
-            if by != 0.0 {
-                shares_on(press, tree, &ask.area, cell, by)?;
-            }
-        }
-        Some(())
+        shares_on(&across, tree, &ask.area, cell, by.across)?;
+        shares_on(&down, tree, &ask.area, cell, by.down)
     })
 }
 
