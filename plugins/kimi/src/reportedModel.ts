@@ -46,9 +46,10 @@ export const kimiModel: AgentModel = {
     const id = isJsonRecord(modelSet) ? asNonEmptyString(modelSet.modelAlias) : undefined;
     if (!sessionId || !id) return null;
     const { type, model, usageScope } = carried.record;
-    // A compaction is no turn, and a request on another model was sent before
-    // a switch or is not the conversation's own.
-    if (type === "usage.record" && (usageScope === "session" || model !== id)) return null;
+    // Only a turn's request confirms: kimi also books compactions and, since
+    // 2.7, predictions. One on another model was sent before a switch or is
+    // not the conversation's own.
+    if (type === "usage.record" && (usageScope !== "turn" || model !== id)) return null;
     const effort = isJsonRecord(effortSet) ? asNonEmptyString(effortSet.thinkingEffort) : undefined;
     return { sessionId, choice: { id, ...(effort && { effort }) } };
   },

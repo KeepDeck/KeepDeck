@@ -194,9 +194,9 @@ hears it at its next read of the wire. Checked on 2.11.0 with no network.
   replaces the effort. A model with no effort leaves none. An effort with no
   model before it in the file says nothing.
 - Records written before KeepDeck reads the wire tell of the past and only
-  fill what is held. A turn's `usage.record` on the same model then confirms
-  the pair. A compaction's (`usageScope: "session"`) and one of another model
-  do not.
+  fill what is held. A `usage.record` with `usageScope: "turn"` on the same
+  model then confirms the pair. A compaction's (`session`), a prediction's
+  (`prediction`, written since 2.7) and one of another model do not.
 - The effort can be `off`, which `agent.models` does not list.
 
 ## `/new` binds the pane to the new session

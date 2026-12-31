@@ -108,17 +108,20 @@ describe("normalizeKimiWire", () => {
     });
   });
 
-  /** What the model part says of each of `records` in turn, with the named
-   * contexts held as the host holds them; null too for one that reaches no
-   * normalizer. */
+  /** What the model part says of each of `records` in turn, the watches walked
+   * in their order as the host walks them: a record goes with the named
+   * contexts held when an ordinary watch takes it. */
   function said(...records: Record<string, unknown>[]) {
     const context: Record<string, unknown> = {};
     return records.map((record) => {
+      let attached: Record<string, unknown> | undefined;
       for (const watch of kimiUsageWatches) {
-        if (watch.name && watchMatches(watch, record)) context[watch.name] = watchProject(watch, record);
+        if (watch.lane !== "calls" || !watchMatches(watch, record)) continue;
+        if (watch.name) context[watch.name] = watchProject(watch, record);
+        else if (!watch.context) attached ??= { ...context };
       }
       const carried = tailed(record, "calls");
-      const report = { ...carried, session: "session_1", event: { ...carried.event, context: { ...context } } };
+      const report = { ...carried, session: "session_1", event: { ...carried.event, context: attached } };
       // Settings are no calls and no reading of usage.
       if (record.type !== "usage.record") expect(normalizeKimiWire(report, AT)).toBeNull();
       const answer = kimiModel.normalize(report);
@@ -140,10 +143,11 @@ describe("normalizeKimiWire", () => {
         turn("alpha"),
         update({ thinkingEffort: "off" }),
         { ...turn("beta"), usageScope: "session" },
+        { ...turn("beta"), usageScope: "prediction" },
         update({ modelAlias: "gamma" }),
         turn("gamma"),
       ),
-    ).toEqual([null, "alpha medium", "alpha low", "alpha low", "beta low", null, "beta off", null, "gamma", "gamma"]);
+    ).toEqual([null, "alpha medium", "alpha low", "alpha low", "beta low", null, "beta off", null, null, "gamma", "gamma"]);
   });
 
   /** The model a record naming `model` is booked under, after `request`. */
