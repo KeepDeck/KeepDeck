@@ -1,7 +1,14 @@
-import { useRef } from "react";
+import { useRef, type KeyboardEvent } from "react";
 import { useResizeDrag } from "./useResizeDrag";
 import { groupLayout, resizeGroups, rowHeight, type Boundary, type GroupHeights } from "./groupHeights";
 import type { Heading } from "./navigationModel";
+
+function resizeArrow(event: KeyboardEvent) {
+  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+  event.preventDefault();
+  event.stopPropagation();
+  return event.key === "ArrowUp" ? -rowHeight : rowHeight;
+}
 
 type Pair = { boundary: Boundary; pixels: number };
 
@@ -33,14 +40,14 @@ export function useGroupResize(headings: Heading[], saved: GroupHeights, save: (
       "aria-orientation": "horizontal" as const,
       "aria-valuenow": Math.round(100 * pair.weight / pair.pair),
       title: "Drag or use the arrow keys to resize. Double-click to reset.",
+      // WebKit otherwise scrolls the panel under the captured pointer.
+      onKeyDownCapture: drag ? resizeArrow : undefined,
       ...bind(() => {
         const pixels = space(pair);
         return pixels > 0 ? { boundary: pair, pixels } : undefined;
       }, event => {
-        if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-        event.preventDefault();
-        event.stopPropagation();
-        if (!event.repeat) commit({ boundary: pair, pixels: space(pair) }, event.key === "ArrowUp" ? -rowHeight : rowHeight);
+        const delta = resizeArrow(event);
+        if (delta && !event.repeat) commit({ boundary: pair, pixels: space(pair) }, delta);
       }),
     };
   }
