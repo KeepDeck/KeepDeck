@@ -387,6 +387,7 @@ fn tags_keep_direct_targets_but_only_local_commits_decorate_history() {
     }
     assert_eq!(find("refs/tags/direct").oid, other);
     assert_eq!(find("refs/tags/direct").tag_date, None);
+    assert!(find("refs/tags/unavailable").tag_date.is_some());
     assert!(find("refs/tags/light").tag_date.is_some());
     assert!(find("refs/tags/tree").tag_date.is_some());
     let local = support::git(
@@ -435,10 +436,10 @@ fn thousands_of_tag_targets_share_one_peel_and_one_date_read_across_both_passes(
     let mut packed = String::new();
     for (n, oid) in history.lines().enumerate() {
         for alias in 0..5 {
-            writeln!(packed, "{oid} refs/tags/v{n:04}-{alias}").unwrap();
+            writeln!(packed, "{oid} refs/tags/v{n:060}-{alias}").unwrap();
         }
     }
-    fs::write(dir.join(".git/packed-refs"), packed).unwrap();
+    fs::write(dir.join(".git/packed-refs"), &packed).unwrap();
     let start = spawns();
     let tagged = snapshot::read(&checkout, true).unwrap();
     assert_eq!(spawns() - start, baseline + 2);
@@ -446,4 +447,16 @@ fn thousands_of_tag_targets_share_one_peel_and_one_date_read_across_both_passes(
     assert_eq!(refs.len(), 10_241);
     assert_eq!(refs[1].tag_date, Some(1_700_002_047));
     assert!(refs.iter().all(|r| r.commit.as_ref() == Some(&r.oid)));
+
+    // One missing target forces a named date lookup exceeding 128 KiB.
+    writeln!(packed, "{} refs/tags/z-missing", "a".repeat(40)).unwrap();
+    fs::write(dir.join(".git/packed-refs"), packed).unwrap();
+    let start = spawns();
+    let available = keepdeck_git::refs::read(dir).unwrap();
+    assert!(spawns() - start <= 8);
+    assert_eq!(available.len(), refs.len() + 1);
+    for (before, after) in refs.iter().zip(&available) {
+        assert_eq!(before, after);
+    }
+    assert_eq!(available.last().unwrap().tag_date, None);
 }

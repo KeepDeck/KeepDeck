@@ -181,10 +181,35 @@ fn dates<'a>(
         tags.next()?;
         records(repo, &["for-each-ref", format, "refs/tags/"]).ok()?
     } else {
-        // Git aborts on a missing object. Feed only known names, as literal
-        // full ref names cannot contain Git's wildcard characters.
+        // A missing peeled commit does not imply a missing annotation.
+        // Only query the direct objects whose peeling failed.
+        let direct = batch(
+            repo,
+            &[
+                "cat-file",
+                "--buffer",
+                "--batch-check=%(objectname) %(objecttype)",
+            ],
+            MAX_BYTES.min(missing.len() * 80),
+            None,
+            |writer| {
+                for oid in missing {
+                    writeln!(writer, "{oid}")?;
+                }
+                Ok(())
+            },
+        )?;
+        let annotations: HashSet<_> = std::str::from_utf8(&direct)
+            .ok()?
+            .lines()
+            .filter_map(|row| row.strip_suffix(" tag"))
+            .collect();
+        // One full ref name per available object. Git aborts the entire
+        // request if any of the named objects is absent.
+        let mut seen = HashSet::new();
         let names: Vec<_> = tags
-            .filter(|r| !missing.contains(&r.oid))
+            .filter(|r| !missing.contains(&r.oid) || annotations.contains(r.oid.as_str()))
+            .filter(|r| seen.insert(&r.oid))
             .map(|r| r.name.as_slice())
             .collect();
         if names.is_empty() {
@@ -204,22 +229,42 @@ fn dates<'a>(
     )
 }
 
-fn named_dates(repo: &Path, format: &str, names: &[&[u8]]) -> Option<Vec<u8>> {
-    // Apple Git 2.39 lacks for-each-ref --stdin. Use plain arguments
-    // when they fit comfortably below the platform's exec limit.
-    #[cfg(unix)]
-    {
-        use std::ffi::OsStr;
-        use std::os::unix::ffi::OsStrExt;
-        if names.iter().map(|name| name.len() + 1).sum::<usize>() <= 128 * 1024 {
-            let args = [OsStr::new("for-each-ref"), OsStr::new(format)]
-                .into_iter()
-                .chain(names.iter().map(|name| OsStr::from_bytes(name)));
-            let (git, shown) = guard::command_os(repo, args);
-            let output = guard::run(git, shown, MAX_BYTES).ok()?;
-            return (!output.truncated).then_some(output.bytes);
+// Apple Git 2.39 lacks for-each-ref --stdin. Keep each argument list
+// bounded and share the output budget across all batches.
+#[cfg(unix)]
+fn named_dates(repo: &Path, format: &str, mut names: &[&[u8]]) -> Option<Vec<u8>> {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let mut raw = Vec::new();
+    while !names.is_empty() {
+        let mut bytes = 0;
+        let count = names
+            .iter()
+            .take_while(|name| {
+                bytes += name.len() + 1 + std::mem::size_of::<usize>();
+                bytes <= 128 * 1024
+            })
+            .count();
+        if count == 0 {
+            return None;
         }
+        let (chunk, rest) = names.split_at(count);
+        let args = [OsStr::new("for-each-ref"), OsStr::new(format)]
+            .into_iter()
+            .chain(chunk.iter().map(|name| OsStr::from_bytes(name)));
+        let (git, shown) = guard::command_os(repo, args);
+        let output = guard::run(git, shown, MAX_BYTES - raw.len()).ok()?;
+        if output.truncated {
+            return None;
+        }
+        raw.extend(output.bytes);
+        names = rest;
     }
+    Some(raw)
+}
+
+#[cfg(not(unix))]
+fn named_dates(repo: &Path, format: &str, names: &[&[u8]]) -> Option<Vec<u8>> {
     batch(
         repo,
         &["for-each-ref", format, "--stdin"],
