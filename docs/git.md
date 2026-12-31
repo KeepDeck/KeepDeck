@@ -145,6 +145,10 @@ The button shows the current strategy. Open the **Pull** arrow to change it. Kee
 - **Merge** fast-forwards when possible and creates a merge commit when the histories diverge.
 - **Rebase** replays local commits on top of the upstream. This can change commit IDs. Check for rewritten upstream history before using it on a shared branch.
 
+If **Activity** warns that a rebase could rewrite published commits, the fetch has finished and your local branch has stayed in place. Open the **Pull** arrow and choose **Review pull** → **Download for review**. Choose **Continue** if the remote is unchanged, or review the updates and choose **Apply fetch**. Select **Compare before pull** and inspect the commits before confirming a rebase. Choose **Merge** in the Pull menu if you need to keep their IDs.
+
+KeepDeck remembers published commit IDs locally across restarts and linked worktrees. If the record is incomplete, automatic rebase also stops for diverged branches in that repository. KeepDeck can miss a push made in another Git client if the server history changed again before KeepDeck saw it.
+
 If **Activity** says the fetch succeeded but integration stopped, the downloaded commits remain available. Look at the reason before retrying. For diverged histories, choose a strategy and click **Pull** again. For local edits, commit or stash them first. KeepDeck can refuse to update files when Git has external filters such as Git LFS configured. Use Git in a terminal in that case.
 
 ### Choose a server or access method
