@@ -217,11 +217,13 @@ function ranBefore(prior: SessionRecordBase | undefined): Pick<SessionRecordBase
 }
 
 /** Whether a conversation says again what it said since it was bound: its
- * agent reports many times a turn, and the file takes only the news. */
-function isRepeat(records: JournalRecords, event: JournalEvent): boolean {
+ * agent reports many times a turn, and the file takes only the news. Or says
+ * what a later word has replaced: a report can wait for its binding while
+ * another pane goes on with the conversation. */
+function isNoNews(records: JournalRecords, event: JournalEvent): boolean {
   if (event.e !== "ran") return false;
   const ran = records[event.wsId]?.find((r) => r.sessionId === event.sessionId)?.ran;
-  return ran !== undefined && !ran.before && sameModelChoice(ran.choice, event.choice);
+  return ran !== undefined && (event.at < ran.at || (!ran.before && sameModelChoice(ran.choice, event.choice)));
 }
 
 function recordsEqual(a: SessionRecord, b: SessionRecord): boolean {
@@ -249,7 +251,7 @@ export function withJournalEvent(
   journal: JournalSlice,
   event: JournalEvent,
 ): JournalSlice {
-  if (isRepeat(journal.records, event)) return journal;
+  if (isNoNews(journal.records, event)) return journal;
   const records = applyJournalEvent(journal.records, event);
   if (records === journal.records) return journal;
   return { records, tail: [...journal.tail, event] };
