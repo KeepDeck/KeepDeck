@@ -329,13 +329,17 @@ async fn a_read_with_no_answer_opens_the_stage_and_retries_after_the_pause() {
     assert_eq!(state.store, Store::ReadFailed { attempt: 0 });
     assert_eq!(*double.asides.borrow(), 0, "not moved aside");
     assert!(double.writes().is_empty());
-    // Complete the timed-out blocking read. Its missing-file answer must
-    // not release writes while the next attempt has yet to read the file.
+    // Keep the OS read blocked across two retries.
+    for _ in 0..2 {
+        tokio::time::advance(Duration::from_secs(3)).await;
+        ready_run().await;
+        tokio::time::advance(STEP_LIMIT).await;
+        ready_run().await;
+    }
+    assert_eq!(*reads.borrow(), 1, "only the first read is blocked");
+    // Its late answer cannot release writes. A fresh read may now begin.
     find.send(Read::Missing).unwrap();
-    tokio::time::advance(Duration::from_secs(2)).await;
-    ready_run().await;
-    assert_eq!(*reads.borrow(), 1);
-    tokio::time::advance(SECOND).await;
+    tokio::time::advance(Duration::from_secs(3)).await;
     answered(reads.wait_for(|&reads| reads == 2)).await.unwrap();
     find.send(Read::Newer).unwrap();
     until(&arrangement, |state| state.store == Store::Newer).await;

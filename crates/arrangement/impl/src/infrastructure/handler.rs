@@ -7,6 +7,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::sync::Mutex;
+
 use keepdeck_fsm_runtime::request::PendingReplies;
 use keepdeck_fsm_runtime::{supervised, within, Effects, Events};
 
@@ -24,6 +26,8 @@ pub(super) const STEP_LIMIT: Duration = Duration::from_secs(30);
 
 pub(super) struct Handler {
     store: Arc<dyn ShapeStore>,
+    /// A timed-out physical read owns this guard until the OS call returns.
+    reading: Arc<Mutex<()>>,
     answers: PendingReplies<AskId, Outcome>,
     arrivals: PendingReplies<AskId, Arrival>,
 }
@@ -36,6 +40,7 @@ impl Handler {
     ) -> Handler {
         Handler {
             store,
+            reading: Arc::default(),
             answers,
             arrivals,
         }
@@ -68,17 +73,26 @@ impl Effects<Effect, Event> for Handler {
             Effect::Arrival { ask, arrival } => {
                 self.arrivals.complete(ask, arrival);
             }
-            Effect::Load { attempt } => self.spawn(
-                events,
-                |store| store.load(),
-                move |read| Event::Loaded {
-                    attempt,
-                    read: read.unwrap_or_else(|detail| {
-                        log::warn!(target: LOG, "the shapes' file gave no answer: {detail}");
-                        Read::Failed
-                    }),
-                },
-            ),
+            Effect::Load { attempt } => {
+                let Ok(guard) = self.reading.clone().try_lock_owned() else {
+                    events.send(Event::Loaded { attempt, read: Read::Failed });
+                    return;
+                };
+                self.spawn(
+                    events,
+                    move |store| {
+                        let _guard = guard;
+                        store.load()
+                    },
+                    move |read| Event::Loaded {
+                        attempt,
+                        read: read.unwrap_or_else(|detail| {
+                            log::warn!(target: LOG, "the shapes' file gave no answer: {detail}");
+                            Read::Failed
+                        }),
+                    },
+                );
+            }
             Effect::Quarantine => self.spawn(
                 events,
                 |store| store.quarantine(),
