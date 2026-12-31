@@ -47,7 +47,7 @@ const REFUSAL_WORDS = {
   "older-than-held-end": "older than the ending already held",
 } as const;
 
-/** A published map may still be read by a render or notification producer. */
+/** A published map may still be read by a render. */
 function withPane<T>(current: ReadonlyMap<string, T>, id: string, value: T | undefined): ReadonlyMap<string, T> {
   if (current.get(id) === value) return current;
   const next = new Map(current);
@@ -95,6 +95,23 @@ export interface StatusSnapshot {
   /** The mode each pane's agent last said it runs in — absent until it says. */
   modes: ReadonlyMap<string, AgentPermissionMode>;
 }
+
+interface ActivityState {
+  readonly activity: PaneActivity | undefined;
+  readonly serviceApproval: boolean;
+  readonly programPrompt: boolean;
+}
+
+function paneActivity(snapshot: StatusSnapshot, paneId: string): ActivityState {
+  return {
+    activity: snapshot.panes.get(paneId),
+    serviceApproval: snapshot.serviceApprovals?.has(paneId) ?? false,
+    programPrompt: snapshot.programPrompts?.has(paneId) ?? false,
+  };
+}
+
+type ActivityListener = (paneId: string, before: ActivityState, after: ActivityState) => void;
+type Listener = (() => void) | { activity: ActivityListener };
 
 interface TerminalReportScope {
   /** The binding can arrive while a hook's reply is in flight. */
@@ -152,6 +169,8 @@ export interface AgentStatusTracker {
   getSnapshot(): StatusSnapshot;
   /** Notify on every snapshot change (the `useSyncExternalStore` contract). */
   subscribe(listener: () => void): () => void;
+  /** One pane's activity or service approval changed, including removal. */
+  onActivityChange(listener: ActivityListener): () => void;
   /** Notify only when this pane's selected value changes, including removal. */
   subscribePane(paneId: string, field: "activity" | "mode", listener: () => void): () => void;
   /** Tell me when a pane's CONTEXT was rebuilt — a compaction. Whatever the
@@ -182,7 +201,7 @@ export function createAgentStatusTracker(): AgentStatusTracker {
   const programEffects = new Map<string, ProgramEffect>();
 
   let snapshot: StatusSnapshot = { panes: new Map(), modes: new Map() };
-  const listeners = new Set<() => void>();
+  const listeners = new Set<Listener>();
   const paneListeners = {
     activity: new Map<string, Set<() => void>>(),
     mode: new Map<string, Set<() => void>>(),
@@ -202,6 +221,13 @@ export function createAgentStatusTracker(): AgentStatusTracker {
   const generations = new Map<string, number>();
   const decoderStates = new Map<string, { normalize: StatusNormalizer; state: unknown }>();
   let lastReceived = -Infinity;
+
+  function subscribe(listener: Listener) {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  }
 
   /**
    * The time this tracker stamps on what it receives itself — a hook's
@@ -237,15 +263,25 @@ export function createAgentStatusTracker(): AgentStatusTracker {
     const programPrompts = withMembership(
       snapshot.programPrompts, paneId, status !== null && programWaits.has(status.activity),
     );
-    snapshot = {
+    const next = {
       panes, modes: said,
       ...(serviceApprovals && { serviceApprovals }),
       ...(programPrompts && { programPrompts }),
     };
+    // Capture both sides before a listener can publish another change,
+    // even for this same pane.
+    const change = (activityChanged || serviceApprovals !== snapshot.serviceApprovals) && {
+      before: paneActivity(snapshot, paneId),
+      after: paneActivity(next, paneId),
+    };
+    snapshot = next;
     const notify = [...listeners];
     if (activityChanged) notify.push(...(paneListeners.activity.get(paneId) ?? []));
     if (modeChanged) notify.push(...(paneListeners.mode.get(paneId) ?? []));
-    for (const listener of notify) listener();
+    for (const listener of notify) {
+      if (typeof listener === "function") listener();
+      else if (change) listener.activity(paneId, change.before, change.after);
+    }
   }
 
   /**
@@ -575,12 +611,8 @@ export function createAgentStatusTracker(): AgentStatusTracker {
       return snapshot;
     },
 
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    subscribe,
+    onActivityChange: (activity) => subscribe({ activity }),
 
     subscribePane(paneId, field, listener) {
       const byPane = paneListeners[field];
