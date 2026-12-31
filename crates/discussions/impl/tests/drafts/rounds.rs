@@ -2,13 +2,14 @@ use super::anchors::{anchored, git, selection};
 use super::publication::{publish, published, receipt};
 use super::*;
 use keepdeck_discussions_api::{
-    Review, ReviewItems, ReviewPage, ReviewRound, ThreadAction, ThreadStatus,
+    GitComparisonKind, GitReviewBase, Review, ReviewItems, ReviewPage, ReviewRound, RoundChange,
+    RoundPreview, ThreadAction, ThreadStatus,
 };
 
 #[test]
 fn parallel_reviews_have_distinct_numbers_and_discovery_stops_at_the_work_boundary() {
     let dir = tempdir().unwrap();
-    let owner = Owner::default();
+    let owner = Owner::working_rounds();
     let mut store = Store::open(&dir.path().join("db"), owner.clone()).unwrap();
     let mut run = |who, t: &Target, r| owner.run(&mut store, who, on(t, r));
     let mut other = git();
@@ -60,7 +61,7 @@ fn history(root: &Draft, page: ReviewPage) -> Request {
 fn history_is_paged_by_publication_and_excludes_private_or_foreign_content() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("db");
-    let owner = Owner::default();
+    let owner = Owner::working_rounds();
     let mut store = Store::open(&path, owner.clone()).unwrap();
     let mut run = |who, t: &Target, r| owner.run(&mut store, who, on(t, r));
     let root = draft(run(
@@ -236,7 +237,7 @@ fn only_the_author_decides_on_the_ready_round_and_racing_replies_do_not_change_i
     use ThreadAction::*;
     let dir = tempdir().unwrap();
     let path = dir.path().join("db");
-    let owner = Owner::default();
+    let owner = Owner::working_rounds();
     let mut store = Store::open(&path, owner.clone()).unwrap();
     let mut run = |who, t: &Target, r| owner.run(&mut store, who, on(t, r));
     let root = draft(run(agent(FIRST), &git(), create(None, "root", "issue")));
@@ -355,6 +356,7 @@ fn present(root: &Draft, number: u32, key: &str, epoch: &str) -> Request {
     Request::Present {
         assignment_epoch: Some(epoch.into()),
         current: round(root, number),
+        confirmed: false,
         key: key.into(),
     }
 }
@@ -378,10 +380,193 @@ fn revised() -> Target {
 }
 
 #[test]
-fn two_authors_reply_across_rounds_without_replacing_the_original_selection() {
+fn the_round_preview_and_write_share_the_persisted_comparison_origin() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("db");
     let owner = Owner::default();
+    let before = "a".repeat(40);
+    let original = GitProvenance {
+        kind: GitComparisonKind::Branch,
+        before: Some(before.clone()),
+        after: Some("b".repeat(40)),
+        base: Some(GitReviewBase {
+            oid: before.clone(),
+            reference: Some(b"refs/heads/main".to_vec()),
+        }),
+        branch: Some(b"feature".to_vec()),
+    };
+    owner.round_source(Some(original.clone()), None);
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    let mut run = |who, t: &Target, r| owner.run(&mut store, who, on(t, r));
+    let root = draft(run(Subject::User, &git(), create(None, "root", "issue")));
+    let uid = &root.message.review_uid;
+    let closed = draft(run(
+        Subject::User,
+        &git(),
+        create(Some(uid), "closed", "fixed"),
+    ));
+    receipt(run(
+        Subject::User,
+        &git(),
+        publish(uid, "p", &[&root, &closed]),
+    ));
+    let epoch = assigned(run(Subject::User, &git(), assign(&root)));
+    for (thread, key) in [(&root, "ready"), (&closed, "fixed")] {
+        run(
+            agent(SECOND),
+            &git(),
+            transition(thread, 1, 0, key, ThreadAction::Ready, &epoch),
+        )
+        .unwrap();
+    }
+    run(
+        Subject::User,
+        &git(),
+        transition(&closed, 1, 1, "accept", ThreadAction::Accept, &epoch),
+    )
+    .unwrap();
+    let preview = || Request::PreviewRound {
+        current: round(&root, 1),
+        assignment_epoch: None,
+    };
+    let write = |confirmed, key: &str| Request::Present {
+        current: round(&root, 1),
+        assignment_epoch: Some(epoch.clone()),
+        confirmed,
+        key: key.into(),
+    };
+    let verify = |reply, proposed, change| {
+        assert_eq!(
+            reply,
+            Ok(Reply::RoundPreview(Box::new(RoundPreview {
+                previous: Some(original.clone()),
+                proposed: Some(proposed),
+                change,
+            })))
+        )
+    };
+
+    let mut candidate = original.clone();
+    candidate.after = Some("c".repeat(40));
+    owner.round_source(Some(candidate.clone()), Some(true));
+    verify(
+        run(Subject::User, &revised(), preview()),
+        candidate.clone(),
+        RoundChange::Continue,
+    );
+
+    let working = GitProvenance {
+        kind: GitComparisonKind::Working,
+        after: None,
+        base: None,
+        ..candidate.clone()
+    };
+    let other_branch = GitProvenance {
+        branch: Some(b"another-branch".to_vec()),
+        ..candidate.clone()
+    };
+    for unrelated in [working, other_branch] {
+        owner.round_source(Some(unrelated.clone()), Some(true));
+        verify(
+            run(Subject::User, &revised(), preview()),
+            unrelated,
+            RoundChange::Separate,
+        );
+        assert_eq!(
+            run(Subject::User, &revised(), write(true, "other")),
+            Err(Failure::Conflict)
+        );
+    }
+
+    let mut other = revised();
+    other.resource.source = Source::Git {
+        repository: "repo".into(),
+        worktree: "another".into(),
+    };
+    assert_eq!(run(Subject::User, &other, preview()), Err(Failure::Missing));
+
+    let mut changed_base = candidate.clone();
+    changed_base.base.as_mut().unwrap().reference = Some(b"refs/heads/stable".to_vec());
+    owner.round_source(Some(changed_base.clone()), Some(true));
+    verify(
+        run(Subject::User, &revised(), preview()),
+        changed_base,
+        RoundChange::BaseChanged,
+    );
+    assert_eq!(
+        run(agent(SECOND), &revised(), write(false, "base")),
+        Err(Failure::Conflict)
+    );
+
+    owner.round_source(Some(candidate.clone()), Some(false));
+    verify(
+        run(Subject::User, &revised(), preview()),
+        candidate.clone(),
+        RoundChange::HistoryChanged,
+    );
+    assert_eq!(
+        run(agent(SECOND), &revised(), write(true, "force")),
+        Err(Failure::Denied)
+    );
+    assert_eq!(
+        run(Subject::User, &revised(), write(false, "force")),
+        Err(Failure::Conflict)
+    );
+    assert_eq!(
+        run(Subject::User, &revised(), write(true, "force")),
+        Ok(Reply::Round(round(&root, 2)))
+    );
+    assert_eq!(
+        run(Subject::User, &revised(), write(true, "stale")),
+        Err(Failure::Conflict)
+    );
+    let Ok(Reply::Review(Review {
+        current,
+        items: ReviewItems::Threads(threads),
+        ..
+    })) = run(
+        Subject::User,
+        &revised(),
+        history(&root, ReviewPage::Threads { after: 0 }),
+    )
+    else {
+        panic!()
+    };
+    assert_eq!(current, round(&root, 2));
+    assert_eq!(threads.len(), 2);
+    for (draft, status) in [(&root, ThreadStatus::Open), (&closed, ThreadStatus::Closed)] {
+        let thread = threads
+            .iter()
+            .find(|thread| thread.root.revision == *draft)
+            .unwrap();
+        assert_eq!(thread.status, status);
+    }
+
+    drop(store);
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    for (number, source) in [(1, original), (2, candidate)] {
+        assert_eq!(
+            owner.run(
+                &mut store,
+                Subject::User,
+                on(
+                    &git(),
+                    Request::RoundSource {
+                        current: round(&root, number)
+                    }
+                )
+            ),
+            Ok(Reply::RoundSource(Some(source)))
+        );
+    }
+    storage::checked(&Connection::open(path).unwrap());
+}
+
+#[test]
+fn two_authors_reply_across_rounds_without_replacing_the_original_selection() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("db");
+    let owner = Owner::working_rounds();
     let mut store = Store::open(&path, owner.clone()).unwrap();
     let mut run = |who, t: &Target, r| owner.run(&mut store, who, on(t, r));
     let root = draft(run(
@@ -527,9 +712,11 @@ fn only_the_user_assigns_one_public_review_and_notices_do_not_grant_rights() {
         .unwrap()
         .execute_batch(
             "DROP INDEX private_positions; ALTER TABLE messages DROP COLUMN draft_scope; DROP INDEX author_position; ALTER TABLE messages DROP COLUMN draft_position;
-             DROP TABLE thread_tasks; DROP TABLE review_assignments; PRAGMA user_version=8;",
+             DROP TABLE thread_tasks; DROP TABLE review_assignments; ALTER TABLE rounds DROP COLUMN provenance;
+             PRAGMA user_version=8;",
         )
         .unwrap();
+    let owner = Owner::working_rounds();
     let mut store = Store::open(&path, owner.clone()).unwrap();
     let mut run = |who, t: &Target, r| owner.run(&mut store, who, on(t, r));
     let threads = || history(&root, ReviewPage::Threads { after: 0 });
@@ -545,6 +732,27 @@ fn only_the_user_assigns_one_public_review_and_notices_do_not_grant_rights() {
         (assignment, rows[0].can_mark_ready)
     };
     assert_eq!(flags(run(agent(FIRST), &git(), threads())), (None, false));
+    assert_eq!(
+        run(
+            Subject::User,
+            &git(),
+            Request::RoundSource {
+                current: round(&root, 1)
+            }
+        ),
+        Ok(Reply::RoundSource(None))
+    );
+    let Ok(Reply::RoundPreview(preview)) = run(
+        Subject::User,
+        &revised(),
+        Request::PreviewRound {
+            current: round(&root, 1),
+            assignment_epoch: None,
+        },
+    ) else {
+        panic!("the migrated round can still be inspected")
+    };
+    assert_eq!(preview.change, RoundChange::Separate);
     assert_eq!(
         run(agent(SECOND), &git(), assign(&root)),
         Err(Failure::Denied)
@@ -682,7 +890,7 @@ fn stored_public_reviews_allow_exact_revocation_without_a_live_file() {
 fn revocation_and_reassignment_invalidate_queued_writes_replays_and_delayed_delivery() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("db");
-    let owner = Owner::default();
+    let owner = Owner::working_rounds();
     let mut store = Store::open(&path, owner.clone()).unwrap();
     let mut run = |who, r| owner.run(&mut store, who, on(&git(), r));
     let root = draft(run(Subject::User, create(None, "root", "issue")));
@@ -761,7 +969,7 @@ fn revocation_and_reassignment_invalidate_queued_writes_replays_and_delayed_deli
 fn a_reply_notice_follows_its_published_root_and_only_that_thread_across_rounds() {
     use keepdeck_discussions_api::{Author, ReviewLink};
     let dir = tempdir().unwrap();
-    let owner = Owner::default();
+    let owner = Owner::working_rounds();
     let mut store = Store::open(&dir.path().join("db"), owner.clone()).unwrap();
     let mut run = |who, t: &Target, r| owner.run(&mut store, who, on(t, r));
     let root = draft(run(

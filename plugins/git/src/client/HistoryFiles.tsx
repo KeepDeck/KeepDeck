@@ -27,7 +27,9 @@ export function historyComparison(search: HistoryRange, branch: BranchHistorySta
   if (search.query.kind === "tagRange") return search.tagComparison?.choice;
   if (search.query.kind === "branchRange" && search.query.target === branch.target) {
     const base = branch.summary?.mergeBase;
-    if (base?.kind === "unique") return { kind: "direct" as const, left: base.oid, right: branch.target.head };
+    if (base?.kind === "unique") return {
+      kind: "branch" as const, left: base.oid, right: branch.target.head, base: branch.target.base,
+    };
   }
 }
 

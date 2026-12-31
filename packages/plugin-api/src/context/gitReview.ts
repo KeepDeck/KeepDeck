@@ -4,6 +4,18 @@ export type ReviewAuthor = { kind: "user" } | { kind: "agent"; assignmentUuid: s
 export type ReviewAssignment = { assignmentUuid: string | null; epoch: string };
 export type ReviewRound = { reviewUid: string; number: number };
 export type ReviewSummary = { number: number; current: ReviewRound; snapshot: string };
+export type ReviewProvenance = {
+  kind: "branch" | "direct" | "mergeBase" | "commit" | "staged" | "working" | "againstWorking" | "againstWorkingWithUntracked";
+  before: string | null;
+  after: string | null;
+  base: { oid: string; reference: number[] | null } | null;
+  branch: number[] | null;
+};
+export type ReviewRoundPreview = {
+  previous: ReviewProvenance | null;
+  proposed: ReviewProvenance | null;
+  change: "unchanged" | "continue" | "baseChanged" | "historyChanged" | "baseAndHistoryChanged" | "separate";
+};
 export type ReviewSpan = { start: number; end: number };
 export type ReviewAnchor = {
   path: GitName;
@@ -68,6 +80,8 @@ export type GitReviewAction =
   | { kind: "replyDraft"; key: string; current: ReviewRound; threadId: string; body: string }
   | { kind: "assign"; current: ReviewRound; expectedEpoch: string | null; assignmentUuid: string | null }
   | { kind: "present"; key: string; current: ReviewRound }
+  | { kind: "previewRound"; current: ReviewRound }
+  | { kind: "confirmRound"; key: string; current: ReviewRound }
   | { kind: "transition"; key: string; current: ReviewRound; threadId: string; expectedVersion: number; action: ReviewTransition }
   | { kind: "publish"; key: string; reviewUid: string; round: number; selected: { messageId: string; version: number }[]; recipients: ReviewAuthor[] }
   | { kind: "deliveries"; publicationId: string };
@@ -81,6 +95,7 @@ export type GitReviewResult =
   | { kind: "publication"; publication: { id: string; reviewUid: string; number: number; round: number } }
   | { kind: "decision"; decision: ReviewDecision }
   | { kind: "round"; current: ReviewRound }
+  | { kind: "roundPreview"; preview: ReviewRoundPreview }
   | { kind: "deliveries"; items: ReviewReceipt[] };
 
 export type GitReviewFailure = "quotaExceeded" | "denied" | "invalid" | "missing" | "conflict" | "unavailable";

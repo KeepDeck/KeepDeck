@@ -23,6 +23,7 @@ const RESTORE_V4: &str = "
     DROP TABLE presentations;
     DROP TABLE workspace_usage;
     DROP TABLE storage_policy;
+    ALTER TABLE rounds DROP COLUMN provenance;
     PRAGMA user_version=4;";
 
 // Independent oracle. Walk the stored values, not SQL expressions or views.

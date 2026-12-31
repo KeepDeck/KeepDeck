@@ -2,7 +2,8 @@ use super::{unavailable, uuid};
 use crate::domain::{storage, valid_anchor, Effect, Facts, Write};
 use keepdeck_discussions_api::anchor::{Anchor, Comparison};
 use keepdeck_discussions_api::{
-    Assignment, Draft, Failure, Message, Operation, Presentation, Reply, Request, Resource,
+    Assignment, Draft, Failure, GitProvenance, Message, Operation, Presentation, Reply, Request,
+    Resource,
 };
 use rusqlite::{params, OptionalExtension, Row, Transaction};
 
@@ -28,6 +29,12 @@ fn damaged(column: usize) -> rusqlite::Error {
 }
 
 fn git_source(row: &Row<'_>, index: usize) -> rusqlite::Result<Option<Comparison>> {
+    row.get::<_, Option<String>>(index)?
+        .map(|value| serde_json::from_str(&value).map_err(|_| damaged(index)))
+        .transpose()
+}
+
+fn git_provenance(row: &Row<'_>, index: usize) -> rusqlite::Result<Option<GitProvenance>> {
     row.get::<_, Option<String>>(index)?
         .map(|value| serde_json::from_str(&value).map_err(|_| damaged(index)))
         .transpose()
@@ -92,6 +99,7 @@ pub(super) fn inspect(
     operation: &Operation,
     author: &str,
     presenter: Option<&crate::domain::Subject>,
+    provenance: Option<&GitProvenance>,
 ) -> Result<Facts, Failure> {
     if matches!(operation, Operation::Storage(_)) {
         return super::storage::inspect(tx)
@@ -183,21 +191,39 @@ pub(super) fn inspect(
                 |row| Ok(Facts::Assignment { latest: row.get(0)?, epoch: row.get(1)? }),
             ).optional().map(|f| f.unwrap_or(Facts::Missing)).map_err(unavailable)
         }
-        Request::Present {current,key,..} => {
+        Request::RoundSource { current } => {
+            tx.query_row("SELECT t.provenance FROM public_reviews n
+                JOIN reviews r ON r.uid=n.review JOIN rounds t ON t.review=n.review
+                WHERE r.workspace=?1 AND r.source=?2 AND r.uid=?3 AND t.number=?4",
+                params![resource.workspace,source,current.review_uid,current.number],
+                |row| Ok(Facts::RoundSource(git_provenance(row, 0)?))
+            ).optional().map(|facts| facts.unwrap_or(Facts::Missing)).map_err(unavailable)
+        }
+        Request::Present { current, .. } | Request::PreviewRound { current, .. } => {
             let uid=&current.review_uid;
-            let previous=tx.query_row(
-                "SELECT p.round,r.workspace=?1 AND r.source=?2 AND t.presentation=?3 AND p.review=?4
-                 FROM presentations p JOIN rounds t ON t.review=p.review AND t.number=p.round
-                 JOIN reviews r ON r.uid=p.review WHERE p.author=?5 AND p.request_key=?6",
-                params![resource.workspace,source,presentation,uid,author,key],
-                |row| Ok(Facts::Presented(row.get::<_,bool>(1)?.then_some(row.get(0)?)))
-            ).optional().map_err(unavailable)?;
-            if let Some(previous)=previous {return Ok(previous);}
-            tx.query_row("SELECT t.number,t.presentation=?3 FROM public_reviews n
+            if let Request::Present { key, .. } = request {
+                let requested = serialized_provenance(provenance)?;
+                let previous=tx.query_row(
+                    "SELECT p.round,r.workspace=?1 AND r.source=?2 AND t.presentation=?3 AND p.review=?4
+                        AND t.provenance IS ?7
+                     FROM presentations p JOIN rounds t ON t.review=p.review AND t.number=p.round
+                     JOIN reviews r ON r.uid=p.review WHERE p.author=?5 AND p.request_key=?6",
+                    params![resource.workspace,source,presentation,uid,author,key,requested],
+                    |row| Ok(Facts::Presented(row.get::<_,bool>(1)?.then_some(row.get(0)?)))
+                ).optional().map_err(unavailable)?;
+                if let Some(previous)=previous {return Ok(previous);}
+            }
+            tx.query_row("SELECT t.number,t.presentation=?3,t.provenance FROM public_reviews n
                 JOIN reviews r ON r.uid=n.review JOIN rounds t ON t.review=n.review
                 WHERE r.workspace=?1 AND r.source=?2 AND r.uid=?4 ORDER BY t.number DESC LIMIT 1",
                 params![resource.workspace,source,presentation,uid],
-                |row| Ok(Facts::Presentation {latest:row.get(0)?,same:row.get(1)?})
+                |row| Ok(Facts::Presentation(Box::new(crate::domain::round::Candidate {
+                    latest: row.get(0)?,
+                    same: row.get(1)?,
+                    previous: git_provenance(row, 2)?,
+                    proposed: provenance.cloned(),
+                    descends: None,
+                })))
             ).optional().map(|f| f.unwrap_or(Facts::Missing)).map_err(unavailable)
         }
         Request::ReplyDraft {current,thread_id,..} => {
@@ -295,11 +321,18 @@ fn serialized(value: serde_json::Result<String>) -> Result<String, Failure> {
     Ok(value)
 }
 
+fn serialized_provenance(value: Option<&GitProvenance>) -> Result<Option<String>, Failure> {
+    value
+        .map(|source| serialized(serde_json::to_string(source)))
+        .transpose()
+}
+
 pub(super) fn apply(
     tx: &Transaction<'_>,
     operation: &Operation,
     author: &str,
     plan: Option<Effect>,
+    provenance: Option<&GitProvenance>,
 ) -> Result<Reply, Failure> {
     match (operation, plan) {
         (_, Some(Effect::Answer(reply))) => reply,
@@ -372,8 +405,13 @@ pub(super) fn apply(
         ) => {
             let value = serialized(serde_json::to_string(&target.presentation))?;
             tx.execute(
-                "INSERT INTO rounds(review,number,presentation) VALUES(?1,?2,?3)",
-                params![round.review_uid, round.number, value],
+                "INSERT INTO rounds(review,number,presentation,provenance) VALUES(?1,?2,?3,?4)",
+                params![
+                    round.review_uid,
+                    round.number,
+                    value,
+                    serialized_provenance(provenance)?
+                ],
             )
             .map_err(unavailable)?;
             tx.execute(
@@ -450,8 +488,8 @@ pub(super) fn apply(
                         )
                         .map_err(unavailable)?;
                         tx.execute(
-                            "INSERT INTO rounds (review,number,presentation) VALUES (?1,?2,?3)",
-                            params![uid, round, presentation],
+                            "INSERT INTO rounds (review,number,presentation,provenance) VALUES (?1,?2,?3,?4)",
+                            params![uid, round, presentation, serialized_provenance(provenance)?],
                         )
                         .map_err(unavailable)?;
                         uid

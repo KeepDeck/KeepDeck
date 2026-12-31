@@ -72,6 +72,13 @@ pub enum Action {
         assignment_epoch: Option<String>,
         key: String,
     },
+    PreviewRound {
+        current: ReviewRound,
+    },
+    ConfirmRound {
+        current: ReviewRound,
+        key: String,
+    },
     Transition {
         current: ReviewRound,
         assignment_epoch: Option<String>,
@@ -208,6 +215,17 @@ impl Action {
                 current,
                 key,
                 assignment_epoch,
+                confirmed: false,
+            },
+            Self::PreviewRound { current } => Request::PreviewRound {
+                current,
+                assignment_epoch: None,
+            },
+            Self::ConfirmRound { current, key } => Request::Present {
+                current,
+                key,
+                assignment_epoch: None,
+                confirmed: true,
             },
             Self::Transition {
                 current,
@@ -281,6 +299,9 @@ enum Output {
     },
     Round {
         current: ReviewRound,
+    },
+    RoundPreview {
+        preview: Box<RoundPreview>,
     },
     Deliveries {
         items: Vec<Receipt>,
@@ -472,6 +493,7 @@ impl Answer {
             Reply::Publication(publication) => Output::Publication { publication },
             Reply::Decision(decision) => Output::Decision { decision },
             Reply::Round(current) => Output::Round { current },
+            Reply::RoundPreview(preview) => Output::RoundPreview { preview },
             Reply::Deliveries(rows) => Output::Deliveries {
                 items: rows
                     .into_iter()

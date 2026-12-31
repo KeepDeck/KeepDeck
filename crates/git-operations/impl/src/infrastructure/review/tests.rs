@@ -143,7 +143,9 @@ fn the_client_chooses_lines_but_cannot_supply_the_author_anchor_or_snapshot() {
         assert!(from_value::<Action>(foreign).is_err());
     }
     let action = || from_value::<Action>(draft.clone()).unwrap().prepare();
-    let list = file.request(None, Action::List { before: None }.prepare()).unwrap();
+    let list = file
+        .request(None, Action::List { before: None }.prepare())
+        .unwrap();
     assert!(matches!(list, Request::List { before: None }));
     let initial = file
         .answer(
@@ -305,7 +307,9 @@ fn working_review_streams_large_neighbors_and_never_follows_their_links() {
     fs::write(&large, &bytes).unwrap();
     let working = || local(dir, 0, GitLocalView::Working);
     let first = working();
-    first.capture(&first.presentation(), Side::After, 1..2).unwrap();
+    first
+        .capture(&first.presentation(), Side::After, 1..2)
+        .unwrap();
     fs::write(&target, "outside").unwrap();
     assert_eq!(first.presentation(), working().presentation());
     *bytes.last_mut().unwrap() = 1;
@@ -316,7 +320,10 @@ fn working_review_streams_large_neighbors_and_never_follows_their_links() {
     symlink(outside.path().join("second"), &link).unwrap();
     assert_ne!(second.presentation(), working().presentation());
 
-    fs::File::create(large).unwrap().set_len(64 * 1024 * 1024).unwrap();
+    fs::File::create(large)
+        .unwrap()
+        .set_len(64 * 1024 * 1024)
+        .unwrap();
     let result = ReviewFile::open(
         Checkout::open(dir).unwrap(),
         Selection::Local(GitLocalRequest {
@@ -501,29 +508,122 @@ fn range_identity_uses_the_actual_worktree_and_the_selected_base() {
         )
     };
     let wip = working();
+    let head_branch = git(dir, &["rev-parse", "--abbrev-ref", "HEAD"], b"");
+    assert_eq!(
+        wip.provenance().branch.as_deref(),
+        Some(head_branch.as_bytes())
+    );
     let saved = wip.capture(&wip.presentation(), Side::After, 0..2).unwrap();
     fs::write(dir.join("a"), "changed\n").unwrap();
     assert_ne!(wip.presentation(), working().presentation());
+    git(dir, &["branch", "review-base"], b"");
+    git(dir, &["branch", "alternate-base"], b"");
+    fs::write(dir.join("b"), "second file\n").unwrap();
+    git(dir, &["add", "b"], b"");
     git(dir, &["commit", "-qam", "next"], b"");
     let right = git(dir, &["rev-parse", "HEAD"], b"");
-    let range = |choice| {
+    let range = |choice, index| {
         read(
             dir,
             Selection::Range {
                 graph: state(dir).graph_version.unwrap(),
                 choice,
-                index: 0,
+                index,
             },
         )
     };
-    let direct = range(GitRangeChoice::Direct {
-        left: left.clone(),
-        right: right.clone(),
-    });
-    let base = range(GitRangeChoice::MergeBase { left, right });
+    let direct = range(
+        GitRangeChoice::Direct {
+            left: left.clone(),
+            right: right.clone(),
+        },
+        0,
+    );
+    let base = range(
+        GitRangeChoice::MergeBase {
+            left: left.clone(),
+            right: right.clone(),
+        },
+        0,
+    );
     assert_ne!(direct.presentation(), base.presentation());
     assert_eq!(
         direct.locate(wip.source(), &saved, Side::After),
         Position::Missing
     );
+
+    let branch = |name: &str| GitRangeChoice::Branch {
+        left: left.clone(),
+        right: right.clone(),
+        base: GitHistoryBase::Ref {
+            name: GitName::Text(name.into()),
+            oid: left.clone(),
+        },
+    };
+    let name = "refs/heads/review-base";
+    let first = range(branch(name), 0);
+    let second = range(branch(name), 1);
+    assert_eq!(first.presentation(), second.presentation());
+    assert_eq!(first.provenance(), second.provenance());
+    assert_eq!(first.provenance().before.as_deref(), Some(left.as_str()));
+    assert_eq!(first.provenance().after.as_deref(), Some(right.as_str()));
+    assert_eq!(
+        first
+            .provenance()
+            .base
+            .as_ref()
+            .unwrap()
+            .reference
+            .as_deref(),
+        Some(name.as_bytes())
+    );
+    assert_ne!(first.presentation(), direct.presentation());
+    let alternate = range(branch("refs/heads/alternate-base"), 0);
+    assert_ne!(first.presentation(), alternate.presentation());
+    fs::write(dir.join("a"), "uncommitted edit\n").unwrap();
+    assert_eq!(first.presentation(), range(branch(name), 0).presentation());
+    let Presentation::Git { snapshot } = first.presentation() else {
+        panic!()
+    };
+    assert_eq!(
+        alternate.request(
+            Some(&snapshot),
+            Action::ConfirmRound {
+                current: keepdeck_discussions_api::ReviewRound {
+                    review_uid: "r".into(),
+                    number: 1
+                },
+                key: "next".into(),
+            }
+            .prepare()
+        ),
+        Err(Failure::Conflict)
+    );
+
+    let tree = git(dir, &["rev-parse", "HEAD^{tree}"], b"");
+    let rewritten = git(
+        dir,
+        &["commit-tree", &tree, "-p", &left, "-m", "rewrite"],
+        b"",
+    );
+    let checkout = Checkout::open(dir).unwrap();
+    let cancelled = AtomicBool::new(false);
+    let descends =
+        |older, newer| keepdeck_git::compare::range::descends(&checkout, older, newer, &cancelled);
+    assert_eq!(descends(&left, &right), Some(true));
+    assert_eq!(descends(&right, &rewritten), Some(false));
+
+    git(dir, &["branch", "--force", "review-base", &right], b"");
+    assert!(matches!(
+        ReviewFile::open(
+            Checkout::open(dir).unwrap(),
+            Selection::Range {
+                graph: state(dir).graph_version.unwrap(),
+                choice: branch(name),
+                index: 0
+            },
+            &AtomicBool::new(false),
+        ),
+        Err(GitFailure::Stale)
+    ));
 }

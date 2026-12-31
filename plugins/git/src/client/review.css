@@ -45,6 +45,8 @@
 }
 .kdg-review-body > * { display: block; margin-block-end: 8px; }
 .kdg-review-body > .kdg-review-row { display: flex; }
+.kdg-next-round { overflow-wrap: anywhere; }
+.kdg-next-round > div + div { margin-block-start: 5px; }
 .kdg-review [role=alert], .kdg-quote strong { color: var(--kd-warn-strong); }
 .kdg-review fieldset { margin-inline: 0; min-width: 0; padding: 6px 0; border: 0; }
 .kdg-compose textarea { width: 100%; box-sizing: border-box; min-height: 64px; resize: vertical; }

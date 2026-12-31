@@ -16,7 +16,11 @@ const TABLES: &[(&str, &str, &str)] = &[
         REVIEW,
     ),
     ("presentations", "review author request_key", REVIEW),
-    ("rounds", "review presentation git_source", REVIEW),
+    (
+        "rounds",
+        "review presentation git_source provenance",
+        REVIEW,
+    ),
     ("messages", "id review thread author", REVIEW),
     (
         "revisions",

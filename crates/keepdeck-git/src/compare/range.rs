@@ -141,6 +141,23 @@ fn common(
     }
 }
 
+/// Establish ancestry between exact commits without consulting a moving ref.
+pub fn descends(
+    checkout: &Checkout,
+    older: &str,
+    newer: &str,
+    cancel: &AtomicBool,
+) -> Option<bool> {
+    if !is_commit_sha(older) || !is_commit_sha(newer) {
+        return None;
+    }
+    match graph::merge_base(checkout.selected(), older, newer, cancel).ok()? {
+        graph::MergeBase::Unique(id) => Some(id == older),
+        graph::MergeBase::Multiple => Some(false),
+        graph::MergeBase::None => None,
+    }
+}
+
 impl Working {
     fn with_tree<T>(
         &self,

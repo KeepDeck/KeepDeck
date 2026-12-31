@@ -836,8 +836,11 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         (key, selectedScope, request) => ipc.tree(key, selectedScope, request, directory)),
       changes: (scope, version, range, next) => page("changes", scope, version, next,
         (key, selectedScope, request) => ipc.changes(key, selectedScope, request, range), { kind: "commit", range: { ...range } }),
-      range: (scope, version, choice, next) => page("changes", scope, version, next,
-        (key, selectedScope, request) => ipc.range(key, selectedScope, request, choice), { kind: "range", choice: { ...choice } }),
+      range(scope, version, choice, next) {
+        const pinned = structuredClone(choice);
+        return page("changes", scope, version, next,
+          (key, selectedScope, request) => ipc.range(key, selectedScope, request, pinned), { kind: "range", choice: pinned });
+      },
       async exportPatch(scope, version, patch, click) {
         const selection = selected;
         if (!owner || !selection || !current(selection) || selection.scope !== scope || !takeClick(click, { patch })) {

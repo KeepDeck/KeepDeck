@@ -227,7 +227,7 @@ function FileList({ git, session, scope, version, oid, merge, choice: initialCho
   );
 }
 
-export function RangeFiles(props: SharedProps & { choice: Extract<GitRangeChoice, { kind: "direct" }> }) {
+export function RangeFiles(props: SharedProps & { choice: Extract<GitRangeChoice, { kind: "direct" | "branch" }> }) {
   return <SelectionFiles {...props} oid={props.choice.right} />;
 }
 

@@ -11,7 +11,8 @@ pub use crate::domain::{
 };
 use keepdeck_discussions_api::{
     anchor::{Anchor, Comparison, Side},
-    Author, Failure, Presentation, Reply, Request, Source,
+    Author, Failure, GitComparisonKind, GitProvenance, GitReviewBase, Presentation, Reply, Request,
+    Source,
 };
 use keepdeck_fs::beneath::Kind;
 use keepdeck_git::checkout::Checkout;
@@ -43,6 +44,7 @@ pub enum Selection {
 pub struct ReviewFile {
     source: Source,
     comparison: Comparison,
+    provenance: GitProvenance,
     snapshot: [u8; 32],
     pair: GitComparison,
     // Each side is immutable for this request, across all drafts and replies.
@@ -132,20 +134,55 @@ impl ReviewFile {
                     ChangeSource::Parent(range),
                     index,
                     cancel,
+                    None,
                 )?
             }
             Selection::Range {
                 graph,
                 choice,
                 index,
-            } => Self::revision(
-                &pin,
-                source,
-                graph,
-                ChangeSource::Range(choice),
-                index,
-                cancel,
-            )?,
+            } => {
+                let branch = match &choice {
+                    GitRangeChoice::Branch { right, base, .. } => {
+                        let name = match &state.head {
+                            GitHead::Branch { branch, oid } if oid == right => Some(branch.bytes()),
+                            GitHead::Detached { oid } if oid == right => None,
+                            _ => return Err(GitFailure::Stale),
+                        };
+                        if let GitHistoryBase::Ref { name, oid } = base {
+                            let name = name.bytes();
+                            if !(name.starts_with(b"refs/heads/")
+                                || name.starts_with(b"refs/remotes/"))
+                                || !keepdeck_git::refs::matches(
+                                    checkout.selected(),
+                                    [(name, oid.as_str())],
+                                    cancel,
+                                )
+                                .map_err(|_| GitFailure::Unavailable)?
+                            {
+                                return Err(GitFailure::Stale);
+                            }
+                        }
+                        name
+                    }
+                    GitRangeChoice::Working { .. } => match &state.head {
+                        GitHead::Branch { branch, .. } | GitHead::Unborn { branch } => {
+                            Some(branch.bytes())
+                        }
+                        GitHead::Detached { .. } => None,
+                    },
+                    _ => None,
+                };
+                Self::revision(
+                    &pin,
+                    source,
+                    graph,
+                    ChangeSource::Range(choice),
+                    index,
+                    cancel,
+                    branch,
+                )?
+            }
         };
         let latest =
             keepdeck_git::snapshot::read_for_index(checkout).map_err(|_| GitFailure::Changed)?;
@@ -175,14 +212,26 @@ impl ReviewFile {
         cancel: &AtomicBool,
     ) -> Result<Self, GitFailure> {
         let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
-        let head = match &state.head {
-            GitHead::Unborn { .. } => None,
-            GitHead::Branch { oid, .. } | GitHead::Detached { oid } => Some(oid.clone()),
+        let (head, branch) = match &state.head {
+            GitHead::Unborn { branch } => (None, Some(branch.bytes().to_vec())),
+            GitHead::Branch { oid, branch } => (Some(oid.clone()), Some(branch.bytes().to_vec())),
+            GitHead::Detached { oid } => (Some(oid.clone()), None),
         };
         let staged = match req.view {
             GitLocalView::Staged => true,
             GitLocalView::Working => false,
             _ => return Err(GitFailure::RangeUnsupported),
+        };
+        let provenance = GitProvenance {
+            kind: if staged {
+                GitComparisonKind::Staged
+            } else {
+                GitComparisonKind::Working
+            },
+            before: head.clone(),
+            after: None,
+            base: None,
+            branch,
         };
         let comparison = if staged {
             Comparison::Staged { head }
@@ -266,6 +315,7 @@ impl ReviewFile {
         Ok(Self {
             source,
             comparison,
+            provenance,
             snapshot: hash.finalize().into(),
             pair,
             contents: Default::default(),
@@ -280,30 +330,81 @@ impl ReviewFile {
         change: ChangeSource,
         index: u32,
         cancel: &AtomicBool,
+        branch: Option<&[u8]>,
     ) -> Result<Self, GitFailure> {
         let table = revision::Table::default();
         let page = table.page(pin, String::new(), graph.clone(), change.clone(), cancel)?;
-        let comparison = match change {
-            ChangeSource::Parent(r) => Comparison::Commit {
-                parent: r.parent,
-                commit: r.commit,
-            },
-            ChangeSource::Range(GitRangeChoice::Direct { left, right }) => {
-                Comparison::Direct { left, right }
-            }
-            ChangeSource::Range(GitRangeChoice::MergeBase { left, right }) => {
+        let (comparison, kind, base) = match change {
+            ChangeSource::Parent(r) => (
+                Comparison::Commit {
+                    parent: r.parent,
+                    commit: r.commit,
+                },
+                GitComparisonKind::Commit,
+                None,
+            ),
+            ChangeSource::Range(GitRangeChoice::Direct { left, right }) => (
+                Comparison::Direct { left, right },
+                GitComparisonKind::Direct,
+                None,
+            ),
+            ChangeSource::Range(GitRangeChoice::MergeBase { left, right }) => (
                 Comparison::MergeBase {
-                    left,
+                    left: left.clone(),
                     right,
-                    base: page.range.parent.ok_or(GitFailure::RangeNoBase)?,
-                }
-            }
+                    base: page.range.parent.clone().ok_or(GitFailure::RangeNoBase)?,
+                },
+                GitComparisonKind::MergeBase,
+                Some(GitReviewBase {
+                    oid: left,
+                    reference: None,
+                }),
+            ),
+            ChangeSource::Range(GitRangeChoice::Branch { left, right, base }) => (
+                Comparison::Direct { left, right },
+                GitComparisonKind::Branch,
+                Some(match base {
+                    GitHistoryBase::Commit { oid } => GitReviewBase {
+                        oid,
+                        reference: None,
+                    },
+                    GitHistoryBase::Ref { oid, name } => GitReviewBase {
+                        oid,
+                        reference: Some(name.bytes().to_vec()),
+                    },
+                }),
+            ),
             ChangeSource::Range(GitRangeChoice::Working {
                 left, untracked, ..
-            }) => Comparison::AgainstWorking { left, untracked },
+            }) => (
+                Comparison::AgainstWorking { left, untracked },
+                if untracked {
+                    GitComparisonKind::AgainstWorkingWithUntracked
+                } else {
+                    GitComparisonKind::AgainstWorking
+                },
+                None,
+            ),
+        };
+        let provenance = GitProvenance {
+            kind,
+            before: page.range.parent,
+            after: Some(page.range.commit),
+            base,
+            branch: branch.map(<[u8]>::to_vec),
         };
         let mut hash = hash(&comparison)?;
-        hash.update(page.range.commit.as_bytes());
+        if kind == GitComparisonKind::Branch {
+            hash.update(b"branch\0");
+            serde_json::to_writer(&mut hash, &provenance).map_err(|_| GitFailure::Unavailable)?;
+        }
+        hash.update(
+            provenance
+                .after
+                .as_deref()
+                .ok_or(GitFailure::Unavailable)?
+                .as_bytes(),
+        );
         let Observed::Comparison(pair) = table.read(
             pin,
             String::new(),
@@ -321,6 +422,7 @@ impl ReviewFile {
         Ok(Self {
             source,
             comparison,
+            provenance,
             snapshot: hash.finalize().into(),
             pair: *pair,
             contents: Default::default(),
@@ -336,7 +438,15 @@ impl ReviewFile {
             snapshot: hex(self.snapshot),
         }
     }
-    pub fn request(&self, expected: Option<&str>, action: ReviewRequest) -> Result<Request, Failure> {
+
+    pub fn provenance(&self) -> &GitProvenance {
+        &self.provenance
+    }
+    pub fn request(
+        &self,
+        expected: Option<&str>,
+        action: ReviewRequest,
+    ) -> Result<Request, Failure> {
         action.resolve(expected, &hex(self.snapshot), |side, lines| {
             self.capture(&self.presentation(), side, lines)
                 .map_err(|_| Failure::Invalid)

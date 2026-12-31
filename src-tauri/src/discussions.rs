@@ -4,7 +4,8 @@ use crate::forgotten::{Gate, Source};
 use crate::session_machine::Tag;
 use keepdeck_discussions::{Ack, Authority, Presence, Store, Subject};
 use keepdeck_discussions_api::{
-    anchor::Anchor, Author, Failure, Notice, Operation, Presentation, Reply, Request, Target,
+    anchor::Anchor, Author, Failure, GitProvenance, Notice, Operation, Presentation, Reply,
+    Request, Target,
 };
 use keepdeck_fsm_runtime::At;
 use keepdeck_git::checkout::Checkout;
@@ -82,6 +83,44 @@ pub struct Ticket {
 
 type Verify = Box<dyn Fn(&Target, &Request, &AtomicBool) -> Option<()>>;
 
+struct GitAccess {
+    checkout: Checkout,
+    selection: Selection,
+}
+
+impl GitAccess {
+    fn verify(
+        &self,
+        target: &Target,
+        request: &Request,
+        cancel: &AtomicBool,
+    ) -> Option<GitProvenance> {
+        self.checkout.verify().ok()?;
+        let fresh = Checkout::open(self.checkout.selected()).ok()?;
+        let file = ReviewFile::open(fresh, self.selection.clone(), cancel).ok()?;
+        self.checkout.verify().ok()?;
+        if &target.resource.source != file.source() || target.presentation != file.presentation() {
+            return None;
+        }
+        if let Request::Create {
+            anchor: Some(anchor),
+            ..
+        } = request
+        {
+            let Anchor::GitV1(lines) = anchor else {
+                return None;
+            };
+            let confirmed = file
+                .capture(&target.presentation, lines.side, lines.lines.clone())
+                .ok()?;
+            if &confirmed != anchor {
+                return None;
+            }
+        }
+        Some(file.provenance().clone())
+    }
+}
+
 /// Resolved only from the recipient's live authority at dispatch time.
 pub enum Destination {
     InApp {
@@ -100,6 +139,7 @@ pub type Receiver = Box<dyn Fn(Destination, &Notice) -> Ack>;
 
 enum Grant {
     Approved(Box<Ticket>, Verify, Option<Receiver>),
+    Git(Box<Ticket>, GitAccess),
     Cleanup(Operation),
     Storage {
         page: u64,
@@ -124,6 +164,7 @@ struct Live<'a> {
     state: watch::Ref<'a, At<State>>,
     sessions: Option<watch::Ref<'a, At<Sessions<Tag>>>>,
     grant: Option<MutexGuard<'a, Option<ResourceGrant>>>,
+    git: Option<GitProvenance>,
 }
 
 fn live_session(
@@ -316,6 +357,7 @@ impl Access {
                 state,
                 sessions,
                 grant,
+                git: None,
             },
         ))
     }
@@ -332,6 +374,26 @@ impl Authority for Access {
 
     type Grant = Grant;
     type Guard<'a> = Option<Live<'a>>;
+
+    fn git_provenance<'a>(&self, guard: &'a Self::Guard<'_>) -> Option<&'a GitProvenance> {
+        guard.as_ref()?.git.as_ref()
+    }
+
+    fn git_descends(&self, grant: &Grant, older: &str, newer: &str) -> Option<bool> {
+        let Grant::Git(ticket, access) = grant else {
+            return None;
+        };
+        let checkout = &access.checkout;
+        checkout.verify().ok()?;
+        let result = keepdeck_git::compare::range::descends(
+            checkout,
+            older,
+            newer,
+            &ticket.active.cancelled,
+        )?;
+        checkout.verify().ok()?;
+        Some(result)
+    }
 
     fn storage_workspace_visible(&self, guard: &Self::Guard<'_>, workspace: &str) -> bool {
         guard.as_ref().is_some_and(|live| {
@@ -440,12 +502,14 @@ impl Authority for Access {
                         state,
                         sessions: None,
                         grant: None,
+                        git: None,
                     }),
                 ))
             }
-            (Grant::Approved(ticket, verify, _), Operation::Draft { target, request })
-                if Arc::ptr_eq(&self.home, &ticket.home) && &ticket.operation == operation =>
-            {
+            (
+                Grant::Approved(ticket, _, _) | Grant::Git(ticket, _),
+                Operation::Draft { target, request },
+            ) if Arc::ptr_eq(&self.home, &ticket.home) && &ticket.operation == operation => {
                 // Check before reopening the source, then release watch and
                 // owner guards during Git I/O. Reacquire before touching the
                 // transaction or passing the result to the response sink.
@@ -456,7 +520,14 @@ impl Authority for Access {
                 {
                     return None;
                 }
-                verify(target, request, cancelled)?;
+                let git = match grant {
+                    Grant::Git(_, access) => Some(access.verify(target, request, cancelled)?),
+                    Grant::Approved(_, verify, _) => {
+                        verify(target, request, cancelled)?;
+                        None
+                    }
+                    _ => return None,
+                };
                 let active = ticket.active.guard.lock().ok()?;
                 if cancelled.load(Ordering::Acquire) {
                     return None;
@@ -472,6 +543,7 @@ impl Authority for Access {
                     return None;
                 }
                 live._activation = Some(active);
+                live.git = git;
                 Some((now.subject, Some(live)))
             }
             _ => None,
@@ -596,33 +668,6 @@ impl Discussions {
         selection: Selection,
         deliver: impl FnOnce(Result<Reply, Failure>),
     ) -> Result<(), Failure> {
-        let verify = move |target: &Target, request: &Request, cancel: &AtomicBool| {
-            checkout.verify().ok()?;
-            let fresh = Checkout::open(checkout.selected()).ok()?;
-            let file = ReviewFile::open(fresh, selection.clone(), cancel).ok()?;
-            checkout.verify().ok()?;
-            if &target.resource.source != file.source()
-                || target.presentation != file.presentation()
-            {
-                return None;
-            }
-            if let Request::Create {
-                anchor: Some(anchor),
-                ..
-            } = request
-            {
-                let Anchor::GitV1(lines) = anchor else {
-                    return None;
-                };
-                let confirmed = file
-                    .capture(&target.presentation, lines.side, lines.lines.clone())
-                    .ok()?;
-                if &confirmed != anchor {
-                    return None;
-                }
-            }
-            Some(())
-        };
         let publishing = matches!(
             &ticket.operation,
             Operation::Draft {
@@ -631,7 +676,13 @@ impl Discussions {
             }
         );
         let result = self.execute(
-            Grant::Approved(Box::new(ticket), Box::new(verify), None),
+            Grant::Git(
+                Box::new(ticket),
+                GitAccess {
+                    checkout,
+                    selection,
+                },
+            ),
             deliver,
         );
         // A committed batch may have lost its response. Wake outside every
@@ -675,7 +726,7 @@ impl Discussions {
         deliver: impl FnOnce(Result<Reply, Failure>),
     ) -> Result<(), Failure> {
         let op = match &grant {
-            Grant::Approved(ticket, _, _) => &ticket.operation,
+            Grant::Approved(ticket, _, _) | Grant::Git(ticket, _) => &ticket.operation,
             Grant::Cleanup(op) | Grant::Storage { operation: op, .. } => op,
         };
         self.store

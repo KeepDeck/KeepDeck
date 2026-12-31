@@ -1,6 +1,7 @@
 use keepdeck_discussions::{Authority, Store, Subject};
 use keepdeck_discussions_api::{
-    Draft, Failure, Message, Operation, Presentation, Reply, Request, Resource, Source, Target,
+    Draft, Failure, GitProvenance, Message, Operation, Presentation, Reply, Request, Resource,
+    Source, Target,
 };
 use rusqlite::Connection;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -35,6 +36,8 @@ struct Access {
     change_at: Option<usize>,
     replace_with: Option<Subject>,
     receiver: notices::Receiver,
+    provenance: Option<GitProvenance>,
+    descends: Option<bool>,
 }
 
 #[derive(Default, Clone)]
@@ -54,8 +57,19 @@ impl Authority for Owner {
         true
     }
 
-    fn can_present(&self, grant: &Grant, _: &Self::Guard<'_>, _: &Target, _: &str) -> bool {
-        matches!(grant.subject, Subject::Agent { .. })
+    fn can_present(&self, grant: &Grant, guard: &Self::Guard<'_>, _: &Target, _: &str) -> bool {
+        guard.provenance.is_some() || matches!(grant.subject, Subject::Agent { .. })
+    }
+
+    fn git_provenance<'a>(&self, guard: &'a Self::Guard<'_>) -> Option<&'a GitProvenance> {
+        guard.provenance.as_ref()
+    }
+
+    fn git_descends(&self, _: &Grant, _: &str, _: &str) -> Option<bool> {
+        self.0
+            .try_lock()
+            .expect("Git I/O outside the guard")
+            .descends
     }
 
     fn presence(
@@ -98,6 +112,27 @@ impl Authority for Owner {
 }
 
 impl Owner {
+    fn round_source(&self, provenance: Option<GitProvenance>, descends: Option<bool>) {
+        let mut state = self.0.lock().unwrap();
+        state.provenance = provenance;
+        state.descends = descends;
+    }
+
+    fn working_rounds() -> Self {
+        let owner = Self::default();
+        owner.round_source(
+            Some(GitProvenance {
+                kind: keepdeck_discussions_api::GitComparisonKind::Working,
+                before: Some("a".repeat(40)),
+                after: None,
+                base: None,
+                branch: Some(b"feature".to_vec()),
+            }),
+            None,
+        );
+        owner
+    }
+
     fn issue(&self, subject: Subject, operation: &Operation) -> Grant {
         Grant {
             subject,
@@ -217,7 +252,8 @@ fn private_pages_survive_migration_and_publication_but_not_revocation() {
         .unwrap()
         .execute_batch(
             "DROP INDEX private_positions; ALTER TABLE messages DROP COLUMN draft_scope; DROP INDEX author_position;
-         ALTER TABLE messages DROP COLUMN draft_position; PRAGMA user_version=10;",
+         ALTER TABLE messages DROP COLUMN draft_position; ALTER TABLE rounds DROP COLUMN provenance;
+         PRAGMA user_version=10;",
         )
         .unwrap();
     let mut store = Store::open(&path, owner.clone()).unwrap();
@@ -245,6 +281,7 @@ fn private_pages_survive_migration_and_publication_but_not_revocation() {
         .execute_batch(
             "DROP INDEX private_positions;
              ALTER TABLE messages DROP COLUMN draft_scope;
+             ALTER TABLE rounds DROP COLUMN provenance;
              CREATE INDEX private_positions ON messages(author,draft_position,review,round,id)
                 WHERE visible_at IS NULL;
              PRAGMA user_version=11;

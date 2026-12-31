@@ -1,7 +1,9 @@
 //! An operation names work, never its author. The owner checks the original
 //! grant for this exact operation, including the current workspace instance.
 pub mod anchor;
+mod round;
 use anchor::Anchor;
+pub use round::*;
 use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -173,7 +175,16 @@ pub enum Request {
     Present {
         current: ReviewRound,
         assignment_epoch: Option<String>,
+        confirmed: bool,
         key: String,
+    },
+    PreviewRound {
+        current: ReviewRound,
+        assignment_epoch: Option<String>,
+    },
+    /// Read the exact Git inputs recorded for a public round in this checkout.
+    RoundSource {
+        current: ReviewRound,
     },
     ReplyDraft {
         current: ReviewRound,
@@ -349,6 +360,8 @@ pub enum Reply {
     Storage(StorageReport),
     Decision(Decision),
     Round(ReviewRound),
+    RoundPreview(Box<RoundPreview>),
+    RoundSource(Option<GitProvenance>),
     Draft(Draft),
     Drafts {
         items: Vec<Draft>,

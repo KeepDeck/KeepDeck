@@ -1,12 +1,13 @@
 //! One synchronous transaction. Its subject is fixed at admission. A new
 //! grant, even one for that same subject, cannot substitute for the original.
+pub(crate) mod round;
 pub(crate) mod storage;
 pub(crate) mod thread;
 use keepdeck_discussions_api::anchor::{Anchor, Comparison};
 use keepdeck_discussions_api::{
-    Assignment, Author, Delivery, DeliveryStatus, Draft, Failure, Message, Notice, Operation,
-    Presentation, Publication, PublishedMessage, Reply, Request, ReviewRound, Revision, Source,
-    Target,
+    Assignment, Author, Delivery, DeliveryStatus, Draft, Failure, GitProvenance, Message, Notice,
+    Operation, Presentation, Publication, PublishedMessage, Reply, Request, ReviewRound, Revision,
+    RoundChange, Source, Target,
 };
 use keepdeck_fsm::{stay, to, Next};
 
@@ -63,6 +64,17 @@ pub trait Authority {
         false
     }
 
+    /// Git facts come from the verified source, never the action payload.
+    fn git_provenance<'a>(&self, _guard: &'a Self::Guard<'_>) -> Option<&'a GitProvenance> {
+        None
+    }
+
+    /// Called outside the live authority guard. The transaction still
+    /// serializes the round read with writes, and admission is rechecked.
+    fn git_descends(&self, _grant: &Self::Grant, _older: &str, _newer: &str) -> Option<bool> {
+        None
+    }
+
     /// Confirm membership under the commit guard. Missing means no route.
     fn presence(
         &self,
@@ -111,6 +123,10 @@ pub fn implementer(request: &Request) -> Option<(&str, Option<&str>)> {
             current,
             assignment_epoch,
             ..
+        }
+        | Request::PreviewRound {
+            current,
+            assignment_epoch,
         }
         | Request::Transition {
             current,
@@ -162,10 +178,8 @@ pub(crate) enum Facts {
     },
     Thread(thread::Current),
     Recorded(Option<keepdeck_discussions_api::Decision>),
-    Presentation {
-        latest: u32,
-        same: bool,
-    },
+    Presentation(Box<round::Candidate>),
+    RoundSource(Option<GitProvenance>),
     Presented(Option<u32>),
     Root {
         round: u32,
@@ -248,6 +262,10 @@ pub(crate) fn update(state: &State, event: Event<'_>) -> Next<State, Effect> {
                 (Subject::Agent { .. }, Operation::Draft { request, .. }) => !matches!(
                     request,
                     Request::Assign { .. }
+                        | Request::Present {
+                            confirmed: true,
+                            ..
+                        }
                         | Request::NoticeThread { .. }
                         | Request::LinkTask { .. }
                 ),
@@ -334,6 +352,7 @@ pub fn supports_stored_review(request: &Request) -> bool {
             | Request::NoticeThread { .. }
             | Request::LinkTask { .. }
             | Request::Reviews { .. }
+            | Request::RoundSource { .. }
             | Request::Review { .. }
             | Request::Assign {
                 expected_epoch: Some(_),
@@ -400,6 +419,9 @@ fn valid(operation: &Operation) -> bool {
                     && (expected_epoch.is_some() || assignment_uuid.is_some())
             }
             Request::Present { current, key, .. } => valid_round(current) && !key.is_empty(),
+            Request::PreviewRound { current, .. } | Request::RoundSource { current } => {
+                valid_round(current)
+            }
             Request::ReplyDraft {
                 current,
                 key,
@@ -553,9 +575,32 @@ fn decide(request: &Request, facts: Facts) -> Effect {
                 Answer(Err(Failure::Conflict))
             }
         }
-        (Request::Present { current, .. }, Facts::Presentation { latest, same }) => {
-            if latest != current.number || latest == u32::MAX || same {
+        (Request::RoundSource { .. }, Facts::RoundSource(provenance)) => {
+            Answer(Ok(Reply::RoundSource(provenance)))
+        }
+        (Request::PreviewRound { current, .. }, Facts::Presentation(candidate)) => {
+            if candidate.latest != current.number {
                 return Answer(Err(Failure::Conflict));
+            }
+            Answer(Ok(Reply::RoundPreview(Box::new(candidate.preview()))))
+        }
+        (
+            Request::Present {
+                current, confirmed, ..
+            },
+            Facts::Presentation(candidate),
+        ) => {
+            let latest = candidate.latest;
+            if latest != current.number || latest == u32::MAX {
+                return Answer(Err(Failure::Conflict));
+            }
+            match candidate.preview().change {
+                RoundChange::Continue => {}
+                RoundChange::BaseChanged
+                | RoundChange::HistoryChanged
+                | RoundChange::BaseAndHistoryChanged
+                    if *confirmed => {}
+                _ => return Answer(Err(Failure::Conflict)),
             }
             Effect::Present(ReviewRound {
                 review_uid: current.review_uid.clone(),

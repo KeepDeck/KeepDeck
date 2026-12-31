@@ -538,6 +538,7 @@ export interface GitTreePage {
 export type GitRangeChoice =
   | { kind: "direct"; left: string; right: string }
   | { kind: "mergeBase"; left: string; right: string }
+  | { kind: "branch"; left: string; right: string; base: GitHistoryBase }
   | { kind: "working"; left: string; version: string; untracked: boolean };
 
 export interface GitCommitRange {

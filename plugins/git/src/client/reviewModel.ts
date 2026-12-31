@@ -556,21 +556,30 @@ export function createReview(
     }));
   }
 
-  function submit(action?: ReviewTransition) {
+  function submit(action: ReviewTransition) {
     const { current, thread } = state;
-    if (!current || state.body.trim() || (action && !thread)) return;
-    const command = action && thread
-      ? { kind: "transition", current, threadId: thread.root.revision.threadId, expectedVersion: thread.version, action } as const
-      : { kind: "present", current } as const;
+    if (!current || !thread || state.body.trim()) return;
+    const command = {
+      kind: "transition", current, threadId: thread.root.revision.threadId, expectedVersion: thread.version, action,
+    } as const;
     return run(async id => {
       const result = await request(id, { ...command, key: key(command) });
-      if (result?.kind !== "decision" && result?.kind !== "round") return;
+      if (result?.kind !== "decision") return;
       set({
         ...emptyThread, next: {}, notice: "submitted", selected: [],
         ...(state.delivery?.messageId ? { delivery: undefined, receipts: undefined } : {}),
       });
       await page(id, current.reviewUid, { kind: "threads", after: 0 });
     });
+  }
+
+  async function roundRequest(snapshot: string, action: Extract<GitReviewAction, { kind: "previewRound" | "confirmRound" }>) {
+    const { current, loading, body } = state;
+    if (loading || body.trim() || snapshot !== state.snapshot ||
+        current?.reviewUid !== action.current.reviewUid || current.number !== action.current.number) {
+      return { ok: false, error: "conflict" } as const;
+    }
+    return git.review(file, snapshot, action);
   }
 
   return {
@@ -590,7 +599,7 @@ export function createReview(
       };
     },
     getSnapshot: () => state,
-    pick, show, save, openThread, select, publish, assign, submit, refresh, currentExcerpt, turnDraftPage,
+    pick, show, save, openThread, select, publish, assign, submit, refresh, currentExcerpt, turnDraftPage, roundRequest,
     close() { set({ open: false }); },
     body,
     discardRecovered(id: string) {

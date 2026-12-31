@@ -40,6 +40,10 @@ fn choice(input: &ChangeSource) -> Choice<'_> {
         ChangeSource::Range(GitRangeChoice::MergeBase { left, right }) => {
             Choice::MergeBase { left, right }
         }
+        ChangeSource::Range(GitRangeChoice::Branch { base, right, .. }) => Choice::MergeBase {
+            left: base.oid(),
+            right,
+        },
         ChangeSource::Range(GitRangeChoice::Working {
             left,
             version,
@@ -109,6 +113,11 @@ impl Table {
             if self.data.get().is_none() {
                 let prepared = range::prepare(checkout, &version, choice(&comparison), cancelled)
                     .map_err(failure)?;
+                if matches!(&comparison, ChangeSource::Range(GitRangeChoice::Branch { left, .. })
+                    if left != prepared.base())
+                {
+                    return Err(GitFailure::Stale);
+                }
                 self.data
                     .set(Data {
                         selection: Uuid::new_v4().to_string(),

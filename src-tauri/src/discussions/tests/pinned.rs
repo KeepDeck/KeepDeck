@@ -332,6 +332,7 @@ async fn the_pinned_user_can_delegate_ready_and_present_only_to_the_live_checkou
     fs::write(repo.join("a"), "next version\n").unwrap();
     let present = |number, assignment_epoch| Request::Present {
         assignment_epoch,
+        confirmed: false,
         current: ReviewRound {
             review_uid: uid.clone(),
             number,

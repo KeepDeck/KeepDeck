@@ -61,7 +61,7 @@ impl<A: Authority> Store<A> {
                 tx.execute("INSERT INTO profile VALUES (1, ?1)", [uuid()])
                     .map_err(unavailable)?;
             }
-            1..=12 => {}
+            1..=13 => {}
             _ => return Err(Failure::Unavailable),
         }
         if version < 2 {
@@ -103,9 +103,13 @@ impl<A: Authority> Store<A> {
         if version < 12 {
             rows::index_drafts(&tx).map_err(unavailable)?;
         }
+        if version < 13 {
+            tx.execute_batch("ALTER TABLE rounds ADD COLUMN provenance TEXT;")
+                .map_err(unavailable)?;
+        }
         storage::install(&tx, version < 5).map_err(unavailable)?;
-        if version < 12 {
-            tx.pragma_update(None, "user_version", 12)
+        if version < 13 {
+            tx.pragma_update(None, "user_version", 13)
                 .map_err(unavailable)?;
         }
         let profile: String = tx
@@ -217,6 +221,7 @@ impl<A: Authority> Store<A> {
             subject,
             guard,
         } = self.acquire(grant, operation)?;
+        let provenance = self.authority.git_provenance(&guard).cloned();
         let mut state = State::New;
         let begin = step(&mut state, Event::Begin(operation, subject.clone()), update).pop();
         let mut reply = match begin {
@@ -243,12 +248,24 @@ impl<A: Authority> Store<A> {
                                 .can_present(grant, &guard, target, review_uid),
                             _ => false,
                         };
-                        let facts = rows::inspect(
+                        let mut facts = rows::inspect(
                             &tx,
                             operation,
                             &author,
                             can_present.then_some(&subject),
+                            provenance.as_ref(),
                         )?;
+                        let mut guard = Some(guard);
+                        if let crate::domain::Facts::Presentation(candidate) = &mut facts {
+                            if let Some((older, newer)) = candidate.ancestry_pair() {
+                                drop(guard.take());
+                                candidate.descends = if older == newer {
+                                    Some(true)
+                                } else {
+                                    self.authority.git_descends(grant, older, newer)
+                                };
+                            }
+                        }
                         let plan = step(&mut state, Event::Loaded(operation, facts), update).pop();
                         // Lists, individual reads and exact replays did no writes.
                         // Their next authority check is at delivery.
@@ -270,14 +287,17 @@ impl<A: Authority> Store<A> {
                                 .ok_or(Failure::Denied)?;
                             let plan =
                                 step(&mut state, Event::Acknowledged(item, ack), update).pop();
-                            rows::apply(&tx, operation, &author, plan)?
+                            rows::apply(&tx, operation, &author, plan, provenance.as_ref())?
                         } else {
-                            let reply = rows::apply(&tx, operation, &author, plan)?;
+                            let reply =
+                                rows::apply(&tx, operation, &author, plan, provenance.as_ref())?;
                             drop(guard);
                             reply
                         };
                         let (now, commit_guard) = lock(&tx)?;
-                        if now != subject {
+                        if now != subject
+                            || self.authority.git_provenance(&commit_guard) != provenance.as_ref()
+                        {
                             return Err(Failure::Denied);
                         }
                         if publishing {
@@ -325,7 +345,8 @@ impl<A: Authority> Store<A> {
         if !matches!(
             step(&mut state, Event::Deliver(now), update).pop(),
             Some(Effect::Deliver)
-        ) {
+        ) || self.authority.git_provenance(&delivery_guard) != provenance.as_ref()
+        {
             return Err(Failure::Denied);
         }
         if let Ok(Reply::Storage(report)) = &mut reply {

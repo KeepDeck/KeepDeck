@@ -1,4 +1,4 @@
-use super::{GitFileVersion, GitName};
+use super::{GitFileVersion, GitHistoryBase, GitName};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -13,6 +13,11 @@ pub enum GitRangeChoice {
     MergeBase {
         left: String,
         right: String,
+    },
+    Branch {
+        left: String,
+        right: String,
+        base: GitHistoryBase,
     },
     Working {
         left: String,

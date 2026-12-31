@@ -1,22 +1,17 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type {
-  GitReviewFailure, PaneSnapshot, ReviewAnchor, ReviewAuthor, ReviewPage, ReviewPost, ReviewRecipient, ReviewRound, ReviewSummary,
+  PaneSnapshot, ReviewAnchor, ReviewAuthor, ReviewPage, ReviewPost, ReviewRecipient, ReviewRound, ReviewSummary,
 } from "@keepdeck/plugin-api";
 import { Button, Checkbox, CloseIcon, Dropdown } from "@keepdeck/ui-kit";
 import { Markdown } from "@keepdeck/ui-kit/Markdown";
 import { MarkdownEditor } from "@keepdeck/ui-kit/MarkdownEditor";
 import { currentSummary, reviewDrafts, type ReviewModel } from "./reviewModel";
 import { gitName } from "./names";
+import { NextReviewRound } from "./NextReviewRound";
+import { reviewErrors } from "./reviewMessages";
 import "./review.css";
 
-export const reviewErrors: Record<GitReviewFailure, string> = {
-  quotaExceeded: "Review storage is full. Check storage limits in Settings.",
-  denied: "Access expired. Reopen the diff and check the review before retrying.",
-  conflict: "The code or review changed. Refresh before continuing.",
-  missing: "This review is no longer available.",
-  invalid: "Check the selected lines and message.",
-  unavailable: "Couldn’t confirm the result. Refresh to check the review.",
-};
+export { reviewErrors } from "./reviewMessages";
 const delivery = { pending: "Pending", stopped: "Agent stopped", refused: "Declined", delivered: "Delivered" };
 type PanelProps = {
   model: ReviewModel;
@@ -206,10 +201,10 @@ export function ReviewPanel({ model, panes, copy, close }: PanelProps) {
         {summary && !thread && state.assignment !== undefined &&
           <Implementer key={state.assignment?.epoch ?? summary.current.reviewUid} active={state.assignment?.assignmentUuid}
             grant={model} revoke={() => void model.assign(null)} name={name} locked={!!locked} />}
-        {anotherSnapshot && (
-          <div className="kdg-review-row">This round covers another snapshot.
-            <Button size="sm" disabled={locked} onClick={() => void model.submit()}>Present as next round</Button>
-          </div>
+        {anotherSnapshot && current && state.snapshot && (
+          <NextReviewRound current={current} snapshot={state.snapshot} disabled={locked}
+            request={model.roundRequest} onPresented={() => void model.refresh()}
+            onNewReview={() => void model.select()} />
         )}
         {thread && <><Location model={model} anchor={thread.root.revision.anchor} />{post(thread.root)}
           {state.replies.map(post)}{more(state.next.replies)}
