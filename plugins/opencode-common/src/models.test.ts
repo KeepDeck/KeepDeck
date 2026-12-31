@@ -7,6 +7,7 @@ import { listModels, prepareSession } from "./models";
 
 const CWD = "/repo a";
 const AT = "?location%5Bdirectory%5D=%2Frepo+a";
+const PLUGINS = ["api", "GET", `/api/plugin${AT}`];
 const LIST = ["api", "GET", `/api/model${AT}`];
 const DEFAULT = ["api", "GET", `/api/model/default${AT}`];
 
@@ -55,6 +56,7 @@ const server = (
         const asked = JSON.parse(data);
         return says({ data: { id: "ses_made", location: asked.location, model: { variant: "default", ...asked.model } } });
       }
+      if (path.startsWith("/api/plugin")) return says({ location, data: [{ id: "built-in" }] });
       if (path.startsWith("/api/model/default")) return says({ location, data: DATA[1] });
       if (path.startsWith("/api/model")) return says({ location, data: DATA });
       return undefined;
@@ -63,7 +65,10 @@ const server = (
   return { ...fake, ports: { ...fake.ports, service: forkService } };
 };
 const commands = (runs: readonly FakeRun[]) => runs.map(({ args }) => args);
-const asks = (method: string, answer: CommandRun): Answer => ({ args }) => (args[1] === method ? answer : undefined);
+/** `answer` to the request `command` makes. */
+const to = (command: readonly string[], answer: CommandRun): Answer => ({ args }) =>
+  args[1] === command[1] && args[2] === command[2] ? answer : undefined;
+const NOT_LOADED = says({ location, data: [] });
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
@@ -83,26 +88,62 @@ describe("the models of a 2.x server", () => {
       defaultId: "stub/org/two",
     });
     expect(readModelCatalog(catalog)).toEqual(catalog);
-    expect(commands(runs)).toEqual([LIST, DEFAULT]);
+    expect(commands(runs)).toEqual([PLUGINS, LIST, DEFAULT]);
     expect(runs.every(({ cwd }) => cwd === CWD)).toBe(true);
   });
 
-  it("are asked for again while a server just started lists none", async () => {
-    const { ports, runs } = server((_run, before) => (before.length < 2 ? says({ location, data: [] }) : undefined));
+  it("are asked for only once the folder has loaded, not while the list is a part", async () => {
+    let loading = 2;
+    const { ports, runs } = server(({ args }) => {
+      if (args[2] === PLUGINS[2] && loading > 0) return (loading -= 1), NOT_LOADED;
+      return args[2] === LIST[2] && loading > 0 ? says({ location, data: [DATA[0]] }) : undefined;
+    });
     const listed = listModels(ports, CWD);
     await vi.advanceTimersByTimeAsync(1_000);
     expect((await listed).models).toHaveLength(3);
-    expect(commands(runs)).toEqual([LIST, LIST, LIST, DEFAULT]);
+    expect(commands(runs)).toEqual([PLUGINS, PLUGINS, PLUGINS, LIST, DEFAULT]);
   });
 
-  it("are given up on after 40 seconds in all, however often it listed none before", async () => {
-    const none: Answer = () => (vi.setSystemTime(Date.now() + 30_000), says({ location, data: [] }));
+  it.each([
+    // One that fails is not waited on: a command has 20 s in all.
+    ["fails", 1_000, to(PLUGINS, says({ error: "sk-made-up" }, 1)), undefined],
+    ["does not end", 40_000, undefined, ({ args }: FakeRun) => args[2] === PLUGINS[2]],
+  ])("come all the same where the request for the plugins %s", async (_how, within, answer, hang) => {
+    const { ports, warns } = server(answer, hang);
+    let catalog: unknown;
+    void listModels(ports, CWD).then((listed) => (catalog = listed));
+    await vi.advanceTimersByTimeAsync(within);
+    expect(catalog).toMatchObject({ models: [{ id: "stub/one" }, {}, {}] });
+    expect(warns).toEqual([]);
+  });
+
+  it("come within the 40 seconds from a folder that never lists a plugin, with time left to read them", async () => {
+    const { ports } = server(to(PLUGINS, NOT_LOADED));
+    let catalog: unknown;
+    void listModels(ports, CWD).then((listed) => (catalog = listed));
+    await vi.advanceTimersByTimeAsync(39_000);
+    expect(catalog).toMatchObject({ models: [{ id: "stub/one" }, {}, {}] });
+  });
+
+  it("are asked for again while the server lists none", async () => {
+    let none = 2;
+    const { ports, runs } = server(({ args }) =>
+      args[2] === LIST[2] && none > 0 ? ((none -= 1), says({ location, data: [] })) : undefined,
+    );
+    const listed = listModels(ports, CWD);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect((await listed).models).toHaveLength(3);
+    expect(commands(runs)).toEqual([PLUGINS, LIST, LIST, LIST, DEFAULT]);
+  });
+
+  it("are given up on after 40 seconds in all, the wait for the folder among them", async () => {
+    const none: Answer = () => (vi.setSystemTime(Date.now() + 30_000), NOT_LOADED);
     const { ports, runs, kills } = server(none, (run) => runs.indexOf(run) > 0);
     const refused = expect(listModels(ports, CWD)).rejects.toThrow("timed out");
     await vi.advanceTimersByTimeAsync(10_000);
     await refused;
-    expect(runs).toHaveLength(2);
-    expect(kills.count).toBe(1);
+    expect(commands(runs)).toEqual([PLUGINS, PLUGINS, LIST]);
+    expect(kills.count).toBe(2);
   });
 
   it("stand without a default that cannot be read", async () => {
@@ -122,7 +163,7 @@ describe("the models of a 2.x server", () => {
   it.each([says({ data: DATA }, 1), says({ data: ["sk-made-up"] })])(
     "are refused where the answer is no list, without a word of it",
     async (answer) => {
-      const { ports, warns } = server(asks("GET", answer));
+      const { ports, warns } = server(to(LIST, answer));
       await expect(listModels(ports, CWD)).rejects.toThrow(/^OpenCode gave no list of its models that can be read$/);
       expect(warns).toEqual([]);
     },
@@ -137,8 +178,10 @@ describe("a session made on a chosen model", () => {
     expect(await prepareSession(ports, CWD, { id: "stub/one", effort: "careful" })).toBe("ses_made");
     expect(await prepareSession(ports, CWD, { id: "stub/org/two" })).toBe("ses_made");
     expect(commands(runs)).toEqual([
+      PLUGINS,
       LIST,
       POST({ providerID: "stub", id: "one", variant: "careful" }),
+      PLUGINS,
       LIST,
       POST({ providerID: "stub", id: "org/two" }),
     ]);
@@ -151,7 +194,7 @@ describe("a session made on a chosen model", () => {
   ])("is refused for %j, which OpenCode itself would take, and none is made", async (choice, words) => {
     const { ports, runs } = server();
     await expect(prepareSession(ports, CWD, choice)).rejects.toThrow(new Error(words));
-    expect(commands(runs)).toEqual([LIST]);
+    expect(commands(runs)).toEqual([PLUGINS, LIST]);
   });
 
   const made = { id: "ses_made", location, model: { providerID: "stub", id: "one", variant: "careful" } };
@@ -161,10 +204,10 @@ describe("a session made on a chosen model", () => {
     says({ data: { ...made, model: { ...made.model, variant: "default" } } }),
     says({ data: { ...made, location: { directory: "/elsewhere" } } }),
   ])("is refused on an answer that does not confirm it, and not asked for again (%#)", async (answer) => {
-    const { ports, runs } = server(asks("POST", answer));
+    const { ports, runs } = server(to(["api", "POST", "/api/session"], answer));
     await expect(prepareSession(ports, CWD, { id: "stub/one", effort: "careful" })).rejects.toThrow(
       /^OpenCode did not make a session on the chosen model$/,
     );
-    expect(runs).toHaveLength(2);
+    expect(runs).toHaveLength(3);
   });
 });
