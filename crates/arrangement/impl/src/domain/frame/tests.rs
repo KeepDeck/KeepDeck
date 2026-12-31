@@ -1315,7 +1315,11 @@ fn corner(across: &[(u64, u64)], down: &[(u64, u64)]) -> Corner {
 fn in_the_even_grid_a_row_s_dividers_meet_those_between_the_rows_in_ts_and_crosses() {
     let corners = |n: u64| {
         let members: Vec<u64> = (1..=n).collect();
-        evenly(&uneven(), &ask(&members, &[], None)).corners
+        let chrome = Chrome {
+            gap: 6.4,
+            ..uneven()
+        };
+        evenly(&chrome, &ask(&members, &[], None)).corners
     };
     // 1 2 over 3: the divider between 1 and 2 ends on the rows'.
     assert_eq!(corners(3), [corner(&[(1, 2)], &[(2, 3)])]);
@@ -1346,6 +1350,19 @@ fn in_the_even_grid_a_row_s_dividers_meet_those_between_the_rows_in_ts_and_cross
             corner(&[(2, 3), (5, 6)], &[(3, 4)]),
             corner(&[(4, 5), (7, 8)], &[(6, 7)]),
             corner(&[(5, 6), (8, 9)], &[(6, 7)]),
+        ]
+    );
+    // Four tiles over two: only the middle divider continues across the last row gap.
+    let last: Vec<_> = corners(10)
+        .into_iter()
+        .filter(|met| met.down == [between(8, 9)])
+        .collect();
+    assert_eq!(
+        last,
+        [
+            corner(&[(5, 6)], &[(8, 9)]),
+            corner(&[(6, 7), (9, 10)], &[(8, 9)]),
+            corner(&[(7, 8)], &[(8, 9)]),
         ]
     );
 }

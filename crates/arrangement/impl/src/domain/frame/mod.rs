@@ -397,8 +397,11 @@ fn evenly(shown: &[PaneId], across: &mut Axis, down: &mut Axis) -> Laid {
         .collect();
     // The dividers each row lays, one row's right after the one's before.
     let mut in_rows = Vec::with_capacity(rows.len());
+    let mut widths = Vec::new();
     for (row, &(top, bottom)) in rows.iter().zip(&heights) {
-        let widths = across.split(row.len());
+        if widths.len() != row.len() {
+            widths = across.split(row.len());
+        }
         let first = laid.dividers.len();
         for (pair, (_, right)) in row.windows(2).zip(&widths) {
             laid.divide(
@@ -410,7 +413,7 @@ fn evenly(shown: &[PaneId], across: &mut Axis, down: &mut Axis) -> Laid {
             );
         }
         in_rows.push(first..laid.dividers.len());
-        for (&pane, (left, right)) in row.iter().zip(widths) {
+        for (&pane, &(left, right)) in row.iter().zip(&widths) {
             laid.spots.push(Spot {
                 pane,
                 left,
@@ -648,9 +651,6 @@ struct Axis {
     end: f64,
     gap: f64,
     lines: Vec<Line>,
-    /// Each count of spans laid so far, with the index of its first
-    /// boundary in `lines`.
-    laid: Vec<(usize, usize)>,
 }
 
 impl Axis {
@@ -661,7 +661,6 @@ impl Axis {
             end,
             gap,
             lines: vec![edge(0.0), edge(1.0)],
-            laid: Vec::new(),
         }
     }
 
@@ -669,26 +668,23 @@ impl Axis {
     /// apart: the first from the start's padding, the last up to the end's,
     /// the rest from and up to the boundaries between them.
     fn split(&mut self, k: usize) -> Vec<(Edge, Edge)> {
-        let first = self.boundaries(k);
-        let boundary = |j: usize, px| Edge {
-            line: index(first + j - 1),
-            px,
-        };
-        (0..k)
-            .map(|i| {
-                let from = if i == 0 {
-                    self.box_start()
-                } else {
-                    boundary(i, self.gap)
-                };
-                let to = if i + 1 == k {
-                    self.box_end()
-                } else {
-                    boundary(i + 1, 0.0)
-                };
-                (from, to)
-            })
-            .collect()
+        let mut from = self.box_start();
+        let mut spans = Vec::with_capacity(k);
+        for j in 1..k {
+            // Simplify the share of the padded span and its intervening gaps
+            // so equal shares in rows of different lengths have one form.
+            let of = j as f64 / k as f64;
+            let line = self.line(Line {
+                of,
+                px: (1.0 - of) * (self.start - self.gap) - of * self.end,
+            });
+            spans.push((from, Edge { line, px: 0.0 }));
+            from = Edge { line, px: self.gap };
+        }
+        if k > 0 {
+            spans.push((from, self.box_end()));
+        }
+        spans
     }
 
     /// The edge the box's span starts at: its start line, past the padding.
@@ -767,27 +763,6 @@ impl Axis {
         }
         self.lines.push(line);
         index(self.lines.len() - 1)
-    }
-
-    /// The index in `lines` of boundary 1 of `k` spans. Boundary `j`
-    /// (`1 ≤ j < k`) is the end of span `j − 1`: at `j/k` of the box, less
-    /// the paddings and gaps that share the box with the spans. Laid once
-    /// for each `k`: every run of `k` spans shares them.
-    fn boundaries(&mut self, k: usize) -> usize {
-        if let Some(&(_, first)) = self.laid.iter().find(|(count, _)| *count == k) {
-            return first;
-        }
-        let first = self.lines.len();
-        let (a, b, g) = (self.start, self.end, self.gap);
-        let n = k as f64;
-        for j in (1..k).map(|j| j as f64) {
-            self.lines.push(Line {
-                of: j / n,
-                px: a + (j - 1.0) * g - j * (a + b + (n - 1.0) * g) / n,
-            });
-        }
-        self.laid.push((k, first));
-        first
     }
 }
 
