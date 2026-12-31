@@ -9,6 +9,7 @@
 //! Every write takes the repository's lock ([`RepoLocks`], Tauri managed
 //! state), since concurrent git writes race on the shared `.git` locks.
 
+pub(crate) mod creation;
 mod managed;
 pub(crate) use managed::{execute_worktree, manage_worktree, resolved};
 
@@ -408,29 +409,6 @@ pub(crate) fn place_taken(repo: &Path, path: &Path, branch: &str) -> bool {
     folder || repo::branch_exists(repo, branch).unwrap_or(true)
 }
 
-/// Only this call's successful add establishes a new checkout. An existing
-/// registration can belong to someone else even on the requested branch.
-pub(crate) fn create_by_ticket(locks: &RepoLocks, repo_path: &Path, path: &Path, branch: &str, base: Option<&str>) -> Result<(), CreateError> {
-    use CreateError::Refused;
-    if !repo::is_git_repo(repo_path) {
-        return Err(Refused(format!("not a git repository: {}", repo_path.display())));
-    }
-    let lock = locks.for_repo(repo_path).map_err(Refused)?;
-    let _guard = lock.write().expect("repository lock poisoned");
-    if place_taken(repo_path, path, branch) || worktree::list(repo_path).map_err(|e| Refused(e.to_string()))?.iter().any(|row| worktree::paths_match(&row.path, path)) {
-        return Err(Refused(format!("worktree path or branch already in use: {}", path.display())));
-    }
-    let (base, base_branch_ref) = resolve_base(repo_path, base, None).map_err(Refused)?;
-    worktree_base::check_checkout(repo_path, &base).map_err(|error| Refused(match error {
-        worktree_base::CheckoutError::Replaced => "git_base_replaced",
-        worktree_base::CheckoutError::Unavailable => "git_base_unavailable",
-    }.into()))?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| Refused(format!("create worktree parent dir: {e}")))?;
-    }
-    add_worktree_with_base(repo_path, path, branch, &base, base_branch_ref.as_deref())
-}
-
 /// Whether `git worktree remove` can take each of `paths`: a linked worktree of
 /// `repo_path`, whose listing leads with the main one. Outside a repository
 /// there is none. A listing git could not give settles nothing: the removal
@@ -664,6 +642,19 @@ fn delete_branch_if_present(repo_path: &Path, branch: &str) -> Result<(), String
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    use keepdeck_lifecycle::domain::{dir::Dir, doors::Protection, journal::Ticket};
+
+    fn plan(repo: &Path, path: &Path, branch: &str, base: Option<&str>) -> Result<Ticket, CreateError> {
+        let repo = Dir::new(repo.to_str().unwrap());
+        let path = Dir::new(path.to_str().unwrap());
+        let plan = creation::probe(&repo, &path, branch, base).map_err(|e| CreateError::Refused(format!("{e:?}")))?;
+        Ok(Ticket { repo, path, branch: branch.into(), base: base.map(str::to_owned), plan: Some(plan), birth: None, issue: None })
+    }
+
+    fn create_by_ticket(locks: &RepoLocks, repo: &Path, path: &Path, branch: &str, base: Option<&str>) -> keepdeck_lifecycle::domain::doors::Created {
+        creation::create(locks, &plan(repo, path, branch, base)?, &Protection::default())
+    }
 
     #[test]
     fn probe_flags_a_missing_path_as_new() {
@@ -1741,18 +1732,78 @@ mod tests {
     }
 
     #[test]
+    fn ticket_reservations_follow_aliases_and_registered_checkout_roots_in_both_directions() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path();
+        git(folder, &["init", "-q", "repo"]);
+        let repo = folder.join("repo");
+        configure_repo(&repo);
+        let real = folder.join("base");
+        std::fs::create_dir(&real).unwrap();
+        let alias = folder.join("alias");
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+        let locks = RepoLocks::default();
+        let at = alias.join("wt");
+        let ticket = plan(&repo, &at, "review", None).unwrap();
+        let path = |p: &Path| Dir::new(p.to_str().unwrap());
+        for held in [real.clone(), real.join("wt"), real.join("wt/session")] {
+            let protected = Protection { paths: vec![path(&held)], ..Default::default() };
+            assert!(matches!(creation::create(&locks, &ticket, &protected), Err(CreateError::Refused(_))), "{held:?}");
+        }
+        let base = Protection { bases: vec![path(&real.join("wt/base"))], ..Default::default() };
+        assert!(matches!(creation::create(&locks, &ticket, &base), Err(CreateError::Refused(_))));
+        assert!(!at.exists());
+        git(folder, &["init", "-q", "other"]);
+        let other = folder.join("other");
+        configure_repo(&other);
+        git(&other, &["worktree", "add", "-qb", "review", real.to_str().unwrap()]);
+        let projects = Protection { repositories: vec![path(&other)], ..Default::default() };
+        assert!(matches!(creation::create(&locks, &ticket, &projects), Err(CreateError::Refused(_))));
+        assert!(!at.exists());
+        assert!(!repo::branch_exists(&repo, "review").unwrap());
+
+        let outside = folder.join("outside");
+        let same_name = plan(&repo, &outside, "review", None).unwrap();
+        let base = repo::resolve_commit(&repo, "HEAD").unwrap();
+        git(&repo, &["commit", "--allow-empty", "-qm", "move source"]);
+        let birth = creation::create(&locks, &same_name, &projects).unwrap();
+        assert_eq!(repo::resolve_commit(&outside, "HEAD").unwrap(), base);
+        assert!(birth.made_directory && birth.branch_observation.is_some());
+        assert!(repo::branch_exists(&other, "review").unwrap());
+        assert!(matches!(plan(&outside, &folder.join("second"), "review", None), Err(CreateError::Refused(_))));
+    }
+
+    #[test]
+    fn ticket_refuses_a_replaced_repository_even_with_the_same_base_commit() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = home.path().join("repo");
+        git(home.path(), &["init", "-q", "repo"]);
+        configure_repo(&repo);
+        let path = home.path().join("wt");
+        let ticket = plan(&repo, &path, "review", None).unwrap();
+        std::fs::rename(&repo, home.path().join("old")).unwrap();
+        git(home.path(), &["clone", "-q", "old", "repo"]);
+        assert!(matches!(creation::create(&RepoLocks::default(), &ticket, &Protection::default()), Err(CreateError::Refused(_))));
+        assert!(!path.exists() && !repo::branch_exists(&repo, "review").unwrap());
+    }
+
+    #[test]
     fn a_ticket_creates_once_and_never_adopts_an_existing_checkout() {
         let repo = init_repo("door-ticket");
         let locks = RepoLocks::default();
         let wt = repo.with_file_name(format!("{}-wt", repo.file_name().unwrap().to_string_lossy()));
         let _ = std::fs::remove_dir_all(&wt);
 
-        create_by_ticket(&locks, &repo, &wt, "kd/ticket/1", None).expect("created");
+        let first = plan(&repo, &wt, "kd/ticket/1", None).unwrap();
+        let pending = serde_json::to_vec(&first).unwrap();
+        creation::create(&locks, &first, &Protection::default()).expect("created");
         assert_eq!(git_out(&wt, &["branch", "--show-current"]).trim(), "kd/ticket/1");
         // Retry cannot tell a lost result from another checkout at the same
         // path, even on the same branch and base.
         std::fs::write(wt.join("unsaved"), b"keep").unwrap();
         let tip = git_out(&wt, &["rev-parse", "HEAD"]);
+        let restored: Ticket = serde_json::from_slice(&pending).unwrap();
+        assert!(matches!(creation::create(&RepoLocks::default(), &restored, &Protection::default()), Err(CreateError::Refused(_))));
         assert!(matches!(create_by_ticket(&locks, &repo, &wt, "kd/ticket/1", None), Err(CreateError::Refused(_))));
         assert_eq!(std::fs::read(wt.join("unsaved")).unwrap(), b"keep");
         assert_eq!(git_out(&repo, &["rev-parse", "refs/heads/kd/ticket/1"]), tip);
@@ -1762,10 +1813,23 @@ mod tests {
         // A taken branch is never stepped over: the ticket names THE branch.
         let other = wt.with_file_name(format!("{}-other", wt.file_name().unwrap().to_string_lossy()));
         let _ = std::fs::remove_dir_all(&other);
+        let raced = plan(&repo, &other, "kd/ticket/3", None).unwrap();
         git(&repo, &["branch", "kd/ticket/3"]);
+        assert!(matches!(creation::create(&locks, &raced, &Protection::default()), Err(CreateError::Refused(_))));
         assert!(create_by_ticket(&locks, &repo, &other, "kd/ticket/3", None).is_err());
         assert!(!other.join(".git").exists(), "nothing was made");
         assert!(!branch_listed(&repo, "kd/ticket/3-2"), "no stepped name");
+
+        let target = other.join("new");
+        std::fs::write(&other, "blocked").unwrap();
+        let before = plan(&repo, &target, "kd/retry", None).unwrap();
+        assert!(matches!(creation::create(&locks, &before, &Protection::default()), Err(CreateError::Refused(_))));
+        assert!(!repo::branch_exists(&repo, "kd/retry").unwrap());
+        std::fs::remove_file(&other).unwrap();
+        let retry = plan(&repo, &target, "kd/retry", None).unwrap();
+        assert_ne!(before.plan.unwrap().attempt, retry.plan.as_ref().unwrap().attempt);
+        creation::create(&locks, &retry, &Protection::default()).expect("retry on a free place");
+        std::fs::remove_dir_all(&other).unwrap();
         let _ = std::fs::remove_dir_all(&wt);
         let _ = std::fs::remove_dir_all(&repo);
     }

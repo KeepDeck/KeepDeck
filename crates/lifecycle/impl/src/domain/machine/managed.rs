@@ -4,7 +4,7 @@ use super::{capture, create, finish, snapshot::Reading, Effect, Event, Fx, Kind,
 use crate::domain::{
     command::Cmd,
     dir::Dir,
-    ids::{AskId, OpId, WorkspaceId},
+    ids::{AskId, OpId, PaneId, TeamId, WorkspaceId},
     model::{Answer, Refusal, Site},
 };
 use keepdeck_fsm::Owed;
@@ -99,13 +99,19 @@ fn current(state: &State, request: &Request) -> bool {
 // Includes other workspaces and work in flight. The native door checks
 // the same set after resolving filesystem aliases outside the pure machine.
 pub(super) fn protected(state: &State, except: Option<OpId>) -> BTreeSet<Dir> {
+    holding(state, except, &BTreeSet::new(), &BTreeSet::new())
+}
+
+pub(super) fn holding(state: &State, except: Option<OpId>, leaving: &BTreeSet<TeamId>, panes: &BTreeSet<PaneId>) -> BTreeSet<Dir> {
     let mut dirs: BTreeSet<_> = state
         .world
         .workspaces
         .values()
         .map(|w| w.cwd.clone())
         .collect();
-    dirs.extend(state.world.teams.values().filter_map(|row| row.at.folder()).cloned());
+    dirs.extend(state.usage.history.iter().cloned());
+    dirs.extend(state.world.panes.iter().filter(|(id, _)| !panes.contains(id)).filter_map(|(_, row)| row.start.clone()));
+    dirs.extend(state.world.teams.iter().filter(|(id, _)| !leaving.contains(id)).filter_map(|(_, row)| row.at.folder()).cloned());
     dirs.extend(state.writers.values().flat_map(|w| w.nested_dirs()).cloned());
     dirs.extend(state.sessions.open().values().filter_map(|s| s.dir.clone()));
     dirs.extend(state.attempts.values().filter_map(|a| a.dir.clone()));
@@ -133,6 +139,7 @@ pub(super) fn protected(state: &State, except: Option<OpId>) -> BTreeSet<Dir> {
             }
             if let Some(ticket) = &creation.ticket {
                 dirs.insert(ticket.path.clone());
+                dirs.extend(ticket.plan.iter().map(|plan| plan.destination.clone()));
             }
         }
         if let Some(t) = op.teardown() {
@@ -140,6 +147,20 @@ pub(super) fn protected(state: &State, except: Option<OpId>) -> BTreeSet<Dir> {
         }
     }
     dirs
+}
+
+pub(super) fn protection(
+    state: &State,
+    id: OpId,
+    leaving: BTreeSet<TeamId>,
+    panes: BTreeSet<PaneId>,
+) -> crate::domain::doors::Protection {
+    let roots = &state.world.workspaces;
+    crate::domain::doors::Protection {
+        paths: holding(state, Some(id), &leaving, &panes).into_iter().collect(),
+        bases: roots.values().filter_map(|ws| ws.base.clone()).collect(),
+        repositories: roots.values().filter(|ws| ws.repo.is_some()).map(|ws| ws.cwd.clone()).collect(),
+    }
 }
 
 pub(super) fn capture(state: &mut State, ask: AskId, request: Box<Request>, fx: &mut Fx) {

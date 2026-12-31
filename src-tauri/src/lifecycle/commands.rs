@@ -193,16 +193,17 @@ pub fn lifecycle_location(lifecycle: tauri::State<'_, Lifecycle>, workspace: Wor
     };
     if let Some(place) = candidate {
         let held = queries::check(&state, &workspace, &place)
-            .or_else(|| doors.probe(&repo, &place.path, &place.branch).then_some(PlaceHeld::Disk));
+            .or_else(|| doors.probe(&repo, &place.path, &place.branch, None).is_err().then_some(PlaceHeld::Disk));
         return Location { place: Some(place), held };
     }
     let mut from = 1;
     for _ in 0..SUGGEST_TRIES {
         let Some((n, place)) = queries::suggest(&state, &workspace, from) else { break };
-        if !doors.probe(&repo, &place.path, &place.branch) {
-            return Location { place: Some(place), held: None };
+        match doors.probe(&repo, &place.path, &place.branch, None) {
+            Ok(_) => return Location { place: Some(place), held: None },
+            Err(keepdeck_lifecycle::domain::doors::ProbeFailure::Unavailable) => break,
+            Err(keepdeck_lifecycle::domain::doors::ProbeFailure::Taken) => from = n.saturating_add(1),
         }
-        from = n + 1;
     }
     Location { place: None, held: None }
 }

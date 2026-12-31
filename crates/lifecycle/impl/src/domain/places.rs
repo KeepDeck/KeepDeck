@@ -55,7 +55,7 @@ pub fn folder(workspace: &str, n: u32) -> String {
 
 /// Where the folder of place `n` goes, in the workspace's worktree base.
 pub fn path(base: &Dir, workspace: &str, n: u32) -> Dir {
-    Dir::new(&format!("{}/{}", base.as_str(), folder(workspace, n)))
+    Dir::new(&format!("{}/{}", base.as_str().trim_end_matches('/'), folder(workspace, n)))
 }
 
 /// What already holds a folder or a branch: a team, a ticket, a cleanup not
@@ -85,7 +85,7 @@ impl Held {
 
     /// Whether this folder or this branch is held.
     pub fn holds(&self, path: &Dir, branch: &str) -> bool {
-        self.paths.contains(path) || self.holds_branch(branch)
+        self.paths.iter().any(|at| at.overlaps(path)) || self.holds_branch(branch)
     }
 }
 
@@ -93,7 +93,7 @@ impl Held {
 /// on disk there is the next question: a place the disk turns out to hold is
 /// skipped by asking again from the number after it.
 pub fn first_free(held: &Held, base: &Dir, workspace: &str, from: u32) -> Option<u32> {
-    if held.reading {
+    if held.reading || held.paths.iter().any(|at| at.contains(base)) {
         return None;
     }
     // A held ancestor blocks every number. Each descendant blocks at most
@@ -108,7 +108,7 @@ pub fn first_free(held: &Held, base: &Dir, workspace: &str, from: u32) -> Option
             taken.insert(name[prefix.len() + 1..].split('/').next()?);
         }
     }
-    (from.max(1)..=u32::MAX).find(|&n| !taken.contains(n.to_string().as_str()) && !held.paths.contains(&path(base, workspace, n)))
+    (from.max(1)..=u32::MAX).find(|&n| !taken.contains(n.to_string().as_str()) && !held.paths.iter().any(|at| at.overlaps(&path(base, workspace, n))))
 }
 
 #[cfg(test)]

@@ -90,6 +90,14 @@ pub struct Workspace {
 }
 
 impl Workspace {
+    pub fn tree_base(&self) -> Option<Dir> {
+        self.base.clone().or_else(|| {
+            self.repo.as_ref()?;
+            let (parent, _) = self.cwd.as_str().rsplit_once('/')?;
+            Some(Dir::new(if parent.is_empty() { "/" } else { parent }))
+        })
+    }
+
     /// What its branch names are unique within: its repository, or — outside
     /// git, or not yet known — its own folder.
     pub fn branch_space(&self) -> &Dir {
@@ -164,7 +172,7 @@ impl World {
                     TeamAtFacts::Provisioning { repo: Some(repo), path, branch: Some(branch), base }
                         if !repo.as_str().is_empty() && !branch.is_empty() && !path.as_str().is_empty() =>
                     {
-                        TeamAt::Failed { ticket: Ticket { issue: None, repo: repo.clone(), path: path.clone(), branch: branch.clone(), base: base.clone() } }
+                        TeamAt::Failed { ticket: Ticket { plan: None, birth: None, issue: None, repo: repo.clone(), path: path.clone(), branch: branch.clone(), base: base.clone() } }
                     }
                     TeamAtFacts::Provisioning { path, branch, .. } => TeamAt::Unplaced { path: Some(path.clone()), branch: branch.clone() },
                 };

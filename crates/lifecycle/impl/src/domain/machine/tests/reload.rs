@@ -310,7 +310,7 @@ fn legacy_boot(sim: &mut Sim, revision: u64, incomplete: bool, base: &str) -> As
 fn legacy_bindings_wait_for_the_native_write_on_the_page_that_received_them() {
     for memberships in [false, true] {
         let ticket = Ticket {
-            issue: Some(crate::domain::journal::CreationIssue::Metadata),
+            plan: None, birth: None, issue: Some(crate::domain::journal::CreationIssue::Metadata),
             repo: Dir::new("/repo"), path: Dir::new("/wt/new"), branch: "new".into(), base: Some("main".into()),
         };
         let op = OpId(5);

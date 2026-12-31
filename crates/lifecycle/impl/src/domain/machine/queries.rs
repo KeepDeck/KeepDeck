@@ -245,7 +245,7 @@ pub fn suggest(state: &State, workspace: &WorkspaceId, from: u32) -> Option<(u32
         return None;
     }
     let ws = state.world.workspaces.get(workspace)?;
-    let base = ws.base.as_ref()?;
+    let base = &ws.tree_base()?;
     let held = create::held(state, workspace);
     let n = places::first_free(&held, base, &ws.name, from)?;
     Some((n, Place { path: places::path(base, &ws.name, n), branch: places::branch(&ws.name, n) }))

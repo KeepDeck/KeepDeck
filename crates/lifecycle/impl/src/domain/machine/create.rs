@@ -11,7 +11,7 @@ use super::boundary::Boundary;
 use super::{answer_op, durable, finish, Clean, Effect, Event, Fx, Kind, Op, State, StepResult, Timer, Warning, HOOK_DEADLINE};
 use crate::domain::command::{Cmd, Member, Outcome, Revision, TeamPlace};
 use crate::domain::dir::Dir;
-use crate::domain::doors::CreateError;
+use crate::domain::doors::{Created, CreateError, Probe, ProbeFailure, Protection};
 use crate::domain::ids::{AttemptId, OpId, PaneId, TeamId, WorkspaceId};
 use crate::domain::journal::{Discard, Step, Ticket, Work};
 use crate::domain::model::{Answer, Draft, Folder, Minted, Refusal, RunId, SessionKey, Site};
@@ -69,7 +69,9 @@ pub struct Create {
     /// Until a queued workspace close can take over, this creation
     /// may still need to settle its own team with Git's answer.
     #[serde(default)]
-    deferred: Option<Result<(), CreateError>>,
+    deferred: Option<Created>,
+    #[serde(default)]
+    protected: Protection,
 }
 
 impl Create {
@@ -91,6 +93,7 @@ impl Create {
             taken_by: None,
             created: false,
             deferred: None,
+            protected: Protection::default(),
         }
     }
 
@@ -104,9 +107,21 @@ impl Create {
     pub fn retry(team: TeamId, ticket: Ticket) -> Create {
         let mut create = Create::new(team, Draft(serde_json::Value::Null), Site::Root, Vec::new(), None, false);
         create.retry = true;
+        create.probing = Some((ticket.path.clone(), ticket.branch.clone()));
         create.ticket = Some(ticket);
-        create.stage = CreateStage::Journaling;
         create
+    }
+
+    fn protection(&self, state: &State, id: OpId) -> Protection {
+        if self.worktree() {
+            super::managed::protection(state, id, [self.team.clone()].into(), Default::default())
+        } else {
+            Protection::default()
+        }
+    }
+
+    pub(super) fn dispatched(&self) -> bool {
+        self.stage == CreateStage::Creating && !self.created
     }
 
     pub fn uncertain(&self) -> bool {
@@ -345,6 +360,12 @@ pub fn reserves(op: &Op) -> Option<&SessionKey> {
     }
 }
 
+pub(super) fn reserved(state: &State, path: &Dir) -> bool {
+    state.ops.values().filter_map(create_of).filter(|c| c.dispatched())
+        .filter_map(|c| c.ticket.as_ref())
+        .any(|t| t.path.overlaps(path) || t.plan.as_ref().is_some_and(|plan| plan.destination.overlaps(path)))
+}
+
 pub(super) fn create_of(op: &Op) -> Option<&Create> {
     match &op.kind {
         Kind::Create(create) => Some(&**create),
@@ -426,7 +447,10 @@ pub(super) fn held_except(state: &State, workspace: &WorkspaceId, attachment: Op
         let shared = shared_with(&team.workspace);
         match &team.at {
             TeamAt::Attached { cwd, branch } => hold(cwd, &mut branch.clone().into_iter(), shared && Some(id) != attachment),
-            TeamAt::Creating { ticket, .. } | TeamAt::Failed { ticket } => hold(&ticket.path, &mut std::iter::once(ticket.branch.clone()), shared),
+            TeamAt::Creating { ticket, .. } | TeamAt::Failed { ticket } => {
+                let shared = ticket.plan.as_ref().map_or(shared, |plan| same_repository(state, workspace, Some(&plan.common)));
+                hold(&ticket.path, &mut std::iter::once(ticket.branch.clone()), shared);
+            }
             TeamAt::Unplaced { path, branch } => {
                 if let Some(path) = path {
                     hold(path, &mut branch.clone().into_iter(), shared);
@@ -443,7 +467,8 @@ pub(super) fn held_except(state: &State, workspace: &WorkspaceId, attachment: Op
             }
         }
         if let Some(create) = create_of(op) {
-            let shared = shared_with(&op.workspace);
+            let shared = create.ticket.as_ref().and_then(|ticket| ticket.plan.as_ref())
+                .map_or_else(|| shared_with(&op.workspace), |plan| same_repository(state, workspace, Some(&plan.common)));
             if let Some(ticket) = &create.ticket {
                 hold(&ticket.path, &mut std::iter::once(ticket.branch.clone()), shared);
             }
@@ -469,6 +494,7 @@ pub(super) fn held_except(state: &State, workspace: &WorkspaceId, attachment: Op
             held.branches.extend(writer.branches.iter().cloned());
         }
     }
+    held.paths.extend(super::managed::protected(state, None));
     held
 }
 
@@ -501,26 +527,26 @@ fn place(state: &mut State, id: OpId) -> Option<Refusal> {
         return None;
     }
     let ws = state.world.workspaces.get(&workspace)?.clone();
-    let mut held = held(state, &workspace);
+    let held = held(state, &workspace);
     let candidate = match &create.site {
         Site::New { place: Some(manual), .. } => {
             // A place typed by hand meets the same rule — held by anyone,
             // and it is refused, never moved aside.
-            let own = create.probing.as_ref().map(|(path, _)| path.clone());
-            held.paths.retain(|path| Some(path) != own.as_ref());
             if held.holds(&manual.path, &manual.branch) {
                 return Some(Refusal::LocationHeld);
             }
             (manual.path.clone(), manual.branch.clone())
         }
         Site::New { place: None, .. } => {
-            let Some(base) = &ws.base else { return Some(Refusal::LocationHeld) };
+            let Some(base) = &ws.tree_base() else { return Some(Refusal::LocationHeld) };
             let Some(n) = places::first_free(&held, base, &ws.name, create.from) else { return Some(Refusal::LocationHeld) };
             (places::path(base, &ws.name, n), places::branch(&ws.name, n))
         }
         Site::Root | Site::Existing { .. } => return None,
     };
-    if super::managed::reserved(state, &candidate.0) {
+    if super::managed::reserved(state, &candidate.0)
+        || state.world.workspaces.values().filter_map(|row| row.base.as_ref()).any(|base| candidate.0.contains(base))
+    {
         return Some(Refusal::LocationHeld);
     }
     let op = state.ops.get_mut(&id).expect("the op");
@@ -528,7 +554,7 @@ fn place(state: &mut State, id: OpId) -> Option<Refusal> {
     None
 }
 
-pub fn probed(state: &mut State, id: OpId, path: Dir, taken: bool, fx: &mut Fx) {
+pub fn probed(state: &mut State, id: OpId, path: Dir, result: Probe, fx: &mut Fx) {
     let Some(workspace) = state.ops.get(&id).map(|op| op.workspace.clone()) else { return };
     let ws = state.world.workspaces.get(&workspace).cloned();
     let Some(op) = state.ops.get_mut(&id) else { return };
@@ -537,23 +563,31 @@ pub fn probed(state: &mut State, id: OpId, path: Dir, taken: bool, fx: &mut Fx) 
         return;
     }
     let (path, branch) = create.probing.take().expect("probing");
-    let manual = matches!(create.site, Site::New { place: Some(_), .. });
-    if taken {
-        if manual {
+    let manual = create.retry || matches!(create.site, Site::New { place: Some(_), .. });
+    let Ok(plan) = result else {
+        if manual || result == Err(ProbeFailure::Unavailable) || create.from >= 100 {
             answer_op(op, fx, Answer::refused(Refusal::LocationHeld));
             state.ops.remove(&id);
         } else {
             let number = path.as_str().rsplit('-').next().and_then(|n| n.parse::<u32>().ok()).unwrap_or(create.from);
-            create.from = number + 1;
+            create.from = number.saturating_add(1);
         }
         return;
-    }
-    let base = match &create.site {
-        Site::New { base, .. } => base.clone(),
-        _ => None,
     };
     let Some(ws) = ws else { return };
-    create.ticket = Some(Ticket { issue: None, repo: ws.cwd, path, branch, base });
+    let mut ticket = create.ticket.take().unwrap_or_else(|| Ticket {
+        plan: None, birth: None, issue: None, repo: ws.cwd.clone(), path, branch,
+        base: match &create.site { Site::New { base, .. } => base.clone(), _ => None },
+    });
+    if ws.repo.as_ref().is_some_and(|common| common != &plan.common)
+        || ticket.plan.as_ref().is_some_and(|old| old.common_id != plan.common_id || old.root_id != plan.root_id || old.destination != plan.destination)
+    {
+        answer_op(op, fx, Answer::refused(Refusal::LocationHeld));
+        state.ops.remove(&id);
+        return;
+    }
+    ticket.plan = Some(plan);
+    create.ticket = Some(ticket);
     create.stage = CreateStage::Journaling;
     if let Kind::Fork(fork) = &mut op.kind {
         fork.stage = ForkStage::Journaling;
@@ -608,16 +642,25 @@ pub(super) fn release_creations(state: &mut State, close: OpId, fx: &mut Fx) {
     }
 }
 
-pub fn created(state: &mut State, id: OpId, result: Result<(), CreateError>, fx: &mut Fx) {
-    let Some(create) = state.ops.get_mut(&id).and_then(create_mut) else { return };
+pub fn created(state: &mut State, id: OpId, result: Created, fx: &mut Fx) {
+    let Some(op) = state.ops.get_mut(&id) else { return };
+    let workspace = op.workspace.clone();
+    let Some(create) = create_mut(op) else { return };
     if create.stage != CreateStage::Creating || create.created {
         return;
     }
     create.created = true;
+    if let Ok(birth) = &result {
+        let ticket = create.ticket.as_mut().expect("a ticket");
+        ticket.birth = Some(birth.clone());
+        state.receipts.push(crate::domain::journal::Receipt {
+            op: id, workspace, team: create.team.clone(), ticket: ticket.clone(),
+        });
+    }
     apply_created(state, id, result, fx);
 }
 
-fn apply_created(state: &mut State, id: OpId, result: Result<(), CreateError>, fx: &mut Fx) {
+fn apply_created(state: &mut State, id: OpId, result: Created, fx: &mut Fx) {
     let Some(op) = state.ops.get_mut(&id) else { return };
     let workspace = op.workspace.clone();
     let Some(create) = create_mut(op) else { return };
@@ -632,11 +675,11 @@ fn apply_created(state: &mut State, id: OpId, result: Result<(), CreateError>, f
         outcome if create.abandoned => {
             // Only a successful add can hand its checkout to the Close.
             create.deferred = Some(outcome);
-            if let (Some(Ok(())), Some(by)) = (&create.deferred, create.taken_by) {
+            if let (Some(Ok(_)), Some(by)) = (&create.deferred, create.taken_by) {
                 hand_over(state, by, id, ticket);
             }
         }
-        Ok(()) => {
+        Ok(_) => {
             if let Some(row) = state.world.teams.get_mut(&team) {
                 row.at = TeamAt::Attached { cwd: ticket.path.clone(), branch: Some(ticket.branch.clone()) };
                 for (id, pane) in &mut state.world.panes {
@@ -823,6 +866,7 @@ fn add_team(state: &mut State, id: OpId, fx: &mut Fx) {
                 panes: create.members.iter().map(|member| member.pane).collect(),
                 ..Minted::default()
             };
+            let protected = create.protection(state, id);
             state.world.teams.insert(create.team.clone(), Team { workspace: workspace.clone(), at });
             for member in &create.members {
                 seat_pane(&mut state.world, workspace.clone(), create.team.clone(), member.pane, outcome);
@@ -830,6 +874,7 @@ fn add_team(state: &mut State, id: OpId, fx: &mut Fx) {
             let op = state.ops.get_mut(&id).expect("the op");
             answer_op(op, fx, Answer::Accepted { op: id, minted });
             let Kind::Create(create) = &mut op.kind else { return };
+            create.protected = protected;
             create.stage = if create.worktree() { CreateStage::Creating } else { CreateStage::Settling };
         }
     }
@@ -929,12 +974,16 @@ fn plan_expired(state: &mut State, id: OpId, fx: &mut Fx) {
 fn work_create(state: &State, id: OpId, op: &Op, create: &Create, mut owed: Owed<Effect, Event>) -> Owed<Effect, Event> {
     if let Some((path, branch)) = &create.probing {
         if let Some(ws) = state.world.workspaces.get(&op.workspace) {
-            owed = owed.run(Effect::Probe { op: id, repo: ws.cwd.clone(), path: path.clone(), branch: branch.clone() });
+            let (repo, base) = match &create.ticket {
+                Some(t) => (t.repo.clone(), t.base.clone()),
+                None => (ws.cwd.clone(), match &create.site { Site::New { base, .. } => base.clone(), _ => None }),
+            };
+            owed = owed.run(Effect::Probe { op: id, repo, path: path.clone(), branch: branch.clone(), base });
         }
     }
-    if create.stage == CreateStage::Creating && !create.created {
+    if create.dispatched() {
         if let Some(ticket) = &create.ticket {
-            owed = owed.run(Effect::CreateWorktree { op: id, ticket: ticket.clone() });
+            owed = owed.run(Effect::CreateWorktree { op: id, workspace: op.workspace.clone(), team: create.team.clone(), ticket: ticket.clone(), protected: create.protected.clone() });
         }
     }
     owed
@@ -1330,13 +1379,17 @@ fn make_fork_team(state: &mut State, id: OpId, fx: &mut Fx) {
                 let minted = Minted { team: Some(create.team.clone()), panes: vec![pane], ..Minted::default() };
                 let op = state.ops.get_mut(&id).expect("the op");
                 answer_op(op, fx, Answer::Accepted { op: id, minted });
+                let protected = create.protection(state, id);
                 state.world.teams.insert(create.team.clone(), Team { workspace: workspace.clone(), at });
                 seat_pane(&mut state.world, workspace, create.team.clone(), pane, &outcome);
                 let op = state.ops.get_mut(&id).expect("the op");
                 let Some(fork) = fork_mut(op) else { return };
                 fork.added = true;
                 match fork.create.as_mut() {
-                    Some(create) if create.worktree() => create.stage = CreateStage::Creating,
+                    Some(create) if create.worktree() => {
+                        create.protected = protected;
+                        create.stage = CreateStage::Creating;
+                    }
                     _ => fork.stage = ForkStage::Forking,
                 }
                 return;

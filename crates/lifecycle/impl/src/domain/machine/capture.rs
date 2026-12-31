@@ -329,13 +329,15 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
     }
     let journaled = intent.journaled();
     if let Some(path) = intent.placement() {
-        if super::managed::reserved(state, &path) || resolved.as_ref().is_some_and(|at| super::managed::reserved(state, at)) {
+        let reserved = |at: &Dir| super::managed::reserved(state, at) || create::reserved(state, at);
+        if reserved(&path) || resolved.as_ref().is_some_and(reserved) {
             return refuse(fx, ask, Refusal::LocationHeld);
         }
         // A running worker has already taken its immutable set of protected
         // locations. An unresolved new path can no longer join that check.
         if resolved.is_none() && (state.writers.values().any(|w| w.nested.is_some())
-            || state.ops.values().filter_map(super::managed::job).any(|job| job.dispatched()))
+            || state.ops.values().filter_map(super::managed::job).any(|job| job.dispatched())
+            || state.ops.values().filter_map(create::create_of).any(create::Create::dispatched))
         {
             return refuse(fx, ask, Refusal::Busy);
         }

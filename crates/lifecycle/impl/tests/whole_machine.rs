@@ -27,6 +27,25 @@ use keepdeck_lifecycle_api::SessionId;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, VecDeque};
 
+use keepdeck_lifecycle::domain::journal::{Birth, CreationPlan, Directory};
+
+fn planned(op: OpId, path: Dir, taken: bool) -> Event {
+    let result = if taken {
+        Err(keepdeck_lifecycle::domain::doors::ProbeFailure::Taken)
+    } else {
+        Ok(Box::new(CreationPlan {
+            attempt: op.0.to_string(), common: Dir::new("/repo/.git"), common_id: (1, 2), root_id: (1, 1),
+            destination: path.clone(), commit: "a".repeat(40), base_ref: None,
+        }))
+    };
+    Event::Probed { op, path, result }
+}
+
+fn birth() -> Box<Birth> {
+    let checkout = Directory { device: 1, inode: 3, created: None };
+    Box::new(Birth { admin: Directory { inode: 4, ..checkout }, checkout, made_directory: true, branch_observation: None })
+}
+
 thread_local! {
     /// The events of the run under way on this thread, for the report of a
     /// panic.
@@ -204,9 +223,9 @@ impl World {
             Effect::RemoveJournal { op, attempt } => self.mail.push_back(Event::JournalRemoved { op, attempt, result: result(fail) }),
             Effect::Probe { op, path, .. } => {
                 let taken = self.rng.chance(20);
-                self.mail.push_back(Event::Probed { op, path, taken });
+                self.mail.push_back(planned(op, path, taken));
             }
-            Effect::CreateWorktree { op, .. } => self.mail.push_back(Event::Created { op, result: result(fail).map_err(CreateError::Refused) }),
+            Effect::CreateWorktree { op, .. } => self.mail.push_back(Event::Created { op, result: result(fail).map(|_| birth()).map_err(CreateError::Refused) }),
             Effect::ManageWorktree { op, .. } => {
                 use keepdeck_lifecycle_api::worktree::{Failure, Status};
                 let result = if fail { Err(Failure::Unavailable) } else { Ok(Status::Completed) };
@@ -353,8 +372,8 @@ impl World {
         match self.rng.below(13) {
             0 => Event::JournalWritten { op, attempt: self.rng.below(4) as u32, result: Ok(()) },
             1 => Event::JournalRemoved { op, attempt: self.rng.below(4) as u32, result: Ok(()) },
-            2 => Event::Probed { op, path, taken: self.rng.chance(50) },
-            3 => Event::Created { op, result: if self.rng.chance(50) { Ok(()) } else { Err(CreateError::Refused("x".into())) } },
+            2 => planned(op, path, self.rng.chance(50)),
+            3 => Event::Created { op, result: if self.rng.chance(50) { Ok(birth()) } else { Err(CreateError::Refused("x".into())) } },
             4 => Event::BranchesRead { op, path, result: Ok(vec![]) },
             5 => Event::StepDone { op, step: Step::Stores, result: Ok(()) },
             6 => Event::StepDone { op, step: Step::Checkout { path }, result: Err("x".into()) },

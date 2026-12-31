@@ -42,7 +42,9 @@ pub fn start(root: &Path, lock: &str, journal: Loaded, doors: Arc<dyn Doors>) ->
     let disk = DiskJournal::new(root.to_path_buf(), lock);
     let pending = PendingReplies::default();
     let handler = Handler::new(doors, disk, pending.clone());
-    let machine = Runtime::start(State::start(journal.entries), update, work, handler);
+    let mut state = State::start(journal.entries);
+    state.receipts = journal.receipts;
+    let machine = Runtime::start(state, update, work, handler);
     Requester::new(machine, pending, AskId)
 }
 
@@ -84,14 +86,14 @@ mod tests {
         ) -> keepdeck_lifecycle_api::worktree::StepResult {
             Ok(keepdeck_lifecycle_api::worktree::Status::Completed)
         }
-        fn probe(&self, _repo: &Dir, _path: &Dir, _branch: &str) -> bool {
+        fn probe(&self, _repo: &Dir, _path: &Dir, _branch: &str, _: Option<&str>) -> crate::domain::doors::Probe {
             if self.panic_on_probe {
                 panic!("a probe that cannot look");
             }
-            false
+            Err(crate::domain::doors::ProbeFailure::Unavailable)
         }
-        fn create_worktree(&self, _ticket: &Ticket) -> Result<(), crate::domain::doors::CreateError> {
-            Ok(())
+        fn create_worktree(&self, _: &Ticket, _: &crate::domain::doors::Protection) -> crate::domain::doors::Created {
+            unreachable!()
         }
         fn removable(&self, _repo: &Dir, paths: &[Dir]) -> Vec<bool> {
             vec![true; paths.len()]

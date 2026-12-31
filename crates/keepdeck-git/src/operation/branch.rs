@@ -111,7 +111,7 @@ fn local(reference: Option<&str>) -> Result<&str, Error> {
         .ok_or(InvalidName)
 }
 
-pub(super) fn check_name(root: &Path, name: &str) -> Result<(), Error> {
+pub fn check_name(root: &Path, name: &str) -> Result<(), Error> {
     if name.is_empty()
         || name.len() > 4096
         || name.contains('\0')

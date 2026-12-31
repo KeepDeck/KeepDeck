@@ -5,7 +5,7 @@
 //! domain's ([`crate::domain::journal`]).
 
 use crate::domain::ids::OpId;
-use crate::domain::journal::Entry;
+use crate::domain::journal::{Entry, Receipt};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -93,6 +93,7 @@ pub struct Dropped {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Loaded {
     pub entries: Vec<Entry>,
+    pub receipts: Vec<Receipt>,
     pub dropped: Vec<Dropped>,
 }
 
@@ -123,14 +124,40 @@ impl DiskJournal {
 
     /// Write an operation's entry, whole, over the one it had.
     pub fn save(&self, entry: &Entry) -> io::Result<()> {
-        let name = file_name(entry.op);
+        self.write(&file_name(entry.op), &encode(entry))
+    }
+
+    fn write(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
         let temp = self.root.join(format!(".{name}.tmp"));
         let mut file = OpenOptions::new().create(true).truncate(true).write(true).open(&temp)?;
-        file.write_all(&encode(entry))?;
+        file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&temp, self.root.join(&name))?;
+        fs::rename(&temp, self.root.join(name))?;
         self.sync_root()
+    }
+
+    // Separate from unfinished operations. A torn temporary file never
+    // becomes proof, and a damaged receipt cannot prevent ordinary boot.
+    fn receipts(&self) -> DiskJournal {
+        DiskJournal::new(self.root.join("checkouts"), "")
+    }
+
+    fn receipt_name(receipt: &Receipt) -> Option<String> {
+        let attempt = &receipt.ticket.plan.as_ref()?.attempt;
+        receipt.ticket.birth.as_ref()?;
+        if attempt.is_empty() || !attempt.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+            return None;
+        }
+        Some(format!("{attempt}.json"))
+    }
+
+    pub fn record(&self, receipt: &Receipt) -> io::Result<()> {
+        let name = Self::receipt_name(receipt).ok_or(io::ErrorKind::InvalidData)?;
+        let store = self.receipts();
+        fs::create_dir_all(&store.root)?;
+        self.sync_root()?;
+        store.write(&name, &serde_json::to_vec(receipt)?)
     }
 
     /// Remove an operation's entry. Already gone is what a remove asks for.
@@ -142,6 +169,16 @@ impl DiskJournal {
     /// other file dropped and removed.
     pub fn load(&self) -> io::Result<Loaded> {
         let mut loaded = Loaded::default();
+        let store = self.receipts();
+        if store.root.try_exists()? {
+            for (name, bytes) in store.files()? {
+                if let Ok(receipt) = serde_json::from_slice::<Receipt>(&bytes) {
+                    if Self::receipt_name(&receipt).as_ref() == Some(&name) {
+                        loaded.receipts.push(receipt);
+                    }
+                }
+            }
+        }
         for (name, bytes) in self.files()? {
             match decode(&name, &bytes) {
                 Ok(entry) => loaded.entries.push(entry),
@@ -261,6 +298,34 @@ mod tests {
         assert_eq!(loaded.entries, [disband(5)]);
         assert!(loaded.dropped.is_empty(), "the lock is not a stray: {:?}", loaded.dropped);
         assert!(dir.path().join(LOCK_FILE).exists());
+    }
+
+    #[test]
+    fn a_checkout_receipt_survives_settlement_but_an_unfinished_copy_is_never_proof() {
+        use crate::domain::journal::{Birth, CreationPlan, Directory, Ticket};
+        let root = tempfile::tempdir().unwrap();
+        let disk = on_disk(root.path());
+        let checkout = Directory { device: 1, inode: 3, created: Some((4, 5)) };
+        let receipt = Receipt {
+            op: OpId(1), workspace: ws(), team: TeamId("team".into()),
+            ticket: Ticket {
+                repo: Dir::new("/root"), path: Dir::new("/alias/wt"), branch: "review".into(), base: None, issue: None,
+                plan: Some(Box::new(CreationPlan {
+                    attempt: "abcd".into(), common: Dir::new("/root/.git"), common_id: (1, 2),
+                    root_id: (1, 1), destination: Dir::new("/wt"), commit: "a".repeat(40), base_ref: None,
+                })),
+                birth: Some(Box::new(Birth {
+                    admin: Directory { inode: 6, ..checkout }, checkout,
+                    made_directory: true, branch_observation: Some("born".into()),
+                })),
+            },
+        };
+        disk.record(&receipt).unwrap();
+        disk.remove(receipt.op).unwrap();
+        fs::write(disk.receipts().root.join(".abcd.json.tmp"), serde_json::to_vec(&receipt).unwrap()).unwrap();
+        let restored = on_disk(root.path()).load().unwrap();
+        assert_eq!(restored.receipts, [receipt]);
+        assert!(restored.dropped.is_empty() && restored.entries.is_empty());
     }
 
     #[test]

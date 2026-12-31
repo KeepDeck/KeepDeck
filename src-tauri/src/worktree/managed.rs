@@ -183,6 +183,9 @@ pub(crate) fn resolved(dir: &Dir) -> Result<Dir, Failure> {
                 }
                 return Ok(Dir::new(&path(&full)?));
             }
+            // The prefix may currently be a file. Resolve that prefix too,
+            // so a failed mkdir can later retry on the same physical path.
+            Err(error) if error.kind() == std::io::ErrorKind::NotADirectory => continue,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 // A dangling symlink could become live when the destination appears.
                 if !parent

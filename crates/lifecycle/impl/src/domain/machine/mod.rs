@@ -236,6 +236,9 @@ impl Op {
     pub fn entry(&self, id: OpId, saved: Option<Revision>) -> Option<Entry> {
         let work = match &self.kind {
             Kind::Create(create) => create.journaled()?,
+            // The probe can still refuse and drop the operation. Never
+            // dispatch a write which could outlive that refusal.
+            Kind::Fork(fork) if fork.stage == ForkStage::Placing => return None,
             Kind::Fork(fork) => fork.journaled(),
             Kind::Teardown(teardown) => teardown.journaled()?,
             Kind::RemoveUnheld(unheld) => unheld.journaled(),
@@ -287,6 +290,8 @@ pub struct State {
     /// The sessions machine is gone: nothing launches until a restart.
     pub sessions_down: bool,
     pub world: World,
+    #[serde(default)]
+    pub receipts: Vec<crate::domain::journal::Receipt>,
     #[serde(default)]
     assignments: assignments::Assignments,
     #[serde(default)]
@@ -391,8 +396,8 @@ pub enum Event {
     JournalWritten { op: OpId, attempt: u32, result: StepResult },
     JournalRemoved { op: OpId, attempt: u32, result: StepResult },
     /// What is on disk at a candidate place.
-    Probed { op: OpId, path: Dir, taken: bool },
-    Created { op: OpId, result: Result<(), crate::domain::doors::CreateError> },
+    Probed { op: OpId, path: Dir, result: crate::domain::doors::Probe },
+    Created { op: OpId, result: crate::domain::doors::Created },
     BranchesRead { op: OpId, path: Dir, result: Result<Vec<(String, String)>, String> },
     StepDone { op: OpId, step: Step, result: StepResult },
     /// The spawn door's start boundary, for the attempts a Close took over.
@@ -417,8 +422,8 @@ pub enum Effect {
     Answer { ask: AskId, answer: Answer },
     WriteJournal { op: OpId, attempt: u32, entry: Box<Entry> },
     RemoveJournal { op: OpId, attempt: u32 },
-    Probe { op: OpId, repo: Dir, path: Dir, branch: String },
-    CreateWorktree { op: OpId, ticket: Ticket },
+    Probe { op: OpId, repo: Dir, path: Dir, branch: String, base: Option<String> },
+    CreateWorktree { op: OpId, workspace: WorkspaceId, team: TeamId, ticket: Ticket, protected: crate::domain::doors::Protection },
     ReadBranches { op: OpId, repo: Dir, path: Dir },
     /// One removal or cleanup step; its result comes back as `StepDone`.
     Clean { op: OpId, step: Step, how: Clean },
@@ -506,6 +511,7 @@ impl State {
             usage: migration::Usage::default(),
             sessions_down: false,
             world: World::default(),
+            receipts: Vec::new(),
             assignments: assignments::Assignments::default(),
             registration: assignments::registry::Registration::default(),
             ops: BTreeMap::new(),
@@ -627,7 +633,7 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
         }
         Event::JournalWritten { op, attempt, result } => journal_written(state, op, attempt, result, fx),
         Event::JournalRemoved { op, attempt, result } => journal_removed(state, op, attempt, result, fx),
-        Event::Probed { op, path, taken } => create::probed(state, op, path, taken, fx),
+        Event::Probed { op, path, result } => create::probed(state, op, path, result, fx),
         Event::Created { op, result } => create::created(state, op, result, fx),
         Event::BranchesRead { op, path, result } => teardown::branches_read(state, op, path, result, fx),
         Event::StepDone { op, step, result } => teardown::step_done(state, op, step, result, fx),

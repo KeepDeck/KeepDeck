@@ -101,20 +101,29 @@ impl Effects<Effect, Event> for Handler {
                     Some(Event::JournalRemoved { op, attempt, result })
                 });
             }
-            Effect::Probe { op, repo, path, branch } => {
+            Effect::Probe { op, repo, path, branch, base } => {
                 let doors = self.doors.clone();
                 events.spawn(async move {
                     let probed = path.clone();
                     // A probe that fails says the place is taken: it is never
                     // handed out on a guess.
-                    let taken = supervised(move || Ok(doors.probe(&repo, &path, &branch))).await.unwrap_or(true);
-                    Some(Event::Probed { op, path: probed, taken })
+                    let result = supervised(move || Ok(doors.probe(&repo, &path, &branch, base.as_deref()))).await.unwrap_or(Err(crate::domain::doors::ProbeFailure::Unavailable));
+                    Some(Event::Probed { op, path: probed, result })
                 });
             }
-            Effect::CreateWorktree { op, ticket } => {
+            Effect::CreateWorktree { op, workspace, team, mut ticket, protected } => {
+                let journal = self.journal.clone();
                 let doors = self.doors.clone();
                 events.spawn(async move {
-                    let result = supervised(move || Ok(doors.create_worktree(&ticket))).await
+                    let result = supervised(move || {
+                        let outcome = doors.create_worktree(&ticket, &protected);
+                        if let Ok(birth) = &outcome {
+                            ticket.birth = Some(birth.clone());
+                            journal.record(&crate::domain::journal::Receipt { op, workspace, team, ticket })
+                                .map_err(|e| e.to_string())?;
+                        }
+                        Ok(outcome)
+                    }).await
                         .unwrap_or_else(|reason| Err(CreateError::Uncertain { issue: crate::domain::journal::CreationIssue::Worker, reason }));
                     Some(Event::Created { op, result })
                 });

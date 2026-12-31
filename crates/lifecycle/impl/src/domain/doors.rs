@@ -6,7 +6,7 @@
 
 use super::dir::Dir;
 use super::ids::AttemptId;
-use super::journal::Ticket;
+use super::journal::{Birth, CreationPlan, Ticket};
 use super::machine::Clean;
 use keepdeck_lifecycle_api::SessionId;
 
@@ -19,6 +19,23 @@ pub enum CreateError {
     Uncertain { issue: super::journal::CreationIssue, reason: String },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ProbeFailure {
+    Taken,
+    Unavailable,
+}
+
+pub type Probe = Result<Box<CreationPlan>, ProbeFailure>;
+pub type Created = Result<Box<Birth>, CreateError>;
+
+/// Immutable once dispatched. Permissions are independent of these holds.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Protection {
+    pub paths: Vec<Dir>,
+    pub bases: Vec<Dir>,
+    pub repositories: Vec<Dir>,
+}
+
 pub trait Doors: Send + Sync + 'static {
     fn manage_worktree(
         &self,
@@ -28,9 +45,9 @@ pub trait Doors: Send + Sync + 'static {
     ) -> keepdeck_lifecycle_api::worktree::StepResult;
     /// Whether anything is on disk at a candidate place: the folder, or a
     /// branch of that name in the repository.
-    fn probe(&self, repo: &Dir, path: &Dir, branch: &str) -> bool;
+    fn probe(&self, repo: &Dir, path: &Dir, branch: &str, base: Option<&str>) -> Probe;
     /// Create a new checkout. Never adopt one already at this path.
-    fn create_worktree(&self, ticket: &Ticket) -> Result<(), CreateError>;
+    fn create_worktree(&self, ticket: &Ticket, protected: &Protection) -> Created;
     /// Whether git may remove each of these folders: a linked worktree of
     /// `repo`, not its main checkout nor an ordinary folder. When git cannot
     /// say, it may.

@@ -105,6 +105,8 @@ pub(super) struct Pending {
 /// Neither proves a path free across projects (including filesystem aliases).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct Usage {
+    #[serde(default)]
+    pub history: BTreeSet<Dir>,
     incomplete: bool,
     ambiguous: Vec<AmbiguousSession>,
     // Only unresolved starts must be cleared from the world at boot.
@@ -177,6 +179,8 @@ impl BindingFacts {
 
     pub(super) fn plan(&self, state: &State, deck: &DeckFacts, starts: &StartFacts) -> Result<(Option<DeckMigration>, Usage), ()> {
         let mut usage = Usage {
+            history: self.history.iter().flat_map(|h| h.records.values().flatten())
+                .map(|r| Dir::new(&r.cwd)).collect(),
             incomplete: self.history.as_ref().is_none_or(|h| h.garbage != 0 || h.foreign != 0),
             ambiguous: self.history.as_ref().map(|h| h.ambiguous.clone()).unwrap_or_default(),
             ..Usage::default()

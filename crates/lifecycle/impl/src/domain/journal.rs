@@ -21,19 +21,65 @@ use std::collections::BTreeMap;
 pub enum CreationIssue {
     Add,
     Metadata,
+    Verification,
     Worker,
+}
+
+/// The exact Git and filesystem destinations of one attempt, established
+/// before journaling. An operation number can be reused after a cold start.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreationPlan {
+    pub attempt: String,
+    pub common: Dir,
+    pub common_id: (u64, u64),
+    pub root_id: (u64, u64),
+    pub destination: Dir,
+    pub commit: String,
+    pub base_ref: Option<String>,
+}
+
+/// Persistent identity, unlike a process-local listing id.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Directory {
+    pub device: u64,
+    pub inode: u64,
+    pub created: Option<(u64, u32)>,
+}
+
+/// Only a successful add with a verified registration can supply this.
+/// A pre-existing empty directory can host Git but is never ours to reap.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Birth {
+    pub checkout: Directory,
+    pub admin: Directory,
+    pub made_directory: bool,
+    pub branch_observation: Option<String>,
 }
 
 /// A request written before `git worktree add`. It does not identify a
 /// checkout found at the same path after a crash.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ticket {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<Box<CreationPlan>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub birth: Option<Box<Birth>>,
     pub repo: Dir,
     pub path: Dir,
     pub branch: String,
     pub base: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue: Option<CreationIssue>,
+}
+
+/// A successful creation outlives the operation's unfinished-work entry.
+/// The owner and attempt are fixed before the deck can settle the team.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Receipt {
+    pub op: OpId,
+    pub workspace: WorkspaceId,
+    pub team: TeamId,
+    pub ticket: Ticket,
 }
 
 /// What a Close ends.

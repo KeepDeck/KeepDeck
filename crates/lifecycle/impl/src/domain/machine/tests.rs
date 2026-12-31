@@ -13,6 +13,25 @@ use keepdeck_fsm::Work as Owe;
 use serde_json::json;
 use std::collections::BTreeMap;
 
+use crate::domain::journal::{Birth, CreationPlan, Directory};
+
+fn planned(op: OpId, path: Dir, taken: bool) -> Event {
+    let result = if taken {
+        Err(crate::domain::doors::ProbeFailure::Taken)
+    } else {
+        Ok(Box::new(CreationPlan {
+            attempt: op.0.to_string(), common: Dir::new("/repo/.git"), common_id: (1, 2), root_id: (1, 1),
+            destination: path.clone(), commit: "a".repeat(40), base_ref: None,
+        }))
+    };
+    Event::Probed { op, path, result }
+}
+
+fn birth() -> Box<Birth> {
+    let checkout = Directory { device: 1, inode: 3, created: None };
+    Box::new(Birth { admin: Directory { inode: 4, ..checkout }, checkout, made_directory: true, branch_observation: Some(BRANCH_OBSERVATION.into()) })
+}
+
 fn ws() -> WorkspaceId {
     WorkspaceId("ws-a".into())
 }
@@ -341,8 +360,8 @@ impl Sim {
         self.write_journals();
         for effect in self.owed() {
             let event = match effect {
-                Effect::Probe { op, path, .. } => Event::Probed { op, path, taken: false },
-                Effect::CreateWorktree { op, .. } => Event::Created { op, result: Ok(()) },
+                Effect::Probe { op, path, .. } => planned(op, path, false),
+                Effect::CreateWorktree { op, .. } => Event::Created { op, result: Ok(birth()) },
                 Effect::ReadBranches { op, path, .. } => self.observed_branches(op, path),
                 Effect::Clean { op, step: done, how, .. } => {
                     let result = step(&how);
@@ -1130,7 +1149,7 @@ fn a_close_takes_over_a_creation_and_waits_for_its_git_step() {
         sim.write_journals();
         for effect in sim.owed() {
             if let Effect::Probe { op, path, .. } = effect {
-                sim.send(Event::Probed { op, path, taken: false });
+                sim.send(planned(op, path, false));
             }
         }
         sim.apply(|_| true);
@@ -1156,7 +1175,7 @@ fn a_close_takes_over_a_creation_and_waits_for_its_git_step() {
     }
     let close_op = *sim.state.ops.keys().last().unwrap();
     assert!(matches!(sim.state.ops[&close_op].teardown().unwrap().phase, TearPhase::Stopping), "it waits for git");
-    sim.send(Event::Created { op: create_op, result: Ok(()) });
+    sim.send(Event::Created { op: create_op, result: Ok(birth()) });
     sim.drive();
     assert!(sim.state.ops.is_empty());
     assert!(!sim.state.world.teams.contains_key(&team("n")));
@@ -1184,7 +1203,7 @@ fn a_creation_taken_over_while_it_chooses_its_place_is_refused_and_ends() {
     let close = sim.close(Intent::CloseWorkspace { workspace: ws(), consent: Consent::default() });
     assert_eq!(sim.refusal(close), None, "the close takes it over");
     assert_eq!(sim.refusal(create), Some(Refusal::TargetLeaving), "answered at once");
-    sim.send(Event::Probed { op, path, taken: false });
+    sim.send(planned(op, path, false));
     sim.drive();
     assert!(sim.state.ops.is_empty(), "{:?}", sim.state.ops);
     assert!(sim.state.world.workspaces.is_empty());
@@ -1224,7 +1243,7 @@ fn a_handed_over_checkout_is_on_the_closes_entry_before_the_creations_entry_goes
         sim.write_journals();
         for effect in sim.owed() {
             if let Effect::Probe { op, path, .. } = effect {
-                sim.send(Event::Probed { op, path, taken: false });
+                sim.send(planned(op, path, false));
             }
         }
         sim.apply(|_| true);
@@ -1238,7 +1257,7 @@ fn a_handed_over_checkout_is_on_the_closes_entry_before_the_creations_entry_goes
         sim.save();
     }
     let close_op = *sim.state.ops.keys().last().unwrap();
-    sim.send(Event::Created { op: create_op, result: Ok(()) });
+    sim.send(Event::Created { op: create_op, result: Ok(birth()) });
     let removes_creation = |sim: &Sim| sim.owed().iter().any(|effect| matches!(effect, Effect::RemoveJournal { op, .. } if *op == create_op));
     let close_written_with_folder = |sim: &Sim| {
         sim.disk.get(&close_op).is_some_and(|entry| matches!(&entry.work, Work::Close { consent, .. } if !consent.folders.is_empty()))
@@ -1254,7 +1273,7 @@ fn a_handed_over_checkout_is_on_the_closes_entry_before_the_creations_entry_goes
 /// checkout after a crash. Keep both entries through another boot.
 #[test]
 fn a_restored_close_cannot_claim_a_creation_by_path() {
-    let ticket = Ticket { issue: None, repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-5"), branch: "kd/app/5".into(), base: None };
+    let ticket = Ticket { plan: None, birth: None, issue: None, repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-5"), branch: "kd/app/5".into(), base: None };
     let entry = |op: u64, work: Work| Entry { op: OpId(op), workspace: ws(), work, joined: vec![], commands: vec![], done: vec![] };
     let entries = || {
         vec![
@@ -1293,7 +1312,7 @@ fn a_taken_over_creation_git_refused_hands_its_close_nothing_to_delete() {
         sim.write_journals();
         for effect in sim.owed() {
             if let Effect::Probe { op, path, .. } = effect {
-                sim.send(Event::Probed { op, path, taken: false });
+                sim.send(planned(op, path, false));
             }
         }
         sim.apply(|_| true);
@@ -1425,7 +1444,7 @@ fn five_seats_in_a_row_land_on_a_team_still_being_created() {
         sim.write_journals();
         for effect in sim.owed() {
             if let Effect::Probe { op, path, .. } = effect {
-                sim.send(Event::Probed { op, path, taken: false });
+                sim.send(planned(op, path, false));
             }
         }
         sim.apply(|_| true);
@@ -1550,8 +1569,8 @@ fn settle_with_a_hung_hook(sim: &mut Sim) {
         sim.write_journals();
         for effect in sim.owed() {
             let event = match effect {
-                Effect::Probe { op, path, .. } => Event::Probed { op, path, taken: false },
-                Effect::CreateWorktree { op, .. } => Event::Created { op, result: Ok(()) },
+                Effect::Probe { op, path, .. } => planned(op, path, false),
+                Effect::CreateWorktree { op, .. } => Event::Created { op, result: Ok(birth()) },
                 Effect::ReadBranches { op, path, .. } => Event::BranchesRead { op, path, result: Ok(Vec::new()) },
                 Effect::Clean { op, step, how } => {
                     if !sim.cleaned.contains(&how) {
@@ -1587,9 +1606,11 @@ fn fork_waiting_for_git() -> (Sim, OpId, Ticket) {
         how: Continuation::Fork,
         member: draft(),
     });
+    assert!(!sim.owed().iter().any(|e| matches!(e, Effect::WriteJournal { .. })),
+        "a refused probe must never leave a fork entry without a ticket");
     applied_unsaved(&mut sim);
     let TeamAt::Creating { op, ticket } = sim.state.world.teams[&team("f")].at.clone() else { panic!("creating") };
-    assert!(sim.owed().contains(&Effect::CreateWorktree { op, ticket: ticket.clone() }));
+    assert!(sim.owed().iter().any(|e| matches!(e, Effect::CreateWorktree { op: id, ticket: t, .. } if *id == op && t == &ticket)));
     (sim, op, ticket)
 }
 
@@ -1620,7 +1641,7 @@ fn a_close_queued_behind_an_uncertain_fork_gets_an_answer() {
     assert_eq!(sim.answer(close), None);
     // Git finishes another team's checkout before the Close knows
     // whether it can take over. Its success still belongs to that team.
-    sim.send(Event::Created { op: parallel, result: Ok(()) });
+    sim.send(Event::Created { op: parallel, result: Ok(birth()) });
     let issue = crate::domain::journal::CreationIssue::Metadata;
     sim.send(Event::Created { op, result: Err(CreateError::Uncertain { issue, reason: "metadata".into() }) });
     sim.flush_journals();
@@ -2066,7 +2087,7 @@ fn a_worktree_offered_since_the_dialog_asked_asks_again_only_when_deleting_was_a
         sim.write_journals();
         for effect in sim.owed() {
             if let Effect::Probe { op, path, .. } = effect {
-                sim.send(Event::Probed { op, path, taken: false });
+                sim.send(planned(op, path, false));
             }
         }
         sim.apply(|_| true);
@@ -2192,8 +2213,13 @@ fn a_pane_on_a_team_whose_checkout_is_being_made_launches_only_once_git_made_it(
     let landed = pane_added(&sim);
     sim.apply(|cmd| matches!(cmd, Cmd::AddPane { .. }));
     assert_eq!(lease(&mut sim, landed.0, ticket.path.as_str()), Answer::refused(Refusal::Busy));
+    let attempt = sim.intent(Intent::CreateTeam {
+        workspace: ws(), team: team("else"), members: vec![], draft: draft(),
+        site: Site::Existing { cwd: Dir::new(&format!("{}/nested", ticket.path.as_str())) },
+    });
+    assert_eq!(sim.refusal(attempt), Some(Refusal::LocationHeld));
 
-    sim.send(Event::Created { op, result: Ok(()) });
+    sim.send(Event::Created { op, result: Ok(birth()) });
     assert!(sim.state.ops.contains_key(&op), "the creation still waits for its save");
     let Answer::Leased { permit } = lease(&mut sim, landed.0, ticket.path.as_str()) else { panic!("leased once git made it") };
     assert!(matches!(admit(&mut sim, permit, landed.0, ticket.path.as_str()), Answer::Admitted { .. }));
@@ -2244,7 +2270,7 @@ fn a_pane_with_no_row_yet_is_judged_by_the_team_its_operation_brings_it_in_on() 
             sim.write_journals();
             for effect in sim.owed() {
                 if let Effect::Probe { op, path, .. } = effect {
-                    sim.send(Event::Probed { op, path, taken: false });
+                    sim.send(planned(op, path, false));
                 }
             }
             sim.apply(|cmd| !matches!(cmd, Cmd::AddTeam { .. }));
@@ -2284,7 +2310,7 @@ fn applied_unsaved(sim: &mut Sim) {
         sim.write_journals();
         for effect in sim.owed() {
             if let Effect::Probe { op, path, .. } = effect {
-                sim.send(Event::Probed { op, path, taken: false });
+                sim.send(planned(op, path, false));
             }
         }
         sim.apply(|_| true);
@@ -2701,7 +2727,7 @@ fn the_first_free_place_skips_what_the_disk_holds_and_two_creations_get_two_numb
     assert_eq!(probes.iter().map(|(_, path)| path.clone()).collect::<Vec<_>>(), [Dir::new("/wt/kd-app-2"), Dir::new("/wt/kd-app-3")]);
     // The disk holds 2: the first asks again past it, and past 3, which the
     // other one is asking about.
-    sim.send(Event::Probed { op: probes[0].0, path: probes[0].1.clone(), taken: true });
+    sim.send(planned(probes[0].0, probes[0].1.clone(), true));
     let next = sim.owed().into_iter().find_map(|effect| match effect {
         Effect::Probe { op, path, .. } if op == probes[0].0 => Some(path),
         _ => None,
@@ -2771,6 +2797,9 @@ fn a_branch_is_held_within_its_repository_and_not_across_unrelated_ones() {
     facts.workspaces.push(workspace("ws-c", "/wt/kd-app-9", "/repo/.git"));
     let mut sim = Sim::booted_with(facts, Vec::new());
     sim.drive();
+    sim.state.world.workspaces.get_mut(&ws()).unwrap().base = None;
+    let (_, suggested) = super::queries::suggest(&sim.state, &ws(), 1).unwrap();
+    assert_eq!(suggested.path, Dir::new("/kd-app-2"));
     // team-1 of the first workspace stands on kd/app/1.
     let typed = Place { path: Dir::new("/elsewhere/kd-app-x"), branch: "kd/app/1".into() };
     assert_eq!(super::queries::check(&sim.state, &WorkspaceId("ws-b".into()), &typed), None, "an unrelated repository's branch");
@@ -2779,6 +2808,25 @@ fn a_branch_is_held_within_its_repository_and_not_across_unrelated_ones() {
         Some(super::queries::PlaceHeld::Team),
         "another checkout of the same repository"
     );
+
+    let mut typed = typed;
+    typed.branch = "review".into();
+    let mut new = typed.clone();
+    new.path = Dir::new("/new");
+    sim.intent(Intent::CreateTeam {
+        workspace: ws(), team: team("pending"), members: vec![], draft: draft(),
+        site: Site::New { place: Some(new), base: None },
+    });
+    let (op, path) = sim.owed().into_iter().find_map(|e| match e {
+        Effect::Probe { op, path, .. } => Some((op, path)),
+        _ => None,
+    }).unwrap();
+    sim.send(planned(op, path, false));
+    assert_eq!(super::queries::check(&sim.state, &WorkspaceId("ws-b".into()), &typed), None);
+    assert!(super::queries::check(&sim.state, &WorkspaceId("ws-c".into()), &typed).is_some());
+    sim.flush_journals();
+    assert!(matches!(&sim.disk[&op].work, Work::Create { team: owner, ticket }
+        if *owner == team("pending") && ticket.plan.is_some() && ticket.birth.is_none()));
 }
 
 /// Two more workspaces: one of an unrelated repository, one another checkout
@@ -2897,7 +2945,7 @@ fn a_place_typed_by_hand_meets_the_same_rule_and_is_refused_not_moved() {
         Effect::Probe { op, path, .. } => Some((op, path)),
         _ => None,
     }).unwrap();
-    sim.send(Event::Probed { op, path, taken: true });
+    sim.send(planned(op, path, true));
     assert_eq!(sim.refusal(ask), Some(Refusal::LocationHeld), "the disk holds it");
 }
 
@@ -3266,7 +3314,7 @@ fn a_lapsed_build_owes_no_deadline() {
         workspace: ws(),
         work: Work::Create {
             team: team("lost"),
-            ticket: crate::domain::journal::Ticket { issue: None, repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-7"), branch: "kd/app/7".into(), base: None },
+            ticket: crate::domain::journal::Ticket { plan: None, birth: None, issue: None, repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-7"), branch: "kd/app/7".into(), base: None },
         },
         joined: vec![],
         commands: vec![crate::domain::journal::Sent {
@@ -3374,7 +3422,7 @@ fn a_creation_entry_without_a_matching_result_keeps_its_place_without_replaying(
         workspace: ws(),
         work: Work::Create {
             team: team("lost"),
-            ticket: crate::domain::journal::Ticket { issue: None, repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-7"), branch: "kd/app/7".into(), base: None },
+            ticket: crate::domain::journal::Ticket { plan: None, birth: None, issue: None, repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-7"), branch: "kd/app/7".into(), base: None },
         },
         joined: vec![],
         commands: vec![],
@@ -3438,7 +3486,7 @@ fn boot_says_when_the_stores_kept_what_the_deck_no_longer_holds() {
 #[test]
 fn a_restored_creation_accepts_only_its_saved_result_without_recreating_it() {
     let path = Dir::new("/wt/kd-app-1");
-    let ticket = Ticket { issue: None, repo: Dir::new("/repo"), path: path.clone(), branch: "kd/app/1".into(), base: None };
+    let ticket = Ticket { plan: None, birth: None, issue: None, repo: Dir::new("/repo"), path: path.clone(), branch: "kd/app/1".into(), base: None };
     let cmd = Cmd::SettleTeam { workspace: ws(), team: team("1"), cwd: path, branch: Some(ticket.branch.clone()) };
     let entry = Entry {
         op: OpId(5), workspace: ws(), work: Work::Create { team: team("1"), ticket },
@@ -3758,7 +3806,7 @@ fn a_fork_turned_back_lets_go_only_of_a_pane_it_removed_in_this_launch() {
 #[test]
 fn a_fork_restored_at_boot_takes_its_team_only_while_the_team_is_the_fork_s() {
     let restored = |facts: DeckFacts, pane: u64, team_of: &str, path: &str| {
-        let ticket = Ticket { issue: None, repo: Dir::new("/repo"), path: Dir::new(path), branch: "kd/app/f".into(), base: None };
+        let ticket = Ticket { plan: None, birth: None, issue: None, repo: Dir::new("/repo"), path: Dir::new(path), branch: "kd/app/f".into(), base: None };
         let entry = Entry {
             op: OpId(6),
             workspace: ws(),
@@ -3825,7 +3873,7 @@ fn a_fork_restored_with_a_team_no_longer_its_own_asks_nothing_more_of_it() {
             pane: PaneId(1),
             source: SessionKey { agent: "claude".into(), session: "s".into() },
             team: Some(team("1")),
-            ticket: Some(Ticket { issue: None, repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-1"), branch: "kd/app/f".into(), base: None }),
+            ticket: Some(Ticket { plan: None, birth: None, issue: None, repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-1"), branch: "kd/app/f".into(), base: None }),
             discard: None,
         },
         joined: vec![],
@@ -3907,10 +3955,10 @@ fn forked_onto_a_team_of_its_own(site: Site) -> (Sim, OpId, PaneId, Option<Dir>)
         sim.write_journals();
         for effect in sim.owed() {
             match effect {
-                Effect::Probe { op, path, .. } => sim.send(Event::Probed { op, path, taken: false }),
-                Effect::CreateWorktree { op, ticket } => {
+                Effect::Probe { op, path, .. } => sim.send(planned(op, path, false)),
+                Effect::CreateWorktree { op, ticket, .. } => {
                     checkout = Some(ticket.path.clone());
-                    sim.send(Event::Created { op, result: Ok(()) });
+                    sim.send(Event::Created { op, result: Ok(birth()) });
                 }
                 _ => {}
             }
@@ -4063,10 +4111,10 @@ fn a_fork_rolled_back_stops_what_runs_in_its_checkout_and_removes_one_step_after
         sim.write_journals();
         for effect in sim.owed() {
             match effect {
-                Effect::Probe { op, path, .. } => sim.send(Event::Probed { op, path, taken: false }),
-                Effect::CreateWorktree { op, ticket } => {
+                Effect::Probe { op, path, .. } => sim.send(planned(op, path, false)),
+                Effect::CreateWorktree { op, ticket, .. } => {
                     checkout = Some(ticket.path.clone());
-                    sim.send(Event::Created { op, result: Ok(()) });
+                    sim.send(Event::Created { op, result: Ok(birth()) });
                 }
                 _ => {}
             }
@@ -4130,10 +4178,10 @@ fn a_launch_admitted_into_a_forks_checkout_before_its_undo_goes_to_the_start_bou
         sim.write_journals();
         for effect in sim.owed() {
             match effect {
-                Effect::Probe { op, path, .. } => sim.send(Event::Probed { op, path, taken: false }),
-                Effect::CreateWorktree { op, ticket } => {
+                Effect::Probe { op, path, .. } => sim.send(planned(op, path, false)),
+                Effect::CreateWorktree { op, ticket, .. } => {
                     checkout = Some(ticket.path.clone());
-                    sim.send(Event::Created { op, result: Ok(()) });
+                    sim.send(Event::Created { op, result: Ok(birth()) });
                 }
                 _ => {}
             }
@@ -4729,7 +4777,7 @@ fn an_archive_names_the_agents_it_leaves_suspended_and_its_preview_says_the_same
     facts.workspaces[0].teams.push(TeamFacts { id: team("f"), at: TeamAtFacts::Provisioning { repo: Some(Dir::new("/repo")), base: None, path: Dir::new("/wt/kd-app-9"), branch: Some("kd/app/9".into()) } });
     facts.workspaces[0].panes.push(pane_facts(4, "f"));
     let mut sim = Sim::booted_with(facts, Vec::new());
-    assert_eq!(sim.state.world.teams[&team("f")].at, crate::domain::world::TeamAt::Failed { ticket: crate::domain::journal::Ticket { issue: None, repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-9"), branch: "kd/app/9".into(), base: None } });
+    assert_eq!(sim.state.world.teams[&team("f")].at, crate::domain::world::TeamAt::Failed { ticket: crate::domain::journal::Ticket { plan: None, birth: None, issue: None, repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-9"), branch: "kd/app/9".into(), base: None } });
 
     let intent = Intent::Archive { workspace: ws() };
     assert_eq!(super::queries::preview(&sim.state, &intent).stops, vec![PaneId(3)]);
@@ -4924,7 +4972,7 @@ fn an_archive_asked_while_a_team_is_being_created_hears_busy_and_goes_once_it_is
         sim.write_journals();
         for effect in sim.owed() {
             if let Effect::Probe { op, path, .. } = effect {
-                sim.send(Event::Probed { op, path, taken: false });
+                sim.send(planned(op, path, false));
             }
         }
         sim.apply(|_| true);
@@ -5010,7 +5058,7 @@ fn a_folder_with_a_staying_team_anywhere_in_it_is_not_offered() {
         !shown(&sim, &disband("1", Consent::default())).folders.is_empty()
     };
     let attached = |cwd: &str| TeamAt::Attached { cwd: Dir::new(cwd), branch: None };
-    let ticket = |path: &str| crate::domain::journal::Ticket { issue: None, repo: Dir::new("/repo"), path: Dir::new(path), branch: "b".into(), base: None };
+    let ticket = |path: &str| crate::domain::journal::Ticket { plan: None, birth: None, issue: None, repo: Dir::new("/repo"), path: Dir::new(path), branch: "b".into(), base: None };
     for held in ["/wt/kd-app-1", "/wt/kd-app-1/docs", "/WT/KD-app-1", "/wt/KD-app-1/docs"] {
         assert!(!offered(attached(held)), "{held}");
         assert!(!offered(TeamAt::Failed { ticket: ticket(held) }), "failed at {held}");
@@ -5185,7 +5233,7 @@ fn a_creation_git_refused_is_failed_with_retry_and_the_retry_makes_it() {
         sim.write_journals();
         for effect in sim.owed() {
             if let Effect::Probe { op, path, .. } = effect {
-                sim.send(Event::Probed { op, path, taken: false });
+                sim.send(planned(op, path, false));
             }
         }
         sim.apply(|_| true);

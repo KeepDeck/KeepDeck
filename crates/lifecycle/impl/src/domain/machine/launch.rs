@@ -157,6 +157,7 @@ fn blocked(read: &Reading, workspace: &WorkspaceId, owner: Option<&LaunchOwner>,
         return Some(Refusal::NotFound);
     }
     owner.and_then(LaunchOwner::pane).and_then(|pane| pane_blocked(read, &pane))
+        .or_else(|| dir.filter(|path| create::reserved(state, path)).map(|_| Refusal::TargetLeaving))
 }
 
 /// Why this pane may not start now, if it may not: it starts only on a team
