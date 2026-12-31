@@ -64,6 +64,7 @@ interface Selection {
   write?: AbortController;
   /** Reads in a row that found the repository changing. */
   changes: number;
+  stableSince?: number;
   retry?: { timer: ReturnType<typeof setTimeout>; run(): void };
   recheckPush?: boolean;
   reading: boolean;
@@ -76,6 +77,7 @@ interface Selection {
 }
 
 const maxRetryDelay = 5_000;
+const stableInterval = 1_000;
 
 // Most races end with one more read. While other writers stay busy, give
 // each attempt more room, so Git never runs back to back.
@@ -239,8 +241,11 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
     // A revoked selection may already belong to another workspace. A race
     // or a replacement does not end the user's interest in this directory.
     // Discovery alone decides which of the two it was.
-    if (failure === "changed") start(state.facts, state.teamId, selection.changes + 1);
-    else stop(failure);
+    if (failure === "changed") {
+      const { stableSince, changes } = selection;
+      const settled = stableSince !== undefined && performance.now() - stableSince >= stableInterval;
+      start(state.facts, state.teamId, settled ? 1 : changes + 1);
+    } else stop(failure);
   }
 
   function stop(failure: GitFailure) {
@@ -346,9 +351,9 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
     if (active !== selection) return;
     if (!result.ok) return fail(selection, result.error);
     const snapshot = result.value;
-    // Discovery alone confirms nothing. Only a complete snapshot ends the
-    // series, so a later race starts again without a delay.
-    selection.changes = 0;
+    // History and file reads can still report Changed after a good snapshot.
+    // A rapid failure stays in the same retry series.
+    if (selection.changes) selection.stableSince ??= performance.now();
     returningTeam = undefined;
     selection.reading = false;
     const again = selection.queued;

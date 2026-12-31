@@ -1224,7 +1224,7 @@ it.each(["replacement", "revoked"] as const)("retires a displayed checkout as so
 
 describe("while the repository keeps changing", () => {
   const changed = { ok: false, error: "changed" } as const;
-  beforeEach(() => { vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }); });
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] }); });
   afterEach(() => { vi.useRealTimers(); });
 
   it("opens by itself once the writers stop, without running Git back to back", async () => {
@@ -1245,13 +1245,57 @@ describe("while the repository keeps changing", () => {
     expect(session.getSnapshot()).toMatchObject({ loading: false, unsettled: false, snapshot: { version: "settled", head } });
     expect(git.waitForChange).toHaveBeenCalledOnce();
 
-    // A confirmed snapshot ends the series. The next race retries at once.
+    // After a quiet interval, the next race retries at once.
     git.snapshot.mockResolvedValueOnce(changed);
     session.refresh();
     await vi.advanceTimersByTimeAsync(0);
     expect(session.getSnapshot().snapshot?.version).toBe("settled");
     expect(git.discover).toHaveBeenCalledTimes(attempts + 2);
     session.dispose();
+  });
+
+  it("backs off even when each failed graph read follows a successful snapshot", async () => {
+    const git = fixture();
+    const repository = { graphVersion: "g", ahead: null, behind: null, refs: [], upstream: null, resolved: [], operation: { kind: "none" as const } };
+    git.snapshot.mockImplementation(async id => ok({ ...snapshot(id, "v"), repository }));
+    for (let i = 0; i < 30; i++) git.graph.mockResolvedValueOnce(changed);
+    git.graph.mockImplementation(async (scope, version) => ok({ scope, version, rows: [], next: null }));
+    const session = createSession(git, panel);
+    const history = createHistory(git, session, new Map());
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(git.discover).toHaveBeenCalledTimes(2);
+      expect(git.graph).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(git.discover).toHaveBeenCalledTimes(17);
+      expect(git.graph).toHaveBeenCalledTimes(17);
+      expect(session.getSnapshot()).toMatchObject({ loading: true, unsettled: true });
+
+      git.graph.mockReset().mockImplementation(async (scope, version) => ok({ scope, version, rows: [], next: null }));
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(git.graph).toHaveBeenCalledOnce();
+      expect(history.getSnapshot()).toMatchObject({ rowsVersion: "g", loading: false });
+      expect(session.getSnapshot()).toMatchObject({ loading: false, unsettled: false });
+
+      const attempts = git.snapshot.mock.calls.length;
+      session.refresh();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(git.snapshot).toHaveBeenCalledTimes(attempts + 1);
+      expect(git.graph).toHaveBeenCalledOnce();
+
+      git.graph.mockResolvedValue(changed);
+      session.invalidate("root", "changed");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(session.getSnapshot()).toMatchObject({ loading: true, scope: undefined });
+      session.update({ place: "hidden" });
+      const before = git.discover.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(git.discover).toHaveBeenCalledTimes(before);
+      expect(git.graph).toHaveBeenCalledTimes(2);
+    } finally {
+      history.dispose();
+      session.dispose();
+    }
   });
 
   it("holds the graph for the same checkout only and grants nothing on it", async () => {
