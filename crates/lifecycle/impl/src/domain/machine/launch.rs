@@ -163,7 +163,7 @@ fn blocked(read: &Reading, workspace: &WorkspaceId, owner: Option<&LaunchOwner>,
 /// that stands, and only while no teardown is taking it down.
 fn pane_blocked(read: &Reading, pane: &PaneId) -> Option<Refusal> {
     let state = read.state;
-    if state.usage.panes.contains(pane) {
+    if state.usage.holds_pane(pane) {
         return Some(Refusal::LocationHeld);
     }
     let Some(row) = state.world.panes.get(pane) else { return unseen_blocked(read, pane) };

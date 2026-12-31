@@ -2,9 +2,10 @@
 //! can move. A session is addressed by project, agent and id together.
 use super::{boot::Boot, start::StartFacts, State};
 use crate::domain::command::Revision;
+use crate::domain::dir::Dir;
 use crate::domain::ids::{AskId, PaneId, TeamId, WorkspaceId};
 use crate::domain::journal::{Entry, Work};
-use crate::domain::model::{Intent, Landing, SessionKey, Site, TeamAction};
+use crate::domain::model::{Intent, Landing, SessionKey, Site};
 use crate::domain::world::{DeckFacts, TeamAtFacts};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -106,7 +107,12 @@ pub(super) struct Pending {
 pub(super) struct Usage {
     incomplete: bool,
     ambiguous: Vec<AmbiguousSession>,
+    // Only unresolved starts must be cleared from the world at boot.
     pub panes: BTreeSet<PaneId>,
+    // These starts are known, but closing or rebinding their panes would
+    // lose the only record of a session until the next complete read.
+    #[serde(default)]
+    unrecorded: BTreeSet<PaneId>,
     #[serde(default)]
     pub missing_bindings: Vec<MissingBinding>,
 }
@@ -124,6 +130,10 @@ impl Usage {
         self.incomplete || self.ambiguous.iter().any(|key| &key.ws_id == workspace)
     }
 
+    pub(super) fn holds_pane(&self, pane: &PaneId) -> bool {
+        self.panes.contains(pane) || self.unrecorded.contains(pane)
+    }
+
     pub fn blocks(&self, intent: &Intent) -> bool {
         if !self.unknown() {
             return false;
@@ -131,10 +141,8 @@ impl Usage {
         match intent {
             Intent::Continue { workspace, source, landing, .. } => self.uncertain(workspace, &source.session)
                 || matches!(landing, Landing::NewTeam { site: Site::New { .. }, .. }),
-            Intent::StartFresh { pane, .. } | Intent::Restart { pane, .. } | Intent::Wake { pane, .. } | Intent::Relocate { pane, .. }
-            | Intent::Reassign { pane, .. } | Intent::Resume { pane, .. } | Intent::RetryPlan { pane, .. }
-            | Intent::DismissOccupied { pane, .. } => self.panes.contains(pane),
-            Intent::ControlTeam { action: TeamAction::Resume, named, .. } => named.iter().any(|id| self.panes.contains(id)),
+            Intent::Restart { pane, .. } | Intent::Relocate { pane, .. } | Intent::Reassign { pane, .. }
+            | Intent::RetryPlan { pane, .. } | Intent::DismissOccupied { pane, .. } => self.holds_pane(pane),
             Intent::Disband { consent, .. } | Intent::CloseWorkspace { consent, .. } =>
                 !consent.folders.is_empty() || !consent.tickets.is_empty(),
             Intent::EditWorkspace { expected, patch, .. } => patch.cwd.as_ref().is_some_and(|path| path != &expected.cwd),
@@ -145,7 +153,8 @@ impl Usage {
 
     pub fn holds(&self, entry: &Entry) -> bool {
         self.unknown() && match &entry.work {
-            Work::Close { consent, removals, .. } => !removals.is_empty()
+            Work::Close { consent, removals, panes, .. } => !removals.is_empty()
+                || panes.iter().any(|id| self.holds_pane(id))
                 || !consent.folders.is_empty() || !consent.tickets.is_empty()
                 || self.workspace_unknown(&entry.workspace),
             Work::Fork { .. } | Work::RemoveUnheld { .. } | Work::ManageWorktree { .. } => true,
@@ -173,15 +182,13 @@ impl BindingFacts {
             ..Usage::default()
         };
         let plan = self.migration(state, deck, starts, &mut usage)?;
-        if !usage.unknown() {
-            usage.missing_bindings = self.missing_bindings(deck, starts, plan.as_ref());
-        }
+        self.check_bindings(deck, starts, plan.as_ref(), &mut usage);
         Ok((plan, usage))
     }
 
     // Only the pane's own saved start (or the migration about to save it)
     // can supply the missing record. Two owners of one key prove neither.
-    fn missing_bindings(&self, deck: &DeckFacts, starts: &StartFacts, plan: Option<&DeckMigration>) -> Vec<MissingBinding> {
+    fn check_bindings(&self, deck: &DeckFacts, starts: &StartFacts, plan: Option<&DeckMigration>, usage: &mut Usage) {
         let mut owners = BTreeMap::new();
         for ws in &deck.workspaces {
             for pane in &ws.panes {
@@ -197,15 +204,21 @@ impl BindingFacts {
                     Some(PaneStart::Pending | PaneStart::Unresolved) => false,
                     None => pane.start.is_some(),
                 };
-                owners.entry((&ws.id, key)).and_modify(|owner| *owner = None).or_insert(fixed.then_some(pane.id));
+                let record = self.recorded(&ws.id, &key.agent, &key.session);
+                if usage.unknown() {
+                    // A fixed start may predate this read. Only a record of
+                    // that same location can stand in for the saved pane.
+                    let recorded = matches!(record, Ok(Some(row)) if pane.start.as_ref().is_none_or(|cwd| *cwd == Dir::new(&row.cwd)));
+                    if fixed && !recorded {
+                        usage.unrecorded.insert(pane.id);
+                    }
+                } else if matches!(record, Ok(None)) {
+                    owners.entry((&ws.id, key)).and_modify(|owner| *owner = None).or_insert(fixed.then_some(pane.id));
+                }
             }
         }
-        owners.into_iter().filter_map(|((workspace, conversation), pane)| {
-            let pane = pane?;
-            if !matches!(self.recorded(workspace, &conversation.agent, &conversation.session), Ok(None)) {
-                return None;
-            }
-            Some(MissingBinding { workspace: workspace.clone(), pane, conversation: conversation.clone() })
+        usage.missing_bindings = owners.into_iter().filter_map(|((workspace, conversation), pane)| {
+            Some(MissingBinding { workspace: workspace.clone(), pane: pane?, conversation: conversation.clone() })
         }).collect()
     }
 

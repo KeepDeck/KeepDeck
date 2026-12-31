@@ -512,7 +512,7 @@ fn judge(read: &Reading, pane: PaneId, row: Option<&StartRow>) -> Decision {
     if !state.open() {
         return wait(Cause::Barrier);
     }
-    if state.usage.panes.contains(&pane) {
+    if state.usage.holds_pane(&pane) {
         return wait(Cause::Placement);
     }
     // A replacement may already show up on the page before its save.
@@ -851,6 +851,11 @@ fn status(read: &Reading, pane: PaneId, cause: Cause) -> Option<AgentLifecycle> 
             StartIdle::Suspended { .. } => return Some(AgentLifecycle::Suspended),
             StartIdle::Ready | StartIdle::Waking { .. } => {}
         }
+    }
+    // A cold-read hold cannot make progress in this launch. Advertising a
+    // start in flight would also keep the rest of the team waiting for it.
+    if state.usage.holds_pane(&pane) && fact.is_some_and(|fact| fact.slot == Slot::Empty) {
+        return Some(AgentLifecycle::Stopped);
     }
     status_for(fact.and_then(|fact| shown(state, pane, fact)).unwrap_or(cause))
 }

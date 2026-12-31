@@ -386,11 +386,7 @@ fn incomplete_history_keeps_other_projects_open_without_replaying_removals_or_st
     assert!(!sim.owed().iter().any(|e| matches!(e, Effect::Clean { .. } | Effect::RemoveJournal { .. })));
 }
 
-#[test]
-fn ambiguous_old_events_hold_both_agents_until_a_complete_cold_read_repairs_only_their_starts() {
-    let record = |agent: &str, cwd: &str| RecordedStart {
-        agent: agent.into(), session_id: "same".into(), cwd: cwd.into(), branch: None,
-    };
+fn same_id_on_two_agents() -> StartFacts {
     let mut facts = root_facts();
     for (id, agent) in [(1, "cli-a"), (2, "cli-b")] {
         let pane = facts.panes.get_mut(&PaneId(id)).unwrap();
@@ -398,6 +394,15 @@ fn ambiguous_old_events_hold_both_agents_until_a_complete_cold_read_repairs_only
         pane.bound = true;
         pane.conversation = Some(model::SessionKey { agent: agent.into(), session: "same".into() });
     }
+    facts
+}
+
+#[test]
+fn ambiguous_old_events_hold_both_agents_until_a_complete_cold_read_repairs_only_their_starts() {
+    let record = |agent: &str, cwd: &str| RecordedStart {
+        agent: agent.into(), session_id: "same".into(), cwd: cwd.into(), branch: None,
+    };
+    let facts = same_id_on_two_agents();
     let mut history = SessionHistory {
         records: BTreeMap::from([(ws(), vec![record("cli-a", "/first"), record("cli-b", "/second")])]),
         garbage: 0, foreign: 0, ambiguous: vec![AmbiguousSession { ws_id: ws(), session_id: "same".into() }],
@@ -439,4 +444,52 @@ fn ambiguous_old_events_hold_both_agents_until_a_complete_cold_read_repairs_only
     assert_eq!(snapshot(&sim.state).missing_bindings, Some(vec![MissingBinding {
         workspace: ws(), pane: PaneId(2), conversation: model::SessionKey { agent: "cli-b".into(), session: "same".into() },
     }]));
+}
+
+#[test]
+fn an_incomplete_read_keeps_the_only_copy_of_a_fixed_session_on_its_pane() {
+    // A torn append after migration, or a legacy event elsewhere preventing
+    // the missing binding from being written on the first opening itself.
+    for legacy in [false, true] {
+        let mut deck = start_deck();
+        let mut facts = same_id_on_two_agents();
+        facts.panes.get_mut(&PaneId(2)).unwrap().idle = StartIdle::Parked;
+        if !legacy {
+            for pane in &mut deck.workspaces[0].panes {
+                pane.start = facts.panes[&pane.id].cwd.clone();
+            }
+        }
+        let bindings = BindingFacts {
+            sessions: BTreeMap::from([(PaneId(1), "same".into()), (PaneId(2), "same".into())]),
+            unresolved: (!legacy).then(BTreeMap::new),
+            history: Some(SessionHistory {
+                records: BTreeMap::from([(ws(), vec![RecordedStart {
+                    agent: "cli-b".into(), session_id: "same".into(), cwd: "/wt/kd-app-1".into(), branch: None,
+                }])]),
+                garbage: u32::from(!legacy), foreign: 0,
+                ambiguous: if legacy { vec![AmbiguousSession { ws_id: elsewhere(), session_id: "other".into() }] } else { vec![] },
+            }),
+        };
+        let mut sim = Sim::new(Vec::new());
+        let event = PageEvent::Handshake {
+            ask: sim.next_ask(), deck, load: Load::Loaded, starts: Some(facts),
+            bindings: Some(Box::new(bindings)), candidates: vec![], roster: None,
+        };
+        sim.send(Event::Page { page: 0, event });
+        if legacy {
+            sim.send(saved(0, 1));
+        }
+        assert!(sim.state.open());
+        assert!(snapshot(&sim.state).missing_bindings.is_none());
+        assert_eq!(sim.state.world.pane_cwd(&PaneId(1)), Some(Dir::new("/wt/kd-app-1")));
+        for intent in [close_agent(1), disband("1", Consent::default()), close_workspace(), wake(1), relocate(1), assign(None)] {
+            let ask = sim.intent(intent);
+            assert_eq!(sim.refusal(ask), Some(Refusal::LocationHeld));
+        }
+        assert_eq!(status_of(&sim, 1), Some(AgentLifecycle::Stopped));
+        assert_eq!(snapshot(&sim.state).starts.unwrap().teams[&team("1")].resume.take, [PaneId(2)]);
+        let ask = sim.close(close_agent(2));
+        sim.flush_journals();
+        sim.accepted_op(ask);
+    }
 }

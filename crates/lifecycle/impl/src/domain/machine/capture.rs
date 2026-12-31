@@ -261,7 +261,7 @@ pub(super) fn disband_blocked_in(read: &Reading, workspace: &WorkspaceId, team: 
     if !team_in(state, workspace, team) {
         return Some(Refusal::NotFound);
     }
-    if state.world.members(team).iter().any(|id| state.usage.panes.contains(id)) {
+    if state.world.members(team).iter().any(|id| state.usage.holds_pane(id)) {
         return Some(Refusal::LocationHeld);
     }
     close_conflict(state, &disband_holders(read, team).1)
@@ -273,7 +273,7 @@ pub fn close_agent_blocked(state: &State, workspace: &WorkspaceId, pane: &PaneId
     if !state.world.panes.get(pane).is_some_and(|row| &row.workspace == workspace) {
         return Some(Refusal::NotFound);
     }
-    if state.usage.panes.contains(pane) {
+    if state.usage.holds_pane(pane) {
         return Some(Refusal::LocationHeld);
     }
     close_conflict(state, &Reading::live(state).holders_of_pane(pane))
@@ -291,7 +291,7 @@ fn close_workspace_holders(state: &State, workspace: &WorkspaceId) -> (Vec<OpId>
 /// Why a workspace's close would be refused now, if it would. Its preview
 /// reads the same rule.
 pub fn close_workspace_blocked(state: &State, workspace: &WorkspaceId) -> Option<Refusal> {
-    if state.usage.workspace_unknown(workspace) {
+    if state.usage.workspace_unknown(workspace) || state.world.panes_of(workspace).iter().any(|id| state.usage.holds_pane(id)) {
         return Some(Refusal::LocationHeld);
     }
     close_conflict(state, &close_workspace_holders(state, workspace).1)
@@ -695,6 +695,10 @@ impl<'a> PaneCheck<'a> {
     }
 
     fn wake_refusal(&self) -> Option<Refusal> {
+        // Team resume checks each member here too, before clearing a suspension.
+        if self.read.state.usage.holds_pane(&self.pane) {
+            return Some(Refusal::LocationHeld);
+        }
         self.pane_refusal().or_else(|| self.process.clone())
     }
 
