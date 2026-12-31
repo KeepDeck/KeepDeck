@@ -148,7 +148,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
     const { scope, snapshot, syncSettings } = state;
     if (!selection || state.loading || selection.write || state.applying || !snapshot ||
         scope?.extent !== "checkout" || snapshot.repository?.operation.kind !== "none") return;
-    const syncPreferences = (scope.checkoutId ? syncSettings?.get(scope.checkoutId) : selection.transientSync) ?? defaultSync;
+    const syncPreferences = { ...defaultSync, ...(scope.checkoutId ? syncSettings?.get(scope.checkoutId) : selection.transientSync) };
     const request = selection.syncRead = Symbol();
     const pending = git.syncOptions(scope.scope, snapshot.version, syncPreferences);
     publish({ sync: undefined, syncPreferences });
@@ -662,11 +662,11 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
     chooseSync(snapshot: GitSnapshot, choice: SyncChoice) {
       if (!active || active.write || state.snapshot !== snapshot || state.loading || !state.scope) return;
       if ("option" in choice && (!state.sync?.ok || !state.sync.value[choice.kind].includes(choice.option))) return;
-      const value = chooseSync(state.syncPreferences ?? defaultSync, choice);
       if (state.scope.checkoutId) {
+        const value = chooseSync(state.syncSettings?.get(state.scope.checkoutId) ?? {}, choice);
         preferences.change({ syncSettings: withSync(state.syncSettings, state.scope.checkoutId, value) });
       } else {
-        active.transientSync = value;
+        active.transientSync = { ...defaultSync, ...chooseSync(active.transientSync ?? {}, choice) };
         readSync();
       }
     },

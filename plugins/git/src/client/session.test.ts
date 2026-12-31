@@ -246,6 +246,26 @@ const syncOption = { intentId: "private", remote: "origin", address: "https://ex
   access: "systemCredentials", reference: "refs/heads/main", reason: "chooseAccess", primary: false } as const;
 const catalog = { scope: "root", version: "first", fetch: [syncOption], pull: [syncOption], push: [], fetchAll: null };
 
+it("merges early sync choices with the saved destination and access, even when the panel closes during loading", async () => {
+  const git = fixture();
+  git.snapshot.mockResolvedValue(ok(syncSnapshot));
+  git.syncOptions.mockResolvedValue(ok(catalog));
+  const load = deferred<unknown>();
+  let saved: unknown;
+  const kv = slot(() => saved ? Promise.resolve(saved) : load.promise, async (_key, value) => { saved = value; });
+  const storage: PluginStorage = { workspace: () => kv, global: slot(vi.fn()) };
+  const first = createSession(git, panel, storage);
+  await until(first, s => !!s.sync?.ok);
+  first.chooseSync(syncSnapshot, { pull: "ffOnly" });
+  first.dispose();
+  const access = [{ remote: "fork", address: "https://example.test/b", direction: "fetch", access: "systemCredentials" }];
+  load.resolve({ syncSettings: [[scope("root").checkoutId, { remote: "fork", access, pull: "rebase" }]] });
+  const next = createSession(git, panel, storage);
+  await until(next, s => !!s.sync?.ok && !!s.syncSettings?.size);
+  expect(next.getSnapshot().syncPreferences).toEqual({ remote: "fork", access, pull: "ffOnly" });
+  next.dispose();
+});
+
 it("keeps explicit sync choices within one checkout, without saving a grant or starting a contact", async () => {
   const git = fixture();
   git.snapshot.mockResolvedValue(ok(syncSnapshot));

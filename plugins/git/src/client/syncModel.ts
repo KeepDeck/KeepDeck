@@ -3,7 +3,9 @@ import { isJsonRecord, type GitSyncAccess, type GitSyncOption, type GitSyncOptio
 
 export type SyncKind = "fetch" | "pull" | "push";
 export type SyncChoice = { pull: GitSyncStrategy } | { kind: SyncKind; option: GitSyncOption };
-export type SyncSettings = ReadonlyMap<string, GitSyncPreferences>;
+// While storage loads, an explicit FF-only choice must differ from no choice.
+type SyncEdits = Partial<GitSyncPreferences>;
+export type SyncSettings = ReadonlyMap<string, SyncEdits>;
 export const defaultSync: GitSyncPreferences = { remote: null, pull: "ffOnly", access: [] };
 
 export function primarySync(options: GitSyncOptions | undefined, kind: SyncKind) {
@@ -49,21 +51,32 @@ function remember(access: GitSyncAccess[], item: GitSyncAccess) {
   return [...access.filter(a => a.direction !== item.direction || a.remote !== item.remote), item].slice(-64);
 }
 
-export function chooseSync(previous: GitSyncPreferences, choice: SyncChoice): GitSyncPreferences {
+export function chooseSync(previous: SyncEdits, choice: SyncChoice): SyncEdits {
   if ("pull" in choice) return { ...previous, pull: choice.pull };
   const { remote, address, access } = choice.option;
   const item = readAccess({ remote, address, access, direction: choice.kind === "push" ? "push" : "fetch" });
-  return { ...previous, remote: choice.kind === "fetch" && remoteName(remote) ? remote : previous.remote,
-    access: item ? remember(previous.access, item) : previous.access };
+  return { ...previous,
+    ...(choice.kind === "fetch" && remoteName(remote) ? { remote } : {}),
+    ...(item ? { access: remember(previous.access ?? [], item) } : {}) };
 }
 
 const maxCheckouts = 16;
-export function withSync(previous: SyncSettings | undefined, checkout: string, value: GitSyncPreferences) {
+export function withSync(previous: SyncSettings | undefined, checkout: string, value: SyncEdits) {
   const settings = new Map(previous);
   settings.delete(checkout);
   settings.set(checkout, value);
   const oldest = settings.keys().next();
   if (settings.size > maxCheckouts && !oldest.done) settings.delete(oldest.value);
+  return settings;
+}
+
+export function restoreSync(saved: SyncSettings, edits: SyncSettings | undefined) {
+  let settings = saved;
+  for (const [key, changes] of edits ?? []) {
+    const stored = saved.get(key);
+    const access = (changes.access ?? []).reduce(remember, stored?.access ?? []);
+    settings = withSync(settings, key, { ...stored, ...changes, access });
+  }
   return settings;
 }
 

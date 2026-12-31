@@ -5,7 +5,7 @@ import { readGroupHeights, type GroupHeights } from "./groupHeights";
 import { groupKeys, type Group } from "./navigationModel";
 import { readTagOrder, type TagOrder } from "./tagOrder";
 import { readMessageHeight } from "./messageHeight";
-import { readSyncSettings, withSync, type SyncSettings } from "./syncModel";
+import { readSyncSettings, restoreSync, type SyncSettings } from "./syncModel";
 
 export interface ViewPreferences {
   diffMode: DiffMode;
@@ -103,8 +103,7 @@ export function bindPreferences(storage: PluginStorage | undefined, { id, instan
     const initial = readPreferences(saved);
     let branchBases = initial.branchBases;
     for (const [key, name] of local.branchBases ?? []) branchBases = withBranchBase(branchBases, key, name);
-    let syncSettings = initial.syncSettings;
-    for (const [key, value] of local.syncSettings ?? []) syncSettings = withSync(syncSettings, key, value);
+    const syncSettings = restoreSync(initial.syncSettings, local.syncSettings);
     local = { ...initial, ...local, branchBases, syncSettings };
     notify?.(local);
   });
