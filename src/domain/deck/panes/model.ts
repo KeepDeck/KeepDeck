@@ -109,7 +109,10 @@ export function remoteEndpointOf(pane: Pick<Pane, "location">): string | null {
  * title comes from `name` / the auto title / the derived "Agent N". */
 export interface Pane {
   /** Frozen local start, also for the client of a remote process. */
-  start?: { kind: "fixed"; cwd: string; branch?: string } | { kind: "pending" };
+  start?:
+    | { kind: "fixed"; cwd: string; branch?: string }
+    | { kind: "pending" }
+    | { kind: "unresolved"; original: { agent: string; sessionId: string; cwd: string; branch?: string } };
   id: string;
   /** The coding agent this pane runs — per pane, NOT tied to the workspace.
    * Always there: a pane stored before the field existed is given the agent

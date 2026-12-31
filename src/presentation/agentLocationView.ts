@@ -10,6 +10,6 @@ import type { Claim } from "../domain/lifecycle";
  * worked in while a team is, free otherwise. A session running there holds
  * nothing the field asks about. */
 export function directoryStateOf(claims: readonly Claim[]): DirectoryState {
-  if (claims.some((claim) => claim.kind === "creation" || claim.kind === "removal")) return "held";
+  if (claims.some((claim) => claim.kind === "creation" || claim.kind === "removal" || claim.kind === "usageUnknown")) return "held";
   return claims.some((claim) => claim.kind === "team") ? "worked-in" : "free";
 }

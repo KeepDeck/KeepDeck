@@ -61,6 +61,9 @@ fn empty(refusal: Option<Refusal>) -> Preview {
 /// in it, since a removal takes all that is under it — and the creations still out, whose checkout is the close's only once
 /// git says their ticket made it.
 fn deletable(state: &State, workspace: &WorkspaceId, teams: &[TeamId]) -> (Vec<Folder>, Vec<OpId>) {
+    if state.usage.unknown() {
+        return (Vec::new(), Vec::new());
+    }
     let Some(ws) = state.world.workspaces.get(workspace) else { return (Vec::new(), Vec::new()) };
     let leaving: BTreeSet<&TeamId> = teams.iter().collect();
     let mut folders = Vec::new();
@@ -214,6 +217,7 @@ pub fn preview(state: &State, intent: &Intent) -> Preview {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub enum PlaceHeld {
+    UsageUnknown,
     /// A team runs there.
     Team,
     /// A creation is making a worktree there.
@@ -237,6 +241,9 @@ pub struct Location {
 /// with its number — the hint of the agent dialog; the decision is the
 /// creation's own. A place the disk holds is skipped by asking past its number.
 pub fn suggest(state: &State, workspace: &WorkspaceId, from: u32) -> Option<(u32, Place)> {
+    if state.usage.unknown() {
+        return None;
+    }
     let ws = state.world.workspaces.get(workspace)?;
     let base = ws.base.as_ref()?;
     let held = create::held(state, workspace);
@@ -265,6 +272,7 @@ pub fn check(state: &State, workspace: &WorkspaceId, place: &Place) -> Option<Pl
     }
     let held = create::held(state, workspace);
     held.holds(&place.path, &place.branch).then_some(PlaceHeld::Cleanup)
+        .or_else(|| state.usage.unknown().then_some(PlaceHeld::UsageUnknown))
 }
 
 /// One holder of a folder, for the worktree table.
@@ -272,6 +280,7 @@ pub fn check(state: &State, workspace: &WorkspaceId, place: &Place) -> Option<Pl
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub enum Claim {
+    UsageUnknown,
     Team { team: TeamId },
     Session { session: SessionId },
     /// A launch admitted into it, not yet a session.
@@ -310,6 +319,9 @@ pub fn claims(state: &State, dir: &Dir) -> Vec<Claim> {
         } else if row.scope().folders.contains(dir) || matches!(&row.kind, Kind::Teardown(t) if t.removals.iter().any(|removal| &removal.path == dir)) {
             claims.push(Claim::Removal { op });
         }
+    }
+    if state.usage.unknown() && !claims.iter().any(|claim| matches!(claim, Claim::Team { .. } | Claim::Creation { .. } | Claim::Removal { .. })) {
+        claims.push(Claim::UsageUnknown);
     }
     claims
 }

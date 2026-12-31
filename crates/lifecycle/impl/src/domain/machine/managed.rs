@@ -91,6 +91,7 @@ fn current(state: &State, request: &Request) -> bool {
     };
     root.is_some_and(|r| r.generation == request.generation)
         && state.boot.cleans()
+        && !state.usage.unknown()
         && !state.sessions_down
         && capture::workspace_refusal(&Reading::live(state), &request.workspace).is_none()
 }

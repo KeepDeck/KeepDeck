@@ -230,6 +230,9 @@ pub(super) fn retry_blocked(read: &Reading, workspace: &WorkspaceId, team: &Team
     if put_away(read, workspace) {
         return Some(Refusal::Archived);
     }
+    if state.usage.unknown() {
+        return Some(Refusal::LocationHeld);
+    }
     conflict(state, &read.holders_of_team(team))
 }
 
@@ -254,6 +257,9 @@ pub(super) fn disband_blocked_in(read: &Reading, workspace: &WorkspaceId, team: 
     if !team_in(state, workspace, team) {
         return Some(Refusal::NotFound);
     }
+    if state.world.members(team).iter().any(|id| state.usage.panes.contains(id)) {
+        return Some(Refusal::LocationHeld);
+    }
     close_conflict(state, &disband_holders(read, team).1)
 }
 
@@ -262,6 +268,9 @@ pub(super) fn disband_blocked_in(read: &Reading, workspace: &WorkspaceId, team: 
 pub fn close_agent_blocked(state: &State, workspace: &WorkspaceId, pane: &PaneId) -> Option<Refusal> {
     if !state.world.panes.get(pane).is_some_and(|row| &row.workspace == workspace) {
         return Some(Refusal::NotFound);
+    }
+    if state.usage.panes.contains(pane) {
+        return Some(Refusal::LocationHeld);
     }
     close_conflict(state, &Reading::live(state).holders_of_pane(pane))
 }
@@ -278,6 +287,9 @@ fn close_workspace_holders(state: &State, workspace: &WorkspaceId) -> (Vec<OpId>
 /// Why a workspace's close would be refused now, if it would. Its preview
 /// reads the same rule.
 pub fn close_workspace_blocked(state: &State, workspace: &WorkspaceId) -> Option<Refusal> {
+    if state.usage.workspace_unknown(workspace) {
+        return Some(Refusal::LocationHeld);
+    }
     close_conflict(state, &close_workspace_holders(state, workspace).1)
 }
 
@@ -304,6 +316,9 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
     let known = state.world.workspaces.contains_key(&workspace);
     if !known && !matches!(intent, Intent::CreateWorkspace { .. }) {
         return refuse(fx, ask, Refusal::NotFound);
+    }
+    if state.usage.blocks(&intent) {
+        return refuse(fx, ask, Refusal::LocationHeld);
     }
     if super::edit::blocks(state, &intent) {
         return refuse(fx, ask, Refusal::Busy);

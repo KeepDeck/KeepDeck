@@ -95,7 +95,7 @@ export type DeckAction =
       pluginId: string;
       value: unknown;
     }
-  | { type: "hydrateJournal"; records: JournalRecords; at: string }
+  | { type: "hydrateJournal"; records: JournalRecords; complete?: boolean; at: string }
   | { type: "journalFlushed"; count: number }
   // The team's life — see `teams/lifecycle`. Each is the transform's
   // arguments and nothing more; the refusals live in the transform.

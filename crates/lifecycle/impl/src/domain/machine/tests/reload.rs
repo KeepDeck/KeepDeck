@@ -269,10 +269,10 @@ fn only_the_active_page_can_boot_or_acknowledge_the_same_sequence() {
     }
 }
 
-use super::migration::{BindingFacts, PaneStart, RecordedStart, SessionHistory};
+use super::migration::{AmbiguousSession, BindingFacts, PaneStart, RecordedStart, SessionHistory};
 
 fn legacy_boot(sim: &mut Sim, revision: u64, incomplete: bool, base: &str) -> AskId {
-    let mut deck = deck();
+    let mut deck = start_deck();
     deck.workspaces[0].teams.push(TeamFacts {
         id: team("n"), at: TeamAtFacts::Provisioning {
             repo: Some(Dir::new("/repo")), path: Dir::new("/wt/new"),
@@ -280,13 +280,14 @@ fn legacy_boot(sim: &mut Sim, revision: u64, incomplete: bool, base: &str) -> As
         },
     });
     deck.workspaces[0].panes.push(pane_facts(4, "n"));
-    let mut facts = start_facts();
+    let mut facts = root_facts();
     facts.deck_rev = Revision(revision);
     facts.panes.insert(PaneId(4), StartPane { cwd: None, ..start_pane("n", "") });
     for id in [1, 2] {
         facts.panes.get_mut(&PaneId(id)).unwrap().bound = true;
     }
     let bindings = BindingFacts {
+        unresolved: None,
         sessions: BTreeMap::from([(PaneId(1), "same".into()), (PaneId(2), "missing".into())]),
         history: Some(SessionHistory {
             records: BTreeMap::from([(ws(), vec![
@@ -320,8 +321,6 @@ fn legacy_bindings_wait_for_the_native_write_on_the_page_that_received_them() {
         let mut sim = Sim::new(vec![entry.clone()]);
         let bad = legacy_boot(&mut sim, 1, false, "other");
         assert_eq!(sim.refusal(bad), Some(Refusal::Changed));
-        let bad = legacy_boot(&mut sim, 1, true, "main");
-        assert_eq!(sim.refusal(bad), Some(Refusal::Changed));
         assert!(snapshot(&sim.state).migration.is_none());
         let lost = legacy_boot(&mut sim, 1, false, "main");
         let plan = snapshot(&sim.state).migration.unwrap();
@@ -351,4 +350,85 @@ fn legacy_bindings_wait_for_the_native_write_on_the_page_that_received_them() {
         assert_eq!(sim.disk[&op], entry);
         assert!(sim.cleaned.iter().all(|step| matches!(step, Clean::Retain { .. })));
     }
+}
+
+#[test]
+fn incomplete_history_keeps_other_projects_open_without_replaying_removals_or_starting_the_pane() {
+    let entry = Entry {
+        op: OpId(5), workspace: ws(),
+        work: Work::RemoveUnheld { path: Dir::new("/offline/old"), tag: None, repo: Some(Dir::new("/repo")), discard: true },
+        joined: vec![], commands: vec![], done: vec![],
+    };
+    let mut sim = Sim::new(vec![entry.clone()]);
+    let ask = legacy_boot(&mut sim, 1, true, "main");
+    let migration = snapshot(&sim.state).migration.unwrap();
+    assert_eq!(migration.starts[&PaneId(1)], PaneStart::Unresolved);
+    assert_eq!(migration.starts[&PaneId(2)], PaneStart::Unresolved);
+    sim.send(saved(0, 2));
+    assert!(matches!(sim.answer(ask), Some(Answer::Booted { .. })));
+    assert!(sim.state.open());
+    let mut facts = sim.state.starts.facts.clone().unwrap();
+    on_screen(&mut facts);
+    facts.seq += 1;
+    facts.deck_rev = Revision(2);
+    sim.send(Event::Page { page: 0, event: PageEvent::StartFacts { facts } });
+    assert_eq!(start::decide(&sim.state, PaneId(1)).cause, start::Cause::Placement);
+    sim.intent(edit_request(&sim, elsewhere(), model::WorkspacePatch { name: Some("New".into()), ..Default::default() }));
+    assert_eq!(sim.pending_matching(is_workspace_edit).len(), 1);
+    assert!(queries::suggest(&sim.state, &ws(), 1).is_none());
+    assert!(!queries::claims(&sim.state, &Dir::new("/other")).is_empty());
+    let removal = sim.intent(Intent::RemoveUnheld { workspace: elsewhere(), path: Dir::new("/other"), tag: None, discard: true });
+    assert_eq!(sim.refusal(removal), Some(Refusal::LocationHeld));
+    assert!(sim.state.ops[&entry.op].owed);
+    assert_eq!(sim.disk[&entry.op], entry);
+    assert!(!sim.owed().iter().any(|e| matches!(e, Effect::Clean { .. } | Effect::RemoveJournal { .. })));
+}
+
+#[test]
+fn ambiguous_old_events_hold_both_agents_until_a_complete_cold_read_repairs_only_their_starts() {
+    let record = |agent: &str, cwd: &str| RecordedStart {
+        agent: agent.into(), session_id: "same".into(), cwd: cwd.into(), branch: None,
+    };
+    let mut facts = root_facts();
+    for (id, agent) in [(1, "cli-a"), (2, "cli-b")] {
+        let pane = facts.panes.get_mut(&PaneId(id)).unwrap();
+        pane.agent = agent.into();
+        pane.bound = true;
+    }
+    let mut history = SessionHistory {
+        records: BTreeMap::from([(ws(), vec![record("cli-a", "/first"), record("cli-b", "/second")])]),
+        garbage: 0, foreign: 0, ambiguous: vec![AmbiguousSession { ws_id: ws(), session_id: "same".into() }],
+    };
+    let open = |history| {
+        let mut sim = Sim::new(Vec::new());
+        let bindings = BindingFacts {
+            sessions: BTreeMap::from([(PaneId(1), "same".into()), (PaneId(2), "same".into())]),
+            unresolved: Some(BTreeMap::from([
+                (PaneId(1), record("cli-a", "/original/")), (PaneId(2), record("cli-b", "/original/")),
+            ])),
+            history: Some(history),
+        };
+        let event = PageEvent::Handshake {
+            ask: sim.next_ask(), deck: start_deck(), load: Load::Loaded, starts: Some(facts.clone()),
+            bindings: Some(Box::new(bindings)), candidates: vec![], roster: None,
+        };
+        sim.send(Event::Page { page: 0, event });
+        sim
+    };
+    let sim = open(history.clone());
+    assert!(sim.state.open() && snapshot(&sim.state).migration.is_none());
+    for id in [1, 2] {
+        assert_eq!(start::decide(&sim.state, PaneId(id)).cause, start::Cause::Placement);
+    }
+    history.ambiguous.clear();
+    history.records.get_mut(&ws()).unwrap().pop();
+    let mut sim = open(history);
+    let plan = snapshot(&sim.state).migration.unwrap();
+    assert_eq!(plan.starts, BTreeMap::from([
+        (PaneId(1), PaneStart::Fixed { cwd: "/first".into(), branch: None }),
+        (PaneId(2), PaneStart::Fixed { cwd: "/original/".into(), branch: None }),
+    ]));
+    assert!(!sim.state.open());
+    sim.send(saved(0, plan.revision.0));
+    assert!(sim.state.open());
 }

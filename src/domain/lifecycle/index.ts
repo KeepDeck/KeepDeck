@@ -70,6 +70,7 @@ export type NoAnswer = { kind: "unavailable" } | { kind: "unknown" };
  * session running there, a worktree being made there, or one being
  * removed. */
 export type Claim =
+  | { kind: "usageUnknown" }
   | { kind: "team"; team: string }
   | { kind: "session"; session: number }
   /** A launch admitted there, not yet a session. */

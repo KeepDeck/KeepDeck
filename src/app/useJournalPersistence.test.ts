@@ -357,6 +357,7 @@ describe("useJournalPersistence", () => {
     const read = await restoreHistory(lines);
     expect(ipc.compactJournal).not.toHaveBeenCalled();
     expect(read?.incomplete).toBeDefined();
+    expect(ipc.appendJournal).not.toHaveBeenCalled();
     const replay = await reload(lines);
     expect(replay?.incomplete).toEqual(read?.incomplete);
     expect(replay?.records["ws-1"].map((r) => r.cwd)).toEqual(["/repo", "/other"]);

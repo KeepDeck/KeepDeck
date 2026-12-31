@@ -3,7 +3,8 @@
 use super::{boot::Boot, start::StartFacts, State};
 use crate::domain::command::Revision;
 use crate::domain::ids::{AskId, PaneId, TeamId, WorkspaceId};
-use crate::domain::journal::Work;
+use crate::domain::journal::{Entry, Work};
+use crate::domain::model::{Intent, Landing, Site, TeamAction};
 use crate::domain::world::{DeckFacts, TeamAtFacts};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,6 +14,11 @@ use ts_rs::TS;
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub struct BindingFacts {
+    // Absent for the original migration. On subsequent cold reads only
+    // these panes may change, even if a different team now owns them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unresolved: Option<BTreeMap<PaneId, RecordedStart>>,
     pub sessions: BTreeMap<PaneId, String>,
     // None means the read failed, not an empty history.
     pub history: Option<SessionHistory>,
@@ -59,6 +65,8 @@ pub enum PaneStart {
     // Copy the original path and branch verbatim. Dir is only a comparison
     // key and can no longer reproduce the exact spelling from the file.
     Team,
+    // Preserve the original placement as evidence, never as a launch path.
+    Unresolved,
     // The full intent stays on this pane's team until settlement.
     Pending,
 }
@@ -81,17 +89,64 @@ pub(super) struct Pending {
     pub candidates: Vec<String>,
 }
 
-impl BindingFacts {
-    fn recorded(&self, workspace: &WorkspaceId, agent: &str, pane: PaneId) -> Result<Option<&RecordedStart>, ()> {
-        let Some(id) = self.sessions.get(&pane) else { return Ok(None) };
-        let history = self.history.as_ref().ok_or(())?;
-        if id.is_empty() || history.garbage != 0 || history.foreign != 0
-            || history.ambiguous.iter().any(|key| &key.ws_id == workspace && &key.session_id == id)
-        {
-            return Err(());
+/// Missing lines may refer to any key. An old agentless event, on the
+/// other hand, names one project and id, but may belong to either agent.
+/// Neither proves a path free across projects (including filesystem aliases).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub(super) struct Usage {
+    incomplete: bool,
+    ambiguous: Vec<AmbiguousSession>,
+    pub panes: BTreeSet<PaneId>,
+}
+
+impl Usage {
+    pub fn unknown(&self) -> bool {
+        self.incomplete || !self.ambiguous.is_empty()
+    }
+
+    fn uncertain(&self, workspace: &WorkspaceId, id: &str) -> bool {
+        self.incomplete || self.ambiguous.iter().any(|key| &key.ws_id == workspace && key.session_id == id)
+    }
+
+    pub fn workspace_unknown(&self, workspace: &WorkspaceId) -> bool {
+        self.incomplete || self.ambiguous.iter().any(|key| &key.ws_id == workspace)
+    }
+
+    pub fn blocks(&self, intent: &Intent) -> bool {
+        if !self.unknown() {
+            return false;
         }
+        match intent {
+            Intent::Continue { workspace, source, landing, .. } => self.uncertain(workspace, &source.session)
+                || matches!(landing, Landing::NewTeam { site: Site::New { .. }, .. }),
+            Intent::Restart { pane, .. } | Intent::Wake { pane, .. } | Intent::Relocate { pane, .. }
+            | Intent::Reassign { pane, .. } | Intent::Resume { pane, .. } | Intent::RetryPlan { pane, .. }
+            | Intent::DismissOccupied { pane, .. } => self.panes.contains(pane),
+            Intent::ControlTeam { action: TeamAction::Resume, named, .. } => named.iter().any(|id| self.panes.contains(id)),
+            Intent::Disband { consent, .. } | Intent::CloseWorkspace { consent, .. } =>
+                !consent.folders.is_empty() || !consent.tickets.is_empty(),
+            Intent::EditWorkspace { expected, patch, .. } => patch.cwd.as_ref().is_some_and(|path| path != &expected.cwd),
+            Intent::RemoveUnheld { .. } | Intent::CreateTeam { site: Site::New { .. }, .. } => true,
+            _ => false,
+        }
+    }
+
+    pub fn holds(&self, entry: &Entry) -> bool {
+        self.unknown() && match &entry.work {
+            Work::Close { consent, removals, .. } => !removals.is_empty()
+                || !consent.folders.is_empty() || !consent.tickets.is_empty()
+                || self.workspace_unknown(&entry.workspace),
+            Work::Fork { .. } | Work::RemoveUnheld { .. } | Work::ManageWorktree { .. } => true,
+            Work::Create { .. } | Work::Archive { .. } => false,
+        }
+    }
+}
+
+impl BindingFacts {
+    fn recorded(&self, workspace: &WorkspaceId, agent: &str, id: &str) -> Result<Option<&RecordedStart>, ()> {
+        let history = self.history.as_ref().ok_or(())?;
         let mut matches = history.records.get(workspace).into_iter().flatten()
-            .filter(|record| record.agent == agent && &record.session_id == id);
+            .filter(|record| record.agent == agent && record.session_id == id);
         let found = matches.next();
         if matches.next().is_some() || found.is_some_and(|record| record.cwd.trim().is_empty()) {
             return Err(());
@@ -99,7 +154,15 @@ impl BindingFacts {
         Ok(found)
     }
 
-    pub(super) fn plan(&self, state: &State, deck: &DeckFacts, starts: &StartFacts) -> Result<DeckMigration, ()> {
+    pub(super) fn plan(&self, state: &State, deck: &DeckFacts, starts: &StartFacts) -> Result<(Option<DeckMigration>, Usage), ()> {
+        let mut usage = Usage {
+            incomplete: self.history.as_ref().is_none_or(|h| h.garbage != 0 || h.foreign != 0),
+            ambiguous: self.history.as_ref().map(|h| h.ambiguous.clone()).unwrap_or_default(),
+            panes: BTreeSet::new(),
+        };
+        if self.unresolved.as_ref().is_some_and(BTreeMap::is_empty) {
+            return Ok((None, usage));
+        }
         let Boot::Waiting { journal } = &state.boot else { return Err(()) };
         let revision = Revision(starts.deck_rev.0.checked_add(1).ok_or(())?);
         if !state.accepts_revision(revision) {
@@ -140,17 +203,50 @@ impl BindingFacts {
                     return Err(());
                 }
                 let team = ws.teams.iter().find(|team| team.id == pane.team).ok_or(())?;
-                let start = match (self.recorded(&ws.id, &fact.agent, pane.id)?, &team.at) {
-                    (Some(record), _) => PaneStart::Fixed { cwd: record.cwd.clone(), branch: record.branch.clone() },
-                    (None, TeamAtFacts::Attached { .. }) => PaneStart::Team,
-                    (None, TeamAtFacts::Provisioning { .. }) if !fact.bound => PaneStart::Pending,
-                    _ => return Err(()),
+                let original = self.unresolved.as_ref().and_then(|rows| rows.get(&pane.id));
+                if self.unresolved.is_some() && original.is_none() {
+                    continue;
+                }
+                let session = self.sessions.get(&pane.id);
+                if session.is_some_and(String::is_empty) || original.is_some_and(|row| {
+                    row.cwd.trim().is_empty() || row.agent != fact.agent || session != Some(&row.session_id)
+                }) {
+                    return Err(());
+                }
+                let start = match session {
+                    Some(id) if usage.uncertain(&ws.id, id) => {
+                        if !usage.panes.insert(pane.id) {
+                            return Err(());
+                        }
+                        if original.is_some() {
+                            continue;
+                        }
+                        if !matches!(team.at, TeamAtFacts::Attached { .. }) {
+                            return Err(());
+                        }
+                        PaneStart::Unresolved
+                    }
+                    Some(id) => match self.recorded(&ws.id, &fact.agent, id)?.or(original) {
+                        Some(record) => PaneStart::Fixed { cwd: record.cwd.clone(), branch: record.branch.clone() },
+                        None if matches!(team.at, TeamAtFacts::Attached { .. }) => PaneStart::Team,
+                        None => return Err(()),
+                    },
+                    None if matches!(team.at, TeamAtFacts::Attached { .. }) => PaneStart::Team,
+                    None => PaneStart::Pending,
                 };
                 if plan.starts.insert(pane.id, start).is_some() {
                     return Err(());
                 }
             }
         }
-        Ok(plan)
+        if let Some(rows) = &self.unresolved {
+            if rows.len() != plan.starts.len() + usage.panes.len() {
+                return Err(());
+            }
+            if plan.starts.is_empty() {
+                return Ok((None, usage));
+            }
+        }
+        Ok((Some(plan), usage))
     }
 }

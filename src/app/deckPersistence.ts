@@ -296,23 +296,39 @@ export function createDeckPersistence(
     legacy: () => legacy,
     park,
     migrate(plan) {
-      if (disposed || frozen || connected || migration || !loaded || !legacy) return;
+      if (disposed || frozen || connected || migration || !loaded) return;
       const state = deck.getSnapshot();
-      if (deck.revision() + 1 !== plan.revision ||
-        state.workspaces.some(ws => ws.panes.some(pane => !plan.starts[pane.id]))) return park();
-      const workspaces = state.workspaces.map((ws): Workspace => ({
-        ...ws,
-        folders: [{ id: "root", path: ws.cwd }],
-        teams: ws.teams?.map(team => ({
-          ...team,
-          target: team.location.kind === "provisioning" ? { kind: "pending" }
-            : plan.main.includes(team.id) ? { kind: "main", folderId: "root" } : { kind: "legacy" },
-        })),
-        panes: ws.panes.map(pane => {
+      if (deck.revision() + 1 !== plan.revision) return park();
+      const workspaces: Workspace[] = [];
+      for (const ws of state.workspaces) {
+        const panes: Workspace["panes"] = [];
+        for (const pane of ws.panes) {
           const start = plan.starts[pane.id];
-          return { ...pane, start: start.kind === "team" ? startFromTeam(ws, pane) : start };
-        }),
-      }));
+          if (!legacy && !start) {
+            panes.push(pane);
+            continue;
+          }
+          if (!start || (!legacy && (pane.start?.kind !== "unresolved" || start.kind !== "fixed"))) return park();
+          if (start.kind === "unresolved") {
+            const at = startFromTeam(ws, pane);
+            if (at?.kind !== "fixed" || !pane.session) return park();
+            panes.push({ ...pane, start: { kind: "unresolved", original: {
+              agent: pane.agentType, sessionId: pane.session.id, cwd: at.cwd, branch: at.branch,
+            } } });
+          } else {
+            panes.push({ ...pane, start: start.kind === "team" ? startFromTeam(ws, pane) : start });
+          }
+        }
+        workspaces.push(legacy ? {
+          ...ws, panes,
+          folders: [{ id: "root", path: ws.cwd }],
+          teams: ws.teams?.map(team => ({
+            ...team,
+            target: team.location.kind === "provisioning" ? { kind: "pending" }
+              : plan.main.includes(team.id) ? { kind: "main", folderId: "root" } : { kind: "legacy" },
+          })),
+        } : { ...ws, panes });
+      }
       actions.hydrate({ ...state, workspaces });
       if (deck.revision() !== plan.revision) return park();
       migration = { revision: plan.revision, snapshot: serialized, key: immediate };

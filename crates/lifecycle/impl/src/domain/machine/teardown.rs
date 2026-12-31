@@ -269,6 +269,9 @@ pub fn checkout_held(state: &State, dir: &Dir, except: Option<OpId>) -> bool {
 }
 
 fn held(state: &State, except: Option<OpId>, meets: impl Fn(&Dir) -> bool) -> bool {
+    if state.usage.unknown() {
+        return true;
+    }
     let leaving: BTreeSet<TeamId> = except
         .and_then(|id| state.ops.get(&id))
         .map(|op| op.scope().teams.into_iter().collect())

@@ -51,6 +51,7 @@ pub(super) fn activate(state: &mut State, ask: AskId, page: u64, fx: &mut Fx) {
         return fx.answer(ask, Answer::refused(Refusal::Busy));
     }
     if let Some(pending) = state.migration.take() {
+        state.usage = super::migration::Usage::default();
         fx.answer(pending.ask, Answer::refused(Refusal::Busy));
     }
     state.page = page;
@@ -111,9 +112,14 @@ pub(super) fn receive(state: &mut State, page: u64, event: PageEvent, fx: &mut F
             }
             if let Some(bindings) = bindings.filter(|_| load == Load::Loaded) {
                 let Some(starts) = starts else { return fx.answer(ask, Answer::refused(Refusal::Changed)) };
-                let Ok(plan) = bindings.plan(state, &deck, &starts) else { return fx.answer(ask, Answer::refused(Refusal::Changed)) };
+                let Ok((plan, usage)) = bindings.plan(state, &deck, &starts) else { return fx.answer(ask, Answer::refused(Refusal::Changed)) };
                 state.registration.loaded(roster);
-                state.migration = Some(Box::new(super::migration::Pending { ask, plan, deck, starts, candidates }));
+                state.usage = usage;
+                if let Some(plan) = plan {
+                    state.migration = Some(Box::new(super::migration::Pending { ask, plan, deck, starts, candidates }));
+                } else {
+                    boot::handshake(state, ask, deck, load, Some(starts), candidates, fx);
+                }
                 return;
             }
             state.registration.loaded(roster);

@@ -274,8 +274,8 @@ function buildDeckActions(store: DeckStore) {
       dispatch({ type: "dissolveTeam", wsId, teamId }),
     conversationRan: (paneId: string, sessionId: string, choice: ModelChoice, at: string) =>
       dispatch({ type: "conversationRan", paneId, sessionId, choice, at }),
-    hydrateJournal: (records: JournalRecords) =>
-      dispatch({ type: "hydrateJournal", records, at: nowIso() }),
+    hydrateJournal: (records: JournalRecords, complete = true) =>
+      dispatch({ type: "hydrateJournal", records, complete, at: nowIso() }),
     journalFlushed: (count: number) => dispatch({ type: "journalFlushed", count }),
     setWorkspacePluginSlot: (
       wsId: string,

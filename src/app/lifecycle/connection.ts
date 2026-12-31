@@ -33,8 +33,10 @@ interface LoadedDeck {
   legacy?: boolean;
 }
 
-function bindingFacts(workspaces: readonly Workspace[], read: StoredJournal | null): BindingFacts {
+function bindingFacts(workspaces: readonly Workspace[], read: StoredJournal | null, legacy: boolean): BindingFacts {
   return {
+    unresolved: legacy ? undefined : Object.fromEntries(workspaces.flatMap(ws =>
+      ws.panes.flatMap(pane => pane.start?.kind === "unresolved" ? [[pane.id, pane.start.original]] : []))),
     sessions: Object.fromEntries(workspaces.flatMap(ws =>
       ws.panes.flatMap(pane => pane.session ? [[pane.id, pane.session.id]] : []))),
     history: read && {
@@ -194,7 +196,7 @@ export function connectLifecycle(deps: LifecycleConnectionDeps): LifecycleConnec
     let handshakeSeq: number | null = null;
     if (!hasBoot()) {
       const facts = deps.starts.current();
-      const bindings = legacy ? bindingFacts(workspaces, history) : undefined;
+      const bindings = legacy || deps.history ? bindingFacts(workspaces, history, !!legacy) : undefined;
       const reply = await deps.ports.handshake(deckFactsOf(workspaces), load, facts, bindings).catch(async (error: unknown) => {
         if (load !== "loaded" && load !== "quarantined") throw error;
         // A transport failure can precede the snapshot proving the write

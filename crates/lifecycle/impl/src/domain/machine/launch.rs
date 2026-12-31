@@ -163,6 +163,9 @@ fn blocked(read: &Reading, workspace: &WorkspaceId, owner: Option<&LaunchOwner>,
 /// that stands, and only while no teardown is taking it down.
 fn pane_blocked(read: &Reading, pane: &PaneId) -> Option<Refusal> {
     let state = read.state;
+    if state.usage.panes.contains(pane) {
+        return Some(Refusal::LocationHeld);
+    }
     let Some(row) = state.world.panes.get(pane) else { return unseen_blocked(read, pane) };
     if let Some(refusal) = team_blocked(read, &row.team) {
         return Some(refusal);
@@ -342,6 +345,9 @@ pub(super) fn begin_root_write(state: &mut State, ask: AskId, workspace: Workspa
     let (claim, nested, nested_resolved, protected) = match target {
         WriteTarget::Root(claim) => (claim, None, None, Vec::new()),
         WriteTarget::Nested { relative, resolved } => {
+            if state.usage.unknown() {
+                return refused(fx, ask, Refusal::LocationHeld);
+            }
             if relative.trim() != relative || relative.split('/').any(|p| matches!(p, "" | "." | "..") || p.eq_ignore_ascii_case(".git")) {
                 return refused(fx, ask, Refusal::LocationHeld);
             }

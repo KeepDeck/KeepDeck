@@ -327,6 +327,7 @@ export function hydrateJournalSlice(
   loaded: JournalRecords,
   liveWsIds: ReadonlySet<string>,
   at: string,
+  complete = true,
 ): JournalSlice {
   const events: JournalEvent[] = [];
   const records: JournalRecords = {};
@@ -346,7 +347,9 @@ export function hydrateJournalSlice(
   // the previous run's seals, in exactly the order the file will see.
   return {
     records: current.tail.reduce(applyJournalEvent, records),
-    tail: [...events, ...current.tail],
+    // A partial read cannot authorize writing inferred seals or deletions.
+    // Keep actual changes from this run in their original order.
+    tail: complete ? [...events, ...current.tail] : current.tail,
   };
 }
 

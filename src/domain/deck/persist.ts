@@ -170,7 +170,7 @@ export function serializeDeck(
             ...(p.team.roleId !== null && { roleId: p.team.roleId }),
             ...(p.team.assignmentUuid !== undefined && { assignmentUuid: p.team.assignmentUuid }),
           },
-          start: p.start?.kind === "fixed" ? p.start : startFromTeam(ws, p),
+          start: p.start && p.start.kind !== "pending" ? p.start : startFromTeam(ws, p),
           ...(p.session !== undefined && { session: p.session }),
         })),
       };
@@ -507,8 +507,14 @@ function readTarget(value: unknown, team: Team, folders: ProjectFolder[]): Team[
   }
 }
 
-function readStart(value: unknown, team: Team): Pane["start"] {
+function readStart(value: unknown, team: Team, pane: Pane): Pane["start"] {
   if (!isJsonRecord(value)) return;
+  if (value.kind === "unresolved") {
+    const row = value.original;
+    if (!isJsonRecord(row) || !pane.session?.id || row.sessionId !== pane.session.id || row.agent !== pane.agentType ||
+      typeof row.cwd !== "string" || !row.cwd.trim() || (row.branch !== undefined && typeof row.branch !== "string")) return;
+    return { ...value, kind: "unresolved", original: { ...row, agent: row.agent, sessionId: row.sessionId, cwd: row.cwd } };
+  }
   if (value.kind === "pending" && team.location.kind === "provisioning") return { ...value, kind: "pending" };
   if (value.kind !== "fixed" || typeof value.cwd !== "string" || !value.cwd.trim()) return;
   if (value.branch !== undefined && typeof value.branch !== "string") return;
@@ -550,7 +556,7 @@ function readWorkspace(value: unknown, bound: boolean): Workspace | null {
     if (folders) {
       const team = teams.find((row) => row.id === pane.team.teamId);
       if (!team || !isJsonRecord(p)) return null;
-      const start = readStart(p.start, team);
+      const start = readStart(p.start, team, pane);
       if (!start) return null;
       pane.start = start;
     }

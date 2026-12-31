@@ -98,7 +98,7 @@ function holderOf(path: string, claims: readonly Claim[] | null, workspace: Work
       team: null,
     };
   }
-  if (claims === null) return { holder: WORKTREE_WORDS.unknown, holderKind: "busy", team: null };
+  if (claims === null || claims.some((claim) => claim.kind === "usageUnknown")) return { holder: WORKTREE_WORDS.unknown, holderKind: "busy", team: null };
   if (claims.some((claim) => claim.kind === "creation")) return { holder: WORKTREE_WORDS.creating, holderKind: "busy", team: null };
   if (claims.some((claim) => claim.kind === "removal")) return { holder: WORKTREE_WORDS.removing, holderKind: "busy", team: null };
   const holding = claimingTeams(claims)

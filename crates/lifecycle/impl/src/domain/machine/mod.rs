@@ -280,6 +280,8 @@ pub struct State {
     pub boot: boot::Boot,
     #[serde(default)]
     migration: Option<Box<migration::Pending>>,
+    #[serde(default)]
+    usage: migration::Usage,
     /// The sessions machine is gone: nothing launches until a restart.
     pub sessions_down: bool,
     pub world: World,
@@ -499,6 +501,7 @@ impl State {
             revision_floor: None,
             boot: boot::Boot::Waiting { journal },
             migration: None,
+            usage: migration::Usage::default(),
             sessions_down: false,
             world: World::default(),
             assignments: assignments::Assignments::default(),

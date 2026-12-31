@@ -98,7 +98,7 @@ pub fn handshake(state: &mut State, ask: AskId, deck: DeckFacts, load: Load, sta
             ask: None,
             book: None,
             sent: Vec::new(),
-            kind: Kind::Reconcile(Reconcile { workspaces: live, done: false }),
+            kind: Kind::Reconcile(Reconcile { workspaces: live, done: state.usage.unknown() }),
             owed: false,
         };
         if let Some(facts) = &state.starts.facts {
@@ -108,7 +108,9 @@ pub fn handshake(state: &mut State, ask: AskId, deck: DeckFacts, load: Load, sta
                 op.send(Cmd::IdentifyAssignments { assignments: missing });
             }
         }
-        op.send(Cmd::RetainPanes { panes: state.world.panes.keys().copied().collect() });
+        if !state.usage.unknown() {
+            op.send(Cmd::RetainPanes { panes: state.world.panes.keys().copied().collect() });
+        }
         state.ops.insert(id, op);
     }
     fx.answer(ask, Answer::Booted { finishing });
@@ -318,6 +320,7 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], deck: &DeckFacts
             Kind::RemoveUnheld(unheld)
         }
     };
+    owed |= state.usage.holds(entry);
     if owed || matches!(kind, Kind::Create(_)) {
         // A saved creation needs no replay. An unresolved operation
         // keeps its original commands in the book only.

@@ -20,6 +20,7 @@ import { errorMessage, type ModelChoice } from "@keepdeck/plugin-api";
 interface LoadedJournal {
   records: JournalRecords;
   compact: boolean;
+  complete: boolean;
 }
 
 /** What the journal's file held when the app started. */
@@ -122,7 +123,7 @@ export function createJournalPersistence(
       }
     }
     if (disposed) return;
-    actions.hydrateJournal(loaded.records);
+    actions.hydrateJournal(loaded.records, loaded.complete);
     hydrated = true;
     drain();
   }
@@ -148,6 +149,7 @@ export function createJournalPersistence(
       );
       loaded = {
         records,
+        complete: incomplete === undefined,
         compact: shouldCompactJournal(lines.length, recordCount, incomplete !== undefined),
       };
       drain();
@@ -159,7 +161,7 @@ export function createJournalPersistence(
         "web:journal",
         `journal load failed: ${errorMessage(error)}`,
       );
-      loaded = { records: {}, compact: false };
+      loaded = { records: {}, compact: false, complete: false };
       drain();
       return null;
     });

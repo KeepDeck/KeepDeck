@@ -509,6 +509,9 @@ fn judge(read: &Reading, pane: PaneId, row: Option<&StartRow>) -> Decision {
     if !state.open() {
         return wait(Cause::Barrier);
     }
+    if state.usage.panes.contains(&pane) {
+        return wait(Cause::Placement);
+    }
     // Nothing is let in while the sessions are gone: a launch not handed
     // over yet gives its permit back, its open left out as it was.
     if state.sessions_down || super::launch::unconfirmed(state, pane) {

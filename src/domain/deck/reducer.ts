@@ -585,6 +585,7 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
           action.records,
           keepWsIds,
           action.at,
+          action.complete,
         ),
       };
     }
