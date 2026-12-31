@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WorkspaceView } from "../../domain/deck";
+import type { Intent } from "../../ipc/generated/arrangement/Intent";
 import type { Outcome } from "../../ipc/generated/arrangement/Outcome";
 import { deckWith } from "../../presentation/deckSteps.test-support";
 import { stageDeck } from "../deckWrites.test-support";
@@ -193,12 +194,16 @@ describe("afterShapeOn with a member on loan to the maximize", () => {
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1", minimized: ["pane-3"] });
   });
 
-  it("brings back the lead lead + others stands around though it was on loan, and ends the maximize", async () => {
-    const deck = stageDeck(deckWith({ select: "pane-1", focus: ["pane-1"], minimized: ["pane-1"] }));
+  it.each<[string, Shaped, Intent | undefined, string]>([
+    ["Focus applies", leadOthers, undefined, "pane-1"],
+    ["Focus is unchanged and names a different lead", { kind: "unchanged", lead: "pane-1" }, { kind: "leadOthers", selected: "pane-2" }, "pane-2"],
+    ["an older host answers Focus without a lead", { kind: "unchanged" }, { kind: "leadOthers", selected: "pane-1" }, "pane-1"],
+  ])("keeps the lead on the grid and ends the maximize when %s", async (_, outcome, intent, loan) => {
+    const deck = stageDeck(deckWith({ select: loan, focus: [loan], minimized: ["pane-1", "pane-2"] }));
 
-    await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", leadOthers, "crumb"));
+    await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", outcome, "crumb", false, true, intent));
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1" });
+    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1", minimized: ["pane-2"] });
   });
 });
 

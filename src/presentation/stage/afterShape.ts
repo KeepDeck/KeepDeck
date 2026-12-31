@@ -16,7 +16,7 @@ import type { FrameFaultCode } from "../arrangementWords";
 import type { RevealSteps } from "../paneViewActions";
 import { afterMoveOn } from "./afterMove";
 import { minimizeOn, type MinimizeSteps } from "./minimize";
-import { endMaximizeOn, settleLoneLoanOn, unhideOn, type UnhideSteps } from "./unhide";
+import { endMaximizeOn, keepOn, settleLoneLoanOn, unhideOn, type UnhideSteps } from "./unhide";
 
 /** Where a shape's item was chosen: a team card's ⋯ (the team is not
  * open), the crumb's ⋯, a divider between the open team's tiles, or the
@@ -67,6 +67,7 @@ export function afterShapeOn(
    * asked. */
   renamed = false,
   selectMovedPane = true,
+  intent?: Intent,
 ): string[] {
   const before = steps.getSnapshot();
   const onTeam = (pane: string) => findPane(before.workspaces, workspaceId, pane)?.team.teamId === team;
@@ -80,6 +81,12 @@ export function afterShapeOn(
   // that maximize would spring up, and its end below send the member to
   // the shelf the person never saw it leave.
   settleLoneLoanOn(steps, workspaceId, team);
+  // Older hosts omit the lead when Focus keeps the shape. An explicitly
+  // requested pane on loan stays visible when its maximize ends.
+  if (outcome.kind === "unchanged" && outcome.lead === undefined &&
+      intent?.kind === "leadOthers" && intent.selected !== undefined && onTeam(intent.selected)) {
+    keepOn(steps, workspaceId, intent.selected);
+  }
   const visibility = visibilityOf(outcome);
   const panes = visibility?.panes.filter(onTeam) ?? [];
   for (const pane of panes) {

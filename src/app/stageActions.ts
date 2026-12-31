@@ -279,7 +279,7 @@ export function createStageActions(
     const view = await wrote(
       (draft) => afterShapeOn(
         stageSteps(draft), workspaceId, team, outcome, asker,
-        renamed?.() ?? false, moveSelectionIsCurrent?.() ?? true,
+        renamed?.() ?? false, moveSelectionIsCurrent?.() ?? true, intent,
       ),
       { team, rev },
       moveSelectionIsCurrent ?? renamed,
