@@ -609,13 +609,16 @@ it("discards a late worktree lookup after refresh and opens the current owner's 
   await open();
   let finish!: (value: GitResult<GitWorktree[]>) => void;
   worktrees.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
-  planBranch.mockResolvedValueOnce({ ok: false, error: "branchOccupied", occupied: owner.id });
+  planBranch.mockResolvedValue({ ok: false, error: "branchOccupied", occupied: owner.id });
   await doubleClick("feature");
   const form = present(host.querySelector(".kdg-branch-form"), "occupied");
   expect(form.textContent).not.toContain("Open ");
   await act(async () => changed());
-  expect(form.textContent).toContain("Open Project");
+  // Navigation and the shortcut share one host slot. A second request here
+  // would be rejected as busy until the previous read has returned.
+  expect(form.textContent).not.toContain("Open Project");
   await act(async () => finish({ ok: true, value: [{ ...owner, path: "/retired" }] }));
+  expect(form.textContent).toContain("Open Project");
   expect(form.textContent).not.toContain("/retired");
   const visit = present([...form.querySelectorAll("button")].find(b => b.textContent === "Open Project"), "root");
   await act(async () => visit.click());
@@ -668,13 +671,15 @@ it("offers the new branch checkout on create and no ambiguous shortcut on rename
 });
 
 it("uses the native worktree ID for Rename and never guesses when two checkouts conflict", async () => {
-  const { menu, panel, view, planBranch, review, worktrees, startPlan } = await client([ref("refs/heads/feature")],
-    [], [{ ...linked, path: "/third", branch: "new/sub" }]);
+  const owner = { ...linked, path: "/third", branch: "new/sub" };
+  const { menu, panel, view, planBranch, review, worktrees, startPlan, changed } = await client(
+    [ref("refs/heads/feature")], [], [owner]);
   await act(async () => view.update({ ...panel, workspace: { ...panel.workspace, teams: [
     ...panel.workspace.teams, { id: "three", name: "Third", cwd: "/third", branch: "new/sub" },
   ] } }));
   planBranch.mockResolvedValueOnce({ ok: false, error: "branchOccupied", occupied: null })
     .mockResolvedValueOnce({ ok: false, error: "branchOccupied", occupied: "linked" })
+    .mockResolvedValueOnce({ ok: false, error: "branchOccupied", occupied: "replacement" })
     .mockResolvedValueOnce({ ok: false, error: "branchOccupied", occupied: "retired" });
   const rename = menu("feature")("Rename branch");
   await act(async () => rename.click());
@@ -686,6 +691,9 @@ it("uses the native worktree ID for Rename and never guesses when two checkouts 
   await review("NEW");
   expect(form().textContent).toContain("Open Third");
   expect(form().textContent).not.toContain("Open First");
+  worktrees.mockResolvedValue({ ok: true, value: [{ ...owner, id: "replacement" }] });
+  await act(async () => changed());
+  expect(form().textContent).toContain("Open Third");
   await review("New");
   expect(form().textContent).not.toContain("Open ");
   expect(startPlan).not.toHaveBeenCalled();

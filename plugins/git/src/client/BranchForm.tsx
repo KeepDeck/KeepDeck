@@ -1,11 +1,12 @@
 import type { GitBranchAction, GitBranchPlan, GitOperations, GitRemote, GitSnapshot, GitWorktree, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import { Button, noAutoCorrect } from "@keepdeck/ui-kit";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { reasons } from "./GitActivity";
 import { gitName } from "./names";
 import { branchOwner, occupiedTree } from "./navigationModel";
 import { resolveTracking } from "./tracking";
 import { ConfirmPlan } from "./NavigationForm";
+import type { Session } from "./session";
 import { branchActionLabel, remoteBranchSource, type BranchTarget } from "./objectMenu";
 import "./branchForm.css";
 
@@ -28,9 +29,10 @@ function matches(plan: GitBranchPlan, scope: string, version: string, target: Br
     && (!("name" in action) || ("name" in plan.action && plan.action.name === action.name));
 }
 
-export function BranchForm({ git, snapshot, target, busy, leaving, workspace, teamId, visit, openWorktree,
+export function BranchForm({ git, worktrees, snapshot, target, busy, leaving, workspace, teamId, visit, openWorktree,
   revision, remotes, start, close }: {
-  git: Pick<GitOperations, "planBranch" | "worktrees">;
+  git: Pick<GitOperations, "planBranch">;
+  worktrees: Session["worktrees"];
   snapshot: GitSnapshot;
   target: BranchTarget;
   busy: boolean;
@@ -53,6 +55,8 @@ export function BranchForm({ git, snapshot, target, busy, leaving, workspace, te
     ? resolveTracking(remoteSource, remotes)?.merge.slice("refs/heads/".length) : undefined) ?? "";
   const [review, setReview] = useState(!named);
   const [result, setResult] = useState<BranchResult>();
+  const [lookup, setLookup] = useState(revision);
+  const [rows, setRows] = useState<GitWorktree[]>();
   const input = useRef<HTMLInputElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const label = branchActionLabel(target);
@@ -60,34 +64,37 @@ export function BranchForm({ git, snapshot, target, busy, leaving, workspace, te
     (input.current ?? cancel.current)?.focus({ preventScroll: true });
     input.current?.select();
   }, []);
+  // Re-registration can change the owner ID without changing the branch tip.
+  // Only an occupied branch needs another plan on a worktree notification.
+  if (lookup !== revision && (!review || (result && !result.ok && result.error === "branchOccupied"))) {
+    setLookup(revision);
+  }
   const { scope, version } = snapshot;
   useLayoutEffect(() => {
     if (!review || !oid || leaving) return;
     let active = true;
     const action: GitBranchAction = named ? { kind, name } : { kind };
     setResult(undefined);
+    setRows(undefined);
     function accept(value: BranchResult) {
       if (!active) return;
       setResult(value.ok && !matches(value.value, scope, version, target, action) ? { ok: false, error: "stale" } : value);
+      if (!value.ok && "occupied" in value && value.occupied) {
+        void worktrees(scope, () => active).then(list => {
+          if (active && list.ok) setRows(list.value);
+        });
+      }
     }
     void git.planBranch(scope, version, action, oid, reference)
       .then(accept, () => accept({ ok: false, error: "unavailable" }));
     return () => { active = false; };
-  }, [git, scope, version, target, review, name, leaving, oid, reference, kind, named]);
+  }, [git, scope, version, target, review, name, leaving, oid, reference, kind, named, lookup, worktrees]);
 
   const owner = result && !result.ok && "occupied" in result ? result.occupied : undefined;
   const cwd = teamId === undefined ? workspace.cwd : workspace.teams.find(team => team.id === teamId)?.cwd;
-  const [tree, setTree] = useState<GitWorktree>();
-  useLayoutEffect(() => {
-    setTree(undefined);
-    if (!owner || leaving) return;
-    let active = true;
-    void git.worktrees(scope).then(rows => {
-      if (!active || !rows.ok) return;
-      setTree(occupiedTree(rows.value, owner, cwd, kind === "switch" ? { branch: local, oid } : undefined));
-    }, () => {});
-    return () => { active = false; };
-  }, [git, scope, owner, leaving, revision, cwd, kind, local, oid]);
+  const tree = useMemo(() => owner && rows && !leaving
+    ? occupiedTree(rows, owner, cwd, kind === "switch" ? { branch: local, oid } : undefined)
+    : undefined, [owner, rows, leaving, cwd, kind, local, oid]);
 
   const plan = result?.ok ? result.value : undefined;
   const other = owner && tree ? branchOwner(workspace, teamId, tree) : undefined;

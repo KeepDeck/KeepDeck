@@ -702,7 +702,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
             ? <ReflogForm git={git} scope={snapshot.scope} reference={target.reference} leaving={leaving}
                 busy={actions.busy} close={closeForm} restore={oid => openForm({ type: "branch",
                   action: { kind: "restore", reference: target.reference, oid } })} />
-            : <BranchForm git={git} snapshot={snapshot} target={target.action} busy={actions.busy}
+            : <BranchForm git={git} worktrees={session.worktrees} snapshot={snapshot} target={target.action} busy={actions.busy}
                 revision={navigationRevision} remotes={remotes?.ok ? remotes.value : undefined}
                 openWorktree={tree => openForm({ type: "worktree", action: { kind: "open", tree } })}
                 workspace={workspace} teamId={teamId} leaving={leaving} close={closeForm} visit={id => activate({ teamId: id })}
