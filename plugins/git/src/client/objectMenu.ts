@@ -11,6 +11,10 @@ export type OpenMenu = (point: { x: number; y: number }, item: GitItem) => void;
 export type PlanTarget = { kind: GitIntegrationKind; oid: string; reference: string | null; ffOnly?: boolean; rewrite?: GitRewriteRequest; parents?: string[]; mainline?: string };
 export type BranchTarget = { kind: GitBranchAction["kind"]; oid: string | null; reference: string | null; upstream?: string };
 
+export function remoteBranchSource({ kind, reference }: BranchTarget) {
+  return kind === "create" && reference?.startsWith(prefix) ? reference : undefined;
+}
+
 export function branchCheckout(item: NavigationItem, tracking: ReferenceGroups["tracking"], current: boolean):
   { target: BranchTarget; active: boolean } | undefined {
   if (!("oid" in item) || typeof item.name !== "string" || !item.commit || item.symbolic) return;

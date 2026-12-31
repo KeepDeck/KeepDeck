@@ -535,6 +535,7 @@ it.each([0, 2])("offers creation from a remote with %i tracking branches and det
   const remote = ref(upstream);
   const locals = Array.from({ length: count }, (_, i) => ({ ...ref("refs/heads/local-" + i), upstream }));
   const { menu, planBranch, startPlan } = await client([...locals, remote], [{ ...origin, name: "team/fork" }]);
+  if (!count) act(() => present(host.querySelector<HTMLButtonElement>('[data-nav-heading="remotes"]'), "Remotes").click());
   await doubleClick("team/fork/fix/ui");
   const input = present(host.querySelector<HTMLInputElement>(".kdg-branch-form input"), "local name");
   expect(input.value).toBe("fix/ui");

@@ -9,7 +9,7 @@ import { Navigation } from "./Navigation";
 import { useDirectoryFocus } from "./useDirectoryFocus";
 import { useSettings } from "./useSettings";
 import type { NavigationItem } from "./navigationModel";
-import { actionsFor, type BranchTarget, type GitItem, type OpenMenu, type RemoteSelection, type PushTarget, type TagTarget, type TrackingTarget, type WorktreeTarget } from "./objectMenu";
+import { actionsFor, remoteBranchSource, type BranchTarget, type GitItem, type OpenMenu, type RemoteSelection, type PushTarget, type TagTarget, type TrackingTarget, type WorktreeTarget } from "./objectMenu";
 import { WorktreeForm } from "./WorktreeForm";
 import { PushRecovery } from "./PushRecovery";
 import { SyncToolbar } from "./SyncToolbar";
@@ -355,7 +355,8 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
   const repo = snapshot?.repository;
   const canBrowse = interactive && !!snapshot && !!repo && scope?.extent === "checkout";
   const [showRemotes, setShowRemotes] = useState(false);
-  const checking = form?.target.type === "remote" && form.target.action.kind === "contact";
+  const checking = (form?.target.type === "remote" && form.target.action.kind === "contact")
+    || (form?.target.type === "branch" && !!remoteBranchSource(form.target.action));
   const remotes = useSettings(visible && canBrowse && snapshot && (showRemotes || checking)
     ? { read: session.remotes, scope: snapshot.scope, revision: navigationRevision } : undefined);
   const [showTrees, setShowTrees] = useState(false);

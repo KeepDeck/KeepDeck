@@ -4,9 +4,9 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { reasons } from "./GitActivity";
 import { gitName } from "./names";
 import { branchOwner, occupiedTree } from "./navigationModel";
-import { prefix, resolveTracking } from "./tracking";
+import { resolveTracking } from "./tracking";
 import { ConfirmPlan } from "./NavigationForm";
-import { branchActionLabel, type BranchTarget } from "./objectMenu";
+import { branchActionLabel, remoteBranchSource, type BranchTarget } from "./objectMenu";
 import "./branchForm.css";
 
 type BranchResult = Awaited<ReturnType<GitOperations["planBranch"]>>;
@@ -47,13 +47,10 @@ export function BranchForm({ git, snapshot, target, busy, leaving, workspace, te
   const { kind, reference, oid } = target;
   const local = reference?.startsWith("refs/heads/") ? reference.slice("refs/heads/".length) : null;
   const named = kind === "create" || kind === "restore" || kind === "rename";
-  const remoteSource = kind === "create" && reference?.startsWith(prefix) ? reference : undefined;
-  const [name, setName] = useState(() => {
-    if (kind === "rename") return local ?? "";
-    if (!remoteSource) return "";
-    return resolveTracking(remoteSource, remotes ?? [])?.merge.slice("refs/heads/".length)
-      ?? remoteSource.slice(remoteSource.lastIndexOf("/") + 1);
-  });
+  const remoteSource = remoteBranchSource(target);
+  const [draft, setDraft] = useState(kind === "rename" ? local ?? "" : undefined);
+  const name = draft ?? (remoteSource && remotes
+    ? resolveTracking(remoteSource, remotes)?.merge.slice("refs/heads/".length) : undefined) ?? "";
   const [review, setReview] = useState(!named);
   const [result, setResult] = useState<BranchResult>();
   const input = useRef<HTMLInputElement>(null);
@@ -96,6 +93,10 @@ export function BranchForm({ git, snapshot, target, busy, leaving, workspace, te
   const other = owner && tree ? branchOwner(workspace, teamId, tree) : undefined;
   const head = plan?.branch ? gitName(plan.branch) : plan?.head ? "Detached HEAD" : "No commits";
   const canReview = !busy && !!name && (kind !== "rename" || name !== local);
+  function reviewName() {
+    setDraft(name);
+    setReview(true);
+  }
   return (
     <section className="kdg-plan-form kdg-branch-form" aria-label={label}>
       <header><strong>{label}</strong><Button size="sm" ref={cancel} onClick={close}>Cancel</Button></header>
@@ -112,13 +113,13 @@ export function BranchForm({ git, snapshot, target, busy, leaving, workspace, te
           <input ref={input} {...noAutoCorrect} value={name} onChange={event => {
             setResult(undefined);
             setReview(false);
-            setName(event.currentTarget.value);
+            setDraft(event.currentTarget.value);
           }} onKeyDown={event => {
-            if (event.key === "Enter" && !event.nativeEvent.isComposing && canReview && !review) setReview(true);
+            if (event.key === "Enter" && !event.nativeEvent.isComposing && canReview && !review) reviewName();
           }} />
         </label>}
         {!review && <Button size="sm" disabled={!canReview}
-          onClick={() => setReview(true)}>Review</Button>}
+          onClick={reviewName}>Review</Button>}
         {review && !result && <p role="status">Checking branch and working tree…</p>}
         {result && !result.ok && <p role="alert">{reasons[result.error]}</p>}
         {other && tree && <>
