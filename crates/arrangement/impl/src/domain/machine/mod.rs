@@ -319,17 +319,28 @@ pub enum Intent {
 }
 
 /// How an intent went: the team's shape changed, and what its Undo takes
-/// back now (`Applied`); the shape chosen the team's already (`Unchanged`);
+/// back now (`Applied`); the shape already in place (`Unchanged`), with the
+/// wide tile to show for a repeated Focus;
 /// the step taken back, the members it minimised to show again (`Undone`);
 /// or refused, with why.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "arrangement/")]
 pub enum Outcome {
-    Applied { step: UndoKind },
-    Unchanged,
-    Undone { unhide: Vec<PaneId> },
-    Refused { refusal: Refusal },
+    Applied {
+        step: UndoKind,
+    },
+    Unchanged {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        lead: Option<PaneId>,
+    },
+    Undone {
+        unhide: Vec<PaneId>,
+    },
+    Refused {
+        refusal: Refusal,
+    },
 }
 
 /// An intent's outcome, and the version of the arrangement's state it was
@@ -799,10 +810,10 @@ fn asked(state: &State, ask: AskId, team: &TeamId, intent: Intent) -> Next<State
 }
 
 /// An intent that changes nothing, answered so.
-fn unchanged(ask: AskId) -> Next<State, Effect> {
+fn unchanged(ask: AskId, lead: Option<PaneId>) -> Next<State, Effect> {
     stay().run(Effect::Answer {
         ask,
-        outcome: Outcome::Unchanged,
+        outcome: Outcome::Unchanged { lead },
     })
 }
 
@@ -827,7 +838,7 @@ fn resized(
             .as_ref()
             .and_then(|chrome| lay(&current, chrome, state.cell.as_ref()));
         let Some(tree) = laid else {
-            return unchanged(ask);
+            return unchanged(ask, None);
         };
         let shape = state.reconciled(team, &Shape::Custom(tree), panes);
         reshape(state, ask, team, current, shape, Change::Resized)
@@ -859,7 +870,7 @@ fn move_released(
         return Err(Refusal::PairGone);
     }
     let (Some(chrome), Some(cell)) = (state.chrome.as_ref(), state.cell.as_ref()) else {
-        return Ok(unchanged(ask));
+        return Ok(unchanged(ask, None));
     };
     let current = state.shape_of(team, panes);
     let by = match how {
@@ -873,7 +884,7 @@ fn move_released(
     };
     match moved(&standing, chrome, cell, zones, target, how) {
         Moved::Shape(shape) => Ok(reshape(state, ask, team, current, shape, by)),
-        Moved::Stays => Ok(unchanged(ask)),
+        Moved::Stays => Ok(unchanged(ask, None)),
         Moved::NoRoom => Err(Refusal::NoRoom),
         Moved::PairGone => Err(Refusal::PairGone),
     }
@@ -895,7 +906,7 @@ fn gesture_minimized(
         .filter(|pane| panes.contains(pane))
         .collect();
     if kept.is_empty() {
-        return unchanged(ask);
+        return unchanged(ask, None);
     }
     let shape = state
         .rows
@@ -916,7 +927,11 @@ fn reshape(
     by: Change,
 ) -> Next<State, Effect> {
     if shape == current {
-        return unchanged(ask);
+        let lead = match by {
+            Change::LeadOthers { lead } => Some(lead),
+            _ => None,
+        };
+        return unchanged(ask, lead);
     }
     let step = Step::Shape {
         before: current,

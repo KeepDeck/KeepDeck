@@ -15,7 +15,7 @@ import type { FrameFaultCode } from "../arrangementWords";
 import type { RevealSteps } from "../paneViewActions";
 import { afterMoveOn } from "./afterMove";
 import { minimizeOn, type MinimizeSteps } from "./minimize";
-import { endMaximizeOn, keepOn, settleLoneLoanOn, unhideOn, type UnhideSteps } from "./unhide";
+import { endMaximizeOn, settleLoneLoanOn, unhideOn, type UnhideSteps } from "./unhide";
 
 /** Where a shape's item was chosen: a team card's ⋯ (the team is not
  * open), the crumb's ⋯, a divider between the open team's tiles, or the
@@ -66,7 +66,6 @@ export function afterShapeOn(
   /** A rename started on the workspace's team cards since the item was
    * asked. */
   renamed = false,
-  intent?: Intent,
 ): void {
   // The team first, as a show opens it: a team keeps its own maximize, and
   // the one it is opened with is ended below; the selection the opening
@@ -78,11 +77,6 @@ export function afterShapeOn(
   // that maximize would spring up, and its end below send the member to
   // the shelf the person never saw it leave.
   settleLoneLoanOn(steps, workspaceId, team);
-  // A repeated Focus has no applied step to name its wide tile. If that
-  // pane is on loan, keep it visible when the maximize ends below.
-  if (outcome.kind === "unchanged" && intent?.kind === "leadOthers" && intent.selected) {
-    keepOn(steps, workspaceId, intent.selected);
-  }
   for (const paneId of shownBy(outcome)) unhideOn(steps, workspaceId, paneId, "leave");
   for (const paneId of minimizedBy(outcome)) minimizeOn(steps, workspaceId, paneId);
   // Every outcome, unchanged too: each item ends the maximize, so what it
@@ -108,7 +102,7 @@ function shownBy(outcome: Exclude<Outcome, { kind: "refused" }>): readonly strin
     case "undone":
       return outcome.unhide;
     case "unchanged":
-      return [];
+      return outcome.lead === undefined ? [] : [outcome.lead];
   }
 }
 

@@ -1554,7 +1554,12 @@ fn a_shape_chosen_that_is_the_team_s_already_is_unchanged_its_step_and_revision_
     before.rows.get_mut(&team(C)).expect("C's row").undo = Some(Step::Minimized(panes(&[10])));
     let next = update(&before, ask(C, FOCUS_TEAM_LEAD));
     assert_eq!(next.state, None, "nothing changed, the step neither");
-    assert_eq!(next.effects, [answer(Outcome::Unchanged)]);
+    assert_eq!(
+        next.effects,
+        [answer(Outcome::Unchanged {
+            lead: Some(PaneId(9))
+        })]
+    );
 }
 
 #[test]
@@ -1864,7 +1869,7 @@ fn a_divider_released_on_the_even_grid_within_6_px_of_where_it_stands_changes_no
         for by in [5.9, -5.9] {
             let next = update(&chromed(), ask(C, resize(track.clone(), by)));
             assert_eq!(next.state, None, "{hidden:?} {by}");
-            assert_eq!(next.effects, [answer(Outcome::Unchanged)]);
+            assert_eq!(next.effects, [answer(Outcome::Unchanged { lead: None })]);
         }
     }
 }
@@ -1911,7 +1916,7 @@ fn a_row_this_build_cannot_read_is_released_as_the_even_grid_it_lays() {
     );
     let next = update(&before, ask(C, resize(nine_ten(), 5.0)));
     assert_eq!(next.state, None, "within 6 px: the row stands");
-    assert_eq!(next.effects, [answer(Outcome::Unchanged)]);
+    assert_eq!(next.effects, [answer(Outcome::Unchanged { lead: None })]);
     let (state, effects) = stepped(&before, ask(C, resize(nine_ten(), 98.2)));
     assert_eq!(effects, [resized()]);
     let row = &state.rows[&team(C)];
@@ -1997,7 +2002,11 @@ fn a_double_click_on_a_split_even_already_changes_nothing() {
     for (name, track) in [(C, nine_ten()), (A, column)] {
         let next = update(&before, ask(name, Intent::Equalize { track }));
         assert_eq!(next.state, None, "{name}");
-        assert_eq!(next.effects, [answer(Outcome::Unchanged)], "{name}");
+        assert_eq!(
+            next.effects,
+            [answer(Outcome::Unchanged { lead: None })],
+            "{name}"
+        );
     }
 }
 
@@ -2098,7 +2107,7 @@ fn a_corner_released_within_6_px_of_where_it_stands_moves_only_its_other_boundar
     for (across, down) in [(5.9, -5.9), (-5.9, 5.9), (0.0, 0.0)] {
         let next = update(&before, ask(C, resize_corner(cross.clone(), across, down)));
         assert_eq!(next.state, None, "{across}, {down}");
-        assert_eq!(next.effects, [answer(Outcome::Unchanged)]);
+        assert_eq!(next.effects, [answer(Outcome::Unchanged { lead: None })]);
     }
     // Within 6 px across, 29.4 px down: the boundaries across stand, even.
     let (state, effects) = stepped(&before, ask(C, resize_corner(cross.clone(), 5.9, 29.4)));
@@ -2175,7 +2184,7 @@ fn a_corner_double_clicked_evens_both_boundaries_splits_out_in_one_step() {
     // Even already: nothing.
     let next = update(&state, ask(C, equalize()));
     assert_eq!(next.state, None);
-    assert_eq!(next.effects, [answer(Outcome::Unchanged)]);
+    assert_eq!(next.effects, [answer(Outcome::Unchanged { lead: None })]);
 }
 
 #[test]
@@ -2234,7 +2243,11 @@ fn a_gesture_that_minimised_no_member_of_the_team_changes_nothing() {
         let minimized = Intent::GestureMinimized { panes: panes(gone) };
         let next = update(&world(), ask(A, minimized));
         assert_eq!(next.state, None, "{gone:?}");
-        assert_eq!(next.effects, [answer(Outcome::Unchanged)], "{gone:?}");
+        assert_eq!(
+            next.effects,
+            [answer(Outcome::Unchanged { lead: None })],
+            "{gone:?}"
+        );
     }
 }
 
@@ -2289,7 +2302,7 @@ fn a_gesture_asked_with_no_chrome_held_changes_nothing() {
     ] {
         let next = update(&before, ask(C, intent));
         assert_eq!(next.state, None);
-        assert_eq!(next.effects, [answer(Outcome::Unchanged)]);
+        assert_eq!(next.effects, [answer(Outcome::Unchanged { lead: None })]);
     }
     // A release with no cell held: no way to tell where its tracks reach,
     // nor what a half moved beside another holds.
@@ -2305,7 +2318,7 @@ fn a_gesture_asked_with_no_chrome_held_changes_nothing() {
     ] {
         let next = update(&uncelled, ask(C, intent));
         assert_eq!(next.state, None);
-        assert_eq!(next.effects, [answer(Outcome::Unchanged)]);
+        assert_eq!(next.effects, [answer(Outcome::Unchanged { lead: None })]);
     }
 }
 
@@ -2503,7 +2516,7 @@ fn a_tile_released_beside_where_it_stands_already_changes_nothing() {
     // The analyst under the reviewer: it stands there.
     let next = update(&before, of_one(move_of(&[], 5, 4, How::Below)));
     assert_eq!(next.state, None);
-    assert_eq!(next.effects, [answer(Outcome::Unchanged)]);
+    assert_eq!(next.effects, [answer(Outcome::Unchanged { lead: None })]);
 }
 
 #[test]
@@ -2618,7 +2631,7 @@ fn the_machine_answers_each_release_as_its_zone_lands() {
                     }
                     Lands::Stays => {
                         seen[1] = true;
-                        assert_eq!(effects, [answer(Outcome::Unchanged)], "{at}");
+                        assert_eq!(effects, [answer(Outcome::Unchanged { lead: None })], "{at}");
                     }
                     Lands::NoRoom => {
                         seen[2] = true;

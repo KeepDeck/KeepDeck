@@ -270,7 +270,7 @@ describe("a member on loan to a maximize, from the stage's writer", () => {
 
   it("keeps the selected pane on the grid when Focus ends its maximize and it already owns the wide tile", async () => {
     const deck = await rig(onLoan());
-    deck.answer(1, { kind: "unchanged" });
+    deck.answer(1, { kind: "unchanged", lead: "pane-2" });
 
     await deck.stage.shape("ws-1", "team-1", { asker: "crumb", intent: { kind: "leadOthers", selected: "pane-2" } });
 

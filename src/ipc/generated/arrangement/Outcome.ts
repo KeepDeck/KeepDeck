@@ -5,8 +5,9 @@ import type { UndoKind } from "./UndoKind";
 
 /**
  * How an intent went: the team's shape changed, and what its Undo takes
- * back now (`Applied`); the shape chosen the team's already (`Unchanged`);
+ * back now (`Applied`); the shape already in place (`Unchanged`), with the
+ * wide tile to show for a repeated Focus;
  * the step taken back, the members it minimised to show again (`Undone`);
  * or refused, with why.
  */
-export type Outcome = { "kind": "applied", step: UndoKind, } | { "kind": "unchanged" } | { "kind": "undone", unhide: Array<PaneId>, } | { "kind": "refused", refusal: Refusal, };
+export type Outcome = { "kind": "applied", step: UndoKind, } | { "kind": "unchanged", lead?: PaneId, } | { "kind": "undone", unhide: Array<PaneId>, } | { "kind": "refused", refusal: Refusal, };

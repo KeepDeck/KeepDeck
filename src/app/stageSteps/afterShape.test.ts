@@ -31,17 +31,20 @@ const leadHidden: [string, WorkspaceView][] = [
 ];
 
 describe("afterShapeOn", () => {
-  it("opens the team when its card asked — before its lead comes back, so the selection lands as the team then stands", async () => {
-    // The cards level: team-1 (pane-1, the lead, and pane-3) and team-2;
-    // team-1's lead minimized.
-    const deck = stageDeck(deckWith({ teamOpen: undefined, minimized: ["pane-1"] }, true));
+  it.each([leadOthers, { kind: "unchanged", lead: "pane-1" }] as const)(
+    "opens the team and shows its minimized lead when Focus is $kind from the card",
+    async (outcome) => {
+      // The cards level: team-1 (pane-1, the lead, and pane-3) and team-2;
+      // team-1's lead minimized.
+      const deck = stageDeck(deckWith({ teamOpen: undefined, minimized: ["pane-1"] }, true));
 
-    await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", leadOthers, "card"));
+      await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", outcome, "card"));
 
-    // The opening put the highlight on the member then on the grid; the
-    // lead came back after, without the keyboard.
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3" });
-  });
+      // The opening put the highlight on the member then on the grid; the
+      // lead came back after, without the keyboard.
+      expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3" });
+    },
+  );
 
   it.each(["crumb", "divider", "plaque"] as const)("opens nothing when the %s asked", async (asker) => {
     const deck = stageDeck(deckWith({ teamOpen: "team-2", select: "pane-2" }, true));

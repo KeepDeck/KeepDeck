@@ -184,7 +184,7 @@ export function createStageActions(
     const { rev, outcome } = answer.answered;
     if (outcome.kind === "refused") return { kind: "refused", refusal: outcome.refusal };
     const view = await wrote(
-      (draft) => afterShapeOn(stageSteps(draft), workspaceId, team, outcome, asker, renamed?.() ?? false, intent),
+      (draft) => afterShapeOn(stageSteps(draft), workspaceId, team, outcome, asker, renamed?.() ?? false),
       { team, rev },
       renamed,
     );
