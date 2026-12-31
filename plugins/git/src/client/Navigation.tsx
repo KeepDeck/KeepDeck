@@ -7,7 +7,7 @@ import { rowHeight as height, type GroupHeights } from "./groupHeights";
 import { useGroupResize } from "./useGroupResize";
 import { readTagOrder, sortedTags, tagOrders, type TagOrder } from "./tagOrder";
 import {
-  canOpenWorktree, directories, navigationRows, remoteEntry, type Entry, type Group, type NavigationItem, type NavigationRow, type ReferenceGroups,
+  canOpenWorktree, directories, navigationRows, pageGroup, remoteEntry, type Entry, type Group, type NavigationItem, type NavigationRow, type ReferenceGroups,
 } from "./navigationModel";
 import "./navigation.css";
 
@@ -199,9 +199,11 @@ export function Navigation({ workspace, scope, teamId, referenceGroups, initialF
       case "End": next = rows.length - 1; break;
       case "PageUp":
       case "PageDown": {
-        const viewport = event.currentTarget.closest(".kdg-nav-list")?.clientHeight ?? height;
-        const step = Math.max(1, Math.floor(viewport / height));
-        next = index + (event.key === "PageUp" ? -step : step);
+        const direction = event.key === "PageUp" ? -1 : 1;
+        const group = pageGroup(headings, row, direction);
+        const list = group && resize.box.current?.querySelector('[data-nav-area="' + group + '"] .kdg-nav-list');
+        const step = Math.max(1, Math.floor((list?.clientHeight ?? height) / height));
+        next = index + direction * step;
         break;
       }
       case "ArrowLeft":

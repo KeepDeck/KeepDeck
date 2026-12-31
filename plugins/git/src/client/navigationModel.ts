@@ -34,6 +34,14 @@ export interface Heading {
 }
 
 export type NavigationRow = Entry | Heading;
+
+export function pageGroup(headings: Heading[], row: NavigationRow, direction: 1 | -1) {
+  if ("item" in row) return row.group;
+  for (let i = headings.indexOf(row); headings[i]; i += direction) {
+    if (headings[i].entries.length) return headings[i].group;
+  }
+}
+
 type TrackedBranch = { reference: string; oid: string; current: boolean };
 export type ReferenceGroups = Record<Exclude<Group, "directories" | "remotes">, Entry[]> & {
   tracking: Map<string, TrackedBranch | null>;
