@@ -32,6 +32,7 @@ interface Props {
   snapshot: GitSnapshot;
   state: SessionState;
   busy: boolean;
+  menuDisabled: boolean;
   review(target: PlanTarget): void;
 }
 
@@ -117,7 +118,7 @@ export function SyncToolbar(props: Props) {
       {running ? <Button size="sm" variant="ghost" disabled={stopping} onClick={session.cancelSync}
         title={stopping ? "Stop requested" : state.cancellingSync === "failed" ? "Retry stop request" : "Cancel " + name}>
         <span role="status" aria-label={name + (stopping ? " stopping" : " in progress")}>{stopping ? "…" : "■"}</span>
-      </Button> : <Button size="sm" variant="ghost" title={name + " options"} disabled={busy && !expanded}
+      </Button> : <Button size="sm" variant="ghost" title={name + " options"} disabled={props.menuDisabled && !expanded}
         expanded={expanded} controls={expanded ? id : undefined} onClick={event => toggle(kind, event.currentTarget)}>
         <ChevronDownIcon />
       </Button>}

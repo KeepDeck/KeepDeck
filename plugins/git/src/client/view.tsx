@@ -371,6 +371,10 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
   if (hold !== handoff) setHandoff(hold);
   const switching = !!hold;
   useDirectoryFocus(panel, session, hold === "recheck");
+  // Watch events and window focus also read a snapshot. Only animate a
+  // refresh the reader requested from the toolbar.
+  const [manualRefresh, setManualRefresh] = useState(false);
+  if (manualRefresh && !loading) setManualRefresh(false);
   const opening = !snapshot && loading && !state.switching;
   const waiting = switching || opening;
   const ready = !waiting && (snapshot || state.setup) ? targetOf(facts, teamId) : undefined;
@@ -409,9 +413,12 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
   const directory = teamId === undefined ? workspace : workspace.teams.find(team => team.id === teamId);
   const first = repo && snapshot && workingRows(snapshot.changes)[0];
   const conflicts = first?.kind === "heading" && first.group === "conflict" ? first.count : 0;
+  // Opening a form is safe during a read. Its confirmation still needs
+  // the current snapshot and is checked again by the session.
+  const navigationBusy = !interactive || copies.exporting || !!state.index || !!state.committing || !!state.applying ||
+    scope?.recovery?.kind === "unavailable" || file?.merge?.status === "saving";
   const actions: ActionControls = {
-    busy: !interactive || loading || copies.exporting || !!state.index || !!state.committing || !!state.applying ||
-      scope?.recovery?.kind === "unavailable" || file?.merge?.status === "saving",
+    busy: navigationBusy || loading,
     apply(action, click) {
       if (!snapshot) return;
       const token = action.kind === "resolve" ? file?.merge?.file.token ?? null : null;
@@ -429,7 +436,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
     return target.type === "worktree" && target.action.kind === "open" ? canBrowse : canPlan;
   }
   function openForm(target: FormTarget, header = false) {
-    if (!canShow(target) || actions.busy) return;
+    if (!canShow(target) || navigationBusy) return;
     integration.close();
     if (wide && state.sidebarCollapsed) session.toggleSidebar();
     if (!wide) setDrawer(true);
@@ -451,7 +458,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
   function addControl(target: FormTarget) {
     const expanded = !!form?.header && form.target.type === target.type;
     return {
-      expanded, disabled: actions.busy && !expanded,
+      expanded, disabled: navigationBusy && !expanded,
       toggle: () => expanded ? closeForm() : openForm(target, true),
     };
   }
@@ -573,22 +580,22 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
             <Button ref={accessButton} size="sm" variant="ghost" disabled={!interactive} expanded={accessOpen}
               onClick={() => accessOpen ? closeAccess() : setAccess(scope)}>Review access</Button>}
           {canBrowse && !!scope?.pendingPushes?.length &&
-            <Button size="sm" variant="ghost" disabled={actions.busy} expanded={form?.target.type === "recovery"}
+            <Button size="sm" variant="ghost" disabled={navigationBusy} expanded={form?.target.type === "recovery"}
               onClick={() => form?.target.type === "recovery" ? closeForm() : openForm({ type: "recovery" })}>
               Check push ({scope.pendingPushes.length})
             </Button>}
           {snapshot?.submodulesUnchecked &&
-            <Button size="sm" variant="ghost" disabled={actions.busy} expanded={form?.target.type === "submodule"}
+            <Button size="sm" variant="ghost" disabled={navigationBusy} expanded={form?.target.type === "submodule"}
               onClick={() => form?.target.type === "submodule" ? closeForm() : openForm({ type: "submodule" })}>Submodules</Button>}
           {canPlan && head && head.kind !== "unborn" &&
-            <Button size="sm" variant="ghost" disabled={actions.busy} expanded={form?.target.type === "stash"}
+            <Button size="sm" variant="ghost" disabled={navigationBusy} expanded={form?.target.type === "stash"}
               onClick={() => form?.target.type === "stash" ? closeForm() : openForm({ type: "stash" })}>Stash</Button>}
           <div className="kdg-sync-row">
             {canPlan && snapshot && <SyncToolbar key={JSON.stringify([checkoutKey, snapshot.head])}
-              git={git} snapshot={snapshot} session={session} state={state} busy={actions.busy}
+              git={git} snapshot={snapshot} session={session} state={state} busy={actions.busy} menuDisabled={navigationBusy}
               review={target => { enterBody(); integration.open(target); }} />}
-            <Button size="sm" variant="ghost" title="Refresh Git" className={loading ? "kdg-refreshing" : undefined}
-              disabled={!interactive || loading} onClick={session.refresh}>
+            <Button size="sm" variant="ghost" title="Refresh Git" className={manualRefresh && loading ? "kdg-refreshing" : undefined}
+              disabled={!interactive || loading} onClick={() => { setManualRefresh(true); session.refresh(); }}>
               <RefreshIcon />
             </Button>
           </div>
@@ -631,7 +638,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
       <div className="kdg-workspace">
         <Hold paused={switching}>
         {visible && <Navigation workspace={workspace} teamId={teamId} scope={snapshot?.scope} referenceGroups={graph.referenceGroups()}
-          onCheckout={canPlan && !actions.busy ? action => openForm({ type: "branch", action }) : undefined}
+          onCheckout={canPlan && !navigationBusy ? action => openForm({ type: "branch", action }) : undefined}
           initialFolded={state.folded} onFold={session.fold}
           tagOrder={state.tagOrder} onTagOrder={session.setTagOrder}
           groupHeights={state.groupHeights} onGroupHeights={session.setGroupHeights}
@@ -826,10 +833,10 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
                     </Button>)}
                   {!reviewing && canBrowse && <div className="kdg-toolbar-actions" ref={discardTools}>
                     {first?.group === "unstaged" && <Button size="sm" variant="ghost"
-                      disabled={!canDiscard || actions.busy} {...discardControl(false)}>
+                      disabled={!canDiscard || navigationBusy} {...discardControl(false)}>
                       Discard…
                     </Button>}
-                    <Button size="sm" variant="ghost" disabled={actions.busy}
+                    <Button size="sm" variant="ghost" disabled={navigationBusy}
                       {...discardControl(true)}>Restore discarded changes…</Button>
                   </div>}
                   <Changes key={snapshot.scope} snapshot={snapshot} open={openWorkingFile} tipJump={graph.jump()}
@@ -882,17 +889,17 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
         cancel={session.cancelIndex} refresh={session.refresh} showCommit={showCommit} previous={previousHeadAction} />
       {interactive && !switching && menu && <ContextMenu owner={menu.owner} at={menu.point} ariaLabel="Git actions"
         actions={actionsFor(menu.item, workspace, inspect, item => activate(item, true), copy,
-          repo?.operation.kind === "none" && head?.kind === "branch" && !actions.busy && !preview.hasDrafts()
+          repo?.operation.kind === "none" && head?.kind === "branch" && !navigationBusy && !preview.hasDrafts()
             ? target => { enterBody(); integration.open(target); } : undefined,
-          canPlan && !actions.busy ? { current, tracking: graph.referenceGroups().tracking,
+          canPlan && !navigationBusy ? { current, tracking: graph.referenceGroups().tracking,
             open: action => openForm({ type: "branch", action }),
             reset: head && head.kind !== "unborn" ? oid => openForm({ type: "reset", oid }) : undefined,
             push: action => openForm({ type: "push", action }),
             tag: action => openForm({ type: "tag", action }),
             track: action => openForm({ type: "tracking", action }),
             reflog: reference => openForm({ type: "reflog", reference }) } : undefined,
-          canBrowse && !actions.busy ? { writable: canPlan, open: action => openForm({ type: "remote", action }) } : undefined,
-          canBrowse && !actions.busy ? { cwd: directory?.cwd, writable: canPlan,
+          canBrowse && !navigationBusy ? { writable: canPlan, open: action => openForm({ type: "remote", action }) } : undefined,
+          canBrowse && !navigationBusy ? { cwd: directory?.cwd, writable: canPlan,
             open: action => openForm({ type: "worktree", action }) } : undefined,
           snapshot && repo ? {
             left, version: snapshot.version,
