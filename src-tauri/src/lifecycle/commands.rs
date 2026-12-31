@@ -144,9 +144,17 @@ pub fn lifecycle_deck_saved(lifecycle: tauri::State<'_, Lifecycle>, page: u64, r
     lifecycle.requester().send(Event::Page { page, event: PageEvent::DeckSaved { revision } });
 }
 
-#[tauri::command]
+/// What a close would end and may delete — the machine's rule first, then
+/// git's word on each folder. `(async)`: it asks git, off the main thread.
+#[tauri::command(async)]
 pub fn lifecycle_preview(lifecycle: tauri::State<'_, Lifecycle>, intent: Intent) -> Preview {
-    queries::preview(&state_now(&lifecycle), &intent)
+    let mut preview = queries::preview(&state_now(&lifecycle), &intent);
+    let doors = lifecycle.doors();
+    let disband = preview.last_of.iter_mut().flat_map(|(_, disband)| &mut disband.folders);
+    for folder in preview.folders.iter_mut().chain(disband) {
+        folder.stays = !doors.removable(&folder.repo, &folder.path);
+    }
+    preview
 }
 
 #[tauri::command]

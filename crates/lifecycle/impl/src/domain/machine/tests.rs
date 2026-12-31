@@ -62,7 +62,7 @@ fn deck() -> DeckFacts {
 
 fn consent_for_team_1() -> Consent {
     Consent {
-        folders: vec![Folder { repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-1"), branch: Some("kd/app/1".into()) }],
+        folders: vec![Folder { repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-1"), branch: Some("kd/app/1".into()), stays: false }],
         ..Consent::default()
     }
 }
@@ -965,6 +965,29 @@ fn a_failed_cleanup_step_keeps_the_entry_and_the_place_and_says_the_worktree_was
     assert_eq!(probe, Some(Dir::new("/wt/kd-app-2")), "{:?}", sim.answer(create));
 }
 
+/// Git removes linked worktrees only. A team may stand in a folder that is
+/// none, shown as such by the preview: no removal is tried that git would
+/// refuse for good, so nothing stays owed and the folder is free again. The
+/// close is not told either that it changed since it was shown.
+#[test]
+fn a_folder_that_is_no_worktree_is_left_and_nothing_stays_owed() {
+    let whole = Intent::CloseWorkspace { workspace: ws(), consent: Consent::default() };
+    for close in [disband("1", Consent::default()), whole] {
+        let mut sim = Sim::booted();
+        let asked = shown(&sim, &close);
+        let folders = asked.folders.into_iter().map(|folder| Folder { stays: true, ..folder }).collect();
+        let consent = Consent { stops: asked.stops, folders, tickets: asked.creations };
+        let ask = sim.close(match close {
+            Intent::Disband { workspace, team, .. } => Intent::Disband { workspace, team, consent },
+            _ => Intent::CloseWorkspace { workspace: ws(), consent },
+        });
+        assert_eq!(sim.refusal(ask), None);
+        // Git's answer to a removal of what is no worktree.
+        sim.drive_with(&failing(|how| matches!(how, Clean::Checkout { .. })));
+        assert!(sim.state.ops.is_empty() && sim.disk.is_empty(), "nothing owed: {:?}", sim.state.ops);
+    }
+}
+
 /// A checkout whose branches git cannot read is said, with git's word.
 #[test]
 fn a_checkouts_branches_git_cannot_read_are_said() {
@@ -1168,7 +1191,7 @@ fn a_failed_creation_offers_no_folder_to_delete() {
     sim.drive();
     assert_eq!(snapshot(&sim.state).teams[&team("p")], TeamPhase::Failed);
     assert!(shown(&sim, &disband("p", Consent::default())).folders.is_empty(), "not offered");
-    let forged = Consent { folders: vec![Folder { repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-5"), branch: Some("kd/app/5".into()) }], ..Consent::default() };
+    let forged = Consent { folders: vec![Folder { repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-5"), branch: Some("kd/app/5".into()), stays: false }], ..Consent::default() };
     sim.close(disband("p", forged));
     sim.drive();
     assert!(!sim.cleaned.iter().any(|clean| matches!(clean, Clean::Checkout { .. } | Clean::Branch { .. })), "{:?}", sim.cleaned);

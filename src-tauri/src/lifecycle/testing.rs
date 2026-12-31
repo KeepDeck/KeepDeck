@@ -38,6 +38,9 @@ impl Doors for FakeDoors {
     fn find_worktree(&self, _ticket: &Ticket) -> Result<bool, String> {
         Ok(true)
     }
+    fn removable(&self, _repo: &Dir, _path: &Dir) -> bool {
+        true
+    }
     fn read_branches(&self, _repo: &Dir, _path: &Dir) -> Result<Vec<(String, String)>, String> {
         Ok(Vec::new())
     }

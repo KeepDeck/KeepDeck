@@ -18,7 +18,7 @@ use crate::domain::dir::Dir;
 use crate::domain::ids::{OpId, PaneId, TeamId, WorkspaceId};
 use crate::domain::journal::{Removal, Step, Target, Work};
 use crate::domain::model::{self, Answer, Consent, Forget, Minted, RestartMode, Rows};
-use crate::domain::world::{World};
+use crate::domain::world::World;
 use keepdeck_fsm::Owed;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;

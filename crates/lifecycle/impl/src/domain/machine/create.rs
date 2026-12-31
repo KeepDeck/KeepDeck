@@ -567,7 +567,7 @@ fn hand_over(state: &mut State, close: OpId, creation: OpId, ticket: Ticket) {
     let Some(teardown) = state.ops.get_mut(&close).and_then(Op::teardown_mut) else { return };
     let consent = &mut teardown.consent;
     if consent.tickets.contains(&creation) && !consent.folders.iter().any(|folder| folder.path == ticket.path) {
-        consent.folders.push(Folder { repo: ticket.repo, path: ticket.path, branch: Some(ticket.branch) });
+        consent.folders.push(Folder { repo: ticket.repo, path: ticket.path, branch: Some(ticket.branch), stays: false });
     }
 }
 

@@ -849,7 +849,7 @@ describe("the agents' lifecycle commands, on the host", () => {
     for (const paneId of [lead, member, peer, stranger]) expect(d.slot(paneId)).toBe("live");
   });
 
-  it("team.disband from its lead takes the team at once, and its worktree and branch only with deleteWorktree", async () => {
+  it("team.disband from its lead takes the team at once, its worktree and branch only with deleteWorktree, and a folder that is no worktree never", async () => {
     const d = await open();
     d.gitRepo();
     const ws = await d.workspaceUp();
@@ -887,5 +887,19 @@ describe("the agents' lifecycle commands, on the host", () => {
     expect(existsSync(gone.worktree.path)).toBe(false);
     expect(branches()).not.toContain(gone.worktree.branch);
     expect(existsSync(kept.worktree.path)).toBe(true);
+
+    // A folder git holds no worktree in stays, and is free for the next team.
+    const plain = join(host().work, "plain");
+    mkdirSync(plain);
+    writeFileSync(join(plain, "unsaved.txt"), "not in git");
+    const settle = async () => {
+      const made = answered(await ask("team.create", { workspace: ws.id, directory: plain, agentType: STUB_AGENT, model: "cli-default", role: "lead" }));
+      const lead = text(made, "paneId");
+      await d.upAndBound(lead);
+      return { team: text(made, "teamId"), lead };
+    };
+    await disband(await settle(), { deleteWorktree: true });
+    expect(existsSync(join(plain, "unsaved.txt"))).toBe(true);
+    await settle();
   });
 });

@@ -83,7 +83,7 @@ fn deletable(state: &State, workspace: &WorkspaceId, teams: &[TeamId]) -> (Vec<F
         }
         let shared = state.world.teams.iter().any(|(other, row)| !leaving.contains(other) && row.at.folder().is_some_and(|held| path.contains(held)));
         if !shared {
-            folders.push(Folder { repo: ws.cwd.clone(), path, branch });
+            folders.push(Folder { repo: ws.cwd.clone(), path, branch, stays: false });
         }
     }
     (folders, creations)
@@ -116,12 +116,12 @@ impl Offer {
     }
 
     /// The consent a confirmed Close is held to: what the person agreed to
-    /// that is still on offer. A folder another team works in since is not
+    /// that is still on offer and git can remove. A folder another team works in since is not
     /// the close's to delete — nor are that team's sessions in it its to
     /// stop. An agreed creation's checkout joins the folders only once git
     /// says its ticket made it (`create::hand_over`).
     pub fn agreed(&self, consent: Consent) -> Consent {
-        let folders = consent.folders.into_iter().filter(|agreed| self.folders.iter().any(|offered| offered.path == agreed.path)).collect();
+        let folders = consent.folders.into_iter().filter(|agreed| !agreed.stays && self.folders.iter().any(|offered| offered.path == agreed.path)).collect();
         let tickets = consent.tickets.into_iter().filter(|op| self.creations.contains(op)).collect();
         Consent { stops: consent.stops, folders, tickets }
     }

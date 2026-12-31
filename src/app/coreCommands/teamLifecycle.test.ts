@@ -163,6 +163,17 @@ describe("team.retry", () => {
 });
 
 describe("team.disband", () => {
+  it("called by an agent for the clean-up of a folder git cannot remove, says the folder is kept", async () => {
+    const { registry, previewClose, close } = setup([teamed()]);
+    const folder = { repo: "/repo", path: "/wt/api", branch: null, stays: true };
+    previewClose.mockResolvedValueOnce({ refusal: null, stops: ["p1"], folders: [folder], creations: [], lastOf: null });
+    const agent = { kind: "external", client: "mcp", pane: { id: "p1", workspaceId: "ws-1", label: "Claude" } } as const;
+    const result = await registry.execute("team.disband", { team: "api", deleteWorktree: true }, agent);
+    expect(result).toMatchObject({ ok: true, value: { folder: { kept: true } } });
+    // The machine is told of it all the same: it knows the folder too.
+    expect(close).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ consent: { stops: ["p1"], folders: [folder], tickets: [] } }));
+  });
+
   it("called by an agent, does nothing when the machine would refuse it", async () => {
     const { registry, requestDisbandTeam, previewClose, close } = setup([teamed()]);
     previewClose.mockResolvedValueOnce({ refusal: { kind: "alreadyClosing" }, stops: [], folders: [], creations: [], lastOf: null });

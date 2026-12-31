@@ -467,6 +467,15 @@ fn at_ticket(repo_path: &Path, path: &Path, branch: &str) -> Result<AtTicket, St
     })
 }
 
+/// Whether `git worktree remove` can take `path`: a linked worktree of
+/// `repo_path`, whose listing leads with the main one. Outside a repository
+/// there is none. A listing git could not give settles nothing: the removal
+/// itself then says why it failed.
+pub(crate) fn is_removable(repo_path: &Path, path: &Path) -> bool {
+    repo::is_git_repo(repo_path)
+        && worktree::list(repo_path).map_or(true, |rows| rows.iter().skip(1).any(|row| worktree::paths_match(&row.path, path)))
+}
+
 /// The branches born in a checkout, read from its reflog — before it is
 /// removed, which erases that evidence. A checkout that is not there is an
 /// error: the plan then records it absent.
@@ -1660,6 +1669,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&stray);
         std::fs::create_dir_all(&stray).unwrap();
         std::fs::write(stray.join("work.txt"), "mine").unwrap();
+
+        // So a close does not offer it, nor the main checkout; a worktree it does.
+        let wt = repo.with_file_name("keepdeck-not-a-husk-wt");
+        let _ = std::fs::remove_dir_all(&wt);
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        git(&repo, &["worktree", "add", "-q", wt.to_str().unwrap()]);
+        assert!(is_removable(&repo, &wt) && !is_removable(&repo, &stray) && !is_removable(&repo, &repo));
+        assert!(!is_removable(&stray, &wt), "outside a repository there is no worktree");
+        let _ = std::fs::remove_dir_all(&wt);
 
         let result = remove_planned_checkout(&RepoLocks::default(), &repo, &stray, true);
 
