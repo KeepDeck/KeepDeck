@@ -41,9 +41,10 @@ interface Terminal {
   owed: Set<string>;
 }
 
-/** `ran` gets each report of the bound conversation once: as it arrives, or
- * at the binding it came before. Binding again repeats nothing, since another
- * pane may have run the conversation on something else meanwhile. */
+/** `ran` gets a report of the bound conversation once, as it arrives. Of those
+ * that came before the binding it gets the last one, at the binding. Binding
+ * again repeats nothing, since another pane may have run the conversation on
+ * something else meanwhile. */
 export function createPaneModels(
   ran: (paneId: string, sessionId: string, choice: ModelChoice, at: string) => void,
 ): PaneModels {

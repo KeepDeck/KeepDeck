@@ -69,6 +69,8 @@ describe("paneLifecycle", () => {
     const began = vi.fn();
     createPaneLifecycle(usage, models, tracker, attribution, () => null, began).endSession("pane-1");
     expect(usage.clearPane).toHaveBeenCalledWith("pane-1");
+    expect(models.unbound).toHaveBeenCalledWith("pane-1");
+    expect(models.clear).not.toHaveBeenCalled();
     expect(tracker.sessionChanged).toHaveBeenCalledWith("pane-1");
     expect(tracker.clear).not.toHaveBeenCalled();
     expect(began).toHaveBeenCalledWith("pane-1");

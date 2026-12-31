@@ -105,7 +105,8 @@ describe("what a conversation runs on", () => {
   const written = () =>
     deck.getSnapshot().journal.tail.flatMap((event) => (event.e === "ran" ? [[event.sessionId, event.choice.id, event.at]] : []));
 
-  it("reaches the journal once, dated when it was received, however the pane moves between conversations", () => {
+  it("reaches the journal once, dated when it was received, however the pane moves between conversations, and is no usage", () => {
+    const before = usage.getSnapshot();
     bind(7, "s-a");
     say(1, 7, "s-a", "alpha");
     say(2, 7, "s-b", "beta");
@@ -118,9 +119,11 @@ describe("what a conversation runs on", () => {
     bind(7, "s-a");
     expect(written()).toEqual(all);
     expect(models.last("pane-1", 7, "s-a")).toEqual({ choice: { id: "alpha" }, observedAt: at(1) });
+    expect(usage.getSnapshot()).toBe(before);
+    expect(heard).not.toHaveBeenCalled();
   });
 
-  it("waits for the new terminal's own binding, and keeps nothing of the old one", () => {
+  it("waits for the terminal's own binding, a new one's or the next after none, and keeps nothing of an old terminal", () => {
     bind(7, "s-a");
     say(1, 7, "s-a", "alpha");
     // A resume leaves the pane its session, and the new process speaks first.
@@ -128,13 +131,14 @@ describe("what a conversation runs on", () => {
     expect(models.last("pane-1", 7, "s-a")).toBeUndefined();
     expect(written()).toHaveLength(1);
     bind(8, "s-a");
-    expect(written()).toEqual([["s-a", "alpha", at(1)], ["s-a", "beta", at(3)]]);
-  });
-
-  it("is no usage and no change of the pane when a report says only that", () => {
-    const before = usage.getSnapshot();
-    say(1, 7, "s-a", "alpha");
-    expect(usage.getSnapshot()).toBe(before);
-    expect(heard).not.toHaveBeenCalled();
+    const both = [["s-a", "alpha", at(1)], ["s-a", "beta", at(3)]];
+    expect(written()).toEqual(both);
+    // The agent is in no conversation, and a late word comes.
+    createDeckActions(deck).resetPaneSession("ws-1", "pane-1");
+    models.unbound("pane-1");
+    say(4, 8, "s-a", "gamma");
+    expect(written()).toEqual(both);
+    bind(8, "s-a");
+    expect(written()).toEqual([...both, ["s-a", "gamma", at(4)]]);
   });
 });
