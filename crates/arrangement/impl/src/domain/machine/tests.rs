@@ -1310,7 +1310,7 @@ fn undo_of_a_gesture_that_minimised_shows_its_members_still_on_the_team() {
 }
 
 #[test]
-fn a_step_is_reconciled_with_the_members_as_the_shape_is_and_never_made_nor_dropped_by_it() {
+fn roster_changes_drop_shape_steps_that_have_no_effect_and_prune_minimized_steps() {
     let mut before = world();
     before.rows.insert(
         team(A),
@@ -1328,27 +1328,7 @@ fn a_step_is_reconciled_with_the_members_as_the_shape_is_and_never_made_nor_drop
         },
     );
     let two = split(Axis::Across, vec![(3.0, leaf(1)), (2.0, leaf(2))]);
-    assert_eq!(state.rows[&team(A)].shape, Shape::Custom(two.clone()));
-    assert_eq!(
-        state.rows[&team(A)].undo,
-        Some(led_from(Shape::Custom(two), 1)),
-        "what changed it as it was"
-    );
-    // 2 leaves too: fewer than two places — the even grid, the step stays.
-    let state = after(
-        &state,
-        Event::Roster {
-            n: 3,
-            roster: roster(A, &[1]),
-        },
-    );
-    assert_eq!(
-        state.rows[&team(A)],
-        Row {
-            shape: Shape::Even,
-            undo: Some(led_from(Shape::Even, 1))
-        }
-    );
+    assert_eq!(state.rows[&team(A)], custom(two));
 
     // The members a gesture minimised: those still on the team; none left,
     // no step.
@@ -1664,7 +1644,7 @@ fn undo_takes_back_what_was_chosen_once_and_then_there_is_nothing_to_undo() {
 #[test]
 fn the_members_told_after_a_choice_keep_its_step_reconciled_and_undo_open() {
     let led = after_asked(&with_c(), ask(C, FOCUS_TEAM_LEAD));
-    for (n, ids) in [(2, &[9, 10, 11, 12][..]), (3, &[9, 11])] {
+    for (n, ids) in [(2, &[9, 10, 11, 12][..]), (3, &[9, 11]), (4, &[9])] {
         let state = after(
             &led,
             Event::Roster {
@@ -1858,6 +1838,40 @@ fn a_divider_released_on_the_even_grid_fixes_it_moves_two_shares_and_undo_takes_
     let (state, effects) = stepped(&state, undo(C));
     assert_eq!(effects, [undone(&[])]);
     assert_eq!(state.rows.get(&team(C)), None, "the even grid again");
+}
+
+#[test]
+fn a_divider_resize_loses_its_undo_when_one_of_the_two_panes_leaves() {
+    let before = after(
+        &chromed(),
+        Event::Roster {
+            n: 2,
+            roster: roster(C, &[9, 10]),
+        },
+    );
+    let track = divider(C, &[9, 10], &[], (9, 10), false);
+    let (state, effects) = stepped(&before, ask(C, resize(track, 98.2)));
+    assert_eq!(effects, [resized()]);
+
+    let state = after(
+        &state,
+        Event::Roster {
+            n: 3,
+            roster: roster(C, &[9]),
+        },
+    );
+    let snapshot = Snapshot::of(&state);
+    let c = snapshot
+        .teams
+        .iter()
+        .find(|shape| shape.team == team(C))
+        .expect("C is heard");
+    assert_eq!(c.undo, None);
+    assert_eq!(c.offers.undo, no(Refusal::NothingToUndo));
+    assert_eq!(
+        update(&state, undo(C)).effects,
+        [refusal(Refusal::NothingToUndo)]
+    );
 }
 
 #[test]
