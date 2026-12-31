@@ -16,6 +16,8 @@ Git may need an external filter such as Git LFS to check a file against the inde
 
 ## Choose a directory or change branches
 
+Git opens the current team's working directory, even when no agent is selected. At the team cards or while a team's directory is being created, Git opens the workspace root. If you choose a directory in Git, your choice is kept when you reopen Git in the same team and the checkout is still valid. If you switch teams while Git is visible, the new team takes effect when you close and reopen Git.
+
 Open **Git navigation**. A single click selects a row. Double-click to open a directory or review a checkout.
 
 | Double-click | What happens |

@@ -46,7 +46,7 @@ function Tools({ deck }: { deck: Deck }) {
         tabs={{
           owner: plugins.pluginViews, contributions: plugins.pluginRegistries.views.list(),
           instance: deck.workspace().instance, snapshot: () => toWorkspaceSnapshot(deck.workspace()),
-          selectedPaneId: null, crashes: [], onOpenPreview() {},
+          selectedPaneId: null, openTeamId: null, crashes: [], onOpenPreview() {},
         }}
         activeTab={viewByWs[wsId]?.dockTab ?? "keepdeck.files:files"}
         onSelectTab={tabId => store.dispatch({ type: "setDockTab", wsId, tabId })}

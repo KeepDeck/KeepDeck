@@ -7,6 +7,8 @@
  * meeting it finds out why.
  *
  * Revision history:
+ *   108 — Visible dock views receive the open stage team, or null at the
+ *        team cards, independently of the selected pane.
  *   107 — The built-in Git plugin can read local sync options and start
  *        a single verified fetch, pull or push from its matching button.
  *   106 — The built-in Git plugin can read the checkout's recorded creation
@@ -59,7 +61,7 @@
  * The team.create and team.add commands now require an explicit agentType
  * for each new member. Their argument specs are available from the registry.
  */
-export const API_VERSION = 107;
+export const API_VERSION = 108;
 
 /** Oldest contract the current host can execute. Raise only for a breaking change. */
 export const MIN_COMPATIBLE_API_VERSION = 100;

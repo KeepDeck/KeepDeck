@@ -244,6 +244,7 @@ export function useAppController(runtime: AppRuntime) {
   const activeCount = active?.panes.length ?? 0;
   // The team in front of the person, or none at the team cards.
   const openTeam = active ? openTeamOf(active, activeView) : undefined;
+  const openTeamId = openTeam?.id ?? null;
   const boardFolds = useBoardFolds(deck, active?.id ?? null);
   const recentTasks = useRecentTasks(deck, active?.id ?? null);
   // What is painted over what — decided once, in `layering`, for the render
@@ -267,8 +268,9 @@ export function useAppController(runtime: AppRuntime) {
     instance: active.instance,
     snapshot: () => toWorkspaceSnapshot(active),
     selectedPaneId,
-  }), [owner, windows.previewOwner, active, pluginDockTabs, dockWindow.requestPreview, crashes, selectedPaneId]);
-  const goTo = useGoTo({ deck, teamActs: orchestrator.teamActs, requestSuspendTeam: teamSuspendFlow.request, runningTeams: runView.runningTeams, openTeamId: openTeam?.id ?? null, markOf, modal, blocked: windows.modal, doors: runtime.application, pushAlert });
+    openTeamId,
+  }), [owner, windows.previewOwner, active, pluginDockTabs, dockWindow.requestPreview, crashes, selectedPaneId, openTeamId]);
+  const goTo = useGoTo({ deck, teamActs: orchestrator.teamActs, requestSuspendTeam: teamSuspendFlow.request, runningTeams: runView.runningTeams, openTeamId, markOf, modal, blocked: windows.modal, doors: runtime.application, pushAlert });
   // The one door to another member, for the bar, ⌘T and the cards alike.
   const openMemberDoor = (ws: Workspace, teamId: string) =>
     memberDoor(ws, teamId, orchestrator.teamActs(ws.id, teamId)?.gates ?? null, windows.modal);
@@ -645,7 +647,7 @@ export function useAppController(runtime: AppRuntime) {
     panesFromTasks: tasksDoors.panes,
     /** The open team, or null at the team cards — the board the Tasks
      * dialog opens on. */
-    stageTeamId: openTeam?.id ?? null,
+    stageTeamId: openTeamId,
     /** What is folded on the active workspace's board — its view's — and
      * its writes; the Tasks dialog folds through it. */
     boardFolds,

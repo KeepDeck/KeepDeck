@@ -667,8 +667,12 @@ it("releases a late discovery without starting work or displacing the new worksp
   const first = createSession(git, panel);
   first.update({ place: "hidden" });
   expect(git.discover.mock.calls[0][2]?.aborted).toBe(true);
-  const workspace = { ...panel.workspace, id: "two", instance: "second" };
-  const second = createSession(git, { ...panel, workspace });
+  const workspace = {
+    ...panel.workspace, id: "two", instance: "second",
+    panes: [{ id: "pane", name: "Pane", agentType: "codex", team: "review" }],
+  };
+  const second = createSession(git, { ...panel, workspace, selectedPaneId: "pane" });
+  expect(git.discover).toHaveBeenLastCalledWith({ id: "two", instance: "second" }, "review", expect.any(AbortSignal));
   old.resolve(ok(scope("old")));
   await until(second, (s) => !!s.snapshot);
   expect(git.close.mock.calls).toEqual([["old"]]);
@@ -1150,6 +1154,89 @@ it("reopens from fresh facts after hiding and keeps drafts with the selected dir
   await until(session, (s) => s.snapshot?.scope === "root");
   expect(session.getSnapshot().draft).toBe("workspace");
   session.dispose();
+});
+
+it.each(["while hidden", "before hiding"])("opens the new team when the stage changes %s", async when => {
+  const git = fixture();
+  const teams = [...panel.workspace.teams, { id: "other", name: "Other", cwd: "/other" }];
+  const first: VisibleView = { ...panel, openTeamId: "review", workspace: { ...panel.workspace, teams } };
+  const second: VisibleView = { ...first, openTeamId: "other" };
+  git.discover.mockResolvedValueOnce(ok(scope("review")));
+  const session = createSession(git, first);
+  try {
+    expect(git.discover.mock.calls.map(([, team]) => team)).toEqual(["review"]);
+    await until(session, s => s.snapshot?.scope === "review");
+    session.setDraft("Review draft");
+    const late = deferred<GitResult<GitSnapshot>>();
+    git.snapshot.mockReturnValueOnce(late.promise);
+    session.refresh();
+    if (when === "before hiding") {
+      session.update({ ...second, interactive: false });
+      session.update({ ...second, place: "window" });
+      expect(session.getSnapshot()).toMatchObject({ teamId: "review", draft: "Review draft" });
+      expect(git.discover).toHaveBeenCalledOnce();
+    }
+
+    session.update({ place: "hidden" });
+    git.discover.mockResolvedValueOnce(ok(scope("other")));
+    session.update(second);
+    expect(git.discover.mock.calls.map(([, team]) => team)).toEqual(["review", "other"]);
+    expect(session.getSnapshot()).toMatchObject({ teamId: "other", draft: "", scope: undefined, snapshot: undefined });
+    await until(session, s => s.snapshot?.scope === "other");
+    late.resolve(ok(snapshot("review", "late")));
+    await late.promise;
+    expect(session.getSnapshot()).toMatchObject({ snapshot: { scope: "other" }, draft: "" });
+    expect(git.close.mock.calls).toEqual([["review"]]);
+  } finally {
+    session.dispose();
+  }
+});
+
+it("keeps an explicit root in the same team until its checkout is replaced", async () => {
+  const git = fixture();
+  const team: VisibleView = { ...panel, openTeamId: "review" };
+  const session = createSession(git, team);
+  try {
+    session.select();
+    await until(session, s => !!s.snapshot);
+    session.setDraft("Root draft");
+    session.update({ place: "hidden" });
+    session.update(team);
+    await until(session, s => !!s.snapshot);
+    expect(session.getSnapshot()).toMatchObject({ teamId: undefined, draft: "Root draft" });
+
+    session.update({ place: "hidden" });
+    git.discover.mockResolvedValueOnce(ok({ ...scope("replacement"), checkoutId: "b".repeat(64) }))
+      .mockResolvedValueOnce(ok(scope("review")));
+    session.update(team);
+    await until(session, s => !s.loading);
+    expect(session.getSnapshot()).toMatchObject({ teamId: "review", draft: "", snapshot: { scope: "review" } });
+    expect(git.discover.mock.calls.map(([, team]) => team)).toEqual(["review", undefined, undefined, undefined, "review"]);
+    expect(git.close).toHaveBeenCalledWith("replacement");
+  } finally {
+    session.dispose();
+  }
+});
+
+it("uses the root while the open team is provisioning, then opens its working directory", async () => {
+  const git = fixture();
+  const team: VisibleView = { ...panel, openTeamId: "review" };
+  const provisioning: VisibleView = {
+    ...team, workspace: { ...team.workspace, teams: [{ id: "review", name: "Review" }] },
+  };
+  const session = createSession(git, provisioning);
+  try {
+    await until(session, s => s.snapshot?.scope === "root");
+    session.update(team);
+    expect(git.discover).toHaveBeenCalledOnce();
+    session.update({ place: "hidden" });
+    git.discover.mockResolvedValueOnce(ok(scope("review")));
+    session.update(team);
+    expect(git.discover.mock.calls.map(([, team]) => team)).toEqual([undefined, "review"]);
+    await until(session, s => s.snapshot?.scope === "review");
+  } finally {
+    session.dispose();
+  }
 });
 
 it("stops a lost watch until explicit refresh and ignores a late snapshot after hiding", async () => {

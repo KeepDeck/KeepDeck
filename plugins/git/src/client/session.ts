@@ -92,6 +92,11 @@ export function targetOf(facts: ViewFacts, teamId?: string) {
   return cwd ? JSON.stringify([workspace.id, workspace.instance, teamId, cwd]) : undefined;
 }
 
+function stageTeam({ openTeamId, selectedPaneId, workspace }: VisibleView) {
+  if (openTeamId !== undefined) return openTeamId;
+  return workspace.panes.find(pane => pane.id === selectedPaneId)?.team ?? null;
+}
+
 function draftKey(target: string, head: GitHead) {
   // A branch keeps its draft across commits, including its first one.
   return head.kind === "detached"
@@ -136,7 +141,10 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
   let instance = initial.workspace.instance;
   let preferences = bindPreferences(storage, initial.workspace, applyPreferences);
   let active: Selection | undefined;
-  let returningTeam: { target: string; checkoutId: string } | undefined;
+  // Stage changes while Git is visible only affect the next opening.
+  let openingTeam = stageTeam(initial);
+  let rootChosen = false;
+  let returningCheckout: { target: string; checkoutId: string } | undefined;
   let opening = 0;
   // A watch failure can release the scope before publication replies.
   // Never carry the previous binding into a new discovery.
@@ -202,6 +210,11 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
     return state.scope?.extent === "checkout" ? state.scope.checkoutId : undefined;
   }
 
+  function defaultTeam(facts: ViewFacts, rejectedTeam?: string) {
+    return openingTeam !== null && openingTeam !== rejectedTeam && targetOf(facts, openingTeam)
+      ? openingTeam : undefined;
+  }
+
   function start(facts: ViewFacts, teamId?: string, changes = 0) {
     const target = targetOf(facts, teamId);
     // Changed retires the native selection even for a racing snapshot.
@@ -213,7 +226,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
       facts.workspace.instance === state.facts.workspace.instance && facts.workspace.id === state.facts.workspace.id &&
       (!!rechecking || (!!state.switching && !state.rechecking && !unsettled) || (!!state.snapshot && teamId !== state.teamId));
     release();
-    if (facts.place !== "hidden" && returningTeam?.target !== target) returningTeam = undefined;
+    if (facts.place !== "hidden" && returningCheckout?.target !== target) returningCheckout = undefined;
     displayedCheckout = undefined;
     const selection: Selection | undefined = target ? { target, checkout: "", changes, reading: false, queued: false, waiting: false } : undefined;
     active = selection;
@@ -229,7 +242,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
       const run = () => {
         clearTimeout(selection.retry?.timer);
         selection.retry = undefined;
-        void discover(selection, facts, teamId, returningTeam?.checkoutId);
+        void discover(selection, facts, teamId, returningCheckout?.checkoutId);
       };
       const delay = retryDelay(changes);
       if (delay) selection.retry = { timer: setTimeout(run, delay), run };
@@ -269,10 +282,12 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
     const replaced = expectedCheckout && (result.ok
       ? result.value.extent !== "checkout" || result.value.checkoutId !== expectedCheckout
       : result.error === "notCheckout" || ("setup" in result && result.setup));
-    if (active !== selection || replaced) {
+    const nextTeam = replaced ? defaultTeam(state.facts, teamId) : teamId;
+    if (active === selection && replaced) rootChosen = false;
+    if (active !== selection || nextTeam !== teamId) {
       if (result.ok) git.close(result.value.scope);
       else if ("setup" in result) result.setup?.close();
-      if (active === selection) start(state.facts);
+      if (active === selection) start(state.facts, nextTeam);
       return;
     }
     if (!result.ok) {
@@ -354,7 +369,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
     // History and file reads can still report Changed after a good snapshot.
     // A rapid failure stays in the same retry series.
     if (selection.changes) selection.stableSince ??= performance.now();
-    returningTeam = undefined;
+    returningCheckout = undefined;
     selection.reading = false;
     const again = selection.queued;
     selection.queued = false;
@@ -669,7 +684,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
     };
   }
 
-  start(initial);
+  start(initial, defaultTeam(initial));
   return {
     commit,
     prepareCommit,
@@ -730,9 +745,11 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
       if (disposed) return;
       if (facts.place === "hidden") {
         if (state.facts.place !== "hidden") {
-          // Hiding between two attempts must still return to this team.
+          // Hiding between attempts can still return to the same checkout.
           const checkoutId = state.scope?.extent === "checkout" ? state.scope.checkoutId : state.rechecking;
-          if (active && state.teamId && checkoutId) returningTeam = { target: active.target, checkoutId };
+          if (active && checkoutId && (state.teamId !== undefined || rootChosen)) {
+            returningCheckout = { target: active.target, checkoutId };
+          }
           start(facts, state.teamId);
         }
         return;
@@ -745,11 +762,19 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
         state = { ...state, ...readPreferences() };
         preferences = bindPreferences(storage, facts.workspace, applyPreferences);
       }
-      const teamId = changed ? undefined : state.teamId;
-      if (state.facts.place === "hidden") {
-        start(facts, returningTeam && returningTeam.target === targetOf(facts, teamId) ? teamId : undefined);
-      } else if (state.teamId !== teamId
-        || targetOf(state.facts, teamId) !== targetOf(facts, teamId)) {
+      const { teamId } = state;
+      if (changed || state.facts.place === "hidden") {
+        const context = stageTeam(facts);
+        const previous = !changed && openingTeam === context ? returningCheckout : undefined;
+        openingTeam = context;
+        if (previous && previous.target === targetOf(facts, teamId)) {
+          start(facts, teamId);
+        } else {
+          rootChosen = false;
+          returningCheckout = undefined;
+          start(facts, defaultTeam(facts, previous ? teamId : undefined));
+        }
+      } else if (targetOf(state.facts, teamId) !== targetOf(facts, teamId)) {
         start(facts, teamId);
       } else {
         if (!facts.interactive) {
@@ -810,6 +835,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
     },
     select(teamId?: string) {
       if (disposed || state.facts.place === "hidden" || active?.setup) return;
+      rootChosen = teamId === undefined;
       if (state.setup || teamId !== state.teamId || (!active && state.failure && targetOf(state.facts, teamId))) {
         start(state.facts, teamId);
       }
@@ -884,7 +910,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
       options.clear();
       drafts.clear();
       activity.clear();
-      returningTeam = undefined;
+      returningCheckout = undefined;
       state = { facts: { place: "hidden" }, draft: "", loading: false, watchLost: false };
       for (const listener of listeners) listener();
       listeners.clear();
