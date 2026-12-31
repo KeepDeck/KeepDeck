@@ -218,7 +218,7 @@ fn numbered(app: &AppHandle<MockRuntime>, message: Feed) -> u64 {
 
 /// The machine's state once it took the page's message numbered `n` — so
 /// once it took every event sent it before.
-fn took(app: &AppHandle<MockRuntime>, n: u64) -> State {
+fn took(app: &AppHandle<MockRuntime>, n: u64) -> Arc<State> {
     let mut states = app.state::<Arrangement>().state();
     tauri::async_runtime::block_on(async move {
         let took = tokio::time::timeout(PATIENCE, states.wait_for(|at| at.value.seen >= n)).await;

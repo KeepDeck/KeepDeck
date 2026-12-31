@@ -183,7 +183,7 @@ async fn ready_run() {
 }
 
 /// The machine's state once `fact` holds of it.
-async fn until(arrangement: &Arrangement, fact: impl Fn(&State) -> bool) -> State {
+async fn until(arrangement: &Arrangement, fact: impl Fn(&State) -> bool) -> Arc<State> {
     let mut states = arrangement.state();
     let said = tokio::time::timeout(PATIENCE, states.wait_for(|at| fact(&at.value))).await;
     let at = said

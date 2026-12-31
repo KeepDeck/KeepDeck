@@ -14,6 +14,7 @@ mod tests;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use keepdeck_fsm::Next;
 use keepdeck_fsm_runtime::request::{PendingReplies, Requester, Response};
 use keepdeck_fsm_runtime::{At, Runtime};
 use keepdeck_lifecycle_api::{PaneId, TeamId};
@@ -39,14 +40,14 @@ const LOG: &str = "arrangement";
 /// The arrangement of this run: its machine, the number of the last message
 /// fed to it, and the askers of its answers.
 pub struct Arrangement {
-    machine: Runtime<State, Event>,
+    machine: Runtime<Arc<State>, Event>,
     /// Held while a message is numbered and sent, so the numbers reach the
     /// machine in the order they were given.
     fed: Mutex<u64>,
     /// The intents asked, answered with their outcome.
-    intents: Requester<State, Event, AskId, Outcome>,
+    intents: Requester<Arc<State>, Event, AskId, Outcome>,
     /// The forks' arrivals, answered once they are on disk, or why not.
-    arrivals: Requester<State, Event, AskId, Arrival>,
+    arrivals: Requester<Arc<State>, Event, AskId, Arrival>,
 }
 
 impl Arrangement {
@@ -56,7 +57,18 @@ impl Arrangement {
         let answers = PendingReplies::default();
         let arrived = PendingReplies::default();
         let handler = Handler::new(store, answers.clone(), arrived.clone());
-        let machine = Runtime::start(State::new(reference), update, work, handler);
+        let machine = Runtime::start(
+            Arc::new(State::new(reference)),
+            |state, event| {
+                let next = update(state, event);
+                Next {
+                    state: next.state.map(Arc::new),
+                    effects: next.effects,
+                }
+            },
+            |state| work(state),
+            handler,
+        );
         Arrangement {
             intents: Requester::new(machine.clone(), answers, AskId),
             arrivals: Requester::new(machine.clone(), arrived, AskId),
@@ -133,7 +145,7 @@ impl Arrangement {
     }
 
     /// The stream of the machine's states: the latest, then each change.
-    pub fn state(&self) -> watch::Receiver<At<State>> {
+    pub fn state(&self) -> watch::Receiver<At<Arc<State>>> {
         self.machine.state()
     }
 
@@ -179,11 +191,11 @@ impl Arrangement {
         zones::zones(&state, ask)
     }
 
-    /// The state last published, with its version: copied out at once, as
-    /// the machine publishes under the borrow.
-    fn published(&self) -> (State, u64) {
+    /// Keep a reference to one published state and its version so layout
+    /// can run after releasing the watch borrow.
+    fn published(&self) -> (Arc<State>, u64) {
         let states = self.machine.state();
         let at = states.borrow();
-        (at.value.clone(), at.version)
+        (Arc::clone(&at.value), at.version)
     }
 }

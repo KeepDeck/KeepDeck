@@ -7,6 +7,7 @@
 //! once.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use keepdeck_arrangement::domain::chrome::{Chrome, Padding, Reference};
@@ -73,7 +74,7 @@ fn started() -> (tempfile::TempDir, Arrangement) {
 }
 
 /// The machine's state, with its version, once `fact` holds of it.
-async fn until(arrangement: &Arrangement, fact: impl Fn(&State) -> bool) -> (u64, State) {
+async fn until(arrangement: &Arrangement, fact: impl Fn(&State) -> bool) -> (u64, Arc<State>) {
     let mut states = arrangement.state();
     let said = tokio::time::timeout(PATIENCE, states.wait_for(|at| fact(&at.value))).await;
     let at = said
