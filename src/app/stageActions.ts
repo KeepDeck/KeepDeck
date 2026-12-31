@@ -121,6 +121,7 @@ interface PendingVisibility {
 
 interface ShapeTurn {
   successor: AbortSignal;
+  canApplyFocus?: () => boolean;
   release(): void;
 }
 
@@ -142,7 +143,7 @@ export function createStageActions(
   // A second shape ask must see the first one's committed step on this team.
   const shaping = new Map<string, { result: Promise<ShapeResult>; successor: AbortController }>();
   // Only an explicit refusal leaves the earlier Focus current.
-  const delayedFocus = new Map<string, symbol>();
+  const delayedFocus = new Map<string, AbortSignal>();
   // If the IPC answer is lost after the write, replay its fact before the next ask.
   const unconfirmed = new Map<string, PendingVisibility>();
   /** The renames started on each workspace's team cards, counted. */
@@ -156,6 +157,19 @@ export function createStageActions(
     const asked = renamesOn(workspaceId);
     return () => renamesOn(workspaceId) !== asked;
   };
+
+  function focusViewAt(workspaceId: string, team: string, owner: AbortSignal, renamed?: () => boolean) {
+    const from = writes.location();
+    const spotlights = writes.viewOf(workspaceId)?.focus;
+    return () => {
+      const here = writes.location();
+      const focus = writes.viewOf(workspaceId)?.focus;
+      // Preserve a newer maximize and its keyboard owner. Only the original
+      // visit to the cards may still open the team on the person's behalf.
+      return delayedFocus.get(team) === owner && (!focus || focus === spotlights) && here.workspaceId === workspaceId &&
+        (here.team === team || (here === from && here.team === undefined && !renamed?.()));
+    };
+  }
 
   /** One write of the queue, planned by `plan` on its draft — with
    * `renew`, once the frames of the renewed team are of its state, and
@@ -203,20 +217,15 @@ export function createStageActions(
 
     // Release the caller and the team's queue. The original Focus can still
     // finish its view once every successor has answered without replacing it.
-    const focus = Symbol();
-    delayedFocus.set(team, focus);
+    delayedFocus.set(team, turn.successor);
     turn.release();
-    try {
-      const late = await request;
-      while (delayedFocus.get(team) === focus) {
-        const next = shaping.get(team);
-        if (!next) return late;
-        await next.result;
-      }
-      return null;
-    } finally {
-      if (delayedFocus.get(team) === focus) delayedFocus.delete(team);
+    const late = await request;
+    while (delayedFocus.get(team) === turn.successor) {
+      const next = shaping.get(team);
+      if (!next) return late;
+      await next.result;
     }
+    return null;
   }
 
   async function ask(team: string, intent: Intent, turn?: ShapeTurn): Promise<Extract<AskAnswer, { kind: "answered" }> | { kind: "gone" } | { kind: "unanswered" }> {
@@ -276,13 +285,17 @@ export function createStageActions(
     if (answer.kind !== "answered") return answer;
     const { rev, outcome } = answer.answered;
     if (outcome.kind === "refused") return { kind: "refused", refusal: outcome.refusal };
+    const { canApplyFocus } = turn;
     const view = await wrote(
-      (draft) => afterShapeOn(
-        stageSteps(draft), workspaceId, team, outcome, asker,
-        renamed?.() ?? false, moveSelectionIsCurrent?.() ?? true, intent,
-      ),
+      (draft) => {
+        if (canApplyFocus && !canApplyFocus()) return [];
+        return afterShapeOn(
+          stageSteps(draft), workspaceId, team, outcome, asker,
+          renamed?.() ?? false, moveSelectionIsCurrent?.() ?? true, intent,
+        );
+      },
       { team, rev },
-      moveSelectionIsCurrent ?? renamed,
+      canApplyFocus ?? moveSelectionIsCurrent ?? renamed,
     );
     switch (view.kind) {
       case "done": {
@@ -307,9 +320,18 @@ export function createStageActions(
   async function shape(workspaceId: string, team: string, ask: ShapeAsk): Promise<ShapeResult> {
     const renamed = ask.asker === "card" ? renamedSince(workspaceId) : undefined;
     const successor = new AbortController();
+    const canApplyFocus = ask.intent.kind === "leadOthers" ? focusViewAt(workspaceId, team, successor.signal, renamed) : undefined;
     const run = () => new Promise<ShapeResult>((resolve, reject) => {
-      const turn = { successor: successor.signal, release: () => resolve({ kind: "unanswered" }) };
-      shaped(workspaceId, team, ask, turn, renamed).then(resolve, reject);
+      const turn: ShapeTurn = {
+        successor: successor.signal,
+        release() {
+          turn.canApplyFocus = canApplyFocus;
+          resolve({ kind: "unanswered" });
+        },
+      };
+      shaped(workspaceId, team, ask, turn, renamed).finally(() => {
+        if (delayedFocus.get(team) === turn.successor) delayedFocus.delete(team);
+      }).then(resolve, reject);
     });
     const previous = shaping.get(team);
     previous?.successor.abort();

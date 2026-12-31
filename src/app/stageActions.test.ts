@@ -513,27 +513,92 @@ describe("a team's shape, from the stage's writer", () => {
     expect(viewOf(deck.store)).toEqual({ teamOpen: "team-1" });
   });
 
+  async function refusedAfterFocus(deck: Awaited<ReturnType<typeof rig>>, asker: ShapeAsk["asker"]) {
+    vi.useFakeTimers();
+    const release = deck.holdAnswer();
+    const focus = deck.stage.shape("ws-1", "team-1", { intent: { kind: "leadOthers" }, asker });
+    if (asker === "card") await deck.stage.enterTeam("ws-1", "team-1");
+    deck.answer(2, { kind: "refused", refusal: { kind: "pairGone" } });
+    const resized = deck.stage.shape("ws-1", "team-1", resize);
+    await vi.advanceTimersByTimeAsync(5_001);
+    expect((await resized).kind).toBe("refused");
+    expect((await focus).kind).toBe("unanswered");
+    return () => release(2, { kind: "applied", step: { kind: "leadOthers", lead: "pane-1" } });
+  }
+
   it("shows a late Focus target after the following resize is refused", async () => {
     const deck = await rig(deckState({
       workspaces: [teamedWorkspace("ws-1", ["pane-1", "pane-2", "pane-3"])],
       activeId: "ws-1",
       viewByWs: { "ws-1": { teamOpen: "team-1", select: "pane-2", minimized: ["pane-1"] } },
     }));
-    vi.useFakeTimers();
-    const release = deck.holdAnswer();
-    const focus = deck.stage.shape("ws-1", "team-1", { intent: { kind: "leadOthers" }, asker: "crumb" });
-    deck.answer(2, { kind: "refused", refusal: { kind: "pairGone" } });
-    const resized = deck.stage.shape("ws-1", "team-1", resize);
-    await vi.advanceTimersByTimeAsync(5_001);
-    expect((await resized).kind).toBe("refused");
-    expect((await focus).kind).toBe("unanswered");
-
+    const release = await refusedAfterFocus(deck, "crumb");
     deck.store.dispatch({ type: "selectPane", wsId: "ws-1", paneId: "pane-3" });
-    release(2, { kind: "applied", step: { kind: "leadOthers", lead: "pane-1" } });
+    release();
     await vi.advanceTimersByTimeAsync(0);
     expect(viewOf(deck.store)).toEqual({ teamOpen: "team-1", select: "pane-3" });
     expect(deck.hints.current()).toEqual({ kind: "shapeRefused", refusal: { kind: "pairGone" } });
     expect(deck.asked.map(([, intent]) => intent.kind)).toEqual(["leadOthers", "resize"]);
+  });
+
+  it("keeps a newer maximized pane selected when an earlier Focus arrives", async () => {
+    const deck = await rig(deckState({
+      workspaces: [teamedWorkspace("ws-1", ["pane-1", "pane-2", "pane-3", "pane-4"])],
+      activeId: "ws-1",
+      viewByWs: { "ws-1": { minimized: ["pane-1", "pane-3"] } },
+    }));
+    const release = await refusedAfterFocus(deck, "card");
+    await deck.stage.flipMaximized("ws-1", "pane-4");
+    await deck.stage.show("ws-1", "pane-3");
+
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(viewOf(deck.store)).toMatchObject({ teamOpen: "team-1", select: "pane-3", focus: ["pane-3"] });
+  });
+
+  it.each(["stay", "visit team", "visit workspace"])("opens a late card Focus only on the original cards: %s", async (navigation) => {
+    const deck = await rig(deckState({
+      workspaces: [WORKSPACE, teamedWorkspace("ws-2", ["pane-9"], "team-9")],
+      activeId: "ws-1",
+    }));
+    vi.useFakeTimers();
+    const release = deck.holdAnswer();
+    const focus = deck.stage.shape("ws-1", "team-1", { asker: "card", intent: { kind: "leadOthers" } });
+    if (navigation === "visit team") {
+      await deck.stage.enterTeam("ws-1", "team-1");
+      await deck.stage.leaveTeam("ws-1");
+    }
+    if (navigation === "visit workspace") {
+      deck.store.dispatch({ type: "selectWorkspace", id: "ws-2" });
+      deck.store.dispatch({ type: "selectWorkspace", id: "ws-1" });
+    }
+    deck.answer(2, { kind: "refused", refusal: { kind: "nothingToUndo" } });
+    const undo = deck.stage.shape("ws-1", "team-1", { asker: "card", intent: { kind: "undo" } });
+    await vi.advanceTimersByTimeAsync(5_001);
+    expect((await undo).kind).toBe("refused");
+    expect((await focus).kind).toBe("unanswered");
+
+    release(2, { kind: "applied", step: { kind: "leadOthers", lead: "pane-1" } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(viewOf(deck.store)?.teamOpen).toBe(navigation === "stay" ? "team-1" : undefined);
+  });
+
+  it("drops the planned Focus reveal when Even grid takes effect during frame preparation", async () => {
+    const deck = await rig(deckWith({ minimized: ["pane-1"] }));
+    const release = await refusedAfterFocus(deck, "crumb");
+    deck.door.hold();
+    const frames = deck.door.calls.length;
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(deck.door.calls.length).toBeGreaterThan(frames);
+
+    deck.answer(3, { kind: "applied", step: { kind: "evenGrid" } });
+    const grid = deck.stage.shape("ws-1", "team-1", { intent: { kind: "evenGrid" }, asker: "crumb" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(deck.asked.map(([, intent]) => intent.kind)).toEqual(["leadOthers", "resize", "evenGrid"]);
+    deck.door.release();
+    expect((await grid).kind).toBe("done");
+    expect(viewOf(deck.store)?.minimized).toEqual(["pane-1"]);
   });
 
   it("lets a successor use the team when an earlier shape never answers", async () => {
