@@ -28,10 +28,9 @@
  *   past either least size, the members of the corner's entry for it
  *   minimized; anywhere else, both boundaries resized, each by its own
  *   travel. Either is an item of the team's shape, asked from a divider
- *   (`stage.shape`); the picture and the hold stay until it has ended — its
- *   view written once the frame of the state it made is in — and then go
- *   together, in one change. Released before both were in, or as the other
- *   kind's release, it is cancelled.
+ *   (`stage.shape`). The picture and the hold go together once the view is
+ *   written or the wait for it expires. Released before both were in, or
+ *   as the other kind's release, it is cancelled.
  * - Cancelled: nothing is asked; the picture and the hold go.
  * - A double-click asks the split of a divider, or those of a corner's two
  *   boundaries, equal, as an item of the team's shape: nothing is pinned or
@@ -43,8 +42,8 @@
  *   Released on a zone whose release lays tiles anew, it asks the machine to
  *   `move` the tile there, as an item of the team's shape asked from a
  *   divider — the open stage, as a corner's is — the picture and the hold
- *   kept until it has ended; on a zone that stays, one with no room, none at
- *   all, or before its zones are in, it is cancelled.
+ *   kept while waiting for its answer. On a zone that stays, one with no
+ *   room, none at all, or before its zones are in, it is cancelled.
  */
 import type { Workspace, WorkspaceView } from "../domain/deck";
 import type { arrangementFrame, arrangementTrack, arrangementZones } from "../ipc/arrangement";
@@ -72,6 +71,7 @@ import { cornerReleaseIntent, releaseIntent, type Travel } from "../presentation
 import type { StageActions } from "./stageActions";
 import { logFrameFault, type StageFrames } from "./stageFrames";
 import type { StageMeasures } from "./stageMeasure";
+import { stageReply } from "./stageReply";
 
 /** A divider of `team`, open on `workspaceId`'s stage, pressed: the team's
  * frame `ask` as the stage shows it, the members the divider stands
@@ -157,8 +157,8 @@ export interface StageGesture {
    * and the press's picture asked for. A gesture that lasts is replaced. */
   start(ask: GestureAsk): void;
   /** The gesture let go `travel` px along its axis from the press: its
-   * item of the team's shape asked, the picture and the hold kept until it
-   * has ended. */
+   * item of the team's shape asked, the picture and the hold kept while
+   * waiting for the result. */
   release(travel: number): Promise<void>;
   /** The gesture called off: nothing asked, the picture and the hold go. */
   cancel(): void;
@@ -169,8 +169,8 @@ export interface StageGesture {
    * the press's picture asked for. A gesture that lasts is replaced. */
   startCorner(ask: CornerGestureAsk): void;
   /** The corner's gesture let go `travel` from the press, across and down:
-   * its item of the team's shape asked, the picture and the hold kept until
-   * it has ended. */
+   * its item of the team's shape asked, the picture and the hold kept while
+   * waiting for the result. */
   releaseCorner(travel: Travel): Promise<void>;
   /** The corner `ask` names double-clicked: the splits of both its
    * boundaries asked equal. */
@@ -180,8 +180,8 @@ export interface StageGesture {
   startMove(ask: MoveGestureAsk): void;
   /** The move let go `aim`ed where it was — at a zone, or at none: a
    * release that lays tiles anew asked to move the tile there, the picture
-   * and the hold kept until it has ended — how it ended; any other calls it
-   * off, asking nothing (null). */
+   * and the hold kept while waiting for the result. Any other release calls
+   * it off, asking nothing (null). */
   releaseMove(aim: MoveAim | null): Promise<ShapeResult | null>;
   /** The press's picture pinned — the same object until it changes; null
    * with none. */
@@ -357,11 +357,12 @@ export function createStageGesture({ track, frame, zones, stage, measure }: Stag
   }
 
   /** The release of `gesture`, asking `intent` as an item of its team's
-   * shape from a divider: the picture and the hold kept until it has ended,
-   * then let go in one change — how it ended. */
+   * shape from a divider. Release the picture and the terminal hold together
+   * when the write finishes or its answer takes too long. */
   async function shaped(gesture: Live, intent: Intent): Promise<ShapeResult> {
     try {
-      return await stage.shape(gesture.ask.workspaceId, gesture.ask.team, { intent, asker: "divider" });
+      const result = stage.shape(gesture.ask.workspaceId, gesture.ask.team, { intent, asker: "divider" });
+      return (await stageReply(result)) ?? { kind: "unanswered" };
     } finally {
       if (live === gesture) become(null);
     }
