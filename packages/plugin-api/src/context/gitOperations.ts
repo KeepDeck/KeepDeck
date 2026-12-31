@@ -341,6 +341,8 @@ export interface GitRemotePlan {
   refs: string[];
 }
 
+type GitSyncReceipt = { kind: "fetchAll"; id: string; last: boolean } | { kind: "pull"; id: string };
+
 export type GitIndexRecovery =
   | { kind: "submodule"; id: string; at: number; init: boolean; oid: string; path?: string; status: PublicationStatus }
   | { kind: "discard"; id: string; at: number; operation: GitDiscardPlan["operation"]; point: string; status: PublicationStatus }
@@ -349,11 +351,11 @@ export type GitIndexRecovery =
   | { kind: "stash"; id: string; at: number; operation: GitStashKind; oid: string; status: PublicationStatus }
   | { kind: "tag"; id: string; at: number; deleting: boolean; status: PublicationStatus }
   | { kind: "push"; id: string; at: number; operation: "publishBranch" | "publishTag" | "deleteRemoteTag" | "deleteRemoteBranch"; status: PublicationStatus }
-  | { kind: "fetch"; id: string; at: number; status: PublicationStatus }
+  | { kind: "fetch"; sync?: GitSyncReceipt; id: string; at: number; status: PublicationStatus }
   | { kind: "remote"; id: string; at: number; operation: GitRemoteAction["kind"]; status: PublicationStatus }
   | { kind: "branch"; id: string; at: number; operation: GitBranchAction["kind"]; head: string | null;
     target: string; status: PublicationStatus }
-  | { kind: "integration"; rewrite?: string; empty?: boolean; id: string; at: number; stopped: boolean; operation: GitIntegrationKind; head: string;
+  | { kind: "integration"; sync?: GitSyncReceipt; rewrite?: string; empty?: boolean; id: string; at: number; stopped: boolean; operation: GitIntegrationKind; head: string;
     target: string; status: PublicationStatus; observed: "original" | "target" | "other" | "unknown";
     index: "same" | "changed" | "unknown" }
   | { kind: "conflict"; head?: string; empty?: boolean; id: string; at: number; stopped: boolean; action: GitConflictAction; status: PublicationStatus }

@@ -50,7 +50,7 @@ impl Offers {
                 intent_id,
                 Step {
                     contact: Arc::new(contact),
-                    receipt: String::new(),
+                    receipt: fetch.receipt.clone(),
                     action: Action::Pull(Box::new(Pull {
                         strategy: preferences.pull,
                         branch: branch.name.clone(),

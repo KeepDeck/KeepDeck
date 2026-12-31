@@ -4,7 +4,7 @@ mod publication;
 
 use crate::domain::{
     journal::{update, Digest, Event, Ledger, Operation, Record},
-    wire::{GitFailure, GitIndexAction, GitIndexRecovery},
+    wire::{GitFailure, GitIndexAction, GitIndexRecovery, GitSyncReceipt},
 };
 use keepdeck_fs::beneath::{open_beneath, open_dir, stat_beneath, stat_of, Kind, Stat};
 use keepdeck_git::{
@@ -295,6 +295,7 @@ impl Journal {
         checkout: &Checkout,
         id: String,
         receipt: fetch::Receipt,
+        sync: Option<GitSyncReceipt>,
     ) -> io::Result<Pending<'_>> {
         self.start(
             checkout,
@@ -304,6 +305,7 @@ impl Journal {
             },
             id,
             Operation::Fetch {
+                sync,
                 fetch: receipt.remote,
                 destination: receipt.destination,
                 after: receipt.after,
@@ -416,6 +418,7 @@ impl Journal {
         checkout: &Checkout,
         id: String,
         plan: &crate::domain::wire::GitIntegrationPlan,
+        sync: Option<GitSyncReceipt>,
     ) -> io::Result<Pending<'_>> {
         let rewrite = plan.rewrite.as_ref().map(|plan| {
             plan.resume
@@ -428,6 +431,7 @@ impl Journal {
             evidence,
             id,
             Operation::Integration {
+                sync,
                 integration: plan.kind,
                 rewrite,
                 head: plan.head.clone(),
@@ -1164,6 +1168,7 @@ mod tests {
                     index::evidence(&checkout).unwrap(),
                     key,
                     Operation::Integration {
+                        sync: None,
                         integration: GitIntegrationKind::Rebase,
                         rewrite: Some(id.clone()),
                         head: head.clone(),
@@ -1214,6 +1219,7 @@ mod tests {
                 index::evidence(&checkout).unwrap(),
                 Uuid::new_v4().to_string(),
                 Operation::Integration {
+                    sync: None,
                     integration: crate::domain::wire::GitIntegrationKind::Rebase,
                     rewrite: None,
                     head: git(checkout.selected(), &["rev-parse", "HEAD"], b""),
@@ -1280,6 +1286,7 @@ mod tests {
                     index::evidence(&checkout).unwrap(),
                     Uuid::new_v4().to_string(),
                     Operation::Integration {
+                        sync: None,
                         integration: GitIntegrationKind::Merge,
                         rewrite: None,
                         head: head.clone(),
@@ -1341,6 +1348,7 @@ mod tests {
         for n in 1..=128 {
             let operation = if n <= 2 {
                 Operation::Fetch {
+                    sync: None,
                     fetch: remote.clone(), destination: destination.clone(), after: [2; 32],
                 }
             } else {
@@ -1387,6 +1395,7 @@ mod tests {
         for n in 1..=128 {
             let operation = match n {
                 1 => Operation::Fetch {
+                    sync: None,
                     fetch: remote.clone(),
                     destination: destination.clone(),
                     after: [2; 32],
@@ -1445,6 +1454,7 @@ mod tests {
         let after = fetch::observe(&checkout, &remote, &destination).unwrap();
         git(dir, &["update-ref", "-d", reference], b"");
         let journal = Journal::new(path.clone());
+        let command = GitSyncReceipt::FetchAll { id: Uuid::new_v4().to_string(), last: false };
         drop(
             journal
                 .begin_fetch(
@@ -1456,6 +1466,7 @@ mod tests {
                         before,
                         after,
                     },
+                    Some(command.clone()),
                 )
                 .unwrap(),
         );
@@ -1463,7 +1474,7 @@ mod tests {
         let receipt = fs::read_to_string(&path).unwrap();
         assert!(!receipt.contains(name) && !receipt.contains(url));
         let status = || match recover(&Checkout::open(dir).unwrap(), &Journal::new(path.clone())) {
-            Some(GitIndexRecovery::Fetch { status, .. }) => status,
+            Some(GitIndexRecovery::Fetch { status, sync: Some(sync), .. }) if sync == command => status,
             other => panic!("expected a tracking receipt, got {other:?}"),
         };
         assert_eq!(status(), GitIndexStatus::Before);

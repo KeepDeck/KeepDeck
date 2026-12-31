@@ -126,6 +126,15 @@ pub enum GitIntegrationHead {
     Unknown,
 }
 
+/// Correlates a write with its originating click, without reusing the write ID.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitSyncReceipt {
+    FetchAll { id: String, last: bool },
+    Pull { id: String },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "gitOperations/")]
@@ -139,6 +148,9 @@ pub enum GitIndexRecovery {
         status: GitIndexStatus,
     },
     Fetch {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        sync: Option<GitSyncReceipt>,
         id: String,
         #[ts(type = "number")]
         at: u64,
@@ -206,6 +218,9 @@ pub enum GitIndexRecovery {
         status: GitIndexStatus,
     },
     Integration {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        sync: Option<GitSyncReceipt>,
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         rewrite: Option<String>,

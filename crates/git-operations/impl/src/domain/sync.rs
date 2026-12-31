@@ -163,9 +163,20 @@ impl Offers {
         } else {
             VecDeque::from([self.steps.get(&id)?.clone()])
         };
-        steps.front_mut()?.receipt = receipt;
+        // Multi-write commands keep the individual write IDs from the offer.
+        // A command ID alone cannot prove that the last step finished.
+        let first = steps.front()?;
+        let sync = match first.action {
+            Action::Pull(_) => Some(GitSyncReceipt::Pull { id: receipt }),
+            Action::Fetch if steps.len() > 1 => Some(GitSyncReceipt::FetchAll { id: receipt, last: false }),
+            _ => {
+                steps.front_mut()?.receipt = receipt;
+                None
+            }
+        };
         Some(Run {
             id,
+            sync,
             steps,
             result: GitSyncResult {
                 outcome: Outcome::Empty,
@@ -180,6 +191,7 @@ impl Offers {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Run {
     id: String,
+    sync: Option<GitSyncReceipt>,
     steps: VecDeque<Step>,
     result: GitSyncResult,
 }
@@ -240,9 +252,7 @@ impl Run {
         self.result.fetched.push(step.contact.name.clone());
         self.result.updated += count;
         if let Action::Pull(pull) = &mut step.action {
-            if count > 0 {
-                step.receipt = std::mem::take(&mut pull.receipt);
-            }
+            step.receipt = std::mem::take(&mut pull.receipt);
         } else {
             self.steps.pop_front();
         }
@@ -394,6 +404,10 @@ impl Selection {
             }
         };
         let id = run.steps.front()?.receipt.clone();
+        let mut sync = run.sync.clone();
+        if let Some(GitSyncReceipt::FetchAll { last, .. }) = &mut sync {
+            *last = run.steps.len() == 1;
+        }
         if change == Change::Integrate {
             effects.push(Effect::StopPlan);
         }
@@ -402,7 +416,7 @@ impl Selection {
             key: self.key.clone(),
             target: self.target.clone(),
             generation: self.generation,
-            request: OperationWrite::Start { id, plan },
+            request: OperationWrite::Start { id, plan, sync },
         });
         Some(Writing {
             run,

@@ -164,6 +164,7 @@ fn recorded(
     if let OperationWrite::Start {
         id,
         plan: Approval::Integration(plan),
+        ..
     } = &request
     {
         if plan.rewrite.is_some() {
@@ -216,7 +217,7 @@ fn recorded(
                 .map(|()| Outcome::Completed)
                 .map_err(|_| Failure::IndexJournal);
         }
-        OperationWrite::Start { id, plan } => match plan {
+        OperationWrite::Start { id, plan, sync } => match plan {
             Approval::Fetch(plan) => {
                 let Transfer::Fetch(prepared) = take_transfer(slot, &plan.token)? else {
                     return Err(Failure::Stale);
@@ -228,9 +229,9 @@ fn recorded(
                 }
                 let receipt = prepared.receipt();
                 download = Some(prepared);
-                journal.begin_fetch(checkout, id.clone(), receipt)
+                journal.begin_fetch(checkout, id.clone(), receipt, sync.clone())
             }
-            Approval::Integration(plan) => journal.begin_integration(checkout, id.clone(), plan),
+            Approval::Integration(plan) => journal.begin_integration(checkout, id.clone(), plan, sync.clone()),
             Approval::Submodule(_) | Approval::Push(_) => return Err(Failure::Stale),
             Approval::Worktree(_) => return Err(Failure::WorktreeUnsupported),
             Approval::Remote(plan) => {
@@ -280,6 +281,7 @@ fn recorded(
         OperationWrite::Start {
             plan: Approval::Reset(plan),
             id,
+            ..
         } => super::reset::run(checkout, &plan, &id, journal).map(to_outcome),
         OperationWrite::Start {
             plan: Approval::Stash(plan),
@@ -368,6 +370,7 @@ impl Handler {
                 if let OperationWrite::Start {
                     id,
                     plan: Approval::Submodule(plan),
+                    ..
                 } = &request
                 {
                     let Some(pin) = &pin else {
@@ -410,6 +413,7 @@ impl Handler {
                 if let OperationWrite::Start {
                     id,
                     plan: Approval::Push(plan),
+                    ..
                 } = &request
                 {
                     let Ok(Transfer::Push(send)) = take_transfer(slot, &plan.token) else {

@@ -4,7 +4,7 @@ mod push;
 use crate::domain::sync::Offers;
 use wire::{
     GitAccess, GitConflictOutcome as Outcome, GitContact, GitContactPurpose, GitContactRequest,
-    GitDirection, GitFetchPlan, GitSyncPreferences, GitSyncStrategy, GitTrackingChange,
+    GitDirection, GitFetchPlan, GitSyncPreferences, GitSyncReceipt, GitSyncStrategy, GitTrackingChange,
 };
 
 fn preferences() -> GitSyncPreferences {
@@ -304,8 +304,8 @@ fn fetch_all_runs_serially_with_distinct_receipts_and_stops_on_uncertainty() {
     step(&mut state, start(2, "all"));
     assert!(
         matches!(step(&mut state,inspected("a",true)).as_slice(),[Effect::RunOperation {
-        request:OperationWrite::Start{id,..}, ..
-    }] if id=="receipt")
+        request: OperationWrite::Start { id, sync: Some(GitSyncReceipt::FetchAll { id: command, last: false }), .. }, ..
+    }] if id=="write-a" && command=="receipt")
     );
     let mut unknown = state.clone();
     assert!(
@@ -323,8 +323,8 @@ fn fetch_all_runs_serially_with_distinct_receipts_and_stops_on_uncertainty() {
     );
     assert!(
         matches!(step(&mut state,inspected("b",true)).as_slice(),[Effect::RunOperation {
-        request:OperationWrite::Start{id,..}, ..
-    }] if id=="write-b")
+        request: OperationWrite::Start { id, sync: Some(GitSyncReceipt::FetchAll { id: command, last: true }), .. }, ..
+    }] if id=="write-b" && command=="receipt")
     );
     assert!(
         matches!(step(&mut state,applied(Outcome::Completed)).as_slice(),

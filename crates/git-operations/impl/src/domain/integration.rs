@@ -317,6 +317,7 @@ impl Selection {
             request: super::OperationWrite::Start {
                 id: request.id,
                 plan,
+                sync: None,
             },
         });
     }

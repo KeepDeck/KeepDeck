@@ -309,7 +309,7 @@ pub(super) fn run(
         Event::Start
     };
     let receipt = journal
-        .begin_integration(checkout, id, approved)
+        .begin_integration(checkout, id, approved, None)
         .map_err(|_| Failure::IndexJournal)?;
     let execute = || {
         saved.save(journal, checkout)?;

@@ -1,6 +1,6 @@
 //! Durable facts about index and ref publication. Observation after a
 //! restart cannot identify the writer and never starts another write.
-use super::wire::{GitCommitIndexStatus, GitIndexAction, GitIndexRecovery, GitIndexStatus};
+use super::wire::{GitCommitIndexStatus, GitIndexAction, GitIndexRecovery, GitIndexStatus, GitSyncReceipt};
 use keepdeck_fsm::{stay, to, Next};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -45,6 +45,8 @@ pub(crate) enum Operation {
         after: Option<String>,
     },
     Fetch {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sync: Option<GitSyncReceipt>,
         fetch: String,
         destination: String,
         after: Digest,
@@ -82,6 +84,8 @@ pub(crate) enum Operation {
         target: String,
     },
     Integration {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sync: Option<GitSyncReceipt>,
         integration: super::wire::GitIntegrationKind,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rewrite: Option<String>,
@@ -343,7 +347,8 @@ impl Record {
                 at: self.at,
                 status,
             },
-            Operation::Fetch { .. } => GitIndexRecovery::Fetch {
+            Operation::Fetch { sync, .. } => GitIndexRecovery::Fetch {
+                sync,
                 id: self.id,
                 at: self.at,
                 status,
@@ -415,7 +420,9 @@ impl Record {
                 head,
                 target,
                 rewrite,
+                sync,
             } => GitIndexRecovery::Integration {
+                sync,
                 rewrite,
                 empty,
                 observed: match current {
@@ -471,6 +478,12 @@ impl Ledger {
         self.0.len() <= LIMIT
             && self.0.iter().all(|r| {
                 valid_id(&r.id)
+                    && match &r.operation {
+                        Operation::Fetch { sync: Some(GitSyncReceipt::FetchAll { id, .. } | GitSyncReceipt::Pull { id }), .. }
+                        | Operation::Integration { sync: Some(GitSyncReceipt::Pull { id }), .. } => valid_id(id),
+                        Operation::Integration { sync: Some(GitSyncReceipt::FetchAll { .. }), .. } => false,
+                        _ => true,
+                    }
                     && !matches!(&r.operation,Operation::Reset {point,..} if !valid_id(point))
                     && ids.insert(&r.id)
                     && r.operation.valid()
@@ -945,6 +958,7 @@ mod tests {
         let mut event = begin(1, 1);
         if let Event::Begin { operation, .. } = &mut event {
             *operation = Operation::Fetch {
+                sync: None,
                 fetch: "a".repeat(64),
                 destination: "b".repeat(64),
                 after: [9; 32],

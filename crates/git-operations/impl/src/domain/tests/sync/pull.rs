@@ -86,7 +86,8 @@ fn reviewed(plan: GitIntegrationPlan) -> Event {
 fn after_fetch(strategy: Strategy) -> State {
     let mut state = pulling(strategy);
     assert!(matches!(step(&mut state,download(true)).as_slice(),
-       [Effect::RunOperation{request:OperationWrite::Start{id,plan:Approval::Fetch(_)},..}] if id=="receipt"));
+       [Effect::RunOperation{request:OperationWrite::Start{id,plan:Approval::Fetch(_),
+           sync:Some(GitSyncReceipt::Pull{id:command})},..}] if id=="write-a" && command=="receipt"));
     assert!(
         matches!(step(&mut state,applied(Outcome::Completed)).as_slice(),
        [Effect::InspectContact{inspection:Inspection::Integrate{kind},..}]
@@ -126,7 +127,8 @@ fn unchanged_tracking_can_still_fast_forward_but_a_missing_tip_cannot() {
     ));
     assert!(
         matches!(step(&mut state,reviewed(preview(Kind::Merge,Relation::FastForward))).as_slice(),
-        [Effect::StopPlan,Effect::RunOperation{request:OperationWrite::Start{id,plan:Approval::Integration(_)},..}] if id=="receipt")
+        [Effect::StopPlan,Effect::RunOperation{request:OperationWrite::Start{id,plan:Approval::Integration(_),
+           sync:Some(GitSyncReceipt::Pull{id:command})},..}] if id=="integrate" && command=="receipt")
     );
     assert!(
         matches!(step(&mut state,applied(Outcome::Completed)).as_slice(),

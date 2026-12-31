@@ -238,7 +238,11 @@ pub(crate) enum CommitIntent {
 pub(crate) enum OperationWrite {
     AcknowledgePush(String),
     Conflict(wire::GitConflictActionRequest),
-    Start { id: String, plan: Approval },
+    Start {
+        id: String,
+        plan: Approval,
+        sync: Option<wire::GitSyncReceipt>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
