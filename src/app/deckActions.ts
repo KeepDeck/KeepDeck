@@ -19,6 +19,7 @@ import {
 } from "../domain/deck";
 import type { WorkspaceRef } from "../domain/workspaceInstance";
 import type { JournalRecords } from "../domain/journal";
+import { nextAutoTitle } from "../presentation/paneAutoTitle";
 import type { DeckStore } from "./deckStore";
 import { mintWorkspaceId } from "./ids";
 
@@ -166,8 +167,14 @@ function buildDeckActions(store: DeckStore) {
       dispatch({ type: "setFoldedGroups", wsId, list, groups }),
     renamePane: (wsId: string, paneId: string, name: string) =>
       dispatch({ type: "renamePane", wsId, paneId, name }),
-    setPaneAutoTitle: (wsId: string, paneId: string, title: string) =>
-      dispatch({ type: "setPaneAutoTitle", wsId, paneId, title }),
+    setPaneAutoTitle: (wsId: string, paneId: string, title: string) => {
+      const state = store.getSnapshot();
+      const pane = findPane(state.workspaces, wsId, paneId);
+      if (!pane) return state;
+      const next = nextAutoTitle(pane, title, store.titleAgents());
+      if (next === pane.autoTitle) return state;
+      return dispatch({ type: "setPaneAutoTitle", wsId, paneId, title: next ?? "" });
+    },
     /** Settle a team's roster — name and every member's role — as one
      * change: the one write the roster surfaces make. */
     settleRoster: (
