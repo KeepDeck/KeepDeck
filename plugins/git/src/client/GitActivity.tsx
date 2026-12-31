@@ -30,6 +30,14 @@ function indexObservation(status: "same" | "changed" | "unknown" | undefined) {
   return status === "same" ? "index unchanged" : status === "changed" ? "index changed" : "index unverified";
 }
 
+function observationText({ observed, index }: NonNullable<Extract<Entry, { action: "operation" }>["observation"]>) {
+  const head = {
+    original: "HEAD matched the previous commit", target: "HEAD matched the target",
+    other: "HEAD pointed elsewhere", unknown: "HEAD unverified",
+  }[observed] ?? "HEAD unverified";
+  return "On open, " + head + ", " + indexObservation(index) + ". Check the working tree before retrying.";
+}
+
 function describe(entry: Entry) {
   if (entry.action === "operation") {
     const name = { ...stashLabels, ...remoteLabels, renameRemote: remoteLabels.rename, ...branchLabels,
@@ -44,8 +52,27 @@ function describe(entry: Entry) {
       createTag: "Create tag", deleteTag: "Delete local tag",
       publishBranch: "Push branch", forceBranch: "Force push with lease", publishTag: "Publish tag", deleteRemoteTag: "Delete remote tag", deleteRemoteBranch: "Delete remote branch",
       clearRewrite: "Clear interrupted rebase",
+      pull: "Pull",
       fetch: entry.fetchRemote ? "Fetch · " + gitName(entry.fetchRemote) : "Fetch",
       merge: "Merge", rebase: "Rebase", cherryPick: "Cherry-pick", revert: "Revert" }[entry.command];
+    if (entry.sync) {
+      const { fetched, updated, failure } = entry.sync;
+      const sources = fetched.length ? " · " + fetched.map(item => gitName(item)).join(", ") : "";
+      if (entry.outcome === "empty") return name + sources + " · Already up to date.";
+      if (entry.outcome === "partial") {
+        return name + " · Fetched " + fetched.map(item => gitName(item)).join(", ") +
+          (entry.command === "pull" ? ". Integration incomplete." : ". Batch incomplete.") +
+          (failure ? " " + reasons[failure] : "") +
+          (entry.observation ? " " + observationText(entry.observation) : "");
+      }
+      if (entry.outcome === "completed" && entry.command === "fetch") {
+        return name + sources + " · Updated " + updated + (updated === 1 ? " ref." : " refs.");
+      }
+    }
+    if (entry.recovered && entry.outcome === "partial") {
+      return entry.command === "pull" ? "Pull · Tracking refs updated. Integration not confirmed."
+        : "Fetch all · Some tracking refs updated. Batch completion not confirmed.";
+    }
     if (entry.command === "clearRewrite" && entry.outcome === "completed") {
       return "Interruption cleared. The rebase outcome remains unknown.";
     }
@@ -54,7 +81,14 @@ function describe(entry: Entry) {
     }
     if (entry.command === "publishBranch" || entry.command === "forceBranch" || entry.command === "publishTag" ||
         entry.command === "deleteRemoteTag" || entry.command === "deleteRemoteBranch") {
-      if (entry.outcome === "completed") return name + (entry.recovered ? " · Previously accepted by the server" : " · Accepted by the server");
+      if (entry.outcome === "completed") {
+        if (entry.recovered) return name + " · Previously accepted by the server";
+        return name + " · Accepted by the server" +
+          (entry.sync ? ". Fetch from the upstream remote to refresh the outgoing count." : "");
+      }
+      if (entry.command === "publishBranch" && entry.outcome === "remoteMissing") {
+        return name + " · The server didn’t list the destination branch. Nothing was pushed. Choose Review outgoing commits under the Push arrow to check before creating it.";
+      }
       if (entry.outcome === "indexJournal") return name + " · " + pushJournalFailure;
       if (entry.outcome === "unknown") return name + " · Server update not confirmed. Inspect the push destination before trying again.";
     }
@@ -91,14 +125,7 @@ function describe(entry: Entry) {
       if (entry.recovered === "diverged") return name + " · Tracking refs changed again. Check the graph.";
       return name + " · Update not confirmed. Check the tracking refs.";
     }
-    if (entry.observation) {
-      const head = {
-        original: "HEAD matched the previous commit", target: "HEAD matched the target",
-        other: "HEAD pointed elsewhere", unknown: "HEAD unverified",
-      }[entry.observation.observed] ?? "HEAD unverified";
-      return name + " unconfirmed. On open, " + head + ", " + indexObservation(entry.observation.index)
-        + ". Check the working tree before retrying.";
-    }
+    if (entry.observation) return name + " unconfirmed. " + observationText(entry.observation);
     if (entry.outcome === "unknown") return name + " · Not confirmed. Check the files and operation before retrying.";
     if (entry.outcome === "failed") return name + " · Previous attempt failed.";
     if (entry.outcome === "resolutionUnsupported") return "This choice can’t be applied safely. Resolve the file in a terminal.";

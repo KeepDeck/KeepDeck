@@ -6,6 +6,7 @@ export const commitHeight = 34;
 
 // The host also caps a reply at 128 rows and 512 KiB. Bound both the
 // number of replies and the payload, including variable-length parent lists.
+const maxPageUnits = 512 * 1024;
 const maxPages = 16;
 const maxUnits = 2 * 1024 * 1024;
 const maxColumns = 4096;
@@ -71,7 +72,8 @@ export function createGraphWalk(draw: boolean, position?: GraphPosition) {
   let goal = 0;
   let until = 0;
   let next: string | undefined;
-  let more = false;
+  // Rewinding can reopen a cursor even after the total was confirmed.
+  let complete = false;
   if (position) seek(Math.floor(position.top / commitHeight), true);
 
   // Continuations are single-use and forward-only. Replaying the same
@@ -127,7 +129,7 @@ export function createGraphWalk(draw: boolean, position?: GraphPosition) {
     if (end < length && (!next || !rows.length)) return "stale";
     if (end >= length) {
       length = end;
-      more = !!next;
+      complete = !next;
     }
     if (goal < (chunks[0]?.start ?? 0)) {
       rewind();
@@ -142,15 +144,20 @@ export function createGraphWalk(draw: boolean, position?: GraphPosition) {
     return snapshot(chunks.slice(), length, end, width);
   }
 
+  function advance() {
+    if (!next) return false;
+    goal = length;
+    until = length + 1;
+    return true;
+  }
+
   return {
     seek, append,
     next: () => next,
-    more: () => more,
-    advance() {
-      if (!more) return false;
-      goal = length;
-      until = length + 1;
-      return true;
+    more: () => !complete && !!next,
+    advance,
+    advanceAtTop() {
+      return chunks[0]?.start === 0 && chunks.length < maxPages && units <= maxUnits - maxPageUnits && advance();
     },
   };
 }

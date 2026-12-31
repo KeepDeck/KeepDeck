@@ -24,6 +24,10 @@ interface DiffViewProps {
   lang: string | null;
   wrap: boolean;
   mode: DiffMode;
+  /** The revision a mounting File view opens on, instead of the newer one. */
+  initialSide?: Side;
+  /** The revision displayed in File, or null when File leaves the screen. */
+  onFileSide?(side: Side | null): void;
   scrollRef: RefObject<HTMLElement | null>;
   stepRef?: Ref<StepChange>;
   changeGutter?: ChangeGutter;
@@ -42,8 +46,8 @@ export function DiffView(props: DiffViewProps) {
   return <Revision key={current.revision} {...props} sources={sources} />;
 }
 
-function Revision({ sources, changes, mode, scrollRef, stepRef, wrap, lang, changeGutter }: DiffViewProps & { sources: Sources }) {
-  const [side, setSide] = useState<Side>(sources.after.text ? "after" : "before");
+function Revision({ sources, changes, mode, initialSide, onFileSide, scrollRef, stepRef, wrap, lang, changeGutter }: DiffViewProps & { sources: Sources }) {
+  const [side, setSide] = useState<Side>(() => initialSide ?? (sources.after.text ? "after" : "before"));
   // File follows the inspected revision, including deleted lines.
   const showOriginal = mode === "file" && side === "before";
   const [opened, setOpened] = useState<ReadonlySet<number>>(new Set());
@@ -54,6 +58,12 @@ function Revision({ sources, changes, mode, scrollRef, stepRef, wrap, lang, chan
     }
     return diffRows(sources.before, sources.after, changes, mode, opened);
   }, [sources, changes, mode, opened, showOriginal]);
+  const fileSide = mode === "file" && model ? side : null;
+  useLayoutEffect(() => {
+    if (!onFileSide || !fileSide) return;
+    onFileSide(fileSide);
+    return () => onFileSide(null);
+  }, [fileSide, onFileSide]);
   if (!model) return <p role="alert">Changes do not match these files.</p>;
   return <WindowedDiff {...{ lines: model, sources, mode, scrollRef, stepRef, changes, wrap, lang, side, setSide, changeGutter }}
     expand={(start) => setOpened((last) => new Set(last).add(start))} />;

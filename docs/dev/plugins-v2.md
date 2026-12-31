@@ -1,6 +1,6 @@
 # Plugins v2
 
-Plugins v2 uses [API revision 105](../../packages/plugin-api/src/manifest/version.ts) and accepts a minimum revision of 100. The [external bridge protocol](../../src/plugins/external/rpc/protocol.ts) stays at revision 100 for both logic and views. Its historical `apiVersion` field identifies the wire format. The host can show an incompatible installation in Settings while keeping its code inactive. Existing plugin settings and session data keep their storage identities.
+Plugins v2 uses [API revision 107](../../packages/plugin-api/src/manifest/version.ts) and accepts a minimum revision of 100. The [external bridge protocol](../../src/plugins/external/rpc/protocol.ts) stays at revision 100 for both logic and views. Its historical `apiVersion` field identifies the wire format. The host can show an incompatible installation in Settings while keeping its code inactive. Existing plugin settings and session data keep their storage identities.
 
 ## The decision
 
@@ -48,6 +48,7 @@ interface VisibleView {
   interactive: boolean;
   workspace: WorkspaceSnapshot;
   selectedPaneId: string | null;
+  openTeamId?: string | null;
 }
 
 type ViewFacts = VisibleView | { place: "hidden" };
@@ -66,6 +67,8 @@ interface ViewContribution {
 ```
 
 The host calls `create` outside React render on the first visible assignment. A view can start behind a modal with `interactive: false`. The component identity is stable for the instance. Deliver the latest selection and root before the first read on resume. During display send updates only for changes to the view facts. Keep unrelated agent status updates out of the rendering path. Hidden views receive no stream of workspace snapshots. A background operation that needs updates uses the plugin's own authorized event subscriptions.
+
+From revision 107, `openTeamId` identifies the team open on the stage, even when it has no agents or selected pane. It is `null` at the team cards. Older hosts omit the field. The host still determines service access through its existing grants.
 
 The plugin can connect its component to its instance through a local store. Keep that store free of DOM nodes. Keep subscriptions to shared resources in the plugin. Rendering a hidden instance must never rebuild the tree or group Git rows in response to host activity. React's Activity boundary is optional. Its effect cleanup and reattachment can reset a tree or release a terminal view. It also permits renders with new props.
 
@@ -155,7 +158,11 @@ For a rebase, `operation.onto` is the new base and `operation.head` is the commi
 
 `repository.resolved` lists paths with matching resolution evidence in the index for this operation. This can include automatic resolutions. Keeping our version may leave no staged diff. Git can also discard resolution evidence, so the list can be incomplete. Count unresolved files using the unmerged rows in `changes`. Never infer completion from the list of resolutions.
 
-Within one scope, compare `repository.graphVersion` to detect changes to HEAD, visible refs or the shallow history boundary. Editing and staging files leave this token stable. Discard it when changing scopes.
+Within one scope, compare `repository.graphVersion` to detect changes to HEAD, visible refs, the recorded creation point or the shallow history boundary. Editing and staging files leave this token stable. Discard it when changing scopes.
+
+Revision 107 adds optional `repository.creation` for the managed branch in the worktree that recorded it. Its `oid` pins the commit used at creation. Its `branch` is the full local name of the base branch when available, otherwise null. That branch may have moved. The private records stay out of `repository.refs` and the graph's starting points.
+
+`GitReference.tagDate` gives the tagger time of an annotated tag or the committer time of a lightweight tag’s target commit in Unix seconds. It is absent for branches, unavailable dates and older hosts. Sorting tags needs only the snapshot.
 
 ### Updating the index
 
@@ -203,7 +210,7 @@ For a conflicted row in a full checkout, `conflict(scope, version, index)` retur
 
 Call `saveResolution(scope, version, index, token, text, click)` from the Save button with `data-git-resolution=""` during its native click. Saving replaces only the working file after rechecking checkout, status, stages and bytes. It neither stages the file nor continues the operation. Read again before another save. On `unknown`, inspect the working file before retrying. Keep a draft separate if the file changed. Regular UTF-8 files with both sides present are supported, up to 1 MiB per side and result. On `resolutionUnsupported` or `resolutionTooLarge`, a comparison can still be available.
 
-For a clean, attached checkout, call `planIntegration(scope, version, kind, target, reference)` with merge or rebase, a full commit ID from the graph and an optional full branch ref. The plan names both tips and lists incoming commits for a merge or fast-forward and commits to replay for a divergent rebase. The published flag reflects local remote-tracking refs. Plans over 256 commits or 512 KiB of log output, shallow history and nonlinear replays are unsupported.
+For a clean, attached checkout, call `planIntegration(scope, version, kind, target, reference)` with merge or rebase, a full commit ID from the graph and an optional full branch ref. The plan names both tips and lists incoming commits for a merge or fast-forward and commits to replay for a divergent rebase. The published flag warns that a replay may rewrite published history. It checks current remote-tracking refs and remembers commits displaced by KeepDeck Fetch in this repository, even when reflogs are disabled. A successful KeepDeck branch push protects the published history without advancing any tracking ref. If the reply is lost, KeepDeck treats commits reachable from the proposed tip as potentially published. A rejected push adds no evidence. External Git operations can remove evidence before KeepDeck sees it. If the bounded record fills, treat a replay with incomplete evidence as potentially published. Plans over 256 commits or 512 KiB of log output, shallow history and nonlinear replays are unsupported.
 
 For a cherry-pick or revert of a merge, choose a parent explicitly. Pass its full commit ID as the seventh argument to `planIntegration`. Show the selected base before confirmation and request a new plan if it changes. KeepDeck checks the changed paths against ignored local files for that parent. Automatic directory rename detection is disabled for these single-commit operations.
 
@@ -219,7 +226,17 @@ For a local branch use `planBranch(scope, version, action, target, reference)`. 
 
 Call `remotes(scope)` to read configured remotes, including ones with no tracking refs. A null URL means the configuration cannot be shown safely. A null push URL inherits the fetch URL for supported configurations. `planRemote(scope, version, action)` previews local configuration changes and lists branches and tracking refs identified from explicit settings. A branch without an explicit remote can still push to the changed URL by default. Changing the fetch URL clears old tracking information before the new destination is published. Removing a remote never deletes branches on the server. These operations make no network requests.
 
-For a branch push, tag publication or remote deletion, call `planContact(scope, version, name, "push", access, purpose)`. Show the push address and access method before `inspectContact(scope, token, click)`. Show the full reference and the old and requested object IDs before confirming the new token with `startPlan(scope, token, click)`. A lease requires the expected old object ID or absence for creation. Inspection rejects visible symbolic links involving the destination, ambiguous full names and conflicting case or Unicode spellings in any path component.
+For routine Fetch, Pull and Push, call `syncOptions(scope, snapshot.version, preferences)`. It reads local configuration without contacting a server. A new request replaces the previous offers, independently of manual previews. Each offer binds an opaque ID to a specific action, address, access method and destination. Use the single primary option for a shortcut. If none is primary, ask the person to choose. Show the sources and access methods before using the separate `fetchAll` ID. Store only preferences scoped to the checkout. An access choice belongs to the exact remote, address and direction. Keep IDs and credentials out of storage.
+
+Put the ID on the button as `data-git-sync` and the operation as `data-git-sync-kind` (`fetch`, `pull`, `push` or `fetchAll`). Set `data-git-sync-access` for one destination and omit it for `fetchAll`. Pass the original click directly to `startSync(scope, snapshot.version, intentId, click)` during dispatch. A single click consumes the offer set. Use `cancelSync(scope, intentId)` to request cancellation and wait for the original result. Report successful downloads in `fetched`, the number of updated tracking refs in `updated`, and any subsequent `failure` separately. Check an unknown push outcome before any retry.
+
+Each Fetch all or Pull write has its own recovery ID. Match its optional `sync.id` to the `receiptId` returned by `startSync` for the whole command. A completed fetch confirms the command only for the last source of Fetch all. For Pull, check the integration result. If the remaining steps made no writes and the live reply was lost, completion is unconfirmed. Older and single-write records use the recovery ID directly. Never replay a command to recover its result.
+
+Pull binds the selected strategy and the current branch’s upstream to the offer. Changing the preferred Fetch remote leaves that upstream alone. A successful download with `updated: 0` can still advance the working branch. An `empty` result means the branch needed no integration. A `partial` result with `failure: "pullDiverged"` means the download succeeded and fast-forward only stopped before integrating. A partial result with `failure: "pullPublished"` means the automatic rebase stopped to protect potentially published history. Explain the result and let the user choose a different strategy with a fresh gesture. Never retry as a merge, rebase or force push automatically.
+
+The quick Push action checks the destination and sends only a normal branch update. If the histories have diverged, it stops with `pushDiverged` before sending anything. Offer the reviewed flow below. `pushRejected` means an approved update was attempted and not accepted. A successful push leaves local tracking refs unchanged. Refresh them with a separate Fetch. Keep force with lease in the reviewed flow below.
+
+For a reviewed branch push, tag publication or remote deletion, call `planContact(scope, version, name, "push", access, purpose)`. Show the push address and access method before `inspectContact(scope, token, click)`. Show the full reference and the old and requested object IDs before confirming the new token with `startPlan(scope, token, click)`. A lease requires the expected old object ID or absence for creation. Inspection rejects visible symbolic links involving the destination, ambiguous full names and conflicting case or Unicode spellings in any path component.
 
 Use these operations only with servers that preserve exact names and keep branch and tag references direct. A server can omit symbolic links, advertise different names for reads and writes, or change a reference’s type between inspection and push. A dangling symbolic link can look like an absent name. A lease cannot distinguish a direct reference from a symbolic link to the same object. Writing through a hidden link can change or delete another branch or tag.
 
@@ -247,11 +264,27 @@ Pass the returned `next` once as the third argument to continue. Only `next === 
 
 On `stale`, discard the obsolete response. If the view still needs that history, refresh the snapshot and restart from the current version. A failed history read with `unavailable` also permits a fresh walk. Both leave the working tree and subscription usable. On `changed` or `revoked`, rediscover the selection. Folder selections cannot read checkout history.
 
+### Counting branch divergence
+
+Call `branchSummary(scope, repository.graphVersion, target)` with the current HEAD commit ID in `target.head`. For `target.base`, pass `{ kind: "ref", name, oid }` with the exact local or remote-tracking branch name and ID from the same snapshot. To use a pinned commit such as `repository.creation.oid`, pass `{ kind: "commit", oid }` with the full lowercase ID. The plugin chooses the base. The host computes the summary from local objects only.
+
+The result echoes the scope, graph version and target. `headOnly` counts commits in `base..head` and `baseOnly` counts commits in `head..base`, including merges. Only `mergeBase.kind === "unique"` supplies a common ancestor ID. Preserve the distinction between `none` and `multiple`. When `shallow` is true, counts and common ancestors describe only the available history.
+
+A new summary supersedes the previous summary without consuming a history, search or comparison cursor. Drop late results when the graph version changes or the view releases its scope.
+
 ### Searching history
 
-Call `search(scope, repository.graphVersion, query, next?)` to search the same tips independently of the visible pages. Choose `{ kind: "message", text }` for a literal match in the commit message, `{ kind: "author", text }` for author name or email, or `{ kind: "sha", text }` for a hexadecimal ID prefix. Use `{ kind: "path", path }` with a literal checkout-relative `GitName` for path history. This follows the path across merges without following renames. Results retain original parents, which may be absent from the matches.
+Call `search(scope, repository.graphVersion, query, next?)` to search the same tips independently of the visible pages. Use `{ kind: "text", text }` for a case-insensitive literal match in the recorded author name, email or full commit message, including text beyond the displayed fields. A query of four or more hexadecimal digits also matches a commit ID prefix up to the repository’s full ID length. Each matching commit appears once in topological order. Supply 1–4096 UTF-8 bytes without CR, LF or NUL.
+
+The narrower queries remain available. Choose `{ kind: "message", text }` for the commit message, `{ kind: "author", text }` for author name or email, or `{ kind: "sha", text }` for a hexadecimal ID prefix. Use `{ kind: "path", path }` with a literal checkout-relative `GitName` for path history. This follows the path across merges without following renames. Results retain original parents, which may be absent from the matches.
 
 Use `{ kind: "tip", oid }` to open a branch or tag outside the loaded pages. Use `GitReference.commit` for the graph badge and navigation, including nested tags. It is null for a tag without a known local commit. Keep `GitReference.oid` for the direct object ID, such as when copying the ID of an annotated tag. Only the current HEAD and commit targets from this snapshot are valid starting points. Tags on trees or blobs stay visible in the sidebar without a graph destination. A SHA search still matches commit IDs only.
+
+Use `{ kind: "tagRange", to, from }` to list commits reachable from `to` after excluding those reachable from the starting tag. Each tag needs the exact `refs/tags/` name and direct `oid` from the snapshot. Set `from` to `{ kind: "tag", tag }` for an explicit start or `{ kind: "start" }` to include all history reachable from `to`.
+
+With `{ kind: "auto" }`, the host follows all parents and picks the tagged ancestor with the fewest edges from the target commit. Ties use the full tag name in byte order. Other names for the target commit are skipped. The first page carries the confirmed `tagRange` even for an empty result. Its `from` is null when the walk includes all reachable history. Repeat the original query for the next page. If either endpoint moves, refresh the snapshot and restart.
+
+To open the commits counted by `headOnly`, call `search` with `{ kind: "branchRange", target, filter: null }` using the same target as [the branch summary](#counting-branch-divergence). A nonempty `filter` applies the text search rules within `base..head`. Opening this range replaces the current search and leaves unfiltered history available.
 
 Repeat the query with its single-use continuation. A new search or `{ kind: "clear" }` without a continuation cancels the last search. Clearing returns an empty page. The same 60-second inactivity limit and graph version rules apply to both walks.
 

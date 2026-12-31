@@ -69,4 +69,5 @@ pub enum Failure {
     InvalidName,
     Occupied,
     Exists,
+    ExternalFilter,
 }

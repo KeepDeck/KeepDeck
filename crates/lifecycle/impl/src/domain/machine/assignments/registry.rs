@@ -1,6 +1,7 @@
 //! A deck is recoverable from a backup. Restoring it cannot recreate an
 //! assignment that has since been retired. The second document holds only
-//! the current seats, never a history of agents or conversations.
+//! the current seats and those of a deck that could not be shown, never a
+//! history of agents or conversations.
 use super::valid;
 use crate::domain::command::Cmd;
 use crate::domain::ids::{OpId, PaneId, TeamId, WorkspaceId};
@@ -26,6 +27,16 @@ struct Owner {
     pane: PaneId,
     workspace: WorkspaceId,
     team: TeamId,
+    /// The page started empty in place of the deck with this seat, and no
+    /// deck since has named it. Its absence there is not a removal.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unseen: bool,
+}
+
+impl Owner {
+    fn same_seat(&self, other: &Self) -> bool {
+        self.pane == other.pane && self.workspace == other.workspace && self.team == other.team
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -58,6 +69,7 @@ impl Roster {
                     pane: row.pane,
                     workspace: row.workspace.clone(),
                     team: row.team.clone(),
+                    unseen: false,
                 };
                 if owners.insert(uuid.to_owned(), owner).is_some() {
                     duplicates.insert(uuid);
@@ -70,32 +82,44 @@ impl Roster {
         Self(owners)
     }
 
-    /// A deck saved without access to the authority can only narrow it.
-    pub(crate) fn restricted(mut self, allowed: &Self) -> Self {
-        self.0.retain(|id, owner| allowed.0.get(id) == Some(owner));
+    fn holds(&self, uuid: &str, seat: &Owner) -> bool {
+        self.0.get(uuid).is_some_and(|owner| owner.same_seat(seat))
+    }
+
+    /// The page started empty in place of a deck it could not show.
+    pub(crate) fn unseen(mut self) -> Self {
+        for owner in self.0.values_mut() {
+            owner.unseen = true;
+        }
         self
     }
 
-    /// With no readable authority, a complete boot and every saved
-    /// revision must agree. An automatic empty save after a failed deck
-    /// load conveys no information about existing assignments.
-    pub(crate) fn retained(
+    /// What stays granted once a deck of these rows is the current one:
+    /// those of its `seats` that were `granted`, and the unseen ones it says
+    /// nothing about. Any other absent seat is removed.
+    fn after(
+        &self,
         rows: &[SavedSeat],
-        boot: Option<&(DeckFacts, StartFacts)>,
-        loaded: bool,
-        previous: Option<&Self>,
-    ) -> Option<Self> {
-        if !loaded && rows.is_empty() {
-            return None;
+        mut seats: Self,
+        granted: impl Fn(&str, &Owner) -> bool,
+    ) -> Self {
+        seats.0.retain(|id, owner| granted(id, owner));
+        if self.0.values().any(|owner| owner.unseen) {
+            let claims = Claims::of(rows);
+            let unseen = self.0.iter().filter(|(id, owner)| owner.unseen && !claims.cover(id, owner));
+            seats.0.extend(unseen.map(|(id, owner)| (id.clone(), owner.clone())));
         }
-        let mut allowed = Self::unique(rows);
-        if let Some((deck, facts)) = boot {
-            allowed = Self::restore(Some(allowed), deck, Some(facts), Load::Loaded, true);
-        }
-        if let Some(prior) = previous {
-            allowed = allowed.restricted(prior);
-        }
-        Some(allowed)
+        seats
+    }
+
+    fn after_save(&self, rows: &[SavedSeat], offered: &Self) -> Self {
+        self.after(rows, Self::unique(rows), |id, owner| {
+            self.holds(id, owner) || offered.holds(id, owner)
+        })
+    }
+
+    pub(crate) fn panes(&self) -> impl Iterator<Item = PaneId> + '_ {
+        self.0.values().map(|owner| owner.pane)
     }
 
     /// The machine started with no grants because the boot write failed.
@@ -105,12 +129,11 @@ impl Roster {
         rows: &[SavedSeat],
         change: Option<MembershipWrite>,
     ) -> MembershipWrite {
-        let mut write = change.unwrap_or_else(|| MembershipWrite {
-            roster: Self::default(),
-            consumed: BTreeSet::new(),
-        });
-        write.roster.0.extend(Self::unique(rows).restricted(self).0);
-        write
+        let change = change.unwrap_or_default();
+        MembershipWrite {
+            roster: self.after_save(rows, &change.roster),
+            consumed: change.consumed,
+        }
     }
 
     /// Only the first complete, pre-registry document is imported. A full
@@ -123,22 +146,32 @@ impl Roster {
         document: bool,
     ) -> Self {
         let Some(facts) = facts.filter(|_| document && load == Load::Loaded) else {
-            return previous.unwrap_or_default();
+            let known = previous.unwrap_or_default();
+            return if starts_empty(load, document) { known.unseen() } else { known };
         };
+        let Some(known) = previous else {
+            return Self::booted(&Self::default(), deck, facts).1;
+        };
+        let (rows, seats) = Self::booted(&known, deck, facts);
+        known.after(&rows, seats, |id, owner| known.holds(id, owner))
+    }
+
+    /// The rows of a complete boot deck, and the seats they name clearly.
+    fn booted(known: &Self, deck: &DeckFacts, facts: &StartFacts) -> (Vec<SavedSeat>, Self) {
         // Partial start facts cannot evict archived members. Fill only a
         // missing fact, never a present one that explicitly cleared its id.
         // Include those claims in the same duplicate check as live members.
-        let prior = previous
+        let prior = known
+            .0
             .iter()
-            .flat_map(|roster| &roster.0)
-            .map(|(id, owner)| (owner.pane, id))
+            .map(|(id, owner)| ((&owner.workspace, owner.pane), id))
             .collect::<BTreeMap<_, _>>();
         let mut rows = Vec::new();
         for workspace in &deck.workspaces {
             for pane in &workspace.panes {
                 let uuid = match facts.panes.get(&pane.id) {
                     Some(row) => row.assignment_uuid.clone(),
-                    None => prior.get(&pane.id).copied().cloned(),
+                    None => prior.get(&(&workspace.id, pane.id)).copied().cloned(),
                 };
                 rows.push(SavedSeat {
                     pane: pane.id,
@@ -148,17 +181,163 @@ impl Roster {
                 });
             }
         }
-        let mut current = Self::unique(&rows);
-        current.0.retain(|uuid, owner| {
+        let mut seats = Self::unique(&rows);
+        seats.0.retain(|_, owner| {
             facts
                 .panes
                 .get(&owner.pane)
                 .is_none_or(|row| row.team == owner.team && row.workspace == owner.workspace)
-                && previous
-                    .as_ref()
-                    .is_none_or(|known| known.0.get(uuid) == Some(owner))
         });
-        current
+        (rows, seats)
+    }
+}
+
+/// The page has no deck to show: it was set aside, now or by a launch that
+/// saved nothing after it. An empty page then says nothing about old seats.
+pub(crate) fn starts_empty(load: Load, document: bool) -> bool {
+    load == Load::Quarantined || (load == Load::Loaded && !document)
+}
+
+/// The places and ids that decks have given to seats. A pane never leaves
+/// its workspace, and a page that cannot know which numbers are taken gives
+/// them again in another one. Only both together name a place.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+struct Claims {
+    places: BTreeSet<(WorkspaceId, PaneId)>,
+    uuids: BTreeSet<String>,
+}
+
+impl Claims {
+    fn of(rows: &[SavedSeat]) -> Self {
+        Self {
+            places: rows.iter().map(|row| (row.workspace.clone(), row.pane)).collect(),
+            uuids: rows.iter().filter_map(|row| row.uuid.clone()).collect(),
+        }
+    }
+
+    fn cover(&self, uuid: &str, owner: &Owner) -> bool {
+        self.uuids.contains(uuid) || self.places.contains(&(owner.workspace.clone(), owner.pane))
+    }
+}
+
+/// What the launches without a readable registry leave of it once it can be
+/// read again. It takes the steps the registry would have taken, and grants
+/// nothing itself. A step treats an unseen seat differently, and only the
+/// registry knows which seats are, so both outcomes are kept.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Limit {
+    seen: Outcome,
+    unseen: Outcome,
+    /// Everything these decks named. Such a seat is granted only if kept.
+    named: Claims,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Outcome {
+    kept: Roster,
+    /// What became of the seats no deck has named.
+    others: Others,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Others {
+    Seen,
+    Unseen,
+    Removed,
+}
+
+/// The earlier form was a bare roster of all that stays granted.
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(crate) enum StoredLimit {
+    Current(Limit),
+    Bare(Roster),
+}
+
+impl From<StoredLimit> for Limit {
+    fn from(stored: StoredLimit) -> Self {
+        match stored {
+            StoredLimit::Current(limit) => limit,
+            StoredLimit::Bare(kept) => {
+                let only = Outcome { kept, others: Others::Removed };
+                Self { seen: only.clone(), unseen: only, named: Claims::default() }
+            }
+        }
+    }
+}
+
+impl Default for Limit {
+    fn default() -> Self {
+        let all = |others| Outcome { kept: Roster::default(), others };
+        Self { seen: all(Others::Seen), unseen: all(Others::Unseen), named: Claims::default() }
+    }
+}
+
+impl Outcome {
+    fn start_empty(&mut self) {
+        self.kept = std::mem::take(&mut self.kept).unseen();
+        if self.others == Others::Seen {
+            self.others = Others::Unseen;
+        }
+    }
+
+    fn follow(&mut self, rows: &[SavedSeat], seats: Roster, named: &Claims) {
+        self.kept = self.kept.after(rows, seats, |id, owner| {
+            self.kept.holds(id, owner) || (self.others != Others::Removed && !named.cover(id, owner))
+        });
+        if self.others == Others::Seen {
+            self.others = Others::Removed;
+        }
+    }
+}
+
+impl Limit {
+    pub(crate) fn narrow(&self, known: Roster) -> Roster {
+        let mut left = Roster::default();
+        for (id, mut owner) in known.0 {
+            let outcome = if owner.unseen { &self.unseen } else { &self.seen };
+            owner.unseen = match outcome.kept.0.get(&id) {
+                Some(kept) if kept.same_seat(&owner) => kept.unseen,
+                _ if self.named.cover(&id, &owner) => continue,
+                _ => match outcome.others {
+                    Others::Seen => false,
+                    Others::Unseen => true,
+                    Others::Removed => continue,
+                },
+            };
+            left.0.insert(id, owner);
+        }
+        left
+    }
+
+    /// The first save of a launch also tells how the launch began: empty, or
+    /// with a complete deck.
+    pub(crate) fn after_save(
+        mut self,
+        rows: &[SavedSeat],
+        empty: bool,
+        boot: Option<&(DeckFacts, StartFacts)>,
+    ) -> Self {
+        if empty {
+            self.seen.start_empty();
+            self.unseen.start_empty();
+        }
+        let saved = Roster::unique(rows);
+        if let Some((deck, facts)) = boot {
+            let (rows, seats) = Roster::booted(&saved, deck, facts);
+            self.follow(&rows, seats);
+        }
+        self.follow(rows, saved);
+        self
+    }
+
+    fn follow(&mut self, rows: &[SavedSeat], seats: Roster) {
+        self.seen.follow(rows, seats.clone(), &self.named);
+        self.unseen.follow(rows, seats, &self.named);
+        let claims = Claims::of(rows);
+        self.named.places.extend(claims.places);
+        self.named.uuids.extend(claims.uuids);
     }
 }
 
@@ -170,7 +349,7 @@ pub(crate) struct Registration {
     issued: BTreeMap<OpId, BTreeSet<String>>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct MembershipWrite {
     pub roster: Roster,
     pub(crate) consumed: BTreeSet<String>,
@@ -217,6 +396,7 @@ impl State {
                             pane,
                             workspace: workspace.clone(),
                             team: team.clone(),
+                            unseen: false,
                         },
                     );
                 }
@@ -278,20 +458,8 @@ impl State {
     pub fn prepare_memberships(&self, rows: &[SavedSeat]) -> Option<MembershipWrite> {
         let current = self.roster()?;
         let offered = self.offers();
-        let mut roster = Roster::unique(rows);
-        roster.0.retain(|id, owner| {
-            current.0.get(id) == Some(owner) || offered.0.get(id) == Some(owner)
-        });
+        let roster = current.after_save(rows, &offered);
         let seen: BTreeSet<&String> = rows.iter().filter_map(|row| row.uuid.as_ref()).collect();
-        if !self.boot.cleans() {
-            // Automatic save of an empty page after quarantine.
-            let panes = rows.iter().map(|row| row.pane).collect::<BTreeSet<_>>();
-            for (id, owner) in &current.0 {
-                if !seen.contains(id) && !panes.contains(&owner.pane) {
-                    roster.0.insert(id.clone(), owner.clone());
-                }
-            }
-        }
         // Seeing even an ambiguous candidate consumes it. A late reply does
         // not reinstate either member of a pair after one is removed.
         let consumed = offered

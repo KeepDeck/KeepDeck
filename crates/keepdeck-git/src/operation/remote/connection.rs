@@ -1,6 +1,8 @@
 //! A contact is a local preview. Inspection, fetch and push use the approved
 //! endpoint only from an isolated bare repository.
 pub mod fetch;
+mod available;
+pub use available::Available;
 pub(crate) mod objects;
 pub mod push;
 use super::{config, root_with_cancel, Settings};
@@ -41,6 +43,47 @@ pub enum Error {
     Timeout,
     Unavailable,
     Failed,
+}
+
+/// Enumerate the union of the given histories minus the excluded histories.
+/// Return no partial set if there are more than `limit` commits.
+pub fn commit_ids<'a>(
+    checkout: &Checkout,
+    tips: impl Iterator<Item = &'a str>,
+    exclude: impl Iterator<Item = &'a str>,
+    limit: usize,
+    deadline: std::time::Instant,
+) -> Result<Option<Vec<String>>, Error> {
+    use std::fmt::Write;
+    use Error::*;
+
+    let mut tips = tips.peekable();
+    let width = tips.peek().ok_or(Unsupported)?.len();
+    let mut input = String::new();
+    for (prefix, oid) in tips.map(|id| ("", id)).chain(exclude.map(|id| ("^", id))) {
+        operation::oid(oid.as_bytes(), width).ok_or(Unsupported)?;
+        writeln!(input, "{prefix}{oid}").map_err(|_| Unavailable)?;
+        if input.len() > 1024 * 1024 {
+            return Err(Limit);
+        }
+    }
+    let count = limit.checked_add(1).ok_or(Limit)?;
+    let (git, _) = crate::guard::command(
+        checkout.selected(),
+        &["rev-list", &format!("--max-count={count}"), "--stdin"],
+    );
+    let data = trusted::run_until(
+        git,
+        objects::input(input.as_bytes())?,
+        count.checked_mul(width + 1).ok_or(Limit)?,
+        &AtomicBool::new(false),
+        deadline,
+    )?;
+    let ids = data
+        .split_inclusive(|&byte| byte == b'\n')
+        .map(|line| operation::oid(line.strip_suffix(b"\n").ok_or(Failed)?, width).ok_or(Failed))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((ids.len() <= limit).then_some(ids))
 }
 
 impl From<trusted::Error> for Error {
@@ -161,6 +204,28 @@ impl Contact {
         access: Access,
         cancelled: &AtomicBool,
     ) -> Result<Self, Error> {
+        let width = Self::width(checkout, cancelled)?;
+        let contact = Self::bound(name, address, direction, access, width)?;
+        root_with_cancel(checkout, Some(cancelled))?;
+        Ok(contact)
+    }
+
+    fn width(checkout: &Checkout, cancelled: &AtomicBool) -> Result<usize, Error> {
+        let (table, width) = operation::storage_with_cancel(checkout.selected(), Some(cancelled))
+            .map_err(|_| Error::Unavailable)?;
+        if table {
+            return Err(Error::Unsupported);
+        }
+        Ok(width)
+    }
+
+    fn bound(
+        name: String,
+        address: String,
+        direction: Direction,
+        access: Access,
+        width: usize,
+    ) -> Result<Self, Error> {
         if !config::valid_url(&address) {
             return Err(Error::Unsupported);
         }
@@ -178,12 +243,6 @@ impl Contact {
             }
             _ => return Err(Error::Unsupported),
         };
-        let (table, width) = operation::storage_with_cancel(checkout.selected(), Some(cancelled))
-            .map_err(|_| Error::Unavailable)?;
-        if table {
-            return Err(Error::Unsupported);
-        }
-        root_with_cancel(checkout, Some(cancelled))?;
         Ok(Self {
             name,
             address,

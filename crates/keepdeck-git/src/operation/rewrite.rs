@@ -389,7 +389,10 @@ impl Replay<'_> {
         // through the branch CAS even on Git without symref-update. A crash
         // between publications leaves a detached tip for manual inspection.
         let private = open_dir(&self.checkout.layout().private).map_err(|_| Changed)?;
-        let mut lock = index::FileLock::head(&private).map_err(|_| Busy)?;
+        let mut lock = index::FileLock::head(&private).map_err(|error| match error {
+            index::Error::Busy => Busy,
+            _ => Unavailable,
+        })?;
         if control::object(&private, "HEAD", target.len())? != target {
             return Err(Changed);
         }

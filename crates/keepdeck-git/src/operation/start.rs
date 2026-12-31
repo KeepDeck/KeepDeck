@@ -126,7 +126,7 @@ pub fn run(
     checkout: &Checkout,
     version: &str,
     kind: Kind,
-    target: &str,
+    previously_published: bool,
     reference: Option<&str>,
     expected: &Plan,
 ) -> Result<Outcome, Error> {
@@ -134,7 +134,8 @@ pub fn run(
     // version would remain identical after a concurrent index replacement.
     let private = open_dir(&checkout.layout().private).map_err(|_| Changed)?;
     let before = status::index_stamp(&private).map_err(|_| Error::Unavailable)?;
-    let plan = plan::preview(checkout, version, kind, target, reference)?;
+    let mut plan = plan::preview(checkout, version, kind, &expected.target, reference)?;
+    plan.published |= previously_published;
     if &plan != expected {
         return Err(Changed);
     }

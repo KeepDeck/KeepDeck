@@ -1,4 +1,4 @@
-import type { GitBranchAction, GitRemoteAction, GitIntegrationKind, GitConflictAction, GitConflictOutcome,
+import type { GitBranchAction, GitRemoteAction, GitIntegrationKind, GitConflictAction, GitConflictOutcome, GitSyncResult,
   GitStashKind, GitFailure, GitIndexAction, GitIndexRecovery, GitIndexResult, GitIndexSelection, GitWorktreeAction } from "@keepdeck/plugin-api";
 import { headUnavailable } from "./names";
 
@@ -58,11 +58,14 @@ export const remoteRefusals = {
   remoteUrl: "Use a supported HTTPS or SSH address without credentials or URL parameters.",
   remoteExists: "That remote name or tracking namespace is already in use.",
   remoteAlreadyCurrent: "The server already has this exact version.",
+  pullDiverged: "Branches have diverged. Choose Merge or Rebase under the Pull arrow, then click Pull. Review pull is optional.",
+  pullPublished: "Rebasing could rewrite published commits. Choose Review pull to inspect the history or Merge to keep commit IDs.",
   pushNeedsFetch: "Fetch the remote branch before comparing it with your commits.",
   remoteMissing: "The server didn’t advertise this reference. Nothing was deleted.",
   remoteMismatch: "The remote reference points to a different object. No changes were sent.",
   pushHooks: "A pre-push hook requires Git in a terminal.",
   pushSigning: "This push requires signing. Use Git in a terminal.",
+  pushDiverged: "The remote branch has commits missing from your local branch. Nothing was sent. Choose Review outgoing commits under the Push arrow.",
   pushRejected: "The remote rejected the update. Check the destination and permissions.",
   remotePruneHead: "Pruning would remove the target of the remote’s default branch. Fetch without pruning or update its HEAD first.",
   remoteUnsupported: "This remote configuration can’t be changed safely here.",
@@ -88,12 +91,13 @@ const branchRefusals = {
 };
 
 export const branchLabels = {
-  create: "Create branch", restore: "Save as new branch", rename: "Rename branch", switch: "Switch branch",
+  create: "Create branch", restore: "Save as new branch", rename: "Rename branch", switch: "Check out branch",
   delete: "Delete branch", detach: "Detach HEAD",
 } satisfies Record<GitBranchAction["kind"], string>;
 
 const resolutionRefusals = {
   operationDirty: "Local edits could be overwritten. Inspect the working tree before proceeding.",
+  externalFilter: "An external Git filter is blocking this operation. KeepDeck won’t run filters such as Git LFS to check or update files. If you trust this repository, use Git in a terminal, then refresh Git.",
   operationUnsupported: "This operation needs manual attention. Check Git settings and finish in a terminal.",
   operationUnresolved: "Resolve all conflicts before continuing.",
   resolutionUnsupported: "This conflict can’t be edited here.",
@@ -147,7 +151,7 @@ export const stashLabels = {
 } satisfies Record<GitStashKind, string>;
 
 export type Operation = "clearRewrite" | "discard" | "restoreDiscard" | "reset" | "restoreReset" | "initSubmodule" | "updateSubmodule" | GitStashKind | "createTag" | "deleteTag" | "publishBranch" | "forceBranch" | "publishTag" | "deleteRemoteTag" | "deleteRemoteBranch" | "fetch" | GitConflictAction["kind"] | GitIntegrationKind | GitBranchAction["kind"]
-  | "initRepository" | "cloneRepository" | ReturnType<typeof remoteOperation | typeof worktreeOperation>;
+  | "pull" | "initRepository" | "cloneRepository" | ReturnType<typeof remoteOperation | typeof worktreeOperation>;
 
 interface OperationEntry {
   id: number;
@@ -157,6 +161,7 @@ interface OperationEntry {
   previousHead?: string;
   stashOid?: string;
   fetchRemote?: string;
+  sync?: GitSyncResult;
   submodule?: { path?: string; oid: string };
   observation?: Pick<Extract<GitIndexRecovery, { kind: "integration" }>, "observed" | "index">;
   outcome: GitConflictOutcome | GitFailure | "failed";
@@ -175,6 +180,11 @@ export type Entry = IndexEntry | OperationEntry | {
   receiptId?: string;
 };
 
+function commandId(receipt?: GitIndexRecovery) {
+  if (!receipt || receipt.kind === "unavailable") return undefined;
+  return receipt.kind === "fetch" || receipt.kind === "integration" ? receipt.sync?.id ?? receipt.id : receipt.id;
+}
+
 // One budget across every checkout visited by the view. Never retain a
 // snapshot, command line, error text or list of paths in a receipt.
 export function createActivity() {
@@ -187,11 +197,13 @@ export function createActivity() {
       // name for this session regardless of which reply arrives first.
       const fetchRemote = entry.action === "operation" && found.entry.action === "operation"
         ? entry.fetchRemote ?? found.entry.fetchRemote : undefined;
-      // Only a matching journal stop can give Continue or Skip its
-      // original HEAD. The live result has no such field.
+      // A matching journal entry can also supply the original HEAD and
+      // observations that a live Pull, Continue or Skip does not carry.
       const previousHead = entry.action === "operation" && found.entry.action === "operation" &&
-        entry.command === found.entry.command && (entry.command === "continue" || entry.command === "skip")
+        entry.command === found.entry.command && (entry.command === "continue" || entry.command === "skip" || entry.command === "pull")
         ? entry.previousHead ?? found.entry.previousHead : undefined;
+      const observation = entry.action === "operation" && found.entry.action === "operation" && entry.command === "pull"
+        ? entry.observation ?? found.entry.observation : undefined;
       // A late reply and discovery can describe the same publication.
       // Keep a specific live error and never downgrade a known outcome.
       if (entry.recovered) {
@@ -201,11 +213,15 @@ export function createActivity() {
         recent.splice(recent.indexOf(found), 1);
         recent.unshift(found);
       }
-      if (entry.recovered ? found.entry.outcome === "unknown" : entry.outcome !== "unknown") {
+      const intermediate = found.entry.recovered && found.entry.outcome === "partial";
+      if (entry.recovered ? found.entry.outcome === "unknown" || intermediate : entry.outcome !== "unknown") {
         found.entry = { ...entry, id: found.entry.id };
       }
       if (previousHead && found.entry.action === "operation") {
         found.entry = { ...found.entry, previousHead };
+      }
+      if (observation && found.entry.action === "operation" && found.entry.outcome === "partial") {
+        found.entry = { ...found.entry, observation };
       }
       if (fetchRemote && found.entry.action === "operation" && found.entry.command === "fetch") {
         found.entry = { ...found.entry, fetchRemote };
@@ -216,16 +232,19 @@ export function createActivity() {
     if (recent.length > 50) recent.pop();
   }
   return {
-    // Init and Clone start without a checkout. Claim their folder-only
-    // results once, when the first root is discovered after installation.
-    bindSetup(folder: string, checkout: string) {
-      for (const item of recent) {
+    // The first checkout observation consumes the folder-only result.
+    bindSetup(folder: string, checkout: string | null) {
+      for (let index = recent.length - 1; index >= 0; index--) {
+        const item = recent[index];
         if (item.target === folder && item.entry.action === "operation" &&
-            (item.entry.command === "initRepository" || item.entry.command === "cloneRepository")) item.target = checkout;
+            (item.entry.command === "initRepository" || item.entry.command === "cloneRepository")) {
+          if (checkout) item.target = checkout;
+          else recent.splice(index, 1);
+        }
       }
     },
     operation(target: string, command: Operation, outcome: OperationEntry["outcome"], receiptId?: string,
-      details: Pick<OperationEntry, "previousHead" | "stashOid" | "submodule" | "fetchRemote"> = {}) {
+      details: Pick<OperationEntry, "previousHead" | "stashOid" | "submodule" | "fetchRemote" | "sync"> = {}) {
       record(target, { id: ++serial, at: Date.now(), action: "operation", command, outcome, receiptId, ...details });
     },
     commit(target: string, outcome: "applied" | "unknown" | GitFailure, oid?: string, receiptId?: string) {
@@ -236,11 +255,12 @@ export function createActivity() {
     },
     restore(target: string, recovery?: GitIndexRecovery) {
       if (!recovery || recovery.kind === "unavailable") return;
-      const { id, at, status } = recovery;
+      const { at, status } = recovery;
       const outcome = status === "applied" || status === "failed" ? status : "unknown";
-      const receipt = { id: ++serial, receiptId: id, at, recovered: status };
+      const receipt = { id: ++serial, receiptId: commandId(recovery), at, recovered: status };
       if (recovery.kind === "integration" || recovery.kind === "branch") {
-        record(target, { ...receipt, action: "operation", command: recovery.operation, previousHead: recovery.head ?? undefined,
+        const command = recovery.kind === "integration" && recovery.sync?.kind === "pull" ? "pull" : recovery.operation;
+        record(target, { ...receipt, action: "operation", command, previousHead: recovery.head ?? undefined,
           observation: recovery.kind === "integration" && outcome === "unknown"
             ? { observed: recovery.observed, index: recovery.index } : undefined,
           outcome: recovery.kind === "integration" && recovery.empty ? "empty"
@@ -258,8 +278,10 @@ export function createActivity() {
         record(target, { ...receipt, action: "operation", command: recovery.deleting ? "deleteTag" : "createTag",
           outcome: outcome === "applied" ? "completed" : outcome });
       } else if (recovery.kind === "fetch") {
-        record(target, { ...receipt, action: "operation", command: "fetch",
-          outcome: outcome === "applied" ? "completed" : outcome });
+        const { sync } = recovery;
+        const incomplete = sync && (sync.kind === "pull" || !sync.last);
+        record(target, { ...receipt, action: "operation", command: sync?.kind === "pull" ? "pull" : "fetch",
+          outcome: outcome === "applied" ? incomplete ? "partial" : "completed" : outcome });
       } else if (recovery.kind === "remote") {
         record(target, { ...receipt, action: "operation", command: remoteOperation(recovery.operation),
           outcome: outcome === "applied" ? "completed" : outcome });
@@ -276,8 +298,8 @@ export function createActivity() {
     forTarget(target: string, recovery?: GitIndexRecovery, earlier?: GitIndexRecovery) {
       // Retain the binding in the bounded history so a late reply cannot
       // recreate a recovered entry under another checkout at the same path.
-      const verified = recovery?.kind === "unavailable" ? undefined : recovery?.id;
-      const prior = earlier?.kind === "unavailable" ? undefined : earlier?.id;
+      const verified = commandId(recovery);
+      const prior = commandId(earlier);
       return recent.filter(item => item.target === target &&
         (!item.bound || item.entry.receiptId === verified || item.entry.receiptId === prior))
         .map(item => item.entry);

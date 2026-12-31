@@ -3,6 +3,7 @@ import type {
   GitGraphPage, GitGraphRow, GitHead, GitOperations, GitResult, GitSnapshot, VisibleView,
 } from "@keepdeck/plugin-api";
 import { createHistory, type FirstPages, type History } from "./history";
+import { commitHeight } from "./graphWalk";
 import { createSession, targetOf } from "./session";
 
 const panel: VisibleView = {
@@ -25,10 +26,14 @@ const snapshot = (scope: string, graphVersion = "g1", version = "w1"): GitSnapsh
 const page = (oids: string[], next: string | null = null, scope = "root", version = "g1") =>
   ok({ scope, version, rows: oids.map(row), next });
 
-function fixture(pages: FirstPages = new Map()) {
+function fixture(pages: FirstPages = new Map(), checkoutId?: string) {
   const git = {
+    branchSummary: vi.fn<GitOperations["branchSummary"]>().mockResolvedValue({ ok: false, error: "unavailable" }),
+    syncOptions: vi.fn<GitOperations["syncOptions"]>().mockResolvedValue({ ok: false, error: "unavailable" }),
+    startSync: vi.fn<GitOperations["startSync"]>().mockResolvedValue({ ok: false, error: "stale" }),
+    cancelSync: vi.fn<GitOperations["cancelSync"]>().mockResolvedValue(undefined),
     discover: vi.fn<GitOperations["discover"]>().mockImplementation(async (_, team) =>
-      ok({ scope: team ?? "root", head, linked: false, extent: "checkout" as const })),
+      ok({ scope: team ?? "root", checkoutId, head, linked: false, extent: "checkout" as const })),
     snapshot: vi.fn<GitOperations["snapshot"]>().mockImplementation(async (id) => ok(snapshot(id))),
     conflict: vi.fn(), applyConflict: vi.fn(), planIntegration: vi.fn(), planBranch: vi.fn(), worktrees: vi.fn(), pickWorktreeParent: vi.fn(), openWorktree: vi.fn(), planWorktree: vi.fn(),
     remotes: vi.fn(), planRemote: vi.fn(), tag: vi.fn(), planTag: vi.fn(), submodules: vi.fn(), planSubmodule: vi.fn(), stashes: vi.fn(), planStash: vi.fn(), discardPoints: vi.fn(), planDiscard: vi.fn(), exportRecovery: vi.fn(), resetPoints: vi.fn(), planReset: vi.fn(), reflog: vi.fn(), planContact: vi.fn(), inspectContact: vi.fn(), acknowledgePush: vi.fn(), cancelContact: vi.fn(), startPlan: vi.fn(), saveResolution: vi.fn(), commit: vi.fn(), commitRequirements: vi.fn(), waitForChange: vi.fn<GitOperations["waitForChange"]>().mockImplementation(() => new Promise(() => {})),
@@ -150,12 +155,31 @@ it.each([
   expect(history.getSnapshot().rows.length).toBe(cached ? count : 0);
 });
 
+it("drops the preview and selection if the checkout at the same path was replaced", async () => {
+  const { git, session, history } = fixture();
+  await until(history, s => !!s.rows.length);
+  history.select(row("first"));
+  session.update({ place: "hidden" });
+  git.discover.mockResolvedValueOnce(ok({ scope: "new", checkoutId: "b".repeat(64), head, linked: false, extent: "checkout" as const }));
+  const previews: string[] = [];
+  history.subscribe(() => {
+    if (history.getSnapshot().preview) previews.push("cached");
+  });
+  session.update(panel);
+  await until(history, s => !!s.rows.length && !s.loading);
+  expect(previews).toEqual([]);
+  expect(history.getSnapshot().selected).toBeNull();
+  history.dispose();
+  session.dispose();
+});
+
 it("previews only the first page after a matching snapshot and resumes from the new walk", async () => {
   const { git, session, history } = fixture();
   git.graph.mockResolvedValueOnce(page(["first"], "old")).mockResolvedValueOnce(page(["second"], "unused"));
   await until(history, s => s.more);
   history.more();
   await until(history, s => !s.loading);
+  history.scrolled(0);
   history.select(row("first"));
   session.update({ place: "hidden" });
   expect(git.close).toHaveBeenCalledWith("root");
@@ -273,9 +297,15 @@ it("drops a late page on team switch and restores the original selection only on
   history.select(row("first"));
   history.more();
   session.select("review");
-  expect(loaded(history)).toEqual([]);
+  expect(loaded(history)).toEqual([row("first")]);
+  expect(history.getSnapshot()).toMatchObject({ selected: null, more: false, loading: false });
+  history.more();
+  history.select(row("first"));
+  expect(git.graph).toHaveBeenCalledTimes(2);
+  expect(history.getSnapshot().selected).toBeNull();
   resolve(page(["wrong"]));
-  await until(history, (s) => !!s.rows.length);
+  await until(session, s => s.snapshot?.scope === "review");
+  await until(history, s => !s.loading && !!s.rows.length);
   expect(loaded(history)).toEqual([row("first")]);
   expect(history.getSnapshot().selected).toBeNull();
   session.update({ place: "hidden" });
@@ -288,6 +318,57 @@ it("drops a late page on team switch and restores the original selection only on
   history.more();
   await until(history, (s) => !s.loading);
   expect(history.getSnapshot().selected).toEqual(row("first"));
+});
+
+it("keeps the previous graph inert until the newest version restores the reading anchor and selection", async () => {
+  const { git, session, history } = fixture();
+  git.graph.mockResolvedValueOnce(page(["first", "anchor", "chosen"], "old"));
+  await until(history, s => s.more);
+  const previous = history.getSnapshot().rows;
+  history.scrolled(commitHeight + 7);
+  history.select(row("chosen"));
+  let late!: (value: GitResult<GitGraphPage>) => void;
+  let fresh!: (value: GitResult<GitGraphPage>) => void;
+  git.graph.mockReturnValueOnce(new Promise(resolve => { late = resolve; }))
+    .mockReturnValueOnce(new Promise(resolve => { fresh = resolve; }));
+  const lengths: number[] = [];
+  const off = history.subscribe(() => lengths.push(history.getSnapshot().rows.length));
+  for (const version of ["g2", "g3"]) {
+    git.snapshot.mockResolvedValueOnce(ok(snapshot("root", version)));
+    session.refresh();
+    await until(session, s => s.snapshot?.repository?.graphVersion === version);
+    expect(history.getSnapshot()).toMatchObject({ rowsVersion: "g1", selected: null, selectedOid: "chosen", replacing: true });
+    expect(history.getSnapshot().rows).toBe(previous);
+    history.more();
+    history.scrolled(0);
+    history.select(previous.at(0) ?? null);
+    expect(history.getSnapshot().selected).toBeNull();
+  }
+  git.graph.mockResolvedValueOnce(page(["anchor", "chosen"], null, "root", "g3"));
+  fresh(page(["new", "first"], "fresh", "root", "g3"));
+  await until(history, s => !s.loading);
+  late({ ok: false, error: "revoked" });
+  await Promise.all(git.graph.mock.results.map(result => result.value));
+  off();
+  expect(lengths).not.toContain(0);
+  expect(history.getSnapshot()).toMatchObject({ rowsVersion: "g3", selected: row("chosen") });
+  expect(history.place()).toBe(2 * commitHeight + 7);
+  expect(git.graph.mock.calls).toEqual([["root", "g1"], ["root", "g2"], ["root", "g3"], ["root", "g3", "fresh"]]);
+  history.scrolled(0);
+  git.snapshot.mockResolvedValueOnce(ok(snapshot("root", "g4")));
+  git.graph.mockResolvedValueOnce(page(["latest"], null, "root", "g4"));
+  session.refresh();
+  await until(history, s => s.rowsVersion === "g4");
+  expect(history.place() ?? 0).toBe(0);
+  expect(history.getSnapshot().selected).toBeNull();
+  git.snapshot.mockResolvedValueOnce(ok(snapshot("root", "g5")));
+  git.graph.mockResolvedValueOnce({ ok: false, error: "unavailable" });
+  session.refresh();
+  await until(history, s => !!s.failure);
+  expect(history.getSnapshot().replacing).toBeFalsy();
+  expect(loaded(history)).toEqual([]);
+  history.dispose();
+  session.dispose();
 });
 
 it("selects search hits outside the loaded graph and clears them without changing pagination", async () => {
@@ -363,5 +444,64 @@ it.each(["changed", "revoked"] as const)("retires a %s checkout even after its w
     expect(session.getSnapshot().failure).toBe("revoked");
     expect(loaded(history)).toEqual([]);
     expect(git.discover).toHaveBeenCalledOnce();
+  }
+});
+
+it("keeps the reading anchor across repeated changes and a new HEAD only in the same checkout", async () => {
+  const checkoutId = "a".repeat(64);
+  const { git, session, history } = fixture(new Map(), checkoutId);
+  const commits = Array.from({ length: 256 }, (_, i) => String(i));
+  const changed = { ok: false, error: "changed" } as const;
+  const fresh = { scope: "new", checkoutId, head, linked: false, extent: "checkout" } as const;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  try {
+    git.graph.mockResolvedValueOnce(page(commits.slice(0, 128), "second"))
+      .mockResolvedValueOnce(page(commits.slice(128), "old"));
+    await until(history, s => s.more);
+    history.more();
+    await until(history, s => s.rows.length === 256);
+    history.scrolled(154 * commitHeight + 7);
+    const previous = history.getSnapshot().rows;
+    history.select(previous.at(158) ?? null);
+    git.discover.mockResolvedValue(ok(fresh));
+    git.snapshot.mockResolvedValueOnce(changed).mockResolvedValueOnce(changed).mockResolvedValueOnce(changed)
+      .mockResolvedValueOnce(ok({ ...snapshot("new", "g2"), head: { kind: "branch", branch: "main", oid: "tip" } }));
+    let finish!: () => void;
+    git.graph.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve(page(["tip", ...commits.slice(0, 127)], "fresh", "new", "g2"));
+    })).mockResolvedValueOnce(page(commits.slice(127, 255), "last", "new", "g2"))
+      .mockResolvedValueOnce(page(commits.slice(255), null, "new", "g2"));
+    session.refresh();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(history.getSnapshot().rows).toBe(previous);
+    expect(session.getSnapshot().scope).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(750);
+    expect(session.getSnapshot().snapshot?.scope).toBe("new");
+    expect(history.getSnapshot().rows.length).toBe(256);
+    expect(history.getSnapshot().replacing).toBe(true);
+    history.select(previous.at(0) ?? null);
+    history.more();
+    expect(history.getSnapshot().selected).toBeNull();
+    finish();
+    await until(history, s => !s.loading);
+    expect(history.getSnapshot().rows.at(0)?.oid).toBe("tip");
+    expect(history.getSnapshot().selected?.oid).toBe("158");
+    expect(history.place()).toBe(155 * commitHeight + 7);
+    expect(git.graph.mock.calls.slice(2)).toEqual([["new", "g2"], ["new", "g2", "fresh"], ["new", "g2", "last"]]);
+
+    // Let this retry series settle before simulating an independent change.
+    await vi.advanceTimersByTimeAsync(1_000);
+    git.discover.mockResolvedValueOnce(ok({ ...fresh, checkoutId: "b".repeat(64) }));
+    git.snapshot.mockResolvedValueOnce(changed).mockResolvedValueOnce(ok(snapshot("new", "g2")));
+    git.graph.mockReturnValueOnce(new Promise(() => {}));
+    session.refresh();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(history.getSnapshot().rows.length).toBe(0);
+    expect(history.place()).toBeUndefined();
+    expect(history.getSnapshot().selected).toBeNull();
+  } finally {
+    history.dispose();
+    session.dispose();
+    vi.useRealTimers();
   }
 });

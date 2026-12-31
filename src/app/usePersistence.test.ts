@@ -85,7 +85,8 @@ describe("usePersistence", () => {
 
   const mount = async () => {
     await act(async () => root.render(createElement(Probe)));
-    persistence.connected();
+    // Connecting publishes to the hook in the same call.
+    act(() => persistence.connected());
     // Let the load promise chain settle inside act.
     await act(async () => {});
   };

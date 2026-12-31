@@ -36,6 +36,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
+pub(crate) use assignments::registry::{starts_empty, Limit, StoredLimit};
 pub use assignments::registry::{MembershipWrite, Roster, SavedSeat};
 pub use boot::Load;
 pub use page::PageEvent;
@@ -290,8 +291,8 @@ pub struct State {
     /// The highest deck revision reported saved.
     pub saved: Option<Revision>,
     pub next: Counters,
-    /// Every pane named since the start — by the deck, the journal, or a mint
-    /// of this launch. It only grows: none of them is given again.
+    /// Pane ids from the deck, the journal, the assignment roster, and every
+    /// mint of this launch. It only grows: none of them is given again.
     #[serde(default)]
     pub named: BTreeSet<PaneId>,
     #[serde(default)]

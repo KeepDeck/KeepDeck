@@ -8,7 +8,7 @@ import { worktreeLabels } from "./activity";
 import { reasons } from "./GitActivity";
 import { gitName } from "./names";
 import { ConfirmPlan } from "./NavigationForm";
-import { freeBranches } from "./navigationModel";
+import { canOpenWorktree, freeBranches } from "./navigationModel";
 import type { WorktreeTarget } from "./objectMenu";
 
 type Mode = "new" | "existing" | "detached";
@@ -53,6 +53,8 @@ export function WorktreeForm({ git, snapshot, trees, target, busy, leaving, clos
   const { scope, version } = snapshot;
   const { kind } = target;
   const tree = kind === "create" ? undefined : target.tree;
+  const registered = kind === "open" && trees?.ok && trees.value.some(row =>
+    row.id === target.tree.id && row.path === target.tree.path && canOpenWorktree(row));
   const label = kind === "open" ? "Open as workspace" : worktreeLabels[kind];
   const destination = kind === "create" || kind === "move";
   const [parent, setParent] = useState<string>();
@@ -105,7 +107,7 @@ export function WorktreeForm({ git, snapshot, trees, target, busy, leaving, clos
     setFailure(undefined);
   }
   async function choose(click: MouseEvent) {
-    if (busy || leaving || request.current) return;
+    if (busy || leaving || request.current || (kind === "open" && !registered)) return;
     const current = request.current = Symbol();
     setWaiting(true);
     reset();
@@ -164,9 +166,11 @@ export function WorktreeForm({ git, snapshot, trees, target, busy, leaving, clos
       </div>
       {kind === "open" && <>
         {waiting ? <p role="status">Opening workspace…</p>
+          : !trees ? <p role="status">Checking worktrees…</p>
+          : !registered ? <p role="alert">Cancel and select the worktree again after refreshing the list.</p>
           : <p>Open this directory in its workspace or create a workspace for it.</p>}
-        <button type="button" className="kd-btn kd-btn--sm kd-btn--primary" data-git-open={target.tree.id}
-          disabled={disabled} onClick={event => void choose(event.nativeEvent)}>{label}</button>
+        <button type="button" className="kd-btn kd-btn--sm kd-btn--primary" data-git-open={registered ? target.tree.id : undefined}
+          disabled={disabled || !registered} onClick={event => void choose(event.nativeEvent)}>{label}</button>
       </>}
       {kind === "create" && <>
         <Segmented<Mode> size="sm" ariaLabel="Worktree checkout" value={mode} onChange={value => {

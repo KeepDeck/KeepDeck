@@ -162,6 +162,18 @@ describe("TerminalHole", () => {
     expect(host.querySelector(".terminal-hole > .pane-hint")?.textContent).toBe("task-99 is nowhere");
   });
 
+  it("clears the earlier link's error once a later click opens its own", async () => {
+    const { surface, calls } = recordingSurface();
+    render(surface, 7, "/wt");
+    systemOpen.mockImplementationOnce(() => Promise.reject(new Error("gone")));
+    const at = { x: 1, y: 2 };
+    const hint = () => host.querySelector(".terminal-hole > .pane-hint")?.textContent;
+    await act(async () => calls[0].open({ kind: "path", target: "old" }, at));
+    expect(hint()).toBe("Couldn't open /wt/old");
+    await act(async () => calls[0].open({ kind: "url", target: "https://a.b/c" }, at));
+    expect(hint()).toBeUndefined();
+  });
+
   const LOST = "Oldest history dropped to free space";
   const REFUSED = "Couldn't copy — text too large";
   const UNREACHED = "Couldn't load that part of history";

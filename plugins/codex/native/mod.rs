@@ -1096,6 +1096,7 @@ mod tests {
                 .into_iter().chain(update).chain(["config/read"]).collect();
             assert_eq!(methods, expected, "{choice:?} {opened}");
             let start = &asked[2].1;
+            assert_eq!(start["config"][config::LIST_CHANGED], true);
             assert_eq!(start.get("model"), choice.map(|choice| json!(choice.id)).as_ref());
             let effort = choice.and_then(|choice| choice.effort.as_ref());
             assert_eq!(start["config"].get("model_reasoning_effort"), effort.map(|effort| json!(effort)).as_ref());

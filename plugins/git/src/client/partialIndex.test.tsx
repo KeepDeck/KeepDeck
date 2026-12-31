@@ -20,7 +20,7 @@ afterEach(() => {
   for (const dispose of cleanup.splice(0)) dispose();
 });
 
-async function mount(panes: PaneSnapshot[] = []) {
+async function mount(panes: PaneSnapshot[] = [], discovery?: Promise<void>) {
   installResizeObserver();
   const list = pinListViewport("kdg-working", 300, 360, 28);
   const source = pinListViewport("kdg-merge-lines", 220, 320, 22);
@@ -40,7 +40,14 @@ async function mount(panes: PaneSnapshot[] = []) {
   const applyConflict = vi.fn<GitOperations["applyConflict"]>();
   const saveResolution = vi.fn<GitOperations["saveResolution"]>();
   const git: GitOperations = {
-    discover: async () => ({ ok: true, value: { scope: "scope", head, linked: false, extent: "checkout" } }),
+    branchSummary: vi.fn<GitOperations["branchSummary"]>().mockResolvedValue({ ok: false, error: "unavailable" }),
+    syncOptions: vi.fn<GitOperations["syncOptions"]>().mockResolvedValue({ ok: false, error: "unavailable" }),
+    startSync: vi.fn<GitOperations["startSync"]>().mockResolvedValue({ ok: false, error: "stale" }),
+    cancelSync: vi.fn<GitOperations["cancelSync"]>().mockResolvedValue(undefined),
+    discover: async () => {
+      if (discovery) await discovery;
+      return { ok: true, value: { scope: "scope", checkoutId: "checkout", head, linked: false, extent: "checkout" } };
+    },
     snapshot: async () => ({ ok: true, value: snapshot }),
     planIntegration: vi.fn(), planBranch: vi.fn(), worktrees: vi.fn(), pickWorktreeParent: vi.fn(), openWorktree: vi.fn(), planWorktree: vi.fn(),
     remotes: vi.fn(), planRemote: vi.fn(), tag: vi.fn(), planTag: vi.fn(), submodules: vi.fn(), planSubmodule: vi.fn(), stashes: vi.fn(), planStash: vi.fn(), discardPoints: vi.fn(), planDiscard: vi.fn(), exportRecovery: vi.fn(), resetPoints: vi.fn(), planReset: vi.fn(), reflog: vi.fn(), planContact: vi.fn(), inspectContact: vi.fn(), acknowledgePush: vi.fn(), cancelContact: vi.fn(), startPlan: vi.fn(),
@@ -108,8 +115,138 @@ async function mount(panes: PaneSnapshot[] = []) {
   const rename = (next: PaneSnapshot[]) => act(async () => {
     instance.update({ ...panel, workspace: { ...panel.workspace, panes: next } });
   });
-  return { host, button, click, render, reopen, rename, writeText, switchWorkspace, git, conflict, applyConflict, saveResolution, changeIndex, commit, commitRequirements, typeDraft, pairs, update, refresh };
+  return { host, instance, panel, button, click, render, reopen, rename, writeText, switchWorkspace, git, conflict, applyConflict, saveResolution, changeIndex, commit, commitRequirements, typeDraft, pairs, update, refresh };
 }
+
+it.each([false, true])("delays the cold overlay and enters once per checkout with reduced motion %s", async reduced => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const media = window.matchMedia("(prefers-reduced-motion: reduce)");
+  Object.defineProperty(media, "matches", { value: reduced, configurable: true });
+  const motion = vi.spyOn(window, "matchMedia").mockReturnValue(media);
+  try {
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    const { host, instance, panel, render, click, refresh } = await mount([], pending);
+    const content = present(host.querySelector<HTMLElement>(".kdg-panel"), "Git panel");
+    const overlay = present(host.querySelector(".kdg-switch"), "opening overlay");
+    expect(content.hasAttribute("inert")).toBe(true);
+    expect(content.dataset.enter).toBeUndefined();
+    act(() => { vi.advanceTimersByTime(119); });
+    expect(overlay.getAttribute("aria-hidden")).toBe("true");
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(overlay.getAttribute("aria-hidden")).toBe("false");
+    await act(async () => finish());
+    expect(overlay.getAttribute("aria-hidden")).toBe("true");
+    expect(content.hasAttribute("inert")).toBe(false);
+    expect(content.dataset.enter).toBe(reduced ? undefined : "checkout");
+    const end = new Event("animationend", { bubbles: true });
+    Object.defineProperty(end, "animationName", { value: "kdg-checkout-in" });
+    act(() => { content.dispatchEvent(end); });
+    await refresh();
+    await click("Unstaged, Modified, notes");
+    expect(content.dataset.enter).toBeUndefined();
+    await act(async () => instance.update({ ...panel, place: "window" }));
+    await render(1);
+    expect(host.querySelector(".kdg-panel[data-enter]")).toBeNull();
+  } finally {
+    motion.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+it("keeps the existing rows inert through discovery and the expanded navigation lists", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { host, instance, panel, git, button, render, pairs } = await mount();
+  const unpin = pinListViewport("kdg-nav-list", 312, 240, 26);
+  const Observer = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class extends Observer {
+    override observe(target: Element) {
+      if (target.classList.contains("kdg-panel")) Object.defineProperty(target, "clientWidth", { value: 1200 });
+      super.observe(target);
+    }
+  };
+  try {
+    const teams = [{ id: "team", name: "Team", cwd: "/team" }];
+    git.worktrees = async () => ({ ok: true, value: [] });
+    git.remotes = async () => ({ ok: true, value: [{ name: "origin", url: null, push: null }] });
+    await act(async () => instance.update({ ...panel, workspace: { ...panel.workspace, teams } }));
+    await render(1);
+    const file = button("Unstaged, Modified, notes");
+    const remote = button("origin");
+    let discover!: () => void;
+    let finish!: () => void;
+    git.discover = () => new Promise(resolve => {
+      discover = () => resolve({ ok: true, value: { scope: "new", checkoutId: "team", head, linked: true, extent: "checkout" } });
+    });
+    git.remotes = () => new Promise(resolve => { finish = () => resolve({ ok: true, value: [] }); });
+    git.snapshot = async scope => ({ ok: true, value: {
+      scope, version: "next", head, changes: [], submodulesUnchecked: false,
+      repository: { graphVersion: "v", refs: [], upstream: null, ahead: null, behind: null, resolved: [], operation: { kind: "none" } },
+    } });
+    git.graph = async (scope, version) => ({ ok: true, value: { scope, version, rows: [], next: null } });
+    await act(async () => { button("Team").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+    const overlay = present(host.querySelector(".kdg-switch"), "checkout overlay");
+    expect(overlay.getAttribute("aria-hidden")).toBe("true");
+    expect(host.querySelector(".kdg-panel[data-enter]")).toBeNull();
+    expect(file.isConnected && file.closest("[inert]") !== null).toBe(true);
+    await act(async () => file.click());
+    expect(pairs).toHaveLength(0);
+    await act(async () => discover());
+    act(() => { vi.advanceTimersByTime(120); });
+    expect(overlay.getAttribute("aria-hidden")).toBe("false");
+    expect(remote.isConnected && remote.closest("[inert]") !== null).toBe(true);
+    expect(host.textContent).not.toContain("Reading remotes");
+    await act(async () => finish());
+    expect(overlay.getAttribute("aria-hidden")).toBe("true");
+    expect(host.querySelector(".kdg-panel[data-enter]")).not.toBeNull();
+    expect(button("Team").closest("[inert]")).toBeNull();
+    expect(remote.isConnected).toBe(false);
+    await act(async () => { button("Workspace").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+    expect(host.querySelector(".kdg-panel[data-enter]")).toBeNull();
+    await act(async () => discover());
+    await act(async () => finish());
+    act(() => { vi.advanceTimersByTime(120); });
+    expect(overlay.getAttribute("aria-hidden")).toBe("true");
+    expect(host.querySelector(".kdg-panel[data-enter]")).not.toBeNull();
+    await act(async () => { button("Team").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+    await act(async () => instance.update({ place: "hidden" }));
+    act(() => { vi.advanceTimersByTime(120); });
+    expect(overlay.isConnected).toBe(false);
+  } finally {
+    vi.useRealTimers();
+    globalThis.ResizeObserver = Observer;
+    unpin();
+  }
+});
+
+it("keeps the explicit mode and wrapping across files and a hidden panel", async () => {
+  const { click, button, reopen } = await mount();
+  await click("Unstaged, Modified, notes");
+  await click("Split");
+  await click("Wrap");
+  await click("Close diff");
+  await click("Staged, Modified, notes");
+  expect(button("Split").getAttribute("aria-checked")).toBe("true");
+  await reopen();
+  expect(button("Split").getAttribute("aria-checked")).toBe("true");
+  expect(button("Wrap").getAttribute("aria-pressed")).toBe("false");
+});
+
+it("resumes a working diff only while the matching checkout and snapshot still own the file", async () => {
+  const { host, click, reopen, pairs, update, git } = await mount();
+  await click("Unstaged, Modified, notes");
+  await reopen();
+  expect(host.querySelector(".kdg-preview")).not.toBeNull();
+  expect(pairs).toHaveLength(2);
+  update("new", [row]);
+  await reopen();
+  expect(host.querySelector(".kdg-preview")).toBeNull();
+  await click("Unstaged, Modified, notes");
+  git.discover = async () => ({ ok: true, value: { scope: "scope", checkoutId: "replacement", head, linked: false, extent: "checkout" } });
+  await reopen();
+  expect(host.querySelector(".kdg-preview")).toBeNull();
+  expect(pairs).toHaveLength(3);
+});
 
 it("makes deletion explicit and invalidates confirmation if the file row changes", async () => {
   const { host, click, update, conflict, applyConflict, refresh, button } = await mount();
@@ -177,6 +314,54 @@ it("keeps a merge draft across files and refuses to overwrite an external resolu
   expect(result().readOnly).toBe(true);
   await click("Discard draft");
   expect(host.textContent).not.toContain("Recover draft");
+});
+
+it("edits amend and signing through a background refresh without enabling publication", async () => {
+  const { host, git, typeDraft, refresh, commit, commitRequirements } = await mount();
+  commitRequirements.mockResolvedValue({ ok: true, value: { hooks: false, signing: false } });
+  const choices = () => [...host.querySelectorAll<HTMLInputElement>(".kdg-options-row .kd-checkbox")];
+  const toggle = async (index: number) => {
+    const option = choices()[index];
+    expect(option.disabled).toBe(false);
+    await act(async () => option.click());
+  };
+  await typeDraft("Initial message");
+  const snapshot = git.snapshot;
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  git.snapshot = async scope => { await pending; return snapshot(scope); };
+  await refresh();
+  await toggle(0);
+  await toggle(1);
+  await typeDraft("Changed subject\n\nDescription");
+  expect(choices().map(box => box.checked)).toEqual([true, true]);
+  expect(host.querySelector(".kdg-approval button")).toBeNull();
+  await toggle(0);
+  expect(choices().map(box => box.checked)).toEqual([false, true]);
+  await act(async () => release());
+  expect(choices().map(box => box.checked)).toEqual([false, true]);
+  await toggle(0);
+  await toggle(1);
+  expect(choices().map(box => box.checked)).toEqual([true, false]);
+  expect(host.querySelector("textarea")?.value).toBe("Changed subject\n\nDescription");
+  expect(git.planCommit).not.toHaveBeenCalled();
+  expect(commit).not.toHaveBeenCalled();
+});
+
+it("ignores an amendment prepared before the user changed signing", async () => {
+  const { host, git, typeDraft, click, commitRequirements } = await mount();
+  commitRequirements.mockResolvedValue({ ok: true, value: { hooks: false, signing: false } });
+  let finish!: (value: Awaited<ReturnType<GitOperations["planCommit"]>>) => void;
+  vi.mocked(git.planCommit).mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  const [amend, sign] = host.querySelectorAll<HTMLInputElement>(".kdg-options-row input");
+  await typeDraft("Updated");
+  await act(async () => amend.click());
+  await click("Review amendment");
+  await act(async () => sign.click());
+  await act(async () => finish({ ok: false, error: "unavailable" }));
+  expect(host.querySelector(".kdg-approval [role=alert]")).toBeNull();
+  expect(host.querySelector('.kdg-approval input[type="text"]')).not.toBeNull();
+  expect(git.publishCommit).not.toHaveBeenCalled();
 });
 
 it("commits once directly, keeping the draft until Git confirms publication", async () => {
@@ -752,6 +937,8 @@ it("keeps stale choices through a remount and requires review of the new pair an
   expect(changeIndex).toHaveBeenCalledTimes(2);
   await click("Clear");
   expect(host.querySelector(".kdg-preview")).toBeNull();
+  await click("Unstaged, Modified, other");
+  expect(button("File").getAttribute("aria-checked")).toBe("true");
 });
 
 it("blocks old coordinates when only the mode changes and drops them on a switch of side", async () => {

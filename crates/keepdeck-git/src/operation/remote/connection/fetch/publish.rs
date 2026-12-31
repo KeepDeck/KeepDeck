@@ -111,7 +111,12 @@ impl Prepared {
 
     /// Consume exactly the approved scratch. After possible dispatch the
     /// caller must reconcile Unknown from its receipt, never retry blindly.
-    pub fn publish(self, checkout: &Checkout) -> Result<Outcome, Error> {
+    pub fn publish(
+        self,
+        checkout: &Checkout,
+        limit: usize,
+        remember: impl FnOnce(Option<Vec<String>>) -> Result<(), Error>,
+    ) -> Result<Outcome, Error> {
         let deadline = Instant::now() + cmd::GIT_TIMEOUT;
         self.verify(checkout, deadline)?;
         if self.changes.is_empty() {
@@ -119,6 +124,17 @@ impl Prepared {
         }
         let mut imported = self.import(checkout, deadline)?;
         self.verify(checkout, deadline)?;
+        // Old and incoming tips are both available here. Persist the difference
+        // before any tracking write can make the old history undiscoverable.
+        if self.changes.iter().any(|change| change.old.is_some()) {
+            remember(super::super::commit_ids(
+                checkout,
+                self.changes.iter().filter_map(|row| row.old.as_deref()),
+                self.incoming.values().map(String::as_str),
+                limit,
+                deadline,
+            )?)?;
+        }
         let acknowledged = self.write_refs(checkout, imported.as_ref(), deadline)?;
         match self.current(checkout) {
             Ok(state) if state == self.receipt.after && acknowledged => Ok(Outcome::Completed),

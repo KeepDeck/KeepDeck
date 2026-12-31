@@ -182,9 +182,16 @@ pub fn current_branch(repo: &Path) -> Result<Option<String>, GitError> {
 
 /// The same branch identity before a text-only consumer decodes it.
 pub fn current_branch_bytes(repo: &Path) -> Result<Option<Box<[u8]>>, GitError> {
+    current_branch_with_cancel(repo, None)
+}
+
+pub fn current_branch_with_cancel(
+    repo: &Path,
+    cancelled: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<Option<Box<[u8]>>, GitError> {
     // --short disambiguates a branch from a tag with the same name by
     // returning "heads/name". Only strip the branch namespace ourselves.
-    match guard::read(repo, &["symbolic-ref", "-q", "HEAD"], 64 * 1024) {
+    match guard::read_with_cancel(repo, &["symbolic-ref", "-q", "HEAD"], 64 * 1024, cancelled) {
         Ok(out) => {
             let name = out.bytes.strip_suffix(b"\n")
                 .and_then(|line| line.strip_prefix(b"refs/heads/"))

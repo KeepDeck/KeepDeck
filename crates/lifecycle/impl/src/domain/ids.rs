@@ -2,10 +2,10 @@
 //!
 //! Workspace and team ids are random tokens, drawn by the door that sends the
 //! intent: `update` is pure and cannot draw one, and a counter in the state
-//! would hand an id out again after a restart. Pane, operation, permit and
-//! attempt numbers are counters in the machine's state that only grow within
-//! a launch; the pane and operation counters are seeded at boot above every
-//! number the deck and the journal still hold.
+//! would hand an id out again after a restart. The door also draws pane
+//! numbers, and the machine skips ones it already knows. Operation, permit
+//! and attempt numbers are counters that grow within a launch. The operation
+//! counter starts above every operation the journal still holds.
 
 use serde::{Deserialize, Serialize};
 use std::fmt;

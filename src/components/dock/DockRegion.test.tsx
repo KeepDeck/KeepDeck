@@ -40,13 +40,14 @@ const snapshot = vi.fn((instance: string, cwd: string) => ({
   id: "workspace", instance, cwd, name: "One", panes: [], teams: [],
 }));
 
-function Tools({ instance = "a", pinned = false, blocked = false, cwd = "/", pane = null, request }: {
+function Tools({ instance = "a", pinned = false, blocked = false, cwd = "/", pane = null, openTeamId = null, request }: {
   request?: object;
   instance?: string;
   pinned?: boolean;
   blocked?: boolean;
   cwd?: string;
   pane?: string | null;
+  openTeamId?: string | null;
 }) {
   const tools = useRef<DockControls>(null);
   useDockNavigation(focus, { tools, active: { id: instance }, selectedPaneId: pane });
@@ -66,7 +67,7 @@ function Tools({ instance = "a", pinned = false, blocked = false, cwd = "/", pan
         blocked={blocked}
         onDisplay={display}
         tabs={{
-          owner, contributions, crashes: [], selectedPaneId: pane, onOpenPreview,
+          owner, contributions, crashes: [], selectedPaneId: pane, openTeamId, onOpenPreview,
           instance, snapshot: () => snapshot(instance, cwd),
         }}
         activeTab={selected}
@@ -288,23 +289,25 @@ it("respects keyboard input in a plugin until the user returns to the terminal",
 it("creates only the assigned tool after dwell and keeps hidden renderers quiet", () => {
   const other = vi.fn(() => ({ Component: () => "Two", update: vi.fn(), dispose: vi.fn() }));
   act(() => { registry.add("p", { id: "two", label: "Two", create: other }); });
+  act(() => root.render(<Tools openTeamId="first" />));
   move(".dock-edge");
   wait(STRIP_REVEAL_DWELL_MS - 1);
   expect(create).not.toHaveBeenCalled();
   wait(1);
   expect(create).toHaveBeenCalledTimes(1);
+  expect(create.mock.calls[0][0]).toMatchObject({ openTeamId: "first", selectedPaneId: null });
   expect(other).not.toHaveBeenCalled();
   const renders = renderBody.mock.calls.length;
   click("[role=tab]:last-child");
   expect(update.mock.calls).toEqual([[{ place: "hidden" }]]);
   expect(other).toHaveBeenCalledTimes(1);
-  act(() => root.render(<Tools cwd="/next" pane="next" />));
+  act(() => root.render(<Tools cwd="/next" pane="next" openTeamId="second" />));
   expect(renderBody).toHaveBeenCalledTimes(renders);
   expect(update).toHaveBeenCalledTimes(1);
   click("[role=tab]:first-child");
   expect(create).toHaveBeenCalledTimes(1);
   expect(update).toHaveBeenLastCalledWith(expect.objectContaining({
-    place: "panel", selectedPaneId: "next", workspace: expect.objectContaining({ cwd: "/next" }),
+    place: "panel", openTeamId: "second", selectedPaneId: "next", workspace: expect.objectContaining({ cwd: "/next" }),
   }));
 });
 

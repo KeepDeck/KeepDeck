@@ -1,4 +1,4 @@
-import type { GitFetchPlan, GitOperations, GitRemote, GitResult, GitSnapshot } from "@keepdeck/plugin-api";
+import type { GitFetchPlan, GitOperations, GitRemote, GitResult, GitSnapshot, GitSyncStrategy } from "@keepdeck/plugin-api";
 import { Button, Segmented } from "@keepdeck/ui-kit";
 import { useLayoutEffect, useState } from "react";
 import { ContactForm } from "./ContactForm";
@@ -8,11 +8,10 @@ import type { PlanTarget } from "./objectMenu";
 import type { Session } from "./session";
 import { prefix, resolveTracking } from "./tracking";
 
-type Strategy = "ff" | "merge" | "rebase";
-
 // The server may hide or delete an upstream without changing any local ref.
 // Only its exact advertised tip, observed again after publication, can be integrated.
-export function PullForm({ session, git, snapshot, branch, upstream, busy, leaving, close, track, review }: {
+export function PullForm({ session, git, snapshot, branch, upstream, strategy, busy, leaving, close, track, review }: {
+  strategy: GitSyncStrategy;
   session: Session;
   git: GitOperations;
   snapshot: GitSnapshot;
@@ -25,7 +24,6 @@ export function PullForm({ session, git, snapshot, branch, upstream, busy, leavi
   review(target: PlanTarget): void;
 }) {
   const [list, setList] = useState<GitResult<GitRemote[]>>();
-  const [strategy, select] = useState<Strategy>("ff");
   const [tip, setTip] = useState<string>();
   const [failure, setFailure] = useState<string>();
   const [writing, setWriting] = useState(false);
@@ -50,9 +48,8 @@ export function PullForm({ session, git, snapshot, branch, upstream, busy, leavi
       : "Fetch not confirmed. Check the tracking branch before retrying.");
   }
 
-  const strategyControl = <Segmented<Strategy> size="sm" ariaLabel="Pull strategy" value={strategy}
-    options={[{ value: "ff", label: "Fast-forward only" }, { value: "merge", label: "Merge" },
-      { value: "rebase", label: "Rebase" }]} disabled={disabled} onChange={select} />;
+  const strategyControl = <PullStrategy value={strategy} disabled={disabled}
+    change={pull => session.chooseSync(snapshot, { pull })} />;
   const heading = <p>Update <bdi>{gitName(branch)}</bdi> from <bdi>{gitName(upstream?.slice(prefix.length) ?? "")}</bdi></p>;
   if (remote && source && !writing && !tip && !failure) {
     return <ContactForm git={git} snapshot={snapshot} remote={remote} busy={busy} leaving={leaving} close={close}
@@ -76,8 +73,18 @@ export function PullForm({ session, git, snapshot, branch, upstream, busy, leavi
         <code>{tip}</code>
         {strategyControl}
         <Button size="sm" disabled={disabled} onClick={() => review({
-          kind: strategy === "rebase" ? "rebase" : "merge", ffOnly: strategy === "ff", oid: tip, reference: upstream,
+          kind: strategy === "rebase" ? "rebase" : "merge", ffOnly: strategy === "ffOnly", oid: tip, reference: upstream,
         })}>Compare before pull</Button>
       </> : <p role="alert">The tracking branch no longer matches the downloaded tip. Check the graph and restart Pull.</p>}
   </section>;
+}
+
+export function PullStrategy({ value, disabled, change }: {
+  value: GitSyncStrategy;
+  disabled: boolean;
+  change(strategy: GitSyncStrategy): void;
+}) {
+  return <Segmented<GitSyncStrategy> size="sm" ariaLabel="Pull strategy" value={value}
+    options={[{ value: "ffOnly", label: "Fast-forward only" }, { value: "merge", label: "Merge" },
+      { value: "rebase", label: "Rebase" }]} disabled={disabled} onChange={change} />;
 }

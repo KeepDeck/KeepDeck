@@ -14,7 +14,8 @@ interface Batch {
 
 // Freeze the list for the batch, but require a new, visible destination
 // and an independent approval for every remote, including after refresh.
-export function FetchForm({ session, git, snapshot, busy, leaving, close }: {
+export function FetchForm({ session, git, snapshot, busy, leaving, close, initialRemote }: {
+  initialRemote?: string;
   session: Session;
   git: GitOperations;
   snapshot: GitSnapshot;
@@ -23,7 +24,7 @@ export function FetchForm({ session, git, snapshot, busy, leaving, close }: {
   close(): void;
 }) {
   const [list, setList] = useState<GitResult<GitRemote[]>>();
-  const [selected, select] = useState<string>();
+  const [selected, select] = useState(initialRemote);
   const [prune, setPrune] = useState(false);
   const [batch, setBatch] = useState<Batch>();
   const [writing, setWriting] = useState(false);
@@ -49,6 +50,7 @@ export function FetchForm({ session, git, snapshot, busy, leaving, close }: {
 
   const choices = list?.ok ? list.value : [];
   const name = selected ?? choices.find(r => r.name === "origin")?.name ?? choices[0]?.name;
+  const missing = !!name && !choices.some(remote => remote.name === name);
   const remote = batch?.queue[batch.results.length];
   const disabled = busy || leaving || writing;
   return <>
@@ -65,7 +67,8 @@ export function FetchForm({ session, git, snapshot, busy, leaving, close }: {
             options={[{ value: "keep", label: "Keep stale refs" }, { value: "prune", label: "Review prune" }]}
             disabled={disabled} onChange={choice => setPrune(choice === "prune")} />
           {name === "" && <p>Review and approve each server separately. Earlier updates stay applied if you cancel.</p>}
-          <Button size="sm" disabled={disabled}
+          {missing && <p role="alert">The selected remote is unavailable. Choose a new source.</p>}
+          <Button size="sm" disabled={disabled || missing}
             onClick={() => setBatch({ queue: choices.filter(r => !name || r.name === name), prune, results: [] })}>
             Review destination
           </Button>

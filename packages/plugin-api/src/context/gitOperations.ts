@@ -341,6 +341,8 @@ export interface GitRemotePlan {
   refs: string[];
 }
 
+type GitSyncReceipt = { kind: "fetchAll"; id: string; last: boolean } | { kind: "pull"; id: string };
+
 export type GitIndexRecovery =
   | { kind: "submodule"; id: string; at: number; init: boolean; oid: string; path?: string; status: PublicationStatus }
   | { kind: "discard"; id: string; at: number; operation: GitDiscardPlan["operation"]; point: string; status: PublicationStatus }
@@ -349,11 +351,11 @@ export type GitIndexRecovery =
   | { kind: "stash"; id: string; at: number; operation: GitStashKind; oid: string; status: PublicationStatus }
   | { kind: "tag"; id: string; at: number; deleting: boolean; status: PublicationStatus }
   | { kind: "push"; id: string; at: number; operation: "publishBranch" | "publishTag" | "deleteRemoteTag" | "deleteRemoteBranch"; status: PublicationStatus }
-  | { kind: "fetch"; id: string; at: number; status: PublicationStatus }
+  | { kind: "fetch"; sync?: GitSyncReceipt; id: string; at: number; status: PublicationStatus }
   | { kind: "remote"; id: string; at: number; operation: GitRemoteAction["kind"]; status: PublicationStatus }
   | { kind: "branch"; id: string; at: number; operation: GitBranchAction["kind"]; head: string | null;
     target: string; status: PublicationStatus }
-  | { kind: "integration"; rewrite?: string; empty?: boolean; id: string; at: number; stopped: boolean; operation: GitIntegrationKind; head: string;
+  | { kind: "integration"; sync?: GitSyncReceipt; rewrite?: string; empty?: boolean; id: string; at: number; stopped: boolean; operation: GitIntegrationKind; head: string;
     target: string; status: PublicationStatus; observed: "original" | "target" | "other" | "unknown";
     index: "same" | "changed" | "unknown" }
   | { kind: "conflict"; head?: string; empty?: boolean; id: string; at: number; stopped: boolean; action: GitConflictAction; status: PublicationStatus }
@@ -395,8 +397,10 @@ export interface GitCommitRequirements {
 }
 
 export interface GitRepository {
-  /** HEAD, refs and shallow boundary. Editing or staging a file preserves it. */
+  /** HEAD, refs, creation point and shallow boundary. Editing or staging a file preserves it. */
   graphVersion: string;
+  /** Only present for the managed branch in the checkout that recorded it. */
+  creation?: GitBranchCreation;
   upstream: GitName | null;
   ahead: number | null;
   behind: number | null;
@@ -408,22 +412,76 @@ export interface GitRepository {
   resolved: GitName[];
 }
 
+export interface GitBranchCreation {
+  /** The pinned commit, independent of later movement of the base branch. */
+  oid: string;
+  /** Full local name of the base branch when available. */
+  branch: GitName | null;
+}
+
+export type GitHistoryBase =
+  | { kind: "ref"; name: GitName; oid: string }
+  | { kind: "commit"; oid: string };
+
+export interface GitBranchTarget {
+  /** Current HEAD commit ID from the same checkout snapshot as the base. */
+  head: string;
+  base: GitHistoryBase;
+}
+
+export type GitMergeBase = { kind: "unique"; oid: string } | { kind: "none" } | { kind: "multiple" };
+
+export interface GitBranchSummary {
+  scope: string;
+  version: string;
+  target: GitBranchTarget;
+  /** Commits in base..head, including merges. */
+  headOnly: number;
+  /** Commits in head..base. */
+  baseOnly: number;
+  mergeBase: GitMergeBase;
+  /** Counts and common ancestors are limited to locally available history. */
+  shallow: boolean;
+}
+
 export interface GitReference {
   name: GitName;
   /** Direct object ID, including the tag object for annotated tags. */
   oid: string;
   /** Target for commit navigation. Null when a tag has no known local commit. */
   commit: string | null;
+  /** Unix seconds from the tagger or, for lightweight tags, the target commit's committer. */
+  tagDate?: number;
   symbolic: GitName | null;
   upstream: GitName | null;
 }
 
+/** A full refs/tags/ name and its direct object ID from the same snapshot. */
+export interface GitTagRef {
+  name: GitName;
+  oid: string;
+}
+
+export type GitTagFrom = { kind: "auto" } | { kind: "start" } | { kind: "tag"; tag: GitTagRef };
+
+export interface GitTagRange {
+  to: GitTagRef;
+  /** Null includes the full history reachable from to. */
+  from: GitTagRef | null;
+}
+
 export type GitSearch =
+  /** Literal author, email or message match, also a commit ID prefix from four hex digits. */
+  | { kind: "text"; text: string }
   | { kind: "message"; text: string }
   | { kind: "author"; text: string }
   | { kind: "sha"; text: string }
   /** Full commit ID from GitReference.commit or HEAD in the current snapshot. */
   | { kind: "tip"; oid: string }
+  /** Walk to excluding from. Auto selects the nearest tagged strict ancestor. */
+  | { kind: "tagRange"; to: GitTagRef; from: GitTagFrom }
+  /** Walk base..head. A non-null filter applies the text query within that range. */
+  | { kind: "branchRange"; target: GitBranchTarget; filter: string | null }
   | { kind: "path"; path: GitName }
   | { kind: "clear" };
 
@@ -431,6 +489,8 @@ export interface GitGraphPage {
   scope: string;
   version: string;
   rows: GitGraphRow[];
+  /** Confirmed endpoints on the first page of a tag range, even when empty. */
+  tagRange?: GitTagRange;
   /** Single-use continuation. Only null marks the end of history. */
   next: string | null;
 }
@@ -643,6 +703,50 @@ export interface GitAmend {
 export type GitDirection = "fetch" | "push";
 export type GitAccess = "anonymous" | "systemCredentials" | "sshAgent";
 
+export type GitSyncStrategy = "ffOnly" | "merge" | "rebase";
+export type GitSyncReason = "chooseRemote" | "chooseAccess" | "differentAddress" | "differentBranch" | "publish";
+
+export interface GitSyncAccess {
+  remote: string;
+  address: string;
+  direction: GitDirection;
+  access: GitAccess;
+}
+
+export interface GitSyncPreferences {
+  remote: string | null;
+  pull: GitSyncStrategy;
+  /** Up to 64 exact remote, address and direction matches. */
+  access: GitSyncAccess[];
+}
+
+export interface GitSyncOption {
+  intentId: string;
+  remote: string;
+  address: string;
+  access: GitAccess;
+  reference: string | null;
+  primary: boolean;
+  reason: GitSyncReason | null;
+}
+
+export interface GitSyncOptions {
+  scope: string;
+  version: string;
+  fetch: GitSyncOption[];
+  pull: GitSyncOption[];
+  push: GitSyncOption[];
+  /** One explicit action for the complete, locally verified set of sources. */
+  fetchAll: string | null;
+}
+
+export interface GitSyncResult {
+  outcome: GitConflictOutcome;
+  updated: number;
+  fetched: string[];
+  failure: GitFailure | null;
+}
+
 export interface GitPendingPush {
   id: string;
   at: number;
@@ -738,8 +842,8 @@ export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" |
   | "worktreeMain" | "worktreeLocked" | "worktreeDestination" | "worktreeExists" | "worktreeUnsupported"
   | "worktreePathUnresolved" | "worktreeArchived"
   | "remoteInvalid" | "remoteUrl" | "remoteExists" | "remoteUnsupported" | "remotePruneHead"
-  | "remoteAlreadyCurrent" | "remoteMissing" | "remoteMismatch" | "pushHooks" | "pushSigning" | "pushRejected" | "pushNeedsFetch"
-  | "remoteCredentials" | "remoteCancelled" | "remoteTooLarge" | "remoteTimeout" | "remoteFailed"
+  | "remoteAlreadyCurrent" | "remoteMissing" | "remoteMismatch" | "pushHooks" | "pushSigning" | "pushDiverged" | "pushRejected" | "pushNeedsFetch"
+  | "remoteCredentials" | "remoteCancelled" | "remoteTooLarge" | "remoteTimeout" | "remoteFailed" | "pullDiverged" | "pullPublished"
   | "cloneEntryLimit" | "clonePathLimit" | "cloneListingLimit"
   | "tagInvalid" | "tagMessage" | "tagExists" | "tagUnsupported" | "tagIdentity" | "tagSigning"
   | "branchInvalid" | "branchExists" | "branchActive" | "branchUnmerged" | "branchOccupied" | "branchReserved"
@@ -747,7 +851,7 @@ export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" |
   | "rangeNoBase" | "rangeMultipleBases" | "rangeUnsupported" | "rangeTooLarge" | "patchDestination" | "recoveryDestination" | "recoveryIncomplete"
   | "busy" | "stale" | "indexTooLarge" | "indexUnsupported" | "indexJournal" | "resetStorageFull"
   | "commitMessage" | "commitUnsupported" | "commitIdentity" | "commitSigning" | "commitCancelled"
-  | "resolutionUnsupported" | "resolutionTooLarge" | "operationDirty" | "operationUnresolved" | "operationUnsupported";
+  | "resolutionUnsupported" | "resolutionTooLarge" | "operationDirty" | "operationUnresolved" | "operationUnsupported" | "externalFilter";
 export type GitResult<T> = { ok: true; value: T } | { ok: false; error: GitFailure };
 
 /** Bound to one checked directory without a repository. A setup click is
@@ -791,6 +895,16 @@ export interface GitOperations {
    * after this resolves or inspection returns remoteCancelled. If delivery fails,
    * retry cancellation with the same token while the checkout is still open. */
   cancelContact(scope: string, token: string): Promise<void>;
+  /** Read local targets at snapshot.version. Supersedes only earlier sync options. */
+  syncOptions(scope: string, version: string, preferences: GitSyncPreferences): Promise<GitResult<GitSyncOptions>>;
+  /** Use the original click on a button carrying data-git-sync (intentId)
+   * and data-git-sync-kind (fetch, pull, push or fetchAll). Set
+   * data-git-sync-access to the offered access for a single destination.
+   * Omit that attribute for fetchAll. Never replay a lost response. */
+  startSync(scope: string, version: string, intentId: string, click: MouseEvent):
+    Promise<GitResult<GitSyncResult> & { receiptId?: string }>;
+  /** Withdraw the active intent. Its startSync result determines the outcome. */
+  cancelSync(scope: string, intentId: string): Promise<void>;
   /** Prepare an amend or SSH-signed commit. The agent is contacted only on confirmation. */
   planCommit(scope: string, version: string, message: string, amend: boolean, publicKey: string | null):
     Promise<GitResult<GitCommitPlan>>;
@@ -801,6 +915,8 @@ export interface GitOperations {
   /** Start at the latest snapshot's repository.graphVersion. Omit next to
    * restart. On stale, refresh the snapshot and start a new walk. */
   graph(scope: string, version: string, next?: string): Promise<GitResult<GitGraphPage>>;
+  /** Read divergence at repository.graphVersion. Only replaces the previous summary. */
+  branchSummary(scope: string, version: string, target: GitBranchTarget): Promise<GitResult<GitBranchSummary>>;
   /** Search independently of graph at repository.graphVersion. Repeat the
    * query with next. Starting a new query or clear replaces the last search. */
   search(scope: string, version: string, query: GitSearch, next?: string): Promise<GitResult<GitGraphPage>>;

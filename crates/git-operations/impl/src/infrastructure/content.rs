@@ -3,7 +3,7 @@
 use crate::domain::wire::{GitContent, GitFailure};
 use keepdeck_git::blob::{self, Body};
 use keepdeck_git::checkout::Checkout;
-use keepdeck_git::snapshot::{SnapshotError, WorktreeFile};
+use keepdeck_git::snapshot::WorktreeFile;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// An interrupted probe belongs to an abandoned request and cannot
@@ -51,10 +51,7 @@ pub(super) fn worktree(
     read(cancelled, || {
         entry
             .read(checkout, cancelled)
-            .map_err(|error| match error {
-                SnapshotError::Changed => GitFailure::Stale,
-                SnapshotError::Unavailable => GitFailure::Unavailable,
-            })
+            .map_err(|error| super::snapshot::failure(error, GitFailure::Stale))
     })
 }
 

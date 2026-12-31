@@ -4,22 +4,20 @@
 use crate::window_frame::MAIN;
 use keepdeck_fsm_runtime::At;
 use keepdeck_git_operations::domain::wire::{
-    GitSubmodule, GitSubmodulePreview, GitSubmoduleRequest,
-    GitResetPlan, GitResetPoint, GitResetRequest,
-    GitDiscardPlan, GitDiscardPoint, GitDiscardRequest, GitRecoveryExport,
-    GitStashEntry, GitStashPlan, GitStashRequest,
-    GitTag, GitTagPlan, GitTagRequest,
-    GitBranchPlan, GitBranchRefusal, GitBranchRequest, GitRemote, GitRemotePlan, GitRemoteRequest,
-    GitCommitPlan, GitCommitPlanRequest,
-    GitContact, GitContactRequest, GitInspection,
-    GitCommitPage, GitCommitRange, GitCommitRequest, GitCommitRequirements, GitCommitResult,
-    GitConflictActionRequest, GitConflictOutcome, GitIntegrationPlan, GitPlanRequest, GitStartRequest,
-    GitComparison, GitConflictFile, GitConflictRequest, GitFailure, GitFile, GitFileRequest,
-    GitRangeChoice, GitRangeExport, GitReflog,
-    GitGraphPage, GitGraphRequest, GitIndexDecision, GitIndexOutcome, GitIndexPlan,
-    GitIndexRequest, GitLocalCommitRequest, GitLocalRequest, GitNotice, GitResolutionOutcome,
-    GitResolutionRequest, GitScope, GitSearch, GitSnapshot, GitTarget, GitTreeDirectory,
-    GitTracePage, GitTraceRequest, GitTreePage, GitWorktree, GitWorktreePlan, GitWorktreeRequest,
+    GitBranchSummary, GitBranchTarget, GitSyncOptions, GitSyncPreferences, GitSyncResult,
+    GitSubmodule, GitSubmodulePreview, GitSubmoduleRequest, GitResetPlan, GitResetPoint,
+    GitResetRequest, GitDiscardPlan, GitDiscardPoint, GitDiscardRequest, GitRecoveryExport,
+    GitStashEntry, GitStashPlan, GitStashRequest, GitTag, GitTagPlan, GitTagRequest, GitBranchPlan,
+    GitBranchRefusal, GitBranchRequest, GitRemote, GitRemotePlan, GitRemoteRequest, GitCommitPlan,
+    GitCommitPlanRequest, GitContact, GitContactRequest, GitInspection, GitCommitPage,
+    GitCommitRange, GitCommitRequest, GitCommitRequirements, GitCommitResult,
+    GitConflictActionRequest, GitConflictOutcome, GitIntegrationPlan, GitPlanRequest,
+    GitStartRequest, GitComparison, GitConflictFile, GitConflictRequest, GitFailure, GitFile,
+    GitFileRequest, GitRangeChoice, GitRangeExport, GitReflog, GitGraphPage, GitGraphRequest,
+    GitIndexDecision, GitIndexOutcome, GitIndexPlan, GitIndexRequest, GitLocalCommitRequest,
+    GitLocalRequest, GitNotice, GitResolutionOutcome, GitResolutionRequest, GitScope, GitSearch,
+    GitSnapshot, GitTarget, GitTreeDirectory, GitTracePage, GitTraceRequest, GitTreePage,
+    GitWorktree, GitWorktreePlan, GitWorktreeRequest,
 };
 use keepdeck_git_operations::domain::Roots;
 use keepdeck_git_operations::infrastructure::GitOperations;
@@ -206,6 +204,49 @@ pub async fn git_operations_plan_contact<R: Runtime>(
 ) -> Result<std::sync::Arc<GitContact>, GitFailure> {
     main_page(&webview)?;
     git.plan_contact(owner, scope, request).await
+}
+
+#[tauri::command]
+pub async fn git_operations_sync_options<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    version: String,
+    preferences: GitSyncPreferences,
+    attempt: u64,
+) -> Result<GitSyncOptions, GitFailure> {
+    main_page(&webview)?;
+    git.sync_options(owner, scope, version, preferences, attempt)
+        .await
+}
+
+#[tauri::command]
+pub async fn git_operations_start_sync<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    version: String,
+    intent_id: String,
+    receipt_id: String,
+) -> Result<GitSyncResult, GitFailure> {
+    main_page(&webview)?;
+    git.start_sync(owner, scope, version, intent_id, receipt_id)
+        .await
+}
+
+#[tauri::command]
+pub fn git_operations_cancel_sync<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    intent_id: String,
+) -> Result<(), GitFailure> {
+    main_page(&webview)?;
+    git.cancel_sync(owner, scope, intent_id);
+    Ok(())
 }
 
 #[tauri::command]
@@ -607,6 +648,19 @@ pub async fn git_operations_graph<R: Runtime>(
 }
 
 #[tauri::command]
+pub async fn git_operations_branch_summary<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitGraphRequest,
+    target: GitBranchTarget,
+) -> Result<GitBranchSummary, GitFailure> {
+    main_page(&webview)?;
+    git.branch_summary(owner, scope, request, target).await
+}
+
+#[tauri::command]
 pub async fn git_operations_search<R: Runtime>(
     webview: Webview<R>,
     git: tauri::State<'_, GitOperations>,
@@ -992,6 +1046,22 @@ mod tests {
                     "query":{"kind":"author","text":"alice"}
                 });
                 assert_eq!(call("git_operations_search", search.clone()).unwrap(), page);
+                let branch_target =
+                    json!({"head":row["oid"],"base":{"kind":"commit","oid":row["oid"]}});
+                assert_eq!(
+                    call(
+                        "git_operations_branch_summary",
+                        json!({
+                            "owner":owner, "scope":opened["scope"],
+                            "request":{"version":page["version"],"attempt":1}, "target":branch_target
+                        })
+                    ),
+                    Ok(json!({
+                        "scope":opened["scope"], "version":page["version"], "target":branch_target,
+                        "headOnly":0, "baseOnly":0, "shallow":false,
+                        "mergeBase":{"kind":"unique","oid":row["oid"]}
+                    }))
+                );
                 search["query"] = json!({"kind":"clear"});
                 search["request"]["attempt"] = json!(2);
                 assert_eq!(

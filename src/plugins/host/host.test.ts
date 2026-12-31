@@ -503,6 +503,8 @@ describe("PluginHost", () => {
       setup: vi.fn(), cancelSetup: vi.fn(),
       snapshot: vi.fn(),
       graph: vi.fn(),
+      branchSummary: vi.fn(),
+      syncOptions: vi.fn(), startSync: vi.fn(), cancelSync: vi.fn(),
       search: vi.fn(),
       tree: vi.fn(),
       changes: vi.fn(),

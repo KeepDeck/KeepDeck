@@ -47,6 +47,8 @@ function position(cell: HTMLElement, x: number, y: number, source: SourceFile): 
 export function useCodeSelection({ scrollRef, controlsRef, after, before, reveal, firstLine, active = "after", onSide }: Options) {
   const [range, setRange] = useState<ViewSelection | null>(null);
   const revealCaret = useRef<ViewSelection | null>(null);
+  // Where the panel stood once a move had scrolled toward its row.
+  const soughtAt = useRef(0);
   const [missed, setMissed] = useState(false);
   const [query, setQuery] = useState<string | null>(null);
   const pendingMatch = useRef<SourceSelection | null>(null);
@@ -68,7 +70,10 @@ export function useCodeSelection({ scrollRef, controlsRef, after, before, reveal
     setRange(next);
     const line = Math.min(rowFor(next.source, next.focus), lastLine(next.source));
     const panel = scrollRef.current;
-    if (panel && !codeCell(panel, next.side, line)) reveal(next.side, line);
+    if (panel && !codeCell(panel, next.side, line)) {
+      reveal(next.side, line);
+      soughtAt.current = panel.scrollTop;
+    }
   }
 
   useLayoutEffect(() => {
@@ -209,7 +214,9 @@ export function useCodeSelection({ scrollRef, controlsRef, after, before, reveal
         const page = Math.max(1, Math.floor(panel.clientHeight / LINE_HEIGHT) - 1);
         const steps = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1
           : event.key === "PageUp" ? -page : event.key === "PageDown" ? page : 0;
-        if (steps && !command && selection?.pending) {
+        // A scroll of the reader's own can take the window away before the
+        // row mounts. That move cannot finish, so nothing may wait for it.
+        if (steps && !command && selection?.pending && panel.scrollTop === soughtAt.current) {
           event.preventDefault();
           const step = { steps, extend: event.shiftKey };
           setRange(current => {
@@ -221,7 +228,8 @@ export function useCodeSelection({ scrollRef, controlsRef, after, before, reveal
           return;
         }
         const next = steps && !command
-          ? vertical(panel, revision, file, selection ?? { focus: at }, steps, lastLine(file)) : null;
+          ? vertical(panel, revision, file, { focus: at, goal: selection?.goal, trailing: selection?.trailing },
+            steps, lastLine(file)) : null;
         let focus = next?.focus ?? moveCaret(file, at, event.key, page, command);
         if (!event.shiftKey && !command && selection && selection.anchor !== selection.focus) {
           if (event.key === "ArrowLeft") focus = Math.min(selection.anchor, selection.focus);

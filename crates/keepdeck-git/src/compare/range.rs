@@ -2,7 +2,8 @@
 //! each read. Its object ID, not just file metadata, must match the preview.
 use super::{diff_args, invalid, output, parse, Change, ReadError, Side, COPIES, MAX_BYTES};
 use crate::{
-    blob, checkout::Checkout, head::is_commit_sha, index, snapshot, status::StatusKind, GitError,
+    blob, checkout::Checkout, graph, head::is_commit_sha, index, snapshot, status::StatusKind,
+    GitError,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -132,25 +133,12 @@ fn common(
     right: &str,
     cancel: &AtomicBool,
 ) -> Result<String, Error> {
-    let bytes = match output(
-        checkout.selected(),
-        &["merge-base", "--all", left, right],
-        cancel,
-    ) {
-        Err(ReadError::Git(GitError::Command {
-            status: Some(1), ..
-        })) => return Err(Error::NoBase),
-        result => result?,
-    };
-    let mut lines = bytes.split_inclusive(|b| *b == b'\n');
-    let base = lines
-        .next()
-        .and_then(|line| line.strip_suffix(b"\n"))
-        .ok_or(Error::Unavailable)?;
-    if lines.next().is_some() {
-        return Err(Error::MultipleBases);
+    match graph::merge_base(checkout.selected(), left, right, cancel) {
+        Ok(graph::MergeBase::Unique(id)) => Ok(id),
+        Ok(graph::MergeBase::None) => Err(Error::NoBase),
+        Ok(graph::MergeBase::Multiple) => Err(Error::MultipleBases),
+        Err(_) => Err(Error::Unavailable),
     }
-    Ok(super::oid(base, left.len())?.into())
 }
 
 impl Working {

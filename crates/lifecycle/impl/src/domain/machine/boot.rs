@@ -3,8 +3,8 @@
 //! load.
 
 use super::create::{Create, CreateStage, Fork, ForkStage};
-use super::teardown::{TearPhase, Teardown, Unheld};
 use super::start::StartFacts;
+use super::teardown::{TearPhase, Teardown, Unheld};
 use super::{Book, Clean, Effect, Event, Forgotten, Fx, Kind, Op, Sent, State};
 use crate::domain::command::{Cmd, Outcome};
 use crate::domain::ids::{AskId, OpId, PaneId, TeamId};
@@ -62,7 +62,9 @@ pub fn handshake(state: &mut State, ask: AskId, deck: DeckFacts, load: Load, sta
     if !matches!(load, Load::Loaded | Load::Quarantined) {
         return fx.answer(ask, Answer::Booted { finishing: Vec::new() });
     }
-    state.named.extend(state.world.panes.keys().copied().chain(journal.iter().flat_map(entry_panes)));
+    // A seat the deck could not show keeps its number for when it returns.
+    let granted: Vec<_> = state.roster().into_iter().flat_map(|roster| roster.panes()).collect();
+    state.named.extend(state.world.panes.keys().copied().chain(journal.iter().flat_map(entry_panes)).chain(granted));
     let closing = Closing::of(&journal);
     let mut finishing = Vec::new();
     for entry in &journal {

@@ -309,9 +309,8 @@ pub(crate) fn run_interruptible(
     .map(|out| out.expect("ordinary commands never accept missing results"))
 }
 
-/// Config and hook lookups use exit 1 with empty stdout for no match.
+/// Config, hook and merge-base lookups use exit 1 with empty stdout for no match.
 /// A partial answer on failure must never be treated as absence.
-#[cfg(unix)]
 pub(crate) fn lookup(
     command: Command,
     shown: Vec<String>,

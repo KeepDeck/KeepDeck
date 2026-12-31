@@ -1,5 +1,5 @@
 import type { GitOperations, GitResetAction, GitResetMode, GitResetPlan, GitResetPoint, GitResult, GitSnapshot, GitStage } from "@keepdeck/plugin-api";
-import { Button, Segmented } from "@keepdeck/ui-kit";
+import { Button, Checkbox, Segmented } from "@keepdeck/ui-kit";
 import { useLayoutEffect, useRef, useState } from "react";
 import { reasons } from "./GitActivity";
 import { commitDate } from "./Graph";
@@ -60,7 +60,7 @@ function Preview({ plan, disabled, start }: Pick<Props, "start"> & { plan: GitRe
     {!plan.changes ? <p role="status">Already in this state.</p> : <>
       {!restoring && <p>To recover, right-click a commit and choose Restore a reset point. Later changes can prevent recovery.</p>}
       {destructive && <label role="alert">
-        <input type="checkbox" checked={confirmed} disabled={disabled}
+        <Checkbox checked={confirmed} disabled={disabled}
           onChange={event => confirm(event.currentTarget.checked)} />
         {restoring ? "Replace the current state with the saved versions shown above."
           : "I understand that staged and unstaged changes can be lost."}

@@ -7,6 +7,12 @@
  * meeting it finds out why.
  *
  * Revision history:
+ *   107 — Visible dock views receive the open stage team, or null at the
+ *        team cards, independently of the selected pane. The built-in Git
+ *        plugin can read local sync options and start a single verified
+ *        fetch, pull or push from its matching button. It can also read the
+ *        checkout's recorded creation point, count branch divergence
+ *        independently and search base..head.
  *   106 — A built-in agent says what its conversations run on in a part of its
  *        own, `model`. `runsOn` of a usage normalizer is removed. A listed
  *        model can say in `description` what it is for.
@@ -61,7 +67,7 @@
  * pane.write now require `agent`, a pane id: a title or the selected pane no
  * longer stands in for it.
  */
-export const API_VERSION = 106;
+export const API_VERSION = 107;
 
 /** Oldest contract the current host can execute. Raise only for a breaking change. */
 export const MIN_COMPATIBLE_API_VERSION = 100;

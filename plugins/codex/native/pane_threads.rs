@@ -1,7 +1,7 @@
 //! On /new the TUI starts a thread on its own socket. Its request omits
 //! the pane's reporters and MCP servers. Associate the reply with this
 //! socket's request before admitting hooks or observing any tool calls.
-use super::{instructions, Grant, REGISTRY};
+use super::{config::LIST_CHANGED, instructions, Grant, REGISTRY};
 use keepdeck_pty_sessions::domain::sessions::{CallerPlace, Standing};
 use keepdeck_pty_sessions::infrastructure::table::Table;
 use serde_json::{json, Value};
@@ -93,6 +93,11 @@ fn patch(
     }
     if overrides.get("thread_unload_delay_secs").is_none() {
         overrides["thread_unload_delay_secs"] = json!(0);
+    }
+    if overrides.get(LIST_CHANGED).is_none() && overrides.get("features").is_none() {
+        if let Some(value) = config.get(LIST_CHANGED) {
+            overrides[LIST_CHANGED] = value.clone();
+        }
     }
     let text = match &params["developerInstructions"] {
         Value::Null
@@ -397,7 +402,7 @@ mod tests {
         let dir = tempfile::tempdir_in("/tmp").unwrap();
         let folder = dir.path().canonicalize().unwrap();
         let original = json!({"method":"thread/start","params":{"threadSource":"user","ephemeral":false,"cwd":folder,"developerInstructions":null,"config":{"other":true}}});
-        let config = json!({"hooks.SessionStart":[1],"hooks.state":{"k":2},"mcp_servers.keepdeck":{},"approval_policy":"never"});
+        let config = json!({"hooks.SessionStart":[1],"hooks.state":{"k":2},"mcp_servers.keepdeck":{},"features.mcp_tool_list_changed":true,"approval_policy":"never"});
         let apply =
             |request: &mut Value| patch(request, &folder, &config, "role", Some("user\n\nrole"));
         let mut request = original.clone();
@@ -405,7 +410,7 @@ mod tests {
         assert_eq!(request["params"]["developerInstructions"], "user\n\nrole");
         assert_eq!(
             request["params"]["config"],
-            json!({"other":true,"thread_unload_delay_secs":0,"hooks.SessionStart":[1],"hooks.state":{"k":2},"mcp_servers.keepdeck":{}})
+            json!({"other":true,"thread_unload_delay_secs":0,"hooks.SessionStart":[1],"hooks.state":{"k":2},"mcp_servers.keepdeck":{},"features.mcp_tool_list_changed":true})
         );
         for (path, value) in [
             ("/method", json!("thread/resume")),

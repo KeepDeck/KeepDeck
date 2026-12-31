@@ -13,6 +13,7 @@
     "./teamWords": "./src/teamWords.ts",
     "./TerminalCaption": "./src/TerminalCaption.tsx",
     "./Button": "./src/Button.tsx",
+    "./Checkbox": "./src/Checkbox.tsx",
     "./FloatingListbox": "./src/FloatingListbox.tsx",
     "./Chip": "./src/Chip.tsx",
     "./ProgressRing": "./src/ProgressRing.tsx",

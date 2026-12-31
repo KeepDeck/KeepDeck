@@ -78,7 +78,7 @@ impl Index {
         self.writing.is_some()
     }
 
-    fn busy(&self) -> bool {
+    pub(super) fn busy(&self) -> bool {
         self.writing()
             || matches!(
                 self.phase,

@@ -1,9 +1,13 @@
-import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { GitReference, GitRemote, GitResult, GitWorktree, WorkspaceSnapshot } from "@keepdeck/plugin-api";
-import { CheckIcon, DisclosureChevron, GitBranchIcon, noAutoCorrect, PlusIcon } from "@keepdeck/ui-kit";
+import { CheckIcon, DisclosureChevron, Dropdown, GitBranchIcon, noAutoCorrect, PlusIcon } from "@keepdeck/ui-kit";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
+import { branchCheckout, type BranchTarget } from "./objectMenu";
+import { rowHeight as height, type GroupHeights } from "./groupHeights";
+import { useGroupResize } from "./useGroupResize";
+import { readTagOrder, sortedTags, tagOrders, type TagOrder } from "./tagOrder";
 import {
-  canOpenWorktree, directories, navigationRows, remoteEntry, type Entry, type Group, type NavigationItem, type NavigationRow, type ReferenceGroups,
+  canOpenWorktree, directories, navigationRows, pageGroup, remoteEntry, type Entry, type Group, type NavigationItem, type NavigationRow, type ReferenceGroups,
 } from "./navigationModel";
 import "./navigation.css";
 
@@ -15,12 +19,18 @@ interface AddControl {
 
 interface Props {
   workspace: WorkspaceSnapshot;
+  scope?: string;
   teamId?: string;
   referenceGroups: ReferenceGroups;
   initialFolded?: ReadonlySet<Group>;
+  groupHeights?: GroupHeights;
+  tagOrder?: TagOrder;
+  onTagOrder?(order: TagOrder): void;
+  onGroupHeights?(heights: GroupHeights): void;
   onFold(folded: ReadonlySet<Group>): void;
   onTarget(teamId?: string): void;
   onReference(ref: GitReference): void;
+  onCheckout?(target: BranchTarget): void;
   onMenu(point: { x: number; y: number }, item: NavigationItem): void;
   addBranch?: AddControl;
   addRemote?: AddControl;
@@ -41,8 +51,8 @@ interface Props {
   dismissForm?(): void;
 }
 
-const height = 26;
-const keyOf = (row: NavigationRow) => row.key;
+const defaults: GroupHeights = {};
+const keyOf = (row: Entry) => row.key;
 const byKey = { focusVisible: true, preventScroll: true };
 
 function Add({ control, type }: { control: AddControl; type: "branch" | "remote" | "worktree" | "tag" }) {
@@ -51,14 +61,29 @@ function Add({ control, type }: { control: AddControl; type: "branch" | "remote"
     aria-expanded={control.expanded} disabled={control.disabled} onClick={control.toggle}><PlusIcon /></button>;
 }
 
-export function Navigation({ workspace, teamId, referenceGroups, initialFolded, onFold, onTarget, onReference, onMenu,
+// Retain the last visible rows for layout only. Closing a group or changing
+// checkout discards the old display, even if a previous read is still pending.
+function useDisplayRows<T>(scope: string | undefined, list?: GitResult<T[]>) {
+  const [shown, setShown] = useState<{ scope: string; rows: T[] }>();
+  const rows = list?.ok ? list.value : undefined;
+  useLayoutEffect(() => {
+    if (scope && rows) setShown({ scope, rows });
+    else setShown(previous => previous?.scope === scope ? previous : undefined);
+  }, [scope, rows]);
+  return rows ?? (shown && shown.scope === scope ? shown.rows : undefined);
+}
+
+export function Navigation({ workspace, scope, teamId, referenceGroups, initialFolded, groupHeights = defaults, onGroupHeights,
+  tagOrder = readTagOrder(), onTagOrder, onFold, onTarget, onReference, onCheckout, onMenu,
   addBranch, addRemote, addWorktree, addTag, remotes, worktrees, covered, dismissForm }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [filter, setFilter] = useState("");
-  const [folded, setFolded] = useState(() => new Set(initialFolded));
-  const [top, setTop] = useState<string | null>(null);
+  // The workspace preference can arrive after mount. A filter has its
+  // own temporary folds and leaves the workspace choice untouched.
+  const [localFolds, setFolded] = useState(() => new Set<Group>());
+  const folded = filter ? localFolds : initialFolded ?? localFolds;
   const [selected, setSelected] = useState<string>();
-  const [focus, setFocus] = useState<{ key: string; how: typeof byKey } | null>(null);
+  const [focus, setFocus] = useState<{ group: Group; key: string; how: typeof byKey } | null>(null);
   const canAdd = !!addBranch;
   const canTag = !!addTag;
   const showRemotes = !!remotes;
@@ -78,14 +103,25 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
     return () => visible?.(false);
   }, [visible, showTrees]);
   const trees = showTrees ? worktrees?.list : undefined;
-  const rows = useMemo(() => navigationRows({
-    directories: directories(workspace, teamId, trees?.ok ? trees.value : undefined), ...referenceGroups,
-    remotes: list?.ok ? [...list.value.map(remoteEntry), ...referenceGroups.remotes] : referenceGroups.remotes,
-  }, filter, folded, canAdd, showRemotes, canTag), [workspace, teamId, referenceGroups, filter, folded, canAdd, showRemotes, canTag, list, trees]);
+  const remoteRows = useDisplayRows(needRemotes ? scope : undefined, list);
+  const treeRows = useDisplayRows(showTrees ? scope : undefined, trees);
+  const tags = useMemo(() => sortedTags(referenceGroups.tags, tagOrder), [referenceGroups.tags, tagOrder]);
+  const { rows, headings } = useMemo(() => navigationRows({
+    directories: directories(workspace, teamId, treeRows), ...referenceGroups, tags,
+    remotes: remoteRows?.map(remoteEntry) ?? [],
+  }, filter, folded, canAdd, showRemotes, canTag), [workspace, teamId, referenceGroups, tags, filter, folded, canAdd, showRemotes, canTag, remoteRows, treeRows]);
+  const resize = useGroupResize(headings, groupHeights, onGroupHeights,
+    JSON.stringify([workspace.id, workspace.instance, scope, filter]), !!filter);
+
+  function available(item: NavigationItem): NavigationItem | undefined {
+    if ("remote" in item) return list?.ok ? item : undefined;
+    if ("worktree" in item && !trees?.ok) return item.standalone ? undefined : { teamId: item.teamId };
+    return item;
+  }
 
   function search(text: string) {
     setFilter(text);
-    setFolded(new Set(text ? undefined : initialFolded));
+    setFolded(new Set());
     setSelected(undefined);
   }
 
@@ -97,10 +133,14 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
     if (!filter) onFold(next);
   }
 
-  function activate({ item, key }: Entry) {
+  function activate({ item: displayed, key, current }: Entry, doubleClick = false) {
+    const item = available(displayed);
+    if (!item) return;
     setSelected(key);
     if ("oid" in item) {
-      if (item.commit) onReference(item);
+      const checkout = doubleClick && !current && onCheckout && branchCheckout(item, referenceGroups.tracking, current);
+      if (checkout && !checkout.active) onCheckout?.(checkout.target);
+      else if (item.commit) onReference(item);
     } else if ("remote" in item) {
       if (item.remote.url !== null) remotes?.edit(item.remote);
     } else if (item.standalone) {
@@ -109,6 +149,7 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
   }
 
   function select(button: HTMLButtonElement, row: Entry) {
+    if (!available(row.item)) return;
     dismissForm?.();
     // WebKit can leave the keyboard in the filter after a button click.
     button.focus({ preventScroll: true });
@@ -117,8 +158,17 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
 
   function move(row: NavigationRow) {
     dismissForm?.();
-    if ("item" in row) setSelected(row.key);
-    setFocus({ key: row.key, how: byKey });
+    if ("expanded" in row) {
+      setFocus(null);
+      resize.box.current?.querySelector<HTMLButtonElement>('[data-nav-heading="' + row.group + '"]')?.focus();
+    } else {
+      setSelected(row.key);
+      const box = resize.box.current;
+      if (box && box.scrollHeight > box.clientHeight) {
+        box.querySelector('[data-nav-area="' + row.group + '"]')?.scrollIntoView({ block: "nearest" });
+      }
+      setFocus({ key: row.key, group: row.group, how: byKey });
+    }
   }
 
   function keyDown(event: KeyboardEvent<HTMLButtonElement>, row: NavigationRow, index: number) {
@@ -128,8 +178,10 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
       const rect = event.currentTarget.getBoundingClientRect();
       event.preventDefault();
       event.stopPropagation();
+      const item = available(row.item);
+      if (!item) return;
       setSelected(row.key);
-      onMenu({ x: rect.left + 12, y: rect.bottom }, row.item);
+      onMenu({ x: rect.left + 12, y: rect.bottom }, item);
       return;
     }
     if (event.shiftKey) return;
@@ -147,9 +199,11 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
       case "End": next = rows.length - 1; break;
       case "PageUp":
       case "PageDown": {
-        const viewport = event.currentTarget.closest(".kdg-nav-list")?.clientHeight ?? height;
-        const step = Math.max(1, Math.floor(viewport / height));
-        next = index + (event.key === "PageUp" ? -step : step);
+        const direction = event.key === "PageUp" ? -1 : 1;
+        const group = pageGroup(headings, row, direction);
+        const list = group && resize.box.current?.querySelector('[data-nav-area="' + group + '"] .kdg-nav-list');
+        const step = Math.max(1, Math.floor((list?.clientHeight ?? height) / height));
+        next = index + direction * step;
         break;
       }
       case "ArrowLeft":
@@ -177,14 +231,14 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
       search("");
       input.current?.focus();
     }}>
-      <div className="kdg-nav-filter">
+      <div className="kdg-nav-filter" inert={resize.dragging}>
         <input ref={input} {...noAutoCorrect} type="search" aria-label="Filter branches and directories"
           placeholder="Filter branches and directories" value={filter}
           onChange={event => search(event.currentTarget.value)}
           onKeyDown={event => {
             if (event.nativeEvent.isComposing || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
             if (event.key !== "ArrowDown" && event.key !== "Enter") return;
-            const first = rows.find(row => "item" in row);
+            const first = rows.find(row => "item" in row && (event.key === "ArrowDown" || available(row.item)));
             if (!first || !("item" in first)) return;
             event.preventDefault();
             event.stopPropagation();
@@ -192,53 +246,68 @@ export function Navigation({ workspace, teamId, referenceGroups, initialFolded, 
             else if (!event.repeat) activate(first);
           }} />
       </div>
-      {showTrees && trees && !trees.ok && <p className="kdg-nav-empty" role="status">
-        Couldn’t read worktrees. Refresh to retry.
-      </p>}
-      {incomplete && <p className="kdg-nav-empty" role="status">
-        {list ? "Couldn’t read remotes. Choose Refresh Git to retry." : "Reading remotes…"}
-      </p>}
-      {rows.length ? (
-        // A filter mounts a fresh list. Within it only a manual toggle
-        // replaces the folded set, so incoming refs never start a fold.
-        <VirtualList key={filter} easeKey={folded} items={rows} itemKey={keyOf} estimate={height}
-          className="kdg-nav-list" ariaLabel="Directories and references"
-          spacer={{ as: "ul", className: "kdg-nav-rows" }} item={{ as: "li" }}
-          onPlace={({ key }) => setTop(key)} focusItem={focus} onItemFocused={() => setFocus(null)}
-          render={(row, index) => "expanded" in row ? (
-            <div className="kdg-nav-heading">
-              <button type="button" className="kdg-nav-group" aria-expanded={row.expanded} tabIndex={row.key === top ? 0 : -1}
-                onClick={() => toggle(row.group)} onKeyDown={event => keyDown(event, row, index)}>
+      <div className="kdg-nav-groups" ref={resize.box} data-resizing={resize.dragging || undefined}>
+        {resize.layout.map(({ heading: row, grow, boundary }) => (
+          <Fragment key={row.group}>
+            <div className="kdg-nav-heading" inert={resize.dragging}>
+              <button type="button" className="kdg-nav-group" data-nav-heading={row.group} aria-expanded={row.expanded}
+                onClick={() => toggle(row.group)} onKeyDown={event => keyDown(event, row, row.offset)}>
                 <DisclosureChevron open={row.expanded} />
                 <span>{row.label}</span>
                 <span className="kdg-nav-count">{row.count}</span>
               </button>
               {row.group === "directories" && addWorktree && <Add control={addWorktree} type="worktree" />}
+              {row.group === "tags" && onTagOrder && <Dropdown ariaLabel="Sort tags" className="kdg-tag-order"
+                variant="inline" size="sm" options={[...tagOrders]} value={tagOrder} onChange={value => onTagOrder(readTagOrder(value))} />}
               {row.group === "tags" && addTag && <Add control={addTag} type="tag" />}
               {row.group === "branches" && addBranch && <Add control={addBranch} type="branch" />}
               {row.group === "remotes" && addRemote && <Add control={addRemote} type="remote" />}
             </div>
-          ) : (
-            <button type="button" className="kdg-nav-item" title={row.title} aria-label={row.label}
-              aria-description={"oid" in row.item && !row.item.commit ? row.detail : undefined}
-              aria-pressed={selected === row.key} aria-current={row.current || undefined}
-              tabIndex={row.key === top ? 0 : -1}
-              onClick={event => select(event.currentTarget, row)} onDoubleClick={() => activate(row)}
-              onKeyDown={event => keyDown(event, row, index)}
-              onContextMenu={event => {
-                event.preventDefault();
-                event.stopPropagation();
-                select(event.currentTarget, row);
-                onMenu({ x: event.clientX, y: event.clientY }, row.item);
-              }}>
-              {row.current && <CheckIcon />}
-              {row.group === "branches" && !row.current && <GitBranchIcon />}
-              {"remote" in row.item && <small>Remote</small>}
-              <span className="kdg-nav-label">{row.label}</span>
-              {row.detail && <span className="kdg-nav-detail">{row.detail}</span>}
-            </button>
-          )} />
-      ) : !incomplete && <p className="kdg-nav-empty" role="status">No matches</p>}
+            <div className="kdg-nav-area" data-nav-area={row.group} inert={!grow || resize.dragging}
+              style={{ flexGrow: grow, flexBasis: grow ? height : 0 }}>
+              <VirtualList key={filter} easeKey={row.expanded} items={row.entries} itemKey={keyOf} estimate={height}
+                className="kdg-nav-list" ariaLabel={row.label}
+                spacer={{ as: "ul", className: "kdg-nav-rows" }} item={{ as: "li" }}
+                focusItem={focus?.group === row.group ? focus : null} onItemFocused={() => setFocus(null)}
+                render={(entry, index) => renderItem(entry, row.offset + index + 1)} />
+            </div>
+            {boundary && resize.separator && <div className="kdg-nav-divider" {...resize.separator(boundary)} />}
+          </Fragment>
+        ))}
+        {!rows.length && !incomplete && <p className="kdg-nav-empty" role="status">No matches</p>}
+      </div>
+      {trees && !trees.ok && <p className="kdg-nav-empty" role="status">
+        Couldn’t read worktrees. Refresh to retry.
+      </p>}
+      {incomplete && (list || !remoteRows) && <p className="kdg-nav-empty" role="status">
+        {list ? "Couldn’t read remotes. Choose Refresh Git to retry." : "Reading remotes…"}
+      </p>}
     </nav>
   );
+
+  function renderItem(row: Entry, index: number) {
+    return (
+      <button type="button" className="kdg-nav-item" title={row.title} aria-label={row.label}
+        aria-disabled={!available(row.item) || undefined}
+        aria-description={"oid" in row.item && !row.item.commit ? row.detail : undefined}
+        aria-pressed={selected === row.key} aria-current={row.current || undefined}
+        tabIndex={-1}
+        onClick={event => select(event.currentTarget, row)} onDoubleClick={() => activate(row, true)}
+        onKeyDown={event => keyDown(event, row, index)}
+        onContextMenu={event => {
+          event.preventDefault();
+          event.stopPropagation();
+          const item = available(row.item);
+          if (!item) return;
+          select(event.currentTarget, row);
+          onMenu({ x: event.clientX, y: event.clientY }, item);
+        }}>
+        {row.current && <CheckIcon />}
+        {row.group === "branches" && !row.current && <GitBranchIcon />}
+        {"remote" in row.item && <small>Remote</small>}
+        <span className="kdg-nav-label">{row.label}</span>
+        {row.detail && <span className="kdg-nav-detail">{row.detail}</span>}
+      </button>
+    );
+  }
 }

@@ -95,6 +95,7 @@ pub fn failure(error: worktree::Error) -> GitFailure {
         Locked => GitFailure::WorktreeLocked,
         Changed => GitFailure::Stale,
         Busy => GitFailure::Busy,
+        ExternalFilter => GitFailure::ExternalFilter,
         Dirty => GitFailure::OperationDirty,
         Unsupported => GitFailure::WorktreeUnsupported,
         Unavailable => GitFailure::Unavailable,

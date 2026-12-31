@@ -2,13 +2,23 @@
 //! Paths never cross this boundary as lossy strings.
 
 use crate::domain::wire::{
-    GitChange, GitDetail, GitFailure, GitMovement, GitOperation, GitRebaseBackend, GitReference,
-    GitRepository, GitSnapshot, GitStage,
+    GitBranchCreation, GitChange, GitDetail, GitFailure, GitMovement, GitOperation,
+    GitRebaseBackend, GitReference, GitRepository, GitSnapshot, GitStage,
 };
 use keepdeck_git::operation::{Operation, RebaseBackend};
 use keepdeck_git::snapshot::{self, SnapshotError};
 use keepdeck_git::status::{Stage, StatusEntry, StatusKind, Tracked};
 use std::sync::Arc;
+
+// A changed observation invalidates a request based on an earlier snapshot.
+// During discovery the caller can instead retry with a fresh checkout.
+pub(super) fn failure(error: SnapshotError, changed: GitFailure) -> GitFailure {
+    match error {
+        SnapshotError::Changed => changed,
+        SnapshotError::Unavailable => GitFailure::Unavailable,
+        SnapshotError::ExternalFilter => GitFailure::ExternalFilter,
+    }
+}
 
 pub(super) fn read(
     pin: &super::Pin,
@@ -23,10 +33,7 @@ pub(super) fn read(
             shared.preload(checkout, first);
         }
     })
-    .map_err(|error| match error {
-        SnapshotError::Changed => GitFailure::Changed,
-        SnapshotError::Unavailable => GitFailure::Unavailable,
-    })?;
+    .map_err(|error| failure(error, GitFailure::Changed))?;
     if observation.refs.is_some() {
         super::graph::prepare(pin, &observation)?;
     }
@@ -39,6 +46,10 @@ pub(super) fn read(
     ) {
         (true, Some(refs), Some(graph_version), Some(operation)) => Some(GitRepository {
             graph_version,
+            creation: observation.creation.map(|point| GitBranchCreation {
+                oid: point.oid,
+                branch: point.branch.map(Into::into),
+            }),
             upstream: status.upstream.map(|s| s.into_vec().into()),
             ahead: status.ahead,
             behind: status.behind,
@@ -48,6 +59,7 @@ pub(super) fn read(
                     name: reference.name.into(),
                     oid: reference.oid,
                     commit: reference.commit,
+                    tag_date: reference.tag_date,
                     symbolic: reference.symbolic.map(Into::into),
                     upstream: reference.upstream.map(Into::into),
                 })

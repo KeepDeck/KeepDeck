@@ -29,6 +29,62 @@
 .kdg-panel > .kdg-toolbar > .kdg-target { max-width: 32%; }
 .kdg-panel > .kdg-toolbar > button:last-child, .kdg-toolbar-actions { margin-inline-start: auto; }
 .kdg-toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; flex: none; max-width: 100%; }
+.kdg-sync-row, .kdg-sync, .kdg-split { display: flex; align-items: center; flex: none; }
+.kdg-sync-row { position: relative; margin-inline-start: auto; }
+.kdg-sync { gap: 3px; }
+.kdg-split > .kd-btn { padding-inline: 4px; }
+.kdg-split > .kd-btn:first-child { border-start-end-radius: 0; border-end-end-radius: 0; }
+.kdg-split > .kd-btn:last-child {
+  width: 21px;
+  padding-inline: 1px;
+  border-inline-start: 1px solid var(--kd-seam);
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+.kdg-split > .kd-btn:first-child span {
+  width: 6ch;
+  color: var(--kd-text-2);
+  text-align: center;
+  font-size: var(--kd-font-small);
+}
+.kdg-sync-panel {
+  position: absolute;
+  inset: calc(100% + 4px) 0 auto auto;
+  z-index: 5;
+  background: var(--kd-strip);
+  color: var(--kd-text);
+  width: min(360px, calc(100cqw - 16px));
+  box-sizing: border-box;
+  border: 1px solid var(--kd-seam-strong);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 20%);
+  overflow: auto;
+  overscroll-behavior: contain;
+  white-space: normal;
+}
+.kdg-panel .kdg-sync-panel:focus { outline: none; }
+.kdg-sync-panel .kdg-plan-form { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.kdg-sync-panel [role="radiogroup"], .kdg-sync-option > div, .kdg-sync-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.kdg-sync-panel header strong { min-width: 0; flex: 1; }
+.kdg-sync-option {
+  display: grid;
+  gap: 5px;
+  padding-block-start: 8px;
+  border-block-start: 1px solid var(--kd-seam);
+}
+.kdg-sync-option p, .kdg-sync-option code { color: var(--kd-text-2); }
+.kdg-sync-option button { max-width: 100%; white-space: normal; }
+@container git-panel (width < 520px) {
+  .kdg-panel > .kdg-toolbar { column-gap: 3px; }
+  .kdg-toolbar-actions { display: contents; }
+  .kdg-toolbar-actions > .kd-btn { padding-inline: 3px; }
+  .kdg-toolbar-actions > .kd-btn:first-child { margin-inline-start: auto; }
+  .kdg-sync { gap: 1px; }
+  .kdg-sync-row .kd-btn { padding-inline: 2px; }
+  .kdg-sync-row .kdg-split > .kd-btn:last-child { width: 18px; }
+  .kdg-sync-row .kdg-split > .kd-btn:first-child { gap: 2px; }
+  .kdg-sync-panel .kdg-plan-form { padding: 8px; }
+}
 @media (prefers-reduced-motion: no-preference) {
   .kdg-refreshing > svg {
     transform-origin: center;
@@ -40,10 +96,13 @@
 }
 .kdg-branch { min-width: 0; color: var(--kd-text-2); }
 .kdg-branch > span { white-space: nowrap; }
-@container git-panel (width < 520px) {
+@container git-panel (width < 800px) {
   .kdg-panel > .kdg-toolbar { flex-wrap: wrap; row-gap: 2px; }
   .kdg-panel > .kdg-toolbar > .kdg-target { max-width: calc(100% - 145px); }
   .kdg-branch { order: 1; flex-basis: 100%; }
+}
+@container git-panel (width < 520px) {
+  .kdg-panel > .kdg-toolbar:has(.kdg-sync) > .kdg-target { max-width: calc(100% - 178px); }
 }
 .kdg-branch strong { color: var(--kd-text); }
 .kdg-branch svg { flex: none; }
@@ -74,13 +133,18 @@
 .kdg-status { width: 2ch; flex: none; text-align: center; font-family: var(--kd-font-mono); }
 .kdg-path { min-width: 0; overflow: hidden; white-space: pre; text-overflow: ellipsis; }
 
+.kdg-inspector:has(> .kdg-draft) { overflow-y: auto; }
+.kdg-inspector:has(> .kdg-draft) > .kdg-working { min-height: 58px; }
 .kdg-draft {
-  flex: none;
-  display: grid;
+  flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-height: 96px;
   max-height: 65%;
   overflow: auto;
   gap: 6px;
-  padding: 10px 8px 8px;
+  padding: 6px 8px 8px;
   border-top: 1px solid var(--kd-seam);
   color: var(--kd-text-2);
 }
@@ -105,7 +169,27 @@
 .kdg-requirements { display: flex; align-items: center; gap: 6px; }
 .kdg-requirements:empty { display: none; }
 
+.kdg-draft > :not(textarea) { flex: none; }
+.kdg-message-heading { display: flex; align-items: center; gap: 8px; }
+.kdg-message-resize {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  height: 18px;
+  cursor: row-resize;
+  touch-action: none;
+}
+.kdg-message-resize::before {
+  content: "";
+  width: min(100%, 42px);
+  height: 4px;
+  border-radius: 2px;
+  background: var(--kd-seam-strong);
+}
+.kdg-message-resize:is(:hover, :focus-visible, [data-dragging="true"])::before { background: var(--kd-info); }
 .kdg-draft textarea {
+  box-sizing: border-box;
+  flex: 0 1 auto;
   min-width: 0;
   padding: 7px 9px;
   border: 1px solid var(--kd-seam-strong);
@@ -113,6 +197,8 @@
   background: var(--kd-tile);
   color: var(--kd-text);
   font: inherit;
+  line-height: 18px;
+  overflow: auto;
   resize: none;
 }
 
@@ -133,6 +219,8 @@
 .kdg-inspector, .kdg-detail, .kdg-graph { flex-direction: column; }
 .kdg-graph {
   container: history / inline-size;
+  --kdg-query-height: calc(1lh + 25px);
+  --kdg-summary-height: 34px;
   background: var(--kd-strip);
 }
 .kdg-main + .kdg-inspector { flex: 0 0 clamp(270px, 30%, 440px); }
@@ -141,11 +229,30 @@
   .kdg-main { flex: 2; border: 0; border-bottom: 1px solid var(--kd-seam); }
   .kdg-main + .kdg-inspector { flex: 3; --kdg-enter: kdg-from-bottom; }
   .kdg-main:has(.kdg-preview) + .kdg-inspector { flex: 1; }
+  .kdg-main:has(.kdg-preview) + .kdg-inspector:has(> .kdg-draft) > .kdg-working { min-height: 0; }
   .kdg-main:has(.kdg-preview) + .kdg-inspector :is(.kdg-draft, .kdg-meta) { display: none; }
 }
 
-.kdg-find, .kdg-wip, .kdg-commit { display: flex; align-items: center; gap: 8px; }
-.kdg-find { flex: none; padding: 6px 8px; border-bottom: 1px solid var(--kd-seam); }
+.kdg-find, .kdg-wip { display: flex; align-items: center; gap: 8px; }
+.kdg-find {
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  min-height: var(--kdg-query-height);
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--kd-seam);
+}
+.kdg-find .kd-btn { position: absolute; right: 12px; }
+.kdg-find .kd-btn:disabled { visibility: hidden; }
+.kdg-find .kdg-matches {
+  position: absolute;
+  right: 42px;
+  max-width: 100px;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--kd-font-small);
+  color: var(--kd-text-2);
+  pointer-events: none;
+}
 .kdg-find input {
   flex: 1;
   min-width: 0;
@@ -154,8 +261,9 @@
   background: var(--kd-canvas);
   border: 1px solid var(--kd-seam-strong);
   border-radius: var(--kd-radius-control);
-  padding: 5px 8px;
+  padding: 5px 36px 5px 8px;
 }
+.kdg-find:has(.kdg-matches:not(:empty)) input { padding-right: 140px; }
 .kdg-find input[aria-invalid="true"] { border-color: var(--kd-err); }
 .kdg-meta {
   display: grid;
@@ -175,13 +283,14 @@
 .kdg-untracked { max-height: 120px; overflow: auto; margin-block: 4px; }
 .kdg-untracked bdi { display: block; white-space: pre; overflow: hidden; text-overflow: ellipsis; line-height: 24px; }
 .kdg-range summary { cursor: pointer; }
-.kdg-matches, .kdg-loading { margin: 0; padding: 5px 9px; color: var(--kd-text-2); }
+.kdg-loading { margin: 0; padding: 5px 9px; color: var(--kd-text-2); }
+.kdg-results { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 .kdg-commits { flex: 1; min-height: 0; overflow: auto; }
 .kdg-wip, .kdg-commit {
   flex: none;
   width: 100%;
   height: 34px;
-  padding: 0 10px;
+  padding: 0;
   border: 0;
   text-align: left;
   font: inherit;
@@ -190,11 +299,12 @@
   white-space: nowrap;
 }
 .kdg-wip {
+  padding-inline: 10px;
   font-weight: 600;
   justify-content: space-between;
   border-bottom: 1px solid var(--kd-seam);
   height: auto;
-  min-height: 34px;
+  min-height: var(--kdg-summary-height);
 }
 .kdg-wip span { font-weight: normal; color: var(--kd-text-2); white-space: normal; text-align: right; }
 :is(.kdg-wip, .kdg-commit):hover { background: var(--kd-hover); }
@@ -204,29 +314,12 @@
 }
 :is(.kdg-wip, .kdg-commit):focus-visible { outline: 1px solid var(--kd-focus); outline-offset: -1px; }
 .kdg-meta code, .kdg-commit code { color: var(--kd-text-2); font-family: var(--kd-font-mono); }
-.kdg-lines { flex: none; }
-.kdg-refs, .kdg-subject, .kdg-author, .kdg-matches { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.kdg-refs {
-  flex: none;
-  max-width: 30%;
-  padding: 2px 5px;
-  color: var(--kd-info);
-  background: var(--kd-working-tint);
-  border-radius: var(--kd-radius-control);
-}
-.kdg-refs[data-head="true"] { background: var(--kd-ok-tint); color: var(--kd-ok-strong); }
-.kdg-subject { flex: 1; min-width: 10ch; }
-.kdg-author, .kdg-date { color: var(--kd-text-2); }
-.kdg-author { flex: 0 0 15%; }
-.kdg-date { flex: 0 0 22ch; font-variant-numeric: tabular-nums; }
-@container history (width < 810px) {
-  .kdg-commits { --kdg-enter: kdg-from-top; }
-  .kdg-date { display: none; }
-}
 @container history (width < 480px) {
-  .kdg-commits { --kdg-enter: kdg-from-left; }
-  .kdg-author { display: none; }
   .kdg-find { gap: 4px; padding-inline: 5px; }
+}
+@container history (width < 340px) {
+  .kdg-find .kdg-matches { clip-path: inset(50%); }
+  .kdg-find:has(.kdg-matches:not(:empty)) input { padding-right: 36px; }
 }
 
 .kdg-file-steps {
@@ -288,13 +381,29 @@
   .kdg-wrap { grid-area: wrap; justify-self: start; }
   .kdg-version { grid-area: version; justify-self: end; max-width: 100%; }
   .kdg-modes { flex-wrap: wrap; justify-content: center; max-width: 100%; }
-  .kdg-modes > button, .kdg-wrap { padding-inline: 5px; }
+  .kdg-modes > button, .kdg-wrap, .kdg-markdown-toggle { padding-inline: 5px; }
+  .kdg-preview > header:has(.kdg-markdown-toggle) {
+    grid-template-columns: auto auto minmax(0, 1fr) 22px;
+    grid-template-areas:
+      "path path version version"
+      "wrap preview modes close";
+  }
+  .kdg-preview > header:has(.kdg-markdown-toggle) .kdg-target { contain: inline-size; }
+  .kdg-markdown-toggle { grid-area: preview; }
+}
+@container comparison (width < 390px) {
+  .kdg-preview > header:has(.kdg-markdown-toggle) {
+    grid-template-areas:
+      "path path version version"
+      "modes modes modes modes"
+      "wrap preview . close";
+  }
 }
 
 /* Change the animation name at each breakpoint. Keep it on the stable
    panes so changing files or mounting virtual rows cannot restart it. */
 @media (prefers-reduced-motion: no-preference) {
-  .kdg-main + .kdg-inspector, .kdg-preview > header, .kdg-commits {
+  .kdg-main + .kdg-inspector, .kdg-preview > header {
     animation: var(--kdg-enter, kdg-from-right) var(--kd-disclosure-motion);
   }
 }

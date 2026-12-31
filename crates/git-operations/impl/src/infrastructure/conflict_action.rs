@@ -143,6 +143,7 @@ pub(super) fn failure(error: control::Error) -> Failure {
         Error::Dirty => Failure::OperationDirty,
         Error::Unresolved => Failure::OperationUnresolved,
         Error::Unsupported => Failure::OperationUnsupported,
+        Error::ExternalFilter => Failure::ExternalFilter,
         Error::Unavailable => Failure::Unavailable,
         Error::Busy => Failure::Busy,
     }
@@ -164,6 +165,7 @@ fn recorded(
     if let OperationWrite::Start {
         id,
         plan: Approval::Integration(plan),
+        ..
     } = &request
     {
         if plan.rewrite.is_some() {
@@ -216,7 +218,7 @@ fn recorded(
                 .map(|()| Outcome::Completed)
                 .map_err(|_| Failure::IndexJournal);
         }
-        OperationWrite::Start { id, plan } => match plan {
+        OperationWrite::Start { id, plan, sync } => match plan {
             Approval::Fetch(plan) => {
                 let Transfer::Fetch(prepared) = take_transfer(slot, &plan.token)? else {
                     return Err(Failure::Stale);
@@ -228,9 +230,11 @@ fn recorded(
                 }
                 let receipt = prepared.receipt();
                 download = Some(prepared);
-                journal.begin_fetch(checkout, id.clone(), receipt)
+                journal.begin_fetch(checkout, id.clone(), receipt, sync.clone())
             }
-            Approval::Integration(plan) => journal.begin_integration(checkout, id.clone(), plan),
+            Approval::Integration(plan) => {
+                journal.begin_integration(checkout, id.clone(), plan, sync.clone())
+            }
             Approval::Submodule(_) | Approval::Push(_) => return Err(Failure::Stale),
             Approval::Worktree(_) => return Err(Failure::WorktreeUnsupported),
             Approval::Remote(plan) => {
@@ -270,12 +274,21 @@ fn recorded(
             ..
         } => download
             .ok_or(Failure::Stale)?
-            .publish(checkout)
+            .publish(
+                checkout,
+                crate::domain::sync::publication::MAX_LOST,
+                |lost| {
+                    journal.remember(checkout, lost).map_err(|_| {
+                        keepdeck_git::operation::remote::connection::Error::Unavailable
+                    })
+                },
+            )
             .map(to_outcome)
             .map_err(super::contact::failure),
         OperationWrite::Start {
             plan: Approval::Reset(plan),
             id,
+            ..
         } => super::reset::run(checkout, &plan, &id, journal).map(to_outcome),
         OperationWrite::Start {
             plan: Approval::Stash(plan),
@@ -295,7 +308,7 @@ fn recorded(
         OperationWrite::Start {
             plan: Approval::Remote(plan),
             ..
-        } => super::remote::run(checkout, &plan).map(to_outcome),
+        } => super::remote::run(checkout, &plan, journal).map(to_outcome),
         OperationWrite::Start {
             plan: Approval::Branch(plan),
             ..
@@ -314,7 +327,7 @@ fn recorded(
         OperationWrite::Start {
             plan: Approval::Integration(plan),
             ..
-        } => outcome(super::integration::run(checkout, &plan), &mut stop),
+        } => outcome(super::integration::run(checkout, &plan, journal), &mut stop),
     };
     // Reaching the next conflict proves the operation advanced. A lost
     // acknowledgement leaves a Started receipt for discovery, never a retry.
@@ -364,6 +377,7 @@ impl Handler {
                 if let OperationWrite::Start {
                     id,
                     plan: Approval::Submodule(plan),
+                    ..
                 } = &request
                 {
                     let Some(pin) = &pin else {
@@ -406,6 +420,7 @@ impl Handler {
                 if let OperationWrite::Start {
                     id,
                     plan: Approval::Push(plan),
+                    ..
                 } = &request
                 {
                     let Ok(Transfer::Push(send)) = take_transfer(slot, &plan.token) else {
@@ -417,9 +432,9 @@ impl Handler {
                         generation,
                         Write::Shared(checkout.layout(), Default::default()),
                         || {
-                            send.verify(checkout).map_err(push_failure)?;
+                            let refs = send.verify(checkout).map_err(push_failure)?;
                             journal
-                                .begin_push(checkout, id.clone(), &plan.name, send.receipt())
+                                .begin_push(checkout, id.clone(), &plan.name, send.receipt(), &refs)
                                 .map_err(|_| Failure::IndexJournal)
                         },
                     );
@@ -432,7 +447,7 @@ impl Handler {
                             Ok(push::Outcome::Unknown) => return Ok(Outcome::Unknown),
                             Err(err) => Err(push_failure(err)),
                         };
-                        if pending.finish(outcome.is_ok()).is_err() {
+                        if pending.finish_push(outcome.is_ok()).is_err() {
                             return Ok(Outcome::Unknown);
                         }
                         outcome
