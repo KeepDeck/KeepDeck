@@ -136,7 +136,7 @@ export function createAgentStatusChannel(
     if (!normalizer) {
       const bridge = admittedNormalizer(status);
       normalizer = (payload, at, context) => payload instanceof ProgramReport
-        ? status.program?.normalize(payload.record, at, context?.state, context?.launchDialog) ?? null
+        ? status.program?.normalize(payload.record, at, context?.state, context?.observation) ?? null
         : bridge(payload, at, context);
       admittedFor.set(status, normalizer);
     }

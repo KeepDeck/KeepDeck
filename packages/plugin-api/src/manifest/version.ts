@@ -7,8 +7,8 @@
  * meeting it finds out why.
  *
  * Revision history:
- *   106 — A status decoder receives verified launch scope and may dismiss the
- *        exact terminal dialog superseded by startup.
+ *   106 — Status decoders may checkpoint observed reports at receipt and
+ *        retract a verified program record when its replacement is confirmed.
  *   105 — An agent can list its models (`models.list`), and say in an effort's
  *        `description` what that level does. Launch hooks receive an
  *        optional modelChoice. A plan or shared client reports in modelDelivery

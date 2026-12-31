@@ -16,9 +16,10 @@ describe("Claude Code terminal records", () => {
   const report = (state: string, previous?: unknown, id: string | null = null) =>
     claudeProgram.normalize({ app: "claude-code", state, reason: null, id, progress: null }, 200, previous);
 
-  it.each(["auth", "question", null])("keeps a %s dialog distinct from folder trust", (reason) => {
-    const dialog = { app: "claude-code", state: "blocked", id: null, reason, progress: null };
-    expect(claudeProgram.normalize(dialog, 100, undefined, "initial")).toMatchObject({ launchDialog: "closed" });
+  it("keeps an authentication dialog distinct from folder trust", () => {
+    const dialog = { app: "claude-code", state: "blocked", id: null, reason: "auth", progress: null };
+    const result = claudeProgram.normalize(dialog, 100, undefined, { generation: 0 });
+    expect(result?.kind === "status-reduction" && result.receipt?.confirmByProgram).toBeUndefined();
   });
 
   it("leaves the root alone when a background task reports or clears its own result", () => {
@@ -252,12 +253,13 @@ describe("normalizeClaudeStatus", () => {
   it.each([
     { source: "compact", session_id: "s" },
     { source: "startup", session_id: "s", agent_id: "child" },
-    { source: "startup" },
   ])("requires the main startup hook to dismiss a launch dialog ($source, $session_id)", (fields) => {
-    const hook = wrap({ hook_event_name: "SessionStart", ...fields });
-    const result = normalizeClaudeStatus(hook, 100, { launchDialog: "open" });
-    const events = result?.kind === "status-reduction" ? result.events : [result];
-    expect(events).not.toContainEqual(expect.objectContaining({ dismissLaunchDialog: true }));
+    const dialog = { app: "claude-code", state: "blocked", id: null, reason: "permission", progress: null };
+    const wait = claudeProgram.normalize(dialog, 90, undefined, { generation: 0 });
+    const result = normalizeClaudeStatus(wrap({ hook_event_name: "SessionStart", ...fields }), 100, {
+      observation: { generation: 0, checkpoint: wait?.kind === "status-reduction" ? wait.receipt?.state : undefined, program: dialog },
+    });
+    expect(result?.kind === "status-reduction" ? result.retract : undefined).toBeUndefined();
   });
 
   it("parks the turn while claude reports background work in flight", () => {

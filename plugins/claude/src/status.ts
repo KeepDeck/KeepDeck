@@ -14,7 +14,9 @@ import {
   type MailChannel,
   type MailReplyRenderer,
   type StatusNormalizer,
-  type StatusReduction,
+  type ProgramStatus,
+  type StatusObservation,
+  type StatusReceipt,
 } from "@keepdeck/plugin-api";
 import { claudeTail, readGoalCheck, type GoalCheck } from "./tail";
 
@@ -226,33 +228,54 @@ class TurnFacts {
   ) {}
 }
 
+const pastLaunch: StatusReceipt = { state: "closed" };
+
+function atLaunch(observation?: StatusObservation) {
+  return observation?.generation === 0 && observation.checkpoint !== pastLaunch.state ? observation : undefined;
+}
+
+function mainSessionStarted(launch: StatusObservation, source: unknown): { receipt?: StatusReceipt; retract?: ProgramStatus } {
+  if (launch.checkpoint === undefined) return { receipt: pastLaunch };
+  const dialog = launch.program;
+  if (!dialog) return {};
+  switch (source) {
+    case "resume": return { receipt: { state: "resume", confirmByProgram: dialog } };
+    case "startup": return launch.checkpoint === "startup" ? { receipt: pastLaunch, retract: dialog } : {};
+    case "clear": case "fork": return { receipt: pastLaunch };
+    default: return {};
+  }
+}
+
 /** Claude keeps the root working across goal evaluations and background
  * wakes. A named record can disappear while the root is still busy. */
 export const claudeProgram: NonNullable<AgentStatus["program"]> = {
   app: "claude-code",
-  normalize(report, at, previous, launchDialog) {
+  normalize(report, at, previous, observation) {
     if (report.id !== null) return null;
     const before = previous instanceof TurnFacts ? previous : undefined;
     const program = before?.program;
     const active = program && program.phase !== "settled";
-    let launchChange: StatusReduction["launchDialog"];
+    let receipt: StatusReceipt | undefined;
+    let retract: ProgramStatus | undefined;
     const update = (phase: Program["phase"] | undefined, ...events: AgentStatusEvent[]) => {
       const ended = phase === "settled";
       const fresh = program?.phase === "settled" && (phase === "working" || phase === "blocked");
       const state = new TurnFacts(fresh ? undefined : before?.promptId, ended ? undefined : before?.boundary,
         ended ? undefined : before?.goal, phase && { phase, at });
-      return { kind: "status-reduction" as const, state, events, launchDialog: launchChange };
+      return { kind: "status-reduction" as const, state, events, receipt, retract };
     };
-    if (launchDialog !== undefined) {
-      if (report.state === "idle") {
-        // No turn ran behind a launch dialog. The root is at the prompt,
-        // even on installations without a SessionStart reporter.
-        if (launchDialog === "initial") launchChange = "closed";
-        return update(undefined, { kind: "ready", at, ...(launchDialog !== "initial" && { dismissLaunchDialog: true }) });
+    const launch = atLaunch(observation);
+    if (launch) {
+      if (report.state === "idle" && (launch.checkpoint === undefined || launch.program)) {
+        // No turn ran behind a launch dialog. The terminal can confirm
+        // its prompt by itself, including on installations without hooks.
+        receipt = pastLaunch;
+        retract = launch.program;
+        return update(undefined, { kind: "ready", at });
       }
       if (report.state === "blocked" && report.reason === "permission") {
-        launchChange = launchDialog === "terminal-only" ? "terminal-only" : "open";
-      } else if (report.state !== "clear") launchChange = "closed";
+        receipt = { state: launch.checkpoint ?? "startup", confirmByProgram: report };
+      } else if (report.state !== "clear") receipt = pastLaunch;
     }
     switch (report.state) {
       case "working":
@@ -356,22 +379,21 @@ export const normalizeClaudeStatus: StatusNormalizer = (payload, at, context) =>
     fact = hookFact(event, at);
   }
 
-  let launchChange: StatusReduction["launchDialog"];
-  const launch = context?.launchDialog;
-  const toolBatch = decoded.source === "hook" && decoded.event.hook_event_name === "PostToolBatch";
-  if (launch !== undefined && (fact || toolBatch)) {
-    const opened = decoded.source === "hook" && fact?.kind === "ready" && attributeClaudeEvent(payload)?.actor === "main";
-    if (opened && launch === "open" && decoded.event.source === "startup") {
-      fact = { kind: "ready", at, dismissLaunchDialog: true };
-      program = undefined;
-    } else if (opened && launch !== "initial" && (decoded.event.source === "resume" || launch === "terminal-only")) {
-      // A resumed conversation may still be behind the dialog. Only its
-      // terminal can confirm it is ready, even if a startup hook arrives late.
-      launchChange = "terminal-only";
-    } else {
-      // A prompt is evidence even when the active OSC phase suppresses its
-      // edge. Record it before an asynchronous hook reply can be overtaken.
-      launchChange = "closed";
+  let receipt: StatusReceipt | undefined;
+  let retract: ProgramStatus | undefined;
+  const launch = atLaunch(context?.observation);
+  if (launch) {
+    if (decoded.source === "hook" && fact?.kind === "ready") {
+      // An incomplete SessionStart can precede the real one. Only the main
+      // reporter with a session id can settle or restrict the pending dialog.
+      if (attributeClaudeEvent(payload)?.actor === "main") {
+        ({ receipt, retract } = mainSessionStarted(launch, decoded.event.source));
+        if (retract) program = undefined;
+      }
+    } else if (fact || (decoded.source === "hook" && decoded.event.hook_event_name === "PostToolBatch")) {
+      // A prompt is evidence even when its activity is suppressed. Record
+      // it on receipt, before a pending mail reply can be overtaken.
+      receipt = pastLaunch;
     }
   }
 
@@ -413,11 +435,11 @@ export const normalizeClaudeStatus: StatusNormalizer = (payload, at, context) =>
   const mode = modeEdge(payload, at);
   const changed = promptId !== before?.promptId || boundary !== before?.boundary || goal !== before?.goal ||
     program !== before?.program;
-  if (!mode && !changed && launchChange === undefined) return edge;
+  if (!mode && !changed && !receipt) return edge;
   const state = changed ? new TurnFacts(promptId, boundary, goal, program) : before;
   const events = edge ? [edge] : [];
   if (mode) events.push(mode);
-  return { kind: "status-reduction", state, events, launchDialog: launchChange };
+  return { kind: "status-reduction", state, events, receipt, retract };
 };
 
 /**

@@ -142,10 +142,10 @@ describe("terminal reports → agent plugin", () => {
     h.program("working", 104, { app: "build", id: "tests", progress: 10 });
     expect(h.activity()).toEqual({ state: "working", since: 104 });
     expect(normalize).toHaveBeenCalledWith(
-      { app: "build", state: "working", id: "tests", progress: 10, reason: null }, 104, undefined, "initial",
+      { app: "build", state: "working", id: "tests", progress: 10, reason: null }, 104, undefined, expect.objectContaining({ generation: 0 }),
     );
     h.program("clear", 105, { app: null });
-    expect(normalize).toHaveBeenLastCalledWith(expect.objectContaining({ state: "clear" }), 105, undefined, "initial");
+    expect(normalize).toHaveBeenLastCalledWith(expect.objectContaining({ state: "clear" }), 105, undefined, expect.objectContaining({ generation: 0 }));
     normalize.mockClear();
     h.die();
     h.program("done", 106, { app: "build" });
@@ -223,6 +223,8 @@ describe("Claude Code terminal lifecycle", () => {
   it("requires the same terminal and the conversation bound while the startup hook awaits its reply", async () => {
     const h = await setup(claude, false);
     h.program("blocked", 110, { ...root, reason: "permission" });
+    h.emit("SessionStart", 115, false, { source: "startup", session_id: null });
+    expect(h.activity()?.state).toBe("waiting");
     h.emit("SessionStart", 120, false, { source: "startup" }, 8);
     expect(h.activity()?.state).toBe("waiting");
     h.emit("SessionStart", 130, true, { source: "startup" });

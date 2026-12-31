@@ -51,9 +51,8 @@ export type AgentStatusEvent =
    * plugin that loads after a prompt given at spawn) is absorbed, and the
    * turn's own ending says when it is over. Never carded, never announced —
    * an agent coming up needs nobody. Never from a context rebuild either:
-   * an automatic one runs inside a turn (`context-compacted` is that edge).
-   * A decoder may dismiss the initial dialog identified in its launch scope. */
-  | { kind: "ready"; at: number; dismissLaunchDialog?: true }
+   * an automatic one runs inside a turn (`context-compacted` is that edge). */
+  | { kind: "ready"; at: number }
   /** The user submitted a prompt — the turn is running. */
   | { kind: "turn-start"; at: number }
   /** A store confirms that a new request entered execution. Unlike a prompt
@@ -150,9 +149,22 @@ export type AgentStatusEvent =
    * per process, starting over when the process does. */
   | { kind: "permission-mode"; at: number; mode: AgentPermissionMode };
 
-/** Before any turn, a plugin may identify a terminal dialog and the sources
- * that can confirm its dismissal. Absent outside the launch window. */
-export type LaunchDialog = "initial" | "open" | "terminal-only";
+/** Facts known as soon as a report arrives, independent of its mail reply.
+ * The decoder owns the checkpoint. It may require program confirmation for
+ * a specific report while that report still supplies the pane's activity. */
+export interface StatusReceipt {
+  readonly state: unknown;
+  readonly confirmByProgram?: ProgramStatus;
+}
+
+/** The first conversation of a process is generation zero. Changing
+ * conversations clears the checkpoint. The program is the exact verified
+ * record whose effect this report may still retract. */
+export interface StatusObservation {
+  readonly generation: number;
+  readonly checkpoint?: unknown;
+  readonly program?: ProgramStatus;
+}
 
 /** A plugin's immutable decoding checkpoint, scoped to one pane generation.
  * Correlating a tool result with its call or reading a mode set by an earlier
@@ -161,10 +173,11 @@ export interface StatusReduction {
   readonly kind: "status-reduction";
   readonly state: unknown;
   readonly events: readonly AgentStatusEvent[];
-  /** Identify this terminal wait, restrict its dismissal to the terminal,
-   * or end the launch window. A restriction takes effect at receipt, even
-   * while a hook awaits its mail reply. */
-  readonly launchDialog?: Exclude<LaunchDialog, "initial"> | "closed";
+  /** Install on receipt. When retracting, install with the replacement. */
+  readonly receipt?: StatusReceipt;
+  /** Withdraw this program record's effect before folding the replacement
+   * events. Only the exact record offered in the observation is eligible. */
+  readonly retract?: ProgramStatus;
   readonly diagnostic?: "unmatched-failure";
   /** A main request seen in the initial store drain can confirm a live
    * prompt. Merge only that fact into the live checkpoint, never replay
@@ -214,8 +227,7 @@ export type StatusNormalizer = (
     /** Conversation bound to the reporting terminal. Null while unverified,
      * absent on hosts that predate this check. */
     readonly conversation?: string | null;
-    /** The verified PTY's launch dialog, when it owns one. */
-    readonly launchDialog?: LaunchDialog;
+    readonly observation?: StatusObservation;
   },
 ) => StatusNormalization;
 
@@ -232,7 +244,7 @@ export interface AgentStatus {
    * for mail. Both normalizers share the same per-pane checkpoint. */
   program?: {
     readonly app: string | null;
-    normalize(report: ProgramStatus, at: number, state: unknown, launchDialog?: LaunchDialog): StatusNormalization;
+    normalize(report: ProgramStatus, at: number, state: unknown, observation?: StatusObservation): StatusNormalization;
   };
   /** Normalize this agent's bridge status payloads (hook reporters, the
    * host tailer's interrupt markers — whatever its reporters emit). */
