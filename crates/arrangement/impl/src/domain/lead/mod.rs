@@ -64,6 +64,21 @@ pub fn lead_others(lead: PaneId, panes: &[PaneId]) -> Tree {
 
 /// A marked place whose entire tree still matches Focus, including the weights.
 pub(super) fn standard_focus(tree: &Tree) -> Option<PaneId> {
-    tree.focus()
-        .filter(|&pane| *tree == lead_others(pane, &tree.places()))
+    let places = tree.places();
+    surviving_focus(tree, &places, &places)
+}
+
+/// The marked pane if its remaining tree still matches what Focus laid over
+/// the original places. A divider that left with a pane no longer counts.
+pub(super) fn surviving_focus(
+    tree: &Tree,
+    original: &[PaneId],
+    remaining: &[PaneId],
+) -> Option<PaneId> {
+    let pane = tree.focus()?;
+    let mut standard = lead_others(pane, original);
+    if original.len() != remaining.len() {
+        standard = standard.keep(&|pane| remaining.contains(&pane))?;
+    }
+    (*tree == standard).then_some(pane)
 }

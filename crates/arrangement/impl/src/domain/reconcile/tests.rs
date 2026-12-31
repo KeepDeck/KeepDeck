@@ -505,6 +505,28 @@ fn focus_reflows_as_the_team_grows_and_when_members_leave_the_middle() {
 }
 
 #[test]
+fn focus_reflows_when_its_resized_divider_disappears_and_keeps_it_while_it_survives() {
+    let resized = split(Axis::Across, vec![(1.25, leaf(2)), (0.75, leaf(3))]);
+    let rows = [resized, row(&[4, 5]), row(&[6, 7]), row(&[8, 9])];
+    let others = split(
+        Axis::Down,
+        rows.into_iter().map(|tree| (1.0, tree)).collect(),
+    );
+    let tree = split(Axis::Across, vec![(0.6, focused(1)), (0.4, others)]);
+
+    let without_three = [1, 2, 4, 5, 6, 7, 8, 9];
+    assert_eq!(
+        with(tree.clone(), &without_three, &no_arrivals()),
+        Shape::Custom(lead_others(PaneId(1), &without_three.map(PaneId)))
+    );
+    let kept = tree.keep(&|pane| pane != PaneId(5)).unwrap();
+    assert_eq!(
+        with(tree, &[1, 2, 3, 4, 6, 7, 8, 9], &no_arrivals()),
+        Shape::Custom(kept)
+    );
+}
+
+#[test]
 fn a_newcomer_to_focus_on_a_member_that_is_not_the_lead_leaves_its_tile_whole() {
     let ids: Vec<u64> = (1..=8).collect();
     let team = members(&ids, Some(1));

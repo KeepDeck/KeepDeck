@@ -49,7 +49,7 @@ use keepdeck_lifecycle_api::PaneId;
 use keepdeck_terminal_api::Grid;
 
 use super::even::is_even;
-use super::lead::{lead_others, standard_focus};
+use super::lead::{lead_others, surviving_focus};
 use super::shape::{Shape, Side, Tree};
 use super::tile::{grids_at_reference, Reference3};
 
@@ -91,16 +91,7 @@ pub fn reconcile(
         return Shape::Custom(kept);
     }
 
-    // Test the original tree: pruning a row can make a standard layout look
-    // custom, or erase the only evidence of a user's adjustment.
-    let focused = match kept {
-        Tree::Leaf {
-            pane,
-            focused: true,
-        } => Some(pane),
-        _ => standard_focus(tree).filter(|pane| panes.contains(pane)),
-    };
-    if let Some(focused) = focused {
+    if let Some(focused) = surviving_focus(&kept, &tree.places(), &places) {
         for &pane in &panes {
             if !places.contains(&pane) {
                 let after = anchor(&places, &|p| p == focused, arrivals.get(&pane))
