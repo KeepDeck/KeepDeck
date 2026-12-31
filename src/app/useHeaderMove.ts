@@ -105,8 +105,12 @@ export function useHeaderMove(
     const stop = deck.subscribe(() => {
       if (pending.current?.() === false) pending.current = null;
     });
+    // A field can take the keyboard without changing the pane selection.
+    const clearPending = () => { pending.current = null; };
+    document.addEventListener("focusin", clearPending, true);
     return () => {
-      pending.current = null;
+      document.removeEventListener("focusin", clearPending, true);
+      clearPending();
       stop();
     };
   }, [deck, focus, gesture]);

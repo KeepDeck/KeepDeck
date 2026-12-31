@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement, Fragment, type PointerEvent as ReactPointerEvent } from "react";
+import { act, createElement, Fragment, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -25,6 +25,9 @@ import type { StageFrame } from "../presentation/stage/frameKey";
 import { createDragManager, DragManagerProvider, type DragManager } from "../ui/dragManager";
 import { pointerEvent } from "../ui/dragManager.test-support";
 import { DropPreview, MoveChip } from "../components/deck/DropPreview";
+import { useHoleKeyboard } from "../components/agent/useHoleKeyboard";
+import { RenameInput } from "../ui/RenameInput";
+import { useInlineRename } from "../ui/useInlineRename";
 import { useHeaderMove } from "./useHeaderMove";
 
 /** The stage's area as the surface last measured it. */
@@ -60,6 +63,22 @@ const AT = { clientX: 100 + 750, clientY: 50 + 310 };
 
 /** Past every promise and timer queued so far. */
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+function PaneFields({ commit }: { commit: (pane: string, name: string, from: string) => void }) {
+  const keyboard = useHoleKeyboard("pane-3", { visible: true, selected: true, keyboardFocusEnabled: true });
+  const rename = useInlineRename(commit);
+  return (
+    <>
+      <textarea ref={keyboard.input} aria-label="Terminal input" />
+      {rename.editing === null
+        ? <button onClick={() => rename.start("pane-3", nameOf("pane-3"))}>Rename pane</button>
+        : <RenameInput rename={rename} className="" label="Pane name" />}
+      <input aria-label="Search" />
+      <textarea aria-label="Notes" />
+      <div contentEditable tabIndex={0} aria-label="Message" />
+    </>
+  );
+}
 
 describe("useHeaderMove — a tile moved by its header on the stage, through the app's drag manager", () => {
   let root: Root;
@@ -114,11 +133,11 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
     );
   }
 
-  const app = (mounted = true) =>
+  const app = (mounted = true, fields?: ReactNode) =>
     createElement(
       AppRuntimeProvider,
       { runtime: { stageGesture: gesture, paneInputFocus: focus, deckStore: deck } },
-      createElement(DragManagerProvider, { manager: drags }, mounted ? createElement(Stage) : null),
+      createElement(DragManagerProvider, { manager: drags }, mounted ? createElement(Stage) : null, fields),
     );
 
   beforeEach(() => {
@@ -375,9 +394,17 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
   });
 
   it.each([
-    ["returns the keyboard to the moved tile", undefined],
-    ["keeps the pane chosen while it was waiting", "pane-2"],
-  ] as const)("applies a late move after releasing the hold and %s", async (_, selected) => {
+    ["returns the keyboard to the moved tile", "terminal"],
+    ["keeps the pane chosen while it was waiting", "selection"],
+    ["keeps the rename draft and focus", "rename"],
+    ["keeps focus in a neighboring input", "Search"],
+    ["keeps focus in a neighboring textarea", "Notes"],
+    ["keeps focus in a neighboring editable region", "Message"],
+  ] as const)("applies a late move after releasing the hold and %s", async (_, target) => {
+    const commit = vi.fn();
+    act(() => root.render(app(true, <PaneFields commit={commit} />)));
+    const terminal = present(document.querySelector<HTMLTextAreaElement>('[aria-label="Terminal input"]'), "the terminal input");
+    act(() => terminal.blur());
     const queue = deckQueue(deck);
     const hints = createHintChannel();
     let reply!: (result: AskAnswer) => void;
@@ -401,9 +428,26 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
       expect(preview()).toBeNull();
       expect(focus.getSnapshot().version).toBe(0);
 
-      if (selected) {
-        act(() => void deck.dispatch({ type: "selectPane", wsId: "ws-1", paneId: selected }));
+      if (target === "selection") {
+        act(() => void deck.dispatch({ type: "selectPane", wsId: "ws-1", paneId: "pane-2" }));
       }
+
+      let field: HTMLElement | undefined;
+      let draft: HTMLInputElement | undefined;
+      if (target === "rename") {
+        act(() => present(document.querySelector("button"), "Rename pane").click());
+        const rename = present(document.querySelector<HTMLInputElement>('[aria-label="Pane name"]'), "the rename field");
+        act(() => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(rename, "unfinished");
+          rename.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        field = rename;
+        draft = rename;
+      } else if (target !== "terminal" && target !== "selection") {
+        field = present(document.querySelector<HTMLElement>(`[aria-label="${target}"]`), target);
+        field.focus();
+      }
+      if (field) expect(document.activeElement).toBe(field);
 
       const outcome = { kind: "applied", step: { kind: "moved", pane: "pane-3" } } as const;
       queue.door.rev += 1;
@@ -413,10 +457,14 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
       });
 
       expect(present(frame(), "the frame after the move")).not.toBe(before);
-      expect(deck.getSnapshot().viewByWs["ws-1"]?.select).toBe(selected ?? "pane-3");
-      expect(focus.getSnapshot()).toEqual(selected
-        ? { paneId: null, version: 0 }
-        : { paneId: "pane-3", version: 1 });
+      expect(deck.getSnapshot().viewByWs["ws-1"]?.select).toBe(target === "selection" ? "pane-2" : "pane-3");
+      expect(commit).not.toHaveBeenCalled();
+      expect(focus.getSnapshot()).toEqual(target === "terminal"
+        ? { paneId: "pane-3", version: 1 }
+        : { paneId: null, version: 0 });
+      if (target === "terminal") expect(document.activeElement).toBe(terminal);
+      if (field) expect(document.activeElement).toBe(field);
+      if (draft) expect(draft.value).toBe("unfinished");
     } finally {
       stage.dispose();
       hints.dispose();
