@@ -181,6 +181,24 @@ A row's `overrides` beat its own fields, as they do in Kimi: an effort they
 leave out is refused. "off", and the "on" of a model that thinks without
 levels, are not offered.
 
+### What a session runs on now
+
+The main agent's wire says it, and the plugin's `model` part reads it
+(`src/reportedModel.ts`). `profile.bind` opens a session with `modelAlias` and
+`thinkingEffort`, at its first prompt when it is a new one. A switch writes
+`config.update` at once, with no turn: `/effort` the effort alone, `/model` the
+model with the effort of before and then the effort it changes to. KeepDeck
+hears it at its next read of the wire. Checked on 2.11.0 with no network.
+
+- The model and the effort are held apart, and a record with either one
+  replaces the effort. A model with no effort leaves none. An effort with no
+  model before it in the file says nothing.
+- Records written before KeepDeck reads the wire tell of the past and only
+  fill what is held. A turn's `usage.record` on the same model then confirms
+  the pair. A compaction's (`usageScope: "session"`) and one of another model
+  do not.
+- The effort can be `off`, which `agent.models` does not list.
+
 ## `/new` binds the pane to the new session
 
 `/new` and `/clear` fire SessionStart at once with `source: startup` from

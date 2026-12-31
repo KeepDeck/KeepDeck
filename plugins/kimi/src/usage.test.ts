@@ -9,6 +9,7 @@ import {
   kimiWireNormalizer,
   normalizeKimiUsages,
 } from "./usage";
+import { kimiModel } from "./reportedModel";
 
 const AT = 1_784_800_000_000;
 
@@ -36,7 +37,7 @@ function tailed(
     (candidate) => candidate.lane === lane && !candidate.context && watchMatches(candidate, record),
   );
   if (!watch) throw new Error(`no declared ${lane} watch carries this record`);
-  const contextWatch = kimiUsageWatches.find((candidate) => candidate.context);
+  const contextWatch = kimiUsageWatches.find((candidate) => candidate.context && !candidate.name);
   return {
     agent: "kimi",
     sourceAt: record.time,
@@ -105,6 +106,44 @@ describe("normalizeKimiWire", () => {
         },
       ],
     });
+  });
+
+  /** What the model part says of each of `records` in turn, with the named
+   * contexts held as the host holds them; null too for one that reaches no
+   * normalizer. */
+  function said(...records: Record<string, unknown>[]) {
+    const context: Record<string, unknown> = {};
+    return records.map((record) => {
+      for (const watch of kimiUsageWatches) {
+        if (watch.name && watchMatches(watch, record)) context[watch.name] = watchProject(watch, record);
+      }
+      const carried = tailed(record, "calls");
+      const report = { ...carried, session: "session_1", event: { ...carried.event, context: { ...context } } };
+      // Settings are no calls and no reading of usage.
+      if (record.type !== "usage.record") expect(normalizeKimiWire(report, AT)).toBeNull();
+      const answer = kimiModel.normalize(report);
+      expect(answer?.sessionId ?? "session_1").toBe("session_1");
+      return answer && [answer.choice.id, answer.choice.effort].filter(Boolean).join(" ");
+    });
+  }
+
+  it("says what a conversation runs on as it is set, and again with a turn on that model", () => {
+    const update = (set: Record<string, unknown>) => ({ type: "config.update", ...set });
+    const turn = (model: string) => ({ ...RECORD, model });
+    expect(
+      said(
+        update({ thinkingEffort: "high" }),
+        { type: "profile.bind", modelAlias: "alpha", thinkingEffort: "medium" },
+        update({ thinkingEffort: "low" }),
+        turn("alpha"),
+        update({ modelAlias: "beta", thinkingEffort: "low" }),
+        turn("alpha"),
+        update({ thinkingEffort: "off" }),
+        { ...turn("beta"), usageScope: "session" },
+        update({ modelAlias: "gamma" }),
+        turn("gamma"),
+      ),
+    ).toEqual([null, "alpha medium", "alpha low", "alpha low", "beta low", null, "beta off", null, "gamma", "gamma"]);
   });
 
   /** The model a record naming `model` is booked under, after `request`. */
