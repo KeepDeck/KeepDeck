@@ -97,7 +97,6 @@
   color: var(--kd-text);
   font-size: var(--kd-font-small);
   overscroll-behavior: contain;
-  user-select: text;
 }
 .kdg-tips ul { list-style: none; margin: 0; padding: 0; }
 .kdg-tips li {

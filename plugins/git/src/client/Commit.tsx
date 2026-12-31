@@ -162,7 +162,7 @@ export const Commit = memo(function Commit({ row, selected, tabIndex, refs, tips
       <code>{row.oid.slice(0, 8)}</code>
       <span className="kdg-date">{date}</span>
     </button>
-    {open && <FloatingPanel anchorRef={badge} panelRef={panel} className="kdg-tips" aria-label="Commit references"
+    {open && <FloatingPanel anchorRef={badge} panelRef={panel} className="kdg-tips kd-selectable" aria-label="Commit references"
       onMouseEnter={() => clearTimeout(leave.current)} onMouseLeave={hideHover}>
       <ul>{group.entries.map((tip, index) => <li key={index}>
         <span>{tip.kind === "tag" && <TagIcon />}{tipKind(tip)}</span>
