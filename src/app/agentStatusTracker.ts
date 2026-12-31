@@ -47,21 +47,31 @@ const REFUSAL_WORDS = {
   "older-than-held-end": "older than the ending already held",
 } as const;
 
-/** A published map may still be read by a render. */
-function withPane<T>(current: ReadonlyMap<string, T>, id: string, value: T | undefined): ReadonlyMap<string, T> {
-  if (current.get(id) === value) return current;
-  const next = new Map(current);
-  if (value === undefined) next.delete(id);
-  else next.set(id, value);
-  return next;
+function projectMap<T, V>(source: ReadonlyMap<string, T>, read: (value: T) => V): ReadonlyMap<string, V> {
+  const result = new Map<string, V>();
+  for (const [id, value] of source) result.set(id, read(value));
+  return result;
 }
 
-function withMembership(current: ReadonlySet<string> | undefined, id: string, present: boolean) {
-  if ((current?.has(id) ?? false) === present) return current;
-  const next = new Set(current);
-  if (present) next.add(id);
-  else next.delete(id);
-  return next.size ? next : undefined;
+/** Each published set keeps its own insertion order, even across a clear
+ * and re-add between reads. Never hand out the live set. */
+function paneMembership() {
+  const members = new Set<string>();
+  let snapshot: ReadonlySet<string> | undefined;
+  return {
+    has: (id: string) => members.has(id),
+    set(id: string, present: boolean): boolean {
+      if (members.has(id) === present) return false;
+      if (present) members.add(id);
+      else members.delete(id);
+      snapshot = undefined;
+      return true;
+    },
+    snapshot() {
+      if (members.size === 0) return undefined;
+      return snapshot ??= new Set(members);
+    },
+  };
 }
 
 /**
@@ -100,14 +110,6 @@ interface ActivityState {
   readonly activity: PaneActivity | undefined;
   readonly serviceApproval: boolean;
   readonly programPrompt: boolean;
-}
-
-function paneActivity(snapshot: StatusSnapshot, paneId: string): ActivityState {
-  return {
-    activity: snapshot.panes.get(paneId),
-    serviceApproval: snapshot.serviceApprovals?.has(paneId) ?? false,
-    programPrompt: snapshot.programPrompts?.has(paneId) ?? false,
-  };
 }
 
 type ActivityListener = (paneId: string, before: ActivityState, after: ActivityState) => void;
@@ -164,6 +166,11 @@ export interface AgentStatusTracker {
    * a report held across the change ([`survivesSessionChange`]). The mode
    * goes, as with [`clear`]. */
   sessionChanged(paneId: string, at?: number): void;
+  activityOf(paneId: string): PaneActivity | undefined;
+  modeOf(paneId: string): AgentPermissionMode | undefined;
+  /** Changes exactly when the map returned by getActivities changes. */
+  activityRevision(): number;
+  getActivities(): ReadonlyMap<string, PaneActivity>;
   /** The live snapshot (stable between changes — the `useSyncExternalStore`
    * snapshot contract). */
   getSnapshot(): StatusSnapshot;
@@ -200,7 +207,44 @@ export function createAgentStatusTracker(): AgentStatusTracker {
   type ProgramEffect = { record: ProgramStatus; before: PaneStatus | null; after: PaneStatus };
   const programEffects = new Map<string, ProgramEffect>();
 
-  let snapshot: StatusSnapshot = { panes: new Map(), modes: new Map() };
+  const approvals = paneMembership();
+  const prompts = paneMembership();
+  const activityOf = (id: string) => statuses.get(id)?.activity;
+  const modeOf = (id: string) => modes.get(id)?.mode;
+
+  // A render may still hold any published collection. Invalidate only the
+  // changed fields and project the private records on the next full read.
+  let revision = 0;
+  let activities: StatusSnapshot["panes"] | undefined;
+  let modeSnapshot: StatusSnapshot["modes"] | undefined;
+  let snapshot: StatusSnapshot | undefined;
+
+  function getActivities() {
+    return activities ??= projectMap(statuses, (status) => status.activity);
+  }
+
+  function getSnapshot(): StatusSnapshot {
+    if (snapshot) return snapshot;
+    const serviceApprovals = approvals.snapshot();
+    const programPrompts = prompts.snapshot();
+    modeSnapshot ??= projectMap(modes, (mode) => mode.mode);
+    snapshot = {
+      panes: getActivities(),
+      modes: modeSnapshot,
+      ...(serviceApprovals && { serviceApprovals }),
+      ...(programPrompts && { programPrompts }),
+    };
+    return snapshot;
+  }
+
+  function paneActivity(id: string): ActivityState {
+    return {
+      activity: activityOf(id),
+      serviceApproval: approvals.has(id),
+      programPrompt: prompts.has(id),
+    };
+  }
+
   const listeners = new Set<Listener>();
   const paneListeners = {
     activity: new Map<string, Set<() => void>>(),
@@ -248,39 +292,32 @@ export function createAgentStatusTracker(): AgentStatusTracker {
   /** Each batch owns one pane. Brackets and mode timestamps are private,
    * so advancing them alone keeps every published reference intact. */
   function commit(paneId: string, status: PaneStatus | null, mode: PaneMode | null, approval?: boolean): void {
+    const before = paneActivity(paneId);
+    const activityChanged = before.activity !== status?.activity;
+    const modeChanged = modeOf(paneId) !== mode?.mode;
+    const approvalChanged = approval !== undefined && approvals.set(paneId, approval);
     if (status) statuses.set(paneId, status);
     else statuses.delete(paneId);
     if (mode) modes.set(paneId, mode);
     else modes.delete(paneId);
 
-    const panes = withPane(snapshot.panes, paneId, status?.activity);
-    const said = withPane(snapshot.modes, paneId, mode?.mode);
-    const serviceApprovals = approval === undefined ? snapshot.serviceApprovals
-      : withMembership(snapshot.serviceApprovals, paneId, approval);
-    const activityChanged = panes !== snapshot.panes;
-    const modeChanged = said !== snapshot.modes;
-    if (!activityChanged && !modeChanged && serviceApprovals === snapshot.serviceApprovals) return;
-    const programPrompts = withMembership(
-      snapshot.programPrompts, paneId, status !== null && programWaits.has(status.activity),
-    );
-    const next = {
-      panes, modes: said,
-      ...(serviceApprovals && { serviceApprovals }),
-      ...(programPrompts && { programPrompts }),
-    };
+    if (!activityChanged && !modeChanged && !approvalChanged) return;
+    if (activityChanged) {
+      prompts.set(paneId, status !== null && programWaits.has(status.activity));
+      activities = undefined;
+      revision++;
+    }
+    if (modeChanged) modeSnapshot = undefined;
+    snapshot = undefined;
     // Capture both sides before a listener can publish another change,
     // even for this same pane.
-    const change = (activityChanged || serviceApprovals !== snapshot.serviceApprovals) && {
-      before: paneActivity(snapshot, paneId),
-      after: paneActivity(next, paneId),
-    };
-    snapshot = next;
+    const after = (activityChanged || approvalChanged) && paneActivity(paneId);
     const notify = [...listeners];
     if (activityChanged) notify.push(...(paneListeners.activity.get(paneId) ?? []));
     if (modeChanged) notify.push(...(paneListeners.mode.get(paneId) ?? []));
     for (const listener of notify) {
       if (typeof listener === "function") listener();
-      else if (change) listener.activity(paneId, change.before, change.after);
+      else if (after) listener.activity(paneId, before, after);
     }
   }
 
@@ -607,10 +644,11 @@ export function createAgentStatusTracker(): AgentStatusTracker {
       commit(paneId, next, null, false);
     },
 
-    getSnapshot() {
-      return snapshot;
-    },
-
+    activityOf,
+    modeOf,
+    activityRevision: () => revision,
+    getActivities,
+    getSnapshot,
     subscribe,
     onActivityChange: (activity) => subscribe({ activity }),
 

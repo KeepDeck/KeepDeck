@@ -14,6 +14,6 @@ export function usePaneActivity(paneId: string | null): PaneActivity | undefined
     return statusTracker.subscribePane(paneId, "activity", listener);
   }, [statusTracker, paneId]);
   return useSyncExternalStore(subscribe, () =>
-    paneId === null ? undefined : statusTracker.getSnapshot().panes.get(paneId),
+    paneId === null ? undefined : statusTracker.activityOf(paneId),
   );
 }

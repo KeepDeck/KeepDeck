@@ -11,7 +11,5 @@ export function usePaneMode(paneId: string): AgentPermissionMode | null {
   const statusTracker = useRuntimePart("statusTracker");
   const subscribe = useCallback((listener: () => void) =>
     statusTracker.subscribePane(paneId, "mode", listener), [statusTracker, paneId]);
-  return useSyncExternalStore(subscribe, () =>
-    statusTracker.getSnapshot().modes.get(paneId) ?? null,
-  );
+  return useSyncExternalStore(subscribe, () => statusTracker.modeOf(paneId) ?? null);
 }

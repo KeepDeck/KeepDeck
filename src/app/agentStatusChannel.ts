@@ -334,7 +334,7 @@ export function createAgentStatusChannel(
     const program = declaring.get(agentType)?.program;
     if (!program) { trace?.("discarded no-decoder"); return; }
     if (record.app === program.app || (record.app === null && record.state === "clear")) {
-      const active = tracker.getSnapshot().panes.get(id)?.state;
+      const active = tracker.activityOf(id)?.state;
       if (record.state === "error" && active !== "working" && active !== "waiting") return;
       if (!trace && record.id === null) recentProgramLogs.delete(session);
       tracker.prepare(id, new ProgramReport(agentType, record), undefined, undefined, terminalScope(id, session, record), trace).finish();
