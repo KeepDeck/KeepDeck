@@ -2,7 +2,8 @@
 //! test says — late, or never: the handler's limit and the machine's pause,
 //! under tokio's paused time, so a step comes exactly when its time does.
 //! A call the test holds back is let go after [`HELD`] of real time at the
-//! latest, so a test that breaks fails rather than hangs.
+//! latest, so a test that breaks fails rather than hangs — and a call so let
+//! go has done nothing.
 
 use std::collections::BTreeMap;
 use std::sync::mpsc::{channel, Receiver};
@@ -105,15 +106,18 @@ impl ShapeStore for Double {
     }
 
     fn save(&self, rev: u64, doc: &Doc) -> Result<(), NotWritten> {
-        self.asked.send_modify(|asked| *asked += 1);
+        // Taken before the write is counted: once the test hears of the first
+        // write, the hold is that write's, however the threads are scheduled.
         let held = self
             .held
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
+        self.asked.send_modify(|asked| *asked += 1);
         if let Some(held) = held {
-            // Let go by the test, or by its end: dropped, the sender says so.
-            let _ = held.recv_timeout(HELD);
+            // Only the test's word lets it land: held its whole time, or
+            // left at the test's end, it wrote nothing.
+            held.recv_timeout(HELD).map_err(|_| NotWritten)?;
         }
         self.writes
             .lock()
@@ -224,6 +228,7 @@ async fn a_write_with_no_answer_tells_the_fork_it_is_retried_by_the_limit_and_is
             }
         })
     );
+    let unanswered = tokio::time::Instant::now();
 
     tokio::time::advance(Duration::from_secs(2)).await;
     ready_run().await;
@@ -237,12 +242,23 @@ async fn a_write_with_no_answer_tells_the_fork_it_is_retried_by_the_limit_and_is
         state.attempt == 1 && state.saved == state.rev
     })
     .await;
-    assert_eq!(state.failed, None);
-    let writes = double.writes();
-    assert_eq!(writes.len(), 1, "the write tried again landed");
+    // The wait moved no clock: a longer pause would be jumped over here once
+    // the held write is let go.
     assert_eq!(
-        writes[0].1.arrivals[&team()],
-        BTreeMap::from([(PaneId(4), PaneId(2))])
+        unanswered.elapsed(),
+        Duration::from_secs(3),
+        "tried again when the pause is over, no later"
+    );
+    assert_eq!(state.failed, None);
+    assert_eq!(*double.asked.borrow(), 2, "the write, then one again");
+    let written = Doc {
+        teams: BTreeMap::new(),
+        arrivals: BTreeMap::from([(team(), BTreeMap::from([(PaneId(4), PaneId(2))]))]),
+    };
+    assert_eq!(
+        double.writes(),
+        [(state.rev, written)],
+        "the write tried again landed"
     );
 }
 
