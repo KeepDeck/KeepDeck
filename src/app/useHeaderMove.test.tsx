@@ -5,6 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
 import { DROP_BLOCKER_ATTR } from "@keepdeck/ui-kit/dropBlocker";
 import { createDeckStore, type DeckStore } from "./deckStore";
+import { deckQueue } from "./deckWrites.test-support";
+import { createHintChannel } from "./hintChannel";
+import { createStageActions, type StageActions } from "./stageActions";
 import { AppRuntimeProvider } from "./runtimeContext";
 import { shownFrame } from "./stageFrames.test-support";
 import { createStageGesture, type StageGesture } from "./stageGesture";
@@ -13,6 +16,7 @@ import { createStageMeasure } from "./stageMeasure";
 import { cancelDragOnDeck } from "./deckDragCancel";
 import { deckState, teamedWorkspace } from "../domain/deck/reducer.testSupport";
 import type { ZonesAsk } from "../ipc/generated/arrangement/ZonesAsk";
+import type { AskAnswer } from "../ipc/arrangement";
 import type { StageArea } from "../ipc/generated/terminal/StageArea";
 import { createPaneInputFocusController, type PaneInputFocusController } from "../presentation/paneInputFocusController";
 import type { ShapeAsk, ShapeResult } from "../presentation/stage/afterShape";
@@ -70,6 +74,7 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
   /** What the machine answers a shape asked: unanswered at once, unless a
    * case holds it. */
   let answer: () => Promise<ShapeResult>;
+  let writeShape: StageActions["shape"];
   /** The frames asked for, by number; a frame cancelled is gone. */
   let asked: Map<number, FrameRequestCallback>;
   let renders: number;
@@ -112,7 +117,7 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
   const app = (mounted = true) =>
     createElement(
       AppRuntimeProvider,
-      { runtime: { stageGesture: gesture, paneInputFocus: focus } },
+      { runtime: { stageGesture: gesture, paneInputFocus: focus, deckStore: deck } },
       createElement(DragManagerProvider, { manager: drags }, mounted ? createElement(Stage) : null),
     );
 
@@ -121,6 +126,7 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
     shown = SHOWN;
     shapes = [];
     answer = () => Promise.resolve({ kind: "unanswered" });
+    writeShape = () => answer();
     handed = [];
     asked = new Map();
     let ids = 0;
@@ -136,7 +142,7 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
       deckState({
         workspaces: [teamedWorkspace("ws-1", ["pane-1", "pane-2", "pane-3"])],
         activeId: "ws-1",
-        viewByWs: { "ws-1": { teamOpen: "team-1" } },
+        viewByWs: { "ws-1": { teamOpen: "team-1", select: "pane-3" } },
       }),
     );
     // The deck's own watch over the drag, as the app runs it.
@@ -151,7 +157,7 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
       stage: {
         shape: (workspaceId, team, ask): Promise<ShapeResult> => {
           shapes.push([workspaceId, team, ask]);
-          return answer();
+          return writeShape(workspaceId, team, ask);
         },
       },
       measure,
@@ -165,6 +171,7 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     act(() => root.unmount());
     stopWatch();
     // The press let go: the release a cancelled gesture swallows is spent.
@@ -307,7 +314,7 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
     await moved(AT_CENTRE);
     release(AT_RIGHT);
     await settle();
-    expect(shapes).toEqual([["ws-1", "team-1", { intent: { kind: "move", zones: ZONES_ASK, target: "pane-1", how: "right" }, asker: "divider" }]]);
+    expect(shapes).toEqual([["ws-1", "team-1", expect.objectContaining({ intent: { kind: "move", zones: ZONES_ASK, target: "pane-1", how: "right" }, asker: "divider" })]]);
     expect(chip()).toBeNull();
     expect(asked.size).toBe(0);
   });
@@ -322,7 +329,7 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
     act(() => void hole.dispatchEvent(pointerEvent("pointerup", { clientX: AT_CENTRE.x, clientY: AT_CENTRE.y })));
     await settle();
     expect(heard).toEqual([]);
-    expect(shapes).toEqual([["ws-1", "team-1", { intent: { kind: "move", zones: ZONES_ASK, target: "pane-1", how: "swap" }, asker: "divider" }]]);
+    expect(shapes).toEqual([["ws-1", "team-1", expect.objectContaining({ intent: { kind: "move", zones: ZONES_ASK, target: "pane-1", how: "swap" }, asker: "divider" })]]);
   });
 
   it("shows the aim it releases while the release is written, though the pointer let go in a zone no frame painted", async () => {
@@ -333,7 +340,7 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
     move(AT_RIGHT);
     release(AT_RIGHT);
     await settle();
-    expect(shapes).toEqual([["ws-1", "team-1", { intent: { kind: "move", zones: ZONES_ASK, target: "pane-1", how: "right" }, asker: "divider" }]]);
+    expect(shapes).toEqual([["ws-1", "team-1", expect.objectContaining({ intent: { kind: "move", zones: ZONES_ASK, target: "pane-1", how: "right" }, asker: "divider" })]]);
     expect(gesture.held()).toBe(true);
     expect(preview()).toEqual({ outlines: ["lead 29×35", "impl-1 61×35", "impl-2 29×35"], noRoom: null });
     written();
@@ -365,6 +372,56 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
     release(AT_RIGHT);
     await settle();
     expect(focus.getSnapshot()).toEqual(asked);
+  });
+
+  it.each([
+    ["returns the keyboard to the moved tile", undefined],
+    ["keeps the pane chosen while it was waiting", "pane-2"],
+  ] as const)("applies a late move after releasing the hold and %s", async (_, selected) => {
+    const queue = deckQueue(deck);
+    const hints = createHintChannel();
+    let reply!: (result: AskAnswer) => void;
+    const stage = createStageActions(queue.writes, hints, {
+      ask: () => new Promise((resolve) => { reply = resolve; }),
+    });
+    let writing: Promise<ShapeResult> | undefined;
+    writeShape = (...args) => (writing = stage.shape(...args));
+    const frame = () => {
+      const { workspaces, viewByWs } = deck.getSnapshot();
+      return queue.frames.of(workspaces[0], viewByWs["ws-1"]);
+    };
+    try {
+      await moved(AT_RIGHT);
+      const before = present(frame(), "the frame before the move");
+      vi.useFakeTimers();
+      release(AT_RIGHT);
+
+      await act(() => vi.advanceTimersByTimeAsync(5_100));
+      expect(gesture.held()).toBe(false);
+      expect(preview()).toBeNull();
+      expect(focus.getSnapshot().version).toBe(0);
+
+      if (selected) {
+        act(() => void deck.dispatch({ type: "selectPane", wsId: "ws-1", paneId: selected }));
+      }
+
+      const outcome = { kind: "applied", step: { kind: "moved", pane: "pane-3" } } as const;
+      queue.door.rev += 1;
+      await act(async () => {
+        reply({ kind: "answered", answered: { rev: queue.door.rev, outcome } });
+        expect(await writing).toEqual({ kind: "done", outcome });
+      });
+
+      expect(present(frame(), "the frame after the move")).not.toBe(before);
+      expect(deck.getSnapshot().viewByWs["ws-1"]?.select).toBe(selected ?? "pane-3");
+      expect(focus.getSnapshot()).toEqual(selected
+        ? { paneId: null, version: 0 }
+        : { paneId: "pane-3", version: 1 });
+    } finally {
+      stage.dispose();
+      hints.dispose();
+      queue.dispose();
+    }
   });
 
   it("calls the move off on Escape, which reaches nothing past the window's capture — the terminal holding the keys included", async () => {

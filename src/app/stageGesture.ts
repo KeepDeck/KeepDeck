@@ -62,7 +62,7 @@ import type { Zones } from "../ipc/generated/arrangement/Zones";
 import type { ZonesAsk } from "../ipc/generated/arrangement/ZonesAsk";
 import type { StageArea } from "../ipc/generated/terminal/StageArea";
 import { log } from "../ipc/log";
-import type { ShapeResult } from "../presentation/stage/afterShape";
+import type { ShapeAsk, ShapeResult } from "../presentation/stage/afterShape";
 import type { MoveAim } from "../presentation/stage/dropZones";
 import type { StageFrame } from "../presentation/stage/frameKey";
 import { afterSides, minimizedAsk } from "../presentation/stage/minimize";
@@ -180,9 +180,9 @@ export interface StageGesture {
   startMove(ask: MoveGestureAsk): void;
   /** The move let go `aim`ed where it was — at a zone, or at none: a
    * release that lays tiles anew asked to move the tile there, the picture
-   * and the hold kept while waiting for the result. Any other release calls
-   * it off, asking nothing (null). */
-  releaseMove(aim: MoveAim | null): Promise<ShapeResult | null>;
+   * and hold kept for a bounded wait. A current move can still answer
+   * after the hold goes. A cancelled or superseded move answers null. */
+  releaseMove(aim: MoveAim | null, selectionIsCurrent?: () => boolean): Promise<ShapeResult | null>;
   /** The press's picture pinned — the same object until it changes; null
    * with none. */
   getSnapshot(): PinnedGesture | null;
@@ -266,7 +266,7 @@ export function shownFrame(frames: Pick<StageFrames, "of">, gesture: Pick<StageG
 
 export function createStageGesture({ track, frame, zones, stage, measure }: StageGestureDeps): StageGesture {
   let live: Live | null = null;
-  let started = 0;
+  let generation = 0;
   let disposed = false;
   const listeners = new Set<() => void>();
 
@@ -345,27 +345,33 @@ export function createStageGesture({ track, frame, zones, stage, measure }: Stag
    * stage's area: the one that lasted replaced. */
   function begin(ask: Pressing, pressAt: (area: StageArea) => PressAsk | MoveAsk): void {
     if (disposed) return;
-    started += 1;
+    generation += 1;
     const area = areaFor(`a gesture over ${ask.team} did not start`);
     if (area === null) {
       become(null);
       return;
     }
-    const gesture: Live = { at: started, ask, press: pressAt(area), pinned: null };
+    const gesture: Live = { at: generation, ask, press: pressAt(area), pinned: null };
     become(gesture);
     void pin(gesture);
   }
 
-  /** The release of `gesture`, asking `intent` as an item of its team's
-   * shape from a divider. Release the picture and the terminal hold together
-   * when the write finishes or its answer takes too long. */
-  async function shaped(gesture: Live, intent: Intent): Promise<ShapeResult> {
+  /** Release the picture and terminal hold together when the write finishes
+   * or its answer takes too long. A header move still needs the actual
+   * outcome to give the keyboard back. */
+  async function shaped(gesture: Live, intent: Intent, moveSelectionIsCurrent?: () => boolean): Promise<ShapeResult | null> {
+    const ask: ShapeAsk = moveSelectionIsCurrent
+      ? { intent, asker: "divider", moveSelectionIsCurrent }
+      : { intent, asker: "divider" };
+    let answered: ShapeResult | null;
+    let result: Promise<ShapeResult>;
     try {
-      const result = stage.shape(gesture.ask.workspaceId, gesture.ask.team, { intent, asker: "divider" });
-      return (await stageReply(result)) ?? { kind: "unanswered" };
+      result = stage.shape(gesture.ask.workspaceId, gesture.ask.team, ask);
+      answered = await stageReply(result);
     } finally {
       if (live === gesture) become(null);
     }
+    return intent.kind === "move" ? result : answered;
   }
 
   /** A double-click on what `ask` names: `intentAt` the stage's area asked
@@ -394,6 +400,7 @@ export function createStageGesture({ track, frame, zones, stage, measure }: Stag
       await shaped(gesture, releaseIntent(pinned.track, asked, travel));
     },
     cancel() {
+      generation += 1;
       become(null);
     },
     async equalize(ask) {
@@ -419,7 +426,7 @@ export function createStageGesture({ track, frame, zones, stage, measure }: Stag
     startMove(ask) {
       begin(ask, (area) => ({ kind: "move", frame: ask.ask, area, source: ask.source }));
     },
-    async releaseMove(aim) {
+    async releaseMove(aim, selectionIsCurrent) {
       const gesture = live;
       if (gesture === null) return null;
       const { pinned, press } = gesture;
@@ -428,7 +435,9 @@ export function createStageGesture({ track, frame, zones, stage, measure }: Stag
         return null;
       }
       const { kind, ...asked } = press;
-      return shaped(gesture, { kind: "move", zones: asked, target: aim.target, how: aim.how });
+      const current = () => !disposed && generation === gesture.at && (selectionIsCurrent?.() ?? true);
+      const result = await shaped(gesture, { kind: "move", zones: asked, target: aim.target, how: aim.how }, current);
+      return current() ? result : null;
     },
     getSnapshot: () => live?.pinned ?? null,
     held: () => live !== null,

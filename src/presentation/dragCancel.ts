@@ -16,10 +16,17 @@ export function deckCancelsDrag(
   after: DeckFacts,
   tiles: readonly string[],
 ): boolean {
-  if (after.activeId !== before.activeId) return true;
-  const now = frontStage(after);
-  if (now.teamId !== frontStage(before).teamId) return true;
-  return tiles.some((tile) => !now.panes.some((pane) => pane.id === tile));
+  return !stageHoldsDrag(after, { workspaceId: before.activeId, teamId: frontStage(before).teamId, tiles });
+}
+
+/** Whether the same stage is in front and still shows the drag's tiles. */
+export function stageHoldsDrag(
+  deck: DeckFacts,
+  { workspaceId, teamId, tiles }: { workspaceId: string; teamId: string | null; tiles: readonly string[] },
+): boolean {
+  if (deck.activeId !== workspaceId) return false;
+  const now = frontStage(deck);
+  return now.teamId === teamId && tiles.every((tile) => now.panes.some((pane) => pane.id === tile));
 }
 
 /** The stage of the workspace in front: the team it has open — `null` at the

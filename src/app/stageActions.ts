@@ -263,7 +263,7 @@ export function createStageActions(
   /** `team`'s arrangement asked `intent`, and the view after its outcome
    * written as one write — with the team renewed at the state the outcome
    * was answered in. */
-  async function shaped(workspaceId: string, team: string, { intent, asker }: ShapeAsk, turn: ShapeTurn, renamed?: () => boolean): Promise<ShapeResult> {
+  async function shaped(workspaceId: string, team: string, { intent, asker, moveSelectionIsCurrent }: ShapeAsk, turn: ShapeTurn, renamed?: () => boolean): Promise<ShapeResult> {
     if (disposed) return { kind: "gone" };
     const previous = unconfirmed.get(team);
     if (previous) {
@@ -277,9 +277,12 @@ export function createStageActions(
     const { rev, outcome } = answer.answered;
     if (outcome.kind === "refused") return { kind: "refused", refusal: outcome.refusal };
     const view = await wrote(
-      (draft) => afterShapeOn(stageSteps(draft), workspaceId, team, outcome, asker, renamed?.() ?? false),
+      (draft) => afterShapeOn(
+        stageSteps(draft), workspaceId, team, outcome, asker,
+        renamed?.() ?? false, moveSelectionIsCurrent?.() ?? true,
+      ),
       { team, rev },
-      renamed,
+      moveSelectionIsCurrent ?? renamed,
     );
     switch (view.kind) {
       case "done": {

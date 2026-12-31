@@ -4,10 +4,11 @@ import { vi } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
 import type { RestartTarget } from "../ipc/generated/lifecycle/RestartTarget";
 import type { Workspace, WorkspaceView } from "../domain/deck";
-import { teamActsIn } from "../domain/deck/reducer.testSupport";
+import { deckState, teamActsIn } from "../domain/deck/reducer.testSupport";
 import {
   boardsShut,
   createAgentStatusTracker,
+  createDeckStore,
   createStageGesture,
   createStageMeasure,
   createPaneUsage,
@@ -175,6 +176,7 @@ export const stageElement = (
         paneUsage: createPaneUsage(),
         tasks,
         stageGesture,
+        deckStore: createDeckStore(deckState({ workspaces: props.workspaces, activeId: props.activeId, viewByWs: props.viewByWs })),
         paneInputFocus: createPaneInputFocusController(),
       },
     },

@@ -28,6 +28,8 @@ export type ShapeAsker = "card" | "crumb" | "divider" | "plaque";
 export interface ShapeAsk {
   intent: Intent;
   asker: ShapeAsker;
+  /** A header move can still update the layout after its selection is stale. */
+  moveSelectionIsCurrent?: () => boolean;
 }
 
 /** The outcome and its written view, or what kept the action from finishing.
@@ -54,7 +56,7 @@ export type ShapeSteps = UnhideSteps & MinimizeSteps & Pick<RevealSteps, "open">
  * one rule, the last on its grid kept there — the keyboard of one selected
  * going to the first member left on the grid; the team's maximize ended,
  * so the shape is seen; and the keyboard given to a tile moved by its
- * header (`afterMoveOn`), last, so nothing after takes it away. */
+ * header (`afterMoveOn`) while its selection is still current. */
 export function afterShapeOn(
   steps: ShapeSteps,
   workspaceId: string,
@@ -64,6 +66,7 @@ export function afterShapeOn(
   /** A rename started on the workspace's team cards since the item was
    * asked. */
   renamed = false,
+  selectMovedPane = true,
 ): string[] {
   const before = steps.getSnapshot();
   const onTeam = (pane: string) => findPane(before.workspaces, workspaceId, pane)?.team.teamId === team;
@@ -86,7 +89,7 @@ export function afterShapeOn(
   // Every outcome, unchanged too: each item ends the maximize, so what it
   // made — or kept — is seen.
   endMaximizeOn(steps, workspaceId, team);
-  afterMoveOn(steps, workspaceId, outcome);
+  if (selectMovedPane) afterMoveOn(steps, workspaceId, outcome);
   if (outcome.kind !== "visibility") return [];
   const after = steps.getSnapshot().viewByWs[workspaceId];
   return panes.filter((pane) => {

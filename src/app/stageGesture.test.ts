@@ -231,8 +231,8 @@ describe("a divider's gesture over the stage", () => {
       await vi.advanceTimersByTimeAsync(5_100);
     } else {
       deck.shapes.end();
-      await released;
     }
+    await released;
     expect(deck.gesture.held()).toBe(false);
     expect(deck.gesture.getSnapshot()).toBeNull();
     expect(deck.heard).toEqual([[false, null]]);
@@ -582,7 +582,7 @@ describe("a tile's move by its header over the stage", () => {
     const picture = deck.gesture.getSnapshot();
 
     const released = deck.gesture.releaseMove(aimAt("pane-1", "right"));
-    expect(deck.shapes.asked).toEqual([["ws-1", "team-1", { intent: { kind: "move", zones: ZONES_ASK, target: "pane-1", how: "right" }, asker: "divider" }]]);
+    expect(deck.shapes.asked).toEqual([["ws-1", "team-1", expect.objectContaining({ intent: { kind: "move", zones: ZONES_ASK, target: "pane-1", how: "right" }, asker: "divider" })]]);
     await flush();
     expect(deck.gesture.held()).toBe(true);
     expect(deck.gesture.getSnapshot()).toBe(picture);
@@ -600,7 +600,7 @@ describe("a tile's move by its header over the stage", () => {
 
     void deck.gesture.releaseMove(aimAt("pane-2", "swap"));
 
-    expect(deck.shapes.asked).toEqual([["ws-1", "team-1", { intent: { kind: "move", zones: ZONES_ASK, target: "pane-2", how: "swap" }, asker: "divider" }]]);
+    expect(deck.shapes.asked).toEqual([["ws-1", "team-1", expect.objectContaining({ intent: { kind: "move", zones: ZONES_ASK, target: "pane-2", how: "swap" }, asker: "divider" })]]);
   });
 
   it.each<[string, MoveAim | null]>([
