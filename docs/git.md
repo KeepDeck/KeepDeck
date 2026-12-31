@@ -147,7 +147,9 @@ The button shows the current strategy. Open the **Pull** arrow to change it. Kee
 
 If **Activity** warns that a rebase could rewrite published commits, the fetch has finished and your local branch has stayed in place. Open the **Pull** arrow and choose **Review pull** → **Download for review**. Choose **Continue** if the remote is unchanged, or review the updates and choose **Apply fetch**. Select **Compare before pull** and inspect the commits before confirming a rebase. Choose **Merge** in the Pull menu if you need to keep their IDs.
 
-KeepDeck checks remote-tracking branches and a limited local record of published commit IDs shared across linked worktrees. The record survives restarts. When it reaches its limit, KeepDeck asks you to review a rebase before replaying commits in that repository.
+KeepDeck checks remote-tracking branches and a limited local record of published commit IDs shared across linked worktrees. The record survives restarts. A pending push can temporarily exhaust the available space. If the server rejects that push, KeepDeck releases its reservation.
+
+If a completed push or a change to tracking branches leaves the record incomplete, KeepDeck can no longer rule out an earlier publication. A fresh fetch can’t reconstruct deleted remote branches. Restarting, running Git cleanup or approving one rebase won’t restore automatic rebases for diverged branches in that repository. Use **Review pull** for each such rebase or choose **Merge** to keep existing commit IDs. Fast-forward updates remain available.
 
 Check shared history yourself if you also use another Git client. KeepDeck can miss a push if the server history changes again before KeepDeck sees it. An external fetch or deletion of a remote-tracking branch can also remove the only local evidence that a commit was published, even if you pushed it from KeepDeck.
 
