@@ -1,14 +1,24 @@
-import { useMemo, useRef, useState, useSyncExternalStore, type Ref, type RefObject } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Ref, type RefObject } from "react";
 import { langFor } from "@keepdeck/code-kit";
 import type { GitComparison, GitFileVersion, GitOperations, PaneSnapshot } from "@keepdeck/plugin-api";
 import { Button, ChevronDownIcon, ChevronUpIcon, CloseIcon } from "@keepdeck/ui-kit";
 import { DiffView, type DiffMode, type StepChange } from "@keepdeck/ui-kit/DiffView";
+import { Markdown, type Components } from "@keepdeck/ui-kit/Markdown";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
 import { createReview, type AssignmentChanges, type ReviewInputs, type ReviewModel } from "./reviewModel";
 import { ReviewPanel } from "./ReviewPanel";
 import { gitName } from "./names";
 import { LineTools, useChangeGutter, type LineControls } from "./LineTools";
 import "./comparison.css";
+
+// A Git revision has no live assets. Even an ordinary image must not fetch a URL.
+const imageDescription: Components["img"] = ({ alt }) => <em>{alt?.trim() || "Image"}</em>;
+const documentParts: Components = {
+  a: ({ children }) => <span>{children}</span>,
+};
+const ignoreLink = () => {};
+// Unlike the virtualized source, the whole document is parsed and mounted at once.
+const previewLimit = 128 * 1024;
 
 const modes: { value: DiffMode; label: string }[] = [
   { value: "hunks", label: "Hunks" },
@@ -31,6 +41,22 @@ export function describeFile(file: GitFileVersion | null) {
     case "gitlink": return oid ? "Submodule · " + oid : "Submodule";
     case "text": return "Text · " + bytes(new TextEncoder().encode(content.text).length);
   }
+}
+
+function markdownOf(file: GitFileVersion | null) {
+  return file?.content.kind === "text" && typeof file.path === "string" && langFor(file.path) === "markdown"
+    ? file.content.text : undefined;
+}
+
+/** The document the reader asked to preview. It outlives a re-read of the
+ * comparison, which passes through having none. */
+interface Previewed {
+  scope: string;
+  side: "before" | "after";
+  path: string;
+  filePath: GitFileVersion["path"];
+  versionLabel: string;
+  top: number;
 }
 
 function details({ before, after, edits }: GitComparison) {
@@ -65,6 +91,11 @@ type DiscussionTools = {
 };
 
 interface ComparisonProps {
+  diffMode: DiffMode;
+  wrap: boolean;
+  setDiffMode(mode: DiffMode): void;
+  setWrap(wrap: boolean): void;
+  position?: { top: number; left: number };
   discussion?: DiscussionTools;
   comparison: GitComparison | undefined;
   controls?: LineControls;
@@ -75,9 +106,11 @@ interface ComparisonProps {
   onClose(): void;
 }
 
-export function Comparison({ comparison, discussion, controls, path, versionLabel, closeRef, stepRef, onClose }: ComparisonProps) {
-  const [mode, setMode] = useState<DiffMode>("hunks");
-  const [wrap, setWrap] = useState(true);
+export function Comparison({ comparison, discussion, controls, path, versionLabel, closeRef, stepRef, onClose, position,
+  diffMode, setDiffMode, wrap, setWrap }: ComparisonProps) {
+  // A line review needs a gutter. Only an explicit tab choice changes the preference.
+  const [reviewHunks, setReviewHunks] = useState(false);
+  const mode = reviewHunks && diffMode === "file" ? "hunks" : diffMode;
   const left = textOf(comparison?.before ?? null);
   const right = textOf(comparison?.after ?? null);
   const available = !!comparison?.edits && left !== undefined && right !== undefined && !!(left || right);
@@ -87,6 +120,22 @@ export function Comparison({ comparison, discussion, controls, path, versionLabe
   const opener = useRef<HTMLButtonElement>(null);
   const review = useMemo(() => available && comparison && git ? createReview(git, comparison, inputs, changes) : undefined,
     [available, comparison, git, inputs, changes]);
+  const [side, setSide] = useState<"before" | "after" | null>(null);
+  const [preview, setPreview] = useState<Previewed | null>(null);
+  const file = available && mode === "file" && side ? comparison[side] : null;
+  const markdown = markdownOf(file);
+  const tooLarge = markdown !== undefined && markdown.length > previewLimit;
+  let rendered: string | undefined;
+  if (preview) {
+    const next = comparison?.[preview.side] ?? null;
+    const text = markdownOf(next);
+    const moved = preview.path !== path || preview.versionLabel !== versionLabel;
+    // Only a comparison that has arrived can tell that the document is gone.
+    const gone = comparison && (comparison.scope !== preview.scope || !available || mode !== "file" ||
+      next?.path !== preview.filePath || text === undefined || text.length > previewLimit);
+    if (moved || gone) setPreview(null);
+    else rendered = text;
+  }
   const canStep = available && mode !== "file" && !!comparison.edits?.length;
 
   return (
@@ -94,7 +143,10 @@ export function Comparison({ comparison, discussion, controls, path, versionLabe
       <header className="kdg-toolbar">
         <bdi dir="ltr" className="kdg-target" title={path}>{path}</bdi>
         {available && <Segmented className="kdg-modes" ariaLabel="Diff view" size="sm"
-          options={modes} value={mode} onChange={setMode} />}
+          options={modes} value={mode} onChange={value => {
+            setReviewHunks(false);
+            setDiffMode(value);
+          }} />}
         <div className="kdg-options">
           {canStep && (
             <div className="kdg-change-steps" role="group" aria-label="Change navigation">
@@ -109,8 +161,15 @@ export function Comparison({ comparison, discussion, controls, path, versionLabe
             </div>
           )}
           {review && <ReviewToggle model={review} opener={opener} />}
-          {available && <Button className="kdg-wrap" size="sm" pressed={wrap}
-            onClick={() => setWrap(value => !value)}>Wrap</Button>}
+          {available && <Button className="kdg-wrap" size="sm" pressed={wrap} disabled={rendered !== undefined}
+            onClick={() => setWrap(!wrap)}>Wrap</Button>}
+          {markdown !== undefined && (
+            <Button className="kdg-markdown-toggle" size="sm" pressed={!!preview} disabled={tooLarge}
+              label={tooLarge ? "Preview Markdown unavailable for large files" : "Preview Markdown"}
+              title={tooLarge ? "Too large for Markdown preview" : undefined}
+              onClick={() => setPreview(preview || !comparison || !side || !file ? null
+                : { scope: comparison.scope, side, path, filePath: file.path, versionLabel, top: 0 })}>Preview</Button>
+          )}
           <span className="kdg-version">{versionLabel}</span>
         </div>
         <Button className="kdg-close" ref={closeRef} size="sm" variant="ghost" title="Close diff" onClick={onClose}>
@@ -119,12 +178,12 @@ export function Comparison({ comparison, discussion, controls, path, versionLabe
       </header>
       {controls && (mode !== "file" || controls.status) && (
         <LineTools controls={controls} onReview={() => {
-          if (mode === "file") setMode("hunks");
+          if (mode === "file") setReviewHunks(true);
           controls.review();
         }} />
       )}
       {comparison && <Content key={path} comparison={comparison} left={left} right={right} mode={mode} wrap={wrap}
-        controls={controls} review={review} stepRef={canStep ? stepRef : null} />}
+        onFileSide={setSide} preview={preview} rendered={rendered} controls={controls} review={review} stepRef={canStep ? stepRef : null} position={position} />}
       {review && discussion && <Discussion model={review} tools={discussion} opener={opener} />}
     </>
   );
@@ -154,12 +213,32 @@ function Discussion({ model, opener, tools }: ReviewProps & { tools: DiscussionT
   ) : null;
 }
 
-function Content({ comparison, controls, review, left, right, mode, wrap, stepRef }: {
+function Content({ comparison, controls, review, left, right, mode, wrap, stepRef, position, onFileSide, preview, rendered }: {
+  onFileSide(side: "before" | "after" | null): void;
+  preview: Previewed | null;
+  rendered?: string;
+  position?: ComparisonProps["position"];
   review?: ReviewModel;
   controls?: LineControls;
   comparison: GitComparison; left?: string; right?: string; mode: DiffMode; wrap: boolean; stepRef: Ref<StepChange>;
 }) {
   const scroll = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = scroll.current;
+    if (!position || !node) return;
+    node.scrollTop = position.top;
+    node.scrollLeft = position.left;
+    const remember = () => {
+      position.top = node.scrollTop;
+      position.left = node.scrollLeft;
+    };
+    node.addEventListener("scroll", remember);
+    return () => node.removeEventListener("scroll", remember);
+  }, [position]);
+  const page = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (page.current && preview) page.current.scrollTop = preview.top;
+  }, [preview]);
   const { before, after, edits } = comparison;
   const changeGutter = useChangeGutter(edits, controls, review);
   const summary = details(comparison);
@@ -186,10 +265,19 @@ function Content({ comparison, controls, review, left, right, mode, wrap, stepRe
   return (
     <div className="kdg-comparison">
       {summary && <bdi className="kdg-comparison-summary" title={summary} dir="ltr">{summary}</bdi>}
-      <div className="kdg-comparison-scroll" data-picking={changeGutter ? true : undefined} data-notes={review ? true : undefined}
-        role="region" aria-label="File comparison" tabIndex={0} ref={scroll}>
-        <DiffView before={left} after={right} changes={edits} mode={mode} wrap={wrap} lang={lang}
-          scrollRef={scroll} stepRef={stepRef} changeGutter={changeGutter} />
+      <div className="kdg-comparison-body">
+        <div inert={rendered !== undefined} className="kdg-comparison-scroll" data-picking={changeGutter ? true : undefined} data-notes={review ? true : undefined}
+          role="region" aria-label="File comparison" tabIndex={0} ref={scroll}>
+          <DiffView before={left} after={right} changes={edits} mode={mode} wrap={wrap} lang={lang}
+            scrollRef={scroll} stepRef={stepRef} initialSide={preview?.side} onFileSide={onFileSide} changeGutter={changeGutter} />
+        </div>
+        {preview && rendered !== undefined && (
+          <div className="kdg-document kd-selectable" role="region" aria-label="Markdown preview" tabIndex={0}
+            ref={page} onScroll={event => { preview.top = event.currentTarget.scrollTop; }}>
+            <Markdown className="kdg-markdown" text={rendered} documentImage={imageDescription}
+              components={documentParts} onOpenUrl={ignoreLink} />
+          </div>
+        )}
       </div>
     </div>
   );

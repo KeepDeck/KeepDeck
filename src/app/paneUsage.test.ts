@@ -94,13 +94,6 @@ describe("report", () => {
     partial();
   });
 
-  it("tells what a conversation runs on, but not from a replay", () => {
-    const runsOn = { sessionId: "s-1", choice: { id: "alpha", effort: "high" } };
-    fake({ account: null, pane: { agent: "fake", reportedAt: 1 }, runsOn });
-    expect(usage.report("pane-1", { agent: "fake" })?.runsOn).toEqual(runsOn);
-    expect(usage.report("pane-1", { agent: "fake", catchUp: true })).not.toHaveProperty("runsOn");
-  });
-
   it("merges partial pane reports instead of replacing them", () => {
     const window = fake({
       account: null,

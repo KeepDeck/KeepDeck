@@ -36,6 +36,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
+pub(crate) use assignments::registry::{starts_empty, Limit, StoredLimit};
 pub use assignments::registry::{MembershipWrite, Roster, SavedSeat};
 pub use boot::Load;
 pub use page::PageEvent;
@@ -89,7 +90,6 @@ impl Forgotten {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Counters {
-    pub pane: Counter,
     pub op: Counter,
     pub permit: Counter,
     pub attempt: Counter,
@@ -291,6 +291,10 @@ pub struct State {
     /// The highest deck revision reported saved.
     pub saved: Option<Revision>,
     pub next: Counters,
+    /// Pane ids from the deck, the journal, the assignment roster, and every
+    /// mint of this launch. It only grows: none of them is given again.
+    #[serde(default)]
+    pub named: BTreeSet<PaneId>,
     #[serde(default)]
     pub starts: start::Starts,
     #[serde(default)]
@@ -337,9 +341,10 @@ pub enum Event {
     /// the one answer.
     ExitObserved { ask: AskId, report: ExitReport },
     Intent { ask: AskId, intent: Intent },
-    /// The host supplies fresh ids and resolves placement aliases outside the
-    /// pure machine. Neither fact is taken from the page.
-    Assigning { ask: AskId, intent: Intent, candidates: Vec<String>, #[serde(default)] resolved: Option<Dir> },
+    /// The host supplies fresh ids, draws `numbers` for new panes and resolves
+    /// placement aliases outside the pure machine. No fact is taken from the
+    /// page.
+    Assigning { ask: AskId, intent: Intent, candidates: Vec<String>, #[serde(default)] numbers: Vec<u64>, #[serde(default)] resolved: Option<Dir> },
     Lease { ask: AskId, lease: LeaseAsk },
     /// A planting lease handed back, or a launch that did not start.
     Release { permit: PermitId },
@@ -503,6 +508,7 @@ impl State {
             sessions: Sessions::default(),
             saved: None,
             next,
+            named: BTreeSet::new(),
             starts: start::Starts::default(),
             roots: roots::Assignments::default(),
         }
@@ -514,10 +520,10 @@ impl State {
         OpId(n)
     }
 
-    pub fn mint_pane(&mut self) -> PaneId {
-        let (n, next) = self.next.pane.next();
-        self.next.pane = next;
-        PaneId(n)
+    /// The first of the `drawn` numbers that names no pane yet; none when the
+    /// host handed over no such number.
+    pub fn mint_pane(&mut self, drawn: &mut impl Iterator<Item = u64>) -> Option<PaneId> {
+        drawn.map(PaneId).find(|pane| self.named.insert(*pane))
     }
 
     /// The barrier is down: launches, removals and new operations may go.
@@ -570,11 +576,11 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
         Event::Handshake { ask, deck, load, starts } => page::receive(state, 0, PageEvent::Handshake { ask, deck, load, starts, candidates: Vec::new(), roster: None }, fx),
         Event::StartFacts { facts } => page::receive(state, 0, PageEvent::StartFacts { facts }, fx),
         Event::ExitObserved { ask, report } => start::exit_observed(state, ask, report, fx),
-        Event::Intent { ask, intent } => capture::intent(state, ask, intent, Vec::new(), None, fx),
-        Event::Assigning { ask, intent, candidates, resolved } => {
+        Event::Intent { ask, intent } => capture::intent(state, ask, intent, Vec::new(), Vec::new(), None, fx),
+        Event::Assigning { ask, intent, candidates, numbers, resolved } => {
             let first = OpId(state.next.op.upcoming());
             let fresh = candidates.clone();
-            capture::intent(state, ask, intent, candidates, resolved, fx);
+            capture::intent(state, ask, intent, candidates, numbers, resolved, fx);
             if !fresh.is_empty() {
                 if let Some((&op, _)) = state.ops.range(first..).find(|(_, op)| op.ask == Some(ask)) {
                     state.registration.issue(op, fresh);

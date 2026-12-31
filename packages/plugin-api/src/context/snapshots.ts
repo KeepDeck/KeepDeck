@@ -23,8 +23,7 @@ export interface WorkspaceSnapshot extends WorkspaceRef {
 
 /** A team: the unit that owns a directory. Its members are the panes whose
  * `team` is this id; which of its facts a plugin may act on is the host's
- * business — a folder no pane runs in is not one the fs and git services
- * reach. */
+ * business. Git can reach an assigned team directory with no members. */
 export interface TeamSnapshot {
   id: string;
   name: string;

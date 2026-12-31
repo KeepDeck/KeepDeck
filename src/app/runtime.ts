@@ -4,7 +4,7 @@ import { readImageTempPath, readText, writeText } from "../ipc/clipboard";
 import { log } from "../ipc/log";
 import { pendingIpcCallbacks } from "../ipc/ipcCallbacks";
 import { askBannerPermission, bannerPermission } from "../ipc/notify";
-import { rolesResolve, rolesSpawn, rosterDoors } from "../ipc/roles";
+import { rolesControl, rolesResolve, rolesSpawn, rosterDoors } from "../ipc/roles";
 import { pointerInWindow, pointerOnWindow, windowSubscribe } from "../ipc/window";
 import { probeWorktree } from "../ipc/worktree";
 import { contributionSupportsResume } from "../plugins/agents/implementation";
@@ -68,6 +68,7 @@ import {
   askLease,
   bootHandshake,
   claimsOn,
+  previewIntent,
   releaseLease,
   reportApplied,
   reportDeckSaved,
@@ -160,6 +161,7 @@ import { createLimitsFeed } from "./limitsFeed";
 import { createLimitsIntake } from "./limitsIntake";
 import { createModelCatalogs } from "./modelCatalogs";
 import { createNoticeCarrier } from "./noticeCarrier";
+import { createPaneModels } from "./paneModels";
 import { createPaneUsage } from "./paneUsage";
 import { createUsageChannel } from "./usageChannel";
 import { createUsageFeed, usageLedger } from "./usageFeed";
@@ -524,6 +526,7 @@ export function createAppRuntime(
   // them. Runtime state like the deck store: the orchestrator retires panes
   // and the bridge channels report in with no component mounted.
   const paneUsage = createPaneUsage(limitsIntake.anew);
+  const paneModels = createPaneModels(createDeckActions(deckStore).conversationRan);
   const statusTracker = createAgentStatusTracker();
   // The session-search index's freshness owner — needs are declared by
   // surfaces (browser, spawn picker), when to scan is decided here.
@@ -549,6 +552,7 @@ export function createAppRuntime(
   // owner looks it up instead of holding it — hence the forward reference.
   const lifecycle = createPaneLifecycle(
     paneUsage,
+    paneModels,
     statusTracker,
     attribution,
     () => mail.current(),
@@ -824,7 +828,13 @@ export function createAppRuntime(
     skills,
     mcpLibrary: mcp.library,
     activityOf: (paneId) => statusTracker.getSnapshot().panes.get(paneId),
+    reportedModelOf: (paneId, sessionId) => {
+      const process = paneSessionState(paneId);
+      return process.kind === "live" ? paneModels.last(paneId, process.session, sessionId) : undefined;
+    },
     judgeSpawn: rolesSpawn,
+    judgeControl: rolesControl,
+    previewClose: previewIntent,
     models: modelCatalogs,
     roles: { catalog: getRoleCatalog, create: createRole },
     teamsIn,
@@ -946,6 +956,7 @@ export function createAppRuntime(
         deckStore,
         plugins.pluginRegistries.agents,
         paneUsage,
+        paneModels,
         attribution,
         bindings,
         { feed: limits, intake: limitsIntake },

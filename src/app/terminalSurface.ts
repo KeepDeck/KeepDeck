@@ -761,10 +761,18 @@ function takePointer(hole: HeldHole, view: ViewId, attached: () => boolean): () 
     if (attached() && last !== null) claimTerminalWheel(view, last).catch((thrown: unknown) => log.warn("web:terminal", `wheel: ${errorMessage(thrown)}`));
   }
 
+  // The answers need not come in the order of the clicks.
+  let clicked = 0;
+  let opened = 0;
+
   function open(at: CssPoint): void {
+    const click = ++clicked;
     terminalLink(session, view, at).then(
       (link) => {
-        if (attached() && link !== null) hole.calls.open(link, at);
+        // A later click's link is open: this one would take its place.
+        if (!attached() || link === null || click < opened) return;
+        opened = click;
+        hole.calls.open(link, at);
       },
       (thrown: unknown) => {
         if (attached()) log.warn("web:terminal", `link: ${errorMessage(thrown)}`);

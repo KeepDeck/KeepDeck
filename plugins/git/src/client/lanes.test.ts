@@ -10,7 +10,7 @@ function commit(oid: string, ...parents: string[]): GitGraphRow {
 }
 
 function draw(row: LaneRow) {
-  return renderToStaticMarkup(createElement(Lane, { row }));
+  return renderToStaticMarkup(createElement(Lane, { row, width: row.width }));
 }
 
 it("carries a merge across rows 127/128 and joins its branches at one shared parent", () => {

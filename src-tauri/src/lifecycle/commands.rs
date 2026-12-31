@@ -89,11 +89,20 @@ pub async fn lifecycle_intent(lifecycle: tauri::State<'_, Lifecycle>, mut intent
         *repo = repo_of(cwd);
     }
     let candidates: Vec<_> = (0..intent.assignment_count()).map(|_| uuid::Uuid::new_v4().to_string()).collect();
+    // A spare for each: the machine passes over a number that has named a pane.
+    let numbers = (0..2 * candidates.len()).map(|_| pane_number()).collect();
     let resolved = intent.placement().and_then(|path| crate::worktree::resolved(path).ok());
     Ok(reply(lifecycle.requester().request(|ask| {
         if candidates.is_empty() && resolved.is_none() { Event::Intent { ask, intent } }
-        else { Event::Assigning { ask, intent, candidates, resolved } }
+        else { Event::Assigning { ask, intent, candidates, numbers, resolved } }
     }).await))
+}
+
+/// Twelve random digits, the first no zero, for a new pane. Drawn apart from
+/// its seat's UUID, which is private and must not be told from it.
+fn pane_number() -> u64 {
+    const FIRST: u128 = 100_000_000_000;
+    (FIRST + uuid::Uuid::new_v4().as_u128() % (9 * FIRST)) as u64
 }
 
 /// The repository a workspace's folder is a checkout of — its common git
@@ -144,9 +153,23 @@ pub fn lifecycle_deck_saved(lifecycle: tauri::State<'_, Lifecycle>, page: u64, r
     lifecycle.requester().send(Event::Page { page, event: PageEvent::DeckSaved { revision } });
 }
 
-#[tauri::command]
+/// What a close would end and may delete — the machine's rule first, then
+/// git's word on the folders, asked once per repository. `(async)`: it asks
+/// git, off the main thread.
+#[tauri::command(async)]
 pub fn lifecycle_preview(lifecycle: tauri::State<'_, Lifecycle>, intent: Intent) -> Preview {
-    queries::preview(&state_now(&lifecycle), &intent)
+    let mut preview = queries::preview(&state_now(&lifecycle), &intent);
+    let doors = lifecycle.doors();
+    let disband = preview.last_of.iter_mut().flat_map(|(_, disband)| &mut disband.folders);
+    let mut folders: Vec<_> = preview.folders.iter_mut().chain(disband).collect();
+    for folders in folders.chunk_by_mut(|a, b| a.repo == b.repo) {
+        let paths: Vec<_> = folders.iter().map(|folder| folder.path.clone()).collect();
+        let removable = doors.removable(&folders[0].repo, &paths);
+        for (folder, removable) in folders.iter_mut().zip(removable) {
+            folder.stays = !removable;
+        }
+    }
+    preview
 }
 
 #[tauri::command]

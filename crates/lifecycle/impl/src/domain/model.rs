@@ -186,6 +186,12 @@ pub struct Folder {
     pub repo: Dir,
     pub path: Dir,
     pub branch: Option<String>,
+    /// Git's word at the preview: this is no linked worktree, so nobody is
+    /// offered it and no Close deletes it. It is named all the same, or the
+    /// confirm would find a folder its dialog did not know.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub stays: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]

@@ -5,9 +5,9 @@ import { findPane, findTeam, findWorkspaceByRef, teamFolder, WORKSPACE_GONE_MESS
 import type { AgentDraft, IntentOutcome, Site } from "../../domain/lifecycle";
 import { seatsOnTeam, type TeamSeat } from "../../domain/mail";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
+import { CONTROL_WORDS } from "../../presentation/agentControlWords";
 import { MODEL_COMMAND_WORDS, modelAskedFor } from "../../presentation/modelCommandView";
 import { spawnRefusalWords } from "../../presentation/rosterWords";
-import { commandAsker } from "../asker";
 import { sharedDirectoryRefusal } from "../sharedDirectoryMessage";
 import { teamBirthBlock } from "../teamBirth";
 import type { Asker } from "../../ipc/generated/shell/Asker";
@@ -15,6 +15,7 @@ import { log } from "../../ipc/log";
 import { inspectRepo } from "../../ipc/worktree";
 import { nextYolo } from "../newAgentDefaults";
 import { requiredStr, str } from "./args";
+import { managerOf } from "./control";
 import { deliverTask } from "./deliverTask";
 import { MODEL_ARGS, modelAsked, requireModel } from "./models";
 import { refusedBy } from "./refused";
@@ -36,10 +37,8 @@ const ROLE_ARG = {
   type: "string",
   required: true,
   description:
-    "The role it takes on its team; nobody picks one for it. An address (impl-2) as it is, or a role (impl, peer) at its next free address — the address teammates write to, which is the role's pseudonym, not always its id: a role that heads the team is held at the head's address, and a role of the user's own may sit at a built-in's (deep-reviewer at reviewer-2). roles.list names every role and where it sits. A team with nobody on it takes a role that heads it, or a peer; a led team its working roles; a flat team more peers. Refused when taken, unknown, or a shape the team cannot have — and when your own role may not start it: that takes a role that starts agents, one that does not lead the team starts only roles that stand as it does, and none grants more than yours",
+    "The role it takes on its team; nobody picks one for it. An address (impl-2) as it is, or a role (impl, peer) at its next free address — the address teammates write to, which is the role's pseudonym, not always its id: a role that heads the team is held at the head's address, and a role of the user's own may sit at a built-in's (deep-reviewer at reviewer-2). roles.list names every role and where it sits. A team with nobody on it takes a role that heads it, or a peer; a led team its working roles; a flat team more peers. Refused when taken, unknown, or a shape the team cannot have — and when your own role may not start it: that takes the manageAgents power, one that does not lead the team starts only roles that stand as it does, and none grants more than yours",
 } as const;
-
-const NOT_A_PANE = "only an agent pane can start agents this way — this connection is not attached to one";
 
 /** The agent the pane runs. No ids are listed: the installed plugins are
  * the catalog, and a list written here would be the host naming agents. */
@@ -64,8 +63,7 @@ export function registerSpawnCommands(
    * judged is who asked: the member's draft carries it to its landing.
    */
   async function judged(source: CommandSource, onto: string | null, held: readonly TeamSeat[], role: string): Promise<Asker> {
-    const asker = commandAsker(source, deps.deck().workspaces);
-    if (asker === null) throw new CommandRefusal(NOT_A_PANE);
+    const asker = managerOf(source, deps.deck().workspaces);
     const refusal = await deps.judgeSpawn(asker, onto, held, role);
     if (refusal !== null) throw new CommandRefusal(spawnRefusalWords(refusal));
     return asker;
@@ -168,7 +166,7 @@ export function registerSpawnCommands(
   return [
     registry.register({
       id: "team.create",
-      title: "Create a team with its first agent",
+      title: `Create a team with its first agent. ${CONTROL_WORDS.needsToStart}`,
       args: [
         {
           name: "workspace",
@@ -250,7 +248,7 @@ export function registerSpawnCommands(
     }),
     registry.register({
       id: "team.add",
-      title: "Add an agent to a team",
+      title: `Add an agent to a team, your own only when you are an agent. ${CONTROL_WORDS.needsToStart}`,
       args: [
         {
           name: "workspace",

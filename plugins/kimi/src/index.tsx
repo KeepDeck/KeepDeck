@@ -9,6 +9,7 @@ import { KIMI_LIBRARY_ENV, kimiMcpEnv, kimiMcpWait } from "./mcp";
 import { createKimiModelTable } from "./models";
 import { kimiModelList, type ModelListPorts } from "./modelList";
 import { prepareSession, restorePair, type PreparePorts } from "./prepare";
+import { kimiModel } from "./reportedModel";
 import { kimiSkillsArgs } from "./skills";
 import {
   launchPlans,
@@ -152,6 +153,7 @@ export async function registerKimi(ctx: KimiPorts): Promise<void> {
       tail: { watches: kimiUsageWatches, siblings: kimiAgentsDirectory },
       limits: { read: () => readKimiLimits(ctx, models), normalize: normalizeKimiUsages },
     },
+    model: kimiModel,
     status: {
       program: kimiProgram,
       normalize: normalizeKimiStatus,

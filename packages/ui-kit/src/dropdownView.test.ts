@@ -29,6 +29,16 @@ describe("dropdownView — the Dropdown's decisions", () => {
     expect(dropdownView({ ...base, disabled: true }).current).toBe("A");
   });
 
+  it("stands a search's keys on the picked option while nothing is typed, and else on the first that can be picked", () => {
+    const options = [{ value: "gone", label: "Gone", disabled: true }, { value: "a", label: "A" }, { value: "b", label: "B" }];
+    const stands = (text: string) => {
+      const view = dropdownView({ ...base, options, value: "b", search: { left: options, text, stood: null } });
+      return view.items[view.standsAt]?.value;
+    };
+    expect([stands(""), stands("  ")]).toEqual(["b", "b"]);
+    expect(stands("o")).toBe("a");
+  });
+
   it("marks the picked option alone, and carries a refused one as refused", () => {
     expect(dropdownView(base).items).toEqual([
       { value: "a", label: "A", disabled: false, selected: true, className: "dropdown__option dropdown__option--active" },

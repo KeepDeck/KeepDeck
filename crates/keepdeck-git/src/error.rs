@@ -9,6 +9,8 @@ use std::time::Duration;
 pub enum GitError {
     /// A caller supplied metadata that violates a public API contract.
     InvalidInput(String),
+    /// A guarded status needed an external clean conversion.
+    ExternalFilter,
     /// The `git` binary could not be launched (not installed / not on `PATH`).
     Spawn(std::io::Error),
     /// A git command ran but exited non-zero; carries the args and its stderr.
@@ -35,6 +37,7 @@ impl fmt::Display for GitError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             GitError::InvalidInput(message) => write!(f, "invalid git input: {message}"),
+            GitError::ExternalFilter => f.write_str("external Git filter"),
             GitError::Spawn(e) => write!(f, "failed to run git: {e}"),
             GitError::Command {
                 args,

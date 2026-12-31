@@ -1,17 +1,24 @@
 import type {
+  GitSyncOptions, GitSyncPreferences, GitSyncResult,
   GitBranchPlan, GitIntegrationPlan, GitConflictAction, GitCommitRequirements, GitFailure, GitHead, GitIndexAction, GitIndexChange, GitIndexResult, GitIndexSelection, GitOperations, GitSetupAccess, GitResult, GitScope, GitSnapshot,
-  GitCommitPlan, GitPushPlan, GitSubmodulePlan, GitDiscardPlan, GitResetPlan, GitStashPlan, GitTagPlan, GitFetchPlan, GitRemotePlan, GitWorktreePlan, ViewFacts, VisibleView,
+  GitCommitPlan, GitPushPlan, GitSubmodulePlan, GitDiscardPlan, GitResetPlan, GitStashPlan, GitTagPlan, GitFetchPlan, GitRemotePlan, GitWorktreePlan, GitName, PluginStorage, ViewFacts, VisibleView,
 } from "@keepdeck/plugin-api";
 import { createActivity, remoteOperation, worktreeOperation, type Entry, type Operation } from "./activity";
 import { afterIndexChange, sameStaged, stagedEntries } from "./staged";
 import { hasStaged, workingRows } from "./workingRows";
 import type { Group } from "./navigationModel";
+import { readGraphWidths, type GraphWidths } from "./graphColumns";
+import { readGroupHeights, type GroupHeights } from "./groupHeights";
+import { readMessageHeight } from "./messageHeight";
+import { bindPreferences, readPreferences, withBranchBase, type ViewPreferences } from "./viewPreferences";
+import { chooseSync, defaultSync, withSync, type SyncChoice, type SyncKind } from "./syncModel";
 
-export interface SessionState {
+export interface SessionState extends Partial<ViewPreferences> {
+  sync?: GitResult<GitSyncOptions>;
+  syncPreferences?: GitSyncPreferences;
+  cancellingSync?: "available" | "requested" | "failed";
   settingsRevision?: number;
   worktreeRevision?: number;
-  sidebarCollapsed?: boolean;
-  folded?: ReadonlySet<Group>;
   facts: ViewFacts;
   teamId?: string;
   scope?: GitScope;
@@ -27,6 +34,11 @@ export interface SessionState {
   applying?: Operation;
   requirements?: GitCommitRequirements | "checking" | "unavailable";
   loading: boolean;
+  switching?: boolean;
+  /** Display identity only, while a changed scope is being replaced. */
+  rechecking?: string;
+  /** Reads keep racing with other writers. They continue on their own. */
+  unsettled?: boolean;
   failure?: GitFailure;
   index?: { kind: "preparing" | "publishing" | "cancelling"; action: GitIndexAction };
   recent?: readonly Entry[];
@@ -41,13 +53,19 @@ interface CommitOptions {
 }
 
 interface Selection {
+  syncIntent?: string;
+  syncRead?: symbol;
+  transientSync?: GitSyncPreferences;
   target: string;
   checkout: string;
   draftKey?: string;
   discovery?: AbortController;
   setup?: AbortController;
   write?: AbortController;
-  retryChange: boolean;
+  /** Reads in a row that found the repository changing. */
+  changes: number;
+  stableSince?: number;
+  retry?: { timer: ReturnType<typeof setTimeout>; run(): void };
   recheckPush?: boolean;
   reading: boolean;
   checking?: boolean;
@@ -58,11 +76,25 @@ interface Selection {
   waiting: boolean;
 }
 
+const maxRetryDelay = 5_000;
+const stableInterval = 1_000;
+
+// Most races end with one more read. While other writers stay busy, give
+// each attempt more room, so Git never runs back to back.
+function retryDelay(changes: number) {
+  return changes < 2 ? 0 : Math.min(250 * 2 ** (changes - 2), maxRetryDelay);
+}
+
 export function targetOf(facts: ViewFacts, teamId?: string) {
   if (facts.place === "hidden") return undefined;
   const { workspace } = facts;
   const cwd = teamId === undefined ? workspace.cwd : workspace.teams.find((team) => team.id === teamId)?.cwd;
   return cwd ? JSON.stringify([workspace.id, workspace.instance, teamId, cwd]) : undefined;
+}
+
+function stageTeam({ openTeamId, selectedPaneId, workspace }: VisibleView) {
+  if (openTeamId !== undefined) return openTeamId;
+  return workspace.panes.find(pane => pane.id === selectedPaneId)?.team ?? null;
 }
 
 function draftKey(target: string, head: GitHead) {
@@ -94,7 +126,7 @@ export function canCommit(state: SessionState) {
   return !state.stagedChanged && canPreviewCommit(state);
 }
 
-export function createSession(git: GitOperations, initial: VisibleView) {
+export function createSession(git: GitOperations, initial: VisibleView, storage?: PluginStorage) {
   const listeners = new Set<() => void>();
   const drafts = new Map<string, { message: string; staged?: ReturnType<typeof stagedEntries> }>();
   // Keep the user's intent with the draft, never a key or a grant. A move
@@ -102,11 +134,18 @@ export function createSession(git: GitOperations, initial: VisibleView) {
   const options = new Map<string, CommitOptions>();
   const pendingActions = new Map<string, Operation>();
   const pendingCommits = new Set<string>();
-  const pendingSetups = new Map<string, { checkout?: string }>();
+  // Null records a discovery that could not identify the checkout for this setup.
+  const pendingSetups = new Map<string, { checkout?: string | null }>();
   const activity = createActivity();
-  let state: SessionState = { facts: initial, loading: false, watchLost: false, draft: "" };
+  let state: SessionState = { ...readPreferences(), facts: initial, loading: false, watchLost: false, draft: "" };
+  let workspaceId = initial.workspace.id;
   let instance = initial.workspace.instance;
+  let preferences = bindPreferences(storage, initial.workspace, applyPreferences);
   let active: Selection | undefined;
+  // Stage changes while Git is visible only affect the next opening.
+  let openingTeam = stageTeam(initial);
+  let chosenFolder: { target: string; checkoutId?: string } | undefined;
+  let returningFolder: { target: string; checkoutId?: string } | undefined;
   let opening = 0;
   // A watch failure can release the scope before publication replies.
   // Never carry the previous binding into a new discovery.
@@ -115,14 +154,51 @@ export function createSession(git: GitOperations, initial: VisibleView) {
 
   function publish(patch: Partial<SessionState>) {
     state = { ...state, ...patch };
+    if (state.loading || !state.snapshot || state.applying) state.sync = undefined;
+    if (!state.snapshot) state.syncPreferences = undefined;
+    if (!active?.syncIntent) state.cancellingSync = undefined;
     if (state.commitReview && !canPrepareCommit(state)) state.commitReview = undefined;
     for (const listener of listeners) listener();
   }
 
+  function applyPreferences(patch: Partial<ViewPreferences>) {
+    publish(patch);
+    if (patch.syncSettings) readSync();
+  }
+
+  function readSync() {
+    const selection = active;
+    const { scope, snapshot, syncSettings } = state;
+    if (!selection || state.loading || selection.write || state.applying || !snapshot ||
+        scope?.extent !== "checkout" || snapshot.repository?.operation.kind !== "none") return;
+    const syncPreferences = { ...defaultSync, ...(scope.checkoutId ? syncSettings?.get(scope.checkoutId) : selection.transientSync) };
+    const request = selection.syncRead = Symbol();
+    const pending = git.syncOptions(scope.scope, snapshot.version, syncPreferences);
+    publish({ sync: undefined, syncPreferences });
+    void pending.catch(unavailable).then(sync => {
+      if (active === selection && request === selection.syncRead && snapshot === state.snapshot && !state.loading) {
+        publish({ sync });
+      }
+    });
+  }
+
+  function cancelSync() {
+    const selection = active;
+    if (!selection?.syncIntent || !state.scope || state.cancellingSync === "requested") return;
+    const id = selection.syncIntent;
+    const pending = git.cancelSync(state.scope.scope, id);
+    publish({ cancellingSync: "requested" });
+    void pending.catch(() => {
+      if (selection === active && id === selection.syncIntent) publish({ cancellingSync: "failed" });
+    });
+  }
+
   function release() {
+    cancelSync();
     cancelCommit();
     const previous = active;
     active = undefined;
+    clearTimeout(previous?.retry?.timer);
     previous?.discovery?.abort();
     previous?.setup?.abort();
     state.setup?.close();
@@ -130,49 +206,95 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     if (state.scope) git.close(state.scope.scope);
   }
 
-  function start(facts: ViewFacts, teamId?: string, retryChange = true) {
-    release();
+  function displayedIdentity() {
+    if (!state.snapshot) return state.rechecking;
+    return state.scope?.extent === "checkout" ? state.scope.checkoutId : undefined;
+  }
+
+  function defaultTeam(facts: ViewFacts, rejectedTeam?: string) {
+    return openingTeam !== null && openingTeam !== rejectedTeam && targetOf(facts, openingTeam)
+      ? openingTeam : undefined;
+  }
+
+  function start(facts: ViewFacts, teamId?: string, changes = 0) {
     const target = targetOf(facts, teamId);
+    // Changed retires the native selection even for a racing snapshot.
+    // Only the mounted view may survive, never its handles or plans. Keep it
+    // through further races until discovery names another checkout.
+    const rechecking = changes && target && active?.target === target ? displayedIdentity() : undefined;
+    const unsettled = changes > 4;
+    const switching = facts.place !== "hidden" && state.facts.place !== "hidden" &&
+      facts.workspace.instance === state.facts.workspace.instance && facts.workspace.id === state.facts.workspace.id &&
+      (!!rechecking || (!!state.switching && !state.rechecking && !unsettled) || (!!state.snapshot && teamId !== state.teamId));
+    release();
+    if (facts.place !== "hidden") {
+      if (chosenFolder?.target !== target) chosenFolder = undefined;
+      if (returningFolder?.target !== target) returningFolder = undefined;
+    }
     displayedCheckout = undefined;
-    const selection = target ? { target, checkout: "", retryChange, reading: false, queued: false, waiting: false } : undefined;
+    const selection: Selection | undefined = target ? { target, checkout: "", changes, reading: false, queued: false, waiting: false } : undefined;
     active = selection;
     publish({
       facts, teamId, setup: undefined, setupStatus: target && pendingSetups.has(target) ? "cancelling" : undefined,
       scope: undefined, snapshot: undefined, index: undefined, draft: "", requirements: undefined, loading: !!selection,
+      switching: switching && !!selection, rechecking, unsettled: unsettled && !!selection,
       options: undefined, cancellation: undefined, stagedChanged: false,
       applying: undefined, committing: false, recent: [],
       failure: !selection && facts.place !== "hidden" ? "revoked" : undefined, watchLost: false,
     });
     if (selection && active === selection && facts.place !== "hidden") {
-      void discover(selection, facts, teamId);
+      const run = () => {
+        clearTimeout(selection.retry?.timer);
+        selection.retry = undefined;
+        void discover(selection, facts, teamId, returningFolder?.checkoutId);
+      };
+      const delay = retryDelay(changes);
+      if (delay) selection.retry = { timer: setTimeout(run, delay), run };
+      else run();
     }
   }
 
   function fail(selection: Selection, failure: GitFailure) {
-    // A revoked selection may already belong to another workspace. Only
-    // checkout replacement permits one automatic rediscovery.
-    if (failure === "changed" && selection.retryChange) {
-      start(state.facts, state.teamId, false);
-      return;
-    }
+    // A revoked selection may already belong to another workspace. A race
+    // or a replacement does not end the user's interest in this directory.
+    // Discovery alone decides which of the two it was.
+    if (failure === "changed") {
+      const { stableSince, changes } = selection;
+      const settled = stableSince !== undefined && performance.now() - stableSince >= stableInterval;
+      start(state.facts, state.teamId, settled ? 1 : changes + 1);
+    } else stop(failure);
+  }
+
+  function stop(failure: GitFailure) {
     release();
     if (failure === "changed") displayedCheckout = undefined;
     publish({
-      scope: undefined, snapshot: undefined, index: undefined, draft: "", stagedChanged: false, requirements: undefined, loading: false, failure,
-      watchLost: false,
+      scope: undefined, snapshot: undefined, index: undefined, draft: "", stagedChanged: false, requirements: undefined, loading: false, switching: false, failure,
+      watchLost: false, rechecking: undefined, unsettled: false,
       applying: undefined, committing: false, cancellation: undefined, options: undefined,
       recent: failure === "changed" || failure === "revoked" ? [] : state.recent,
     });
   }
 
-  async function discover(selection: Selection, { workspace }: VisibleView, teamId?: string) {
+  async function discover(selection: Selection, { workspace }: VisibleView, teamId?: string, expectedCheckout?: string) {
     const { id, instance } = workspace;
     selection.discovery = new AbortController();
     const result = await git.discover({ id, instance }, teamId, selection.discovery.signal).catch(unavailable);
     selection.discovery = undefined;
-    if (active !== selection) {
+    // An error alone does not establish that the directory was replaced.
+    // Keep the intended identity for Retry and for another hide during discovery.
+    const replaced = expectedCheckout && (result.ok
+      ? result.value.extent !== "checkout" || result.value.checkoutId !== expectedCheckout
+      : result.error === "notCheckout" || ("setup" in result && result.setup));
+    const nextTeam = replaced ? defaultTeam(state.facts, teamId) : teamId;
+    if (active === selection && replaced) {
+      chosenFolder = undefined;
+      returningFolder = undefined;
+    }
+    if (active !== selection || nextTeam !== teamId) {
       if (result.ok) git.close(result.value.scope);
       else if ("setup" in result) result.setup?.close();
+      if (active === selection) start(state.facts, nextTeam);
       return;
     }
     if (!result.ok) {
@@ -182,7 +304,8 @@ export function createSession(git: GitOperations, initial: VisibleView) {
           result.setup.close();
           return fail(selection, "revoked");
         }
-        publish({ setup: result.setup, loading: false, recent: activity.forTarget(selection.target) });
+        if (chosenFolder?.target === selection.target) chosenFolder.checkoutId = undefined;
+        publish({ setup: result.setup, loading: false, switching: false, rechecking: undefined, unsettled: false, recent: activity.forTarget(selection.target) });
         return;
       }
       return fail(selection, result.error);
@@ -193,15 +316,16 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     const checkout = JSON.stringify([selection.target, identity || ++opening]);
     selection.checkout = checkout;
     displayedCheckout = checkout;
-    if (scope.extent === "checkout") {
-      const setup = pendingSetups.get(selection.target);
-      if (setup) setup.checkout ??= checkout;
-      activity.bindSetup(selection.target, checkout);
-    }
+    if (chosenFolder?.target === selection.target) chosenFolder.checkoutId = identity || undefined;
+    const setup = pendingSetups.get(selection.target);
+    const setupCheckout = identity ? checkout : null;
+    if (setup && setup.checkout === undefined) setup.checkout = setupCheckout;
+    activity.bindSetup(selection.target, setupCheckout);
     activity.restore(checkout, scope.earlierRecovery);
     activity.restore(checkout, scope.recovery);
     selection.draftKey = draftKey(checkout, scope.head);
     publish({
+      ...(state.rechecking && identity !== state.rechecking ? { switching: false, rechecking: undefined } : {}),
       scope, recent: activity.forTarget(checkout, scope.recovery, scope.earlierRecovery),
       applying: pendingActions.get(checkout), committing: pendingCommits.has(checkout),
       draft: drafts.get(selection.draftKey)?.message ?? "",
@@ -250,6 +374,10 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     if (active !== selection) return;
     if (!result.ok) return fail(selection, result.error);
     const snapshot = result.value;
+    // History and file reads can still report Changed after a good snapshot.
+    // A rapid failure stays in the same retry series.
+    if (selection.changes) selection.stableSince ??= performance.now();
+    returningFolder = undefined;
     selection.reading = false;
     const again = selection.queued;
     selection.queued = false;
@@ -272,13 +400,15 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       stagedChanged = !sameStaged(draft.staged, current);
     }
     publish({
-      snapshot, loading: again, draft: draft?.message ?? "", stagedChanged, options: options.get(key), commitReview: undefined,
+      snapshot, loading: again, switching: false, rechecking: undefined, unsettled: false,
+      draft: draft?.message ?? "", stagedChanged, options: options.get(key), commitReview: undefined,
       requirements: keepCheck ? state.requirements : undefined,
     });
     if (again) void read(selection, scope);
     else if (active === selection) {
       if (!selection.waiting && !state.watchLost) void wait(selection, scope);
       void checkDraft(selection);
+      readSync();
     }
   }
 
@@ -415,7 +545,8 @@ export function createSession(git: GitOperations, initial: VisibleView) {
   }
 
   type Plan = (GitPushPlan & { kind: "push" }) | (GitFetchPlan & { kind: "fetch" }) | GitIntegrationPlan | GitBranchPlan | GitSubmodulePlan | GitDiscardPlan | GitResetPlan | GitStashPlan | GitTagPlan | GitRemotePlan | GitWorktreePlan;
-  async function runOperation(snapshot: GitSnapshot, action: GitConflictAction | Plan,
+  type Sync = { kind: "sync"; operation: SyncKind | "fetchAll"; intentId: string };
+  async function runOperation(snapshot: GitSnapshot, action: GitConflictAction | Plan | Sync,
     token: string | null, click: MouseEvent) {
     const selection = active;
     const { scope, facts } = state;
@@ -424,6 +555,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
         scope.recovery?.kind === "unavailable" || !snapshot.repository || snapshot !== state.snapshot) return;
     const target = selection.checkout;
     const operation = action.kind === "rebase" && action.rewrite?.acknowledge ? "clearRewrite"
+      : action.kind === "sync" ? action.operation === "push" ? "publishBranch" : action.operation === "pull" ? "pull" : "fetch"
       : action.kind === "branch" ? action.action.kind
       : action.kind === "push" ? action.history ? action.history.mode === "force" ? "forceBranch" : "publishBranch"
         : action.reference.startsWith("refs/heads/") ? "deleteRemoteBranch"
@@ -438,11 +570,19 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     // watcher reads until its single result, then observe even on failure.
     selection.write = new AbortController();
     let result: Awaited<ReturnType<GitOperations["applyConflict"]>>;
+    let sync: GitSyncResult | undefined;
     try {
-      const pending = "token" in action
+      if (action.kind === "sync") selection.syncIntent = action.intentId;
+      const pending = action.kind === "sync"
+        ? git.startSync(scope.scope, snapshot.version, action.intentId, click).then(reply => {
+          if (!reply.ok) return reply;
+          sync = reply.value;
+          return { ...reply, value: reply.value.outcome };
+        })
+        : "token" in action
         ? git.startPlan(scope.scope, action.token, click)
         : git.applyConflict(scope.scope, snapshot.version, action, token, click);
-      publish({ applying: operation });
+      publish({ applying: operation, cancellingSync: selection.syncIntent ? "available" : undefined });
       result = await pending;
     } catch {
       result = { ok: true, value: "unknown" };
@@ -450,6 +590,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     pendingActions.delete(target);
     if (disposed) return;
     selection.write = undefined;
+    selection.syncIntent = undefined;
     if (result.ok && result.value === "completed" && action.kind === "branch") {
       renameDraft(target, snapshot.head, action);
     }
@@ -457,6 +598,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       previousHead: "head" in action && action.kind !== "worktree" && operation !== "clearRewrite" ? action.head ?? undefined : undefined,
       stashOid: action.kind === "stash" ? action.oid : undefined,
       fetchRemote: action.kind === "fetch" ? action.name : undefined,
+      sync,
       submodule: action.kind === "submodule" ? { path: action.path, oid: action.index } : undefined,
     });
     if (displayedCheckout !== target) return;
@@ -465,7 +607,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     // Discovery owns recovery reminders. A clear can retire the receipt
     // currently bound to this scope even if its acknowledgement was lost.
     if (result.ok && active && !active.write &&
-        (operation === "clearRewrite" || (action.kind === "push" && result.value === "unknown"))) {
+        (operation === "clearRewrite" || ((action.kind === "push" || operation === "publishBranch") && result.value === "unknown"))) {
       start(state.facts, state.teamId);
     } else if (active && state.scope) await read(active, state.scope);
     return result;
@@ -550,7 +692,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     };
   }
 
-  start(initial);
+  start(initial, defaultTeam(initial));
   return {
     commit,
     prepareCommit,
@@ -573,6 +715,24 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       return true;
     },
     remotes: settings("readingRemotes", scope => git.remotes(scope)),
+    chooseSync(snapshot: GitSnapshot, choice: SyncChoice) {
+      if (!active || active.write || state.snapshot !== snapshot || state.loading || !state.scope) return;
+      if ("option" in choice && (!state.sync?.ok || !state.sync.value[choice.kind].includes(choice.option))) return;
+      if (state.scope.checkoutId) {
+        const value = chooseSync(state.syncSettings?.get(state.scope.checkoutId) ?? {}, choice);
+        preferences.change({ syncSettings: withSync(state.syncSettings, state.scope.checkoutId, value) });
+      } else {
+        active.transientSync = { ...defaultSync, ...chooseSync(active.transientSync ?? {}, choice) };
+        readSync();
+      }
+    },
+    startSync(snapshot: GitSnapshot, operation: Sync["operation"], intentId: string, click: MouseEvent) {
+      const catalog = state.sync?.ok && state.sync.value;
+      if (!catalog || (operation === "fetchAll" ? catalog.fetchAll !== intentId :
+          !catalog[operation].some(item => item.intentId === intentId))) return;
+      return runOperation(snapshot, { kind: "sync", operation, intentId }, null, click);
+    },
+    cancelSync,
     worktrees: settings("readingWorktrees", scope => git.worktrees(scope)),
     applyConflict(snapshot: GitSnapshot, action: GitConflictAction, token: string | null, click: MouseEvent) {
       return runOperation(snapshot, action, token, click);
@@ -592,13 +752,39 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     update(facts: ViewFacts) {
       if (disposed) return;
       if (facts.place === "hidden") {
-        if (state.facts.place !== "hidden") start(facts, state.teamId);
+        if (state.facts.place !== "hidden") {
+          // A manual choice can outlive discovery. Only a known checkout
+          // identity can be used to verify that the directory is the same copy.
+          const target = targetOf(state.facts, state.teamId);
+          const checkoutId = state.scope?.extent === "checkout" ? state.scope.checkoutId : state.rechecking;
+          if (target && ((checkoutId && state.teamId !== undefined) || chosenFolder?.target === target)) {
+            returningFolder = { target, checkoutId: checkoutId ?? chosenFolder?.checkoutId ?? returningFolder?.checkoutId };
+          }
+          start(facts, state.teamId);
+        }
         return;
       }
-      const teamId = instance === facts.workspace.instance ? state.teamId : undefined;
-      instance = facts.workspace.instance;
-      if (state.facts.place === "hidden" || state.teamId !== teamId
-        || targetOf(state.facts, teamId) !== targetOf(facts, teamId)) {
+      const changed = workspaceId !== facts.workspace.id || instance !== facts.workspace.instance;
+      if (changed) {
+        preferences.dispose();
+        workspaceId = facts.workspace.id;
+        instance = facts.workspace.instance;
+        state = { ...state, ...readPreferences() };
+        preferences = bindPreferences(storage, facts.workspace, applyPreferences);
+      }
+      const { teamId } = state;
+      if (changed || state.facts.place === "hidden") {
+        const context = stageTeam(facts);
+        const previous = !changed && openingTeam === context ? returningFolder : undefined;
+        openingTeam = context;
+        if (previous && previous.target === targetOf(facts, teamId)) {
+          start(facts, teamId);
+        } else {
+          chosenFolder = undefined;
+          returningFolder = undefined;
+          start(facts, defaultTeam(facts, previous ? teamId : undefined));
+        }
+      } else if (targetOf(state.facts, teamId) !== targetOf(facts, teamId)) {
         start(facts, teamId);
       } else {
         if (!facts.interactive) {
@@ -614,7 +800,7 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       if (!selection || !state.setup || state.setupStatus || state.facts.place === "hidden" || !state.facts.interactive) return;
       const task = new AbortController();
       selection.setup = task;
-      const installation: { checkout?: string } = {};
+      const installation: { checkout?: string | null } = {};
       pendingSetups.set(selection.target, installation);
       const run = state.setup.run(request, click, task.signal);
       publish({ setupStatus: request.kind });
@@ -626,12 +812,12 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       if (active !== selection) {
         // Hiding the panel requests cancellation. A late install may
         // still finish, so retain its verdict only for the original root.
-        if (reply.ok || status === "unavailable") {
+        if (installation.checkout !== null && (reply.ok || status === "unavailable")) {
           activity.operation(installation.checkout ?? selection.target, request.kind === "init" ? "initRepository" : "cloneRepository",
             reply.ok ? reply.value : "unknown");
         }
         if (targetOf(state.facts, state.teamId) === selection.target) {
-          if (installation.checkout && installation.checkout !== displayedCheckout) {
+          if (installation.checkout === null || (installation.checkout && installation.checkout !== displayedCheckout)) {
             publish({ setupStatus: undefined });
             return;
           }
@@ -659,7 +845,12 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     },
     select(teamId?: string) {
       if (disposed || state.facts.place === "hidden" || active?.setup) return;
-      if (state.setup || teamId !== state.teamId || (!active && state.failure && targetOf(state.facts, teamId))) {
+      const target = targetOf(state.facts, teamId);
+      if (chosenFolder?.target !== target) {
+        const checkoutId = state.scope?.extent === "checkout" ? state.scope.checkoutId : state.rechecking;
+        chosenFolder = target ? { target, checkoutId: teamId === state.teamId ? checkoutId : undefined } : undefined;
+      }
+      if (state.setup || teamId !== state.teamId || (!active && state.failure && target)) {
         start(state.facts, teamId);
       }
     },
@@ -670,19 +861,44 @@ export function createSession(git: GitOperations, initial: VisibleView) {
       if (disposed || state.facts.place === "hidden" || active?.write) return;
       const last = state.recent?.[0];
       if (active?.setup) return;
+      if (active?.retry) return active.retry.run();
       if (!active || active.recheckPush || state.setup || state.watchLost || state.scope?.indexLocked || state.scope?.recovery?.kind === "unavailable" ||
           ((last?.action === "commit" || last?.action === "operation") && last.outcome === "unknown" && !state.committing)) start(state.facts, state.teamId);
       else if (state.scope) {
-        active.retryChange = true;
         publish({ requirements: undefined, settingsRevision: (state.settingsRevision ?? 0) + 1 });
         if (active && state.scope) void read(active, state.scope);
       }
     },
+    /** Leave a repository that never settles, so another can be opened. */
+    stopWaiting() {
+      if (active && state.unsettled) stop("changed");
+    },
     toggleSidebar() {
-      if (!disposed) publish({ sidebarCollapsed: !state.sidebarCollapsed });
+      preferences.change({ sidebarCollapsed: !state.sidebarCollapsed });
     },
     fold(folded: ReadonlySet<Group>) {
-      if (!disposed) publish({ folded });
+      preferences.change({ folded });
+    },
+    setDiffMode(diffMode: ViewPreferences["diffMode"]) {
+      preferences.change({ diffMode });
+    },
+    setWrap(wrap: boolean) {
+      preferences.change({ wrap });
+    },
+    setGraphWidths(widths: GraphWidths) {
+      preferences.change({ graphWidths: readGraphWidths(widths) });
+    },
+    setGroupHeights(heights: GroupHeights) {
+      preferences.change({ groupHeights: readGroupHeights(heights) });
+    },
+    setTagOrder(tagOrder: ViewPreferences["tagOrder"]) {
+      preferences.change({ tagOrder });
+    },
+    setBranchBase(key: string, name: GitName | null) {
+      preferences.change({ branchBases: withBranchBase(state.branchBases, key, name) });
+    },
+    setMessageHeight(height: number | undefined) {
+      preferences.change({ messageHeight: readMessageHeight(height) });
     },
     retryRequirements() {
       if (active && !active.write) void checkDraft(active, true);
@@ -702,13 +918,17 @@ export function createSession(git: GitOperations, initial: VisibleView) {
     dispose() {
       if (disposed) return;
       disposed = true;
+      preferences.dispose();
       release();
       pendingCommits.clear();
       options.clear();
       drafts.clear();
       activity.clear();
-      listeners.clear();
+      chosenFolder = undefined;
+      returningFolder = undefined;
       state = { facts: { place: "hidden" }, draft: "", loading: false, watchLost: false };
+      for (const listener of listeners) listener();
+      listeners.clear();
     },
   };
 }

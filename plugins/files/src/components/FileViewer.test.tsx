@@ -373,6 +373,47 @@ describe("FileViewer", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it.each(["ArrowLeft", "Escape"])("keeps %s working when a resize replaces the focused Retry", async pressed => {
+    const path = "/repo/book.pdf";
+    const file = { ...fsFile(path, ""), isBinary: true, text: null };
+    const first = { kind: "pdf" as const, src: "data:image/png;base64,AAAA", width: 400, height: 600, page: 1, pages: 2 };
+    const render = vi.fn<FsPreview["render"]>()
+      .mockResolvedValueOnce(first)
+      .mockRejectedValueOnce("busy")
+      .mockResolvedValueOnce({ ...first, page: 2 })
+      .mockResolvedValue(first);
+    const observe = ResizeObserver.prototype.observe;
+    let resize!: (width: number) => void;
+    const observer = vi.spyOn(ResizeObserver.prototype, "observe").mockImplementation(function (this: ResizeObserver, node) {
+      if (node.classList.contains("files__pdf")) {
+        resize = width => {
+          Object.defineProperty(node, "offsetWidth", { configurable: true, value: width });
+          observe.call(this, node);
+        };
+      }
+      observe.call(this, node);
+    });
+    vi.useFakeTimers();
+    try {
+      const { onClose } = await show(path, async () => ({ file, kind: "pdf", render }));
+      await act(async () => resize(600));
+      await press("Next page");
+      present(host.querySelector<HTMLButtonElement>('[role="alert"] button'), "Retry").focus();
+      await act(async () => resize(700));
+      await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+      const body = host.querySelector('[aria-label="PDF page"]');
+      expect(document.activeElement).toBe(body);
+      await act(async () => {
+        document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: pressed, bubbles: true, cancelable: true }));
+      });
+      if (pressed === "Escape") expect(onClose).toHaveBeenCalledOnce();
+      else expect(host.querySelector("img")?.alt).toBe("Page 1 of 2");
+    } finally {
+      observer.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it.each(["locked", "invalid"])("keeps a %s PDF outside the page renderer on failure", async failure => {
     const path = "/repo/book.pdf";
     const file = { ...fsFile(path, ""), isBinary: true, text: null };

@@ -4,4 +4,10 @@ import type { Dir } from "./Dir";
 /**
  * A worktree a Close may delete.
  */
-export type Folder = { repo: Dir, path: Dir, branch: string | null, };
+export type Folder = { repo: Dir, path: Dir, branch: string | null, 
+/**
+ * Git's word at the preview: this is no linked worktree, so nobody is
+ * offered it and no Close deletes it. It is named all the same, or the
+ * confirm would find a folder its dialog did not know.
+ */
+stays?: boolean, };

@@ -2,7 +2,7 @@ import { incomingColumns, laneX, type LaneRow } from "./lanes";
 
 const colors = ["var(--kd-info)", "var(--kd-ok)", "var(--kd-epic)", "var(--kd-warn)", "var(--kd-err)"];
 
-export function Lane({ row }: { row: LaneRow }) {
+export function Lane({ row, width }: { row: LaneRow; width: number }) {
   const x = laneX(row.column);
   // Batch disjoint segments of one color into a single path. A wide graph
   // still needs only a handful of elements per visible commit.
@@ -23,7 +23,9 @@ export function Lane({ row }: { row: LaneRow }) {
     <svg
       className="kdg-lane"
       aria-hidden="true"
-      width={row.width}
+      width={width}
+      viewBox={`0 0 ${width} 34`}
+      preserveAspectRatio="none"
       height={34}
       style={{ display: "block", flex: "none" }}
       fill="none"

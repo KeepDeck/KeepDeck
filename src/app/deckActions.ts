@@ -236,8 +236,8 @@ function buildDeckActions(store: DeckStore) {
       dispatch({ type: "joinTeam", wsId, paneId, teamId, role, roleId }),
     dissolveTeam: (wsId: string, teamId: string) =>
       dispatch({ type: "dissolveTeam", wsId, teamId }),
-    conversationRan: (paneId: string, sessionId: string, choice: ModelChoice) =>
-      dispatch({ type: "conversationRan", paneId, sessionId, choice, at: nowIso() }),
+    conversationRan: (paneId: string, sessionId: string, choice: ModelChoice, at: string) =>
+      dispatch({ type: "conversationRan", paneId, sessionId, choice, at }),
     hydrateJournal: (records: JournalRecords) =>
       dispatch({ type: "hydrateJournal", records, at: nowIso() }),
     journalFlushed: (count: number) => dispatch({ type: "journalFlushed", count }),

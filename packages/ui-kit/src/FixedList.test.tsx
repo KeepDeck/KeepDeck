@@ -1,10 +1,43 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, createRef } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "./virtualGeometry.test-support";
 import { FixedList } from "./VirtualList";
+
+it("repositions a replacement before paint without recycling a keyed, focused row", () => {
+  installResizeObserver();
+  const restore = pinListViewport("revisions", 180, 320, 20);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const inner = createRef<HTMLUListElement>();
+  const show = (revision: number, top: number, length = 200) => act(() => root.render(
+    <FixedList className="revisions" ariaLabel="Revisions" rowHeight={20} revision={revision}
+      initialTop={top} listRef={inner} items={{ length, at: i => String(i - revision) }} itemKey={key => key}
+      render={(row, _i, tabIndex) => <button tabIndex={tabIndex}>{row}</button>} />,
+  ));
+  try {
+    show(0, 1003);
+    const list = present(host.querySelector<HTMLElement>(".revisions"), "list");
+    const focus = present(list.querySelector<HTMLElement>('[data-index="50"] button'), "first row");
+    focus.focus();
+    // The new index is outside the previous render window.
+    show(32, 1643);
+    expect(list.scrollTop).toBe(1643);
+    expect(document.activeElement).toBe(focus);
+    expect(inner.current?.querySelector('[data-index="82"] button')).toBe(focus);
+    show(32, 0, 300);
+    expect(list.scrollTop).toBe(1643);
+    show(33, 0);
+    expect(list.scrollTop).toBe(0);
+    expect(inner.current?.querySelector('[data-index="0"]')).not.toBeNull();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    restore();
+  }
+});
 
 it("reveals a newly available selection without moving focus or pinning later scrolls", () => {
   installResizeObserver();

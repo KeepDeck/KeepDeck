@@ -1,11 +1,13 @@
-import type { GitBranchAction, GitBranchPlan, GitOperations, GitSnapshot, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { GitBranchAction, GitBranchPlan, GitOperations, GitRemote, GitSnapshot, GitWorktree, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import { Button, noAutoCorrect } from "@keepdeck/ui-kit";
-import { useLayoutEffect, useRef, useState } from "react";
-import { branchLabels } from "./activity";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { reasons } from "./GitActivity";
 import { gitName } from "./names";
+import { branchOwner, occupiedTree } from "./navigationModel";
+import { resolveTracking } from "./tracking";
 import { ConfirmPlan } from "./NavigationForm";
-import type { BranchTarget } from "./objectMenu";
+import type { Session } from "./session";
+import { branchActionLabel, remoteBranchSource, type BranchTarget } from "./objectMenu";
 import "./branchForm.css";
 
 type BranchResult = Awaited<ReturnType<GitOperations["planBranch"]>>;
@@ -27,90 +29,113 @@ function matches(plan: GitBranchPlan, scope: string, version: string, target: Br
     && (!("name" in action) || ("name" in plan.action && plan.action.name === action.name));
 }
 
-export function BranchForm({ git, snapshot, target, busy, leaving, workspace, teamId, visit, start, close }: {
-  git: Pick<GitOperations, "planBranch" | "worktrees">;
+export function BranchForm({ git, worktrees, snapshot, target, busy, leaving, workspace, teamId, visit, openWorktree,
+  revision, remotes, start, close }: {
+  git: Pick<GitOperations, "planBranch">;
+  worktrees: Session["worktrees"];
   snapshot: GitSnapshot;
   target: BranchTarget;
   busy: boolean;
   leaving: boolean;
   workspace: WorkspaceSnapshot;
   teamId?: string;
-  visit(teamId: string): void;
+  visit(teamId?: string): void;
+  openWorktree(tree: GitWorktree): void;
+  revision: number;
+  remotes?: GitRemote[];
   start(plan: GitBranchPlan, click: MouseEvent): void;
   close(): void;
 }) {
   const { kind, reference, oid } = target;
   const local = reference?.startsWith("refs/heads/") ? reference.slice("refs/heads/".length) : null;
   const named = kind === "create" || kind === "restore" || kind === "rename";
-  const [name, setName] = useState(kind === "rename" ? local ?? "" : "");
+  const remoteSource = remoteBranchSource(target);
+  const [draft, setDraft] = useState(kind === "rename" ? local ?? "" : undefined);
+  const name = draft ?? (remoteSource && remotes
+    ? resolveTracking(remoteSource, remotes)?.merge.slice("refs/heads/".length) : undefined) ?? "";
   const [review, setReview] = useState(!named);
   const [result, setResult] = useState<BranchResult>();
+  const [lookup, setLookup] = useState(revision);
+  const [rows, setRows] = useState<GitWorktree[]>();
   const input = useRef<HTMLInputElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
-  const label = branchLabels[kind];
+  const label = branchActionLabel(target);
   useLayoutEffect(() => {
     (input.current ?? cancel.current)?.focus({ preventScroll: true });
     input.current?.select();
   }, []);
+  // Re-registration can change the owner ID without changing the branch tip.
+  // Only an occupied branch needs another plan on a worktree notification.
+  if (lookup !== revision && (!review || (result && !result.ok && result.error === "branchOccupied"))) {
+    setLookup(revision);
+  }
   const { scope, version } = snapshot;
   useLayoutEffect(() => {
     if (!review || !oid || leaving) return;
     let active = true;
     const action: GitBranchAction = named ? { kind, name } : { kind };
     setResult(undefined);
+    setRows(undefined);
     function accept(value: BranchResult) {
       if (!active) return;
       setResult(value.ok && !matches(value.value, scope, version, target, action) ? { ok: false, error: "stale" } : value);
+      if (!value.ok && "occupied" in value && value.occupied) {
+        void worktrees(scope, () => active).then(list => {
+          if (active && list.ok) setRows(list.value);
+        });
+      }
     }
     void git.planBranch(scope, version, action, oid, reference)
       .then(accept, () => accept({ ok: false, error: "unavailable" }));
     return () => { active = false; };
-  }, [git, scope, version, target, review, name, leaving, oid, reference, kind, named]);
+  }, [git, scope, version, target, review, name, leaving, oid, reference, kind, named, lookup, worktrees]);
 
   const owner = result && !result.ok && "occupied" in result ? result.occupied : undefined;
-  const [ownerPath, setOwnerPath] = useState<string>();
-  useLayoutEffect(() => {
-    setOwnerPath(undefined);
-    if (!owner || leaving) return;
-    let active = true;
-    void git.worktrees(scope).then(rows => {
-      if (!active || !rows.ok) return;
-      const matches = rows.value.filter(row => row.id === owner);
-      if (matches.length === 1 && !matches[0].bare && !matches[0].prunable) setOwnerPath(matches[0].path);
-    }, () => {});
-    return () => { active = false; };
-  }, [git, scope, owner, leaving]);
+  const cwd = teamId === undefined ? workspace.cwd : workspace.teams.find(team => team.id === teamId)?.cwd;
+  const tree = useMemo(() => owner && rows && !leaving
+    ? occupiedTree(rows, owner, cwd, kind === "switch" ? { branch: local, oid } : undefined)
+    : undefined, [owner, rows, leaving, cwd, kind, local, oid]);
 
   const plan = result?.ok ? result.value : undefined;
-  const cwd = teamId === undefined ? workspace.cwd : workspace.teams.find(team => team.id === teamId)?.cwd;
-  const occupied = owner && ownerPath && ownerPath !== cwd
-    ? workspace.teams.filter(team => team.id !== teamId && team.cwd === ownerPath) : [];
-  const other = occupied.length === 1 ? occupied[0] : undefined;
+  const other = owner && tree ? branchOwner(workspace, teamId, tree) : undefined;
   const head = plan?.branch ? gitName(plan.branch) : plan?.head ? "Detached HEAD" : "No commits";
   const canReview = !busy && !!name && (kind !== "rename" || name !== local);
+  function reviewName() {
+    setDraft(name);
+    setReview(true);
+  }
   return (
     <section className="kdg-plan-form kdg-branch-form" aria-label={label}>
       <header><strong>{label}</strong><Button size="sm" ref={cancel} onClick={close}>Cancel</Button></header>
       {!oid ? <p role="status">Make a first commit or choose a reference with a local commit.</p> : <>
         <div className="kdg-plan-source">
+          {cwd && (kind === "switch" || kind === "detach") && <><span>Working directory</span><bdi>{gitName(cwd)}</bdi></>}
+          {target.upstream && <><span>Tracked remote branch</span><bdi>{gitName(target.upstream)}</bdi></>}
           <span>{kind === "restore" ? "Reflog position" : kind === "create" ? "Start from" : "Target"}</span>
           {reference ? <bdi>{gitName(reference)}</bdi> : kind === "restore" && <bdi>HEAD</bdi>}
           <code className="kd-selectable">{oid}</code>
         </div>
+        {remoteSource && <p>After creating the branch, double-click it under Local branches to check it out.</p>}
         {named && <label>{kind === "rename" ? "New branch name" : "Branch name"}
           <input ref={input} {...noAutoCorrect} value={name} onChange={event => {
             setResult(undefined);
             setReview(false);
-            setName(event.currentTarget.value);
+            setDraft(event.currentTarget.value);
           }} onKeyDown={event => {
-            if (event.key === "Enter" && !event.nativeEvent.isComposing && canReview && !review) setReview(true);
+            if (event.key === "Enter" && !event.nativeEvent.isComposing && canReview && !review) reviewName();
           }} />
         </label>}
         {!review && <Button size="sm" disabled={!canReview}
-          onClick={() => setReview(true)}>Review</Button>}
+          onClick={reviewName}>Review</Button>}
         {review && !result && <p role="status">Checking branch and working tree…</p>}
         {result && !result.ok && <p role="alert">{reasons[result.error]}</p>}
-        {other && <Button size="sm" disabled={busy} onClick={() => visit(other.id)}>Open {other.name}</Button>}
+        {other && tree && <>
+          <bdi className="kd-selectable">{gitName(tree.path)}</bdi>
+          <Button size="sm" disabled={busy || leaving}
+            onClick={() => other.item.standalone ? openWorktree(tree) : visit(other.item.teamId)}>
+            {other.item.standalone ? "Open as workspace…" : "Open " + other.label}
+          </Button>
+        </>}
         {plan && <>
           <div className="kdg-plan-source">
             <span>Current checkout</span>

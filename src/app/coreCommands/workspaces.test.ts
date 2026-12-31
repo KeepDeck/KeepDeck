@@ -81,6 +81,7 @@ describe("workspace commands", () => {
               title: "Claude 1",
               agentType: "claude",
               activity: null,
+              lastReported: null,
               team: { id: "root-ws-1", name: "web", role: "p1" },
             },
           ],
@@ -231,6 +232,36 @@ describe("workspace commands", () => {
         { state: "done", at: 1, interrupted: false },
       ]);
     }
+  });
+
+  it("says what each running agent last reported it runs on, in the conversation it is in", async () => {
+    // A lead picks who gets a job by this: another pane's, another
+    // conversation's or a stopped agent's pair would send it to the wrong one.
+    const session = (id: string) => ({ id, boundAt: "2026-12-31T09:00:00.000Z" });
+    const { registry, reachOf, paneModels } = setup([
+      workspace({
+        panes: [
+          { id: "p1", agentType: "codex", session: session("now") },
+          { id: "p2", agentType: "claude", session: session("own") },
+          { id: "p3", agentType: "claude", session: session("kept") },
+        ],
+      }),
+    ]);
+    const observedAt = "2026-12-31T09:14:00.000Z";
+    paneModels.report("p1", 1, "now", { choice: { id: "sol", effort: "medium" }, observedAt });
+    paneModels.report("p1", 1, "left", { choice: { id: "astra" }, observedAt });
+    paneModels.report("p2", 1, "own", { choice: { id: "opus" }, observedAt });
+    paneModels.report("p3", 1, "kept", { choice: { id: "opus" }, observedAt });
+    reachOf.mockImplementation((paneId) => (paneId === "p3" ? { kind: "suspended" } : { kind: "running" }));
+    const result = await registry.execute("workspace.list", {}, PERSON);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const panes = recordsOf(recordsOf(result.value, "workspaces")[0].panes, "panes");
+    expect(panes.map((pane) => pane.lastReported)).toEqual([
+      { model: "id:sol", effort: "medium", observedAt },
+      { model: "id:opus", effort: null, observedAt },
+      null,
+    ]);
   });
 
   it("reports a pane nothing speaks for as unknown, not as idle", async () => {

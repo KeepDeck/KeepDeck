@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type {
   GitReviewFailure, PaneSnapshot, ReviewAnchor, ReviewAuthor, ReviewPage, ReviewPost, ReviewRecipient, ReviewRound, ReviewSummary,
 } from "@keepdeck/plugin-api";
-import { Button, CloseIcon, Dropdown } from "@keepdeck/ui-kit";
+import { Button, Checkbox, CloseIcon, Dropdown } from "@keepdeck/ui-kit";
 import { Markdown } from "@keepdeck/ui-kit/Markdown";
 import { MarkdownEditor } from "@keepdeck/ui-kit/MarkdownEditor";
 import { currentSummary, reviewDrafts, type ReviewModel } from "./reviewModel";
@@ -261,7 +261,7 @@ export function ReviewPanel({ model, panes, copy, close }: PanelProps) {
           {drafts.map(d => (
             <div className="kdg-draft-row" key={d.message.messageId}>
               <label>
-                <input type="checkbox" checked={state.selected.includes(d.message.messageId)}
+                <Checkbox checked={state.selected.includes(d.message.messageId)}
                   onChange={() => model.toggleDraft(d.message.messageId)} />
                 <span>{d.anchor && <bdi dir="ltr">{gitName(d.anchor.path)} · {lines(d.anchor.lines.start, d.anchor.lines.end)}</bdi>}
                   {d.body}</span>
@@ -271,7 +271,7 @@ export function ReviewPanel({ model, panes, copy, close }: PanelProps) {
           ))}
           {seats.length > 0 && <div className="kdg-review-row">Notify
             {seats.map(({ assignmentUuid }) => <label key={assignmentUuid}>
-              <input type="checkbox" checked={state.recipients.includes(assignmentUuid)}
+              <Checkbox checked={state.recipients.includes(assignmentUuid)}
                 onChange={() => model.toggleRecipient(assignmentUuid)} />
               {name({ kind: "agent", assignmentUuid })}
             </label>)}

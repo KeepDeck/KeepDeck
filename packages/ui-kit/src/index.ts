@@ -39,6 +39,7 @@ export {
   type ButtonSize,
   type ButtonVariant,
 } from "./Button.tsx";
+export { Checkbox, type CheckboxProps } from "./Checkbox.tsx";
 export { Chip, type ChipProps } from "./Chip.tsx";
 export { Dropdown, type DropdownOption } from "./Dropdown.tsx";
 export { Combobox, fuzzyFilter } from "./Combobox.tsx";

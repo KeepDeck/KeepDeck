@@ -9,7 +9,6 @@
  * identically in-process or across the external tier's RPC boundary.
  */
 import { isJsonRecord } from "../json.ts";
-import type { ModelChoice } from "./agents.ts";
 import { CARRIED_RECORD, type TailLane, type TailWatch } from "./sessionTail.ts";
 
 /** One provider rate-limit window, normalized across CLIs. Labels derive
@@ -284,10 +283,6 @@ export interface NormalizedUsage {
    * usable witness this time: the claim is held, never let through. Absent:
    * the claim stands on its own timestamp (polls, tailed events). */
   accountActivity?: ApiActivity | null;
-  /** API 105. What the main conversation runs on now, by the CLI's own ids:
-   * the host keeps it with the conversation and hands it to its next resume
-   * or fork as `lastModel`. Only for a CLI that does not keep it itself. */
-  runsOn?: { sessionId: string; choice: ModelChoice };
 }
 
 /** A pane's cumulative API counters — they move on every API call and on

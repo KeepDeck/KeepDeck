@@ -452,7 +452,8 @@ fn preview_never_runs_the_filter_of_an_unselected_racy_entry() {
         .unwrap();
     let old = index(root);
     assert!(keepdeck_git::status::status(root).is_err());
-    assert!(snapshot::read(&checkout, true).is_err());
+    let refused = Err(snapshot::SnapshotError::ExternalFilter);
+    assert_eq!(snapshot::read(&checkout, true), refused);
     assert!(!marker.exists());
     for action in [Stage, Unstage] {
         let result = prepare(&checkout, action, &name);
@@ -470,8 +471,8 @@ fn preview_never_runs_the_filter_of_an_unselected_racy_entry() {
         b"",
     );
     git(root, &["config", "filter.Case.trace.required", "true"], b"");
-    assert!(snapshot::read_for_index(&checkout).is_err());
-    assert!(snapshot::read(&checkout, false).is_err());
+    assert_eq!(snapshot::read_for_index(&checkout), refused);
+    assert_eq!(snapshot::read(&checkout, false), refused);
     assert!(keepdeck_git::status::status(root).is_err());
     assert!(!marker.exists());
     assert_eq!(index(root), old);

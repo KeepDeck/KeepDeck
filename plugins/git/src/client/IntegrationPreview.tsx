@@ -7,6 +7,8 @@ import { gitName } from "./names";
 import { RewriteEditor, RewriteResult } from "./RewriteEditor";
 import "./integrationPreview.css";
 
+const publicationWarning = "These commits may already have been published. Rebasing rewrites shared history.";
+
 interface Preview {
   target: PlanTarget;
   original?: GitIntegrationPlan;
@@ -159,7 +161,7 @@ export function IntegrationPreview({ preview, busy, close, start, replan, edit, 
         <RewriteEditor original={original} request={target.rewrite} edit={edit} />
         {plan?.rewrite && <>
           {plan.published && !plan.rewrite.resume?.abort &&
-            <strong role="alert">At least one commit is on a remote-tracking branch. Rebasing rewrites shared history.</strong>}
+            <strong role="alert">{publicationWarning}</strong>}
           <RewriteResult plan={plan.rewrite} />
         </>}
       </div>}
@@ -171,8 +173,7 @@ export function IntegrationPreview({ preview, busy, close, start, replan, edit, 
             <Button size="sm" disabled={busy} onClick={() => replan({ ...target, ffOnly: false, kind: "rebase" })}>Review rebase</Button>
           </div>
           : <span role="status">{consequence(plan)}</span>}
-        {plan.published && <strong role="alert">At least one commit is on a remote-tracking branch.
-          Rebasing rewrites shared history.</strong>}
+        {plan.published && <strong role="alert">{publicationWarning}</strong>}
         {plan.commits.length > 0 && <ol aria-label="Commits in plan" tabIndex={0}>
           {plan.commits.map(commit => <li key={commit.oid} title={commit.oid}>
             <code>{commit.oid.slice(0, 10)}</code> <bdi>{commit.subject}</bdi>

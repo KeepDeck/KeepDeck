@@ -1,5 +1,5 @@
 import type { GitFailure, GitOperations, GitRangeChoice, GitSnapshot } from "@keepdeck/plugin-api";
-import { Button } from "@keepdeck/ui-kit";
+import { Button, Checkbox } from "@keepdeck/ui-kit";
 import { FixedList } from "@keepdeck/ui-kit/VirtualList";
 import { useMemo, useState } from "react";
 import { gitName } from "./names";
@@ -34,7 +34,7 @@ export function RangeHeader({ choice, snapshot, change }: {
       <span>Tracked files · staged and unstaged combined</span>
       {!!others.length && <details open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
         <summary>Untracked files ({others.length})</summary>
-        <label><input type="checkbox" checked={choice.untracked}
+        <label><Checkbox checked={choice.untracked}
           onChange={event => change({ ...choice, untracked: event.currentTarget.checked })} /> Include these untracked files</label>
         {expanded && <FixedList className="kdg-untracked" ariaLabel="Untracked files"
           items={{ length: others.length, at: index => others[index] }}

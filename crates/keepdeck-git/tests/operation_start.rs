@@ -82,7 +82,7 @@ fn pull_cannot_fast_forward_past_a_new_signature_requirement() {
             &checkout,
             &version,
             Kind::Merge,
-            &plan.target,
+            false,
             Some(upstream),
             &plan,
         )
@@ -139,7 +139,7 @@ fn new_operation_hooks_block_approved_integrations_without_running() {
             "{event}"
         );
         assert_eq!(
-            start::run(&checkout, &version, kind, &plan.target, Some(TOPIC), &plan),
+            start::run(&checkout, &version, kind, false, Some(TOPIC), &plan),
             Err(Error::Unsupported),
             "{event}"
         );
@@ -161,7 +161,7 @@ fn current_preserves_the_previous_tip_and_fast_forward_requires_the_same_source(
         let (old, first) = preview(&checkout, kind, TOPIC);
         git(root, &["branch", "-f", "topic", "main"]);
         assert_eq!(
-            start::run(&checkout, &old, kind, &first.target, Some(TOPIC), &first),
+            start::run(&checkout, &old, kind, false, Some(TOPIC), &first),
             Err(Error::Changed)
         );
         assert_eq!(git(root, &["rev-parse", "HEAD"]), first.head);
@@ -169,14 +169,14 @@ fn current_preserves_the_previous_tip_and_fast_forward_requires_the_same_source(
         let (fresh, plan) = preview(&checkout, kind, TOPIC);
         assert_eq!(plan.relation, Relation::FastForward);
         assert_eq!(
-            start::run(&checkout, &fresh, kind, &plan.target, Some(TOPIC), &plan),
+            start::run(&checkout, &fresh, kind, false, Some(TOPIC), &plan),
             Ok(Outcome::Completed)
         );
         assert_eq!(git(root, &["rev-parse", "HEAD"]), plan.target);
         let (current, same) = preview(&checkout, kind, TOPIC);
         assert_eq!(same.relation, Relation::Current);
         assert_eq!(
-            start::run(&checkout, &current, kind, &same.target, None, &same),
+            start::run(&checkout, &current, kind, false, None, &same),
             Ok(Outcome::Completed)
         );
         assert_eq!(git(root, &["rev-parse", "ORIG_HEAD"]), first.head);
@@ -192,7 +192,7 @@ fn merge_commits_exactly_the_reviewed_parents_and_refuses_branch_options() {
     commit(root, "two", "main\n");
     let checkout = Checkout::open(root).unwrap();
     let (version, plan) = preview(&checkout, Kind::Merge, TOPIC);
-    let start = || start::run(&checkout, &version, Kind::Merge, &plan.target, None, &plan);
+    let start = || start::run(&checkout, &version, Kind::Merge, false, None, &plan);
     git(root, &["config", "branch.main.mergeOptions", "--squash"]);
     assert_eq!(start(), Err(Error::Unsupported));
     git(root, &["config", "--unset", "branch.main.mergeOptions"]);
@@ -218,14 +218,7 @@ fn stopped_merge_can_be_resolved_and_continued() {
     let checkout = Checkout::open(root).unwrap();
     let (before, plan) = preview(&checkout, Kind::Merge, TOPIC);
     assert_eq!(
-        start::run(
-            &checkout,
-            &before,
-            Kind::Merge,
-            &plan.target,
-            Some(TOPIC),
-            &plan
-        ),
+        start::run(&checkout, &before, Kind::Merge, false, Some(TOPIC), &plan),
         Ok(Outcome::Conflict(
             snapshot::read_for_index(&checkout).unwrap().stop
         ))
@@ -235,14 +228,7 @@ fn stopped_merge_can_be_resolved_and_continued() {
     let _hold = fs::File::open(checkout.layout().private.join("MERGE_HEAD")).unwrap();
     git(root, &["merge", "--abort"]);
     let (fresh, plan) = preview(&checkout, Kind::Merge, TOPIC);
-    let next = start::run(
-        &checkout,
-        &fresh,
-        Kind::Merge,
-        &plan.target,
-        Some(TOPIC),
-        &plan,
-    );
+    let next = start::run(&checkout, &fresh, Kind::Merge, false, Some(TOPIC), &plan);
     let restarted = snapshot::read_for_index(&checkout).unwrap();
     assert_eq!(next, Ok(Outcome::Conflict(restarted.stop)));
     assert_ne!(first.stop, restarted.stop);
@@ -296,7 +282,7 @@ fn linear_replay_keeps_equivalent_patches_and_never_moves_other_refs() {
             &checkout,
             &version,
             Kind::Rebase,
-            &plan.target,
+            false,
             Some(MAIN),
             expected,
         )
@@ -334,14 +320,7 @@ fn skip_then_abort(reschedule: &str) {
     let checkout = Checkout::open(root).unwrap();
     let (before, plan) = preview(&checkout, Kind::Rebase, MAIN);
     assert_eq!(
-        start::run(
-            &checkout,
-            &before,
-            Kind::Rebase,
-            &plan.target,
-            Some(MAIN),
-            &plan
-        ),
+        start::run(&checkout, &before, Kind::Rebase, false, Some(MAIN), &plan),
         Ok(Outcome::Conflict(
             snapshot::read_for_index(&checkout).unwrap().stop
         ))
@@ -388,14 +367,7 @@ fn ignored_collision_blocks_preview_and_an_earlier_approval() {
         Err(Error::Dirty)
     );
     assert_eq!(
-        start::run(
-            &checkout,
-            &version,
-            Kind::Rebase,
-            &plan.target,
-            Some(TOPIC),
-            &plan,
-        ),
+        start::run(&checkout, &version, Kind::Rebase, false, Some(TOPIC), &plan,),
         Err(Error::Dirty)
     );
     assert_eq!(fs::read(root.join("secret")).unwrap(), b"local\n");
@@ -422,7 +394,7 @@ fn hidden_edits_block_both_preview_and_start_even_with_the_same_version() {
                 "{kind:?} {flag}"
             );
             assert_eq!(
-                start::run(&checkout, &before, kind, &plan.target, Some(TOPIC), &plan),
+                start::run(&checkout, &before, kind, false, Some(TOPIC), &plan),
                 Err(Error::Unsupported),
                 "{kind:?} {flag}"
             );

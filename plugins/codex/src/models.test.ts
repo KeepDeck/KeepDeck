@@ -39,9 +39,9 @@ describe("codex's models", () => {
     const levels = LEVELS.map((level) => ({ ...level, label: level.id }));
     expect(await list()).toStrictEqual({
       models: [
-        { id: "gpt-6.3-astra", label: "GPT-6.3-Astra", efforts: levels, defaultEffort: "low" },
+        { id: "gpt-6.3-astra", label: "GPT-6.3-Astra", description: ASTRA.description, efforts: levels, defaultEffort: "low" },
         // A default that is not among its levels is none.
-        { id: "gpt-6.1-terra", label: "GPT-6.1 Terra", efforts: levels },
+        { id: "gpt-6.1-terra", label: "GPT-6.1 Terra", description: ASTRA.description, efforts: levels },
       ],
     });
     expect(request.mock.calls.map(([call]) => call)).toMatchObject([

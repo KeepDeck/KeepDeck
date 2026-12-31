@@ -1,6 +1,6 @@
-import type { GitComparison, GitOperations, GitReviewResult, ReviewDraft, ReviewThread } from "@keepdeck/plugin-api";
+import type { GitComparison, GitOperations, GitReviewResult, ReviewAssignment, ReviewDraft, ReviewThread } from "@keepdeck/plugin-api";
 import { expect, it, vi } from "vitest";
-import { createReview, createReviewAccess, ReviewInputs, type AssignmentChanges } from "./reviewModel";
+import { createReview, createReviewAccess, AssignmentChanges, ReviewInputs } from "./reviewModel";
 
 const file: GitComparison = {
   scope: "scope", version: "version", before: null, edits: [],
@@ -94,6 +94,31 @@ it("clears a private selection that disappears before the catalog fails", async 
   model.body("Start a new review");
   await model.save();
   expect(review.mock.calls[review.mock.calls.length - 1]?.[2]).toMatchObject({ kind: "create", review: undefined });
+});
+
+it("starts a new review when a replayed save is no longer among the listed drafts", async () => {
+  const others = Array.from({ length: 16 }, (_, i) => ({
+    ...draft, message: { reviewUid: "other" + i, messageId: "other" + i },
+  }));
+  const review = vi.fn<GitOperations["review"]>()
+    .mockResolvedValueOnce(reply({ kind: "drafts", before: null, items: others }))
+    .mockResolvedValueOnce(reply({ kind: "reviews", before: null, items: [] }))
+    .mockRejectedValueOnce(new Error("lost receipt"))
+    .mockResolvedValueOnce(reply({ kind: "draft", draft }))
+    .mockResolvedValueOnce(reply({ kind: "drafts", before: 14, items: others }))
+    .mockResolvedValueOnce(reply({ kind: "draft", draft: others[0] }));
+  const model = createReview({ review }, file);
+  await model.refresh();
+  model.pick("after", 0, false);
+  model.body("note");
+  await model.save();
+  await model.save();
+  expect(review.mock.calls[2]).toEqual(review.mock.calls[3]);
+  expect(model.getSnapshot()).toMatchObject({ notice: "saved", current: undefined, selected: [], body: "", drafts: others });
+  model.pick("after", 0, false);
+  model.body("Another note");
+  await model.save();
+  expect(review.mock.calls[5][2]).toMatchObject({ kind: "create", review: undefined, body: "Another note" });
 });
 
 it("retires the old draft cursors immediately after saving, even if the newest page is unavailable", async () => {
@@ -351,21 +376,22 @@ it("retries a failed receipt check with the same publication, including on Refre
 });
 
 it("does not restore a revoked assignment from a late thread page or retain observers", async () => {
-  const changes: AssignmentChanges = new Set();
+  const changes = new AssignmentChanges();
   let resolve!: (value: Awaited<ReturnType<GitOperations["review"]>>) => void;
   const review = vi.fn<GitOperations["review"]>().mockImplementationOnce(() => new Promise(done => { resolve = done; }));
   const model = createReview({ review }, file, new ReviewInputs(), changes);
   const stop = model.subscribe(() => {});
+  changes.confirm("uid", { assignmentUuid: "seat", epoch: "first" });
   const read = model.select(current);
   const revoked = { assignmentUuid: null, epoch: "second" };
-  for (const listener of changes) listener(current, revoked);
-  for (const listener of changes) listener({ ...current, reviewUid: "another" });
+  changes.settle(current, "first", revoked, () => {});
+  changes.settle({ ...current, reviewUid: "another" }, "first", undefined, () => {});
   resolve(reply({ kind: "review", review: summary, assignment: { assignmentUuid: "seat", epoch: "first" },
     items: { kind: "threads", rows: [root] }, next: null }));
   await read;
   expect(model.getSnapshot()).toMatchObject({ assignment: revoked, threads: [root] });
   stop();
-  expect(changes.size).toBe(0);
+  expect(changes.listeners.size).toBe(0);
 });
 
 it.each(["denied", "conflict", "unavailable"] as const)("does not replay a %s public revocation", async error => {
@@ -401,4 +427,80 @@ it.each(["denied", "conflict", "unavailable"] as const)("does not replay a %s pu
   close();
   await model.refresh();
   expect(reviewAccess).toHaveBeenCalledTimes(4);
+});
+
+type AccessAnswer = Awaited<ReturnType<GitOperations["reviewAccess"]>>;
+const seat = (epoch: string) => ({ assignmentUuid: "seat", epoch });
+const vacant = (epoch: string) => ({ assignmentUuid: null, epoch });
+
+/** Both panels show the first grant, and the catalog's revocation is on its way. */
+async function lateRevocation() {
+  const changes = new AssignmentChanges();
+  const page = (assignment: ReviewAssignment) => reply({
+    kind: "review", review: summary, assignment, items: { kind: "threads", rows: [] }, next: null });
+  const review = vi.fn<GitOperations["review"]>()
+    .mockResolvedValueOnce(reply({ kind: "drafts", before: null, items: [] }))
+    .mockResolvedValueOnce(reply({ kind: "reviews", items: [summary], before: null }))
+    .mockResolvedValueOnce(page(seat("first")));
+  let answer!: (value: AccessAnswer) => void;
+  const reviewAccess = vi.fn<GitOperations["reviewAccess"]>()
+    .mockResolvedValueOnce({ ok: true, recipients: [], result: { kind: "reviews", items: [summary], before: null } })
+    .mockResolvedValueOnce({ ok: true, recipients: [], result: {
+      kind: "review", review: summary, assignment: seat("first"), items: { kind: "rounds", rows: [] }, next: null } })
+    .mockImplementationOnce(() => new Promise(done => { answer = done; }));
+  const diff = createReview({ review }, file, new ReviewInputs(), changes);
+  diff.subscribe(() => {});
+  await diff.refresh();
+  await diff.select(current);
+  const access = createReviewAccess({ reviewAccess }, "scope", changes);
+  const close = access.start();
+  await vi.waitFor(() => expect(access.getSnapshot().loading).toBe(false));
+  await access.select("uid");
+  const revoking = access.revoke();
+  return {
+    access, close, diff, page, review, reviewAccess,
+    async deliver(value: AccessAnswer) { answer(value); await revoking; },
+  };
+}
+
+it.each<[string, string, AccessAnswer]>([
+  ["success", "open", { ok: true, recipients: [], result: { kind: "assignment", assignment: vacant("second") } }],
+  ["success", "closed", { ok: true, recipients: [], result: { kind: "assignment", assignment: vacant("second") } }],
+  ["failure", "closed", { ok: false, error: "unavailable" }],
+])("keeps a newer grant when a revocation reports %s late with the catalog %s", async (_, catalog, late) => {
+  const { access, close, diff, page, review, reviewAccess, deliver } = await lateRevocation();
+  review.mockResolvedValueOnce(page(vacant("second")))
+    .mockResolvedValueOnce(reply({ kind: "assignment", assignment: seat("third") }));
+  await diff.select(current);
+  await diff.assign("seat");
+  if (catalog === "closed") close();
+  await deliver(late);
+  expect(diff.getSnapshot().assignment).toEqual(seat("third"));
+  if (catalog === "open") {
+    expect(access.getSnapshot()).toMatchObject({ assignment: seat("third"), revoked: false, loading: false });
+    // A revocation that really follows still reaches both panels.
+    reviewAccess.mockResolvedValueOnce({ ok: true, recipients: [], result: { kind: "assignment", assignment: vacant("fourth") } });
+    await access.revoke();
+    expect(reviewAccess).toHaveBeenLastCalledWith("scope", { kind: "assign", current, expectedEpoch: "third", assignmentUuid: null });
+    expect(access.getSnapshot()).toMatchObject({ assignment: vacant("fourth"), revoked: true });
+    expect(diff.getSnapshot().assignment).toEqual(vacant("fourth"));
+  }
+});
+
+it("does not let a late grant undo the revocation that followed it", async () => {
+  const { access, diff, page, review, reviewAccess, deliver } = await lateRevocation();
+  await deliver({ ok: true, recipients: [], result: { kind: "assignment", assignment: vacant("second") } });
+  expect(diff.getSnapshot().assignment).toEqual(vacant("second"));
+  let answer!: (value: ReturnType<typeof page>) => void;
+  review.mockImplementationOnce(() => new Promise(done => { answer = done; }));
+  const granting = diff.assign("seat");
+  reviewAccess.mockResolvedValueOnce({ ok: true, recipients: [], result: {
+    kind: "review", review: summary, assignment: seat("third"), items: { kind: "rounds", rows: [] }, next: null } })
+    .mockResolvedValueOnce({ ok: true, recipients: [], result: { kind: "assignment", assignment: vacant("fourth") } });
+  await access.select("uid");
+  await access.revoke();
+  answer(reply({ kind: "assignment", assignment: seat("third") }));
+  await granting;
+  expect(diff.getSnapshot().assignment).toEqual(vacant("fourth"));
+  expect(access.getSnapshot().assignment).toEqual(vacant("fourth"));
 });

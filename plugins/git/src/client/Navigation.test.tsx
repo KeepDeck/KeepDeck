@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Navigation } from "./Navigation";
 import { operationOptions } from "./resolutionOptions";
 import { referenceIndex } from "./navigationModel";
+import { readGroupHeights, type GroupHeights } from "./groupHeights";
 import { gitView } from "./view";
 import { NavigationForm } from "./NavigationForm";
 import { IntegrationPreview } from "./IntegrationPreview";
@@ -64,7 +65,7 @@ function key(target: Element, value: string, shiftKey = false) {
 }
 
 function filter(text: string) {
-  const input = present(host.querySelector("input"), "navigation filter");
+  const input = present(host.querySelector<HTMLInputElement>(".kdg-nav-filter input"), "navigation filter");
   const set = present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set, "input setter");
   act(() => {
     set.call(input, text);
@@ -167,13 +168,13 @@ it("animates only manual folds and reverses a fast keyboard and mouse toggle in 
     show(snapshot([ref("refs/heads/removed"), ...refs]));
     show(snapshot(refs));
     expect(box()).toBeNull();
-    const list = present(host.querySelector(".kdg-nav-list"), "navigation list");
+    const list = present(host.querySelector('[data-nav-area="remoteBranches"] .kdg-nav-list'), "remote list");
     act(() => {
       list.scrollTop = 52;
       list.dispatchEvent(new Event("scroll"));
     });
     const group = present([...host.querySelectorAll<HTMLButtonElement>(".kdg-nav-group")]
-      .find(button => button.textContent?.includes("Branches")), "branches");
+      .find(button => button.textContent?.includes("Local branches")), "branches");
     group.focus();
     key(group, "ArrowLeft");
     const start = height();
@@ -195,6 +196,80 @@ it("animates only manual folds and reverses a fast keyboard and mouse toggle in 
   }
 });
 
+it("resizes two visible lists across a folded heading without committing intermediate or cancelled sizes", () => {
+  const refs = Array.from({ length: 1000 }, (_, i) => ref("refs/heads/feature-" + i));
+  const trees = Array.from({ length: 10 }, (_, i) => ({ ...linked, id: "tree-" + i, path: "/copy/" + i }));
+  const { groups } = referenceIndex(snapshot([...refs, ref("refs/remotes/origin/one"), ref("refs/tags/release")]));
+  const save = vi.fn<(heights: GroupHeights) => void>();
+  const render = (heights: GroupHeights) => act(() => root.render(
+    <Navigation workspace={workspace} referenceGroups={groups} initialFolded={new Set(["remoteBranches"])}
+      worktrees={{ list: { ok: true, value: trees }, visible: vi.fn(), open: vi.fn() }}
+      onTarget={vi.fn()} onReference={vi.fn()} onMenu={vi.fn()} onFold={vi.fn()}
+      groupHeights={heights} onGroupHeights={save} />,
+  ));
+  render({});
+  const divider = present(host.querySelector<HTMLElement>('[role="separator"][aria-label="Resize Local branches and Tags"]'), "divider");
+  const area = (group: string) => present(host.querySelector<HTMLElement>('[data-nav-area="' + group + '"]'), group);
+  const branches = area("branches");
+  const tags = area("tags");
+  const other = area("directories");
+  const initial = branches.style.flexGrow;
+  const fixed = other.style.flexGrow;
+  expect(host.querySelectorAll(".kdg-nav-item").length).toBeLessThan(100);
+  expect(Number.parseFloat(area("remoteBranches").style.flexBasis)).toBe(0);
+  // happy-dom has no pointer capture or flex layout.
+  for (const pane of [branches, tags]) {
+    vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 156));
+  }
+  const capture = vi.fn();
+  const release = vi.fn();
+  Object.assign(divider, { setPointerCapture: capture, hasPointerCapture: () => true, releasePointerCapture: release });
+  function pointer(type: string, clientY: number) {
+    act(() => { divider.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 7, button: 0, clientY })); });
+  }
+  pointer("pointerdown", 120);
+  pointer("pointermove", 68);
+  expect(capture).toHaveBeenCalledWith(7);
+  expect(Number(branches.style.flexGrow)).toBeLessThan(Number(initial));
+  expect(other.style.flexGrow).toBe(fixed);
+  expect(branches.hasAttribute("inert")).toBe(true);
+  key(divider, "Escape");
+  expect(branches.style.flexGrow).toBe(initial);
+  expect(release).toHaveBeenCalledExactlyOnceWith(7);
+  pointer("pointerdown", 120);
+  pointer("pointermove", 68);
+  pointer("lostpointercapture", 68);
+  expect(branches.style.flexGrow).toBe(initial);
+  expect(release).toHaveBeenCalledOnce();
+  pointer("pointerdown", 120);
+  pointer("pointercancel", 68);
+  pointer("pointerup", 68);
+  expect(release).toHaveBeenCalledTimes(2);
+  pointer("pointerdown", 120);
+  pointer("pointermove", 68);
+  render({});
+  pointer("pointerup", 68);
+  expect(release).toHaveBeenCalledTimes(3);
+  expect(branches.style.flexGrow).toBe(initial);
+  pointer("pointerdown", 120);
+  pointer("pointermove", 94);
+  pointer("pointermove", 68);
+  expect(save).not.toHaveBeenCalled();
+  pointer("pointerup", 68);
+  expect(save).toHaveBeenCalledOnce();
+  const stored = readGroupHeights({ ...save.mock.calls[0][0], directories: -1, remotes: Infinity, unknown: 1 });
+  expect(stored).toEqual(save.mock.calls[0][0]);
+  render(stored);
+  expect(Number(branches.style.flexGrow)).toBeLessThan(Number(initial));
+  key(divider, "ArrowDown");
+  expect(save.mock.calls[1][0].branches).toBeGreaterThan(present(stored.branches, "saved weight"));
+  act(() => { divider.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+  expect(save).toHaveBeenLastCalledWith({});
+  filter("feature-99");
+  expect(host.querySelector('[role="separator"]')).toBeNull();
+  expect(save).toHaveBeenCalledTimes(3);
+});
+
 it("collapses without motion when reduced motion is requested", () => {
   const media = window.matchMedia("(prefers-reduced-motion: reduce)");
   Object.defineProperty(media, "matches", { value: true });
@@ -214,7 +289,7 @@ it("moves focus beyond the rendered window and finds refs inside a folded group"
   const refs = Array.from({ length: 2000 }, (_, i) => ref("refs/heads/feature-" + i));
   const { onReference } = show(snapshot(refs));
   // happy-dom does not dispatch scroll after the list moves scrollTop.
-  const list = present(host.querySelector(".kdg-nav-list"), "navigation list");
+  const list = present(host.querySelector('[data-nav-area="branches"] .kdg-nav-list'), "branch list");
   expect(host.querySelectorAll(".kdg-nav-item").length).toBeLessThan(100);
   key(item("Project"), "End");
   act(() => { list.dispatchEvent(new Event("scroll")); });
@@ -247,7 +322,7 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
   }));
   const startPlan = vi.fn<GitOperations["startPlan"]>().mockResolvedValue({ ok: true, value: "completed" });
   const discover = vi.fn<GitOperations["discover"]>().mockResolvedValue({
-    ok: true, value: { scope: state.scope, head: state.head, linked: false, extent: "checkout", pendingPushes },
+    ok: true, value: { scope: state.scope, checkoutId: "checkout", head: state.head, linked: false, extent: "checkout", pendingPushes },
   });
   if (setup) discover.mockResolvedValueOnce({ ok: false, error: "notCheckout", setup });
   const remotes = vi.fn<GitOperations["remotes"]>().mockResolvedValue({ ok: true, value: configured });
@@ -293,6 +368,10 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
   const reflog = vi.fn<GitOperations["reflog"]>();
   let changed!: () => void;
   const git: GitOperations = {
+    branchSummary: vi.fn<GitOperations["branchSummary"]>().mockResolvedValue({ ok: false, error: "unavailable" }),
+    syncOptions: vi.fn<GitOperations["syncOptions"]>().mockResolvedValue({ ok: false, error: "unavailable" }),
+    startSync: vi.fn<GitOperations["startSync"]>().mockResolvedValue({ ok: false, error: "stale" }),
+    cancelSync: vi.fn<GitOperations["cancelSync"]>().mockResolvedValue(undefined),
     tag: vi.fn(), planTag: vi.fn(), submodules: vi.fn(), planSubmodule: vi.fn(), stashes: vi.fn(), planStash: vi.fn(), discardPoints: vi.fn(), planDiscard: vi.fn(), exportRecovery: vi.fn(), resetPoints: vi.fn(), planReset: vi.fn(), reflog, worktrees, openWorktree, pickWorktreeParent, planWorktree,
     remotes, planRemote, planContact, inspectContact, cancelContact, acknowledgePush: vi.fn(),
     planBranch, startPlan, discover, snapshot: vi.fn<GitOperations["snapshot"]>().mockResolvedValue({ ok: true, value: state }),
@@ -401,25 +480,121 @@ it("saves the old side of a reset on a new branch and disables missing objects",
   expect(startPlan).toHaveBeenCalledTimes(1);
 });
 
-it("protects the current branch and opens only a matching assigned worktree on refusal", async () => {
-  const { menu, discover, planBranch, startPlan } = await client([
+async function doubleClick(name: string) {
+  await act(async () => { item(name).dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+}
+
+it("reviews a local checkout from the list or keyboard menu and leaves Enter for history", async () => {
+  const feature = ref("refs/heads/feature");
+  const { git, planBranch, confirm, startPlan } = await client([feature]);
+  act(() => item("feature").click());
+  expect(planBranch).not.toHaveBeenCalled();
+  await doubleClick("feature");
+  expect(planBranch).toHaveBeenCalledExactlyOnceWith("scope", "status", { kind: "switch" }, feature.commit, feature.name);
+  const form = present(host.querySelector(".kdg-branch-form"), "checkout");
+  expect(form.textContent).toContain("/root");
+  key(form, "Escape");
+  expect(confirm()).toBeNull();
+  key(item("feature"), "F10", true);
+  const first = present(document.querySelector<HTMLButtonElement>('[role="menuitem"]'), "checkout action");
+  await act(async () => first.click());
+  expect(planBranch.mock.calls[1]).toEqual(planBranch.mock.calls[0]);
+  key(present(confirm(), "checkout"), "Escape");
+  vi.mocked(git.search).mockResolvedValue({ ok: false, error: "unavailable" });
+  await act(async () => key(item("feature"), "Enter"));
+  expect(git.search).toHaveBeenCalledWith("scope", "v", { kind: "tip", oid: feature.commit }, undefined);
+  expect(startPlan).not.toHaveBeenCalled();
+});
+
+it("uses the unique tracking branch's own name and commit even when local and remote tips differ", async () => {
+  const upstream = "refs/remotes/origin/fix";
+  const local = { ...ref("refs/heads/mine"), upstream, oid: "b".repeat(40), commit: "b".repeat(40) };
+  const { menu, planBranch, confirm, startPlan } = await client([local, ref(upstream)], [origin]);
+  const groups = [...host.querySelectorAll<HTMLButtonElement>(".kdg-nav-group")];
+  const settings = present(groups.find(b => b.textContent?.includes("Remotes")), "settings");
+  act(() => settings.click());
+  expect(settings.getAttribute("aria-expanded")).toBe("false");
+  expect([...host.querySelectorAll('.kdg-nav-item[aria-label="origin"]')].some(row => !row.closest("[inert]"))).toBe(false);
+  expect(item("origin/fix").closest("[inert]")).toBeNull();
+  await doubleClick("origin/fix");
+  const form = present(host.querySelector(".kdg-branch-form"), "checkout");
+  expect(form.textContent).toContain(upstream);
+  expect(form.textContent).toContain(local.name);
+  expect(planBranch).toHaveBeenCalledExactlyOnceWith("scope", "status", { kind: "switch" }, local.commit, local.name);
+  key(form, "Escape");
+  const checkout = menu("origin/fix")("Check out local branch “mine”");
+  await act(async () => checkout.click());
+  expect(planBranch.mock.calls[1]).toEqual(planBranch.mock.calls[0]);
+  expect(startPlan).not.toHaveBeenCalled();
+  await act(async () => present(confirm(), "checkout").click());
+  expect(startPlan).toHaveBeenCalledOnce();
+});
+
+it.each([0, 2])("offers creation from a remote with %i tracking branches and detaches only on request", async count => {
+  const upstream = "refs/remotes/team/fork/fix/ui";
+  const remote = ref(upstream);
+  const locals = Array.from({ length: count }, (_, i) => ({ ...ref("refs/heads/local-" + i), upstream }));
+  const { menu, planBranch, startPlan } = await client([...locals, remote], [{ ...origin, name: "team/fork" }]);
+  if (!count) act(() => present(host.querySelector<HTMLButtonElement>('[data-nav-heading="remotes"]'), "Remotes").click());
+  await doubleClick("team/fork/fix/ui");
+  const input = present(host.querySelector<HTMLInputElement>(".kdg-branch-form input"), "local name");
+  expect(input.value).toBe("fix/ui");
+  expect(planBranch).not.toHaveBeenCalled();
+  await act(async () => key(input, "Enter"));
+  expect(planBranch).toHaveBeenCalledExactlyOnceWith("scope", "status", { kind: "create", name: "fix/ui" }, remote.commit, upstream);
+  key(input, "Escape");
+  const detach = menu("team/fork/fix/ui")("Check out detached");
+  await act(async () => detach.click());
+  expect(planBranch).toHaveBeenLastCalledWith("scope", "status", { kind: "detach" }, remote.commit, upstream);
+  expect(startPlan).not.toHaveBeenCalled();
+});
+
+it.each(["folder", "merge", "symbolic", "current"] as const)("keeps %s entries on the history path", async mode => {
+  const branch = mode === "symbolic" ? { ...ref("refs/remotes/origin/HEAD"), symbolic: "refs/remotes/origin/main" }
+    : ref("refs/heads/" + (mode === "current" ? "topic" : "feature"));
+  const name = mode === "symbolic" ? "origin/HEAD" : mode === "current" ? "topic" : "feature";
+  const { open, git, discover, menu, planBranch } = await client([branch]);
+  if (mode === "folder" || mode === "merge") {
+    const state = snapshot([branch]);
+    if (mode === "merge") present(state.repository, "repository").operation = { kind: "merge", heads: [branch.oid] };
+    discover.mockResolvedValueOnce({ ok: true, value: { scope: state.scope, head: state.head,
+      linked: true, extent: mode === "folder" ? "folder" : "checkout" } });
+    vi.mocked(git.snapshot).mockResolvedValueOnce({ ok: true, value: state });
+    await doubleClick("First");
+    await open();
+  }
+  vi.mocked(git.search).mockResolvedValue({ ok: false, error: "unavailable" });
+  await doubleClick(name);
+  expect(git.search).toHaveBeenCalledWith("scope", "v", { kind: "tip", oid: branch.commit }, undefined);
+  await open();
+  const showCommit = menu(name)("Show target commit");
+  expect([...document.querySelectorAll('[role="menuitem"]:not([aria-disabled="true"])')]
+    .some(button => button.textContent?.startsWith("Check out"))).toBe(false);
+  await act(async () => showCommit.click());
+  expect(planBranch).not.toHaveBeenCalled();
+});
+
+it("protects the current branch and routes occupied branches to their working directories", async () => {
+  const { menu, discover, planBranch, startPlan, openWorktree } = await client([
     ref("refs/heads/topic"), ref("refs/heads/other"), ref("refs/heads/feature"),
   ], [], [
-    { ...linked, id: "unassigned", path: "/unassigned", branch: "other" },
-    { ...linked, path: "/team", branch: "feature" },
+    { ...linked, id: "unassigned", path: "/unassigned", branch: "other", head: "c".repeat(40) },
+    { ...linked, path: "/team", branch: "feature", head: "c".repeat(40) },
   ]);
   const active = menu("topic");
   expect(active("Delete branch").getAttribute("aria-disabled")).toBe("true");
-  expect(active("Switch branch").getAttribute("aria-disabled")).toBe("true");
+  expect(active("Check out branch").getAttribute("aria-disabled")).toBe("true");
   key(active("Delete branch"), "Escape");
   planBranch.mockResolvedValueOnce({ ok: false, error: "branchOccupied", occupied: "unassigned" })
     .mockResolvedValueOnce({ ok: false, error: "branchOccupied", occupied: "linked" });
-  const other = menu("other")("Switch branch");
-  await act(async () => other.click());
+  await doubleClick("other");
   expect(host.textContent).toContain("another working directory");
-  expect(host.querySelector(".kdg-branch-form")?.textContent).not.toContain("Open First");
-  key(present(host.querySelector(".kdg-branch-form"), "switch"), "Escape");
-  const feature = menu("feature")("Switch branch");
+  expect(host.querySelector(".kdg-branch-form")?.textContent).toContain("/unassigned");
+  const separate = present([...host.querySelectorAll("button")].find(b => b.textContent === "Open as workspace…"), "separate");
+  await act(async () => separate.click());
+  expect(openWorktree).not.toHaveBeenCalled();
+  key(present(host.querySelector('[data-git-open="unassigned"]'), "open workspace"), "Escape");
+  const feature = menu("feature")("Check out branch");
   await act(async () => feature.click());
   const visit = present([...host.querySelectorAll("button")].find(button => button.textContent === "Open First"), "worktree");
   await act(async () => visit.click());
@@ -427,9 +602,33 @@ it("protects the current branch and opens only a matching assigned worktree on r
   expect(discover.mock.calls[1][1]).toBe("one");
 });
 
-it.each(["no ID", "duplicate ID", "bare", "prunable", "shared directory"])(
-  "withholds a Switch shortcut despite an exact branch name with %s", async mode => {
-    const row = { ...linked, path: "/team", branch: "feature", bare: mode === "bare", prunable: mode === "prunable" };
+it("discards a late worktree lookup after refresh and opens the current owner's workspace root", async () => {
+  const owner = { ...linked, head: "c".repeat(40), branch: "feature", path: "/root", main: true };
+  const { worktrees, planBranch, discover, open, changed } = await client([ref("refs/heads/feature")], [], [owner]);
+  await doubleClick("First");
+  await open();
+  let finish!: (value: GitResult<GitWorktree[]>) => void;
+  worktrees.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  planBranch.mockResolvedValue({ ok: false, error: "branchOccupied", occupied: owner.id });
+  await doubleClick("feature");
+  const form = present(host.querySelector(".kdg-branch-form"), "occupied");
+  expect(form.textContent).not.toContain("Open ");
+  await act(async () => changed());
+  // Navigation and the shortcut share one host slot. A second request here
+  // would be rejected as busy until the previous read has returned.
+  expect(form.textContent).not.toContain("Open Project");
+  await act(async () => finish({ ok: true, value: [{ ...owner, path: "/retired" }] }));
+  expect(form.textContent).toContain("Open Project");
+  expect(form.textContent).not.toContain("/retired");
+  const visit = present([...form.querySelectorAll("button")].find(b => b.textContent === "Open Project"), "root");
+  await act(async () => visit.click());
+  expect(discover.mock.calls[2][1]).toBeUndefined();
+});
+
+it.each(["no ID", "duplicate ID", "bare", "prunable", "shared directory", "moved tip", "changed branch"])(
+  "withholds a checkout shortcut with %s", async mode => {
+    const row = { ...linked, path: "/team", branch: mode === "changed branch" ? "other" : "feature",
+      head: mode === "moved tip" ? linked.head : "c".repeat(40), bare: mode === "bare", prunable: mode === "prunable" };
     const { menu, panel, view, planBranch, worktrees, startPlan } = await client([ref("refs/heads/feature")],
       [], mode === "duplicate ID" ? [row, { ...row, path: "/another", prunable: true }] : [row]);
     if (mode === "shared directory") {
@@ -440,7 +639,7 @@ it.each(["no ID", "duplicate ID", "bare", "prunable", "shared directory"])(
     const calls = worktrees.mock.calls.length;
     planBranch.mockResolvedValueOnce(mode === "no ID" ? { ok: false, error: "branchOccupied" }
       : { ok: false, error: "branchOccupied", occupied: "linked" });
-    const change = menu("feature")("Switch branch");
+    const change = menu("feature")("Check out branch");
     await act(async () => change.click());
     const form = present(host.querySelector(".kdg-branch-form"), "switch");
     expect(form.textContent).toContain("another working directory");
@@ -472,13 +671,15 @@ it("offers the new branch checkout on create and no ambiguous shortcut on rename
 });
 
 it("uses the native worktree ID for Rename and never guesses when two checkouts conflict", async () => {
-  const { menu, panel, view, planBranch, review, worktrees, startPlan } = await client([ref("refs/heads/feature")],
-    [], [{ ...linked, path: "/third", branch: "new/sub" }]);
+  const owner = { ...linked, path: "/third", branch: "new/sub" };
+  const { menu, panel, view, planBranch, review, worktrees, startPlan, changed } = await client(
+    [ref("refs/heads/feature")], [], [owner]);
   await act(async () => view.update({ ...panel, workspace: { ...panel.workspace, teams: [
     ...panel.workspace.teams, { id: "three", name: "Third", cwd: "/third", branch: "new/sub" },
   ] } }));
   planBranch.mockResolvedValueOnce({ ok: false, error: "branchOccupied", occupied: null })
     .mockResolvedValueOnce({ ok: false, error: "branchOccupied", occupied: "linked" })
+    .mockResolvedValueOnce({ ok: false, error: "branchOccupied", occupied: "replacement" })
     .mockResolvedValueOnce({ ok: false, error: "branchOccupied", occupied: "retired" });
   const rename = menu("feature")("Rename branch");
   await act(async () => rename.click());
@@ -490,6 +691,9 @@ it("uses the native worktree ID for Rename and never guesses when two checkouts 
   await review("NEW");
   expect(form().textContent).toContain("Open Third");
   expect(form().textContent).not.toContain("Open First");
+  worktrees.mockResolvedValue({ ok: true, value: [{ ...owner, id: "replacement" }] });
+  await act(async () => changed());
+  expect(form().textContent).toContain("Open Third");
   await review("New");
   expect(form().textContent).not.toContain("Open ");
   expect(startPlan).not.toHaveBeenCalled();
@@ -506,7 +710,7 @@ it("keeps conflicting names and dirty switches out of the write path", async () 
   expect(confirm()).toBeNull();
   key(present(host.querySelector(".kdg-branch-form input"), "rename"), "Escape");
   planBranch.mockResolvedValueOnce({ ok: false, error: "operationDirty" });
-  const change = menu("feature")("Switch branch");
+  const change = menu("feature")("Check out branch");
   await act(async () => change.click());
   expect(host.textContent).toContain("Local edits");
   expect(confirm()).toBeNull();
@@ -754,6 +958,39 @@ it("withdraws stash approval on a conflicting pop and shows a retained staged ve
   expect(host.textContent).toContain("Stash applied and kept");
 });
 
+it("orders all tag aliases before virtualization and keeps the filter and heading when picking an order", async () => {
+  const tags = Array.from({ length: 118 }, (_, i) => ({ ...ref("refs/tags/v" + i), tagDate: i + 1 }));
+  const { git } = await client([...tags, ref("refs/tags/release/a"), { ...ref("refs/tags/release/z"), tagDate: 0 },
+    { ...ref("refs/tags/release/c"), tagDate: 120 }, { ...ref("refs/tags/release/b"), tagDate: 120 }]);
+  const heading = present(host.querySelector('[data-nav-heading="tags"]'), "Tags");
+  const trigger = present(host.querySelector<HTMLButtonElement>('.kdg-tag-order button'), "Sort tags");
+  const shown = () => [...host.querySelectorAll('[data-nav-area="tags"] .kdg-nav-item')].map(row => row.getAttribute("aria-label"));
+  const options = () => [...document.querySelectorAll<HTMLButtonElement>('[role="listbox"][aria-label="Sort tags"] [role="option"]')];
+  expect(heading.textContent).toContain("122");
+  expect(shown().length).toBeLessThan(122);
+  expect(shown().slice(0, 3)).toEqual(["release/b", "release/c", "v117"]);
+  await act(async () => { filter("release/"); });
+  expect(shown()).toEqual(["release/b", "release/c", "release/z", "release/a"]);
+  await act(async () => trigger.click());
+  expect(options().map(button => button.textContent)).toEqual(["Newest first", "Oldest first", "Name A–Z", "Name Z–A"]);
+  expect(options()[0].getAttribute("aria-selected")).toBe("true");
+  key(options()[0], "ArrowDown");
+  expect(document.activeElement).toBe(options()[1]);
+  await act(async () => options()[1].click());
+  expect(document.activeElement).toBe(trigger);
+  expect(shown()).toEqual(["release/z", "release/b", "release/c", "release/a"]);
+  for (const index of [2, 3]) {
+    await act(async () => trigger.click());
+    expect(options()[index - 1].getAttribute("aria-selected")).toBe("true");
+    await act(async () => options()[index].click());
+    const names = ["release/a", "release/b", "release/c", "release/z"];
+    expect(shown()).toEqual(index === 2 ? names : names.reverse());
+  }
+  expect(heading.getAttribute("aria-expanded")).toBe("true");
+  expect(host.querySelector<HTMLInputElement>(".kdg-nav-filter input")?.value).toBe("release/");
+  expect(git.search).not.toHaveBeenCalled();
+});
+
 it("opens the first tag from its section and binds annotated content to confirmation", async () => {
   let resize!: (width: number) => void;
   const Original = globalThis.ResizeObserver;
@@ -948,6 +1185,207 @@ function fetchButton(label: string) {
   return present([...host.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === label), label);
 }
 
+function syncButton(label: string) {
+  return present([...host.querySelectorAll<HTMLButtonElement>(".kdg-sync button")]
+    .find(button => button.getAttribute("aria-label") === label), label);
+}
+
+async function openReview(kind: "Fetch" | "Pull" | "Push") {
+  await act(async () => syncButton(kind + " options").click());
+  await act(async () => fetchButton(kind === "Push" ? "Review outgoing commits" : "Review " + kind.toLowerCase()).click());
+}
+
+async function quickPull() {
+  const actions = await client();
+  const option = { remote: "origin", address: "https://example.test/a", access: "anonymous", reference: "refs/heads/topic",
+    primary: true, reason: null } as const;
+  vi.mocked(actions.git.syncOptions).mockImplementation(async (scope, version, settings) => ({
+    ok: true, value: { scope, version, fetch: [], push: [], fetchAll: null, pull: [{ ...option, intentId: settings.pull }] },
+  }));
+  await act(async () => present(host.querySelector<HTMLButtonElement>('[title="Refresh Git"]'), "refresh").click());
+  return actions;
+}
+
+it("explains a diverged fast-forward pull without changing strategy or retrying", async () => {
+  const { git, planContact, startPlan } = await quickPull();
+  vi.mocked(git.startSync).mockResolvedValueOnce({ ok: true, value: {
+    outcome: "partial", updated: 1, fetched: ["origin"], failure: "pullDiverged",
+  } });
+  await act(async () => syncButton("Pull").click());
+  const status = host.querySelector(".kdg-activity-bar [role=status]")?.textContent;
+  expect(status).toContain("Fetched origin");
+  expect(status).toContain("Branches have diverged");
+  expect(status).toContain("Choose Merge or Rebase under the Pull arrow, then click Pull.");
+  expect(status).toContain("Review pull is optional.");
+  expect(host.querySelector(".kdg-sync-panel")).toBeNull();
+  await act(async () => syncButton("Pull options").click());
+  expect(fetchButton("Fast-forward only").getAttribute("aria-checked")).toBe("true");
+  await act(async () => fetchButton("Merge").click());
+  expect(syncButton("Pull").dataset.gitSync).toBe("merge");
+  expect(fetchButton("Review pull").disabled).toBe(false);
+  expect(git.startSync).toHaveBeenCalledExactlyOnceWith("scope", "status", "ffOnly", expect.any(MouseEvent));
+  expect(planContact).not.toHaveBeenCalled();
+  expect(startPlan).not.toHaveBeenCalled();
+  expect(git.planIntegration).not.toHaveBeenCalled();
+  await act(async () => syncButton("Pull").click());
+  expect(git.startSync).toHaveBeenLastCalledWith("scope", "status", "merge", expect.any(MouseEvent));
+  expect(git.startSync).toHaveBeenCalledTimes(2);
+  expect(planContact).not.toHaveBeenCalled();
+});
+
+it("keeps the arrows available while checking local settings and opens options for an absent target", async () => {
+  const { git } = await client();
+  let finish!: (value: Awaited<ReturnType<GitOperations["syncOptions"]>>) => void;
+  vi.mocked(git.syncOptions).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await act(async () => present(host.querySelector<HTMLButtonElement>('[title="Refresh Git"]'), "refresh").click());
+  for (const kind of ["Fetch", "Pull", "Push"]) {
+    const main = syncButton(kind);
+    expect(main.disabled).toBe(true);
+    expect(main.title).toBe("Checking local settings…");
+    act(() => main.click());
+    expect(host.querySelector(".kdg-sync-panel")).toBeNull();
+    const arrow = syncButton(kind + " options");
+    expect(arrow.disabled).toBe(false);
+    act(() => arrow.click());
+    expect(host.querySelector(".kdg-sync-panel [role=status]")?.textContent).toBe(main.title);
+    act(() => arrow.click());
+  }
+  await act(async () => finish({ ok: true, value: {
+    scope: "scope", version: "status", fetch: [], pull: [], push: [], fetchAll: null,
+  } }));
+  expect(syncButton("Pull").disabled).toBe(false);
+  act(() => syncButton("Pull").click());
+  expect(fetchButton("Set upstream").disabled).toBe(false);
+  expect(git.startSync).not.toHaveBeenCalled();
+});
+
+it("suggests Fetch after a successful quick Push without fetching automatically", async () => {
+  const { git, planContact, inspectContact } = await client();
+  const option = { remote: "origin", address: "https://example.test/a", access: "systemCredentials",
+    reference: "refs/heads/topic", primary: true, reason: null, intentId: "send" } as const;
+  vi.mocked(git.syncOptions).mockResolvedValue({ ok: true, value: {
+    scope: "scope", version: "status", fetch: [{ ...option, intentId: "read", remote: "backup",
+      address: "https://example.test/backup", reference: null }], pull: [], push: [option], fetchAll: null,
+  } });
+  vi.mocked(git.startSync).mockResolvedValueOnce({ ok: true, value: {
+    outcome: "completed", updated: 0, fetched: [], failure: null,
+  } });
+  await act(async () => present(host.querySelector<HTMLButtonElement>('[title="Refresh Git"]'), "refresh").click());
+  await act(async () => syncButton("Push").click());
+  const status = host.querySelector(".kdg-activity-bar [role=status]")?.textContent;
+  expect(status).toContain("Accepted by the server. Fetch from the upstream remote to refresh the outgoing count.");
+  expect(git.startSync).toHaveBeenCalledExactlyOnceWith("scope", "status", "send", expect.any(MouseEvent));
+  expect(planContact).not.toHaveBeenCalled();
+  expect(inspectContact).not.toHaveBeenCalled();
+  expect(host.querySelector(".kdg-sync-panel")).toBeNull();
+});
+
+it("keeps the main Push destination visible when remembering access for another remote", async () => {
+  const { git } = await client();
+  const option = { remote: "origin", address: "https://example.test/a", access: "anonymous",
+    reference: "refs/heads/topic", primary: true, reason: null, intentId: "send" } as const;
+  const fork = { ...option, remote: "fork", address: "https://example.test/b", primary: false, reason: "publish" } as const;
+  vi.mocked(git.syncOptions).mockResolvedValue({ ok: true, value: {
+    scope: "scope", version: "status", fetch: [], pull: [], fetchAll: null, push: [
+      option, { ...fork, intentId: "fork" }, { ...fork, intentId: "fork-auth", access: "systemCredentials" },
+    ],
+  } });
+  await act(async () => present(host.querySelector<HTMLButtonElement>('[title="Refresh Git"]'), "refresh").click());
+  act(() => syncButton("Push options").click());
+  const menu = present(host.querySelector(".kdg-sync-panel"), "push options");
+  expect(menu.textContent).not.toContain("Remember access");
+  act(() => syncButton("Connection").click());
+  expect(menu.textContent).toContain("The main Push button sends to origin/topic.");
+  expect(menu.textContent?.split("Remember access saves only the access method. The Push destination stays the same.")).toHaveLength(2);
+  await act(async () => syncButton("Remember fork · refs/heads/topic · System credentials · " + fork.address).click());
+  expect(git.syncOptions).toHaveBeenLastCalledWith("scope", "status", {
+    remote: null, pull: "ffOnly",
+    access: [{ remote: "fork", address: fork.address, access: "systemCredentials", direction: "push" }],
+  });
+  expect(menu.textContent).toContain("The main Push button sends to origin/topic.");
+  expect(syncButton("Push").dataset.gitSync).toBe("send");
+  expect(git.startSync).not.toHaveBeenCalled();
+});
+
+it("keeps the Pull choice local until the next primary click and restores focus on Escape", async () => {
+  const { git, planContact, inspectContact } = await quickPull();
+  const arrow = syncButton("Pull options");
+  await act(async () => arrow.click());
+  const menu = present(host.querySelector('.kdg-sync-panel[role="dialog"]'), "pull menu");
+  expect(menu.textContent).toContain("origin/topic");
+  expect(menu.textContent).not.toContain("https://example.test/a");
+  act(() => syncButton("Connection").click());
+  expect(menu.textContent).toContain("https://example.test/a");
+  expect(host.querySelector(".kdg-form-sheet")).toBeNull();
+  await act(async () => fetchButton("Rebase").click());
+  expect(syncButton("Pull").textContent).toContain("Rebase");
+  expect(git.startSync).not.toHaveBeenCalled();
+  expect(planContact).not.toHaveBeenCalled();
+  expect(inspectContact).not.toHaveBeenCalled();
+  key(menu, "Escape");
+  expect(document.activeElement).toBe(arrow);
+  expect(menu.isConnected).toBe(false);
+  const main = syncButton("Pull");
+  expect(main.dataset.gitSyncAccess).toBe("anonymous");
+  expect(main.dataset.gitSyncKind).toBe("pull");
+  expect(main.dataset.gitSync).toBe("rebase");
+  const click = new MouseEvent("click", { bubbles: true });
+  await act(async () => { main.dispatchEvent(click); main.click(); });
+  expect(git.startSync).toHaveBeenCalledExactlyOnceWith("scope", "status", "rebase", click);
+});
+
+it("shows each fetch address once before remembering access and submits only the complete all-remotes grant", async () => {
+  const { git } = await client();
+  const source = { remote: "origin", address: "https://example.test/a", access: "anonymous", reference: null,
+    reason: "chooseRemote", primary: false, intentId: "read" } as const;
+  const backup = { ...source, remote: "backup", address: "https://example.test/b", intentId: "backup" };
+  vi.mocked(git.syncOptions).mockImplementation(async (scope, version, settings) => {
+    const saved = settings.access[0]?.access === "systemCredentials";
+    return { ok: true, value: { scope, version, pull: [], push: [], fetchAll: saved ? "all" : null, fetch: [
+      { ...source, reason: saved ? "chooseAccess" : "chooseRemote" },
+      { ...source, access: "systemCredentials", intentId: "credentials", primary: saved, reason: saved ? null : "chooseAccess" },
+      backup,
+    ] } };
+  });
+  await act(async () => present(host.querySelector<HTMLButtonElement>('[title="Refresh Git"]'), "refresh").click());
+  act(() => syncButton("Fetch").click());
+  const menu = present(host.querySelector(".kdg-sync-panel"), "fetch");
+  expect(menu.textContent?.split(source.address)).toHaveLength(2);
+  expect(menu.textContent).toContain(backup.address);
+  await act(async () => syncButton("Remember origin · System credentials · " + source.address).click());
+  expect(git.startSync).not.toHaveBeenCalled();
+  expect(syncButton("Fetch").dataset.gitSync).toBe("credentials");
+  const all = fetchButton("Fetch all remotes");
+  expect(all.dataset.gitSyncAccess).toBeUndefined();
+  expect(all.dataset.gitSyncKind).toBe("fetchAll");
+  await act(async () => all.click());
+  expect(git.startSync).toHaveBeenCalledExactlyOnceWith("scope", "status", "all", expect.any(MouseEvent));
+});
+
+it("requires explicit publication and closes the options on repeat or outside press", async () => {
+  const { git } = await client();
+  const option = { remote: "fork", address: "git@example.test:project", access: "sshAgent", reference: "refs/heads/new",
+    primary: false, reason: "publish", intentId: "publish" } as const;
+  vi.mocked(git.syncOptions).mockResolvedValue({ ok: true,
+    value: { scope: "scope", version: "status", fetch: [], pull: [], fetchAll: null, push: [option] } });
+  await act(async () => present(host.querySelector<HTMLButtonElement>('[title="Refresh Git"]'), "refresh").click());
+  const main = syncButton("Push");
+  expect(main.dataset.gitSync).toBeUndefined();
+  act(() => main.click());
+  expect(host.querySelector(".kdg-sync-panel")?.textContent).toContain("publish a new branch");
+  act(() => main.click());
+  expect(host.querySelector(".kdg-sync-panel")).toBeNull();
+  act(() => syncButton("Push options").click());
+  act(() => { host.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); });
+  expect(host.querySelector(".kdg-sync-panel")).toBeNull();
+  act(() => main.click());
+  expect(git.startSync).not.toHaveBeenCalled();
+  const publish = present(host.querySelector<HTMLButtonElement>('.kdg-sync-panel [data-git-sync="publish"]'), "publish");
+  expect(publish.dataset.gitSyncAccess).toBe("sshAgent");
+  await act(async () => publish.click());
+  expect(git.startSync).toHaveBeenCalledExactlyOnceWith("scope", "status", "publish", expect.any(MouseEvent));
+});
+
 async function pull(relation: "fastForward" | "diverged", changes: boolean, missing = false) {
   const upstream = "refs/remotes/team/fork/main";
   const tip = "d".repeat(40);
@@ -961,7 +1399,7 @@ async function pull(relation: "fastForward" | "diverged", changes: boolean, miss
       published: kind === "rebase", commits: [{ oid: tip, subject: kind === "rebase" ? "Local commit" : "Incoming commit" }],
     },
   }));
-  await act(async () => fetchButton("Pull").click());
+  await openReview("Pull");
   expect(planContact).toHaveBeenLastCalledWith("scope", "status", "team/fork", "fetch", "anonymous",
     { pull: { reference: "refs/heads/main" } });
   expect(inspectContact).not.toHaveBeenCalled();
@@ -1042,7 +1480,7 @@ it("shows refresh activity only while the working tree is being read, including 
 
 it("refreshes the push transport in place before inspecting a changed origin", async () => {
   const { remotes, planContact, cancelContact, inspectContact } = await client([], [origin]);
-  await act(async () => fetchButton("Push").click());
+  await openReview("Push");
   expect(planContact.mock.calls[planContact.mock.calls.length - 1]?.[4]).toBe("sshAgent");
   const address = "https://new.test/project";
   remotes.mockResolvedValue({ ok: true, value: [{ ...origin, push: address }] });
@@ -1070,7 +1508,7 @@ async function choosePushDestination(name: string) {
 it("drops a typed branch when the selected push destination disappears on refresh", async () => {
   const backup = { name: "backup", url: "https://backup.test/project", push: null };
   const { remotes, planContact, inspectContact, startPlan } = await client([], [origin, backup]);
-  await act(async () => fetchButton("Push").click());
+  await openReview("Push");
   await choosePushDestination("backup");
   const field = () => present(host.querySelector<HTMLInputElement>(".kdg-contact-form input"), "remote branch");
   const set = present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set, "input setter");
@@ -1101,7 +1539,7 @@ it("requires new credentials and a new comparison on returning to a push destina
   const { planContact, inspectContact, startPlan } = await client([], [
     { ...origin, push: null }, { name: "backup", url: "https://backup.test/project", push: null },
   ]);
-  await act(async () => fetchButton("Push").click());
+  await openReview("Push");
   await act(async () => contactButton("System credentials").click());
   const before = "a".repeat(40);
   const after = "c".repeat(40);
@@ -1132,7 +1570,7 @@ it("reviews outgoing commits and offers tracking only after a successful branch 
   const { planContact, inspectContact, startPlan, planRemote } = await client([
     ref("refs/heads/topic"), ref("refs/remotes/origin/topic"),
   ], [origin]);
-  await act(async () => fetchButton("Push").click());
+  await openReview("Push");
   const oid = "c".repeat(40);
   const reference = "refs/heads/topic";
   expect(planContact).toHaveBeenLastCalledWith("scope", "status", "origin", "push", "sshAgent",
@@ -1160,7 +1598,7 @@ it("reviews outgoing commits and offers tracking only after a successful branch 
 
 it("distinguishes Git counts from the preview window and prevents force with unreviewed losses", async () => {
   const { inspectContact, startPlan } = await client([], [origin]);
-  await act(async () => fetchButton("Push").click());
+  await openReview("Push");
   const commits = (side: string) => Array.from({ length: 256 }, (_, i) => ({
     oid: i === 255 ? side.repeat(40) : side + (i + 1).toString(16).padStart(39, "0"), subject: "commit",
   }));
@@ -1183,7 +1621,7 @@ it("distinguishes Git counts from the preview window and prevents force with unr
 
 it.each([true, false])("requires a fresh inspection and matching lease to force push (changed tip %s)", async changed => {
   const { planContact, inspectContact, startPlan } = await client([], [origin]);
-  await act(async () => fetchButton("Push").click());
+  await openReview("Push");
   const before = "a".repeat(40);
   const after = "c".repeat(40);
   const reference = "refs/heads/topic";
@@ -1277,7 +1715,7 @@ it.each(["publishTag", "deleteTag"] as const)("reviews %s against the push URL a
 
 async function reviewAllRemotes() {
   const { git, planContact, inspectContact, startPlan } = await client([], [origin, { ...origin, name: "backup" }]);
-  await act(async () => fetchButton("Fetch").click());
+  await openReview("Fetch");
   const choose = present(host.querySelector<HTMLButtonElement>('[aria-label="Fetch remotes"] [aria-haspopup="listbox"]'), "remote");
   await act(async () => choose.click());
   const all = present([...document.querySelectorAll<HTMLElement>('[role="option"]')]
@@ -1332,7 +1770,7 @@ it("reviews pruning before updating, refreshes the graph and keeps a separate re
 
 it("cancels the approved download without changing any tracking ref", async () => {
   const { inspectContact, startPlan, cancelContact } = await client([], [origin]);
-  await act(async () => fetchButton("Fetch").click());
+  await openReview("Fetch");
   await act(async () => fetchButton("Review destination").click());
   inspectContact.mockResolvedValueOnce({ ok: true, value: {
     scope: "scope", version: "status", token: "update", name: "origin", heads: 1, prune: false,
@@ -1632,6 +2070,71 @@ it("retries a failed address search in folded Remotes without clearing the filte
   }
 });
 
+it("keeps sidebar rows in place during refresh without using old worktrees or remote settings", async () => {
+  const others = Array.from({ length: 20 }, (_, i) => ({ ...origin, name: "extra-" + i }));
+  const { remotes, worktrees, changed, menu, openWorktree, planBranch } = await client([ref("refs/heads/next")],
+    [origin, ...others], [linked, { ...linked, id: "assigned", path: "/team" }]);
+  const list = present(host.querySelector('[data-nav-area="remotes"] .kdg-nav-list'), "remote settings list");
+  act(() => {
+    list.scrollTop = 52;
+    list.dispatchEvent(new Event("scroll"));
+  });
+  const remote = item("origin");
+  const tree = item("team");
+  remote.focus();
+  let finishRemotes!: (value: GitResult<GitRemote[]>) => void;
+  let finishTrees!: (value: GitResult<GitWorktree[]>) => void;
+  remotes.mockReturnValueOnce(new Promise(resolve => { finishRemotes = resolve; }));
+  worktrees.mockReturnValueOnce(new Promise(resolve => { finishTrees = resolve; }));
+  await act(async () => changed());
+  expect(host.textContent).not.toContain("Reading remotes");
+  expect(item("origin")).toBe(remote);
+  expect(item("team")).toBe(tree);
+  expect(document.activeElement).toBe(remote);
+  expect(list.scrollTop).toBe(52);
+  key(remote, "Enter");
+  key(tree, "ContextMenu");
+  await doubleClick("team");
+  menu("origin");
+  expect(document.querySelector('[role="menuitem"]')).toBeNull();
+  expect(host.querySelector(".kdg-form-sheet")).toBeNull();
+  expect(openWorktree).not.toHaveBeenCalled();
+  const visit = menu("First")("Open working directory");
+  expect(document.body.textContent).not.toContain("Remove worktree");
+  key(visit, "Escape");
+  await doubleClick("next");
+  expect(planBranch).toHaveBeenCalledOnce();
+  key(present(host.querySelector(".kdg-branch-form"), "checkout"), "Escape");
+  await act(async () => {
+    finishRemotes({ ok: false, error: "unavailable" });
+    finishTrees({ ok: true, value: [{ ...linked, path: "/other/fresh" }] });
+  });
+  expect(host.textContent).toContain("Couldn’t read remotes");
+  expect(item("origin").getAttribute("aria-disabled")).toBe("true");
+  expect(item("fresh").getAttribute("aria-disabled")).toBeNull();
+  await act(async () => changed());
+  expect(item("origin").getAttribute("aria-disabled")).toBeNull();
+});
+
+it("drops the previous checkout's sidebar on failed discovery of its replacement lists", async () => {
+  const { discover, git, changed, worktrees, remotes, open } = await client([], [origin], [linked]);
+  let finish!: (value: GitResult<GitRemote[]>) => void;
+  remotes.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await act(async () => changed());
+  const next = { ...snapshot([]), scope: "new" };
+  discover.mockResolvedValueOnce({ ok: true, value: { scope: next.scope, head: next.head, linked: true, extent: "checkout" } });
+  vi.mocked(git.snapshot).mockResolvedValueOnce({ ok: true, value: next });
+  remotes.mockResolvedValue({ ok: false, error: "unavailable" });
+  worktrees.mockResolvedValue({ ok: false, error: "unavailable" });
+  await doubleClick("First");
+  await open();
+  await act(async () => finish({ ok: true, value: [{ ...origin, name: "obsolete" }] }));
+  const nav = present(host.querySelector(".kdg-navigation"), "navigation");
+  expect(nav.textContent).toContain("Couldn’t read worktrees");
+  expect(nav.textContent).toContain("Couldn’t read remotes");
+  expect(nav.querySelector('[aria-label="origin"], [aria-label="obsolete"], [aria-label="team"]')).toBeNull();
+});
+
 it("demands fresh settings only when expanded and ignores a late settings read", async () => {
   const { remotes, menu, planRemote, startPlan } = await client([], [origin, { name: "hidden", url: null, push: null }]);
   const group = present([...host.querySelectorAll<HTMLButtonElement>(".kdg-nav-group")]
@@ -1679,6 +2182,88 @@ const linked: GitWorktree = {
   id: "linked", path: "/other/team", head: "d".repeat(40), branch: "topic",
   main: false, bare: false, prunable: false, locked: false,
 };
+
+it.each(["restore", "leave"] as const)("holds directory names through a changed snapshot and respects focus (%s)", async mode => {
+  const main = { ...linked, path: "/root", main: true, id: "main", branch: "main" };
+  const { git, worktrees, discover, changed } = await client([], [], [main, linked]);
+  const row = item("team");
+  const rootRow = item("Project");
+  const panel = present(host.querySelector(".kdg-panel"), "Git panel");
+  function held() {
+    expect(panel.hasAttribute("inert")).toBe(true);
+    expect(panel.hasAttribute("data-opening")).toBe(false);
+    expect(panel.hasAttribute("data-enter")).toBe(false);
+    expect(item("Project")).toBe(rootRow);
+    expect(rootRow.querySelector(".kdg-nav-detail")?.textContent).toBe("Main · main");
+    expect(item("team")).toBe(row);
+    expect(row.querySelector(".kdg-nav-detail")?.textContent).toBe("topic");
+  }
+  const next = { ...snapshot([]), scope: "renewed", version: "after" };
+  let grant!: () => void;
+  let read!: () => void;
+  let list!: () => void;
+  discover.mockImplementationOnce(() => new Promise(resolve => {
+    grant = () => resolve({ ok: true, value: {
+      scope: next.scope, checkoutId: "checkout", head: next.head, linked: false, extent: "checkout",
+    } });
+  }));
+  vi.mocked(git.snapshot).mockResolvedValueOnce({ ok: false, error: "changed" })
+    .mockImplementationOnce(() => new Promise(resolve => { read = () => resolve({ ok: true, value: next }); }));
+  worktrees.mockImplementation(scope => new Promise(resolve => {
+    if (scope === next.scope) list = () => resolve({ ok: true, value: [main, { ...linked, id: "updated", branch: "new" }] });
+  }));
+  git.graph = () => new Promise(() => {});
+  row.focus();
+  await act(async () => changed());
+  held();
+  row.blur(); // happy-dom does not blur descendants of an inert element.
+  await doubleClick("team");
+  expect(host.querySelector(".kdg-form-sheet")).toBeNull();
+  await act(async () => grant());
+  held();
+  await act(async () => read());
+  held();
+  if (mode === "leave") {
+    const other = host.appendChild(document.createElement("button"));
+    other.focus();
+    other.blur();
+  }
+  await act(async () => list());
+  expect(panel.hasAttribute("inert")).toBe(false);
+  expect(panel.hasAttribute("data-enter")).toBe(false);
+  expect(item("team")).toBe(row);
+  expect(row.querySelector(".kdg-nav-detail")?.textContent).toBe("new");
+  expect(document.activeElement).toBe(mode === "restore" ? row : document.body);
+  expect(git.close).toHaveBeenCalledExactlyOnceWith("scope");
+});
+
+it("keeps a focused working directory across new tips but opens only its latest registration", async () => {
+  const { worktrees, changed, openWorktree } = await client([], [], [linked]);
+  const row = item("team");
+  const detail = present(row.querySelector(".kdg-nav-detail"), "branch name");
+  act(() => row.click());
+  const next = { ...linked, head: "e".repeat(40), id: "after-commit" };
+  worktrees.mockResolvedValueOnce({ ok: true, value: [next] });
+  await act(async () => changed());
+  expect(item("team")).toBe(row);
+  expect(document.activeElement).toBe(row);
+  expect(row.getAttribute("aria-pressed")).toBe("true");
+  expect(row.querySelector(".kdg-nav-detail")).toBe(detail);
+  expect(detail.textContent).toBe("topic");
+  await doubleClick("team");
+  expect(worktreeButton("Open as workspace").disabled).toBe(false);
+  worktrees.mockResolvedValueOnce({ ok: true, value: [{ ...next, branch: null, id: "detached" }] });
+  await act(async () => changed());
+  expect(item("team")).toBe(row);
+  expect(detail.textContent).toBe("Detached · eeeeeeeee");
+  expect(worktreeButton("Open as workspace").disabled).toBe(true);
+  act(() => worktreeButton("Cancel").click());
+  await doubleClick("team");
+  const open = present(host.querySelector<HTMLButtonElement>('[data-git-open="detached"]'), "open workspace");
+  const click = new MouseEvent("click", { bubbles: true });
+  await act(async () => { open.dispatchEvent(click); });
+  expect(openWorktree).toHaveBeenCalledExactlyOnceWith("scope", "detached", click);
+});
 
 it("joins directories by exact path and opens a separate worktree only through its native button", async () => {
   const { worktrees, openWorktree, discover } = await client([], [], [
@@ -2097,6 +2682,34 @@ it("reviews only selected working files and keeps a partially staged path out of
   await act(async () => present(confirm(), "discard").click());
   expect(startPlan).toHaveBeenCalledExactlyOnceWith("scope", "discard", expect.any(MouseEvent));
   expect(git.changeIndex).not.toHaveBeenCalled();
+});
+
+it("toggles recovery with the same button through pointer, focus and a late response", async () => {
+  const { git, startPlan } = await client();
+  let finish!: (value: Awaited<ReturnType<GitOperations["discardPoints"]>>) => void;
+  const points = vi.mocked(git.discardPoints);
+  points.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValue({ ok: true, value: [{ id: "latest", timestamp: 200, count: 1 }] });
+  const button = fetchButton("Restore discarded changes…");
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+  await act(async () => button.click());
+  expect(button.getAttribute("aria-expanded")).toBe("true");
+  act(() => { button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); });
+  act(() => button.focus());
+  await act(async () => button.click());
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(button);
+  expect(host.querySelector(".kdg-form-sheet")).toBeNull();
+  expect(points).toHaveBeenCalledTimes(1);
+  await act(async () => button.click());
+  await act(async () => finish({ ok: true, value: [] }));
+  expect(host.querySelector(".kdg-stash-entry")).not.toBeNull();
+  act(() => button.focus());
+  await act(async () => button.click());
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+  expect(points).toHaveBeenCalledTimes(2);
+  expect(git.planDiscard).not.toHaveBeenCalled();
+  expect(startPlan).not.toHaveBeenCalled();
 });
 
 it("restores a saved discard on a clean checkout after explicit consent", async () => {

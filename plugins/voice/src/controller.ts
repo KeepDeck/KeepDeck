@@ -86,7 +86,7 @@ function isWorkspaceRow(value: unknown): value is WorkspaceRow {
   );
 }
 
-interface DictationTarget {
+interface PaneTarget {
   workspaceId: string;
   paneId: string;
 }
@@ -223,14 +223,16 @@ export function createVoiceController(
     return rows;
   }
 
-  /** Ask the application owner for an exact, already-resolved target. */
-  async function dictationTarget(): Promise<DictationTarget | null> {
+  /** Ask the application owner for the pane the person has selected. Throws
+   * in the host's words when there is none. */
+  async function selectedTarget(): Promise<PaneTarget> {
     const result = await ctx.commands.execute("pane.target", {});
-    if (!result.ok || !isJsonRecord(result.value)) return null;
+    if (!result.ok) throw new Error(result.error.message);
     const value = result.value;
-    return typeof value.workspaceId === "string" && typeof value.paneId === "string"
-      ? { workspaceId: value.workspaceId, paneId: value.paneId }
-      : null;
+    if (!isJsonRecord(value) || typeof value.workspaceId !== "string" || typeof value.paneId !== "string") {
+      throw new Error("pane.target answered in a shape voice does not read");
+    }
+    return { workspaceId: value.workspaceId, paneId: value.paneId };
   }
 
   /** Vocabulary bias for whisper: the names it should spell correctly plus
@@ -318,7 +320,12 @@ export function createVoiceController(
         return execute("agent.focus", { agent: pane.id });
       }
       case "close": {
-        if (!intent.agent) return execute("agent.close", {});
+        // Named by nobody, it is the one the person has selected.
+        if (!intent.agent) {
+          const target = await selectedTarget();
+          if (!stillWanted()) return;
+          return execute("agent.close", { workspace: target.workspaceId, agent: target.paneId });
+        }
         const active = activeWs();
         if (!active) return push("error", "no active workspace");
         const pane = resolvePane(active, intent.agent);
@@ -403,7 +410,7 @@ export function createVoiceController(
       notify();
       try {
         const [target, rows, values, models] = await Promise.all([
-          finished === "dictation" ? dictationTarget() : Promise.resolve(null),
+          finished === "dictation" ? selectedTarget().catch(() => null) : Promise.resolve(null),
           workspaces().catch(() => [] as WorkspaceRow[]),
           ctx.settings.read(),
           currentModels(),

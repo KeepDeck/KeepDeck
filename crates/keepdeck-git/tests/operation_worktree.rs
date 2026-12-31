@@ -394,3 +394,49 @@ fn pinned_parent_and_registration_cannot_be_substituted() {
     assert_eq!(run(&c, &before), Err(Error::Changed));
     assert!(path.exists());
 }
+
+#[test]
+fn lock_reports_only_a_required_clean_conversion() {
+    use keepdeck_git::snapshot::{read_for_index, SnapshotError};
+    use std::time::{Duration, SystemTime};
+
+    let repo = tempfile::tempdir().unwrap();
+    let (c, _) = init(repo.path());
+    let root = c.selected();
+    let parent = tempfile::tempdir().unwrap();
+    let path = parent.path().canonicalize().unwrap().join("topic");
+    git(root, &["worktree", "add", "-q", path.to_str().unwrap()], b"");
+    let lock = Action::Lock { id: id(&c, &path) };
+    fs::create_dir_all(root.join(".git/info")).unwrap();
+    let attrs = root.join(".git/info/attributes");
+    fs::write(&attrs, "file filter=lfs\n").unwrap();
+    for key in ["filter.lfs.clean", "filter.lfs.process", "filter.lfs.smudge"] {
+        git(root, &["config", key, "touch .git/ran; exit 1"], b"");
+    }
+    git(root, &["config", "filter.lfs.required", "true"], b"");
+    let index = fs::File::open(root.join(".git/index")).unwrap();
+    index
+        .set_modified(SystemTime::now() + Duration::from_secs(60))
+        .unwrap();
+    assert!(preview(&c, &lock).is_ok());
+
+    // The edit has the same length as the cached file. Git must hash it.
+    fs::write(root.join("file"), "edits").unwrap();
+    fs::File::open(root.join("file"))
+        .unwrap()
+        .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(120))
+        .unwrap();
+    assert_eq!(read_for_index(&c), Err(SnapshotError::ExternalFilter));
+    assert_eq!(preview(&c, &lock), Err(Error::ExternalFilter));
+
+    // A competing status error has the same exit code, even with LFS enabled.
+    git(root, &["config", "status.renames", "invalid"], b"");
+    assert_eq!(read_for_index(&c), Err(SnapshotError::Unavailable));
+    assert_eq!(preview(&c, &lock), Err(Error::Unavailable));
+    git(root, &["config", "--unset", "status.renames"], b"");
+
+    fs::remove_file(attrs).unwrap();
+    assert_eq!(read_for_index(&c).unwrap().status.entries[0].unstaged, 'M');
+    assert!(preview(&c, &lock).is_ok());
+    assert!(!root.join(".git/ran").exists());
+}

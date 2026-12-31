@@ -304,3 +304,37 @@ it("offers cancellation before publication and refresh after uncertainty without
     host.remove();
   }
 });
+
+it.each([true, false])("distinguishes a partial fetch from the last source after a lost reply, discovery first %s", first => {
+  const activity = createActivity();
+  const a = { kind: "fetch", id: "a", status: "applied", at: 1, sync: { kind: "fetchAll", id: "batch", last: false } } as const;
+  const b = { ...a, id: "b", sync: { ...a.sync, last: true } } as const;
+  if (first) activity.restore("checkout", a);
+  activity.operation("checkout", "fetch", "unknown", "batch");
+  if (!first) activity.restore("checkout", a);
+  expect(activity.forTarget("checkout", a)).toMatchObject([{ command: "fetch", outcome: "partial" }]);
+  activity.restore("checkout", b);
+  expect(activity.forTarget("checkout", b)).toMatchObject([{ command: "fetch", outcome: "completed" }]);
+  expect(activity.forTarget("checkout")).toEqual([]);
+});
+
+it.each([true, false])("keeps the Pull failure and local evidence together, discovery first %s", first => {
+  const activity = createActivity();
+  const sync = { kind: "pull", id: "request" } as const;
+  activity.restore("checkout", { kind: "fetch", id: "download", status: "applied", at: 1, sync });
+  const merge = { kind: "integration", operation: "merge", id: "merge", at: 2, stopped: false, status: "unknown",
+    head: "a".repeat(40), target: "b".repeat(40), observed: "original", index: "changed", sync } as const;
+  if (first) activity.restore("checkout", merge);
+  activity.operation("checkout", "pull", "partial", sync.id, {
+    sync: { outcome: "partial", fetched: ["origin"], updated: 1, failure: "stale" },
+  });
+  if (!first) activity.restore("checkout", merge);
+  expect(activity.forTarget("checkout", merge)).toMatchObject([{
+    command: "pull", outcome: "partial", sync: { failure: "stale" }, previousHead: merge.head,
+    observation: { observed: "original", index: "changed" },
+  }]);
+  const reopened = createActivity();
+  const success = { ...merge, status: "applied" } as const;
+  reopened.restore("checkout", success);
+  expect(reopened.forTarget("checkout", success)).toMatchObject([{ command: "pull", outcome: "completed" }]);
+});

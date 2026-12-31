@@ -209,7 +209,11 @@ impl Access {
             original, current, ..
         } = caller
         {
-            let held = current.try_lock().ok()?;
+            // Another request of the same agent may be using the grant. Wait
+            // for it: only an empty or replaced cell means a revocation.
+            // Every holder is synchronous. Take this cell before the watches,
+            // and never wait for the store while holding it.
+            let held = current.lock().ok()?;
             if held.as_ref()? != original
                 || original.workspace != workspace_id
                 || original.instance != instance

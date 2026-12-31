@@ -163,9 +163,32 @@ describe("team.retry", () => {
 });
 
 describe("team.disband", () => {
-  it("opens the confirm dialog rather than disbanding on its own — the card's door, worktree offer and all", async () => {
-    const { registry, requestDisbandTeam } = setup([teamed()]);
-    const result = await registry.execute("team.disband", { team: "api" }, PERSON);
+  it("called by an agent for the clean-up of a folder git cannot remove, says the folder is kept", async () => {
+    const { registry, previewClose, close } = setup([teamed()]);
+    const folder = { repo: "/repo", path: "/wt/api", branch: null, stays: true };
+    previewClose.mockResolvedValueOnce({ refusal: null, stops: ["p1"], folders: [folder], creations: [], lastOf: null });
+    const agent = { kind: "external", client: "mcp", pane: { id: "p1", workspaceId: "ws-1", label: "Claude" } } as const;
+    const result = await registry.execute("team.disband", { team: "api", deleteWorktree: true }, agent);
+    expect(result).toMatchObject({ ok: true, value: { folder: { kept: true } } });
+    // The machine is told of it all the same: it knows the folder too.
+    expect(close).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ consent: { stops: ["p1"], folders: [folder], tickets: [] } }));
+  });
+
+  it("called by an agent, does nothing when the machine would refuse it", async () => {
+    const { registry, requestDisbandTeam, previewClose, close } = setup([teamed()]);
+    previewClose.mockResolvedValueOnce({ refusal: { kind: "alreadyClosing" }, stops: [], folders: [], creations: [], lastOf: null });
+    const agent = { kind: "external", client: "mcp", pane: { id: "p1", workspaceId: "ws-1", label: "Claude" } } as const;
+    const result = await registry.execute("team.disband", { team: "api" }, agent);
+    expect(result).toMatchObject({ ok: false, error: { message: refusalText({ kind: "alreadyClosing" }) } });
+    expect(close).not.toHaveBeenCalled();
+    expect(requestDisbandTeam).not.toHaveBeenCalled();
+  });
+
+  it("opens the confirm dialog for a person rather than disbanding on its own — the card's door, worktree offer and all", async () => {
+    const { registry, requestDisbandTeam, close } = setup([teamed()]);
+    // Nor does the clean-up an agent asks for skip the person's box.
+    const result = await registry.execute("team.disband", { team: "api", deleteWorktree: true }, PERSON);
+    expect(close).not.toHaveBeenCalled();
     expect(result).toEqual({
       ok: true,
       value: { workspaceId: "ws-1", teamId: "team-1", name: "api", confirm: "dialog" },

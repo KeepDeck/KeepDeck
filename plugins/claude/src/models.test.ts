@@ -25,11 +25,11 @@ describe("claude's list of models", () => {
     const catalog = parseModels(answer("models", RECORDED));
     expect(catalog).toEqual({
       models: [
-        { id: "default", label: "Default (recommended)", resolvedId: "claude-opus-5-6", efforts: LEVELS },
-        { id: "opus", label: "Opus", version: "5.6", resolvedId: "claude-opus-5-6", efforts: LEVELS },
-        { id: "fable", label: "Fable", version: "5.2", resolvedId: "claude-fable-5-2", efforts: LEVELS },
-        { id: "sonnet", label: "Sonnet", version: "5.6", resolvedId: "claude-sonnet-5-6", efforts: LEVELS },
-        { id: "haiku", label: "Haiku", version: "5.5", resolvedId: "claude-haiku-5-5", efforts: LEVELS },
+        { id: "default", label: "Default (recommended)", description: "Use the default model (currently Opus 5.6) · $4/$20 per Mtok", resolvedId: "claude-opus-5-6", efforts: LEVELS },
+        { id: "opus", label: "Opus", version: "5.6", resolvedId: "claude-opus-5-6", description: "For complex work and everyday tasks · $4/$20 per Mtok", efforts: LEVELS },
+        { id: "fable", label: "Fable", version: "5.2", description: "For your toughest challenges · $8/$40 per Mtok", resolvedId: "claude-fable-5-2", efforts: LEVELS },
+        { id: "sonnet", label: "Sonnet", version: "5.6", resolvedId: "claude-sonnet-5-6", description: "Most efficient for simpler tasks · $2/$10 per Mtok", efforts: LEVELS },
+        { id: "haiku", label: "Haiku", version: "5.5", description: "Fastest for quick answers · $0.10/$0.50 per Mtok ($0.50/$2.50 for prompts over 100k)", resolvedId: "claude-haiku-5-5", efforts: LEVELS },
       ],
     });
     expect(readModelCatalog(catalog)).toEqual(catalog);
@@ -40,9 +40,14 @@ describe("claude's list of models", () => {
       { ...OPUS, disabled: true },
       { value: "a", displayName: "A", description: "Good at A · fast" },
       { value: "b", displayName: "B", description: "B is good", supportsEffort: false, supportedEffortLevels: ["low"] },
+      { value: "c", displayName: "C", description: "C · Quick" },
     ];
     expect(parseModels(answer("models", rows))).toEqual({
-      models: [{ id: "a", label: "A", efforts: [] }, { id: "b", label: "B", efforts: [] }],
+      models: [
+        { id: "a", label: "A", description: "Good at A · fast", efforts: [] },
+        { id: "b", label: "B", description: "B is good", efforts: [] },
+        { id: "c", label: "C", description: "Quick", efforts: [] },
+      ],
     });
   });
 

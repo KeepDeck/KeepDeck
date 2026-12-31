@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
+import { act, createElement, useState } from "react";
 import { createPortal } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -451,6 +451,58 @@ describe("Dropdown", () => {
       press("Escape");
       expect(heard).toEqual([]);
     });
+  });
+
+  it("with a search field keeps the keyboard in it: the arrows walk the options left, Enter picks the one stood on", () => {
+    const Searched = ({ options }: { options: DropdownOption[] }) => {
+      const [text, setText] = useState("");
+      const left = options.filter((option) => String(option.label).includes(text));
+      return createElement(Dropdown, { options, value: "b1", onChange, ariaLabel: "Pick", search: { text, onText: setText, left, label: "Search", none: "Nothing" } });
+    };
+    const named = (...names: string[]) => names.map((name) => ({ value: name, label: name }));
+    const render = (...names: string[]) => act(() => root.render(createElement(Searched, { options: named(...names) })));
+    const field = () => present(menu()?.querySelector("input"), "the search field");
+    const standing = () => menu()?.querySelector(".dropdown__option--standing")?.textContent;
+    const type = (text: string) =>
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field(), text);
+        field().dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    const heard = vi.fn();
+    window.addEventListener("keydown", heard);
+    onTestFinished(() => window.removeEventListener("keydown", heard));
+    const press = (key: string) => {
+      const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+      act(() => void present(document.activeElement, "the focus").dispatchEvent(event));
+      return event.defaultPrevented;
+    };
+
+    render("a1", "b1", "b2");
+    act(() => button().click());
+    expect([document.activeElement, standing()]).toEqual([field(), "b1"]);
+    expect(["o", " ", "Home", "End"].map((key) => press(key))).toEqual([false, false, false, false]);
+
+    type("zz");
+    expect(menu()?.textContent).toBe("Nothing");
+    expect(button().textContent).toBe("b1");
+    press("Enter");
+    expect(menu()).not.toBeNull();
+
+    type("b");
+    expect(standing()).toBe("b1");
+    press("ArrowDown");
+    // A newer list: the text stays, and so does the option stood on.
+    render("b0", "a1", "b1", "b2");
+    expect([field().value, standing()]).toEqual(["b", "b2"]);
+    press("Enter");
+    expect(onChange.mock.calls).toEqual([["b2"]]);
+    expect([menu(), document.activeElement]).toEqual([null, button()]);
+
+    act(() => button().click());
+    expect(field().value).toBe("");
+    press("Escape");
+    expect(menu()).toBeNull();
+    expect(heard).not.toHaveBeenCalled();
   });
 
   it("Escape closes and stays local (no bubbling to modal layers)", () => {

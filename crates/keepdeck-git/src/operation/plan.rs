@@ -5,11 +5,11 @@ use crate::{
     checkout::Checkout,
     cmd, guard,
     refs::Reference,
-    snapshot::{self, Snapshot, SnapshotError},
+    snapshot::{self, Snapshot},
     GitError,
 };
 use keepdeck_fs::beneath::{open_dir, stat_beneath};
-use std::io::{BufWriter, ErrorKind, Seek, Write};
+use std::io::ErrorKind;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
@@ -51,10 +51,11 @@ pub struct Entry {
 }
 
 fn observe(checkout: &Checkout, version: &str) -> Result<Snapshot, Error> {
-    let snap = snapshot::read_for_index(checkout).map_err(|e| match e {
-        SnapshotError::Changed => Changed,
-        SnapshotError::Unavailable => Unavailable,
-    })?;
+    observe_for(checkout, version, Source::Selection)
+}
+
+fn observe_for(checkout: &Checkout, version: &str, source: Source<'_>) -> Result<Snapshot, Error> {
+    let snap = snapshot::read_for_index(checkout)?;
     if snap.version != version {
         return Err(Changed);
     }
@@ -64,7 +65,7 @@ fn observe(checkout: &Checkout, version: &str) -> Result<Snapshot, Error> {
     if snap.status.detached || snap.status.submodules_unchecked {
         return Err(Unsupported);
     }
-    if !snap.status.entries.is_empty() {
+    if !matches!(source, Source::Pull { .. }) && !snap.status.entries.is_empty() {
         return Err(Dirty);
     }
     check_history(checkout)?;
@@ -115,7 +116,7 @@ pub(super) fn direct(refs: &[Reference], name: &str, expected: &str) -> Result<(
 // Subtract the pinned graph tips from one commit. No output means at
 // least one of those tips reaches it. Never use --all (includes private
 // namespaces) or pass a user-provided ref as a revision expression.
-pub(super) fn reachable<'a>(
+pub fn reachable<'a>(
     root: &Path,
     id: &str,
     tips: impl Iterator<Item = &'a str>,
@@ -129,31 +130,7 @@ pub(super) fn all_reachable<'a, 'b>(
     ids: impl Iterator<Item = &'a str>,
     tips: impl Iterator<Item = &'b str>,
 ) -> Result<bool, Error> {
-    let mut input = tempfile::tempfile().map_err(|_| Unavailable)?;
-    {
-        let mut out = BufWriter::new(&mut input);
-        for id in ids {
-            writeln!(out, "{id}").map_err(|_| Unavailable)?;
-        }
-        for tip in tips {
-            writeln!(out, "^{tip}").map_err(|_| Unavailable)?;
-        }
-        out.flush().map_err(|_| Unavailable)?;
-    }
-    input.rewind().map_err(|_| Unavailable)?;
-    let (command, shown) = guard::command(root, &["rev-list", "--max-count=1", "--stdin"]);
-    let result = cmd::run_interruptible(
-        command,
-        input.into(),
-        shown,
-        Some(65),
-        Some(cmd::GIT_TIMEOUT),
-        None,
-    )?;
-    if result.truncated {
-        return Err(Unavailable);
-    }
-    Ok(result.bytes.is_empty())
+    crate::graph::all_reachable(root, ids, tips, None).map_err(|_| Unavailable)
 }
 
 fn common_base(root: &Path, head: &str, target: &str) -> Result<String, Error> {
@@ -274,13 +251,12 @@ fn read_entries(
 
 fn current_branch(
     checkout: &Checkout,
-    version: &str,
+    snap: Snapshot,
 ) -> Result<(String, String, Vec<Reference>), Error> {
     if checkout.selected() != checkout.layout().root {
         return Err(Unsupported);
     }
     let root = checkout.selected();
-    let snap = observe(checkout, version)?;
     let head = snap.status.oid.ok_or(Unsupported)?;
     let refs = snap.refs.ok_or(Unsupported)?;
     let branch = String::from_utf8(snap.status.branch.ok_or(Unsupported)?.into_vec())
@@ -296,7 +272,7 @@ fn current_branch(
 /// Observe an externally recovered checkout without attempting a replay.
 /// Hidden index changes must not qualify as a clean worktree.
 pub fn recovered(checkout: &Checkout, version: &str) -> Result<Plan, Error> {
-    let (head, branch, _) = current_branch(checkout, version)?;
+    let (head, branch, _) = current_branch(checkout, observe(checkout, version)?)?;
     super::control::protect_untracked(checkout.selected(), None, &[])?;
     super::control::current(checkout, version)?;
     Ok(Plan {
@@ -311,12 +287,12 @@ pub fn recovered(checkout: &Checkout, version: &str) -> Result<Plan, Error> {
 
 fn destination(
     checkout: &Checkout,
-    version: &str,
+    snap: Snapshot,
     target: &str,
     reference: Option<&str>,
 ) -> Result<(String, String, String, Vec<Reference>), Error> {
     let root = checkout.selected();
-    let (head, branch, refs) = current_branch(checkout, version)?;
+    let (head, branch, refs) = current_branch(checkout, snap)?;
     let target = oid(target.as_bytes(), head.len())
         .filter(|id| !id.bytes().any(|b| b.is_ascii_uppercase()))
         .ok_or(Unsupported)?;
@@ -343,7 +319,8 @@ pub fn single(
     target: &str,
     mainline: Option<&str>,
 ) -> Result<(Plan, Option<usize>), Error> {
-    let (head, target, branch, _) = destination(checkout, version, target, None)?;
+    let (head, target, branch, _) =
+        destination(checkout, observe(checkout, version)?, target, None)?;
     let root = checkout.selected();
     let parents = parents(root, &target)?;
     let number = match (parents.len(), mainline) {
@@ -397,11 +374,42 @@ pub fn preview(
     target: &str,
     reference: Option<&str>,
 ) -> Result<Plan, Error> {
+    preview_from(
+        checkout,
+        version,
+        kind,
+        target,
+        reference,
+        Source::Selection,
+    )
+}
+
+#[derive(Clone, Copy)]
+pub enum Source<'a> {
+    Selection,
+    /// Tracking tips displaced by this download.
+    Pull {
+        previous: &'a [&'a str],
+    },
+}
+
+pub fn preview_from(
+    checkout: &Checkout,
+    version: &str,
+    kind: Kind,
+    target: &str,
+    reference: Option<&str>,
+    source: Source<'_>,
+) -> Result<Plan, Error> {
     let root = checkout.selected();
-    let (head, target, branch, refs) = destination(checkout, version, target, reference)?;
+    let snap = observe_for(checkout, version, source)?;
+    let dirty = !snap.status.entries.is_empty();
+    let (head, target, branch, refs) = destination(checkout, snap, target, reference)?;
     let base = common_base(root, &head, &target)?;
     let relation = if base == target {
         Relation::Current
+    } else if dirty {
+        return Err(Dirty);
     } else if base == head {
         Relation::FastForward
     } else {
@@ -412,10 +420,15 @@ pub fn preview(
         (Relation::Diverged, Kind::Rebase) => {
             let commits = entries(root, &head, &target, Some(&base))?;
             // In a verified linear chain, every later commit contains the first.
+            let previous: &[&str] = match source {
+                Source::Selection => &[],
+                Source::Pull { previous } => previous,
+            };
             let remotes = refs
                 .iter()
                 .filter(|r| r.name.starts_with(b"refs/remotes/"))
-                .map(|r| r.oid.as_str());
+                .map(|r| r.oid.as_str())
+                .chain(previous.iter().copied());
             let published = reachable(root, &commits.first().ok_or(Unavailable)?.oid, remotes)?;
             (commits, published)
         }
@@ -431,7 +444,7 @@ pub fn preview(
         }
         super::control::protect_untracked(root, Some(&target), &picks)?;
     }
-    observe(checkout, version)?;
+    observe_for(checkout, version, source)?;
     Ok(Plan {
         head,
         target,

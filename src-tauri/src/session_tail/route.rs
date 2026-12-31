@@ -1,5 +1,5 @@
 //! The wire builders and the two-channel routing decision: a drained event
-//! becomes a usage report, a status report (interrupt markers), or nothing.
+//! becomes an agent report, a status report (interrupt markers), or nothing.
 //! Pure — the module this file's callers emit through owns the Tauri side.
 
 use serde_json::json;
@@ -10,7 +10,7 @@ use crate::bridge::Report;
 /// The transport keys `wrap` writes and `route` reads back. One set of
 /// names on purpose: `Value` indexing on a missing key yields `Null`, not
 /// an error, so a rename drifting between the two functions would silently
-/// classify every interrupt as plain usage.
+/// classify every interrupt as an agent report.
 const EVENT_KEY: &str = "event";
 const CATCH_UP_KEY: &str = "catchUp";
 const SUBAGENT_KEY: &str = "subagent";
@@ -88,8 +88,8 @@ pub(super) fn wrap(origin: &Origin, event: TailedEvent, catch_up: bool) -> Repor
 /// Where one wrapped report goes.
 #[derive(Debug, PartialEq)]
 pub(super) enum Routed {
-    /// An ordinary usage event → `deck://usage/report`.
-    Usage(Report),
+    /// A report of the agent → `deck://agent/report`.
+    Report(Report),
     /// A carried status record → `deck://agent/status`, reshaped to the
     /// status payload the plugin normalizers read. A replay of the existing
     /// file rides as a `reconcile`, which may only end a turn.
@@ -97,9 +97,9 @@ pub(super) enum Routed {
 }
 
 /// Route one wrapped report. An interrupt marker is a STATUS edge, not
-/// usage — it moves channels with the same correlation, keeping its source
+/// an agent report — it moves channels with the same correlation, keeping its source
 /// time so the tracker can drop a marker that predates the turn it would
-/// end. Everything else is usage, catch-up or live alike.
+/// end. Everything else is an agent report, catch-up or live alike.
 pub(super) fn route(report: Report) -> Routed {
     // A record a dialect asked to have carried is not this side's reading of
     // anything — it travels as itself, and what it MEANS is applied by the
@@ -112,15 +112,15 @@ pub(super) fn route(report: Report) -> Routed {
     // branch is gone with them.
     let is_batch = report.payload[EVENT_KEY]["type"] == BATCH;
     if report.payload[EVENT_KEY]["type"] != CARRIED_RECORD && !is_batch {
-        return Routed::Usage(report);
+        return Routed::Report(report);
     }
     // The lane the dialect DECLARED. A record about the numbers — the pane's
-    // live gauges, or a call it made — rides the usage channel and keeps the
+    // live gauges, or a call it made — rides the agent report channel and keeps the
     // wrapper it came in: its normalizer reads the whole envelope, its place
     // in the store and catch-up mark included.
     let lane = &report.payload[EVENT_KEY]["lane"];
     if lane == "usage" || lane == "calls" {
-        return Routed::Usage(report);
+        return Routed::Report(report);
     }
     // A status record from a replay — the file as it was when the tail
     // armed, or re-read whole after a rotation — describes turns that may
@@ -180,16 +180,16 @@ mod tests {
         }
     }
 
-    // A call is about the numbers: it rides the usage channel, and keeps its
+    // A call is about the numbers: it rides the agent report channel, and keeps its
     // place in the store for the plugin that needs it as an id.
     #[test]
-    fn a_call_rides_the_usage_channel_with_its_place() {
+    fn a_call_rides_the_report_channel_with_its_place() {
         let mut call = event(serde_json::json!({
             "type": CARRIED_RECORD, "record": {}, "lane": "calls",
             "context": { "payload.model": "gpt-6.1-sol" }
         }));
         call.source_ref = Some(super::super::dialects::SourceRef { file: "/r.jsonl".into(), offset: 42 });
-        let Routed::Usage(report) = route(wrap(&origin("pane", "codex"), call, false)) else {
+        let Routed::Report(report) = route(wrap(&origin("pane", "codex"), call, false)) else {
             panic!("a call is usage, never status");
         };
         // The session the tail follows: what the call is booked under, even
@@ -201,7 +201,7 @@ mod tests {
     }
 
     // The two-channel decision itself — a typo in either literal or a
-    // reshaped wrap() would silently send interrupts down the usage lane,
+    // reshaped wrap() would silently send interrupts down the agent report channel,
     // where the usage normalizers drop them and the pane never leaves
     // "working" after an Esc.
     #[test]
@@ -211,7 +211,7 @@ mod tests {
             event(serde_json::json!({ "type": "token_count" })),
             false,
         );
-        assert!(matches!(route(usage), Routed::Usage(_)));
+        assert!(matches!(route(usage), Routed::Report(_)));
 
         let carried = wrap(
             &origin("pane-1", "codex"),

@@ -16,7 +16,7 @@
  *  - Every ROOT `session.created` becomes a bridge-protocol-v2 `session.bound`
  *    envelope — the pane ⇄ session identity. A resumed session is also bound
  *    when its first completed message (or child-session event) reveals it.
- *  - A `usage.report` envelope carries the pane's context (from the latest
+ *  - A `agent.report` envelope carries the pane's context (from the latest
  *    COMPLETED root assistant message, its window keyed by provider + model)
  *    and the conversation's finished STEPS — each `step-finish` part one
  *    model call, the root's and every descendant's; a bound conversation's
@@ -584,7 +584,7 @@ export async function startReporter(input = {}) {
   };
 
   /** The conversation's context and the steps it made since the last
-   * report, as `usage.report`s — the steps in reports of a bounded size;
+   * report, as `agent.report`s — the steps in reports of a bounded size;
    * nothing when there is neither a root turn nor a step to tell. */
   const reportUsage = async () => {
     if (!root && unreported.length === 0) return;
@@ -599,7 +599,7 @@ export async function startReporter(input = {}) {
     let from = 0;
     do {
       publish(
-        "usage.report",
+        "agent.report",
         usageReport({
           sessionId: currentRoot?.sessionID,
           sequence: ++sequence,

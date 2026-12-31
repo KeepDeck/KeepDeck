@@ -4,7 +4,7 @@ import type { ModelCatalog } from "../ipc/generated/model-catalog/ModelCatalog";
 import type { ModelsAge } from "../ipc/generated/model-catalog/ModelsAge";
 import type { ModelsAnswer } from "../ipc/generated/model-catalog/ModelsAnswer";
 import type { ModelsGap } from "../ipc/generated/model-catalog/ModelsGap";
-import { MODEL_PICK_WORDS as words, modelPickView, newModelPick, withEffort, withModel, type ModelPick } from "./modelPickView";
+import { MODEL_PICK_WORDS as words, modelPickView, newModelPick, rowsFound, withEffort, withModel, type ModelPick } from "./modelPickView";
 
 const CATALOG: ModelCatalog = {
   models: [
@@ -80,5 +80,28 @@ describe("picking a model", () => {
     expect(withModel(state({ id: "big", effort: "low" }, ready()), "small").pick).toEqual({ id: "small", effort: "low" });
     expect(withModel(state({ id: "big", effort: "team" }, ready()), "small").pick).toEqual({ id: "small" });
     expect(withModel(state({ id: "big", effort: "low" }, ready()), "").pick).toBeNull();
+  });
+});
+
+describe("searching the models", () => {
+  it("goes by the name, by what stands beside it and by the id, in any order of words, never by the description", () => {
+    const model = (id: string, label: string, more: { description?: string; resolvedId?: string } = {}) => ({ id, label, efforts: [], ...more });
+    const catalog: ModelCatalog = {
+      models: [
+        model("zai/opus", "Opus", { description: "Deep work" }),
+        model("cloud/opus", "Opus", { resolvedId: "claude-5" }),
+        model("opencode/glm-plus", "GLM-5.4 Plus (opencode)"),
+      ],
+      defaultId: "cloud/opus",
+    };
+    const { rows } = shown(state(null, { kind: "ready", catalog, age: "fresh", gap: null })).model;
+    expect(rows[1]?.description).toBe("Deep work");
+    const found = (text: string) => rowsFound(rows, text).map((row) => row.value);
+    // The default's name stands beside the CLI's own settings, which it does not find.
+    expect(found("opus")).toEqual(["zai/opus", "cloud/opus"]);
+    expect(found("own settings")).toEqual([""]);
+    expect([found("opus zai"), found("zai opus")]).toEqual([["zai/opus"], ["zai/opus"]]);
+    expect(found("claude")).toEqual(["cloud/opus"]);
+    expect(found("deep")).toEqual([]);
   });
 });

@@ -30,6 +30,7 @@ import { shipped } from "../../ipc/generated/roles/catalogExamples";
 import type { CommandAsked } from "../../ipc/generated/roles/CommandAsked";
 import type { CommandForm } from "../../ipc/generated/roles/CommandForm";
 import type { RoleCatalog } from "../../ipc/generated/roles/RoleCatalog";
+import type { ControlRefusal } from "../../ipc/generated/roles/ControlRefusal";
 import type { Seating } from "../../ipc/generated/roles/Seating";
 import type { SpawnRefusal } from "../../ipc/generated/roles/SpawnRefusal";
 import type { Asker } from "../../ipc/generated/shell/Asker";
@@ -37,6 +38,7 @@ import { createWorkspaceInstance } from "../../domain/workspaceInstance";
 import type { CreatePaneRequest, CreateTeamRequest } from "../agentOrchestrator";
 import { fakeMcpLibrary } from "../mcpLibrary.fake";
 import { fakeSkillsLibrary } from "../skillsLibrary.fake";
+import { createPaneModels } from "../paneModels";
 import { registerCoreCommands, type CommandDeck, type CoreCommandDeps } from ".";
 
 const GONE: IntentOutcome = { kind: "refused", refusal: { kind: "notFound" } };
@@ -184,6 +186,10 @@ export function setup(workspaces: Workspace[]) {
   const deck = fakeDeck(workspaces);
   const updateWorkspace = editDoor(deck);
   const requestCloseAgent = vi.fn();
+  const close = vi.fn<CoreCommandDeps["close"]>(async () => accepted({}));
+  const previewClose = vi.fn<CoreCommandDeps["previewClose"]>(async () => ({ refusal: null, stops: [], folders: [], creations: [], lastOf: null }));
+  const teamActs = vi.fn<CoreCommandDeps["teamActs"]>(() => null);
+  const suspendTeam = vi.fn<CoreCommandDeps["suspendTeam"]>(async () => []);
   const showPane = vi.fn<CoreCommandDeps["showPane"]>();
   const revealPane = vi.fn<CoreCommandDeps["revealPane"]>();
   const activateTeam = vi.fn();
@@ -205,9 +211,10 @@ export function setup(workspaces: Workspace[]) {
     ops += 1;
     return { kind: "accepted", op: ops, minted: { workspace: null, team: null, panes: [], ...minted } };
   };
-  /** The next pane id no workspace holds, as the machine mints one. */
-  const nextPaneId = () =>
-    `pane-${1 + Math.max(0, ...workspaces.flatMap((ws) => ws.panes.map((pane) => Number(/^pane-(\d+)$/.exec(pane.id)?.[1] ?? 0))))}`;
+  /** A new pane's id: twelve digits, as the host draws them, and like those
+   * it follows from no pane there is. */
+  let drawn = 0;
+  const nextPaneId = () => `pane-${100_000_000_000 + ++drawn}`;
   /**
    * The role catalog's seating, as the landing asks it of Rust: by default
    * every member under the role as asked, trimmed. Who may stand on a team
@@ -270,6 +277,8 @@ export function setup(workspaces: Workspace[]) {
    * the way. Who may start what is the catalog's, tested in
    * `keepdeck-roles`; a test that needs a refusal says which one it gives. */
   const judgeSpawn = vi.fn(async (_asker: Asker, _onto: string | null, _held: readonly TeamSeat[], _role: string): Promise<SpawnRefusal | null> => null);
+  /** The control judge, as the catalog would answer: nothing in the way. */
+  const judgeControl = vi.fn(async (_asker: Asker, _team: string): Promise<ControlRefusal | null> => null);
   /** The lists of models, as the machine that keeps them answers: by default
    * one that has whatever it is asked for. Whether a list has a choice is
    * tested in `keepdeck-model-catalog`; a test says what it lacks. */
@@ -306,14 +315,22 @@ export function setup(workspaces: Workspace[]) {
     catalog: vi.fn<() => RoleCatalog | null>(() => shipped),
     create: vi.fn(async (_asker: Asker, _held: readonly TeamSeat[], _form: CommandForm): Promise<CommandAsked> => ({ kind: "asked", asked: { kind: "notSent" } })),
   };
+  /** The real store of what agents say they run on; a pane's process is
+   * terminal 1. */
+  const paneModels = createPaneModels(() => {});
   const dispose = registerCoreCommands(registry, {
     deck: () => deck,
     agents: () => AGENTS,
     activityOf,
     reachOf,
+    reportedModelOf: (paneId, sessionId) => paneModels.last(paneId, 1, sessionId),
     showPane,
     revealPane,
     requestCloseAgent,
+    close,
+    previewClose,
+    teamActs,
+    suspendTeam,
     stopAgent,
     restartAgent,
     suspendAgent,
@@ -322,6 +339,7 @@ export function setup(workspaces: Workspace[]) {
     createPane,
     createTeam,
     judgeSpawn,
+    judgeControl,
     models,
     teamsIn,
     activateTeam,
@@ -338,6 +356,7 @@ export function setup(workspaces: Workspace[]) {
   return {
     registry,
     deck,
+    paneModels,
     skills,
     mcpLibrary,
     roles,
@@ -346,6 +365,10 @@ export function setup(workspaces: Workspace[]) {
     showPane,
     revealPane,
     requestCloseAgent,
+    close,
+    previewClose,
+    teamActs,
+    suspendTeam,
     stopAgent,
     restartAgent,
     suspendAgent,
@@ -355,6 +378,7 @@ export function setup(workspaces: Workspace[]) {
     createPane,
     createTeam,
     judgeSpawn,
+    judgeControl,
     models,
     teamsIn,
     activateTeam,

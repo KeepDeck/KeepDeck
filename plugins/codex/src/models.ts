@@ -50,6 +50,7 @@ function modelRow({
   // What `thread/start` takes.
   model: id,
   displayName: label,
+  description: about,
   supportedReasoningEfforts: levels,
   defaultReasoningEffort: usual,
 }: Record<string, unknown>): ModelRow | null {
@@ -64,6 +65,7 @@ function modelRow({
   return {
     id,
     label,
+    ...(typeof about === "string" && { description: about }),
     efforts,
     ...(typeof usual === "string" && efforts.some(({ id }) => id === usual) && { defaultEffort: usual }),
   };

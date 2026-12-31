@@ -15,6 +15,7 @@ export interface DockViews {
   instance: string;
   snapshot(): WorkspaceSnapshot;
   selectedPaneId: string | null;
+  openTeamId: string | null;
   onOpenPreview(): void;
 }
 
@@ -46,7 +47,7 @@ const Mounted = memo(function Mounted({ renderer }: { renderer: Renderer }) {
 });
 
 export function useDockTabs(
-  { owner, previewOwner, contributions, crashes, instance, snapshot, selectedPaneId, onOpenPreview }: DockViews,
+  { owner, previewOwner, contributions, crashes, instance, snapshot, selectedPaneId, openTeamId, onOpenPreview }: DockViews,
   controls: Omit<Parameters<typeof dockPresentation>[0], "tabs">,
 ) {
   const renderers = useSyncExternalStore(owner.subscribe, owner.getSnapshot);
@@ -70,10 +71,10 @@ export function useDockTabs(
   useLayoutEffect(() => {
     owner.present(registration && place !== "hidden" ? {
       registration,
-      facts: { place, workspace: snapshot(), selectedPaneId, interactive },
+      facts: { place, workspace: snapshot(), selectedPaneId, openTeamId, interactive },
       onOpenPreview,
     } : null);
-  }, [owner, registration, place, snapshot, selectedPaneId, interactive, onOpenPreview]);
+  }, [owner, registration, place, snapshot, selectedPaneId, openTeamId, interactive, onOpenPreview]);
 
   const items = tabs.map(({ renderer, overlays, ...tab }) => ({
     ...tab,

@@ -80,6 +80,31 @@ describe("Git reviews with the dock closed", () => {
       });
       expect(published).toMatchObject({ result: { kind: "publication" } });
 
+      // The second agent sees the published thread via its own file handle.
+      // Its reply stays private until publication, even from the first author.
+      expect(await call(worker, "reviews", { file: other.file })).toMatchObject({
+        result: { items: [{ current: { reviewUid, number: 1 } }] },
+      });
+      expect(await call(worker, "review", { ...other, review: reviewUid, page: "threads" })).toMatchObject({
+        result: { items: { kind: "threads", rows: [{ root: { revision: {
+          threadId: draft.threadId, body: "Please clarify", anchor: { path: "story.txt", side: "after" },
+        } } }] } },
+      });
+      const thread = { review: reviewUid, thread: draft.threadId };
+      const body = "Should the example say `first`?";
+      const answer = await call(worker, "reply", { ...other, ...thread, round: 1, body, key: "question" });
+      const reply = record(record(answer.result).draft);
+      const replies = () => call(author, "review", { ...original, ...thread, page: "replies" });
+      expect(await replies()).toMatchObject({ result: { items: { kind: "replies", rows: [] } } });
+      await call(worker, "publish", {
+        ...other, review: reviewUid, round: 1, key: "publish-question",
+        selected: JSON.stringify([{ messageId: record(reply.message).messageId, version: reply.version }]),
+      });
+      expect(await replies()).toMatchObject({
+        result: { items: { kind: "replies", rows: [{ author: { kind: "agent", assignmentUuid },
+          revision: { threadId: draft.threadId, body, round: 1 } }] } },
+      });
+
       const snapshot = await port.snapshot(scope.value.scope);
       if (!snapshot.ok) throw new Error(snapshot.error);
       const file = await port.compareLocal(scope.value.scope, snapshot.value.version, 0, { kind: "working" });

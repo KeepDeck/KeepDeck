@@ -23,7 +23,7 @@ describe("closeMessageFor", () => {
     },
     // A last member exactly when there is a worktree to offer: the offer
     // is the team's, and only the last member's dialog carries it.
-    last: targets > 0 ? { name: "wt", folders: Array.from({ length: targets }, (_, i) => `/wt/${i}`) } : null,
+    last: targets > 0 ? { name: "wt", folders: Array.from({ length: targets }, () => ({})) } : null,
   });
   const team = (count: number): CloseWordsTarget => ({ kind: "team", count });
   const whole = (count: number): CloseWordsTarget => ({ kind: "workspace", count });

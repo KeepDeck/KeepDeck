@@ -1,4 +1,4 @@
-use super::{record, Cursor, Error, Shared, QUEUE};
+use super::{record, Cursor, Error, Selection, Shared, QUEUE};
 use crate::{
     cmd::{self, StderrDrain, GIT_TIMEOUT},
     GitError,
@@ -15,7 +15,7 @@ pub(super) fn start(
     args: Vec<String>,
     input: Vec<u8>,
     width: usize,
-    prefix: Option<String>,
+    selection: Option<Selection>,
 ) -> Result<Cursor, Error> {
     let (mut child, stderr) = cmd::spawn(command, Stdio::piped())?;
     let mut stdin = child.stdin.take().unwrap();
@@ -29,7 +29,7 @@ pub(super) fn start(
             let result = thread::scope(|scope| {
                 let writer = scope.spawn(move || stdin.write_all(&input));
                 scope.spawn(|| {
-                    let output = produce(&shared, stdout, width, prefix.as_deref());
+                    let output = produce(&shared, stdout, width, selection);
                     shared.state.lock().unwrap().output = Some(output);
                     shared.changed.notify_all();
                 });
@@ -50,10 +50,15 @@ fn produce(
     shared: &Shared,
     stdout: impl Read,
     width: usize,
-    prefix: Option<&str>,
+    mut selection: Option<Selection>,
 ) -> Result<(), Error> {
     let mut input = BufReader::new(stdout);
     while let Some(row) = record::read(&mut input, width)? {
+        let matched = match &mut selection {
+            None => true,
+            Some(Selection::Sha(prefix)) => row.commit.sha.starts_with(prefix.as_str()),
+            Some(Selection::Text(query)) => query.matches(&mut input, &row.commit.sha)?,
+        };
         let state = shared.state.lock().unwrap();
         let mut state = shared
             .changed
@@ -62,7 +67,7 @@ fn produce(
         if state.cancelled {
             return Err(Error::Cancelled);
         }
-        if prefix.is_some_and(|prefix| !row.commit.sha.starts_with(prefix)) {
+        if !matched {
             continue;
         }
         state.rows.push_back(row);

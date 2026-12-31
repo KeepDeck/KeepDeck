@@ -7,6 +7,7 @@ use crate::{
     cmd, commit,
     layout::Layout,
     operation::{self, remote::upstream, tag},
+    refs::Reference,
 };
 use std::{
     process::Command,
@@ -243,11 +244,16 @@ impl Prepared {
 
     /// Local check for use under the caller's repository permits before
     /// recording intent. No credential lookup or network operation.
-    pub fn verify(&self, checkout: &Checkout) -> Result<(), Error> {
+    /// Return the same ref snapshot used to verify a branch source.
+    pub fn verify(&self, checkout: &Checkout) -> Result<Vec<Reference>, Error> {
         self.verify_with(checkout, &AtomicBool::new(false))
     }
 
-    fn verify_with(&self, checkout: &Checkout, cancelled: &AtomicBool) -> Result<(), Error> {
+    fn verify_with(
+        &self,
+        checkout: &Checkout,
+        cancelled: &AtomicBool,
+    ) -> Result<Vec<Reference>, Error> {
         if checkout.layout() != &self.layout {
             return Err(Changed.into());
         }
@@ -257,18 +263,20 @@ impl Prepared {
             .as_deref()
             .or(r.before.as_deref())
             .ok_or(Unsupported)?;
-        if let Some(name) = &self.local_branch {
-            history::source(checkout, &self.version, name, oid)?;
+        let refs = if let Some(name) = &self.local_branch {
+            let snap = history::source(checkout, &self.version, name, oid)?;
             policy(checkout)?;
+            snap.refs.ok_or(Unsupported)?
         } else {
             self.contact
                 .check_source(checkout, &self.version, &r.reference, oid)?;
-        }
+            Vec::new()
+        };
         if r.after.is_some() {
             branch::verify(&self.scratch, r, cancelled)?;
         }
         self.contact.verify(checkout, cancelled)?;
-        Ok(())
+        Ok(refs)
     }
 
     pub fn publish(self, checkout: &Checkout, cancelled: &AtomicBool) -> Result<Outcome, Error> {

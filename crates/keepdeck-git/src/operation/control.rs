@@ -35,6 +35,7 @@ pub enum Outcome {
 pub enum Error {
     Changed,
     Unresolved,
+    ExternalFilter,
     Dirty,
     Unsupported,
     Unavailable,
@@ -42,6 +43,16 @@ pub enum Error {
 }
 
 use Error::{Busy, Changed, Dirty, Unavailable, Unresolved, Unsupported};
+
+impl From<SnapshotError> for Error {
+    fn from(error: SnapshotError) -> Self {
+        match error {
+            SnapshotError::Changed => Changed,
+            SnapshotError::Unavailable => Unavailable,
+            SnapshotError::ExternalFilter => Self::ExternalFilter,
+        }
+    }
+}
 
 impl From<GitError> for Error {
     fn from(_: GitError) -> Self {
@@ -60,6 +71,12 @@ pub(super) fn object(dir: &File, name: &str, width: usize) -> Result<String, Err
     oid(raw.strip_suffix(b"\n").ok_or(Unsupported)?, width).ok_or(Unsupported)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Access {
+    Metadata,
+    WorkingTree,
+}
+
 // guard::guarded_command disables clean/process drivers and hooks. A
 // checkout may additionally smudge, invoke a merge driver or change which
 // conditional config is active when HEAD is reattached. Refuse these before
@@ -67,6 +84,7 @@ pub(super) fn object(dir: &File, name: &str, width: usize) -> Result<String, Err
 pub(super) fn check_config_and_hooks(
     checkout: &Checkout,
     extra_hooks: &[&'static str],
+    access: Access,
 ) -> Result<commit::Requirements, Error> {
     let keys = guard::read(
         checkout.selected(),
@@ -80,7 +98,24 @@ pub(super) fn check_config_and_hooks(
         ],
         16 * 1024,
     )?;
-    if keys.truncated || keys.bytes != b"core.hookspath\0" {
+    if keys.truncated {
+        return Err(Unsupported);
+    }
+    // Git can apply attributes from the destination tree. The absence of
+    // filter attributes in today's checkout cannot clear a file update.
+    let mut guarded = false;
+    for key in keys.bytes.split_inclusive(|&byte| byte == 0) {
+        match key {
+            b"core.hookspath\0" if !guarded => guarded = true,
+            key if key.starts_with(b"filter.") => {
+                if access == Access::WorkingTree {
+                    return Err(Error::ExternalFilter);
+                }
+            }
+            _ => return Err(Unsupported),
+        }
+    }
+    if !guarded {
         return Err(Unsupported);
     }
     let policy = commit::requirements_with_hooks(checkout, &AtomicBool::new(false), extra_hooks)?;
@@ -91,7 +126,11 @@ pub(super) fn check_config_and_hooks(
 }
 
 pub(super) fn check_config(checkout: &Checkout) -> Result<(), Error> {
-    if check_config_and_hooks(checkout, &[])?.signing {
+    check_access(checkout, Access::WorkingTree)
+}
+
+pub(super) fn check_access(checkout: &Checkout, access: Access) -> Result<(), Error> {
+    if check_config_and_hooks(checkout, &[], access)?.signing {
         return Err(Unsupported);
     }
     Ok(())
@@ -102,7 +141,7 @@ pub(super) fn check_integration(checkout: &Checkout, kind: Integration) -> Resul
         Integration::Merge => &["pre-merge-commit", "post-merge"],
         Integration::Rebase => &["pre-rebase", "post-checkout", "post-rewrite"],
     };
-    if check_config_and_hooks(checkout, events)?.signing {
+    if check_config_and_hooks(checkout, events, Access::WorkingTree)?.signing {
         return Err(Unsupported);
     }
     // The guarded command disables repository-selected verifiers. Without a
@@ -565,10 +604,7 @@ pub(crate) fn check_symbolic_users(checkout: &Checkout, reference: &str) -> Resu
 }
 
 pub(super) fn current(checkout: &Checkout, version: &str) -> Result<Snapshot, Error> {
-    let snapshot = snapshot::read_for_index(checkout).map_err(|e| match e {
-        SnapshotError::Changed => Changed,
-        SnapshotError::Unavailable => Unavailable,
-    })?;
+    let snapshot = snapshot::read_for_index(checkout)?;
     if snapshot.version != version {
         return Err(Changed);
     }
@@ -929,18 +965,14 @@ mod tests {
         fs::write(&todo, "exec touch ran\n").unwrap();
         assert_eq!(run(&checkout, &token, Action::Skip), Err(Unsupported));
         fs::write(&todo, original).unwrap();
-        for (key, value) in [
-            ("commit.gpgSign", "true"),
-            ("filter.custom.smudge", "touch ran"),
-            ("merge.custom.driver", "touch ran"),
-            ("hook.custom.command", "touch ran"),
+        for (key, value, reason) in [
+            ("commit.gpgSign", "true", Unsupported),
+            ("filter.custom.smudge", "touch ran", Error::ExternalFilter),
+            ("merge.custom.driver", "touch ran", Unsupported),
+            ("hook.custom.command", "touch ran", Unsupported),
         ] {
             git(root, &["config", key, value]);
-            assert_eq!(
-                run(&checkout, &token, Action::Skip),
-                Err(Unsupported),
-                "{key}"
-            );
+            assert_eq!(run(&checkout, &token, Action::Skip), Err(reason), "{key}");
             git(root, &["config", "--unset", key]);
         }
         let hook = root.join(".git/hooks/pre-commit");

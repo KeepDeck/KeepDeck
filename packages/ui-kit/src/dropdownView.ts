@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { composes } from "./composing";
 
 /** One option of a Dropdown: the value it sends, what it renders, and
  * whether it is refused now. */
@@ -24,6 +25,19 @@ export interface DropdownNote {
   words: ReactNode;
 }
 
+/** A search field above the options. The caller holds its text and says what
+ * that text leaves: the control matches nothing itself. */
+export interface DropdownSearch {
+  text: string;
+  onText(text: string): void;
+  /** Those of `options` the text leaves, in their order. */
+  left: readonly DropdownOption[];
+  /** The field's name, shown in it while it is empty. */
+  label: string;
+  /** Said in the menu when the text leaves none. */
+  none: string;
+}
+
 /** What the Dropdown draws for what it is given — every decision of the
  * control, away from React: the component holds the open state, the refs
  * and the focus, and maps this. */
@@ -41,6 +55,9 @@ export interface DropdownView {
    * small field in a toolbar), which a longer option would outgrow. */
   widthFrom: "anchor" | "content";
   items: { value: string; label: ReactNode; disabled: boolean; selected: boolean; className: string }[];
+  /** Which of `items` the keys of a search field stand on; -1 for none, and
+   * without a search, where the focus itself is on an option. */
+  standsAt: number;
 }
 
 export function dropdownView(input: {
@@ -53,17 +70,24 @@ export function dropdownView(input: {
   /** The whole control is idle: it keeps showing its value, opens nothing. */
   disabled?: boolean;
   className?: string;
+  /** A menu with a search field: what it leaves, its text, and the value the
+   * arrows last moved to. */
+  search?: { left: readonly DropdownOption[]; text: string; stood: string | null };
 }): DropdownView {
-  const { options, value } = input;
+  const { options, value, search } = input;
   const picked = options.find((option) => option.value === value);
-  const items = options.map((option) => {
+  const offered = search?.left ?? options;
+  const standsAt = search ? standing(offered, value, search) : -1;
+  const items = offered.map((option, at) => {
     const selected = option.value === value;
     return {
       value: option.value,
       label: option.label,
       disabled: option.disabled === true,
       selected,
-      className: selected ? "dropdown__option dropdown__option--active" : "dropdown__option",
+      className: ["dropdown__option", selected && "dropdown__option--active", at === standsAt && "dropdown__option--standing"]
+        .filter(Boolean)
+        .join(" "),
     };
   });
   return {
@@ -80,7 +104,21 @@ export function dropdownView(input: {
     current: picked === undefined ? value : (picked.current ?? picked.label),
     widthFrom: input.variant === "inline" || input.size === "sm" ? "content" : "anchor",
     items,
+    standsAt,
   };
+}
+
+/** Where a search field's keys stand: on the option they moved to, while it
+ * is offered; else on the picked one while nothing but spaces is typed, and
+ * once something is, on the first that can be picked; else on the first. -1
+ * where nothing is offered. */
+function standing(offered: readonly DropdownOption[], value: string, { text, stood }: { text: string; stood: string | null }): number {
+  const at = (wanted: string | null) => offered.findIndex((option) => option.value === wanted);
+  const moved = at(stood);
+  if (moved !== -1) return moved;
+  const due = text.trim() === "" ? at(value) : offered.findIndex((option) => !option.disabled);
+  if (due !== -1) return due;
+  return offered.length > 0 ? 0 : -1;
 }
 
 /** What a key press does to a picker or a menu: nothing of its own (`pass`: it is
@@ -110,4 +148,18 @@ export function pickerKeyOf(
     default:
       return "seek";
   }
+}
+
+/** What a key does while a search field has the keyboard: Up and Down `walk`
+ * the options and Enter `pick`s the one stood on, Escape and Tab let the menu
+ * go, and every other plain key is the field's (`type`) — the space, Home and
+ * End among them, and all an input method composes with. */
+export function searchKeyOf(
+  key: Parameters<typeof pickerKeyOf>[0] & Parameters<typeof composes>[0],
+): "pass" | "close" | "drop" | "walk" | "pick" | "type" {
+  if (composes(key)) return "type";
+  const does = pickerKeyOf(key, true);
+  if (does === "pass" || does === "close" || does === "drop") return does;
+  if (key.key === "Enter") return "pick";
+  return key.key === "ArrowUp" || key.key === "ArrowDown" ? "walk" : "type";
 }

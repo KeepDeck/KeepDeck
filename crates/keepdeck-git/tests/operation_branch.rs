@@ -635,6 +635,8 @@ fn switch_refuses_dirty_hidden_and_ignored_edits_and_never_invokes_drivers() {
         &["restore", "--source=HEAD", "--staged", "--worktree", "file"],
         b"",
     );
+    let before = version(&checkout);
+    let pending = check().unwrap();
     let hook = root.join(".git/hooks/post-checkout");
     fs::create_dir_all(hook.parent().unwrap()).unwrap();
     fs::write(&hook, "#!/bin/sh\necho ran > .git/ran\n").unwrap();
@@ -645,7 +647,19 @@ fn switch_refuses_dirty_hidden_and_ignored_edits_and_never_invokes_drivers() {
         b"",
     );
     fs::write(root.join(".git/info/attributes"), "file filter=probe\n").unwrap();
-    assert_eq!(check(), Err(Error::Unsupported));
+    assert_eq!(check(), Err(Error::ExternalFilter));
+    assert_eq!(
+        run(
+            &checkout,
+            &before,
+            &Action::Switch,
+            &target,
+            Some(TOPIC),
+            &pending.evidence()
+        ),
+        Err(Error::ExternalFilter)
+    );
+    assert_eq!(git(root, &["symbolic-ref", "HEAD"], b""), MAIN);
     git(root, &["config", "--unset", "filter.probe.smudge"], b"");
     apply(&checkout, Action::Switch, &target, Some(TOPIC));
     assert!(!root.join(".git/ran").exists());

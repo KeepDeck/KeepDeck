@@ -84,7 +84,12 @@ fn invalid() -> GitError {
 /// listing must never make the missing paths appear clean.
 pub fn status(path: &Path) -> Result<RepoStatus, GitError> {
     #[cfg(not(unix))]
-    return read_inner(path, None, submodules_unchecked(path, &|_| {}), |_| {});
+    {
+        let unchecked = submodules_unchecked(path, &|_| {});
+        let (git, args) = guard::guarded_command(path, STATUS)?;
+        let output = guard::run(git, args, MAX_BYTES).map_err(|_| invalid())?;
+        return read_inner(path, None, unchecked, &output);
+    }
 
     #[cfg(unix)]
     crate::checkout::Checkout::read_once(path, |selected, layout| {
@@ -198,12 +203,26 @@ pub(crate) fn read(
         .then(|| crate::submodule::StatusLinks::inspect(path, &layout.private))
         .transpose()
         .map_err(|_| invalid())?;
-    let mut result = read_inner(path, Some(&layout.root), unchecked, |git| {
-        configure(git);
+    let command = || {
+        let (mut git, args) = guard::command(path, STATUS);
+        configure(&mut git);
         if let Some(links) = &links {
-            links.restrict(git);
+            links.restrict(&mut git);
         }
-    })?;
+        (git, args)
+    };
+    let (git, args) = command();
+    let output = match guard::run(git, args, MAX_BYTES) {
+        Ok(output) => output,
+        Err(GitError::Command { status: Some(128), .. })
+            if config.needs_clean(path, layout, command, MAX_BYTES) =>
+        {
+            config.verify()?;
+            return Err(GitError::ExternalFilter);
+        }
+        Err(_) => return Err(invalid()),
+    };
+    let mut result = read_inner(path, Some(&layout.root), unchecked, &output)?;
     if let Some(links) = links {
         links.finish(path, &layout.private, &mut result).map_err(|_| invalid())?;
     }
@@ -211,32 +230,27 @@ pub(crate) fn read(
     Ok((result, config.fingerprint))
 }
 
+const STATUS: &[&str] = &[
+    "status",
+    "--ignore-submodules=dirty",
+    "--porcelain=v2",
+    "--branch",
+    "-z",
+    "--untracked-files=all",
+    "--find-renames=50%",
+    "--ahead-behind",
+    "--no-show-stash",
+    "--",
+    ".",
+];
+
 fn read_inner(
     path: &Path,
     root: Option<&Path>,
     unchecked: bool,
-    configure: impl FnOnce(&mut std::process::Command),
+    output: &CappedBytes,
 ) -> Result<RepoStatus, GitError> {
-    let options = &[
-        "status",
-        "--ignore-submodules=dirty",
-        "--porcelain=v2",
-        "--branch",
-        "-z",
-        "--untracked-files=all",
-        "--find-renames=50%",
-        "--ahead-behind",
-        "--no-show-stash",
-        "--",
-        ".",
-    ];
-    #[cfg(unix)]
-    let (mut git, args) = guard::command(path, options);
-    #[cfg(not(unix))]
-    let (mut git, args) = guard::guarded_command(path, options)?;
-    configure(&mut git);
-    let output = guard::run(git, args, MAX_BYTES).map_err(|_| invalid())?;
-    let mut result = parse_status(&output, &prefix(path, root, &output)?)?;
+    let mut result = parse_status(output, &prefix(path, root, output)?)?;
     result.submodules_unchecked = unchecked;
     // A real branch can also be named "(detached)".
     if result.branch.as_deref() == Some(b"(detached)") {

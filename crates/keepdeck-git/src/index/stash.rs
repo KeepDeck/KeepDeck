@@ -41,10 +41,7 @@ pub struct File {
 }
 
 fn current(c: &Checkout, version: &str) -> Result<snapshot::Snapshot, Error> {
-    let snap = snapshot::read_for_index(c).map_err(|e| match e {
-        snapshot::SnapshotError::Changed => Changed,
-        snapshot::SnapshotError::Unavailable => Error::Unavailable,
-    })?;
+    let snap = snapshot::read_for_index(c)?;
     if snap.version != version {
         return Err(Changed);
     }

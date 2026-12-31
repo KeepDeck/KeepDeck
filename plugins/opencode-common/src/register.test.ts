@@ -303,14 +303,14 @@ describe("shared OpenCode server", () => {
       expect((await list({ cwd, workspace, cliVersion })).models).toHaveLength(1);
       await list({ cwd, workspace, cliVersion });
       const servers = asked().map(({ service }) => present(service, "a server"));
-      expect(servers).toHaveLength(4);
+      expect(servers).toHaveLength(6);
       for (const { handoff, ...recipe } of servers) {
         expect(recipe).toEqual(pane);
         expect(handoff).toBeTruthy();
       }
       // One for each read, for all of its commands.
-      expect(servers[0].handoff).toBe(servers[1].handoff);
-      expect(servers[2].handoff).not.toBe(servers[0].handoff);
+      expect(new Set(servers.slice(0, 3).map(({ handoff }) => handoff)).size).toBe(1);
+      expect(servers[3].handoff).not.toBe(servers[0].handoff);
     });
 
     it("start the terminal on a session made on the chosen one, on the server that made it", async () => {
@@ -320,7 +320,7 @@ describe("shared OpenCode server", () => {
       expect(started.env[OPENCODE_SESSION_ENV]).toBe("ses_made");
       expect(started.env.OPENCODE_KEEPDECK_SESSION).toBe(native ? "ses_made" : undefined);
       expect(started.modelDelivery).toEqual({ choice: modelChoice, via: "process" });
-      expect(asked().map(({ args }) => args?.[1])).toEqual(["GET", "POST"]);
+      expect(asked().map(({ args }) => args?.[1])).toEqual(["GET", "GET", "POST"]);
       for (const { service } of asked()) expect(service).toEqual(started.service);
       expect(started.service.handoff).toBeTruthy();
       expect(JSON.stringify(started.service)).not.toContain("ses_made");

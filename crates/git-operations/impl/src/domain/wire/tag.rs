@@ -2,6 +2,30 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use ts_rs::TS;
 
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitTagRef {
+    pub name: super::GitName,
+    pub oid: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitTagFrom {
+    Auto,
+    Start,
+    Tag { tag: GitTagRef },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitTagRange {
+    pub to: GitTagRef,
+    pub from: Option<GitTagRef>,
+}
+
 #[derive(Clone, Eq, PartialEq, Deserialize, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 #[ts(export, export_to = "gitOperations/")]

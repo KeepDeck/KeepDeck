@@ -28,7 +28,8 @@ pub struct Snapshot {
     /// Readable worktree sides in status order, keyed by their original row.
     pub worktree: Vec<WorktreeFile>,
     pub refs: Option<Vec<Reference>>,
-    /// HEAD, visible refs and shallow boundary within this checkout.
+    pub creation: Option<refs::BranchCreation>,
+    /// HEAD, visible refs, creation point and shallow boundary within this checkout.
     pub graph_version: Option<String>,
     pub shallow: Option<Shallow>,
     pub operation: Option<Operation>,
@@ -45,6 +46,8 @@ pub struct Snapshot {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SnapshotError {
     Changed,
+    /// Git needed a clean conversion disabled in the frozen configuration.
+    ExternalFilter,
     Unavailable,
 }
 
@@ -56,6 +59,10 @@ use SnapshotError::{Changed, Unavailable};
 pub struct Shallow(Option<Stat>);
 
 impl Shallow {
+    pub fn is_shallow(&self) -> bool {
+        self.0.is_some()
+    }
+
     fn read(checkout: &Checkout) -> Result<Self, SnapshotError> {
         let common = open_dir(&checkout.layout().common).map_err(|_| Unavailable)?;
         match stat_beneath(&common, Path::new("shallow")) {
@@ -100,6 +107,7 @@ pub fn read_with_history(
     let mut start = Some(start);
     checkout.verify().map_err(|_| Changed)?;
     let private = open_dir(&checkout.layout().private).map_err(|_| Unavailable)?;
+    let common = open_dir(&checkout.layout().common).map_err(|_| Unavailable)?;
     let mut modes: Option<(Stat, bool)> = None;
     let references = (include_shared && checkout.selected() == checkout.layout().root)
         .then(|| refs::Reader::new(checkout.selected()));
@@ -107,28 +115,57 @@ pub fn read_with_history(
         .map_err(|_| Unavailable)
         .and_then(|dir| {
             twice(|files| {
+                let before = Stamps::read(&private, &common)?;
                 // Share the mode scan only for an unchanged index.
                 // Neither the status nor its filter configuration is cached.
-                let stamp = || status::index_stamp(&private).map_err(|_| Unavailable);
-                let before = stamp()?;
                 let cached = modes
-                    .filter(|(stat, _)| Some(*stat) == before)
+                    .filter(|(stat, _)| Some(*stat) == before.index)
                     .map(|(_, value)| value);
-                let item = observe(checkout, &dir, references.as_ref(), cached, files)?;
-                if before != stamp()? {
+                let item = observe(checkout, &dir, references.as_ref(), cached, files);
+                // A branch switch or a config write can fail the status read
+                // itself. That is a race, not an unreadable repository.
+                if before != Stamps::read(&private, &common)? {
                     return Err(Changed);
                 }
+                let item = item?;
                 if let Some(start) = start.take() {
                     if matches!(item.shallow, Some(Shallow(Some(_)))) {
                         start(&item);
                     }
                 }
-                modes = before.map(|stat| (stat, item.status.submodules_unchecked));
+                modes = before
+                    .index
+                    .map(|stat| (stat, item.status.submodules_unchecked));
                 Ok(item)
             })
         });
     checkout.verify().map_err(|_| Changed)?;
     result
+}
+
+/// Files Git rewrites on an ordinary commit, switch or configuration change.
+#[derive(Eq, PartialEq)]
+struct Stamps {
+    index: Option<Stat>,
+    head: Option<Stat>,
+    worktree_config: Option<Stat>,
+    config: Option<Stat>,
+}
+
+impl Stamps {
+    fn read(private: &File, common: &File) -> Result<Self, SnapshotError> {
+        let stamp = |dir, name| match stat_beneath(dir, Path::new(name)) {
+            Ok(stat) => Ok(Some(stat)),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(_) => Err(Unavailable),
+        };
+        Ok(Self {
+            index: status::index_stamp(private).map_err(|_| Unavailable)?,
+            head: stamp(private, "HEAD")?,
+            worktree_config: stamp(private, "config.worktree")?,
+            config: stamp(common, "config")?,
+        })
+    }
 }
 
 fn twice(
@@ -154,28 +191,33 @@ fn observe(
     files: Option<&mut Vec<WorktreeFile>>,
 ) -> Result<Snapshot, SnapshotError> {
     let path = checkout.selected();
-    let (status, config) =
-        status::read(path, checkout.layout(), cached_modes).map_err(|_| Unavailable)?;
+    let (status, config) = status::read(path, checkout.layout(), cached_modes).map_err(|e| match e {
+        crate::GitError::ExternalFilter => SnapshotError::ExternalFilter,
+        _ => Unavailable,
+    })?;
     // A ref alone doesn't guarantee its commit still exists. None is valid
     // for an unborn branch only.
     if repo::head_commit(path).map_err(|_| Unavailable)? != status.oid {
         return Err(Changed);
     }
-    let (refs, operation) = if let Some(reader) = references {
-        let refs = reader.read().map_err(|_| Unavailable)?;
-        if let Some(branch) = status.branch.as_deref() {
-            let current = refs
+    let (refs, creation, operation) = if let Some(reader) = references {
+        let listing = reader.read().map_err(|_| Unavailable)?;
+        let creation = if let Some(branch) = status.branch.as_deref() {
+            let current = listing
+                .public
                 .iter()
-                .find(|r| r.name.strip_prefix(b"refs/heads/") == Some(branch))
-                .map(|r| &r.oid);
-            if current != status.oid.as_ref() {
+                .find(|r| r.name.strip_prefix(b"refs/heads/") == Some(branch));
+            if current.map(|r| &r.oid) != status.oid.as_ref() {
                 return Err(Changed);
             }
-        }
+            current.and_then(|r| listing.creation(r))
+        } else {
+            None
+        };
         let operation = operation::read_inside_verification(checkout).map_err(|_| Unavailable)?;
-        (Some(refs), Some(operation))
+        (Some(listing.public), creation, Some(operation))
     } else {
-        (None, None)
+        (None, None, None)
     };
 
     static SEED: OnceLock<RandomState> = OnceLock::new();
@@ -184,7 +226,7 @@ fn observe(
     (selected.dev(), selected.ino()).hash(&mut hash);
     // Take the graph token before mixing in worktree state. Even a large
     // reference list only goes through the hasher once per observation.
-    (&status.branch, &status.oid, &refs).hash(&mut hash);
+    (&status.branch, &status.oid, &refs, &creation).hash(&mut hash);
     let shallow = refs.as_ref().map(|_| Shallow::read(checkout)).transpose()?;
     let graph_version = shallow.map(|boundary| {
         if let Some(stat) = boundary.0 {
@@ -207,6 +249,7 @@ fn observe(
         status,
         worktree: Vec::new(),
         refs,
+        creation,
         graph_version,
         shallow,
         operation,

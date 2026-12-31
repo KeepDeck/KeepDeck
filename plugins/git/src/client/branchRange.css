@@ -1,0 +1,41 @@
+.kdg-branch-counter, .kdg-branch-base {
+  min-width: 0;
+  max-width: 22rem;
+}
+.kdg-branch > :is(.kdg-branch-counter, .kdg-branch-base) { flex-shrink: 0; max-width: min(19rem, 35cqw); }
+.kdg-branch-counter > span:first-child { font-variant-numeric: tabular-nums; }
+.kdg-branch-counter bdi, .kdg-branch-base bdi, .kdg-branch-range > bdi,
+.kdg-boundary > span, .kdg-tag-options code {
+  white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kdg-branch-base svg { flex: none; }
+.kdg-branch-range, .kdg-boundary {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-height: var(--kdg-summary-height);
+  padding-inline: 8px;
+  flex: none;
+  color: var(--kd-text-2);
+}
+.kdg-branch-range { border-bottom: 1px solid var(--kd-seam); }
+.kdg-branch-range > bdi { color: var(--kd-info); margin-inline-end: auto; }
+.kdg-branch-range > button:not(.kdg-branch-base), .kdg-boundary > button { flex: none; }
+.kdg-boundary { border-top: 1px solid var(--kd-seam); justify-content: space-between; }
+@container history (width < 400px) {
+  .kdg-branch-range, .kdg-boundary { padding-inline: 4px; gap: 4px; }
+  .kdg-branch-range:has(button:nth-of-type(3)) > :is(span, bdi) { display: none; }
+  .kdg-branch-range .kdg-branch-base { margin-right: auto; }
+}
+@container git-panel (width < 920px) {
+  .kdg-branch-counter .kdg-relation, .kdg-branch .kdg-upstream { display: none; }
+}
+@container git-panel (width < 800px) {
+  .kdg-branch > :is(.kdg-branch-counter, .kdg-branch-base) { max-width: 46cqw; }
+}
+@container git-panel (width < 440px) {
+  .kdg-branch-counter bdi { display: none; }
+}

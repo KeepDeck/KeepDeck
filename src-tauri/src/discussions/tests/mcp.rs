@@ -249,6 +249,35 @@ fn invalid_frames_revocation_timeout_and_replacement_do_not_release_results() {
     assert!(begin(Some(7), true).is_none());
 }
 
+#[test]
+fn calls_of_one_agent_that_overlap_are_both_answered() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = working_repo(temp.path());
+    let (_host, bridge) = setup(temp.path(), &repo, FIRST);
+    let begin = || {
+        let owner = &bridge.native.owner;
+        let call = owner.begin("pane-1", Some(7), true, Intent::Changes, deadline());
+        call.unwrap()
+    };
+    let (first, second) = (begin(), begin());
+    let answer = |answer: Result<Value, Failure>| answer.unwrap().to_string();
+    let (started, running) = std::sync::mpsc::channel();
+    std::thread::scope(|threads| {
+        let mut second = Some(second);
+        let mut other = None;
+        // A response is sent under the grant, so the second call finds it busy.
+        assert!(first.run("live", &Default::default(), answer, |_| {
+            let (second, started) = (second.take().unwrap(), started.clone());
+            other = Some(threads.spawn(move || {
+                started.send(()).unwrap();
+                second.run("live", &Default::default(), answer, |_| true)
+            }));
+            running.recv().is_ok()
+        }));
+        assert!(other.unwrap().join().unwrap());
+    });
+}
+
 #[tokio::test]
 async fn revoking_the_implementer_while_encoding_a_conflict_withholds_the_error() {
     use keepdeck_discussions_api::ReviewRound;

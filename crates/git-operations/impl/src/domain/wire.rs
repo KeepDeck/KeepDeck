@@ -12,6 +12,10 @@ mod tag;
 pub use tag::*;
 mod branch;
 pub use branch::*;
+mod creation;
+pub use creation::*;
+mod history;
+pub use history::*;
 mod comparison;
 mod integration;
 pub use integration::*;
@@ -23,6 +27,8 @@ mod worktree;
 pub use worktree::*;
 mod contact;
 pub use contact::*;
+mod sync;
+pub use sync::*;
 mod reflog;
 pub use reflog::*;
 mod remote;
@@ -187,6 +193,7 @@ pub enum GitFailure {
     ResolutionTooLarge,
     OperationDirty,
     OperationUnsupported,
+    ExternalFilter,
     BranchInvalid,
     BranchExists,
     BranchActive,
@@ -223,8 +230,13 @@ pub enum GitFailure {
     RemoteAlreadyCurrent,
     RemoteMissing,
     RemoteMismatch,
+    PullDiverged,
+    PullPublished,
     PushHooks,
     PushSigning,
+    /// The histories diverged, so an ordinary push stopped before sending.
+    PushDiverged,
+    /// An approved push was attempted and not accepted.
     PushRejected,
     PushNeedsFetch,
     RemoteCredentials,
@@ -252,11 +264,32 @@ pub struct GitGraphRequest {
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 #[ts(export, export_to = "gitOperations/")]
 pub enum GitSearch {
-    Message { text: String },
-    Author { text: String },
-    Sha { text: String },
-    Tip { oid: String },
-    Path { path: GitName },
+    Text {
+        text: String,
+    },
+    Message {
+        text: String,
+    },
+    Author {
+        text: String,
+    },
+    Sha {
+        text: String,
+    },
+    Tip {
+        oid: String,
+    },
+    TagRange {
+        to: GitTagRef,
+        from: GitTagFrom,
+    },
+    BranchRange {
+        target: GitBranchTarget,
+        filter: Option<String>,
+    },
+    Path {
+        path: GitName,
+    },
     Clear,
 }
 
@@ -311,6 +344,9 @@ pub struct GitGraphPage {
     pub version: String,
     pub rows: Vec<GitGraphRow>,
     pub next: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tag_range: Option<GitTagRange>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
@@ -354,6 +390,9 @@ pub enum GitStopMatch {
 #[ts(export, export_to = "gitOperations/")]
 pub struct GitRepository {
     pub graph_version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub creation: Option<GitBranchCreation>,
     pub upstream: Option<GitName>,
     pub ahead: Option<u32>,
     pub behind: Option<u32>,
@@ -367,11 +406,15 @@ pub struct GitRepository {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "gitOperations/")]
 pub struct GitReference {
     pub name: GitName,
     pub oid: String,
     pub commit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub tag_date: Option<i64>,
     pub symbolic: Option<GitName>,
     pub upstream: Option<GitName>,
 }

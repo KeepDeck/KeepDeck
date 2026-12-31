@@ -28,7 +28,7 @@ describe("the usage channel, on the host", () => {
 
   const open = async (told: Partial<StubAgentControl> = {}) => (deck = await startDeck(host(), told));
   const until = (label: string, ok: () => boolean, ms = 15_000) => host().until(label, ok, ms);
-  const usage = (payload: Record<string, unknown>) => ({ type: "usage.report", payload });
+  const usage = (payload: Record<string, unknown>) => ({ type: "agent.report", payload });
   const paneUsage = (d: Deck, paneId: string) => d.runtime.paneUsage.getSnapshot().panes.get(paneId);
   /** The stub's account as the page is told of it. */
   const account = (d: Deck) => d.runtime.limits.getSnapshot()?.agents.find((known) => known.agent === "stub");
