@@ -578,17 +578,29 @@ it("opens the deleted file and traces history and blame from the chosen merge pa
   expect(document.activeElement?.textContent).toBe("Browse files");
 });
 
-it("restores a second-page commit file after hiding at scroll zero", async () => {
+it.each(["once", "twice", "revoked", "replaced"])("restores a second-page commit file after hiding at scroll zero (%s)", async mode => {
   const { git, view, panel } = await inspectView(added(0), [], [origin]);
+  const discover = git.discover;
   await act(async () => view.update({ place: "hidden" }));
   let next = "old";
-  git.graph = async (scope, version, cursor) => ({ ok: true, value: {
-    scope, version, rows: cursor === next ? [original] : [origin], next: cursor ? null : next,
-  } });
+  let finishAbandoned: (() => void) | undefined;
+  const walk = vi.fn<GitOperations["graph"]>().mockImplementation(async (scope, version, cursor) => {
+    const result = { ok: true, value: {
+      scope, version, rows: cursor === next ? [original] : [origin], next: cursor ? null : next,
+    } } as const;
+    if (cursor === "abandoned") {
+      if (mode === "revoked") return { ok: false, error: "revoked" };
+      return new Promise(resolve => { finishAbandoned = () => resolve(result); });
+    }
+    return result;
+  });
+  git.graph = walk;
   await act(async () => view.update(panel));
   const second = present(host.querySelectorAll<HTMLButtonElement>(".kdg-commit")[1], "second row");
   await act(async () => second.click());
   expect(host.querySelector(".kdg-meta code")?.textContent).toBe(commit);
+  act(() => present(pickerNamed("Compare with", host), "parent picker").click());
+  await act(async () => present(document.querySelectorAll<HTMLButtonElement>('[role="option"]')[1], "second parent").click());
   vi.mocked(git.compareCommit).mockResolvedValue({ ok: true, value: {
     scope: "scope", version: "refs", before: null, after: { ...side("file-0"), content: { kind: "text", text: "contents" } },
     edits: [{ before: 0, after: 0, removed: 0, added: 1 }],
@@ -597,13 +609,48 @@ it("restores a second-page commit file after hiding at scroll zero", async () =>
   expect(host.querySelector(".kdg-preview .kdg-target")?.textContent).toBe("file-0");
   expect(host.querySelector(".kdg-commits")?.scrollTop).toBe(0);
   await act(async () => view.update({ place: "hidden" }));
+  if (mode !== "once") {
+    next = "abandoned";
+    await act(async () => view.update(panel));
+    expect(walk).toHaveBeenLastCalledWith("scope", "refs", next);
+    expect(host.querySelector(".kdg-preview")).toBeNull();
+    await act(async () => view.update({ place: "hidden" }));
+    const reads = walk.mock.calls.length;
+    const comparisons = vi.mocked(git.compareCommit).mock.calls.length;
+    await act(async () => finishAbandoned?.());
+    expect(walk).toHaveBeenCalledTimes(reads);
+    expect(git.compareCommit).toHaveBeenCalledTimes(comparisons);
+    if (mode === "replaced") {
+      git.discover = async (...args) => {
+        const result = await discover(...args);
+        return result.ok ? { ok: true, value: { ...result.value, checkoutId: "replacement" } } : result;
+      };
+    }
+  }
   next = "fresh";
-  vi.mocked(git.changes).mockResolvedValueOnce(page({ commit, parent: parents[0] }, [added(0)], null, "new"));
+  vi.mocked(git.changes).mockImplementation(async (_scope, _version, range) => page(range, [added(0)], null, "new"));
   await act(async () => view.update(panel));
   expect(host.querySelector(".kdg-commits")?.scrollTop).toBe(0);
+  if (mode === "revoked" || mode === "replaced") {
+    expect(host.querySelector(".kdg-preview")).toBeNull();
+    expect(git.compareCommit).toHaveBeenCalledOnce();
+    return;
+  }
   expect(host.querySelector(".kdg-meta code")?.textContent).toBe(commit);
   expect(host.querySelector(".kdg-preview .kdg-target")?.textContent).toBe("file-0");
+  expect(git.changes).toHaveBeenLastCalledWith("scope", "refs", { commit, parent: parents[1] });
   expect(git.compareCommit).toHaveBeenLastCalledWith("scope", "refs", "new", 0, expect.any(AbortSignal));
+  if (mode === "twice") {
+    await act(async () => { present(host.querySelector(".kdg-panel"), "panel")
+      .dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    await act(async () => present(host.querySelector<HTMLButtonElement>(".kdg-commit"), "first row").click());
+    await act(async () => view.update({ place: "hidden" }));
+    await act(async () => view.update(panel));
+    expect(host.querySelector(".kdg-meta code")?.textContent).toBe(origin.oid);
+    expect(host.querySelector(".kdg-preview")).toBeNull();
+    expect(git.compareCommit).toHaveBeenCalledTimes(2);
+    return;
+  }
   await act(async () => view.update({ place: "hidden" }));
   git.graph = async (scope, version) => ({ ok: true, value: { scope, version, rows: [origin], next: null } });
   await act(async () => view.update(panel));

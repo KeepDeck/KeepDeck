@@ -240,9 +240,9 @@ export function createHistory(git: GitOperations, session: Session, pages: First
       } else if (position?.top) {
         // Mounting a short preview would clamp the saved scroll offset.
         pages.delete(key);
-      } else if (active) {
+      } else if (active && !(active.replaying && !state.selected && selections.has(active.target))) {
         // At the top, replay only as far as a selection in the resident
-        // window. Finishing page one early would retire its file bookmark.
+        // window. A second hide during replay keeps the original extent.
         const index = state.selected && !state.rows.first ? state.rows.locate(state.selected.oid) : undefined;
         position = index !== undefined && index >= (first?.rows.length ?? 0)
           ? { target: active.target, version: active.version, top: 0, length: index + 1 }
