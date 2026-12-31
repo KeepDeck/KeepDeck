@@ -95,9 +95,10 @@ interface Held {
  *  door's fault, or null. */
 type Call = Promise<FrameFault | null>;
 
-/** The latest request for a key can still fill the cache after its writers
- * stopped waiting. A new request for that key supersedes it. */
+/** A key can take any answer since it was requested, until it is pruned
+ * or a later call supplies a frame. Only the current call holds writers. */
 interface FrameRequest {
+  acceptFrom: number;
   waiting?: Call;
 }
 
@@ -109,6 +110,7 @@ export function createStageFrames({ deck, door, feed }: StageFramesDeps): StageF
   let restoredFloor = 0;
   const floorOf = (team: string) => Math.max(restoredFloor, floors.get(team) ?? 0);
   const requests = new Map<string, FrameRequest>();
+  let lastCall = 0;
   const listeners = new Set<() => void>();
   /** Whether the machine took this page's deck. */
   let open = false;
@@ -137,14 +139,16 @@ export function createStageFrames({ deck, door, feed }: StageFramesDeps): StageF
    *  so is a frame of an older state than the one held, or than its team's
    *  floor — a shape since taken back would show between two of the
    *  frames that stand. */
-  const lay = (asks: readonly StageAsk[], framed: Framed, request: FrameRequest) => {
+  const lay = (asks: readonly StageAsk[], framed: Framed, callId: number) => {
     let changed = false;
     asks.forEach(({ key, ask }, at) => {
       const frame = framed.frames[at];
-      if (frame === undefined || requests.get(key) !== request) return;
+      const request = requests.get(key);
+      if (frame === undefined || request === undefined || callId < request.acceptFrom) return;
       if (framed.rev < floorOf(ask.team)) return;
       const held = cache.get(key);
       if (held !== undefined && held.rev > framed.rev) return;
+      request.acceptFrom = callId;
       cache.set(key, { rev: framed.rev, shown: { ask, frame } });
       changed = true;
     });
@@ -153,22 +157,26 @@ export function createStageFrames({ deck, door, feed }: StageFramesDeps): StageF
 
   /** One call of the door for `asks`, whose keys no call asks now. */
   const ask = (asks: readonly StageAsk[]): Call => {
-    const request: FrameRequest = {};
+    const callId = ++lastCall;
     const floorAtRequest = restoredFloor;
     const received = door(asks.map(({ ask: one }) => one)).then((answer) => {
-      if (answer.kind === "framed") lay(asks, answer.framed, request);
+      if (answer.kind === "framed") lay(asks, answer.framed, callId);
       return answer;
     });
     const call: Call = stageReply(received).then<FrameFault | null>((answer) => {
       if (answer === null) return { kind: "unreachable" };
       return answer.kind === "fault" ? answer.fault : null;
     }).finally(() => {
-      delete request.waiting;
+      for (const { key } of asks) {
+        const request = requests.get(key);
+        if (request?.waiting === call) delete request.waiting;
+      }
       // Recovery could not refill keys still waiting for this call.
       if (restoredFloor > floorAtRequest) fill();
     });
-    request.waiting = call;
-    for (const { key } of asks) requests.set(key, request);
+    for (const { key } of asks) {
+      requests.set(key, { acceptFrom: requests.get(key)?.acceptFrom ?? callId, waiting: call });
+    }
     return call;
   };
 

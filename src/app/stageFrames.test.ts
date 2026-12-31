@@ -174,6 +174,37 @@ describe("the first fill", () => {
     expect(door.calls).toHaveLength(1);
   });
 
+  it.each(["lost", "answered"])("shows the first usable frame when the retry is %s", async (retry) => {
+    vi.useFakeTimers();
+    const first = frameDoor();
+    const second = frameDoor();
+    first.hold();
+    second.hold();
+    let door = first;
+    const deck = rig(ONE, (asks) => door.door(asks));
+    deck.hear(HANDSHAKE);
+    await vi.advanceTimersByTimeAsync(5_100);
+    door = second;
+    deck.hear(HANDSHAKE + 1);
+    expect(second.calls).toEqual([[askIn(ONE, "ws-1")]]);
+
+    if (retry === "answered") second.release();
+    await vi.advanceTimersByTimeAsync(0);
+    const before = deck.frameIn(ONE, "ws-1");
+    const changed = vi.fn();
+    deck.frames.subscribe(changed);
+    first.release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(deck.frames.filled()).toBe(true);
+    if (retry === "lost") {
+      expect(before).toBeNull();
+      expect(changed).toHaveBeenCalledOnce();
+    } else {
+      expect(deck.frameIn(ONE, "ws-1")).toBe(before);
+      expect(changed).not.toHaveBeenCalled();
+    }
+  });
+
   it.each(["cached", "in flight", "timed out"])("replaces a temporary frame (%s) when the same key recovers", async (initial) => {
     vi.useFakeTimers();
     const temporaryDoor = frameDoor();
