@@ -106,7 +106,11 @@ export function Dropdown({
   // Held from the first it is shown, or a newer list with another first option
   // would move it.
   if (menuOpen && standsOn !== undefined && standsOn !== stood) setStood(standsOn);
-  const showStanding = () => menuRef.current?.querySelector(".dropdown__option--standing")?.scrollIntoView({ block: "nearest" });
+  // Returns nothing: an effect's return is its cleanup, and a browser may give
+  // `scrollIntoView` a Promise to return.
+  const showStanding = () => {
+    menuRef.current?.querySelector(".dropdown__option--standing")?.scrollIntoView({ block: "nearest" });
+  };
   useEffect(showStanding, [standsOn, search?.text]);
 
   /** The menu goes by the person's own doing: the option holding the focus

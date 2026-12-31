@@ -109,14 +109,15 @@ export function dropdownView(input: {
 }
 
 /** Where a search field's keys stand: on the option they moved to, while it
- * is offered; else on the picked one while nothing is typed; else on the
- * first. -1 where nothing is offered. */
+ * is offered; else on the picked one while nothing but spaces is typed, and
+ * once something is, on the first that can be picked; else on the first. -1
+ * where nothing is offered. */
 function standing(offered: readonly DropdownOption[], value: string, { text, stood }: { text: string; stood: string | null }): number {
   const at = (wanted: string | null) => offered.findIndex((option) => option.value === wanted);
   const moved = at(stood);
   if (moved !== -1) return moved;
-  const picked = text === "" ? at(value) : -1;
-  if (picked !== -1) return picked;
+  const due = text.trim() === "" ? at(value) : offered.findIndex((option) => !option.disabled);
+  if (due !== -1) return due;
   return offered.length > 0 ? 0 : -1;
 }
 
