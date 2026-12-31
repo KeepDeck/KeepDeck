@@ -269,11 +269,15 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
     setDrawer(false);
     toggle.current?.focus({ preventScroll: true });
   }
-  function leaveComparison() {
+  const leaveComparison = useCallback(() => {
     preview.close();
     setRevision(undefined);
     setComparison(undefined);
-  }
+  }, [preview]);
+  const inspectTip = useCallback((oid: string) => {
+    leaveComparison();
+    graph.openTip(oid);
+  }, [graph, leaveComparison]);
   function showBranch(base?: BranchChoice) {
     enterBody();
     integration.close();
@@ -471,10 +475,10 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
   const last = state.recent?.[0];
   const tip = last?.action === "commit" && last.oid;
   const showCommit = tip && graph.labels(tip) && selected?.oid !== tip && !reviewing
-    ? () => { preview.close(); graph.openTip(tip); } : undefined;
+    ? () => inspectTip(tip) : undefined;
   function previousHeadAction(oid: string) {
     if (!interactive || !repo || reviewing || actions.busy || preview.hasDrafts()) return;
-    if (graph.labels(oid)) return () => { leaveComparison(); graph.openTip(oid); };
+    if (graph.labels(oid)) return () => inspectTip(oid);
     // A rewritten tip may no longer be reachable. Use only a row already
     // delivered for this graph, never a cached preview or an arbitrary OID.
     const history = graph.history.getSnapshot();
@@ -727,7 +731,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
               <div className="kdg-main">
                 {repo && (
                   <div className="kdg-history" inert={rebinding || !!file || !!browser && !browser.visiting}>
-                    <Graph key={snapshot.scope} graph={graph} snapshot={snapshot} onMenu={openMenu} />
+                    <Graph key={snapshot.scope} graph={graph} snapshot={snapshot} onMenu={openMenu} onTip={inspectTip} />
                   </div>
                 )}
                 {browser && <RevisionBrowser git={git} scope={browser.scope} version={browser.version}

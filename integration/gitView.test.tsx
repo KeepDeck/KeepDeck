@@ -370,7 +370,16 @@ it("keeps the Git draft through a document move but drops it when the workspace 
       .find(button => button.textContent === name), name);
     await act(async () => tagAction("All changes").click());
     expect(host.querySelector('[aria-label="Tag changes"]')?.textContent).toContain("release.txt");
+    await act(async () => first().click());
+    await act(async () => { first().dispatchEvent(new secondWindow.MouseEvent("contextmenu", { bubbles: true })); });
+    const compareWorking = present([...menuItems()].find(node => node.textContent === "Compare with working tree"), "compare");
+    await act(async () => compareWorking.click());
+    expect(host.textContent).toContain("End comparison");
+    ipc.changes.mockClear();
     await act(async () => tagAction("View commit").click());
+    expect(ipc.changes).toHaveBeenLastCalledWith("owner-1", "scope-1", expect.anything(),
+      { commit: match.oid, parent: match.parents[0] });
+    expect(host.querySelector(".kdg-detail .kdg-path")?.textContent).toBe("committed.txt");
     expect(ipc.search.mock.calls.some(([, , , query]) => query.kind === "tip" && query.oid === match.oid)).toBe(true);
     expect(host.querySelector(".kdg-meta code")?.textContent).toBe(match.oid);
     expect(host.querySelector(".kdg-tag-range")).toBeNull();

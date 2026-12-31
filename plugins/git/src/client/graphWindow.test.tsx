@@ -85,7 +85,7 @@ it("keeps IME edits private, submits once on Enter and cancels pending input on 
   const root = createRoot(host);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
-    await act(async () => root.render(<Graph graph={graph} snapshot={snapshot} onMenu={vi.fn()} />));
+    await act(async () => root.render(<Graph graph={graph} snapshot={snapshot} onMenu={vi.fn()} onTip={graph.openTip} />));
     const field = present(host.querySelector("input"), "history search");
     const set = present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set, "input setter");
     function type(text: string, isComposing = false) {
@@ -148,7 +148,7 @@ it("restores absolute scroll, selection and a merge crossing an evicted page in 
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   try {
-    await act(async () => root.render(<Graph graph={graph} snapshot={snapshot} onMenu={vi.fn()} />));
+    await act(async () => root.render(<Graph graph={graph} snapshot={snapshot} onMenu={vi.fn()} onTip={graph.openTip} />));
     const list = present(host.querySelector<HTMLElement>(".kdg-commits"), "list");
     const scroll = (offset: number) => act(async () => {
       list.scrollTop = offset;
@@ -322,7 +322,7 @@ it.each([33, 1500])("restores scroll at row %i in a new scope after hiding witho
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   try {
-    await act(async () => root.render(<Graph graph={graph} snapshot={{ ...snapshot, scope }} onMenu={vi.fn()} />));
+    await act(async () => root.render(<Graph graph={graph} snapshot={{ ...snapshot, scope }} onMenu={vi.fn()} onTip={graph.openTip} />));
     const list = present(host.querySelector<HTMLElement>(".kdg-commits"), "list");
     expect(list.scrollTop).toBe(top);
     expect(list.querySelector('[aria-pressed="true"] .kdg-subject')?.textContent).toBe("commit " + index);
@@ -382,7 +382,7 @@ it("publishes new tips with their rows and caps a large insert at one short moti
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   try {
-    await act(async () => root.render(<Graph graph={graph} snapshot={snapshot} onMenu={vi.fn()} />));
+    await act(async () => root.render(<Graph graph={graph} snapshot={snapshot} onMenu={vi.fn()} onTip={graph.openTip} />));
     const list = present(host.querySelector<HTMLElement>(".kdg-commits"), "list");
     const inner = present(list.querySelector("ul"), "rows");
     const cancel = vi.fn();
@@ -439,7 +439,7 @@ it("commits column widths only on release, supports cancellation and keeps the m
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   try {
-    await act(async () => root.render(<Graph graph={graph} snapshot={snapshot} onMenu={vi.fn()} />));
+    await act(async () => root.render(<Graph graph={graph} snapshot={snapshot} onMenu={vi.fn()} onTip={graph.openTip} />));
     const list = present(host.querySelector<HTMLElement>(".kdg-commits"), "list");
     const handle = present(host.querySelector<HTMLElement>('[aria-label="Graph column width"]'), "graph separator");
     handle.setPointerCapture = vi.fn();

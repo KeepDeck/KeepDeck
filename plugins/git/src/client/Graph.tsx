@@ -122,7 +122,9 @@ function Commits({ graph, onMenu }: { graph: GraphModel; onMenu: OpenMenu }) {
   );
 }
 
-export const Graph = memo(function Graph({ graph, snapshot, onMenu }: { graph: GraphModel; snapshot: GitSnapshot; onMenu: OpenMenu }) {
+export const Graph = memo(function Graph({ graph, snapshot, onMenu, onTip }: {
+  graph: GraphModel; snapshot: GitSnapshot; onMenu: OpenMenu; onTip(oid: string): void;
+}) {
   const { selected, selectedOid } = useSyncExternalStore(graph.history.subscribe, graph.history.getSnapshot);
   const results = useSyncExternalStore(graph.subscribe, graph.getSnapshot);
   const query = results?.query;
@@ -140,7 +142,7 @@ export const Graph = memo(function Graph({ graph, snapshot, onMenu }: { graph: G
           status={!tags ? results?.failure ? "Comparison unavailable" : "Comparing tags…"
             : String(commits) + (more ? "+" : "") + (commits === 1 && !more ? " commit" : " commits")}
           onBack={graph.workingTree} onFrom={from => graph.openTags(query.to, from)}
-          onSummary={() => graph.history.select(null)} onTip={tags ? () => graph.openTip(tags.target) : undefined} />
+          onSummary={() => graph.history.select(null)} onTip={tags ? () => onTip(tags.target) : undefined} />
       ) : (
         <>
           <SearchBox graph={graph} />
