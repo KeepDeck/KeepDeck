@@ -387,9 +387,11 @@ Read from the 2.0.32 and 2.1.2 source, and verified live on 2.1.2
     `durable.aggregateID` equal to `data.sessionID` count. Other events
     keep arrival order and leave the recorded position unchanged.
     A late ending without a usable position can still end the next turn.
-  - `agent.report` from `session.usage.updated` (running totals, subagents
-    included), `session.step.ended` (context in use) and `model.list`
-    (window);
+  - `agent.report` with usage from `session.step.started` (the step's model
+    and time), then `session.step.ended` or a billed `session.step.failed`
+    (its tokens), subagents included; the conversation's own ended step is
+    the context in use, and `model.list` gives the window. The model's own
+    report is [below](#what-a-session-runs-on-now-2x-and-native);
   - mail through `session.synthetic` (the brief, no turn), `session.prompt`,
     `session.hook("prompt")` (riding along) and `tool.hook("execute.after")`
     (mid-turn). A pane with no conversation yet waits for its first turn.
