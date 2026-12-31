@@ -8,6 +8,8 @@ import { createBranchHistory, type BranchChoice } from "./branchHistory";
 import { targetOf, type Session } from "./session";
 import { confirmTagRange, resolveTagRange, sameTagRange, type TagComparison } from "./tagComparison";
 
+type RowRefs = Pick<ReturnType<typeof referenceIndex>, "labels" | "tips">;
+
 const initialInput = { text: "", invalid: false, composing: false };
 
 interface Results extends HistoryQuery {
@@ -36,7 +38,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
   let results: Results | null = null;
   // Only a completed page replaces the painted results. Never chain old
   // result objects or retain their cursors while typing the next query.
-  let shown: { rows: GraphRows; revision?: number } | undefined;
+  let shown: { rows: GraphRows; revision?: number; version?: string; refs?: RowRefs } | undefined;
   let revision = 0;
   let matches = createGraphWalk(false);
   let request: symbol | undefined;
@@ -45,7 +47,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
   let version: string | undefined;
   let matchPlace: GraphPosition | undefined;
   let refs = referenceIndex();
-  let painting: Pick<typeof refs, "labels" | "tips"> | undefined;
+  let painting: RowRefs | undefined;
   let upstream: string | undefined;
   let jump = 0;
   let checkout: string | undefined;
@@ -153,7 +155,9 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     if ((results.mode === "tip" || results.mode === "sha") && first) history.select(rows.at(0) ?? null);
     else if (!comparison) history.restoreFromMatches(page.rows, !page.next);
     const id = results.revision ?? ++revision;
-    shown = { rows, revision: id };
+    // Search and the unfiltered walk can finish in either order. Retain
+    // only the two display maps for this result, never the navigation groups.
+    shown = { rows, revision: id, version, refs: { labels: refs.labels, tips: refs.tips } };
     publish({ ...results, rows, revision: id, loading: false, more: matches.more(),
       tagComparison: comparison });
   }
@@ -320,7 +324,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     saveWidths: session.setGraphWidths,
     line: (row: GitGraphRow) => (shown?.rows ?? history.getSnapshot().rows).line(row),
     labels: (oid: string) => refs.labels.get(oid),
-    rowRefs: () => painting ?? refs,
+    rowRefs: () => shown?.refs ? shown.version === version ? refs : shown.refs : painting ?? refs,
     referenceGroups: () => refs.groups,
     place: (matching: boolean) => matching ? matchPlace?.top : history.place(),
     remember(matching: boolean, place: number) {
