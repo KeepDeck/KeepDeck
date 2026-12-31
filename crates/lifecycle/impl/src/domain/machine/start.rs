@@ -1132,7 +1132,15 @@ fn shown(state: &State, pane: PaneId, fact: &StartPane) -> Option<Cause> {
         Slot::Failed { .. } => Some(Cause::Failed),
     };
     match cause {
-        Some(Cause::Exited | Cause::Failed) if state.starts.rows.get(&pane).is_some_and(|row| replaces(row, &fact.slot)) => Some(Cause::Starting),
+        Some(Cause::Exited | Cause::Failed)
+            if state
+                .starts
+                .rows
+                .get(&pane)
+                .is_some_and(|row| replaces(row, &fact.slot)) =>
+        {
+            Some(Cause::Starting)
+        }
         cause => cause,
     }
 }
