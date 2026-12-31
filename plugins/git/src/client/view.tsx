@@ -29,7 +29,7 @@ import { NavigationForm } from "./NavigationForm";
 import { ConflictEditor } from "./ConflictEditor";
 import { Comparison } from "./Comparison";
 import { ReviewAccess } from "./ReviewAccess";
-import type { AssignmentChanges } from "./reviewModel";
+import { AssignmentChanges } from "./reviewModel";
 import { createFilePreview, type FilePreview, type FileSource } from "./filePreview";
 import type { Steps } from "./FileSteps";
 import { CommitFiles } from "./CommitFiles";
@@ -211,7 +211,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
   const [access, setAccess] = useState<typeof scope>();
   // Scope objects belong to a single discovery, even if a test host reuses
   // an opaque key after the workspace or team changes.
-  const assignmentChanges = useMemo<AssignmentChanges | undefined>(() => scope && new Set(), [scope]);
+  const assignmentChanges = useMemo<AssignmentChanges | undefined>(() => scope && new AssignmentChanges(), [scope]);
   const accessOpen = !!access && access === scope && interactive && !reviewing && !state.cancellation;
   useLayoutEffect(() => {
     if (access && !accessOpen) setAccess(undefined);
