@@ -26,6 +26,7 @@ pub enum Error {
     Changed,
     Busy,
     Unsupported,
+    ExternalFilter,
     Unavailable,
     Dirty,
     InvalidName,
@@ -81,6 +82,7 @@ impl From<control::Error> for Error {
             control::Error::Unavailable => Unavailable,
             control::Error::Busy | control::Error::Unresolved => Busy,
             control::Error::Unsupported => Unsupported,
+            control::Error::ExternalFilter => ExternalFilter,
             control::Error::Dirty => Dirty,
         }
     }
@@ -513,9 +515,11 @@ fn inspect(
             }
         }
     }
-    control::check_config(checkout)?;
     if matches!(action, Action::Switch | Action::Detach) {
+        control::check_config(checkout)?;
         clean_switch(root, &snapshot, target)?;
+    } else {
+        control::check_access(checkout, control::Access::Metadata)?;
     }
     checkout.verify().map_err(|_| Changed)?;
     let evidence = fingerprint((

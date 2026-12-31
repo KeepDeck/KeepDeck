@@ -220,6 +220,7 @@ function failure(error: unknown): { ok: false; error: GitFailure } {
     case "branchReserved":
     case "operationDirty":
     case "operationUnsupported":
+    case "externalFilter":
     case "operationUnresolved":
     case "indexUnsupported":
     case "unavailable":

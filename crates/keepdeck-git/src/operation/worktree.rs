@@ -67,6 +67,7 @@ pub enum Error {
     Occupied,
     Changed,
     Unsupported,
+    ExternalFilter,
     Unavailable,
 }
 
@@ -97,6 +98,7 @@ impl From<control::Error> for Error {
             control::Error::Changed => Changed,
             control::Error::Unavailable => Unavailable,
             control::Error::Unsupported => Unsupported,
+            control::Error::ExternalFilter => ExternalFilter,
         }
     }
 }
@@ -418,7 +420,7 @@ pub fn preview(checkout: &Checkout, action: &Action) -> Result<Plan, Error> {
         return Err(Unsupported);
     }
     if matches!(action, Action::Lock { .. } | Action::Unlock { .. }) {
-        control::check_config_and_hooks(checkout, &[])?;
+        control::check_config_and_hooks(checkout, &[], control::Access::Metadata)?;
     } else {
         control::check_config(checkout)?;
     }

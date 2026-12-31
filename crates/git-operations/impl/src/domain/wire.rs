@@ -193,6 +193,7 @@ pub enum GitFailure {
     ResolutionTooLarge,
     OperationDirty,
     OperationUnsupported,
+    ExternalFilter,
     BranchInvalid,
     BranchExists,
     BranchActive,

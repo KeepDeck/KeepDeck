@@ -153,7 +153,9 @@ If a completed push or a change to tracking branches leaves the record incomplet
 
 Check shared history yourself if you also use another Git client. KeepDeck can miss a push if the server history changes again before KeepDeck sees it. An external fetch or deletion of a remote-tracking branch can also remove the only local evidence that a commit was published, even if you pushed it from KeepDeck.
 
-If **Activity** says the fetch succeeded but integration stopped, the downloaded commits remain available. Look at the reason before retrying. For diverged histories, choose a strategy and click **Pull** again. For local edits, commit or stash them first. KeepDeck can refuse to update files when Git has external filters such as Git LFS configured. Use Git in a terminal in that case.
+If **Activity** says the fetch succeeded but integration stopped, the downloaded commits remain available. Look at the reason before retrying. For diverged histories, choose a strategy and click **Pull** again. For local edits, commit or stash them first.
+
+If **Activity** reports an external file filter such as Git LFS, Git may have it configured for your account or the whole system. Even if no files use the filter today, incoming commits can introduce it. KeepDeck won’t run the filter or write files without the required conversion. You can still fetch and create branch references. Use Git in a terminal with the filter installed to update the working tree.
 
 ### Choose a server or access method
 

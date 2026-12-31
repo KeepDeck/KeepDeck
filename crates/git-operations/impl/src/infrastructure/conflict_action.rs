@@ -143,6 +143,7 @@ pub(super) fn failure(error: control::Error) -> Failure {
         Error::Dirty => Failure::OperationDirty,
         Error::Unresolved => Failure::OperationUnresolved,
         Error::Unsupported => Failure::OperationUnsupported,
+        Error::ExternalFilter => Failure::ExternalFilter,
         Error::Unavailable => Failure::Unavailable,
         Error::Busy => Failure::Busy,
     }
