@@ -51,6 +51,10 @@ pub struct Entry {
 }
 
 fn observe(checkout: &Checkout, version: &str) -> Result<Snapshot, Error> {
+    observe_for(checkout, version, Source::Selection)
+}
+
+fn observe_for(checkout: &Checkout, version: &str, source: Source<'_>) -> Result<Snapshot, Error> {
     let snap = snapshot::read_for_index(checkout).map_err(|e| match e {
         SnapshotError::Changed => Changed,
         SnapshotError::Unavailable => Unavailable,
@@ -64,7 +68,7 @@ fn observe(checkout: &Checkout, version: &str) -> Result<Snapshot, Error> {
     if snap.status.detached || snap.status.submodules_unchecked {
         return Err(Unsupported);
     }
-    if !snap.status.entries.is_empty() {
+    if !matches!(source, Source::Pull { .. }) && !snap.status.entries.is_empty() {
         return Err(Dirty);
     }
     check_history(checkout)?;
@@ -250,13 +254,12 @@ fn read_entries(
 
 fn current_branch(
     checkout: &Checkout,
-    version: &str,
+    snap: Snapshot,
 ) -> Result<(String, String, Vec<Reference>), Error> {
     if checkout.selected() != checkout.layout().root {
         return Err(Unsupported);
     }
     let root = checkout.selected();
-    let snap = observe(checkout, version)?;
     let head = snap.status.oid.ok_or(Unsupported)?;
     let refs = snap.refs.ok_or(Unsupported)?;
     let branch = String::from_utf8(snap.status.branch.ok_or(Unsupported)?.into_vec())
@@ -272,7 +275,7 @@ fn current_branch(
 /// Observe an externally recovered checkout without attempting a replay.
 /// Hidden index changes must not qualify as a clean worktree.
 pub fn recovered(checkout: &Checkout, version: &str) -> Result<Plan, Error> {
-    let (head, branch, _) = current_branch(checkout, version)?;
+    let (head, branch, _) = current_branch(checkout, observe(checkout, version)?)?;
     super::control::protect_untracked(checkout.selected(), None, &[])?;
     super::control::current(checkout, version)?;
     Ok(Plan {
@@ -287,12 +290,12 @@ pub fn recovered(checkout: &Checkout, version: &str) -> Result<Plan, Error> {
 
 fn destination(
     checkout: &Checkout,
-    version: &str,
+    snap: Snapshot,
     target: &str,
     reference: Option<&str>,
 ) -> Result<(String, String, String, Vec<Reference>), Error> {
     let root = checkout.selected();
-    let (head, branch, refs) = current_branch(checkout, version)?;
+    let (head, branch, refs) = current_branch(checkout, snap)?;
     let target = oid(target.as_bytes(), head.len())
         .filter(|id| !id.bytes().any(|b| b.is_ascii_uppercase()))
         .ok_or(Unsupported)?;
@@ -319,7 +322,8 @@ pub fn single(
     target: &str,
     mainline: Option<&str>,
 ) -> Result<(Plan, Option<usize>), Error> {
-    let (head, target, branch, _) = destination(checkout, version, target, None)?;
+    let (head, target, branch, _) =
+        destination(checkout, observe(checkout, version)?, target, None)?;
     let root = checkout.selected();
     let parents = parents(root, &target)?;
     let number = match (parents.len(), mainline) {
@@ -373,23 +377,42 @@ pub fn preview(
     target: &str,
     reference: Option<&str>,
 ) -> Result<Plan, Error> {
-    preview_with_tracking(checkout, version, kind, target, reference, &[])
+    preview_from(
+        checkout,
+        version,
+        kind,
+        target,
+        reference,
+        Source::Selection,
+    )
 }
 
-/// Include tracking tips displaced by this download in the same ancestry walk.
-pub fn preview_with_tracking(
+#[derive(Clone, Copy)]
+pub enum Source<'a> {
+    Selection,
+    /// Tracking tips displaced by this download.
+    Pull {
+        previous: &'a [&'a str],
+    },
+}
+
+pub fn preview_from(
     checkout: &Checkout,
     version: &str,
     kind: Kind,
     target: &str,
     reference: Option<&str>,
-    previous: &[&str],
+    source: Source<'_>,
 ) -> Result<Plan, Error> {
     let root = checkout.selected();
-    let (head, target, branch, refs) = destination(checkout, version, target, reference)?;
+    let snap = observe_for(checkout, version, source)?;
+    let dirty = !snap.status.entries.is_empty();
+    let (head, target, branch, refs) = destination(checkout, snap, target, reference)?;
     let base = common_base(root, &head, &target)?;
     let relation = if base == target {
         Relation::Current
+    } else if dirty {
+        return Err(Dirty);
     } else if base == head {
         Relation::FastForward
     } else {
@@ -400,6 +423,10 @@ pub fn preview_with_tracking(
         (Relation::Diverged, Kind::Rebase) => {
             let commits = entries(root, &head, &target, Some(&base))?;
             // In a verified linear chain, every later commit contains the first.
+            let previous: &[&str] = match source {
+                Source::Selection => &[],
+                Source::Pull { previous } => previous,
+            };
             let remotes = refs
                 .iter()
                 .filter(|r| r.name.starts_with(b"refs/remotes/"))
@@ -420,7 +447,7 @@ pub fn preview_with_tracking(
         }
         super::control::protect_untracked(root, Some(&target), &picks)?;
     }
-    observe(checkout, version)?;
+    observe_for(checkout, version, source)?;
     Ok(Plan {
         head,
         target,

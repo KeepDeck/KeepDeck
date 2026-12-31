@@ -97,7 +97,14 @@ pub(super) fn preview(
         Preview::Branch(r) => return super::branch::preview(pin, scope, r, cancelled),
         Preview::Integration(r) => r,
     };
-    preview_plan(pin, scope, request, cancelled, journal, &[])
+    preview_plan(
+        pin,
+        scope,
+        request,
+        cancelled,
+        journal,
+        plan::Source::Selection,
+    )
 }
 
 pub(super) fn preview_plan(
@@ -106,7 +113,7 @@ pub(super) fn preview_plan(
     request: GitPlanRequest,
     cancelled: &AtomicBool,
     journal: &super::journal::Journal,
-    previous: &[&str],
+    source: plan::Source<'_>,
 ) -> Reply {
     let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
     let (plan, rewrite) = content::checked(checkout, cancelled, || {
@@ -162,7 +169,7 @@ pub(super) fn preview_plan(
             };
             return Ok((plan, Some(approved)));
         }
-        plan::preview_with_tracking(
+        plan::preview_from(
             checkout,
             &request.version,
             request
@@ -171,7 +178,7 @@ pub(super) fn preview_plan(
                 .map_err(super::conflict_action::failure)?,
             &request.target,
             request.reference.as_deref(),
-            previous,
+            source,
         )
         .map(|plan| (plan, None))
         .map_err(super::conflict_action::failure)

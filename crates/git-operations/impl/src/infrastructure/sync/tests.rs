@@ -255,27 +255,38 @@ fn pull_checks_the_downloaded_tip_configuration_and_worktree_before_integration(
     let journal =
         journal::Journal::with_roots(dir.join("journal"), Arc::new(crate::domain::Roots::default));
     // Transport has already advertised the tracking tip without moving it.
-    let downloaded = || downloaded(&pin, &tip, vec![]);
+    let incoming = || downloaded(&pin, &tip, vec![]);
     let preview =
         |plan: &GitContact| integrate(&pin, plan, GitIntegrationKind::Merge, &ACTIVE, &journal);
     assert!(
-        matches!(preview(&downloaded()),Ok(Observed::Approved(Approval::Integration(p)))
+        matches!(preview(&incoming()),Ok(Observed::Approved(Approval::Integration(p)))
         if p.relation==GitRelation::FastForward && p.target==tip && p.reference.as_deref()==Some(tracking))
     );
-    let contact = downloaded();
+    let contact = incoming();
     run(&["update-ref", tracking, "HEAD"]);
     assert_eq!(preview(&contact), Err(Stale));
     run(&["update-ref", tracking, &tip]);
-    let contact = downloaded();
+    let contact = incoming();
     run(&["remote", "set-url", "one", B]);
     assert_eq!(preview(&contact), Err(Stale));
     run(&["remote", "set-url", "one", A]);
     let path = dir.join("local");
     std::fs::write(&path, b"local edit").unwrap();
     run(&["add", "local"]);
-    assert_eq!(preview(&downloaded()), Err(GitFailure::OperationDirty));
-    assert_eq!(std::fs::read(path).unwrap(), b"local edit");
-    assert_eq!(run(&["show", ":local"]), "local edit");
+    std::fs::write(&path, b"unstaged").unwrap();
+    assert_eq!(preview(&incoming()), Err(GitFailure::OperationDirty));
+    let head = run(&["rev-parse", "HEAD"]);
+    let local = run(&["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "ahead"]);
+    run(&["update-ref", tracking, &head]);
+    for current in [&head, &local] {
+        run(&["update-ref", "HEAD", current]);
+        let before = read(pin.checkout.get().unwrap()).unwrap();
+        assert!(matches!(preview(&downloaded(&pin, &head, vec![])),
+            Ok(Observed::Approved(Approval::Integration(p))) if p.relation == GitRelation::Current));
+        assert_eq!(before, read(pin.checkout.get().unwrap()).unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), b"unstaged");
+        assert_eq!(run(&["show", ":local"]), "local edit");
+    }
 }
 
 #[test]

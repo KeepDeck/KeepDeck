@@ -377,7 +377,9 @@ pub(super) fn integrate(
         request,
         cancelled,
         journal,
-        &previous,
+        keepdeck_git::operation::plan::Source::Pull {
+            previous: &previous,
+        },
     )?;
     if Available::configuration(checkout).map_err(contact::failure)? != held.configuration {
         return Err(Stale);
