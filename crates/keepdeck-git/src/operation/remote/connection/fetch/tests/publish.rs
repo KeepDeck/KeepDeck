@@ -48,11 +48,14 @@ fn publish_the_reviewed_pack_offline_and_prune_only_the_selected_packed_ref() {
         let state = || observe(&checkout, &receipt.remote, &receipt.destination).unwrap();
         assert_eq!(state(), receipt.before);
         assert_ne!(receipt.before, receipt.after);
-        assert_eq!(plan.publish(&checkout, 10, |lost| {
-            assert_eq!(state(), receipt.before);
-            assert_eq!(lost, Some(vec![old.clone()]));
-            Ok(())
-        }), Ok(Outcome::Completed));
+        assert_eq!(
+            plan.publish(&checkout, 10, |lost| {
+                assert_eq!(state(), receipt.before);
+                assert_eq!(lost, Some(vec![old.clone()]));
+                Ok(())
+            }),
+            Ok(Outcome::Completed)
+        );
         assert_eq!(state(), receipt.after);
         assert_eq!(snapshot(), before);
         assert_eq!(git(dir, &["symbolic-ref", HEAD], b""), MAIN);
@@ -152,7 +155,10 @@ fn successive_publications_store_only_new_objects_including_the_second_parent() 
     let first = git(repo, &["commit-tree", &tree, "-p", &root, "-m", "one"], b"");
     git(repo, &["update-ref", "refs/heads/main", &first], b"");
     let initial = fetch(&checkout, repo, false).unwrap();
-    assert_eq!(initial.publish(&checkout, 10, |_| Ok(())), Ok(Outcome::Completed));
+    assert_eq!(
+        initial.publish(&checkout, 10, |_| Ok(())),
+        Ok(Outcome::Completed)
+    );
     // The local initial commit already owns the empty tree.
     let mut one = vec![root.clone(), blob, tree.clone(), first.clone()];
     one.sort();
@@ -171,7 +177,10 @@ fn successive_publications_store_only_new_objects_including_the_second_parent() 
     let next = fetch(&checkout, repo, false).unwrap();
     let scratch = next.scratch.root().to_path_buf();
     drop(remote);
-    assert_eq!(next.publish(&checkout, 10, |_| Ok(())), Ok(Outcome::Completed));
+    assert_eq!(
+        next.publish(&checkout, 10, |_| Ok(())),
+        Ok(Outcome::Completed)
+    );
     assert!(!scratch.exists());
     assert_eq!(git(dir, &["rev-parse", MAIN], b""), merge);
     assert_eq!(git(dir, &["tag", "-l"], b""), "");
@@ -250,7 +259,10 @@ fn repeated_import_never_removes_or_overwrites_another_pack_keep() {
     fs::write(&keep, b"other receipt").unwrap();
     drop(guard);
     assert_eq!(fs::read(&keep).unwrap(), b"other receipt");
-    assert_eq!(plan.publish(&checkout, 10, |_| Ok(())), Ok(Outcome::Completed));
+    assert_eq!(
+        plan.publish(&checkout, 10, |_| Ok(())),
+        Ok(Outcome::Completed)
+    );
     assert_eq!(fs::read(keep).unwrap(), b"other receipt");
 }
 
@@ -277,7 +289,10 @@ fn unchanged_incoming_heads_are_distinct_from_stale_tracking_and_receipts_bind_t
     assert!(!plan.incoming().contains_key("refs/heads/old"));
     let receipt = plan.receipt();
     assert_eq!(receipt.before, receipt.after);
-    assert_eq!(plan.publish(&checkout, 10, |_| Ok(())), Ok(Outcome::Completed));
+    assert_eq!(
+        plan.publish(&checkout, 10, |_| Ok(())),
+        Ok(Outcome::Completed)
+    );
     let stale = fetch(&checkout, remote.path(), true).unwrap();
     git(
         dir,

@@ -4,7 +4,8 @@ mod push;
 use crate::domain::sync::Offers;
 use wire::{
     GitAccess, GitConflictOutcome as Outcome, GitContact, GitContactPurpose, GitContactRequest,
-    GitDirection, GitFetchPlan, GitSyncPreferences, GitSyncReceipt, GitSyncStrategy, GitTrackingChange,
+    GitDirection, GitFetchPlan, GitSyncPreferences, GitSyncReceipt, GitSyncStrategy,
+    GitTrackingChange,
 };
 
 fn preferences() -> GitSyncPreferences {

@@ -218,14 +218,7 @@ fn stopped_merge_can_be_resolved_and_continued() {
     let checkout = Checkout::open(root).unwrap();
     let (before, plan) = preview(&checkout, Kind::Merge, TOPIC);
     assert_eq!(
-        start::run(
-            &checkout,
-            &before,
-            Kind::Merge,
-            false,
-            Some(TOPIC),
-            &plan
-        ),
+        start::run(&checkout, &before, Kind::Merge, false, Some(TOPIC), &plan),
         Ok(Outcome::Conflict(
             snapshot::read_for_index(&checkout).unwrap().stop
         ))
@@ -235,14 +228,7 @@ fn stopped_merge_can_be_resolved_and_continued() {
     let _hold = fs::File::open(checkout.layout().private.join("MERGE_HEAD")).unwrap();
     git(root, &["merge", "--abort"]);
     let (fresh, plan) = preview(&checkout, Kind::Merge, TOPIC);
-    let next = start::run(
-        &checkout,
-        &fresh,
-        Kind::Merge,
-        false,
-        Some(TOPIC),
-        &plan,
-    );
+    let next = start::run(&checkout, &fresh, Kind::Merge, false, Some(TOPIC), &plan);
     let restarted = snapshot::read_for_index(&checkout).unwrap();
     assert_eq!(next, Ok(Outcome::Conflict(restarted.stop)));
     assert_ne!(first.stop, restarted.stop);
@@ -334,14 +320,7 @@ fn skip_then_abort(reschedule: &str) {
     let checkout = Checkout::open(root).unwrap();
     let (before, plan) = preview(&checkout, Kind::Rebase, MAIN);
     assert_eq!(
-        start::run(
-            &checkout,
-            &before,
-            Kind::Rebase,
-            false,
-            Some(MAIN),
-            &plan
-        ),
+        start::run(&checkout, &before, Kind::Rebase, false, Some(MAIN), &plan),
         Ok(Outcome::Conflict(
             snapshot::read_for_index(&checkout).unwrap().stop
         ))
@@ -388,14 +367,7 @@ fn ignored_collision_blocks_preview_and_an_earlier_approval() {
         Err(Error::Dirty)
     );
     assert_eq!(
-        start::run(
-            &checkout,
-            &version,
-            Kind::Rebase,
-            false,
-            Some(TOPIC),
-            &plan,
-        ),
+        start::run(&checkout, &version, Kind::Rebase, false, Some(TOPIC), &plan,),
         Err(Error::Dirty)
     );
     assert_eq!(fs::read(root.join("secret")).unwrap(), b"local\n");

@@ -131,7 +131,9 @@ pub fn read_with_history(
                         start(&item);
                     }
                 }
-                modes = before.index.map(|stat| (stat, item.status.submodules_unchecked));
+                modes = before
+                    .index
+                    .map(|stat| (stat, item.status.submodules_unchecked));
                 Ok(item)
             })
         });

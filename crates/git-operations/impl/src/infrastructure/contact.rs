@@ -178,7 +178,15 @@ pub(super) fn inspect(
         .unwrap()
         .take_if(|p| p.token == plan.token)
         .ok_or(GitFailure::Stale)?;
-    inspect_prepared(checkout, plan, prepared.contact, cancelled, slot, journal, false)
+    inspect_prepared(
+        checkout,
+        plan,
+        prepared.contact,
+        cancelled,
+        slot,
+        journal,
+        false,
+    )
 }
 
 pub(super) fn inspect_prepared(

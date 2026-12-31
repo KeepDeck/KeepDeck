@@ -1,6 +1,8 @@
 //! Durable facts about index and ref publication. Observation after a
 //! restart cannot identify the writer and never starts another write.
-use super::wire::{GitCommitIndexStatus, GitIndexAction, GitIndexRecovery, GitIndexStatus, GitSyncReceipt};
+use super::wire::{
+    GitCommitIndexStatus, GitIndexAction, GitIndexRecovery, GitIndexStatus, GitSyncReceipt,
+};
 use keepdeck_fsm::{stay, to, Next};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -479,8 +481,14 @@ impl Ledger {
             && self.0.iter().all(|r| {
                 valid_id(&r.id)
                     && match &r.operation {
-                        Operation::Fetch { sync: Some(command), .. }
-                        | Operation::Integration { sync: Some(command), .. } => match command.as_ref() {
+                        Operation::Fetch {
+                            sync: Some(command),
+                            ..
+                        }
+                        | Operation::Integration {
+                            sync: Some(command),
+                            ..
+                        } => match command.as_ref() {
                             GitSyncReceipt::Pull { id } => valid_id(id),
                             GitSyncReceipt::FetchAll { id, .. } => {
                                 matches!(r.operation, Operation::Fetch { .. }) && valid_id(id)

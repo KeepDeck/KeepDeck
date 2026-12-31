@@ -174,7 +174,10 @@ impl Offers {
         let first = steps.front()?;
         let sync = match first.action {
             Action::Pull(_) => Some(GitSyncReceipt::Pull { id: receipt }),
-            Action::Fetch if steps.len() > 1 => Some(GitSyncReceipt::FetchAll { id: receipt, last: false }),
+            Action::Fetch if steps.len() > 1 => Some(GitSyncReceipt::FetchAll {
+                id: receipt,
+                last: false,
+            }),
             _ => {
                 steps.front_mut()?.receipt = receipt;
                 None

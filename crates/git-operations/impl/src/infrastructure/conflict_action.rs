@@ -231,7 +231,9 @@ fn recorded(
                 download = Some(prepared);
                 journal.begin_fetch(checkout, id.clone(), receipt, sync.clone())
             }
-            Approval::Integration(plan) => journal.begin_integration(checkout, id.clone(), plan, sync.clone()),
+            Approval::Integration(plan) => {
+                journal.begin_integration(checkout, id.clone(), plan, sync.clone())
+            }
             Approval::Submodule(_) | Approval::Push(_) => return Err(Failure::Stale),
             Approval::Worktree(_) => return Err(Failure::WorktreeUnsupported),
             Approval::Remote(plan) => {
@@ -271,11 +273,15 @@ fn recorded(
             ..
         } => download
             .ok_or(Failure::Stale)?
-            .publish(checkout, crate::domain::sync::publication::MAX_LOST, |lost| {
-                journal
-                    .remember(checkout, lost)
-                    .map_err(|_| keepdeck_git::operation::remote::connection::Error::Unavailable)
-            })
+            .publish(
+                checkout,
+                crate::domain::sync::publication::MAX_LOST,
+                |lost| {
+                    journal.remember(checkout, lost).map_err(|_| {
+                        keepdeck_git::operation::remote::connection::Error::Unavailable
+                    })
+                },
+            )
             .map(to_outcome)
             .map_err(super::contact::failure),
         OperationWrite::Start {

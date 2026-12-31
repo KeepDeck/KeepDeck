@@ -15,7 +15,9 @@ pub enum Intent<'a> {
     /// Allow creation only when the caller can authorize a new branch.
     Normal,
     Update,
-    Force { expected: &'a str },
+    Force {
+        expected: &'a str,
+    },
 }
 
 pub struct Branch<'a> {

@@ -1477,7 +1477,10 @@ mod tests {
         let after = fetch::observe(&checkout, &remote, &destination).unwrap();
         git(dir, &["update-ref", "-d", reference], b"");
         let journal = Journal::new(path.clone());
-        let command = GitSyncReceipt::FetchAll { id: Uuid::new_v4().to_string(), last: false };
+        let command = GitSyncReceipt::FetchAll {
+            id: Uuid::new_v4().to_string(),
+            last: false,
+        };
         drop(
             journal
                 .begin_fetch(
@@ -1497,7 +1500,11 @@ mod tests {
         let receipt = fs::read_to_string(&path).unwrap();
         assert!(!receipt.contains(name) && !receipt.contains(url));
         let status = || match recover(&Checkout::open(dir).unwrap(), &Journal::new(path.clone())) {
-            Some(GitIndexRecovery::Fetch { status, sync: Some(sync), .. }) if *sync == command => status,
+            Some(GitIndexRecovery::Fetch {
+                status,
+                sync: Some(sync),
+                ..
+            }) if *sync == command => status,
             other => panic!("expected a tracking receipt, got {other:?}"),
         };
         assert_eq!(status(), GitIndexStatus::Before);
