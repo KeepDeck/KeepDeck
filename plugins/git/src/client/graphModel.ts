@@ -165,7 +165,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
   }
 
   function sync() {
-    const { snapshot, facts, teamId, scope: access, failure, loading } = session.getSnapshot();
+    const { snapshot, facts, teamId, scope: access, failure, loading, rechecking } = session.getSnapshot();
     const current = snapshot?.repository?.graphVersion;
     const sameGraph = scope === snapshot?.scope && version === current;
     const sameScope = !!scope && scope === snapshot?.scope;
@@ -174,8 +174,8 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     if (!sameGraph || upstream !== remote) {
       // Refs for actions are always current. Keep the two display maps
       // with the old rows until their replacement has arrived.
-      if (!sameScope || !current) painting = undefined;
-      else if (!sameGraph && !painting) painting = { labels: refs.labels, tips: refs.tips };
+      if (!current && !rechecking) painting = undefined;
+      else if (!sameGraph && (sameScope || rechecking) && !painting) painting = { labels: refs.labels, tips: refs.tips };
       refs = referenceIndex(snapshot);
       upstream = remote;
     }

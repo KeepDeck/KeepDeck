@@ -40,6 +40,11 @@ function remember(pages: FirstPages, key: symbol, { target, version }: Walk, row
   pages.set(key, { target, version, rows });
 }
 
+interface Anchor {
+  top: number;
+  oid?: string;
+}
+
 interface Walk {
   target: string;
   scope: string;
@@ -49,7 +54,7 @@ interface Walk {
   pages: number;
   restartAfter: number;
   replaying?: boolean;
-  anchor?: { top: number; oid?: string };
+  anchor?: Anchor;
 }
 
 // A changed graph has no reusable cursors or known extent. Look at most
@@ -67,6 +72,9 @@ export function createHistory(git: GitOperations, session: Session, pages: First
   let explicitSelection = false;
   let pendingMatch: string | undefined;
   let active: Walk | undefined;
+  // Rediscovery may change the scope. Carry only the displayed checkout
+  // identity and reading anchor across the gap between live walks.
+  let interrupted: { target: string; checkoutId: string; anchor: Anchor } | undefined;
   let position: (GraphPosition & Pick<Walk, "target" | "version">) | undefined;
   let refreshing: (Pick<Walk, "target" | "pages"> & { starting: boolean }) | undefined;
   let disposed = false;
@@ -101,14 +109,23 @@ export function createHistory(git: GitOperations, session: Session, pages: First
     return { ...empty, selected: explicitSelection ? state.selected : null };
   }
 
+  function readingAnchor() {
+    const top = position?.top ?? 0;
+    return active?.anchor ?? { top, oid: top ? state.rows.at(Math.floor(top / commitHeight))?.oid : undefined };
+  }
+
+  function holdRows() {
+    if (!state.replacing || (!active && state.selected)) publish({
+      ...empty, rows: state.rows, rowsVersion: state.rowsVersion,
+      loading: true, replacing: true, selectedOid: state.selected?.oid,
+    });
+  }
+
   function read(walk: Walk, preview?: GitGraphRow[]): void {
     const { scope, version } = walk;
     const next = walk.cursor.next();
     if (walk.anchor) {
-      if (!state.replacing) publish({
-        ...empty, rows: state.rows, rowsVersion: state.rowsVersion,
-        loading: true, replacing: true, selectedOid: state.selected?.oid,
-      });
+      holdRows();
     } else if (preview) {
       const rows = createGraphWalk(true).append({ scope, version, rows: preview, next: null });
       if (!rows || typeof rows === "string") return read(walk);
@@ -205,7 +222,7 @@ export function createHistory(git: GitOperations, session: Session, pages: First
   }
 
   function sync() {
-    const { facts, teamId, snapshot, scope, loading, failure, switching } = session.getSnapshot();
+    const { facts, teamId, snapshot, scope, loading, failure, switching, rechecking } = session.getSnapshot();
     const target = facts.place === "hidden" ? undefined : targetOf(facts, teamId);
     if (target && scope?.extent === "checkout" && checkouts.get(target) !== scope.checkoutId) {
       if (pages.get(key)?.target === target) pages.delete(key);
@@ -231,12 +248,17 @@ export function createHistory(git: GitOperations, session: Session, pages: First
           ? { target: active.target, version: active.version, top: 0, length: index + 1 }
           : undefined;
       }
+      if (!switching || !rechecking) interrupted = undefined;
+      else if (active && state.rows.length) {
+        interrupted = { target: active.target, checkoutId: rechecking, anchor: readingAnchor() };
+      }
       active = undefined;
       explicitSelection = false;
       pendingMatch = undefined;
       // The visible handoff can still paint its rows. No cursor, selection
       // or pending read remains live, even if discovery reuses a scope key.
-      if (switching && state.rows.length) {
+      if (interrupted) holdRows();
+      else if (switching && state.rows.length) {
         if (state.selected || state.loading || state.more || state.failure || state.preview) publish({ ...empty, rows: state.rows });
       } else if (state !== empty) publish(empty);
       return;
@@ -246,10 +268,13 @@ export function createHistory(git: GitOperations, session: Session, pages: First
     const sameGraph = active?.scope === scope.scope && active.version === version && active.target === target;
     if (!refreshing && sameGraph) return;
     if (!sameGraph) explicitSelection = false;
-    const top = position?.top ?? 0;
-    const anchor = active?.scope === scope.scope && active.target === target && active.version !== version && state.rows.length
-      ? active.anchor ?? { top, oid: top ? state.rows.at(Math.floor(top / commitHeight))?.oid : undefined }
-      : undefined;
+    let anchor: Anchor | undefined;
+    if (interrupted?.target === target && interrupted.checkoutId === scope.checkoutId) {
+      anchor = interrupted.anchor;
+    } else if (active?.scope === scope.scope && active.target === target && active.version !== version && state.rows.length) {
+      anchor = readingAnchor();
+    }
+    interrupted = undefined;
     if (position && (position.target !== target || position.version !== version)) position = undefined;
     const preview = !position && !active && first?.target === target && first.version === version ? first.rows : undefined;
     if (!preview) pages.delete(key);
@@ -323,6 +348,7 @@ export function createHistory(git: GitOperations, session: Session, pages: First
       disposed = true;
       unsubscribe();
       active = undefined;
+      interrupted = undefined;
       position = undefined;
       pages.delete(key);
       state = empty;
