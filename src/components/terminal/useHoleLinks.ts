@@ -54,7 +54,7 @@ export function useHoleLinks(cwd: string | null): {
   const fileOpen = useRuntimePart("fileOpen");
   const { openUrl } = useRuntimePart("shell");
   const openReference = useRuntimePart("openReference");
-  const [hint, showHint] = useTransient<PaneHint>(HINT_MS);
+  const [hint, showHint] = useTransient<PaneHint | null>(HINT_MS);
   const latestHint = useRef(0);
   return {
     hint,
@@ -62,6 +62,8 @@ export function useHoleLinks(cwd: string | null): {
       open: (link, at) => {
         // URLs and task references share the hint but bypass the file chain.
         const turn = ++latestHint.current;
+        // What the click before came to is not this one's.
+        showHint(null);
         if (link.kind === "reference") {
           const words = openReference(link.target);
           if (words !== null) showHint({ text: words, ...at });
