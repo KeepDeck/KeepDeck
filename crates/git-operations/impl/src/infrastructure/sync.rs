@@ -365,13 +365,19 @@ pub(super) fn integrate(
         mainline: None,
         attempt: 0,
     };
-    let result = super::integration::preview(
+    // follows verified every displaced tip against this contact's pre-fetch snapshot.
+    let previous: Vec<_> = fetch
+        .changes
+        .iter()
+        .filter_map(|change| change.old.as_deref())
+        .collect();
+    let result = super::integration::preview_plan(
         pin,
         plan.scope.clone(),
-        crate::domain::Preview::Integration(request),
+        request,
         cancelled,
         journal,
-        None,
+        &previous,
     )?;
     if Available::configuration(checkout).map_err(contact::failure)? != held.configuration {
         return Err(Stale);

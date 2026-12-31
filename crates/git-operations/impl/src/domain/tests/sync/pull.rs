@@ -156,7 +156,7 @@ fn only_an_explicit_allowed_strategy_can_integrate_diverged_history() {
     };
     partial(
         step(&mut state, reviewed(published)),
-        GitFailure::OperationUnsupported,
+        GitFailure::PullPublished,
     );
     for (strategy, kind) in [
         (Strategy::Merge, Kind::Merge),

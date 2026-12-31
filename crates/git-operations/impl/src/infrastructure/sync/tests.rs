@@ -139,12 +139,112 @@ fn only_the_current_upstream_and_its_matching_push_address_can_be_primary() {
     assert!(detached.push.is_empty() && detached.pull.is_empty());
 }
 
+fn downloaded(pin: &Pin, tip: &str, changes: Vec<GitTrackingChange>) -> GitContact {
+    let checkout = pin.checkout.get().unwrap();
+    let before = read(checkout).unwrap();
+    let contact = GitContact {
+        purpose: GitContactPurpose::Pull {
+            reference: "refs/heads/trunk".into(),
+        },
+        scope: "scope".into(),
+        name: "one".into(),
+        token: id(),
+        version: before.version.clone(),
+        direction: GitDirection::Fetch,
+        access: GitAccess::Anonymous,
+        address: A.into(),
+    };
+    let fetch = GitFetchPlan {
+        scope: contact.scope.clone(),
+        version: contact.version.clone(),
+        name: contact.name.clone(),
+        token: id(),
+        contact: contact.token.clone(),
+        heads: 1,
+        prune: false,
+        changes,
+        tip: Some(tip.to_owned()),
+    };
+    install(
+        pin,
+        Prepared {
+            configuration: Available::configuration(checkout).unwrap(),
+            contacts: BTreeMap::new(),
+            previous: Some((before, Arc::new(fetch))),
+        },
+        &ACTIVE,
+    )
+    .unwrap();
+    contact
+}
+
+#[test]
+fn pull_rebase_keeps_publication_evidence_from_before_the_fetch() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let pin = init(dir);
+    let run = |args: &[&str]| git(dir, args, b"");
+    run(&["remote", "add", "one", A]);
+    run(&["config", "branch.main.remote", "one"]);
+    run(&["config", "branch.main.merge", "refs/heads/trunk"]);
+    let tracking = "refs/remotes/one/trunk";
+    run(&["config", "user.name", "Test"]);
+    run(&["config", "user.email", "test@example.invalid"]);
+    let base = run(&["rev-parse", "HEAD"]);
+    let tip = run(&["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "server"]);
+    std::fs::write(dir.join("local"), b"local").unwrap();
+    run(&["add", "local"]);
+    run(&["commit", "-qm", "local"]);
+    let head = run(&["rev-parse", "HEAD"]);
+    let remote = tempfile::tempdir().unwrap();
+    let path = remote.path().to_str().unwrap();
+    git(remote.path(), &["init", "-q", "--bare", "-b", "trunk"], b"");
+    run(&["push", path, &format!("{tip}:refs/heads/trunk")]);
+    let journal =
+        journal::Journal::with_roots(dir.join("journal"), Arc::new(crate::domain::Roots::default));
+    for old in [&head, &base] {
+        run(&["update-ref", tracking, old]);
+        let contact = downloaded(
+            &pin,
+            &tip,
+            vec![GitTrackingChange {
+                reference: tracking.into(),
+                old: Some(old.clone()),
+                new: Some(tip.clone()),
+            }],
+        );
+        run(&["fetch", path, &format!("+refs/heads/trunk:{tracking}")]);
+        let Ok(Observed::Approved(Approval::Integration(plan))) = integrate(
+            &pin,
+            &contact,
+            GitIntegrationKind::Rebase,
+            &ACTIVE,
+            &journal,
+        ) else {
+            panic!()
+        };
+        assert_eq!(plan.relation, GitRelation::Diverged);
+        assert_eq!(plan.published, old == &head);
+        assert_eq!(run(&["rev-parse", tracking]), tip);
+        assert_eq!(run(&["rev-parse", "HEAD"]), head);
+        assert_eq!(run(&["status", "--porcelain"]), "");
+        if !plan.published {
+            assert_eq!(
+                crate::infrastructure::integration::run(pin.checkout.get().unwrap(), &plan),
+                Ok(keepdeck_git::operation::control::Outcome::Completed)
+            );
+            assert_eq!(run(&["rev-parse", "HEAD^"]), tip);
+            assert_eq!(run(&["show", "HEAD:local"]), "local");
+        }
+        assert_eq!(git(remote.path(), &["rev-parse", "HEAD"], b""), tip);
+    }
+}
+
 #[test]
 fn pull_checks_the_downloaded_tip_configuration_and_worktree_before_integration() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let pin = init(dir);
-    let checkout = pin.checkout.get().unwrap();
     let run = |args: &[&str]| git(dir, args, b"");
     run(&["remote", "add", "one", A]);
     run(&["config", "branch.main.remote", "one"]);
@@ -155,43 +255,7 @@ fn pull_checks_the_downloaded_tip_configuration_and_worktree_before_integration(
     let journal =
         journal::Journal::with_roots(dir.join("journal"), Arc::new(crate::domain::Roots::default));
     // Transport has already advertised the tracking tip without moving it.
-    let downloaded = || {
-        let before = read(checkout).unwrap();
-        let contact = GitContact {
-            purpose: GitContactPurpose::Pull {
-                reference: "refs/heads/trunk".into(),
-            },
-            scope: "scope".into(),
-            name: "one".into(),
-            token: id(),
-            version: before.version.clone(),
-            direction: GitDirection::Fetch,
-            access: GitAccess::Anonymous,
-            address: A.into(),
-        };
-        let fetch = GitFetchPlan {
-            scope: contact.scope.clone(),
-            version: contact.version.clone(),
-            name: contact.name.clone(),
-            token: id(),
-            contact: contact.token.clone(),
-            heads: 1,
-            prune: false,
-            changes: vec![],
-            tip: Some(tip.clone()),
-        };
-        install(
-            &pin,
-            Prepared {
-                configuration: Available::configuration(checkout).unwrap(),
-                contacts: BTreeMap::new(),
-                previous: Some((before, Arc::new(fetch))),
-            },
-            &ACTIVE,
-        )
-        .unwrap();
-        contact
-    };
+    let downloaded = || downloaded(&pin, &tip, vec![]);
     let preview =
         |plan: &GitContact| integrate(&pin, plan, GitIntegrationKind::Merge, &ACTIVE, &journal);
     assert!(

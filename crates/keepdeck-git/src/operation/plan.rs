@@ -373,6 +373,18 @@ pub fn preview(
     target: &str,
     reference: Option<&str>,
 ) -> Result<Plan, Error> {
+    preview_with_tracking(checkout, version, kind, target, reference, &[])
+}
+
+/// Include tracking tips displaced by this download in the same ancestry walk.
+pub fn preview_with_tracking(
+    checkout: &Checkout,
+    version: &str,
+    kind: Kind,
+    target: &str,
+    reference: Option<&str>,
+    previous: &[&str],
+) -> Result<Plan, Error> {
     let root = checkout.selected();
     let (head, target, branch, refs) = destination(checkout, version, target, reference)?;
     let base = common_base(root, &head, &target)?;
@@ -391,7 +403,8 @@ pub fn preview(
             let remotes = refs
                 .iter()
                 .filter(|r| r.name.starts_with(b"refs/remotes/"))
-                .map(|r| r.oid.as_str());
+                .map(|r| r.oid.as_str())
+                .chain(previous.iter().copied());
             let published = reachable(root, &commits.first().ok_or(Unavailable)?.oid, remotes)?;
             (commits, published)
         }

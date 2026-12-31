@@ -104,7 +104,7 @@ impl Pull {
                 Err(GitFailure::PullDiverged)
             }
             GitRelation::Diverged if self.strategy == GitSyncStrategy::Rebase && plan.published => {
-                Err(GitFailure::OperationUnsupported)
+                Err(GitFailure::PullPublished)
             }
             GitRelation::FastForward | GitRelation::Diverged => Ok(Change::Integrate),
         }

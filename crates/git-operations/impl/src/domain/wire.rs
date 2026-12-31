@@ -230,6 +230,7 @@ pub enum GitFailure {
     RemoteMissing,
     RemoteMismatch,
     PullDiverged,
+    PullPublished,
     PushHooks,
     PushSigning,
     PushRejected,

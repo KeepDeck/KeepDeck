@@ -97,6 +97,17 @@ pub(super) fn preview(
         Preview::Branch(r) => return super::branch::preview(pin, scope, r, cancelled),
         Preview::Integration(r) => r,
     };
+    preview_plan(pin, scope, request, cancelled, journal, &[])
+}
+
+pub(super) fn preview_plan(
+    pin: &Pin,
+    scope: String,
+    request: GitPlanRequest,
+    cancelled: &AtomicBool,
+    journal: &super::journal::Journal,
+    previous: &[&str],
+) -> Reply {
     let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
     let (plan, rewrite) = content::checked(checkout, cancelled, || {
         use crate::domain::wire::GitRewriteRequest;
@@ -151,7 +162,7 @@ pub(super) fn preview(
             };
             return Ok((plan, Some(approved)));
         }
-        plan::preview(
+        plan::preview_with_tracking(
             checkout,
             &request.version,
             request
@@ -160,6 +171,7 @@ pub(super) fn preview(
                 .map_err(super::conflict_action::failure)?,
             &request.target,
             request.reference.as_deref(),
+            previous,
         )
         .map(|plan| (plan, None))
         .map_err(super::conflict_action::failure)
