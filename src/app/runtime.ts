@@ -472,6 +472,7 @@ export function createAppRuntime(
   const journalPersistence = createJournalPersistence(
     deckStore,
     deckPersistence,
+    () => lifecycleSnapshot.current()?.missingBindings,
   );
   void handOverTeams({
     deckLoaded,

@@ -91,6 +91,9 @@ pub struct Snapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub migration: Option<super::migration::DeckMigration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub missing_bindings: Option<Vec<super::migration::MissingBinding>>,
     pub sessions_down: bool,
     pub forgotten: Forgotten,
     pub workspaces: BTreeMap<WorkspaceId, WorkspacePhase>,
@@ -372,6 +375,7 @@ pub fn snapshot(state: &State) -> Snapshot {
         page: state.page,
         open: state.open(),
         migration: state.migration.as_ref().map(|pending| pending.plan.clone()),
+        missing_bindings: (state.open() && !state.usage.missing_bindings.is_empty()).then(|| state.usage.missing_bindings.clone()),
         sessions_down: state.sessions_down,
         forgotten: state.forgotten.clone(),
         locked_roots: super::edit::locked_roots(state),

@@ -327,6 +327,36 @@ describe("useJournalPersistence", () => {
     }
   }
 
+  it("queues a recovered binding before a close can overtake boot compaction", async () => {
+    const ws = oneAgent("ws-1");
+    const pane = ws.panes[0];
+    pane.session = { id: "shared", boundAt: T };
+    pane.start = { kind: "fixed", cwd: "/old", branch: "original" };
+    const store = createDeckStore();
+    const actions = draftActions(store);
+    actions.hydrate({ ...store.getSnapshot(), workspaces: [ws], activeId: ws.id });
+    const persistence = mutablePersistence({ restoring: false, waitingForHost: false, frozen: null, load: "loaded" });
+    ipc.loadJournal.mockResolvedValue(Array.from({ length: 600 }, () => storedLine(ws.id, "shared", "codex", "/other")));
+    let finish = () => {};
+    const compacted = new Promise<void>(resolve => (finish = resolve));
+    ipc.compactJournal.mockReturnValueOnce(compacted);
+    journalPersistence = createJournalPersistence(store, persistence.port, () => [
+      { workspace: ws.id, pane: pane.id, conversation: { agent: "claude", session: "shared" } },
+    ]);
+    await journalPersistence.read;
+    actions.closeAgent(ws.id, pane.id);
+    expect(store.getSnapshot().journal.tail[0]).toMatchObject({
+      e: "bound", record: { agent: "claude", sessionId: "shared", cwd: "/old", branch: "original", boundAt: T },
+    });
+    finish();
+    await compacted;
+    const replay = await reload(ipc.compactJournal.mock.calls[0][0]);
+    expect(replay?.records[ws.id]).toMatchObject([
+      { agent: "codex", state: "closed", cwd: "/other" },
+      { agent: "claude", state: "closed", cwd: "/old", branch: "original" },
+    ]);
+  });
+
   it("keeps both agents' paths and their own changes through compaction and reload", async () => {
     const key = { v: 1, wsId: "ws-1", sessionId: "shared", at: T } as const;
     await restoreHistory([

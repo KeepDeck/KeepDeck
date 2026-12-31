@@ -1,8 +1,10 @@
 import {
   foldJournal,
   lastRan,
+  sameSession,
   snapshotJournal,
   type JournalRecords,
+  type JournalSlice,
 } from "../domain/journal";
 import {
   decodeJournalLines,
@@ -11,6 +13,8 @@ import {
 } from "../domain/journal/persist";
 import { appendJournal, compactJournal, loadJournal } from "../ipc/journal";
 import { log } from "../ipc/log";
+import { bindSession, findWorkspace, paneResumeSessionId } from "../domain/deck";
+import type { MissingBinding } from "../ipc/generated/lifecycle/MissingBinding";
 import { createDeckActions } from "./deckActions";
 import type { DeckPersistence } from "./deckPersistence";
 import type { DeckStore } from "./deckStore";
@@ -52,6 +56,7 @@ export interface JournalPersistence {
 export function createJournalPersistence(
   deck: DeckStore,
   persistence: DeckPersistence,
+  missingBindings?: () => readonly MissingBinding[] | undefined,
 ): JournalPersistence {
   const actions = createDeckActions(deck);
   let loaded: LoadedJournal | null = null;
@@ -110,6 +115,24 @@ export function createJournalPersistence(
       return;
     }
     hydrateStarted = true;
+    // The host's cold read may predate this page or a reporter's binding.
+    // Recheck the exact key against both indexes before replaying a gap.
+    let restored: JournalSlice = { records: loaded.records, tail: [] };
+    const { workspaces, journal } = deck.getSnapshot();
+    const gaps = loaded.complete ? missingBindings?.() : undefined;
+    for (const { workspace, pane: id, conversation } of gaps ?? []) {
+      const ws = findWorkspace(workspaces, workspace);
+      const pane = ws?.panes.find(p => p.id === id);
+      if (!ws || pane?.start?.kind !== "fixed" || !pane.session || pane.agentType !== conversation.agent ||
+          paneResumeSessionId(pane) !== conversation.session) continue;
+      const key = { agent: conversation.agent, sessionId: conversation.session };
+      if (restored.records[workspace]?.some(r => sameSession(r, key)) ||
+          journal.records[workspace]?.some(r => sameSession(r, key))) continue;
+      restored = bindSession(restored, ws, pane, pane.session);
+    }
+    // Install the outbox before yielding to compaction. Even a close during
+    // that write must wait for the missing bound to reach disk.
+    actions.hydrateJournal(restored, loaded.complete);
     if (loaded.compact) {
       try {
         await compactJournal(
@@ -123,7 +146,6 @@ export function createJournalPersistence(
       }
     }
     if (disposed) return;
-    actions.hydrateJournal(loaded.records, loaded.complete);
     hydrated = true;
     drain();
   }

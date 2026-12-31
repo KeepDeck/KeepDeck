@@ -4,7 +4,7 @@ use super::{boot::Boot, start::StartFacts, State};
 use crate::domain::command::Revision;
 use crate::domain::ids::{AskId, PaneId, TeamId, WorkspaceId};
 use crate::domain::journal::{Entry, Work};
-use crate::domain::model::{Intent, Landing, Site, TeamAction};
+use crate::domain::model::{Intent, Landing, SessionKey, Site, TeamAction};
 use crate::domain::world::{DeckFacts, TeamAtFacts};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -80,6 +80,16 @@ pub struct DeckMigration {
     pub starts: BTreeMap<PaneId, PaneStart>,
 }
 
+/// A gap in the cold read. The journal owner must still match this exact
+/// binding on the saved pane and check its own current index before writing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "lifecycle/")]
+pub struct MissingBinding {
+    pub workspace: WorkspaceId,
+    pub pane: PaneId,
+    pub conversation: SessionKey,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Pending {
     pub ask: AskId,
@@ -97,6 +107,8 @@ pub(super) struct Usage {
     incomplete: bool,
     ambiguous: Vec<AmbiguousSession>,
     pub panes: BTreeSet<PaneId>,
+    #[serde(default)]
+    pub missing_bindings: Vec<MissingBinding>,
 }
 
 impl Usage {
@@ -158,10 +170,48 @@ impl BindingFacts {
         let mut usage = Usage {
             incomplete: self.history.as_ref().is_none_or(|h| h.garbage != 0 || h.foreign != 0),
             ambiguous: self.history.as_ref().map(|h| h.ambiguous.clone()).unwrap_or_default(),
-            panes: BTreeSet::new(),
+            ..Usage::default()
         };
+        let plan = self.migration(state, deck, starts, &mut usage)?;
+        if !usage.unknown() {
+            usage.missing_bindings = self.missing_bindings(deck, starts, plan.as_ref());
+        }
+        Ok((plan, usage))
+    }
+
+    // Only the pane's own saved start (or the migration about to save it)
+    // can supply the missing record. Two owners of one key prove neither.
+    fn missing_bindings(&self, deck: &DeckFacts, starts: &StartFacts, plan: Option<&DeckMigration>) -> Vec<MissingBinding> {
+        let mut owners = BTreeMap::new();
+        for ws in &deck.workspaces {
+            for pane in &ws.panes {
+                let Some(fact) = starts.panes.get(&pane.id) else { continue };
+                let Some(key) = &fact.conversation else { continue };
+                if pane.remote || fact.remote || fact.workspace != ws.id || !fact.bound
+                    || key.agent != fact.agent || key.session.trim().is_empty() || self.sessions.get(&pane.id) != Some(&key.session)
+                {
+                    continue;
+                }
+                let fixed = match plan.and_then(|plan| plan.starts.get(&pane.id)) {
+                    Some(PaneStart::Team | PaneStart::Fixed { .. }) => true,
+                    Some(PaneStart::Pending | PaneStart::Unresolved) => false,
+                    None => pane.start.is_some(),
+                };
+                owners.entry((&ws.id, key)).and_modify(|owner| *owner = None).or_insert(fixed.then_some(pane.id));
+            }
+        }
+        owners.into_iter().filter_map(|((workspace, conversation), pane)| {
+            let pane = pane?;
+            if !matches!(self.recorded(workspace, &conversation.agent, &conversation.session), Ok(None)) {
+                return None;
+            }
+            Some(MissingBinding { workspace: workspace.clone(), pane, conversation: conversation.clone() })
+        }).collect()
+    }
+
+    fn migration(&self, state: &State, deck: &DeckFacts, starts: &StartFacts, usage: &mut Usage) -> Result<Option<DeckMigration>, ()> {
         if self.unresolved.as_ref().is_some_and(BTreeMap::is_empty) {
-            return Ok((None, usage));
+            return Ok(None);
         }
         let Boot::Waiting { journal } = &state.boot else { return Err(()) };
         let revision = Revision(starts.deck_rev.0.checked_add(1).ok_or(())?);
@@ -244,9 +294,9 @@ impl BindingFacts {
                 return Err(());
             }
             if plan.starts.is_empty() {
-                return Ok((None, usage));
+                return Ok(None);
             }
         }
-        Ok((Some(plan), usage))
+        Ok(Some(plan))
     }
 }

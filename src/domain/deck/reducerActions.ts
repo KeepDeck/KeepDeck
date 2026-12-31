@@ -1,5 +1,5 @@
 import type { ModelChoice } from "@keepdeck/plugin-api";
-import type { JournalRecords } from "../journal";
+import type { JournalEvent, JournalRecords } from "../journal";
 import type { WorkspaceInstance } from "../workspaceInstance";
 import type { Pane, PaneSession } from "./panes";
 import type { DeckState } from "./reducer";
@@ -95,7 +95,7 @@ export type DeckAction =
       pluginId: string;
       value: unknown;
     }
-  | { type: "hydrateJournal"; records: JournalRecords; complete?: boolean; at: string }
+  | { type: "hydrateJournal"; records: JournalRecords; recovered?: JournalEvent[]; complete?: boolean; at: string }
   | { type: "journalFlushed"; count: number }
   // The team's life — see `teams/lifecycle`. Each is the transform's
   // arguments and nothing more; the refusals live in the transform.

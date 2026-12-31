@@ -269,7 +269,7 @@ fn only_the_active_page_can_boot_or_acknowledge_the_same_sequence() {
     }
 }
 
-use super::migration::{AmbiguousSession, BindingFacts, PaneStart, RecordedStart, SessionHistory};
+use super::migration::{AmbiguousSession, BindingFacts, MissingBinding, PaneStart, RecordedStart, SessionHistory};
 
 fn legacy_boot(sim: &mut Sim, revision: u64, incomplete: bool, base: &str) -> AskId {
     let mut deck = start_deck();
@@ -396,6 +396,7 @@ fn ambiguous_old_events_hold_both_agents_until_a_complete_cold_read_repairs_only
         let pane = facts.panes.get_mut(&PaneId(id)).unwrap();
         pane.agent = agent.into();
         pane.bound = true;
+        pane.conversation = Some(model::SessionKey { agent: agent.into(), session: "same".into() });
     }
     let mut history = SessionHistory {
         records: BTreeMap::from([(ws(), vec![record("cli-a", "/first"), record("cli-b", "/second")])]),
@@ -422,6 +423,7 @@ fn ambiguous_old_events_hold_both_agents_until_a_complete_cold_read_repairs_only
     for id in [1, 2] {
         assert_eq!(start::decide(&sim.state, PaneId(id)).cause, start::Cause::Placement);
     }
+    assert!(snapshot(&sim.state).missing_bindings.is_none());
     history.ambiguous.clear();
     history.records.get_mut(&ws()).unwrap().pop();
     let mut sim = open(history);
@@ -431,6 +433,10 @@ fn ambiguous_old_events_hold_both_agents_until_a_complete_cold_read_repairs_only
         (PaneId(2), PaneStart::Fixed { cwd: "/original/".into(), branch: None }),
     ]));
     assert!(!sim.state.open());
+    assert!(snapshot(&sim.state).missing_bindings.is_none());
     sim.send(saved(0, plan.revision.0));
     assert!(sim.state.open());
+    assert_eq!(snapshot(&sim.state).missing_bindings, Some(vec![MissingBinding {
+        workspace: ws(), pane: PaneId(2), conversation: model::SessionKey { agent: "cli-b".into(), session: "same".into() },
+    }]));
 }

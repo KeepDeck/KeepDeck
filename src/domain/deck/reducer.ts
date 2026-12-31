@@ -99,11 +99,9 @@ export const initialDeckState: DeckState = {
   journal: emptyJournal,
 };
 
-/** The `bound` journal event for a pane's session — how a pane becomes a
- * journal record, in ONE place: both binding paths (a reporter postback via
- * `setPaneSession`, a resume-minted pane via `addAgentPane`) must record the
- * same shape, or a field added to the model silently goes missing on one. */
-function bindSession(
+/** Reporter bindings, resumed panes and gaps recovered at boot all write
+ * the same event from the pane's own execution directory and branch. */
+export function bindSession(
   journal: JournalSlice,
   ws: Workspace,
   pane: Pane,
@@ -576,6 +574,7 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
           keepWsIds,
           action.at,
           action.complete,
+          action.recovered,
         ),
       };
     }

@@ -151,7 +151,7 @@ export function applyJournalEvent(
 /** An event about one conversation. */
 type SessionEvent = Exclude<JournalLine, { e: "wsDeleted" }>;
 
-function sameSession(record: SessionRecord, key: Pick<SessionRecord, "agent" | "sessionId">): boolean {
+export function sameSession(record: SessionRecord, key: Pick<SessionRecord, "agent" | "sessionId">): boolean {
   return record.agent === key.agent && record.sessionId === key.sessionId;
 }
 
@@ -328,8 +328,11 @@ export function hydrateJournalSlice(
   liveWsIds: ReadonlySet<string>,
   at: string,
   complete = true,
+  recovered: JournalEvent[] = [],
 ): JournalSlice {
-  const events: JournalEvent[] = [];
+  // A recovered binding belongs to the previous run. Write it before its
+  // boot seal and before any events that arrived during this read.
+  const events = [...recovered];
   const records: JournalRecords = {};
   for (const [wsId, list] of Object.entries(loaded)) {
     if (!liveWsIds.has(wsId)) {

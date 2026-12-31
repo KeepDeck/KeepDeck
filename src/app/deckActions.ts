@@ -15,7 +15,7 @@ import {
   type TasksBy,
 } from "../domain/deck";
 import type { WorkspaceRef } from "../domain/workspaceInstance";
-import type { JournalRecords } from "../domain/journal";
+import type { JournalSlice } from "../domain/journal";
 import { nextAutoTitle } from "../presentation/paneAutoTitle";
 import type { DeckStore } from "./deckStore";
 import { mintWorkspaceId } from "./ids";
@@ -274,8 +274,8 @@ function buildDeckActions(store: DeckStore) {
       dispatch({ type: "dissolveTeam", wsId, teamId }),
     conversationRan: (paneId: string, sessionId: string, choice: ModelChoice, at: string) =>
       dispatch({ type: "conversationRan", paneId, sessionId, choice, at }),
-    hydrateJournal: (records: JournalRecords, complete = true) =>
-      dispatch({ type: "hydrateJournal", records, complete, at: nowIso() }),
+    hydrateJournal: ({ records, tail }: JournalSlice, complete = true) =>
+      dispatch({ type: "hydrateJournal", records, recovered: tail, complete, at: nowIso() }),
     journalFlushed: (count: number) => dispatch({ type: "journalFlushed", count }),
     setWorkspacePluginSlot: (
       wsId: string,
