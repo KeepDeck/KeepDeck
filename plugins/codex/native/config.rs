@@ -31,6 +31,8 @@ pub(super) fn protocol() -> &'static Protocol {
     &SPEC
 }
 
+pub(super) const LIST_CHANGED: &str = "features.mcp_tool_list_changed";
+
 pub(super) fn configure(
     spec: &SpawnSpec,
     settings: &Settings,
@@ -40,7 +42,10 @@ pub(super) fn configure(
     let host = std::env::current_exe().map_err(|_| "missing KeepDeck executable")?;
     // Release idle thread resources (including stdio shims) when the last
     // subscriber leaves, even while other panes keep the server alive.
+    // Codex lists tools before the terminal is live and gets only the common
+    // ones. By default it then ignores tools/list_changed and never asks again.
     let mut config = json!({"thread_unload_delay_secs":0});
+    config[LIST_CHANGED] = json!(true);
     if !Path::new(&settings.socket).is_absolute() {
         return Err("invalid KeepDeck socket".into());
     }
