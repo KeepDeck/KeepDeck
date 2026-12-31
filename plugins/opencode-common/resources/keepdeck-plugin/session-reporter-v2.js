@@ -3,8 +3,8 @@
  * KeepDeck session reporter on opencode 2.x — the 2.x twin of
  * session-reporter.js, started by opencode-v2.js.
  *
- * The same three jobs, from 2.x's own events (packages/schema/src/
- * session-event.ts at v2.1.2):
+ * The same three jobs and a fourth, from 2.x's own events (packages/schema/
+ * src/session-event.ts at v2.1.2):
  *  - BINDING: the pane's conversation, as `session.bound`. A root
  *    `session.created` names it; a resumed pane fires none, so its first
  *    session event does, through the pane session's ancestry. The session
@@ -22,6 +22,11 @@
  *    the pane moved to its conversation, has its start asked for. One that
  *    ENDS while no plugin process runs is reported by nobody. The context in
  *    use is the root's last finished step; the window, from the model catalog.
+ *  - MODEL: what the pane's conversation runs on, in an `agent.report` of its
+ *    own: the session's `model` as it is bound, then each
+ *    `session.model.selected`. A session with no model of its own runs on the
+ *    default, which only its steps name. A pick in the TUI is a draft until
+ *    the next prompt, and opencode tells of it then.
  *
  * Best-effort throughout: nothing here may break the user's session.
  */
@@ -38,7 +43,7 @@ import {
 
 /** @typedef {{ dir: string, pane: string, token: string, socket: string }} Bridge */
 /** @typedef {{ root: string | undefined, left: string | undefined, bound: boolean, classify: (id: string) => Promise<"root" | "child" | "unknown">, rootOf: (id: string) => string, chain: (id: string) => Array<[string, string]>, sameConversation: (id: string, other: string) => Promise<boolean>, note: (child: string, parent: string) => void, newGeneration: (id: string) => boolean, bindFromChain: (id: string, keep?: Array<[string, string]>) => boolean, concernsPane: (id: string) => boolean, detach: () => boolean }} Pane */
-/** @typedef {{ id?: string, providerID?: string }} Model */
+/** @typedef {{ id?: string, providerID?: string, variant?: string }} Model */
 /** @typedef {{ input?: number, output?: number, reasoning?: number, cache?: { read?: number, write?: number } }} Tokens */
 /** @typedef {{ content?: unknown, output?: unknown }} ToolResult */
 /** @typedef {{ id?: string, requestID?: string, sessionID?: string, parentID?: string, assistantMessageID?: string, started?: number, model?: Model, tokens?: Tokens, cost?: number, prompt?: { text?: string }, metadata?: Record<string, unknown>, status?: string, result?: ToolResult }} EventData */
@@ -69,6 +74,12 @@ export async function startReporterV2({ context, bridge, pane }) {
    * @type {Model | undefined} */
   let model;
   let sequence = 0;
+  /** What the conversation served is known to run on: nothing yet, the
+   * default for want of a model of its own, or its own. A new object for each
+   * one bound, and none once the pane let go of it or this reporter stopped: a
+   * read answered after that is dropped.
+   * @type {{ source?: "default" | "own" } | undefined} */
+  let running;
   /** The conversation this reporter is bound to and set up for.
    * @type {string | undefined} */
   let servedRoot;
@@ -90,11 +101,33 @@ export async function startReporterV2({ context, bridge, pane }) {
     lastStep = undefined;
     model = undefined;
     sequence = 0;
+    running = {};
     publish("session.bound", boundReport(root, continuing, switched));
+    void askModel(root, running);
     // The deck starts a conversation it is newly told of from calm: a
     // required ask standing in it is said again.
     waitTold = false;
     tellWait();
+  };
+
+  /** @param {Model} runsOn */
+  const reportModel = (runsOn) => publish("agent.report", { sessionId: servedRoot, model: runsOn });
+
+  /** Ask the conversation just bound what it runs on. A selection heard
+   * meanwhile is the newer word. One with no model of its own runs on the
+   * default, which a step may have named by now.
+   * @param {string} sessionID @param {NonNullable<typeof running>} asked */
+  const askModel = async (sessionID, asked) => {
+    try {
+      const found = await context.session.get({ sessionID });
+      if (!found || running !== asked || asked.source) return;
+      const own = /** @type {Model | undefined} */ (found.model);
+      asked.source = own ? "own" : "default";
+      const runsOn = own ?? model;
+      if (runsOn) reportModel(runsOn);
+    } catch {
+      // Nothing is said: a later selection will say it.
+    }
   };
 
   /** Whether the TUI reports its screen — then the screen, not the bus,
@@ -316,6 +349,14 @@ export async function startReporterV2({ context, bridge, pane }) {
       return;
     }
 
+    // A selection binds nothing: only the conversation served counts.
+    if (type === "session.model.selected") {
+      if (!running || data.sessionID !== servedRoot || !data.model) return;
+      running.source = "own";
+      reportModel(data.model);
+      return;
+    }
+
     if (type === "session.step.started" || type === "session.step.ended" || type === "session.step.failed") {
       await bindThrough(data.sessionID);
       const sessionID = data.sessionID;
@@ -327,7 +368,10 @@ export async function startReporterV2({ context, bridge, pane }) {
         if (data.assistantMessageID) {
           openSteps.set(data.assistantMessageID, { model: data.model, started: data.started });
         }
-        if (ownStep) model = data.model;
+        if (ownStep) {
+          model = data.model;
+          if (running?.source === "default" && model) reportModel(model);
+        }
         return;
       }
       const step = await stepOf(sessionID, data, event.created);
@@ -360,6 +404,7 @@ export async function startReporterV2({ context, bridge, pane }) {
     enqueue,
     onLetGo: () => {
       servedRoot = undefined;
+      running = undefined;
       waitTold = false;
     },
   });
@@ -378,6 +423,9 @@ export async function startReporterV2({ context, bridge, pane }) {
     /** @param {BusEvent} event */
     onEvent: (event) => {
       void enqueue(() => handle(event));
+    },
+    stop: () => {
+      running = undefined;
     },
   };
 }

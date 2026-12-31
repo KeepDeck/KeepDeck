@@ -305,6 +305,27 @@ recipe.
 - 1.x runs on no shared server: its list is empty, and a start on a chosen
   model is refused.
 
+### What a session runs on now (2.x and Native)
+
+The session says it, and the plugin's `model` part reads it
+(`src/reportedModel.ts`). The reporter (`session-reporter-v2.js`) asks
+`session.get` for its `model` once as the pane is bound, inside OpenCode's own
+process, and `session.model.selected` names each new one. A read answered
+after a selection, a move or the reporter's end is dropped, and a failed one is
+not repeated. Checked on 2.6.4 and Native 0.1.0-preview.6 with no network, in
+terminals of a shared server too.
+
+- **A pick in the TUI is a draft.** OpenCode learns of the model or the variant
+  with the next prompt, so KeepDeck hears it from then.
+- A session made with no model of its own runs on the default and has none to
+  tell. Only `session.step.started` names it, so it is known from the first
+  step.
+- A model with no variant chosen comes with the variant `default` or with none.
+  Neither is an effort.
+- The terminal of a shared server passes on only the events that
+  `shared-panel.js` lists.
+- OpenCode 1.x says nothing about its model.
+
 ### After `/new` (2.x, not Native)
 
 `/new` and `/clear` go to the home screen, keep the model and drop the

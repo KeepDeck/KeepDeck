@@ -8,6 +8,7 @@ import { startDeck } from "../../../scripts/reporterHarness";
 import { DECK_SOCKET_ENV, encodeDeckSocket } from "../resources/keepdeck-plugin/deck-socket.js";
 import { HEARTBEAT_MS, writeForeground } from "../resources/keepdeck-plugin/foreground.js";
 import { OPENCODE_MAIL_CHANNELS, renderOpencodeMail } from "./mail";
+import { opencodeModel } from "./reportedModel";
 import { attributeOpencodeEvent, normalizeOpencodeStatus } from "./status";
 import { READY_EVENT } from "../resources/keepdeck-plugin/events.js";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -56,6 +57,16 @@ function createBus() {
 
 type Hook = (event: unknown) => Promise<void> | void;
 
+/** What `session.get` answers with: a session made on the default has no
+ * model of its own. */
+interface SessionInfo {
+  id: string;
+  parentID?: string;
+  agent?: string;
+  model?: { providerID: string; id: string };
+  location?: unknown;
+}
+
 /** The 2.x domains the plugin touches, recording what it does with them. */
 function createContext(parents: Record<string, string | undefined> = {}) {
   const bus = createBus();
@@ -76,7 +87,7 @@ function createContext(parents: Record<string, string | undefined> = {}) {
   const context = {
     event: { subscribe: () => bus.subscribe() },
     session: {
-      get: async ({ sessionID }: { sessionID: string }) => ({
+      get: async ({ sessionID }: { sessionID: string }): Promise<SessionInfo> => ({
         id: sessionID,
         parentID: parents[sessionID],
         agent: "build",
@@ -239,6 +250,14 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
     });
   const ofType = (all: typeof deck.envelopes, type: string) => all.filter((envelope) => envelope.type === type);
   const lastOf = (all: typeof deck.envelopes) => all[all.length - 1];
+  const stepsPosted = () => ofType(deck.envelopes, "agent.report").flatMap((report) => report.payload.steps ?? []);
+  /** What the plugin's model reader makes of everything posted so far. */
+  const models = () =>
+    ofType(deck.envelopes, "agent.report").flatMap((report) => opencodeModel.normalize(report.payload) ?? []);
+  const selected = (sessionID: string, id: string, variant?: string) => ({
+    sessionID,
+    model: { providerID: "fixture", id, variant },
+  });
   const binding = (envelope: (typeof deck.envelopes)[number]) => ({
     sessionId: envelope.payload.sessionId,
     source: envelope.payload.source,
@@ -304,8 +323,10 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       const { context, prompts } = createContext();
       let lookedUp!: () => void;
       const lookup = new Promise<void>((resolve) => (lookedUp = resolve));
+      let lookups = 0;
       context.session.get = async () => {
-        lookedUp();
+        // The reporter reads its model first; the courier's lookup follows.
+        if (++lookups === 2) lookedUp();
         throw new Error("Session not found: ses_gone");
       };
       await setup(context);
@@ -855,7 +876,7 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       }
     });
 
-    it("hears, in a terminal of a shared server, the subagents that ran before it, and no other tab's", async () => {
+    it("hears, in a terminal of a shared server, a selection and the subagents that ran before it, no other tab's", async () => {
       const { context, messages } = createContext({ ses_kid: "ses_a", ses_far: "ses_other" });
       vi.stubEnv("OPENCODE_KEEPDECK_CHANNEL", dir);
       vi.stubEnv(DECK_SOCKET_ENV, encodeDeckSocket({ path: join(dir, "none.sock"), client: "s" }));
@@ -891,14 +912,19 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
         Object.assign(messages, { msg_far: saved(90, 180), msg_k: saved(100, 190) });
         end("ses_far", "msg_far", 180);
         end("ses_kid", "msg_k", 190);
-        await until(() => ofType(deck.envelopes, "agent.report").length > 0);
+        await until(() => stepsPosted().length > 0);
         // The user opens the other tab: its subagent was at work all along.
         shown.sessionID = "ses_other";
         messages.msg_far2 = saved(200, 290);
         end("ses_far", "msg_far2", 290);
-        await until(() => ofType(deck.envelopes, "agent.report").length > 1);
+        await until(() => stepsPosted().length > 1);
 
         expect(await ids()).toEqual(["msg_k@100", "msg_far2@200"]);
+        present(listeners.get("session.model.selected"), "a listener for selections")({
+          type: "session.model.selected",
+          data: selected("ses_other", "big"),
+        });
+        await until(() => models().some((said) => said.choice.id === "fixture/big"));
       } finally {
         stop?.();
         vi.unstubAllEnvs();
@@ -922,6 +948,94 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
         sessionId: "ses_b",
         contextTokens: 22,
       });
+    });
+  });
+
+  describe("model", () => {
+    const step = (bus: ReturnType<typeof createBus>, sessionID: string, id: string) =>
+      bus.push("session.step.started", {
+        sessionID,
+        assistantMessageID: `msg_${id}`,
+        model: { providerID: "fixture", id },
+        started: 1,
+      });
+    const said = (sessionId: string, id: string, effort?: string) => ({
+      sessionId,
+      choice: { id: `fixture/${id}`, ...(effort && { effort }) },
+    });
+
+    it("says the conversation's model as it is bound, then each selection, and no other session's", async () => {
+      const { context, bus } = createContext();
+      await setup(context);
+      bus.push("session.created", { sessionID: "ses_a" });
+      bus.push("session.created", { sessionID: "ses_kid", parentID: "ses_a" });
+      await until(() => models().length > 0);
+      bus.push("session.model.selected", selected("ses_kid", "kid"));
+      bus.push("session.model.selected", selected("ses_other", "other"));
+      bus.push("session.model.selected", selected("ses_a", "big", "high"));
+      bus.push("session.model.selected", selected("ses_a", "big", "default"));
+      // It has a model of its own: what a step ran on is not the word on it.
+      step(bus, "ses_a", "stepped");
+      await reported();
+
+      expect(models()).toEqual([said("ses_a", "probe"), said("ses_a", "big", "high"), said("ses_a", "big")]);
+    });
+
+    it("drops a read answered after a selection, after a move, or after the plugin stopped", async () => {
+      const { context, bus } = createContext();
+      const answer = context.session.get;
+      const reads: (() => void)[] = [];
+      context.session.get = (input: { sessionID: string }) =>
+        new Promise((resolve) => reads.push(() => resolve(answer(input))));
+      await setup(context);
+      bus.push("session.created", { sessionID: "ses_a" });
+      bus.push("session.model.selected", selected("ses_a", "newer"));
+      await until(() => models().length > 0);
+      reads[0]();
+      await reported();
+      bus.push("session.created", { sessionID: "ses_b" });
+      bus.push("session.created", { sessionID: "ses_c" });
+      await until(() => reads.length === 3);
+      reads[1]();
+      reads[2]();
+      await until(() => models().length > 1);
+      bus.push("session.created", { sessionID: "ses_d" });
+      await until(() => reads.length === 4);
+      for (const cleanup of cleanups.splice(0)) cleanup();
+      reads[3]();
+      await reported();
+
+      expect(models()).toEqual([said("ses_a", "newer"), said("ses_c", "probe")]);
+    });
+
+    it("says the default a step names only for a session with no model of its own, until one is selected", async () => {
+      const { context, bus } = createContext();
+      let answer!: () => void;
+      context.session.get = ({ sessionID }) =>
+        new Promise((resolve, reject) => {
+          answer = () => (sessionID === "ses_a" ? resolve({ id: sessionID }) : reject(new Error("unread")));
+        });
+      await setup(context);
+      bus.push("session.created", { sessionID: "ses_a" });
+      bus.push("session.created", { sessionID: "ses_kid", parentID: "ses_a" });
+      step(bus, "ses_a", "usual");
+      step(bus, "ses_kid", "kid");
+      await reported();
+      // Not known yet whether it has a model of its own.
+      expect(models()).toEqual([]);
+      answer();
+      await until(() => models().length > 0);
+      step(bus, "ses_a", "moved");
+      bus.push("session.model.selected", selected("ses_a", "own"));
+      step(bus, "ses_a", "late");
+      // A failed read leaves it unknown: its steps say nothing.
+      bus.push("session.created", { sessionID: "ses_b" });
+      await reported();
+      answer();
+      step(bus, "ses_b", "unread");
+      await reported();
+
+      expect(models()).toEqual([said("ses_a", "usual"), said("ses_a", "moved"), said("ses_a", "own")]);
     });
   });
 
@@ -1162,8 +1276,9 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       bus.push("permission.replied", { sessionID: "ses_a", requestID: "per_a", reply: "once" });
       await reported();
 
-      // The courier's asks for mail ride along; they are not the wait.
-      expect(posted().filter((type) => type !== "mail.ask")).toEqual([
+      // The courier's asks for mail and each binding's model ride along; they
+      // are not the wait.
+      expect(posted().filter((type) => type !== "mail.ask" && type !== "agent.report")).toEqual([
         "permission.asked",
         "session.bound",
         "session.bound",

@@ -35,7 +35,7 @@ interface Offered {
 const isName = (value: unknown): value is string => typeof value === "string" && value !== "";
 
 /** The provider and the model in one id. A model's own id may hold slashes. */
-const rowId = (providerID: string, id: string) => `${providerID}/${id}`;
+export const rowId = (providerID: string, id: string) => `${providerID}/${id}`;
 
 /** One request; null for one that failed or answered no JSON. */
 async function request(ports: ExecPorts, cwd: string, args: readonly string[], timeoutMs?: number): Promise<Record<string, unknown> | null> {
