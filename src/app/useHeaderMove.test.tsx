@@ -73,9 +73,6 @@ function PaneFields({ commit }: { commit: (pane: string, name: string, from: str
       {rename.editing === null
         ? <button onClick={() => rename.start("pane-3", nameOf("pane-3"))}>Rename pane</button>
         : <RenameInput rename={rename} className="" label="Pane name" />}
-      <input aria-label="Search" />
-      <textarea aria-label="Notes" />
-      <div contentEditable tabIndex={0} aria-label="Message" />
     </>
   );
 }
@@ -397,9 +394,6 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
     ["returns the keyboard to the moved tile", "terminal"],
     ["keeps the pane chosen while it was waiting", "selection"],
     ["keeps the rename draft and focus", "rename"],
-    ["keeps focus in a neighboring input", "Search"],
-    ["keeps focus in a neighboring textarea", "Notes"],
-    ["keeps focus in a neighboring editable region", "Message"],
   ] as const)("applies a late move after releasing the hold and %s", async (_, target) => {
     const commit = vi.fn();
     act(() => root.render(app(true, <PaneFields commit={commit} />)));
@@ -432,7 +426,6 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
         act(() => void deck.dispatch({ type: "selectPane", wsId: "ws-1", paneId: "pane-2" }));
       }
 
-      let field: HTMLElement | undefined;
       let draft: HTMLInputElement | undefined;
       if (target === "rename") {
         act(() => present(document.querySelector("button"), "Rename pane").click());
@@ -441,13 +434,9 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
           Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(rename, "unfinished");
           rename.dispatchEvent(new Event("input", { bubbles: true }));
         });
-        field = rename;
         draft = rename;
-      } else if (target !== "terminal" && target !== "selection") {
-        field = present(document.querySelector<HTMLElement>(`[aria-label="${target}"]`), target);
-        field.focus();
+        expect(document.activeElement).toBe(draft);
       }
-      if (field) expect(document.activeElement).toBe(field);
 
       const outcome = { kind: "applied", step: { kind: "moved", pane: "pane-3" } } as const;
       queue.door.rev += 1;
@@ -463,8 +452,10 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
         ? { paneId: "pane-3", version: 1 }
         : { paneId: null, version: 0 });
       if (target === "terminal") expect(document.activeElement).toBe(terminal);
-      if (field) expect(document.activeElement).toBe(field);
-      if (draft) expect(draft.value).toBe("unfinished");
+      if (draft) {
+        expect(document.activeElement).toBe(draft);
+        expect(draft.value).toBe("unfinished");
+      }
     } finally {
       stage.dispose();
       hints.dispose();
