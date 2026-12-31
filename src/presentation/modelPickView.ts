@@ -112,10 +112,12 @@ export function modelPickView({ remembered, pick, answer }: ModelPick): ModelPic
 
 /** The rows a typed text leaves: each word of it is in the name, beside the
  * name or in the id, where the provider stands. Not in the description: its
- * common words would bring back rows nobody meant. */
+ * common words would bring back rows nobody meant. The CLI's own settings go
+ * by their name alone: what stands beside them is the default model's name,
+ * and a search for that model would lead with them. */
 export function rowsFound(rows: readonly PickRow[], text: string): PickRow[] {
   const found = matchesEitherLayout(text);
-  return rows.filter(({ name, aside, value }) => found({ name, also: `${aside ?? ""}\n${value}` }));
+  return rows.filter(({ name, aside, value }) => found(value === NOT_CHOSEN ? { name } : { name, also: `${aside ?? ""}\n${value}` }));
 }
 
 function hintOf(answer: ModelsAnswer | null): string | null {

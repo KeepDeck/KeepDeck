@@ -85,17 +85,23 @@ describe("picking a model", () => {
 
 describe("searching the models", () => {
   it("goes by the name, by what stands beside it and by the id, in any order of words, never by the description", () => {
-    const model = (id: string, label: string, description?: string) => ({ id, label, efforts: [], ...(description !== undefined && { description }) });
+    const model = (id: string, label: string, more: { description?: string; resolvedId?: string } = {}) => ({ id, label, efforts: [], ...more });
     const catalog: ModelCatalog = {
-      models: [model("zai/opus", "Opus", "Deep work"), model("cloud/opus", "Opus"), model("opencode/glm-plus", "GLM-5.4 Plus (opencode)")],
+      models: [
+        model("zai/opus", "Opus", { description: "Deep work" }),
+        model("cloud/opus", "Opus", { resolvedId: "claude-5" }),
+        model("opencode/glm-plus", "GLM-5.4 Plus (opencode)"),
+      ],
       defaultId: "cloud/opus",
     };
     const { rows } = shown(state(null, { kind: "ready", catalog, age: "fresh", gap: null })).model;
     expect(rows[1]?.description).toBe("Deep work");
     const found = (text: string) => rowsFound(rows, text).map((row) => row.value);
-    // The first is the CLI's own settings: the default's name stands beside it.
-    expect(found("opus")).toEqual(["", "zai/opus", "cloud/opus"]);
+    // The default's name stands beside the CLI's own settings, which it does not find.
+    expect(found("opus")).toEqual(["zai/opus", "cloud/opus"]);
+    expect(found("own settings")).toEqual([""]);
     expect([found("opus zai"), found("zai opus")]).toEqual([["zai/opus"], ["zai/opus"]]);
+    expect(found("claude")).toEqual(["cloud/opus"]);
     expect(found("deep")).toEqual([]);
   });
 });
