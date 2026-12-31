@@ -21,6 +21,7 @@ export interface TeamFacts {
 }
 
 export interface PaneFacts {
+  start?: string;
   id: string;
   /** Every agent is on a team: the deck holds no pane without one. */
   team: string;
@@ -59,6 +60,7 @@ function paneFacts(pane: Pane): PaneFacts {
   return {
     id: pane.id,
     team: pane.team.teamId,
+    ...(pane.start?.kind === "fixed" && { start: pane.start.cwd }),
     remote: remoteEndpointOf(pane) !== null,
     suspended: pane.idle?.reason === "suspended",
   };

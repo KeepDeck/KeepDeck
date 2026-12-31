@@ -63,6 +63,19 @@ describe("deckReducer journal", () => {
     expect(bound.journal.tail).toHaveLength(1);
   });
 
+  it("records the saved start and ignores late reports for an unresolved session", () => {
+    const workspace = journalWorkspace();
+    const [fixed, unknown] = workspace.panes;
+    fixed.start = { kind: "fixed", cwd: "/old", branch: "before" };
+    unknown.session = { id: "s-1", boundAt: AT };
+    unknown.start = { kind: "unresolved", original: { agent: unknown.agentType, sessionId: "s-1", cwd: "/original" } };
+    const before = state({ workspaces: [workspace], activeId: workspace.id });
+    const report = { type: "setPaneSession", wsId: workspace.id, session: { id: "s-1", boundAt: AT }, at: AT } as const;
+    const bound = deckReducer(before, { ...report, paneId: fixed.id });
+    expect(bound.journal.records[workspace.id][0]).toMatchObject({ cwd: "/old", branch: "before" });
+    expect(deckReducer(bound, { ...report, paneId: unknown.id })).toBe(bound);
+  });
+
   it("keeps what the pane's own conversation runs on, and drops a word of another", () => {
     const bound = boundState();
     const word = { type: "conversationRan", paneId: "pane-1", sessionId: "s-1", choice: { id: "alpha", effort: "high" }, at: AT } as const;

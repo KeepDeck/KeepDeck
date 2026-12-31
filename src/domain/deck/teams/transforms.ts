@@ -5,7 +5,7 @@
  * leaves the list untouched, and a change that changes nothing returns the
  * SAME array so nothing re-renders.
  */
-import type { PaneTeam } from "../panes/model";
+import type { Pane, PaneTeam } from "../panes/model";
 import type { Workspace } from "../workspaces";
 import type { Team } from "./model";
 
@@ -51,6 +51,7 @@ export function setMembership(
   workspaceId: string,
   paneId: string,
   team: PaneTeam,
+  start?: Pane["start"],
 ): Workspace[] {
   const ws = workspaces.find((candidate) => candidate.id === workspaceId);
   const pane = ws?.panes.find((candidate) => candidate.id === paneId);
@@ -61,6 +62,6 @@ export function setMembership(
   return workspaces.map((candidate) =>
     candidate.id !== workspaceId
       ? candidate
-      : { ...candidate, panes: candidate.panes.map((p) => (p.id === paneId ? { ...p, team } : p)) },
+      : { ...candidate, panes: candidate.panes.map((p) => (p.id === paneId ? { ...p, team, start } : p)) },
   );
 }

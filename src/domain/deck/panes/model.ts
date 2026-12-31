@@ -82,25 +82,10 @@ export interface WorktreeIntent {
   index: number;
 }
 
-/**
- * The one placement a pane still carries of its OWN: the agent runs against
- * a REMOTE native-server endpoint — the local terminal is a thin client
- * attached to a server on a VPS. A local directory would be meaningless to
- * it, so none is carried; the thin client runs in the pane's team's
- * directory like any other member. Fixed at creation from the spawn
- * dialog's "Where: Remote" choice and persisted: a revive reconnects the
- * client to the same endpoint.
- *
- * Where a pane RUNS is not here any more. A directory — a worktree the deck
- * created, an existing folder, the workspace root, or a create still in
- * flight — is a TEAM's ([`TeamLocation`]), and a pane runs where its team
- * runs. Three placements used to sit beside this one on the pane, and the
- * app answered "which directory" twice, once per owner; now it answers once.
- */
+/** A remote agent keeps its endpoint across restarts. Its thin client
+ * runs locally in the directory captured in the pane's start. */
 export type PaneLocation = { kind: "remote"; endpoint: string };
 
-/** The endpoint a remote pane runs against, or null for a local pane — the
- * one question a pane's own placement still answers. */
 export function remoteEndpointOf(pane: Pick<Pane, "location">): string | null {
   return pane.location?.endpoint ?? null;
 }
@@ -118,9 +103,7 @@ export interface Pane {
    * Always there: a pane stored before the field existed is given the agent
    * it ran when the deck file is read (the v14 migration). */
   agentType: AgentType;
-  /** The pane's own placement — a remote endpoint, see [`PaneLocation`].
-   * Absent means local: the pane runs in its team's directory, sparse like
-   * every other field here. */
+  /** Absent for agents running locally. */
   location?: PaneLocation;
   /** The agent runs with its permission prompts disabled (YOLO mode). Fixed
    * at creation from the dialog/form choice and persisted: a revive or resume

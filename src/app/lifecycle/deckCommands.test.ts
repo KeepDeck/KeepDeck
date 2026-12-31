@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { findTeam, findWorkspace, MAX_PANES, type Pane, type PaneIdle } from "../../domain/deck";
+import { findTeam, findWorkspace, hydrateDeck, paneBranch, serializeDeck, MAX_PANES, type Pane, type PaneIdle } from "../../domain/deck";
 import type { Cmd } from "../../ipc/generated/lifecycle/Cmd";
 import type { Outcome } from "../../ipc/generated/lifecycle/Outcome";
 import type { SessionKey } from "../../ipc/generated/lifecycle/SessionKey";
@@ -218,6 +218,30 @@ describe("the deck's owner of lifecycle commands", () => {
       ["pane-2", { teamId: "team-n", role: "reviewer-1", roleId: null }],
     ]);
     expect((await carry(team([member("pane-1", "lead")]))).kind).toBe("unchanged");
+  });
+
+  it("keeps each member's launch directory and branch when the team moves and the deck reopens", async () => {
+    const { carry, store, actions, facts } = rig();
+    await carry(workspace);
+    await carry(team([member("pane-1", "lead")]));
+    const before = store.getSnapshot();
+    actions.hydrate({
+      ...before,
+      workspaces: before.workspaces.map((ws) => ({
+        ...ws,
+        teams: ws.teams?.map((row) => ({ ...row, location: { kind: "attached", cwd: "/next", branch: "next" } })),
+      })),
+    });
+    await carry(seat("pane-2", "impl-1"));
+    const restored = hydrateDeck(serializeDeck(store.getSnapshot()));
+    if (restored.kind !== "ok") throw new Error(restored.kind);
+    actions.hydrate(restored.deck.state);
+    const ws = restored.deck.state.workspaces[0];
+    const { panes } = facts.current();
+    expect(ws.panes.map((pane) => [panes[pane.id].cwd, paneBranch(ws, pane)])).toEqual([
+      ["/wt/kd-app-1", "kd/app/1"],
+      ["/next", "next"],
+    ]);
   });
 
   it("seats a member at the seat the catalog gives, the role it names beside the address included", async () => {
@@ -461,12 +485,14 @@ describe("the deck's owner of lifecycle commands", () => {
       const current = ws();
       return current ? findTeam(current, "team-n")?.location : undefined;
     };
+    expect(ws()?.panes[0].start).toEqual({ kind: "pending" });
     expect(location()).toMatchObject({ kind: "provisioning", intent: { path: "/wt/kd-app-1", branch: "kd/app/1" } });
     await carry({ kind: "failTeam", workspace: "ws-a", team: "team-n", reason: "no space" });
     expect(location()).toMatchObject({ error: "no space" });
     await carry({ kind: "retryTeam", workspace: "ws-a", team: "team-n" });
     expect(location()).not.toHaveProperty("error");
     await carry({ kind: "settleTeam", workspace: "ws-a", team: "team-n", cwd: "/wt/kd-app-1", branch: "kd/app/1" });
+    expect(ws()?.panes[0].start).toEqual({ kind: "fixed", cwd: "/wt/kd-app-1", branch: "kd/app/1" });
     expect(location()).toEqual({ kind: "attached", cwd: "/wt/kd-app-1", branch: "kd/app/1" });
   });
 

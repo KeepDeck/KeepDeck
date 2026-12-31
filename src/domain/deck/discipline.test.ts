@@ -6,8 +6,7 @@
  * coalescence `?? ws.cwd` and the ternary on the attached variant — and it
  * is deliberately narrow: `||`, a re-invented rule, or a fallback moved into
  * a helper all walk past it. What it buys is that every copy has to be made
- * on purpose and named here, the way the journal's is: that line was found
- * by this very search after two audits had read past it.
+ * on purpose and named here.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -15,13 +14,9 @@ import { describe, expect, it } from "vitest";
 
 const SRC = fileURLToPath(new URL("../../", import.meta.url));
 
-/** The copies allowed to stand, with the reason each may: the journal wants
- * a workspace attribution and the path it runs on never sees a null; and a
- * team's list of models is asked for before its directory is there, which
- * says nothing of where a pane runs. */
+/** Model discovery can precede checkout creation. */
 const ALLOWED = new Map([
   ["domain/deck/roots.ts", "return placedAt(team.location) ?? ws.cwd;"],
-  ["domain/deck/reducer.ts", "cwd: paneExecutionCwd(ws, pane) ?? ws.cwd,"],
 ]);
 
 const COPIES = [
@@ -98,9 +93,7 @@ describe("a pane's directory has one formula", () => {
     }
   });
 
-  it("keeps its allowance honest — the journal line it names is still there", () => {
-    // An allowance that outlives its line would let the next copy in
-    // unremarked; the day the journal stops coalescing, this entry goes.
+  it("keeps allowances only for lines still in use", () => {
     for (const [file, line] of ALLOWED) {
       expect(readFileSync(`${SRC}${file}`, "utf8")).toContain(line);
     }

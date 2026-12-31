@@ -55,6 +55,11 @@ pub fn handshake(state: &mut State, ask: AskId, deck: DeckFacts, load: Load, sta
         Boot::Ready { .. } => return fx.answer(ask, Answer::refused(Refusal::Busy)),
     };
     state.world = World::from_facts(&deck);
+    for id in &state.usage.panes {
+        if let Some(pane) = state.world.panes.get_mut(id) {
+            pane.start = None;
+        }
+    }
     state.boot = Boot::Ready { load };
     state.facts_page = state.page;
     state.starts.facts = starts;

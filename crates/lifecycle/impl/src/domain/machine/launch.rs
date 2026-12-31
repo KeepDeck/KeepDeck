@@ -408,7 +408,7 @@ fn in_place(state: &State, workspace: &WorkspaceId, owner: &LaunchOwner, cwd: Op
     let remote = matches!(owner, LaunchOwner::Remote { .. });
     &row.workspace == workspace && &team.workspace == workspace && row.remote == remote
         && ((remote && cwd.is_none())
-            || matches!(&team.at, crate::domain::world::TeamAt::Attached { cwd: at, .. } if Some(at) == cwd))
+            || cwd.is_some() && row.start.as_ref() == cwd && matches!(team.at, crate::domain::world::TeamAt::Attached { .. }))
 }
 
 pub fn admit(state: &mut State, ask: AskId, permit: PermitId, owner: LaunchOwner, cwd: Option<Dir>, fx: &mut Fx) {

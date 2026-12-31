@@ -40,6 +40,7 @@ import {
   nextAutoTeamName,
   remoteEndpointOf,
   sessionClaimant,
+  startFromTeam,
   teamFull,
   teamNameOf,
   teamTakes,
@@ -238,7 +239,8 @@ export function createDeckCommands(
     for (const member of members) {
       const ws = workspace(wsId, deck);
       if (!ws || ws.panes.some((pane) => pane.id === member.pane)) return takeBack();
-      deck.addAgentPane(wsId, paneOf(member, teamId));
+      const pane = paneOf(member, teamId);
+      deck.addAgentPane(wsId, { ...pane, start: startFromTeam(ws, pane) });
       written.push(member.pane);
       const landed = workspace(wsId, deck)?.panes.find((pane) => pane.id === member.pane);
       if (landed?.team.teamId !== teamId) return takeBack();

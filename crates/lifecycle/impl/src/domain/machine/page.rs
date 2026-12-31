@@ -98,7 +98,14 @@ impl State {
 
 fn saved(state: &mut State, revision: Revision, fx: &mut Fx) {
     state.saved = state.saved.max(Some(revision));
-    if let Some(pending) = state.migration.take() {
+    if let Some(mut pending) = state.migration.take() {
+        // The old facts predate the starts the page just saved. Keep the
+        // page's launch input separate until it reports the new facts.
+        for pane in pending.deck.workspaces.iter_mut().flat_map(|ws| &mut ws.panes) {
+            if let Some(super::migration::PaneStart::Fixed { cwd, .. }) = pending.plan.starts.get(&pane.id) {
+                pane.start = Some(crate::domain::dir::Dir::new(cwd));
+            }
+        }
         boot::handshake(state, pending.ask, pending.deck, Load::Loaded, Some(pending.starts), pending.candidates, fx);
     }
 }

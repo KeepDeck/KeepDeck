@@ -31,7 +31,7 @@ import { remoteEndpointOf, type Pane, type PaneIdle } from "./model";
  *  top bar was deliberately withholding a chip from. One predicate, so the
  *  next reason a pane has no process reaches all five at once. */
 export function paneHasProcess(ws: PlacementOwner, pane: Pane): boolean {
-  return !pane.idle && panePlacement(ws, pane).kind !== "provisioning";
+  return !pane.idle && panePlacement(ws, pane).kind === "attached";
 }
 
 export type PaneSuspendBlock = "stopped" | "provisioning" | "remote";

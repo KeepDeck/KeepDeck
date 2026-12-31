@@ -37,7 +37,7 @@ fn stale_restart() -> start::RestartTarget {
 }
 
 fn pane_facts(n: u64, team_name: &str) -> PaneFacts {
-    PaneFacts { id: PaneId(n), team: team(team_name), remote: false, suspended: false }
+    PaneFacts { start: None, id: PaneId(n), team: team(team_name), remote: false, suspended: false }
 }
 
 /// One workspace "app" on /repo, worktrees in /wt: team-1 in its own worktree
@@ -5114,7 +5114,7 @@ fn a_plugins_terminal_under_a_checkout_goes_with_it_and_a_staying_teams_agent_do
     let terminal = sim.appear(plugin, None, Some(docs));
     sim.close(disband("1", consent_for_team_1()));
     sim.state.world.teams.insert(team("b"), crate::domain::world::Team { workspace: ws(), at: TeamAt::Attached { cwd: Dir::new(docs), branch: None } });
-    sim.state.world.panes.insert(PaneId(5), crate::domain::world::Pane { workspace: ws(), team: team("b"), remote: false, suspended: false });
+    sim.state.world.panes.insert(PaneId(5), crate::domain::world::Pane { start: Some(Dir::new(docs)), workspace: ws(), team: team("b"), remote: false, suspended: false });
     let agent = sim.appear(LaunchOwner::Pane { pane: PaneId(5) }, None, Some(docs));
     sim.drive();
     assert!(!sim.state.sessions[&agent].ended() && sim.state.sessions[&terminal].ended());
@@ -5232,7 +5232,7 @@ fn a_planting_lease_is_granted_on_a_live_folder_and_refused_on_one_a_close_holds
 #[test]
 fn a_remote_pane_launches_with_no_folder_and_its_close_completes() {
     let mut facts = deck();
-    facts.workspaces[0].panes.push(PaneFacts { id: PaneId(4), team: team("r"), remote: true, suspended: false });
+    facts.workspaces[0].panes.push(PaneFacts { start: None, id: PaneId(4), team: team("r"), remote: true, suspended: false });
     let mut sim = Sim::booted_with(facts, Vec::new());
     sim.drive();
     let owner = LaunchOwner::Remote { pane: PaneId(4) };

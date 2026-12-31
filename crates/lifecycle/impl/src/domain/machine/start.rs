@@ -567,15 +567,8 @@ fn judge(read: &Reading, pane: PaneId, row: Option<&StartRow>) -> Decision {
     if !facts.catalog_ready {
         return wait(Cause::Catalog);
     }
-    let (Some(world), Some(fact)) = (world, fact) else { return wait(Cause::Gone) };
-    // Where the page would run it is where the machine has it: its team's
-    // folder — a remote pane's client too.
-    let Some(TeamAt::Attached { cwd, .. }) = state.world.teams.get(&world.team).map(|team| &team.at) else {
-        return wait(Cause::Placement);
-    };
-    if fact.workspace != world.workspace || fact.team != world.team || fact.remote != world.remote || fact.cwd.as_ref() != Some(cwd) {
-        return wait(Cause::Placement);
-    }
+    let (Some(_), Some(fact)) = (world, fact) else { return wait(Cause::Gone) };
+    let Some(cwd) = placed_in(state, pane, fact) else { return wait(Cause::Placement) };
     if let Some(decision) = continued(state, pane, row, fact) {
         return decision;
     }
@@ -859,11 +852,9 @@ fn status(read: &Reading, pane: PaneId, cause: Cause) -> Option<AgentLifecycle> 
 pub(super) fn restart_target(state: &State, pane: PaneId, status: AgentLifecycle) -> Option<RestartTarget> {
     let facts = state.starts.facts.as_ref()?;
     let fact = facts.panes.get(&pane)?;
-    let owner = state.world.panes.get(&pane)?;
     let row = state.starts.rows.get(&pane)?;
-    if state.sessions_down || launch::unconfirmed(state, pane) || !facts.catalog_ready || !facts.context_ready || !fact.available || fact.remote || owner.remote
-        || owner.workspace != fact.workspace || owner.team != fact.team || fact.idle != StartIdle::Ready
-        || fact.cwd.is_none() || fact.cwd != state.world.team_cwd(&owner.team) || row.step.is_some()
+    if state.sessions_down || launch::unconfirmed(state, pane) || !facts.catalog_ready || !facts.context_ready || !fact.available || fact.remote
+        || fact.idle != StartIdle::Ready || placed_in(state, pane, fact).is_none() || row.step.is_some()
         || row.target.as_ref().is_none_or(|t| t.instance != fact.instance || t.workspace != fact.workspace)
         || state.attempts.values().any(|a| a.owner.pane() == Some(pane)) {
         return None;
@@ -1168,20 +1159,26 @@ fn free_for(slot: &Slot, launch: &Launch) -> bool {
     *slot == Slot::Empty || *slot == Slot::Starting { open: launch.open }
 }
 
+/// The page must name the same member and the saved local start, even
+/// when its team now seats new members in a different folder.
+fn placed_in<'a>(state: &'a State, pane: PaneId, fact: &StartPane) -> Option<&'a Dir> {
+    let owner = state.world.panes.get(&pane)?;
+    let team = state.world.teams.get(&owner.team)?;
+    if owner.workspace != fact.workspace || owner.team != fact.team || owner.remote != fact.remote
+        || team.workspace != fact.workspace || !matches!(team.at, TeamAt::Attached { .. }) {
+        return None;
+    }
+    owner.start.as_ref().filter(|cwd| Some(*cwd) == fact.cwd.as_ref())
+}
+
 /// A command still names this attempt and the same placement in both
 /// the page's facts and the machine's deck. Shared by writing and opening.
 pub(super) fn owns_target(state: &State, target: &StartTarget, row: &StartRow, fact: &StartPane) -> bool {
-    let Some(owner) = state.world.panes.get(&target.pane) else { return false };
-    let Some(team) = state.world.teams.get(&owner.team) else { return false };
     row.run == target.run
         && target.workspace == fact.workspace
         && target.instance == fact.instance
         && target.input == fact.input
-        && owner.workspace == fact.workspace
-        && owner.team == fact.team
-        && owner.remote == fact.remote
-        && team.workspace == fact.workspace
-        && matches!(&team.at, TeamAt::Attached { cwd, .. } if fact.cwd.as_ref() == Some(cwd))
+        && placed_in(state, target.pane, fact).is_some()
 }
 
 fn owns_launch(state: &State, pane: PaneId, row: &StartRow, fact: &StartPane, launch: &Launch, permit: PermitId) -> bool {
@@ -1309,8 +1306,9 @@ fn prepare(read: &Reading, pane: PaneId, row: Option<&StartRow>, fact: &StartPan
             if fresh && bound(fact) || fact.remote && fact.bound {
                 return then(Cause::Ready, NextStart::SetWake(WakeEdit::ClearConversation));
             }
-            // Waking in a folder of this machine: is it still there?
-            if waking && !fact.remote {
+            // A saved start away from the team must still exist, even
+            // for a local client connecting to a remote agent.
+            if (waking && !fact.remote) || state.world.team_cwd(&fact.team).as_ref() != Some(cwd) {
                 return then(Cause::Ready, NextStart::ProbeDir);
             }
             then(Cause::Ready, NextStart::Prepare(mode_for(debt, fact)))

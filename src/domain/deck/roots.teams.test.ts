@@ -45,7 +45,7 @@ const member = (teamId: string, own?: Pane["location"]): Pane => ({
   ...(own && { location: own }),
 });
 
-describe("panePlacement is the team's", () => {
+describe("pane placement before migration", () => {
   it("a member runs in its team's directory — a remote endpoint of its own changes nothing", () => {
     const workspace = ws({ teams: [owner] });
     expect(panePlacement(workspace, member("team-1"))).toEqual(owner.location);

@@ -64,6 +64,10 @@ pub enum TeamAtFacts {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "lifecycle/")]
 pub struct PaneFacts {
+    /// Saved local start, including the client of a remote agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub start: Option<Dir>,
     pub id: PaneId,
     /// Every agent is on a team: the deck holds no pane without one.
     pub team: TeamId,
@@ -127,6 +131,9 @@ pub struct Team {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pane {
+    /// Captured at seating or when the pending checkout is confirmed.
+    #[serde(default)]
+    pub start: Option<Dir>,
     pub workspace: WorkspaceId,
     pub team: TeamId,
     pub remote: bool,
@@ -164,9 +171,11 @@ impl World {
                 world.teams.insert(team.id.clone(), Team { workspace: ws.id.clone(), at });
             }
             for pane in &ws.panes {
+                // Older decks only carried the team placement.
+                let start = pane.start.clone().or_else(|| world.team_cwd(&pane.team));
                 world.panes.insert(
                     pane.id,
-                    Pane { workspace: ws.id.clone(), team: pane.team.clone(), remote: pane.remote, suspended: pane.suspended },
+                    Pane { start, workspace: ws.id.clone(), team: pane.team.clone(), remote: pane.remote, suspended: pane.suspended },
                 );
             }
         }
@@ -182,13 +191,13 @@ impl World {
         }
     }
 
-    /// The folder a pane runs in — its team's; none for a remote pane.
+    /// The agent's folder. A remote agent holds no claim on its local client's folder.
     pub fn pane_cwd(&self, pane: &PaneId) -> Option<Dir> {
         let pane = self.panes.get(pane)?;
         if pane.remote {
             return None;
         }
-        self.team_cwd(&pane.team)
+        pane.start.clone()
     }
 
     pub fn members(&self, team: &TeamId) -> Vec<PaneId> {
@@ -231,9 +240,9 @@ mod tests {
                     },
                 ],
                 panes: vec![
-                    PaneFacts { id: PaneId(4), team: TeamId("team-1".into()), remote: false, suspended: false },
-                    PaneFacts { id: PaneId(9), team: TeamId("team-2".into()), remote: false, suspended: true },
-                    PaneFacts { id: PaneId(2), team: TeamId("team-1".into()), remote: true, suspended: false },
+                    PaneFacts { start: None, id: PaneId(4), team: TeamId("team-1".into()), remote: false, suspended: false },
+                    PaneFacts { start: None, id: PaneId(9), team: TeamId("team-2".into()), remote: false, suspended: true },
+                    PaneFacts { start: None, id: PaneId(2), team: TeamId("team-1".into()), remote: true, suspended: false },
                 ],
             }],
         }

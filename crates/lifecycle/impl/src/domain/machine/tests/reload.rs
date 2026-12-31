@@ -345,6 +345,8 @@ fn legacy_bindings_wait_for_the_native_write_on_the_page_that_received_them() {
         sim.send(Event::Page { page: 1, event });
         assert!(matches!(sim.answer(ask), Some(Answer::Booted { .. })));
         assert!(sim.state.open() && snapshot(&sim.state).migration.is_none());
+        assert_eq!(sim.state.world.pane_cwd(&PaneId(1)), Some(Dir::new("/offline/old")));
+        assert_eq!(sim.state.world.pane_cwd(&PaneId(4)), None);
         sim.drive();
         assert!(sim.state.ops[&op].owed);
         assert_eq!(sim.disk[&op], entry);

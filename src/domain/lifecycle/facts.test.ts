@@ -41,7 +41,7 @@ describe("deckFactsOf", () => {
         ],
         panes: [
           { id: "pane-1", agentType: "a", team: { roleId: null, teamId: "team-1", role: "lead" } },
-          { id: "pane-2", agentType: "a", team: seat("lead"), location: { kind: "remote", endpoint: "ws://vps" } },
+          { id: "pane-2", agentType: "a", team: seat("lead"), start: { kind: "fixed", cwd: "/old" }, location: { kind: "remote", endpoint: "ws://vps" } },
           { id: "pane-3", agentType: "a", team: seat("impl-1"), idle: { reason: "suspended", at: "t" } },
           { id: "pane-4", agentType: "a", team: seat("impl-2"), idle: { reason: "parked" } },
         ],
@@ -49,7 +49,7 @@ describe("deckFactsOf", () => {
     ]);
     expect(facts.workspaces[0].panes).toEqual([
       { id: "pane-1", team: "team-1", remote: false, suspended: false },
-      { id: "pane-2", team: "team-r", remote: true, suspended: false },
+      { id: "pane-2", team: "team-r", start: "/old", remote: true, suspended: false },
       { id: "pane-3", team: "team-r", remote: false, suspended: true },
       { id: "pane-4", team: "team-r", remote: false, suspended: false },
     ]);

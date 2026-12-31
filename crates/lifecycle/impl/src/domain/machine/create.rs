@@ -16,7 +16,7 @@ use crate::domain::ids::{AttemptId, OpId, PaneId, TeamId, WorkspaceId};
 use crate::domain::journal::{Discard, Step, Ticket, Work};
 use crate::domain::model::{Answer, Draft, Folder, Minted, Refusal, RunId, SessionKey, Site};
 use crate::domain::places::{self, Held};
-use crate::domain::world::{Pane, Team, TeamAt};
+use crate::domain::world::{Pane, Team, TeamAt, World};
 use keepdeck_fsm::Owed;
 use keepdeck_lifecycle_api::SessionId;
 use serde::{Deserialize, Serialize};
@@ -639,6 +639,11 @@ fn apply_created(state: &mut State, id: OpId, result: Result<(), CreateError>, f
         Ok(()) => {
             if let Some(row) = state.world.teams.get_mut(&team) {
                 row.at = TeamAt::Attached { cwd: ticket.path.clone(), branch: Some(ticket.branch.clone()) };
+                for (id, pane) in &mut state.world.panes {
+                    if pane.team == team && pane.start.is_none() && !state.usage.panes.contains(id) {
+                        pane.start = Some(ticket.path.clone());
+                    }
+                }
             }
             if !for_fork {
                 op.send(Cmd::SettleTeam { workspace, team, cwd: ticket.path, branch: Some(ticket.branch) });
@@ -755,9 +760,10 @@ pub fn advance_create(state: &mut State, id: OpId, fx: &mut Fx) {
 
 /// The deck knows where a member runs when it seats it. An archive can
 /// already ask about the pane before its first start facts arrive.
-fn seated_pane(workspace: WorkspaceId, team: TeamId, pane: PaneId, outcome: &Outcome) -> Pane {
+fn seat_pane(world: &mut World, workspace: WorkspaceId, team: TeamId, pane: PaneId, outcome: &Outcome) {
     let remote = matches!(outcome, Outcome::Seated { panes, remote, .. } if panes.contains(&pane) && remote.contains(&pane));
-    Pane { workspace, team, remote, suspended: false }
+    let start = world.team_cwd(&team);
+    world.panes.insert(pane, Pane { start, workspace, team, remote, suspended: false });
 }
 
 /// The deck adds the team with its members — or shows a Retry as creating —
@@ -819,7 +825,7 @@ fn add_team(state: &mut State, id: OpId, fx: &mut Fx) {
             };
             state.world.teams.insert(create.team.clone(), Team { workspace: workspace.clone(), at });
             for member in &create.members {
-                state.world.panes.insert(member.pane, seated_pane(workspace.clone(), create.team.clone(), member.pane, outcome));
+                seat_pane(&mut state.world, workspace.clone(), create.team.clone(), member.pane, outcome);
             }
             let op = state.ops.get_mut(&id).expect("the op");
             answer_op(op, fx, Answer::Accepted { op: id, minted });
@@ -972,7 +978,7 @@ pub fn advance_seat(state: &mut State, id: OpId, fx: &mut Fx) {
                 }
                 answer_op(op, fx, Answer::refused(refusal));
             } else if op.ask.is_some() {
-                state.world.panes.insert(seat.pane, seated_pane(workspace, seat.team.clone(), seat.pane, outcome));
+                seat_pane(&mut state.world, workspace, seat.team.clone(), seat.pane, outcome);
                 answer_op(op, fx, Answer::Accepted { op: id, minted: Minted { panes: vec![seat.pane], ..Minted::default() } });
             }
             if state.ops[&id].all_settled(saved) {
@@ -1015,7 +1021,9 @@ pub fn advance_relocate(state: &mut State, id: OpId, fx: &mut Fx) {
                 if let (true, Some(cwd)) = (relocate.new_root, root) {
                     state.world.teams.insert(relocate.to.clone(), Team { workspace: workspace.clone(), at: TeamAt::Attached { cwd, branch: None } });
                 }
+                let start = state.world.team_cwd(&relocate.to);
                 if let Some(row) = state.world.panes.get_mut(&relocate.pane) {
+                    row.start = start;
                     row.team = relocate.to.clone();
                 }
                 // A new conversation there: the pane rises by this same ask.
@@ -1323,7 +1331,7 @@ fn make_fork_team(state: &mut State, id: OpId, fx: &mut Fx) {
                 let op = state.ops.get_mut(&id).expect("the op");
                 answer_op(op, fx, Answer::Accepted { op: id, minted });
                 state.world.teams.insert(create.team.clone(), Team { workspace: workspace.clone(), at });
-                state.world.panes.insert(pane, seated_pane(workspace, create.team.clone(), pane, &outcome));
+                seat_pane(&mut state.world, workspace, create.team.clone(), pane, &outcome);
                 let op = state.ops.get_mut(&id).expect("the op");
                 let Some(fork) = fork_mut(op) else { return };
                 fork.added = true;
@@ -1393,7 +1401,7 @@ fn add_fork_pane(state: &mut State, id: OpId, fx: &mut Fx) {
                 return;
             }
             answer_op(op, fx, Answer::Accepted { op: id, minted: Minted { panes: vec![pane], ..Minted::default() } });
-            state.world.panes.insert(pane, seated_pane(workspace, landing, pane, &outcome));
+            seat_pane(&mut state.world, workspace, landing, pane, &outcome);
             let op = state.ops.get_mut(&id).expect("the op");
             if let Some(fork) = fork_mut(op) {
                 fork.added = true;

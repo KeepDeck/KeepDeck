@@ -5,7 +5,6 @@ import {
   flushJournalTail,
   hydrateJournalSlice,
   withJournalEvent,
-  type JournalEvent,
   type JournalSlice,
 } from "../journal";
 import {
@@ -104,30 +103,26 @@ export const initialDeckState: DeckState = {
  * journal record, in ONE place: both binding paths (a reporter postback via
  * `setPaneSession`, a resume-minted pane via `addAgentPane`) must record the
  * same shape, or a field added to the model silently goes missing on one. */
-function boundEventFor(
+function bindSession(
+  journal: JournalSlice,
   ws: Workspace,
   pane: Pane,
   session: PaneSession,
   transcriptPath?: string,
-): JournalEvent {
+): JournalSlice {
+  const cwd = paneExecutionCwd(ws, pane);
+  if (cwd === null) return journal;
   const branch = paneBranch(ws, pane);
   // The team's NAME, for the row alone: a resume goes by the directory.
   const team = teamNameOf(ws, pane);
-  return {
+  return withJournalEvent(journal, {
     e: "bound",
     v: 1,
     wsId: ws.id,
     record: {
       agent: pane.agentType,
       sessionId: session.id,
-      // The journal attributes a session to a directory, and a session is
-      // bound only once the pane has a process — so the formula never answers
-      // null on this path. The workspace cwd stands in rather than widening
-      // the journal schema to a nullable cwd for a branch that cannot run:
-      // the record's readers want a string (the session search lower-cases
-      // every field it has, the session list copies the cwd into its rows).
-      // The directory-formula guard test names this line as its one allowance.
-      cwd: paneExecutionCwd(ws, pane) ?? ws.cwd,
+      cwd,
       ...(branch !== undefined && { branch }),
       team,
       ...(pane.yolo && { yolo: true }),
@@ -135,7 +130,7 @@ function boundEventFor(
       boundAt: session.boundAt,
       paneId: pane.id,
     },
-  };
+  });
 }
 
 /** Rebuild deck state around a workspaces transform, but only when it actually
@@ -193,10 +188,7 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
       // is the transition that flips the row back to live.
       let journal = state.journal;
       if (ws && action.pane.session) {
-        journal = withJournalEvent(
-          journal,
-          boundEventFor(ws, action.pane, action.pane.session),
-        );
+        journal = bindSession(journal, ws, action.pane, action.pane.session);
       }
       return { ...state, workspaces, journal };
     }
@@ -471,6 +463,7 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
       const { wsId, paneId, session } = action;
       const ws = findWorkspace(state.workspaces, wsId);
       const pane = ws && findPane(state.workspaces, wsId, paneId);
+      if (pane?.start?.kind === "unresolved") return state;
       // A same-id rebind leaves the PANE untouched — there is nothing to
       // change about it — but it is not a no-op for the JOURNAL. Boot demotes
       // every loaded `live` record to `closed`, and a restored pane resuming
@@ -497,10 +490,7 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
         });
       }
       if (session) {
-        journal = withJournalEvent(
-          journal,
-          boundEventFor(ws, pane, session, action.transcriptPath),
-        );
+        journal = bindSession(journal, ws, pane, session, action.transcriptPath);
       }
       // Identity is still preserved for a genuine no-op — clearing a pane that
       // is already clear touches neither side.

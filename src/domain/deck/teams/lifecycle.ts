@@ -16,6 +16,7 @@
 import { MAX_PANES } from "../layout";
 import type { PaneTeam } from "../panes/model";
 import type { Workspace } from "../workspaces";
+import { startAt } from "../roots";
 import { findTeam, findTeamByName, membersOf, teamsOf } from "./collection";
 import { autoTeamName, type Team, type TeamLocation } from "./model";
 import { mapWorkspaceTeams, setMembership } from "./transforms";
@@ -74,16 +75,14 @@ export function resolveTeamProvisioning(
   const ws = workspaces.find((candidate) => candidate.id === workspaceId);
   const team = ws ? findTeam(ws, teamId) : undefined;
   if (!team || team.location.kind !== "provisioning") return workspaces;
-  return mapWorkspaceTeams(workspaces, workspaceId, (teams) =>
-    teams.map((candidate) =>
-      candidate.id === teamId
-        ? {
-            ...candidate,
-            location: { kind: "attached", cwd: worktree.cwd, branch: worktree.branch },
-          }
-        : candidate,
-    ),
-  );
+  const location: TeamLocation = { kind: "attached", ...worktree };
+  return workspaces.map((row) => row.id !== workspaceId ? row : {
+    ...row,
+    teams: row.teams?.map((candidate) => candidate.id === teamId ? { ...candidate, location } : candidate),
+    panes: row.panes.map((pane) => pane.team.teamId === teamId && pane.start?.kind === "pending"
+      ? { ...pane, start: startAt(location) }
+      : pane),
+  });
 }
 
 /** Record why a team's worktree create failed — the card flips to failed —
@@ -226,7 +225,7 @@ export function joinTeam(
   if (!address) return workspaces;
   const alreadyOn = pane.team.teamId === teamId;
   if (!alreadyOn && membersOf(ws, teamId).length >= MAX_PANES) return workspaces;
-  return setMembership(workspaces, workspaceId, paneId, { teamId, role: address, roleId });
+  return setMembership(workspaces, workspaceId, paneId, { teamId, role: address, roleId }, alreadyOn ? pane.start : startAt(team.location));
 }
 
 /**

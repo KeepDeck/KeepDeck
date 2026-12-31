@@ -5,8 +5,7 @@ import type { DeckState, WorkspaceView } from "./reducer";
 import { ALL_TEAMS } from "./workspaceView";
 import type { Pane, WorktreeIntent } from "./panes";
 import { sameDirectory } from "./teams/claims";
-import { findTeam } from "./teams/collection";
-import { paneProvisioning } from "./roots";
+import { paneProvisioning, startFromTeam } from "./roots";
 import { liveSpotlights } from "./spotlights";
 import {
   parseWorkspaceMark,
@@ -170,7 +169,7 @@ export function serializeDeck(
             ...(p.team.roleId !== null && { roleId: p.team.roleId }),
             ...(p.team.assignmentUuid !== undefined && { assignmentUuid: p.team.assignmentUuid }),
           },
-          start: p.start && p.start.kind !== "pending" ? p.start : startFromTeam(ws, p),
+          start: p.start ?? startFromTeam(ws, p),
           ...(p.session !== undefined && { session: p.session }),
         })),
       };
@@ -471,15 +470,6 @@ function teamTarget(ws: Workspace, team: Team): Team["target"] {
   if (team.location.kind === "provisioning") return team.target?.kind === "pending" ? team.target : { kind: "pending" };
   if (team.target && team.target.kind !== "pending") return team.target;
   return sameDirectory(team.location.cwd, ws.cwd) ? { kind: "main", folderId: ws.folders?.[0].id ?? "root" } : { kind: "legacy" };
-}
-
-/** Snapshot the team's placement as written, including its original spelling. */
-export function startFromTeam(ws: Workspace, pane: Pane): Pane["start"] {
-  const at = findTeam(ws, pane.team.teamId)?.location;
-  if (!at) return;
-  return at.kind === "attached"
-    ? { kind: "fixed", cwd: at.cwd, ...(at.branch !== undefined && { branch: at.branch }) }
-    : pane.start ?? { kind: "pending" };
 }
 
 function readFolders(value: unknown, cwd: string): ProjectFolder[] | null {
