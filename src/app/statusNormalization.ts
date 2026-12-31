@@ -1,4 +1,4 @@
-import type { AgentStatusEvent, StatusNormalizer } from "@keepdeck/plugin-api";
+import type { AgentStatusEvent, ProgramStatus, StatusNormalizer, StatusObservation, StatusReceipt } from "@keepdeck/plugin-api";
 import { isCalm, reduceStatus, type PaneStatus } from "../domain/status";
 
 /** Decode in file order, without committing either plugin state or activity.
@@ -11,13 +11,19 @@ export function normalizeStatusBatch(
   reply?: string,
   contextOnly = false,
   scope?: { conversation: string | null; previous: PaneStatus | null; reconcile: boolean },
-): { events: AgentStatusEvent[]; state: unknown; unmatched?: true; confirmed?: unknown } {
+  observation?: StatusObservation,
+): { events: AgentStatusEvent[]; receipt?: StatusReceipt; retract?: ProgramStatus; dismiss?: ProgramStatus; state: unknown; unmatched?: true; confirmed?: unknown } {
+  let receipt: StatusReceipt | undefined;
+  let retract: ProgramStatus | undefined;
+  let dismiss: ProgramStatus | undefined;
   let confirmed: unknown;
   let unmatched = false;
   let state = initial;
   const events: AgentStatusEvent[] = [];
   for (const payload of payloads) {
-    const result = normalize(payload, at, { reply, state, conversation: scope?.conversation });
+    const result = normalize(payload, at, { reply, state, conversation: scope?.conversation,
+      observation: observation && { ...observation, checkpoint: receipt ? receipt.state : observation.checkpoint },
+    });
     if (!result) continue;
     const edges = result.kind === "status-reduction" ? result.events : [result];
     if (result.kind === "status-reduction" && result.diagnostic === "unmatched-failure") {
@@ -45,8 +51,14 @@ export function normalizeStatusBatch(
         }
       }
     }
-    if (result.kind === "status-reduction") state = result.state;
+    if (result.kind === "status-reduction") {
+      if (result.retract && result.retract !== observation?.program) continue;
+      state = result.state;
+      receipt = result.receipt ?? receipt;
+      retract = result.retract ?? retract;
+      dismiss = result.dismiss ?? dismiss;
+    }
     if (!contextOnly) events.push(...edges);
   }
-  return { events, state, ...(unmatched ? { unmatched: true } : {}), ...(confirmed !== undefined ? { confirmed } : {}) };
+  return { events, state, receipt, retract, dismiss, ...(unmatched ? { unmatched: true } : {}), ...(confirmed !== undefined ? { confirmed } : {}) };
 }

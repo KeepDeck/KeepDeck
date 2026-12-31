@@ -149,6 +149,25 @@ export type AgentStatusEvent =
    * per process, starting over when the process does. */
   | { kind: "permission-mode"; at: number; mode: AgentPermissionMode };
 
+/** Facts known as soon as a report arrives, independent of its mail reply.
+ * The decoder owns the checkpoint. It may require program confirmation for
+ * a specific report while that report still supplies the pane's activity. */
+export interface StatusReceipt {
+  readonly state: unknown;
+  readonly confirmByProgram?: ProgramStatus;
+}
+
+/** The first conversation of a process is generation zero. Changing
+ * conversations clears the checkpoint. The program is the exact verified
+ * record whose effect this report may still retract. */
+export interface StatusObservation {
+  readonly generation: number;
+  /** The pane's current activity before applying this report. */
+  readonly activity?: "started" | "ready" | "working" | "waiting" | "done" | "failed";
+  readonly checkpoint?: unknown;
+  readonly program?: ProgramStatus;
+}
+
 /** A plugin's immutable decoding checkpoint, scoped to one pane generation.
  * Correlating a tool result with its call or reading a mode set by an earlier
  * record belongs to the CLI adapter, not to the host's activity rules. */
@@ -156,6 +175,14 @@ export interface StatusReduction {
   readonly kind: "status-reduction";
   readonly state: unknown;
   readonly events: readonly AgentStatusEvent[];
+  /** Install on receipt. When retracting, install with the replacement. */
+  readonly receipt?: StatusReceipt;
+  /** Withdraw this program record's effect before folding the replacement
+   * events. Only the exact record offered in the observation is eligible. */
+  readonly retract?: ProgramStatus;
+  /** Forget this exact root for key handling and replay when it belongs to a
+   * previous turn. Already applied activity remains in the fold. */
+  readonly dismiss?: ProgramStatus;
   readonly diagnostic?: "unmatched-failure";
   /** A main request seen in the initial store drain can confirm a live
    * prompt. Merge only that fact into the live checkpoint, never replay
@@ -205,6 +232,7 @@ export type StatusNormalizer = (
     /** Conversation bound to the reporting terminal. Null while unverified,
      * absent on hosts that predate this check. */
     readonly conversation?: string | null;
+    readonly observation?: StatusObservation;
   },
 ) => StatusNormalization;
 
@@ -221,7 +249,9 @@ export interface AgentStatus {
    * for mail. Both normalizers share the same per-pane checkpoint. */
   program?: {
     readonly app: string | null;
-    normalize(report: ProgramStatus, at: number, state: unknown): StatusNormalization;
+    normalize(report: ProgramStatus, at: number, state: unknown, observation?: StatusObservation): StatusNormalization;
+    /** The terminal screen fell and can no longer deliver program records. */
+    unavailable?(at: number, state: unknown): StatusNormalization;
   };
   /** Normalize this agent's bridge status payloads (hook reporters, the
    * host tailer's interrupt markers — whatever its reporters emit). */

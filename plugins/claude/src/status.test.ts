@@ -16,6 +16,12 @@ describe("Claude Code terminal records", () => {
   const report = (state: string, previous?: unknown, id: string | null = null) =>
     claudeProgram.normalize({ app: "claude-code", state, reason: null, id, progress: null }, 200, previous);
 
+  it("keeps an authentication dialog distinct from folder trust", () => {
+    const dialog = { app: "claude-code", state: "blocked", id: null, reason: "auth", progress: null };
+    const result = claudeProgram.normalize(dialog, 100, undefined, { generation: 0 });
+    expect(result?.kind === "status-reduction" && result.receipt?.confirmByProgram).toBeUndefined();
+  });
+
   it("leaves the root alone when a background task reports or clears its own result", () => {
     for (const state of ["working", "done", "error", "clear"]) {
       expect(report(state, undefined, "bash/task")).toBeNull();
@@ -26,7 +32,7 @@ describe("Claude Code terminal records", () => {
   it("distinguishes Esc during work from acknowledging a completed answer", () => {
     const start = report("working");
     if (start?.kind !== "status-reduction") throw new Error("Missing terminal checkpoint");
-    expect(report("working", start.state)).toBeNull();
+    expect(report("working", start.state)).toMatchObject({ events: [] });
     expect(report("idle", start.state)).toMatchObject({
       events: [{ kind: "interrupted", at: 200, scope: "main" }],
     });
@@ -242,6 +248,18 @@ describe("normalizeClaudeStatus", () => {
         String(source),
       ).toBeNull();
     }
+  });
+
+  it.each([
+    { source: "compact", session_id: "s" },
+    { source: "startup", session_id: "s", agent_id: "child" },
+  ])("requires the main startup hook to dismiss a launch dialog ($source, $session_id)", (fields) => {
+    const dialog = { app: "claude-code", state: "blocked", id: null, reason: "permission", progress: null };
+    const wait = claudeProgram.normalize(dialog, 90, undefined, { generation: 0 });
+    const result = normalizeClaudeStatus(wrap({ hook_event_name: "SessionStart", ...fields }), 100, {
+      observation: { generation: 0, checkpoint: wait?.kind === "status-reduction" ? wait.receipt?.state : undefined, program: dialog },
+    });
+    expect(result?.kind === "status-reduction" ? result.retract : undefined).toBeUndefined();
   });
 
   it("parks the turn while claude reports background work in flight", () => {

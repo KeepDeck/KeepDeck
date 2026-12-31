@@ -158,7 +158,7 @@ The reporter scripts are the shared ones from `resources/reporters/`.
 | `Stop` | collect mail and record a possible end of the main turn | yes |
 | `StopFailure` | turn failed | no |
 | `Interrupt` | cancellation of the current main prompt | no |
-| `Notification` | waits: only `permission_prompt` and `agent_needs_input` | no |
+| `Notification` | fallback waits: only `permission_prompt` and `agent_needs_input` | no |
 | `PostToolUse`, `PostToolUseFailure` | an approval was resolved | no |
 | `SubagentStart`, `SubagentStop` | brackets for agents running beside the main thread | no |
 
@@ -184,6 +184,29 @@ Claude checks a goal, retries an unmet goal or waits for a background
 command that will wake the session. A foreground answer can finish first.
 The plugin keeps that confirmation in case the terminal withdraws its report.
 A root `clear` alone supplies no verdict.
+
+Until Claude sends a root, its `permission_prompt` and `agent_needs_input`
+notifications can report a wait. Once a root arrives, it owns the dialog
+and its dismissal. A delayed permission reminder can therefore neither
+replace a question nor reopen it after the person answers. A root `clear`
+or loss of the terminal screen returns reporting to the hooks.
+
+A new main prompt can start after the previous root settled, or after the
+previous prompt's answer was confirmed while its root stayed active.
+If the new prompt receives a reminder with its own `prompt_id` before any
+root for that turn, the hooks take over. A working or blocked root arriving
+before the submit hook already covers the turn. A startup idle can arrive
+after submission and leaves that prompt eligible for its own reminder.
+Claude sends no heartbeat during work. Without a withdrawal or a new turn,
+silence on OSC cannot distinguish a lost report from continued work.
+
+At launch, a root `blocked` with explicit `kind=permission` can be the
+folder trust dialog. KeepDeck shows Needs approval until the same terminal
+reports `idle` or its main agent reports `SessionStart(source=startup)` for
+the current conversation. Either confirmation shows Ready without starting
+a turn, including after a root `clear`. On `source=resume`, the terminal's
+`idle` confirms dismissal. The first idle prompt, evidence of work, or a
+change of conversation ends this special handling.
 
 `blocked` distinguishes questions from permission requests. Returning to
 `idle` during work signals interruption. An `idle` after a result preserves

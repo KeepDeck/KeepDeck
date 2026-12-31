@@ -7,6 +7,10 @@
  * meeting it finds out why.
  *
  * Revision history:
+ *   108 — Status decoders may checkpoint observed reports at receipt and
+ *        retract a verified program record when its replacement is confirmed.
+ *        They can dismiss a cached terminal root and observe the loss of
+ *        terminal reporting while a process is still live.
  *   107 — Visible dock views receive the open stage team, or null at the
  *        team cards, independently of the selected pane. The built-in Git
  *        plugin can read local sync options and start a single verified
@@ -67,7 +71,7 @@
  * pane.write now require `agent`, a pane id: a title or the selected pane no
  * longer stands in for it.
  */
-export const API_VERSION = 107;
+export const API_VERSION = 108;
 
 /** Oldest contract the current host can execute. Raise only for a breaking change. */
 export const MIN_COMPATIBLE_API_VERSION = 100;

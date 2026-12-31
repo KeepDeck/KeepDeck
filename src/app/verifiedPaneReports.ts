@@ -32,6 +32,8 @@ export interface VerifiedPaneReportsOptions {
    * the process, so its lane does not — a tail's final token_count after a
    * crash is still true. */
   processOf?: ProcessOf;
+  /** Let a lane identify a specific ignored event without logging its body. */
+  onIgnored?: (report: BridgeReport, reason: "attribution" | "process-down") => boolean;
   /** Apply one verified report. */
   apply: (paneId: string, payload: unknown, context: ReportContext) => void;
 }
@@ -68,8 +70,9 @@ export function createVerifiedPaneReports(
   let disposed = false;
   let unlisten: (() => void) | null = null;
   void options
-    .subscribe(({ paneId, terminalId, reporter, payload }) => {
+    .subscribe((report) => {
       if (disposed) return;
+      const { paneId, terminalId, reporter, payload } = report;
       // `agent` is part of the opaque envelope's correlation contract — the
       // bridge refuses a report without one — so reading it here is not this
       // file learning a payload schema it has no business knowing.
@@ -82,6 +85,7 @@ export function createVerifiedPaneReports(
       // nothing rather than refusing everything.
       const admitted = () => attribution.admitsReport(paneId, reportedAgent, reporter, terminalId);
       if (!admitted()) {
+        if (options.onIgnored?.(report, "attribution")) return;
         log.warn(
           "web:bridge",
           `${label} for ${paneId} from ${reportedAgent ?? "an unnamed agent"} — ignored`,
@@ -90,6 +94,7 @@ export function createVerifiedPaneReports(
       }
       const kind = processOf?.(paneId);
       if (kind !== undefined && !isUp(kind)) {
+        if (options.onIgnored?.(report, "process-down")) return;
         log.warn(
           "web:bridge",
           `${label} for ${paneId} with no live process (${kind}) — ignored`,

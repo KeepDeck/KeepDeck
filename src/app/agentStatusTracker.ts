@@ -2,6 +2,8 @@ import {
   CARRIED_RECORD,
   type AgentPermissionMode,
   type AgentStatusEvent,
+  type ProgramStatus,
+  type StatusReceipt,
   type StatusNormalizer,
   isJsonRecord,
 } from "@keepdeck/plugin-api";
@@ -88,10 +90,18 @@ export interface StatusSnapshot {
   modes: ReadonlyMap<string, AgentPermissionMode>;
 }
 
+interface TerminalReportScope {
+  /** The binding can arrive while a hook's reply is in flight. */
+  conversation(): string | null;
+  program?: ProgramStatus;
+  dismiss(record: ProgramStatus): void;
+}
+
 export interface AgentStatusTracker {
   /** Preview without publishing, then finish once the hook reply is known.
    * A cleared/replaced pane or a newer turn invalidates the pending result. */
-  prepare(paneId: string, payload: unknown, at?: number, conversation?: string | null): {
+  prepare(paneId: string, payload: unknown, at?: number, conversation?: string | null, terminal?: TerminalReportScope,
+    trace?: (outcome: string) => void): {
     activity: PaneActivity | null;
     /** The report says the context was rebuilt just now. Never so for a
      * replay of a store's older records. */
@@ -156,6 +166,13 @@ export function createAgentStatusTracker(): AgentStatusTracker {
   // only the mode reaches the snapshot.
   const modes = new Map<string, PaneMode>();
   const programWaits = new WeakSet<PaneActivity>();
+  type Received = { normalize: StatusNormalizer; receipt: StatusReceipt };
+  const receipts = new Map<string, Received>();
+  // A decoder may withdraw a program report only while that same report
+  // still owns the current state. Keep its input for folding the replacement.
+  type ProgramEffect = { record: ProgramStatus; before: PaneStatus | null; after: PaneStatus };
+  const programEffects = new Map<string, ProgramEffect>();
+
   let serviceApprovals: ReadonlySet<string> | undefined;
   function setApproval(paneId: string, waiting: boolean): boolean {
     if ((serviceApprovals?.has(paneId) ?? false) === waiting) return false;
@@ -179,7 +196,7 @@ export function createAgentStatusTracker(): AgentStatusTracker {
   // conversations, and with the process. A report held across a change
   // speaks for the conversation it left, of which only `ready` is still
   // true ([`survivesSessionChange`]).
-  const generations = new Map<string, object>();
+  const generations = new Map<string, number>();
   const decoderStates = new Map<string, { normalize: StatusNormalizer; state: unknown }>();
   let lastReceived = -Infinity;
 
@@ -235,29 +252,44 @@ export function createAgentStatusTracker(): AgentStatusTracker {
    * reducer as its single answer. An edge the fold absorbs comes back as the
    * SAME object and stops here, without a store write.
    */
-  function apply(paneId: string, edges: readonly AgentStatusEvent[], cause: string, prompt = false): void {
+  function apply(
+    paneId: string, edges: readonly AgentStatusEvent[], cause: string,
+    report?: { prompt: boolean; terminal?: TerminalReportScope; replace?: ProgramEffect; received?: Received },
+  ): PaneActivity | undefined {
     const previous = statuses.get(paneId) ?? null;
     const modeBefore = modes.get(paneId) ?? null;
-    let next = previous;
+    const replace = report?.replace;
+    let next = replace ? replace.before : previous;
+    if (replace) {
+      programEffects.delete(paneId);
+      report?.terminal?.dismiss(replace.record);
+      if (report?.received) receipts.set(paneId, report.received);
+    }
     let mode = modeBefore;
+    let visibleBefore = previous;
     for (const edge of edges) {
       // The mode has its own fold: it says nothing about what the pane does.
       if (edge.kind === "permission-mode") {
         mode = reduceMode(mode, edge);
         continue;
       }
-      const before = next;
-      next = reduceStatus(before, edge);
-      explain(paneId, before, edge, next, cause);
+      next = reduceStatus(next, edge);
+      explain(paneId, visibleBefore, edge, next, cause);
+      visibleBefore = next;
     }
-    if (prompt && next?.activity.state === "waiting" && next.activity !== previous?.activity) {
+    const record = report?.terminal?.program;
+    if (record && next && report?.received?.receipt.confirmByProgram === record) {
+      const prior = programEffects.get(paneId);
+      programEffects.set(paneId, { record, before: prior?.after === previous ? prior.before : previous, after: next });
+    }
+    if (report?.prompt && next?.activity.state === "waiting" && next.activity !== previous?.activity) {
       programWaits.add(next.activity);
     }
-    if (next === previous && mode === modeBefore) return;
+    if (next === previous && mode === modeBefore) return next?.activity;
     // Only the private watermark moves on a repeat. Keep it so an
     // older report cannot roll the mode back, without copying the fleet.
     if (mode && mode !== modeBefore) modes.set(paneId, mode);
-    if (next === previous && mode?.mode === modeBefore?.mode) return;
+    if (next === previous && mode?.mode === modeBefore?.mode) return next?.activity;
     if (mode && mode.mode !== modeBefore?.mode) {
       log.info(
         "web:status",
@@ -272,6 +304,7 @@ export function createAgentStatusTracker(): AgentStatusTracker {
       panes = changed;
     }
     commit(panes);
+    return next?.activity;
   }
 
   /**
@@ -339,13 +372,19 @@ export function createAgentStatusTracker(): AgentStatusTracker {
     };
   }
 
-  function prepare(paneId: string, payload: unknown, at = receivedNow(), conversation?: string | null) {
+  function prepare(
+    paneId: string, payload: unknown, at = receivedNow(), conversation?: string | null, terminal?: TerminalReportScope,
+    trace?: (outcome: string) => void,
+  ) {
     const previous = statuses.get(paneId) ?? null;
-    const ignored = { activity: previous?.activity ?? null, compacted: false, finish() {} };
-    if (!isJsonRecord(payload) || typeof payload.agent !== "string") return ignored;
+    const ignored = (outcome: string) => ({
+      activity: previous?.activity ?? null, compacted: false,
+      finish() { trace?.(`${outcome} activity=${statuses.get(paneId)?.activity.state ?? "none"}`); },
+    });
+    if (!isJsonRecord(payload) || typeof payload.agent !== "string") return ignored("unreadable");
     const agent = payload.agent;
     const normalize = normalizers.get(agent);
-    if (!normalize) return ignored;
+    if (!normalize) return ignored("no-normalizer");
     // One root-file drain is ordered and atomic; only the plugin reads its
     // records. In particular, no subscriber sees the abort between turns.
     const payloads = payload.kind === "store.batch"
@@ -357,14 +396,24 @@ export function createAgentStatusTracker(): AgentStatusTracker {
       const held = decoderStates.get(paneId);
       return held?.normalize === normalize ? held.state : undefined;
     };
-    const normalizeAll = (reply?: string) => normalizeStatusBatch(
-      normalize, payloads, at, stateNow(), reply, payload.contextOnly === true,
-      conversation === undefined ? undefined : {
-        conversation, previous: statuses.get(paneId) ?? null, reconcile: payload.reconcile === true,
-      },
-    );
+    const generation = generations.get(paneId) ?? 0;
+    const origin = terminal ? programEffects.get(paneId) : undefined;
+    const normalizeAll = (received: Received | undefined, reply?: string) => {
+      const receipt = received?.normalize === normalize ? received.receipt : undefined;
+      const current = statuses.get(paneId) ?? null;
+      const verified = origin && origin === programEffects.get(paneId) &&
+        origin.after === current && origin.record === receipt?.confirmByProgram;
+      return normalizeStatusBatch(normalize, payloads, at, stateNow(), reply, payload.contextOnly === true,
+        conversation === undefined ? undefined : {
+          conversation: terminal?.conversation() ?? conversation, previous: current, reconcile: payload.reconcile === true,
+        }, payload.reconcile === true || payload.contextOnly === true ? undefined : {
+          generation: generations.get(paneId) ?? 0, activity: current?.activity.state,
+          checkpoint: receipt?.state, program: verified ? origin.record : undefined,
+        });
+    };
     const label = () => statusPayloadLabel(payload, eventNamers.get(agent)?.(payload) ?? null);
-    const initial = normalizeAll();
+    const priorReceipt = receipts.get(paneId);
+    const initial = normalizeAll(priorReceipt);
     if (initial.unmatched) log.info("web:status", `${paneId}: unmatched turn failure (${label()})`);
     if (payload.reconcile === true) {
       const checkpoint = stateNow();
@@ -374,10 +423,16 @@ export function createAgentStatusTracker(): AgentStatusTracker {
         }
       });
     }
+    // Give each write its own identity, even when a decoder reuses a value.
+    // Settlement sees the same input unless another report updated it.
+    const installed = initial.receipt && !initial.retract ? { normalize, receipt: initial.receipt } : undefined;
+    if (installed) receipts.set(paneId, installed);
     const edges = initial.events;
     const approval = payload.kind === "service.status" && conversation && payload.session === conversation
       ? payload.attention === "permission" && payload.active === true : undefined;
-    if (approval === undefined && edges.length === 0 && initial.state === stateNow()) return ignored;
+    if (approval === undefined && !initial.retract && !initial.dismiss && edges.length === 0 && initial.state === stateNow()) {
+      return ignored(installed ? "receipt-only" : "no-edge");
+    }
     // Announced NOW, not at finish: the hook reporting a compaction may be a
     // mail ask, answered between the two, and what a rebuild re-states has
     // to be queued before that answer is taken.
@@ -385,7 +440,7 @@ export function createAgentStatusTracker(): AgentStatusTracker {
     if (compacted) {
       for (const listener of [...rebuilt]) listener(paneId);
     }
-    const preview = edges.reduce(reduceStatus, previous);
+    const preview = edges.reduce(reduceStatus, initial.retract && origin ? origin.before : previous);
     if (!epochs.has(paneId) || (preview !== previous && edges.some((edge) =>
       edge.kind === "turn-start" || edge.kind === "turn-observed"))) {
       epochs.set(paneId, {});
@@ -393,8 +448,16 @@ export function createAgentStatusTracker(): AgentStatusTracker {
     const epoch = epochs.get(paneId);
     if (!lifetimes.has(paneId)) lifetimes.set(paneId, {});
     const lifetime = lifetimes.get(paneId);
-    if (!generations.has(paneId)) generations.set(paneId, {});
-    const generation = generations.get(paneId);
+    function fold(
+      events: readonly AgentStatusEvent[], noEdge: string, report?: Parameters<typeof apply>[3], disposition = "",
+    ) {
+      const before = statuses.get(paneId)?.activity;
+      const after = events.length || report ? apply(paneId, events, label(), report) : before;
+      if (!trace) return;
+      const outcome = before !== after ? "changed" : events.length ? "unchanged" : noEdge;
+      const edges = events.length ? ` edges=${events.map((edge) => edge.kind).join(",")}` : "";
+      trace(`${disposition}${outcome} activity=${after?.state ?? "none"}${edges}`);
+    }
     let finished = false;
     return {
       activity: preview?.activity ?? null,
@@ -402,15 +465,18 @@ export function createAgentStatusTracker(): AgentStatusTracker {
       finish(reply?: string) {
         if (finished) return;
         finished = true;
-        if (lifetimes.get(paneId) !== lifetime || normalizers.get(agent) !== normalize) return;
-        if (generations.get(paneId) !== generation) {
+        if (lifetimes.get(paneId) !== lifetime || normalizers.get(agent) !== normalize) {
+          trace?.("discarded owner-changed");
+          return;
+        }
+        if ((generations.get(paneId) ?? 0) !== generation) {
           // The agent changed conversations while this report was held for
           // its answer — claude's SessionStart asks for mail, and the binding
           // of the conversation it opened can land first. What it says of a
           // turn is the old conversation's; that the agent is at its prompt
           // is true of the new one too.
-          const kept = normalizeAll(reply).events.filter(survivesSessionChange);
-          if (kept.length > 0) apply(paneId, kept, label());
+          const kept = normalizeAll(receipts.get(paneId), reply).events.filter(survivesSessionChange);
+          fold(kept, "discarded", undefined, "conversation-changed ");
           return;
         }
         if (epochs.get(paneId) !== epoch) {
@@ -418,13 +484,16 @@ export function createAgentStatusTracker(): AgentStatusTracker {
           // turn is stale. The mode it says is still this process's own
           // word, and the mode's fold refuses one older than the word in
           // hand — the first mode a held prompt reported is not lost.
-          const modes = normalizeAll(reply).events.filter((edge) => edge.kind === "permission-mode");
-          if (modes.length > 0) apply(paneId, modes, label());
+          const modes = normalizeAll(receipts.get(paneId), reply).events.filter((edge) => edge.kind === "permission-mode");
+          fold(modes, "discarded", undefined, "newer-turn ");
           return;
         }
         // Rebase decoding on the latest committed checkpoint: metadata can
         // arrive while a hook reply is in flight. Preview never consumed it.
-        const settled = normalizeAll(reply);
+        const currentReceipt = receipts.get(paneId);
+        const settled = normalizeAll(installed && installed === currentReceipt ? priorReceipt : currentReceipt, reply);
+        if (settled.dismiss) terminal?.dismiss(settled.dismiss);
+        const checkpointChanged = settled.state !== stateNow();
         if (settled.state === undefined) decoderStates.delete(paneId);
         else decoderStates.set(paneId, { normalize, state: settled.state });
         // A delayed start must not overwrite a newer wait or ending. Once
@@ -435,7 +504,10 @@ export function createAgentStatusTracker(): AgentStatusTracker {
             ? { kind: "turn-observed", at: edge.at } : edge);
         if (approval !== undefined) setApproval(paneId, approval);
         const prompt = payload.kind === "program.status" && isJsonRecord(payload.record) && payload.record.state === "blocked";
-        apply(paneId, guarded, label(), prompt);
+        fold(guarded, checkpointChanged ? "checkpoint-only" : installed ? "receipt-only" : "no-edge",
+          { prompt, terminal, replace: settled.retract ? origin : undefined,
+          received: settled.receipt && { normalize, receipt: settled.receipt },
+        });
         if (serviceApprovals !== snapshot.serviceApprovals) commit(statuses);
       },
     };
@@ -463,12 +535,17 @@ export function createAgentStatusTracker(): AgentStatusTracker {
       // What an answer may resolve is the domain's call, next to the fold
       // that reads the same edge from an agent — asking it here in a second
       // spelling is how the two readings drift apart.
-      if (!answerResolves(statuses.get(paneId)?.activity ?? null)) return;
+      const effect = programEffects.get(paneId);
+      const current = statuses.get(paneId);
+      if (effect && effect.after === current && receipts.get(paneId)?.receipt.confirmByProgram === effect.record) return;
+      if (!answerResolves(current?.activity ?? null)) return;
       apply(paneId, [{ kind: "resumed", at }], "answered in the deck");
     },
 
     clear(paneId) {
       epochs.delete(paneId);
+      receipts.delete(paneId);
+      programEffects.delete(paneId);
       lifetimes.delete(paneId);
       generations.delete(paneId);
       decoderStates.delete(paneId);
@@ -493,7 +570,9 @@ export function createAgentStatusTracker(): AgentStatusTracker {
       // The process lives on: a report held from before is told apart by its
       // generation, not dropped with a lifetime.
       epochs.delete(paneId);
-      generations.delete(paneId);
+      receipts.delete(paneId);
+      programEffects.delete(paneId);
+      generations.set(paneId, (generations.get(paneId) ?? 0) + 1);
       decoderStates.delete(paneId);
       const previous = statuses.get(paneId) ?? null;
       const next = acrossSessionChange(previous, at);
