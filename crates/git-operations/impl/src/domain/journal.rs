@@ -46,7 +46,7 @@ pub(crate) enum Operation {
     },
     Fetch {
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        sync: Option<GitSyncReceipt>,
+        sync: Option<Box<GitSyncReceipt>>,
         fetch: String,
         destination: String,
         after: Digest,
@@ -85,7 +85,7 @@ pub(crate) enum Operation {
     },
     Integration {
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        sync: Option<GitSyncReceipt>,
+        sync: Option<Box<GitSyncReceipt>>,
         integration: super::wire::GitIntegrationKind,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rewrite: Option<String>,
@@ -479,9 +479,13 @@ impl Ledger {
             && self.0.iter().all(|r| {
                 valid_id(&r.id)
                     && match &r.operation {
-                        Operation::Fetch { sync: Some(GitSyncReceipt::FetchAll { id, .. } | GitSyncReceipt::Pull { id }), .. }
-                        | Operation::Integration { sync: Some(GitSyncReceipt::Pull { id }), .. } => valid_id(id),
-                        Operation::Integration { sync: Some(GitSyncReceipt::FetchAll { .. }), .. } => false,
+                        Operation::Fetch { sync: Some(command), .. }
+                        | Operation::Integration { sync: Some(command), .. } => match command.as_ref() {
+                            GitSyncReceipt::Pull { id } => valid_id(id),
+                            GitSyncReceipt::FetchAll { id, .. } => {
+                                matches!(r.operation, Operation::Fetch { .. }) && valid_id(id)
+                            }
+                        },
                         _ => true,
                     }
                     && !matches!(&r.operation,Operation::Reset {point,..} if !valid_id(point))

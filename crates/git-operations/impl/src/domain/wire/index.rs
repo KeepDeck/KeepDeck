@@ -150,7 +150,7 @@ pub enum GitIndexRecovery {
     Fetch {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        sync: Option<GitSyncReceipt>,
+        sync: Option<Box<GitSyncReceipt>>,
         id: String,
         #[ts(type = "number")]
         at: u64,
@@ -220,7 +220,7 @@ pub enum GitIndexRecovery {
     Integration {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        sync: Option<GitSyncReceipt>,
+        sync: Option<Box<GitSyncReceipt>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         rewrite: Option<String>,
