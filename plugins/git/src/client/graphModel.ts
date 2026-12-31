@@ -57,7 +57,8 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
 
   const offSession = session.subscribe(sync);
   sync();
-  const history = createHistory(git, session, pages);
+  const history = createHistory(git, session, pages,
+    oid => !!painting && !painting.labels.has(oid) && refs.labels.has(oid));
   const offHistory = history.subscribe(() => {
     if (!history.getSnapshot().replacing) painting = undefined;
   });

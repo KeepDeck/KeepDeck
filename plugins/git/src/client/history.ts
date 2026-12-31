@@ -5,7 +5,7 @@ import { targetOf, type Session } from "./session";
 export interface HistoryState {
   rows: GraphRows;
   rowsVersion?: string;
-  /** Same checkout, at the top. A missing former tip can mean a whole new page. */
+  /** Insertion at the top of the same checkout. */
   prepend?: { from: string; count: number };
   replacing?: boolean;
   /** Paint only. No commit from a previous graph may be used for reads. */
@@ -58,7 +58,7 @@ const replacementPages = 16;
 
 const empty: HistoryState = { rows: noCommits, loading: false, more: false, selected: null };
 
-export function createHistory(git: GitOperations, session: Session, pages: FirstPages) {
+export function createHistory(git: GitOperations, session: Session, pages: FirstPages, isNewTip?: (oid: string) => boolean) {
   const key = Symbol();
   const listeners = new Set<() => void>();
   const selections = new Map<string, string>();
@@ -165,9 +165,9 @@ export function createHistory(git: GitOperations, session: Session, pages: First
       const after = rows.at(0);
       if (before && after && before.oid !== after.oid && state.rowsVersion) {
         const index = rows.locate(before.oid);
-        // A reset to an older visible commit is not a prepend. For a large
-        // update, the first page is enough evidence: never walk just for motion.
-        if (index || (page.next && state.rows.locate(after.oid) === undefined)) {
+        // Disjoint pages can also mean a long branch disappeared. Only
+        // animate a previously unseen tip, without walking to find overlap.
+        if (index || (page.next && isNewTip?.(after.oid) && state.rows.locate(after.oid) === undefined)) {
           prepend = { from: state.rowsVersion, count: index ?? page.rows.length };
         }
       }

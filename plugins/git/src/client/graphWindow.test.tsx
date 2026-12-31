@@ -389,12 +389,14 @@ it("publishes new tips with their rows and caps a large insert at one short moti
     const animate = vi.fn(() => ({ cancel }));
     Object.defineProperty(inner, "animate", { value: animate });
     const first = present(inner.querySelector(".kdg-commit"), "old head");
-    const refresh = async (version: string, start: number) => {
+    const refresh = async (version: string, start: number, branch?: number) => {
+      const refs = branch ? [{ name: "refs/heads/topic", oid: oid(branch), commit: oid(branch), upstream: null, symbolic: null }] : [];
       git.snapshot.mockResolvedValueOnce(ok({ ...snapshot, head: { ...head, oid: oid(start) },
-        repository: { ...present(snapshot.repository, "repository"), graphVersion: version } }));
+        repository: { ...present(snapshot.repository, "repository"), graphVersion: version, refs } }));
       let finish!: () => void;
       git.graph.mockImplementationOnce(() => new Promise(resolve => {
-        finish = () => resolve(ok({ ...page(), version, rows: [row(start), ...page().rows.slice(0, 127)] }));
+        const rows = version === "first" ? [row(start), ...page().rows.slice(0, 127)] : page(String(branch ?? start)).rows;
+        finish = () => resolve(ok({ ...page(), version, rows }));
       }));
       await act(async () => session.refresh());
       return finish;
@@ -421,7 +423,13 @@ it("publishes new tips with their rows and caps a large insert at one short moti
     const refs = await refresh("refs", 7000);
     await act(async () => refs());
     expect(animate).toHaveBeenCalledTimes(2);
-    expect(git.graph).toHaveBeenCalledTimes(4);
+    const added = await refresh("added", 7000, 8000);
+    await act(async () => added());
+    expect(animate).toHaveBeenCalledTimes(3);
+    const removed = await refresh("removed", 7000);
+    await act(async () => removed());
+    expect(animate).toHaveBeenCalledTimes(3);
+    expect(git.graph).toHaveBeenCalledTimes(6);
   } finally {
     act(() => root.unmount());
     restore();
