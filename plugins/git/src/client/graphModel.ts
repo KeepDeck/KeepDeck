@@ -56,6 +56,9 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
   });
 
   function publish(value: Results | null) {
+    if (value?.failure && value.revision === undefined && (value.mode === "branchRange" || value.mode === "tagRange")) {
+      shown = { rows: noCommits };
+    }
     results = value;
     for (const listener of listeners) listener();
   }
@@ -97,8 +100,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
 
   function failed(current: Results, failure: GitFailure | "limit", cursor = false) {
     if ((current.mode === "tagRange" || current.mode === "branchRange") && failure === "stale") {
-      // Old rows may still be painted. Neither their actions nor the
-      // comparison are valid until a new first page confirms both tags.
+      // An expired range also invalidates previously confirmed pages.
       retire(cursor);
       history.select(null);
       publish({ mode: current.mode, query: current.query, text: current.text, rows: noCommits, loading: false, failure });

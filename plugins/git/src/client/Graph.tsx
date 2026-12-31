@@ -85,7 +85,7 @@ function Commits({ graph, onMenu }: { graph: GraphModel; onMenu: OpenMenu }) {
       <div className="kdg-results" inert={held} aria-busy={loading}
         onClickCapture={held ? block : undefined} onContextMenuCapture={held ? block : undefined}
         onKeyDownCapture={held ? block : undefined}>
-        {(tags || branch) && held && failure ? null : rows.length > 0 ? (
+        {rows.length > 0 ? (
           <FixedList
             className="kdg-commits"
             ariaLabel={tags ? "Commits between tags" : branch ? "Branch commits" : matches ? "Matching commits" : "Commit history"}
