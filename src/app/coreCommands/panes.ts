@@ -2,6 +2,7 @@ import { CommandRefusal } from "../../presentation/commandFailure";
 import type { ArgSpec, CommandArgs, CommandRegistry, CommandSource } from "../../domain/commands";
 import { paneDisplayTitle, teamOfPane } from "../../domain/deck";
 import { commandAsker } from "../asker";
+import { NOTHING } from "../closing/consent";
 import { typeIntoPane } from "../typeIntoPane";
 import { CONTROL_WORDS } from "../../presentation/agentControlWords";
 import { agentIntentOutcomeText, refusalText, restartOutcomeText } from "../../presentation/lifecycleWords";
@@ -20,7 +21,7 @@ import { namedPane, selectedPane, targetPane, targetWorkspace } from "./targets"
  */
 export function registerPaneCommands(
   registry: CommandRegistry,
-  deps: Pick<CoreCommandDeps, "deck" | "agents" | "showPane" | "revealPane" | "requestCloseAgent" | "stopAgent" | "restartAgent" | "suspendAgent" | "resumeAgent" | "reachOf" | "judgeControl">,
+  deps: Pick<CoreCommandDeps, "deck" | "agents" | "showPane" | "revealPane" | "requestCloseAgent" | "close" | "stopAgent" | "restartAgent" | "suspendAgent" | "resumeAgent" | "reachOf" | "judgeControl">,
 ): (() => void)[] {
   /** A pane brought in front of the person as its caller asks: the
    * person's call — through a plugin, the voice — shows it, as a tray chip
@@ -93,12 +94,20 @@ export function registerPaneCommands(
     }),
     registry.register({
       id: "agent.close",
-      title: "Close an agent pane (opens the confirm dialog)",
+      title: `Close an agent and its pane. Its team and the team's folder stay, also when it was the last one there. ${CONTROL_WORDS.needs}`,
       args: paneArgs,
       run: async (args, source) => {
-        const { ws, pane, label } = await controlledPane(args, source);
-        deps.requestCloseAgent(ws.id, pane.id, label);
-        return { workspaceId: ws.id, paneId: pane.id, confirm: "dialog" };
+        const { ws, pane, label, asker } = await controlledPane(args, source);
+        // A person's words can be misheard, so theirs opens the dialog of ⌘W.
+        // An agent's role is its permission.
+        if (asker.kind === "user") {
+          deps.requestCloseAgent(ws.id, pane.id, label);
+          return { workspaceId: ws.id, paneId: pane.id, confirm: "dialog" };
+        }
+        const outcome = await deps.close({ kind: "agent", workspace: { id: ws.id, instance: ws.instance }, paneId: pane.id, consent: NOTHING });
+        const refused = agentIntentOutcomeText(outcome, label);
+        if (refused !== null) throw new CommandRefusal(refused);
+        return { workspaceId: ws.id, paneId: pane.id, closing: true };
       },
     }),
     registry.register({
@@ -133,8 +142,8 @@ export function registerPaneCommands(
       id: "agent.suspend",
       title: `Suspend an agent pane (stops it, keeps the pane). ${CONTROL_WORDS.needs}`,
       args: paneArgs,
-      // Not destructive, and so not behind the confirm dialog `agent.close`
-      // uses: the pane, its worktree and its session all survive, and the
+      // Not destructive, and so not behind the confirm dialog a person's
+      // `agent.close` opens: the pane, its worktree and its session all survive, and the
       // agent comes back with a resume.
       run: async (args, source) => {
         const { ws, pane, label } = await controlledPane(args, source);

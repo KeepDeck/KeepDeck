@@ -18,6 +18,7 @@ import {
 } from "./applicationController";
 import type { PaneInputFocusPort } from "../presentation/paneInputFocusController";
 import { shipped } from "../ipc/generated/roles/catalogExamples";
+import type { Preview } from "../ipc/generated/lifecycle/Preview";
 import type { RoleCommandPort } from "./coreCommands/roles";
 import { fakeMcpLibrary } from "./mcpLibrary.fake";
 import { fakeSkillsLibrary } from "./skillsLibrary.fake";
@@ -44,6 +45,9 @@ function dependencies() {
   const accepted: IntentOutcome = { kind: "accepted", op: 1, minted: { workspace: null, team: "team-1", panes: [] } };
   const orchestrator = {
     stop: vi.fn<ApplicationOrchestrator["stop"]>(),
+    close: vi.fn<ApplicationOrchestrator["close"]>(async () => accepted),
+    teamActs: vi.fn<ApplicationOrchestrator["teamActs"]>(() => null),
+    suspendTeam: vi.fn<ApplicationOrchestrator["suspendTeam"]>(async () => []),
     restart: vi.fn<ApplicationOrchestrator["restart"]>(),
     suspend: vi.fn<ApplicationOrchestrator["suspend"]>(async () => ({ kind: "suspending" })),
     resume: vi.fn<ApplicationOrchestrator["resume"]>(async () => ({ kind: "resuming" })),
@@ -117,6 +121,7 @@ const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
  * suites. */
 const noSkills = fakeSkillsLibrary;
 const noMcp = fakeMcpLibrary;
+const noPreview = async (): Promise<Preview> => ({ refusal: null, stops: [], folders: [], creations: [], lastOf: null });
 /** The role catalog, as a conduit too: the `roles.*` set has its own suite. */
 const noRoles: RoleCommandPort = { catalog: () => shipped, create: async () => ({ kind: "asked", asked: { kind: "notSent" } }) };
 
@@ -136,6 +141,7 @@ describe("application controller", () => {
       registry,
       judgeSpawn: async () => null,
       judgeControl: async () => null,
+      previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
       teamsIn: async () => [],
@@ -195,6 +201,7 @@ describe("application controller", () => {
       registry,
       judgeSpawn: async () => null,
       judgeControl: async () => null,
+      previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
       teamsIn: async () => [],
@@ -265,6 +272,7 @@ describe("application controller", () => {
         registry: createCommandRegistry(),
         judgeSpawn: async () => null,
         judgeControl: async () => null,
+        previewClose: noPreview,
         models: { ask: async () => ({ kind: "notOffered" }) },
         roles: noRoles,
         teamsIn: async () => [],
@@ -338,6 +346,7 @@ describe("application controller", () => {
       registry: createCommandRegistry(),
       judgeSpawn: async () => null,
       judgeControl: async () => null,
+      previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
       teamsIn: async () => [],
@@ -392,6 +401,7 @@ describe("application controller", () => {
       registry: createCommandRegistry(),
       judgeSpawn: async () => null,
       judgeControl: async () => null,
+      previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
       teamsIn: async () => [],
@@ -442,6 +452,7 @@ describe("application controller", () => {
       registry: createCommandRegistry(),
       judgeSpawn: async () => null,
       judgeControl: async () => null,
+      previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
       teamsIn: async () => [],
@@ -537,6 +548,7 @@ describe("application controller", () => {
       registry: createCommandRegistry(),
       judgeSpawn: async () => null,
       judgeControl: async () => null,
+      previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
       teamsIn: async () => [],
@@ -622,6 +634,7 @@ describe("application controller", () => {
       registry: createCommandRegistry(),
       judgeSpawn: async () => null,
       judgeControl: async () => null,
+      previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
       teamsIn: async () => [],
@@ -649,6 +662,7 @@ describe("application controller", () => {
       registry: createCommandRegistry(),
       judgeSpawn: async () => null,
       judgeControl: async () => null,
+      previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
       teamsIn: async () => [],
@@ -688,6 +702,7 @@ describe("application controller", () => {
       registry: createCommandRegistry(),
       judgeSpawn: async () => null,
       judgeControl: async () => null,
+      previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
       teamsIn: async () => [],
@@ -715,6 +730,7 @@ describe("application controller", () => {
       registry: createCommandRegistry(),
       judgeSpawn: async () => null,
       judgeControl: async () => null,
+      previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
       teamsIn: async () => [],
@@ -750,6 +766,7 @@ describe("application controller", () => {
       registry: createCommandRegistry(),
       judgeSpawn: async () => null,
       judgeControl: async () => null,
+      previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
       teamsIn: async () => [],
@@ -782,6 +799,7 @@ describe("application controller", () => {
       registry: createCommandRegistry(),
       judgeSpawn: async () => null,
       judgeControl: async () => null,
+      previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
       teamsIn: async () => [],
@@ -824,6 +842,7 @@ describe("application controller", () => {
       registry: createCommandRegistry(),
       judgeSpawn: async () => null,
       judgeControl: async () => null,
+      previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
       teamsIn: async () => [],

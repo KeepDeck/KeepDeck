@@ -45,7 +45,7 @@ const CONTROLS: [string, Record<string, unknown>][] = [
 function untouched(doors: ReturnType<typeof setup>) {
   for (const door of [
     doors.requestCloseAgent, doors.stopAgent, doors.suspendAgent, doors.resumeAgent, doors.restartAgent,
-    doors.requestSuspendTeam, doors.resumeTeam, doors.requestDisbandTeam, doors.retryProvisioning,
+    doors.close, doors.previewClose, doors.suspendTeam, doors.requestSuspendTeam, doors.resumeTeam, doors.requestDisbandTeam, doors.retryProvisioning,
   ]) expect(door).not.toHaveBeenCalled();
   expect(paneTerminals.sent).toEqual([]);
 }

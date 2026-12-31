@@ -142,9 +142,11 @@ function sectionWords(section: Section, own: Charter): SectionWords {
       };
     case "manageAgents":
       return {
-        core: ["Check availability. Queue work when possible. If a needed role is missing, add a new agent in that role when allowed."],
+        core: ["Check availability. Queue work when possible. If a needed role is missing, add a new agent in that role when allowed. Close agents you no longer need."],
         details: [
           "Use workspace.list to check availability. If the work cannot wait for a busy teammate, consider adding another agent. Use team.add for your own team. Check that the team accepts the role and that its powers fit yours. Explain any gap you cannot cover.",
+          "You control the agents of your own team only. Use agent.close, agent.stop, agent.suspend, agent.resume, agent.restart and pane.write with the pane id from workspace.list. Use team.suspend, team.resume, team.retry and team.disband for the whole team. They act at once and nobody asks your user.",
+          "Closing an agent keeps the team and its folder. team.disband ends every agent of the team, you included. With deleteWorktree it also discards uncommitted changes in the team's folder and deletes the branches made there, commits that were never pushed included. Save the work first.",
         ],
       };
   }

@@ -186,6 +186,10 @@ export function setup(workspaces: Workspace[]) {
   const deck = fakeDeck(workspaces);
   const updateWorkspace = editDoor(deck);
   const requestCloseAgent = vi.fn();
+  const close = vi.fn<CoreCommandDeps["close"]>(async () => accepted({}));
+  const previewClose = vi.fn<CoreCommandDeps["previewClose"]>(async () => ({ refusal: null, stops: [], folders: [], creations: [], lastOf: null }));
+  const teamActs = vi.fn<CoreCommandDeps["teamActs"]>(() => null);
+  const suspendTeam = vi.fn<CoreCommandDeps["suspendTeam"]>(async () => []);
   const showPane = vi.fn<CoreCommandDeps["showPane"]>();
   const revealPane = vi.fn<CoreCommandDeps["revealPane"]>();
   const activateTeam = vi.fn();
@@ -322,6 +326,10 @@ export function setup(workspaces: Workspace[]) {
     showPane,
     revealPane,
     requestCloseAgent,
+    close,
+    previewClose,
+    teamActs,
+    suspendTeam,
     stopAgent,
     restartAgent,
     suspendAgent,
@@ -356,6 +364,10 @@ export function setup(workspaces: Workspace[]) {
     showPane,
     revealPane,
     requestCloseAgent,
+    close,
+    previewClose,
+    teamActs,
+    suspendTeam,
     stopAgent,
     restartAgent,
     suspendAgent,

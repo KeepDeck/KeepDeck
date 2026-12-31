@@ -4,6 +4,8 @@ import type { PaneActivity } from "../../domain/status";
 import type { AgentLifecycle, WorkspacePatch, WorkspaceUpdateResult } from "../../domain/deck";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import type { IntentOutcome, ResumeOutcome, SuspendResult } from "../../domain/lifecycle";
+import type { Intent } from "../../ipc/generated/lifecycle/Intent";
+import type { Preview } from "../../ipc/generated/lifecycle/Preview";
 import type { ControlRefusal } from "../../ipc/generated/roles/ControlRefusal";
 import type { Seat } from "../../ipc/generated/roles/Seat";
 import type { SpawnRefusal } from "../../ipc/generated/roles/SpawnRefusal";
@@ -66,9 +68,15 @@ export interface CoreCommandDeps {
    * input to its live terminal — the reveal agent.focus and pane.write
    * have always made, for a call from an agent's pane. */
   revealPane(wsId: string, paneId: string): void;
-  /** Open the close-confirm flow — voice/MCP closes go through the same
-   * dialog as ⌘W, so the destructive step keeps its human confirmation. */
+  /** Open the close-confirm flow for a person's call — voice goes through
+   * the same dialog as ⌘W, so the destructive step keeps its human
+   * confirmation. */
   requestCloseAgent(wsId: string, paneId: string, label: string): void;
+  /** Close at once, with the consent given: an agent's call. */
+  close: AgentOrchestrator["close"];
+  /** What the machine would end and may delete for a close, or why it would
+   * refuse it now. */
+  previewClose(intent: Intent): Promise<Preview>;
   /** Stop an agent, keeping its pane — the same flow as ⇧⌘W. Resolves to
    * whether it is being suspended, or why not. */
   stopAgent(workspace: WorkspaceRef, paneId: string): Promise<IntentOutcome>;
@@ -107,11 +115,14 @@ export interface CoreCommandDeps {
   /** Put the person inside a team — its workspace on screen, the team open
    * on the stage — the operation a team card performs. */
   activateTeam(wsId: string, teamId: string): void;
-  /** Open the disband-confirm flow — the dialog the card's Disband opens,
+  /** Open the disband-confirm flow for a person's call — the dialog the card's Disband opens,
    * worktree offer and all, so the destructive step keeps its human
    * confirmation the way `requestCloseAgent` does. */
   requestDisbandTeam(wsId: string, teamId: string): void;
   requestSuspendTeam(wsId: string, teamId: string): boolean;
+  /** Whom a team's Suspend would take now. */
+  teamActs: AgentOrchestrator["teamActs"];
+  suspendTeam: AgentOrchestrator["suspendTeam"];
   /** Re-issue a team's failed worktree create — the card's Retry — and
    * hand back what the machine said. */
   retryProvisioning(wsId: string, teamId: string): Promise<IntentOutcome>;

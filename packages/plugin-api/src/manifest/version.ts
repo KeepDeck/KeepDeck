@@ -57,6 +57,9 @@
  * registration — refusals at registration, naming the contribution.
  * The team.create and team.add commands now require an explicit agentType
  * for each new member. Their argument specs are available from the registry.
+ * agent.close, agent.stop, agent.restart, agent.suspend, agent.resume and
+ * pane.write now require `agent`, a pane id: a title or the selected pane no
+ * longer stands in for it.
  */
 export const API_VERSION = 106;
 

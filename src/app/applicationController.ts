@@ -43,6 +43,9 @@ export type ApplicationPlugins = Pick<
 export type ApplicationOrchestrator = Pick<
   AgentOrchestrator,
   | "stop"
+  | "close"
+  | "teamActs"
+  | "suspendTeam"
   | "restart"
   | "suspend"
   | "resume"
@@ -163,6 +166,8 @@ export interface ApplicationControllerDeps {
   judgeSpawn: CoreCommandDeps["judgeSpawn"];
   /** The role catalog's word on whether whoever asks may control a team. */
   judgeControl: CoreCommandDeps["judgeControl"];
+  /** What the lifecycle machine would do with a close. */
+  previewClose: CoreCommandDeps["previewClose"];
   /** The models each agent offers. */
   models: CoreCommandDeps["models"];
   /** The role catalog, for the roles commands. */
@@ -185,6 +190,7 @@ export function createApplicationController({
   reportedModelOf = () => undefined,
   judgeSpawn,
   judgeControl,
+  previewClose,
   models,
   roles,
   teamsIn,
@@ -357,6 +363,10 @@ export function createApplicationController({
         createTeam: orchestrator.createTeam,
         judgeSpawn,
         judgeControl,
+        close: orchestrator.close,
+        previewClose,
+        teamActs: orchestrator.teamActs,
+        suspendTeam: orchestrator.suspendTeam,
         models,
         teamsIn,
         activateTeam,

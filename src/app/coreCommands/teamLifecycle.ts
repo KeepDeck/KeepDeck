@@ -2,6 +2,9 @@ import { CommandRefusal } from "../../presentation/commandFailure";
 import type { CommandArgs, CommandRegistry, CommandSource } from "../../domain/commands";
 import { createFailed, createIsOut, teamNameTaken } from "../../domain/deck";
 import { CONTROL_WORDS } from "../../presentation/agentControlWords";
+import { refusalText } from "../../presentation/lifecycleWords";
+import { offerSize } from "../closing/closingTarget";
+import { consentTo, NOTHING, offerOf } from "../closing/consent";
 import { requiredStr, str } from "./args";
 import { controlled } from "./control";
 import type { CoreCommandDeps } from ".";
@@ -13,14 +16,15 @@ import { targetTeam, targetWorkspace } from "./targets";
  * and `team.disband` — the acts the stage card offers, as tools. Landing a
  * team or an agent is `./spawn`'s; this module owns nothing a card cannot
  * do, and each tool wraps the owner the card already calls, so a person and
- * an agent reach one behaviour through one door — and a destructive one
- * keeps its human confirmation the way `agent.close` does.
+ * an agent reach one behaviour through one door. A person's call for a
+ * destructive one opens the dialog. An agent's acts at once: its role is the
+ * permission.
  */
 export function registerTeamLifecycleCommands(
   registry: CommandRegistry,
   deps: Pick<
     CoreCommandDeps,
-    "deck" | "activateTeam" | "requestDisbandTeam" | "requestSuspendTeam" | "resumeTeam" | "retryProvisioning" | "judgeControl"
+    "deck" | "activateTeam" | "requestDisbandTeam" | "requestSuspendTeam" | "teamActs" | "suspendTeam" | "close" | "previewClose" | "resumeTeam" | "retryProvisioning" | "judgeControl"
   >,
 ): (() => void)[] {
   const TEAM = {
@@ -122,12 +126,17 @@ export function registerTeamLifecycleCommands(
     }),
     registry.register({
       id: "team.suspend",
-      title: "Ask to suspend a team (opens the confirmation dialog)",
+      title: `Suspend a team's running members and report each request. ${CONTROL_WORDS.needs}`,
       args: [TEAM, WORKSPACE],
       run: async (args, source) => {
-        const { ws, team } = await controlledTeam(args, source);
-        const confirming = deps.requestSuspendTeam(ws.id, team.id);
-        return { workspaceId: ws.id, teamId: team.id, confirming };
+        const { ws, team, asker } = await controlledTeam(args, source);
+        if (asker.kind === "user") {
+          const confirming = deps.requestSuspendTeam(ws.id, team.id);
+          return { workspaceId: ws.id, teamId: team.id, confirming };
+        }
+        const take = deps.teamActs(ws.id, team.id)?.suspend.take ?? [];
+        const members = await deps.suspendTeam(ws.id, team.id, take);
+        return { workspaceId: ws.id, teamId: team.id, members };
       },
     }),
     registry.register({
@@ -142,12 +151,24 @@ export function registerTeamLifecycleCommands(
     }),
     registry.register({
       id: "team.disband",
-      title: "Disband a team (opens the confirm dialog, worktree offer included)",
-      args: [TEAM, WORKSPACE],
+      title: `Disband a team: end every agent on it and remove the team. The answer names its folder and says whether it is kept. ${CONTROL_WORDS.needs}`,
+      args: [TEAM, WORKSPACE, { name: "deleteWorktree", type: "boolean", description: CONTROL_WORDS.deleteWorktree }],
       run: async (args, source) => {
-        const { ws, team } = await controlledTeam(args, source);
-        deps.requestDisbandTeam(ws.id, team.id);
-        return { workspaceId: ws.id, teamId: team.id, name: team.name, confirm: "dialog" };
+        const { ws, team, asker } = await controlledTeam(args, source);
+        const named = { workspaceId: ws.id, teamId: team.id, name: team.name };
+        if (asker.kind === "user") {
+          deps.requestDisbandTeam(ws.id, team.id);
+          return { ...named, confirm: "dialog" };
+        }
+        const offer = await deps.previewClose({ kind: "disband", workspace: ws.id, team: team.id, consent: NOTHING });
+        if (offer.refusal !== null) throw new CommandRefusal(refusalText(offer.refusal));
+        const consent = consentTo(offerOf(offer), args.deleteWorktree === true);
+        const outcome = await deps.close({ kind: "team", workspace: { id: ws.id, instance: ws.instance }, teamId: team.id, consent });
+        if (outcome.kind !== "accepted") throw refusedBy(outcome);
+        // A failed create left no folder to speak of.
+        const { location } = team;
+        const path = location.kind === "attached" ? location.cwd : createIsOut(location) ? location.intent.path : null;
+        return { ...named, disbanding: true, agents: consent.stops, folder: path && { path, kept: offerSize(consent) === 0 } };
       },
     }),
   ];
