@@ -4918,6 +4918,39 @@ fn a_drawn_number_that_named_a_pane_is_not_given() {
     assert_eq!(seated_with(&mut sim, vec![3, 78]), Ok(PaneId(78)), "the journal's");
 }
 
+/// A terminal of a plugin's keeps no folder: one anywhere under the checkout,
+/// running or about to, is stopped and the checkout goes. The agents of a
+/// team that settles there meanwhile are nobody's to stop, and keep it.
+#[test]
+fn a_plugins_terminal_under_a_checkout_goes_with_it_and_a_staying_teams_agent_does_not() {
+    let docs = "/wt/kd-app-1/docs";
+    let removed = |sim: &Sim| sim.cleaned.iter().any(|clean| matches!(clean, Clean::Checkout { .. }));
+    let plugin = LaunchOwner::Plugin { plugin: "run".into(), workspace: ws() };
+
+    let mut sim = Sim::booted();
+    let terminal = sim.appear(plugin.clone(), None, Some(docs));
+    let ask = sim.next_ask();
+    sim.send(Event::Lease { ask, lease: LeaseAsk::Launch { workspace: ws(), owner: plugin.clone(), dir: Some(Dir::new(docs)) } });
+    let Some(Answer::Leased { permit }) = sim.answer(ask) else { panic!() };
+    let ask = sim.next_ask();
+    sim.send(Event::Admit { ask, permit, owner: plugin.clone(), dir: Some(Dir::new(docs)) });
+    let Some(Answer::Admitted { attempt }) = sim.answer(ask) else { panic!() };
+    sim.close(disband("1", consent_for_team_1()));
+    sim.drive();
+    assert!(sim.state.sessions[&terminal].ended() && !sim.state.attempts.contains_key(&attempt) && removed(&sim), "{:?}", sim.cleaned);
+
+    let mut sim = Sim::booted();
+    sim.appear(LaunchOwner::Pane { pane: PaneId(1) }, None, Some("/wt/kd-app-1"));
+    let terminal = sim.appear(plugin, None, Some(docs));
+    sim.close(disband("1", consent_for_team_1()));
+    sim.state.world.teams.insert(team("b"), crate::domain::world::Team { workspace: ws(), at: TeamAt::Attached { cwd: Dir::new(docs), branch: None } });
+    sim.state.world.panes.insert(PaneId(5), crate::domain::world::Pane { workspace: ws(), team: team("b"), remote: false, suspended: false });
+    let agent = sim.appear(LaunchOwner::Pane { pane: PaneId(5) }, None, Some(docs));
+    sim.drive();
+    assert!(!sim.state.sessions[&agent].ended() && sim.state.sessions[&terminal].ended());
+    assert!(!removed(&sim), "team b keeps the folder");
+}
+
 /// A workspace that is gone has nothing to end and nothing to delete.
 #[test]
 fn a_gone_workspace_offers_nothing() {

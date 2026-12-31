@@ -168,6 +168,13 @@ impl Teardown {
         self.consent.folders.iter().map(|folder| folder.path.clone()).collect()
     }
 
+    /// Whether what `pane` runs in `dir`, or a plugin when none, goes with a
+    /// folder it deletes. A plugin's goes from anywhere under it, an agent's
+    /// from the folder itself: below it a team that stays may work.
+    fn takes(&self, pane: Option<PaneId>, dir: Option<&Dir>) -> bool {
+        dir.is_some_and(|dir| self.consent.folders.iter().any(|folder| &folder.path == dir || (pane.is_none() && folder.path.contains(dir))))
+    }
+
     /// This session is in its scope.
     pub fn covers(&self, op: &Op, session: &Session) -> bool {
         if self.phase == TearPhase::Abandoned {
@@ -175,8 +182,7 @@ impl Teardown {
         }
         let pane = session.owner.pane().is_some_and(|pane| self.panes.contains(&pane));
         let workspace = self.whole_workspace() && session.workspace.as_ref() == Some(&op.workspace);
-        let folder = session.dir.as_ref().is_some_and(|dir| self.consent.folders.iter().any(|folder| &folder.path == dir));
-        pane || workspace || folder
+        pane || workspace || self.takes(session.owner.pane(), session.dir.as_ref())
     }
 
     /// A named restart can stop only the session observed by its caller.
@@ -549,7 +555,7 @@ fn begin_stopping(state: &mut State, id: OpId) {
     let in_scope = |owner: &LaunchOwner, ws: &WorkspaceId, dir: Option<&Dir>| {
         owner.pane().is_some_and(|pane| teardown.panes.contains(&pane))
             || (teardown.whole_workspace() && ws == &snapshot.workspace)
-            || dir.is_some_and(|dir| teardown.deleting().contains(dir))
+            || teardown.takes(owner.pane(), dir)
     };
     state.permits.retain(|_, permit| match &permit.owner {
         Some(owner) => !in_scope(owner, &permit.workspace, permit.dir.as_ref()),
