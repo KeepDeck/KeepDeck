@@ -129,6 +129,16 @@ the 0.179.0 hook implementation.
   - Hooks are **additive across config layers**. The user's own
     `config.toml` hooks run alongside KeepDeck's.
 - **MCP:** one `-c mcp_servers.<name>={…}` TOML inline table per server.
+  KeepDeck's own server also gets `default_tools_approval_mode="approve"`,
+  here and in the shared server's thread config (`native/config.rs`).
+  Without it Codex asks for approval of every tool that carries no
+  annotations, so each KeepDeck call costs a reviewer request or a question
+  to the user. Library servers and the servers of the user's `config.toml`
+  do not get it. Role restrictions are still enforced by KeepDeck. Codex still
+  asks under its strict auto review, or when the user's config sets
+  `approval_mode` for a single tool (read in the
+  [0.180.0 source](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core/src/mcp_tool_call.rs)).
+  The rest is verified live on 0.177.0 and 0.180.0.
 - **`-c disable_paste_burst=true`.** It stops Codex collapsing fast typed
   input, such as voice dictation, into a non-editable paste placeholder.
 - **`--dangerously-bypass-approvals-and-sandbox`** for permission-skipping

@@ -64,7 +64,13 @@ pub(super) fn configure(
             args.extend(["--library", name]);
         }
         let env = json!({"token": grant.client.expose()}).to_string();
-        config[key] = json!({"command":host,"args":args,"env":{"KEEPDECK_BRIDGE":env}});
+        let mut server = json!({"command":host,"args":args,"env":{"KEEPDECK_BRIDGE":env}});
+        // KeepDeck's own tools run without Codex's approval check. The user's
+        // library servers keep it.
+        if name == "keepdeck" {
+            server["default_tools_approval_mode"] = "approve".into();
+        }
+        config[key] = server;
     }
     let raw = &spec
         .env

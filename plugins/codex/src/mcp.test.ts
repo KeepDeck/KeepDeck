@@ -18,9 +18,12 @@ describe("codex MCP overrides", () => {
   it("emits one -c override per server, not one for the first", () => {
     // The bank contributes more members than the built-in transport; a
     // renderer that emitted a single entry would drop the rest silently.
-    expect(mcpArgs(input(server("keepdeck"), server("mnemo")))).toEqual([
+    // Only the deck's own server skips codex's approval check.
+    const deck = { ...server("keepdeck"), deckSocket: { path: "/home/mcp.sock" } };
+    expect(mcpArgs(input(deck, server("mnemo")))).toEqual([
       "-c",
-      'mcp_servers.keepdeck={command="/bin/keepdeck",args=["--mcp-shim","/home/mcp.sock"]}',
+      'mcp_servers.keepdeck={command="/bin/keepdeck",args=["--mcp-shim","/home/mcp.sock"],' +
+        'default_tools_approval_mode="approve"}',
       "-c",
       'mcp_servers.mnemo={command="/bin/keepdeck",args=["--mcp-shim","/home/mcp.sock"]}',
     ]);
