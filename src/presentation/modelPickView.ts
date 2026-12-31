@@ -118,10 +118,11 @@ function modelRows(remembered: ModelChoice | null, pick: ModelChoice | null, ans
   const usual = catalog?.models.find(({ id }) => id === catalog.defaultId);
   const own: PickRow = { value: NOT_CHOSEN, name: MODEL_PICK_WORDS.own, ...(usual && { aside: usual.label }) };
   const listed = (catalog?.models ?? []).map(
-    ({ id, label, version, resolvedId }): PickRow => ({
+    ({ id, label, version, description, resolvedId }): PickRow => ({
       value: id,
       name: version ? `${label} ${version}` : label,
       ...(resolvedId !== undefined && resolvedId !== id && { aside: resolvedId }),
+      ...(description !== undefined && { description }),
     }),
   );
   // Without a list the remembered model is all there is to choose from.

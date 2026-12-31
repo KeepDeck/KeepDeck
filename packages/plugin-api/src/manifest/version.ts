@@ -8,7 +8,8 @@
  *
  * Revision history:
  *   106 — A built-in agent says what its conversations run on in a part of its
- *        own, `model`. `runsOn` of a usage normalizer is removed.
+ *        own, `model`. `runsOn` of a usage normalizer is removed. A listed
+ *        model can say in `description` what it is for.
  *   105 — An agent can list its models (`models.list`), and say in an effort's
  *        `description` what that level does. Launch hooks receive an
  *        optional modelChoice. A plan or shared client reports in modelDelivery

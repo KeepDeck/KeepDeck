@@ -12,7 +12,7 @@ import type { ModelsAnswer } from "../ipc/generated/model-catalog/ModelsAnswer";
 const FORMS = `${modelName("<id>")} with an id from agent.models, or ${CLI_DEFAULT} for what its CLI is set to`;
 
 export const MODEL_COMMAND_WORDS = {
-  list: "List the models an agent can start on, with the efforts of each and, where its CLI says it, what an effort does. Answers state: ready, not-offered (the agent gives no list), failed or not-read-yet (call again)",
+  list: "List the models an agent can start on, with the efforts of each and, where its CLI says it, a description of what a model is for and what an effort does: read the descriptions before choosing. Answers state: ready, not-offered (the agent gives no list), failed or not-read-yet (call again)",
   agentType: "An installed agent's id, as workspace.list shows a pane's agentType",
   team: "Team id or name: lists what the agent offers in that team's directory; the workspace's when omitted",
   model: `The model it starts on, chosen on purpose: ${FORMS}. An agent that calls has to name one`,
@@ -95,6 +95,8 @@ export interface ListedModel {
   model: string;
   label: string;
   version?: string;
+  /** What it is for, in the CLI's own words. */
+  description?: string;
   resolvedId?: string;
   efforts: ListedEffort[];
   defaultEffort?: string;

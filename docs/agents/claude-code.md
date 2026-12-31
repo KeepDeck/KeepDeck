@@ -112,6 +112,8 @@ claude -p --input-format stream-json --output-format stream-json --verbose
 - `--no-session-persistence` keeps the run out of the session store.
 - A row has no field for its version: it is read from the description
   ("Opus 5.6 · For complex work…"), and left out when that has another form.
+  The rest of the description is what the model is for; one that does not
+  open with the model's name, as the `default` row's, is kept whole.
 
 While it runs, `claude agents --json` lists it as an `interactive` session
 with an id of its own.

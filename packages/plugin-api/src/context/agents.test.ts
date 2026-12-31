@@ -61,8 +61,8 @@ describe("readModelCatalog", () => {
     expect(readModelCatalog({ models: [] })).toEqual({ models: [] });
   });
 
-  it("carries what an effort does, and leaves out only a description it cannot use", () => {
-    const listed = (description: unknown) => ({ models: [{ ...alpha, efforts: [{ ...low, description }] }] });
+  it("carries what a model is for and what an effort does, and leaves out only a description it cannot use", () => {
+    const listed = (description: unknown) => ({ models: [{ ...alpha, description, efforts: [{ ...low, description }] }] });
     expect(readModelCatalog(listed("Thinks less"))).toStrictEqual(listed("Thinks less"));
     for (const bad of [undefined, null, 7, "", "x".repeat(257)]) {
       expect(readModelCatalog(listed(bad))).toStrictEqual({ models: [alpha] });

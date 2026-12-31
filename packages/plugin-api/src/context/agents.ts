@@ -200,6 +200,8 @@ export interface ModelRow {
   label: string;
   /** Shown beside the label. */
   version?: string;
+  /** API 106. What the model is for, in the CLI's own words. */
+  description?: string;
   /** What an alias stands for now, when the CLI says it. */
   resolvedId?: string;
   /** Empty: this model has no levels. */
@@ -234,7 +236,7 @@ export function readModelCatalog(value: unknown): ModelCatalog | null {
 }
 
 function readModelRow(row: Record<string, unknown>): ModelRow | null {
-  const { id, label, version, resolvedId, defaultEffort } = row;
+  const { id, label, version, description, resolvedId, defaultEffort } = row;
   const efforts = readRows(row.efforts, EFFORTS_MAX, readModelEffort);
   if (!isModelName(id) || !isModelName(label) || !efforts) return null;
   if (!isModelText(version) || !isModelText(resolvedId) || !isModelText(defaultEffort, efforts)) return null;
@@ -242,14 +244,15 @@ function readModelRow(row: Record<string, unknown>): ModelRow | null {
     id,
     label,
     ...(version !== undefined && { version }),
+    ...(isModelName(description) && { description }),
     ...(resolvedId !== undefined && { resolvedId }),
     efforts,
     ...(defaultEffort !== undefined && { defaultEffort }),
   };
 }
 
-/** A description that cannot be shown is left out: the level is as good
- * without it. */
+/** A description that cannot be shown is left out, a model's too: the row is
+ * as good without it. */
 function readModelEffort({ id, label, description }: Record<string, unknown>): ModelEffort | null {
   if (!isModelName(id) || !isModelName(label)) return null;
   return { id, label, ...(isModelName(description) && { description }) };
