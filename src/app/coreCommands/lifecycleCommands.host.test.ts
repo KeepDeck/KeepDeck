@@ -743,7 +743,9 @@ describe("the agents' lifecycle commands, on the host", () => {
     const before = d.workspace();
     expect(refused(await ask("workspace.update", { workspace: ws.id, name: "partial", mark: "ABC" }))).toContain("two characters");
     expect(d.workspace()).toMatchObject({ name: before.name, cwd: before.cwd });
-    const updated = answered(await ask("workspace.update", { workspace: ws.id, name: "renamed", mark: "R", worktreeBaseDir: base, cwd: "/ignored" }));
+    expect(refused(await ask("workspace.update", { workspace: ws.id, name: "partial", cwd: "/ignored" }))).not.toBe("");
+    expect(d.workspace()).toMatchObject({ name: before.name, cwd: before.cwd });
+    const updated = answered(await ask("workspace.update", { workspace: ws.id, name: "renamed", mark: "R", worktreeBaseDir: base }));
     expect(d.workspace().cwd).toBe(before.cwd);
     expect(await d.runtime.orchestrator.updateWorkspace(before, { name: "stale" })).toMatchObject({
       kind: "refused", refusal: { kind: "workspaceChanged" },
