@@ -178,6 +178,11 @@ export type Entry = IndexEntry | OperationEntry | {
   receiptId?: string;
 };
 
+function commandId(receipt?: GitIndexRecovery) {
+  if (!receipt || receipt.kind === "unavailable") return undefined;
+  return receipt.kind === "fetch" || receipt.kind === "integration" ? receipt.sync?.id ?? receipt.id : receipt.id;
+}
+
 // One budget across every checkout visited by the view. Never retain a
 // snapshot, command line, error text or list of paths in a receipt.
 export function createActivity() {
@@ -190,11 +195,13 @@ export function createActivity() {
       // name for this session regardless of which reply arrives first.
       const fetchRemote = entry.action === "operation" && found.entry.action === "operation"
         ? entry.fetchRemote ?? found.entry.fetchRemote : undefined;
-      // Only a matching journal stop can give Continue or Skip its
-      // original HEAD. The live result has no such field.
+      // A matching journal entry can also supply the original HEAD and
+      // observations that a live Pull, Continue or Skip does not carry.
       const previousHead = entry.action === "operation" && found.entry.action === "operation" &&
-        entry.command === found.entry.command && (entry.command === "continue" || entry.command === "skip")
+        entry.command === found.entry.command && (entry.command === "continue" || entry.command === "skip" || entry.command === "pull")
         ? entry.previousHead ?? found.entry.previousHead : undefined;
+      const observation = entry.action === "operation" && found.entry.action === "operation" && entry.command === "pull"
+        ? entry.observation ?? found.entry.observation : undefined;
       // A late reply and discovery can describe the same publication.
       // Keep a specific live error and never downgrade a known outcome.
       if (entry.recovered) {
@@ -204,11 +211,15 @@ export function createActivity() {
         recent.splice(recent.indexOf(found), 1);
         recent.unshift(found);
       }
-      if (entry.recovered ? found.entry.outcome === "unknown" : entry.outcome !== "unknown") {
+      const intermediate = found.entry.recovered && found.entry.outcome === "partial";
+      if (entry.recovered ? found.entry.outcome === "unknown" || intermediate : entry.outcome !== "unknown") {
         found.entry = { ...entry, id: found.entry.id };
       }
       if (previousHead && found.entry.action === "operation") {
         found.entry = { ...found.entry, previousHead };
+      }
+      if (observation && found.entry.action === "operation" && found.entry.outcome === "partial") {
+        found.entry = { ...found.entry, observation };
       }
       if (fetchRemote && found.entry.action === "operation" && found.entry.command === "fetch") {
         found.entry = { ...found.entry, fetchRemote };
@@ -239,11 +250,12 @@ export function createActivity() {
     },
     restore(target: string, recovery?: GitIndexRecovery) {
       if (!recovery || recovery.kind === "unavailable") return;
-      const { id, at, status } = recovery;
+      const { at, status } = recovery;
       const outcome = status === "applied" || status === "failed" ? status : "unknown";
-      const receipt = { id: ++serial, receiptId: id, at, recovered: status };
+      const receipt = { id: ++serial, receiptId: commandId(recovery), at, recovered: status };
       if (recovery.kind === "integration" || recovery.kind === "branch") {
-        record(target, { ...receipt, action: "operation", command: recovery.operation, previousHead: recovery.head ?? undefined,
+        const command = recovery.kind === "integration" && recovery.sync?.kind === "pull" ? "pull" : recovery.operation;
+        record(target, { ...receipt, action: "operation", command, previousHead: recovery.head ?? undefined,
           observation: recovery.kind === "integration" && outcome === "unknown"
             ? { observed: recovery.observed, index: recovery.index } : undefined,
           outcome: recovery.kind === "integration" && recovery.empty ? "empty"
@@ -261,8 +273,10 @@ export function createActivity() {
         record(target, { ...receipt, action: "operation", command: recovery.deleting ? "deleteTag" : "createTag",
           outcome: outcome === "applied" ? "completed" : outcome });
       } else if (recovery.kind === "fetch") {
-        record(target, { ...receipt, action: "operation", command: "fetch",
-          outcome: outcome === "applied" ? "completed" : outcome });
+        const { sync } = recovery;
+        const incomplete = sync && (sync.kind === "pull" || !sync.last);
+        record(target, { ...receipt, action: "operation", command: sync?.kind === "pull" ? "pull" : "fetch",
+          outcome: outcome === "applied" ? incomplete ? "partial" : "completed" : outcome });
       } else if (recovery.kind === "remote") {
         record(target, { ...receipt, action: "operation", command: remoteOperation(recovery.operation),
           outcome: outcome === "applied" ? "completed" : outcome });
@@ -279,8 +293,8 @@ export function createActivity() {
     forTarget(target: string, recovery?: GitIndexRecovery, earlier?: GitIndexRecovery) {
       // Retain the binding in the bounded history so a late reply cannot
       // recreate a recovered entry under another checkout at the same path.
-      const verified = recovery?.kind === "unavailable" ? undefined : recovery?.id;
-      const prior = earlier?.kind === "unavailable" ? undefined : earlier?.id;
+      const verified = commandId(recovery);
+      const prior = commandId(earlier);
       return recent.filter(item => item.target === target &&
         (!item.bound || item.entry.receiptId === verified || item.entry.receiptId === prior))
         .map(item => item.entry);

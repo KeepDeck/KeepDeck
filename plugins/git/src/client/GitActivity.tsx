@@ -30,6 +30,14 @@ function indexObservation(status: "same" | "changed" | "unknown" | undefined) {
   return status === "same" ? "index unchanged" : status === "changed" ? "index changed" : "index unverified";
 }
 
+function observationText({ observed, index }: NonNullable<Extract<Entry, { action: "operation" }>["observation"]>) {
+  const head = {
+    original: "HEAD matched the previous commit", target: "HEAD matched the target",
+    other: "HEAD pointed elsewhere", unknown: "HEAD unverified",
+  }[observed] ?? "HEAD unverified";
+  return "On open, " + head + ", " + indexObservation(index) + ". Check the working tree before retrying.";
+}
+
 function describe(entry: Entry) {
   if (entry.action === "operation") {
     const name = { ...stashLabels, ...remoteLabels, renameRemote: remoteLabels.rename, ...branchLabels,
@@ -54,11 +62,16 @@ function describe(entry: Entry) {
       if (entry.outcome === "partial") {
         return name + " · Fetched " + fetched.map(item => gitName(item)).join(", ") +
           (entry.command === "pull" ? ". Integration incomplete." : ". Batch incomplete.") +
-          (failure ? " " + reasons[failure] : "");
+          (failure ? " " + reasons[failure] : "") +
+          (entry.observation ? " " + observationText(entry.observation) : "");
       }
       if (entry.outcome === "completed" && entry.command === "fetch") {
         return name + sources + " · Updated " + updated + (updated === 1 ? " ref." : " refs.");
       }
+    }
+    if (entry.recovered && entry.outcome === "partial") {
+      return entry.command === "pull" ? "Pull · Tracking refs updated. Integration not confirmed."
+        : "Fetch all · Some tracking refs updated. Batch completion not confirmed.";
     }
     if (entry.command === "clearRewrite" && entry.outcome === "completed") {
       return "Interruption cleared. The rebase outcome remains unknown.";
@@ -109,14 +122,7 @@ function describe(entry: Entry) {
       if (entry.recovered === "diverged") return name + " · Tracking refs changed again. Check the graph.";
       return name + " · Update not confirmed. Check the tracking refs.";
     }
-    if (entry.observation) {
-      const head = {
-        original: "HEAD matched the previous commit", target: "HEAD matched the target",
-        other: "HEAD pointed elsewhere", unknown: "HEAD unverified",
-      }[entry.observation.observed] ?? "HEAD unverified";
-      return name + " unconfirmed. On open, " + head + ", " + indexObservation(entry.observation.index)
-        + ". Check the working tree before retrying.";
-    }
+    if (entry.observation) return name + " unconfirmed. " + observationText(entry.observation);
     if (entry.outcome === "unknown") return name + " · Not confirmed. Check the files and operation before retrying.";
     if (entry.outcome === "failed") return name + " · Previous attempt failed.";
     if (entry.outcome === "resolutionUnsupported") return "This choice can’t be applied safely. Resolve the file in a terminal.";
