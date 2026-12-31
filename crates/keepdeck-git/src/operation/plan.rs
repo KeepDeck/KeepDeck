@@ -5,7 +5,7 @@ use crate::{
     checkout::Checkout,
     cmd, guard,
     refs::Reference,
-    snapshot::{self, Snapshot, SnapshotError},
+    snapshot::{self, Snapshot},
     GitError,
 };
 use keepdeck_fs::beneath::{open_dir, stat_beneath};
@@ -55,10 +55,7 @@ fn observe(checkout: &Checkout, version: &str) -> Result<Snapshot, Error> {
 }
 
 fn observe_for(checkout: &Checkout, version: &str, source: Source<'_>) -> Result<Snapshot, Error> {
-    let snap = snapshot::read_for_index(checkout).map_err(|e| match e {
-        SnapshotError::Changed => Changed,
-        SnapshotError::Unavailable => Unavailable,
-    })?;
+    let snap = snapshot::read_for_index(checkout)?;
     if snap.version != version {
         return Err(Changed);
     }

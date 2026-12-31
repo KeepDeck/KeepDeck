@@ -424,7 +424,7 @@ pub fn preview(checkout: &Checkout, action: &Action) -> Result<Plan, Error> {
     } else {
         control::check_config(checkout)?;
     }
-    let snapshot = crate::snapshot::read_for_index(checkout).map_err(|_| Changed)?;
+    let snapshot = crate::snapshot::read_for_index(checkout).map_err(control::Error::from)?;
     if snapshot.operation != Some(Operation::None) {
         return Err(Busy);
     }

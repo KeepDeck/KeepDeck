@@ -226,10 +226,7 @@ pub(super) fn target(
 }
 
 pub(super) fn snapshot(checkout: &Checkout, version: &str) -> Result<snapshot::Snapshot, Error> {
-    let snap = snapshot::read_for_index(checkout).map_err(|e| match e {
-        snapshot::SnapshotError::Changed => Changed,
-        snapshot::SnapshotError::Unavailable => Unavailable,
-    })?;
+    let snap = snapshot::read_for_index(checkout)?;
     if snap.version != version {
         return Err(Changed);
     }

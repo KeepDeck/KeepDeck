@@ -264,7 +264,7 @@ fn prepare_plan(
     let mut inputs = index::Inputs::index_only(&base.layout)?;
     let seen = snapshot::read_for_index(checkout).map_err(|error| match error {
         SnapshotError::Changed => Changed,
-        SnapshotError::Unavailable => Unavailable,
+        SnapshotError::Unavailable | SnapshotError::ExternalFilter => Unavailable,
     })?;
     if seen.version != version || seen.status.oid != base.oid || seen.status.branch != base.branch {
         return Err(Changed);

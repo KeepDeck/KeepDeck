@@ -46,6 +46,8 @@ pub struct Snapshot {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SnapshotError {
     Changed,
+    /// Git needed a clean conversion disabled in the frozen configuration.
+    ExternalFilter,
     Unavailable,
 }
 
@@ -189,8 +191,10 @@ fn observe(
     files: Option<&mut Vec<WorktreeFile>>,
 ) -> Result<Snapshot, SnapshotError> {
     let path = checkout.selected();
-    let (status, config) =
-        status::read(path, checkout.layout(), cached_modes).map_err(|_| Unavailable)?;
+    let (status, config) = status::read(path, checkout.layout(), cached_modes).map_err(|e| match e {
+        crate::GitError::ExternalFilter => SnapshotError::ExternalFilter,
+        _ => Unavailable,
+    })?;
     // A ref alone doesn't guarantee its commit still exists. None is valid
     // for an unborn branch only.
     if repo::head_commit(path).map_err(|_| Unavailable)? != status.oid {

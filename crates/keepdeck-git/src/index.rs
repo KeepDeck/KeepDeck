@@ -24,6 +24,7 @@ use crate::{
     guard::{command, Frozen},
     layout::Layout,
     operation, repo,
+    snapshot::SnapshotError,
     status::Stage,
     GitError,
 };
@@ -61,6 +62,15 @@ pub enum Error {
     Recording,
     /// The rename succeeded but the directory sync failed.
     Uncertain,
+}
+
+impl From<SnapshotError> for Error {
+    fn from(error: SnapshotError) -> Self {
+        match error {
+            SnapshotError::Changed => Changed,
+            SnapshotError::Unavailable | SnapshotError::ExternalFilter => Unavailable,
+        }
+    }
 }
 
 impl From<io::Error> for Error {

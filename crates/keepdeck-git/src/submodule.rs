@@ -110,7 +110,7 @@ fn scan(selected: &Path, head: Option<&str>, limit: usize) -> Result<Links, Erro
 pub(crate) fn current(c: &Checkout, version: &str) -> Result<snapshot::Snapshot, Error> {
     let snap = snapshot::read(c, c.selected() == c.layout().root).map_err(|error| match error {
         snapshot::SnapshotError::Changed => Changed,
-        snapshot::SnapshotError::Unavailable => Unavailable,
+        snapshot::SnapshotError::Unavailable | snapshot::SnapshotError::ExternalFilter => Unavailable,
     })?;
     if snap.version != version {
         return Err(Changed);

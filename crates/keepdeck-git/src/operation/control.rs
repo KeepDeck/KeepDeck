@@ -44,6 +44,16 @@ pub enum Error {
 
 use Error::{Busy, Changed, Dirty, Unavailable, Unresolved, Unsupported};
 
+impl From<SnapshotError> for Error {
+    fn from(error: SnapshotError) -> Self {
+        match error {
+            SnapshotError::Changed => Changed,
+            SnapshotError::Unavailable => Unavailable,
+            SnapshotError::ExternalFilter => Self::ExternalFilter,
+        }
+    }
+}
+
 impl From<GitError> for Error {
     fn from(_: GitError) -> Self {
         Unavailable
@@ -594,10 +604,7 @@ pub(crate) fn check_symbolic_users(checkout: &Checkout, reference: &str) -> Resu
 }
 
 pub(super) fn current(checkout: &Checkout, version: &str) -> Result<Snapshot, Error> {
-    let snapshot = snapshot::read_for_index(checkout).map_err(|e| match e {
-        SnapshotError::Changed => Changed,
-        SnapshotError::Unavailable => Unavailable,
-    })?;
+    let snapshot = snapshot::read_for_index(checkout)?;
     if snapshot.version != version {
         return Err(Changed);
     }
