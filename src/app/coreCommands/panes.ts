@@ -9,7 +9,7 @@ import { personAsked } from "../../presentation/stage/landing";
 import { suspendResultText } from "../../presentation/suspendWords";
 import { requiredStr, str, text } from "./args";
 import type { CoreCommandDeps } from ".";
-import { targetPane, targetWorkspace } from "./targets";
+import { namedPane, selectedPane, targetPane, targetWorkspace } from "./targets";
 
 /**
  * The `agent.*` and `pane.*` area of the core set: addressing a pane that
@@ -28,18 +28,18 @@ export function registerPaneCommands(
     const shown = personAsked(commandAsker(source, deps.deck().workspaces)?.kind);
     (shown ? deps.showPane : deps.revealPane)(wsId, paneId);
   };
-  const paneArgs: ArgSpec[] = [
-    {
-      name: "agent",
-      type: "string",
-      description: "Agent pane title, name, or id; the selected one when omitted",
-    },
-    {
-      name: "workspace",
-      type: "string",
-      description: "Workspace name or id; the active one when omitted",
-    },
-  ];
+  const AGENT: ArgSpec = {
+    name: "agent",
+    type: "string",
+    required: true,
+    description: "The agent's pane id, such as pane-12, from workspace.list. A title is not accepted",
+  };
+  const WORKSPACE: ArgSpec = {
+    name: "workspace",
+    type: "string",
+    description: "Workspace name or id; the active one when omitted",
+  };
+  const paneArgs: ArgSpec[] = [AGENT, WORKSPACE];
   return [
     registry.register({
       id: "pane.target",
@@ -48,7 +48,7 @@ export function registerPaneCommands(
       run: () => {
         const deck = deps.deck();
         const workspace = targetWorkspace(deck, undefined);
-        const pane = targetPane(deck, deps.agents(), workspace, undefined);
+        const pane = selectedPane(deck, workspace);
         // The pane's team rides along for a caller that wants to add to it;
         // this is not a choice of "the active team".
         return {
@@ -77,10 +77,7 @@ export function registerPaneCommands(
       run: (args, source) => {
         const deck = deps.deck();
         const ws = targetWorkspace(deck, str(args, "workspace"));
-        // `agent` is required here (unlike every other command in this set,
-        // where the selected pane is the default), so a blank one must be
-        // refused rather than resolve to the pane already focused.
-        const pane = targetPane(deck, deps.agents(), ws, requiredStr(args, "agent"));
+        const pane = namedPane(deps.agents(), ws, requiredStr(args, "agent"));
         bringForward(source, ws.id, pane.id);
         return { workspaceId: ws.id, paneId: pane.id };
       },
@@ -93,7 +90,7 @@ export function registerPaneCommands(
         const deck = deps.deck();
         const agents = deps.agents();
         const ws = targetWorkspace(deck, str(args, "workspace"));
-        const pane = targetPane(deck, agents, ws, str(args, "agent"));
+        const pane = targetPane(ws, requiredStr(args, "agent"));
         const label = paneDisplayTitle(pane, ws.panes.indexOf(pane), agents);
         deps.requestCloseAgent(ws.id, pane.id, label);
         return { workspaceId: ws.id, paneId: pane.id, confirm: "dialog" };
@@ -107,7 +104,7 @@ export function registerPaneCommands(
         const deck = deps.deck();
         const agents = deps.agents();
         const ws = targetWorkspace(deck, str(args, "workspace"));
-        const pane = targetPane(deck, agents, ws, str(args, "agent"));
+        const pane = targetPane(ws, requiredStr(args, "agent"));
         const label = paneDisplayTitle(pane, ws.panes.indexOf(pane), agents);
         const refused = agentIntentOutcomeText(await deps.stopAgent(ws, pane.id), label);
         if (refused !== null) throw new CommandRefusal(refused);
@@ -128,7 +125,7 @@ export function registerPaneCommands(
         const deck = deps.deck();
         const agents = deps.agents();
         const ws = targetWorkspace(deck, str(args, "workspace"));
-        const pane = targetPane(deck, agents, ws, str(args, "agent"));
+        const pane = targetPane(ws, requiredStr(args, "agent"));
         const label = paneDisplayTitle(pane, ws.panes.indexOf(pane), agents);
         const refused = restartOutcomeText(await deps.restartAgent(ws.id, pane.id, mode), mode);
         if (refused !== null) throw new CommandRefusal(`${label} — ${refused}`);
@@ -146,7 +143,7 @@ export function registerPaneCommands(
         const deck = deps.deck();
         const agents = deps.agents();
         const ws = targetWorkspace(deck, str(args, "workspace"));
-        const pane = targetPane(deck, agents, ws, str(args, "agent"));
+        const pane = targetPane(ws, requiredStr(args, "agent"));
         const label = paneDisplayTitle(pane, ws.panes.indexOf(pane), agents);
         // A caller that hears "ok" must be able to believe it, and one that
         // hears "no" deserves the real reason — the same sentence the hotkey
@@ -166,7 +163,7 @@ export function registerPaneCommands(
         const deck = deps.deck();
         const agents = deps.agents();
         const ws = targetWorkspace(deck, str(args, "workspace"));
-        const pane = targetPane(deck, agents, ws, str(args, "agent"));
+        const pane = targetPane(ws, requiredStr(args, "agent"));
         const label = paneDisplayTitle(pane, ws.panes.indexOf(pane), agents);
         // The flow decides and reports; guessing the answer here is what let
         // the sibling command claim success for a resume that did nothing.
@@ -180,16 +177,8 @@ export function registerPaneCommands(
       title: "Send text into an agent pane",
       args: [
         { name: "text", type: "string", required: true, description: "Text to send" },
-        {
-          name: "agent",
-          type: "string",
-          description: "Agent pane title, name, or id; the selected one when omitted",
-        },
-        {
-          name: "workspace",
-          type: "string",
-          description: "Workspace name or id; the active one when omitted",
-        },
+        AGENT,
+        WORKSPACE,
         {
           name: "submit",
           type: "boolean",
@@ -220,7 +209,7 @@ export function registerPaneCommands(
         }
         const deck = deps.deck();
         const ws = targetWorkspace(deck, str(args, "workspace"));
-        const pane = targetPane(deck, deps.agents(), ws, str(args, "agent"));
+        const pane = targetPane(ws, requiredStr(args, "agent"));
         // Through the shared reader, VERBATIM: a lone space is legitimate text
         // to send a terminal, so this is the one argument kind that must not be
         // trimmed or refused for being blank.
