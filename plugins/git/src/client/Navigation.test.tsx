@@ -2241,10 +2241,14 @@ it("keeps a focused working directory across new tips but opens only its latest 
   expect(row.getAttribute("aria-pressed")).toBe("true");
   expect(row.querySelector(".kdg-nav-detail")).toBe(detail);
   expect(detail.textContent).toBe("topic");
+  await doubleClick("team");
+  expect(worktreeButton("Open as workspace").disabled).toBe(false);
   worktrees.mockResolvedValueOnce({ ok: true, value: [{ ...next, branch: null, id: "detached" }] });
   await act(async () => changed());
   expect(item("team")).toBe(row);
   expect(detail.textContent).toBe("Detached · eeeeeeeee");
+  expect(worktreeButton("Open as workspace").disabled).toBe(true);
+  act(() => worktreeButton("Cancel").click());
   await doubleClick("team");
   const open = present(host.querySelector<HTMLButtonElement>('[data-git-open="detached"]'), "open workspace");
   const click = new MouseEvent("click", { bubbles: true });

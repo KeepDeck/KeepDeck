@@ -359,8 +359,8 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
   const remotes = useSettings(visible && canBrowse && snapshot && (showRemotes || checking)
     ? { read: session.remotes, scope: snapshot.scope, revision: navigationRevision } : undefined);
   const [showTrees, setShowTrees] = useState(false);
-  const creating = form?.target.type === "worktree" && form.target.action.kind === "create";
-  const trees = useSettings(visible && canBrowse && snapshot && (showTrees || creating)
+  const treeAction = form?.target.type === "worktree" ? form.target.action.kind : undefined;
+  const trees = useSettings(visible && canBrowse && snapshot && (showTrees || treeAction === "create" || treeAction === "open")
     ? { read: session.worktrees, scope: snapshot.scope, revision: navigationRevision } : undefined);
   // Keep the navigation rows in place until the lists that were already
   // expanded have either loaded or failed. A collapsed group reads nothing.
