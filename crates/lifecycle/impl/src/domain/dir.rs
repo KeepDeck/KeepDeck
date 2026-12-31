@@ -42,10 +42,25 @@ impl Dir {
         self.contains(other) || other.contains(self)
     }
 
+    /// Whether `other` is this folder or lies under it, by what both paths
+    /// lead to: two spellings of one folder meet, `/a/wt-1` and `/a/wt-10`
+    /// do not.
     pub fn contains(&self, other: &Dir) -> bool {
-        let a = self.as_str().to_lowercase();
-        let b = other.as_str().to_lowercase();
-        a == "/" || b.strip_prefix(&a).is_some_and(|tail| tail.is_empty() || tail.starts_with('/'))
+        other.parts().starts_with(&self.parts())
+    }
+
+    /// The names on the way from the root, in one letter case, with `.`,
+    /// doubled slashes and `..` worked out of the text.
+    fn parts(&self) -> Vec<String> {
+        let mut parts = Vec::new();
+        for part in self.0.split('/') {
+            match part {
+                "" | "." => {}
+                ".." => drop(parts.pop()),
+                name => parts.push(name.to_lowercase()),
+            }
+        }
+        parts
     }
 }
 
@@ -65,6 +80,18 @@ mod tests {
         assert_eq!(Dir::new("///").as_str(), "///", "all slashes: kept as written, like the deck's rule");
         assert_ne!(Dir::new("/repo/a"), Dir::new("/repo/ab"));
         assert_ne!(Dir::new("/Repo"), Dir::new("/repo"), "no case folding: not a canonicalizer");
+    }
+
+    #[test]
+    fn a_folder_is_found_under_another_by_what_both_paths_lead_to() {
+        for inside in ["/a/wt-1", "/a/wt-1/docs", "/A/WT-1/docs", "/a/repo/../wt-1/docs", "/a/./wt-1/docs", "/a//wt-1/docs", "/../a/wt-1/docs", "/a/wt-1/docs/.."] {
+            assert!(Dir::new("/a/wt-1").contains(&Dir::new(inside)), "{inside}");
+            assert!(Dir::new("/a/repo/../wt-1").contains(&Dir::new(inside)), "{inside}, the holder spelled another way");
+            assert!(Dir::new("/").contains(&Dir::new(inside)), "{inside}");
+        }
+        for outside in ["/a/wt-10", "/a/wt-1/../wt-10", "/a/wt-1/..", "/a", "/", "/b/wt-1"] {
+            assert!(!Dir::new("/a/wt-1").contains(&Dir::new(outside)), "{outside}");
+        }
     }
 
     #[test]
