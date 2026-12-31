@@ -90,6 +90,7 @@ describe("useGitHead", () => {
 
   afterEach(() => {
     act(() => root.unmount());
+    vi.useRealTimers();
   });
 
   const pane = () => deck.workspaces[0].panes[0];
@@ -141,16 +142,73 @@ describe("useGitHead", () => {
     expect(heads.has("/wt/one")).toBe(false);
   });
 
-  it("retries a failed registration on the next deck change (dir restored)", async () => {
-    ipc.watchWorktree.mockRejectedValueOnce(new Error("gone"));
+  it("backs off a refused watch across title changes and recovers even on a quiet deck", async () => {
+    vi.useFakeTimers();
+    let available = false;
+    ipc.watchWorktree.mockImplementation(async (path: string) => {
+      if (path !== "/wt/one") return;
+      if (!available) throw new Error("not a repository");
+      emit({ path, branch: "main", head: null });
+    });
     act(() => deck.hydrate(restored()));
     await settle();
+
+    for (let i = 0; i < 60; i++) {
+      await act(async () => { deck.setPaneAutoTitle("ws-1", "pane-1", `thinking ${i}`); });
+    }
+    expect(pane().autoTitle).toBe("thinking 59");
     expect(ipc.watchWorktree).toHaveBeenCalledTimes(2);
 
-    ipc.watchWorktree.mockResolvedValue(undefined);
-    act(() => deck.renamePane("ws-1", "pane-1", "kick"));
-    await settle();
+    // Even the shortest backoff allows only eight retries in ten minutes.
+    await act(() => vi.advanceTimersByTimeAsync(600_000));
+    const attempts = ipc.watchWorktree.mock.calls.length;
+    expect(attempts).toBeGreaterThan(2);
+    expect(attempts).toBeLessThanOrEqual(10);
+    available = true;
+    await act(() => vi.advanceTimersByTimeAsync(600_000));
+    expect(heads.get("/wt/one")).toEqual({ branch: "main" });
+    expect(ipc.watchWorktree).toHaveBeenCalledTimes(attempts + 1);
+  });
+
+  it("keeps the new HEAD when a previous watch for the same path fails late", async () => {
+    vi.useFakeTimers();
+    let refuse!: () => void;
+    ipc.watchWorktree.mockReturnValueOnce(new Promise<void>((_, reject) => {
+      refuse = () => reject(new Error("old watch"));
+    }));
+    act(() => deck.hydrate(restored()));
+    act(() => transitions.closeAgent("ws-1", "pane-1"));
+    act(() => deck.hydrate(restored()));
+    act(() => emit({ path: "/wt/one", branch: "new", head: null }));
+    await act(async () => { refuse(); });
+    await act(() => vi.advanceTimersByTimeAsync(600_000));
+    expect(heads.get("/wt/one")).toEqual({ branch: "new" });
     expect(ipc.watchWorktree).toHaveBeenCalledTimes(3);
-    expect(ipc.watchWorktree).toHaveBeenLastCalledWith("/wt/one");
+  });
+
+  it("cancels retries and releases a watch that finishes after unmount", async () => {
+    vi.useFakeTimers();
+    let finish!: () => void;
+    ipc.watchWorktree.mockRejectedValueOnce(new Error("not a repository"))
+      .mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
+    act(() => deck.hydrate(restored()));
+    await settle();
+    act(() => root.render(null));
+    expect(ipc.unwatchWorktree).not.toHaveBeenCalledWith("/repo");
+    await act(async () => { finish(); });
+    await act(() => vi.advanceTimersByTimeAsync(600_000));
+    expect(ipc.watchWorktree).toHaveBeenCalledTimes(2);
+    expect(ipc.unwatchWorktree).toHaveBeenCalledWith("/repo");
+  });
+
+  it("keeps a remounted controller's watch when the old registration finishes late", async () => {
+    let finish!: () => void;
+    ipc.watchWorktree.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
+    act(() => deck.hydrate(restored()));
+    act(() => root.render(null));
+    await act(async () => { root.render(createElement(Probe)); });
+    await act(async () => { deck.hydrate(restored()); });
+    await act(async () => { finish(); });
+    expect(ipc.unwatchWorktree).not.toHaveBeenCalledWith("/wt/one");
   });
 });
