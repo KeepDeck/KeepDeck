@@ -89,11 +89,20 @@ pub async fn lifecycle_intent(lifecycle: tauri::State<'_, Lifecycle>, mut intent
         *repo = repo_of(cwd);
     }
     let candidates: Vec<_> = (0..intent.assignment_count()).map(|_| uuid::Uuid::new_v4().to_string()).collect();
+    // A spare for each: the machine passes over a number that has named a pane.
+    let numbers = (0..2 * candidates.len()).map(|_| pane_number()).collect();
     let resolved = intent.placement().and_then(|path| crate::worktree::resolved(path).ok());
     Ok(reply(lifecycle.requester().request(|ask| {
         if candidates.is_empty() && resolved.is_none() { Event::Intent { ask, intent } }
-        else { Event::Assigning { ask, intent, candidates, resolved } }
+        else { Event::Assigning { ask, intent, candidates, numbers, resolved } }
     }).await))
+}
+
+/// Twelve random digits, the first no zero, for a new pane. Drawn apart from
+/// its seat's UUID, which is private and must not be told from it.
+fn pane_number() -> u64 {
+    const FIRST: u128 = 100_000_000_000;
+    (FIRST + uuid::Uuid::new_v4().as_u128() % (9 * FIRST)) as u64
 }
 
 /// The repository a workspace's folder is a checkout of — its common git

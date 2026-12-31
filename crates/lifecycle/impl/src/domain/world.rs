@@ -198,11 +198,6 @@ impl World {
     pub fn panes_of(&self, workspace: &WorkspaceId) -> Vec<PaneId> {
         self.panes.iter().filter(|(_, pane)| &pane.workspace == workspace).map(|(&id, _)| id).collect()
     }
-
-    /// The highest pane number the deck holds.
-    pub fn top_pane(&self) -> Option<u64> {
-        self.panes.keys().map(|id| id.0).max()
-    }
 }
 
 #[cfg(test)]
@@ -252,6 +247,5 @@ mod tests {
     fn a_creation_the_deck_saved_as_going_on_is_not_trusted_as_a_folder() {
         let world = World::from_facts(&facts());
         assert_eq!(world.teams[&TeamId("team-3".into())].at, TeamAt::Unplaced, "boot settles it with the journal");
-        assert_eq!(world.top_pane(), Some(9));
     }
 }

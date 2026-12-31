@@ -134,9 +134,17 @@ impl Sim {
         Intent::Restart { workspace: ws(), pane, mode, target }
     }
 
+    /// Numbers for new panes, as the host hands them over — here the next
+    /// ones up, so that a scenario can name the pane it gets.
+    fn numbers(&self) -> Vec<u64> {
+        let next = self.state.named.last().map_or(1, |top| top.0 + 1);
+        (next..next + 20).collect()
+    }
+
     fn intent(&mut self, intent: Intent) -> AskId {
         let ask = self.next_ask();
-        self.send(Event::Intent { ask, intent });
+        let numbers = self.numbers();
+        self.send(Event::Assigning { ask, intent, candidates: Vec::new(), numbers, resolved: None });
         ask
     }
 
@@ -4859,6 +4867,57 @@ fn a_team_that_settles_inside_a_checkout_while_it_is_being_closed_keeps_it() {
     assert!(!sim.cleaned.iter().any(|clean| matches!(clean, Clean::Checkout { .. } | Clean::Branch { .. } | Clean::BranchAt { .. })), "{:?}", sim.cleaned);
 }
 
+/// An agent seated on team r with the numbers the host drew: the pane it got.
+fn seated_with(sim: &mut Sim, numbers: Vec<u64>) -> Result<PaneId, Option<Refusal>> {
+    let before: Vec<PaneId> = sim.state.world.panes.keys().copied().collect();
+    let ask = sim.next_ask();
+    sim.send(Event::Assigning { ask, intent: seat("r"), candidates: Vec::new(), numbers, resolved: None });
+    sim.drive();
+    sim.state.world.panes.keys().find(|pane| !before.contains(pane)).copied().ok_or(sim.refusal(ask))
+}
+
+/// An id kept from before a restart — by a lead that comes back to its
+/// conversation — names nobody, not the agent seated since.
+#[test]
+fn a_closed_panes_id_names_no_later_agent_after_a_restart() {
+    let mut sim = Sim::booted();
+    sim.close(close_agent(3));
+    sim.drive();
+    assert!(sim.disk.is_empty() && !sim.state.world.panes.contains_key(&PaneId(3)));
+
+    let mut facts = deck();
+    facts.workspaces[0].panes.retain(|pane| pane.id != PaneId(3));
+    let mut sim = Sim::booted_with(facts, Vec::new());
+    sim.drive();
+    let newcomer = seated_with(&mut sim, vec![845_120_773_906]).expect("seated");
+    let stale = sim.intent(close_agent(3));
+    sim.drive();
+    assert_eq!(sim.refusal(stale), Some(Refusal::NotFound));
+    assert!(sim.state.world.panes.contains_key(&newcomer), "the new agent stays");
+}
+
+/// A number that named a pane is passed over — one on the deck, one closed
+/// in this launch, one only the journal knows — and with no other the agent
+/// is refused, never counted in.
+#[test]
+fn a_drawn_number_that_named_a_pane_is_not_given() {
+    let mut sim = Sim::booted();
+    sim.close(close_agent(3));
+    sim.write_journals();
+    let journal: Vec<Entry> = sim.disk.values().cloned().collect();
+    assert_eq!(journal.len(), 1, "the close, not done yet");
+    sim.drive();
+    assert_eq!(seated_with(&mut sim, vec![1, 3, 77]), Ok(PaneId(77)));
+    assert_eq!(seated_with(&mut sim, vec![1, 3, 77]), Err(Some(Refusal::Busy)));
+    assert_eq!(seated_with(&mut sim, Vec::new()), Err(Some(Refusal::Busy)));
+
+    let mut facts = deck();
+    facts.workspaces[0].panes.retain(|pane| pane.id != PaneId(3));
+    let mut sim = Sim::booted_with(facts, journal);
+    sim.drive();
+    assert_eq!(seated_with(&mut sim, vec![3, 78]), Ok(PaneId(78)), "the journal's");
+}
+
 /// A workspace that is gone has nothing to end and nothing to delete.
 #[test]
 fn a_gone_workspace_offers_nothing() {
@@ -5537,7 +5596,8 @@ fn assignment_uuid_never_repairs_corrupt_or_duplicate_owners_as_missing() {
 fn assignment_uuid_survives_the_fork_hook_and_journal_round_trip() {
     let mut sim = Sim::booted();
     let ask = sim.next_ask();
-    sim.send(Event::Assigning { ask, intent: fork_into("r"), candidates: vec![ASSIGNMENT.into()], resolved: None });
+    let numbers = sim.numbers();
+        sim.send(Event::Assigning { ask, intent: fork_into("r"), candidates: vec![ASSIGNMENT.into()], numbers, resolved: None });
     sim.write_journals();
     let op = *sim.state.ops.keys().next().unwrap();
     sim.apply(|cmd| matches!(cmd, Cmd::Fork { .. }));
@@ -5559,7 +5619,8 @@ fn assignment_uuid_changes_only_when_the_new_seat_lands() {
         pane.idle = StartIdle::Parked;
         let mut sim = Sim::starting(facts);
         let ask = sim.next_ask();
-        sim.send(Event::Assigning { ask, intent: assign(None), candidates: vec![next.into()], resolved: None });
+        let numbers = sim.numbers();
+        sim.send(Event::Assigning { ask, intent: assign(None), candidates: vec![next.into()], numbers, resolved: None });
         sim.drive_leaving(&assigning);
         if accepted {
             sim.apply(assigning);
@@ -5578,7 +5639,8 @@ fn assignment_uuid_changes_only_when_the_new_seat_lands() {
 fn assignment_uuid_is_in_the_same_command_on_retry_and_optional_in_old_records() {
     let mut sim = Sim::booted();
     let ask = sim.next_ask();
-    sim.send(Event::Assigning { ask, intent: seat("1"), candidates: vec![ASSIGNMENT.into()], resolved: None });
+    let numbers = sim.numbers();
+        sim.send(Event::Assigning { ask, intent: seat("1"), candidates: vec![ASSIGNMENT.into()], numbers, resolved: None });
     let due = sim.pending_matching(|cmd| matches!(cmd, Cmd::AddPane { .. })).pop().unwrap();
     let mut wire = serde_json::to_value(&due.cmd).unwrap();
     assert_eq!(wire["assignmentUuid"], ASSIGNMENT);
@@ -9665,7 +9727,8 @@ fn standalone_rejects_late_placement_aliases_without_changing_the_running_worker
             workspace: WorkspaceId("alias".into()), name: "alias".into(), cwd: Dir::new("/link"),
             worktree_base: None, draft: draft(), repo: None,
         };
-        sim.send(Event::Assigning { ask, intent, candidates: Vec::new(), resolved: alias.map(Dir::new) });
+        let numbers = sim.numbers();
+        sim.send(Event::Assigning { ask, intent, candidates: Vec::new(), numbers, resolved: alias.map(Dir::new) });
         sim.refusal(ask)
     };
     assert_eq!(add(&mut sim, Some("/old")), Some(Refusal::LocationHeld));
@@ -9718,7 +9781,8 @@ fn nested_write_excludes_other_placements_until_release_and_rechecks_occupancy()
     assert!(protected.contains(&Dir::new("/wt/kd-app-1")));
     let placement = |sim: &mut Sim, intent, resolved: Option<&str>| {
         let ask = sim.next_ask();
-        sim.send(Event::Assigning { ask, intent, candidates: Vec::new(), resolved: resolved.map(Dir::new) });
+        let numbers = sim.numbers();
+        sim.send(Event::Assigning { ask, intent, candidates: Vec::new(), numbers, resolved: resolved.map(Dir::new) });
         sim.refusal(ask)
     };
     let alias = Intent::CreateWorkspace {

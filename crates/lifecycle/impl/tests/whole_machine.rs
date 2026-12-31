@@ -494,7 +494,8 @@ impl World {
 
     fn intent_now(&mut self, intent: Intent) -> AskId {
         let ask = self.ask();
-        self.send(Event::Intent { ask, intent });
+        let next = self.state.named.last().map_or(1, |top| top.0 + 1);
+        self.send(Event::Assigning { ask, intent, candidates: Vec::new(), numbers: (next..next + 20).collect(), resolved: None });
         ask
     }
 

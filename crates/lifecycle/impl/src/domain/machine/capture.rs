@@ -266,8 +266,9 @@ fn id_taken(state: &State, team: &TeamId) -> bool {
     state.world.teams.contains_key(team) || state.forgotten.teams.contains(team)
 }
 
-pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<String>, resolved: Option<Dir>, fx: &mut Fx) {
+pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<String>, numbers: Vec<u64>, resolved: Option<Dir>, fx: &mut Fx) {
     let mut ids = candidates.into_iter();
+    let mut drawn = numbers.into_iter();
     if !state.open() {
         return refuse(fx, ask, Refusal::BarrierUp);
     }
@@ -316,7 +317,10 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
             if let Some(refusal) = workspace_refusal(&Reading::live(state), &workspace) {
                 return refuse(fx, ask, refusal);
             }
-            let members = members.into_iter().map(|draft| crate::domain::command::Member { pane: state.mint_pane(), draft, assignment_uuid: ids.next() }).collect();
+            let seated = members.into_iter().map(|draft| Some(crate::domain::command::Member { pane: state.mint_pane(&mut drawn)?, draft, assignment_uuid: ids.next() }));
+            let Some(members) = seated.collect::<Option<Vec<_>>>() else {
+                return refuse(fx, ask, Refusal::Busy);
+            };
             let create = create::Create::new(team, draft, site, members, None, false);
             let id = state.mint_op();
             state.ops.insert(id, Op::new(workspace, ask, journaled, Kind::Create(Box::new(create))));
@@ -336,7 +340,9 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
             if let Some(refusal) = landing_blocked(&Reading::live(state), &workspace, &team) {
                 return refuse(fx, ask, refusal);
             }
-            let pane = state.mint_pane();
+            let Some(pane) = state.mint_pane(&mut drawn) else {
+                return refuse(fx, ask, Refusal::Busy);
+            };
             let id = state.mint_op();
             state.ops.insert(id, Op::new(workspace, ask, false, Kind::Seat(Seat::new(team, pane, member, None, ids.next()))));
         }
@@ -345,7 +351,9 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
             if how == Continuation::Resume && reserved {
                 return refuse(fx, ask, Refusal::Busy);
             }
-            let pane = state.mint_pane();
+            let Some(pane) = state.mint_pane(&mut drawn) else {
+                return refuse(fx, ask, Refusal::Busy);
+            };
             let id = state.mint_op();
             let read = Reading::live(state);
             let kind = match (how, landing) {

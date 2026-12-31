@@ -211,9 +211,10 @@ export function setup(workspaces: Workspace[]) {
     ops += 1;
     return { kind: "accepted", op: ops, minted: { workspace: null, team: null, panes: [], ...minted } };
   };
-  /** The next pane id no workspace holds, as the machine mints one. */
-  const nextPaneId = () =>
-    `pane-${1 + Math.max(0, ...workspaces.flatMap((ws) => ws.panes.map((pane) => Number(/^pane-(\d+)$/.exec(pane.id)?.[1] ?? 0))))}`;
+  /** A new pane's id: twelve digits, as the host draws them, and like those
+   * it follows from no pane there is. */
+  let drawn = 0;
+  const nextPaneId = () => `pane-${100_000_000_000 + ++drawn}`;
   /**
    * The role catalog's seating, as the landing asks it of Rust: by default
    * every member under the role as asked, trimmed. Who may stand on a team

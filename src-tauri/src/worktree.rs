@@ -1046,7 +1046,7 @@ mod tests {
                     worktree_base: None, repo: None,
                 };
                 let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| Event::Assigning {
-                    ask, intent, candidates: Vec::new(), resolved,
+                    ask, intent, candidates: Vec::new(), numbers: Vec::new(), resolved,
                 }));
                 assert!(matches!(reply, Response::Replied(Answer::Refused { refusal: Refusal::LocationHeld })));
                 for layout in [&parent, &child] {

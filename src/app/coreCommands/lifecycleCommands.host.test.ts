@@ -789,6 +789,8 @@ describe("the agents' lifecycle commands, on the host", () => {
     const d = await open();
     const { ws, lead, member } = await ledUp(d);
     const { flow } = await uiOn(d);
+    // Drawn by the host, not counted: twelve digits, whatever is on the deck.
+    for (const paneId of [lead, member]) expect(paneId).toMatch(/^pane-[1-9]\d{11}$/);
     const target = { workspace: ws.id, agent: member };
 
     expect(answered(await asPerson(d, "agent.close", target))).toMatchObject({ paneId: member, confirm: "dialog" });
