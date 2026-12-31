@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import type { Workspace } from "../domain/deck";
+import { deckState, teamedWorkspace } from "../domain/deck/reducer.testSupport";
 import { createDeckActions, draftActions } from "./deckActions";
 import { createDeckStore } from "./deckStore";
 
@@ -132,6 +133,19 @@ describe("DeckStore", () => {
 });
 
 describe("createDeckActions", () => {
+  it("can clear a title after the pane was replaced under the same id", () => {
+    const ws = teamedWorkspace("ws", ["first", "second"]);
+    const store = createDeckStore(deckState({ workspaces: [ws] }));
+    const deck = createDeckActions(store);
+    deck.setPaneAutoTitle("ws", "first", "");
+    deck.setPaneAutoTitle("ws", "second", "");
+    const working = deck.setPaneAutoTitle("ws", "second", "working");
+    deck.setPaneAutoTitle("ws", "first", "");
+    const cleared = deck.setPaneAutoTitle("ws", "second", "");
+    expect(working.workspaces[0].panes[1].autoTitle).toBe("working");
+    expect(cleared.workspaces[0].panes[1].autoTitle).toBeUndefined();
+  });
+
   it("hands the same set back for one store", () => {
     // Two long-lived callers ask for it — the orchestrator and the hook — and
     // the doc has always promised one set per store. An action that grows
