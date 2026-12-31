@@ -86,6 +86,7 @@ const disposals: (() => void)[] = [];
 afterEach(() => {
   for (const dispose of disposals.splice(0)) dispose();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 /**
@@ -147,8 +148,13 @@ describe("the first fill", () => {
     expect(door.calls).toEqual([]);
     expect(deck.frames.filled()).toBe(false);
 
+    vi.useFakeTimers();
+    door.hold();
     deck.hear(HANDSHAKE);
-    await flush();
+    await vi.advanceTimersByTimeAsync(5_100);
+    expect(deck.frames.filled()).toBe(false);
+    door.release();
+    await vi.advanceTimersByTimeAsync(0);
     expect(door.calls).toEqual([[askIn(DECK, "ws-1"), askIn(DECK, "ws-2")]]);
     expect(deck.frames.filled()).toBe(true);
     for (const wsId of ["ws-1", "ws-2"]) {
@@ -168,30 +174,37 @@ describe("the first fill", () => {
     expect(door.calls).toHaveLength(1);
   });
 
-  it.each(["cached", "in flight"])("replaces a temporary frame (%s) when the same key recovers", async (initial) => {
-    const door = frameDoor();
-    if (initial === "in flight") door.hold();
-    const deck = rig(ONE, door.door);
+  it.each(["cached", "in flight", "timed out"])("replaces a temporary frame (%s) when the same key recovers", async (initial) => {
+    vi.useFakeTimers();
+    const temporaryDoor = frameDoor();
+    if (initial !== "cached") temporaryDoor.hold();
+    let door = temporaryDoor;
+    const deck = rig(ONE, (asks) => door.door(asks));
     deck.hear(HANDSHAKE, { version: 1, storage: { kind: "retryingRead" } });
-    await flush();
+    await vi.advanceTimersByTimeAsync(initial === "timed out" ? 5_100 : 0);
     const temporary = deck.frameIn(ONE, "ws-1");
-    expect(temporary === null).toBe(initial === "in flight");
-    expect(door.calls).toEqual([[askIn(ONE, "ws-1")]]);
+    expect(temporary === null).toBe(initial !== "cached");
+    expect(temporaryDoor.calls).toEqual([[askIn(ONE, "ws-1")]]);
 
+    door = frameDoor();
     door.hold();
     door.rev = 20;
     deck.hear(HANDSHAKE, { version: 20 });
-    if (initial === "in flight") door.give();
-    await flush();
+    if (initial === "in flight") temporaryDoor.release();
+    await vi.advanceTimersByTimeAsync(0);
     expect(deck.frameIn(ONE, "ws-1")).toBe(temporary);
-    expect(door.calls).toHaveLength(2);
+    expect(door.calls).toEqual([[askIn(ONE, "ws-1")]]);
     door.release();
-    await flush();
-    expect(deck.frameIn(ONE, "ws-1")).not.toBe(temporary);
-    expect(deck.frameIn(ONE, "ws-1")).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(0);
+    const recovered = deck.frameIn(ONE, "ws-1");
+    expect(recovered).not.toBe(temporary);
+    expect(recovered).not.toBeNull();
 
+    temporaryDoor.release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(deck.frameIn(ONE, "ws-1")).toBe(recovered);
     deck.hear(HANDSHAKE, { version: 21 });
-    expect(door.calls).toHaveLength(2);
+    expect(door.calls).toHaveLength(1);
   });
 
   it("logs the fault of a fill that failed and asks again on the next snapshot, not before", async () => {
@@ -343,11 +356,10 @@ describe("a page whose chrome did not read", () => {
 });
 
 describe("an answer", () => {
-  it("of an older state is not laid over the frame a newer one gave the same key", async () => {
-    // A slow door, held, at the machine's state 1, and a fast one at 2.
+  it.each([1, 2])("keeps the newer request's frame when an older request at revision %i arrives last", async (rev) => {
     const slow = frameDoor();
     slow.hold();
-    slow.rev = 1;
+    slow.rev = rev;
     const fast = frameDoor();
     fast.rev = 2;
     let route = slow;
