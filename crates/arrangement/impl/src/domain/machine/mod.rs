@@ -596,6 +596,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             next.seen = n;
             next.deck = Some(loaded);
             next.visibility.clear();
+            rows::forget_departed(&mut next, &rosters, loaded == Load::Loaded);
             next.rosters = BTreeMap::new();
             for roster in rosters {
                 rows::told(&mut next, roster);
@@ -611,6 +612,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             }
             let mut next = state.clone();
             next.seen = n;
+            rows::forget_departed(&mut next, std::slice::from_ref(&roster), false);
             rows::told(&mut next, roster);
             settle(state, next, &doc_of(state), Vec::new())
         }

@@ -47,6 +47,28 @@ pub(super) fn doc_of(state: &State) -> Doc {
     }
 }
 
+/// While the file is unavailable, keep a fork's source until its saved
+/// tree can place it. A fork that already joined and then left no longer
+/// needs a place. A partial deck says nothing about an omitted team.
+pub(super) fn forget_departed(state: &mut State, rosters: &[Roster], whole_deck: bool) {
+    if state.store.settled() {
+        return;
+    }
+    state.arrivals.retain(|team, panes| {
+        let Some(before) = state.rosters.get(team) else {
+            return true;
+        };
+        let now = rosters.iter().find(|r| r.team == *team);
+        if whole_deck || now.is_some() {
+            panes.retain(|pane, _| {
+                !before.iter().any(|m| m.pane == *pane)
+                    || now.is_some_and(|r| r.members.iter().any(|m| m.pane == *pane))
+            });
+        }
+        !panes.is_empty()
+    });
+}
+
 /// `roster` told: its team's members now, held — none, the team is gone,
 /// and held no more — and its row reconciled with them.
 pub(super) fn told(state: &mut State, roster: Roster) {

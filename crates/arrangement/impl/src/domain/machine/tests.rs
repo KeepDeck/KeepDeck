@@ -1090,10 +1090,19 @@ fn a_read_failure_keeps_the_stage_open_but_refuses_edits_until_the_file_is_loade
     let next = update(&retry, ask(C, FOCUS_TEAM_LEAD));
     assert_eq!(next.effects, [refusal(Refusal::NotRead)]);
     let heard = stepped(&retry, arrived(2, C, 12, 10)).0;
-    let roster = after(
+    let heard = stepped(&heard, arrived(3, C, 13, 10)).0;
+    let heard = stepped(&heard, arrived(4, C, 14, 11)).0;
+    let joined = after(
         &heard,
         Event::Roster {
             n: 2,
+            roster: roster(C, &[9, 10, 11, 12, 13]),
+        },
+    );
+    let remaining = after(
+        &joined,
+        Event::Roster {
+            n: 3,
             roster: roster(C, &[9, 10, 11, 12]),
         },
     );
@@ -1102,7 +1111,7 @@ fn a_read_failure_keeps_the_stage_open_but_refuses_edits_until_the_file_is_loade
         arrivals: BTreeMap::new(),
     };
     let restored = after(
-        &roster,
+        &remaining,
         Event::Loaded {
             attempt: 1,
             read: Read::Stored(old),
@@ -1113,9 +1122,10 @@ fn a_read_failure_keeps_the_stage_open_but_refuses_edits_until_the_file_is_loade
     assert_eq!(snapshot.teams[0].offers.even, Offer::Open);
     assert_eq!(snapshot.teams[0].places, panes(&[9, 10, 12, 11]));
     assert_eq!(restored.rows[&team(C)], custom(lead_and(9, &[10, 12, 11])));
-    assert!(
-        restored.arrivals.is_empty(),
-        "the fork has its place in the saved shape"
+    assert_eq!(
+        restored.arrivals,
+        BTreeMap::from([(team(C), arrivals(&[(14, 11)]))]),
+        "12 has its place, 13 left, and 14 is still to land"
     );
     assert_eq!(
         save_owed(&restored),
