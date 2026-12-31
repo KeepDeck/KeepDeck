@@ -8,8 +8,9 @@
 //! versioning, compaction policy) lives in `src/domain/journal`; these
 //! commands only move bytes.
 
-use std::fs::{self, OpenOptions};
-use std::io::{self, ErrorKind, Write as _};
+use keepdeck_fs::jsonl::{append, join};
+use std::fs;
+use std::io::{self, ErrorKind};
 use std::path::PathBuf;
 
 const JOURNAL_FILE: &str = "journal.jsonl";
@@ -42,6 +43,7 @@ fn journal_path() -> Result<PathBuf, String> {
     Ok(dir.join(JOURNAL_FILE))
 }
 
+// Keep UTF-8 strict so compaction cannot write replacement characters back to disk.
 fn load(path: &std::path::Path) -> io::Result<Vec<String>> {
     match fs::read_to_string(path) {
         Ok(text) => Ok(text
@@ -52,37 +54,6 @@ fn load(path: &std::path::Path) -> io::Result<Vec<String>> {
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(e),
     }
-}
-
-fn append(path: &std::path::Path, lines: &[String]) -> io::Result<()> {
-    if lines.is_empty() {
-        return Ok(());
-    }
-    let joined = join(lines)?;
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
-    file.write_all(joined.as_bytes())?;
-    file.sync_all()
-}
-
-/// One line per event, each newline-terminated. A caller-supplied embedded
-/// newline would silently split one event into a valid line plus garbage —
-/// reject it loudly instead.
-fn join(lines: &[String]) -> io::Result<String> {
-    let mut out = String::new();
-    for line in lines {
-        if line.contains('\n') {
-            return Err(io::Error::new(
-                ErrorKind::InvalidInput,
-                "journal line contains a newline",
-            ));
-        }
-        out.push_str(line);
-        out.push('\n');
-    }
-    Ok(out)
 }
 
 #[cfg(test)]
@@ -96,20 +67,17 @@ mod tests {
     }
 
     #[test]
-    fn append_accumulates_lines_and_load_skips_blank_ones() {
+    fn load_skips_blank_lines_and_keeps_the_first_binding_after_a_torn_line() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("journal.jsonl");
-        append(&path, &["{\"e\":1}".into()]).unwrap();
-        append(&path, &["{\"e\":2}".into(), "{\"e\":3}".into()]).unwrap();
-        fs::write(&path, fs::read_to_string(&path).unwrap() + "\n\n").unwrap();
-        assert_eq!(load(&path).unwrap(), vec!["{\"e\":1}", "{\"e\":2}", "{\"e\":3}"]);
-    }
-
-    #[test]
-    fn append_rejects_embedded_newlines() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("journal.jsonl");
-        assert!(append(&path, &["a\nb".into()]).is_err());
-        assert!(!path.exists());
+        let path = dir.path().join(JOURNAL_FILE);
+        let old = r#"{"e":"wsDeleted","v":1,"wsId":"old","at":"1"}"#;
+        let torn = r#"{"e":"bound","v":1,"#;
+        let binding = concat!(
+            r#"{"e":"bound","v":1,"wsId":"ws","record":{"agent":"codex","sessionId":"new","#,
+            r#""cwd":"/b","transcriptPath":"/b/trace","boundAt":"2","paneId":"p"}}"#,
+        );
+        fs::write(&path, format!("{old}\n\n{torn}")).unwrap();
+        append(&path, &[binding.into()]).unwrap();
+        assert_eq!(load(&path).unwrap(), [old, torn, binding]);
     }
 }
