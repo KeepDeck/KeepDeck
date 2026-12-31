@@ -240,7 +240,7 @@ it("keeps invalid queries and pending edits out of Git after navigation or a che
 it("replays the text only for the same verified checkout after the dock reopens", async () => {
   const { graph, git, session } = await fixture(false, "1".repeat(64));
   graph.find("latest");
-  await vi.waitFor(() => expect(graph.getSnapshot()?.next).toBe("next"));
+  await vi.waitFor(() => expect(graph.getSnapshot()?.more).toBe(true));
   session.update({ place: "hidden" });
   expect(graph.displayed()).toBeUndefined();
   expect(graph.getSnapshot()).toBeNull();
@@ -252,7 +252,7 @@ it("replays the text only for the same verified checkout after the dock reopens"
   await vi.waitFor(() => expect(graph.history.getSnapshot().rows.length).toBe(1));
   expect(graph.displayed()?.rows.length).toBe(0);
   resume();
-  await vi.waitFor(() => expect(graph.getSnapshot()?.next).toBe("next"));
+  await vi.waitFor(() => expect(graph.getSnapshot()?.more).toBe(true));
   expect(graph.getInput().text).toBe("latest");
   expect(git.search).toHaveBeenLastCalledWith("repo", "b", { kind: "text", text: "latest" }, undefined);
   session.update({ place: "hidden" });
@@ -291,7 +291,7 @@ it("keeps a debounced edit pending when the graph version changes", async () => 
 it("clears a revoked walk even after notifications stopped", async () => {
   const { git, graph, session } = await fixture();
   graph.find("match");
-  await vi.waitFor(() => expect(graph.getSnapshot()?.next).toBe("next"));
+  await vi.waitFor(() => expect(graph.getSnapshot()?.more).toBe(true));
   git.search.mockResolvedValueOnce({ ok: false, error: "revoked" });
   graph.clear();
   await vi.waitFor(() => expect(session.getSnapshot().failure).toBe("revoked"));
@@ -304,7 +304,7 @@ it("clears a revoked walk even after notifications stopped", async () => {
 it("refreshes stale search once and restores a selected hit outside the loaded graph", async () => {
   const { git, graph, session } = await fixture(false);
   graph.find("match");
-  await vi.waitFor(() => expect(graph.getSnapshot()?.next).toBe("next"));
+  await vi.waitFor(() => expect(graph.getSnapshot()?.more).toBe(true));
   graph.history.select(hit);
   git.search.mockResolvedValueOnce({ ok: false, error: "stale" });
   graph.more();
@@ -328,7 +328,7 @@ it("keeps the confirmed range on continuation and returns from a selected commit
   graph.history.select(hit);
   graph.openTags(range.to);
   expect(graph.history.getSnapshot().selected).toBeNull();
-  await vi.waitFor(() => expect(graph.getSnapshot()?.next).toBe("second"));
+  await vi.waitFor(() => expect(graph.getSnapshot()?.more).toBe(true));
   const first = graph.getSnapshot();
   expect(first?.tagComparison).toEqual({ range, target: hit.oid, choice: { kind: "direct", left: base.commit, right: hit.oid } });
   graph.history.select(hit);
@@ -479,7 +479,7 @@ it.each(["graph", "search"])("restores only commits still in the branch range wi
     git.search.mockResolvedValueOnce(ok({ ...page, version: "b", rows: [hit], next: "more" }))
       .mockResolvedValueOnce(ok({ ...page, version: "b" }));
     session.refresh();
-    await vi.waitFor(() => expect(graph.getSnapshot()?.next).toBe("more"));
+    await vi.waitFor(() => expect(graph.getSnapshot()?.more).toBe(true));
     expect(graph.history.getSnapshot().selected).toBeNull();
     graph.more();
     await vi.waitFor(() => expect(graph.history.getSnapshot().selected).toBe(head));

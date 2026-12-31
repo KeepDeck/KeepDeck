@@ -25,7 +25,7 @@ function SearchBox({ graph }: { graph: GraphModel }) {
   const branch = results?.mode === "branchRange";
   const status = invalid ? "Invalid query" : !results || (branch && !text) ? "" : results.loading && results.revision === undefined ? "Searching…"
     : results.failure ? "Search failed" : results.mode === "tip" || results.mode === "sha" ? results.text.slice(0, 10)
-      : String(count) + (results.next || results.loading ? "+" : "") + (count === 1 && !results.next && !results.loading ? " match" : " matches");
+      : String(count) + (results.more || results.loading ? "+" : "") + (count === 1 && !results.more && !results.loading ? " match" : " matches");
   return (
     <div className="kdg-find" role="search" aria-label="Search history">
       <input {...noAutoCorrect} ref={field} value={text} placeholder={branch ? "Find a commit, author or SHA" : "Find a commit, author, SHA or path"} aria-label="Search history"
@@ -108,7 +108,7 @@ function Commits({ graph, onMenu }: { graph: GraphModel; onMenu: OpenMenu }) {
             }}
           />
         ) : !failure && (loading && !shown?.revision ? <p className="kdg-loading" role="status">{results ? "Searching…" : "Reading commits…"}</p>
-          : results?.next || (!results && walk.more) ? <Button size="sm" onClick={more}>Load more</Button>
+          : results?.more || (!results && walk.more) ? <Button size="sm" onClick={more}>Load more</Button>
           : <p className="kdg-clean" role="status">{results?.mode === "tip" ? "This reference does not point to a commit."
             : branch ? "No commits unique to this branch" : tags ? "No commits in this range" : matches ? "No matches" : "No commits yet"}</p>)}
       </div>
@@ -130,7 +130,7 @@ export const Graph = memo(function Graph({ graph, snapshot, onMenu, onTip }: {
   const query = results?.query;
   const tags = results?.tagComparison;
   const commits = results?.rows.length ?? 0;
-  const more = results?.next || results?.loading;
+  const more = results?.more;
   const count = snapshot.changes.length;
   const files = count + (count === 1 ? " file" : " files");
   const summary = !snapshot.submodulesUnchecked ? files : count ? files + " · " + submoduleNotice : submoduleNotice;

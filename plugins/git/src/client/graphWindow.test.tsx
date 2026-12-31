@@ -186,7 +186,7 @@ it("retargets a delayed search replay, ignores cancelled replies, and drops acti
   const { graph, history, session, git, pages, ready } = await fixture();
   graph.find("commit");
   await ready();
-  while (graph.getSnapshot()?.next) {
+  while (graph.getSnapshot()?.more) {
     graph.more();
     history.more();
     await ready();

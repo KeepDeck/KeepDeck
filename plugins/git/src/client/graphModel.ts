@@ -14,7 +14,8 @@ interface Results extends HistoryQuery {
   mode: HistoryQuery["query"]["kind"];
   rows: GraphRows;
   loading: boolean;
-  next?: string;
+  /** The confirmed count is still a lower bound, even during recovery. */
+  more?: boolean;
   failure?: GitFailure | "limit";
   revision?: number;
   tagComparison?: TagComparison;
@@ -99,7 +100,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     clearing = undefined;
     request = Symbol();
     void receive(request, git.search(scope, version, previous.query, matches.next()), comparison);
-    if (previous !== results || !previous.loading) publish({ ...previous, loading: true, next: undefined });
+    if (previous !== results || !previous.loading) publish({ ...previous, loading: true });
   }
 
   function failed(current: Results, failure: GitFailure | "limit", cursor = false) {
@@ -153,7 +154,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     else if (!comparison) history.restoreFromMatches(page.rows, !page.next);
     const id = results.revision ?? ++revision;
     shown = { rows, revision: id };
-    publish({ ...results, rows, revision: id, loading: false, next: matches.more() ? matches.next() : undefined,
+    publish({ ...results, rows, revision: id, loading: false, more: matches.more(),
       tagComparison: comparison });
   }
 
@@ -265,7 +266,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     if (plan) {
       if (range) history.select(null);
       search(plan, undefined, when === "typing" && !!text);
-    } else if (range && results) publish({ ...results, next: undefined, loading: false });
+    } else if (range && results) publish({ ...results, more: false, loading: false });
     else publish(null);
   }
 
@@ -346,7 +347,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
       read({ ...results, failure: undefined });
     },
     more() {
-      if (results?.next && !results.failure && matches.advance()) read(results);
+      if (results?.more && !results.loading && !results.failure && matches.advance()) read(results);
     },
     clear,
     jump: () => jump,
