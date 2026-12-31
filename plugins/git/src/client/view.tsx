@@ -376,9 +376,25 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
       delete node.dataset.enter;
       return;
     }
-    if (firstDisplay(ready) && !node.ownerDocument.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
-      node.dataset.enter = "checkout";
-    }
+    if (!firstDisplay(ready) && !node.dataset.enter) return;
+    const motion = node.ownerDocument.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)");
+    const detach = () => {
+      motion?.removeEventListener("change", finish);
+      node.removeEventListener("animationend", ended);
+    };
+    const finish = () => {
+      delete node.dataset.enter;
+      detach();
+    };
+    const ended = (event: AnimationEvent) => {
+      if (event.target === node && event.animationName === "kdg-checkout-in") finish();
+    };
+    if (motion?.matches) return finish();
+    node.dataset.enter = "checkout";
+    // Changing the preference cancels the CSS animation without animationend.
+    motion?.addEventListener("change", finish);
+    node.addEventListener("animationend", ended);
+    return detach;
   }, [firstDisplay, ready]);
   if (facts.place === "hidden") return null;
   const { workspace } = facts;
@@ -486,9 +502,6 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
     <div className="kdg-dock">
     <section ref={panel} className="kdg-panel" aria-label="Git" inert={!interactive || waiting}
       data-opening={opening || undefined} aria-busy={waiting}
-      onAnimationEnd={event => {
-        if (event.target === event.currentTarget && event.animationName === "kdg-checkout-in") delete event.currentTarget.dataset.enter;
-      }}
       onClickCapture={waiting ? block : undefined} onDoubleClickCapture={waiting ? block : undefined}
       onContextMenuCapture={waiting ? block : undefined} onKeyDownCapture={waiting ? block : undefined}
       onKeyDown={event => {
