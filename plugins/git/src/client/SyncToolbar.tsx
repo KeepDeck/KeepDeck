@@ -11,6 +11,7 @@ import type { PlanTarget, TrackingTarget } from "./objectMenu";
 import { PullForm, PullStrategy } from "./PullForm";
 import type { Session, SessionState } from "./session";
 import { defaultSync, primarySync, syncDestinations, type SyncKind } from "./syncModel";
+import { ToolbarFace } from "./ToolbarFace";
 import { TrackingForm } from "./TrackingForm";
 
 const labels = { fetch: "Fetch", pull: "Pull", push: "Push" };
@@ -109,11 +110,11 @@ export function SyncToolbar(props: Props) {
     const title = !state.sync && !busy ? checkingSettings : name + (kind === "pull" ? " · " + strategies[strategy] : "") +
       (choice ? " · " + target(choice) : " · Choose options");
     return <div className="kdg-split" data-kind={kind}>
-      <Button size="sm" variant="ghost" label={name} title={title} disabled={busy || !state.sync}
+      <Button size="sm" variant="ghost" className="kdg-tool" label={name} title={title} disabled={busy || !state.sync}
         data-git-sync={choice?.intentId} data-git-sync-kind={choice && kind} data-git-sync-access={choice?.access}
         expanded={choice ? undefined : expanded} controls={!choice && expanded ? id : undefined}
         onClick={event => choice ? run(kind, choice.intentId, event.nativeEvent) : toggle(kind, event.currentTarget)}>
-        {name}{kind === "pull" && <span>{strategies[strategy]}</span>}
+        <ToolbarFace name={name} icon={kind} />
       </Button>
       {running ? <Button size="sm" variant="ghost" disabled={stopping} onClick={session.cancelSync}
         title={stopping ? "Stop requested" : state.cancellingSync === "failed" ? "Retry stop request" : "Cancel " + name}>

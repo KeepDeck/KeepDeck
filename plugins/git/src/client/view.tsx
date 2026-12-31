@@ -13,6 +13,7 @@ import { actionsFor, remoteBranchSource, type BranchTarget, type GitItem, type O
 import { WorktreeForm } from "./WorktreeForm";
 import { PushRecovery } from "./PushRecovery";
 import { SyncToolbar } from "./SyncToolbar";
+import { ToolbarFace } from "./ToolbarFace";
 import { ConnectionForm } from "./ContactForm";
 import { SubmoduleForm } from "./SubmoduleForm";
 import { useRecoveryExport } from "./RecoveryExport";
@@ -588,15 +589,18 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
             <Button size="sm" variant="ghost" disabled={navigationBusy} expanded={form?.target.type === "submodule"}
               onClick={() => form?.target.type === "submodule" ? closeForm() : openForm({ type: "submodule" })}>Submodules</Button>}
           {canPlan && head && head.kind !== "unborn" &&
-            <Button size="sm" variant="ghost" disabled={navigationBusy} expanded={form?.target.type === "stash"}
-              onClick={() => form?.target.type === "stash" ? closeForm() : openForm({ type: "stash" })}>Stash</Button>}
+            <Button size="sm" variant="ghost" className="kdg-tool" disabled={navigationBusy} expanded={form?.target.type === "stash"}
+              onClick={() => form?.target.type === "stash" ? closeForm() : openForm({ type: "stash" })}>
+              <ToolbarFace name="Stash" icon="stash" />
+            </Button>}
           <div className="kdg-sync-row">
             {canPlan && snapshot && <SyncToolbar key={JSON.stringify([checkoutKey, snapshot.head])}
               git={git} snapshot={snapshot} session={session} state={state} busy={actions.busy} menuDisabled={navigationBusy}
               review={target => { enterBody(); integration.open(target); }} />}
-            <Button size="sm" variant="ghost" title="Refresh Git" className={manualRefresh && loading ? "kdg-refreshing" : undefined}
+            <Button size="sm" variant="ghost" title="Refresh Git"
+              className={manualRefresh && loading ? "kdg-tool kdg-refreshing" : "kdg-tool"}
               disabled={!interactive || loading} onClick={() => { setManualRefresh(true); session.refresh(); }}>
-              <RefreshIcon />
+              <ToolbarFace name="Refresh" icon="refresh" />
             </Button>
           </div>
         </div>}

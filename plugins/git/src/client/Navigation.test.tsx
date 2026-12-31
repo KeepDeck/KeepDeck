@@ -1318,7 +1318,7 @@ it("keeps the Pull choice local until the next primary click and restores focus 
   expect(menu.textContent).toContain("https://example.test/a");
   expect(host.querySelector(".kdg-form-sheet")).toBeNull();
   await act(async () => fetchButton("Rebase").click());
-  expect(syncButton("Pull").textContent).toContain("Rebase");
+  expect(syncButton("Pull").title).toContain("Rebase");
   expect(git.startSync).not.toHaveBeenCalled();
   expect(planContact).not.toHaveBeenCalled();
   expect(inspectContact).not.toHaveBeenCalled();
