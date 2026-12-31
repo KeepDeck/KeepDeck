@@ -87,10 +87,24 @@ fn write(directory: &Path, roster: &Roster) -> io::Result<()> {
     write_file(&directory.join("active.json"), roster)
 }
 
+fn limit_beside(directory: &Path) -> PathBuf {
+    directory.parent().expect("roster has a home").join(LIMIT)
+}
+
+/// Applying a limit changes the seats it is decided by, so it cannot be
+/// applied twice. Its result can: it goes into the limit's place first, and
+/// leaves the same of the registry before and after the write.
+fn settle(directory: &Path, roster: &Roster) -> io::Result<()> {
+    let limit = limit_beside(directory);
+    if limit.try_exists()? {
+        write_file(&limit, roster)?;
+    }
+    write(directory, roster)
+}
+
 fn publish(directory: &Path, roster: &Roster) -> io::Result<()> {
-    write(directory, roster)?;
-    // A restart before unlinking can only apply the same restriction twice.
-    clear_limit(&directory.parent().expect("roster has a home").join(LIMIT))
+    settle(directory, roster)?;
+    clear_limit(&limit_beside(directory))
 }
 
 impl Memberships {
@@ -193,11 +207,11 @@ impl Memberships {
         };
         let persist = if *pending == Pending::Opening { publish } else { write };
         if let Err(err) = persist(directory, &change.roster).and_then(|()| save_deck()) {
-            if *pending != Pending::Opening {
+            if *pending == Pending::Opening {
+                settle(directory, current)?;
+            } else {
                 *pending = Pending::Rollback;
-            }
-            write(directory, current)?;
-            if *pending == Pending::Rollback {
+                write(directory, current)?;
                 *pending = Pending::None;
             }
             return Err(err);
@@ -380,8 +394,9 @@ mod tests {
             ("a removal between two quarantines", None, &[(SetAside, &[&new]), (Deck(&original), &[&original[1..]]), (SetAside, &[&new])], &second),
         ];
         for (name, limit, launches, expected) in cases {
-            // Whichever launches could not read the registry, it ends the same.
-            for unreadable in 0..1 << launches.len() {
+            // Whichever launches could not read the registry, it ends the same,
+            // also when a start stopped before removing the limit it applied.
+            for (unreadable, stopped) in (0..1 << launches.len()).flat_map(|n| [(n, false), (n, true)]) {
                 let temp = tempfile::tempdir().unwrap();
                 let home = temp.path();
                 let directory = home.join("assignment-roster");
@@ -391,19 +406,32 @@ mod tests {
                 }
                 let active = directory.join("active.json");
                 let hidden = directory.join("saved");
+                let limit = home.join(LIMIT);
+                let empty = DeckFacts::default();
+                let begin = |file: &mut Memberships, start: &Start| match start {
+                    Deck(deck) => open(file, home, deck),
+                    SetAside => file.open(home, &empty, None, Load::Quarantined, true),
+                    NoFile => file.open(home, &empty, None, Load::Loaded, false),
+                };
+                let stop_before_clearing = |start: &Start| {
+                    if !stopped || !limit.exists() {
+                        return;
+                    }
+                    let before = (fs::read(&active).unwrap(), fs::read(&limit).unwrap());
+                    let applied = begin(&mut Memberships::default(), start);
+                    fs::write(&active, before.0).unwrap();
+                    fs::write(&limit, before.1).unwrap();
+                    settle(&directory, &applied).unwrap();
+                };
                 for (n, (start, saves)) in launches.iter().enumerate() {
+                    stop_before_clearing(start);
                     let unreadable = unreadable >> n & 1 == 1;
                     if unreadable {
                         fs::rename(&active, &hidden).unwrap();
                         fs::create_dir(&active).unwrap();
                     }
                     let mut file = Memberships::default();
-                    let empty = DeckFacts::default();
-                    let mut current = match start {
-                        Deck(deck) => open(&mut file, home, deck),
-                        SetAside => file.open(home, &empty, None, Load::Quarantined, true),
-                        NoFile => file.open(home, &empty, None, Load::Loaded, false),
-                    };
+                    let mut current = begin(&mut file, start);
                     if unreadable {
                         assert_eq!(current, none, "{name}");
                     }
@@ -420,8 +448,10 @@ mod tests {
                         fs::rename(&hidden, &active).unwrap();
                     }
                 }
+                stop_before_clearing(&Deck(&original));
                 let restored = open(&mut Memberships::default(), home, &original);
-                assert_eq!(&restored, expected, "{name}, unreadable: {unreadable:b}");
+                assert_eq!(&restored, expected, "{name}, unreadable: {unreadable:b}, stopped: {stopped}");
+                assert!(!limit.exists());
             }
         }
     }
