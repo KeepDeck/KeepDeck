@@ -290,6 +290,10 @@ pub struct State {
     pub sessions: Sessions,
     /// The highest deck revision reported saved.
     pub saved: Option<Revision>,
+    /// Only a completed settle lets a repeated save skip the next pass.
+    /// After deserialization, run a full pass first.
+    #[serde(skip)]
+    settled: bool,
     pub next: Counters,
     /// Pane ids from the deck, the journal, the assignment roster, and every
     /// mint of this launch. It only grows: none of them is given again.
@@ -507,6 +511,7 @@ impl State {
             attempts: BTreeMap::new(),
             sessions: Sessions::default(),
             saved: None,
+            settled: true,
             next,
             named: BTreeSet::new(),
             starts: start::Starts::default(),
@@ -553,10 +558,18 @@ pub fn answer_op(op: &mut Op, fx: &mut Fx, answer: Answer) {
 }
 
 pub fn update(state: &State, event: Event) -> Next<State, Effect> {
+    // The writer and the page can report the same save. MembershipsSaved
+    // still publishes a roster and answers its writer at the same revision.
+    if state.settled && matches!(event,
+        Event::Page { event: PageEvent::DeckSaved { revision }, .. } | Event::DeckSaved { revision }
+            if Some(revision) <= state.saved
+    ) {
+        return stay();
+    }
     let mut next = state.clone();
     let mut fx = Fx(Vec::new());
     step(&mut next, event, &mut fx);
-    settle(&mut next, &mut fx);
+    next.settled = settle(&mut next, &mut fx);
     next.registration.retain(&next.ops);
     roots::refresh(&mut next);
     let mut out = if &next == state { stay() } else { to(next) };
@@ -760,7 +773,7 @@ fn journal_removed(state: &mut State, id: OpId, attempt: u32, result: StepResult
 /// Let every operation go as far as the state allows, and each pane on its
 /// way up take its next step, then keep each journal in step with its
 /// operation.
-fn settle(state: &mut State, fx: &mut Fx) {
+fn settle(state: &mut State, fx: &mut Fx) -> bool {
     const ROUNDS: u32 = 64;
     for _ in 0..ROUNDS {
         let before = state.clone();
@@ -774,10 +787,11 @@ fn settle(state: &mut State, fx: &mut Fx) {
             sync_journal(id, op, saved);
         }
         if *state == before {
-            return;
+            return true;
         }
     }
     fx.warn(Warning::NotSettled { rounds: ROUNDS });
+    false
 }
 
 fn advance(state: &mut State, id: OpId, fx: &mut Fx) {

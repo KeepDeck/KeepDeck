@@ -7592,6 +7592,9 @@ fn a_pane_on_a_server_lets_go_of_a_binding_it_was_left_with_before_it_starts_ane
         let ask = sim.intent(sim.restart_request(PaneId(3), mode));
         assert_eq!(sim.refusal(ask), Some(Refusal::Busy));
         owe_launch(&mut sim, vec![PaneId(3)]);
+        // The fixture inserted the launch outside update. Let the machine
+        // see it on fresh facts, as it would on the seat's answer.
+        sim.facts(|_| {});
         sim.drive_leaving(&is_wake);
         let clears = sim.steps(3);
         assert!(matches!(&clears[..], [due] if matches!(&due.cmd, Cmd::SetWake { edit: WakeEdit::ClearConversation, conversation: None, .. })), "{mode:?}: {clears:?}");
