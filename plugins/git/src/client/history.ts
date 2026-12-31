@@ -65,6 +65,7 @@ export function createHistory(git: GitOperations, session: Session, pages: First
   const checkouts = new Map<string, string | undefined>();
   let state = empty;
   let explicitSelection = false;
+  let pendingMatch: string | undefined;
   let active: Walk | undefined;
   let position: (GraphPosition & Pick<Walk, "target" | "version">) | undefined;
   let refreshing: (Pick<Walk, "target" | "pages"> & { starting: boolean }) | undefined;
@@ -217,6 +218,7 @@ export function createHistory(git: GitOperations, session: Session, pages: First
       }
       active = undefined;
       explicitSelection = false;
+      pendingMatch = undefined;
       // The visible handoff can still paint its rows. No cursor, selection
       // or pending read remains live, even if discovery reuses a scope key.
       if (switching && state.rows.length) {
@@ -249,6 +251,7 @@ export function createHistory(git: GitOperations, session: Session, pages: First
   function select(row: GitGraphRow | null, revealIndex?: number) {
     if (!active) return;
     if (row && state.replacing && state.rows.line(row)) return;
+    pendingMatch = undefined;
     explicitSelection = !!row;
     if (row) selections.set(active.target, row.oid);
     else selections.delete(active.target);
@@ -286,7 +289,18 @@ export function createHistory(git: GitOperations, session: Session, pages: First
       if (state.revealIndex !== undefined) publish({ ...state, revealIndex: undefined });
       if (!state.failure && !state.preview && !refreshing && active.cursor.seek(index, state.loading)) read(active);
     },
-    restoreFromMatches(rows: readonly GitGraphRow[]) {
+    requireMatch() {
+      if (!active) return;
+      // The unfiltered walk cannot confirm membership in a refreshed range.
+      pendingMatch ??= selections.get(active.target);
+      selections.delete(active.target);
+    },
+    restoreFromMatches(rows: readonly GitGraphRow[], complete: boolean) {
+      if (pendingMatch) {
+        const match = rows.find(row => row.oid === pendingMatch);
+        if (match || complete) select(match ?? null);
+        return;
+      }
       const selected = restored(rows);
       if (selected !== state.selected) publish({ ...state, selected });
     },

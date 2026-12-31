@@ -462,3 +462,53 @@ it("opens a pinned tip outside the loaded rows without displacing a later choice
   graph.dispose();
   session.dispose();
 });
+
+it.each(["graph", "search"])("restores only commits still in the branch range with %s finishing first", async first => {
+  const name = "refs/remotes/origin/trunk";
+  const trunk = { ...base, oid: base.commit, name };
+  const head = { ...hit, oid: "a".repeat(40) };
+  const { graph, git, session, snapshot } = await fixture(false, undefined, [trunk]);
+  const page = { scope: "repo", rows: [head], next: null };
+  try {
+    git.search.mockResolvedValueOnce(ok({ ...page, version: "a" }));
+    graph.openBranch({ kind: "ref", name });
+    await vi.waitFor(() => expect(graph.getSnapshot()?.rows.at(0)).toBe(head));
+    graph.history.select(head);
+
+    git.graph.mockResolvedValueOnce(ok({ ...page, version: "b", rows: [hit], next: "more" }));
+    git.search.mockResolvedValueOnce(ok({ ...page, version: "b", rows: [hit], next: "more" }))
+      .mockResolvedValueOnce(ok({ ...page, version: "b" }));
+    session.refresh();
+    await vi.waitFor(() => expect(graph.getSnapshot()?.next).toBe("more"));
+    expect(graph.history.getSnapshot().selected).toBeNull();
+    graph.more();
+    await vi.waitFor(() => expect(graph.history.getSnapshot().selected).toBe(head));
+
+    const merged = { ...trunk, oid: head.oid, commit: head.oid };
+    git.snapshot.mockResolvedValueOnce(ok(snapshot("c", [merged])));
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    git.graph.mockImplementationOnce(async () => {
+      if (first === "search") await gate;
+      return ok({ ...page, version: "c" });
+    });
+    git.search.mockImplementationOnce(async () => {
+      if (first === "graph") await gate;
+      return ok({ ...page, version: "c", rows: [] });
+    });
+    session.refresh();
+    await vi.waitFor(() => expect(first === "graph" ? graph.history.getSnapshot().rowsVersion === "c"
+      : graph.getSnapshot()?.rows.length === 0 && !graph.getSnapshot()?.loading).toBe(true));
+    expect(graph.history.getSnapshot().selected).toBeNull();
+    release();
+    await vi.waitFor(() => {
+      expect(graph.history.getSnapshot().rowsVersion).toBe("c");
+      expect(graph.getSnapshot()?.loading).toBe(false);
+    });
+    expect(graph.history.getSnapshot().selected).toBeNull();
+    expect(graph.getSnapshot()?.rows.length).toBe(0);
+  } finally {
+    graph.dispose();
+    session.dispose();
+  }
+});

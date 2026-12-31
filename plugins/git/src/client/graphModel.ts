@@ -144,7 +144,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     }
     const first = results.revision === undefined;
     if ((results.mode === "tip" || results.mode === "sha") && first) history.select(rows.at(0) ?? null);
-    else if (!comparison) history.restoreFromMatches(page.rows);
+    else if (!comparison) history.restoreFromMatches(page.rows, !page.next);
     const id = results.revision ?? ++revision;
     shown = { rows, revision: id };
     publish({ ...results, rows, revision: id, loading: false, next: matches.more() ? matches.next() : undefined,
@@ -193,7 +193,11 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     if (current) resume = undefined;
     if (current && repeat?.query.kind === "branchRange") {
       repeat = target && branchQuery(target, repeat.text);
-      if (!repeat) input = initialInput;
+      if (repeat) history.requireMatch();
+      else {
+        history.select(null);
+        input = initialInput;
+      }
     }
     const delay = timer !== undefined;
     cancelTimer();
