@@ -236,7 +236,7 @@ export function Navigation({ workspace, scope, teamId, referenceGroups, initialF
           onKeyDown={event => {
             if (event.nativeEvent.isComposing || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
             if (event.key !== "ArrowDown" && event.key !== "Enter") return;
-            const first = rows.find(row => "item" in row);
+            const first = rows.find(row => "item" in row && (event.key === "ArrowDown" || available(row.item)));
             if (!first || !("item" in first)) return;
             event.preventDefault();
             event.stopPropagation();
