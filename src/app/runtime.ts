@@ -827,6 +827,10 @@ export function createAppRuntime(
     skills,
     mcpLibrary: mcp.library,
     activityOf: (paneId) => statusTracker.getSnapshot().panes.get(paneId),
+    reportedModelOf: (paneId, sessionId) => {
+      const process = paneSessionState(paneId);
+      return process.kind === "live" ? paneModels.last(paneId, process.session, sessionId) : undefined;
+    },
     judgeSpawn: rolesSpawn,
     models: modelCatalogs,
     roles: { catalog: getRoleCatalog, create: createRole },

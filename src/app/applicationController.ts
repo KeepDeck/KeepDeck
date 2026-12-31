@@ -157,6 +157,8 @@ export interface ApplicationControllerDeps {
    * roster degrades to what it always was rather than becoming a required
    * wiring step for every caller. */
   activityOf?: (paneId: string) => PaneActivity | undefined;
+  /** What each pane's agent last said it runs on; nothing by default. */
+  reportedModelOf?: CoreCommandDeps["reportedModelOf"];
   /** The role catalog's word on whether whoever asks may start an agent. */
   judgeSpawn: CoreCommandDeps["judgeSpawn"];
   /** The models each agent offers. */
@@ -178,6 +180,7 @@ export function createApplicationController({
   mcpLibrary,
   registry = commands,
   activityOf = () => undefined,
+  reportedModelOf = () => undefined,
   judgeSpawn,
   models,
   roles,
@@ -337,6 +340,7 @@ export function createApplicationController({
         agents: () => ui?.agents() ?? [],
         activityOf,
         reachOf: orchestrator.reachOf,
+        reportedModelOf,
         showPane,
         revealPane,
         requestCloseAgent: (wsId, paneId, label) =>

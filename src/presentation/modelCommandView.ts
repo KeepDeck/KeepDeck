@@ -76,6 +76,13 @@ export function modelAskedFor(choice: ModelChoice | undefined): { model: string;
   return { model: modelName(choice.id), ...(choice.effort !== undefined && { effort: choice.effort }) };
 }
 
+/** What `workspace.list` says a pane's agent last reported it runs on. */
+export function modelReported(said: { choice: ModelChoice; observedAt: string } | undefined) {
+  if (!said) return null;
+  const { choice, observedAt } = said;
+  return { model: modelName(choice.id), effort: choice.effort ?? null, observedAt };
+}
+
 export interface ListedEffort {
   /** As `team.add` takes it. */
   effort: string;

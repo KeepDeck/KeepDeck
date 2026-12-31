@@ -37,6 +37,7 @@ import { createWorkspaceInstance } from "../../domain/workspaceInstance";
 import type { CreatePaneRequest, CreateTeamRequest } from "../agentOrchestrator";
 import { fakeMcpLibrary } from "../mcpLibrary.fake";
 import { fakeSkillsLibrary } from "../skillsLibrary.fake";
+import { createPaneModels } from "../paneModels";
 import { registerCoreCommands, type CommandDeck, type CoreCommandDeps } from ".";
 
 const GONE: IntentOutcome = { kind: "refused", refusal: { kind: "notFound" } };
@@ -306,11 +307,15 @@ export function setup(workspaces: Workspace[]) {
     catalog: vi.fn<() => RoleCatalog | null>(() => shipped),
     create: vi.fn(async (_asker: Asker, _held: readonly TeamSeat[], _form: CommandForm): Promise<CommandAsked> => ({ kind: "asked", asked: { kind: "notSent" } })),
   };
+  /** The real store of what agents say they run on; a pane's process is
+   * terminal 1. */
+  const paneModels = createPaneModels(() => {});
   const dispose = registerCoreCommands(registry, {
     deck: () => deck,
     agents: () => AGENTS,
     activityOf,
     reachOf,
+    reportedModelOf: (paneId, sessionId) => paneModels.last(paneId, 1, sessionId),
     showPane,
     revealPane,
     requestCloseAgent,
@@ -338,6 +343,7 @@ export function setup(workspaces: Workspace[]) {
   return {
     registry,
     deck,
+    paneModels,
     skills,
     mcpLibrary,
     roles,

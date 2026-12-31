@@ -9,6 +9,7 @@ import type { SpawnRefusal } from "../../ipc/generated/roles/SpawnRefusal";
 import type { Asker } from "../../ipc/generated/shell/Asker";
 import type { AgentOrchestrator, CreatePaneRequest, CreateTeamRequest } from "../agentOrchestrator";
 import type { McpLibrary } from "../mcpLibrary";
+import type { ReportedModel } from "../paneModels";
 import type { SkillsLibrary } from "../skillsLibrary";
 import type { Deck } from "../useDeck";
 import { registerMcpCommands } from "./mcp";
@@ -53,6 +54,9 @@ export interface CoreCommandDeps {
    * `activityOf` speaks only for a running one; a pane whose agent is down
    * reported nothing, and the roster said nothing about why. */
   reachOf(paneId: string): AgentLifecycle | null;
+  /** What the agent in the pane's present process last said `sessionId` runs
+   * on. */
+  reportedModelOf(paneId: string, sessionId: string): ReportedModel | undefined;
   /** Show a pane to the person, select it and hand keyboard input to its
    * live terminal — the person's "show", the one a tray chip makes: for a
    * call the person makes through a plugin (the voice). */

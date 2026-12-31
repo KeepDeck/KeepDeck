@@ -38,7 +38,8 @@ Shared cores in `packages/plugin-api` so far:
   a reporter or from the host's reader of session files. The plugin's `usage`
   and `model` each read it and may find nothing. The host keeps the last
   model of each conversation while the pane's terminal lives
-  (`src/app/paneModels.ts`), and gives a report to the session journal
+  (`src/app/paneModels.ts`), which `workspace.list` shows as each running
+  agent's `lastReported`, and gives a report to the session journal
   once, as it comes. Of the reports that came before the pane was bound to
   their conversation the journal gets the last one, at the binding. A
   reporter writes none of the host's own keys: `session`, `catchUp`,
