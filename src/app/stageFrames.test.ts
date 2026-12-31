@@ -10,6 +10,7 @@ import { log } from "../ipc/log";
 import { askOf } from "../presentation/stage/frameKey";
 import { createArrangementFeed } from "./arrangementFeed";
 import { createDeckStore } from "./deckStore";
+import { createDeckWrites } from "./deckWrites";
 import { createStageFrames, type Prepared } from "./stageFrames";
 import { frameDoor, shownFrame } from "./stageFrames.test-support";
 
@@ -119,6 +120,7 @@ function rig(initial: DeckState, door: typeof arrangementFrame, chrome: Chrome |
   return {
     store,
     frames,
+    feed,
     /** The kinds of the messages fed so far, in order. */
     fedKinds: () => fed.mock.calls.map(([message]) => message.kind),
     hear(seen: number, status: Pick<Snapshot, "storage" | "version"> = {}) {
@@ -285,6 +287,49 @@ describe("the first fill", () => {
 });
 
 describe("prepare", () => {
+  it.each(["same key and revision", "new key", "new revision"])("retries a deck write with %s while the first answer is still out", async (retry) => {
+    const first = frameDoor();
+    const second = frameDoor();
+    const initial = frameDoor();
+    let door = initial;
+    const deck = await filled(ONE, (asks) => door.door(asks));
+    const writes = createDeckWrites(deck.store, deck.frames, deck.feed);
+    disposals.push(writes.dispose);
+    vi.useFakeTimers();
+
+    first.hold();
+    door = first;
+    const attempt = writes.write((draft) => draft.toggleMinimize("ws-1", "pane-2"));
+    await vi.advanceTimersByTimeAsync(5_100);
+    expect(await attempt).toEqual({ kind: "failed", fault: { kind: "unreachable" } });
+    expect(deck.store.getSnapshot().viewByWs["ws-1"]?.minimized).toBeUndefined();
+
+    second.hold();
+    const renew = retry === "new revision" ? { team: "team-1", rev: 2 } : undefined;
+    second.rev = renew?.rev ?? first.rev;
+    door = second;
+    const pane = retry === "new key" ? "pane-1" : "pane-2";
+    const next = after(ONE, { type: "toggleMinimize", wsId: "ws-1", paneId: pane });
+    const retried = settled(writes.write((draft) => draft.toggleMinimize("ws-1", pane), renew));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(second.calls).toEqual([[askIn(next, "ws-1")]]);
+
+    first.release();
+    await vi.advanceTimersByTimeAsync(0);
+    if (retry === "same key and revision") {
+      expect(retried()).toMatchObject({ kind: "written", changed: true });
+      await vi.advanceTimersByTimeAsync(5_100);
+    } else {
+      expect(retried()).toBeUndefined();
+      expect(deck.frameIn(after(ONE, MINIMIZE_2), "ws-1")).toBeNull();
+      second.release();
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    expect(retried()).toMatchObject({ kind: "written", changed: true });
+    expect(deck.store.getSnapshot().viewByWs["ws-1"]?.minimized).toEqual([pane]);
+    expect(second.calls).toHaveLength(1);
+  });
+
   it("is ready in a microtask, without the door, when every frame of the next deck is in", async () => {
     const door = frameDoor();
     const deck = await filled(DECK, door.door);

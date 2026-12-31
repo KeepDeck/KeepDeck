@@ -96,7 +96,7 @@ interface Held {
 type Call = Promise<FrameFault | null>;
 
 /** A key can take any answer since it was requested, until it is pruned
- * or a later call supplies a frame. Only the current call holds writers. */
+ * or a later call supplies a frame. The current call bounds the wait. */
 interface FrameRequest {
   acceptFrom: number;
   waiting?: Call;
@@ -180,11 +180,10 @@ export function createStageFrames({ deck, door, feed }: StageFramesDeps): StageF
     return call;
   };
 
-  /** Every frame of `asks` in: those a call asks now are waited for on it,
-   *  the rest asked in one call. Null once all are in, or the fault of a
-   *  call waited for. A key that left while its call was out, or whose
-   *  answer came below its team's floor, is asked again, should it still be
-   *  lacking. */
+  /** Every frame of `asks` in: ask missing keys in one call and use any
+   *  frame that lands. Null once all are in, or the fault of a call waited
+   *  for if frames are still missing. A key that left while its call was out,
+   *  or whose answer came below its team's floor, is asked again if needed. */
   const bring = async (asks: readonly StageAsk[]): Promise<FrameFault | null> => {
     for (;;) {
       const lack = lacking(asks);
@@ -196,7 +195,21 @@ export function createStageFrames({ deck, door, feed }: StageFramesDeps): StageF
       }
       const fresh = lack.filter(({ key }) => !requests.get(key)?.waiting);
       if (fresh.length > 0) calls.add(ask(fresh));
-      for (const fault of await Promise.all(calls)) if (fault !== null) return fault;
+
+      let onFrames!: () => void;
+      const ready = new Promise<null>((resolve) => {
+        onFrames = () => {
+          if (lacking(asks).length === 0) resolve(null);
+        };
+        listeners.add(onFrames);
+      });
+      try {
+        const replies = Promise.all(calls).then((faults) => faults.find((fault) => fault !== null) ?? null);
+        const fault = await Promise.race([ready, replies]);
+        if (fault !== null && lacking(asks).length > 0) return fault;
+      } finally {
+        listeners.delete(onFrames);
+      }
     }
   };
 
