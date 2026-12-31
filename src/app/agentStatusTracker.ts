@@ -100,7 +100,8 @@ interface TerminalReportScope {
 export interface AgentStatusTracker {
   /** Preview without publishing, then finish once the hook reply is known.
    * A cleared/replaced pane or a newer turn invalidates the pending result. */
-  prepare(paneId: string, payload: unknown, at?: number, conversation?: string | null, terminal?: TerminalReportScope): {
+  prepare(paneId: string, payload: unknown, at?: number, conversation?: string | null, terminal?: TerminalReportScope,
+    trace?: (outcome: string) => void): {
     activity: PaneActivity | null;
     /** The report says the context was rebuilt just now. Never so for a
      * replay of a store's older records. */
@@ -254,7 +255,7 @@ export function createAgentStatusTracker(): AgentStatusTracker {
   function apply(
     paneId: string, edges: readonly AgentStatusEvent[], cause: string,
     report?: { prompt: boolean; terminal?: TerminalReportScope; replace?: ProgramEffect; received?: Received },
-  ): void {
+  ): PaneActivity | undefined {
     const previous = statuses.get(paneId) ?? null;
     const modeBefore = modes.get(paneId) ?? null;
     const replace = report?.replace;
@@ -284,11 +285,11 @@ export function createAgentStatusTracker(): AgentStatusTracker {
     if (report?.prompt && next?.activity.state === "waiting" && next.activity !== previous?.activity) {
       programWaits.add(next.activity);
     }
-    if (next === previous && mode === modeBefore) return;
+    if (next === previous && mode === modeBefore) return next?.activity;
     // Only the private watermark moves on a repeat. Keep it so an
     // older report cannot roll the mode back, without copying the fleet.
     if (mode && mode !== modeBefore) modes.set(paneId, mode);
-    if (next === previous && mode?.mode === modeBefore?.mode) return;
+    if (next === previous && mode?.mode === modeBefore?.mode) return next?.activity;
     if (mode && mode.mode !== modeBefore?.mode) {
       log.info(
         "web:status",
@@ -303,6 +304,7 @@ export function createAgentStatusTracker(): AgentStatusTracker {
       panes = changed;
     }
     commit(panes);
+    return next?.activity;
   }
 
   /**
@@ -372,13 +374,17 @@ export function createAgentStatusTracker(): AgentStatusTracker {
 
   function prepare(
     paneId: string, payload: unknown, at = receivedNow(), conversation?: string | null, terminal?: TerminalReportScope,
+    trace?: (outcome: string) => void,
   ) {
     const previous = statuses.get(paneId) ?? null;
-    const ignored = { activity: previous?.activity ?? null, compacted: false, finish() {} };
-    if (!isJsonRecord(payload) || typeof payload.agent !== "string") return ignored;
+    const ignored = (outcome: string) => ({
+      activity: previous?.activity ?? null, compacted: false,
+      finish() { trace?.(`${outcome} activity=${statuses.get(paneId)?.activity.state ?? "none"}`); },
+    });
+    if (!isJsonRecord(payload) || typeof payload.agent !== "string") return ignored("unreadable");
     const agent = payload.agent;
     const normalize = normalizers.get(agent);
-    if (!normalize) return ignored;
+    if (!normalize) return ignored("no-normalizer");
     // One root-file drain is ordered and atomic; only the plugin reads its
     // records. In particular, no subscriber sees the abort between turns.
     const payloads = payload.kind === "store.batch"
@@ -423,7 +429,9 @@ export function createAgentStatusTracker(): AgentStatusTracker {
     const edges = initial.events;
     const approval = payload.kind === "service.status" && conversation && payload.session === conversation
       ? payload.attention === "permission" && payload.active === true : undefined;
-    if (approval === undefined && !initial.retract && edges.length === 0 && initial.state === stateNow()) return ignored;
+    if (approval === undefined && !initial.retract && edges.length === 0 && initial.state === stateNow()) {
+      return ignored(installed ? "receipt-only" : "no-edge");
+    }
     // Announced NOW, not at finish: the hook reporting a compaction may be a
     // mail ask, answered between the two, and what a rebuild re-states has
     // to be queued before that answer is taken.
@@ -439,6 +447,16 @@ export function createAgentStatusTracker(): AgentStatusTracker {
     const epoch = epochs.get(paneId);
     if (!lifetimes.has(paneId)) lifetimes.set(paneId, {});
     const lifetime = lifetimes.get(paneId);
+    function fold(
+      events: readonly AgentStatusEvent[], noEdge: string, report?: Parameters<typeof apply>[3], disposition = "",
+    ) {
+      const before = statuses.get(paneId)?.activity;
+      const after = events.length || report ? apply(paneId, events, label(), report) : before;
+      if (!trace) return;
+      const outcome = before !== after ? "changed" : events.length ? "unchanged" : noEdge;
+      const edges = events.length ? ` edges=${events.map((edge) => edge.kind).join(",")}` : "";
+      trace(`${disposition}${outcome} activity=${after?.state ?? "none"}${edges}`);
+    }
     let finished = false;
     return {
       activity: preview?.activity ?? null,
@@ -446,7 +464,10 @@ export function createAgentStatusTracker(): AgentStatusTracker {
       finish(reply?: string) {
         if (finished) return;
         finished = true;
-        if (lifetimes.get(paneId) !== lifetime || normalizers.get(agent) !== normalize) return;
+        if (lifetimes.get(paneId) !== lifetime || normalizers.get(agent) !== normalize) {
+          trace?.("discarded owner-changed");
+          return;
+        }
         if ((generations.get(paneId) ?? 0) !== generation) {
           // The agent changed conversations while this report was held for
           // its answer — claude's SessionStart asks for mail, and the binding
@@ -454,7 +475,7 @@ export function createAgentStatusTracker(): AgentStatusTracker {
           // turn is the old conversation's; that the agent is at its prompt
           // is true of the new one too.
           const kept = normalizeAll(receipts.get(paneId), reply).events.filter(survivesSessionChange);
-          if (kept.length > 0) apply(paneId, kept, label());
+          fold(kept, "discarded", undefined, "conversation-changed ");
           return;
         }
         if (epochs.get(paneId) !== epoch) {
@@ -463,13 +484,14 @@ export function createAgentStatusTracker(): AgentStatusTracker {
           // word, and the mode's fold refuses one older than the word in
           // hand — the first mode a held prompt reported is not lost.
           const modes = normalizeAll(receipts.get(paneId), reply).events.filter((edge) => edge.kind === "permission-mode");
-          if (modes.length > 0) apply(paneId, modes, label());
+          fold(modes, "discarded", undefined, "newer-turn ");
           return;
         }
         // Rebase decoding on the latest committed checkpoint: metadata can
         // arrive while a hook reply is in flight. Preview never consumed it.
         const currentReceipt = receipts.get(paneId);
         const settled = normalizeAll(installed && installed === currentReceipt ? priorReceipt : currentReceipt, reply);
+        const checkpointChanged = settled.state !== stateNow();
         if (settled.state === undefined) decoderStates.delete(paneId);
         else decoderStates.set(paneId, { normalize, state: settled.state });
         // A delayed start must not overwrite a newer wait or ending. Once
@@ -480,7 +502,8 @@ export function createAgentStatusTracker(): AgentStatusTracker {
             ? { kind: "turn-observed", at: edge.at } : edge);
         if (approval !== undefined) setApproval(paneId, approval);
         const prompt = payload.kind === "program.status" && isJsonRecord(payload.record) && payload.record.state === "blocked";
-        apply(paneId, guarded, label(), { prompt, terminal, replace: settled.retract ? origin : undefined,
+        fold(guarded, checkpointChanged ? "checkpoint-only" : installed ? "receipt-only" : "no-edge",
+          { prompt, terminal, replace: settled.retract ? origin : undefined,
           received: settled.receipt && { normalize, receipt: settled.receipt },
         });
         if (serviceApprovals !== snapshot.serviceApprovals) commit(statuses);

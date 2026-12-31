@@ -35,6 +35,7 @@ import type { TerminalFact } from "../src/ipc/generated/terminal/TerminalFact";
 import { createMailManager } from "../src/app/mail/mailManager";
 import { createHookReplies, type HookReplyDeps } from "../src/app/mail/hookReply";
 import { present } from "@keepdeck/plugin-api/testing";
+import { log } from "../src/ipc/log";
 
 const ipc = vi.hoisted(() => ({ handler: undefined as ((report: BridgeReport) => void) | undefined }));
 vi.mock("../src/ipc/status", () => ({ onAgentStatus: async (fn: typeof ipc.handler) => {
@@ -158,6 +159,34 @@ describe("terminal reports → agent plugin", () => {
 describe("Claude Code terminal lifecycle", () => {
   const claude = { agent: "claude", status: CLAUDE, version: "2.1.347" };
   const root = { app: "claude-code" };
+
+  it("explains distinct launch reports and repeats without logging reporter fields", async () => {
+    const journal = vi.spyOn(log, "info").mockImplementation(() => {});
+    const h = await setup(claude, false);
+    h.program("idle", 103, { app: "private-app-marker" });
+    h.program("blocked", 104, { ...root, id: "private-task-marker", reason: "auth" });
+    h.program("working", 105, root);
+    h.program("blocked", 110, { ...root, reason: "permission" });
+    h.emit("SessionStart", 120, false, { source: "startup", session_id: null });
+    h.emit("SessionStart", 130, false, {
+      source: "startup", session_id: "private-session-marker", transcript_path: "/private/path-marker",
+    });
+    expect(h.activity()?.state).toBe("waiting");
+    h.program("working", 140, root);
+    h.program("blocked", 150, { ...root, reason: "permission" });
+    for (let progress = 1; progress <= 3; progress++) {
+      h.program("blocked", 150 + progress, { ...root, reason: "permission", progress });
+    }
+    const lines = journal.mock.calls.map(([, message]) => message);
+    const blocks = lines.filter((line) => line.includes("root blocked category=permission"));
+    expect(blocks.filter((line) => line.includes(" changed activity=waiting"))).toHaveLength(2);
+    expect(blocks.filter((line) => line.includes(" unchanged activity=waiting"))).toHaveLength(1);
+    const starts = lines.filter((line) => line.includes("SessionStart unchanged activity=waiting"));
+    expect(starts).toHaveLength(2);
+    expect(starts[0]).toContain("actor=unknown");
+    expect(starts[1]).toContain("actor=main");
+    expect(lines.join("\n")).not.toMatch(/private[-/]/);
+  });
 
   it.each(["blocked", "clear", "idle"])("returns to the prompt after trust when the root last said %s", async (last) => {
     const h = await setup(claude, false);

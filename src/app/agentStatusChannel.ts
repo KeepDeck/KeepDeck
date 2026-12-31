@@ -182,6 +182,20 @@ export function createAgentStatusChannel(
 
   const paneOf = (paneId: string) => paneAddress(deck.getSnapshot().workspaces, paneId)?.pane;
 
+  function traceStatus(id: string | null, session: SessionId | undefined, message: string) {
+    log.info("web:status", `${id ?? "unmapped pane"}: pty=${session ?? "unknown"} ${message}`);
+  }
+
+  function sessionStartActor(agentType: string | undefined, payload: unknown) {
+    if (agentType === undefined || !isJsonRecord(payload) || !isJsonRecord(payload.event)) return;
+    try {
+      const report = declaring.get(agentType)?.attribute(payload);
+      if (report?.event === "SessionStart") return report.actor;
+    } catch {
+      // An unreadable event has no diagnostic label.
+    }
+  }
+
   // A service may announce the new conversation before the agent's
   // binding hook runs. Hold only the latest observation per pane until
   // both the terminal and the conversation are known. It never asks for mail.
@@ -207,12 +221,23 @@ export function createAgentStatusChannel(
     label: "status report",
     subscribe: onAgentStatus,
     processOf: (paneId) => sessions.state(paneId).kind,
+    onIgnored: ({ paneId, terminalId, payload }, reason) => {
+      const actor = sessionStartActor(paneOf(paneId)?.agentType, payload);
+      if (!actor) return false;
+      traceStatus(paneId, terminalId, `SessionStart discarded ${reason} actor=${actor}`);
+      return true;
+    },
     apply: (paneId, payload, { stillUp, terminalId }) => {
       // Handover reads a fresh preview, but observers see only the resolved
       // state: a delivered continuation is not a completed turn.
       const process = sessions.state(paneId);
-      const bound = paneOf(paneId)?.session?.id;
+      const pane = paneOf(paneId);
+      const bound = pane?.session?.id;
       const store = storeSession(payload);
+      const actor = sessionStartActor(pane?.agentType, payload);
+      const trace = actor ? (outcome: string) =>
+        traceStatus(paneId, terminalId, `SessionStart ${outcome} actor=${actor}`) : undefined;
+      trace?.(`received binding=${bound ? "present" : "absent"}`);
       if (isJsonRecord(payload) && payload.kind === "service.status") {
         if (terminalId === undefined || !store || !(
           payload.active === true || payload.active === false || payload.active === null
@@ -223,14 +248,15 @@ export function createAgentStatusChannel(
       }
       if ((store && bound && store !== bound) ||
           (process.kind === "live" && terminalId !== undefined && terminalId !== process.session)) {
-        log.info("web:status", `${paneId}: report from a retired terminal or conversation`);
+        if (trace) trace("discarded retired-terminal-or-conversation");
+        else log.info("web:status", `${paneId}: report from a retired terminal or conversation`);
         return;
       }
       const live = process.kind === "live" && terminalId !== undefined && terminalId === process.session;
       const hook = isJsonRecord(payload) && payload.event !== undefined;
       const conversation = live && bound && (hook || store === bound) ? bound : null;
       const pending = tracker.prepare(paneId, payload, undefined, conversation,
-        live && hook ? terminalScope(paneId, terminalId) : undefined);
+        live && hook ? terminalScope(paneId, terminalId) : undefined, trace);
       if (pending.compacted && terminalId !== undefined && store) storeCompacted?.(paneId, terminalId, store);
       const answered = expectAsk(paneId, payload);
       const finish = (reply?: string) => {
@@ -238,11 +264,18 @@ export function createAgentStatusChannel(
           // The lane's own rule, asked again: the process can end inside an
           // awaited reply, and a late fold would put activity back on a pane
           // its exit already cleared.
-          if (disposed || !stillUp()) return;
+          if (disposed) return;
+          if (!stillUp()) { trace?.("discarded no-longer-admitted"); return; }
           const current = sessions.state(paneId);
-          if (terminalId !== undefined && current.kind === "live" && current.session !== terminalId) return;
-          if (live && current.kind !== "live") return;
-          if (conversation && paneOf(paneId)?.session?.id !== conversation) return;
+          if (terminalId !== undefined && current.kind === "live" && current.session !== terminalId) {
+            trace?.("discarded terminal-changed");
+            return;
+          }
+          if (live && current.kind !== "live") { trace?.("discarded process-down"); return; }
+          if (conversation && paneOf(paneId)?.session?.id !== conversation) {
+            trace?.("discarded conversation-changed");
+            return;
+          }
           pending.finish(reply);
         } finally {
           answered();
@@ -273,14 +306,36 @@ export function createAgentStatusChannel(
       },
     };
   }
-  function deliver(id: string, agentType: string, session: SessionId, record: ProgramStatus): void {
+  // Progress can repeat a root blocked record indefinitely. Keep the last
+  // outcome per terminal, including roots still awaiting a pane.
+  const recentProgramLogs = new Map<SessionId, string>();
+  function traceProgram(id: string | null, session: SessionId, record: ProgramStatus, source: "incoming" | "replay") {
+    const { state, reason } = record;
+    if (record.id !== null || (state !== "blocked" && state !== "clear" && state !== "idle")) return undefined;
+    const category = reason === "permission" || reason === "question" || reason === "auth" ? reason : "none";
+    return (outcome: string) => {
+      const message = `OSC 7501 root ${state}${state === "blocked" ? ` category=${category}` : ""} ${source} ${outcome}`;
+      const key = `${id ?? "unmapped"} ${message}`;
+      if (recentProgramLogs.get(session) === key) return;
+      recentProgramLogs.delete(session);
+      recentProgramLogs.set(session, key);
+      if (recentProgramLogs.size > 128) {
+        const oldest = recentProgramLogs.keys().next();
+        if (!oldest.done) recentProgramLogs.delete(oldest.value);
+      }
+      traceStatus(id, session, message);
+    };
+  }
+  function deliver(id: string, agentType: string, session: SessionId, record: ProgramStatus, source: "incoming" | "replay"): void {
+    const trace = traceProgram(id, session, record, source);
     const program = declaring.get(agentType)?.program;
-    if (!program) return;
+    if (!program) { trace?.("discarded no-decoder"); return; }
     if (record.app === program.app || (record.app === null && record.state === "clear")) {
       const active = tracker.getSnapshot().panes.get(id)?.state;
       if (record.state === "error" && active !== "working" && active !== "waiting") return;
-      tracker.prepare(id, new ProgramReport(agentType, record), undefined, undefined, terminalScope(id, session, record)).finish();
-    }
+      if (!trace && record.id === null) recentProgramLogs.delete(session);
+      tracker.prepare(id, new ProgramReport(agentType, record), undefined, undefined, terminalScope(id, session, record), trace).finish();
+    } else trace?.("discarded app-mismatch");
   }
 
   /** Whether the agent's own terminal record says it is still blocked. */
@@ -323,7 +378,7 @@ export function createAgentStatusChannel(
     const root = session == null ? undefined : roots.get(session);
     if (session != null && root && (!root.delivered || rebound)) {
       root.delivered = true;
-      deliver(id, agentType, session, root.record);
+      deliver(id, agentType, session, root.record, "replay");
     }
   }
 
@@ -343,7 +398,10 @@ export function createAgentStatusChannel(
   // this protocol without a bridge.
   const unsubscribePrograms = terminals?.subscribe((fact) => {
     if (disposed) return;
-    if (fact.kind === "freed" || fact.kind === "fell") roots.delete(fact.session);
+    if (fact.kind === "freed" || fact.kind === "fell") {
+      roots.delete(fact.session);
+      recentProgramLogs.delete(fact.session);
+    }
     if (fact.kind !== "programStatus") return;
     const { app, state, id: recordId, reason, progress } = fact;
     const record = { app, state, id: recordId, reason, progress };
@@ -353,13 +411,16 @@ export function createAgentStatusChannel(
       else roots.delete(fact.session);
     }
     const id = sessions.paneOf(fact.session);
-    if (id === null) return;
+    const traceUnrouted = () => traceProgram(id, fact.session, record, "incoming")?.(
+      state === "blocked" ? "cached awaiting-live-pane" : "discarded no-live-pane",
+    );
+    if (id === null) { traceUnrouted(); return; }
     const process = sessions.state(id);
-    if (process.kind !== "live" || process.session !== fact.session) return;
+    if (process.kind !== "live" || process.session !== fact.session) { traceUnrouted(); return; }
     const pane = paneOf(id);
-    if (!pane) return;
+    if (!pane) { traceUnrouted(); return; }
     root.delivered = true;
-    deliver(id, pane.agentType, fact.session, record);
+    deliver(id, pane.agentType, fact.session, record, "incoming");
   });
 
   // Some agents report an approval prompt and stay silent until the command
