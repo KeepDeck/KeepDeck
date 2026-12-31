@@ -4,6 +4,7 @@
 
 use super::snapshot::{snapshot, Due, Operations, PanePhase, Snapshot, TeamGates, TeamPhase, WorkspacePhase};
 use super::*;
+use crate::domain::doors::CreateError;
 use crate::domain::command::{Cmd, Outcome, Revision, Why};
 use crate::domain::journal::{Discard, Entry, Step, Target, Work};
 use crate::domain::model::{self, Answer, Consent, Continuation, Draft, Folder, Intent, Landing, Place, Refusal, RestartMode, SessionKey, Site};
@@ -342,7 +343,6 @@ impl Sim {
             let event = match effect {
                 Effect::Probe { op, path, .. } => Event::Probed { op, path, taken: false },
                 Effect::CreateWorktree { op, .. } => Event::Created { op, result: Ok(()) },
-                Effect::FindWorktree { op, .. } => Event::Found { op, found: Ok(true) },
                 Effect::ReadBranches { op, path, .. } => self.observed_branches(op, path),
                 Effect::Clean { op, step: done, how, .. } => {
                     let result = step(&how);
@@ -551,7 +551,7 @@ fn invalid_receipts_cannot_spin_or_authorize_cleanup() {
 #[test]
 fn refused_removal_blocks_replayed_forgetting_until_the_deck_is_saved() {
     let mut sim = Sim::booted();
-    sim.close(disband("1", consent_for_team_1()));
+    sim.close(disband("1", Consent::default()));
     sim.drive_leaving(&changes_rows);
     sim.reply(changes_rows, Outcome::Rejected { why: why("failed") });
     sim.flush_journals();
@@ -1195,10 +1195,17 @@ fn a_creation_taken_over_while_it_chooses_its_place_is_refused_and_ends() {
 #[test]
 fn a_failed_creation_offers_no_folder_to_delete() {
     let mut facts = deck();
-    facts.workspaces[0].teams.push(TeamFacts { id: team("p"), at: TeamAtFacts::Provisioning { path: Dir::new("/wt/kd-app-5"), branch: Some("kd/app/5".into()) } });
+    facts.workspaces[0].teams.push(TeamFacts { id: team("p"), at: TeamAtFacts::Provisioning { repo: Some(Dir::new("/repo")), base: None, path: Dir::new("/wt/kd-app-5"), branch: Some("kd/app/5".into()) } });
     let mut sim = Sim::booted_with(facts, Vec::new());
     sim.drive();
     assert_eq!(snapshot(&sim.state).teams[&team("p")], TeamPhase::Failed);
+    sim.intent(Intent::Retry { workspace: ws(), team: team("p") });
+    applied_unsaved(&mut sim);
+    let TeamAt::Creating { op, .. } = sim.state.world.teams[&team("p")].at else { panic!("retry") };
+    sim.send(Event::Created { op, result: Err(CreateError::Refused("already a checkout".into())) });
+    sim.drive();
+    assert_eq!(snapshot(&sim.state).teams[&team("p")], TeamPhase::Failed);
+    assert!(sim.disk.is_empty());
     assert!(shown(&sim, &disband("p", Consent::default())).folders.is_empty(), "not offered");
     let forged = Consent { folders: vec![Folder { repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-5"), branch: Some("kd/app/5".into()), stays: false }], ..Consent::default() };
     sim.close(disband("p", forged));
@@ -1243,14 +1250,11 @@ fn a_handed_over_checkout_is_on_the_closes_entry_before_the_creations_entry_goes
     assert!(removes_creation(&sim), "then it goes");
 }
 
-/// A crash between git's Ok for a taken-over creation and its close's entry
-/// holding the checkout: both entries survive. The restored creation joins
-/// its close: git is asked whether the checkout stands, nothing is made,
-/// and it is handed over only on git's word. Its entry goes once the
-/// close's holds the folder.
+/// Neither consent to a ticket nor the branch at its path identifies the
+/// checkout after a crash. Keep both entries through another boot.
 #[test]
-fn a_creation_taken_over_before_a_crash_hands_its_checkout_over_after_it_only_on_gits_word() {
-    let ticket = Ticket { repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-5"), branch: "kd/app/5".into(), base: None };
+fn a_restored_close_cannot_claim_a_creation_by_path() {
+    let ticket = Ticket { issue: None, repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-5"), branch: "kd/app/5".into(), base: None };
     let entry = |op: u64, work: Work| Entry { op: OpId(op), workspace: ws(), work, joined: vec![], commands: vec![], done: vec![] };
     let entries = || {
         vec![
@@ -1268,48 +1272,15 @@ fn a_creation_taken_over_before_a_crash_hands_its_checkout_over_after_it_only_on
             ),
         ]
     };
-    let deleted = |sim: &Sim| sim.cleaned.iter().any(|how| matches!(how, Clean::Checkout { path, .. } if *path == ticket.path));
-    let removes_creation = |sim: &Sim| sim.owed().iter().any(|effect| matches!(effect, Effect::RemoveJournal { op: OpId(5), .. }));
-
-    // Git says the checkout stands: handed over, then deleted.
-    let mut sim = Sim::booted_with(deck(), entries());
-    let owed = sim.owed();
-    assert!(owed.contains(&Effect::FindWorktree { op: OpId(5), ticket: ticket.clone() }), "{owed:?}");
-    assert!(!owed.iter().any(|effect| matches!(effect, Effect::CreateWorktree { .. })), "nothing is made");
-    sim.send(Event::Found { op: OpId(5), found: Ok(true) });
-    let holds = |sim: &Sim| matches!(&sim.disk[&OpId(7)].work, Work::Close { consent, .. } if consent.folders.iter().any(|folder| folder.path == ticket.path));
-    for _ in 0..3 {
-        if holds(&sim) {
-            break;
-        }
-        assert!(!removes_creation(&sim), "its entry stays while the close's lacks the folder");
-        sim.write_journals();
+    let mut disk = entries();
+    for _ in 0..2 {
+        let mut sim = Sim::booted_with(deck(), disk);
+        sim.drive();
+        assert!(sim.state.ops[&OpId(5)].owed && sim.state.ops[&OpId(7)].owed);
+        assert!(!sim.cleaned.iter().any(|how| matches!(how, Clean::Checkout { .. } | Clean::Branch { .. })));
+        disk = sim.disk.into_values().collect();
+        assert_eq!(disk, entries());
     }
-    assert!(holds(&sim), "the close's entry holds the checkout");
-    assert!(removes_creation(&sim), "then the creation's goes");
-    sim.drive();
-    assert!(deleted(&sim), "the close deletes it: {:?}", sim.cleaned);
-
-    // Git says no such checkout stands: nothing is handed over, nothing
-    // deleted.
-    let mut sim = Sim::booted_with(deck(), entries());
-    sim.send(Event::Found { op: OpId(5), found: Ok(false) });
-    sim.drive();
-    assert!(!deleted(&sim), "{:?}", sim.cleaned);
-    assert!(sim.disk.is_empty(), "both done: {:?}", sim.disk.keys());
-
-    // Git could not read the repository: nothing is known. Both stay owed,
-    // their entries kept, and the next launch asks again.
-    let mut sim = Sim::booted_with(deck(), entries());
-    sim.send(Event::Found { op: OpId(5), found: Err("the repository's volume is not mounted".into()) });
-    assert!(sim.warnings().contains(&Warning::CheckoutUnknown { op: OpId(5), reason: "the repository's volume is not mounted".into() }), "{:?}", sim.warnings());
-    sim.drive();
-    assert!(!deleted(&sim), "{:?}", sim.cleaned);
-    assert!(sim.state.ops[&OpId(5)].owed && sim.state.ops[&OpId(7)].owed, "both owed");
-    assert!(!sim.owed().iter().any(|effect| matches!(effect, Effect::RemoveJournal { .. })), "no entry goes");
-    assert_eq!(sim.disk.keys().copied().collect::<Vec<_>>(), [OpId(5), OpId(7)]);
-    let next = Sim::booted_with(deck(), sim.disk.values().cloned().collect());
-    assert!(next.owed().contains(&Effect::FindWorktree { op: OpId(5), ticket: ticket.clone() }), "asked again");
 }
 
 /// Git refuses the taken-over creation — the path is another branch's
@@ -1336,7 +1307,7 @@ fn a_taken_over_creation_git_refused_hands_its_close_nothing_to_delete() {
         sim.apply(|_| true);
         sim.save();
     }
-    sim.send(Event::Created { op: create_op, result: Err("already checked out as another branch".into()) });
+    sim.send(Event::Created { op: create_op, result: Err(CreateError::Refused("already checked out as another branch".into())) });
     sim.drive();
     assert!(sim.state.ops.is_empty());
     assert!(
@@ -1477,7 +1448,7 @@ fn a_team_waiting_for_its_retry_takes_members() {
     sim.intent(Intent::CreateTeam { workspace: ws(), team: team("n"), site: Site::New { place: None, base: None }, draft: draft(), members: vec![] });
     applied_unsaved(&mut sim);
     let TeamAt::Creating { op, .. } = sim.state.world.teams[&team("n")].at else { panic!("its checkout is being made") };
-    sim.send(Event::Created { op, result: Err("refused".into()) });
+    sim.send(Event::Created { op, result: Err(CreateError::Refused("refused".into())) });
     assert_eq!(snapshot(&sim.state).teams[&team("n")], TeamPhase::Failed);
     assert_eq!(snapshot(&sim.state).gates[&team("n")].add_member, None);
     let ask = sim.intent(seat("n"));
@@ -1581,7 +1552,6 @@ fn settle_with_a_hung_hook(sim: &mut Sim) {
             let event = match effect {
                 Effect::Probe { op, path, .. } => Event::Probed { op, path, taken: false },
                 Effect::CreateWorktree { op, .. } => Event::Created { op, result: Ok(()) },
-                Effect::FindWorktree { op, .. } => Event::Found { op, found: Ok(true) },
                 Effect::ReadBranches { op, path, .. } => Event::BranchesRead { op, path, result: Ok(Vec::new()) },
                 Effect::Clean { op, step, how } => {
                     if !sim.cleaned.contains(&how) {
@@ -1606,6 +1576,51 @@ fn settle_with_a_hung_hook(sim: &mut Sim) {
         }
     }
     panic!("the machine never went quiet");
+}
+
+/// A collision on the native create door is also a refusal for a fork.
+/// Roll back only its deck rows. The pre-existing checkout stays intact.
+#[test]
+fn a_fork_refused_by_git_never_undoes_the_existing_checkout() {
+    let mut sim = Sim::booted();
+    sim.intent(Intent::Continue {
+        workspace: ws(),
+        landing: Landing::NewTeam { team: team("f"), site: Site::New { place: None, base: None }, draft: draft() },
+        source: SessionKey { agent: "claude".into(), session: "s1".into() },
+        how: Continuation::Fork,
+        member: draft(),
+    });
+    applied_unsaved(&mut sim);
+    let TeamAt::Creating { op, ticket } = sim.state.world.teams[&team("f")].at.clone() else { panic!("creating") };
+    let other = sim.appear(LaunchOwner::Plugin { plugin: "run".into(), workspace: ws() }, None, Some(ticket.path.as_str()));
+    sim.send(Event::Created { op, result: Err(CreateError::Refused("already a checkout".into())) });
+    assert!(!sim.owed().contains(&Effect::Stop { session: other }));
+    sim.drive();
+    assert!(!sim.cleaned.iter().any(|how| matches!(how, Clean::Checkout { .. } | Clean::Branch { .. })));
+    assert!(sim.disk.is_empty() && !sim.state.world.teams.contains_key(&team("f")));
+}
+
+/// A lost add result is neither a failed attempt to undo nor permission
+/// for a waiting Close to claim the checkout. The ticket survives both.
+#[test]
+fn an_uncertain_add_stays_owed_after_close_and_restart() {
+    let mut sim = Sim::booted();
+    sim.intent(Intent::CreateTeam { workspace: ws(), team: team("n"), site: Site::New { place: None, base: None }, draft: draft(), members: vec![] });
+    applied_unsaved(&mut sim);
+    let TeamAt::Creating { op, ticket } = sim.state.world.teams[&team("n")].at.clone() else { panic!("creating") };
+    sim.close(disband("n", Consent { tickets: vec![op], ..Consent::default() }));
+    let issue = crate::domain::journal::CreationIssue::Metadata;
+    sim.send(Event::Created { op, result: Err(CreateError::Uncertain { issue, reason: "metadata".into() }) });
+    sim.drive();
+    assert!(sim.state.ops[&op].owed);
+    assert!(!sim.cleaned.iter().any(|how| matches!(how, Clean::Checkout { .. } | Clean::Branch { .. })));
+    let expected = Ticket { issue: Some(issue), ..ticket };
+    assert!(matches!(&sim.disk[&op].work, Work::Create { ticket: kept, .. } if kept == &expected));
+    let mut next = Sim::booted_with(deck(), sim.disk.into_values().collect());
+    next.drive();
+    assert!(next.state.ops[&op].owed);
+    assert!(matches!(&next.disk[&op].work, Work::Create { ticket: kept, .. } if kept == &expected));
+    assert!(!next.cleaned.iter().any(|how| matches!(how, Clean::Checkout { .. } | Clean::Branch { .. })));
 }
 
 /// A fork onto a team made for it in a new worktree, its hook hung past its
@@ -1789,7 +1804,7 @@ impl Away {
             facts.workspaces[0].panes.retain(|row| row.team != team("r"));
         }
         // Saved as still being made, with no entry: it boots failed.
-        facts.workspaces[0].teams.push(TeamFacts { id: team("p"), at: TeamAtFacts::Provisioning { path: Dir::new("/wt/kd-app-5"), branch: Some("kd/app/5".into()) } });
+        facts.workspaces[0].teams.push(TeamFacts { id: team("p"), at: TeamAtFacts::Provisioning { repo: Some(Dir::new("/repo")), base: None, path: Dir::new("/wt/kd-app-5"), branch: Some("kd/app/5".into()) } });
         facts.workspaces[0].panes[1].suspended = true;
         let mut sim = Sim::booted_with(facts, Vec::new());
         sim.drive();
@@ -2318,7 +2333,7 @@ fn a_launch_is_refused_exactly_when_the_snapshot_shows_its_pane_its_team_or_its_
             sim.intent(Intent::CreateTeam { workspace: ws(), team: team("n"), site: Site::New { place: None, base: None }, draft: draft(), members: vec![draft()] });
             applied_unsaved(sim);
             let TeamAt::Creating { op, .. } = sim.state.world.teams[&team("n")].at else { panic!("its checkout is being made") };
-            sim.send(Event::Created { op, result: Err("refused".into()) });
+            sim.send(Event::Created { op, result: Err(CreateError::Refused("refused".into())) });
             sim.state.world.members(&team("n"))[0]
         })),
         ("the member of a team made at the root, its save not done", (W::Live, T::Live, P::Live), Box::new(move |sim| {
@@ -2354,7 +2369,7 @@ fn a_launch_is_refused_exactly_when_the_snapshot_shows_its_pane_its_team_or_its_
             sim.intent(worktree());
             applied_unsaved(sim);
             let TeamAt::Creating { op, .. } = sim.state.world.teams[&team("n")].at else { panic!("its checkout is being made") };
-            sim.send(Event::Created { op, result: Err("refused".into()) });
+            sim.send(Event::Created { op, result: Err(CreateError::Refused("refused".into())) });
             sim.drive_leaving(&|_| false);
             sim.intent(Intent::Retry { workspace: ws(), team: team("n") });
             applied_unsaved(sim);
@@ -2550,12 +2565,10 @@ fn an_unheld_checkout_that_would_not_go_is_said_and_the_removal_ends() {
     assert!(sim.cleaned.contains(&Clean::Checkout { repo: Dir::new("/repo"), path: dir, discard: true }));
 }
 
-/// An orphan's removal keeps the repository it was accepted for: restored
-/// with its workspace's row gone, it still removes from it. An entry written
-/// before it kept one, with nothing to take it from, is owed — never left
-/// neither running nor ending.
+/// A stored repo and even explicit consent to discard say nothing about
+/// which checkout is at that path on the next launch.
 #[test]
-fn an_orphan_removal_needs_no_workspace_row_to_finish() {
+fn a_restored_removal_never_borrows_a_root_or_removes_a_replacement() {
     let unheld = |op: u64, repo: Option<&str>| Entry {
         op: OpId(op),
         workspace: WorkspaceId("ws-gone".into()),
@@ -2564,15 +2577,15 @@ fn an_orphan_removal_needs_no_workspace_row_to_finish() {
         commands: vec![],
         done: vec![],
     };
-    let mut sim = Sim::booted_with(deck(), vec![unheld(3, Some("/repo")), unheld(4, None)]);
-    let owed = sim.owed();
-    assert!(
-        owed.iter().any(|effect| matches!(effect, Effect::Clean { op: OpId(3), how: Clean::Checkout { repo, .. }, .. } if *repo == Dir::new("/repo"))),
-        "removed from the repository its entry keeps: {owed:?}"
-    );
+    let mut old = unheld(4, None);
+    old.workspace = ws();
+    let mut complete = unheld(5, Some("/repo"));
+    complete.done.push(Step::Checkout { path: Dir::new("/wt/orphan") });
+    let pending = [unheld(3, Some("/repo")), old];
+    let mut sim = Sim::booted_with(deck(), vec![pending[0].clone(), pending[1].clone(), complete]);
     sim.drive();
-    assert!(!sim.state.ops.contains_key(&OpId(3)), "and done");
-    assert!(sim.state.ops[&OpId(4)].owed, "nothing to remove from: owed");
+    assert!(!sim.cleaned.iter().any(|how| matches!(how, Clean::Checkout { .. })));
+    assert_eq!(sim.disk.into_values().collect::<Vec<_>>(), pending);
 }
 
 #[test]
@@ -2813,7 +2826,8 @@ fn a_restored_close_holds_its_branches_by_the_repository_its_entry_keeps() {
         assert_eq!(super::queries::check(&sim.state, &other, &typed), None, "{branch}: not in an unrelated one");
     }
     sim.drive();
-    assert!(!sim.cleaned.iter().any(|step| matches!(step, Clean::BranchAt { .. } | Clean::Branch { .. })), "a legacy tip cannot identify a branch");
+    assert!(sim.state.ops[&OpId(7)].owed);
+    assert!(!sim.cleaned.iter().any(|step| matches!(step, Clean::Checkout { .. } | Clean::BranchAt { .. } | Clean::Branch { .. })), "a legacy tip cannot identify a checkout or branch");
 }
 
 #[test]
@@ -3146,11 +3160,15 @@ fn a_fork_rolled_back_at_boot_never_replays_an_unconfirmed_addition() {
                 sent.settled = false;
             }
         }
-        let mut sim = Sim::booted_with(deck(), vec![entry]);
+        let mut sim = Sim::booted_with(deck(), vec![entry.clone()]);
         assert!(sim.pending_matching(addition).is_empty());
         sim.drive();
         assert!(!sim.carried.iter().any(addition));
-        assert!(sim.disk.is_empty());
+        if matches!(entry.work, Work::Fork { ticket: Some(_), .. }) {
+            assert_eq!(sim.disk[&entry.op], entry);
+        } else {
+            assert!(sim.disk.is_empty());
+        }
     }
 }
 
@@ -3193,7 +3211,7 @@ fn a_lapsed_build_owes_no_deadline() {
         workspace: ws(),
         work: Work::Create {
             team: team("lost"),
-            ticket: crate::domain::journal::Ticket { repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-7"), branch: "kd/app/7".into(), base: None },
+            ticket: crate::domain::journal::Ticket { issue: None, repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-7"), branch: "kd/app/7".into(), base: None },
         },
         joined: vec![],
         commands: vec![crate::domain::journal::Sent {
@@ -3295,34 +3313,42 @@ fn a_quarantined_deck_holds_a_restored_close_whole_its_forgetting_included() {
 }
 
 #[test]
-fn a_creation_entry_whose_team_never_reached_the_deck_takes_back_its_checkout() {
+fn a_creation_entry_without_a_matching_result_keeps_its_place_without_replaying() {
     let entry = Entry {
         op: OpId(3),
         workspace: ws(),
         work: Work::Create {
             team: team("lost"),
-            ticket: crate::domain::journal::Ticket { repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-7"), branch: "kd/app/7".into(), base: None },
+            ticket: crate::domain::journal::Ticket { issue: None, repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-7"), branch: "kd/app/7".into(), base: None },
         },
         joined: vec![],
         commands: vec![],
         done: vec![],
     };
     let mut sim = Sim::booted_with(deck(), vec![entry]);
-    assert!(sim.owed().iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::Checkout { .. }, .. })));
     sim.drive();
-    assert!(sim.state.ops.is_empty());
-    assert!(sim.disk.is_empty());
+    assert!(sim.state.ops[&OpId(3)].owed);
+    assert!(!sim.cleaned.iter().any(|how| matches!(how, Clean::Checkout { .. } | Clean::Branch { .. })));
+    assert!(super::create::held(&sim.state, &ws()).holds_branch("kd/app/7"));
+    let owner = LaunchOwner::Plugin { plugin: "run".into(), workspace: ws() };
+    let ask = sim.next_ask();
+    sim.send(Event::Lease { ask, lease: LeaseAsk::Launch { workspace: ws(), owner, dir: Some(Dir::new("/wt/kd-app-7")) } });
+    assert_eq!(sim.answer(ask), Some(Answer::refused(Refusal::TargetLeaving)));
+    assert!(matches!(lease(&mut sim, 3, "/repo"), Answer::Leased { .. }));
 }
 
 #[test]
 fn a_creation_the_deck_says_was_going_on_with_no_entry_becomes_failed_with_retry() {
     let mut facts = deck();
-    facts.workspaces[0].teams.push(TeamFacts { id: team("p"), at: TeamAtFacts::Provisioning { path: Dir::new("/wt/kd-app-5"), branch: Some("kd/app/5".into()) } });
+    facts.workspaces[0].teams.push(TeamFacts { id: team("p"), at: TeamAtFacts::Provisioning { repo: Some(Dir::new("/original")), base: Some("main".into()), path: Dir::new("/wt/kd-app-5"), branch: Some("kd/app/5".into()) } });
     let mut sim = Sim::booted_with(facts, Vec::new());
     sim.drive();
     assert_eq!(snapshot(&sim.state).teams[&team("p")], TeamPhase::Failed);
     assert_eq!(snapshot(&sim.state).gates[&team("p")].retry, None);
     let ask = sim.intent(Intent::Retry { workspace: ws(), team: team("p") });
+    applied_unsaved(&mut sim);
+    assert!(sim.owed().iter().any(|e| matches!(e, Effect::CreateWorktree { ticket, .. }
+        if ticket.repo == Dir::new("/original") && ticket.base.as_deref() == Some("main"))));
     sim.drive();
     assert!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })));
     assert_eq!(snapshot(&sim.state).teams[&team("p")], TeamPhase::Live);
@@ -3352,19 +3378,34 @@ fn boot_says_when_the_stores_kept_what_the_deck_no_longer_holds() {
     assert!(warnings.iter().any(|warning| matches!(warning, Warning::StoresKept { reason, .. } if reason == "refused")), "{warnings:?}");
 }
 
-/// A step of a creation's undo that fails is said, with its reason — a
-/// creation the deck no longer holds, restored from its entry.
+/// Crash after the deck saved the result but before the journal caught up.
+/// A different result on the same team must never be overwritten.
 #[test]
-fn a_creations_undo_step_that_fails_is_said() {
-    let ticket = Ticket { repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-5"), branch: "kd/app/5".into(), base: None };
-    let entry = Entry { op: OpId(5), workspace: ws(), work: Work::Create { team: team("gone"), ticket }, joined: vec![], commands: vec![], done: vec![] };
-    let mut sim = Sim::booted_with(deck(), vec![entry]);
-    sim.drive_with(&failing(|how| matches!(how, Clean::Checkout { .. })));
-    let warnings = sim.warnings();
-    assert!(
-        warnings.iter().any(|warning| matches!(warning, Warning::StepFailed { op: OpId(5), step: Step::Checkout { .. }, reason } if reason == "refused")),
-        "{warnings:?}"
-    );
+fn a_restored_creation_accepts_only_its_saved_result_without_recreating_it() {
+    let path = Dir::new("/wt/kd-app-1");
+    let ticket = Ticket { issue: None, repo: Dir::new("/repo"), path: path.clone(), branch: "kd/app/1".into(), base: None };
+    let cmd = Cmd::SettleTeam { workspace: ws(), team: team("1"), cwd: path, branch: Some(ticket.branch.clone()) };
+    let entry = Entry {
+        op: OpId(5), workspace: ws(), work: Work::Create { team: team("1"), ticket },
+        joined: vec![], done: vec![],
+        commands: vec![crate::domain::journal::Sent {
+            command: Command { id: CommandId { op: OpId(5), index: 0 }, cmd }, settled: false, rejected: None,
+        }],
+    };
+    let mut sim = Sim::booted_with(deck(), vec![entry.clone()]);
+    assert!(!sim.owed().iter().any(|e| matches!(e, Effect::CreateWorktree { .. })));
+    sim.drive();
+    assert!(sim.disk.is_empty());
+    assert!(!sim.carried.iter().any(|c| matches!(c, Cmd::SettleTeam { .. })));
+
+    let mut facts = deck();
+    facts.workspaces[0].teams[0].at = TeamAtFacts::Attached { cwd: Dir::new("/elsewhere"), branch: None };
+    let mut sim = Sim::booted_with(facts, vec![entry.clone()]);
+    sim.drive();
+    assert_eq!(sim.disk[&entry.op], entry);
+    assert_eq!(sim.state.world.team_cwd(&team("1")), Some(Dir::new("/elsewhere")));
+    assert_eq!(snapshot(&sim.state).teams[&team("1")], TeamPhase::Owed);
+    assert!(!sim.carried.iter().any(|c| matches!(c, Cmd::SettleTeam { .. })));
 }
 
 /// A step of a fork's rollback that fails is said, with its reason.
@@ -3657,14 +3698,12 @@ fn a_fork_turned_back_lets_go_only_of_a_pane_it_removed_in_this_launch() {
 /// made for it, before it was bound. Its team standing in its folder with
 /// one of them — team-1, pane 2 — the team is theirs: the fork takes back
 /// its own pane's rows only, if they are on the deck, and neither the team,
-/// its checkout nor its branch. Its team with no folder yet goes whole, as
-/// the fork's, its own pane on the deck or not: the member with it —
-/// forgotten, out of the world, and neither let go of nor retired, for
-/// nothing in this launch holds it.
+/// its checkout nor its branch. A provisioning team without proof of which
+/// checkout was made stays held with its ticket.
 #[test]
 fn a_fork_restored_at_boot_takes_its_team_only_while_the_team_is_the_fork_s() {
     let restored = |facts: DeckFacts, pane: u64, team_of: &str, path: &str| {
-        let ticket = Ticket { repo: Dir::new("/repo"), path: Dir::new(path), branch: "kd/app/f".into(), base: None };
+        let ticket = Ticket { issue: None, repo: Dir::new("/repo"), path: Dir::new(path), branch: "kd/app/f".into(), base: None };
         let entry = Entry {
             op: OpId(6),
             workspace: ws(),
@@ -3681,13 +3720,13 @@ fn a_fork_restored_at_boot_takes_its_team_only_while_the_team_is_the_fork_s() {
         };
         let mut sim = Sim::booted_with(facts, vec![entry]);
         sim.drive();
-        assert!(sim.disk.is_empty(), "the fork has ended");
         sim
     };
     let kept_its_folder = |sim: &Sim| !sim.cleaned.iter().any(|clean| matches!(clean, Clean::Checkout { .. } | Clean::Branch { .. }));
     let member = PaneId(2);
 
     let sim = restored(deck(), 1, "1", "/wt/kd-app-1");
+    assert!(sim.disk.is_empty(), "the shared team is no longer the fork’s");
     assert!(sim.carried.contains(&Cmd::RemovePane { workspace: ws(), pane: PaneId(1) }), "its own rows go: {:?}", sim.carried);
     assert!(!sim.carried.iter().any(|cmd| matches!(cmd, Cmd::RemoveTeam { .. })), "not the team's: {:?}", sim.carried);
     assert!(sim.state.world.panes.contains_key(&member) && !sim.state.forgotten.panes.contains(&member), "the member stays");
@@ -3700,20 +3739,17 @@ fn a_fork_restored_at_boot_takes_its_team_only_while_the_team_is_the_fork_s() {
     assert!(kept_its_folder(&sim), "with its checkout and its branch: {:?}", sim.cleaned);
 
     let mut facts = deck();
-    facts.workspaces[0].teams.push(TeamFacts { id: team("p"), at: TeamAtFacts::Provisioning { path: Dir::new("/wt/kd-app-5"), branch: Some("kd/app/f".into()) } });
+    facts.workspaces[0].teams.push(TeamFacts { id: team("p"), at: TeamAtFacts::Provisioning { repo: Some(Dir::new("/repo")), base: None, path: Dir::new("/wt/kd-app-5"), branch: Some("kd/app/f".into()) } });
     facts.workspaces[0].panes.extend([pane_facts(4, "p"), pane_facts(5, "p")]);
-    let sim = restored(facts.clone(), 4, "p", "/wt/kd-app-5");
-    assert!(sim.carried.contains(&Cmd::RemoveTeam { workspace: ws(), team: team("p") }), "a team with no folder goes whole: {:?}", sim.carried);
-    assert!(sim.state.forgotten.panes.contains(&PaneId(5)) && !sim.state.world.panes.contains_key(&PaneId(5)), "the member with it");
-    assert_eq!(released(&sim), vec![], "a past launch's panes");
-    assert_eq!(retired(&sim, PaneId(5)), 0);
-
-    // Its own pane gone from the deck, the team made for it still goes whole.
-    facts.workspaces[0].panes.retain(|pane| pane.id != PaneId(4));
-    let sim = restored(facts, 4, "p", "/wt/kd-app-5");
-    assert!(sim.carried.contains(&Cmd::RemoveTeam { workspace: ws(), team: team("p") }), "its own pane gone: {:?}", sim.carried);
-    assert!(sim.state.forgotten.panes.contains(&PaneId(5)) && !sim.state.world.panes.contains_key(&PaneId(5)), "the member with it");
-    assert!(!sim.state.world.teams.contains_key(&team("p")), "and the team");
+    for own_pane_present in [true, false] {
+        if !own_pane_present {
+            facts.workspaces[0].panes.retain(|pane| pane.id != PaneId(4));
+        }
+        let sim = restored(facts.clone(), 4, "p", "/wt/kd-app-5");
+        assert!(sim.disk.contains_key(&OpId(6)) && sim.state.ops[&OpId(6)].owed);
+        assert!(sim.state.world.panes.contains_key(&PaneId(5)) && sim.state.world.teams.contains_key(&team("p")));
+        assert!(kept_its_folder(&sim));
+    }
 }
 
 /// A fork restored at boot with its team theirs now asks nothing more of the
@@ -3734,7 +3770,7 @@ fn a_fork_restored_with_a_team_no_longer_its_own_asks_nothing_more_of_it() {
             pane: PaneId(1),
             source: SessionKey { agent: "claude".into(), session: "s".into() },
             team: Some(team("1")),
-            ticket: Some(Ticket { repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-1"), branch: "kd/app/f".into(), base: None }),
+            ticket: Some(Ticket { issue: None, repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-1"), branch: "kd/app/f".into(), base: None }),
             discard: None,
         },
         joined: vec![],
@@ -4213,7 +4249,7 @@ fn a_gate_says_exactly_what_its_intent_then_meets() {
     // An archive under way: nothing lands and no creation is retried, but a
     // Close takes the archive over.
     let mut facts = deck();
-    facts.workspaces[0].teams.push(TeamFacts { id: team("p"), at: TeamAtFacts::Provisioning { path: Dir::new("/wt/kd-app-5"), branch: Some("kd/app/5".into()) } });
+    facts.workspaces[0].teams.push(TeamFacts { id: team("p"), at: TeamAtFacts::Provisioning { repo: Some(Dir::new("/repo")), base: None, path: Dir::new("/wt/kd-app-5"), branch: Some("kd/app/5".into()) } });
     let mut sim = Sim::booted_with(facts.clone(), Vec::new());
     sim.drive();
     sim.intent(Intent::Archive { workspace: ws() });
@@ -4635,10 +4671,10 @@ fn an_archive_names_the_agents_it_leaves_suspended_and_its_preview_says_the_same
     let panes = &mut facts.workspaces[0].panes;
     panes[0].suspended = true;
     panes[1].remote = true;
-    facts.workspaces[0].teams.push(TeamFacts { id: team("f"), at: TeamAtFacts::Provisioning { path: Dir::new("/wt/kd-app-9"), branch: Some("kd/app/9".into()) } });
+    facts.workspaces[0].teams.push(TeamFacts { id: team("f"), at: TeamAtFacts::Provisioning { repo: Some(Dir::new("/repo")), base: None, path: Dir::new("/wt/kd-app-9"), branch: Some("kd/app/9".into()) } });
     facts.workspaces[0].panes.push(pane_facts(4, "f"));
     let mut sim = Sim::booted_with(facts, Vec::new());
-    assert_eq!(sim.state.world.teams[&team("f")].at, crate::domain::world::TeamAt::Failed { ticket: crate::domain::journal::Ticket { repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-9"), branch: "kd/app/9".into(), base: None } });
+    assert_eq!(sim.state.world.teams[&team("f")].at, crate::domain::world::TeamAt::Failed { ticket: crate::domain::journal::Ticket { issue: None, repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-9"), branch: "kd/app/9".into(), base: None } });
 
     let intent = Intent::Archive { workspace: ws() };
     assert_eq!(super::queries::preview(&sim.state, &intent).stops, vec![PaneId(3)]);
@@ -4919,7 +4955,7 @@ fn a_folder_with_a_staying_team_anywhere_in_it_is_not_offered() {
         !shown(&sim, &disband("1", Consent::default())).folders.is_empty()
     };
     let attached = |cwd: &str| TeamAt::Attached { cwd: Dir::new(cwd), branch: None };
-    let ticket = |path: &str| crate::domain::journal::Ticket { repo: Dir::new("/repo"), path: Dir::new(path), branch: "b".into(), base: None };
+    let ticket = |path: &str| crate::domain::journal::Ticket { issue: None, repo: Dir::new("/repo"), path: Dir::new(path), branch: "b".into(), base: None };
     for held in ["/wt/kd-app-1", "/wt/kd-app-1/docs", "/WT/KD-app-1", "/wt/KD-app-1/docs"] {
         assert!(!offered(attached(held)), "{held}");
         assert!(!offered(TeamAt::Failed { ticket: ticket(held) }), "failed at {held}");
@@ -5101,7 +5137,7 @@ fn a_creation_git_refused_is_failed_with_retry_and_the_retry_makes_it() {
         sim.save();
     }
     let op = *sim.state.ops.keys().next().unwrap();
-    sim.send(Event::Created { op, result: Err("a branch of that name exists".into()) });
+    sim.send(Event::Created { op, result: Err(CreateError::Refused("a branch of that name exists".into())) });
     assert!(
         sim.warnings().iter().any(|warning| matches!(warning, Warning::WorktreeNotCreated { op: failed, reason, .. } if *failed == op && reason == "a branch of that name exists")),
         "{:?}",
@@ -6210,7 +6246,7 @@ fn a_wake_of_a_pane_whose_team_has_no_folder_is_refused_as_that() {
     // Put down, or never put down at all — a member made with the team.
     for idle in [StartIdle::Parked, StartIdle::Ready] {
         let mut deck = start_deck();
-        deck.workspaces[0].teams.push(TeamFacts { id: team("p"), at: TeamAtFacts::Provisioning { path: Dir::new("/wt/kd-app-5"), branch: Some("kd/app/5".into()) } });
+        deck.workspaces[0].teams.push(TeamFacts { id: team("p"), at: TeamAtFacts::Provisioning { repo: Some(Dir::new("/repo")), base: None, path: Dir::new("/wt/kd-app-5"), branch: Some("kd/app/5".into()) } });
         deck.workspaces[0].panes.push(pane_facts(4, "p"));
         let mut facts = start_facts();
         facts.panes.insert(PaneId(4), StartPane { idle: idle.clone(), cwd: None, ..start_pane("p", "/wt/kd-app-5") });

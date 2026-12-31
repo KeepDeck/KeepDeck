@@ -13,7 +13,7 @@ import type { Workspace } from "../deck/workspaces";
 /** Where the deck says a team runs — every team runs somewhere. */
 export type TeamAtFacts =
   | { kind: "attached"; cwd: string; branch: string | null }
-  | { kind: "provisioning"; path: string; branch: string | null };
+  | { kind: "provisioning"; repo: string | null; path: string; branch: string | null; base: string | null };
 
 export interface TeamFacts {
   id: string;
@@ -51,7 +51,8 @@ export interface DeckFacts {
 function teamAt(team: Team): TeamAtFacts {
   const location = team.location;
   if (location.kind === "attached") return { kind: "attached", cwd: location.cwd, branch: location.branch ?? null };
-  return { kind: "provisioning", path: location.intent.path, branch: location.intent.branch ?? null };
+  const { repo, path, branch, base } = location.intent;
+  return { kind: "provisioning", repo, path, branch: branch ?? null, base: base ?? null };
 }
 
 function paneFacts(pane: Pane): PaneFacts {

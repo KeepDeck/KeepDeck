@@ -7,7 +7,7 @@ use super::StoreDoors;
 use crate::session_machine::SessionMachine;
 use crate::worktree::{self, RepoLocks};
 use keepdeck_lifecycle::domain::dir::Dir;
-use keepdeck_lifecycle::domain::doors::Doors;
+use keepdeck_lifecycle::domain::doors::{CreateError, Doors};
 use keepdeck_lifecycle::domain::ids::AttemptId;
 use keepdeck_lifecycle::domain::journal::Ticket;
 use keepdeck_lifecycle::domain::machine::Clean;
@@ -45,12 +45,8 @@ impl Doors for AppDoors {
         worktree::place_taken(path(repo), path(at), branch)
     }
 
-    fn create_worktree(&self, ticket: &Ticket) -> Result<(), String> {
+    fn create_worktree(&self, ticket: &Ticket) -> Result<(), CreateError> {
         worktree::create_by_ticket(&self.locks, path(&ticket.repo), path(&ticket.path), &ticket.branch, ticket.base.as_deref())
-    }
-
-    fn find_worktree(&self, ticket: &Ticket) -> Result<bool, String> {
-        worktree::find_by_ticket(&self.locks, path(&ticket.repo), path(&ticket.path), &ticket.branch)
     }
 
     fn removable(&self, repo: &Dir, paths: &[Dir]) -> Vec<bool> {

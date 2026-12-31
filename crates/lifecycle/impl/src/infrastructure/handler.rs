@@ -5,7 +5,7 @@
 
 use super::journal::DiskJournal;
 use super::requester::PendingReplies;
-use crate::domain::doors::Doors;
+use crate::domain::doors::{CreateError, Doors};
 use crate::domain::machine::{Clean, Effect, Event, Warning};
 use keepdeck_fsm_runtime::{supervised, Effects, Events};
 use std::sync::Arc;
@@ -24,7 +24,7 @@ fn words(warning: &Warning) -> String {
         Warning::StepsFailed { op, failed } => format!("{op}: {failed} cleanup step(s) failed; the next launch retries them"),
         Warning::StepFailed { op, step, reason } => format!("{op}: {step:?} failed: {reason}"),
         Warning::StoresKept { op, reason } => format!("{op}: the stores kept data of gone workspaces: {reason}; the next launch tries again"),
-        Warning::CheckoutUnknown { op, reason } => format!("{op}: whether its checkout stands is not known: {reason}"),
+        Warning::CreationUncertain { op, path, reason } => format!("{op}: worktree creation at {} is unresolved: {reason}", path.as_str()),
         Warning::WorktreeNotCreated { op, path, reason } => format!("{op}: the worktree of {} was not created: {reason}", path.as_str()),
         Warning::WorkspaceGone { op } => format!("{op}: its workspace is gone; nothing more is added to it"),
         Warning::SeatStrayed { command, panes } => {
@@ -114,15 +114,9 @@ impl Effects<Effect, Event> for Handler {
             Effect::CreateWorktree { op, ticket } => {
                 let doors = self.doors.clone();
                 events.spawn(async move {
-                    let result = supervised(move || doors.create_worktree(&ticket)).await;
+                    let result = supervised(move || Ok(doors.create_worktree(&ticket))).await
+                        .unwrap_or_else(|reason| Err(CreateError::Uncertain { issue: crate::domain::journal::CreationIssue::Worker, reason }));
                     Some(Event::Created { op, result })
-                });
-            }
-            Effect::FindWorktree { op, ticket } => {
-                let doors = self.doors.clone();
-                events.spawn(async move {
-                    let found = supervised(move || doors.find_worktree(&ticket)).await;
-                    Some(Event::Found { op, found })
                 });
             }
             Effect::ReadBranches { op, repo, path } => {
@@ -178,7 +172,6 @@ mod tests {
             (Warning::StepsFailed { op, failed: 2 }, "op-7: 2 cleanup step(s) failed; the next launch retries them"),
             (Warning::StepFailed { op, step: Step::Stores, reason: "locked".into() }, "op-7: Stores failed: locked"),
             (Warning::StoresKept { op, reason: "locked".into() }, "op-7: the stores kept data of gone workspaces: locked; the next launch tries again"),
-            (Warning::CheckoutUnknown { op, reason: "no volume".into() }, "op-7: whether its checkout stands is not known: no volume"),
             (Warning::WorktreeNotCreated { op, path, reason: "exists".into() }, "op-7: the worktree of /wt/kd-app-1 was not created: exists"),
             (Warning::WorkspaceGone { op }, "op-7: its workspace is gone; nothing more is added to it"),
         ];

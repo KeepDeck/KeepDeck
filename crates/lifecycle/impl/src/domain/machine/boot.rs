@@ -10,10 +10,9 @@ use crate::domain::command::{Cmd, Outcome};
 use crate::domain::ids::{AskId, OpId, PaneId, TeamId};
 use crate::domain::journal::{Entry, Step, Target, Ticket, Work};
 use crate::domain::model::{self, Answer, Draft, Refusal, Site};
-use crate::domain::world::{DeckFacts, TeamAt, TeamAtFacts, World};
+use crate::domain::world::{DeckFacts, TeamAt, World};
 use keepdeck_fsm::Owed;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
 
 /// How the deck loaded: the lifecycle's api offers it, as the arrangement
 /// hears it too.
@@ -65,26 +64,14 @@ pub fn handshake(state: &mut State, ask: AskId, deck: DeckFacts, load: Load, sta
     // A seat the deck could not show keeps its number for when it returns.
     let granted: Vec<_> = state.roster().into_iter().flat_map(|roster| roster.panes()).collect();
     state.named.extend(state.world.panes.keys().copied().chain(journal.iter().flat_map(entry_panes)).chain(granted));
-    let closing = Closing::of(&journal);
     let mut finishing = Vec::new();
     for entry in &journal {
-        if let Some(op) = restore(state, entry, &journal, &closing, &deck) {
+        if let Some(op) = restore(state, entry, &journal, &deck) {
             state.ops.insert(entry.op, op);
             finishing.push(entry.op);
         }
     }
-    // A creation the deck saved as going on, with no entry behind it, is a
-    // failed one with Retry — as today.
     for ws in &deck.workspaces {
-        for team in &ws.teams {
-            let TeamAtFacts::Provisioning { path, branch } = &team.at else { continue };
-            let row = state.world.teams.get_mut(&team.id).expect("from the facts");
-            if matches!(row.at, TeamAt::Creating { .. }) {
-                continue;
-            }
-            let branch = branch.clone().unwrap_or_else(|| path.as_str().rsplit('/').next().unwrap_or_default().to_owned());
-            row.at = TeamAt::Failed { ticket: Ticket { repo: ws.cwd.clone(), path: path.clone(), branch, base: None } };
-        }
         // An archive the deck says was under way, with no entry: finished.
         if ws.archiving && !journal.iter().any(|entry| entry.workspace == ws.id && matches!(entry.work, Work::Archive { .. })) {
             let id = state.mint_op();
@@ -160,44 +147,21 @@ pub(super) fn forget_closed(forgotten: &mut Forgotten, entry: &Entry) {
     forgotten.panes.extend(panes.iter().copied());
 }
 
-/// The close in the journal that took the creation `creation` over by the
-/// person's consent to its ticket, while its entry does not hold the
-/// ticket's checkout.
-fn taken_over(journal: &[Entry], creation: OpId, ticket: &Ticket) -> Option<OpId> {
-    journal.iter().find_map(|close| match &close.work {
-        Work::Close { consent, .. } if consent.tickets.contains(&creation) && !consent.folders.iter().any(|folder| folder.path == ticket.path) => Some(close.op),
-        _ => None,
-    })
-}
-
-/// What the Closes on disk cover: what a creation or a fork made under one of
-/// them is that Close's, by its consent — a team's, a workspace's, or an
-/// agent's own pane.
-struct Closing {
-    teams: BTreeSet<TeamId>,
-    workspaces: BTreeSet<crate::domain::ids::WorkspaceId>,
-    panes: BTreeSet<PaneId>,
-}
-
-impl Closing {
-    fn of(journal: &[Entry]) -> Closing {
-        let mut closing = Closing { teams: BTreeSet::new(), workspaces: BTreeSet::new(), panes: BTreeSet::new() };
-        for entry in journal {
-            if let Work::Close { target, teams, panes, .. } = &entry.work {
-                closing.teams.extend(teams.iter().cloned());
-                closing.panes.extend(panes.iter().copied());
-                if *target == Target::Workspace {
-                    closing.workspaces.insert(entry.workspace.clone());
-                }
-            }
+/// A ticket describes a request. Neither it nor a path and branch prove
+/// that the checkout there now was made by this operation. A saved result
+/// needs no further Git work, even if its receipt was lost.
+fn creation_saved(world: &World, entry: &Entry, team: &TeamId, ticket: &Ticket) -> bool {
+    let Some(row) = world.teams.get(team).filter(|row| row.workspace == entry.workspace) else { return false };
+    entry.commands.iter().any(|sent| sent.rejected.is_none() && match (&sent.command.cmd, &row.at) {
+        (Cmd::SettleTeam { workspace, team: target, cwd, branch }, TeamAt::Attached { cwd: saved, branch: saved_branch }) => {
+            workspace == &entry.workspace && target == team && cwd == saved && cwd == &ticket.path
+                && branch == saved_branch && branch.as_ref() == Some(&ticket.branch)
         }
-        closing
-    }
-
-    /// A Close on disk covers this team of `entry`'s workspace.
-    fn covers_team(&self, entry: &Entry, team: &TeamId) -> bool {
-        self.teams.contains(team) || self.workspaces.contains(&entry.workspace)
-    }
+        (Cmd::FailTeam { workspace, team: target, .. }, TeamAt::Failed { ticket: saved }) => {
+            workspace == &entry.workspace && target == team && saved == ticket
+        }
+        _ => false,
+    })
 }
 
 /// An operation from its entry. Its restored phase asks for its work again;
@@ -205,7 +169,7 @@ impl Closing {
 /// plan's build, which only the launch that asked for it could hold, lapsed
 /// with that launch and is never asked again, nor is what a fork asked of a
 /// team that is no longer its own.
-fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closing, deck: &DeckFacts) -> Option<Op> {
+fn restore(state: &mut State, entry: &Entry, journal: &[Entry], deck: &DeckFacts) -> Option<Op> {
     // A receipt names a revision in a previous deck lifetime. If the
     // loaded rows disagree, require the idempotent change again before
     // releasing owners or cleaning up. Keep all original command indices.
@@ -243,6 +207,7 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closin
         })
         .collect();
     let book = Some(Book { written: Some(entry.clone()), ..Book::default() });
+    let mut owed = false;
     let kind = match &entry.work {
         Work::Close { target, teams, panes, consent, removals, space } => {
             let kind = match target {
@@ -251,6 +216,15 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closin
                 Target::Workspace => model::Teardown::CloseWorkspace,
             };
             let mut teardown = Teardown::new(kind, target.clone(), teams.clone(), panes.clone(), consent.clone());
+            // Old removal plans name places and may contain a branch tip.
+            // Neither proves ownership. Keep unfinished plans on disk, but
+            // allow the non-Git tail of a completed plan to finish.
+            owed = consent.tickets.iter().any(|id| journal.iter().any(|e| e.op == *id))
+                || consent.folders.iter().any(|folder| !removals.iter().any(|r| r.path == folder.path && r.repo == folder.repo))
+                || removals.iter().any(|r| {
+                    !entry.done.contains(&Step::Checkout { path: r.path.clone() })
+                        || r.branches.iter().any(|name| !entry.done.contains(&Step::Branch { repo: r.repo.clone(), name: name.clone() }))
+                });
             teardown.removals = removals.clone();
             // Older closes substituted the checkout path for an unknown
             // common directory. That path cannot rule out sibling writers.
@@ -276,36 +250,8 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closin
         Work::Create { team, ticket } => {
             let mut create = Create::new(team.clone(), Draft(serde_json::Value::Null), Site::New { place: None, base: ticket.base.clone() }, Vec::new(), None, false);
             create.ticket = Some(ticket.clone());
-            let on_deck = state.world.teams.contains_key(team);
-            if closing.covers_team(entry, team) {
-                create.abandoned = true;
-                create.stage = CreateStage::Creating;
-                match taken_over(journal, entry.op, ticket) {
-                    // The person agreed to delete what this ticket made, and
-                    // the close's entry does not hold the checkout yet — the
-                    // launch died between git's answer and that write. Git
-                    // is asked whether the checkout stands, and only then is
-                    // it handed over; until the close's entry holds it, this
-                    // entry stays its trace.
-                    Some(close) => {
-                        create.taken_by = Some(close);
-                        create.find_only = true;
-                    }
-                    // Handed over already, or not agreed to: nothing is left
-                    // for the creation to do.
-                    None => create.created = true,
-                }
-            } else if on_deck {
-                // `git worktree add` may have finished unrecorded: the
-                // checkout at the ticket is this ticket's, and is picked up.
-                create.retry = true;
-                create.stage = CreateStage::Creating;
-                if let Some(row) = state.world.teams.get_mut(team) {
-                    row.at = TeamAt::Creating { op: entry.op, ticket: ticket.clone() };
-                }
-            } else {
-                create.stage = CreateStage::Undoing;
-            }
+            create.stage = CreateStage::Settling;
+            owed = create.uncertain() || !creation_saved(&state.world, entry, team, ticket);
             Kind::Create(Box::new(create))
         }
         Work::Fork { pane, source, team, ticket, discard } => {
@@ -321,9 +267,8 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closin
             // not bound. Standing in its folder with one of them, the team is
             // theirs now: the fork gives it up — its checkout and branch with
             // it — and takes back only its own pane and what its hook made.
-            // One with no folder yet has no work of theirs in it and goes
-            // whole, as the fork's.
-            let shared = team.as_ref().is_some_and(|team| {
+            // A result with a recorded issue remains outstanding.
+            let shared = ticket.as_ref().is_none_or(|t| t.issue.is_none()) && team.as_ref().is_some_and(|team| {
                 state.world.teams.get(team).is_some_and(|row| matches!(row.at, TeamAt::Attached { .. }))
                     && state.world.members(team).iter().any(|member| member != pane)
             });
@@ -340,11 +285,12 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closin
                 create.ticket = ticket.clone();
                 create.created = true;
                 create.stage = CreateStage::Creating;
-                // Taken over by a Close whose entry is still on disk — its
-                // team's, its workspace's or its own pane's — and the launch
-                // died before this entry dropped the ticket: the checkout is
-                // that Close's, never this fork's undo.
-                create.abandoned = closing.covers_team(entry, team) || closing.panes.contains(pane);
+                // A finished checkout removal no longer holds the path.
+                // A new session there cannot belong to this fork.
+                owed = create.uncertain() || create.undo_steps().iter().any(|step| !entry.done.contains(step));
+                if !owed {
+                    create.ticket = None;
+                }
                 create
             });
             let landing = team.clone().or_else(|| state.world.panes.get(pane).map(|row| row.team.clone()));
@@ -365,16 +311,19 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closin
             Kind::ManageWorktree(super::managed::Job::new(request.clone(), space.clone(), true))
         }
         Work::RemoveUnheld { path, tag, repo, discard } => {
-            // An entry written before the repository was kept takes it from
-            // its workspace, while that stands.
-            let repo = repo.clone().or_else(|| state.world.workspaces.get(&entry.workspace).map(|ws| ws.cwd.clone()));
-            let mut unheld = Unheld::new(path.clone(), tag.clone(), repo, *discard);
+            let mut unheld = Unheld::new(path.clone(), tag.clone(), repo.clone(), *discard);
             unheld.done = entry.done.clone();
+            owed = !unheld.complete();
             unheld.answered = true;
             Kind::RemoveUnheld(unheld)
         }
     };
-    Some(Op { workspace: entry.workspace.clone(), ask: None, book, sent, kind, owed: false })
+    if owed || matches!(kind, Kind::Create(_)) {
+        // A saved creation needs no replay. An unresolved operation
+        // keeps its original commands in the book only.
+        sent.clear();
+    }
+    Some(Op { workspace: entry.workspace.clone(), ask: None, book, sent, kind, owed })
 }
 
 /// A fork's command that asks something of a team as a whole, or of a pane

@@ -20,14 +20,14 @@ describe("deckFactsOf", () => {
         teams: [
           { id: "team-1", name: "api", location: { kind: "attached", cwd: "/wt/a", branch: "kd/web/1" } },
           { id: "team-2", name: "root", location: { kind: "attached", cwd: "/repo" } },
-          { id: "team-3", name: "new", location: { kind: "provisioning", intent: { repo: "/repo", path: "/wt/b", branch: "kd/web/2", index: 2 } } },
+          { id: "team-3", name: "new", location: { kind: "provisioning", intent: { repo: "/original", path: "/wt/b", branch: "kd/web/2", base: "main", index: 2 } } },
         ],
       }),
     ]);
     expect(facts.workspaces[0].teams).toEqual([
       { id: "team-1", at: { kind: "attached", cwd: "/wt/a", branch: "kd/web/1" } },
       { id: "team-2", at: { kind: "attached", cwd: "/repo", branch: null } },
-      { id: "team-3", at: { kind: "provisioning", path: "/wt/b", branch: "kd/web/2" } },
+      { id: "team-3", at: { kind: "provisioning", repo: "/original", path: "/wt/b", branch: "kd/web/2", base: "main" } },
     ]);
   });
 

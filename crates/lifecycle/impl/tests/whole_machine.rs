@@ -15,6 +15,7 @@
 use keepdeck_fsm::Work as Owe;
 use keepdeck_lifecycle::domain::command::{Cmd, Outcome, Owner, Revision, Why};
 use keepdeck_lifecycle::domain::dir::Dir;
+use keepdeck_lifecycle::domain::doors::CreateError;
 use keepdeck_lifecycle::domain::ids::{AskId, AttemptId, CommandId, OpId, PaneId, PermitId, TeamId, WorkspaceId};
 use keepdeck_lifecycle::domain::journal::{Discard, Step};
 use keepdeck_lifecycle::domain::machine::queries::close_workspace_offer;
@@ -205,15 +206,11 @@ impl World {
                 let taken = self.rng.chance(20);
                 self.mail.push_back(Event::Probed { op, path, taken });
             }
-            Effect::CreateWorktree { op, .. } => self.mail.push_back(Event::Created { op, result: result(fail) }),
+            Effect::CreateWorktree { op, .. } => self.mail.push_back(Event::Created { op, result: result(fail).map_err(CreateError::Refused) }),
             Effect::ManageWorktree { op, .. } => {
                 use keepdeck_lifecycle_api::worktree::{Failure, Status};
                 let result = if fail { Err(Failure::Unavailable) } else { Ok(Status::Completed) };
                 self.mail.push_back(Event::WorktreeDone { op, result });
-            }
-            Effect::FindWorktree { op, .. } => {
-                let found = if fail { Err("unreadable".to_string()) } else { Ok(self.rng.chance(50)) };
-                self.mail.push_back(Event::Found { op, found });
             }
             Effect::ReadBranches { op, path, .. } => {
                 let result = if fail { Err("no".to_string()) } else { Ok(vec![("kd/x/1".to_string(), "a".repeat(40))]) };
@@ -353,20 +350,19 @@ impl World {
     fn garbage(&mut self) -> Event {
         let op = OpId(self.rng.below(self.state.next.op.next().0 + 2));
         let path = dir(&format!("/repo/wt/hand-{}", self.rng.below(3)));
-        match self.rng.below(14) {
+        match self.rng.below(13) {
             0 => Event::JournalWritten { op, attempt: self.rng.below(4) as u32, result: Ok(()) },
             1 => Event::JournalRemoved { op, attempt: self.rng.below(4) as u32, result: Ok(()) },
             2 => Event::Probed { op, path, taken: self.rng.chance(50) },
-            3 => Event::Created { op, result: if self.rng.chance(50) { Ok(()) } else { Err("x".into()) } },
-            4 => Event::Found { op, found: Ok(self.rng.chance(50)) },
-            5 => Event::BranchesRead { op, path, result: Ok(vec![]) },
-            6 => Event::StepDone { op, step: Step::Stores, result: Ok(()) },
-            7 => Event::StepDone { op, step: Step::Checkout { path }, result: Err("x".into()) },
-            8 => Event::Cancelled { op, started: vec![AttemptId(self.rng.below(5))] },
-            9 => Event::HookEnded { op },
-            10 => Event::Answered { id: CommandId { op, index: self.rng.below(4) as u32 }, outcome: Outcome::Applied { revision: None } },
-            11 => Event::SessionEnded { session: SessionId(self.rng.below(self.sessions + 2)) },
-            12 => Event::NotStarted { attempt: AttemptId(self.rng.below(6)) },
+            3 => Event::Created { op, result: if self.rng.chance(50) { Ok(()) } else { Err(CreateError::Refused("x".into())) } },
+            4 => Event::BranchesRead { op, path, result: Ok(vec![]) },
+            5 => Event::StepDone { op, step: Step::Stores, result: Ok(()) },
+            6 => Event::StepDone { op, step: Step::Checkout { path }, result: Err("x".into()) },
+            7 => Event::Cancelled { op, started: vec![AttemptId(self.rng.below(5))] },
+            8 => Event::HookEnded { op },
+            9 => Event::Answered { id: CommandId { op, index: self.rng.below(4) as u32 }, outcome: Outcome::Applied { revision: None } },
+            10 => Event::SessionEnded { session: SessionId(self.rng.below(self.sessions + 2)) },
+            11 => Event::NotStarted { attempt: AttemptId(self.rng.below(6)) },
             _ => Event::Timer(match self.rng.below(6) {
                 0 => Timer::Retire { op },
                 1 => Timer::Leases { op },
@@ -511,7 +507,7 @@ fn facts(rng: &mut Rng) -> DeckFacts {
     // The workspace's root team, or — saved as being made — one boot
     // settles with the journal.
     let second = if rng.chance(30) {
-        TeamAtFacts::Provisioning { path: dir("/repo/wt/w-2"), branch: None }
+        TeamAtFacts::Provisioning { repo: Some(Dir::new("/repo")), base: None, path: dir("/repo/wt/w-2"), branch: None }
     } else {
         TeamAtFacts::Attached { cwd: dir("/repo"), branch: None }
     };

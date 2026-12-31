@@ -43,15 +43,13 @@ pub enum TeamPhase {
 }
 
 impl TeamPhase {
-    /// Where a team stands by its folder alone, no Close counted: still
-    /// being made, failed to be, or standing. Unplaced reads as standing,
-    /// though no door meets it: boot keeps the barrier up until it has said
-    /// what became of every such team.
+    /// Where a team stands by its folder alone, before journal holds.
     pub fn of_folder(at: &TeamAt) -> TeamPhase {
         match at {
             TeamAt::Creating { .. } => TeamPhase::Creating,
             TeamAt::Failed { .. } => TeamPhase::Failed,
-            TeamAt::Attached { .. } | TeamAt::Unplaced => TeamPhase::Live,
+            TeamAt::Attached { .. } => TeamPhase::Live,
+            TeamAt::Unplaced { .. } => TeamPhase::Owed,
         }
     }
 }
@@ -285,6 +283,7 @@ impl<'a> Reading<'a> {
             Some((false, TearPhase::Reading | TearPhase::Cleaning)) => TeamPhase::TearingDown,
             Some(_) => TeamPhase::Leaving,
             None if state.forgotten.teams.contains(id) => TeamPhase::Leaving,
+            None if state.ops.values().any(|op| super::create::create_of(op).is_some_and(|create| &create.team == id && (op.owed || create.uncertain()))) => TeamPhase::Owed,
             None => TeamPhase::of_folder(&team.at),
         })
     }

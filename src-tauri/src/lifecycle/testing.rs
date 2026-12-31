@@ -6,7 +6,7 @@ use super::Lifecycle;
 use keepdeck_fsm_runtime::request::Response;
 use keepdeck_lifecycle::domain::command::{Outcome, Owner, Revision};
 use keepdeck_lifecycle::domain::dir::Dir;
-use keepdeck_lifecycle::domain::doors::Doors;
+use keepdeck_lifecycle::domain::doors::{CreateError, Doors};
 use keepdeck_lifecycle::domain::ids::{AttemptId, PaneId, TeamId, WorkspaceId};
 use keepdeck_lifecycle::domain::journal::Ticket;
 use keepdeck_lifecycle::domain::machine::snapshot::snapshot;
@@ -32,11 +32,8 @@ impl Doors for FakeDoors {
     fn probe(&self, _repo: &Dir, _path: &Dir, _branch: &str) -> bool {
         false
     }
-    fn create_worktree(&self, _ticket: &Ticket) -> Result<(), String> {
+    fn create_worktree(&self, _ticket: &Ticket) -> Result<(), CreateError> {
         Ok(())
-    }
-    fn find_worktree(&self, _ticket: &Ticket) -> Result<bool, String> {
-        Ok(true)
     }
     fn removable(&self, _repo: &Dir, paths: &[Dir]) -> Vec<bool> {
         vec![true; paths.len()]

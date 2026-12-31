@@ -385,11 +385,7 @@ pub enum Event {
     JournalRemoved { op: OpId, attempt: u32, result: StepResult },
     /// What is on disk at a candidate place.
     Probed { op: OpId, path: Dir, taken: bool },
-    Created { op: OpId, result: StepResult },
-    /// Git's word on a ticket's checkout: it stands (`Ok(true)`), it does not
-    /// — nothing there, or another branch's checkout (`Ok(false)`) — or git
-    /// could not read the repository, and nothing is known (`Err`).
-    Found { op: OpId, found: Result<bool, String> },
+    Created { op: OpId, result: Result<(), crate::domain::doors::CreateError> },
     BranchesRead { op: OpId, path: Dir, result: Result<Vec<(String, String)>, String> },
     StepDone { op: OpId, step: Step, result: StepResult },
     /// The spawn door's start boundary, for the attempts a Close took over.
@@ -416,10 +412,6 @@ pub enum Effect {
     RemoveJournal { op: OpId, attempt: u32 },
     Probe { op: OpId, repo: Dir, path: Dir, branch: String },
     CreateWorktree { op: OpId, ticket: Ticket },
-    /// Git's word on whether the ticket's checkout stands — at its path, on
-    /// its branch: what its add made before a crash. Nothing is made. Its
-    /// answer comes back as `Found`.
-    FindWorktree { op: OpId, ticket: Ticket },
     ReadBranches { op: OpId, repo: Dir, path: Dir },
     /// One removal or cleanup step; its result comes back as `StepDone`.
     Clean { op: OpId, step: Step, how: Clean },
@@ -454,8 +446,7 @@ pub enum Warning {
     /// The stores kept data of workspaces that are gone: the next launch
     /// tries again.
     StoresKept { op: OpId, reason: String },
-    /// Whether a ticket's checkout stands is not known.
-    CheckoutUnknown { op: OpId, reason: String },
+    CreationUncertain { op: OpId, path: Dir, reason: String },
     /// A ticket's worktree was not created at `path`.
     WorktreeNotCreated { op: OpId, path: Dir, reason: String },
     /// The workspace an operation adds to is gone: nothing more is added.
@@ -629,7 +620,6 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
         Event::JournalRemoved { op, attempt, result } => journal_removed(state, op, attempt, result, fx),
         Event::Probed { op, path, taken } => create::probed(state, op, path, taken, fx),
         Event::Created { op, result } => create::created(state, op, result, fx),
-        Event::Found { op, found } => create::found(state, op, found, fx),
         Event::BranchesRead { op, path, result } => teardown::branches_read(state, op, path, result, fx),
         Event::StepDone { op, step, result } => teardown::step_done(state, op, step, result, fx),
         Event::Cancelled { op, started } => boundary::cancelled(state, op, started),
@@ -801,6 +791,14 @@ fn settle(state: &mut State, fx: &mut Fx) -> bool {
 fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
     let Some(op) = state.ops.get(&id) else { return };
     if op.owed || op.book.as_ref().is_some_and(|book| book.removing.is_some()) || rolling_back(op) {
+        return;
+    }
+    // Store why this ticket cannot be retried before freezing the
+    // operation. A failed write leaves the original request on disk.
+    if create::create_of(op).is_some_and(Create::uncertain) {
+        if durable(id, op, state.saved) {
+            state.ops.get_mut(&id).expect("the op").owed = true;
+        }
         return;
     }
     match &op.kind {

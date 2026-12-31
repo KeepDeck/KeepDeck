@@ -11,6 +11,7 @@ use super::boundary::Boundary;
 use super::{answer_op, durable, finish, Clean, Effect, Event, Fx, Kind, Op, State, StepResult, Timer, Warning, HOOK_DEADLINE};
 use crate::domain::command::{Cmd, Member, Outcome, Revision, TeamPlace};
 use crate::domain::dir::Dir;
+use crate::domain::doors::CreateError;
 use crate::domain::ids::{AttemptId, OpId, PaneId, TeamId, WorkspaceId};
 use crate::domain::journal::{Discard, Step, Ticket, Work};
 use crate::domain::model::{Answer, Draft, Folder, Minted, Refusal, RunId, SessionKey, Site};
@@ -33,9 +34,6 @@ pub enum CreateStage {
     Creating,
     /// Its last deck commands are settling.
     Settling,
-    /// Boot found its entry but no team on the deck: what its ticket may have
-    /// made is taken back.
-    Undoing,
 }
 
 /// A team being made.
@@ -68,14 +66,6 @@ pub struct Create {
     pub taken_by: Option<OpId>,
     /// `git worktree add` has answered.
     pub created: bool,
-    /// Restored, taken over by a close whose entry does not hold its
-    /// checkout yet: git is asked whether the checkout stands, never to make
-    /// one, before it is handed over.
-    #[serde(default)]
-    pub find_only: bool,
-    /// The steps of an undo that are done.
-    pub undone: Vec<Step>,
-    pub undo_failed: bool,
 }
 
 impl Create {
@@ -96,15 +86,12 @@ impl Create {
             abandoned: false,
             taken_by: None,
             created: false,
-            find_only: false,
-            undone: Vec::new(),
-            undo_failed: false,
         }
     }
 
     /// The steps that take back what its ticket made: the checkout, then
     /// the branch it was created on.
-    fn undo_steps(&self) -> Vec<Step> {
+    pub(super) fn undo_steps(&self) -> Vec<Step> {
         let Some(ticket) = &self.ticket else { return Vec::new() };
         vec![Step::Checkout { path: ticket.path.clone() }, Step::Branch { repo: ticket.repo.clone(), name: ticket.branch.clone() }]
     }
@@ -115,6 +102,10 @@ impl Create {
         create.ticket = Some(ticket);
         create.stage = CreateStage::Journaling;
         create
+    }
+
+    pub fn uncertain(&self) -> bool {
+        self.ticket.as_ref().is_some_and(|ticket| ticket.issue.is_some())
     }
 
     pub fn worktree(&self) -> bool {
@@ -431,7 +422,11 @@ pub(super) fn held_except(state: &State, workspace: &WorkspaceId, attachment: Op
         match &team.at {
             TeamAt::Attached { cwd, branch } => hold(cwd, &mut branch.clone().into_iter(), shared && Some(id) != attachment),
             TeamAt::Creating { ticket, .. } | TeamAt::Failed { ticket } => hold(&ticket.path, &mut std::iter::once(ticket.branch.clone()), shared),
-            TeamAt::Unplaced => {}
+            TeamAt::Unplaced { path, branch } => {
+                if let Some(path) = path {
+                    hold(path, &mut branch.clone().into_iter(), shared);
+                }
+            }
         }
     }
     for op in state.ops.values() {
@@ -553,7 +548,7 @@ pub fn probed(state: &mut State, id: OpId, path: Dir, taken: bool, fx: &mut Fx) 
         _ => None,
     };
     let Some(ws) = ws else { return };
-    create.ticket = Some(Ticket { repo: ws.cwd, path, branch, base });
+    create.ticket = Some(Ticket { issue: None, repo: ws.cwd, path, branch, base });
     create.stage = CreateStage::Journaling;
     if let Kind::Fork(fork) = &mut op.kind {
         fork.stage = ForkStage::Journaling;
@@ -586,32 +581,7 @@ fn handed_over(state: &State, create: &Create) -> bool {
     written.is_some_and(|entry| matches!(&entry.work, Work::Close { consent, .. } if consent.folders.iter().any(|folder| folder.path == ticket.path)))
 }
 
-/// Git's word on a restored, taken-over creation's checkout. Standing, it
-/// is handed over as a made one is; not standing, nothing is. When git
-/// could not read the repository nothing is known: the creation and the
-/// close that took it over are both owed, their entries kept, and the next
-/// launch joins them and asks again.
-pub fn found(state: &mut State, id: OpId, found: Result<bool, String>, fx: &mut Fx) {
-    match found {
-        Ok(true) => created(state, id, Ok(()), fx),
-        Ok(false) => created(state, id, Err("no checkout of this ticket stands at its path".into()), fx),
-        Err(reason) => {
-            let Some(op) = state.ops.get_mut(&id) else { return };
-            let Some(create) = create_mut(op) else { return };
-            if create.stage != CreateStage::Creating || create.created {
-                return;
-            }
-            let taker = create.taken_by;
-            fx.warn(Warning::CheckoutUnknown { op: id, reason });
-            op.owed = true;
-            if let Some(close) = taker.and_then(|close| state.ops.get_mut(&close)) {
-                close.owed = true;
-            }
-        }
-    }
-}
-
-pub fn created(state: &mut State, id: OpId, result: StepResult, fx: &mut Fx) {
+pub fn created(state: &mut State, id: OpId, result: Result<(), CreateError>, fx: &mut Fx) {
     let Some(op) = state.ops.get_mut(&id) else { return };
     let workspace = op.workspace.clone();
     let Some(create) = create_mut(op) else { return };
@@ -621,17 +591,18 @@ pub fn created(state: &mut State, id: OpId, result: StepResult, fx: &mut Fx) {
     create.created = true;
     let ticket = create.ticket.clone().expect("a ticket");
     let team = create.team.clone();
-    if create.abandoned {
-        // Git says this ticket made the checkout: the close that took the
-        // creation over may delete it, if the person agreed. Anything else —
-        // the path another checkout's, git refusing — hands nothing over.
-        if let (Ok(()), Some(by)) = (&result, create.taken_by) {
-            hand_over(state, by, id, ticket);
-        }
-        return;
-    }
     let for_fork = create.for_fork;
     match result {
+        Err(CreateError::Uncertain { issue, reason }) => {
+            fx.warn(Warning::CreationUncertain { op: id, path: ticket.path, reason });
+            create.ticket.as_mut().expect("a ticket").issue = Some(issue);
+        }
+        outcome if create.abandoned => {
+            // Only a successful add can hand its checkout to the Close.
+            if let (Ok(()), Some(by)) = (outcome, create.taken_by) {
+                hand_over(state, by, id, ticket);
+            }
+        }
         Ok(()) => {
             if let Some(row) = state.world.teams.get_mut(&team) {
                 row.at = TeamAt::Attached { cwd: ticket.path.clone(), branch: Some(ticket.branch.clone()) };
@@ -643,7 +614,7 @@ pub fn created(state: &mut State, id: OpId, result: StepResult, fx: &mut Fx) {
                 }
             }
         }
-        Err(reason) => {
+        Err(CreateError::Refused(reason)) => {
             fx.warn(Warning::WorktreeNotCreated { op: id, path: ticket.path.clone(), reason: reason.clone() });
             if let Some(row) = state.world.teams.get_mut(&team) {
                 row.at = TeamAt::Failed { ticket };
@@ -651,6 +622,11 @@ pub fn created(state: &mut State, id: OpId, result: StepResult, fx: &mut Fx) {
             op.send(Cmd::FailTeam { workspace, team, reason });
             if let Some(create) = create_mut(op) {
                 create.stage = CreateStage::Settling;
+                // A failed fork owns only its new rows. Drop the claim
+                // before the rollback takes launches or stops sessions.
+                if create.for_fork {
+                    create.ticket = None;
+                }
             }
             if let Kind::Fork(fork) = &mut op.kind {
                 fork.stage = ForkStage::Undoing;
@@ -740,28 +716,6 @@ pub fn advance_create(state: &mut State, id: OpId, fx: &mut Fx) {
             if state.ops[&id].all_settled(saved) {
                 finish(state, id);
             }
-        }
-        CreateStage::Undoing => {
-            let op = state.ops.get_mut(&id).expect("the op");
-            let Kind::Create(create) = &op.kind else { return };
-            if create.undo_failed {
-                op.owed = true;
-            } else if create.undo_steps().iter().all(|step| create.undone.contains(step)) {
-                finish(state, id);
-            }
-        }
-    }
-}
-
-pub fn undo_step_done(create: &mut Create, step: Step, result: StepResult, fx: &mut Fx, id: OpId) {
-    if create.stage != CreateStage::Undoing || create.undone.contains(&step) {
-        return;
-    }
-    match result {
-        Ok(()) => create.undone.push(step),
-        Err(reason) => {
-            fx.warn(Warning::StepFailed { op: id, step, reason });
-            create.undo_failed = true;
         }
     }
 }
@@ -941,27 +895,7 @@ fn work_create(state: &State, id: OpId, op: &Op, create: &Create, mut owed: Owed
     }
     if create.stage == CreateStage::Creating && !create.created {
         if let Some(ticket) = &create.ticket {
-            let (op, ticket) = (id, ticket.clone());
-            owed = owed.run(if create.find_only { Effect::FindWorktree { op, ticket } } else { Effect::CreateWorktree { op, ticket } });
-        }
-    }
-    if create.stage == CreateStage::Undoing && !create.undo_failed && state.boot.cleans() {
-        if let Some(ticket) = &create.ticket {
-            // The branch goes only once the checkout is gone.
-            let checkout = Step::Checkout { path: ticket.path.clone() };
-            let step = if create.undone.contains(&checkout) {
-                Step::Branch { repo: ticket.repo.clone(), name: ticket.branch.clone() }
-            } else {
-                checkout
-            };
-            let how = match &step {
-                // The checkout this creation made, taken back.
-                Step::Checkout { path } => Clean::Checkout { repo: ticket.repo.clone(), path: path.clone(), discard: true },
-                _ => Clean::Branch { repo: ticket.repo.clone(), name: ticket.branch.clone() },
-            };
-            if !create.undone.contains(&step) {
-                owed = owed.run(Effect::Clean { op: id, step, how });
-            }
+            owed = owed.run(Effect::CreateWorktree { op: id, ticket: ticket.clone() });
         }
     }
     owed
@@ -1344,6 +1278,8 @@ fn make_fork_team(state: &mut State, id: OpId, fx: &mut Fx) {
             if let Some(refusal) = refused(&outcome) {
                 answer_op(op, fx, Answer::refused(refusal));
                 if let Some(fork) = fork_mut(op) {
+                    // The deck rejected these rows before Git was called.
+                    fork.create = None;
                     fork.stage = ForkStage::Undoing;
                 }
                 return;

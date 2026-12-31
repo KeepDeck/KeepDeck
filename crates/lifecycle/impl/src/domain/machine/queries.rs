@@ -74,9 +74,8 @@ fn deletable(state: &State, workspace: &WorkspaceId, teams: &[TeamId]) -> (Vec<F
                 continue;
             }
             // A failed creation proves nothing about its ticket's path: git
-            // may have refused because another checkout stands there. What it
-            // made itself, it took back itself; the folder is not offered.
-            TeamAt::Failed { .. } | TeamAt::Unplaced => continue,
+            // may have refused because another checkout stands there.
+            TeamAt::Failed { .. } | TeamAt::Unplaced { .. } => continue,
         };
         if path.contains(&ws.cwd) || folders.iter().any(|folder: &Folder| folder.path == path) {
             continue;
@@ -255,6 +254,9 @@ pub fn check(state: &State, workspace: &WorkspaceId, place: &Place) -> Option<Pl
             TeamAt::Attached { cwd, branch } if *cwd == place.path || (branches && branch.as_ref().is_some_and(|b| places::conflicts(b, &place.branch))) => {
                 return Some(PlaceHeld::Team);
             }
+            TeamAt::Unplaced { path, branch } if path.as_ref() == Some(&place.path) || (branches && branch.as_ref().is_some_and(|b| places::conflicts(b, &place.branch))) => {
+                return Some(PlaceHeld::Creation);
+            }
             TeamAt::Creating { ticket, .. } | TeamAt::Failed { ticket } if ticket.path == place.path || (branches && places::conflicts(&ticket.branch, &place.branch)) => {
                 return Some(PlaceHeld::Creation);
             }
@@ -285,6 +287,7 @@ pub fn claims(state: &State, dir: &Dir) -> Vec<Claim> {
     for (id, team) in &state.world.teams {
         match &team.at {
             TeamAt::Attached { cwd, .. } if cwd == dir => claims.push(Claim::Team { team: id.clone() }),
+            TeamAt::Unplaced { path: Some(path), .. } if path == dir => claims.push(Claim::Team { team: id.clone() }),
             TeamAt::Failed { ticket } if &ticket.path == dir => claims.push(Claim::Team { team: id.clone() }),
             _ => {}
         }

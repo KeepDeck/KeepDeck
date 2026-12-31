@@ -10,6 +10,15 @@ use super::journal::Ticket;
 use super::machine::Clean;
 use keepdeck_lifecycle_api::SessionId;
 
+/// A refusal precedes the add. Once Git may have changed the repository,
+/// even an error cannot authorize rollback or another attempt.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum CreateError {
+    Refused(String),
+    Uncertain { issue: super::journal::CreationIssue, reason: String },
+}
+
 pub trait Doors: Send + Sync + 'static {
     fn manage_worktree(
         &self,
@@ -20,13 +29,8 @@ pub trait Doors: Send + Sync + 'static {
     /// Whether anything is on disk at a candidate place: the folder, or a
     /// branch of that name in the repository.
     fn probe(&self, repo: &Dir, path: &Dir, branch: &str) -> bool;
-    /// `git worktree add` by the ticket; a checkout already at the ticket's
-    /// path is this ticket's and is picked up.
-    fn create_worktree(&self, ticket: &Ticket) -> Result<(), String>;
-    /// Whether the ticket's checkout stands at its path on its branch;
-    /// nothing is made. An error only when git could not read the
-    /// repository.
-    fn find_worktree(&self, ticket: &Ticket) -> Result<bool, String>;
+    /// Create a new checkout. Never adopt one already at this path.
+    fn create_worktree(&self, ticket: &Ticket) -> Result<(), CreateError>;
     /// Whether git may remove each of these folders: a linked worktree of
     /// `repo`, not its main checkout nor an ordinary folder. When git cannot
     /// say, it may.

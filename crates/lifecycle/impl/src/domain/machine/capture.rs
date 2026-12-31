@@ -64,6 +64,18 @@ impl Op {
             }
             Kind::EditWorkspace { .. } | Kind::Seat(_) | Kind::Relocate(_) | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
         }
+        if self.owed {
+            if let Some(create) = create::create_of(self) {
+                scope.teams.insert(create.team.clone());
+                scope.folders.extend(create.ticket.iter().map(|ticket| ticket.path.clone()));
+            }
+            if let Kind::Fork(fork) = &self.kind {
+                scope.panes.insert(fork.pane);
+            }
+            if let Some(teardown) = self.teardown() {
+                scope.folders.extend(teardown.removals.iter().map(|r| r.path.clone()));
+            }
+        }
         scope
     }
 

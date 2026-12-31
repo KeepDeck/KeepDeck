@@ -21,6 +21,7 @@ use keepdeck_fsm_runtime::request::Response;
 use keepdeck_git::{branch, head, provenance, repo, worktree, worktree_base};
 use keepdeck_git_operations::domain::wire::{GitFailure, GitTarget};
 use keepdeck_git_operations::infrastructure::Write as GitWrite;
+use keepdeck_lifecycle::domain::{doors::CreateError, journal::CreationIssue};
 use keepdeck_lifecycle::domain::machine::Event;
 use keepdeck_lifecycle::domain::model::{Answer, Refusal};
 use keepdeck_lifecycle::infrastructure::requester::{Requester, Writing};
@@ -407,64 +408,27 @@ pub(crate) fn place_taken(repo: &Path, path: &Path, branch: &str) -> bool {
     folder || repo::branch_exists(repo, branch).unwrap_or(true)
 }
 
-/// Create a ticket's worktree: on the branch the ticket names — never
-/// another — from its base, pinned. A checkout already at the ticket's path
-/// on that branch is this ticket's (an add that finished before its result
-/// was recorded) and is picked up; anything else there is refused.
-pub(crate) fn create_by_ticket(locks: &RepoLocks, repo_path: &Path, path: &Path, branch: &str, base: Option<&str>) -> Result<(), String> {
+/// Only this call's successful add establishes a new checkout. An existing
+/// registration can belong to someone else even on the requested branch.
+pub(crate) fn create_by_ticket(locks: &RepoLocks, repo_path: &Path, path: &Path, branch: &str, base: Option<&str>) -> Result<(), CreateError> {
+    use CreateError::Refused;
     if !repo::is_git_repo(repo_path) {
-        return Err(format!("not a git repository: {}", repo_path.display()));
+        return Err(Refused(format!("not a git repository: {}", repo_path.display())));
     }
-    let lock = locks.for_repo(repo_path)?;
+    let lock = locks.for_repo(repo_path).map_err(Refused)?;
     let _guard = lock.write().expect("repository lock poisoned");
-    match at_ticket(repo_path, path, branch)? {
-        AtTicket::Its => return Ok(()),
-        AtTicket::Another(other) => return Err(format!("{} is a checkout of {other} already, not of {branch}", path.display())),
-        AtTicket::Nothing => {}
+    if place_taken(repo_path, path, branch) || worktree::list(repo_path).map_err(|e| Refused(e.to_string()))?.iter().any(|row| worktree::paths_match(&row.path, path)) {
+        return Err(Refused(format!("worktree path or branch already in use: {}", path.display())));
     }
-    let (base, base_branch_ref) = resolve_base(repo_path, base, None)?;
-    worktree_base::check_checkout(repo_path, &base).map_err(|error| match error {
+    let (base, base_branch_ref) = resolve_base(repo_path, base, None).map_err(Refused)?;
+    worktree_base::check_checkout(repo_path, &base).map_err(|error| Refused(match error {
         worktree_base::CheckoutError::Replaced => "git_base_replaced",
         worktree_base::CheckoutError::Unavailable => "git_base_unavailable",
-    })?;
+    }.into()))?;
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("create worktree parent dir: {e}"))?;
+        std::fs::create_dir_all(parent).map_err(|e| Refused(format!("create worktree parent dir: {e}")))?;
     }
     add_worktree_with_base(repo_path, path, branch, &base, base_branch_ref.as_deref())
-}
-
-/// Whether a ticket's checkout stands — git's word, nothing made: a
-/// checkout of the repository at the ticket's path, on its branch, is what
-/// a close may delete as this ticket's (`true`). Nothing there, or another
-/// branch's checkout, is `false`. A repository git cannot read says
-/// nothing: an error, never `false`.
-pub(crate) fn find_by_ticket(locks: &RepoLocks, repo_path: &Path, path: &Path, branch: &str) -> Result<bool, String> {
-    let lock = locks.for_repo(repo_path)?;
-    let _guard = lock.write().expect("repository lock poisoned");
-    Ok(matches!(at_ticket(repo_path, path, branch)?, AtTicket::Its))
-}
-
-/// What git's list of the repository's checkouts has at a ticket's path.
-enum AtTicket {
-    Nothing,
-    /// A checkout on the ticket's branch: an add that finished, its result
-    /// recorded or not.
-    Its,
-    /// A checkout of something else: this branch, or a detached HEAD.
-    Another(String),
-}
-
-/// An error only when git could not read the repository's checkouts.
-fn at_ticket(repo_path: &Path, path: &Path, branch: &str) -> Result<AtTicket, String> {
-    let here = worktree::list(repo_path)
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .find(|row| worktree::paths_match(&row.path, path));
-    Ok(match here.map(|row| row.branch) {
-        None => AtTicket::Nothing,
-        Some(Some(found)) if found == branch => AtTicket::Its,
-        Some(other) => AtTicket::Another(other.unwrap_or_else(|| "a detached HEAD".into())),
-    })
 }
 
 /// Whether `git worktree remove` can take each of `paths`: a linked worktree of
@@ -541,59 +505,19 @@ pub(crate) fn tag_head(locks: &RepoLocks, repo_path: &Path, path: &Path, name: &
     save_head(repo_path, path, name).map(drop)
 }
 
-/// Undo a worktree this function just created: remove it, drop the
-/// administrative record, delete its branch.
-///
-/// Its own step, rather than three calls at the rollback site, because that site
-/// was a SECOND hand-assembled removal — it skipped the prune that
-/// [`remove_worktree`] does, so a rollback git abandoned midway left a
-/// registration behind that nothing else would ever clear (the frontend treats a
-/// failed create as "nothing landed" and never asks to remove this path again).
-fn discard_worktree(repo_path: &Path, path: &Path, branch: &str) -> Result<(), String> {
-    worktree::remove(repo_path, path, true)
-        .map_err(|e| format!("remove worktree during rollback: {e}"))?;
-    // Best-effort, like the prune in `remove_worktree`: the record is stale
-    // whether or not git managed to drop it here.
-    if let Err(e) = worktree::prune(repo_path) {
-        log::warn!(
-            "worktree: prune after rollback failed in {}: {e}",
-            repo_path.display()
-        );
-    }
-    repo::delete_branch(repo_path, branch, true)
-        .map_err(|e| format!("delete branch during rollback: {e}"))
-}
-
-/// Provision one worktree and attach its Git-native base metadata as one
-/// application-level operation. If metadata cannot be recorded, remove the
-/// just-created worktree and branch so callers never receive a partially
-/// provisioned agent.
+/// Once Git has started, even an error can leave user changes in the
+/// checkout. Preserve the registration and branch for reconciliation.
 fn add_worktree_with_base(
     repo_path: &Path,
     path: &Path,
     branch: &str,
     base_commit: &str,
     base_branch_ref: Option<&str>,
-) -> Result<(), String> {
-    worktree::add(repo_path, path, branch, base_commit).map_err(|e| e.to_string())?;
-
-    let managed_branch_ref = format!("refs/heads/{branch}");
-    if let Err(metadata_error) = worktree_base::record(
-        path,
-        base_commit,
-        base_branch_ref,
-        &managed_branch_ref,
-    ) {
-        let cleanup_error = discard_worktree(repo_path, path, branch).err();
-        let cleanup = cleanup_error
-            .map(|e| format!("; rollback also failed: {e}"))
-            .unwrap_or_default();
-        return Err(format!(
-            "could not record worktree base metadata: {metadata_error}{cleanup}"
-        ));
-    }
-
-    Ok(())
+) -> Result<(), CreateError> {
+    worktree::add(repo_path, path, branch, base_commit)
+        .map_err(|error| CreateError::Uncertain { issue: CreationIssue::Add, reason: error.to_string() })?;
+    worktree_base::record(path, base_commit, base_branch_ref, &format!("refs/heads/{branch}"))
+        .map_err(|error| CreateError::Uncertain { issue: CreationIssue::Metadata, reason: error.to_string() })
 }
 
 /// Remove the checkout at `path` and its registration, its uncommitted work
@@ -1313,77 +1237,38 @@ mod tests {
     }
 
     #[test]
-    fn metadata_failure_rolls_back_the_new_worktree_and_branch() {
-        let repo = init_repo("metadata-rollback");
-        let base = keepdeck_git::repo::resolve_commit(&repo, "HEAD").unwrap();
-        let target = repo.with_file_name(format!(
-            "{}-rollback-wt",
-            repo.file_name().unwrap().to_string_lossy()
-        ));
-        let branch = "kd/rollback/1";
-        let _ = std::fs::remove_dir_all(&target);
-
-        let error = add_worktree_with_base(
-            &repo,
-            &target,
-            branch,
-            &base,
-            Some("refs/heads/invalid branch"),
-        )
-        .expect_err("invalid symbolic base must fail");
-
-        assert!(
-            error.contains("could not record worktree base metadata"),
-            "unexpected error: {error}"
-        );
-        assert!(!target.exists(), "partially-created worktree leaked");
-        assert!(
-            !keepdeck_git::repo::branch_exists(&repo, branch).unwrap(),
-            "partially-created branch leaked"
-        );
-        let registrations = git_out(&repo, &["worktree", "list", "--porcelain"]);
-        assert!(
-            !registrations.contains("-rollback-wt"),
-            "worktree registration leaked:\n{registrations}"
-        );
-
-        let _ = std::fs::remove_dir_all(&repo);
+    fn metadata_failure_keeps_the_checkout_and_a_branch_changed_during_add() {
+        let repo = init_repo("metadata-failure");
+        check_metadata_failure(&repo);
     }
 
     #[test]
-    fn metadata_failure_rolls_back_a_sha256_worktree_and_branch() {
-        let Some(repo) = init_sha256_repo("metadata-rollback-sha256") else {
-            return;
-        };
-        let base = keepdeck_git::repo::resolve_commit(&repo, "HEAD").unwrap();
-        assert_eq!(base.len(), 64, "fixture must use SHA-256 object ids");
-        let target = repo.with_file_name(format!(
-            "{}-rollback-wt",
-            repo.file_name().unwrap().to_string_lossy()
-        ));
-        let branch = "kd/rollback-sha256/1";
-        let _ = std::fs::remove_dir_all(&target);
+    fn metadata_failure_preserves_a_sha256_checkout() {
+        let Some(repo) = init_sha256_repo("metadata-failure-sha256") else { return };
+        assert_eq!(keepdeck_git::repo::resolve_commit(&repo, "HEAD").unwrap().len(), 64);
+        check_metadata_failure(&repo);
+    }
 
-        let error = add_worktree_with_base(
-            &repo,
-            &target,
-            branch,
-            &base,
-            Some("refs/heads/invalid branch"),
-        )
-        .expect_err("invalid symbolic base must fail");
-
-        assert!(
-            error.contains("could not record worktree base metadata"),
-            "unexpected error: {error}"
-        );
-        assert!(!target.exists(), "partially-created worktree leaked");
-        assert!(
-            !keepdeck_git::repo::branch_exists(&repo, branch).unwrap(),
-            "partially-created branch leaked"
-        );
-
-        let _ = std::fs::remove_dir_all(&repo);
+    fn check_metadata_failure(repo: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        // A successful add can run a hook before metadata is written. Its
+        // changes and a replacement branch tip must survive a later error.
+        let original = keepdeck_git::repo::resolve_commit(repo, "HEAD").unwrap();
+        git(repo, &["commit", "--allow-empty", "-qm", "base"]);
+        let base = keepdeck_git::repo::resolve_commit(repo, "HEAD").unwrap();
+        let hooks = tempfile::tempdir().unwrap();
+        let hook = hooks.path().join("post-checkout");
+        std::fs::write(&hook, "#!/bin/sh\necho keep > unsaved\ngit update-ref refs/heads/kd/new HEAD~1\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        git(repo, &["config", "core.hooksPath", hooks.path().to_str().unwrap()]);
+        let output = tempfile::tempdir().unwrap();
+        let target = output.path().join("checkout");
+        let result = add_worktree_with_base(repo, &target, "kd/new", &base, Some("refs/heads/invalid branch"));
+        assert!(matches!(result, Err(CreateError::Uncertain { issue: CreationIssue::Metadata, .. })));
+        assert_eq!(std::fs::read(target.join("unsaved")).unwrap(), b"keep\n");
+        assert_eq!(keepdeck_git::repo::resolve_commit(repo, "refs/heads/kd/new").unwrap(), original);
+        assert!(worktree::list(repo).unwrap().iter().any(|row| worktree::paths_match(&row.path, &target)));
+        std::fs::remove_dir_all(repo).unwrap();
     }
 
     #[test]
@@ -1764,7 +1649,7 @@ mod tests {
         let branch = "kd/base/1";
         let create = |rev| create_by_ticket(&locks, repo, &destination, branch, Some(rev));
         let refused = |rev| {
-            assert_eq!(create(rev).unwrap_err(), "git_base_replaced");
+            assert_eq!(create(rev).unwrap_err(), CreateError::Refused("git_base_replaced".into()));
             assert!(!destination.parent().unwrap().exists());
             assert!(!repo::branch_exists(repo, branch).unwrap());
         };
@@ -1795,7 +1680,7 @@ mod tests {
             b"tip"
         );
         git(repo, &["tag", "-d", "pinned"]);
-        create("refs/tags/pinned").expect("recover the completed ticket without its old tag");
+        assert!(matches!(create("refs/tags/pinned"), Err(CreateError::Refused(_))));
     }
 
     #[test]
@@ -1825,7 +1710,7 @@ mod tests {
         let path = target.path().join("new/checkout");
         let branch = "kd/missing/1";
         let result = create_by_ticket(&RepoLocks::default(), &repo, &path, branch, None);
-        assert_eq!(result.unwrap_err(), "git_base_unavailable");
+        assert_eq!(result.unwrap_err(), CreateError::Refused("git_base_unavailable".into()));
         assert_eq!(missing(), before);
         assert!(!path.parent().unwrap().exists());
         assert!(!repo::branch_exists(&repo, branch).unwrap());
@@ -1833,7 +1718,7 @@ mod tests {
     }
 
     #[test]
-    fn a_ticket_makes_its_own_branch_or_nothing_and_its_finished_checkout_is_picked_up() {
+    fn a_ticket_creates_once_and_never_adopts_an_existing_checkout() {
         let repo = init_repo("door-ticket");
         let locks = RepoLocks::default();
         let wt = repo.with_file_name(format!("{}-wt", repo.file_name().unwrap().to_string_lossy()));
@@ -1841,8 +1726,13 @@ mod tests {
 
         create_by_ticket(&locks, &repo, &wt, "kd/ticket/1", None).expect("created");
         assert_eq!(git_out(&wt, &["branch", "--show-current"]).trim(), "kd/ticket/1");
-        // A repeat after a lost result: the checkout is this ticket's.
-        create_by_ticket(&locks, &repo, &wt, "kd/ticket/1", None).expect("picked up");
+        // Retry cannot tell a lost result from another checkout at the same
+        // path, even on the same branch and base.
+        std::fs::write(wt.join("unsaved"), b"keep").unwrap();
+        let tip = git_out(&wt, &["rev-parse", "HEAD"]);
+        assert!(matches!(create_by_ticket(&locks, &repo, &wt, "kd/ticket/1", None), Err(CreateError::Refused(_))));
+        assert_eq!(std::fs::read(wt.join("unsaved")).unwrap(), b"keep");
+        assert_eq!(git_out(&repo, &["rev-parse", "refs/heads/kd/ticket/1"]), tip);
         // The same place for another branch is someone else's checkout.
         assert!(create_by_ticket(&locks, &repo, &wt, "kd/ticket/2", None).is_err());
 
@@ -1853,28 +1743,6 @@ mod tests {
         assert!(create_by_ticket(&locks, &repo, &other, "kd/ticket/3", None).is_err());
         assert!(!other.join(".git").exists(), "nothing was made");
         assert!(!branch_listed(&repo, "kd/ticket/3-2"), "no stepped name");
-        let _ = std::fs::remove_dir_all(&wt);
-        let _ = std::fs::remove_dir_all(&repo);
-    }
-
-    /// Finding a ticket's checkout makes nothing: it stands at the ticket's
-    /// path on the ticket's branch, or it does not — and a repository git
-    /// cannot read says neither.
-    #[test]
-    fn a_tickets_checkout_is_found_only_where_it_stands_on_its_branch_and_never_made() {
-        let repo = init_repo("door-find");
-        let locks = RepoLocks::default();
-        let wt = repo.with_file_name(format!("{}-wt", repo.file_name().unwrap().to_string_lossy()));
-        let _ = std::fs::remove_dir_all(&wt);
-
-        assert_eq!(find_by_ticket(&locks, &repo, &wt, "kd/find/1"), Ok(false), "none stands");
-        assert!(!wt.exists(), "nothing was made");
-        assert!(!branch_listed(&repo, "kd/find/1"));
-        create_by_ticket(&locks, &repo, &wt, "kd/find/1", None).expect("created");
-        assert_eq!(find_by_ticket(&locks, &repo, &wt, "kd/find/1"), Ok(true), "this ticket's");
-        assert_eq!(find_by_ticket(&locks, &repo, &wt, "kd/find/2"), Ok(false), "another branch's checkout");
-        let unreadable = repo.with_file_name(format!("{}-gone", repo.file_name().unwrap().to_string_lossy()));
-        assert!(find_by_ticket(&locks, &unreadable, &wt, "kd/find/1").is_err(), "no repository to read: nothing known");
         let _ = std::fs::remove_dir_all(&wt);
         let _ = std::fs::remove_dir_all(&repo);
     }

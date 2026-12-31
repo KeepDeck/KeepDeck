@@ -104,18 +104,7 @@ pub(super) fn protected(state: &State, except: Option<OpId>) -> BTreeSet<Dir> {
         .values()
         .map(|w| w.cwd.clone())
         .collect();
-    for row in state.world.teams.values() {
-        use crate::domain::world::TeamAt;
-        match &row.at {
-            TeamAt::Attached { cwd, .. } => {
-                dirs.insert(cwd.clone());
-            }
-            TeamAt::Creating { ticket, .. } | TeamAt::Failed { ticket } => {
-                dirs.insert(ticket.path.clone());
-            }
-            TeamAt::Unplaced => {}
-        }
-    }
+    dirs.extend(state.world.teams.values().filter_map(|row| row.at.folder()).cloned());
     dirs.extend(state.writers.values().flat_map(|w| w.nested_dirs()).cloned());
     dirs.extend(state.sessions.open().values().filter_map(|s| s.dir.clone()));
     dirs.extend(state.attempts.values().filter_map(|a| a.dir.clone()));

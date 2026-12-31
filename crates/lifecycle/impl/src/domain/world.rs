@@ -58,7 +58,7 @@ pub enum TeamAtFacts {
     Attached { cwd: Dir, branch: Option<String> },
     /// A creation the deck saved as going on; boot reconciles it with the
     /// journal.
-    Provisioning { path: Dir, branch: Option<String> },
+    Provisioning { repo: Option<Dir>, path: Dir, branch: Option<String>, base: Option<String> },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -102,9 +102,9 @@ pub enum TeamAt {
     Creating { op: OpId, ticket: Ticket },
     /// Its creation failed; the place stays the team's until Retry or Close.
     Failed { ticket: Ticket },
-    /// A team the deck saved as being created, from the facts until boot
-    /// reads the journal and says what became of it.
-    Unplaced,
+    /// A legacy request without enough information for Retry. Reserve the
+    /// known place, but never let a member run there.
+    Unplaced { path: Option<Dir>, branch: Option<String> },
 }
 
 impl TeamAt {
@@ -114,7 +114,7 @@ impl TeamAt {
         match self {
             TeamAt::Attached { cwd, .. } => Some(cwd),
             TeamAt::Creating { ticket, .. } | TeamAt::Failed { ticket } => Some(&ticket.path),
-            TeamAt::Unplaced => None,
+            TeamAt::Unplaced { path, .. } => path.as_ref(),
         }
     }
 }
@@ -154,9 +154,12 @@ impl World {
             for team in &ws.teams {
                 let at = match &team.at {
                     TeamAtFacts::Attached { cwd, branch } => TeamAt::Attached { cwd: cwd.clone(), branch: branch.clone() },
-                    // Placed nowhere until boot reads the journal: the
-                    // creation is going on, failed, or done.
-                    TeamAtFacts::Provisioning { .. } => TeamAt::Unplaced,
+                    TeamAtFacts::Provisioning { repo: Some(repo), path, branch: Some(branch), base }
+                        if !repo.as_str().is_empty() && !branch.is_empty() && !path.as_str().is_empty() =>
+                    {
+                        TeamAt::Failed { ticket: Ticket { issue: None, repo: repo.clone(), path: path.clone(), branch: branch.clone(), base: base.clone() } }
+                    }
+                    TeamAtFacts::Provisioning { path, branch, .. } => TeamAt::Unplaced { path: Some(path.clone()), branch: branch.clone() },
                 };
                 world.teams.insert(team.id.clone(), Team { workspace: ws.id.clone(), at });
             }
@@ -170,15 +173,12 @@ impl World {
         world
     }
 
-    /// The folder a team's members run in: its own, or the workspace's when
-    /// it has none yet.
+    /// A pending request gives no member a working directory.
     pub fn team_cwd(&self, team: &TeamId) -> Option<Dir> {
         let team = self.teams.get(team)?;
         match &team.at {
             TeamAt::Attached { cwd, .. } => Some(cwd.clone()),
-            TeamAt::Creating { .. } | TeamAt::Failed { .. } | TeamAt::Unplaced => {
-                self.workspaces.get(&team.workspace).map(|ws| ws.cwd.clone())
-            }
+            TeamAt::Creating { .. } | TeamAt::Failed { .. } | TeamAt::Unplaced { .. } => None,
         }
     }
 
@@ -227,7 +227,7 @@ mod tests {
                     TeamFacts { id: TeamId("team-2".into()), at: TeamAtFacts::Attached { cwd: Dir::new("/repo"), branch: None } },
                     TeamFacts {
                         id: TeamId("team-3".into()),
-                        at: TeamAtFacts::Provisioning { path: Dir::new("/wt/kd-app-3"), branch: None },
+                        at: serde_json::from_str(r#"{"kind":"provisioning","path":"/wt/kd-app-3","branch":null}"#).unwrap(),
                     },
                 ],
                 panes: vec![
@@ -251,6 +251,8 @@ mod tests {
     #[test]
     fn a_creation_the_deck_saved_as_going_on_is_not_trusted_as_a_folder() {
         let world = World::from_facts(&facts());
-        assert_eq!(world.teams[&TeamId("team-3".into())].at, TeamAt::Unplaced, "boot settles it with the journal");
+        let team = TeamId("team-3".into());
+        assert_eq!(world.team_cwd(&team), None);
+        assert_eq!(world.teams[&team].at.folder(), Some(&Dir::new("/wt/kd-app-3")));
     }
 }

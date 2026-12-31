@@ -90,11 +90,8 @@ mod tests {
             }
             false
         }
-        fn create_worktree(&self, _ticket: &Ticket) -> Result<(), String> {
+        fn create_worktree(&self, _ticket: &Ticket) -> Result<(), crate::domain::doors::CreateError> {
             Ok(())
-        }
-        fn find_worktree(&self, _ticket: &Ticket) -> Result<bool, String> {
-            Ok(true)
         }
         fn removable(&self, _repo: &Dir, paths: &[Dir]) -> Vec<bool> {
             vec![true; paths.len()]

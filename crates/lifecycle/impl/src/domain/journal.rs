@@ -14,14 +14,26 @@ use super::model::{Consent, SessionKey};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// The worktree a creation makes: written before `git worktree add`, so a
-/// checkout found there after a crash is this ticket's.
+/// The step whose outcome prevents a new attempt or cleanup. Keep the
+/// code with the ticket. Detailed diagnostics stay in the host log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CreationIssue {
+    Add,
+    Metadata,
+    Worker,
+}
+
+/// A request written before `git worktree add`. It does not identify a
+/// checkout found at the same path after a crash.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ticket {
     pub repo: Dir,
     pub path: Dir,
     pub branch: String,
     pub base: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue: Option<CreationIssue>,
 }
 
 /// What a Close ends.

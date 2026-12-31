@@ -239,7 +239,7 @@ impl Teardown {
 /// fork hands its checkout over itself, to whichever Close has its pane.
 pub fn taken_over_by_close(op: &Op) -> bool {
     match &op.kind {
-        Kind::Create(_) => true,
+        Kind::Create(create) => !op.owed && !create.uncertain(),
         Kind::Teardown(teardown) => teardown.kind == model::Teardown::Archive,
         Kind::Fork(fork) => fork.hook_outstanding(),
         _ => false,
@@ -974,7 +974,6 @@ pub fn step_done(state: &mut State, id: OpId, step: Step, result: StepResult, fx
             }
         }
         Kind::Fork(fork) => super::create::fork_step_done(fork, step, result, fx, id),
-        Kind::Create(create) => super::create::undo_step_done(create, step, result, fx, id),
         Kind::Reconcile(reconcile) => {
             if let Err(reason) = result {
                 fx.warn(Warning::StoresKept { op: id, reason });
@@ -1046,7 +1045,7 @@ pub struct Unheld {
     pub path: Dir,
     pub tag: Option<String>,
     /// The repository it removes from, taken while its workspace stood. None
-    /// only when restored from an entry without it, its workspace gone: owed.
+    /// only when restored from an old entry without it.
     pub repo: Option<Dir>,
     /// The person agreed to lose its uncommitted work.
     #[serde(default)]
@@ -1064,6 +1063,10 @@ impl Unheld {
 
     pub fn journaled(&self) -> Work {
         Work::RemoveUnheld { path: self.path.clone(), tag: self.tag.clone(), repo: self.repo.clone(), discard: self.discard }
+    }
+
+    pub(super) fn complete(&self) -> bool {
+        self.steps().iter().all(|step| self.done.contains(step))
     }
 
     fn steps(&self) -> Vec<Step> {
@@ -1099,11 +1102,7 @@ pub fn advance_unheld(state: &mut State, id: OpId, fx: &mut Fx) {
         }
         return;
     }
-    if unheld.repo.is_none() {
-        op.owed = true;
-        return;
-    }
-    if unheld.steps().iter().all(|step| unheld.done.contains(step)) {
+    if unheld.complete() {
         finish(state, id);
     }
 }
