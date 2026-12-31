@@ -286,6 +286,104 @@ fn pull_rebase_keeps_publication_evidence_from_before_the_fetch() {
 }
 
 #[test]
+fn push_evidence_protects_the_whole_series_even_when_tracking_never_moved() {
+    use keepdeck_git::operation::remote::connection::push;
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let pin = init(dir);
+    let checkout = pin.checkout.get().unwrap();
+    let run = |args: &[&str]| git(dir, args, b"");
+    run(&["remote", "add", "one", A]);
+    run(&["config", "branch.main.remote", "one"]);
+    run(&["config", "branch.main.merge", "refs/heads/trunk"]);
+    let tracking = "refs/remotes/one/trunk";
+    let base = run(&["rev-parse", "HEAD"]);
+    let remote = tempfile::tempdir().unwrap();
+    let path = remote.path().to_str().unwrap();
+    git(remote.path(), &["init", "-q", "--bare", "-b", "trunk"], b"");
+    run(&["push", path, "HEAD:refs/heads/trunk"]);
+    let server = run(&["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "server"]);
+    run(&["update-ref", tracking, &base]);
+    run(&["commit", "--allow-empty", "-qm", "first"]);
+    let first = run(&["rev-parse", "HEAD"]);
+    run(&["commit", "--allow-empty", "-qm", "second"]);
+    let tip = run(&["rev-parse", "HEAD"]);
+    let storage = tempfile::tempdir().unwrap();
+    let reopen = || {
+        journal::Journal::with_roots(
+            storage.path().join("journal"),
+            Arc::new(crate::domain::Roots::default),
+        )
+    };
+    let journal = reopen();
+    let push = || {
+        journal
+            .begin_push(
+                checkout,
+                id(),
+                "one",
+                push::Receipt {
+                    reference: "refs/heads/trunk".into(),
+                    destination: "d".repeat(64),
+                    before: Some(base.clone()),
+                    after: Some(tip.clone()),
+                },
+            )
+            .unwrap()
+    };
+    let history = GitPushHistory {
+        branch: "main".into(),
+        mode: GitPushMode::Normal,
+        outgoing: [&first, &tip]
+            .into_iter()
+            .map(|oid| GitPlanEntry {
+                oid: oid.clone(),
+                subject: String::new(),
+            })
+            .collect(),
+        outgoing_total: 2,
+        lost: vec![],
+        lost_total: 0,
+        destination: "d".repeat(64),
+    };
+    let pending = push();
+    let published = || {
+        let version = read(checkout).unwrap().version;
+        let plan = keepdeck_git::operation::plan::preview(
+            checkout,
+            &version,
+            keepdeck_git::operation::plan::Kind::Rebase,
+            &server,
+            None,
+        )
+        .unwrap();
+        reopen()
+            .published(checkout, keepdeck_git::operation::plan::Kind::Rebase, &plan)
+            .unwrap()
+    };
+    run(&["branch", "peer", &server]);
+    assert!(published());
+    pending.finish_push(false, Some(&history)).unwrap();
+    assert!(!published());
+    let accepted = push();
+    run(&["push", path, "HEAD:refs/heads/trunk"]);
+    accepted.finish_push(true, Some(&history)).unwrap();
+    assert_eq!(run(&["rev-parse", tracking]), base);
+    run(&["push", path, "+peer:refs/heads/trunk"]);
+    run(&["fetch", path, &format!("+refs/heads/trunk:{tracking}")]);
+    for local in [&tip, &first] {
+        run(&["update-ref", "HEAD", local]);
+        let contact = downloaded(&pin, &server, vec![]);
+        assert!(
+            matches!(integrate(&pin, &contact, GitIntegrationKind::Rebase, &ACTIVE, &reopen()),
+            Ok(Observed::Approved(Approval::Integration(p))) if p.published)
+        );
+        assert_eq!(run(&["rev-parse", "HEAD"]), *local);
+    }
+    assert_eq!(git(remote.path(), &["rev-parse", "HEAD"], b""), server);
+}
+
+#[test]
 fn pull_checks_the_downloaded_tip_configuration_and_worktree_before_integration() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

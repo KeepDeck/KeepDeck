@@ -273,7 +273,11 @@ impl Journal {
         name: &str,
         receipt: push::Receipt,
     ) -> io::Result<Pending<'_>> {
-        self.start(
+        let tip = receipt
+            .after
+            .clone()
+            .filter(|_| receipt.reference.starts_with("refs/heads/"));
+        let pending = self.start(
             checkout,
             Evidence {
                 context: Sha256::digest(receipt.reference.as_bytes()).into(),
@@ -287,7 +291,16 @@ impl Journal {
                 before: receipt.before,
                 after: receipt.after,
             },
-        )
+        )?;
+        if let Some(tip) = tip {
+            // Persist the tip before dispatch. A lost reply retains the
+            // evidence, an explicit rejection removes only this attempt.
+            if let Err(error) = self.stage_push(checkout, &pending.id, tip) {
+                pending.finish(false)?;
+                return Err(error);
+            }
+        }
+        Ok(pending)
     }
 
     pub(super) fn begin_fetch(

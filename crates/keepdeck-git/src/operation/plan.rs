@@ -119,7 +119,7 @@ pub(super) fn direct(refs: &[Reference], name: &str, expected: &str) -> Result<(
 // Subtract the pinned graph tips from one commit. No output means at
 // least one of those tips reaches it. Never use --all (includes private
 // namespaces) or pass a user-provided ref as a revision expression.
-pub(super) fn reachable<'a>(
+pub fn reachable<'a>(
     root: &Path,
     id: &str,
     tips: impl Iterator<Item = &'a str>,

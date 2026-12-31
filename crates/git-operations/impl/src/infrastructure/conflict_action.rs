@@ -440,7 +440,7 @@ impl Handler {
                             Ok(push::Outcome::Unknown) => return Ok(Outcome::Unknown),
                             Err(err) => Err(push_failure(err)),
                         };
-                        if pending.finish(outcome.is_ok()).is_err() {
+                        if pending.finish_push(outcome.is_ok(), plan.history.as_ref()).is_err() {
                             return Ok(Outcome::Unknown);
                         }
                         outcome
