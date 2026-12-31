@@ -1,6 +1,6 @@
 //! Usage tailer — per-pane session-file followers (Claude transcripts,
 //! Codex rollouts, Kimi wire logs), and the ROUTER of what they yield:
-//! usage events to the usage channel, recovered interrupt markers to the
+//! usage events to the agent report channel, recovered interrupt markers to the
 //! status channel. The concerns live in submodules — `dialects` (which
 //! lines matter per CLI), `reader` (incremental byte draining), `totals`
 //! (running token cumulatives), `route` (wire shapes and the two-channel

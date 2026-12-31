@@ -10,7 +10,7 @@ use crate::bridge::Report;
 /// The transport keys `wrap` writes and `route` reads back. One set of
 /// names on purpose: `Value` indexing on a missing key yields `Null`, not
 /// an error, so a rename drifting between the two functions would silently
-/// classify every interrupt as plain usage.
+/// classify every interrupt as an agent report.
 const EVENT_KEY: &str = "event";
 const CATCH_UP_KEY: &str = "catchUp";
 const SUBAGENT_KEY: &str = "subagent";
@@ -97,9 +97,9 @@ pub(super) enum Routed {
 }
 
 /// Route one wrapped report. An interrupt marker is a STATUS edge, not
-/// usage — it moves channels with the same correlation, keeping its source
+/// an agent report — it moves channels with the same correlation, keeping its source
 /// time so the tracker can drop a marker that predates the turn it would
-/// end. Everything else is usage, catch-up or live alike.
+/// end. Everything else is an agent report, catch-up or live alike.
 pub(super) fn route(report: Report) -> Routed {
     // A record a dialect asked to have carried is not this side's reading of
     // anything — it travels as itself, and what it MEANS is applied by the
@@ -115,7 +115,7 @@ pub(super) fn route(report: Report) -> Routed {
         return Routed::Report(report);
     }
     // The lane the dialect DECLARED. A record about the numbers — the pane's
-    // live gauges, or a call it made — rides the usage channel and keeps the
+    // live gauges, or a call it made — rides the agent report channel and keeps the
     // wrapper it came in: its normalizer reads the whole envelope, its place
     // in the store and catch-up mark included.
     let lane = &report.payload[EVENT_KEY]["lane"];
@@ -180,10 +180,10 @@ mod tests {
         }
     }
 
-    // A call is about the numbers: it rides the usage channel, and keeps its
+    // A call is about the numbers: it rides the agent report channel, and keeps its
     // place in the store for the plugin that needs it as an id.
     #[test]
-    fn a_call_rides_the_usage_channel_with_its_place() {
+    fn a_call_rides_the_report_channel_with_its_place() {
         let mut call = event(serde_json::json!({
             "type": CARRIED_RECORD, "record": {}, "lane": "calls",
             "context": { "payload.model": "gpt-6.1-sol" }
@@ -201,7 +201,7 @@ mod tests {
     }
 
     // The two-channel decision itself — a typo in either literal or a
-    // reshaped wrap() would silently send interrupts down the usage lane,
+    // reshaped wrap() would silently send interrupts down the agent report channel,
     // where the usage normalizers drop them and the pane never leaves
     // "working" after an Esc.
     #[test]
