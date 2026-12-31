@@ -1,0 +1,136 @@
+import { expect, it, vi } from "vitest";
+import type {
+  GitCommitChange, GitCommitPage, GitComparison, GitOperations, GitReviewAction,
+  GitReviewAnswer, GitReviewResult, ReviewDraft,
+} from "@keepdeck/plugin-api";
+import { createBranchReviewFiles, type BranchComparison } from "./branchReviewFiles";
+import { BranchReviewInputs, createBranchReview, type ReviewAttempts } from "./branchReviewModel";
+
+const choice: BranchComparison = { kind: "branch", left: "base", right: "tip", base: { kind: "commit", oid: "base" } };
+const round = { reviewUid: "review", number: 1 };
+
+function file(index: number, path: string): GitCommitChange {
+  const side = { path, mode: 0o100644, oid: "blob" };
+  return { index, kind: "modified", score: null, before: side, after: side };
+}
+
+function draft(i: number): ReviewDraft {
+  return {
+    message: { reviewUid: round.reviewUid, messageId: "draft-" + i },
+    threadId: "thread-" + i, round: 1, version: i + 1, body: "Saved draft " + i,
+    anchor: {
+      path: i % 2 || i === 16 ? "a.ts" : "b.ts", side: i % 2 ? "before" : "after",
+      lines: { start: 5, end: 6 }, quote: "a line", position: { kind: "unavailable" },
+    },
+  };
+}
+
+function answer(result: GitReviewResult): GitReviewAnswer {
+  return { ok: true, snapshot: "snapshot", recipients: [], result };
+}
+
+it("reopens the input’s file, keeps another editor intact, and retries exact selected versions across pages", async () => {
+  const filesByPage = [file(0, "a.ts"), file(1, "b.ts")];
+  const saved = Array.from({ length: 17 }, (_, i) => draft(i));
+  const attempts: ReviewAttempts = { drafts: new Map(), locations: new Map() };
+  const writes: { path: unknown; action: GitReviewAction }[] = [];
+  let comparisons = 0;
+  let latest: GitComparison | undefined;
+  let draftSaves = 0;
+  let publishAttempts = 0;
+  const git: Pick<GitOperations, "range" | "compareCommit" | "review"> = {
+    async range(_scope, _version, _choice, next) {
+      const value: GitCommitPage = {
+        scope: "scope", version: "version", range: { parent: "base", commit: "tip" }, selection: "selection",
+        changes: [filesByPage[next ? 1 : 0]], next: next ? null : "more-files",
+      };
+      return { ok: true, value };
+    },
+    async compareCommit(_scope, _version, _selection, index) {
+      const side = filesByPage[index].after;
+      const version = side && { ...side, content: { kind: "text" as const, text: "example\n" } };
+      latest = { scope: "scope", version: "version", before: version, after: version, edits: [] };
+      comparisons++;
+      return { ok: true, value: latest };
+    },
+    async review(comparison, _snapshot, action) {
+      if (comparison !== latest) return { ok: false, error: "denied" };
+      if (action.kind === "list") return answer({ kind: "drafts",
+        items: action.before ? saved.slice(16) : saved.slice(0, 16), before: action.before ? null : 10 });
+      if (action.kind === "reviews") return answer({ kind: "reviews", items: [], before: null });
+      if (action.kind === "edit") {
+        writes.push({ path: comparison.after?.path, action });
+        const old = saved[0];
+        draftSaves++;
+        if (draftSaves === 1) return { ok: false, error: "unavailable" };
+        const revised = { ...old, body: action.body, version: old.version + 1 };
+        saved[0] = revised;
+        return answer({ kind: "draft", draft: revised });
+      }
+      if (action.kind === "publish") {
+        writes.push({ path: comparison.after?.path, action });
+        publishAttempts++;
+        if (publishAttempts === 1) return { ok: false, error: "unavailable" };
+        return answer({ kind: "publication", publication: { id: "receipt", number: 1, reviewUid: round.reviewUid, round: 1 } });
+      }
+      if (action.kind === "review") return answer({ kind: "review",
+        review: { current: round, number: 1, snapshot: "snapshot" }, assignment: null,
+        items: { kind: "threads", rows: [] }, next: null });
+      throw new Error("Unexpected review operation");
+    },
+  };
+  const list = createBranchReviewFiles(git, "scope", "version", choice, () => {});
+  const inputs = new BranchReviewInputs();
+  const model = createBranchReview(list, "comparison", inputs, undefined, attempts, "checkout");
+  const stopFiles = list.start();
+  const stopReview = model.start();
+  try {
+    await vi.waitFor(() => expect(list.getSnapshot().complete).toBe(true));
+    await model.refresh();
+    const [a, b] = list.getSnapshot().files;
+    list.retain([b]);
+    await vi.waitFor(() => expect(list.getSnapshot().data.has(b.key)).toBe(true));
+    const aLine = { file: a.key, side: "before", first: 5, end: 6 } as const;
+    const aFirst = model.createInput(aLine)!;
+    aFirst.body = "A1";
+    const aInput = model.createInput({ ...aLine, first: 7, end: 8 }, undefined, undefined, true)!;
+    expect(aInput).toMatchObject({ id: aFirst.id, body: "A1", location: { first: 5, end: 8, side: "before", file: a.key } });
+    const bLocation = model.location(saved[0])!;
+    const bEdit = model.createInput(bLocation, saved[0])!;
+    bEdit.body = "B1";
+    const bNote = model.createInput({ ...bLocation, side: "before" })!;
+    bNote.body = "B2";
+    list.retain([a]);
+    await vi.waitFor(() => expect(list.getSnapshot().data.has(a.key)).toBe(true));
+    expect(list.getSnapshot().data.has(b.key)).toBe(false);
+
+    await model.save(bEdit);
+    expect(model.pendingDraft(bEdit.id)).toBe(true);
+    await model.save(bEdit);
+    expect(writes[0]).toEqual(writes[1]);
+    expect(writes[1]).toMatchObject({ path: "b.ts", action: { kind: "edit", body: "B1", expectedVersion: 1 } });
+    expect(inputs.getSnapshot().map(({ body, location }) => ({ body, location }))).toEqual([
+      { body: "A1", location: aInput.location }, { body: "B2", location: bNote.location },
+    ]);
+    expect(comparisons).toBeGreaterThan(2);
+
+    await model.older();
+    model.toggle(saved[16]);
+    await model.publish();
+    expect(model.getSnapshot().publication?.action.selected).toEqual([
+      { messageId: "draft-0", version: 2 }, { messageId: "draft-16", version: 17 },
+    ]);
+    // Leaving the view between attempts must retain the exact publication.
+    stopReview();
+    const reopened = createBranchReview(list, "comparison", inputs, undefined, attempts, "checkout");
+    const stopReopened = reopened.start();
+    try {
+      await reopened.refresh();
+      await reopened.publish();
+      expect(writes[2]?.action).toEqual(writes[3]?.action);
+      expect(reopened.getSnapshot().receiptId).toBe("receipt");
+      expect(reopened.getSnapshot().drafts.some(item => item.message.messageId === "draft-1")).toBe(true);
+      expect(inputs.getSnapshot()).toHaveLength(2);
+    } finally { stopReopened(); }
+  } finally { stopReview(); stopFiles(); }
+});

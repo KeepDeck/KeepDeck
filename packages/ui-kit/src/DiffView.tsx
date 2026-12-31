@@ -1,14 +1,14 @@
 import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
-import { sourceFile, useHighlights, type SourceFile } from "@keepdeck/code-kit";
+import { sourceFile, useHighlights, type HighlightedDocument, type SourceFile } from "@keepdeck/code-kit";
 import { CodeLine } from "./CodeLine";
-import { diffIndex, diffKey, diffRows, type DiffMode, type DiffRow, type LineChange } from "./diffRows";
+import { diffIndex, diffKey, diffRows, type DiffLine, type DiffMode, type DiffRow, type LineChange } from "./diffRows";
 import { rowFor, type SourceSelection } from "./sourceSelection";
 import { LINE_HEIGHT, revealCodeLine, useCodeLayout } from "./useCodeLayout";
 import { useCodeSelection } from "./useCodeSelection";
 import { useRowWindow } from "./useRowWindow";
 
-export type { DiffMode, LineChange };
-export { diffHunks } from "./diffRows";
+export type { DiffMode, DiffRow, LineChange };
+export { diffHunks, diffIndex, diffKey, diffRows } from "./diffRows";
 export type StepChange = (direction: 1 | -1) => void;
 
 export interface ChangeGutter {
@@ -211,7 +211,47 @@ function WindowedDiff({ lines, sources, mode, scrollRef, stepRef, changes, wrap,
   const extra = mode === "file" ? 0 : changeGutter?.width ?? 0;
   const gutter = (split || mode === "file" ? 64 : 116) + extra;
   const width = Math.max(sources.before.columns, sources.after.columns);
-  function cell(row: DiffRow, side: Side) {
+  return (
+    <div data-revision={mode === "file" ? side : undefined} className={`kd-code kd-diff kd-diff--${mode}${wrap ? " kd-code--wrap" : ""}`}
+      style={{
+        height: rows.totalSize, lineHeight: LINE_HEIGHT + "px",
+        minWidth: wrap ? undefined : `calc(${width * (split ? 2 : 1)}ch + ${(gutter + 16) * (split ? 2 : 1)}px)`,
+      }} onMouseDown={onMouseDown}>
+      {findBar}
+      {rows.items.map(({ index, key, start }) => {
+        const row = lines[index];
+        return (
+          <div className="kd-code__row" key={key} data-index={index} ref={rows.measure} style={{ top: start }}
+            data-current-change={active && index >= active.start && index <= active.end ? "true" : undefined}>
+            {row.kind === "hidden" ? (
+              <button type="button" className="kd-diff__expand" onClick={() => expand(row.after)}>
+                Show {row.count} unchanged {row.count === 1 ? "line" : "lines"}
+              </button>
+            ) : (
+              <DiffLineCells row={row} mode={mode} sources={sources} colors={colors ?? undefined} selection={selection} side={side} changeGutter={changeGutter} />
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Code and gutter cells of one logical row. The caller owns the scroll
+ * window and may render full-width discussion rows between code rows. */
+export function DiffLineCells({ row, mode, sources, colors, side, changeGutter, selection = null }: {
+  row: DiffLine;
+  mode: DiffMode;
+  sources: Sources;
+  colors?: readonly HighlightedDocument[];
+  side: Side;
+  changeGutter?: ChangeGutter;
+  selection?: SourceSelection | null;
+}) {
+  const split = mode === "split";
+  const extra = mode === "file" ? 0 : changeGutter?.width ?? 0;
+  const gutter = (split || mode === "file" ? 64 : 116) + extra;
+  function cell(side: Side) {
     const index = row[side];
     const change = mode !== "file" && row.kind === "change";
     if (index === undefined) return <div className="kd-diff__gap" aria-hidden />;
@@ -233,28 +273,6 @@ function WindowedDiff({ lines, sources, mode, scrollRef, stepRef, changes, wrap,
       </div>
     );
   }
-  return (
-    <div data-revision={mode === "file" ? side : undefined} className={`kd-code kd-diff kd-diff--${mode}${wrap ? " kd-code--wrap" : ""}`}
-      style={{
-        height: rows.totalSize, lineHeight: LINE_HEIGHT + "px",
-        minWidth: wrap ? undefined : `calc(${width * (split ? 2 : 1)}ch + ${(gutter + 16) * (split ? 2 : 1)}px)`,
-      }} onMouseDown={onMouseDown}>
-      {findBar}
-      {rows.items.map(({ index, key, start }) => {
-        const row = lines[index];
-        return (
-          <div className="kd-code__row" key={key} data-index={index} ref={rows.measure} style={{ top: start }}
-            data-current-change={active && index >= active.start && index <= active.end ? "true" : undefined}>
-            {row.kind === "hidden" ? (
-              <button type="button" className="kd-diff__expand" onClick={() => expand(row.after)}>
-                Show {row.count} unchanged {row.count === 1 ? "line" : "lines"}
-              </button>
-            ) : split ? (
-              <>{cell(row, "before")}{cell(row, "after")}</>
-            ) : cell(row, row.kind === "context" ? side : row.after === undefined ? "before" : "after")}
-          </div>
-        );
-      })}
-    </div>
-  );
+  return split ? <>{cell("before")}{cell("after")}</>
+    : cell(row.kind === "context" ? side : row.after === undefined ? "before" : "after");
 }

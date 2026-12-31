@@ -1,0 +1,136 @@
+.kdg-branch-review.kdg-review {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  max-height: none;
+  container: branch-review / inline-size;
+}
+.kdg-stream-bar, .kdg-stream-side-bar, .kdg-stream-filter, .kdg-stream-file-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.kdg-stream-bar {
+  flex-wrap: wrap;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--kd-seam);
+  background: var(--kd-strip);
+}
+.kdg-stream-range { position: relative; min-width: 0; }
+.kdg-stream-range summary { cursor: pointer; }
+.kdg-stream-range dl {
+  position: absolute;
+  z-index: 4;
+  inset-inline-start: 0;
+  margin: 4px 0;
+  padding: 8px;
+  width: min(390px, 60cqw);
+  overflow-wrap: anywhere;
+  background: var(--kd-tile);
+  border: 1px solid var(--kd-seam-strong);
+}
+.kdg-stream-range dd { margin: 0 0 4px; }
+.kdg-stream-status {
+  overflow: auto;
+  max-height: 32%;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--kd-seam);
+}
+.kdg-stream-status button { margin-inline-start: 6px; }
+.kdg-stream-layout {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(220px, 25%, 340px);
+}
+.kdg-stream-scroll {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overflow-anchor: none;
+}
+.kdg-stream-content { position: relative; min-width: 0; }
+.kdg-stream-row { position: absolute; width: 100%; min-width: 0; }
+.kdg-stream-row > .kd-code { border: 0; overflow: visible; }
+.kdg-stream-row .kd-code__row { position: relative; }
+.kdg-stream-file-header {
+  box-sizing: border-box;
+  min-height: 34px;
+  padding: 2px 6px;
+  border-block: 1px solid var(--kd-seam);
+  background: var(--kd-strip);
+}
+.kdg-stream-file-header bdi, .kdg-stream-file-link bdi, .kdg-stream-draft-excerpt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kdg-stream-file-header bdi, .kdg-stream-file-link bdi { flex: 1; }
+.kdg-stream-file-header label, .kdg-stream-filter label, .kdg-stream-draft-item label, .kdg-stream-notify label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.kdg-stream-stats { flex: none; white-space: nowrap; color: var(--kd-text-2); font-variant-numeric: tabular-nums; }
+.kdg-stream-empty, .kdg-stream-placeholder { box-sizing: border-box; padding: 8px 12px; }
+.kdg-stream-placeholder { color: var(--kd-text-2); min-height: 32px; }
+.kdg-stream-placeholder button { margin-inline-start: 5px; }
+.kdg-branch-review .kdg-stream-note, .kdg-branch-review .kdg-stream-editor {
+  box-sizing: border-box;
+  padding: 8px 12px;
+  margin: 0;
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  background: var(--kd-tile);
+  border-block: 1px solid var(--kd-seam);
+}
+.kdg-stream-note > :is(.kdg-post, .kdg-review-row) + * { margin-block-start: 5px; }
+.kdg-stream-editor > fieldset { padding: 0; }
+.kdg-stream-sidebar {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-inline-start: 1px solid var(--kd-seam);
+  background: var(--kd-tile);
+}
+.kdg-stream-side-bar, .kdg-stream-filter { padding: 5px 8px; border-bottom: 1px solid var(--kd-seam); }
+.kdg-stream-filter { flex-wrap: wrap; }
+.kdg-stream-filter input { flex: 1 1 95px; }
+.kdg-stream-sidebar > p { padding-inline: 8px; }
+.kdg-stream-file-list, .kdg-stream-drafts { flex: 1; min-height: 0; overflow: auto; }
+.kdg-stream-file-link {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  height: 100%;
+  padding: 0 8px;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.kdg-stream-file-link:is(:hover, [aria-current]) { background: var(--kd-working-tint); }
+.kdg-stream-file-status { color: var(--kd-text-2); width: 1.25em; }
+.kdg-stream-drafts { overflow: auto; overflow-wrap: anywhere; padding: 8px; }
+.kdg-stream-drafts > * { margin-block-end: 8px; }
+.kdg-stream-draft-item { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin-block: 4px; }
+.kdg-stream-draft-item button { justify-self: start; max-width: 100%; }
+.kdg-stream-draft-excerpt { color: var(--kd-text-2); }
+.kdg-branch-review .kdg-stream-files-toggle { display: none; }
+@container branch-review (width < 790px) {
+  .kdg-stream-layout { grid-template-columns: minmax(0, 1fr); }
+  .kdg-branch-review .kdg-stream-files-toggle { display: inline-flex; }
+  .kdg-stream-sidebar {
+    position: absolute;
+    z-index: 3;
+    inset-block: 0;
+    inset-inline-end: 0;
+    width: min(315px, 84%);
+    box-shadow: var(--kd-shadow);
+  }
+  .kdg-stream-sidebar:not([data-drawer]) { display: none; }
+}

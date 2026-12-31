@@ -1,0 +1,91 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import type { ReviewDraft, ReviewPost, ReviewRecipient, PaneSnapshot } from "@keepdeck/plugin-api";
+import { Button } from "@keepdeck/ui-kit";
+import { Markdown } from "@keepdeck/ui-kit/Markdown";
+import { MarkdownEditor } from "@keepdeck/ui-kit/MarkdownEditor";
+import { authorName, reviewErrors } from "./ReviewPanel";
+import type { BranchInput, BranchReviewModel, ReviewLocation } from "./branchReviewModel";
+
+export function reviewLineLabel({ side, first, end }: ReviewLocation) {
+  return (side === "before" ? "Before " : "After ") + (first + 1 === end ? end : (first + 1) + "–" + end);
+}
+
+export type CopyReviewText = (text: string) => Promise<void>;
+
+export function ReviewText({ text, copy }: { text: string; copy: CopyReviewText }) {
+  return <Markdown className="kd-md kd-selectable" text={text} mode="message"
+    onCopyCode={copy} onOpenUrl={url => void copy(url)} />;
+}
+
+function rememberCaret(input: BranchInput, node: HTMLTextAreaElement) {
+  input.caret = { start: node.selectionStart, end: node.selectionEnd, direction: node.selectionDirection };
+}
+
+export function BranchEditor({ input, model, copy, done }: {
+  input: BranchInput; model: BranchReviewModel; copy: CopyReviewText; done(draft?: ReviewDraft): void;
+}) {
+  const field = useRef<HTMLTextAreaElement>(null);
+  const [body, setBody] = useState(input.body);
+  const [tooLong, setTooLong] = useState(false);
+  const state = model.getSnapshot();
+  const pending = model.pendingDraft(input.id);
+  const canWrite = model.canWrite() && model.inputHere(input);
+  const error = state.draftFailure?.input.id === input.id ? state.draftFailure.error : undefined;
+
+  useLayoutEffect(() => {
+    const node = field.current;
+    if (!node) return;
+    const caret = input.caret ?? { start: input.body.length, end: input.body.length, direction: "none" };
+    node.setSelectionRange(caret.start, caret.end, caret.direction);
+    return () => { if (node.ownerDocument.activeElement === node) rememberCaret(input, node); };
+  }, [input]);
+
+  return <fieldset className="kdg-compose kdg-stream-editor" onSelect={event => {
+    if (event.target === field.current && field.current) rememberCaret(input, field.current);
+  }}>
+    <legend>{reviewLineLabel(input.location)} · Unsaved</legend>
+    {error && <div role="alert">{reviewErrors[error]}</div>}
+    {tooLong && <div role="alert">Input is limited to 64 KiB.</div>}
+    <fieldset disabled={pending}><MarkdownEditor field={field} label={input.edit ? "Edit draft" : input.threadId ? "Reply" : "Comment"}
+      value={body} placeholder="Write a private draft…" preview={<ReviewText text={body} copy={copy} />}
+      onChange={value => {
+        const tooLong = value.length > 64 * 1024;
+        setTooLong(tooLong);
+        if (!tooLong) {
+          input.body = value;
+          if (field.current) rememberCaret(input, field.current);
+          setBody(value);
+        }
+      }} /></fieldset>
+    <div className="kdg-review-row">
+      <Button size="sm" variant="primary" disabled={!canWrite || !body.trim()} onClick={() => {
+        void model.save(input)?.then(draft => { if (draft) done(draft); });
+      }}>{pending ? "Retry save" : input.edit ? "Save edit" : "Save draft"}</Button>
+      <Button size="sm" variant="ghost" onClick={() => void copy(body)} disabled={!body}>Copy text</Button>
+      <Button size="sm" variant="ghost" disabled={state.loading || pending} onClick={() => { model.discard(input); done(); }}>
+        {input.edit ? "Cancel edit" : "Discard input"}
+      </Button>
+    </div>
+  </fieldset>;
+}
+
+export function SavedBranchDraft({ item, location, copy, edit, enabled }: {
+  item: ReviewDraft; location: ReviewLocation; copy: CopyReviewText; edit(): void; enabled: boolean;
+}) {
+  return <article className="kdg-stream-note" tabIndex={-1} data-note-focus>
+    <div className="kdg-review-row">
+      <strong>Private draft</strong><span>{reviewLineLabel(location)}</span>
+      <Button size="sm" variant="ghost" disabled={!enabled} onClick={edit}>Edit draft</Button>
+    </div>
+    <ReviewText text={item.body} copy={copy} />
+  </article>;
+}
+
+export function BranchPost({ post, seats, panes, copy }: {
+  post: ReviewPost; seats: ReviewRecipient[]; panes: PaneSnapshot[]; copy: CopyReviewText;
+}) {
+  return <div className="kdg-post">
+    <strong>{authorName(post.author, seats, panes)}</strong>
+    <ReviewText text={post.revision.body} copy={copy} />
+  </div>;
+}

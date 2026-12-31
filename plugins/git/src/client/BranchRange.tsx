@@ -16,11 +16,12 @@ function detail({ choice, detail }: BranchOption) {
   return choice.kind === "creation" || choice.kind === "commit" ? detail?.slice(0, 10) : detail;
 }
 
-function BaseButton({ graph, snapshot, state, choose, label, title }: Props & {
+export function BaseButton({ graph, snapshot, state, choose, label, title, purpose = "history" }: Props & {
   state: BranchHistoryState;
   choose(value: BranchChoice): void;
   label: string;
   title: string;
+  purpose?: "history" | "review";
 }) {
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -28,12 +29,12 @@ function BaseButton({ graph, snapshot, state, choose, label, title }: Props & {
   const groups = graph.referenceGroups();
   const choices = useMemo(() => open ? branchChoices(groups, snapshot, state.choice) : [], [open, groups, snapshot, state.choice]);
   return <>
-    <Button size="sm" ref={anchor} className="kdg-branch-base" label={"Choose history base · " + label}
+    <Button size="sm" ref={anchor} className="kdg-branch-base" label={`Choose ${purpose} base · ${label}`}
       title={title} expanded={open} controls={open ? id : undefined} onClick={() => setOpen(!open)}>
       <bdi dir="ltr">{label}</bdi><ChevronDownIcon />
     </Button>
     {open && <HistoryPicker id={id} anchor={anchor} choices={choices} pick={option => choose(option.choice)}
-      name="History bases" prompt="Find a history base" placeholder="Find a branch" empty="No matching branches"
+      name={purpose === "review" ? "Review bases" : "History bases"} prompt={`Find a ${purpose} base`} placeholder="Find a branch" empty="No matching branches"
       detail={detail} close={() => setOpen(false)} />}
   </>;
 }

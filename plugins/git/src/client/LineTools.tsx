@@ -2,6 +2,7 @@ import { useMemo, useSyncExternalStore } from "react";
 import type { GitLineEdit } from "@keepdeck/plugin-api";
 import { Button } from "@keepdeck/ui-kit";
 import { diffHunks, type ChangeGutter } from "@keepdeck/ui-kit/DiffView";
+import { ReviewLineButton } from "./ReviewLineButton";
 import type { ReviewModel } from "./reviewModel";
 import type { FilePreview } from "./filePreview";
 
@@ -54,16 +55,8 @@ export function useChangeGutter(edits: GitLineEdit[] | null, controls?: LineCont
     width: (pick?.width ?? 0) + 22,
     render(side, line) {
       const active = span?.side === side && line >= span.first && line < span.end;
-      const label = "Comment on " + side + " line " + (line + 1);
       return <>
-        <button type="button" className="kdg-add-note" title={label + " · Shift-click for a range"}
-          aria-label={label} aria-pressed={active} onClick={event => review.pick(side, line, event.shiftKey)}
-          onKeyDown={event => {
-            if (event.key === "Enter" && event.shiftKey) {
-              event.preventDefault();
-              review.pick(side, line, true);
-            }
-          }}>+</button>
+        <ReviewLineButton side={side} line={line} active={active} pick={review.pick} />
         {pick?.render(side, line)}
       </>;
     },

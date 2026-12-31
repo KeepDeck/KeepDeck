@@ -1,0 +1,164 @@
+import type { PaneSnapshot, ReviewDraft } from "@keepdeck/plugin-api";
+import { Button, Checkbox, Dropdown } from "@keepdeck/ui-kit";
+import { FixedList } from "@keepdeck/ui-kit/VirtualList";
+import { authorName, publicReviewOptions } from "./ReviewPanel";
+import { reviewLineLabel, type CopyReviewText } from "./BranchReviewNotes";
+import type { BranchReviewFiles, ReviewFile } from "./branchReviewFiles";
+import {
+  privateRounds, sameRound, selectedVersions, type BranchInput, type BranchReviewModel,
+} from "./branchReviewModel";
+
+type Listing = ReturnType<BranchReviewFiles["getSnapshot"]>;
+type Props = {
+  files: ReviewFile[];
+  listing: Listing;
+  viewed: ReadonlySet<string>;
+  active?: string;
+  filter: string;
+  setFilter(value: string): void;
+  hideViewed: boolean;
+  hide(value: boolean): void;
+  open(file: ReviewFile): void;
+  drafts: boolean;
+  setDrafts(value: boolean): void;
+  model: BranchReviewModel;
+  inputs: readonly BranchInput[];
+  comparison: string;
+  copy: CopyReviewText;
+  openInput(input: BranchInput): void;
+  openDraft(draft: ReviewDraft): void;
+  panes: PaneSnapshot[];
+};
+
+const fileKey = (file: ReviewFile) => file.key;
+const initialStatus = { pending: "Pending", stopped: "Agent stopped", refused: "Declined", delivered: "Delivered" };
+
+export function FileStats({ counts }: { counts?: { added: number; removed: number } }) {
+  return counts && <span className="kdg-stream-stats"><span>+{counts.added}</span> <span>−{counts.removed}</span></span>;
+}
+
+export function BranchReviewSidebar({
+  files, listing, viewed, active, filter, setFilter, hideViewed, hide, open, drafts, setDrafts, model, inputs,
+  comparison, copy, openInput, openDraft, panes,
+}: Props) {
+  const state = model.getSnapshot();
+  const here = inputs.filter(input => input.comparison === comparison);
+  const old = inputs.filter(input => input.comparison !== comparison);
+  const rounds = privateRounds(state);
+  const canRetry = !!state.publication && state.publication.snapshot === state.snapshot;
+  const options = [
+    { value: "", label: "New review" },
+    ...[...rounds.values()].map(({ reviewUid, number }, i) => ({
+      value: reviewUid, label: `Private review ${i + 1} · Round ${number}`,
+    })),
+    ...publicReviewOptions(state.catalog),
+  ];
+  const chosen = selectedVersions(state, here, comparison).length;
+  const title = (draft: ReviewDraft) => {
+    const location = model.location(draft);
+    const file = listing.files.find(item => item.key === location?.file);
+    return file && location ? file.path + " · " + reviewLineLabel(location) : undefined;
+  };
+
+  return <>
+    <div className="kdg-stream-side-bar">
+      <Button size="sm" pressed={!drafts} onClick={() => setDrafts(false)}>Files · {listing.files.length}</Button>
+      <Button size="sm" pressed={drafts} onClick={() => setDrafts(true)}>Drafts · {state.drafts.length + here.length}</Button>
+    </div>
+    {!drafts ? <>
+      <div className="kdg-stream-filter">
+        <input aria-label="Filter changed files" placeholder="Filter files" value={filter}
+          onChange={event => setFilter(event.target.value)} />
+        <label><Checkbox checked={hideViewed} onChange={() => hide(!hideViewed)} /> Hide viewed</label>
+      </div>
+      {files.length ? <FixedList className="kdg-stream-file-list" ariaLabel="Changed files" items={files} itemKey={fileKey}
+        rowHeight={28} revealIndex={files.findIndex(file => file.key === active)}
+        render={(file, _index, tabIndex) => <button type="button" className="kdg-stream-file-link"
+          title={file.path} aria-current={file.key === active ? "location" : undefined} tabIndex={tabIndex}
+          onClick={() => open(file)}>
+          <span className="kdg-stream-file-status" aria-label={file.change.kind}>{file.change.kind[0].toUpperCase()}</span>
+          <bdi dir="ltr">{file.path}</bdi>
+          {viewed.has(file.key) && <span aria-label="Viewed">✓</span>}
+          <FileStats counts={listing.counts.get(file.key)} />
+        </button>} /> : <p>{listing.complete ? "No matching files." : "Reading file names…"}</p>}
+    </> : <div className="kdg-stream-drafts">
+      <Dropdown ariaLabel="Review" size="sm" disabled={state.loading || !!state.publication}
+        value={options.some(option => option.value === state.current?.reviewUid) ? state.current?.reviewUid ?? "" : ""}
+        options={options} onChange={id => {
+          const picked = state.catalog.find(item => item.current.reviewUid === id);
+          void model.select(picked?.current ?? rounds.get(id));
+        }} />
+      <div className="kdg-review-row">
+        <Button size="sm" disabled={state.loading} onClick={() => void model.refresh()}>Refresh</Button>
+        {state.earlier && <Button size="sm" disabled={state.loading} onClick={() => void model.earlier()}>Earlier reviews</Button>}
+        {state.next && <Button size="sm" disabled={state.loading} onClick={() => void model.moreThreads()}>More threads</Button>}
+      </div>
+      {!!here.length && <section aria-label="Unsaved inputs">
+        <strong>Unsaved</strong>
+        <p>Save an input to include it in a publication.</p>
+        {here.map(input => {
+          const file = listing.files.find(item => item.key === input.location.file);
+          const live = model.canOpen(input);
+          return <div key={input.id} className="kdg-stream-draft-item">
+            <Button size="sm" variant="ghost" disabled={!file || !live || state.loading || !!state.publication}
+              onClick={() => openInput(input)} title={file?.path}>
+              <bdi dir="ltr">{file?.path ?? "Unavailable file"}</bdi> · {reviewLineLabel(input.location)}
+            </Button>
+            {!live && <span>Different snapshot or round</span>}
+            <Button size="sm" variant="ghost" disabled={!input.body} onClick={() => void copy(input.body)}>Copy text</Button>
+            {!live && <Button size="sm" variant="ghost" disabled={state.loading || model.pendingDraft(input.id)} onClick={() => model.discard(input)}>Discard input</Button>}
+          </div>;
+        })}
+      </section>}
+      {!!old.length && <details>
+        <summary>Unsaved in other comparisons · {old.length}</summary>
+        {old.map(input => <div key={input.id} className="kdg-stream-draft-item">
+          <span><bdi dir="ltr">{input.path}</bdi> · {reviewLineLabel(input.location)} · Open the original comparison to continue.</span>
+          <Button size="sm" variant="ghost" disabled={!input.body} onClick={() => void copy(input.body)}>Copy text</Button>
+          <Button size="sm" variant="ghost" disabled={model.pendingDraft(input.id)} onClick={() => model.discard(input)}>Discard input</Button>
+        </div>)}
+      </details>}
+      <section aria-label="Saved drafts">
+        <strong>Saved drafts</strong>
+        {!state.drafts.length && <p>No saved drafts for this comparison.</p>}
+        {state.drafts.map(draft => {
+          const id = draft.message.messageId;
+          const linked = title(draft);
+          const editing = here.some(input => input.edit?.message.messageId === id);
+          const selected = state.selected.get(id) === draft.version;
+          const inRound = sameRound(state.current, { reviewUid: draft.message.reviewUid, number: draft.round });
+          return <div key={id} className="kdg-stream-draft-item">
+            <label>
+              <Checkbox checked={!editing && selected} disabled={state.loading || !!state.publication || editing || !inRound}
+                onChange={() => model.toggle(draft)} /> Include in publication
+            </label>
+            <Button size="sm" variant="ghost" disabled={!linked || state.loading || !!state.publication}
+              onClick={() => openDraft(draft)} title={linked}>
+              <bdi dir="ltr">{linked ?? "Location unavailable"}</bdi>
+            </Button>
+            <span className="kdg-stream-draft-excerpt" title={draft.body}>{draft.body}</span>
+            {editing && <span>Unsaved edit · Excluded from publication</span>}
+            {!editing && state.selected.has(id) && !selected && <span>Version changed · Select it again to publish</span>}
+          </div>;
+        })}
+        {state.older && <Button size="sm" disabled={state.loading} onClick={() => void model.older()}>Load older drafts</Button>}
+      </section>
+      {!!state.seats.length && <fieldset className="kdg-stream-notify" disabled={state.loading || !!state.publication}>
+        <legend>Notify</legend>
+        {state.seats.map(({ assignmentUuid }) => <label key={assignmentUuid}>
+          <Checkbox checked={state.recipients.includes(assignmentUuid)} onChange={() => model.notify(assignmentUuid)} />
+          {authorName({ kind: "agent", assignmentUuid }, state.seats, panes)}
+        </label>)}
+      </fieldset>}
+      {state.publication && state.snapshot && !canRetry && <p role="status">Reopen the original snapshot to retry this publication.</p>}
+      <div className="kdg-review-row">
+        <Button size="sm" variant="primary" disabled={state.loading || (state.publication ? !canRetry : !model.canWrite() || !chosen)}
+          onClick={() => void model.publish()}>{state.publication ? "Retry publication" : `Publish selected (${chosen})`}</Button>
+        {state.receiptId && <Button size="sm" disabled={state.loading} onClick={() => void model.checkDelivery()}>Check delivery</Button>}
+      </div>
+      {state.receipts?.map(row => <span key={row.recipient.kind === "user" ? "user" : row.recipient.assignmentUuid}>
+        {authorName(row.recipient, state.seats, panes)} · {initialStatus[row.status]}
+      </span>)}
+    </div>}
+  </>;
+}
