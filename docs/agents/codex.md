@@ -134,9 +134,11 @@ the 0.179.0 hook implementation.
   Without it Codex asks for approval of every tool that carries no
   annotations, so each KeepDeck call costs a reviewer request or a question
   to the user. Library servers and the servers of the user's `config.toml`
-  do not get it. Role restrictions are still enforced by KeepDeck. Read in the
-  [0.180.0 source](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core/src/mcp_tool_call.rs),
-  not verified live.
+  do not get it. Role restrictions are still enforced by KeepDeck. Codex still
+  asks under its strict auto review, or when the user's config sets
+  `approval_mode` for a single tool (read in the
+  [0.180.0 source](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core/src/mcp_tool_call.rs)).
+  The rest is verified live on 0.177.0 and 0.180.0.
 - **`-c disable_paste_burst=true`.** It stops Codex collapsing fast typed
   input, such as voice dictation, into a non-editable paste placeholder.
 - **`--dangerously-bypass-approvals-and-sandbox`** for permission-skipping
