@@ -1,11 +1,11 @@
 import { isJsonRecord, type ModelChoice, type UsageCall } from "@keepdeck/plugin-api";
-import { onUsageReport } from "../ipc/usage";
+import { onAgentReport } from "../ipc/agentReport";
 import type { BridgeReport } from "../ipc/bridgeReport";
 import type { UsageLane, UsageLaneContext } from "./usageChannelSource";
 import { createVerifiedPaneReports } from "./verifiedPaneReports";
 
 /** Where a verified report's calls and named stores go. */
-export interface UsageReportRoutes {
+export interface AgentReportRoutes {
   measured?(pane: string, terminal: number, conversation: string, tokens: number): void;
   restored(receive: (report: BridgeReport) => void): void;
   book(paneId: string, calls: readonly UsageCall[], sessionId?: string): void;
@@ -22,13 +22,13 @@ export interface UsageReportRoutes {
  * still counts. The pane's live state lands in the store; the calls it made
  * go to the usage ledger, the stores it names to the tail, and its time to
  * where the days with a report are kept. */
-export function createUsageReportsLane(
+export function createAgentReportsLane(
   { usage, attribution, limits }: UsageLaneContext,
-  routes: UsageReportRoutes,
+  routes: AgentReportRoutes,
 ): UsageLane {
   return createVerifiedPaneReports(attribution, {
-    label: "usage report",
-    subscribe: (handler) => onUsageReport(handler, () => routes.restored(handler)),
+    label: "agent report",
+    subscribe: (handler) => onAgentReport(handler, () => routes.restored(handler)),
     apply: (paneId, payload, { terminalId }) => {
       const carried = usage.report(paneId, payload);
       // A subagent's reading, marked by the host's tailer, is of its own

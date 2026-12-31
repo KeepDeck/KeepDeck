@@ -48,7 +48,7 @@ use serde::{Deserialize, Serialize};
 use keepdeck_lifecycle_api::SessionId;
 use tauri::{AppHandle, Emitter, State};
 
-use crate::bridge::{Admitted, Report, AGENT_STATUS_EVENT, USAGE_REPORT_EVENT};
+use crate::bridge::{Admitted, Report, AGENT_STATUS_EVENT, AGENT_REPORT_EVENT};
 use crate::fswatch;
 
 use dialects::{
@@ -318,13 +318,13 @@ fn deliver_routed<R: tauri::Runtime>(app: &AppHandle<R>, terminal_id: Option<Ses
             log::debug!("usage tail: pane={} status record", report.pane_id);
             let _ = app.emit(AGENT_STATUS_EVENT, &Admitted { terminal_id, report });
         }
-        Routed::Usage(report) => {
+        Routed::Report(report) => {
             log::debug!(
                 "usage tail: pane={} {} event",
                 report.pane_id,
                 report.payload["event"]["type"]
             );
-            let _ = app.emit(USAGE_REPORT_EVENT, &Admitted { terminal_id, report });
+            let _ = app.emit(AGENT_REPORT_EVENT, &Admitted { terminal_id, report });
         }
     }
 }
@@ -1397,7 +1397,7 @@ mod tests {
         drop(guard);
         assert!(matches!(
             rx.recv_timeout(Duration::from_secs(10)).unwrap(),
-            Routed::Usage(_)
+            Routed::Report(_)
         ));
         let Routed::Status(report) = rx.recv_timeout(Duration::from_secs(10)).unwrap() else {
             panic!("expected atomic status delivery")
@@ -1454,7 +1454,7 @@ mod tests {
         assert_eq!(catch_up(&mut state, &|report| said.lock().unwrap().push(route(report))), (1, 2));
         let said = said.into_inner().unwrap();
         // The gauges' last reading, then the turns' boundaries as one.
-        assert!(matches!(said.first(), Some(Routed::Usage(_))), "{said:?}");
+        assert!(matches!(said.first(), Some(Routed::Report(_))), "{said:?}");
         let Some(Routed::Status(sent)) = said.last() else {
             panic!("the finished turn's boundaries reach the status channel")
         };

@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { UsageCall } from "@keepdeck/plugin-api";
 import type { BridgeReport } from "../ipc/bridgeReport";
-import { onUsageReport } from "../ipc/usage";
+import { onAgentReport } from "../ipc/agentReport";
 import { createDeckStore } from "./deckStore";
 import { createPaneAttribution } from "./paneAttribution";
 import { createPaneUsage } from "./paneUsage";
-import { createUsageReportsLane } from "./usageChannelReports";
+import { createAgentReportsLane } from "./usageChannelReports";
 
-vi.mock("../ipc/usage", () => ({ onUsageReport: vi.fn() }));
+vi.mock("../ipc/agentReport", () => ({ onAgentReport: vi.fn() }));
 vi.mock("../ipc/log", () => ({ log: { debug: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 
 const call: UsageCall = {
@@ -28,7 +28,7 @@ describe("whose context and model a report tells of", () => {
     measured.mockReset();
     ran.mockReset();
     book.mockReset();
-    vi.mocked(onUsageReport).mockImplementation(async (listener) => {
+    vi.mocked(onAgentReport).mockImplementation(async (listener) => {
       hear = listener;
       return () => {};
     });
@@ -42,7 +42,7 @@ describe("whose context and model a report tells of", () => {
     }));
     const attribution = createPaneAttribution({ workspaces: () => [], reports: () => true, swapSources: () => [] });
     vi.spyOn(attribution, "admitsReport").mockReturnValue(true);
-    createUsageReportsLane(
+    createAgentReportsLane(
       {
         deck,
         attribution,

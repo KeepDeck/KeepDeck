@@ -14,7 +14,7 @@
  *  - STATUS: the turn events, forwarded whole as `agent.status` — what they
  *    MEAN is read in plugins/opencode-common/src/status.ts, never here. 2.x calls the
  *    payload `data`; it travels as `properties`, the shape 1.x gave it.
- *  - USAGE: `usage.report` in the shape 1.x sends. Each model step of the
+ *  - USAGE: `agent.report` in the shape 1.x sends. Each model step of the
  *    pane's conversation and its subagents is a call: its model and dispatch
  *    time from `session.step.started`, its tokens from the
  *    `session.step.ended` (or a `session.step.failed` that was billed) of the
@@ -235,7 +235,7 @@ export async function startReporterV2({ context, bridge, pane }) {
     if (!servedRoot || (!lastStep && steps.length === 0)) return;
     const turn = lastStep;
     publish(
-      "usage.report",
+      "agent.report",
       usageReport({
         sessionId: servedRoot,
         sequence: ++sequence,

@@ -132,7 +132,7 @@ describe("opencode session reporter", () => {
 
   const usageReports = async () =>
     (await envelopes())
-      .filter((envelope) => envelope.type === "usage.report")
+      .filter((envelope) => envelope.type === "agent.report")
       .sort((a, b) => a.payload.sequence - b.payload.sequence);
 
   /** Every step the reports carried, by id, in report order. */
@@ -394,7 +394,7 @@ describe("opencode session reporter", () => {
     expect((await usageReports())).toEqual([
       {
         v: 3,
-        type:"usage.report",
+        type:"agent.report",
         paneId: "pane-3",
         token: "tok",
         payload: {
@@ -452,7 +452,7 @@ describe("opencode session reporter", () => {
 
     const all = await envelopes();
     const oldStep = all.findIndex(
-      (envelope) => envelope.type === "usage.report" && (envelope.payload.steps ?? []).some((step: { id: string }) => step.id === "prt_old"),
+      (envelope) => envelope.type === "agent.report" && (envelope.payload.steps ?? []).some((step: { id: string }) => step.id === "prt_old"),
     );
     const newBinding = all.findIndex(
       (envelope) => envelope.type === "session.bound" && envelope.payload.sessionId === "ses_new",
@@ -460,7 +460,7 @@ describe("opencode session reporter", () => {
     expect(oldStep).toBeGreaterThanOrEqual(0);
     expect(oldStep).toBeLessThan(newBinding);
     // A new conversation's reports count from one again.
-    const afterBinding = all.slice(newBinding).find((envelope) => envelope.type === "usage.report");
+    const afterBinding = all.slice(newBinding).find((envelope) => envelope.type === "agent.report");
     expect(afterBinding?.payload.sequence).toBe(1);
   });
 

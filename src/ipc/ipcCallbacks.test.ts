@@ -2,7 +2,7 @@
 import { invoke, transformCallback } from "@tauri-apps/api/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { pendingIpcCallbacks } from "./ipcCallbacks";
-import { onUsageReport, USAGE_REPORT_EVENT } from "./usage";
+import { onAgentReport, AGENT_REPORT_EVENT } from "./agentReport";
 
 const GLUE = "__TAURI_INTERNALS__";
 
@@ -13,7 +13,7 @@ afterEach(() => {
   Reflect.deleteProperty(globalThis, "__TAURI_EVENT_PLUGIN_INTERNALS__");
 });
 
-it("restores a lost usage subscription once its id is free, only until unlisten", async () => {
+it("restores a lost report subscription once its id is free, only until unlisten", async () => {
   vi.useFakeTimers();
   const callbacks = new Map<number, (value: unknown) => void>();
   let id = -1;
@@ -27,7 +27,7 @@ it("restores a lost usage subscription once its id is free, only until unlisten"
   Reflect.set(globalThis, "__TAURI_EVENT_PLUGIN_INTERNALS__", { unregisterListener: () => callbacks.delete(id) });
   const heard = vi.fn();
   const replay = vi.fn();
-  const stop = await onUsageReport(heard, replay);
+  const stop = await onAgentReport(heard, replay);
   const reply = vi.fn();
   callbacks.set(id, reply);
   vi.advanceTimersToNextTimer();
@@ -35,7 +35,7 @@ it("restores a lost usage subscription once its id is free, only until unlisten"
   callbacks.delete(id);
   vi.advanceTimersToNextTimer();
   callbacks.get(id)?.({ message: "late reply" });
-  callbacks.get(id)?.({ event: USAGE_REPORT_EVENT, payload: { paneId: "p", payload: {} } });
+  callbacks.get(id)?.({ event: AGENT_REPORT_EVENT, payload: { paneId: "p", payload: {} } });
   vi.advanceTimersToNextTimer();
   expect(heard).toHaveBeenCalledExactlyOnceWith({ paneId: "p", payload: {} });
   expect(replay).toHaveBeenCalledTimes(1);

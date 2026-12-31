@@ -366,7 +366,7 @@ Read from the 2.0.32 and 2.1.2 source, and verified live on 2.1.2
     `durable.aggregateID` equal to `data.sessionID` count. Other events
     keep arrival order and leave the recorded position unchanged.
     A late ending without a usable position can still end the next turn.
-  - `usage.report` from `session.usage.updated` (running totals, subagents
+  - `agent.report` from `session.usage.updated` (running totals, subagents
     included), `session.step.ended` (context in use) and `model.list`
     (window);
   - mail through `session.synthetic` (the brief, no turn), `session.prompt`,

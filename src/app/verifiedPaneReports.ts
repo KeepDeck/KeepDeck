@@ -18,7 +18,7 @@ export interface ReportContext {
 }
 
 export interface VerifiedPaneReportsOptions {
-  /** The log noun ("usage report", "status report") — rejections must say
+  /** The log noun ("agent report", "status report") — rejections must say
    * which lane dropped what. */
   label: string;
   /** Subscribe to the lane's ipc event; resolves to the unlisten. */

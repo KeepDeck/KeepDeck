@@ -1,5 +1,5 @@
 //! The wire builders and the two-channel routing decision: a drained event
-//! becomes a usage report, a status report (interrupt markers), or nothing.
+//! becomes an agent report, a status report (interrupt markers), or nothing.
 //! Pure — the module this file's callers emit through owns the Tauri side.
 
 use serde_json::json;
@@ -88,8 +88,8 @@ pub(super) fn wrap(origin: &Origin, event: TailedEvent, catch_up: bool) -> Repor
 /// Where one wrapped report goes.
 #[derive(Debug, PartialEq)]
 pub(super) enum Routed {
-    /// An ordinary usage event → `deck://usage/report`.
-    Usage(Report),
+    /// A report of the agent → `deck://agent/report`.
+    Report(Report),
     /// A carried status record → `deck://agent/status`, reshaped to the
     /// status payload the plugin normalizers read. A replay of the existing
     /// file rides as a `reconcile`, which may only end a turn.
@@ -112,7 +112,7 @@ pub(super) fn route(report: Report) -> Routed {
     // branch is gone with them.
     let is_batch = report.payload[EVENT_KEY]["type"] == BATCH;
     if report.payload[EVENT_KEY]["type"] != CARRIED_RECORD && !is_batch {
-        return Routed::Usage(report);
+        return Routed::Report(report);
     }
     // The lane the dialect DECLARED. A record about the numbers — the pane's
     // live gauges, or a call it made — rides the usage channel and keeps the
@@ -120,7 +120,7 @@ pub(super) fn route(report: Report) -> Routed {
     // in the store and catch-up mark included.
     let lane = &report.payload[EVENT_KEY]["lane"];
     if lane == "usage" || lane == "calls" {
-        return Routed::Usage(report);
+        return Routed::Report(report);
     }
     // A status record from a replay — the file as it was when the tail
     // armed, or re-read whole after a rotation — describes turns that may
@@ -189,7 +189,7 @@ mod tests {
             "context": { "payload.model": "gpt-6.1-sol" }
         }));
         call.source_ref = Some(super::super::dialects::SourceRef { file: "/r.jsonl".into(), offset: 42 });
-        let Routed::Usage(report) = route(wrap(&origin("pane", "codex"), call, false)) else {
+        let Routed::Report(report) = route(wrap(&origin("pane", "codex"), call, false)) else {
             panic!("a call is usage, never status");
         };
         // The session the tail follows: what the call is booked under, even
@@ -211,7 +211,7 @@ mod tests {
             event(serde_json::json!({ "type": "token_count" })),
             false,
         );
-        assert!(matches!(route(usage), Routed::Usage(_)));
+        assert!(matches!(route(usage), Routed::Report(_)));
 
         let carried = wrap(
             &origin("pane-1", "codex"),

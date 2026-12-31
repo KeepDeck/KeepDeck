@@ -643,7 +643,7 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
     const probe = { id: "probe", providerID: "fixture" };
     /** Every step the reports carried, in report order. */
     const reportedSteps = async () =>
-      ofType(await reported(), "usage.report").flatMap((report) => report.payload.steps ?? []);
+      ofType(await reported(), "agent.report").flatMap((report) => report.payload.steps ?? []);
 
     it("reports each step of the conversation and its subagents as a call, and the root's context", async () => {
       const { context, bus } = createContext();
@@ -671,7 +671,7 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
           tokens: tokens(300),
         },
       ]);
-      expect(lastOf(ofType(await reported(), "usage.report"))?.payload).toMatchObject({
+      expect(lastOf(ofType(await reported(), "agent.report"))?.payload).toMatchObject({
         sessionId: "ses_a",
         windowTokens: 200_000,
         // The root's last finished step is what its context holds — never a
@@ -891,12 +891,12 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
         Object.assign(messages, { msg_far: saved(90, 180), msg_k: saved(100, 190) });
         end("ses_far", "msg_far", 180);
         end("ses_kid", "msg_k", 190);
-        await until(() => ofType(deck.envelopes, "usage.report").length > 0);
+        await until(() => ofType(deck.envelopes, "agent.report").length > 0);
         // The user opens the other tab: its subagent was at work all along.
         shown.sessionID = "ses_other";
         messages.msg_far2 = saved(200, 290);
         end("ses_far", "msg_far2", 290);
-        await until(() => ofType(deck.envelopes, "usage.report").length > 1);
+        await until(() => ofType(deck.envelopes, "agent.report").length > 1);
 
         expect(await ids()).toEqual(["msg_k@100", "msg_far2@200"]);
       } finally {
@@ -918,7 +918,7 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       bus.push("session.step.ended", { sessionID: "ses_b", assistantMessageID: "msg_b", tokens: tokens(7) });
 
       expect((await reportedSteps()).map((step) => step.id)).toEqual(["msg_b@400"]);
-      expect(lastOf(ofType(await reported(), "usage.report"))?.payload).toMatchObject({
+      expect(lastOf(ofType(await reported(), "agent.report"))?.payload).toMatchObject({
         sessionId: "ses_b",
         contextTokens: 22,
       });
@@ -1200,7 +1200,7 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       bus.push("session.execution.started", { sessionID: "ses_x" });
       bus.push("session.usage.updated", { sessionID: "ses_x", tokens: { input: 5, output: 1 }, cost: 0.1 });
       const all = await reported();
-      expect(ofType(all, "usage.report")).toEqual([]);
+      expect(ofType(all, "agent.report")).toEqual([]);
       expect(ofType(all, "session.bound")).toEqual([]);
       expect(posted()).not.toContain("session.execution.succeeded");
       expect(posted()).not.toContain("session.execution.started");
