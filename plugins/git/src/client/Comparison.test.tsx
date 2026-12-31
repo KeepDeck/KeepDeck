@@ -187,3 +187,24 @@ it("reports both sizes when a comparison has no edits available and never invent
   expect(host.querySelector('[role="radiogroup"], .kdg-wrap, .kdg-change-steps')).toBeNull();
   expect(host.querySelector(".kd-diff")).toBeNull();
 });
+
+it("previews the inspected side of a renamed file without loading images or enabling HTML", async () => {
+  const before = file({ kind: "text", text: "# Old\n![badge](https://example.test/x)\n<script>bad()</script>\n" }, "README.MD");
+  const after = file({ kind: "text", text: "# New\n" }, "notes.txt");
+  await show(before, after, [{ before: 0, after: 0, removed: 3, added: 1 }]);
+  const toggle = () => host.querySelector<HTMLButtonElement>('[aria-label="Preview Markdown"]');
+  await choose("File");
+  expect(toggle()).toBeNull();
+  await choose("Split");
+  act(() => {
+    present(host.querySelector('[data-side="before"]'), "original").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    window.dispatchEvent(new MouseEvent("mouseup"));
+  });
+  await choose("File");
+  act(() => present(toggle(), "preview").click());
+  expect(host.querySelector("h1")?.textContent).toBe("Old");
+  expect(host.querySelector("img, script")).toBeNull();
+  act(() => present(toggle(), "source").click());
+  expect(host.querySelector("h1")).toBeNull();
+  expect(host.querySelector('[data-revision="before"]')).not.toBeNull();
+});

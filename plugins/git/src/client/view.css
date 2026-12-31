@@ -382,7 +382,23 @@
   .kdg-wrap { grid-area: wrap; justify-self: start; }
   .kdg-version { grid-area: version; justify-self: end; max-width: 100%; }
   .kdg-modes { flex-wrap: wrap; justify-content: center; max-width: 100%; }
-  .kdg-modes > button, .kdg-wrap { padding-inline: 5px; }
+  .kdg-modes > button, .kdg-wrap, .kdg-markdown-toggle { padding-inline: 5px; }
+  .kdg-preview > header:has(.kdg-markdown-toggle) {
+    grid-template-columns: auto auto minmax(0, 1fr) 22px;
+    grid-template-areas:
+      "path path version version"
+      "wrap preview modes close";
+  }
+  .kdg-preview > header:has(.kdg-markdown-toggle) .kdg-target { contain: inline-size; }
+  .kdg-markdown-toggle { grid-area: preview; }
+}
+@container comparison (width < 390px) {
+  .kdg-preview > header:has(.kdg-markdown-toggle) {
+    grid-template-areas:
+      "path path version version"
+      "modes modes modes modes"
+      "wrap preview . close";
+  }
 }
 
 /* Change the animation name at each breakpoint. Keep it on the stable
