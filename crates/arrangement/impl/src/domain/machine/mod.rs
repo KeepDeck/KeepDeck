@@ -91,7 +91,7 @@
 
 mod rows;
 mod visibility;
-pub use visibility::{Visibility, VisibilityCommand};
+pub use visibility::{Visibility, VisibilityAttempt, VisibilityCommand};
 pub mod store;
 #[cfg(test)]
 mod tests;
@@ -206,8 +206,8 @@ pub struct State {
     pub rosters: BTreeMap<TeamId, Vec<Member>>,
     /// The rows of the teams not in the even grid, or with a step to undo.
     pub rows: BTreeMap<TeamId, Row>,
-    /// Visibility awaiting a deck write, at most one attempt per team.
-    pub visibility: BTreeMap<TeamId, VisibilityCommand>,
+    /// Each team's latest visibility attempt, pending or acknowledged.
+    pub visibility: BTreeMap<TeamId, VisibilityAttempt>,
     /// The forks not yet on the deck, by team: newcomer → its source.
     pub arrivals: BTreeMap<TeamId, BTreeMap<PaneId, PaneId>>,
     /// The revision of what goes to disk; 0 before any change.
@@ -877,7 +877,7 @@ fn asked(state: &State, ask: AskId, team: &TeamId, intent: Intent) -> Next<State
         Intent::GestureMinimized { panes: minimized } => offers::read_first(read)
             .map(|()| visibility::request(state, ask, team, Visibility::Hide, minimized)),
         Intent::VisibilityWritten { attempt, panes } => {
-            Ok(visibility::written(state, ask, team, attempt, &panes))
+            Ok(visibility::written(state, ask, team, attempt, panes))
         }
         Intent::Move { zones, target, how } => offers::read_first(read)
             .and_then(|()| move_released(state, ask, team, &zones, target, how, &panes)),

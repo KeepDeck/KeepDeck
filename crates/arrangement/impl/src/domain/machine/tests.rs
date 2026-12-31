@@ -1411,7 +1411,9 @@ fn undo_of_a_gesture_that_minimised_shows_its_members_still_on_the_team() {
     assert_eq!(stale.state, None);
     let (state, effects) = stepped(&state, written(A, 2, &[3]));
     assert_eq!(effects, [undone(&[3])]);
-    assert_eq!(update(&state, written(A, 2, &[3])).state, None);
+    let replay = update(&state, written(A, 2, &[3]));
+    assert_eq!(replay.state, None);
+    assert_eq!(replay.effects, effects);
     assert_eq!(
         state.rows[&team(A)],
         custom(lead_and(1, &[2, 3])),
@@ -2410,6 +2412,16 @@ fn a_side_minimised_by_a_gesture_is_the_step_of_the_members_on_the_team_the_shap
     );
     assert_eq!(state.rev, before.rev, "nothing to write");
     others_stay(&before, &state, A);
+    // The deck write landed and the host took its fact, but the reply was lost.
+    let replay = update(&state, written(A, 1, &[2, 9]));
+    assert_eq!(replay.state, None);
+    assert_eq!(replay.effects, effects);
+    let changed_fact = update(&state, written(A, 1, &[3]));
+    assert_eq!(changed_fact.state, None);
+    assert_eq!(
+        changed_fact.effects,
+        [answer(Outcome::Unchanged { lead: None })]
+    );
     let (state, effects) = stepped(&state, undo(A));
     assert_eq!(effects, [visibility(1, Visibility::Show, &[2])]);
     let (state, _) = stepped(&state, written(A, 1, &[2]));
@@ -2431,6 +2443,32 @@ fn a_side_minimised_by_a_gesture_is_the_step_of_the_members_on_the_team_the_shap
     );
     assert_eq!(doc_of(&state), doc_of(&before));
     assert_eq!(state.rev, before.rev);
+}
+
+#[test]
+fn a_late_visibility_fact_cannot_advertise_a_superseded_step() {
+    let gesture = Intent::GestureMinimized { panes: panes(&[2]) };
+    let pending = after_asked(&world(), ask(A, gesture));
+    let fact = || written(A, 1, &[2]);
+    let accepted = after_asked(&pending, fact());
+    for event in [
+        deck(2, Load::Loaded, &[roster(A, &[1, 2, 3])]),
+        Event::Roster {
+            n: 2,
+            roster: roster(A, &[1, 3]),
+        },
+        ask(A, Intent::EvenGrid),
+        Event::Asked {
+            ask: AskId(2),
+            team: team(A),
+            intent: Intent::Undo,
+        },
+    ] {
+        let newer = after_asked(&accepted, event);
+        let late = update(&newer, fact());
+        assert_eq!(late.state, None);
+        assert_eq!(late.effects, [answer(Outcome::Unchanged { lead: None })]);
+    }
 }
 
 #[test]

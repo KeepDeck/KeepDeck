@@ -1,9 +1,8 @@
 //! A visibility command is provisional until the page's deck write lands.
-//! A newer attempt replaces an unanswered one. A new deck handshake or a
-//! change of the team's Undo step invalidates any outstanding command.
+//! Keep the accepted fact and its reply until a retry would be stale.
 
-use super::{rows, unchanged, AskId, Effect, Outcome, Row, Shape, State, Step, UndoKind};
-use keepdeck_fsm::{to, Next};
+use super::{rows, unchanged, AskId, Effect, Member, Outcome, Row, Shape, State, Step, UndoKind};
+use keepdeck_fsm::{stay, to, Next};
 use keepdeck_lifecycle_api::{PaneId, TeamId};
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -26,6 +25,32 @@ pub struct VisibilityCommand {
     pub panes: Vec<PaneId>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VisibilityAttempt {
+    Pending(VisibilityCommand),
+    Written {
+        attempt: u64,
+        panes: Vec<PaneId>,
+        outcome: Outcome,
+    },
+}
+
+impl VisibilityAttempt {
+    /// A pending write can still land for the members who stayed. A completed
+    /// write answered for the old roster, so its reply can no longer be replayed.
+    pub(super) fn retain_for_roster(&mut self, members: &[Member]) -> bool {
+        match self {
+            Self::Pending(command) => {
+                command
+                    .panes
+                    .retain(|pane| members.iter().any(|m| m.pane == *pane));
+                !command.panes.is_empty()
+            }
+            Self::Written { .. } => false,
+        }
+    }
+}
+
 pub(super) fn request(
     state: &State,
     ask: AskId,
@@ -45,7 +70,8 @@ pub(super) fn request(
         panes,
     };
     let mut next = state.clone();
-    next.visibility.insert(team.clone(), command.clone());
+    next.visibility
+        .insert(team.clone(), VisibilityAttempt::Pending(command.clone()));
     to(next).run(Effect::Answer {
         ask,
         outcome: Outcome::Visibility(command),
@@ -57,10 +83,21 @@ pub(super) fn written(
     ask: AskId,
     team: &TeamId,
     attempt: u64,
-    panes: &[PaneId],
+    panes: Vec<PaneId>,
 ) -> Next<State, Effect> {
-    let Some(command) = state.visibility.get(team).filter(|c| c.attempt == attempt) else {
-        return unchanged(ask, None);
+    let command = match state.visibility.get(team) {
+        Some(VisibilityAttempt::Pending(command)) if command.attempt == attempt => command,
+        Some(VisibilityAttempt::Written {
+            attempt: accepted,
+            panes: fact,
+            outcome,
+        }) if *accepted == attempt && *fact == panes => {
+            return stay().run(Effect::Answer {
+                ask,
+                outcome: outcome.clone(),
+            });
+        }
+        _ => return unchanged(ask, None),
     };
     let (confirmed, remaining): (Vec<_>, Vec<_>) = command
         .panes
@@ -68,24 +105,37 @@ pub(super) fn written(
         .copied()
         .partition(|p| panes.contains(p));
     let mut next = state.clone();
-    next.visibility.remove(team);
+    if confirmed.is_empty() {
+        next.visibility.remove(team);
+        return to(next).run(Effect::Answer {
+            ask,
+            outcome: Outcome::Unchanged { lead: None },
+        });
+    }
     let mut row = state.rows.get(team).cloned().unwrap_or(Row {
         shape: Shape::Even,
         undo: None,
     });
     let outcome = match command.change {
-        Visibility::Hide if !confirmed.is_empty() => {
+        Visibility::Hide => {
             row.undo = Some(Step::Minimized(confirmed.clone()));
             Outcome::Applied {
                 step: UndoKind::Minimized { panes: confirmed },
             }
         }
-        Visibility::Show if !confirmed.is_empty() => {
+        Visibility::Show => {
             row.undo = (!remaining.is_empty()).then_some(Step::Minimized(remaining));
             Outcome::Undone { unhide: confirmed }
         }
-        _ => Outcome::Unchanged { lead: None },
     };
+    next.visibility.insert(
+        team.clone(),
+        VisibilityAttempt::Written {
+            attempt,
+            panes,
+            outcome: outcome.clone(),
+        },
+    );
     rows::put(&mut next, team, row);
     to(next).run(Effect::Answer { ask, outcome })
 }

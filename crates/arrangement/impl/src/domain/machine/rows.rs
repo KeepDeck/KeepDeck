@@ -73,6 +73,14 @@ pub(super) fn forget_departed(state: &mut State, rosters: &[Roster], whole_deck:
 /// and held no more — and its row reconciled with them.
 pub(super) fn told(state: &mut State, roster: Roster) {
     let Roster { team, members } = roster;
+    if state.rosters.get(&team) != Some(&members)
+        && state
+            .visibility
+            .get_mut(&team)
+            .is_some_and(|attempt| !attempt.retain_for_roster(&members))
+    {
+        state.visibility.remove(&team);
+    }
     if members.is_empty() {
         state.rosters.remove(&team);
     } else {
@@ -91,12 +99,6 @@ pub(super) fn told(state: &mut State, roster: Roster) {
 /// members — and the arrivals of its members taken off: they stand now.
 pub(super) fn reconcile_team(state: &mut State, team: &TeamId) {
     let members = state.panes_of(team);
-    if let Some(command) = state.visibility.get_mut(team) {
-        command.panes.retain(|pane| members.contains(pane));
-        if command.panes.is_empty() {
-            state.visibility.remove(team);
-        }
-    }
     if let Some(row) = state.rows.get(team).cloned() {
         let shape = state.shape_of(team, &members);
         let undo = match row.undo {
