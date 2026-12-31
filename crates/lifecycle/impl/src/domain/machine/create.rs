@@ -66,6 +66,10 @@ pub struct Create {
     pub taken_by: Option<OpId>,
     /// `git worktree add` has answered.
     pub created: bool,
+    /// Until a queued workspace close can take over, this creation
+    /// may still need to settle its own team with Git's answer.
+    #[serde(default)]
+    deferred: Option<Result<(), CreateError>>,
 }
 
 impl Create {
@@ -86,6 +90,7 @@ impl Create {
             abandoned: false,
             taken_by: None,
             created: false,
+            deferred: None,
         }
     }
 
@@ -574,6 +579,10 @@ fn handed_over(state: &State, create: &Create) -> bool {
     let (Some(close), Some(ticket)) = (create.taken_by, &create.ticket) else { return true };
     let Some(op) = state.ops.get(&close) else { return true };
     let Some(teardown) = op.teardown() else { return true };
+    // A queued close can still be refused even if it would keep the checkout.
+    if teardown.phase == super::TearPhase::Queued {
+        return false;
+    }
     if !teardown.consent.folders.iter().any(|folder| folder.path == ticket.path) {
         return true;
     }
@@ -581,14 +590,37 @@ fn handed_over(state: &State, create: &Create) -> bool {
     written.is_some_and(|entry| matches!(&entry.work, Work::Close { consent, .. } if consent.folders.iter().any(|folder| folder.path == ticket.path)))
 }
 
+/// A refused close leaves every add it was waiting on with its owner.
+pub(super) fn release_creations(state: &mut State, close: OpId, fx: &mut Fx) {
+    let mut answers = Vec::new();
+    for (&id, op) in &mut state.ops {
+        let Kind::Create(create) = &mut op.kind else { continue };
+        if create.stage == CreateStage::Creating && create.taken_by == Some(close) {
+            create.taken_by = None;
+            create.abandoned = false;
+            if let Some(result) = create.deferred.take() {
+                answers.push((id, result));
+            }
+        }
+    }
+    for (id, result) in answers {
+        apply_created(state, id, result, fx);
+    }
+}
+
 pub fn created(state: &mut State, id: OpId, result: Result<(), CreateError>, fx: &mut Fx) {
-    let Some(op) = state.ops.get_mut(&id) else { return };
-    let workspace = op.workspace.clone();
-    let Some(create) = create_mut(op) else { return };
+    let Some(create) = state.ops.get_mut(&id).and_then(create_mut) else { return };
     if create.stage != CreateStage::Creating || create.created {
         return;
     }
     create.created = true;
+    apply_created(state, id, result, fx);
+}
+
+fn apply_created(state: &mut State, id: OpId, result: Result<(), CreateError>, fx: &mut Fx) {
+    let Some(op) = state.ops.get_mut(&id) else { return };
+    let workspace = op.workspace.clone();
+    let Some(create) = create_mut(op) else { return };
     let ticket = create.ticket.clone().expect("a ticket");
     let team = create.team.clone();
     let for_fork = create.for_fork;
@@ -599,7 +631,8 @@ pub fn created(state: &mut State, id: OpId, result: Result<(), CreateError>, fx:
         }
         outcome if create.abandoned => {
             // Only a successful add can hand its checkout to the Close.
-            if let (Ok(()), Some(by)) = (outcome, create.taken_by) {
+            create.deferred = Some(outcome);
+            if let (Some(Ok(())), Some(by)) = (&create.deferred, create.taken_by) {
                 hand_over(state, by, id, ticket);
             }
         }

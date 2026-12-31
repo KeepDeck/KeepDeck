@@ -157,14 +157,30 @@ pub fn session_in_teardown(state: &State, session: &Session) -> bool {
     state.ops.values().any(|op| matches!(&op.kind, Kind::Teardown(teardown) if teardown.covers(op, session)))
 }
 
-/// The additive operations begun before `before` that change the membership
-/// of `teams` (or of any team, for a whole workspace) and have not ended.
-pub fn additive_in_flight(state: &State, before: OpId, workspace: &WorkspaceId, teams: &BTreeSet<TeamId>, whole: bool) -> bool {
-    state.ops.range(..before).any(|(_, op)| {
-        &op.workspace == workspace
-            && create::membership_pending(op, state.saved)
-            && (whole || create::touched_teams(op).iter().any(|team| teams.contains(team)))
-    })
+pub(super) enum Membership {
+    Settled,
+    Changing,
+    Blocked,
+}
+
+/// A teardown waits for earlier landings in its scope. Once one is
+/// owed, no more work will settle it in this launch. It still holds
+/// its rows, just as it would for a new Close at the door.
+pub(super) fn membership(state: &State, before: OpId, workspace: &WorkspaceId, teams: &BTreeSet<TeamId>, whole: bool) -> Membership {
+    let mut membership = Membership::Settled;
+    for (_, op) in state.ops.range(..before) {
+        if &op.workspace != workspace || !create::membership_pending(op, state.saved) {
+            continue;
+        }
+        if !whole && !create::touched_teams(op).iter().any(|team| teams.contains(team)) {
+            continue;
+        }
+        if op.owed {
+            return Membership::Blocked;
+        }
+        membership = Membership::Changing;
+    }
+    membership
 }
 
 fn refuse(fx: &mut Fx, ask: AskId, refusal: Refusal) {

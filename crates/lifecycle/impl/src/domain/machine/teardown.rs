@@ -346,7 +346,7 @@ pub fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
                         super::start::restarted(state, teardown.panes[0], id, RestartMode::Resume, None);
                         return begin_stopping(state, id);
                     }
-                    _ => return refuse_restart(state, id, fx),
+                    _ => return refuse_busy(state, id, fx),
                 }
             }
             let retired = op.sent.iter().all(|sent| !matches!(sent.cmd, Cmd::Retire { .. }) || sent.answered());
@@ -377,7 +377,7 @@ pub fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
     }
 }
 
-fn refuse_restart(state: &mut State, id: OpId, fx: &mut Fx) {
+fn refuse_busy(state: &mut State, id: OpId, fx: &mut Fx) {
     answer_op(state.ops.get_mut(&id).expect("the op"), fx, Answer::refused(model::Refusal::Busy));
     finish(state, id);
 }
@@ -392,12 +392,17 @@ fn leave_queue(state: &mut State, id: OpId, fx: &mut Fx) {
             touched.insert(team);
         }
     }
-    if capture::additive_in_flight(state, id, &op.workspace, &touched, teardown.whole_workspace()) {
-        return;
+    match capture::membership(state, id, &op.workspace, &touched, teardown.whole_workspace()) {
+        capture::Membership::Blocked => {
+            super::create::release_creations(state, id, fx);
+            return refuse_busy(state, id, fx);
+        }
+        capture::Membership::Changing => return,
+        capture::Membership::Settled => {}
     }
     if let Some(target) = &teardown.restart_target {
         if !super::start::restart_stands(state, teardown.panes[0], target) {
-            return refuse_restart(state, id, fx);
+            return refuse_busy(state, id, fx);
         }
     }
     if let Some(assignment) = &teardown.assignment {
@@ -409,15 +414,15 @@ fn leave_queue(state: &mut State, id: OpId, fx: &mut Fx) {
             row.debt.is_some() || row.step.is_some() || !matches!(row.stage, super::start::Stage::Held { .. } | super::start::Stage::Started { .. })
         });
         if super::launch::unconfirmed(state, pane) || !super::launch::sessions_match(state, pane, assignment.terminal) || starting || preparing {
-            return refuse_restart(state, id, fx);
+            return refuse_busy(state, id, fx);
         }
         if let Some(terminal) = assignment.terminal {
             use model::SeatActivity::{Ready, Done, Failed};
             let Some(activity @ (Ready | Done | Failed)) = assignment.activity else {
-                return refuse_restart(state, id, fx);
+                return refuse_busy(state, id, fx);
             };
             let Some(expected_open) = super::start::running_open(state, pane, terminal) else {
-                return refuse_restart(state, id, fx);
+                return refuse_busy(state, id, fx);
             };
             let op = state.ops.get_mut(&id).expect("the op");
             op.teardown_mut().expect("role change").phase = TearPhase::Retiring;
