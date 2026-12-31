@@ -19,6 +19,7 @@ enum Store {
         directory: PathBuf,
         current: Roster,
         pending: Pending,
+        loaded: bool,
     },
     Unreadable {
         limit: PathBuf,
@@ -138,6 +139,7 @@ impl Memberships {
             directory,
             current,
             pending,
+            loaded: load == Load::Loaded,
         };
         granted
     }
@@ -152,7 +154,7 @@ impl Memberships {
         change: Option<MembershipWrite>,
         save_deck: impl FnOnce() -> io::Result<()>,
     ) -> io::Result<Option<MembershipWrite>> {
-        let (directory, current, pending) = match &mut self.store {
+        let (directory, current, pending, loaded) = match &mut self.store {
             Store::Closed => return save_deck().map(|()| None),
             Store::Unreadable { limit, loaded, boot } => {
                 // No authority to replace active.json. Publish only a ceiling
@@ -173,10 +175,10 @@ impl Memberships {
                 }
                 return Ok(None);
             }
-            Store::Active { directory, current, pending } => (directory, current, pending),
+            Store::Active { directory, current, pending, loaded } => (directory, current, pending, *loaded),
         };
         let change = match pending {
-            Pending::Opening => Some(current.after_retry(seats, change)),
+            Pending::Opening => Some(current.after_retry(seats, loaded, change)),
             Pending::Rollback => {
                 write(directory, current)?;
                 *pending = Pending::None;
@@ -268,6 +270,30 @@ mod tests {
         }).unwrap().unwrap();
         assert_eq!(result.roster, remaining);
         assert_eq!(open(&mut Memberships::default(), home, &original), remaining);
+    }
+
+    #[test]
+    fn roster_failed_boot_write_after_quarantine_keeps_seats_the_empty_deck_does_not_mention() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let directory = home.join("assignment-roster");
+        let original = [seat(1, A), seat(2, B)];
+        let remaining = Roster::unique(&original[1..]);
+        write(&directory, &Roster::unique(&original)).unwrap();
+        write_file(&home.join(LIMIT), &remaining).unwrap();
+        let blocked = directory.join("active.json.tmp");
+        fs::create_dir(&blocked).unwrap();
+        let mut file = Memberships::default();
+        let granted = file.open(home, &DeckFacts::default(), None, Load::Quarantined, true);
+        assert_eq!(granted, Roster::default());
+        fs::remove_dir(blocked).unwrap();
+        file.save(&[], None, || Ok(())).unwrap();
+        assert_eq!(read(&directory).unwrap(), Some(remaining.clone()));
+        // The backup deck returns. Only the seat that was still allowed does.
+        let mut file = Memberships::default();
+        assert_eq!(open(&mut file, home, &original), remaining);
+        file.save(&[], Some(retire()), || Ok(())).unwrap();
+        assert_eq!(open(&mut Memberships::default(), home, &original), Roster::default());
     }
 
     #[test]

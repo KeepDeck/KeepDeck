@@ -98,11 +98,23 @@ impl Roster {
         Some(allowed)
     }
 
+    /// A page that started empty because its deck did not load says nothing
+    /// about the seats it does not mention. Not saving them is no removal.
+    fn unmentioned(&self, rows: &[SavedSeat]) -> Self {
+        let ids: BTreeSet<_> = rows.iter().filter_map(|row| row.uuid.as_ref()).collect();
+        let panes: BTreeSet<_> = rows.iter().map(|row| row.pane).collect();
+        let mut kept = self.clone();
+        kept.0
+            .retain(|id, owner| !ids.contains(id) && !panes.contains(&owner.pane));
+        kept
+    }
+
     /// The machine started with no grants because the boot write failed.
     /// Keep surviving boot seats alongside any newly issued candidates.
     pub(crate) fn after_retry(
         &self,
         rows: &[SavedSeat],
+        loaded: bool,
         change: Option<MembershipWrite>,
     ) -> MembershipWrite {
         let mut write = change.unwrap_or_else(|| MembershipWrite {
@@ -110,6 +122,9 @@ impl Roster {
             consumed: BTreeSet::new(),
         });
         write.roster.0.extend(Self::unique(rows).restricted(self).0);
+        if !loaded {
+            write.roster.0.extend(self.unmentioned(rows).0);
+        }
         write
     }
 
@@ -282,16 +297,10 @@ impl State {
         roster.0.retain(|id, owner| {
             current.0.get(id) == Some(owner) || offered.0.get(id) == Some(owner)
         });
-        let seen: BTreeSet<&String> = rows.iter().filter_map(|row| row.uuid.as_ref()).collect();
         if !self.boot.cleans() {
-            // Automatic save of an empty page after quarantine.
-            let panes = rows.iter().map(|row| row.pane).collect::<BTreeSet<_>>();
-            for (id, owner) in &current.0 {
-                if !seen.contains(id) && !panes.contains(&owner.pane) {
-                    roster.0.insert(id.clone(), owner.clone());
-                }
-            }
+            roster.0.extend(current.unmentioned(rows).0);
         }
+        let seen: BTreeSet<&String> = rows.iter().filter_map(|row| row.uuid.as_ref()).collect();
         // Seeing even an ambiguous candidate consumes it. A late reply does
         // not reinstate either member of a pair after one is removed.
         let consumed = offered
