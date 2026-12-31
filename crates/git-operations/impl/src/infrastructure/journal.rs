@@ -272,7 +272,8 @@ impl Journal {
         id: String,
         name: &str,
         receipt: push::Receipt,
-    ) -> io::Result<Pending<'_>> {
+        refs: &[keepdeck_git::refs::Reference],
+    ) -> io::Result<PendingPush<'_>> {
         let tip = receipt
             .after
             .clone()
@@ -292,15 +293,18 @@ impl Journal {
                 after: receipt.after,
             },
         )?;
-        if let Some(tip) = tip {
-            // Persist the tip before dispatch. A lost reply retains the
+        if let Some(tip) = tip.as_deref() {
+            // Persist the history before dispatch. A lost reply retains the
             // evidence, an explicit rejection removes only this attempt.
-            if let Err(error) = self.stage_push(checkout, &pending.id, tip) {
+            if let Err(error) = self.stage_push(checkout, &pending.id, tip, refs) {
                 pending.finish(false)?;
                 return Err(error);
             }
         }
-        Ok(pending)
+        Ok(PendingPush {
+            pending,
+            branch: tip.is_some(),
+        })
     }
 
     pub(super) fn begin_fetch(
@@ -822,6 +826,11 @@ fn observe(
     record.recovery(observed, current)
 }
 
+pub(super) struct PendingPush<'a> {
+    pending: Pending<'a>,
+    branch: bool,
+}
+
 pub(super) struct Pending<'a> {
     journal: &'a Journal,
     checkout: Digest,
@@ -881,7 +890,7 @@ mod tests {
             .0
     }
 
-    fn fixture() -> (tempfile::TempDir, Checkout, PathBuf) {
+    pub(super) fn fixture() -> (tempfile::TempDir, Checkout, PathBuf) {
         let home = tempfile::tempdir().unwrap();
         let root = home.path().join("private-repo");
         fs::create_dir(&root).unwrap();
@@ -1048,7 +1057,7 @@ mod tests {
             after: None,
         };
         let pending = journal
-            .begin_push(&checkout, id.clone(), remote, receipt)
+            .begin_push(&checkout, id.clone(), remote, receipt, &[])
             .unwrap();
         assert_eq!(recover(&checkout, &journal), None);
         assert!(journal.acknowledge_push(&checkout, &id).is_err());
@@ -1087,6 +1096,7 @@ mod tests {
                         before: None,
                         after: Some("c".repeat(40)),
                     },
+                    &[],
                 )
                 .unwrap(),
         );
@@ -1141,7 +1151,7 @@ mod tests {
         };
         drop(
             Journal::new(path.clone())
-                .begin_push(&checkout, id.clone(), "origin", receipt)
+                .begin_push(&checkout, id.clone(), "origin", receipt, &[])
                 .unwrap(),
         );
         let reopened = Journal::new(path);

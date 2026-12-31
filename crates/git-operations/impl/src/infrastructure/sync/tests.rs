@@ -328,23 +328,9 @@ fn push_evidence_protects_the_whole_series_even_when_tracking_never_moved() {
                     before: Some(base.clone()),
                     after: Some(tip.clone()),
                 },
+                &read(checkout).unwrap().refs.unwrap(),
             )
             .unwrap()
-    };
-    let history = GitPushHistory {
-        branch: "main".into(),
-        mode: GitPushMode::Normal,
-        outgoing: [&first, &tip]
-            .into_iter()
-            .map(|oid| GitPlanEntry {
-                oid: oid.clone(),
-                subject: String::new(),
-            })
-            .collect(),
-        outgoing_total: 2,
-        lost: vec![],
-        lost_total: 0,
-        destination: "d".repeat(64),
     };
     let pending = push();
     let published = || {
@@ -363,11 +349,11 @@ fn push_evidence_protects_the_whole_series_even_when_tracking_never_moved() {
     };
     run(&["branch", "peer", &server]);
     assert!(published());
-    pending.finish_push(false, Some(&history)).unwrap();
+    pending.finish_push(false).unwrap();
     assert!(!published());
     let accepted = push();
     run(&["push", path, "HEAD:refs/heads/trunk"]);
-    accepted.finish_push(true, Some(&history)).unwrap();
+    accepted.finish_push(true).unwrap();
     assert_eq!(run(&["rev-parse", tracking]), base);
     run(&["push", path, "+peer:refs/heads/trunk"]);
     run(&["fetch", path, &format!("+refs/heads/trunk:{tracking}")]);
@@ -381,6 +367,168 @@ fn push_evidence_protects_the_whole_series_even_when_tracking_never_moved() {
         assert_eq!(run(&["rev-parse", "HEAD"]), *local);
     }
     assert_eq!(git(remote.path(), &["rev-parse", "HEAD"], b""), server);
+}
+
+#[test]
+fn push_evidence_survives_gc_without_blocking_an_unrelated_worktree() {
+    use keepdeck_git::operation::{plan, remote::connection::push};
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let pin = init(dir);
+    let checkout = pin.checkout.get().unwrap();
+    let run = |args: &[&str]| git(dir, args, b"");
+    run(&["config", "user.name", "Test"]);
+    run(&["config", "user.email", "test@example.invalid"]);
+    let base = run(&["rev-parse", "HEAD"]);
+    let mut stream = String::new();
+    for n in 1..=260 {
+        stream.push_str(&format!(
+            "commit refs/heads/topic\ncommitter Test <test@example.invalid> {n} +0000\ndata 2\nc\n"
+        ));
+        if n == 1 {
+            stream.push_str(&format!("from {base}\n"));
+        }
+        stream.push_str(&format!(
+            "M 100644 inline topic\ndata {}\n{n}\n",
+            n.to_string().len()
+        ));
+    }
+    git(dir, &["fast-import", "--quiet"], stream.as_bytes());
+    let tip = run(&["rev-parse", "topic"]);
+    run(&["branch", "survivor", "topic~259"]);
+    let remote = tempfile::tempdir().unwrap();
+    let path = remote.path().to_str().unwrap();
+    git(remote.path(), &["init", "--bare", "-q", "-b", "trunk"], b"");
+    let storage = tempfile::tempdir().unwrap();
+    let reopen = || {
+        journal::Journal::with_roots(
+            storage.path().join("journal"),
+            Arc::new(crate::domain::Roots::default),
+        )
+    };
+    let journal = reopen();
+    let pending = journal
+        .begin_push(
+            checkout,
+            id(),
+            "one",
+            push::Receipt {
+                reference: "refs/heads/trunk".into(),
+                destination: "d".repeat(64),
+                before: None,
+                after: Some(tip.clone()),
+            },
+            &read(checkout).unwrap().refs.unwrap(),
+        )
+        .unwrap();
+    run(&["push", path, "topic:refs/heads/trunk"]);
+    pending.finish_push(true).unwrap();
+    run(&["merge", "--squash", "topic"]);
+    run(&["commit", "-qm", "squashed"]);
+    run(&["push", path, "+main:refs/heads/trunk"]);
+    run(&["branch", "-D", "topic"]);
+    run(&["reflog", "expire", "--expire=now", "--all"]);
+    run(&["gc", "--prune=now"]);
+    assert_eq!(
+        git(dir, &["cat-file", "--batch-check"], tip.as_bytes()),
+        format!("{tip} missing")
+    );
+    let linked = storage.path().join("linked");
+    run(&[
+        "worktree",
+        "add",
+        "-qb",
+        "private",
+        linked.to_str().unwrap(),
+        &base,
+    ]);
+    let other = Checkout::open(&linked).unwrap();
+    std::fs::write(linked.join("new"), "private").unwrap();
+    git(&linked, &["add", "new"], b"");
+    git(&linked, &["commit", "-qm", "private"], b"");
+    let target = run(&["rev-parse", "main"]);
+    let preview = |c: &Checkout| {
+        let version = read(c).unwrap().version;
+        let p = plan::preview(
+            c,
+            &version,
+            plan::Kind::Rebase,
+            &target,
+            Some("refs/heads/main"),
+        )
+        .unwrap();
+        let published = reopen().published(c, plan::Kind::Rebase, &p).unwrap();
+        (p, version, published)
+    };
+    let (p, version, published) = preview(&other);
+    assert!(!published);
+    assert_eq!(
+        keepdeck_git::operation::start::run(
+            &other,
+            &version,
+            plan::Kind::Rebase,
+            published,
+            Some("refs/heads/main"),
+            &p
+        ),
+        Ok(keepdeck_git::operation::control::Outcome::Completed)
+    );
+    assert_eq!(git(&linked, &["rev-parse", "HEAD^"], b""), target);
+    run(&["checkout", "-q", "survivor"]);
+    assert!(preview(checkout).2);
+}
+
+#[test]
+fn removing_tracking_keeps_evidence_for_later_replays() {
+    use crate::infrastructure::remote;
+    use keepdeck_git::operation::plan;
+    for action in [
+        GitRemoteAction::Remove { name: "one".into() },
+        GitRemoteAction::SetUrl {
+            name: "one".into(),
+            url: B.into(),
+            push: None,
+        },
+        GitRemoteAction::ForgetTracking {
+            remote: "one".into(),
+            merge: "refs/heads/trunk".into(),
+        },
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let pin = init(dir);
+        let checkout = pin.checkout.get().unwrap();
+        let run = |args: &[&str]| git(dir, args, b"");
+        run(&["remote", "add", "one", A]);
+        run(&["branch", "peer"]);
+        run(&["commit", "--allow-empty", "-qm", "published"]);
+        run(&["update-ref", "refs/remotes/one/trunk", "HEAD"]);
+        let target = run(&["commit-tree", "HEAD^{tree}", "-p", "peer", "-m", "server"]);
+        run(&["update-ref", "refs/heads/peer", &target]);
+        let storage = tempfile::tempdir().unwrap();
+        let journal = journal::Journal::with_roots(
+            storage.path().join("journal"),
+            Arc::new(crate::domain::Roots::default),
+        );
+        let request = GitRemoteRequest {
+            version: read(checkout).unwrap().version,
+            action,
+            attempt: 0,
+        };
+        let Observed::Approved(Approval::Remote(remote)) =
+            remote::preview(&pin, "scope".into(), request, &ACTIVE).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(
+            remote::run(checkout, &remote, &journal),
+            Ok(keepdeck_git::operation::control::Outcome::Completed)
+        );
+        let version = read(checkout).unwrap().version;
+        let p = plan::preview(checkout, &version, plan::Kind::Rebase, &target, None).unwrap();
+        assert!(!p.published);
+        assert!(journal.published(checkout, plan::Kind::Rebase, &p).unwrap());
+    }
 }
 
 #[test]

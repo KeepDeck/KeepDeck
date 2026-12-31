@@ -301,7 +301,7 @@ fn recorded(
         OperationWrite::Start {
             plan: Approval::Remote(plan),
             ..
-        } => super::remote::run(checkout, &plan).map(to_outcome),
+        } => super::remote::run(checkout, &plan, journal).map(to_outcome),
         OperationWrite::Start {
             plan: Approval::Branch(plan),
             ..
@@ -425,9 +425,9 @@ impl Handler {
                         generation,
                         Write::Shared(checkout.layout(), Default::default()),
                         || {
-                            send.verify(checkout).map_err(push_failure)?;
+                            let refs = send.verify(checkout).map_err(push_failure)?;
                             journal
-                                .begin_push(checkout, id.clone(), &plan.name, send.receipt())
+                                .begin_push(checkout, id.clone(), &plan.name, send.receipt(), &refs)
                                 .map_err(|_| Failure::IndexJournal)
                         },
                     );
@@ -440,7 +440,7 @@ impl Handler {
                             Ok(push::Outcome::Unknown) => return Ok(Outcome::Unknown),
                             Err(err) => Err(push_failure(err)),
                         };
-                        if pending.finish_push(outcome.is_ok(), plan.history.as_ref()).is_err() {
+                        if pending.finish_push(outcome.is_ok()).is_err() {
                             return Ok(Outcome::Unknown);
                         }
                         outcome
