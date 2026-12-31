@@ -188,6 +188,7 @@ fn pull_rebase_keeps_publication_evidence_from_before_the_fetch() {
     run(&["config", "branch.main.remote", "one"]);
     run(&["config", "branch.main.merge", "refs/heads/trunk"]);
     let tracking = "refs/remotes/one/trunk";
+    run(&["config", "core.logAllRefUpdates", "false"]);
     run(&["config", "user.name", "Test"]);
     run(&["config", "user.email", "test@example.invalid"]);
     let base = run(&["rev-parse", "HEAD"]);
@@ -200,44 +201,88 @@ fn pull_rebase_keeps_publication_evidence_from_before_the_fetch() {
     let path = remote.path().to_str().unwrap();
     git(remote.path(), &["init", "-q", "--bare", "-b", "trunk"], b"");
     run(&["push", path, &format!("{tip}:refs/heads/trunk")]);
-    let journal =
-        journal::Journal::with_roots(dir.join("journal"), Arc::new(crate::domain::Roots::default));
-    for old in [&head, &base] {
-        run(&["update-ref", tracking, old]);
-        let contact = downloaded(
-            &pin,
-            &tip,
-            vec![GitTrackingChange {
-                reference: tracking.into(),
-                old: Some(old.clone()),
-                new: Some(tip.clone()),
-            }],
-        );
-        run(&["fetch", path, &format!("+refs/heads/trunk:{tracking}")]);
-        let Ok(Observed::Approved(Approval::Integration(plan))) = integrate(
+    let storage = tempfile::tempdir().unwrap();
+    let reopen = || {
+        journal::Journal::with_roots(
+            storage.path().join("journal"),
+            Arc::new(crate::domain::Roots::default),
+        )
+    };
+    let checkout = pin.checkout.get().unwrap();
+    run(&["update-ref", tracking, &head]);
+    let first = downloaded(
+        &pin,
+        &tip,
+        vec![GitTrackingChange {
+            reference: tracking.into(),
+            old: Some(head.clone()),
+            new: Some(tip.clone()),
+        }],
+    );
+    // The local Fetch records displaced history before replacing the ref.
+    reopen()
+        .remember(checkout, Some(vec![head.clone()]))
+        .unwrap();
+    run(&["fetch", path, &format!("+refs/heads/trunk:{tracking}")]);
+    assert!(!dir.join(".git/logs").join(tracking).exists());
+    for contact in
+        std::iter::once(first).chain(std::iter::once_with(|| downloaded(&pin, &tip, vec![])))
+    {
+        let reply = integrate(
             &pin,
             &contact,
             GitIntegrationKind::Rebase,
             &ACTIVE,
-            &journal,
-        ) else {
-            panic!()
-        };
-        assert_eq!(plan.relation, GitRelation::Diverged);
-        assert_eq!(plan.published, old == &head);
+            &reopen(),
+        );
+        assert!(
+            matches!(reply, Ok(Observed::Approved(Approval::Integration(p)))
+            if p.relation == GitRelation::Diverged && p.published)
+        );
         assert_eq!(run(&["rev-parse", tracking]), tip);
         assert_eq!(run(&["rev-parse", "HEAD"]), head);
         assert_eq!(run(&["status", "--porcelain"]), "");
-        if !plan.published {
-            assert_eq!(
-                crate::infrastructure::integration::run(pin.checkout.get().unwrap(), &plan),
-                Ok(keepdeck_git::operation::control::Outcome::Completed)
-            );
-            assert_eq!(run(&["rev-parse", "HEAD^"]), tip);
-            assert_eq!(run(&["show", "HEAD:local"]), "local");
-        }
-        assert_eq!(git(remote.path(), &["rev-parse", "HEAD"], b""), tip);
     }
+    let request = GitPlanRequest {
+        version: read(checkout).unwrap().version,
+        kind: GitIntegrationKind::Rebase,
+        target: tip.clone(),
+        reference: Some(tracking.into()),
+        mainline: None,
+        rewrite: None,
+        attempt: 0,
+    };
+    assert!(matches!(crate::infrastructure::integration::preview(
+        &pin, "scope".into(), crate::domain::Preview::Integration(request), &ACTIVE, &reopen(), None),
+        Ok(Observed::Approved(Approval::Integration(p))) if p.published));
+    let private = run(&[
+        "commit-tree",
+        "HEAD^{tree}",
+        "-p",
+        &base,
+        "-m",
+        "unpublished",
+    ]);
+    run(&["update-ref", "HEAD", &private]);
+    let journal = reopen();
+    let contact = downloaded(&pin, &tip, vec![]);
+    let Ok(Observed::Approved(Approval::Integration(plan))) = integrate(
+        &pin,
+        &contact,
+        GitIntegrationKind::Rebase,
+        &ACTIVE,
+        &journal,
+    ) else {
+        panic!()
+    };
+    assert!(!plan.published);
+    assert_eq!(
+        crate::infrastructure::integration::run(checkout, &plan, &journal),
+        Ok(keepdeck_git::operation::control::Outcome::Completed)
+    );
+    assert_eq!(run(&["rev-parse", "HEAD^"]), tip);
+    assert_eq!(run(&["show", "HEAD:local"]), "local");
+    assert_eq!(git(remote.path(), &["rev-parse", "HEAD"], b""), tip);
 }
 
 #[test]

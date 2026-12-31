@@ -1,5 +1,7 @@
 //! An offered intent admits one sequence of contacts. Intermediate approvals
 //! stay in the planner and never become grants for the review commands.
+pub(crate) mod publication;
+
 use super::wire::*;
 use super::{Approval, Effect, Observed, OperationWrite, Reply, Selection};
 use std::collections::{BTreeMap, VecDeque};

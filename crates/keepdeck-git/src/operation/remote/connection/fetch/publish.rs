@@ -109,9 +109,53 @@ impl Prepared {
         })
     }
 
+    fn displaced(
+        &self,
+        checkout: &Checkout,
+        limit: usize,
+        deadline: Instant,
+    ) -> Result<Option<Vec<String>>, Error> {
+        use super::super::objects;
+        use crate::{guard, operation, trusted};
+        use std::sync::atomic::AtomicBool;
+
+        let mut input = String::new();
+        for old in self.changes.iter().filter_map(|row| row.old.as_deref()) {
+            writeln!(input, "{old}").map_err(|_| Unavailable)?;
+        }
+        for new in self.incoming.values() {
+            writeln!(input, "^{new}").map_err(|_| Unavailable)?;
+        }
+        let count = limit.checked_add(1).ok_or(Limit)?;
+        let width = self.contact.width;
+        let (git, _) = guard::command(
+            checkout.selected(),
+            &["rev-list", &format!("--max-count={count}"), "--stdin"],
+        );
+        let data = trusted::run_until(
+            git,
+            objects::input(input.as_bytes())?,
+            count.checked_mul(width + 1).ok_or(Limit)?,
+            &AtomicBool::new(false),
+            deadline,
+        )?;
+        let ids = data
+            .split_inclusive(|&byte| byte == b'\n')
+            .map(|line| {
+                operation::oid(line.strip_suffix(b"\n").ok_or(Failed)?, width).ok_or(Failed)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((ids.len() <= limit).then_some(ids))
+    }
+
     /// Consume exactly the approved scratch. After possible dispatch the
     /// caller must reconcile Unknown from its receipt, never retry blindly.
-    pub fn publish(self, checkout: &Checkout) -> Result<Outcome, Error> {
+    pub fn publish(
+        self,
+        checkout: &Checkout,
+        limit: usize,
+        remember: impl FnOnce(Option<Vec<String>>) -> Result<(), Error>,
+    ) -> Result<Outcome, Error> {
         let deadline = Instant::now() + cmd::GIT_TIMEOUT;
         self.verify(checkout, deadline)?;
         if self.changes.is_empty() {
@@ -119,6 +163,11 @@ impl Prepared {
         }
         let mut imported = self.import(checkout, deadline)?;
         self.verify(checkout, deadline)?;
+        // Old and incoming tips are both available here. Persist the difference
+        // before any tracking write can make the old history undiscoverable.
+        if self.changes.iter().any(|change| change.old.is_some()) {
+            remember(self.displaced(checkout, limit, deadline)?)?;
+        }
         let acknowledged = self.write_refs(checkout, imported.as_ref(), deadline)?;
         match self.current(checkout) {
             Ok(state) if state == self.receipt.after && acknowledged => Ok(Outcome::Completed),

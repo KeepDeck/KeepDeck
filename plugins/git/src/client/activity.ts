@@ -59,7 +59,7 @@ export const remoteRefusals = {
   remoteExists: "That remote name or tracking namespace is already in use.",
   remoteAlreadyCurrent: "The server already has this exact version.",
   pullDiverged: "Branches have diverged. Choose Merge or Rebase under the Pull arrow, then click Pull. Review pull is optional.",
-  pullPublished: "Pull stopped because rebasing would rewrite published commits. Review the branch history before integrating.",
+  pullPublished: "Pull stopped because rebasing could rewrite published commits. Review the branch history before integrating.",
   pushNeedsFetch: "Fetch the remote branch before comparing it with your commits.",
   remoteMissing: "The server didn’t advertise this reference. Nothing was deleted.",
   remoteMismatch: "The remote reference points to a different object. No changes were sent.",

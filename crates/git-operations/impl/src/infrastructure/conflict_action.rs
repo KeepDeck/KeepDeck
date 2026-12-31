@@ -270,7 +270,11 @@ fn recorded(
             ..
         } => download
             .ok_or(Failure::Stale)?
-            .publish(checkout)
+            .publish(checkout, crate::domain::sync::publication::MAX_LOST, |lost| {
+                journal
+                    .remember(checkout, lost)
+                    .map_err(|_| keepdeck_git::operation::remote::connection::Error::Unavailable)
+            })
             .map(to_outcome)
             .map_err(super::contact::failure),
         OperationWrite::Start {
@@ -314,7 +318,7 @@ fn recorded(
         OperationWrite::Start {
             plan: Approval::Integration(plan),
             ..
-        } => outcome(super::integration::run(checkout, &plan), &mut stop),
+        } => outcome(super::integration::run(checkout, &plan, journal), &mut stop),
     };
     // Reaching the next conflict proves the operation advanced. A lost
     // acknowledgement leaves a Started receipt for discovery, never a retry.

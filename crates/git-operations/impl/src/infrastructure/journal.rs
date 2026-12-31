@@ -1,5 +1,7 @@
 //! One journal per exclusively owned home. Workers share the same Journal.
 //! Serialize the short disk transitions, never the Git operations themselves.
+mod publication;
+
 use crate::domain::{
     journal::{update, Digest, Event, Ledger, Operation, Record},
     wire::{GitFailure, GitIndexAction, GitIndexRecovery},
