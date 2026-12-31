@@ -23,7 +23,7 @@ use crate::domain::lead::lead_others;
 use crate::domain::machine::store::{Doc, NotWritten, Read, ShapeStore};
 use crate::domain::machine::{
     Answered, Arrival, Feed, Intent, Member, Outcome, Refusal, Roster, SaveFault, State, Store,
-    UndoKind, Unsaved,
+    UndoKind, Unsaved, Write,
 };
 use crate::domain::shape::tests::{leaf, split};
 use crate::domain::shape::{Axis, Shape};
@@ -237,7 +237,7 @@ async fn a_write_with_no_answer_tells_the_fork_it_is_retried_by_the_limit_and_is
         state.attempt == 1 && state.saved == state.rev
     })
     .await;
-    assert_eq!(state.failed, None);
+    assert_eq!(state.write, Write::Normal);
     let writes = double.writes();
     assert_eq!(writes.len(), 1, "the write tried again landed");
     assert_eq!(
@@ -294,10 +294,7 @@ async fn a_file_that_could_not_be_moved_aside_is_never_written() {
     let double = Double::new(said(Read::Unreadable), said(false), None);
     let arrangement = Arrangement::start(double.clone(), REFERENCE);
     arrangement.feed(deck());
-    until(&arrangement, |state| {
-        state.store == Store::Read { writable: false }
-    })
-    .await;
+    until(&arrangement, |state| state.store == Store::QuarantineFailed).await;
     assert_eq!(
         fork(&arrangement).await,
         Response::Replied(Arrival::NotSaved {
@@ -312,8 +309,8 @@ async fn a_file_that_could_not_be_moved_aside_is_never_written() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_read_with_no_answer_leaves_the_file_and_writes_nothing() {
-    let (_find, found) = channel();
+async fn a_read_with_no_answer_opens_the_stage_and_retries_after_the_pause() {
+    let (find, found) = channel();
     let double = Double::new(found, said(true), None);
     let mut reads = double.reads.subscribe();
     let arrangement = Arrangement::start(double.clone(), REFERENCE);
@@ -329,8 +326,20 @@ async fn a_read_with_no_answer_leaves_the_file_and_writes_nothing() {
     );
     tokio::time::advance(SECOND).await;
     let state = until(&arrangement, State::read).await;
-    assert_eq!(state.store, Store::Read { writable: false });
+    assert_eq!(state.store, Store::ReadFailed { attempt: 0 });
     assert_eq!(*double.asides.borrow(), 0, "not moved aside");
+    assert!(double.writes().is_empty());
+    // Complete the timed-out blocking read. Its missing-file answer must
+    // not release writes while the next attempt has yet to read the file.
+    find.send(Read::Missing).unwrap();
+    tokio::time::advance(Duration::from_secs(2)).await;
+    ready_run().await;
+    assert_eq!(*reads.borrow(), 1);
+    tokio::time::advance(SECOND).await;
+    answered(reads.wait_for(|&reads| reads == 2)).await.unwrap();
+    find.send(Read::Newer).unwrap();
+    until(&arrangement, |state| state.store == Store::Newer).await;
+    assert!(double.writes().is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -347,12 +356,12 @@ async fn a_move_aside_with_no_answer_leaves_nothing_written_this_run() {
     tokio::time::advance(STEP_LIMIT - SECOND).await;
     assert_eq!(
         arrangement.state().borrow().value.store,
-        Store::Quarantining,
+        Store::Quarantining { attempt: 0 },
         "no answer before the limit"
     );
     tokio::time::advance(SECOND).await;
     let state = until(&arrangement, State::read).await;
-    assert_eq!(state.store, Store::Read { writable: false });
+    assert_eq!(state.store, Store::QuarantineFailed);
 }
 
 #[tokio::test(start_paused = true)]

@@ -63,7 +63,7 @@ pub(crate) fn holding(shape: Shape, members: &[u64], cell: CellFacts) -> State {
     let mut state = State {
         cell: Some(cell),
         chrome: Some(CHROME),
-        store: Store::Read { writable: true },
+        store: Store::Ready,
         ..State::new(REFERENCE)
     };
     state.rosters.insert(team(), roster);

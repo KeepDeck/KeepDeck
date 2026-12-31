@@ -56,7 +56,11 @@ pub(super) fn told(state: &mut State, roster: Roster) {
     } else {
         state.rosters.insert(team.clone(), members);
     }
-    reconcile_team(state, &team);
+    // A fork can join the roster before its saved tree is available.
+    // Keep its source until read_doc can place it in that tree.
+    if state.store.settled() {
+        reconcile_team(state, &team);
+    }
 }
 
 /// `team`'s row reconciled with its members as `state` holds them — its

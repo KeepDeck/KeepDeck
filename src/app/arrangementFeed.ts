@@ -75,13 +75,14 @@ export interface ArrangementFeed {
    *  no answer came: the deck's writes do not wait on a door that gives
    *  none. */
   arrived(arrival: ForkArrival): Promise<ArrivedAnswer>;
-  /** The gate: settles once a snapshot says the machine read its shapes and
+  /** The gate: settles once a snapshot says the stage can open and
    *  took everything the page sent, from the deck's members on, as of this
    *  call — `seen` at or past the number the door answered the last message
    *  with; the deck's members, while they are not sent yet. */
   taken(): Promise<void>;
-  /** Be told of each snapshot heard. */
-  subscribe(listener: () => void): () => void;
+  /** Each snapshot heard. When the machine leaves its temporary grid, its
+   *  publication version is the minimum for subsequent frames. */
+  subscribe(listener: (restoredAt?: number) => void): () => void;
   /** The last snapshot heard — the same object until another is heard;
    *  null before the first. */
   snapshot(): Snapshot | null;
@@ -125,7 +126,7 @@ export function createArrangementFeed(deps: ArrangementFeedDeps): ArrangementFee
   const members = new Promise<void>((resolve) => {
     afterMembers = resolve;
   });
-  const listeners = new Set<() => void>();
+  const listeners = new Set<(restoredAt?: number) => void>();
   let retry: ReturnType<typeof setTimeout> | null = null;
   let wake: (() => void) | null = null;
   let unlisten: (() => void) | null = null;
@@ -133,7 +134,7 @@ export function createArrangementFeed(deps: ArrangementFeedDeps): ArrangementFee
   let started = false;
   let disposed = false;
 
-  /** Whether the machine took `message`: it read its shapes, and its
+  /** Whether the machine took `message`: the stage can open, and its
    *  snapshot has seen the number the door answered `message` with. */
   const took = (message: Numbered | null) =>
     message !== null && message.n !== null && heardLast !== null && heardLast.read && heardLast.seen >= message.n;
@@ -148,9 +149,10 @@ export function createArrangementFeed(deps: ArrangementFeedDeps): ArrangementFee
 
   const heard = (snapshot: Snapshot) => {
     if (disposed) return;
+    const leftTemporaryGrid = heardLast?.storage?.kind === "retryingRead" && snapshot.storage?.kind !== "retryingRead";
     heardLast = snapshot;
     settle();
-    for (const listener of [...listeners]) listener();
+    for (const listener of [...listeners]) listener(leftTemporaryGrid ? snapshot.version : undefined);
   };
 
   /** A second, or until the feed goes. */

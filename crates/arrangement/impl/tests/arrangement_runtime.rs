@@ -204,7 +204,7 @@ async fn a_tile_s_first_size_is_counted_with_the_chrome_and_the_cell_published()
     let published = State {
         chrome: Some(chrome(6.0)),
         cell: Some(CELL),
-        store: Store::Read { writable: true },
+        store: Store::Ready,
         ..State::new(REFERENCE)
     };
     assert_eq!(

@@ -37,8 +37,9 @@
 //!   what it keeps joins what the machine heard meanwhile — an arrival heard
 //!   meanwhile over the file's — and is written once, if it differs. A file
 //!   that cannot be read is moved aside, and the shapes start anew; one a
-//!   newer build wrote, one the disk would not give, or one that could not
-//!   be moved aside is left as it is, and nothing is written this run.
+//!   newer build wrote, or one that could not be moved aside, is left alone.
+//!   Disk access failures are retried, with a temporary grid until the file
+//!   is available. Shape edits wait and fork arrivals are retained meanwhile.
 //! - WHAT IS KEPT IS WRITTEN AS WORK. Each change of what goes to disk — the
 //!   shapes that are not the even grid, and the arrivals — is a new
 //!   revision, and while one is not written, writing it is the machine's
@@ -118,21 +119,41 @@ use super::zones::{moved, How, Moved, Standing, ZonesAsk};
 use rows::doc_of;
 use store::{Doc, Read};
 
-/// The pause before a write that failed is tried again.
-pub const SAVE_RETRY: Duration = Duration::from_secs(3);
+/// The pause before retrying a failed read or write.
+pub const STORE_RETRY: Duration = Duration::from_secs(3);
 
 /// The id of an ask the machine answers: an arrival, or an intent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct AskId(pub u64);
 
-/// Where the shapes' file stands: not read yet (`Unread`); unreadable, and
-/// being moved aside (`Quarantining`); or read, and whether this run
-/// writes it (`writable`).
+/// Where the shapes' file stands. Only Ready permits writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Store {
-    Unread,
-    Quarantining,
-    Read { writable: bool },
+    Reading { attempt: u64 },
+    ReadFailed { attempt: u64 },
+    Quarantining { attempt: u64 },
+    Ready,
+    Newer,
+    QuarantineFailed,
+}
+
+impl Store {
+    /// A final base for reconciling rows and consuming arrivals. A protected
+    /// file leaves the existing session-only editing behaviour in place.
+    fn settled(self) -> bool {
+        matches!(self, Self::Ready | Self::Newer | Self::QuarantineFailed)
+    }
+}
+
+/// A persistent warning for the page, until the store recovers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "arrangement/")]
+pub enum StorageIssue {
+    RetryingRead,
+    Newer,
+    QuarantineFailed,
+    RetryingWrite,
 }
 
 /// A team's row: its `shape`, and the step Undo takes back, if any. A team
@@ -158,6 +179,13 @@ pub struct Waiter {
 pub enum SaveFault {
     Failed,
     Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Write {
+    Normal,
+    Failed(SaveFault),
+    Retrying,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -188,8 +216,8 @@ pub struct State {
     pub saved: u64,
     /// The write's attempt: a new one after each pause.
     pub attempt: u64,
-    /// Why the last write of this attempt failed, if it did.
-    pub failed: Option<SaveFault>,
+    /// Keep a write warning through the retry until the current revision lands.
+    pub write: Write,
     /// The arrivals whose answer waits for a write.
     pub waiting: Vec<Waiter>,
 }
@@ -203,7 +231,7 @@ impl State {
             cell: None,
             reference,
             seen: 0,
-            store: Store::Unread,
+            store: Store::Reading { attempt: 0 },
             deck: None,
             rosters: BTreeMap::new(),
             rows: BTreeMap::new(),
@@ -212,7 +240,7 @@ impl State {
             rev: 0,
             saved: 0,
             attempt: 0,
-            failed: None,
+            write: Write::Normal,
             waiting: Vec::new(),
         }
     }
@@ -255,9 +283,25 @@ impl State {
         })
     }
 
-    /// Whether the shapes' file is read.
+    /// Whether the stage can open, including on the temporary grid.
     pub fn read(&self) -> bool {
-        matches!(self.store, Store::Read { .. })
+        !matches!(
+            self.store,
+            Store::Reading { attempt: 0 } | Store::Quarantining { attempt: 0 }
+        )
+    }
+
+    fn storage_issue(&self) -> Option<StorageIssue> {
+        match self.store {
+            Store::Reading { attempt: 0 } | Store::Quarantining { attempt: 0 } => None,
+            Store::Reading { .. } | Store::ReadFailed { .. } | Store::Quarantining { .. } => {
+                Some(StorageIssue::RetryingRead)
+            }
+            Store::Newer => Some(StorageIssue::Newer),
+            Store::QuarantineFailed => Some(StorageIssue::QuarantineFailed),
+            Store::Ready if self.write != Write::Normal => Some(StorageIssue::RetryingWrite),
+            Store::Ready => None,
+        }
     }
 
     /// The panes of `team`'s members, in the deck's order.
@@ -271,12 +315,10 @@ impl State {
     /// for: the file not read or written this run (`Off`); the last write
     /// failed, and not tried again yet (`Retrying`).
     fn held_back(&self) -> Option<Unsaved> {
-        match (self.store, self.failed) {
-            (Store::Read { writable: true }, None) => None,
-            (Store::Read { writable: true }, Some(fault)) => Some(Unsaved::Retrying { fault }),
-            (Store::Unread | Store::Quarantining | Store::Read { writable: false }, _) => {
-                Some(Unsaved::Off)
-            }
+        match (self.store, self.write) {
+            (Store::Ready, Write::Normal | Write::Retrying) => None,
+            (Store::Ready, Write::Failed(fault)) => Some(Unsaved::Retrying { fault }),
+            _ => Some(Unsaved::Off),
         }
     }
 }
@@ -494,7 +536,9 @@ pub enum Event {
         intent: Intent,
     },
     /// What the read of the shapes' file found.
-    Loaded(Read),
+    Loaded { attempt: u64, read: Read },
+    /// The pause after this failed read is over.
+    RetryRead { attempt: u64 },
     /// Whether the unreadable file was moved aside.
     Quarantined { ok: bool },
     /// The revision `rev` is written, by the write of `attempt`.
@@ -516,7 +560,7 @@ pub enum Effect {
     /// Answer the arrival `ask`.
     Arrival { ask: AskId, arrival: Arrival },
     /// Read the shapes' file.
-    Load,
+    Load { attempt: u64 },
     /// Move the unreadable file aside.
     Quarantine,
     /// Write `doc` as the revision `rev`, in `attempt`.
@@ -556,7 +600,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             for roster in rosters {
                 rows::told(&mut next, roster);
             }
-            if loaded == Load::Loaded && next.read() {
+            if loaded == Load::Loaded && next.store.settled() {
                 rows::forget(&mut next, |_, _| false);
             }
             settle(state, next, &doc_of(state), Vec::new())
@@ -577,32 +621,37 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             after,
         } => arrived(state, ask, team, pane, after),
         Event::Asked { ask, team, intent } => asked(state, ask, &team, intent),
-        Event::Loaded(read) => {
-            if state.store != Store::Unread {
+        Event::Loaded { attempt, read } => {
+            if state.store != (Store::Reading { attempt }) {
                 return stay();
             }
             match read {
                 Read::Stored(doc) => read_doc(state, doc),
                 Read::Missing => read_doc(state, Doc::default()),
-                Read::Unreadable => release(
-                    state,
-                    State {
-                        store: Store::Quarantining,
-                        ..state.clone()
-                    },
-                    Vec::new(),
-                ),
-                Read::Newer | Read::Failed => off(state),
+                Read::Unreadable => set_store(state, Store::Quarantining { attempt }),
+                Read::Newer => set_store(state, Store::Newer),
+                Read::Failed => set_store(state, Store::ReadFailed { attempt }),
             }
         }
+        Event::RetryRead { attempt } => {
+            if state.store != (Store::ReadFailed { attempt }) {
+                return stay();
+            }
+            set_store(
+                state,
+                Store::Reading {
+                    attempt: attempt + 1,
+                },
+            )
+        }
         Event::Quarantined { ok } => {
-            if state.store != Store::Quarantining {
+            if !matches!(state.store, Store::Quarantining { .. }) {
                 return stay();
             }
             if ok {
                 read_doc(state, Doc::default())
             } else {
-                off(state)
+                set_store(state, Store::QuarantineFailed)
             }
         }
         Event::Saved { rev, attempt } => {
@@ -611,6 +660,11 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             }
             let next = State {
                 saved: rev,
+                write: if rev == state.rev {
+                    Write::Normal
+                } else {
+                    state.write
+                },
                 ..state.clone()
             };
             release(state, next, Vec::new())
@@ -620,22 +674,23 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             attempt,
             fault,
         } => {
-            if attempt != state.attempt || rev <= state.saved || state.failed == Some(fault) {
+            if attempt != state.attempt || rev <= state.saved || state.write == Write::Failed(fault)
+            {
                 return stay();
             }
             let next = State {
-                failed: Some(fault),
+                write: Write::Failed(fault),
                 ..state.clone()
             };
             release(state, next, Vec::new())
         }
         Event::Retry { attempt } => {
-            if attempt != state.attempt || state.failed.is_none() {
+            if attempt != state.attempt || !matches!(state.write, Write::Failed(_)) {
                 return stay();
             }
             to(State {
                 attempt: attempt + 1,
-                failed: None,
+                write: Write::Retrying,
                 ..state.clone()
             })
         }
@@ -649,22 +704,23 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
 pub fn work(state: &State) -> Owed<Effect, Event> {
     let owed = Owed::nothing();
     match state.store {
-        Store::Unread => owed.run(Effect::Load),
-        Store::Quarantining => owed.run(Effect::Quarantine),
-        Store::Read { writable: false } => owed,
-        Store::Read { writable: true } => match state.failed {
-            Some(_) => owed.after(
-                SAVE_RETRY,
+        Store::Reading { attempt } => owed.run(Effect::Load { attempt }),
+        Store::ReadFailed { attempt } => owed.after(STORE_RETRY, Event::RetryRead { attempt }),
+        Store::Quarantining { .. } => owed.run(Effect::Quarantine),
+        Store::Newer | Store::QuarantineFailed => owed,
+        Store::Ready => match state.write {
+            Write::Failed(_) => owed.after(
+                STORE_RETRY,
                 Event::Retry {
                     attempt: state.attempt,
                 },
             ),
-            None if state.saved < state.rev => owed.run(Effect::Save {
+            Write::Retrying | Write::Normal if state.saved < state.rev => owed.run(Effect::Save {
                 rev: state.rev,
                 attempt: state.attempt,
                 doc: doc_of(state),
             }),
-            None => owed,
+            Write::Retrying | Write::Normal => owed,
         },
     }
 }
@@ -713,7 +769,7 @@ fn release(state: &State, mut next: State, mut effects: Vec<Effect>) -> Next<Sta
 /// once, if it differs from the file.
 fn read_doc(state: &State, doc: Doc) -> Next<State, Effect> {
     let mut next = State {
-        store: Store::Read { writable: true },
+        store: Store::Ready,
         saved: state.rev,
         ..state.clone()
     };
@@ -734,10 +790,10 @@ fn read_doc(state: &State, doc: Doc) -> Next<State, Effect> {
     settle(state, next, &doc, Vec::new())
 }
 
-/// The file left as it is, nothing written this run.
-fn off(state: &State) -> Next<State, Effect> {
+/// A store transition with no document to reconcile.
+fn set_store(state: &State, store: Store) -> Next<State, Effect> {
     let next = State {
-        store: Store::Read { writable: false },
+        store,
         ..state.clone()
     };
     release(state, next, Vec::new())
@@ -770,7 +826,7 @@ fn arrived(
 /// with the offer's code, nothing changed; a divider's gesture, and a tile
 /// moved by its header, taken once the shapes' file is read.
 fn asked(state: &State, ask: AskId, team: &TeamId, intent: Intent) -> Next<State, Effect> {
-    let read = state.read();
+    let read = state.store.settled();
     let members = state.rosters.get(team).map_or(&[][..], Vec::as_slice);
     let panes = state.panes_of(team);
     let current = || state.shape_of(team, &panes);
@@ -854,7 +910,7 @@ fn resized(
     panes: &[PaneId],
     lay: impl FnOnce(&Shape, &Chrome, Option<&CellFacts>) -> Option<Tree>,
 ) -> Result<Next<State, Effect>, Refusal> {
-    offers::read_first(state.read()).map(|()| {
+    offers::read_first(state.store.settled()).map(|()| {
         let current = state.shape_of(team, panes);
         let laid = state
             .chrome
@@ -1005,10 +1061,16 @@ pub enum Feed {
 }
 
 /// What the page hears of the machine: the number of the last message it
-/// took, whether the shapes' file is read, and each team's shape.
+/// took, whether the stage can open, any storage warning, and each team's shape.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[ts(export, export_to = "arrangement/")]
 pub struct Snapshot {
+    // Publication version on the scale of Framed.rev. Older snapshots omit it.
+    #[ts(as = "Option<f64>", optional)]
+    pub version: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub storage: Option<StorageIssue>,
     #[ts(type = "number")]
     pub seen: u64,
     pub read: bool,
@@ -1033,7 +1095,7 @@ pub struct TeamShape {
 
 impl Snapshot {
     /// What the page hears of `state`.
-    pub fn of(state: &State) -> Snapshot {
+    pub fn of(state: &State, version: u64) -> Snapshot {
         let teams = state
             .rosters
             .iter()
@@ -1050,12 +1112,19 @@ impl Snapshot {
                     custom,
                     places,
                     lead: lead_of(members),
-                    offers: offers(state.read(), &state.shape_of(team, &panes), members, step),
+                    offers: offers(
+                        state.store.settled(),
+                        &state.shape_of(team, &panes),
+                        members,
+                        step,
+                    ),
                     undo: step.map(UndoKind::of),
                 }
             })
             .collect();
         Snapshot {
+            version,
+            storage: state.storage_issue(),
             seen: state.seen,
             read: state.read(),
             teams,

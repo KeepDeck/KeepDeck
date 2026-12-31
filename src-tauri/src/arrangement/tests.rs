@@ -1145,7 +1145,7 @@ fn a_fork_heard_is_on_disk_by_its_answer_and_stands_after_its_source_once_the_ma
     let app = started();
     read_by_now(app.handle());
     let n = numbered(app.handle(), deck(forked));
-    let snapshot = Snapshot::of(&took(app.handle(), n));
+    let snapshot = Snapshot::of(&took(app.handle(), n), 0);
 
     assert_eq!(
         snapshot.teams,
@@ -1190,7 +1190,7 @@ fn an_arrival_naming_no_pane_as_its_source_is_answered_and_its_fork_stands_as_an
     let state = took(app, n);
     assert!(state.arrivals.is_empty(), "no source kept");
     assert_eq!(
-        Snapshot::of(&state).teams,
+        Snapshot::of(&state, 0).teams,
         [arranged_as(&[1, 2, 3, 4])],
         "the fork after the newest, as any newcomer"
     );

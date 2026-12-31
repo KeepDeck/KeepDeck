@@ -390,7 +390,7 @@ fn lead_and_others() -> State {
     let mut state = State {
         cell: Some(CELL),
         chrome: Some(CHROME),
-        store: Store::Read { writable: true },
+        store: Store::Ready,
         ..State::new(REFERENCE)
     };
     state.rosters.insert(team.clone(), members);

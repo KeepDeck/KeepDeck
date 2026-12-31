@@ -242,6 +242,13 @@ button.deck__ws-name--up:hover {
   border-color: var(--kd-ok);
 }
 
+.deck__layout-warning {
+  padding: 4px 12px;
+  color: var(--kd-text);
+  background: var(--kd-warn-tint);
+  font-size: var(--kd-font-small);
+}
+
 /* Body: the stage, and the dock floating over it */
 .deck__body {
   flex: 1;

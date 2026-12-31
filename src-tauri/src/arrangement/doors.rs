@@ -5,6 +5,8 @@
 //! machine in either order — the page sends each message of its feed once
 //! the last was answered, so they reach it in the order sent.
 
+use std::sync::Arc;
+
 use keepdeck_arrangement::domain::frame::{FrameAsk, FrameRefusal, Framed};
 use keepdeck_arrangement::domain::gesture::{PressAsk, Pressed, TrackRefusal};
 use keepdeck_arrangement::domain::machine::{Answered, Intent, Snapshot};
@@ -76,7 +78,11 @@ pub fn arrangement_subscribe(arrangement: State<'_, Arrangement>, on_snapshot: C
     tauri::async_runtime::spawn(async move {
         loop {
             // Read and let go at once: the machine publishes under it.
-            let snapshot = Snapshot::of(&states.borrow_and_update().value);
+            let (state, version) = {
+                let at = states.borrow_and_update();
+                (Arc::clone(&at.value), at.version)
+            };
+            let snapshot = Snapshot::of(&state, version);
             if on_snapshot.send(snapshot).is_err() || states.changed().await.is_err() {
                 return;
             }

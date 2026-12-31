@@ -120,9 +120,9 @@ function rig(initial: DeckState, door: typeof arrangementFrame, chrome: Chrome |
     frames,
     /** The kinds of the messages fed so far, in order. */
     fedKinds: () => fed.mock.calls.map(([message]) => message.kind),
-    hear(seen: number) {
+    hear(seen: number, status: Pick<Snapshot, "storage" | "version"> = {}) {
       if (onSnapshot === null) throw new Error("nothing subscribed to the snapshot");
-      onSnapshot({ seen, read: true, teams: [] });
+      onSnapshot({ seen, read: true, teams: [], ...status });
     },
     /** The frame `wsId` shows in `state`. */
     frameIn: (state: DeckState, wsId: string) => frames.of(workspaceIn(state, wsId), state.viewByWs[wsId]),
@@ -166,6 +166,32 @@ describe("the first fill", () => {
     expect(now.activeId).toBe("ws-2");
     expect(deck.frameIn(now, "ws-2")).toEqual({ ask: askIn(now, "ws-2"), frame: shownFrame(askIn(now, "ws-2")) });
     expect(door.calls).toHaveLength(1);
+  });
+
+  it.each(["cached", "in flight"])("replaces a temporary frame (%s) when the same key recovers", async (initial) => {
+    const door = frameDoor();
+    if (initial === "in flight") door.hold();
+    const deck = rig(ONE, door.door);
+    deck.hear(HANDSHAKE, { version: 1, storage: { kind: "retryingRead" } });
+    await flush();
+    const temporary = deck.frameIn(ONE, "ws-1");
+    expect(temporary === null).toBe(initial === "in flight");
+    expect(door.calls).toEqual([[askIn(ONE, "ws-1")]]);
+
+    door.hold();
+    door.rev = 20;
+    deck.hear(HANDSHAKE, { version: 20 });
+    if (initial === "in flight") door.give();
+    await flush();
+    expect(deck.frameIn(ONE, "ws-1")).toBe(temporary);
+    expect(door.calls).toHaveLength(2);
+    door.release();
+    await flush();
+    expect(deck.frameIn(ONE, "ws-1")).not.toBe(temporary);
+    expect(deck.frameIn(ONE, "ws-1")).not.toBeNull();
+
+    deck.hear(HANDSHAKE, { version: 21 });
+    expect(door.calls).toHaveLength(2);
   });
 
   it("logs the fault of a fill that failed and asks again on the next snapshot, not before", async () => {

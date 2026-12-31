@@ -68,14 +68,15 @@ impl Effects<Effect, Event> for Handler {
             Effect::Arrival { ask, arrival } => {
                 self.arrivals.complete(ask, arrival);
             }
-            Effect::Load => self.spawn(
+            Effect::Load { attempt } => self.spawn(
                 events,
                 |store| store.load(),
-                |read| {
-                    Event::Loaded(read.unwrap_or_else(|detail| {
+                move |read| Event::Loaded {
+                    attempt,
+                    read: read.unwrap_or_else(|detail| {
                         log::warn!(target: LOG, "the shapes' file gave no answer: {detail}");
                         Read::Failed
-                    }))
+                    }),
                 },
             ),
             Effect::Quarantine => self.spawn(

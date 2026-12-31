@@ -10,6 +10,7 @@
  */
 import type { Axis } from "../ipc/generated/arrangement/Axis";
 import type { FrameRefusal } from "../ipc/generated/arrangement/FrameRefusal";
+import type { StorageIssue } from "../ipc/generated/arrangement/StorageIssue";
 import type { Refusal } from "../ipc/generated/arrangement/Refusal";
 import type { UndoKind } from "../ipc/generated/arrangement/UndoKind";
 import type { Grid } from "../ipc/generated/terminal/Grid";
@@ -42,6 +43,17 @@ export function frameFaultText(fault: FrameFaultCode): string {
     case "unreachable":
       return NO_ANSWER;
   }
+}
+
+const STORAGE_WARNINGS: Record<StorageIssue["kind"], string> = {
+  retryingRead: "Using a temporary grid. Layout editing will resume when KeepDeck can read your saved layouts.",
+  newer: "Your layouts were saved by a newer version of KeepDeck. Layout changes will last only for this session.",
+  quarantineFailed: "KeepDeck couldn’t move the damaged layout file aside. Layout changes will last only for this session.",
+  retryingWrite: "Layout changes haven’t been saved yet. KeepDeck is retrying.",
+};
+
+export function storageWarning(issue?: StorageIssue): string | null {
+  return issue ? STORAGE_WARNINGS[issue.kind] : null;
 }
 
 /** Why a member may not be minimized, by the rule's code — one sentence

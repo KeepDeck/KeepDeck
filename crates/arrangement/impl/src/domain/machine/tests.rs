@@ -131,9 +131,13 @@ fn arrivals(pairs: &[(u64, u64)]) -> BTreeMap<PaneId, PaneId> {
         .collect()
 }
 
+fn loaded(read: Read) -> Event {
+    Event::Loaded { attempt: 0, read }
+}
+
 /// The machine with the file read — there was none — nothing written.
 fn read() -> State {
-    after(&State::new(REFERENCE), Event::Loaded(Read::Missing))
+    after(&State::new(REFERENCE), loaded(Read::Missing))
 }
 
 /// The machine read, its deck loaded whole: team A — lead 1, then 2 and 3,
@@ -225,7 +229,7 @@ fn a_chrome_is_taken_with_its_number() {
     let state = fed(1, chrome(6.0));
     assert_eq!(state.chrome, Some(chrome(6.0)));
     assert_eq!(state.seen, 1);
-    assert_eq!(Snapshot::of(&state).seen, 1, "the page hears it");
+    assert_eq!(Snapshot::of(&state, 0).seen, 1, "the page hears it");
     assert_eq!(state.reference, REFERENCE, "the reference stays");
 }
 
@@ -300,7 +304,7 @@ fn a_cell_is_no_message_of_the_page_s_and_moves_no_number() {
     let state = after(&fed(2, chrome(6.0)), Event::Cell(cell(16)));
     assert_eq!(state.seen, 2, "seen stays where the page's message left it");
     assert_eq!(
-        Snapshot::of(&state).seen,
+        Snapshot::of(&state, 0).seen,
         2,
         "the page hears the same number"
     );
@@ -499,8 +503,8 @@ fn a_team_of_no_member_on_a_deck_is_gone_as_a_roster_of_none_tells() {
     assert_eq!(deck.rosters.get(&team(A)), None);
     assert_eq!(deck.rows.get(&team(A)), None);
     assert_eq!(
-        Snapshot::of(&deck).teams,
-        Snapshot::of(&gone).teams,
+        Snapshot::of(&deck, 0).teams,
+        Snapshot::of(&gone, 0).teams,
         "the page hears the team gone either way"
     );
 }
@@ -596,7 +600,7 @@ fn a_deck_loaded_whole_forgets_what_it_lacks_a_pane_gone_to_another_team_too() {
 #[test]
 fn a_deck_loaded_whole_before_the_file_is_read_forgets_nothing_yet() {
     let unread = State {
-        store: Store::Unread,
+        store: Store::Reading { attempt: 0 },
         ..world()
     };
     let state = after(&unread, deck(2, Load::Loaded, &[roster(A, &[1, 2, 3])]));
@@ -686,12 +690,12 @@ fn a_failed_write_tells_those_waiting_it_is_retried_and_keeps_the_arrival_owed()
             [arrival(1, not_saved(Unsaved::Retrying { fault }))]
         );
         assert_eq!(failed.waiting, []);
-        assert_eq!(failed.failed, Some(fault));
+        assert_eq!(failed.write, Write::Failed(fault));
         assert_eq!(failed.arrivals, state.arrivals, "the arrival stays, owed");
         assert_eq!(
             work(&failed).into_iter().collect::<Vec<_>>(),
             [Work::After(
-                SAVE_RETRY,
+                STORE_RETRY,
                 Event::Retry {
                     attempt: state.attempt
                 }
@@ -735,7 +739,7 @@ fn an_arrival_while_the_write_waits_to_be_retried_is_told_at_once() {
 #[test]
 fn with_nothing_written_this_run_an_arrival_is_told_off_and_kept_in_memory() {
     let before = State {
-        store: Store::Read { writable: false },
+        store: Store::QuarantineFailed,
         ..world()
     };
     let (state, effects) = stepped(&before, arrived(1, A, 4, 2));
@@ -795,11 +799,11 @@ fn the_same_arrival_not_yet_written_waits_for_the_revision_now() {
 #[test]
 fn the_same_arrival_with_nothing_to_wait_for_is_told_its_code_at_once() {
     let off = State {
-        store: Store::Read { writable: false },
+        store: Store::QuarantineFailed,
         ..world()
     };
     let failed = State {
-        failed: Some(SaveFault::Unknown),
+        write: Write::Failed(SaveFault::Unknown),
         rev: 5,
         ..world()
     };
@@ -829,7 +833,7 @@ fn an_arrival_of_a_member_on_the_deck_is_not_kept() {
 #[test]
 fn those_waiting_when_nothing_is_written_any_more_are_told_off() {
     let waiting = State {
-        store: Store::Quarantining,
+        store: Store::Quarantining { attempt: 0 },
         waiting: vec![Waiter {
             ask: AskId(1),
             rev: 5,
@@ -840,7 +844,7 @@ fn those_waiting_when_nothing_is_written_any_more_are_told_off() {
     let (state, effects) = stepped(&waiting, Event::Quarantined { ok: false });
     assert_eq!(effects, [arrival(1, not_saved(Unsaved::Off))]);
     assert_eq!(state.waiting, []);
-    assert_eq!(state.store, Store::Read { writable: false });
+    assert_eq!(state.store, Store::QuarantineFailed);
 }
 
 // Reading the file: nothing written before.
@@ -848,8 +852,11 @@ fn those_waiting_when_nothing_is_written_any_more_are_told_off() {
 #[test]
 fn a_new_machine_reads_the_file_and_writes_nothing() {
     let state = State::new(REFERENCE);
-    assert_eq!(state.store, Store::Unread);
-    assert_eq!(work(&state), Owed::nothing().run(Effect::Load));
+    assert_eq!(state.store, Store::Reading { attempt: 0 });
+    assert_eq!(
+        work(&state),
+        Owed::nothing().run(Effect::Load { attempt: 0 })
+    );
 }
 
 #[test]
@@ -867,7 +874,7 @@ fn an_arrival_before_the_file_is_read_is_told_off_and_written_once_with_the_file
     );
     assert_eq!(
         work(&heard),
-        Owed::nothing().run(Effect::Load),
+        Owed::nothing().run(Effect::Load { attempt: 0 }),
         "no write before the read"
     );
 
@@ -875,8 +882,8 @@ fn an_arrival_before_the_file_is_read_is_told_off_and_written_once_with_the_file
         teams: BTreeMap::from([(team(A), Shape::Custom(lead_and(1, &[2, 3])))]),
         arrivals: BTreeMap::new(),
     };
-    let state = after(&heard, Event::Loaded(Read::Stored(file)));
-    assert_eq!(state.store, Store::Read { writable: true });
+    let state = after(&heard, loaded(Read::Stored(file)));
+    assert_eq!(state.store, Store::Ready);
     let writes: Vec<_> = work(&state).into_iter().collect();
     let doc = Doc {
         teams: BTreeMap::from([(team(A), Shape::Custom(lead_and(1, &[2, 3])))]),
@@ -914,7 +921,7 @@ fn what_the_file_keeps_is_reconciled_with_the_members_known() {
             (team(C), arrivals(&[(12, 10)])),
         ]),
     };
-    let state = after(&known, Event::Loaded(Read::Stored(file.clone())));
+    let state = after(&known, loaded(Read::Stored(file.clone())));
     assert_eq!(
         state.rows[&team(A)],
         custom(lead_and(1, &[2, 4, 3])),
@@ -949,7 +956,7 @@ fn a_file_read_with_a_deck_not_loaded_whole_forgets_nothing() {
         &State::new(REFERENCE),
         deck(1, Load::Quarantined, &[roster(A, &[1, 2])]),
     );
-    let state = after(&before, Event::Loaded(Read::Stored(file.clone())));
+    let state = after(&before, loaded(Read::Stored(file.clone())));
     assert_eq!(doc_of(&state), file);
     assert_eq!(state.rev, state.saved, "nothing to write");
 }
@@ -965,7 +972,7 @@ fn an_arrival_heard_since_the_deck_s_handshake_is_no_orphan_of_it() {
         teams: BTreeMap::new(),
         arrivals: BTreeMap::from([(team(A), arrivals(&[(4, 3), (7, 1)]))]),
     };
-    let state = after(&heard, Event::Loaded(Read::Stored(file)));
+    let state = after(&heard, loaded(Read::Stored(file)));
     assert_eq!(
         state.arrivals,
         BTreeMap::from([(team(A), arrivals(&[(4, 2)]))]),
@@ -983,8 +990,8 @@ fn a_file_that_matches_what_is_known_is_not_written() {
         teams: BTreeMap::from([(team(A), Shape::Custom(lead_and(1, &[2, 3])))]),
         arrivals: BTreeMap::new(),
     };
-    let state = after(&known, Event::Loaded(Read::Stored(file)));
-    assert_eq!(state.store, Store::Read { writable: true });
+    let state = after(&known, loaded(Read::Stored(file)));
+    assert_eq!(state.store, Store::Ready);
     assert_eq!(state.rev, state.saved);
     assert_eq!(work(&state), Owed::nothing());
 }
@@ -997,33 +1004,33 @@ fn a_file_keeping_what_was_heard_meanwhile_is_not_written_again() {
         teams: BTreeMap::new(),
         arrivals: BTreeMap::from([(team(A), arrivals(&[(4, 2)]))]),
     };
-    let state = after(&heard, Event::Loaded(Read::Stored(file)));
+    let state = after(&heard, loaded(Read::Stored(file)));
     assert_eq!((state.rev, state.saved), (1, 1), "what is read is written");
     assert_eq!(work(&state), Owed::nothing());
 }
 
 #[test]
 fn no_file_is_an_empty_one() {
-    let state = after(&State::new(REFERENCE), Event::Loaded(Read::Missing));
-    assert_eq!(state.store, Store::Read { writable: true });
+    let state = after(&State::new(REFERENCE), loaded(Read::Missing));
+    assert_eq!(state.store, Store::Ready);
     assert_eq!(work(&state), Owed::nothing(), "nothing to write");
-    assert!(Snapshot::of(&state).read);
+    assert!(Snapshot::of(&state, 0).read);
 }
 
 #[test]
 fn an_unreadable_file_is_moved_aside_and_the_shapes_start_anew() {
     let heard = stepped(&State::new(REFERENCE), arrived(1, A, 4, 2)).0;
-    let state = after(&heard, Event::Loaded(Read::Unreadable));
-    assert_eq!(state.store, Store::Quarantining);
+    let state = after(&heard, loaded(Read::Unreadable));
+    assert_eq!(state.store, Store::Quarantining { attempt: 0 });
     assert_eq!(
         work(&state),
         Owed::nothing().run(Effect::Quarantine),
         "no write"
     );
-    assert!(!Snapshot::of(&state).read);
+    assert!(!Snapshot::of(&state, 0).read);
 
     let aside = after(&state, Event::Quarantined { ok: true });
-    assert_eq!(aside.store, Store::Read { writable: true });
+    assert_eq!(aside.store, Store::Ready);
     assert_eq!(
         save_owed(&aside),
         Some(Effect::Save {
@@ -1038,34 +1045,92 @@ fn an_unreadable_file_is_moved_aside_and_the_shapes_start_anew() {
     );
 
     let stuck = after(&state, Event::Quarantined { ok: false });
-    assert_eq!(stuck.store, Store::Read { writable: false });
+    assert_eq!(
+        Snapshot::of(&stuck, 0).storage,
+        Some(StorageIssue::QuarantineFailed)
+    );
     assert_eq!(work(&stuck), Owed::nothing(), "nothing written this run");
 }
 
 #[test]
-fn a_newer_file_or_one_not_read_is_left_as_it_is_and_nothing_is_written() {
+fn a_newer_file_is_left_as_it_is_and_nothing_is_written() {
     let heard = stepped(&State::new(REFERENCE), arrived(1, A, 4, 2)).0;
-    for read in [Read::Newer, Read::Failed] {
-        let state = after(&heard, Event::Loaded(read.clone()));
-        assert_eq!(state.store, Store::Read { writable: false }, "{read:?}");
-        assert_eq!(state.rows, BTreeMap::new(), "{read:?}: every team even");
-        assert_eq!(state.arrivals, heard.arrivals, "{read:?}: kept in memory");
-        assert_eq!(
-            work(&state),
-            Owed::nothing(),
-            "{read:?}: no write, nothing moved aside"
-        );
-        assert!(Snapshot::of(&state).read, "{read:?}");
-    }
+    let state = after(&heard, loaded(Read::Newer));
+    assert_eq!(state.arrivals, heard.arrivals);
+    assert_eq!(work(&state), Owed::nothing());
+    let snapshot = Snapshot::of(&state, 0);
+    assert!(snapshot.read);
+    assert_eq!(snapshot.storage, Some(StorageIssue::Newer));
+}
+
+#[test]
+fn a_read_failure_keeps_the_stage_open_but_refuses_edits_until_the_file_is_loaded() {
+    let before = after(
+        &State::new(REFERENCE),
+        deck(1, Load::Loaded, &[roster(C, &[9, 10, 11])]),
+    );
+    let failed = after(&before, loaded(Read::Failed));
+    let snapshot = Snapshot::of(&failed, 0);
+    assert!(snapshot.read);
+    assert_eq!(snapshot.storage, Some(StorageIssue::RetryingRead));
+    assert_eq!(snapshot.teams[0].offers.lead_others, no(Refusal::NotRead));
+    assert_eq!(
+        work(&failed),
+        Owed::nothing().after(STORE_RETRY, Event::RetryRead { attempt: 0 })
+    );
+    let retry = after(&failed, Event::RetryRead { attempt: 0 });
+    assert_eq!(
+        work(&retry),
+        Owed::nothing().run(Effect::Load { attempt: 1 })
+    );
+    assert!(
+        update(&retry, loaded(Read::Missing)).state.is_none(),
+        "late first read"
+    );
+    let next = update(&retry, ask(C, FOCUS_TEAM_LEAD));
+    assert_eq!(next.effects, [refusal(Refusal::NotRead)]);
+    let heard = stepped(&retry, arrived(2, C, 12, 10)).0;
+    let roster = after(
+        &heard,
+        Event::Roster {
+            n: 2,
+            roster: roster(C, &[9, 10, 11, 12]),
+        },
+    );
+    let old = Doc {
+        teams: BTreeMap::from([(team(C), Shape::Custom(lead_and(9, &[10, 11])))]),
+        arrivals: BTreeMap::new(),
+    };
+    let restored = after(
+        &roster,
+        Event::Loaded {
+            attempt: 1,
+            read: Read::Stored(old),
+        },
+    );
+    let snapshot = Snapshot::of(&restored, 20);
+    assert_eq!(snapshot.storage, None);
+    assert_eq!(snapshot.teams[0].offers.even, Offer::Open);
+    assert_eq!(snapshot.teams[0].places, panes(&[9, 10, 12, 11]));
+    assert_eq!(restored.rows[&team(C)], custom(lead_and(9, &[10, 12, 11])));
+    assert!(
+        restored.arrivals.is_empty(),
+        "the fork has its place in the saved shape"
+    );
+    assert_eq!(
+        save_owed(&restored),
+        Some(Effect::Save {
+            rev: restored.rev,
+            attempt: 0,
+            doc: doc_of(&restored),
+        })
+    );
 }
 
 #[test]
 fn the_file_is_read_once() {
     let state = read();
-    for event in [
-        Event::Loaded(Read::Unreadable),
-        Event::Quarantined { ok: false },
-    ] {
+    for event in [loaded(Read::Unreadable), Event::Quarantined { ok: false }] {
         let next = update(&state, event);
         assert_eq!((next.state, next.effects), (None, vec![]));
     }
@@ -1085,7 +1150,7 @@ fn a_revision_not_written_is_written_while_this_run_writes() {
         })
     );
     let off = State {
-        store: Store::Read { writable: false },
+        store: Store::QuarantineFailed,
         ..state
     };
     assert_eq!(work(&off), Owed::nothing());
@@ -1095,7 +1160,7 @@ fn a_revision_not_written_is_written_while_this_run_writes() {
 fn after_a_pause_a_failed_write_is_tried_again_in_a_new_attempt() {
     let failed = State {
         rev: 5,
-        failed: Some(SaveFault::Failed),
+        write: Write::Failed(SaveFault::Failed),
         ..world()
     };
     let retried = after(
@@ -1105,7 +1170,22 @@ fn after_a_pause_a_failed_write_is_tried_again_in_a_new_attempt() {
         },
     );
     assert_eq!(retried.attempt, failed.attempt + 1);
-    assert_eq!(retried.failed, None);
+    assert_eq!(
+        Snapshot::of(&failed, 0).storage,
+        Some(StorageIssue::RetryingWrite)
+    );
+    assert_eq!(
+        Snapshot::of(&retried, 0).storage,
+        Some(StorageIssue::RetryingWrite)
+    );
+    let saved = after(
+        &retried,
+        Event::Saved {
+            rev: retried.rev,
+            attempt: retried.attempt,
+        },
+    );
+    assert_eq!(Snapshot::of(&saved, 0).storage, None);
     assert_eq!(
         save_owed(&retried),
         Some(Effect::Save {
@@ -1124,7 +1204,7 @@ fn another_attempt_s_outcome_changes_nothing() {
         ..world()
     };
     let failed = State {
-        failed: Some(SaveFault::Failed),
+        write: Write::Failed(SaveFault::Failed),
         ..state.clone()
     };
     for (state, event) in [
@@ -1625,7 +1705,7 @@ fn an_intent_asked_before_the_shapes_file_is_read_is_refused_and_the_file_s_row_
         )
     };
     let quarantining = State {
-        store: Store::Quarantining,
+        store: Store::Quarantining { attempt: 0 },
         ..unread.clone()
     };
     let divider = || divider(C, &[9, 10, 11], &[], (9, 10), false);
@@ -1661,7 +1741,7 @@ fn an_intent_asked_before_the_shapes_file_is_read_is_refused_and_the_file_s_row_
         teams: BTreeMap::from([(team(C), kept.clone())]),
         arrivals: BTreeMap::new(),
     };
-    let read = after(&unread, Event::Loaded(Read::Stored(file)));
+    let read = after(&unread, loaded(Read::Stored(file)));
     assert_eq!(
         read.rows[&team(C)],
         Row {
@@ -1713,7 +1793,7 @@ fn the_members_told_after_a_choice_keep_its_step_reconciled_and_undo_open() {
             Some(led_from(Shape::Even, 9)),
             "{ids:?}"
         );
-        let heard = Snapshot::of(&state);
+        let heard = Snapshot::of(&state, 0);
         let c = heard
             .teams
             .iter()
@@ -1916,7 +1996,7 @@ fn a_divider_resize_loses_its_undo_when_one_of_the_two_panes_leaves() {
             roster: roster(C, &[9]),
         },
     );
-    let snapshot = Snapshot::of(&state);
+    let snapshot = Snapshot::of(&state, 0);
     let c = snapshot
         .teams
         .iter()
@@ -2408,7 +2488,10 @@ fn a_gesture_before_the_shapes_file_is_read_is_refused_and_changes_nothing() {
             taken.rows[&team(C)] != uneven || taken.visibility.contains_key(&team(C)),
             "taken once read: {intent:?}"
         );
-        for store in [Store::Unread, Store::Quarantining] {
+        for store in [
+            Store::Reading { attempt: 0 },
+            Store::Quarantining { attempt: 0 },
+        ] {
             let unread = State {
                 store,
                 ..read.clone()
@@ -2909,7 +2992,7 @@ fn a_door_reads_the_lead_the_machine_holds() {
 
 #[test]
 fn the_page_hears_whether_the_file_is_read_and_each_team_s_places() {
-    assert!(!Snapshot::of(&State::new(REFERENCE)).read);
+    assert!(!Snapshot::of(&State::new(REFERENCE), 0).read);
     let state = State {
         rosters: BTreeMap::from([
             (team(A), members(&[1, 2, 3])),
@@ -2929,8 +3012,10 @@ fn the_page_hears_whether_the_file_is_read_and_each_team_s_places() {
         ..world()
     };
     assert_eq!(
-        Snapshot::of(&state),
+        Snapshot::of(&state, 0),
         Snapshot {
+            version: 0,
+            storage: None,
             seen: 1,
             read: true,
             teams: vec![
@@ -2977,7 +3062,7 @@ fn the_page_hears_every_item_refused_until_the_shapes_file_is_read() {
         &State::new(REFERENCE),
         deck(1, Load::Loaded, &[roster(C, &[9, 10, 11])]),
     );
-    let heard = Snapshot::of(&unread);
+    let heard = Snapshot::of(&unread, 0);
     assert!(!heard.read);
     assert_eq!(
         heard.teams[0].offers,
@@ -3028,7 +3113,7 @@ fn the_page_hears_each_team_s_lead_its_offers_and_what_its_undo_takes_back() {
         ]),
         ..world()
     };
-    let heard: Vec<(Option<PaneId>, Offers, Option<UndoKind>)> = Snapshot::of(&state)
+    let heard: Vec<(Option<PaneId>, Offers, Option<UndoKind>)> = Snapshot::of(&state, 0)
         .teams
         .into_iter()
         .map(|shape| (shape.lead, shape.offers, shape.undo))
