@@ -564,3 +564,36 @@ it("opens the deleted file and traces history and blame from the chosen merge pa
   expect(host.querySelector(".kdg-meta code")?.textContent).toBe(commit);
   expect(document.activeElement?.textContent).toBe("Browse files");
 });
+
+it("restores a second-page commit file after hiding at scroll zero", async () => {
+  const { git, view, panel } = await inspectView(added(0), [], [origin]);
+  await act(async () => view.update({ place: "hidden" }));
+  let next = "old";
+  git.graph = async (scope, version, cursor) => ({ ok: true, value: {
+    scope, version, rows: cursor === next ? [original] : [origin], next: cursor ? null : next,
+  } });
+  await act(async () => view.update(panel));
+  const second = present(host.querySelectorAll<HTMLButtonElement>(".kdg-commit")[1], "second row");
+  await act(async () => second.click());
+  expect(host.querySelector(".kdg-meta code")?.textContent).toBe(commit);
+  vi.mocked(git.compareCommit).mockResolvedValue({ ok: true, value: {
+    scope: "scope", version: "refs", before: null, after: { ...side("file-0"), content: { kind: "text", text: "contents" } },
+    edits: [{ before: 0, after: 0, removed: 0, added: 1 }],
+  } });
+  await click("Added, file-0");
+  expect(host.querySelector(".kdg-preview .kdg-target")?.textContent).toBe("file-0");
+  expect(host.querySelector(".kdg-commits")?.scrollTop).toBe(0);
+  await act(async () => view.update({ place: "hidden" }));
+  next = "fresh";
+  vi.mocked(git.changes).mockResolvedValueOnce(page({ commit, parent: parents[0] }, [added(0)], null, "new"));
+  await act(async () => view.update(panel));
+  expect(host.querySelector(".kdg-commits")?.scrollTop).toBe(0);
+  expect(host.querySelector(".kdg-meta code")?.textContent).toBe(commit);
+  expect(host.querySelector(".kdg-preview .kdg-target")?.textContent).toBe("file-0");
+  expect(git.compareCommit).toHaveBeenLastCalledWith("scope", "refs", "new", 0, expect.any(AbortSignal));
+  await act(async () => view.update({ place: "hidden" }));
+  git.graph = async (scope, version) => ({ ok: true, value: { scope, version, rows: [origin], next: null } });
+  await act(async () => view.update(panel));
+  expect(host.querySelector(".kdg-preview")).toBeNull();
+  expect(host.querySelector(".kdg-meta code")).toBeNull();
+});

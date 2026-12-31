@@ -186,12 +186,22 @@ export function createHistory(git: GitOperations, session: Session, pages: First
     // A resumed window may contain the selected commit on an earlier page.
     const oid = (walk.replaying || state.replacing) && selections.get(walk.target);
     const index = oid ? rows.locate(oid) : undefined;
+    if (walk.replaying && oid && index === undefined && position?.top === 0 &&
+        rows.end < position.length && page.rows.length && walk.pages < replacementPages && walk.cursor.advance()) {
+      return read(walk);
+    }
     walk.replaying = false;
     // Rebind a preview selection by oid, but keep independent search hits.
     const selected = state.selected && preview?.includes(state.selected)
       ? restored(page.rows, null) ?? (explicitSelection ? state.selected : null)
       : restored(page.rows) ?? (index === undefined ? null : rows.at(index) ?? null);
     publish({ rows, rowsVersion: walk.version, prepend, selected, loading: false, more: walk.cursor.more() });
+  }
+
+  function resumeCursor() {
+    // At zero we need no synthetic scroll extent. A shorter replay may
+    // finish normally even when the previous selection is missing.
+    return createGraphWalk(true, position?.top ? position : undefined);
   }
 
   function sync() {
@@ -213,8 +223,13 @@ export function createHistory(git: GitOperations, session: Session, pages: First
       } else if (position?.top) {
         // Mounting a short preview would clamp the saved scroll offset.
         pages.delete(key);
-      } else {
-        position = undefined;
+      } else if (active) {
+        // At the top, replay only as far as a selection in the resident
+        // window. Finishing page one early would retire its file bookmark.
+        const index = state.selected && !state.rows.first ? state.rows.locate(state.selected.oid) : undefined;
+        position = index !== undefined && index >= (first?.rows.length ?? 0)
+          ? { target: active.target, version: active.version, top: 0, length: index + 1 }
+          : undefined;
       }
       active = undefined;
       explicitSelection = false;
@@ -241,7 +256,7 @@ export function createHistory(git: GitOperations, session: Session, pages: First
     // Scrolling can immediately request the same pages after a restart.
     // Only recover automatically again once we get past the failed page.
     active = {
-      target, scope: scope.scope, version, cursor: createGraphWalk(true, position), anchor,
+      target, scope: scope.scope, version, cursor: resumeCursor(), anchor,
       pages: 0, restartAfter: refreshing?.pages ?? -1, replaying: !!position,
     };
     refreshing = undefined;
@@ -276,7 +291,7 @@ export function createHistory(git: GitOperations, session: Session, pages: First
       if (state.failure === "stale") {
         refresh(active);
       } else {
-        active = { ...active, cursor: createGraphWalk(true, position), pages: 0, restartAfter: -1, replaying: !!position };
+        active = { ...active, cursor: resumeCursor(), pages: 0, restartAfter: -1, replaying: !!position };
         read(active);
       }
     },
