@@ -119,6 +119,11 @@ interface PendingVisibility {
   sending?: Promise<ShapeResult>;
 }
 
+interface ShapeTurn {
+  successor: AbortSignal;
+  release(): void;
+}
+
 const CONFIRM_RETRY_MS = 1_000;
 
 const DONE: StageOutcome = { kind: "done" };
@@ -136,6 +141,8 @@ export function createStageActions(
   let disposed = false;
   // A second shape ask must see the first one's committed step on this team.
   const shaping = new Map<string, { result: Promise<ShapeResult>; successor: AbortController }>();
+  // Only an explicit refusal leaves the earlier Focus current.
+  const delayedFocus = new Map<string, symbol>();
   // If the IPC answer is lost after the write, replay its fact before the next ask.
   const unconfirmed = new Map<string, PendingVisibility>();
   /** The renames started on each workspace's team cards, counted. */
@@ -187,9 +194,35 @@ export function createStageActions(
     return { kind: "refused", refusal };
   }
 
-  async function ask(team: string, intent: Intent, successor?: AbortSignal): Promise<Extract<AskAnswer, { kind: "answered" }> | { kind: "gone" } | { kind: "unanswered" }> {
+  async function shapeReply(team: string, intent: Intent, request: Promise<AskAnswer>, turn: ShapeTurn): Promise<AskAnswer | null> {
+    // A gesture only proposes visibility. Dropping its reply leaves deck and Undo intact.
+    const answer = await stageReply(request, intent.kind === "gestureMinimized" ? undefined : turn.successor);
+    if (answer?.kind === "answered" && answer.answered.outcome.kind === "refused") return answer;
+    delayedFocus.delete(team);
+    if (disposed || answer !== null || intent.kind !== "leadOthers") return answer;
+
+    // Release the caller and the team's queue. The original Focus can still
+    // finish its view once every successor has answered without replacing it.
+    const focus = Symbol();
+    delayedFocus.set(team, focus);
+    turn.release();
+    try {
+      const late = await request;
+      while (delayedFocus.get(team) === focus) {
+        const next = shaping.get(team);
+        if (!next) return late;
+        await next.result;
+      }
+      return null;
+    } finally {
+      if (delayedFocus.get(team) === focus) delayedFocus.delete(team);
+    }
+  }
+
+  async function ask(team: string, intent: Intent, turn?: ShapeTurn): Promise<Extract<AskAnswer, { kind: "answered" }> | { kind: "gone" } | { kind: "unanswered" }> {
     if (disposed) return { kind: "gone" };
-    const answer = await stageReply(arrangement.ask(team, intent), successor);
+    const request = arrangement.ask(team, intent);
+    const answer = await (turn ? shapeReply(team, intent, request, turn) : stageReply(request));
     if (disposed) return { kind: "gone" };
     if (answer === null) return { kind: "unanswered" };
     if (answer.kind === "answered") return answer;
@@ -230,7 +263,7 @@ export function createStageActions(
   /** `team`'s arrangement asked `intent`, and the view after its outcome
    * written as one write — with the team renewed at the state the outcome
    * was answered in. */
-  async function shaped(workspaceId: string, team: string, { intent, asker }: ShapeAsk, successor: AbortSignal, renamed?: () => boolean): Promise<ShapeResult> {
+  async function shaped(workspaceId: string, team: string, { intent, asker }: ShapeAsk, turn: ShapeTurn, renamed?: () => boolean): Promise<ShapeResult> {
     if (disposed) return { kind: "gone" };
     const previous = unconfirmed.get(team);
     if (previous) {
@@ -239,9 +272,7 @@ export function createStageActions(
       // attempt. Neither can proceed safely until the host took this fact.
       if (confirmed.kind === "confirming" && (intent.kind === "undo" || intent.kind === "gestureMinimized")) return confirmed;
     }
-    // A gesture request only proposes visibility. Dropping its reply leaves
-    // both deck and Undo intact and releases the divider's pinned frame.
-    const answer = await ask(team, intent, intent.kind === "gestureMinimized" ? undefined : successor);
+    const answer = await ask(team, intent, turn);
     if (answer.kind !== "answered") return answer;
     const { rev, outcome } = answer.answered;
     if (outcome.kind === "refused") return { kind: "refused", refusal: outcome.refusal };
@@ -273,7 +304,10 @@ export function createStageActions(
   async function shape(workspaceId: string, team: string, ask: ShapeAsk): Promise<ShapeResult> {
     const renamed = ask.asker === "card" ? renamedSince(workspaceId) : undefined;
     const successor = new AbortController();
-    const run = () => shaped(workspaceId, team, ask, successor.signal, renamed);
+    const run = () => new Promise<ShapeResult>((resolve, reject) => {
+      const turn = { successor: successor.signal, release: () => resolve({ kind: "unanswered" }) };
+      shaped(workspaceId, team, ask, turn, renamed).then(resolve, reject);
+    });
     const previous = shaping.get(team);
     previous?.successor.abort();
     const current = previous ? previous.result.then(run, run) : run();
@@ -299,6 +333,7 @@ export function createStageActions(
       disposed = true;
       for (const { successor } of shaping.values()) successor.abort();
       unconfirmed.clear();
+      delayedFocus.clear();
     },
     enterTeam: (workspaceId, team) => act((draft) => draft.openTeam(workspaceId, team)),
     enterFromCard(workspaceId, team) {

@@ -107,6 +107,14 @@ const viewOf = (store: DeckStore) => store.getSnapshot().viewByWs["ws-1"];
 
 const DONE: StageOutcome = { kind: "done" };
 
+const track = {
+  frame: { team: "team-1", members: ["pane-1", "pane-2"], view: { hidden: [], maximized: null } },
+  area: { width: 1440, height: 860 },
+  between: { before: "pane-1", after: "pane-2" },
+  alone: false,
+};
+const resize: ShapeAsk = { intent: { kind: "resize", track, by: 100 }, asker: "divider" };
+
 describe("the stage's writer", () => {
   it("writes each action through the queue, the frame of the deck it makes already in at the write", async () => {
     // Each act moves the open team's frame — but leaving the team, after
@@ -505,6 +513,29 @@ describe("a team's shape, from the stage's writer", () => {
     expect(viewOf(deck.store)).toEqual({ teamOpen: "team-1" });
   });
 
+  it("shows a late Focus target after the following resize is refused", async () => {
+    const deck = await rig(deckState({
+      workspaces: [teamedWorkspace("ws-1", ["pane-1", "pane-2", "pane-3"])],
+      activeId: "ws-1",
+      viewByWs: { "ws-1": { teamOpen: "team-1", select: "pane-2", minimized: ["pane-1"] } },
+    }));
+    vi.useFakeTimers();
+    const release = deck.holdAnswer();
+    const focus = deck.stage.shape("ws-1", "team-1", { intent: { kind: "leadOthers" }, asker: "crumb" });
+    deck.answer(2, { kind: "refused", refusal: { kind: "pairGone" } });
+    const resized = deck.stage.shape("ws-1", "team-1", resize);
+    await vi.advanceTimersByTimeAsync(5_001);
+    expect((await resized).kind).toBe("refused");
+    expect((await focus).kind).toBe("unanswered");
+
+    deck.store.dispatch({ type: "selectPane", wsId: "ws-1", paneId: "pane-3" });
+    release(2, { kind: "applied", step: { kind: "leadOthers", lead: "pane-1" } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(viewOf(deck.store)).toEqual({ teamOpen: "team-1", select: "pane-3" });
+    expect(deck.hints.current()).toEqual({ kind: "shapeRefused", refusal: { kind: "pairGone" } });
+    expect(deck.asked.map(([, intent]) => intent.kind)).toEqual(["leadOthers", "resize"]);
+  });
+
   it("lets a successor use the team when an earlier shape never answers", async () => {
     const deck = await rig(deckWith({ minimized: ["pane-1"] }));
     vi.useFakeTimers();
@@ -715,13 +746,6 @@ describe("a divider's release past the minimum, from the stage's writer", () => 
 
     // Another boundary of the team dragged while the plaque is up: the
     // machine's one step of the team is the resize now.
-    const track = {
-      frame: { team: "team-1", members: ["pane-1", "pane-2"], view: { hidden: [], maximized: null } },
-      area: { width: 1440, height: 860 },
-      between: { before: "pane-1", after: "pane-2" },
-      alone: false,
-    };
-    const resize: ShapeAsk = { intent: { kind: "resize", track, by: 100 }, asker: "divider" };
     deck.answer(3, { kind: "applied", step: { kind: "resized" } });
     await deck.stage.shape("ws-1", "team-1", resize);
     expect(deck.hints.current()).toBeNull();
