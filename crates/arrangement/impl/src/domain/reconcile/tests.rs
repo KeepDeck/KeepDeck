@@ -619,7 +619,11 @@ struct Team {
 fn team(n: u64, seed: u64, leaves: &[bool], newcomers: u64) -> Team {
     let mut seeded = Seeded(seed);
     let places: Vec<PaneId> = seeded.shuffled(&(1..=n).map(PaneId).collect::<Vec<_>>());
-    let tree = tree_of(&places, &mut seeded);
+    let tree = if n == 1 {
+        focused(places[0].0)
+    } else {
+        tree_of(&places, &mut seeded)
+    };
     let lead = (seeded.below(4) != 0).then(|| places[seeded.below(places.len())]);
     let member = |pane: PaneId| Member {
         pane,
@@ -692,15 +696,14 @@ proptest! {
         prop_assert_eq!(twice, once);
     }
 
-    /// Newcomers reconciled in two batches stand where they stand
-    /// reconciled at once: the first batch those first in the deck.
+    /// Newcomers stand the same at once or one by one in the deck's order,
+    /// including when they join a lone focused pane.
     #[test]
     fn a_batch_of_newcomers_stands_as_one_by_one(
-        n in 2u64..=8,
+        n in 1u64..=8,
         seed in any::<u64>(),
         leaves in vec(any::<bool>(), 8),
-        newcomers in 1u64..=4,
-        first in 0usize..=4,
+        newcomers in 1u64..=7,
         judged in any::<bool>(),
     ) {
         let team = team(n, seed, &leaves, newcomers);
@@ -711,21 +714,18 @@ proptest! {
             .map(|member| member.pane)
             .filter(|pane| pane.0 > n)
             .collect();
-        let later = &came[first.min(came.len())..];
-        let early: Vec<Member> = team
-            .members
-            .iter()
-            .copied()
-            .filter(|member| !later.contains(&member.pane))
-            .collect();
         let shape = Shape::Custom(team.tree);
-        let in_two = reconcile(
-            &reconcile(&shape, &early, &team.arrivals, at),
-            &team.members,
-            &team.arrivals,
-            at,
-        );
-        prop_assert_eq!(in_two, reconcile(&shape, &team.members, &team.arrivals, at));
+        let mut one_by_one = reconcile(&shape, &team.stays, &team.arrivals, at);
+        for later in (1..=came.len()).map(|count| &came[count..]) {
+            let members: Vec<Member> = team
+                .members
+                .iter()
+                .copied()
+                .filter(|member| !later.contains(&member.pane))
+                .collect();
+            one_by_one = reconcile(&one_by_one, &members, &team.arrivals, at);
+        }
+        prop_assert_eq!(one_by_one, reconcile(&shape, &team.members, &team.arrivals, at));
     }
 
     /// No newcomer moves the lead's tile at the reference: each, standing

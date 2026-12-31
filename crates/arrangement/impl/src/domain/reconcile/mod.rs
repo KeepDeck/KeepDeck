@@ -11,7 +11,7 @@
 //! - WHO LEFT GOES FIRST. Its leaf goes, and its group closes up by the
 //!   weights of the parts that stay; its own weight is thrown away.
 //! - FOCUS SURVIVES ALONE. If only its marked place stays, it fills the
-//!   stage alone or leads the standard Focus layout when others come.
+//!   stage alone or restores the standard Focus split with its first neighbour.
 //! - NEWCOMERS STAND ONE AT A TIME, IN THE DECK'S ORDER, each by the rule
 //!   below, so a batch stands as one by one would.
 //! - OTHERWISE, FEWER THAN TWO PLACES, OR THE EVEN GRID AGAIN, IS THE EVEN
@@ -82,21 +82,20 @@ pub fn reconcile(
     let Some(mut tree) = tree.keep(&|pane| panes.contains(&pane)) else {
         return Shape::Even;
     };
-    if let Tree::Leaf {
-        pane,
-        focused: true,
-    } = tree
-    {
-        return Shape::Custom(lead_others(pane, members));
-    }
     if settles(&tree, &panes) {
         return Shape::Even;
     }
-    for &pane in &panes {
-        if tree.places().contains(&pane) {
+    for member in members {
+        if tree.places().contains(&member.pane) {
             continue;
         }
-        tree = stand(&tree, pane, members, arrivals, at);
+        tree = match tree {
+            Tree::Leaf {
+                pane: focused,
+                focused: true,
+            } => lead_others(focused, std::slice::from_ref(member)),
+            _ => stand(&tree, member.pane, members, arrivals, at),
+        };
         if settles(&tree, &panes) {
             return Shape::Even;
         }
@@ -104,13 +103,12 @@ pub fn reconcile(
     Shape::Custom(tree)
 }
 
-/// Whether `tree` is no arrangement of its own: fewer than two places, or
-/// the even grid of the members it holds places for, in the deck's order
-/// `panes`.
+/// Whether `tree` is no arrangement of its own: a lone unmarked place, or
+/// the even grid of the members it holds places for, in the deck's order `panes`.
 fn settles(tree: &Tree, panes: &[PaneId]) -> bool {
     let places = tree.places();
     if places.len() < 2 {
-        return true;
+        return tree.focus().is_none();
     }
     let held: Vec<PaneId> = panes
         .iter()
