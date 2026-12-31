@@ -165,7 +165,7 @@ function SyncMenu({ menu, change, close, run, git, session, state, snapshot, bus
     if (!branch || head.kind !== "branch") return null;
     if (kind === "push") return <BranchPushForm {...common} branch={branch} oid={head.oid} revision={revision}
       initialRemote={menu.remote} track={track} />;
-    return <PullForm {...common} branch={branch} upstream={upstream} strategy={preferences.pull}
+    return <PullForm key={upstream} {...common} branch={branch} upstream={upstream} strategy={preferences.pull}
       track={() => track()} review={target => { close(); review(target); }} />;
   }
   const choices = catalog?.[kind];
