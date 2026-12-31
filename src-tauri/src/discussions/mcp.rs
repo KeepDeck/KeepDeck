@@ -49,7 +49,38 @@ struct Lease {
     directory: LiveDirectory,
     mount: OnceLock<Mount>,
     opening: Mutex<()>,
-    files: Mutex<VecDeque<(String, Selection, Presentation)>>,
+    files: Keys<(Selection, Presentation)>,
+    cursors: Keys<execute::More>,
+}
+
+/// What an agent can name again in this session. The key unused for the
+/// longest time goes first, so a lost answer can still be asked for again.
+struct Keys<T>(Mutex<VecDeque<(String, T)>>);
+
+impl<T> Default for Keys<T> {
+    fn default() -> Self {
+        Self(Mutex::default())
+    }
+}
+
+impl<T: Clone> Keys<T> {
+    fn keep(&self, key: String, value: T) -> Result<(), Failure> {
+        let mut keys = self.0.lock().map_err(|_| Failure::Unavailable)?;
+        if keys.len() == 64 {
+            keys.pop_front();
+        }
+        keys.push_back((key, value));
+        Ok(())
+    }
+
+    fn find(&self, key: &str) -> Result<T, Failure> {
+        let mut keys = self.0.lock().map_err(|_| Failure::Unavailable)?;
+        let at = keys.iter().position(|(k, _)| k == key);
+        let entry = at.and_then(|at| keys.remove(at)).ok_or(Failure::Denied)?;
+        let value = entry.1.clone();
+        keys.push_back(entry);
+        Ok(value)
+    }
 }
 
 impl Lease {
@@ -97,7 +128,8 @@ impl Lease {
             directory,
             mount: OnceLock::new(),
             opening: Mutex::new(()),
-            files: Mutex::default(),
+            files: Keys::default(),
+            cursors: Keys::default(),
         })
     }
 

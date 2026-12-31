@@ -3,8 +3,38 @@
 //! guards, then pin the original grant and both publications for try_send.
 use super::*;
 use keepdeck_discussions_api::ReviewLink;
-use keepdeck_git_operations::{domain::wire::GitFailure, infrastructure::review::changes};
+use keepdeck_git_operations::{
+    domain::{reading::At, wire::GitFailure},
+    infrastructure::review::{changes, Pane},
+};
 use serde_json::{json, Value};
+use std::ops::Range;
+
+/// Bytes of one decoded answer to a read of code or of the list of files.
+const ANSWER: usize = 16 * 1024;
+/// Bytes kept for the keys an answer adds to its head.
+const KEYS: usize = 64;
+const CHANGES: usize = 100;
+
+/// Where the rest of an answer starts. It names the request and what it read,
+/// so a changed checkout is a conflict and never a mix of two versions.
+#[derive(Clone)]
+pub(super) enum More {
+    Changes {
+        version: String,
+        from: usize,
+    },
+    Diff {
+        file: String,
+        at: At,
+    },
+    Lines {
+        file: String,
+        side: Pane,
+        range: Range<usize>,
+        at: At,
+    },
+}
 
 #[derive(Default)]
 pub struct Cancellation {
@@ -96,42 +126,138 @@ impl Work<'_> {
         Ok(file)
     }
 
+    /// The file behind a key, only while it is still the one that was shown.
+    fn reopen(&self, key: &str) -> Result<(ReviewFile, Selection, Presentation), Failure> {
+        let (selection, presentation) = self.lease.files.find(key)?;
+        let file = self.file(&selection)?;
+        if file.presentation() != presentation {
+            return Err(Failure::Conflict);
+        }
+        Ok((file, selection, presentation))
+    }
+
+    /// Fill `head` with what fits beside it, and a cursor to the rest.
+    fn answer(
+        &self,
+        mut head: Value,
+        fill: impl FnOnce(&mut Value, usize) -> Result<Option<More>, Failure>,
+    ) -> Result<Value, Failure> {
+        let cursor = uuid::Uuid::new_v4().to_string();
+        head["next"] = json!(cursor);
+        let room = ANSWER.saturating_sub(head.to_string().len() + KEYS).max(KEYS);
+        match fill(&mut head, room)? {
+            Some(more) => self.lease.cursors.keep(cursor, more)?,
+            None => head["next"] = Value::Null,
+        }
+        Ok(head)
+    }
+
+    fn changes(&self, after: Option<(String, usize)>) -> Result<Value, Failure> {
+        let state = changes(self.mount.checkout()?).map_err(failure)?;
+        let from = match after {
+            Some((version, _)) if version != state.version => return Err(Failure::Conflict),
+            Some((_, from)) => from,
+            None => 0,
+        };
+        let head = json!({"version":state.version,"total":state.changes.len()});
+        self.answer(head, |head, mut room| {
+            let mut rows = Vec::new();
+            let mut more = None;
+            for (index, c) in state.changes.iter().enumerate().skip(from) {
+                let row = json!({
+                    "index":index,"path":c.path,"staged":c.staged,"unstaged":c.unstaged
+                });
+                let size = row.to_string().len() + 1;
+                if !rows.is_empty() && (rows.len() == CHANGES || size > room) {
+                    more = Some(More::Changes {
+                        version: state.version.clone(),
+                        from: index,
+                    });
+                    break;
+                }
+                room = room.saturating_sub(size);
+                rows.push(row);
+            }
+            head["changes"] = json!(rows);
+            Ok(more)
+        })
+    }
+
+    fn diff(&self, key: String, file: &ReviewFile, at: Option<At>) -> Result<Value, Failure> {
+        let Presentation::Git { snapshot } = file.presentation() else {
+            return Err(Failure::Invalid);
+        };
+        let pair = file.file();
+        let mut head = json!({"file":key,"snapshot":snapshot});
+        if at.is_none() {
+            head["before"] = json!(pair.before.as_ref().map(|side| side.facts()));
+            head["after"] = json!(pair.after.as_ref().map(|side| side.facts()));
+        }
+        self.answer(head, |head, room| {
+            let (outcome, blocks, next) = pair.blocks(at.unwrap_or_default(), room);
+            head["diff"] = json!(outcome);
+            head["blocks"] = json!(blocks);
+            Ok(next.map(|at| More::Diff { file: key, at }))
+        })
+    }
+
+    fn lines(
+        &self,
+        key: String,
+        side: Pane,
+        range: Range<usize>,
+        at: At,
+    ) -> Result<Value, Failure> {
+        let (file, ..) = self.reopen(&key)?;
+        self.answer(json!({"file":key,"side":side}), |head, room| {
+            let (part, next) = file
+                .file()
+                .passage(side, range.clone(), at, room)
+                .ok_or(Failure::Invalid)?;
+            head["part"] = json!(part);
+            Ok(next.map(|at| More::Lines {
+                file: key,
+                side,
+                range,
+                at,
+            }))
+        })
+    }
+
     fn run(&self, intent: Intent) -> Result<Value, Failure> {
         if self.cancel.cancelled.load(Ordering::Acquire) || Instant::now() >= self.deadline {
             return Err(Failure::Denied);
         }
         match intent {
-            Intent::Changes => {
-                let state = changes(self.mount.checkout()?).map_err(failure)?;
-                let rows = state
-                    .changes
-                    .iter()
-                    .enumerate()
-                    .map(|(index, c)| {
-                        json!({
-                            "index":index,"path":c.path,"staged":c.staged,"unstaged":c.unstaged
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                Ok(json!({"version":state.version,"changes":rows}))
-            }
+            Intent::Changes => self.changes(None),
             Intent::Diff(req) => {
                 let selection = Selection::Local(req);
                 let file = self.file(&selection)?;
-                let presentation = file.presentation();
-                let Presentation::Git { snapshot } = &presentation else {
-                    return Err(Failure::Invalid);
-                };
                 let key = uuid::Uuid::new_v4().to_string();
-                let pair = file.file();
-                let value = json!({"file":key,"snapshot":snapshot,"before":pair.before,"after":pair.after,"edits":pair.edits});
-                let mut files = self.lease.files.lock().map_err(|_| Failure::Unavailable)?;
-                if files.len() == 64 {
-                    files.pop_front();
-                }
-                files.push_back((key, selection, presentation));
-                Ok(value)
+                self.lease
+                    .files
+                    .keep(key.clone(), (selection, file.presentation()))?;
+                self.diff(key, &file, None)
             }
+            Intent::Lines {
+                file,
+                side,
+                first,
+                end,
+            } => self.lines(file, side, first as usize..end as usize, At::default()),
+            Intent::More { cursor } => match self.lease.cursors.find(&cursor)? {
+                More::Changes { version, from } => self.changes(Some((version, from))),
+                More::Diff { file: key, at } => {
+                    let (file, ..) = self.reopen(&key)?;
+                    self.diff(key, &file, Some(at))
+                }
+                More::Lines {
+                    file,
+                    side,
+                    range,
+                    at,
+                } => self.lines(file, side, range, at),
+            },
             Intent::Open {
                 review_uid,
                 publication_id,
@@ -158,19 +284,7 @@ impl Work<'_> {
                 snapshot,
                 action,
             } => {
-                let (_, selection, presentation) = self
-                    .lease
-                    .files
-                    .lock()
-                    .map_err(|_| Failure::Unavailable)?
-                    .iter()
-                    .find(|(k, _, _)| k == &key)
-                    .cloned()
-                    .ok_or(Failure::Denied)?;
-                let file = self.file(&selection)?;
-                if file.presentation() != presentation {
-                    return Err(Failure::Conflict);
-                }
+                let (file, selection, presentation) = self.reopen(&key)?;
                 let request = file.request(snapshot.as_deref(), action)?;
                 let ticket = self.ticket(presentation, request)?;
                 let checkout = self.mount.checkout()?;

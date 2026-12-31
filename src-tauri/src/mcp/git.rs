@@ -3,7 +3,7 @@
 use keepdeck_discussions_api::{Message, ReviewPage, ReviewRound, ThreadAction};
 use keepdeck_git_operations::{
     domain::wire::{GitLocalRequest, GitLocalView},
-    infrastructure::review::{Action, ReviewRequest},
+    infrastructure::review::{Action, Pane, ReviewRequest},
 };
 use keepdeck_mcp_connections::ProtectedTools;
 use serde::de::DeserializeOwned;
@@ -12,6 +12,15 @@ use serde_json::{Map, Value};
 pub(crate) enum Intent {
     Changes,
     Diff(GitLocalRequest),
+    Lines {
+        file: String,
+        side: Pane,
+        first: u32,
+        end: u32,
+    },
+    More {
+        cursor: String,
+    },
     Open {
         review_uid: String,
         publication_id: String,
@@ -28,6 +37,8 @@ pub(super) fn routes() -> ProtectedTools<Intent> {
     for tool in [
         "changes",
         "diff",
+        "lines",
+        "more",
         "drafts",
         "reviews",
         "review",
@@ -194,6 +205,15 @@ impl Args {
                     _ => return None,
                 },
             }),
+            "lines" => Intent::Lines {
+                file: self.take("file")?,
+                side: self.take("side")?,
+                first: self.take("first")?,
+                end: self.take("end")?,
+            },
+            "more" => Intent::More {
+                cursor: self.take("cursor")?,
+            },
             "open" => Intent::Open {
                 review_uid: self.take("review")?,
                 publication_id: self.take("publication")?,

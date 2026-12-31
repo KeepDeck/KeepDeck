@@ -195,6 +195,22 @@ In a text diff, choose **+** beside a changed line and **Save draft**. Only you 
 
 To let an agent present new rounds and mark fixes ready for review, use **Choose agent…** and **Assign** under **Implementer** in the published review. A notification alone grants no role. Use **Reassign** or **Revoke** to change access. **Review access** in the toolbar also lets you revoke an assignment without reopening the diff.
 
+### How agents read changes
+
+An agent on the team reads staged and working changes with the Git tools of KeepDeck. It gets the changed lines with up to three lines around them, not whole files, and asks for more when it needs them.
+
+| Tool | What it returns |
+| --- | --- |
+| `keepdeck_git_changes` | The changed files, at most 100 at a time |
+| `keepdeck_git_diff` | The changed blocks of one file, and the `file` and `snapshot` that comments are tied to |
+| `keepdeck_git_lines` | Other lines on one side of that file |
+| `keepdeck_git_more` | The next part of any of these |
+
+- One answer holds up to 16 KiB. `next` is set while there is more. A line too long for one answer is divided: `cut` marks the unfinished line, and the next part gives its byte `offset` in the line.
+- Lines count from zero, and the end of a range is not included.
+- `coarse` means that the lines were too many or too different to match, so one block covers everything between the equal start and end. `same` means equal text. `notText` means that a side is binary, a link, a submodule or larger than 1 MiB, as its `kind` says.
+- `conflict` means that the code changed since the first part. Start again from `keepdeck_git_changes`. `denied` for a key means that it has expired or belongs to another session. Open the diff again.
+
 ## Keyboard reference for macOS
 
 | Focus | Keys | Action |

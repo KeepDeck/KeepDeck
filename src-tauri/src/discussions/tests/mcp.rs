@@ -42,7 +42,7 @@ fn call(bridge: &McpBridge, tool: &str, args: Value) -> Value {
 
 fn diff(bridge: &McpBridge) -> Value {
     let changes = call(bridge, "changes", json!({}));
-    assert_eq!(changes.as_object().unwrap().len(), 2);
+    assert_eq!((&changes["total"], &changes["next"]), (&json!(1), &Value::Null));
     assert_eq!(
         changes["changes"][0],
         json!({"index":0,"path":"a","staged":".","unstaged":"M"})
@@ -146,7 +146,10 @@ fn closed_dock_uses_the_live_assignment_for_private_drafts_and_public_authors() 
     let repo = working_repo(dir);
     let (host, bridge) = setup(dir, &repo, FIRST);
     let file = diff(&bridge);
-    assert_eq!(file["after"]["content"]["text"], "after\n");
+    assert_eq!(
+        file["blocks"],
+        json!([{"before":[0,1],"after":[0,1],"text":"-before\n+after\n"}])
+    );
     let mut create = json!({"file":file["file"],"snapshot":file["snapshot"],"side":"after","first":0,
         "end":1,"body":"private","key":"create"});
     let draft = call(&bridge, "create", create.clone())["result"]["draft"].clone();
@@ -201,6 +204,70 @@ fn closed_dock_uses_the_live_assignment_for_private_drafts_and_public_authors() 
         json!({"kind":"agent","assignmentUuid":FIRST}),
         "{review}"
     );
+}
+
+#[test]
+fn a_cursor_reads_on_from_the_same_version_in_its_own_session_only() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = working_repo(temp.path());
+    let long = "é\"\u{1f600}".repeat(9000);
+    fs::write(repo.join("a"), format!("{long}\nend\n")).unwrap();
+    for n in 0..250 {
+        fs::write(repo.join(format!("new-{n:03}")), "x\n").unwrap();
+    }
+    let (host, bridge) = setup(temp.path(), &repo, FIRST);
+    let bounded = |value: Value| {
+        assert!(value.to_string().len() <= 16 * 1024);
+        value
+    };
+    let more = |part: &Value| bounded(call(&bridge, "more", json!({"cursor":part["next"]})));
+
+    let first = bounded(call(&bridge, "changes", json!({})));
+    let (mut part, mut paths) = (first.clone(), vec![]);
+    loop {
+        paths.extend(part["changes"].as_array().unwrap().clone());
+        if part["next"].is_null() {
+            break;
+        }
+        part = more(&part);
+    }
+    assert_eq!((paths.len(), &first["total"]), (251, &json!(251)));
+    assert!(paths.iter().enumerate().all(|(n, row)| row["index"] == n));
+
+    let open = json!({"version":first["version"],"index":0,"view":"working"});
+    let diff = bounded(call(&bridge, "diff", open));
+    let (mut part, mut text) = (diff.clone(), String::new());
+    loop {
+        for block in part["blocks"].as_array().unwrap() {
+            // A resumed line repeats only its sign.
+            let resumed = usize::from(!block["offset"].is_null());
+            text += &block["text"].as_str().unwrap()[resumed..];
+        }
+        if part["next"].is_null() {
+            break;
+        }
+        let next = more(&part);
+        assert_eq!(more(&part)["blocks"], next["blocks"], "a lost part can be read again");
+        assert_eq!((&next["file"], &next["snapshot"]), (&diff["file"], &diff["snapshot"]));
+        part = next;
+    }
+    assert_eq!(text, format!("-before\n+{long}\n+end\n"));
+
+    let ask = json!({"file":diff["file"],"side":"after","first":1,"end":9});
+    let lines = call(&bridge, "lines", ask.clone());
+    assert_eq!(lines["part"], json!({"lines":[1,2],"text":"end\n"}));
+    assert_eq!(lines["next"], Value::Null);
+
+    fs::write(repo.join("a"), "moved on\n").unwrap();
+    let stale = |tool: &str, args: Value| call(&bridge, tool, args)["code"].clone();
+    assert_eq!(stale("more", json!({"cursor":diff["next"]})), "conflict");
+    assert_eq!(stale("lines", ask), "conflict");
+    fs::remove_file(repo.join("new-000")).unwrap();
+    assert_eq!(stale("more", json!({"cursor":first["next"]})), "conflict");
+    drop(host);
+    let (_host, other) = setup(temp.path(), &repo, FIRST);
+    let foreign = call(&other, "more", json!({"cursor":first["next"]}));
+    assert_eq!(foreign["code"], "denied");
 }
 
 #[test]
