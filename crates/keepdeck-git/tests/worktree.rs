@@ -352,9 +352,19 @@ fn an_incomplete_add_does_not_authorize_deleting_a_branch_at_the_base() {
     let base = repo::resolve_commit(&repo_dir, "HEAD").unwrap();
     let parent = repo_dir.join("not-a-directory");
     fs::write(&parent, "keep").unwrap();
-    let failed = worktree::add(&repo_dir, &parent.join("wt"), "kd/test/failed", &base);
-    assert!(failed.is_err());
-    assert!(repo::branch_exists(&repo_dir, "kd/test/failed").unwrap());
+    // Git versions differ on whether they create the ref before finding
+    // this invalid parent. Compare with the same failure without the adapter.
+    let target = parent.join("wt");
+    let raw = Command::new("git").current_dir(&repo_dir)
+        .args(["worktree", "add", "--no-track", "-b", "kd/test/raw", "--"])
+        .arg(&target).arg(&base).output().unwrap();
+    assert!(!raw.status.success());
+    assert!(worktree::add(&repo_dir, &target, "kd/test/failed", &base).is_err());
+    assert_eq!(repo::branch_exists(&repo_dir, "kd/test/failed").unwrap(), repo::branch_exists(&repo_dir, "kd/test/raw").unwrap());
+
+    git(&repo_dir, &["branch", "kd/test/existing", &base]);
+    assert!(worktree::add(&repo_dir, &repo_dir.join("other"), "kd/test/existing", &base).is_err());
+    assert_eq!(repo::resolve_commit(&repo_dir, "refs/heads/kd/test/existing").unwrap(), base);
     assert_eq!(fs::read(parent).unwrap(), b"keep");
     fs::remove_dir_all(&repo_dir).unwrap();
 }
