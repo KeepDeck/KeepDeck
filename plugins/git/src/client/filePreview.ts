@@ -61,7 +61,7 @@ export function createFilePreview(git: GitOperations, session: Session, history:
   let editTarget: string | undefined;
   let editCheckout: string | undefined;
   let bookmark: { target: string; checkout: string; version: string; location: Location } | undefined;
-  let replacing: CommitLocation | undefined;
+  let replacing: { location: CommitLocation; holdDiff: boolean } | undefined;
   let scroll = { top: 0, left: 0 };
 
   // Called before session.update releases the checkout and clears history.
@@ -107,14 +107,16 @@ export function createFilePreview(git: GitOperations, session: Session, history:
     const source = state?.source;
     const { selected, loading, replacing: pending, selectedOid } = history.getSnapshot();
     if (pending && selectedOid && source?.kind === "commit" && source.oid === selectedOid && source.location) {
-      replacing = source.location;
+      // The refreshed range can take further pages to confirm membership.
+      // While waiting, the list stays usable and the old diff unmounts.
+      replacing = { location: source.location, holdDiff: !history.isAwaitingMatch(source.oid) };
       publish(null);
       return;
     }
     if (replacing) {
-      if (pending && selectedOid === replacing.oid) return;
-      if (selected?.oid !== replacing.oid || (replacing.parent === null
-        ? selected.parents.length !== 0 : !selected.parents.includes(replacing.parent))) {
+      const { oid, parent } = replacing.location;
+      if ((pending && selectedOid === oid) || history.isAwaitingMatch(oid)) return;
+      if (selected?.oid !== oid || (parent === null ? selected.parents.length !== 0 : !selected.parents.includes(parent))) {
         replacing = undefined;
         publish(null);
       }
@@ -354,7 +356,7 @@ export function createFilePreview(git: GitOperations, session: Session, history:
   }
 
   function commitLocation() {
-    if (replacing) return replacing;
+    if (replacing) return replacing.location;
     if (bookmark && "oid" in bookmark.location) return bookmark.location;
     return state?.source.kind === "commit" ? state.source.location : undefined;
   }
@@ -375,7 +377,7 @@ export function createFilePreview(git: GitOperations, session: Session, history:
       return () => { listeners.delete(listener); };
     },
     getSnapshot: () => state,
-    isRebinding: () => !!replacing || !!state?.rebinding,
+    isRebinding: () => !!replacing?.holdDiff || !!state?.rebinding,
     suspend,
     get scroll() { return scroll; },
     open(source: FileSource) {
@@ -385,7 +387,7 @@ export function createFilePreview(git: GitOperations, session: Session, history:
       const same = location && previous && location.oid === previous.oid && location.parent === previous.parent &&
         location.key === previous.key;
       if (!same) scroll = { top: 0, left: 0 };
-      const rebind = same && !!replacing;
+      const rebind = same && !!replacing?.holdDiff;
       replacing = undefined;
       bookmark = undefined;
       void load(source, rebind ? "rebind" : "open");

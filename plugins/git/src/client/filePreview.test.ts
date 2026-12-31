@@ -16,21 +16,21 @@ const head = { kind: "detached", oid: target.oid } as const;
 const page = { scope: "repo", version: "refs", rows: [target], next: null };
 const ok = <T>(value: T) => ({ ok: true, value } as const);
 
-async function fixture() {
-  const snapshot: GitSnapshot = {
+async function fixture(tags = true) {
+  const snapshot = {
     scope: "repo", version: "status", head, changes: [], submodulesUnchecked: false,
     repository: { graphVersion: "refs", upstream: null, ahead: null, behind: null, resolved: [],
       operation: { kind: "none" }, refs: [from, to].map(tag => ({
         ...tag, symbolic: null, upstream: null, commit: tag === to ? target.oid : tag.oid,
       })) },
-  };
+  } satisfies GitSnapshot;
   let history!: (value: GitResult<GitGraphPage>) => void;
   const git = {
     branchSummary: vi.fn<GitOperations["branchSummary"]>().mockResolvedValue({ ok: false, error: "unavailable" }),
     syncOptions: vi.fn<GitOperations["syncOptions"]>().mockResolvedValue({ ok: false, error: "unavailable" }),
     startSync: vi.fn<GitOperations["startSync"]>().mockResolvedValue({ ok: false, error: "stale" }),
     cancelSync: vi.fn<GitOperations["cancelSync"]>().mockResolvedValue(undefined),
-    discover: vi.fn<GitOperations["discover"]>().mockResolvedValue(ok({ head, scope: "repo", linked: false, extent: "checkout" })),
+    discover: vi.fn<GitOperations["discover"]>().mockResolvedValue(ok({ head, scope: "repo", checkoutId: "checkout", linked: false, extent: "checkout" })),
     snapshot: vi.fn<GitOperations["snapshot"]>().mockResolvedValue(ok(snapshot)),
     graph: vi.fn<GitOperations["graph"]>().mockReturnValue(new Promise(resolve => { history = resolve; })),
     search: vi.fn<GitOperations["search"]>().mockResolvedValue(ok({ ...page, tagRange: { from, to } })),
@@ -50,15 +50,89 @@ async function fixture() {
   const graph = createGraphModel(git, session, new Map());
   const preview = createFilePreview(git, session, graph.history, graph);
   await vi.waitFor(() => expect(session.getSnapshot().snapshot).toBe(snapshot));
-  graph.openTags(to);
+  if (tags) graph.openTags(to);
   async function source(selection: string): Promise<FileSource> {
     await vi.waitFor(() => expect(graph.getSnapshot()?.tagComparison?.target).toBe(target.oid));
     return { kind: "commit", index: 0, scope: "repo", version: "refs", path: "notes", selection,
       oid: target.oid, rangeRevision: graph.getSnapshot()?.revision };
   }
   const dispose = () => { preview.dispose(); graph.dispose(); session.dispose(); };
-  return { git, graph, preview, history, source, dispose };
+  return { git, graph, preview, history, source, dispose, session, snapshot };
 }
+
+it.each(["graph first", "search first", "excluded", "checkout replaced"])(
+  "holds the file and merge parent until the refreshed branch range is confirmed (%s)", async order => {
+    const { git, graph, preview, history, session, snapshot, dispose } = await fixture(false);
+    try {
+      const selected = { ...target, parents: [from.oid, "e".repeat(40)] };
+      const location = { oid: selected.oid, parent: selected.parents[1], key: "notes" };
+      const previous = { kind: "commit", index: 0, scope: page.scope, version: page.version, path: "notes",
+        selection: "old", oid: selected.oid, location } as const;
+      const comparison = { scope: page.scope, version: page.version, before: null, after: null, edits: [] };
+      git.compareCommit.mockResolvedValue(ok(comparison));
+      history(ok({ ...page, rows: [selected] }));
+      git.search.mockResolvedValueOnce(ok({ ...page, rows: [selected] }));
+      graph.openBranch({ kind: "commit", oid: from.oid });
+      await vi.waitFor(() => expect(graph.getSnapshot()?.revision).toBeDefined());
+      graph.history.select(selected);
+      preview.open(previous);
+      await vi.waitFor(() => expect(preview.getSnapshot()?.comparison).toBe(comparison));
+
+      const updated = { ...page, version: "updated", rows: [{ ...selected }] };
+      let finishGraph!: (value: GitResult<GitGraphPage>) => void;
+      let finishSearch!: (value: GitResult<GitGraphPage>) => void;
+      git.graph.mockReturnValueOnce(new Promise(resolve => { finishGraph = resolve; }));
+      git.search.mockReturnValueOnce(new Promise(resolve => { finishSearch = resolve; }));
+      git.snapshot.mockResolvedValue(ok({ ...snapshot, repository: { ...snapshot.repository, graphVersion: updated.version } }));
+      session.refresh();
+      await vi.waitFor(() => expect(git.search).toHaveBeenLastCalledWith("repo", updated.version, expect.anything(), undefined));
+      expect(preview.getSnapshot()).toBeNull();
+      expect(preview.commitLocation()).toEqual(location);
+      expect(preview.isRebinding()).toBe(false);
+      expect(git.compareCommit).toHaveBeenCalledOnce();
+
+      if (order !== "search first") {
+        finishGraph(ok(updated));
+        await vi.waitFor(() => expect(graph.history.getSnapshot().rowsVersion).toBe(updated.version));
+        expect(graph.history.getSnapshot().selected).toBeNull();
+        expect(preview.commitLocation()).toEqual(location);
+      }
+
+      finishSearch(ok({ ...updated, rows: [{ ...target, oid: from.oid, parents: [] }], next: "next" }));
+      await vi.waitFor(() => expect(graph.getSnapshot()?.more).toBe(true));
+      expect(preview.commitLocation()).toEqual(location);
+      expect(graph.history.getSnapshot().selected).toBeNull();
+      if (order === "checkout replaced") {
+        git.discover.mockResolvedValueOnce(ok({ head, scope: "other", checkoutId: "other", extent: "checkout", linked: false }));
+        git.snapshot.mockResolvedValueOnce(ok({ ...snapshot, scope: "other", repository: null }));
+        session.invalidate("repo", "changed");
+        await vi.waitFor(() => expect(session.getSnapshot().scope?.scope).toBe("other"));
+        expect(preview.commitLocation()).toBeUndefined();
+        return;
+      }
+
+      git.search.mockResolvedValueOnce(ok(order === "excluded" ? { ...updated, rows: [] } : updated));
+      graph.more();
+      await vi.waitFor(() => expect(graph.getSnapshot()?.more).toBe(false));
+      if (order === "excluded") {
+        expect(graph.history.getSnapshot().selected).toBeNull();
+        expect(preview.commitLocation()).toBeUndefined();
+        return;
+      }
+      if (order === "search first") {
+        finishGraph(ok(updated));
+        await vi.waitFor(() => expect(graph.history.getSnapshot().rowsVersion).toBe(updated.version));
+      }
+      expect(graph.history.getSnapshot().selected?.oid).toBe(selected.oid);
+      expect(preview.commitLocation()).toEqual(location);
+      preview.open({ ...previous, version: updated.version, selection: "new" });
+      expect(git.compareCommit).toHaveBeenLastCalledWith("repo", updated.version, "new", 0, expect.any(AbortSignal));
+      expect(preview.getSnapshot()?.source).toMatchObject({ path: "notes", location });
+    } finally {
+      dispose();
+    }
+  },
+);
 
 it("keeps a tag diff across a background history page and ignores a late reply after changing the start", async () => {
   const { git, graph, preview, history, source, dispose } = await fixture();

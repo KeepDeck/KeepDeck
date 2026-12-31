@@ -291,11 +291,12 @@ export function createHistory(git: GitOperations, session: Session, pages: First
   function select(row: GitGraphRow | null, revealIndex?: number) {
     if (!active) return;
     if (row && state.replacing && state.rows.line(row)) return;
+    const wasAwaitingMatch = pendingMatch !== undefined;
     pendingMatch = undefined;
     explicitSelection = !!row;
     if (row) selections.set(active.target, row.oid);
     else selections.delete(active.target);
-    if (state.selected !== row || state.revealIndex !== revealIndex || state.selectedOid) {
+    if (wasAwaitingMatch || state.selected !== row || state.revealIndex !== revealIndex || state.selectedOid) {
       publish({ ...state, selected: row, selectedOid: undefined, revealIndex });
     }
   }
@@ -334,6 +335,9 @@ export function createHistory(git: GitOperations, session: Session, pages: First
       // The unfiltered walk cannot confirm membership in a refreshed range.
       pendingMatch ??= selections.get(active.target);
       selections.delete(active.target);
+    },
+    isAwaitingMatch(oid: string) {
+      return pendingMatch === oid;
     },
     restoreFromMatches(rows: readonly GitGraphRow[], complete: boolean) {
       if (pendingMatch) {
