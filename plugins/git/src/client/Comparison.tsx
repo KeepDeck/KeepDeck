@@ -43,6 +43,22 @@ export function describeFile(file: GitFileVersion | null) {
   }
 }
 
+function markdownOf(file: GitFileVersion | null) {
+  return file?.content.kind === "text" && typeof file.path === "string" && langFor(file.path) === "markdown"
+    ? file.content.text : undefined;
+}
+
+/** The document the reader asked to preview. It outlives a re-read of the
+ * comparison, which passes through having none. */
+interface Previewed {
+  scope: string;
+  side: "before" | "after";
+  path: string;
+  filePath: GitFileVersion["path"];
+  versionLabel: string;
+  top: number;
+}
+
 function details({ before, after, edits }: GitComparison) {
   const notes: string[] = [];
   if (!before && after) notes.push("Added");
@@ -105,13 +121,21 @@ export function Comparison({ comparison, discussion, controls, path, versionLabe
   const review = useMemo(() => available && comparison && git ? createReview(git, comparison, inputs, changes) : undefined,
     [available, comparison, git, inputs, changes]);
   const [side, setSide] = useState<"before" | "after" | null>(null);
-  const [preview, setPreview] = useState<GitFileVersion | null>(null);
+  const [preview, setPreview] = useState<Previewed | null>(null);
   const file = available && mode === "file" && side ? comparison[side] : null;
-  const markdown = file?.content.kind === "text" && typeof file.path === "string" && langFor(file.path) === "markdown"
-    ? file.content.text : undefined;
+  const markdown = markdownOf(file);
   const tooLarge = markdown !== undefined && markdown.length > previewLimit;
-  if (preview && preview !== file) setPreview(null);
-  const rendered = preview && preview === file ? markdown : undefined;
+  let rendered: string | undefined;
+  if (preview) {
+    const next = comparison?.[preview.side] ?? null;
+    const text = markdownOf(next);
+    const moved = preview.path !== path || preview.versionLabel !== versionLabel;
+    // Only a comparison that has arrived can tell that the document is gone.
+    const gone = comparison && (comparison.scope !== preview.scope || !available || mode !== "file" ||
+      next?.path !== preview.filePath || text === undefined || text.length > previewLimit);
+    if (moved || gone) setPreview(null);
+    else rendered = text;
+  }
   const canStep = available && mode !== "file" && !!comparison.edits?.length;
 
   return (
@@ -143,7 +167,8 @@ export function Comparison({ comparison, discussion, controls, path, versionLabe
             <Button className="kdg-markdown-toggle" size="sm" pressed={!!preview} disabled={tooLarge}
               label={tooLarge ? "Preview Markdown unavailable for large files" : "Preview Markdown"}
               title={tooLarge ? "Too large for Markdown preview" : undefined}
-              onClick={() => setPreview(preview ? null : file)}>Preview</Button>
+              onClick={() => setPreview(preview || !comparison || !side || !file ? null
+                : { scope: comparison.scope, side, path, filePath: file.path, versionLabel, top: 0 })}>Preview</Button>
           )}
           <span className="kdg-version">{versionLabel}</span>
         </div>
@@ -158,7 +183,7 @@ export function Comparison({ comparison, discussion, controls, path, versionLabe
         }} />
       )}
       {comparison && <Content key={path} comparison={comparison} left={left} right={right} mode={mode} wrap={wrap}
-        onFileSide={setSide} rendered={rendered} controls={controls} review={review} stepRef={canStep ? stepRef : null} position={position} />}
+        onFileSide={setSide} preview={preview} rendered={rendered} controls={controls} review={review} stepRef={canStep ? stepRef : null} position={position} />}
       {review && discussion && <Discussion model={review} tools={discussion} opener={opener} />}
     </>
   );
@@ -188,8 +213,9 @@ function Discussion({ model, opener, tools }: ReviewProps & { tools: DiscussionT
   ) : null;
 }
 
-function Content({ comparison, controls, review, left, right, mode, wrap, stepRef, position, onFileSide, rendered }: {
+function Content({ comparison, controls, review, left, right, mode, wrap, stepRef, position, onFileSide, preview, rendered }: {
   onFileSide(side: "before" | "after" | null): void;
+  preview: Previewed | null;
   rendered?: string;
   position?: ComparisonProps["position"];
   review?: ReviewModel;
@@ -209,6 +235,10 @@ function Content({ comparison, controls, review, left, right, mode, wrap, stepRe
     node.addEventListener("scroll", remember);
     return () => node.removeEventListener("scroll", remember);
   }, [position]);
+  const page = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (page.current && preview) page.current.scrollTop = preview.top;
+  }, [preview]);
   const { before, after, edits } = comparison;
   const changeGutter = useChangeGutter(edits, controls, review);
   const summary = details(comparison);
@@ -239,10 +269,11 @@ function Content({ comparison, controls, review, left, right, mode, wrap, stepRe
         <div inert={rendered !== undefined} className="kdg-comparison-scroll" data-picking={changeGutter ? true : undefined} data-notes={review ? true : undefined}
           role="region" aria-label="File comparison" tabIndex={0} ref={scroll}>
           <DiffView before={left} after={right} changes={edits} mode={mode} wrap={wrap} lang={lang}
-            scrollRef={scroll} stepRef={stepRef} onFileSide={onFileSide} changeGutter={changeGutter} />
+            scrollRef={scroll} stepRef={stepRef} initialSide={preview?.side} onFileSide={onFileSide} changeGutter={changeGutter} />
         </div>
-        {rendered !== undefined && (
-          <div className="kdg-document kd-selectable" role="region" aria-label="Markdown preview" tabIndex={0}>
+        {preview && rendered !== undefined && (
+          <div className="kdg-document kd-selectable" role="region" aria-label="Markdown preview" tabIndex={0}
+            ref={page} onScroll={event => { preview.top = event.currentTarget.scrollTop; }}>
             <Markdown className="kdg-markdown" text={rendered} documentImage={imageDescription}
               components={documentParts} onOpenUrl={ignoreLink} />
           </div>

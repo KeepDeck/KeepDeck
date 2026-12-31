@@ -32,11 +32,11 @@ function file(content: GitContent, path: GitName = "notes", mode = 0o100644): Gi
   return { path, mode, oid: null, content };
 }
 
-function Viewer({ comparison }: { comparison: GitComparison }) {
+function Viewer({ comparison, path = "notes" }: { comparison?: GitComparison; path?: string }) {
   const [diffMode, setDiffMode] = useState<DiffMode>("hunks");
   const [wrap, setWrap] = useState(true);
   return <Comparison comparison={comparison} diffMode={diffMode} setDiffMode={setDiffMode} wrap={wrap} setWrap={setWrap}
-    path="notes" versionLabel="Unstaged" closeRef={null} stepRef={stepRef} onClose={() => {}} />;
+    path={path} versionLabel="Unstaged" closeRef={null} stepRef={stepRef} onClose={() => {}} />;
 }
 
 function show(before: GitFileVersion | null, after: GitFileVersion | null, edits: GitComparison["edits"]) {
@@ -207,4 +207,38 @@ it("previews the inspected side of a renamed file without loading images or enab
   act(() => present(toggle(), "source").click());
   expect(host.querySelector("h1")).toBeNull();
   expect(host.querySelector('[data-revision="before"]')).not.toBeNull();
+});
+
+it("keeps the previewed side and place while the same file is read again", async () => {
+  const pair = (old: string, path = "README.md"): GitComparison => ({
+    scope: "scope", version: old, edits: [{ before: 0, after: 0, removed: 1, added: 1 }],
+    before: file({ kind: "text", text: `# ${old}\n` }, path),
+    after: file({ kind: "text", text: "# Current\n" }, path),
+  });
+  const render = (comparison?: GitComparison, path = "README.md") => act(async () => {
+    root.render(<Viewer comparison={comparison} path={path} />);
+  });
+  const page = () => host.querySelector<HTMLElement>('[aria-label="Markdown preview"]');
+  const open = async () => {
+    await act(async () => {
+      present(host.querySelector('[data-side="before"]'), "original").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      window.dispatchEvent(new MouseEvent("mouseup"));
+    });
+    await choose("File");
+    act(() => present(host.querySelector<HTMLButtonElement>('[aria-label="Preview Markdown"]'), "preview").click());
+  };
+  await render(pair("First"));
+  await choose("Split");
+  await open();
+  const shown = present(page(), "preview");
+  shown.scrollTop = 120;
+  act(() => { shown.dispatchEvent(new Event("scroll")); });
+  await render(undefined);
+  expect(page()).toBeNull();
+  await render(pair("Second"));
+  expect(page()?.querySelector("h1")?.textContent).toBe("Second");
+  expect(page()?.scrollTop).toBe(120);
+  await render(undefined, "other.md");
+  await render(pair("Other", "other.md"), "other.md");
+  expect(page()).toBeNull();
 });

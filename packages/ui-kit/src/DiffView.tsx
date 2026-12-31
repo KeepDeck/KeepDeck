@@ -24,6 +24,8 @@ interface DiffViewProps {
   lang: string | null;
   wrap: boolean;
   mode: DiffMode;
+  /** The revision a mounting File view opens on, instead of the newer one. */
+  initialSide?: Side;
   /** The revision displayed in File, or null when File leaves the screen. */
   onFileSide?(side: Side | null): void;
   scrollRef: RefObject<HTMLElement | null>;
@@ -44,8 +46,8 @@ export function DiffView(props: DiffViewProps) {
   return <Revision key={current.revision} {...props} sources={sources} />;
 }
 
-function Revision({ sources, changes, mode, onFileSide, scrollRef, stepRef, wrap, lang, changeGutter }: DiffViewProps & { sources: Sources }) {
-  const [side, setSide] = useState<Side>(sources.after.text ? "after" : "before");
+function Revision({ sources, changes, mode, initialSide, onFileSide, scrollRef, stepRef, wrap, lang, changeGutter }: DiffViewProps & { sources: Sources }) {
+  const [side, setSide] = useState<Side>(() => initialSide ?? (sources.after.text ? "after" : "before"));
   // File follows the inspected revision, including deleted lines.
   const showOriginal = mode === "file" && side === "before";
   const [opened, setOpened] = useState<ReadonlySet<number>>(new Set());
