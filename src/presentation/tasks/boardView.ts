@@ -65,6 +65,50 @@ export function viewsOfTeam(board: HeldBoard, teamId: string): TaskView[] {
   return Object.values(board.tasks).filter((task) => task.head.teamId === teamId);
 }
 
+/** Each role's work by step of the board's under-way ladder. The last
+ * bucket holds all other statuses together, still in queue order. */
+interface RoleTasks {
+  own: TaskView[][];
+  parents: TaskView[][];
+}
+
+type Assignments = Map<string, Map<string, RoleTasks>>;
+const assignments = new WeakMap<HeldBoard, Assignments>();
+
+/** Walk the queue once for all teams and roles. Tasks tied at a position
+ * (including those outside the queue) keep their order on the board. */
+function indexAssignments(board: HeldBoard): Assignments {
+  const place = queuePositions(board.queue);
+  const ordered: TaskView[][] = [];
+  for (const task of Object.values(board.tasks)) {
+    const at = place.get(task.head.id) ?? board.queue.length;
+    (ordered[at] ??= []).push(task);
+  }
+
+  const teams: Assignments = new Map();
+  const { underWay } = board.facts;
+  ordered.forEach((tasks) => {
+    for (const task of tasks) {
+      const { teamId, assignee, status } = task.head;
+      if (teamId === null || assignee === null) continue;
+      let roles = teams.get(teamId);
+      if (!roles) {
+        roles = new Map();
+        teams.set(teamId, roles);
+      }
+      let held = roles.get(assignee);
+      if (!held) {
+        held = { own: [], parents: [] };
+        roles.set(assignee, held);
+      }
+      const buckets = task.facts.underWayBelow ? held.parents : held.own;
+      const step = underWay.indexOf(status);
+      (buckets[step < 0 ? underWay.length : step] ??= []).push(task);
+    }
+  });
+  return teams;
+}
+
 /**
  * The tasks `role` of team `teamId` holds in one of `statuses`, in the order
  * they matter to it: those under way first, by the ladder — being done, then
@@ -73,13 +117,27 @@ export function viewsOfTeam(board: HeldBoard, teamId: string): TaskView[] {
  * hand is named before its parent.
  */
 export function heldByRole(board: HeldBoard, { teamId, role }: { teamId: string; role: string }, statuses: readonly TaskStatus[]): TaskView[] {
+  let teams = assignments.get(board);
+  if (!teams) {
+    teams = indexAssignments(board);
+    assignments.set(board, teams);
+  }
+  const held = teams.get(teamId)?.get(role);
+  if (!held) return [];
   const { underWay } = board.facts;
-  const inQueue = byQueue(board);
-  const over = ({ facts }: TaskView) => Number(facts.underWayBelow);
-  const step = ({ head }: TaskView) => (underWay.includes(head.status) ? underWay.indexOf(head.status) : underWay.length);
-  return viewsOfTeam(board, teamId)
-    .filter(({ head }) => head.assignee === role && statuses.includes(head.status))
-    .sort((a, b) => over(a) - over(b) || step(a) - step(b) || inQueue(a.head.id, b.head.id));
+  const includeRest = statuses.some((status) => !underWay.includes(status));
+  const result: TaskView[] = [];
+  for (const buckets of [held.own, held.parents]) {
+    for (const [step, status] of underWay.entries()) {
+      if (!statuses.includes(status)) continue;
+      for (const task of buckets[step] ?? []) result.push(task);
+    }
+    if (!includeRest) continue;
+    for (const task of buckets[underWay.length] ?? []) {
+      if (statuses.includes(task.head.status)) result.push(task);
+    }
+  }
+  return result;
 }
 
 /** Each held board's tasks by key, made once per board: a held board is
@@ -116,8 +174,12 @@ export function parentsOf(board: HeldBoard, task: TaskView): TaskView[] {
 /** The order work is handed out in: by the board's queue, one the queue does
  * not name after those it does. */
 export function byQueue({ queue }: HeldBoard): (a: string, b: string) => number {
-  const place = new Map(queue.map((key, at) => [key, at]));
+  const place = queuePositions(queue);
   return (a, b) => (place.get(a) ?? queue.length) - (place.get(b) ?? queue.length);
+}
+
+function queuePositions(queue: readonly string[]): Map<string, number> {
+  return new Map(queue.map((key, at) => [key, at]));
 }
 
 /** The views of the tasks `keys` name, each found on `board`; a key it does
