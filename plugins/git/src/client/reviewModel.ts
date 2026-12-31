@@ -65,7 +65,7 @@ export function mergeCatalog(existing: ReviewSummary[], incoming: ReviewSummary[
 }
 
 type AssignmentChange = (current: ReviewRound, assignment?: ReviewAssignment | null) => void;
-type Assigned = { latest?: ReviewAssignment | null; epochs: Set<string | null> };
+type Assigned = { latest?: ReviewAssignment | null; epochs: Set<string | null>; pending: number };
 
 /** The latest confirmed assignment of each review, shared by the panels of
  * one checkout. The host never reuses an epoch and only these panels change
@@ -77,8 +77,22 @@ export class AssignmentChanges {
 
   private review(reviewUid: string) {
     let review = this.reviews.get(reviewUid);
-    if (!review) this.reviews.set(reviewUid, review = { epochs: new Set() });
+    if (!review) this.reviews.set(reviewUid, review = { epochs: new Set(), pending: 0 });
     return review;
+  }
+
+  /** Run one read or write of a review, including taking its answer. Only
+   * these can bring back a replaced epoch, so with none left forget them. */
+  async track(reviewUid: string, work: () => Promise<void>) {
+    const review = this.review(reviewUid);
+    review.pending++;
+    try {
+      await work();
+    } finally {
+      if (!--review.pending) {
+        review.epochs = new Set(review.latest === undefined ? [] : [review.latest?.epoch ?? null]);
+      }
+    }
   }
 
   /** Take an assignment the host reported. Returns the one to show. */
@@ -139,8 +153,13 @@ export function createReviewAccess(
     set({ ...state, revoked: false, assignment: selected?.current.number === current.number ? assignment : undefined });
   };
 
-  async function request(action: GitReviewAccessAction) {
+  function request(action: GitReviewAccessAction) {
     if (!active || pending) return;
+    if (action.kind === "reviews") return perform(action);
+    return changes.track(action.kind === "review" ? action.reviewUid : action.current.reviewUid, () => perform(action));
+  }
+
+  async function perform(action: GitReviewAccessAction) {
     pending = action;
     const earlier = action.kind === "reviews" && action.before !== undefined;
     set({
@@ -328,7 +347,11 @@ export function createReview(
     set({ assignment: state.current.number === current.number ? assignment : undefined });
   };
 
-  async function page(id: number, reviewUid: string, cursor: ReviewPage) {
+  function page(id: number, reviewUid: string, cursor: ReviewPage) {
+    return changes.track(reviewUid, () => readPage(id, reviewUid, cursor));
+  }
+
+  async function readPage(id: number, reviewUid: string, cursor: ReviewPage) {
     const revision = assignmentRevision;
     const result = await request(id, { kind: "review", reviewUid, page: cursor });
     if (result?.kind !== "review") return;
@@ -524,13 +547,13 @@ export function createReview(
     const { current, assignment, seats } = state;
     if (!current || !currentSummary(state) || assignment === undefined) return;
     if (assignmentUuid && !seats.some(seat => seat.assignmentUuid === assignmentUuid)) return;
-    return run(async id => {
+    return run(id => changes.track(current.reviewUid, async () => {
       const expectedEpoch = assignment?.epoch ?? null;
       const result = await request(id, { kind: "assign", current, assignmentUuid, expectedEpoch });
       // A lost response can mean a successful change. Reload before another grant.
       const updated = result?.kind === "assignment" ? result.assignment : undefined;
       set({ assignment: changes.settle(current, expectedEpoch, updated, assignmentChanged) });
-    });
+    }));
   }
 
   function submit(action?: ReviewTransition) {
