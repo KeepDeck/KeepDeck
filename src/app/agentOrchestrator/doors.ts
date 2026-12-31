@@ -227,8 +227,7 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
     return outcome.kind === "accepted" ? { kind: "resuming" } : outcome;
   }
 
-  /** Keep the selection from the click. Lifecycle rechecks it in one
-   * event after pending workspace edits, before changing any member. */
+  /** Keep the selection from the click. Only a resume can start a member. */
   async function controlTeam<T extends { kind: "suspending" | "resuming" }>(
     wsId: string,
     team: string,
@@ -238,9 +237,11 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
   ): Promise<MemberAnswer<T | Exclude<IntentOutcome, { kind: "accepted" }>>[]> {
     const ws = findWorkspace(workspaces(), wsId);
     if (!ws || !named.length) return [];
-    await edits.get(wsId);
-    if (!lifetime(ws)) return named.map((paneId) => ({ paneId, outcome: { kind: "refused", refusal: { kind: "notFound" } } }));
-    if (action === "resume") deps.askedBack(named);
+    if (action === "resume") {
+      await edits.get(wsId);
+      if (!lifetime(ws)) return named.map((paneId) => ({ paneId, outcome: { kind: "refused", refusal: { kind: "notFound" } } }));
+      deps.askedBack(named);
+    }
     const reply = await deps.send({ kind: "controlTeam", workspace: wsId, instance: ws.instance, team, action, named: [...named] });
     if (reply.kind === "answered" && reply.answer.kind === "members") {
       return reply.answer.decisions.map(({ pane, refusal }) => ({

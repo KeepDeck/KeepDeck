@@ -68,7 +68,7 @@ function doors(ws: Workspace = deck(), take: string[] = []) {
   return { store, lifecycle, send, askedBack, landingAsked, continuations, pane, projected, target, probe };
 }
 
-it("can stop a pane in another workspace while an edit is waiting for its receipt", async () => {
+it("can stop a pane elsewhere and suspend the edited workspace’s team while saving", async () => {
   const ws = deck();
   const other = teamedWorkspace("ws-2", ["pane-4"], "team-3");
   const { lifecycle, store, send } = doors(ws);
@@ -78,6 +78,7 @@ it("can stop a pane in another workspace while an edit is waiting for its receip
   const editing = new Promise<void>((resolve) => { started = resolve; });
   const held = new Promise<Reply>((resolve) => { release = () => resolve(ACCEPTED); });
   send.mockImplementation(async (intent) => {
+    if (intent.kind === "controlTeam") return { kind: "answered", answer: { kind: "members", decisions: [{ pane: "pane-4", refusal: null }] } };
     if (intent.kind !== "editWorkspace") return ACCEPTED;
     started();
     return held;
@@ -85,6 +86,9 @@ it("can stop a pane in another workspace while an edit is waiting for its receip
   const pending = lifecycle.updateWorkspace(other, { name: "new" });
   await editing;
   expect(await lifecycle.stop(ws, "pane-1")).toMatchObject({ kind: "accepted" });
+  expect(await lifecycle.suspendTeam(other.id, "team-3", ["pane-4"])).toEqual([
+    { paneId: "pane-4", outcome: { kind: "suspending" } },
+  ]);
   release();
   await pending;
 });
