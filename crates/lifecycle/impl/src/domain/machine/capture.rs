@@ -581,7 +581,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
             if Reading::live(state).workspace_leaving(&workspace) {
                 return refuse(fx, ask, Refusal::TargetLeaving);
             }
-            if teardown::folder_held(state, &path, None) {
+            if teardown::checkout_held(state, &path, None) {
                 return refuse(fx, ask, Refusal::Busy);
             }
             let repo = state.world.workspaces.get(&workspace).map(|ws| ws.cwd.clone());

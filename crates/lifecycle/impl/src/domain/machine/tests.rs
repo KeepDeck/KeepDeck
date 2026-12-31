@@ -4798,6 +4798,44 @@ fn a_folder_a_team_of_another_workspace_works_in_is_not_offered() {
     assert!(shown(&sim, &disband("1", Consent::default())).folders.is_empty(), "team b keeps it");
 }
 
+/// Removing a checkout takes everything under it, so a team that stays
+/// anywhere in it keeps it: in a subfolder, or under another spelling of the
+/// same path — a Mac's disk tells no case apart.
+#[test]
+fn a_folder_with_a_staying_team_anywhere_in_it_is_not_offered() {
+    let offered = |at: TeamAt| {
+        let mut sim = Sim::booted();
+        sim.state.world.teams.insert(team("b"), crate::domain::world::Team { workspace: ws(), at });
+        !shown(&sim, &disband("1", Consent::default())).folders.is_empty()
+    };
+    let attached = |cwd: &str| TeamAt::Attached { cwd: Dir::new(cwd), branch: None };
+    let ticket = |path: &str| crate::domain::journal::Ticket { repo: Dir::new("/repo"), path: Dir::new(path), branch: "b".into(), base: None };
+    for held in ["/wt/kd-app-1", "/wt/kd-app-1/docs", "/WT/KD-app-1", "/wt/KD-app-1/docs"] {
+        assert!(!offered(attached(held)), "{held}");
+        assert!(!offered(TeamAt::Failed { ticket: ticket(held) }), "failed at {held}");
+        assert!(!offered(TeamAt::Creating { op: OpId(99), ticket: ticket(held) }), "being made at {held}");
+    }
+    for beside in ["/wt/kd-app-10", "/wt"] {
+        assert!(offered(attached(beside)), "{beside}");
+    }
+}
+
+/// The same once the close is under way: a team that settles in the checkout
+/// before it is removed keeps it.
+#[test]
+fn a_team_that_settles_inside_a_checkout_while_it_is_being_closed_keeps_it() {
+    let mut sim = Sim::booted();
+    sim.appear(LaunchOwner::Pane { pane: PaneId(1) }, None, Some("/wt/kd-app-1"));
+    let close = sim.close(disband("1", consent_for_team_1()));
+    assert_eq!(sim.refusal(close), None);
+    let site = Site::Existing { cwd: Dir::new("/wt/kd-app-1/docs") };
+    let create = sim.intent(Intent::CreateTeam { workspace: ws(), team: team("b"), site, draft: draft(), members: vec![] });
+    sim.drive();
+    assert_eq!(sim.refusal(create), None);
+    assert!(sim.state.world.teams.contains_key(&team("b")) && !sim.state.world.teams.contains_key(&team("1")));
+    assert!(!sim.cleaned.iter().any(|clean| matches!(clean, Clean::Checkout { .. } | Clean::Branch { .. } | Clean::BranchAt { .. })), "{:?}", sim.cleaned);
+}
+
 /// A workspace that is gone has nothing to end and nothing to delete.
 #[test]
 fn a_gone_workspace_offers_nothing() {

@@ -103,6 +103,18 @@ pub enum TeamAt {
     Unplaced,
 }
 
+impl TeamAt {
+    /// The folder it holds: where it runs, or where its worktree is, or was
+    /// to be, made.
+    pub fn folder(&self) -> Option<&Dir> {
+        match self {
+            TeamAt::Attached { cwd, .. } => Some(cwd),
+            TeamAt::Creating { ticket, .. } | TeamAt::Failed { ticket } => Some(&ticket.path),
+            TeamAt::Unplaced => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Team {
     pub workspace: WorkspaceId,

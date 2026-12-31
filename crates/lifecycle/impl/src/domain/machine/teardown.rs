@@ -18,7 +18,7 @@ use crate::domain::dir::Dir;
 use crate::domain::ids::{OpId, PaneId, TeamId, WorkspaceId};
 use crate::domain::journal::{Removal, Step, Target, Work};
 use crate::domain::model::{self, Answer, Consent, Forget, Minted, RestartMode, Rows};
-use crate::domain::world::{TeamAt, World};
+use crate::domain::world::{World};
 use keepdeck_fsm::Owed;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -249,36 +249,34 @@ pub fn abandon(op: &mut Op, by: OpId) {
     }
 }
 
-/// Whether anyone but `except` holds this folder: a team placed there, a
+/// Whether anyone but `except` holds this very folder: a team placed there, a
 /// live session in it, a launch admitted into it and not taken over by
 /// `except`, a creation's ticket or candidate, another operation's deletion.
 pub fn folder_held(state: &State, dir: &Dir, except: Option<OpId>) -> bool {
-    if super::managed::reserved(state, dir) {
-        return true;
-    }
+    super::managed::reserved(state, dir) || held(state, except, |at| at == dir)
+}
+
+/// The same of a checkout to be removed, where a holder anywhere under it
+/// counts: the removal takes that folder too.
+pub fn checkout_held(state: &State, dir: &Dir, except: Option<OpId>) -> bool {
+    super::managed::reserved(state, dir) || held(state, except, |at| dir.contains(at))
+}
+
+fn held(state: &State, except: Option<OpId>, meets: impl Fn(&Dir) -> bool) -> bool {
     let leaving: BTreeSet<TeamId> = except
         .and_then(|id| state.ops.get(&id))
         .map(|op| op.scope().teams.into_iter().collect())
         .unwrap_or_default();
-    let teams = state.world.teams.iter().any(|(id, team)| {
-        !leaving.contains(id)
-            && match &team.at {
-                TeamAt::Attached { cwd, .. } => cwd == dir,
-                TeamAt::Creating { ticket, .. } | TeamAt::Failed { ticket, .. } => &ticket.path == dir,
-                TeamAt::Unplaced => false,
-            }
-    });
+    let teams = state.world.teams.iter().any(|(id, team)| !leaving.contains(id) && team.at.folder().is_some_and(&meets));
     let sessions = state.sessions.open().values().any(|session| {
-        session.dir.as_ref() == Some(dir)
+        session.dir.as_ref().is_some_and(&meets)
             && !except.and_then(|id| state.ops.get(&id)).is_some_and(|op| matches!(&op.kind, Kind::Teardown(t) if t.covers(op, session)))
     });
     // Admitted, not yet a session: the process may cross into the folder at
     // any moment, unless the asking teardown took the launch to its boundary.
-    let launches = state.attempts.values().any(|attempt| attempt.dir.as_ref() == Some(dir) && (attempt.by.is_none() || attempt.by != except));
-    let ops = state.ops.iter().any(|(&id, op)| {
-        Some(id) != except && (op.scope().folders.contains(dir) || super::create::holds_folder(op, dir))
-    });
-    teams || sessions || launches || ops || state.writers.values().any(|write| write.dir.as_ref() == Some(dir))
+    let launches = state.attempts.values().any(|attempt| attempt.dir.as_ref().is_some_and(&meets) && (attempt.by.is_none() || attempt.by != except));
+    let ops = state.ops.iter().any(|(&id, op)| Some(id) != except && (op.scope().folders.iter().any(&meets) || super::create::holds_folder(op, &meets)));
+    teams || sessions || launches || ops || state.writers.values().any(|write| write.dir.as_ref().is_some_and(&meets))
 }
 
 impl Op {
@@ -643,7 +641,7 @@ fn after_stop(state: &mut State, id: OpId) {
             if teardown.removals.iter().any(|removal| removal.path == folder.path) {
                 continue;
             }
-            if !folder_held(state, &folder.path, Some(id)) {
+            if !checkout_held(state, &folder.path, Some(id)) {
                 reading.insert(folder.path.clone());
             }
         }
