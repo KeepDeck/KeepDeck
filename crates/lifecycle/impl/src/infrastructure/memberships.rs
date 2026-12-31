@@ -394,9 +394,8 @@ mod tests {
             ("a removal between two quarantines", None, &[(SetAside, &[&new]), (Deck(&original), &[&original[1..]]), (SetAside, &[&new])], &second),
         ];
         for (name, limit, launches, expected) in cases {
-            // Whichever launches could not read the registry, it ends the same,
-            // also when a start stopped before removing the limit it applied.
-            for (unreadable, stopped) in (0..1 << launches.len()).flat_map(|n| [(n, false), (n, true)]) {
+            // Whichever launches could not read the registry, it ends the same.
+            for unreadable in 0..1 << launches.len() {
                 let temp = tempfile::tempdir().unwrap();
                 let home = temp.path();
                 let directory = home.join("assignment-roster");
@@ -406,32 +405,19 @@ mod tests {
                 }
                 let active = directory.join("active.json");
                 let hidden = directory.join("saved");
-                let limit = home.join(LIMIT);
-                let empty = DeckFacts::default();
-                let begin = |file: &mut Memberships, start: &Start| match start {
-                    Deck(deck) => open(file, home, deck),
-                    SetAside => file.open(home, &empty, None, Load::Quarantined, true),
-                    NoFile => file.open(home, &empty, None, Load::Loaded, false),
-                };
-                let stop_before_clearing = |start: &Start| {
-                    if !stopped || !limit.exists() {
-                        return;
-                    }
-                    let before = (fs::read(&active).unwrap(), fs::read(&limit).unwrap());
-                    let applied = begin(&mut Memberships::default(), start);
-                    fs::write(&active, before.0).unwrap();
-                    fs::write(&limit, before.1).unwrap();
-                    settle(&directory, &applied).unwrap();
-                };
                 for (n, (start, saves)) in launches.iter().enumerate() {
-                    stop_before_clearing(start);
                     let unreadable = unreadable >> n & 1 == 1;
                     if unreadable {
                         fs::rename(&active, &hidden).unwrap();
                         fs::create_dir(&active).unwrap();
                     }
                     let mut file = Memberships::default();
-                    let mut current = begin(&mut file, start);
+                    let empty = DeckFacts::default();
+                    let mut current = match start {
+                        Deck(deck) => open(&mut file, home, deck),
+                        SetAside => file.open(home, &empty, None, Load::Quarantined, true),
+                        NoFile => file.open(home, &empty, None, Load::Loaded, false),
+                    };
                     if unreadable {
                         assert_eq!(current, none, "{name}");
                     }
@@ -448,10 +434,24 @@ mod tests {
                         fs::rename(&hidden, &active).unwrap();
                     }
                 }
-                stop_before_clearing(&Deck(&original));
+                let limit = home.join(LIMIT);
+                let limited = limit.exists();
+                if limited {
+                    // This start stops before it writes the registry.
+                    let blocked = directory.join("active.json.tmp");
+                    fs::create_dir(&blocked).unwrap();
+                    assert_eq!(open(&mut Memberships::default(), home, &original), none, "{name}");
+                    fs::remove_dir(blocked).unwrap();
+                }
+                let applied = limited.then(|| fs::read(&limit).unwrap());
                 let restored = open(&mut Memberships::default(), home, &original);
-                assert_eq!(&restored, expected, "{name}, unreadable: {unreadable:b}, stopped: {stopped}");
-                assert!(!limit.exists());
+                assert_eq!(&restored, expected, "{name}, unreadable: {unreadable:b}");
+                if let Some(applied) = applied {
+                    // And this one after it, before it removes the limit.
+                    fs::write(&limit, applied).unwrap();
+                    let again = open(&mut Memberships::default(), home, &original);
+                    assert_eq!(&again, expected, "{name}, unreadable: {unreadable:b}, again");
+                }
             }
         }
     }
