@@ -1,8 +1,8 @@
 import { CommandRefusal } from "../../presentation/commandFailure";
 /**
  * How a command finds what it acts on: the workspace it names or the active
- * one, the team it names in it, the pane it names or the selected one, and
- * the worktree a recruit is heading for. Asked by every area of the core
+ * one, the team it names in it, the pane whose id it gives, and the worktree
+ * a recruit is heading for. Asked by every area of the core
  * set, answered once here — two copies of "the active workspace" had
  * already drifted before this existed.
  */
@@ -61,19 +61,25 @@ export function targetAgentType(agents: readonly AgentInfo[], agentType: string)
   return agentType;
 }
 
-/** The pane a command acts on: the named one, else the selected one, else
- * the only one. */
-export function targetPane(
-  deck: CommandDeck,
-  agents: AgentInfo[],
-  ws: Workspace,
-  ref: string | undefined,
-): Pane {
-  if (ref) {
-    const resolved = resolvePaneRef(ws, agents, ref);
-    if (!resolved.ok) throw new CommandRefusal(resolved.message);
-    return resolved.value;
-  }
+/** The pane a command acts on, by its id alone. An agent sets its own title,
+ * so a title could lead a stop or a close to another one. */
+export function targetPane(ws: Workspace, id: string): Pane {
+  const pane = ws.panes.find((candidate) => candidate.id === id);
+  if (!pane) throw new CommandRefusal(`no agent has the pane id "${id}" in workspace "${ws.name}" — workspace.list gives the ids`);
+  return pane;
+}
+
+/** The pane a command brings in front of the person, by its id or by what
+ * its header says. */
+export function namedPane(agents: AgentInfo[], ws: Workspace, ref: string): Pane {
+  const resolved = resolvePaneRef(ws, agents, ref);
+  if (!resolved.ok) throw new CommandRefusal(resolved.message);
+  return resolved.value;
+}
+
+/** The pane the person has selected, else the only one. For `pane.target`,
+ * which tells it. No command acts on it unasked. */
+export function selectedPane(deck: CommandDeck, ws: Workspace): Pane {
   const selected = ws.panes.find((p) => p.id === deck.viewOf(ws.id).select);
   if (selected) return selected;
   if (ws.panes.length === 1) return ws.panes[0];

@@ -2,7 +2,6 @@ import type {
   AgentContribution,
   AgentUsage,
 } from "@keepdeck/plugin-api";
-import { createDeckActions } from "./deckActions";
 import type { DeckStore } from "./deckStore";
 import { limitsAgentRuns, limitsPageHidden, limitsReadEnded, limitsSource } from "../ipc/limits";
 import { usageBookCalls, usageBound, usageReported } from "../ipc/usageBooking";
@@ -10,12 +9,13 @@ import { createUsageCallsLane } from "./usageChannelCalls";
 import type { LimitsFeed } from "./limitsFeed";
 import type { LimitsIntake } from "./limitsIntake";
 import { createLimitsReaderLane } from "./limitsReader";
+import type { PaneModels } from "./paneModels";
 import type { PaneUsageStore } from "./paneUsage";
 import { createUsageMaintenanceLane } from "./usageChannelMaintenance";
 import type { PaneAttribution } from "./paneAttribution";
 import { createReportTimes } from "./reportTimes";
 import type { SessionBinding } from "./sessionBinding";
-import { createUsageReportsLane, type UsageReportRoutes } from "./usageChannelReports";
+import { createAgentReportsLane, type AgentReportRoutes } from "./usageChannelReports";
 import type {
   UsageDeclarations,
   UsageLane,
@@ -32,7 +32,7 @@ export interface UsageChannel {
  * another, with nothing else to fake. */
 export interface UsageDeclarationsPort {
   list(): readonly {
-    readonly entry: Pick<AgentContribution, "id" | "usage" | "status" | "companion">;
+    readonly entry: Pick<AgentContribution, "id" | "usage" | "model" | "status" | "companion">;
   }[];
   subscribe(listener: () => void): () => void;
 }
@@ -42,10 +42,11 @@ export function createUsageChannel(
   deck: DeckStore,
   agents: UsageDeclarationsPort,
   usage: PaneUsageStore,
+  models: PaneModels,
   attribution: PaneAttribution,
   bindings: SessionBinding,
   limits: { feed: LimitsFeed; intake: LimitsIntake },
-  measured?: UsageReportRoutes["measured"],
+  measured?: AgentReportRoutes["measured"],
 ): UsageChannel {
   const declarationListeners = new Set<() => void>();
   let usageByAgent = readDeclarations();
@@ -90,6 +91,8 @@ export function createUsageChannel(
     agents.list().find(({ entry }) => entry.id === agentId)?.entry.status?.tail;
   const companionOf = (agentId: string) =>
     agents.list().find(({ entry }) => entry.id === agentId)?.entry.companion;
+  const modelOf = (agentId: string) =>
+    agents.list().find(({ entry }) => entry.id === agentId)?.entry.model;
   const context = {
     deck,
     declarations,
@@ -106,7 +109,7 @@ export function createUsageChannel(
   const lanes: UsageLane[] = [
     calls,
     tails,
-    createUsageReportsLane(context, { book: calls.book, link: tails.link, heard: reportTimes.heard, restored: tails.replay, ran: createDeckActions(deck).conversationRan, measured }),
+    createAgentReportsLane(context, models, { book: calls.book, link: tails.link, heard: reportTimes.heard, restored: tails.replay, modelOf, measured }),
     reportTimes,
     createLimitsReaderLane(context, {
       feed: limits.feed,
@@ -115,15 +118,17 @@ export function createUsageChannel(
       hidden: limitsPageHidden,
       readEnded: limitsReadEnded,
     }),
-    createUsageMaintenanceLane(context),
+    createUsageMaintenanceLane(context, models),
   ];
   const unsubscribeAgents = agents.subscribe(contributionsChanged);
+  const unsubscribeBindings = bindings.subscribe(models.bound);
 
   return {
     dispose() {
       if (disposed) return;
       disposed = true;
       unsubscribeAgents();
+      unsubscribeBindings();
       for (const lane of lanes) lane.dispose();
       for (const unregister of normalizerDisposers) unregister();
       normalizerDisposers = [];

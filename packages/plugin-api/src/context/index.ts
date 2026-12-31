@@ -8,6 +8,7 @@ export type {
   AgentIconPath,
   AgentLiveSession,
   AgentLiveSessions,
+  AgentModel,
   AgentSessionFacts,
   AgentSessionStub,
   AgentTranscriptEntry,

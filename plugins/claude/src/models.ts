@@ -97,21 +97,24 @@ function modelRow({
   supportedEffortLevels: levels,
 }: Record<string, unknown>): ModelRow | null {
   if (typeof id !== "string" || typeof label !== "string") return null;
-  const version = versionIn(description, label);
   const efforts = supportsEffort === true && Array.isArray(levels) ? levels.filter((level) => typeof level === "string") : [];
   return {
     id,
     label,
-    ...(version && { version }),
+    ...described(description, label),
     ...(typeof resolvedModel === "string" && { resolvedId: resolvedModel }),
     efforts: efforts.map((level) => ({ id: level, label: level })),
   };
 }
 
-/** The version in a description such as "Opus 5.6 · For complex work": what
- * follows the model's name in the first part. */
-function versionIn(description: unknown, label: string): string | null {
-  if (typeof description !== "string") return null;
+/** What a row's description such as "Opus 5.6 · For complex work" says: the
+ * version, and the text to read beside the name. A first part that is only the
+ * model's name and version is left out of the text. */
+function described(description: unknown, label: string): Pick<ModelRow, "version" | "description"> {
+  if (typeof description !== "string") return {};
   const end = description.indexOf(" · ");
-  return end > 0 && description.startsWith(`${label} `) ? description.slice(label.length + 1, end) : null;
+  const head = end > 0 ? description.slice(0, end) : "";
+  if (head !== label && !head.startsWith(`${label} `)) return { description };
+  const version = head.slice(label.length + 1);
+  return { ...(version && { version }), description: description.slice(end + 3) };
 }

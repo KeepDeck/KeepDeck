@@ -6,47 +6,50 @@ use keepdeck_lifecycle_api::{AttemptId, ModelChoice, PaneId, SessionId};
 use keepdeck_pty_sessions::domain::{sessions::Secret, wire::SpawnSpec};
 use keepdeck_pty_sessions::infrastructure::client::Activation;
 use keepdeck_pty_sessions::infrastructure::ServiceLease;
+use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Arc;
 pub(crate) mod launch;
 pub(crate) use launch::run_if_waiting;
 
-pub(crate) type Deliver = Box<dyn Fn(Admitted<Report>) + Send + Sync>;
-pub(crate) type Status = Box<dyn Fn(u32, serde_json::Value) + Send + Sync>;
+/// Emits a report as the page event named.
+pub(crate) type Deliver = Box<dyn Fn(&'static str, Admitted<Report>) + Send + Sync>;
+/// A page event, the process that vouches for it and its payload.
+pub(crate) type Publish = Box<dyn Fn(&'static str, u32, serde_json::Value) + Send + Sync>;
 
-/// A native adapter can identify a process and project its status, but
+/// A native adapter can identify a process and project what it reports, but
 /// cannot choose which pane or terminal receives the report.
 struct Registration {
     gate: Arc<Activation>,
     deliver: Deliver,
     // A resumed conversation can start working before its TUI. Keep only
-    // the latest snapshot until a live terminal can vouch for it.
-    pending: std::sync::Mutex<Option<(u32, serde_json::Value)>>,
+    // the latest snapshot of each event until a live terminal can vouch for it.
+    pending: std::sync::Mutex<BTreeMap<&'static str, (u32, serde_json::Value)>>,
 }
 
 impl Registration {
     fn activate(&self, id: SessionId) {
         let mut pending = self.pending.lock().unwrap();
         self.gate.activate(id);
-        if let Some((pid, payload)) = pending.take() {
-            self.publish(pid, payload);
+        for (event, (pid, payload)) in std::mem::take(&mut *pending) {
+            self.publish(event, pid, payload);
         }
     }
 
-    fn observe(&self, pid: u32, payload: serde_json::Value) {
+    fn observe(&self, event: &'static str, pid: u32, payload: serde_json::Value) {
         let mut pending = self.pending.lock().unwrap();
         if self.gate.pending() {
-            *pending = Some((pid, payload));
+            pending.insert(event, (pid, payload));
         } else {
             drop(pending);
-            self.publish(pid, payload);
+            self.publish(event, pid, payload);
         }
     }
 
-    fn publish(&self, pid: u32, payload: serde_json::Value) {
+    fn publish(&self, event: &'static str, pid: u32, payload: serde_json::Value) {
         if let Some(id) = self.gate.live_session() {
-            (self.deliver)(Admitted {
+            (self.deliver)(event, Admitted {
                 terminal_id: Some(id),
                 report: Report {
                     pane_id: self.gate.pane.to_string(),
@@ -64,7 +67,7 @@ pub(crate) struct Request<'a> {
     pub address: &'a str,
     pub profile: &'a Path,
     pub activation: Arc<Activation>,
-    pub status: Status,
+    pub publish: Publish,
     pub table: std::sync::Weak<keepdeck_pty_sessions::infrastructure::table::Table>,
 }
 
@@ -207,7 +210,7 @@ pub(crate) async fn prepare(
             address: &lease.address()?,
             profile: profile.path(),
             activation: activation.clone(),
-            status: Box::new(move |pid, payload| reports.observe(pid, payload)),
+            publish: Box::new(move |event, pid, payload| reports.observe(event, pid, payload)),
             table,
         })?;
         let launch = launch::stage(&mut spec, profile.path(), activation)?;
@@ -253,24 +256,27 @@ pub(crate) fn report(
 }
 
 #[test]
-fn status_belongs_to_the_registered_lifetime_only() {
+fn reports_belong_to_the_registered_lifetime_only() {
     use serde_json::json;
     let gate = Arc::new(Activation::new(PaneId(5), |_| Some(PaneId(5))));
     let (send, received) = std::sync::mpsc::channel();
-    let status = Registration {
+    let reports = Registration {
         gate: gate.clone(),
-        deliver: Box::new(move |report| send.send(report).unwrap()),
+        deliver: Box::new(move |event, report| send.send((event, report)).unwrap()),
         pending: Default::default(),
     };
-    status.observe(42, json!("old"));
-    status.observe(42, json!("pending"));
+    reports.observe("status", 42, json!("old"));
+    reports.observe("report", 42, json!("model"));
+    reports.observe("status", 42, json!("pending"));
     assert!(received.try_recv().is_err());
-    status.activate(SessionId(7));
-    assert_eq!(received.try_recv().unwrap().report.payload, "pending");
-    status.observe(42, json!("live"));
+    reports.activate(SessionId(7));
+    let held = || received.try_recv().map(|(event, admitted)| (event, admitted.report.payload)).unwrap();
+    assert_eq!(held(), ("report", json!("model")));
+    assert_eq!(held(), ("status", json!("pending")));
+    reports.observe("status", 42, json!("live"));
     gate.revoke();
-    status.observe(42, json!("retired"));
-    let admitted = received.try_recv().unwrap();
+    reports.observe("status", 42, json!("retired"));
+    let (_, admitted) = received.try_recv().unwrap();
     assert_eq!(admitted.terminal_id, Some(SessionId(7)));
     assert_eq!(admitted.report.pane_id, PaneId(5).to_string());
     assert_eq!(admitted.report.reporter.as_deref(), Some("42"));

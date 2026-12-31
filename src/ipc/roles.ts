@@ -6,6 +6,7 @@ import type { Capability } from "./generated/roles/Capability";
 import type { ChangeForm } from "./generated/roles/ChangeForm";
 import type { CommandAsked } from "./generated/roles/CommandAsked";
 import type { CommandForm } from "./generated/roles/CommandForm";
+import type { ControlRefusal } from "./generated/roles/ControlRefusal";
 import type { DraftInstructions } from "./generated/roles/DraftInstructions";
 import type { Judged } from "./generated/roles/Judged";
 import type { OpenRole } from "./generated/roles/OpenRole";
@@ -67,6 +68,12 @@ export async function rolesInstructions(core: string, details: string, grants: r
  * refusal, or null when it may. */
 export async function rolesSpawn(asker: Asker, onto: string | null, held: readonly Seat[], role: string): Promise<SpawnRefusal | null> {
   return (await invoke<Judged<SpawnRefusal | null>>("roles_spawn", { asker, onto, held, role })).verdict;
+}
+
+/** Whether `asker` may control `team` and the agents on it: the catalog's
+ * refusal, or null when it may. */
+export async function rolesControl(asker: Asker, team: string): Promise<ControlRefusal | null> {
+  return (await invoke<Judged<ControlRefusal | null>>("roles_control", { asker, team })).verdict;
 }
 
 /** The doors that judge a team, each given the team's seats as they stand

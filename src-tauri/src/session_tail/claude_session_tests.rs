@@ -144,7 +144,7 @@ fn read_to_the_end(state: &TailState) -> bool {
 
 /// The report as the page is handed it, its file named from `dir` on.
 fn as_handed_over(report: Report, dir: &Path) -> Value {
-    let Routed::Usage(report) = route(report) else { panic!("a call went another way than the numbers") };
+    let Routed::Report(report) = route(report) else { panic!("a call went another way than the numbers") };
     from_there(report.payload, dir)
 }
 

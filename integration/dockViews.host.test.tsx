@@ -248,7 +248,7 @@ describe("Files and Git on the host", () => {
       };
       const report = async (usedPct: number) => {
         await act(async () => {
-          expect(await d.report(paneId, { type: "usage.report", payload: { usedPct } })).toBe(204);
+          expect(await d.report(paneId, { type: "agent.report", payload: { usedPct } })).toBe(204);
         });
         expect(d.runtime.paneUsage.getSnapshot().panes.get(paneId)?.context?.usedPct).toBe(usedPct);
       };

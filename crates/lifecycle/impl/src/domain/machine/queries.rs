@@ -57,8 +57,8 @@ fn empty(refusal: Option<Refusal>) -> Preview {
 }
 
 /// The folders a teardown of `teams` may delete: each team's own folder,
-/// never the workspace's root, and none another team that stays still works
-/// in — and the creations still out, whose checkout is the close's only once
+/// never the workspace's root, and none with another team that stays anywhere
+/// in it, since a removal takes all that is under it — and the creations still out, whose checkout is the close's only once
 /// git says their ticket made it.
 fn deletable(state: &State, workspace: &WorkspaceId, teams: &[TeamId]) -> (Vec<Folder>, Vec<OpId>) {
     let Some(ws) = state.world.workspaces.get(workspace) else { return (Vec::new(), Vec::new()) };
@@ -78,14 +78,12 @@ fn deletable(state: &State, workspace: &WorkspaceId, teams: &[TeamId]) -> (Vec<F
             // made itself, it took back itself; the folder is not offered.
             TeamAt::Failed { .. } | TeamAt::Unplaced => continue,
         };
-        if path == ws.cwd || folders.iter().any(|folder: &Folder| folder.path == path) {
+        if path.contains(&ws.cwd) || folders.iter().any(|folder: &Folder| folder.path == path) {
             continue;
         }
-        let shared = state.world.teams.iter().any(|(other, row)| {
-            !leaving.contains(other) && matches!(&row.at, TeamAt::Attached { cwd, .. } if *cwd == path)
-        });
+        let shared = state.world.teams.iter().any(|(other, row)| !leaving.contains(other) && row.at.folder().is_some_and(|held| path.contains(held)));
         if !shared {
-            folders.push(Folder { repo: ws.cwd.clone(), path, branch });
+            folders.push(Folder { repo: ws.cwd.clone(), path, branch, stays: false });
         }
     }
     (folders, creations)
@@ -118,12 +116,12 @@ impl Offer {
     }
 
     /// The consent a confirmed Close is held to: what the person agreed to
-    /// that is still on offer. A folder another team works in since is not
+    /// that is still on offer and git can remove. A folder another team works in since is not
     /// the close's to delete — nor are that team's sessions in it its to
     /// stop. An agreed creation's checkout joins the folders only once git
     /// says its ticket made it (`create::hand_over`).
     pub fn agreed(&self, consent: Consent) -> Consent {
-        let folders = consent.folders.into_iter().filter(|agreed| self.folders.iter().any(|offered| offered.path == agreed.path)).collect();
+        let folders = consent.folders.into_iter().filter(|agreed| !agreed.stays && self.folders.iter().any(|offered| offered.path == agreed.path)).collect();
         let tickets = consent.tickets.into_iter().filter(|op| self.creations.contains(op)).collect();
         Consent { stops: consent.stops, folders, tickets }
     }
@@ -304,7 +302,7 @@ pub fn claims(state: &State, dir: &Dir) -> Vec<Claim> {
         }
     }
     for (&op, row) in &state.ops {
-        if create::holds_folder(row, dir) {
+        if create::holds_folder(row, |held| held == dir) {
             claims.push(Claim::Creation { op });
         } else if row.scope().folders.contains(dir) || matches!(&row.kind, Kind::Teardown(t) if t.removals.iter().any(|removal| &removal.path == dir)) {
             claims.push(Claim::Removal { op });

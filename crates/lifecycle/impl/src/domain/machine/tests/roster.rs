@@ -152,6 +152,7 @@ fn roster_allows_a_host_issued_reassignment_in_both_save_orders() {
             ask,
             intent: assign(None),
             candidates: vec![next.into()],
+            numbers: Vec::new(),
             resolved: None,
         });
         sim.drive_leaving(&assigning);
@@ -199,6 +200,7 @@ fn roster_forgets_a_seat_added_and_removed_after_quarantine_but_not_the_seats_ne
         ask,
         intent: assign(None),
         candidates: vec![ASSIGNMENT.into()],
+        numbers: Vec::new(),
         resolved: None,
     });
     sim.drive_leaving(&assigning);
@@ -206,5 +208,9 @@ fn roster_forgets_a_seat_added_and_removed_after_quarantine_but_not_the_seats_ne
     assert_ne!(sim.state.roster(), Some(&known), "the new seat is granted");
     save(&mut sim, 2, &[]);
     assert_eq!(sim.state.roster(), Some(&known));
-    assert_eq!(sim.state.next.pane.upcoming(), 8, "a new pane does not take the number of a seat never shown");
+    assert_eq!(
+        seated_with(&mut sim, vec![7, 4]),
+        Ok(PaneId(4)),
+        "a new pane does not take the number of a seat never shown"
+    );
 }

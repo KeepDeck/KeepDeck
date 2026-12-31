@@ -570,15 +570,32 @@ describe("createVoiceController", () => {
     expect(controller.snapshot().history).toEqual([]);
   });
 
-  it("surfaces a failed command as an error entry", async () => {
+  it("closes the selected agent by its id when nobody is named, and nothing when none is selected", async () => {
     const { host, controller } = setup(speechTranscript({ text: "close" }));
-    host.commandResults.set("agent.close", {
+    await controller.start("command");
+    await controller.stop();
+    const closes = () => host.executedCommands.filter((command) => command.id === "agent.close");
+    expect(closes()).toEqual([{ id: "agent.close", args: { workspace: "ws-1", agent: "p1" } }]);
+
+    host.commandResults.set("pane.target", {
       ok: false,
       error: { code: "failed", message: "no agent selected" },
     });
     await controller.start("command");
     await controller.stop();
-    expect(texts(controller)).toContainEqual(["error", "no agent selected"]);
+    expect(texts(controller)[0]).toEqual(["error", "no agent selected"]);
+    expect(closes()).toHaveLength(1);
+  });
+
+  it("surfaces a failed command as an error entry", async () => {
+    const { host, controller } = setup(speechTranscript({ text: "close" }));
+    host.commandResults.set("agent.close", {
+      ok: false,
+      error: { code: "failed", message: "It is already being closed." },
+    });
+    await controller.start("command");
+    await controller.stop();
+    expect(texts(controller)).toContainEqual(["error", "It is already being closed."]);
   });
 
   it("cancel drops the capture without a transcript", async () => {

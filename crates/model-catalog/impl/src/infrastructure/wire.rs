@@ -111,6 +111,9 @@ pub struct RowForm {
     pub version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub resolved_id: Option<String>,
     pub efforts: Vec<EffortForm>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -191,17 +194,17 @@ impl From<Catalog> for CatalogForm {
 }
 
 impl From<RowForm> for Row {
-    fn from(RowForm { id, label, version, resolved_id, efforts, default_effort }: RowForm) -> Row {
+    fn from(RowForm { id, label, version, description, resolved_id, efforts, default_effort }: RowForm) -> Row {
         let effort = |EffortForm { id, label, description }| Effort { id, label, description };
         let efforts = efforts.into_iter().map(effort).collect();
-        Row { id, label, version, resolved_id, efforts, default_effort }
+        Row { id, label, version, description, resolved_id, efforts, default_effort }
     }
 }
 
 impl From<Row> for RowForm {
-    fn from(Row { id, label, version, resolved_id, efforts, default_effort }: Row) -> RowForm {
+    fn from(Row { id, label, version, description, resolved_id, efforts, default_effort }: Row) -> RowForm {
         let form = |Effort { id, label, description }| EffortForm { id, label, description };
         let efforts = efforts.into_iter().map(form).collect();
-        RowForm { id, label, version, resolved_id, efforts, default_effort }
+        RowForm { id, label, version, description, resolved_id, efforts, default_effort }
     }
 }

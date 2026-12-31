@@ -114,7 +114,7 @@ async function run(
 const posted = (nth = 0) => deck.envelopes[nth];
 
 describe("kd-usage-statusline.sh", () => {
-  it("publishes the stdin verbatim as a usage.report envelope", async () => {
+  it("publishes the stdin verbatim as an agent.report envelope", async () => {
     const stdout = await run(JSON.stringify(STATUSLINE), {
       ...armed(),
       pane: "pane-7",
@@ -126,7 +126,7 @@ describe("kd-usage-statusline.sh", () => {
     expect(deck.paths).toEqual(["/envelope"]);
     const envelope = posted();
     expect(envelope.v).toBe(3);
-    expect(envelope.type).toBe("usage.report");
+    expect(envelope.type).toBe("agent.report");
     expect(envelope.paneId).toBe("pane-7");
     expect(envelope.token).toBe("tok-1");
     expect(envelope.payload.agent).toBe("claude");

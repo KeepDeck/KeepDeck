@@ -1,6 +1,6 @@
 # Plugins v2
 
-Plugins v2 uses [API revision 108](../../packages/plugin-api/src/manifest/version.ts) and accepts a minimum revision of 100. The [external bridge protocol](../../src/plugins/external/rpc/protocol.ts) stays at revision 100 for both logic and views. Its historical `apiVersion` field identifies the wire format. The host can show an incompatible installation in Settings while keeping its code inactive. Existing plugin settings and session data keep their storage identities.
+Plugins v2 uses [API revision 107](../../packages/plugin-api/src/manifest/version.ts) and accepts a minimum revision of 100. The [external bridge protocol](../../src/plugins/external/rpc/protocol.ts) stays at revision 100 for both logic and views. Its historical `apiVersion` field identifies the wire format. The host can show an incompatible installation in Settings while keeping its code inactive. Existing plugin settings and session data keep their storage identities.
 
 ## The decision
 
@@ -68,7 +68,7 @@ interface ViewContribution {
 
 The host calls `create` outside React render on the first visible assignment. A view can start behind a modal with `interactive: false`. The component identity is stable for the instance. Deliver the latest selection and root before the first read on resume. During display send updates only for changes to the view facts. Keep unrelated agent status updates out of the rendering path. Hidden views receive no stream of workspace snapshots. A background operation that needs updates uses the plugin's own authorized event subscriptions.
 
-From revision 108, `openTeamId` identifies the team open on the stage, even when it has no agents or selected pane. It is `null` at the team cards. Older hosts omit the field. The host still determines service access through its existing grants.
+From revision 107, `openTeamId` identifies the team open on the stage, even when it has no agents or selected pane. It is `null` at the team cards. Older hosts omit the field. The host still determines service access through its existing grants.
 
 The plugin can connect its component to its instance through a local store. Keep that store free of DOM nodes. Keep subscriptions to shared resources in the plugin. Rendering a hidden instance must never rebuild the tree or group Git rows in response to host activity. React's Activity boundary is optional. Its effect cleanup and reattachment can reset a tree or release a terminal view. It also permits renders with new props.
 
@@ -160,7 +160,7 @@ For a rebase, `operation.onto` is the new base and `operation.head` is the commi
 
 Within one scope, compare `repository.graphVersion` to detect changes to HEAD, visible refs, the recorded creation point or the shallow history boundary. Editing and staging files leave this token stable. Discard it when changing scopes.
 
-Revision 106 adds optional `repository.creation` for the managed branch in the worktree that recorded it. Its `oid` pins the commit used at creation. Its `branch` is the full local name of the base branch when available, otherwise null. That branch may have moved. The private records stay out of `repository.refs` and the graph's starting points.
+Revision 107 adds optional `repository.creation` for the managed branch in the worktree that recorded it. Its `oid` pins the commit used at creation. Its `branch` is the full local name of the base branch when available, otherwise null. That branch may have moved. The private records stay out of `repository.refs` and the graph's starting points.
 
 `GitReference.tagDate` gives the tagger time of an annotated tag or the committer time of a lightweight tag’s target commit in Unix seconds. It is absent for branches, unavailable dates and older hosts. Sorting tags needs only the snapshot.
 

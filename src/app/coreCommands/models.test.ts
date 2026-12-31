@@ -11,7 +11,7 @@ describe("agent.models", () => {
       kind: "ready",
       catalog: {
         models: [
-          { id: "one", label: "One", version: "1.5", resolvedId: "one-5", efforts: [{ id: "low", label: "Low" }, { id: "team", label: "Team", description: "Shares the work out" }], defaultEffort: "low" },
+          { id: "one", label: "One", version: "1.5", description: "For long work", resolvedId: "one-5", efforts: [{ id: "low", label: "Low" }, { id: "team", label: "Team", description: "Shares the work out" }], defaultEffort: "low" },
           { id: "plain", label: "Plain", efforts: [] },
         ],
         defaultId: "one",
@@ -25,7 +25,7 @@ describe("agent.models", () => {
         agentType: "claude",
         state: "ready",
         models: [
-          { model: "id:one", label: "One", version: "1.5", resolvedId: "one-5", efforts: [{ effort: "low" }, { effort: "team", description: "Shares the work out" }], defaultEffort: "low" },
+          { model: "id:one", label: "One", version: "1.5", description: "For long work", resolvedId: "one-5", efforts: [{ effort: "low" }, { effort: "team", description: "Shares the work out" }], defaultEffort: "low" },
           { model: "id:plain", label: "Plain", efforts: [] },
         ],
         default: "id:one",

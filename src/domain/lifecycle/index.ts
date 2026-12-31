@@ -96,6 +96,8 @@ export interface Folder {
   repo: string;
   path: string;
   branch: string | null;
+  /** Git says it is no linked worktree: it is not offered, and stays. */
+  stays?: boolean;
 }
 
 /** What a close was consented to: exactly the folders the dialog showed,

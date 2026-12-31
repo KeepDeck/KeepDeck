@@ -12,7 +12,10 @@ use ts_rs::TS;
 #[ts(export, export_to = "lifecycle/", type = "number")]
 pub struct SessionId(pub u64);
 
-/// A pane, `pane-N` on the deck. N is never issued twice in one launch.
+/// A pane, `pane-N` on the deck. The host draws N at random, twelve digits
+/// long, so an id somebody still holds names no later pane, in this launch or
+/// another. It says nothing of the order panes came in: the deck does. Panes
+/// made by earlier builds were counted from 1, and keep their numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, TS)]
 #[ts(export, export_to = "lifecycle/", type = "string")]
 pub struct PaneId(pub u64);

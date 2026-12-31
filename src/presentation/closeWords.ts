@@ -23,7 +23,7 @@ export type CloseWordsTarget =
       pane: { provisioning: boolean; stopped: boolean; canSuspend: boolean; rising: boolean };
       /** The team this pane is the last member of, with the folders its
        * disband would offer; null otherwise. */
-      last: { name: string; folders: readonly unknown[] } | null;
+      last: { name: string; folders: readonly { stays?: boolean }[] } | null;
     }
   | { kind: "team"; count: number }
   | { kind: "workspace"; count: number };
@@ -107,7 +107,7 @@ export function closeMessageFor(
   // checkbox's business, not this sentence's.
   if (facts.stopped) return verbs + "It is stopped; closing removes the pane." + note;
   const alternative = facts.canSuspend
-    ? closing.last && closing.last.folders.length > 0
+    ? closing.last?.folders.some((folder) => !folder.stays)
       ? "\nSuspending stops the agent instead, keeping the pane, its worktree and its session."
       : "\nSuspending stops the agent instead, keeping the pane and its session."
     : "";

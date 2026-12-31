@@ -143,7 +143,8 @@ export async function startReporting(context, bridge, directory = context.locati
   // Bound before anything starts: a resumed session says nothing until it
   // works, and a ring already waiting on disk would otherwise find the pane
   // with no conversation to deliver into. KeepDeck resumes a pane's ROOT, so
-  // no lookup is needed — and none is made while opencode is still loading.
+  // binding needs no lookup: opencode is still loading, and nothing here waits
+  // on it.
   const resumed = resumedSession();
   if (resumed) pane.bindFromChain(resumed);
   return startComponents([startReporterV2, startCourierV2, announceReady], {

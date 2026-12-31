@@ -69,6 +69,7 @@ describe("deckReducer journal", () => {
     const told = deckReducer(bound, word);
     expect(told.journal.records["ws-1"][0].ran).toEqual({ choice: word.choice, at: AT });
     expect(deckReducer(told, { ...word, at: "later" })).toBe(told);
+    expect(deckReducer(told, { ...word, choice: { id: "beta" }, at: "2026-07-19T11:59:59.000Z" })).toBe(told);
     for (const late of [{ ...word, sessionId: "s-0" }, { ...word, paneId: "pane-2" }, { ...word, paneId: "gone" }]) {
       expect(deckReducer(bound, late)).toBe(bound);
     }

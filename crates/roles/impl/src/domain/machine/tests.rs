@@ -89,7 +89,7 @@ fn granting(label: &str, capabilities: &[Capability]) -> Change {
     Change::Create { texts: texts(label), shape: Shape { grants: grants(capabilities), ..Shape::DEFAULT } }
 }
 
-const ALL: [Capability; 5] = [Capability::AssignWork, Capability::ManageRoster, Capability::CreateRoles, Capability::SpawnAgents, Capability::ManageBoard];
+const ALL: [Capability; 5] = [Capability::AssignWork, Capability::ManageRoster, Capability::CreateRoles, Capability::ManageAgents, Capability::ManageBoard];
 
 /// An agent whose role does not grant making roles, refused for it.
 const MAY_NOT_CREATE: Refusal = Refusal::Power(PowerRefusal::MayNot { power: Capability::CreateRoles });
@@ -536,8 +536,8 @@ fn an_agent_grants_no_more_than_its_own_role_does() {
     let maker = Shape { grants: grants(&[Capability::CreateRoles, Capability::ManageBoard]), ..Shape::DEFAULT };
     let state = known(&[own("maker", maker)]);
     // Refused with what is beyond its own role, and only that.
-    refused_by(&state, agent("maker-1"), granting("Docs", &[Capability::ManageBoard, Capability::SpawnAgents]), beyond_own(&[Capability::SpawnAgents]));
-    refused_by(&state, agent("maker-1"), granting("Docs", &ALL), beyond_own(&[Capability::AssignWork, Capability::ManageRoster, Capability::SpawnAgents]));
+    refused_by(&state, agent("maker-1"), granting("Docs", &[Capability::ManageBoard, Capability::ManageAgents]), beyond_own(&[Capability::ManageAgents]));
+    refused_by(&state, agent("maker-1"), granting("Docs", &ALL), beyond_own(&[Capability::AssignWork, Capability::ManageRoster, Capability::ManageAgents]));
     // What passes is written with the grants asked, not fewer.
     let put = |capabilities: &[Capability]| Write::Put { id: "docs".into(), mode: PutMode::Create, content: content_of(&texts("Docs"), Some(&Shape { grants: grants(capabilities), ..Shape::DEFAULT })) };
     let (within, _) = step(&state, ask_by(agent("maker-1"), R1, granting("Docs", &[Capability::ManageBoard])));
@@ -578,7 +578,7 @@ fn an_agent_s_create_is_refused_for_the_first_thing_it_fails() {
     let by = |address: &str| Caller::Agent { seat: Seat::at(address), held: vec![Seat::at("docs-1"), Seat::at("maker-1")] };
     let stray = Place::Implements { pseudonym: "stray".into() };
     let blank = |label: &str, place: &Place, capabilities: &[Capability]| Change::Create { texts: RoleTexts { summary: " ".into(), ..texts(label) }, shape: Shape { place: place.clone(), grants: grants(capabilities) } };
-    let beyond = [Capability::SpawnAgents];
+    let beyond = [Capability::ManageAgents];
     let own_place = Shape::DEFAULT.place;
     refused_by(&state, by("impl-1"), blank("Доки", &stray, &beyond), MAY_NOT_CREATE);
     refused_by(&state, by("maker-1"), blank("Доки", &stray, &beyond), Refusal::BadLabel);

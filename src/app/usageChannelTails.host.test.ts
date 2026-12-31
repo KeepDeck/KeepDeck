@@ -42,7 +42,7 @@ describe("following a pane's file, on the host", () => {
   };
   /** The agent's report, through the bridge, of a store its conversation
    * `sessionId` names: the page links no store named by none. */
-  const naming = (sessionId: string, store: string) => ({ type: "usage.report", payload: { sessionId, usedPct: 1, links: [store] } });
+  const naming = (sessionId: string, store: string) => ({ type: "agent.report", payload: { sessionId, usedPct: 1, links: [store] } });
   /** An agent that has said nothing yet, its process running. */
   const silent = async (d: Deck) => {
     await d.workspaceUp();
@@ -117,7 +117,7 @@ describe("following a pane's file, on the host", () => {
       await until("its record is believed", () => d.runtime.paneUsage.getSnapshot().panes.get(paneId)?.context?.usedPct === 44);
       const [bound] = terminalsOf("deck://session/bound", paneId);
       expect(bound).toEqual(expect.any(Number));
-      expect(terminalsOf("deck://usage/report", paneId, readLive)).toEqual([bound]);
+      expect(terminalsOf("deck://agent/report", paneId, readLive)).toEqual([bound]);
       // The new process says nothing at start: no binding names its file —
       // as a CLI whose start hook was missed. It writes the same file.
       d.stub.unbound = true;
@@ -135,7 +135,7 @@ describe("following a pane's file, on the host", () => {
       await d.type(paneId, 'record {"type":"usage","usedPct":66}');
       await until("its record is believed", () => d.runtime.paneUsage.getSnapshot().panes.get(paneId)?.context?.usedPct === 66);
       // Nobody vouched for this launch, so its records name no terminal.
-      expect(terminalsOf("deck://usage/report", paneId, readLive)).toEqual([bound, undefined]);
+      expect(terminalsOf("deck://agent/report", paneId, readLive)).toEqual([bound, undefined]);
     });
   });
 

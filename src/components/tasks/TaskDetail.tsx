@@ -252,7 +252,12 @@ export function TaskDetail({
   const roomyNow = useRef(roomy);
   roomyNow.current = roomy;
   useEffect(() => {
-    if (refusalLine.current) return refusalLine.current.scrollIntoView({ block: "nearest" });
+    // Returns nothing: an effect's return is its cleanup, and a browser may give
+    // `scrollIntoView` a Promise to return.
+    if (refusalLine.current) {
+      refusalLine.current.scrollIntoView({ block: "nearest" });
+      return;
+    }
     const row = refusedField === null ? null : refusalRowKey(refusedField, roomyNow.current);
     if (row !== null) show(row);
   }, [refusedField, refusal?.words, show]);

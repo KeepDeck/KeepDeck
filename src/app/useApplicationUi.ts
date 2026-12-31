@@ -2,9 +2,9 @@ import type { ReviewDestination } from "./reviewNotices";
 /**
  * The app's UI as the application controller reaches it: the close flow
  * with what the app carries a close out with, and the one binding that fills
- * the controller's UI port. A command an agent sends (`agent.close`,
- * `team.disband`, `team.create`'s agent types) lands in the person's UI
- * through here, and nowhere else.
+ * the controller's UI port. What a command needs of the person's UI — the
+ * dialog of a close they asked for by voice, `team.create`'s agent types —
+ * reaches it through here, and nowhere else.
  */
 import { useEffect, useRef } from "react";
 import type { AgentInfo } from "../domain/agents";

@@ -16,7 +16,7 @@
  * [`configureRoleCatalog`] as `TeamRole`s, so a power Rust adds that this
  * does not name fails the build where the manager installs it.
  */
-export type RolePower = "assignWork" | "manageRoster" | "createRoles" | "spawnAgents" | "manageBoard";
+export type RolePower = "assignWork" | "manageRoster" | "createRoles" | "manageAgents" | "manageBoard";
 
 /**
  * Where a role stands in its team's hierarchy — the ONE property the rules

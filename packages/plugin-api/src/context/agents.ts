@@ -35,6 +35,9 @@ export interface AgentContribution {
    * failed) — see `context/status.ts`. Absent = the agent reports no
    * status and its pane shows none. */
   status?: AgentStatus;
+  /** API 106. How to read what this agent's conversations run on. For
+   * built-in plugins only. Absent = the agent does not say. */
+  model?: AgentModel;
   /** How to read this agent's session bindings, where its words differ from
    * the shared ones. Absent = the shared reading. */
   binding?: AgentBinding;
@@ -171,6 +174,18 @@ export interface ModelChoice {
   effort?: string;
 }
 
+/** API 106. What an agent says one of its conversations runs on now. */
+export interface AgentModel {
+  /** Read one report of the agent, as its reporter sent it. Null when it
+   * names no model or no conversation. `sessionId` is the CLI's own id of the
+   * conversation. The pair is whole: an effort the report does not give is
+   * left out, never taken from an earlier one. The host asks about each live
+   * report of a main conversation, whatever `usage` makes of it. It keeps the
+   * answer with the conversation and hands it to the next resume or fork as
+   * `lastModel`. */
+  normalize(report: unknown): { sessionId: string; choice: ModelChoice } | null;
+}
+
 /** API 105. One level a model can run at. */
 export interface ModelEffort {
   id: string;
@@ -185,6 +200,8 @@ export interface ModelRow {
   label: string;
   /** Shown beside the label. */
   version?: string;
+  /** API 106. What the model is for, in the CLI's own words. */
+  description?: string;
   /** What an alias stands for now, when the CLI says it. */
   resolvedId?: string;
   /** Empty: this model has no levels. */
@@ -219,7 +236,7 @@ export function readModelCatalog(value: unknown): ModelCatalog | null {
 }
 
 function readModelRow(row: Record<string, unknown>): ModelRow | null {
-  const { id, label, version, resolvedId, defaultEffort } = row;
+  const { id, label, version, description, resolvedId, defaultEffort } = row;
   const efforts = readRows(row.efforts, EFFORTS_MAX, readModelEffort);
   if (!isModelName(id) || !isModelName(label) || !efforts) return null;
   if (!isModelText(version) || !isModelText(resolvedId) || !isModelText(defaultEffort, efforts)) return null;
@@ -227,14 +244,15 @@ function readModelRow(row: Record<string, unknown>): ModelRow | null {
     id,
     label,
     ...(version !== undefined && { version }),
+    ...(isModelName(description) && { description }),
     ...(resolvedId !== undefined && { resolvedId }),
     efforts,
     ...(defaultEffort !== undefined && { defaultEffort }),
   };
 }
 
-/** A description that cannot be shown is left out: the level is as good
- * without it. */
+/** A description that cannot be shown is left out, a model's too: the row is
+ * as good without it. */
 function readModelEffort({ id, label, description }: Record<string, unknown>): ModelEffort | null {
   if (!isModelName(id) || !isModelName(label)) return null;
   return { id, label, ...(isModelName(description) && { description }) };
@@ -609,7 +627,7 @@ export interface ResumePlanInput extends SpawnPlanInput {
   /** The recorded session to resume. */
   sessionId: string;
   /** API 105. The model and the effort this conversation last ran on, as
-   * its normalizer said in `runsOn`. For a CLI that forgets part of it. Nobody
+   * its `model.normalize` said. For a CLI that forgets part of it. Nobody
    * asked for it now: the plan reports no `modelDelivery`. */
   lastModel?: ModelChoice;
 }
@@ -760,7 +778,7 @@ export interface ForkPlanInput extends SpawnPlanInput {
   /** The source session being forked. */
   sessionId: string;
   /** API 105. The model and the effort the source last ran on, as its
-   * normalizer said in `runsOn`. As for a resume, nobody asked for it now. */
+   * `model.normalize` said. As for a resume, nobody asked for it now. */
   lastModel?: ModelChoice;
   /** The directory the session was recorded in. It may no longer exist —
    * recipes operate on the agent's store, never on the original dir. */

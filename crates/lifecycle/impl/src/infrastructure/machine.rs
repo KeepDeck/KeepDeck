@@ -96,6 +96,9 @@ mod tests {
         fn find_worktree(&self, _ticket: &Ticket) -> Result<bool, String> {
             Ok(true)
         }
+        fn removable(&self, _repo: &Dir, paths: &[Dir]) -> Vec<bool> {
+            vec![true; paths.len()]
+        }
         fn read_branches(&self, _repo: &Dir, _path: &Dir) -> Result<Vec<(String, String)>, String> {
             Ok(Vec::new())
         }

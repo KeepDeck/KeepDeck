@@ -288,7 +288,7 @@ impl Fingerprint {
                     Capability::AssignWork => "assign-work",
                     Capability::ManageRoster => "manage-roster",
                     Capability::CreateRoles => "create-roles",
-                    Capability::SpawnAgents => "spawn-agents",
+                    Capability::ManageAgents => "manage-agents",
                     Capability::ManageBoard => "manage-board",
                 });
             }
@@ -493,12 +493,12 @@ mod tests {
     fn standing_and_grants_are_independent() {
         let catalog = merge(&entries(&[
             ("pair", r#"{"label":"Pair","summary":"pairs","charter":["You PAIR."],"standing":"peer","grants":["assignWork","manageRoster","createRoles"]}"#),
-            ("hand", r#"{"label":"Hand","summary":"hires","charter":["You HIRE."],"standing":"reports","grants":["spawnAgents"]}"#),
+            ("hand", r#"{"label":"Hand","summary":"hires","charter":["You HIRE."],"standing":"reports","grants":["manageAgents"]}"#),
         ]));
         let pair = role(&catalog, "pair");
         assert_eq!((pair.standing, &pair.grants), (Standing::Peer, &grants(&[Capability::AssignWork, Capability::ManageRoster, Capability::CreateRoles])));
         let hand = role(&catalog, "hand");
-        assert_eq!((hand.standing, &hand.grants), (Standing::Reports, &grants(&[Capability::SpawnAgents])));
+        assert_eq!((hand.standing, &hand.grants), (Standing::Reports, &grants(&[Capability::ManageAgents])));
     }
 
     #[test]
@@ -570,7 +570,7 @@ mod tests {
     #[test]
     fn each_power_is_its_own_word_in_the_fingerprint() {
         let base = merge(&entries(&[("docs", DOCS)])).roles;
-        let all = [Capability::AssignWork, Capability::ManageRoster, Capability::CreateRoles, Capability::SpawnAgents, Capability::ManageBoard];
+        let all = [Capability::AssignWork, Capability::ManageRoster, Capability::CreateRoles, Capability::ManageAgents, Capability::ManageBoard];
         let mut seen: Vec<Fingerprint> = all
             .iter()
             .map(|capability| {

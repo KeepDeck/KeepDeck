@@ -1,4 +1,5 @@
 import { CommandRefusal } from "../../presentation/commandFailure";
+import { modelReported } from "../../presentation/modelCommandView";
 import type { CommandRegistry } from "../../domain/commands";
 import {
   createFailed,
@@ -61,7 +62,7 @@ function teamStatus(team: Team): "creating" | "failed" | "ready" {
  */
 export function registerWorkspaceCommands(
   registry: CommandRegistry,
-  deps: Pick<CoreCommandDeps, "deck" | "agents" | "activityOf" | "reachOf" | "updateWorkspace">,
+  deps: Pick<CoreCommandDeps, "deck" | "agents" | "activityOf" | "reachOf" | "reportedModelOf" | "updateWorkspace">,
 ): (() => void)[] {
   return [
     registry.register({
@@ -70,7 +71,7 @@ export function registerWorkspaceCommands(
       // to correct a stuck teammate had this answer in front of it and was
       // never told the field was there.
       title:
-        "List workspaces, their teams and agents. Each agent's `activity` is what it is doing now: `working` (a turn is running, `since` when), `waiting` (on its user — a permission or a question), `done` (its last turn ended; `interrupted` if cut short), `failed` (its last turn died on an API error), `started` or `ready` (up, no turn yet), `starting`, `restarting`, or why its agent is not running (`suspended`, `exited`, `workspace-archived`, …) — mail to it is then refused. A null activity means the deck has no current report. `team.role` is its address on its team. `archived`: the workspace is put away — nothing in it runs, and only the user can restore it",
+        "List workspaces, their teams and agents. Each agent's `activity` is what it is doing now: `working` (a turn is running, `since` when), `waiting` (on its user — a permission or a question), `done` (its last turn ended; `interrupted` if cut short), `failed` (its last turn died on an API error), `started` or `ready` (up, no turn yet), `starting`, `restarting`, or why its agent is not running (`suspended`, `exited`, `workspace-archived`, …) — mail to it is then refused. A null activity means the deck has no current report. Each agent's `lastReported` is the model and effort its main conversation last reported in this run, and `observedAt` when KeepDeck received that; they may have changed since. A null `lastReported` means no report, a null `effort` that it is unknown. A model may be reported by its full name where `agent.models` lists a short id with that name as `resolvedId`. `team.role` is its address on its team. `archived`: the workspace is put away — nothing in it runs, and only the user can restore it",
       args: [],
       run: () => {
         const deck = deps.deck();
@@ -104,6 +105,9 @@ export function registerWorkspaceCommands(
             title: paneDisplayTitle(p, i, agents),
             agentType: p.agentType,
             activity: rosterActivity(deps.reachOf(p.id), deps.activityOf(p.id)),
+            lastReported: modelReported(
+              deps.reachOf(p.id)?.kind === "running" && p.session ? deps.reportedModelOf(p.id, p.session.id) : undefined,
+            ),
             // Who this agent is on its team. The roster is where an agent
             // learns the roles it may write to, so the field is here rather
             // than behind a command of its own.
