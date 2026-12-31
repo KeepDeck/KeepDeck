@@ -36,6 +36,24 @@
   border-radius: var(--kd-radius-control);
   font-size: var(--kd-font-small);
 }
+.kdg-unsettled {
+  position: absolute;
+  inset: auto 12px 12px;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: fit-content;
+  margin-inline: auto;
+  padding: 8px 12px;
+  color: var(--kd-text);
+  background: var(--kd-tile);
+  border: 1px solid var(--kd-seam-strong);
+  border-radius: var(--kd-radius-control);
+  font-size: var(--kd-font-small);
+}
 @media (prefers-reduced-motion: no-preference) {
   .kdg-switch { transition: opacity 100ms ease-out, visibility 0s linear 100ms; }
   .kdg-switch[aria-hidden="false"] { transition: opacity 120ms ease-out; }

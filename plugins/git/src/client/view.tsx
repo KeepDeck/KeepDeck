@@ -911,6 +911,12 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
           } : undefined)} onClose={() => setMenu(undefined)} />}
     </section>
     <CheckoutOverlay waiting={waiting && hold !== "recheck"} />
+    {/* The panel is inert while its last graph waits for a new snapshot. */}
+    {state.unsettled && <div className="kdg-unsettled" role="status">
+      <span>The repository keeps changing. Git will update once it settles.</span>
+      <Button size="sm" disabled={!enabled} onClick={session.refresh}>Retry now</Button>
+      <Button size="sm" variant="ghost" disabled={!enabled} onClick={session.stopWaiting}>Stop waiting</Button>
+    </div>}
     </div>
   );
 }
