@@ -1,7 +1,8 @@
 //! The deck writer and the boot handshake share one lock. Keep assignment
 //! authority outside the deck's backup lane, under the same home lock.
-use crate::domain::machine::{start::StartFacts, Load, MembershipWrite, Roster, SavedSeat};
+use crate::domain::machine::{start::StartFacts, starts_empty, Limit, Load, MembershipWrite, Roster, SavedSeat, StoredLimit};
 use crate::domain::world::DeckFacts;
+use serde::{de::DeserializeOwned, Serialize};
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -19,11 +20,11 @@ enum Store {
         directory: PathBuf,
         current: Roster,
         pending: Pending,
-        loaded: bool,
     },
     Unreadable {
         limit: PathBuf,
-        loaded: bool,
+        /// How the launch began, until its first save tells.
+        empty: bool,
         boot: Option<Box<(DeckFacts, StartFacts)>>,
     },
 }
@@ -35,7 +36,7 @@ enum Pending {
     Rollback,
 }
 
-fn read_file(path: &Path) -> io::Result<Option<Roster>> {
+fn read_file<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
     match fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes)
             .map(Some)
@@ -43,6 +44,10 @@ fn read_file(path: &Path) -> io::Result<Option<Roster>> {
         Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
         Err(err) => Err(err),
     }
+}
+
+fn read_limit(path: &Path) -> io::Result<Option<Limit>> {
+    Ok(read_file::<StoredLimit>(path)?.map(Limit::from))
 }
 
 fn read(directory: &Path) -> io::Result<Option<Roster>> {
@@ -62,8 +67,8 @@ fn sync(directory: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn write_file(path: &Path, roster: &Roster) -> io::Result<()> {
-    let bytes = serde_json::to_vec(roster).map_err(io::Error::other)?;
+fn write_file(path: &Path, content: &impl Serialize) -> io::Result<()> {
+    let bytes = serde_json::to_vec(content).map_err(io::Error::other)?;
     keepdeck_fs::write_atomic_mode(path, &bytes, Some(0o600))?;
     sync(path.parent().expect("roster file has a parent"))
 }
@@ -102,15 +107,15 @@ impl Memberships {
         let directory = home.join("assignment-roster");
         let limit = home.join(LIMIT);
         let complete = document && load == Load::Loaded && facts.is_some();
-        let (previous, retained) = match read(&directory)
-            .and_then(|previous| Ok((previous, read_file(&limit)?)))
+        let (previous, limited) = match read(&directory)
+            .and_then(|previous| Ok((previous, read_limit(&limit)?)))
         {
             Ok(pair) => pair,
             Err(err) => {
                 log::error!("assignment roster unavailable: {err}");
                 self.store = Store::Unreadable {
                     limit,
-                    loaded: load == Load::Loaded,
+                    empty: starts_empty(load, document),
                     boot: facts
                         .filter(|_| complete)
                         .map(|facts| Box::new((deck.clone(), facts.clone()))),
@@ -118,13 +123,13 @@ impl Memberships {
                 return Roster::default();
             }
         };
-        let known = match &retained {
-            Some(allowed) => Some(previous.clone().unwrap_or_default().restricted(allowed)),
+        let known = match &limited {
+            Some(limit) => Some(limit.narrow(previous.clone().unwrap_or_default())),
             None => previous.clone(),
         };
         let current = Roster::restore(known, deck, facts, load, document);
         let mut pending = Pending::None;
-        if retained.is_some() || (complete && previous.as_ref() != Some(&current)) {
+        if limited.is_some() || previous.as_ref().map_or(complete, |known| known != &current) {
             if let Err(err) = publish(&directory, &current) {
                 log::error!("assignment roster write failed: {err}");
                 pending = Pending::Opening;
@@ -139,7 +144,6 @@ impl Memberships {
             directory,
             current,
             pending,
-            loaded: load == Load::Loaded,
         };
         granted
     }
@@ -154,18 +158,14 @@ impl Memberships {
         change: Option<MembershipWrite>,
         save_deck: impl FnOnce() -> io::Result<()>,
     ) -> io::Result<Option<MembershipWrite>> {
-        let (directory, current, pending, loaded) = match &mut self.store {
+        let (directory, current, pending) = match &mut self.store {
             Store::Closed => return save_deck().map(|()| None),
-            Store::Unreadable { limit, loaded, boot } => {
-                // No authority to replace active.json. Publish only a ceiling
+            Store::Unreadable { limit, empty, boot } => {
+                // No authority to replace active.json. Publish only a limit
                 // on what it may grant, even when the machine saw no change.
-                let previous = read_file(limit)?;
-                let Some(allowed) =
-                    Roster::retained(seats, boot.as_deref(), *loaded, previous.as_ref())
-                else {
-                    return save_deck().map(|()| None);
-                };
-                write_file(limit, &allowed)?;
+                let previous = read_limit(limit)?;
+                let next = previous.clone().unwrap_or_default().after_save(seats, *empty, boot.as_deref());
+                write_file(limit, &next)?;
                 if let Err(err) = save_deck() {
                     match previous {
                         Some(prior) => write_file(limit, &prior)?,
@@ -173,12 +173,14 @@ impl Memberships {
                     }
                     return Err(err);
                 }
+                *empty = false;
+                *boot = None;
                 return Ok(None);
             }
-            Store::Active { directory, current, pending, loaded } => (directory, current, pending, *loaded),
+            Store::Active { directory, current, pending } => (directory, current, pending),
         };
         let change = match pending {
-            Pending::Opening => Some(current.after_retry(seats, loaded, change)),
+            Pending::Opening => Some(current.after_retry(seats, change)),
             Pending::Rollback => {
                 write(directory, current)?;
                 *pending = Pending::None;
@@ -215,6 +217,7 @@ mod tests {
 
     const A: &str = "1b7ac324-a0a5-4bdd-8780-68dd358f8e3f";
     const B: &str = "b58230e2-459b-4f4a-b8a0-c5e60738d451";
+    const C: &str = "0d3c7a52-6e0f-4c56-9a43-7f1f0f3f7c11";
 
     fn seat(n: u64, uuid: &str) -> SavedSeat {
         SavedSeat {
@@ -225,13 +228,24 @@ mod tests {
         }
     }
 
+    /// A seat of a page that started empty: its workspace is a new one, and
+    /// the machine numbers its panes from the first again.
+    fn seat_elsewhere(n: u64, uuid: &str) -> SavedSeat {
+        SavedSeat { workspace: WorkspaceId("ws-b".into()), team: TeamId("team-2".into()), ..seat(n, uuid) }
+    }
+
     fn open(file: &mut Memberships, home: &Path, seats: &[SavedSeat]) -> Roster {
-        let mut panes = Vec::new();
+        let (deck, facts) = booted(seats);
+        file.open(home, &deck, Some(&facts), Load::Loaded, true)
+    }
+
+    fn booted(seats: &[SavedSeat]) -> (DeckFacts, StartFacts) {
+        let mut workspaces = std::collections::BTreeMap::<_, Vec<_>>::new();
         let mut facts = json!({
             "seq": 1, "deckRev": 0, "catalogReady": true, "contextReady": true, "panes": {}
         });
         for seat in seats {
-            panes.push(json!({
+            workspaces.entry(&seat.workspace).or_default().push(json!({
                 "id": seat.pane, "team": seat.team, "remote": false, "suspended": false
             }));
             facts["panes"][seat.pane.to_string()] = json!({
@@ -241,12 +255,11 @@ mod tests {
                 "slot": {"kind":"empty"}
             });
         }
-        let deck = serde_json::from_value(json!({"workspaces": [{
-            "id": "ws-a", "name": "a", "cwd": "/repo", "archived": false,
-            "teams": [], "panes": panes
-        }]})).unwrap();
-        let facts = serde_json::from_value(facts).unwrap();
-        file.open(home, &deck, Some(&facts), Load::Loaded, true)
+        let workspaces: Vec<_> = workspaces.into_iter().map(|(id, panes)| json!({
+            "id": id, "name": "a", "cwd": "/repo", "archived": false, "teams": [], "panes": panes
+        })).collect();
+        let deck = serde_json::from_value(json!({ "workspaces": workspaces })).unwrap();
+        (deck, serde_json::from_value(facts).unwrap())
     }
 
     #[test]
@@ -288,7 +301,7 @@ mod tests {
         assert_eq!(granted, Roster::default());
         fs::remove_dir(blocked).unwrap();
         file.save(&[], None, || Ok(())).unwrap();
-        assert_eq!(read(&directory).unwrap(), Some(remaining.clone()));
+        assert_eq!(read(&directory).unwrap(), Some(remaining.clone().unseen()));
         // The backup deck returns. Only the seat that was still allowed does.
         let mut file = Memberships::default();
         assert_eq!(open(&mut file, home, &original), remaining);
@@ -312,12 +325,12 @@ mod tests {
         assert_eq!(open(&mut file, home, &original), Roster::default());
         let limit = home.join(LIMIT);
         file.save(&original[1..], None, || {
-            assert_eq!(read_file(&limit).unwrap(), Some(remaining.clone()));
+            assert_eq!(left(&limit, &original), remaining);
             Ok(())
         }).unwrap();
         assert!(file.save(&[], None, || Err(io::Error::other("rename"))).is_err());
         file.save(&original, None, || Ok(())).unwrap();
-        assert_eq!(read_file(&limit).unwrap(), Some(remaining.clone()));
+        assert_eq!(left(&limit, &original), remaining);
         fs::remove_dir(&active).unwrap();
         fs::rename(backup, active).unwrap();
         let blocked = directory.join("active.json.tmp");
@@ -328,6 +341,89 @@ mod tests {
         assert_eq!(open(&mut Memberships::default(), home, &original), remaining);
         assert_eq!(read(&directory).unwrap(), Some(remaining));
         assert!(!limit.exists());
+    }
+
+    /// What the limit on disk leaves of a registry with these seats.
+    fn left(limit: &Path, seats: &[SavedSeat]) -> Roster {
+        read_limit(limit).unwrap().unwrap().narrow(Roster::unique(seats))
+    }
+
+    #[test]
+    fn roster_after_quarantine_loses_only_seats_that_a_later_deck_took_or_removed() {
+        enum Start<'a> {
+            Deck(&'a [SavedSeat]),
+            SetAside,
+            /// The deck was set aside before, and nothing was saved since.
+            NoFile,
+        }
+        use Start::{Deck, NoFile, SetAside};
+        let original = [seat(1, A), seat(2, B)];
+        let both = Roster::unique(&original);
+        let second = Roster::unique(&original[1..]);
+        let none = Roster::default();
+        let new = [seat_elsewhere(1, C)];
+        let taken = [seat(1, C)];
+        let moved = [seat(3, A)];
+        // Launches in order: how each began, and its saves.
+        type Launch<'a> = (Start<'a>, &'a [&'a [SavedSeat]]);
+        let cases: [(&str, Option<&Roster>, &[Launch], &Roster); 11] = [
+            ("a new seat, then removed", None, &[(SetAside, &[&new, &[]])], &both),
+            ("an earlier limit in its first form", Some(&second), &[(SetAside, &[&new]), (Deck(&new), &[&[]])], &second),
+            ("a restart before the first save", None, &[(SetAside, &[]), (NoFile, &[&new])], &both),
+            ("the incomplete deck loads, then the backup", None, &[(SetAside, &[&new]), (Deck(&new), &[&new]), (Deck(&original), &[&original])], &both),
+            ("a pane taken, then let go", None, &[(SetAside, &[&taken]), (Deck(&taken), &[&[]])], &second),
+            ("an id at another pane", None, &[(SetAside, &[&moved])], &second),
+            ("an old seat shown, then removed", None, &[(SetAside, &[&original, &original[1..], &original[1..]])], &second),
+            ("the backup loads and a seat is removed", None, &[(SetAside, &[&new]), (Deck(&original), &[&original[1..]]), (Deck(&original), &[&original])], &second),
+            ("a removal, then a quarantine", None, &[(Deck(&original), &[&original[1..]]), (SetAside, &[&new])], &second),
+            ("a removal of all but a new seat", None, &[(Deck(&original), &[&new]), (Deck(&original), &[&original])], &none),
+            ("a removal between two quarantines", None, &[(SetAside, &[&new]), (Deck(&original), &[&original[1..]]), (SetAside, &[&new])], &second),
+        ];
+        for (name, limit, launches, expected) in cases {
+            // Whichever launches could not read the registry, it ends the same.
+            for unreadable in 0..1 << launches.len() {
+                let temp = tempfile::tempdir().unwrap();
+                let home = temp.path();
+                let directory = home.join("assignment-roster");
+                write(&directory, &both).unwrap();
+                if let Some(limit) = limit {
+                    write_file(&home.join(LIMIT), limit).unwrap();
+                }
+                let active = directory.join("active.json");
+                let hidden = directory.join("saved");
+                for (n, (start, saves)) in launches.iter().enumerate() {
+                    let unreadable = unreadable >> n & 1 == 1;
+                    if unreadable {
+                        fs::rename(&active, &hidden).unwrap();
+                        fs::create_dir(&active).unwrap();
+                    }
+                    let mut file = Memberships::default();
+                    let empty = DeckFacts::default();
+                    let mut current = match start {
+                        Deck(deck) => open(&mut file, home, deck),
+                        SetAside => file.open(home, &empty, None, Load::Quarantined, true),
+                        NoFile => file.open(home, &empty, None, Load::Loaded, false),
+                    };
+                    if unreadable {
+                        assert_eq!(current, none, "{name}");
+                    }
+                    for rows in *saves {
+                        // A save that fails says nothing.
+                        assert!(file.save(&[], Some(retire()), || Err(io::Error::other("rename"))).is_err());
+                        let change = current.after_retry(rows, None);
+                        let written = file.save(rows, Some(change), || Ok(())).unwrap();
+                        assert_eq!(written.is_none(), unreadable, "{name}");
+                        current = written.map_or(current, |write| write.roster);
+                    }
+                    if unreadable {
+                        fs::remove_dir(&active).unwrap();
+                        fs::rename(&hidden, &active).unwrap();
+                    }
+                }
+                let restored = open(&mut Memberships::default(), home, &original);
+                assert_eq!(&restored, expected, "{name}, unreadable: {unreadable:b}");
+            }
+        }
     }
 
     fn known() -> Roster {
@@ -367,7 +463,7 @@ mod tests {
                 fs::remove_dir(directory.join("active.json.tmp")).unwrap();
                 file.save(&[], None, || Ok(())).unwrap();
             }
-            assert_eq!(read(&directory).unwrap(), Some(known()));
+            assert_eq!(read(&directory).unwrap(), Some(known().unseen()));
         }
         file.save(&[], Some(retire()), || Ok(())).unwrap();
         assert_eq!(read(&directory).unwrap(), Some(Roster::default()));
@@ -400,6 +496,16 @@ mod tests {
             consumed: BTreeSet::new(),
         };
         assert_eq!(file.save(&[], Some(next), || Ok(())).unwrap(), None);
-        assert_eq!(fs::read_to_string(path).unwrap(), "broken");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "broken");
+        // Nor does a damaged limit pass for no limit, or for its first form.
+        write(&directory, &known()).unwrap();
+        let limit = home.path().join(LIMIT);
+        for damaged in ["broken", r#"{"seen":{"kept":{},"others":"seen"}}"#] {
+            fs::write(&limit, damaged).unwrap();
+            assert_eq!(open(&mut file, home.path(), &[seat(1, A)]), Roster::default());
+            assert!(file.save(&[], None, || panic!("unsafe save")).is_err());
+            assert_eq!(fs::read_to_string(&limit).unwrap(), damaged);
+            assert_eq!(read(&directory).unwrap(), Some(known()));
+        }
     }
 }

@@ -36,6 +36,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
+pub(crate) use assignments::registry::{starts_empty, Limit, StoredLimit};
 pub use assignments::registry::{MembershipWrite, Roster, SavedSeat};
 pub use boot::Load;
 pub use page::PageEvent;

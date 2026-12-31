@@ -63,7 +63,9 @@ pub fn handshake(state: &mut State, ask: AskId, deck: DeckFacts, load: Load, sta
         return fx.answer(ask, Answer::Booted { finishing: Vec::new() });
     }
     let journal_panes = journal.iter().flat_map(entry_panes);
-    state.next.pane = Counter::above(state.world.panes.keys().map(|pane| pane.0).chain(journal_panes.map(|pane| pane.0)));
+    // A seat the deck could not show keeps its number for when it returns.
+    let granted = state.roster().into_iter().flat_map(|roster| roster.panes());
+    state.next.pane = Counter::above(state.world.panes.keys().copied().chain(journal_panes).chain(granted).map(|pane| pane.0));
     let closing = Closing::of(&journal);
     let mut finishing = Vec::new();
     for entry in &journal {

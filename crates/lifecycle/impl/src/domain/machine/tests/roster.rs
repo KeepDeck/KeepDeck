@@ -95,7 +95,7 @@ fn roster_rejects_a_restored_deck_after_retirement_but_retains_an_archived_seat(
             Load::Quarantined,
             false
         ),
-        first
+        first.clone().unseen()
     );
     let mut sim = loaded(facts.clone(), first, vec![]);
     assert_eq!(sim.state.assignment_uuid(PaneId(1)), Some(ASSIGNMENT));
@@ -178,4 +178,33 @@ fn roster_allows_a_host_issued_reassignment_in_both_save_orders() {
             None
         );
     }
+}
+
+#[test]
+fn roster_forgets_a_seat_added_and_removed_after_quarantine_but_not_the_seats_never_shown() {
+    let known = Roster::unique(&[member(7, "b58230e2-459b-4f4a-b8a0-c5e60738d451")]).unseen();
+    let mut sim = Sim::new(Vec::new());
+    let ask = sim.next_ask();
+    let event = PageEvent::Handshake {
+        ask,
+        deck: start_deck(),
+        load: Load::Quarantined,
+        starts: Some(start_facts()),
+        candidates: vec![],
+        roster: Some(known.clone()),
+    };
+    sim.send(Event::Page { page: 0, event });
+    let ask = sim.next_ask();
+    sim.send(Event::Assigning {
+        ask,
+        intent: assign(None),
+        candidates: vec![ASSIGNMENT.into()],
+        resolved: None,
+    });
+    sim.drive_leaving(&assigning);
+    save(&mut sim, 1, &[member(1, ASSIGNMENT)]);
+    assert_ne!(sim.state.roster(), Some(&known), "the new seat is granted");
+    save(&mut sim, 2, &[]);
+    assert_eq!(sim.state.roster(), Some(&known));
+    assert_eq!(sim.state.next.pane.upcoming(), 8, "a new pane does not take the number of a seat never shown");
 }
