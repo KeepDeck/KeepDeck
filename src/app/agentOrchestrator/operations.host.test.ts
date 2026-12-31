@@ -433,8 +433,8 @@ describe("an agent's operations on the host", () => {
     const starting = host().hold({ request: "pty_open" });
     const paneId = await d.addAgent({ role: "lead" });
     await starting.caught;
-    // Until the new pane is on disk the machine refuses a suspend as busy.
-    await d.deckSaved();
+    // Until the pane is on disk and its team is made, the machine refuses a suspend as busy.
+    await host().until("a suspend is allowed", () => d.runtime.orchestrator.canSuspend(paneId));
     expect(await d.runtime.orchestrator.suspend(ws.id, paneId)).toEqual({ kind: "suspending" });
     starting.release();
     await host().until("suspended, its slot empty", () => d.phase(paneId) === "suspended" && d.settled() && d.slot(paneId) === "none");
