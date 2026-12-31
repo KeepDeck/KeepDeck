@@ -69,7 +69,7 @@ export const CAPABILITY_WORDS: Record<Capability, string> = {
   assignWork: "hands out work as mail tasks",
   manageRoster: "changes the roles on its own team",
   createRoles: "makes new roles",
-  spawnAgents: "starts agents onto a team",
+  manageAgents: "starts and controls agents",
   manageBoard: "manages the team's tasks",
 };
 

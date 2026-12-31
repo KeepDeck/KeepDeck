@@ -140,7 +140,7 @@ function sectionWords(section: Section, own: Charter): SectionWords {
           'Use roles.list to check the catalog and roles.create for a new role. Tell teammates what the role does in its summary. Reminders repeat core. Put the remaining details in charter, or send "" if there are none.',
         ],
       };
-    case "spawnAgents":
+    case "manageAgents":
       return {
         core: ["Check availability. Queue work when possible. If a needed role is missing, add a new agent in that role when allowed."],
         details: [

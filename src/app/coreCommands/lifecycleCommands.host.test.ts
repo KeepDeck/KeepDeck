@@ -267,11 +267,14 @@ describe("the agents' lifecycle commands, on the host", () => {
     /** What a refused start leaves as it found it: the panes, the teams,
      * and every intent asked of the machine. */
     const untouched = (d: Deck) => ({ panes: d.workspace().panes.length, teams: (d.workspace().teams ?? []).length, intents: d.intents().length });
-    /** A peer on a flat team in a folder of its own, up and bound. */
+    /** A peer on a flat team in a folder of its own, up and bound: one of the
+     * person's own that starts agents, as the built-in peer does not. */
     async function peerUp(d: Deck) {
+      const mate: Shape = { place: { kind: "declares", standing: "peer", repeatable: true }, grants: ["manageAgents", "manageBoard"] };
+      expect(await rolesChange({ kind: "create", label: "Mate", summary: "shares", core: "", details: "You SHARE.", shape: mate })).toEqual({ kind: "done", id: "mate" });
       const folder = join(host().work, "flat");
       mkdirSync(folder, { recursive: true });
-      const peer = await d.addAgent({ role: "peer", site: { kind: "existing", cwd: folder } });
+      const peer = await d.addAgent({ role: "mate", site: { kind: "existing", cwd: folder } });
       await d.upAndBound(peer);
       return peer;
     }
@@ -294,7 +297,7 @@ describe("the agents' lifecycle commands, on the host", () => {
       await uiOn(d);
       const ask = asAgent(d, await d.memberUp(teamId, "impl-1"));
       const before = untouched(d);
-      const words = spawnRefusalWords({ kind: "power", refusal: { kind: "mayNot", power: "spawnAgents" } });
+      const words = spawnRefusalWords({ kind: "power", refusal: { kind: "mayNot", power: "manageAgents" } });
       expect(refused(await ask("team.add", { workspace: ws.id, team: teamId, agentType: STUB_AGENT, model: "cli-default", role: "reviewer-1" }))).toBe(words);
       expect(refused(await ask("team.create", { workspace: ws.id, directory: "root", shared: true, agentType: STUB_AGENT, model: "cli-default", role: "lead" }))).toBe(words);
       expect(untouched(d)).toEqual(before);
@@ -323,8 +326,8 @@ describe("the agents' lifecycle commands, on the host", () => {
         spawnRefusalWords({ kind: "otherStanding", own: "peer", asked: "leads" }),
       );
       expect(untouched(d)).toEqual(before);
-      const added = text(answered(await ask("team.add", { workspace: ws.id, team: d.pane(peer).team.teamId, agentType: STUB_AGENT, model: "cli-default", role: "peer" })), "paneId");
-      expect(d.pane(added).team).toMatchObject({ teamId: d.pane(peer).team.teamId, role: "peer-2" });
+      const added = text(answered(await ask("team.add", { workspace: ws.id, team: d.pane(peer).team.teamId, agentType: STUB_AGENT, model: "cli-default", role: "mate" })), "paneId");
+      expect(d.pane(added).team).toMatchObject({ teamId: d.pane(peer).team.teamId, role: "mate-2" });
     });
 
     it("refuses a role that grants more than the asker's own, naming what is beyond", async () => {
@@ -332,9 +335,8 @@ describe("the agents' lifecycle commands, on the host", () => {
       const ws = await d.workspaceUp();
       const peer = await peerUp(d);
       await uiOn(d);
-      // A peer of the person's own that hands out work as well: the built-in
-      // peer does not.
-      const elder: Shape = { place: { kind: "declares", standing: "peer", repeatable: true }, grants: ["spawnAgents", "manageBoard", "assignWork"] };
+      // Another that hands out work as well.
+      const elder: Shape = { place: { kind: "declares", standing: "peer", repeatable: true }, grants: ["manageAgents", "manageBoard", "assignWork"] };
       expect(await rolesChange({ kind: "create", label: "Elder", summary: "guides", core: "", details: "You GUIDE.", shape: elder })).toEqual({ kind: "done", id: "elder" });
       const before = untouched(d);
       expect(refused(await asAgent(d, peer)("team.add", { workspace: ws.id, team: d.pane(peer).team.teamId, agentType: STUB_AGENT, model: "cli-default", role: "elder" }))).toBe(

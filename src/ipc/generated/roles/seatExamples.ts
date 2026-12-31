@@ -24,7 +24,7 @@ export const seatCatalog: Role[] = [
       "assignWork",
       "manageRoster",
       "createRoles",
-      "spawnAgents",
+      "manageAgents",
       "manageBoard"
     ],
     "origin": "builtIn",
@@ -113,7 +113,6 @@ export const seatCatalog: Role[] = [
     "repeatable": true,
     "standing": "peer",
     "grants": [
-      "spawnAgents",
       "manageBoard"
     ],
     "origin": "builtIn",
@@ -200,7 +199,7 @@ export const seatExamples: { seat: Seat; role: string | null; grants: Grants }[]
       "assignWork",
       "manageRoster",
       "createRoles",
-      "spawnAgents",
+      "manageAgents",
       "manageBoard"
     ],
     "role": "lead",
@@ -214,7 +213,7 @@ export const seatExamples: { seat: Seat; role: string | null; grants: Grants }[]
       "assignWork",
       "manageRoster",
       "createRoles",
-      "spawnAgents",
+      "manageAgents",
       "manageBoard"
     ],
     "role": "lead",
@@ -228,7 +227,7 @@ export const seatExamples: { seat: Seat; role: string | null; grants: Grants }[]
       "assignWork",
       "manageRoster",
       "createRoles",
-      "spawnAgents",
+      "manageAgents",
       "manageBoard"
     ],
     "role": "lead",
@@ -303,7 +302,6 @@ export const seatExamples: { seat: Seat; role: string | null; grants: Grants }[]
   },
   {
     "grants": [
-      "spawnAgents",
       "manageBoard"
     ],
     "role": "peer",
@@ -388,7 +386,6 @@ export const seatExamples: { seat: Seat; role: string | null; grants: Grants }[]
   },
   {
     "grants": [
-      "spawnAgents",
       "manageBoard"
     ],
     "role": "peer",
@@ -410,7 +407,7 @@ export const seatExamples: { seat: Seat; role: string | null; grants: Grants }[]
       "assignWork",
       "manageRoster",
       "createRoles",
-      "spawnAgents",
+      "manageAgents",
       "manageBoard"
     ],
     "role": "lead",
@@ -424,7 +421,7 @@ export const seatExamples: { seat: Seat; role: string | null; grants: Grants }[]
       "assignWork",
       "manageRoster",
       "createRoles",
-      "spawnAgents",
+      "manageAgents",
       "manageBoard"
     ],
     "role": "lead",

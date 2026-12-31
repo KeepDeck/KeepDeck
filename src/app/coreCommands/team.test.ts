@@ -53,7 +53,7 @@ describe("who may start an agent", () => {
 
   it("says the judge's refusal in its words, and lands no team", async () => {
     const { registry, judgeSpawn, createTeam, deck } = setup([teamed()]);
-    const refusal: SpawnRefusal = { kind: "power", refusal: { kind: "mayNot", power: "spawnAgents" } };
+    const refusal: SpawnRefusal = { kind: "power", refusal: { kind: "mayNot", power: "manageAgents" } };
     judgeSpawn.mockResolvedValueOnce(refusal);
     const made = await registry.execute("team.create", { workspace: "web", agentType: "claude", model: "cli-default", directory: "/elsewhere", role: "lead" }, FROM_LEAD);
     expect(made.ok).toBe(false);

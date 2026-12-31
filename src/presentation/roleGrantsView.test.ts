@@ -6,7 +6,7 @@ import { CAPABILITY_WORDS } from "./roleCatalogWords";
 import { BUILT_IN_GRANTS_HINT, GRANTS_HINT, grantsView, withGrant } from "./roleGrantsView";
 import { draftOf, FRESH_DRAFT } from "./teamRolesView";
 
-const EVERY: Capability[] = ["assignWork", "manageRoster", "createRoles", "spawnAgents", "manageBoard"];
+const EVERY: Capability[] = ["assignWork", "manageRoster", "createRoles", "manageAgents", "manageBoard"];
 
 const lead = (): Role => {
   const found = shipped.roles.find((role) => role.id === "lead");

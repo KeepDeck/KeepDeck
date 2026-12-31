@@ -27,8 +27,11 @@ pub enum Capability {
     ManageRoster,
     /// Makes roles of the catalog.
     CreateRoles,
-    /// Starts agents onto a team.
-    SpawnAgents,
+    /// Starts agents, and controls those of its own team: stops, restarts,
+    /// closes them, types into their panes, disbands the team. Files written
+    /// while it only started agents call it `spawnAgents`.
+    #[serde(alias = "spawnAgents")]
+    ManageAgents,
     /// Runs the team's board: assigns, reprioritises, accepts, cancels.
     ManageBoard,
 }
@@ -253,15 +256,15 @@ mod tests {
 
     #[test]
     fn grants_hold_what_they_name_and_nothing_else() {
-        let some = grants(&[Capability::SpawnAgents, Capability::ManageBoard]);
-        assert!(some.may(Capability::SpawnAgents) && some.may(Capability::ManageBoard));
+        let some = grants(&[Capability::ManageAgents, Capability::ManageBoard]);
+        assert!(some.may(Capability::ManageAgents) && some.may(Capability::ManageBoard));
         assert!(!some.may(Capability::AssignWork));
         assert!(!Grants::NONE.may(Capability::CreateRoles));
     }
 
     #[test]
     fn grants_cover_no_more_than_they_hold() {
-        let some = grants(&[Capability::SpawnAgents, Capability::ManageBoard]);
+        let some = grants(&[Capability::ManageAgents, Capability::ManageBoard]);
         assert_eq!(some.hand_on(&grants(&[Capability::ManageBoard])), Ok(()));
         assert_eq!(some.hand_on(&some), Ok(()));
         assert_eq!(some.hand_on(&Grants::NONE), Ok(()));
@@ -276,8 +279,8 @@ mod tests {
 
     #[test]
     fn a_power_not_granted_is_refused_by_its_name() {
-        let some = grants(&[Capability::SpawnAgents]);
-        assert_eq!(some.require(Capability::SpawnAgents), Ok(()));
+        let some = grants(&[Capability::ManageAgents]);
+        assert_eq!(some.require(Capability::ManageAgents), Ok(()));
         assert_eq!(some.require(Capability::ManageRoster), Err(PowerRefusal::MayNot { power: Capability::ManageRoster }));
         assert_eq!(
             serde_json::to_value(PowerRefusal::BeyondOwn { excess: grants(&[Capability::ManageBoard]) }).unwrap(),
@@ -289,7 +292,7 @@ mod tests {
     fn grants_cross_as_a_list_of_their_names() {
         let some = grants(&[Capability::ManageBoard, Capability::AssignWork]);
         assert_eq!(serde_json::to_string(&some).unwrap(), r#"["assignWork","manageBoard"]"#);
-        let read: Grants = serde_json::from_str(r#"["manageRoster","createRoles","spawnAgents","manageBoard","assignWork"]"#).unwrap();
+        let read: Grants = serde_json::from_str(r#"["manageRoster","createRoles","manageAgents","manageBoard","assignWork"]"#).unwrap();
         assert_eq!(read.iter().count(), 5);
         assert!(serde_json::from_str::<Grants>(r#"["leads"]"#).is_err(), "no power of another name");
     }

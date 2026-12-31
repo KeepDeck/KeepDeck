@@ -24,7 +24,7 @@ export const shipped: RoleCatalog = {
         "assignWork",
         "manageRoster",
         "createRoles",
-        "spawnAgents",
+        "manageAgents",
         "manageBoard"
       ],
       "origin": "builtIn",
@@ -113,7 +113,6 @@ export const shipped: RoleCatalog = {
       "repeatable": true,
       "standing": "peer",
       "grants": [
-        "spawnAgents",
         "manageBoard"
       ],
       "origin": "builtIn",
@@ -122,7 +121,7 @@ export const shipped: RoleCatalog = {
   ],
   "problems": [],
   "writable": true,
-  "fingerprint": "ae017968a9bd21560f4cb7f174843763de68cd21b53ae099a9364ec93c3be226",
+  "fingerprint": "b4eccc9f1e741c3e5fb9ca38bc1bf586d3ebaefd0729cd0911d969b85e4ef8db",
   "openToNew": [
     {
       "role": "lead",
@@ -225,7 +224,7 @@ export const shipped: RoleCatalog = {
         "kind": "createRoles"
       },
       {
-        "kind": "spawnAgents"
+        "kind": "manageAgents"
       }
     ],
     "peer": [
@@ -244,9 +243,6 @@ export const shipped: RoleCatalog = {
       },
       {
         "kind": "manageBoard"
-      },
-      {
-        "kind": "spawnAgents"
       }
     ],
     "reviewer": [

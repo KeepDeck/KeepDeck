@@ -50,7 +50,7 @@ impl BuiltIn {
 }
 
 /// Every power: the lead's.
-const ALL: &[Capability] = &[Capability::AssignWork, Capability::ManageRoster, Capability::CreateRoles, Capability::SpawnAgents, Capability::ManageBoard];
+const ALL: &[Capability] = &[Capability::AssignWork, Capability::ManageRoster, Capability::CreateRoles, Capability::ManageAgents, Capability::ManageBoard];
 
 /// The built-in `id`, or none for an id KeepDeck does not ship.
 pub fn built_in(id: &str) -> Option<&'static BuiltIn> {
@@ -130,7 +130,7 @@ pub const BUILT_INS: &[BuiltIn] = &[
         label: "Peer",
         repeatable: true,
         standing: Standing::Peer,
-        grants: &[Capability::SpawnAgents, Capability::ManageBoard],
+        grants: &[Capability::ManageBoard],
         summary: "takes an agreed share of the work as an equal and verifies it",
         charter: &[
             "Work as an equal. Check the board and mail for overlap, then agree on a distinct share with teammates. Complete and verify your part.",
@@ -171,11 +171,11 @@ mod tests {
     }
 
     #[test]
-    fn the_lead_grants_every_power_the_peer_spawns_and_runs_the_board_and_the_workers_none() {
+    fn the_lead_grants_every_power_the_peer_runs_the_board_and_the_workers_none() {
         let granted = |id: &str| built_in(id).map(|role| role.role(None, false).grants).unwrap_or_else(|| panic!("no {id}"));
-        let all = [Capability::AssignWork, Capability::ManageRoster, Capability::CreateRoles, Capability::SpawnAgents, Capability::ManageBoard];
+        let all = [Capability::AssignWork, Capability::ManageRoster, Capability::CreateRoles, Capability::ManageAgents, Capability::ManageBoard];
         assert_eq!(granted("lead"), all.into_iter().collect());
-        assert_eq!(granted("peer"), [Capability::SpawnAgents, Capability::ManageBoard].into_iter().collect());
+        assert_eq!(granted("peer"), [Capability::ManageBoard].into_iter().collect());
         for id in ["impl", "reviewer", "tester", "analyst"] {
             assert_eq!(granted(id), Grants::NONE, "{id}");
         }
