@@ -159,8 +159,8 @@ export const Commit = memo(function Commit({ row, selected, tabIndex, refs, tips
         <bdi className="kdg-subject">{subject}</bdi>
       </span>
       <bdi className="kdg-author">{author}</bdi>
-      <span className="kdg-date">{date}</span>
       <code>{row.oid.slice(0, 8)}</code>
+      <span className="kdg-date">{date}</span>
     </button>
     {open && <FloatingPanel anchorRef={badge} panelRef={panel} className="kdg-tips" aria-label="Commit references"
       onMouseEnter={() => clearTimeout(leave.current)} onMouseLeave={hideHover}>

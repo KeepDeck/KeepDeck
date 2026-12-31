@@ -1,4 +1,4 @@
-const columns = ["graph", "refs", "message", "author", "date", "sha"] as const;
+const columns = ["graph", "refs", "message", "author", "sha", "date"] as const;
 type GraphColumn = Exclude<typeof columns[number], "message">;
 export type GraphWidths = Partial<Record<GraphColumn, number>>;
 const maxWidth = 4096;
