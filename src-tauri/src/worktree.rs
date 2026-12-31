@@ -467,13 +467,18 @@ fn at_ticket(repo_path: &Path, path: &Path, branch: &str) -> Result<AtTicket, St
     })
 }
 
-/// Whether `git worktree remove` can take `path`: a linked worktree of
+/// Whether `git worktree remove` can take each of `paths`: a linked worktree of
 /// `repo_path`, whose listing leads with the main one. Outside a repository
 /// there is none. A listing git could not give settles nothing: the removal
 /// itself then says why it failed.
-pub(crate) fn is_removable(repo_path: &Path, path: &Path) -> bool {
-    repo::is_git_repo(repo_path)
-        && worktree::list(repo_path).map_or(true, |rows| rows.iter().skip(1).any(|row| worktree::paths_match(&row.path, path)))
+pub(crate) fn removable<'a>(repo_path: &Path, paths: impl Iterator<Item = &'a Path>) -> Vec<bool> {
+    let listed = repo::is_git_repo(repo_path).then(|| worktree::list(repo_path));
+    let linked = |path| match &listed {
+        None => false,
+        Some(Err(_)) => true,
+        Some(Ok(rows)) => rows.iter().skip(1).any(|row| worktree::paths_match(&row.path, path)),
+    };
+    paths.map(linked).collect()
 }
 
 /// The branches born in a checkout, read from its reflog — before it is
@@ -1675,8 +1680,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&wt);
         git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
         git(&repo, &["worktree", "add", "-q", wt.to_str().unwrap()]);
-        assert!(is_removable(&repo, &wt) && !is_removable(&repo, &stray) && !is_removable(&repo, &repo));
-        assert!(!is_removable(&stray, &wt), "outside a repository there is no worktree");
+        assert_eq!(removable(&repo, [&wt, &stray, &repo].into_iter().map(|path| path.as_path())), [true, false, false]);
+        assert_eq!(removable(&stray, [wt.as_path()].into_iter()), [false], "outside a repository there is no worktree");
         let _ = std::fs::remove_dir_all(&wt);
 
         let result = remove_planned_checkout(&RepoLocks::default(), &repo, &stray, true);

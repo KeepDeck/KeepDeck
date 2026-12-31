@@ -53,8 +53,8 @@ impl Doors for AppDoors {
         worktree::find_by_ticket(&self.locks, path(&ticket.repo), path(&ticket.path), &ticket.branch)
     }
 
-    fn removable(&self, repo: &Dir, at: &Dir) -> bool {
-        worktree::is_removable(path(repo), path(at))
+    fn removable(&self, repo: &Dir, paths: &[Dir]) -> Vec<bool> {
+        worktree::removable(path(repo), paths.iter().map(path))
     }
 
     fn read_branches(&self, repo: &Dir, at: &Dir) -> Result<Vec<(String, String)>, String> {

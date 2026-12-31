@@ -27,9 +27,10 @@ pub trait Doors: Send + Sync + 'static {
     /// nothing is made. An error only when git could not read the
     /// repository.
     fn find_worktree(&self, ticket: &Ticket) -> Result<bool, String>;
-    /// Whether git may remove this folder: a linked worktree of `repo`, not
-    /// its main checkout nor an ordinary folder. When git cannot say, it may.
-    fn removable(&self, repo: &Dir, path: &Dir) -> bool;
+    /// Whether git may remove each of these folders: a linked worktree of
+    /// `repo`, not its main checkout nor an ordinary folder. When git cannot
+    /// say, it may.
+    fn removable(&self, repo: &Dir, paths: &[Dir]) -> Vec<bool>;
     /// The branches born in a checkout, from its reflog.
     fn read_branches(&self, repo: &Dir, path: &Dir) -> Result<Vec<(String, String)>, String>;
     fn clean(&self, how: &Clean) -> Result<(), String>;

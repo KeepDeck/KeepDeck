@@ -154,14 +154,20 @@ pub fn lifecycle_deck_saved(lifecycle: tauri::State<'_, Lifecycle>, page: u64, r
 }
 
 /// What a close would end and may delete — the machine's rule first, then
-/// git's word on each folder. `(async)`: it asks git, off the main thread.
+/// git's word on the folders, asked once per repository. `(async)`: it asks
+/// git, off the main thread.
 #[tauri::command(async)]
 pub fn lifecycle_preview(lifecycle: tauri::State<'_, Lifecycle>, intent: Intent) -> Preview {
     let mut preview = queries::preview(&state_now(&lifecycle), &intent);
     let doors = lifecycle.doors();
     let disband = preview.last_of.iter_mut().flat_map(|(_, disband)| &mut disband.folders);
-    for folder in preview.folders.iter_mut().chain(disband) {
-        folder.stays = !doors.removable(&folder.repo, &folder.path);
+    let mut folders: Vec<_> = preview.folders.iter_mut().chain(disband).collect();
+    for folders in folders.chunk_by_mut(|a, b| a.repo == b.repo) {
+        let paths: Vec<_> = folders.iter().map(|folder| folder.path.clone()).collect();
+        let removable = doors.removable(&folders[0].repo, &paths);
+        for (folder, removable) in folders.iter_mut().zip(removable) {
+            folder.stays = !removable;
+        }
     }
     preview
 }
