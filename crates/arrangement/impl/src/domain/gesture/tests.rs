@@ -74,14 +74,7 @@ pub(crate) fn holding(shape: Shape, members: &[u64], cell: CellFacts) -> State {
 /// Team 1 of [`FIVE`] arranged lead and others: the lead at the left, 3 to
 /// 2, the four others stacked at its right.
 pub(crate) fn lead_and_others(cell: CellFacts) -> State {
-    let members: Vec<Member> = FIVE
-        .iter()
-        .map(|&id| Member {
-            pane: PaneId(id),
-            lead: id == 1,
-        })
-        .collect();
-    let shape = Shape::Custom(lead_others(PaneId(1), &members));
+    let shape = Shape::Custom(lead_others(PaneId(1), &FIVE.map(PaneId)));
     holding(shape, &FIVE, cell)
 }
 
@@ -1289,14 +1282,7 @@ fn a_release_stands_a_boundary_even_only_where_its_way_goes() {
     // The lead and five stacked at its right; the last two's boundary moved
     // 7 px down on a stage 570 px tall, then the stage 490 px tall.
     let six = [1, 2, 3, 4, 5, 6];
-    let roster: Vec<Member> = six
-        .iter()
-        .map(|&id| Member {
-            pane: PaneId(id),
-            lead: id == 1,
-        })
-        .collect();
-    let shape = Shape::Custom(lead_others(PaneId(1), &roster));
+    let shape = Shape::Custom(lead_others(PaneId(1), &six.map(PaneId)));
     let state = holding(shape, &six, CELL);
     let tall = StageArea {
         width: 1382.0,

@@ -1492,7 +1492,7 @@ fn focus_lays_the_selected_member_first_and_keeps_the_grid_for_undo() {
     );
     assert_eq!(
         state.rows[&team(C)].shape,
-        Shape::Custom(lead_others(PaneId(11), &members(&[9, 10, 11])))
+        Shape::Custom(lead_others(PaneId(11), &panes(&[9, 10, 11])))
     );
     assert_eq!(state.rows[&team(C)].undo, Some(led_from(Shape::Even, 11)));
 }
@@ -1520,7 +1520,7 @@ fn lead_others_chosen_for_an_arrangement_keeps_the_arrangement_as_its_step() {
     assert_eq!(
         state.rows[&team(A)],
         Row {
-            shape: Shape::Custom(lead_others(PaneId(1), &members(&[1, 2, 3]))),
+            shape: Shape::Custom(lead_others(PaneId(1), &panes(&[1, 2, 3]))),
             undo: Some(led_from(Shape::Custom(lead_and(1, &[2, 3])), 1)),
         }
     );
@@ -1529,17 +1529,34 @@ fn lead_others_chosen_for_an_arrangement_keeps_the_arrangement_as_its_step() {
 
 #[test]
 fn a_shape_chosen_that_is_the_team_s_already_is_unchanged_its_step_and_revision_kept() {
-    let mut before = after_asked(&with_c(), ask(C, FOCUS_TEAM_LEAD));
-    // Another step than the shape's own: kept as it is.
-    before.rows.get_mut(&team(C)).expect("C's row").undo = Some(Step::Minimized(panes(&[10])));
-    let next = update(&before, ask(C, FOCUS_TEAM_LEAD));
-    assert_eq!(next.state, None, "nothing changed, the step neither");
-    assert_eq!(
-        next.effects,
-        [answer(Outcome::Unchanged {
-            lead: Some(PaneId(9))
-        })]
-    );
+    for state in [with_c(), chromed()] {
+        let focus = Intent::LeadOthers {
+            selected: Some(PaneId(10)),
+        };
+        let chosen = after_asked(&state, ask(C, focus.clone()));
+        let waiting = after(&chosen, arrived(1, C, 12, 9));
+        let ids = [9, 10, 11, 12, 13, 14, 15, 16];
+        let first = waiting.shape_of(&team(C), &panes(&ids));
+        let state = after(
+            &waiting,
+            Event::Roster {
+                n: 2,
+                roster: roster(C, &ids),
+            },
+        );
+        assert!(!state.arrivals.contains_key(&team(C)));
+        assert_eq!(state.rows[&team(C)].shape, first);
+        let places = panes(&[10, 9, 12, 13, 14, 15, 16, 11]);
+        assert_eq!(first, Shape::Custom(lead_others(PaneId(10), &places)));
+        let next = update(&state, ask(C, focus));
+        assert_eq!(next.state, None, "the layout, Undo and revision stay");
+        assert_eq!(
+            next.effects,
+            [answer(Outcome::Unchanged {
+                lead: Some(PaneId(10))
+            })]
+        );
+    }
 }
 
 #[test]
@@ -2900,7 +2917,7 @@ fn the_page_hears_each_team_s_lead_its_offers_and_what_its_undo_takes_back() {
             (
                 team(C),
                 Row {
-                    shape: Shape::Custom(lead_others(PaneId(9), &members(&[9, 10]))),
+                    shape: Shape::Custom(lead_others(PaneId(9), &panes(&[9, 10]))),
                     undo: Some(led_from(Shape::Even, 9)),
                 },
             ),

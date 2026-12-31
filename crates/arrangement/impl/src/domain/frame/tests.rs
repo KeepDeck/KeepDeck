@@ -386,7 +386,7 @@ fn lead_and_others() -> State {
             lead: id == 1,
         })
         .collect();
-    let shape = Shape::Custom(lead_others(PaneId(1), &members));
+    let shape = Shape::Custom(lead_others(PaneId(1), &FIVE.map(PaneId)));
     let mut state = State {
         cell: Some(CELL),
         chrome: Some(CHROME),
@@ -766,13 +766,7 @@ fn one_of_two_hidden_back_in_the_even_grid_changes_its_tile_and_those_it_moves()
 
 #[test]
 fn a_member_back_in_the_lead_s_stack_leaves_the_lead_unchanged() {
-    let members: Vec<Member> = [1, 2, 3, 4]
-        .into_iter()
-        .map(|id| Member {
-            pane: PaneId(id),
-            lead: id == 1,
-        })
-        .collect();
+    let members = [1, 2, 3, 4].map(PaneId);
     let tree = lead_others(PaneId(1), &members);
     // 3 and 4 hidden: 2 alone at the lead's right. 3 back, 4 still on the
     // shelf: 2 and 3 share the stack.
@@ -1169,13 +1163,7 @@ fn the_even_grid_s_dividers_name_the_pairs_of_the_tree_fix_makes_of_it() {
 
 #[test]
 fn lead_and_others_has_a_divider_beside_the_lead_and_one_between_each_two_others() {
-    let members: Vec<Member> = [1, 2, 3, 4, 5]
-        .into_iter()
-        .map(|id| Member {
-            pane: PaneId(id),
-            lead: id == 1,
-        })
-        .collect();
+    let members = [1, 2, 3, 4, 5].map(PaneId);
     let laid = arranged(
         &uneven(),
         &ask(&[1, 2, 3, 4, 5], &[], None),
@@ -1369,13 +1357,7 @@ fn in_the_even_grid_a_row_s_dividers_meet_those_between_the_rows_in_ts_and_cross
 
 #[test]
 fn lead_and_others_has_a_t_on_the_lead_s_divider_for_each_two_others() {
-    let members: Vec<Member> = [1, 2, 3, 4, 5]
-        .into_iter()
-        .map(|id| Member {
-            pane: PaneId(id),
-            lead: id == 1,
-        })
-        .collect();
+    let members = [1, 2, 3, 4, 5].map(PaneId);
     let laid = arranged(
         &uneven(),
         &ask(&[1, 2, 3, 4, 5], &[], None),

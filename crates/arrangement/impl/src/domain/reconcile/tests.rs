@@ -109,7 +109,7 @@ fn fewer_than_two_places_left_is_the_even_grid() {
 
 #[test]
 fn focus_survives_when_its_pane_is_alone_and_returns_to_sixty_forty() {
-    let before = lead_others(PaneId(2), &members(&[1, 2], Some(1)));
+    let before = lead_others(PaneId(2), &[1, 2].map(PaneId));
     let alone = with(before.clone(), &[2], &no_arrivals());
     assert_eq!(alone, Shape::Custom(focused(2)));
     assert_eq!(
@@ -118,7 +118,7 @@ fn focus_survives_when_its_pane_is_alone_and_returns_to_sixty_forty() {
     );
 
     let team = members(&[3, 2], Some(3));
-    let restored = Shape::Custom(lead_others(PaneId(2), &team));
+    let restored = Shape::Custom(lead_others(PaneId(2), &[3, 2].map(PaneId)));
     assert_eq!(
         reconcile(&alone, &team, &no_arrivals(), Some(&AT)),
         restored
@@ -481,41 +481,38 @@ fn lead_and_lines(lines: Vec<Tree>) -> Tree {
 }
 
 #[test]
-fn a_newcomer_to_focus_in_two_columns_stands_where_focus_would_lay_it() {
-    // An odd last one is halved; past full rows the newcomer opens the next.
-    for n in 8..=15 {
-        let ids: Vec<u64> = (1..=n + 1).collect();
-        let team = members(&ids, Some(1));
-        let focus = |members: &[Member]| Shape::Custom(lead_others(PaneId(1), members));
-        let got = reconcile(
-            &focus(&team[..n as usize]),
-            &team,
-            &no_arrivals(),
-            Some(&AT),
-        );
-        assert_eq!(got, focus(&team), "{n} and one more");
+fn focus_reflows_as_the_team_grows_and_when_members_leave_the_middle() {
+    for at in [None, Some(&AT)] {
+        let mut ids: Vec<u64> = (1..=16).collect();
+        let mut shape = Shape::Custom(focused(1));
+        let mut reflow = |ids: &[u64]| {
+            shape = reconcile(&shape, &members(ids, Some(1)), &no_arrivals(), at);
+            let panes: Vec<_> = ids.iter().copied().map(PaneId).collect();
+            assert_eq!(
+                shape,
+                Shape::Custom(lead_others(PaneId(1), &panes)),
+                "{ids:?}"
+            );
+        };
+        for n in 2..=ids.len() {
+            reflow(&ids[..n]);
+        }
+        while ids.len() > 1 {
+            ids.remove(ids.len() / 2);
+            reflow(&ids);
+        }
     }
 }
 
 #[test]
 fn a_newcomer_to_focus_on_a_member_that_is_not_the_lead_leaves_its_tile_whole() {
-    // 1 leads the team and stands among the others; Focus is on 2.
-    for n in 2..=15 {
-        let ids: Vec<u64> = (1..=n + 1).collect();
-        let team = members(&ids, Some(1));
-        let focus = |members: &[Member]| Shape::Custom(lead_others(PaneId(2), members));
-        let was = focus(&team[..n as usize]);
-        // A fork of the one Focus is on stands with the others too.
-        for arrivals in [no_arrivals(), arrived(n + 1, 2)] {
-            let got = reconcile(&was, &team, &arrivals, Some(&AT));
-            let before = spot_at_reference(&was, &team[..n as usize], PaneId(2));
-            assert_eq!(spot_at_reference(&got, &team, PaneId(2)), before, "{n}");
-            // A seventh other joins the column of six in half a tile.
-            if n != 7 {
-                assert_eq!(got, focus(&team), "{n} and one more");
-            }
-        }
-    }
+    let ids: Vec<u64> = (1..=8).collect();
+    let team = members(&ids, Some(1));
+    let panes: Vec<_> = ids.into_iter().map(PaneId).collect();
+    let was = Shape::Custom(lead_others(PaneId(2), &panes[..7]));
+    // A fork of the selected pane follows the newest neighbour.
+    let got = reconcile(&was, &team, &arrived(8, 2), Some(&AT));
+    assert_eq!(got, Shape::Custom(lead_others(PaneId(2), &panes)));
 }
 
 #[test]

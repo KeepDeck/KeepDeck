@@ -10,8 +10,9 @@
 //!   places, and a row this build cannot read is kept as it was.
 //! - WHO LEFT GOES FIRST. Its leaf goes, and its group closes up by the
 //!   weights of the parts that stay; its own weight is thrown away.
-//! - FOCUS SURVIVES ALONE. If only its marked place stays, it fills the
-//!   stage alone or restores the standard Focus split with its first neighbour.
+//! - STANDARD FOCUS REFLOWS with the same builder as the Focus command. The
+//!   surviving panes keep their order and each arrival follows its anchor.
+//!   A marked place left alone also returns to standard Focus.
 //! - NEWCOMERS STAND ONE AT A TIME, IN THE DECK'S ORDER, each by the rule
 //!   below, so a batch stands as one by one would.
 //! - OTHERWISE, FEWER THAN TWO PLACES, OR THE EVEN GRID AGAIN, IS THE EVEN
@@ -48,7 +49,7 @@ use keepdeck_lifecycle_api::PaneId;
 use keepdeck_terminal_api::Grid;
 
 use super::even::is_even;
-use super::lead::lead_others;
+use super::lead::{lead_others, standard_focus};
 use super::shape::{Shape, Side, Tree};
 use super::tile::{grids_at_reference, Reference3};
 
@@ -79,28 +80,47 @@ pub fn reconcile(
         return shape.clone();
     };
     let panes: Vec<PaneId> = members.iter().map(|member| member.pane).collect();
-    let Some(mut tree) = tree.keep(&|pane| panes.contains(&pane)) else {
+    let Some(mut kept) = tree.keep(&|pane| panes.contains(&pane)) else {
         return Shape::Even;
     };
-    if settles(&tree, &panes) {
+    if settles(&kept, &panes) {
         return Shape::Even;
     }
+    let mut places = kept.places();
+    if places.len() == panes.len() && kept == *tree {
+        return Shape::Custom(kept);
+    }
+
+    // Test the original tree: pruning a row can make a standard layout look
+    // custom, or erase the only evidence of a user's adjustment.
+    let focused = match kept {
+        Tree::Leaf {
+            pane,
+            focused: true,
+        } => Some(pane),
+        _ => standard_focus(tree).filter(|pane| panes.contains(pane)),
+    };
+    if let Some(focused) = focused {
+        for &pane in &panes {
+            if !places.contains(&pane) {
+                let after = anchor(&places, &|p| p == focused, arrivals.get(&pane))
+                    .expect("the focused pane has a place");
+                places.insert(after.index + 1, pane);
+            }
+        }
+        return Shape::Custom(lead_others(focused, &places));
+    }
+
     for member in members {
-        if tree.places().contains(&member.pane) {
+        if kept.places().contains(&member.pane) {
             continue;
         }
-        tree = match tree {
-            Tree::Leaf {
-                pane: focused,
-                focused: true,
-            } => lead_others(focused, std::slice::from_ref(member)),
-            _ => stand(&tree, member.pane, members, arrivals, at),
-        };
-        if settles(&tree, &panes) {
+        kept = stand(&kept, member.pane, members, arrivals, at);
+        if settles(&kept, &panes) {
             return Shape::Even;
         }
     }
-    Shape::Custom(tree)
+    Shape::Custom(kept)
 }
 
 /// Whether `tree` is no arrangement of its own: a lone unmarked place, or
@@ -134,13 +154,10 @@ fn stand(
             .any(|member| member.pane == place && member.lead),
     };
     let places = tree.places();
-    let source = arrivals
-        .get(&pane)
-        .copied()
-        .filter(|&after| places.contains(&after) && !held(after));
-    let Some(anchor) = source.or_else(|| newest(&places, &held)) else {
+    let Some(after) = anchor(&places, &held, arrivals.get(&pane)) else {
         return tree.clone();
     };
+    let anchor = places[after.index];
     let mut stood = tree.clone();
     let halves = tree
         .group_of(anchor)
@@ -151,7 +168,7 @@ fn stand(
         stood.stand_beside(anchor, pane, Side::After);
     }
     // A fork stays by its source; with nothing to judge by, the rule stands.
-    let (None, Some(at)) = (source, at) else {
+    let (false, Some(at)) = (after.fork, at) else {
         return stood;
     };
     let before = grids_at_reference(at, &Shape::Custom(tree.clone()), &places);
@@ -193,11 +210,31 @@ fn cells(grid: Grid) -> u32 {
     u32::from(grid.cols) * u32::from(grid.rows)
 }
 
-/// The newest of `places` that is not `held`: the greatest pane — or the
-/// greatest of all, when every place is.
-fn newest(places: &[PaneId], held: &impl Fn(PaneId) -> bool) -> Option<PaneId> {
-    let others = places.iter().copied().filter(|&place| !held(place)).max();
-    others.or_else(|| places.iter().copied().max())
+/// The place a newcomer follows, and whether its fork source holds it there.
+struct Anchor {
+    index: usize,
+    fork: bool,
+}
+
+fn anchor(
+    places: &[PaneId],
+    held: &impl Fn(PaneId) -> bool,
+    source: Option<&PaneId>,
+) -> Option<Anchor> {
+    if let Some(index) = source
+        .copied()
+        .filter(|&pane| !held(pane))
+        .and_then(|source| places.iter().position(|&pane| pane == source))
+    {
+        return Some(Anchor { index, fork: true });
+    }
+    // Prefer the newest unprotected pane. If all are held, take the newest.
+    let (index, _) = places
+        .iter()
+        .copied()
+        .enumerate()
+        .max_by_key(|&(_, pane)| (!held(pane), pane))?;
+    Some(Anchor { index, fork: false })
 }
 
 /// Whether `stood`, the tree with the newcomer `pane` standing, holds a

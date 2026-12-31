@@ -412,7 +412,7 @@ async fn an_intent_is_answered_in_the_version_its_change_is_framed_in() {
         framed.rev,
         answer.rev
     );
-    let led = Shape::Custom(lead_others(PaneId(1), &members()));
+    let led = Shape::Custom(lead_others(PaneId(1), &team_asked().members));
     assert_ne!(
         frame(&CHROME, &team_asked(), &led),
         frame(&CHROME, &team_asked(), &Shape::Even)

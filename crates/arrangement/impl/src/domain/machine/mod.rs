@@ -107,7 +107,7 @@ pub use super::reconcile::Member;
 use super::chrome::{Chrome, Reference};
 use super::gesture::corner::{corner_equalized, corner_released, CornerAsk, CornerBy};
 use super::gesture::{equalized, released, TrackAsk};
-use super::lead::{lead_of, lead_others};
+use super::lead::{lead_of, lead_others, standard_focus};
 use super::offers::{self, offers, Offers};
 use super::reconcile::reconcile;
 use super::shape::{Change, Shape, Step, Tree};
@@ -773,10 +773,14 @@ fn asked(state: &State, ask: AskId, team: &TeamId, intent: Intent) -> Next<State
             if !panes.contains(&lead) {
                 return Err(Refusal::PairGone);
             }
-            let shape = Shape::Custom(lead_others(lead, members));
-            let shape = state.reconciled(team, &shape, &panes);
+            let current = current();
+            // The tree keeps the order of forks after their arrival records are consumed.
+            let shape = match &current {
+                Shape::Custom(tree) if standard_focus(tree) == Some(lead) => current.clone(),
+                _ => Shape::Custom(lead_others(lead, &panes)),
+            };
             let by = Change::LeadOthers { lead };
-            Ok(reshape(state, ask, team, current(), shape, by))
+            Ok(reshape(state, ask, team, current, shape, by))
         }),
         Intent::Resize { track, by } => {
             resized(state, ask, team, &panes, |current, chrome, cell| {

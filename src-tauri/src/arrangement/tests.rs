@@ -28,7 +28,7 @@ use keepdeck_arrangement::domain::gesture::corner::{corner_track, CornerAsk};
 use keepdeck_arrangement::domain::gesture::{track, PressAsk, Pressed, TrackAsk, TrackRefusal};
 use keepdeck_arrangement::domain::lead::lead_others;
 use keepdeck_arrangement::domain::machine::{
-    Answered, Arrival, Intent, Member, Outcome, Refusal, Snapshot, State, TeamShape, UndoKind,
+    Answered, Arrival, Intent, Outcome, Refusal, Snapshot, State, TeamShape, UndoKind,
 };
 use keepdeck_arrangement::domain::offers::{Offer, Offers};
 use keepdeck_arrangement::domain::shape::{Axis, Part, Shape, Tree};
@@ -1319,17 +1319,10 @@ fn the_frame_door_asked_after_the_ask_door_lays_the_team_as_its_answer_made_it()
     let even = framed();
     let again = asked(app, Intent::Undo);
 
-    let members: Vec<Member> = [(1, true), (2, false), (3, false)]
-        .into_iter()
-        .map(|(pane, lead)| Member {
-            pane: PaneId(pane),
-            lead,
-        })
-        .collect();
     let lead_and_others = frame(
         &CHROME,
         &ask,
-        &Shape::Custom(lead_others(PaneId(1), &members)),
+        &Shape::Custom(lead_others(PaneId(1), &ask.members)),
     );
     assert_ne!(lead_and_others, frame(&CHROME, &ask, &Shape::Even));
     assert_eq!(
