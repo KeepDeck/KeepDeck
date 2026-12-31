@@ -108,6 +108,34 @@ fn fewer_than_two_places_left_is_the_even_grid() {
 }
 
 #[test]
+fn focus_survives_when_its_pane_is_alone_and_returns_to_sixty_forty() {
+    let before = lead_others(PaneId(2), &members(&[1, 2], Some(1)));
+    let alone = with(before.clone(), &[2], &no_arrivals());
+    assert_eq!(alone, Shape::Custom(focused(2)));
+    assert_eq!(
+        reconcile(&alone, &members(&[2], None), &no_arrivals(), Some(&AT)),
+        alone
+    );
+
+    let team = members(&[3, 2], Some(3));
+    let restored = Shape::Custom(lead_others(PaneId(2), &team));
+    assert_eq!(
+        reconcile(&alone, &team, &no_arrivals(), Some(&AT)),
+        restored
+    );
+    assert_eq!(
+        reconcile(
+            &Shape::Custom(before.clone()),
+            &team,
+            &no_arrivals(),
+            Some(&AT)
+        ),
+        restored
+    );
+    assert_eq!(with(before, &[1, 3], &no_arrivals()), Shape::Even);
+}
+
+#[test]
 fn a_shape_that_is_the_even_grid_again_is_the_even_grid() {
     // Four leaves the second row: a row of two over the third, the even
     // grid of three.

@@ -10,10 +10,12 @@
 //!   places, and a row this build cannot read is kept as it was.
 //! - WHO LEFT GOES FIRST. Its leaf goes, and its group closes up by the
 //!   weights of the parts that stay; its own weight is thrown away.
+//! - FOCUS SURVIVES ALONE. If only its marked place stays, it fills the
+//!   stage alone or leads the standard Focus layout when others come.
 //! - NEWCOMERS STAND ONE AT A TIME, IN THE DECK'S ORDER, each by the rule
 //!   below, so a batch stands as one by one would.
-//! - FEWER THAN TWO PLACES, OR THE EVEN GRID AGAIN, IS THE EVEN GRID. Judged
-//!   after the leaving and after each newcomer.
+//! - OTHERWISE, FEWER THAN TWO PLACES, OR THE EVEN GRID AGAIN, IS THE EVEN
+//!   GRID. Judged after the leaving and after each newcomer.
 //! - ONE PLACE IS HELD: Focus's, whoever stands there, or, in an arrangement
 //!   with none, the lead's. No newcomer changes it.
 //! - A NEWCOMER STANDS AFTER THE NEWEST. Its anchor is the newest member
@@ -46,6 +48,7 @@ use keepdeck_lifecycle_api::PaneId;
 use keepdeck_terminal_api::Grid;
 
 use super::even::is_even;
+use super::lead::lead_others;
 use super::shape::{Shape, Side, Tree};
 use super::tile::{grids_at_reference, Reference3};
 
@@ -79,6 +82,13 @@ pub fn reconcile(
     let Some(mut tree) = tree.keep(&|pane| panes.contains(&pane)) else {
         return Shape::Even;
     };
+    if let Tree::Leaf {
+        pane,
+        focused: true,
+    } = tree
+    {
+        return Shape::Custom(lead_others(pane, members));
+    }
     if settles(&tree, &panes) {
         return Shape::Even;
     }
