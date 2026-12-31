@@ -423,7 +423,7 @@ describe("a corner's gesture over the stage", () => {
     expect(deck.gesture.getSnapshot()).toBeNull();
   });
 
-  it.each(["answered", "lost"])("lets go of both the picture and the terminals when the resize reply is %s", async (reply) => {
+  it("keeps the picture and the hold until the release's item of the shape has ended, then lets both go in one change", async () => {
     const deck = await cornerPinned();
     const picture = deck.gesture.getSnapshot();
 
