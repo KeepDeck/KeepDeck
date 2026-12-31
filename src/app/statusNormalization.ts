@@ -12,9 +12,10 @@ export function normalizeStatusBatch(
   contextOnly = false,
   scope?: { conversation: string | null; previous: PaneStatus | null; reconcile: boolean },
   observation?: StatusObservation,
-): { events: AgentStatusEvent[]; receipt?: StatusReceipt; retract?: ProgramStatus; state: unknown; unmatched?: true; confirmed?: unknown } {
+): { events: AgentStatusEvent[]; receipt?: StatusReceipt; retract?: ProgramStatus; dismiss?: ProgramStatus; state: unknown; unmatched?: true; confirmed?: unknown } {
   let receipt: StatusReceipt | undefined;
   let retract: ProgramStatus | undefined;
+  let dismiss: ProgramStatus | undefined;
   let confirmed: unknown;
   let unmatched = false;
   let state = initial;
@@ -55,8 +56,9 @@ export function normalizeStatusBatch(
       state = result.state;
       receipt = result.receipt ?? receipt;
       retract = result.retract ?? retract;
+      dismiss = result.dismiss ?? dismiss;
     }
     if (!contextOnly) events.push(...edges);
   }
-  return { events, state, receipt, retract, ...(unmatched ? { unmatched: true } : {}), ...(confirmed !== undefined ? { confirmed } : {}) };
+  return { events, state, receipt, retract, dismiss, ...(unmatched ? { unmatched: true } : {}), ...(confirmed !== undefined ? { confirmed } : {}) };
 }

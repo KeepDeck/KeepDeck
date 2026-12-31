@@ -30,6 +30,7 @@ export function statusPayloadLabel(payload: unknown, eventName: string | null): 
     : null;
   if (payload.kind === "service.status") return "service.status";
   if (payload.kind === "program.status") return "OSC 7501";
+  if (payload.kind === "program.unavailable") return "terminal screen loss";
   if (payload.kind === CARRIED_RECORD) return mark ? `${CARRIED_RECORD}(${mark})` : CARRIED_RECORD;
   if (payload.kind === "store.batch") {
     const count = Array.isArray(payload.records) ? payload.records.length : 0;

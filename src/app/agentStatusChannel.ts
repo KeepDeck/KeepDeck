@@ -20,11 +20,12 @@ import type { TerminalWindow } from "./terminalWindow";
 /** Only the terminal channel constructs this. A JSON bridge envelope cannot
  * select the terminal decoder, nor can a program record enter hook handover. */
 class ProgramReport {
-  readonly kind = "program.status";
+  readonly kind: "program.status" | "program.unavailable";
   readonly agent: string;
-  readonly record: ProgramStatus;
+  readonly record: ProgramStatus | null;
 
-  constructor(agent: string, record: ProgramStatus) {
+  constructor(agent: string, record: ProgramStatus | null) {
+    this.kind = record ? "program.status" : "program.unavailable";
     this.agent = agent;
     this.record = record;
   }
@@ -135,9 +136,11 @@ export function createAgentStatusChannel(
     let normalizer = admittedFor.get(status);
     if (!normalizer) {
       const bridge = admittedNormalizer(status);
-      normalizer = (payload, at, context) => payload instanceof ProgramReport
-        ? status.program?.normalize(payload.record, at, context?.state, context?.observation) ?? null
-        : bridge(payload, at, context);
+      normalizer = (payload, at, context) => {
+        if (!(payload instanceof ProgramReport)) return bridge(payload, at, context);
+        if (!payload.record) return status.program?.unavailable?.(at, context?.state) ?? null;
+        return status.program?.normalize(payload.record, at, context?.state, context?.observation) ?? null;
+      };
       admittedFor.set(status, normalizer);
     }
     return normalizer;
@@ -393,6 +396,12 @@ export function createAgentStatusChannel(
   const unsubscribeBegun = sessions.onSessionBegan?.((id) => syncProcess(id, paneOf(id)?.agentType, true));
   syncProcesses();
 
+  function livePane(id: string | null, session: SessionId) {
+    if (id === null) return;
+    const process = sessions.state(id);
+    return process.kind === "live" && process.session === session ? paneOf(id) : undefined;
+  }
+
   // PTY ids are unique per launch. Even a late fact from the same pane's
   // previous process cannot name its replacement. A bare launch can speak
   // this protocol without a bridge.
@@ -401,6 +410,13 @@ export function createAgentStatusChannel(
     if (fact.kind === "freed" || fact.kind === "fell") {
       roots.delete(fact.session);
       recentProgramLogs.delete(fact.session);
+      if (fact.kind === "fell") {
+        const pane = livePane(sessions.paneOf(fact.session), fact.session);
+        if (pane && declaring.get(pane.agentType)?.program?.unavailable) {
+          tracker.prepare(pane.id, new ProgramReport(pane.agentType, null)).finish();
+        }
+      }
+      return;
     }
     if (fact.kind !== "programStatus") return;
     const { app, state, id: recordId, reason, progress } = fact;
@@ -414,13 +430,10 @@ export function createAgentStatusChannel(
     const traceUnrouted = () => traceProgram(id, fact.session, record, "incoming")?.(
       state === "blocked" ? "cached awaiting-live-pane" : "discarded no-live-pane",
     );
-    if (id === null) { traceUnrouted(); return; }
-    const process = sessions.state(id);
-    if (process.kind !== "live" || process.session !== fact.session) { traceUnrouted(); return; }
-    const pane = paneOf(id);
+    const pane = livePane(id, fact.session);
     if (!pane) { traceUnrouted(); return; }
     root.delivered = true;
-    deliver(id, pane.agentType, fact.session, record, "incoming");
+    deliver(pane.id, pane.agentType, fact.session, record, "incoming");
   });
 
   // Some agents report an approval prompt and stay silent until the command

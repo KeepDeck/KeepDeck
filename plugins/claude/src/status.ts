@@ -215,7 +215,20 @@ type Background = "wake" | "empty" | "other";
 type Stop = { kind: "stop"; at: number; background: Background };
 type Answer = Extract<AgentStatusEvent, { kind: "turn-end" }>;
 type Boundary = Stop | Answer;
-type Program = { phase: "working" | "blocked" | "settled"; at: number; confirmed?: Answer };
+type Outcome = Answer | Extract<AgentStatusEvent, { kind: "parked" }>;
+type Program = {
+  phase: "working" | "blocked" | "settled";
+  at: number;
+  record: ProgramStatus;
+  confirmed?: Outcome;
+  /** Main prompt confirmed since this root was last reported. */
+  answeredPrompt?: string;
+};
+// A submitted prompt can precede its first terminal report. In that window
+// only a reminder naming this prompt can take over from a previous root.
+// A withdrawn active root leaves its turn open until a result or a new turn.
+// Both withdrawn and a fresh pane admit hook reminders.
+type WaitSource = "osc" | "awaiting-root" | "withdrawn";
 
 /** Opaque to the tracker. Hook prompt ids belong to a separate namespace
  * from the turn ids the Mod pairs inside Claude. */
@@ -225,6 +238,7 @@ class TurnFacts {
     readonly boundary?: Boundary,
     readonly goal?: GoalCheck,
     readonly program?: Program,
+    readonly waitSource?: WaitSource,
   ) {}
 }
 
@@ -246,22 +260,37 @@ function mainSessionStarted(launch: StatusObservation, source: unknown): { recei
   }
 }
 
+function programUnavailable(previous: unknown) {
+  if (!(previous instanceof TurnFacts) || (previous.waitSource !== "osc" && previous.waitSource !== "awaiting-root")) return null;
+  const program = previous.program;
+  const outcome = program?.confirmed;
+  const source = program && program.phase !== "settled" && !outcome ? "withdrawn" : undefined;
+  return {
+    kind: "status-reduction" as const,
+    state: new TurnFacts(previous.promptId, previous.boundary, previous.goal, undefined, source),
+    events: outcome?.kind === "turn-end" ? [outcome] : [],
+  };
+}
+
 /** Claude keeps the root working across goal evaluations and background
  * wakes. A named record can disappear while the root is still busy. */
 export const claudeProgram: NonNullable<AgentStatus["program"]> = {
   app: "claude-code",
+  unavailable: (_at, previous) => programUnavailable(previous),
   normalize(report, at, previous, observation) {
     if (report.id !== null) return null;
     const before = previous instanceof TurnFacts ? previous : undefined;
     const program = before?.program;
     const active = program && program.phase !== "settled";
+    const activity = observation?.activity;
+    const followsResult = program?.phase === "settled" || activity === "done" || activity === "failed";
     let receipt: StatusReceipt | undefined;
     let retract: ProgramStatus | undefined;
     const update = (phase: Program["phase"] | undefined, ...events: AgentStatusEvent[]) => {
       const ended = phase === "settled";
-      const fresh = program?.phase === "settled" && (phase === "working" || phase === "blocked");
-      const state = new TurnFacts(fresh ? undefined : before?.promptId, ended ? undefined : before?.boundary,
-        ended ? undefined : before?.goal, phase && { phase, at });
+      const fresh = followsResult && (phase === "working" || phase === "blocked");
+      const state = new TurnFacts(fresh ? undefined : before?.promptId, ended || fresh ? undefined : before?.boundary,
+        ended || fresh ? undefined : before?.goal, phase && { phase, at, record: report }, "osc");
       return { kind: "status-reduction" as const, state, events, receipt, retract };
     };
     const launch = atLaunch(observation);
@@ -279,31 +308,48 @@ export const claudeProgram: NonNullable<AgentStatus["program"]> = {
     }
     switch (report.state) {
       case "working":
-        if (program?.phase === "working") return null;
-        return update("working", { kind: active ? "resumed" : "turn-observed", at });
+        if (program?.phase === "working") {
+          // Keep the latest root identity for withdrawal and for ordering
+          // against a confirmed answer, without restarting the activity clock.
+          const current = { ...program, record: report, answeredPrompt: undefined };
+          const state = new TurnFacts(before?.promptId, before?.boundary, before?.goal, current, "osc");
+          return { kind: "status-reduction", state, events: [] };
+        }
+        return update("working", { kind: active || activity === "waiting" ? "resumed" : "turn-observed", at });
       case "blocked": {
         const wait: AgentStatusEvent = { kind: "waiting", at, reason: report.reason === "question" ? "question" : "permission" };
         // A dialog can be the first report after a completed turn.
-        return program?.phase === "settled"
+        return followsResult
           ? update("blocked", { kind: "turn-observed", at }, wait)
           : update("blocked", wait);
       }
       case "done":
         // This is a result even when neither hooks nor the Mod is present.
         // An empty task list also releases orphaned subagent brackets.
-        return update("settled", program?.confirmed?.liveAgentIds?.length === 0 ||
+        return update("settled", (program?.confirmed?.kind === "turn-end" && program.confirmed.liveAgentIds?.length === 0) ||
           (before?.boundary?.kind === "stop" && before.boundary.background === "empty")
           ? confirmedStop("empty", at) : { kind: "turn-end", at });
       case "error":
         return update("settled", turnFailedEvent(at, "unknown", undefined));
       case "idle":
-        if (active) return update("settled", { kind: "interrupted", at, scope: "main" });
-        return before ? null : { kind: "ready", at };
+        if (active || (!followsResult && (activity === "waiting" ||
+          (activity === "working" && before?.waitSource === "withdrawn")))) {
+          return update("settled", { kind: "interrupted", at, scope: "main" });
+        }
+        if (!program && activity === "working") {
+          // A startup idle can trail the hook that opened the first turn.
+          // It reports no work for that prompt. Keep a matching reminder eligible.
+          if (before?.waitSource === "awaiting-root") return null;
+          const state = new TurnFacts(before?.promptId, before?.boundary, before?.goal, undefined, "awaiting-root");
+          return { kind: "status-reduction", state, events: [], receipt };
+        }
+        if (before?.waitSource === "osc") return null;
+        return before || followsResult
+          ? update(undefined) : update(undefined, { kind: "ready", at });
       case "clear":
         // A clear proves nothing by itself. Fall back to a result already
         // confirmed by Stop and the Mod or transcript, if we have one.
-        if (program?.confirmed) return update(undefined, program.confirmed);
-        return active ? update(undefined) : null;
+        return programUnavailable(before);
       default:
         return null;
     }
@@ -340,6 +386,8 @@ export const normalizeClaudeStatus: StatusNormalizer = (payload, at, context) =>
   const before = context?.state instanceof TurnFacts ? context.state : undefined;
   let promptId = before?.promptId;
   let program = before?.program;
+  let waitSource = before?.waitSource;
+  let dismiss: ProgramStatus | undefined;
   let goal = before?.goal;
   let boundary = before?.boundary;
   let fact: Stop | AgentStatusEvent | null;
@@ -368,15 +416,25 @@ export const normalizeClaudeStatus: StatusNormalizer = (payload, at, context) =>
     if (foreign) return null;
     if (name === "UserPromptSubmit") {
       if (event.agent_id) return null;
-      // A settled root still refers to the previous prompt. Its next
-      // working report can arrive on either side of this submission.
-      if (program?.phase === "settled") program = undefined;
       // Null records an unnumbered main prompt. Undefined means none seen.
       promptId = context?.conversation === undefined ? id ?? undefined
         : session && session === context.conversation ? id ?? null : undefined;
+      // A new main prompt after a confirmed answer can retire an apparently
+      // active root. A root received since that answer may already be the new turn.
+      const stale = program?.answeredPrompt && promptId && promptId !== program.answeredPrompt;
+      if (waitSource === "osc" && (!program || program.phase === "settled" || stale)) {
+        dismiss = program?.record;
+        program = undefined;
+        waitSource = "awaiting-root";
+      }
     }
     if ((name === "Stop" || name === "Interrupt") && (event.agent_id || (id && promptId && id !== promptId))) return null;
     fact = hookFact(event, at);
+    if (name === "Notification" && fact?.kind === "waiting") {
+      if (waitSource === "osc" || (id && promptId && id !== promptId) ||
+        (waitSource === "awaiting-root" && (!id || id !== promptId || event.agent_id))) fact = null;
+      else if (waitSource === "awaiting-root") waitSource = undefined;
+    }
   }
 
   let receipt: StatusReceipt | undefined;
@@ -401,6 +459,7 @@ export const normalizeClaudeStatus: StatusNormalizer = (payload, at, context) =>
   if (fact?.kind === "stop" || fact?.kind === "turn-end") {
     ({ boundary, edge } = joinBoundary(boundary, fact));
     if (!boundary || (goal && fact.kind === "turn-end" && fact.at >= goal.at)) goal = undefined;
+    if (!boundary && waitSource === "withdrawn") waitSource = undefined;
   } else {
     edge = fact;
     if (edge?.kind === "ready") promptId = undefined;
@@ -410,36 +469,39 @@ export const normalizeClaudeStatus: StatusNormalizer = (payload, at, context) =>
       // The goal sentinel can precede its own UserPromptSubmit.
       if (edge.kind !== "turn-start" || boundary) goal = undefined;
       boundary = undefined;
+      if (waitSource === "withdrawn") waitSource = undefined;
     }
   }
 
   if (program?.confirmed && fact && fact.at >= program.confirmed.at &&
     (fact.kind === "turn-start" || fact.kind === "turn-observed" || fact.kind === "stop")) {
-    program = { phase: program.phase, at: program.at };
+    program = { ...program, confirmed: undefined };
   }
   if (program && program.phase !== "settled" && edge) {
     // Prompt hooks can arrive after the terminal already opened this turn.
     // A tool completion cannot answer a dialog the root still shows.
     if (edge.kind === "turn-start" || edge.kind === "turn-observed" ||
       (program.phase === "blocked" && edge.kind === "resumed")) edge = null;
-    else if (edge.kind === "turn-end") {
+    else if (edge.kind === "turn-end" || edge.kind === "parked") {
       // The foreground answer can be complete while the session is still
       // waiting for Bash. Keep its confirmation for fallback on PTY clear.
-      if (edge.at >= program.at) program = { ...program, confirmed: edge };
-      edge = null;
+      if (edge.at >= program.at) {
+        program = { ...program, confirmed: edge, answeredPrompt: edge.kind === "turn-end" ? promptId ?? undefined : undefined };
+      }
+      if (edge.kind === "turn-end") edge = null;
     } else if (edge.kind === "turn-failed" || edge.kind === "interrupted") {
       if (edge.at < program.at) edge = null;
-      else program = { phase: "settled", at: edge.at };
+      else program = { phase: "settled", at: edge.at, record: program.record };
     }
   }
   const mode = modeEdge(payload, at);
   const changed = promptId !== before?.promptId || boundary !== before?.boundary || goal !== before?.goal ||
-    program !== before?.program;
+    program !== before?.program || waitSource !== before?.waitSource;
   if (!mode && !changed && !receipt) return edge;
-  const state = changed ? new TurnFacts(promptId, boundary, goal, program) : before;
+  const state = changed ? new TurnFacts(promptId, boundary, goal, program, waitSource) : before;
   const events = edge ? [edge] : [];
   if (mode) events.push(mode);
-  return { kind: "status-reduction", state, events, receipt, retract };
+  return { kind: "status-reduction", state, events, receipt, retract, dismiss };
 };
 
 /**

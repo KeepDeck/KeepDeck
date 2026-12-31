@@ -162,6 +162,8 @@ export interface StatusReceipt {
  * record whose effect this report may still retract. */
 export interface StatusObservation {
   readonly generation: number;
+  /** The pane's current activity before applying this report. */
+  readonly activity?: "started" | "ready" | "working" | "waiting" | "done" | "failed";
   readonly checkpoint?: unknown;
   readonly program?: ProgramStatus;
 }
@@ -178,6 +180,9 @@ export interface StatusReduction {
   /** Withdraw this program record's effect before folding the replacement
    * events. Only the exact record offered in the observation is eligible. */
   readonly retract?: ProgramStatus;
+  /** Forget this exact root for key handling and replay when it belongs to a
+   * previous turn. Already applied activity remains in the fold. */
+  readonly dismiss?: ProgramStatus;
   readonly diagnostic?: "unmatched-failure";
   /** A main request seen in the initial store drain can confirm a live
    * prompt. Merge only that fact into the live checkpoint, never replay
@@ -245,6 +250,8 @@ export interface AgentStatus {
   program?: {
     readonly app: string | null;
     normalize(report: ProgramStatus, at: number, state: unknown, observation?: StatusObservation): StatusNormalization;
+    /** The terminal screen fell and can no longer deliver program records. */
+    unavailable?(at: number, state: unknown): StatusNormalization;
   };
   /** Normalize this agent's bridge status payloads (hook reporters, the
    * host tailer's interrupt markers — whatever its reporters emit). */

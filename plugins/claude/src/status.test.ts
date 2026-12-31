@@ -32,7 +32,7 @@ describe("Claude Code terminal records", () => {
   it("distinguishes Esc during work from acknowledging a completed answer", () => {
     const start = report("working");
     if (start?.kind !== "status-reduction") throw new Error("Missing terminal checkpoint");
-    expect(report("working", start.state)).toBeNull();
+    expect(report("working", start.state)).toMatchObject({ events: [] });
     expect(report("idle", start.state)).toMatchObject({
       events: [{ kind: "interrupted", at: 200, scope: "main" }],
     });

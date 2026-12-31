@@ -407,7 +407,8 @@ export function createAgentStatusTracker(): AgentStatusTracker {
         conversation === undefined ? undefined : {
           conversation: terminal?.conversation() ?? conversation, previous: current, reconcile: payload.reconcile === true,
         }, payload.reconcile === true || payload.contextOnly === true ? undefined : {
-          generation: generations.get(paneId) ?? 0, checkpoint: receipt?.state, program: verified ? origin.record : undefined,
+          generation: generations.get(paneId) ?? 0, activity: current?.activity.state,
+          checkpoint: receipt?.state, program: verified ? origin.record : undefined,
         });
     };
     const label = () => statusPayloadLabel(payload, eventNamers.get(agent)?.(payload) ?? null);
@@ -429,7 +430,7 @@ export function createAgentStatusTracker(): AgentStatusTracker {
     const edges = initial.events;
     const approval = payload.kind === "service.status" && conversation && payload.session === conversation
       ? payload.attention === "permission" && payload.active === true : undefined;
-    if (approval === undefined && !initial.retract && edges.length === 0 && initial.state === stateNow()) {
+    if (approval === undefined && !initial.retract && !initial.dismiss && edges.length === 0 && initial.state === stateNow()) {
       return ignored(installed ? "receipt-only" : "no-edge");
     }
     // Announced NOW, not at finish: the hook reporting a compaction may be a
@@ -491,6 +492,7 @@ export function createAgentStatusTracker(): AgentStatusTracker {
         // arrive while a hook reply is in flight. Preview never consumed it.
         const currentReceipt = receipts.get(paneId);
         const settled = normalizeAll(installed && installed === currentReceipt ? priorReceipt : currentReceipt, reply);
+        if (settled.dismiss) terminal?.dismiss(settled.dismiss);
         const checkpointChanged = settled.state !== stateNow();
         if (settled.state === undefined) decoderStates.delete(paneId);
         else decoderStates.set(paneId, { normalize, state: settled.state });
