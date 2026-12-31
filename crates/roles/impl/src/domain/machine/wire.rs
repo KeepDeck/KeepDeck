@@ -422,11 +422,12 @@ mod tests {
 
     #[test]
     fn a_command_s_create_grants_the_powers_it_names_as_a_role_file_spells_them() {
-        assert_eq!(shape_of(command(None, None, None, Some(" manageBoard ,, spawnAgents "))).unwrap().grants, [Capability::ManageBoard, Capability::SpawnAgents].into_iter().collect());
+        assert_eq!(shape_of(command(None, None, None, Some(" manageBoard ,, manageAgents "))).unwrap().grants, [Capability::ManageBoard, Capability::ManageAgents].into_iter().collect());
+        assert_eq!(shape_of(command(None, None, None, Some("spawnAgents"))).unwrap().grants, [Capability::ManageAgents].into_iter().collect(), "by its old name");
         assert_eq!(shape_of(command(None, None, None, Some(""))).unwrap().grants, Grants::NONE);
         assert_eq!(shape_of(command(None, None, None, Some("manageBoard, fly"))), Err(FormFault::UnknownPower { name: "fly".into() }));
         assert_eq!(shape_of(command(None, None, None, Some("ManageBoard"))), Err(FormFault::UnknownPower { name: "ManageBoard".into() }));
-        let every = [Capability::AssignWork, Capability::ManageRoster, Capability::CreateRoles, Capability::SpawnAgents, Capability::ManageBoard];
+        let every = [Capability::AssignWork, Capability::ManageRoster, Capability::CreateRoles, Capability::ManageAgents, Capability::ManageBoard];
         for power in every {
             let name = serde_json::to_value(power).unwrap();
             let granted = shape_of(command(None, None, None, name.as_str())).unwrap().grants;

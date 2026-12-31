@@ -20,6 +20,7 @@ import { opencodeHistory, type HistoryPorts } from "./history";
 import { bareFloor, stageLaunch, type LaunchPorts } from "./launch";
 import { skillsConfigDirs, type LayoutPorts } from "./layout";
 import { listModels, prepareSession } from "./models";
+import { opencodeModel } from "./reportedModel";
 import { OPENCODE_MAIL_CHANNELS, opencodeRoleContext, renderOpencodeMail } from "./mail";
 import { OPENCODE_SESSION_ENV, sessionOpening, type OpeningPorts } from "./opening";
 import { attributeOpencodeEvent, normalizeOpencodeStatus } from "./status";
@@ -68,6 +69,7 @@ export function registerOpencode(
     usage: {
       normalize: normalizeOpencodeUsage,
     },
+    model: opencodeModel,
     // Turn lifecycle from the same reporter's bus subscription — which is
     // why this agent needs no transcript recovery: an interrupt is stated
     // on the bus like everything else. It is stated as an ERROR, though,

@@ -34,6 +34,16 @@ Shared cores in `packages/plugin-api` so far:
   envelope, ask, ordered publishing — with the environment and the POST
   supplied by each adapter. Copied beside each adapter by
   `scripts/sync-reporters.mjs`; a test fails while a copy is stale.
+- `agent.report` is the one raw report of what an agent says of itself, from
+  a reporter or from the host's reader of session files. The plugin's `usage`
+  and `model` each read it and may find nothing. The host keeps the last
+  model of each conversation while the pane's terminal lives
+  (`src/app/paneModels.ts`), which `workspace.list` shows as each running
+  agent's `lastReported`, and gives a report to the session journal
+  once, as it comes. Of the reports that came before the pane was bound to
+  their conversation the journal gets the last one, at the binding. A
+  reporter writes none of the host's own keys: `session`, `catchUp`,
+  `subagent`, `sourceAt`, `sourceMtimeMs`, `sourceRef`.
 - Report origin: a pane has one secret, in `KEEPDECK_BRIDGE`. Every process
   under the pane inherits it and keeps it after it detaches; it stands in no
   argv and no config file. (Codex filters what its MCP servers inherit, so
@@ -111,6 +121,7 @@ core" epic.
 | History | listing and reading the CLI's own session store |
 | Fork | moving a session into another working directory |
 | Usage | token, context and rate-limit normalisers |
+| Model | `model.normalize`: which conversation a report is of, and the model and effort it runs on |
 | MCP | injecting KeepDeck's MCP servers per spawn |
 | Skills | pointing the CLI at the staged skills, or building the layout it reads from them in the plugin's own workspace directory |
 | Cwd | `arm.plan`: what the CLI needs planted in the pane's directory, for a CLI whose only door for something is a place there |

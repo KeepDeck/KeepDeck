@@ -26,9 +26,6 @@ export interface ReportCarried extends Pick<NormalizedUsage, "calls" | "links"> 
   usedTokens?: number;
   /** The session its calls belong to, when the report says. */
   sessionId?: string;
-  /** What its conversation runs on now. Never from a replay, which tells of
-   * the past. */
-  runsOn?: NormalizedUsage["runsOn"];
   /** When its agent reported (unix ms); absent when it says nothing of the
    * pane's session. */
   reportedAt?: number;
@@ -145,7 +142,6 @@ export function createPaneUsage(onAnew: (paneId: string) => void = () => {}): Pa
         calls: result.calls,
         ...(!replay && result.pane?.context?.usedTokens !== undefined && { usedTokens: result.pane.context.usedTokens }),
         links: result.links,
-        ...(!replay && result.runsOn && { runsOn: result.runsOn }),
         ...(sessionId ? { sessionId } : {}),
         ...(result.pane ? { reportedAt: result.pane.reportedAt } : {}),
         claim: claimOf(result, { agent, pane: paneId, replay, takenAt }),

@@ -62,7 +62,7 @@ fn deck() -> DeckFacts {
 
 fn consent_for_team_1() -> Consent {
     Consent {
-        folders: vec![Folder { repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-1"), branch: Some("kd/app/1".into()) }],
+        folders: vec![Folder { repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-1"), branch: Some("kd/app/1".into()), stays: false }],
         ..Consent::default()
     }
 }
@@ -134,9 +134,17 @@ impl Sim {
         Intent::Restart { workspace: ws(), pane, mode, target }
     }
 
+    /// Numbers for new panes, as the host hands them over — here the next
+    /// ones up, so that a scenario can name the pane it gets.
+    fn numbers(&self) -> Vec<u64> {
+        let next = self.state.named.last().map_or(1, |top| top.0 + 1);
+        (next..next + 20).collect()
+    }
+
     fn intent(&mut self, intent: Intent) -> AskId {
         let ask = self.next_ask();
-        self.send(Event::Intent { ask, intent });
+        let numbers = self.numbers();
+        self.send(Event::Assigning { ask, intent, candidates: Vec::new(), numbers, resolved: None });
         ask
     }
 
@@ -965,6 +973,29 @@ fn a_failed_cleanup_step_keeps_the_entry_and_the_place_and_says_the_worktree_was
     assert_eq!(probe, Some(Dir::new("/wt/kd-app-2")), "{:?}", sim.answer(create));
 }
 
+/// Git removes linked worktrees only. A team may stand in a folder that is
+/// none, shown as such by the preview: no removal is tried that git would
+/// refuse for good, so nothing stays owed and the folder is free again. The
+/// close is not told either that it changed since it was shown.
+#[test]
+fn a_folder_that_is_no_worktree_is_left_and_nothing_stays_owed() {
+    let whole = Intent::CloseWorkspace { workspace: ws(), consent: Consent::default() };
+    for close in [disband("1", Consent::default()), whole] {
+        let mut sim = Sim::booted();
+        let asked = shown(&sim, &close);
+        let folders = asked.folders.into_iter().map(|folder| Folder { stays: true, ..folder }).collect();
+        let consent = Consent { stops: asked.stops, folders, tickets: asked.creations };
+        let ask = sim.close(match close {
+            Intent::Disband { workspace, team, .. } => Intent::Disband { workspace, team, consent },
+            _ => Intent::CloseWorkspace { workspace: ws(), consent },
+        });
+        assert_eq!(sim.refusal(ask), None);
+        // Git's answer to a removal of what is no worktree.
+        sim.drive_with(&failing(|how| matches!(how, Clean::Checkout { .. })));
+        assert!(sim.state.ops.is_empty() && sim.disk.is_empty(), "nothing owed: {:?}", sim.state.ops);
+    }
+}
+
 /// A checkout whose branches git cannot read is said, with git's word.
 #[test]
 fn a_checkouts_branches_git_cannot_read_are_said() {
@@ -1168,7 +1199,7 @@ fn a_failed_creation_offers_no_folder_to_delete() {
     sim.drive();
     assert_eq!(snapshot(&sim.state).teams[&team("p")], TeamPhase::Failed);
     assert!(shown(&sim, &disband("p", Consent::default())).folders.is_empty(), "not offered");
-    let forged = Consent { folders: vec![Folder { repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-5"), branch: Some("kd/app/5".into()) }], ..Consent::default() };
+    let forged = Consent { folders: vec![Folder { repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-5"), branch: Some("kd/app/5".into()), stays: false }], ..Consent::default() };
     sim.close(disband("p", forged));
     sim.drive();
     assert!(!sim.cleaned.iter().any(|clean| matches!(clean, Clean::Checkout { .. } | Clean::Branch { .. })), "{:?}", sim.cleaned);
@@ -4798,6 +4829,128 @@ fn a_folder_a_team_of_another_workspace_works_in_is_not_offered() {
     assert!(shown(&sim, &disband("1", Consent::default())).folders.is_empty(), "team b keeps it");
 }
 
+/// Removing a checkout takes everything under it, so a team that stays
+/// anywhere in it keeps it: in a subfolder, or under another spelling of the
+/// same path — a Mac's disk tells no case apart.
+#[test]
+fn a_folder_with_a_staying_team_anywhere_in_it_is_not_offered() {
+    let offered = |at: TeamAt| {
+        let mut sim = Sim::booted();
+        sim.state.world.teams.insert(team("b"), crate::domain::world::Team { workspace: ws(), at });
+        !shown(&sim, &disband("1", Consent::default())).folders.is_empty()
+    };
+    let attached = |cwd: &str| TeamAt::Attached { cwd: Dir::new(cwd), branch: None };
+    let ticket = |path: &str| crate::domain::journal::Ticket { repo: Dir::new("/repo"), path: Dir::new(path), branch: "b".into(), base: None };
+    for held in ["/wt/kd-app-1", "/wt/kd-app-1/docs", "/WT/KD-app-1", "/wt/KD-app-1/docs"] {
+        assert!(!offered(attached(held)), "{held}");
+        assert!(!offered(TeamAt::Failed { ticket: ticket(held) }), "failed at {held}");
+        assert!(!offered(TeamAt::Creating { op: OpId(99), ticket: ticket(held) }), "being made at {held}");
+    }
+    for beside in ["/wt/kd-app-10", "/wt"] {
+        assert!(offered(attached(beside)), "{beside}");
+    }
+}
+
+/// The same once the close is under way: a team that settles in the checkout
+/// before it is removed keeps it.
+#[test]
+fn a_team_that_settles_inside_a_checkout_while_it_is_being_closed_keeps_it() {
+    let mut sim = Sim::booted();
+    sim.appear(LaunchOwner::Pane { pane: PaneId(1) }, None, Some("/wt/kd-app-1"));
+    let close = sim.close(disband("1", consent_for_team_1()));
+    assert_eq!(sim.refusal(close), None);
+    let site = Site::Existing { cwd: Dir::new("/wt/kd-app-1/docs") };
+    let create = sim.intent(Intent::CreateTeam { workspace: ws(), team: team("b"), site, draft: draft(), members: vec![] });
+    sim.drive();
+    assert_eq!(sim.refusal(create), None);
+    assert!(sim.state.world.teams.contains_key(&team("b")) && !sim.state.world.teams.contains_key(&team("1")));
+    assert!(!sim.cleaned.iter().any(|clean| matches!(clean, Clean::Checkout { .. } | Clean::Branch { .. } | Clean::BranchAt { .. })), "{:?}", sim.cleaned);
+}
+
+/// An agent seated on team r with the numbers the host drew: the pane it got.
+fn seated_with(sim: &mut Sim, numbers: Vec<u64>) -> Result<PaneId, Option<Refusal>> {
+    let before: Vec<PaneId> = sim.state.world.panes.keys().copied().collect();
+    let ask = sim.next_ask();
+    sim.send(Event::Assigning { ask, intent: seat("r"), candidates: Vec::new(), numbers, resolved: None });
+    sim.drive();
+    sim.state.world.panes.keys().find(|pane| !before.contains(pane)).copied().ok_or(sim.refusal(ask))
+}
+
+/// An id kept from before a restart — by a lead that comes back to its
+/// conversation — names nobody, not the agent seated since.
+#[test]
+fn a_closed_panes_id_names_no_later_agent_after_a_restart() {
+    let mut sim = Sim::booted();
+    sim.close(close_agent(3));
+    sim.drive();
+    assert!(sim.disk.is_empty() && !sim.state.world.panes.contains_key(&PaneId(3)));
+
+    let mut facts = deck();
+    facts.workspaces[0].panes.retain(|pane| pane.id != PaneId(3));
+    let mut sim = Sim::booted_with(facts, Vec::new());
+    sim.drive();
+    let newcomer = seated_with(&mut sim, vec![845_120_773_906]).expect("seated");
+    let stale = sim.intent(close_agent(3));
+    sim.drive();
+    assert_eq!(sim.refusal(stale), Some(Refusal::NotFound));
+    assert!(sim.state.world.panes.contains_key(&newcomer), "the new agent stays");
+}
+
+/// A number that named a pane is passed over — one on the deck, one closed
+/// in this launch, one only the journal knows — and with no other the agent
+/// is refused, never counted in.
+#[test]
+fn a_drawn_number_that_named_a_pane_is_not_given() {
+    let mut sim = Sim::booted();
+    sim.close(close_agent(3));
+    sim.write_journals();
+    let journal: Vec<Entry> = sim.disk.values().cloned().collect();
+    assert_eq!(journal.len(), 1, "the close, not done yet");
+    sim.drive();
+    assert_eq!(seated_with(&mut sim, vec![1, 3, 77]), Ok(PaneId(77)));
+    assert_eq!(seated_with(&mut sim, vec![1, 3, 77]), Err(Some(Refusal::Busy)));
+    assert_eq!(seated_with(&mut sim, Vec::new()), Err(Some(Refusal::Busy)));
+
+    let mut facts = deck();
+    facts.workspaces[0].panes.retain(|pane| pane.id != PaneId(3));
+    let mut sim = Sim::booted_with(facts, journal);
+    sim.drive();
+    assert_eq!(seated_with(&mut sim, vec![3, 78]), Ok(PaneId(78)), "the journal's");
+}
+
+/// A terminal of a plugin's keeps no folder: one anywhere under the checkout,
+/// running or about to, is stopped and the checkout goes. The agents of a
+/// team that settles there meanwhile are nobody's to stop, and keep it.
+#[test]
+fn a_plugins_terminal_under_a_checkout_goes_with_it_and_a_staying_teams_agent_does_not() {
+    let docs = "/wt/kd-app-1/docs";
+    let removed = |sim: &Sim| sim.cleaned.iter().any(|clean| matches!(clean, Clean::Checkout { .. }));
+    let plugin = LaunchOwner::Plugin { plugin: "run".into(), workspace: ws() };
+
+    let mut sim = Sim::booted();
+    let terminal = sim.appear(plugin.clone(), None, Some(docs));
+    let ask = sim.next_ask();
+    sim.send(Event::Lease { ask, lease: LeaseAsk::Launch { workspace: ws(), owner: plugin.clone(), dir: Some(Dir::new(docs)) } });
+    let Some(Answer::Leased { permit }) = sim.answer(ask) else { panic!() };
+    let ask = sim.next_ask();
+    sim.send(Event::Admit { ask, permit, owner: plugin.clone(), dir: Some(Dir::new(docs)) });
+    let Some(Answer::Admitted { attempt }) = sim.answer(ask) else { panic!() };
+    sim.close(disband("1", consent_for_team_1()));
+    sim.drive();
+    assert!(sim.state.sessions[&terminal].ended() && !sim.state.attempts.contains_key(&attempt) && removed(&sim), "{:?}", sim.cleaned);
+
+    let mut sim = Sim::booted();
+    sim.appear(LaunchOwner::Pane { pane: PaneId(1) }, None, Some("/wt/kd-app-1"));
+    let terminal = sim.appear(plugin, None, Some(docs));
+    sim.close(disband("1", consent_for_team_1()));
+    sim.state.world.teams.insert(team("b"), crate::domain::world::Team { workspace: ws(), at: TeamAt::Attached { cwd: Dir::new(docs), branch: None } });
+    sim.state.world.panes.insert(PaneId(5), crate::domain::world::Pane { workspace: ws(), team: team("b"), remote: false, suspended: false });
+    let agent = sim.appear(LaunchOwner::Pane { pane: PaneId(5) }, None, Some(docs));
+    sim.drive();
+    assert!(!sim.state.sessions[&agent].ended() && sim.state.sessions[&terminal].ended());
+    assert!(!removed(&sim), "team b keeps the folder");
+}
+
 /// A workspace that is gone has nothing to end and nothing to delete.
 #[test]
 fn a_gone_workspace_offers_nothing() {
@@ -5476,7 +5629,8 @@ fn assignment_uuid_never_repairs_corrupt_or_duplicate_owners_as_missing() {
 fn assignment_uuid_survives_the_fork_hook_and_journal_round_trip() {
     let mut sim = Sim::booted();
     let ask = sim.next_ask();
-    sim.send(Event::Assigning { ask, intent: fork_into("r"), candidates: vec![ASSIGNMENT.into()], resolved: None });
+    let numbers = sim.numbers();
+        sim.send(Event::Assigning { ask, intent: fork_into("r"), candidates: vec![ASSIGNMENT.into()], numbers, resolved: None });
     sim.write_journals();
     let op = *sim.state.ops.keys().next().unwrap();
     sim.apply(|cmd| matches!(cmd, Cmd::Fork { .. }));
@@ -5498,7 +5652,8 @@ fn assignment_uuid_changes_only_when_the_new_seat_lands() {
         pane.idle = StartIdle::Parked;
         let mut sim = Sim::starting(facts);
         let ask = sim.next_ask();
-        sim.send(Event::Assigning { ask, intent: assign(None), candidates: vec![next.into()], resolved: None });
+        let numbers = sim.numbers();
+        sim.send(Event::Assigning { ask, intent: assign(None), candidates: vec![next.into()], numbers, resolved: None });
         sim.drive_leaving(&assigning);
         if accepted {
             sim.apply(assigning);
@@ -5517,7 +5672,8 @@ fn assignment_uuid_changes_only_when_the_new_seat_lands() {
 fn assignment_uuid_is_in_the_same_command_on_retry_and_optional_in_old_records() {
     let mut sim = Sim::booted();
     let ask = sim.next_ask();
-    sim.send(Event::Assigning { ask, intent: seat("1"), candidates: vec![ASSIGNMENT.into()], resolved: None });
+    let numbers = sim.numbers();
+        sim.send(Event::Assigning { ask, intent: seat("1"), candidates: vec![ASSIGNMENT.into()], numbers, resolved: None });
     let due = sim.pending_matching(|cmd| matches!(cmd, Cmd::AddPane { .. })).pop().unwrap();
     let mut wire = serde_json::to_value(&due.cmd).unwrap();
     assert_eq!(wire["assignmentUuid"], ASSIGNMENT);
@@ -9604,7 +9760,8 @@ fn standalone_rejects_late_placement_aliases_without_changing_the_running_worker
             workspace: WorkspaceId("alias".into()), name: "alias".into(), cwd: Dir::new("/link"),
             worktree_base: None, draft: draft(), repo: None,
         };
-        sim.send(Event::Assigning { ask, intent, candidates: Vec::new(), resolved: alias.map(Dir::new) });
+        let numbers = sim.numbers();
+        sim.send(Event::Assigning { ask, intent, candidates: Vec::new(), numbers, resolved: alias.map(Dir::new) });
         sim.refusal(ask)
     };
     assert_eq!(add(&mut sim, Some("/old")), Some(Refusal::LocationHeld));
@@ -9657,7 +9814,8 @@ fn nested_write_excludes_other_placements_until_release_and_rechecks_occupancy()
     assert!(protected.contains(&Dir::new("/wt/kd-app-1")));
     let placement = |sim: &mut Sim, intent, resolved: Option<&str>| {
         let ask = sim.next_ask();
-        sim.send(Event::Assigning { ask, intent, candidates: Vec::new(), resolved: resolved.map(Dir::new) });
+        let numbers = sim.numbers();
+        sim.send(Event::Assigning { ask, intent, candidates: Vec::new(), numbers, resolved: resolved.map(Dir::new) });
         sim.refusal(ask)
     };
     let alias = Intent::CreateWorkspace {

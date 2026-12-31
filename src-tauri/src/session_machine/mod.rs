@@ -167,13 +167,13 @@ impl Drop for Handoff {
 
 pub(crate) struct Output {
     pub screens: Arc<dyn Screens>,
-    pub status: crate::service_client::Deliver,
+    pub reports: crate::service_client::Deliver,
 }
 
 #[cfg(test)]
 impl Output {
     pub fn screens(screens: Arc<dyn Screens>) -> Self {
-        Self { screens, status: Box::new(|_| {}) }
+        Self { screens, reports: Box::new(|_, _| {}) }
     }
 }
 
@@ -287,7 +287,7 @@ async fn start_admitted(
         return Err(NotStarted::Failed("the launch owner cannot use this shared service".into()));
     }
     let pane = tag.owner.pane();
-    let crate::service_client::Prepared { spec, mut client, applied } = crate::service_client::prepare(sessions, attempt, pane, spec, output.status)
+    let crate::service_client::Prepared { spec, mut client, applied } = crate::service_client::prepare(sessions, attempt, pane, spec, output.reports)
         .await
         .map_err(|why| sessions.check(attempt).err().unwrap_or(NotStarted::Failed(why)))?;
     confirmed(expected.as_ref(), applied.as_ref())
@@ -366,9 +366,9 @@ pub async fn pty_open<R: tauri::Runtime>(
         with_library(lease, move |event| on_event.send(event).is_ok()),
         Output {
             screens: Arc::new(core.inner().clone()),
-            status: Box::new(move |report| {
+            reports: Box::new(move |event, report| {
                 use tauri::Emitter;
-                let _ = events.emit(crate::bridge::AGENT_STATUS_EVENT, &report);
+                let _ = events.emit(event, &report);
             }),
         },
     )

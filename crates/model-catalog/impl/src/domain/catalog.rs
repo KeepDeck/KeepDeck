@@ -34,6 +34,8 @@ pub struct Row {
     pub id: String,
     pub label: String,
     pub version: Option<String>,
+    /// What the model is for, in the CLI's own words.
+    pub description: Option<String>,
     /// What an alias stands for now.
     pub resolved_id: Option<String>,
     /// Empty: this model has no levels.
@@ -59,6 +61,7 @@ mod tests {
             id: id.into(),
             label: id.into(),
             version: None,
+            description: None,
             resolved_id: None,
             efforts: efforts.iter().map(|id| Effort { id: (*id).into(), label: (*id).into(), description: None }).collect(),
             default_effort: None,

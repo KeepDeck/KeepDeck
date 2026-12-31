@@ -55,7 +55,7 @@ fn a_cold_file_restores_only_latest_context_and_never_its_old_ending() {
         .into_iter()
         .map(|event| route(wrap(&ORIGIN, event, true)))
         .collect();
-    assert!(matches!(&reports[0], Routed::Usage(_)));
+    assert!(matches!(&reports[0], Routed::Report(_)));
     let Routed::Status(report) = &reports[1] else {
         panic!("context must reach the decoder")
     };

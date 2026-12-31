@@ -52,7 +52,7 @@ const REFUSALS: Refusal[] = [
   { kind: "badSummary" },
   { kind: "writeFailed", code: { fault: { kind: "failed", detail: "disk full" } } },
   { kind: "power", code: { kind: "mayNot", power: "createRoles" } },
-  { kind: "power", code: { kind: "beyondOwn", excess: ["spawnAgents"] } },
+  { kind: "power", code: { kind: "beyondOwn", excess: ["manageAgents"] } },
   { kind: "held" },
   { kind: "personOnly" },
 ];
@@ -89,7 +89,7 @@ describe("roleCatalogWords", () => {
 
   it("names every power a file may grant, as the file spells it", () => {
     const said = roleProblemWords({ kind: "unreadable", id: "pm", fault: { kind: "badGrants" } });
-    const every: Capability[] = ["assignWork", "manageRoster", "createRoles", "spawnAgents", "manageBoard"];
+    const every: Capability[] = ["assignWork", "manageRoster", "createRoles", "manageAgents", "manageBoard"];
     for (const name of every) expect(said).toContain(`"${name}"`);
   });
 
@@ -101,14 +101,14 @@ describe("roleCatalogWords", () => {
 
   it("says a power the asker's role does not grant by name, and what to drop when it asked for more than its own", () => {
     expect(powerRefusalWords({ kind: "mayNot", power: "createRoles" })).toBe("that takes a role that makes new roles, and yours does not");
-    expect(powerRefusalWords({ kind: "beyondOwn", excess: ["spawnAgents"] })).toBe(
-      "that would hand on more than your own role grants — a role that starts agents onto a team",
+    expect(powerRefusalWords({ kind: "beyondOwn", excess: ["manageAgents"] })).toBe(
+      "that would hand on more than your own role grants — a role that starts and controls agents",
     );
-    expect(powerRefusalWords({ kind: "beyondOwn", excess: ["assignWork", "spawnAgents", "manageBoard"] })).toBe(
-      "that would hand on more than your own role grants — a role that hands out work as mail tasks, starts agents onto a team and manages the team's tasks",
+    expect(powerRefusalWords({ kind: "beyondOwn", excess: ["assignWork", "manageAgents", "manageBoard"] })).toBe(
+      "that would hand on more than your own role grants — a role that hands out work as mail tasks, starts and controls agents and manages the team's tasks",
     );
     // Every power is said as a file's hint says it: one table of words.
-    const every: Capability[] = ["assignWork", "manageRoster", "createRoles", "spawnAgents", "manageBoard"];
+    const every: Capability[] = ["assignWork", "manageRoster", "createRoles", "manageAgents", "manageBoard"];
     for (const power of every) expect(powerRefusalWords({ kind: "mayNot", power })).toContain(CAPABILITY_WORDS[power]);
     expect(new Set(every.map((power) => powerRefusalWords({ kind: "mayNot", power }))).size).toBe(every.length);
     expect(roleRefusalWords({ kind: "power", code: { kind: "mayNot", power: "createRoles" } })).toBe(powerRefusalWords({ kind: "mayNot", power: "createRoles" }));
@@ -162,7 +162,7 @@ describe("roleCatalogWords", () => {
     }
     const unknown = formFaultWords({ kind: "unknownPower", name: "fly" });
     expect(unknown).toContain('"fly"');
-    const every: Capability[] = ["assignWork", "manageRoster", "createRoles", "spawnAgents", "manageBoard"];
+    const every: Capability[] = ["assignWork", "manageRoster", "createRoles", "manageAgents", "manageBoard"];
     for (const name of every) expect(unknown).toContain(`"${name}"`);
   });
 

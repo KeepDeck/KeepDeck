@@ -284,8 +284,16 @@ a resumed one (`src/models.ts`). Both ask the shared server through
 recipe.
 
 - **The list** is `GET /api/model` for the pane's folder, and
-  `GET /api/model/default`. A server just started lists nothing on the first
-  ask and everything half a second later, so an empty list is asked for again.
+  `GET /api/model/default`. A server just started answers with the models
+  registered so far: the account's answer and add-on plugins change the rows
+  seconds later, and an early list offers models that then fail. So
+  `GET /api/plugin` for the folder is asked first, until it lists something:
+  it stays empty until the folder's load has ended. Seen on 2.6.4; no
+  documented contract. Where the request fails or cannot be read twice, or
+  stays empty for 35 s, the list is read all the same. An empty list is asked
+  for again. Limit: the load does not wait for an add-on plugin still being
+  installed (the first load after one is added, updated or the cache is
+  cleared), so the list may lack its rows.
   Each command is a client of its own, and the server stops with its last
   client. The commands of one read therefore share a `handoff`: the host keeps
   the server from one to the next, and for 5 s after the last. Without it each
@@ -304,6 +312,27 @@ recipe.
   in the config the default stays.
 - 1.x runs on no shared server: its list is empty, and a start on a chosen
   model is refused.
+
+### What a session runs on now (2.x and Native)
+
+The session says it, and the plugin's `model` part reads it
+(`src/reportedModel.ts`). The reporter (`session-reporter-v2.js`) asks
+`session.get` for its `model` once as the pane is bound, inside OpenCode's own
+process, and `session.model.selected` names each new one. A read answered
+after a selection, a move or the reporter's end is dropped, and a failed one is
+not repeated. Checked on 2.6.4 and Native 0.1.0-preview.6 with no network, in
+terminals of a shared server too.
+
+- **A pick in the TUI is a draft.** OpenCode learns of the model or the variant
+  with the next prompt, so KeepDeck hears it from then.
+- A session made with no model of its own runs on the default and has none to
+  tell. Only `session.step.started` names it, so it is known from the first
+  step.
+- A model with no variant chosen comes with the variant `default` or with none.
+  Neither is an effort.
+- The terminal of a shared server passes on only the events that
+  `shared-panel.js` lists.
+- OpenCode 1.x says nothing about its model.
 
 ### After `/new` (2.x, not Native)
 
@@ -366,9 +395,11 @@ Read from the 2.0.32 and 2.1.2 source, and verified live on 2.1.2
     `durable.aggregateID` equal to `data.sessionID` count. Other events
     keep arrival order and leave the recorded position unchanged.
     A late ending without a usable position can still end the next turn.
-  - `usage.report` from `session.usage.updated` (running totals, subagents
-    included), `session.step.ended` (context in use) and `model.list`
-    (window);
+  - `agent.report` with usage from `session.step.started` (the step's model
+    and time), then `session.step.ended` or a billed `session.step.failed`
+    (its tokens), subagents included; the conversation's own ended step is
+    the context in use, and `model.list` gives the window. The model's own
+    report is [above](#what-a-session-runs-on-now-2x-and-native);
   - mail through `session.synthetic` (the brief, no turn), `session.prompt`,
     `session.hook("prompt")` (riding along) and `tool.hook("execute.after")`
     (mid-turn). A pane with no conversation yet waits for its first turn.

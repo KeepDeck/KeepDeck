@@ -222,6 +222,7 @@ mod tests {
                         repo: Dir::new("/repo"),
                         path: Dir::new("/repo/wt"),
                         branch: Some("kd/a1/1".into()),
+                        stays: false,
                     }],
                     tickets: vec![],
                 },

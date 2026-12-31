@@ -31,7 +31,7 @@ pub enum Section {
     AssignWork { board: bool },
     ManageRoster,
     CreateRoles,
-    SpawnAgents,
+    ManageAgents,
 }
 
 /// What a holder of a role that grants `grants` is told.
@@ -43,7 +43,7 @@ pub fn sections_of(grants: &Grants) -> Vec<Section> {
         (Capability::AssignWork, Section::AssignWork { board }),
         (Capability::ManageRoster, Section::ManageRoster),
         (Capability::CreateRoles, Section::CreateRoles),
-        (Capability::SpawnAgents, Section::SpawnAgents),
+        (Capability::ManageAgents, Section::ManageAgents),
     ];
     let granted = powers.into_iter().filter(|(power, _)| grants.may(*power)).map(|(_, section)| section);
     [Section::Charter, Section::Team, Section::Mail { task }, Section::Board].into_iter().chain(granted).collect()
@@ -91,7 +91,7 @@ mod tests {
             (Capability::ManageBoard, Section::ManageBoard),
             (Capability::ManageRoster, Section::ManageRoster),
             (Capability::CreateRoles, Section::CreateRoles),
-            (Capability::SpawnAgents, Section::SpawnAgents),
+            (Capability::ManageAgents, Section::ManageAgents),
         ] {
             assert_eq!(told(&[power]), [&COMMON[..], &[section]].concat(), "{power:?}");
         }
@@ -112,8 +112,8 @@ mod tests {
     fn handing_out_work_opens_the_task_letter_and_says_whether_the_board_is_its_own() {
         let common = [Section::Charter, Section::Team, Section::Mail { task: true }, Section::Board];
         assert_eq!(told(&[Capability::AssignWork]), [&common[..], &[Section::AssignWork { board: false }]].concat());
-        let every = [Capability::SpawnAgents, Capability::CreateRoles, Capability::ManageRoster, Capability::AssignWork, Capability::ManageBoard];
-        let powers = [Section::ManageBoard, Section::AssignWork { board: true }, Section::ManageRoster, Section::CreateRoles, Section::SpawnAgents];
+        let every = [Capability::ManageAgents, Capability::CreateRoles, Capability::ManageRoster, Capability::AssignWork, Capability::ManageBoard];
+        let powers = [Section::ManageBoard, Section::AssignWork { board: true }, Section::ManageRoster, Section::CreateRoles, Section::ManageAgents];
         assert_eq!(told(&every), [&common[..], &powers].concat());
     }
 }

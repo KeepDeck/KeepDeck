@@ -45,7 +45,7 @@ export const boundReport = (sessionId, continuing, switched = false) => ({
  */
 
 /**
- * One `usage.report`: what the pane's context holds now (`lastTurn`, whose
+ * One `agent.report`: what the pane's context holds now (`lastTurn`, whose
  * total is the context in use) in which conversation, against its window,
  * and the steps the conversation made since the last report.
  * @typedef {{ input: number, output: number, reasoning: number, cacheRead: number, cacheWrite: number }} TokenCounts

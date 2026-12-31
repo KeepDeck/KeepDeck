@@ -30,8 +30,9 @@ pub const BRIDGE_PROTOCOL_VERSION: u64 = 3;
 /// Event delivering one session binding to the webview (`src/ipc/sessions.ts`).
 pub const SESSION_BOUND_EVENT: &str = "deck://session/bound";
 
-/// Event delivering one usage report to the webview (`src/ipc/usage.ts`).
-pub const USAGE_REPORT_EVENT: &str = "deck://usage/report";
+/// Event delivering one report of an agent to the webview (`src/ipc/agentReport.ts`):
+/// what it used, what it runs on. Its normalizers take what is theirs.
+pub const AGENT_REPORT_EVENT: &str = "deck://agent/report";
 
 /// Event delivering one agent-status report to the webview
 /// (`src/ipc/status.ts`).
@@ -118,7 +119,7 @@ pub struct SessionBound {
 }
 
 /// An OPAQUE pane-correlated report — ONE wire shape for every channel that
-/// passes its payload through verbatim (`usage.report` → `src/ipc/usage.ts`,
+/// passes its payload through verbatim (`agent.report` → `src/ipc/agentReport.ts`,
 /// `agent.status` → `src/ipc/status.ts`). The webview's per-agent
 /// normalizers own the payload schema (same division as deck.json: TS owns
 /// meaning, Rust owns transport); the bridge guarantees only correlation
@@ -158,7 +159,7 @@ impl Report {
 /// A new lane is one row here — validation and delivery are shared, so the
 /// correlation contract cannot drift between lanes.
 const OPAQUE_CHANNELS: &[(&str, &str)] = &[
-    ("usage.report", USAGE_REPORT_EVENT),
+    ("agent.report", AGENT_REPORT_EVENT),
     ("agent.status", AGENT_STATUS_EVENT),
     ("companion.hello", COMPANION_HELLO_EVENT),
     ("companion.declined", COMPANION_DECLINED_EVENT),
@@ -343,9 +344,9 @@ pub(super) mod tests {
         .to_string()
     }
 
-    fn usage_envelope(pane: &str, token: &str, agent: &str) -> String {
+    fn report_envelope(pane: &str, token: &str, agent: &str) -> String {
         serde_json::json!({
-            "v": BRIDGE_PROTOCOL_VERSION, "type": "usage.report", "paneId": pane, "token": token,
+            "v": BRIDGE_PROTOCOL_VERSION, "type": "agent.report", "paneId": pane, "token": token,
             "payload": { "agent": agent, "statusline": { "rate_limits": { "five_hour": { "used_percentage": 42 } } } },
         })
         .to_string()
@@ -414,7 +415,7 @@ pub(super) mod tests {
         // that carried it would hand the pane's secret to every listener.
         for content in [
             envelope(BRIDGE_PROTOCOL_VERSION, "session.bound", "pane-3", "tok", "abc"),
-            usage_envelope("pane-3", "tok", "claude"),
+            report_envelope("pane-3", "tok", "claude"),
         ] {
             let inbound = interpret(&content).expect("an envelope");
             assert_eq!(inbound.token(), "tok");
@@ -431,15 +432,15 @@ pub(super) mod tests {
     // The payload must ride through VERBATIM — the webview's normalizers own
     // its schema, and a lossy bridge would silently strip future fields.
     #[test]
-    fn interprets_a_usage_report_passing_the_payload_through() {
-        let result = interpret(&usage_envelope("pane-7", "tok", "claude"));
+    fn interprets_an_agent_report_passing_the_payload_through() {
+        let result = interpret(&report_envelope("pane-7", "tok", "claude"));
         let Ok(Inbound::Opaque {
-            event: USAGE_REPORT_EVENT,
+            event: AGENT_REPORT_EVENT,
             report,
             token,
         }) = result
         else {
-            panic!("expected a usage report, got {result:?}");
+            panic!("expected an agent report, got {result:?}");
         };
         assert_eq!(report.pane_id, "pane-7");
         assert_eq!(token, "tok");
@@ -451,18 +452,18 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn rejects_usage_reports_with_missing_correlation_or_agent() {
-        assert!(interpret(&usage_envelope("", "tok", "claude")).is_err());
-        assert!(interpret(&usage_envelope("pane-7", "", "claude")).is_err());
-        assert!(interpret(&usage_envelope("pane-7", "tok", "")).is_err());
+    fn rejects_agent_reports_with_missing_correlation_or_agent() {
+        assert!(interpret(&report_envelope("", "tok", "claude")).is_err());
+        assert!(interpret(&report_envelope("pane-7", "", "claude")).is_err());
+        assert!(interpret(&report_envelope("pane-7", "tok", "")).is_err());
         // An agent field of the wrong type is as empty as a missing one.
         let mut value: serde_json::Value =
-            serde_json::from_str(&usage_envelope("pane-7", "tok", "claude")).unwrap();
+            serde_json::from_str(&report_envelope("pane-7", "tok", "claude")).unwrap();
         value["payload"]["agent"] = 7.into();
         assert!(interpret(&value.to_string()).is_err());
     }
 
-    // Like usage: the payload rides through VERBATIM — the webview's status
+    // Like an agent report: the payload rides through VERBATIM — the webview's status
     // normalizers own its schema.
     #[test]
     fn interprets_a_status_report_passing_the_payload_through() {
@@ -732,14 +733,14 @@ pub(super) mod tests {
     #[test]
     fn an_opaque_report_names_its_process_once_and_a_blank_one_names_none() {
         let named = interpret(&serde_json::json!({
-            "v": BRIDGE_PROTOCOL_VERSION, "type": "usage.report", "paneId": "pane-3", "token": "tok",
+            "v": BRIDGE_PROTOCOL_VERSION, "type": "agent.report", "paneId": "pane-3", "token": "tok",
             "payload": { "agent": "claude", "reporter": "4021" },
         }).to_string());
         let Ok(Inbound::Opaque { report, .. }) = named else { panic!("expected a report, got {named:?}") };
         assert_eq!(report.reporter.as_deref(), Some("4021"));
         for blank in [serde_json::json!(""), serde_json::json!(null)] {
             let content = serde_json::json!({
-                "v": BRIDGE_PROTOCOL_VERSION, "type": "usage.report", "paneId": "pane-3", "token": "tok",
+                "v": BRIDGE_PROTOCOL_VERSION, "type": "agent.report", "paneId": "pane-3", "token": "tok",
                 "payload": { "agent": "claude", "reporter": blank },
             });
             let Ok(Inbound::Opaque { report, .. }) = interpret(&content.to_string()) else { panic!("expected a report") };
@@ -752,7 +753,7 @@ pub(super) mod tests {
     // sender is, and no strict check of a named process would ever run.
     #[test]
     fn a_reporter_that_is_not_a_name_makes_the_envelope_malformed() {
-        for kind in ["usage.report", "session.bound"] {
+        for kind in ["agent.report", "session.bound"] {
             for odd in [serde_json::json!(4021), serde_json::json!(true), serde_json::json!({ "pid": 4021 }), serde_json::json!(["4021"])] {
                 let content = serde_json::json!({
                     "v": BRIDGE_PROTOCOL_VERSION, "type": kind, "paneId": "pane-3", "token": "tok",
@@ -768,7 +769,7 @@ pub(super) mod tests {
     // unnamed reporter is left out, never `null` — the webview reads only an
     // absent field as unnamed.
     #[test]
-    fn usage_report_serializes_camel_case() {
+    fn agent_report_serializes_camel_case() {
         let json = serde_json::to_value(Report {
             pane_id: "pane-7".into(),
             reporter: None,

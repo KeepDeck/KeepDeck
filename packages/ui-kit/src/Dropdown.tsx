@@ -1,12 +1,13 @@
-import { useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { FloatingListbox } from "./FloatingListbox";
 import { BY_KEY } from "./focusShown";
 import { ChevronDownIcon } from "./icons";
+import { noAutoCorrect } from "./inputProps";
 import { listStep, typeAhead, type Typed } from "./listCursor";
 import { useAwayClose } from "./useAwayClose";
-import { dropdownView, pickerKeyOf, type DropdownNote, type DropdownOption } from "./dropdownView";
+import { dropdownView, pickerKeyOf, searchKeyOf, type DropdownNote, type DropdownOption, type DropdownSearch } from "./dropdownView";
 
-export type { DropdownNote, DropdownOption } from "./dropdownView";
+export type { DropdownNote, DropdownOption, DropdownSearch } from "./dropdownView";
 
 interface DropdownProps {
   options: DropdownOption[];
@@ -38,6 +39,10 @@ interface DropdownProps {
   /** The whole control idles: it keeps its value on show and opens
    *  nothing — where the choice stands but does not apply here. */
   disabled?: boolean;
+  /** A search field above the options, for a list too long to walk. The menu
+   *  shows `search.left`; `options` stays everything, so the closed control
+   *  can name a pick the text leaves out. */
+  search?: DropdownSearch;
 }
 
 /**
@@ -51,6 +56,9 @@ interface DropdownProps {
  * Open, the focus is IN the list, on the picked option — by the mouse too:
  * WebKit gives a pressed button no focus, and a key would otherwise go to
  * whatever stands around the control, an Escape to the dialog.
+ *
+ * With a `search` the focus is in its field instead, and stays there: the
+ * arrows move a mark over the options, and Enter picks the marked one.
  */
 export function Dropdown({
   options,
@@ -64,6 +72,7 @@ export function Dropdown({
   notes = [],
   maxHeight,
   disabled = false,
+  search,
 }: DropdownProps) {
   const [open, setOpen] = useState(false);
   // An idle control drops the menu it had open — enabled again, it must
@@ -74,10 +83,35 @@ export function Dropdown({
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const listId = useId();
   const noteId = (at: number) => `${listId}-note-${at}`;
+  const optionId = (at: number) => `${listId}-option-${at}`;
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  // The option the search field's keys stand on, by its value: it keeps its
+  // place through a newer list.
+  const [stood, setStood] = useState<string | null>(null);
 
   useAwayClose(open, () => setOpen(false), rootRef, menuRef);
-  const view = dropdownView({ options, value, open, variant, size, quiet, disabled, className });
+  const view = dropdownView({
+    options,
+    value,
+    open,
+    variant,
+    size,
+    quiet,
+    disabled,
+    className,
+    search: search && { left: search.left, text: search.text, stood },
+  });
   const { menuOpen } = view;
+  const standsOn = view.items[view.standsAt]?.value;
+  // Held from the first it is shown, or a newer list with another first option
+  // would move it.
+  if (menuOpen && standsOn !== undefined && standsOn !== stood) setStood(standsOn);
+  // Returns nothing: an effect's return is its cleanup, and a browser may give
+  // `scrollIntoView` a Promise to return.
+  const showStanding = () => {
+    menuRef.current?.querySelector(".dropdown__option--standing")?.scrollIntoView({ block: "nearest" });
+  };
+  useEffect(showStanding, [standsOn, search?.text]);
 
   /** The menu goes by the person's own doing: the option holding the focus
    * is unmounted with it, and the focus would fall to <body>. */
@@ -85,9 +119,28 @@ export function Dropdown({
     buttonRef.current?.focus({ ...(withKey ? BY_KEY : {}), preventScroll: true });
     setOpen(false);
   };
+  const pick = (item: { value: string; disabled: boolean }, withKey: boolean) => {
+    if (item.disabled) return;
+    onChange(item.value);
+    letGo(withKey);
+  };
+  const onSearchKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+    const does = searchKeyOf(e.nativeEvent);
+    if (does === "pass") return;
+    e.stopPropagation();
+    if (does === "type") return;
+    e.preventDefault();
+    if (does === "close") letGo(true);
+    if (does === "pick" && view.standsAt !== -1) pick(view.items[view.standsAt], true);
+    if (does === "walk") {
+      const to = listStep(e.key, view.standsAt, view.items.length);
+      if (to !== null) setStood(view.items[to].value);
+    }
+  };
   const typed = useRef<Typed | null>(null);
   const openedByKey = useRef(false);
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+    if (search && menuOpen) return onSearchKeyDown(e);
     const does = pickerKeyOf(e, menuOpen);
     if (does === "pass") return;
     // Local, not a window listener: the keys are the dropdown's only while
@@ -132,6 +185,11 @@ export function Dropdown({
         disabled={disabled}
         onClick={(e) => {
           openedByKey.current = byKey(e);
+          // Every opening starts an empty search.
+          if (!open) {
+            setStood(null);
+            search?.onText("");
+          }
           setOpen((o) => !o);
         }}
       >
@@ -146,8 +204,14 @@ export function Dropdown({
           aria-label={ariaLabel}
           widthFrom={view.widthFrom}
           maxHeight={maxHeight}
+          className={search && "dropdown__menu--search"}
           onAnchorHidden={() => letGo(false)}
           onShown={() => {
+            if (search) {
+              inputRef.current?.focus({ preventScroll: true });
+              showStanding();
+              return;
+            }
             typed.current = null;
             const items = optionsOf(menuRef.current);
             (items.find((item) => item.getAttribute("aria-selected") === "true") ?? items[0])?.focus(openedByKey.current ? BY_KEY : undefined);
@@ -157,16 +221,43 @@ export function Dropdown({
           // itself it is its scrollbar's, and the list takes the focus.
           tabIndex={-1}
           onMouseDown={(e) => {
-            if (e.target !== e.currentTarget) e.preventDefault();
+            if (e.target !== e.currentTarget && e.target !== inputRef.current) e.preventDefault();
+          }}
+          // Its scrollbar pressed, the list took the focus: a search field has it back.
+          onFocus={(e) => {
+            if (e.target === e.currentTarget) inputRef.current?.focus({ preventScroll: true });
           }}
         >
-          {view.items.map((o) => {
+          {search && (
+            <li role="none" className="dropdown__search">
+              <input
+                {...noAutoCorrect}
+                ref={inputRef}
+                type="text"
+                className="form__input dropdown__search-input"
+                role="combobox"
+                aria-expanded
+                aria-autocomplete="list"
+                aria-controls={listId}
+                aria-activedescendant={view.standsAt === -1 ? undefined : optionId(view.standsAt)}
+                aria-label={search.label}
+                placeholder={search.label}
+                value={search.text}
+                onChange={(e) => {
+                  setStood(null);
+                  search.onText(e.target.value);
+                }}
+              />
+            </li>
+          )}
+          {view.items.map((o, at) => {
             const why = o.disabled ? notes.findIndex((note) => note.of.includes(o.value)) : -1;
             return (
               <li key={o.value}>
                 <button
                   type="button"
                   role="option"
+                  id={optionId(at)}
                   aria-selected={o.selected}
                   // Refused, yet reachable: a keyboard or a reader still meets
                   // it, and hears why (its note) — `disabled` would drop it from
@@ -174,17 +265,18 @@ export function Dropdown({
                   aria-disabled={o.disabled || undefined}
                   aria-describedby={why === -1 ? undefined : noteId(why)}
                   className={o.className}
-                  onClick={(e) => {
-                    if (o.disabled) return;
-                    onChange(o.value);
-                    letGo(byKey(e));
-                  }}
+                  onClick={(e) => pick(o, byKey(e))}
                 >
                   {o.label}
                 </button>
               </li>
             );
           })}
+          {search && view.items.length === 0 && (
+            <li role="none" className="dropdown__note">
+              <span role="status">{search.none}</span>
+            </li>
+          )}
           {notes.map((note, at) => (
             <li role="none" key={at} id={noteId(at)} className="dropdown__note">
               {note.words}

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CARRIED_RECORD } from "@keepdeck/plugin-api";
 import { present, watchMatches, watchProject } from "@keepdeck/plugin-api/testing";
+import { codexModel } from "./reportedModel";
 import {
   codexUsageWatches,
   normalizeCodexRateLimits,
@@ -214,6 +215,15 @@ describe("normalizeCodexRollout", () => {
     expect(watchProject(present(watch, "the turn_context watch"), TURN_CONTEXT)).toEqual({
       "payload.model": "gpt-6.1-terra",
     });
+  });
+
+  it("leaves what a conversation runs on to the model's reader", () => {
+    const said = { agent: "codex", threadId: "t-1", model: "gpt-6.1-sol", effort: "high" };
+    expect(normalizeCodexRollout(said, AT)).toBeNull();
+    expect(codexModel.normalize(said)).toStrictEqual({ sessionId: "t-1", choice: { id: "gpt-6.1-sol", effort: "high" } });
+    expect(codexModel.normalize({ ...said, effort: null })).toStrictEqual({ sessionId: "t-1", choice: { id: "gpt-6.1-sol" } });
+    expect(codexModel.normalize({ ...said, model: null })).toBeNull();
+    expect(codexModel.normalize(tailed(USAGE_RECORD, TURN_CONTEXT))).toBeNull();
   });
 
   it("returns null for unrecognizable events", () => {

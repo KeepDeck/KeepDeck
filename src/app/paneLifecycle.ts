@@ -1,12 +1,14 @@
 import type { AgentStatusTracker } from "./agentStatusTracker";
 import type { MailManager } from "./mail";
 import type { PaneAttribution } from "./paneAttribution";
+import type { PaneModels } from "./paneModels";
 import type { PaneUsageStore } from "./paneUsage";
 
 /**
  * The one owner of "this pane's per-process state starts over" — the sequence
- * every lifecycle point was hand-assembling per store. Three holders now: the
- * two telemetry stores (usage, activity) and the attribution ledger, and they
+ * every lifecycle point was hand-assembling per store. Four holders now:
+ * what the agent said of its usage, its model and its activity, and the
+ * attribution ledger. They
  * must retire together. The split has already produced a real bug once — the
  * session-generation site cleared usage but kept the dead conversation's
  * activity, so a `/clear` left the pane wearing last conversation's "Rate
@@ -38,11 +40,13 @@ export interface PaneLifecycle {
 /** What each holder is asked when a pane starts over — exactly that, so a
  * holder gaining a duty here shows in every place that stands one in. */
 export type LifecycleUsage = Pick<PaneUsageStore, "clearPane" | "beginPaneSession">;
+export type LifecycleModels = Pick<PaneModels, "clear" | "unbound">;
 export type LifecycleTracker = Pick<AgentStatusTracker, "clear" | "sessionChanged">;
 export type LifecycleAttribution = Pick<PaneAttribution, "retire">;
 
 export function createPaneLifecycle(
   usage: LifecycleUsage,
+  models: LifecycleModels,
   tracker: LifecycleTracker,
   attribution: LifecycleAttribution,
   /** The mail owner, looked up rather than held: it exists only while the
@@ -57,6 +61,7 @@ export function createPaneLifecycle(
   return {
     retire(paneId) {
       usage.clearPane(paneId);
+      models.clear(paneId);
       tracker.clear(paneId);
       // A NEW process may bind a fresh session — it is the pane's own again.
       attribution.retire(paneId);
@@ -71,6 +76,8 @@ export function createPaneLifecycle(
     },
     endSession(paneId) {
       usage.clearPane(paneId);
+      // Kept by conversation, so what was said of the old one stays its own.
+      models.unbound(paneId);
       tracker.sessionChanged(paneId);
       // Told now, not at the next binding: a binding after none has no
       // previous session to differ from, and would say nothing.

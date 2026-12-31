@@ -357,14 +357,14 @@ pub(super) fn create_of(op: &Op) -> Option<&Create> {
     }
 }
 
-/// An operation's ticket or the place it is asking about is this folder.
+/// An operation's ticket or the place it is asking about is a folder that `meets`.
 /// A creation holds its place — its ticket's folder, or the one it probes —
 /// until a Close takes it over: then the place is the close's, deleted by
 /// its consent or kept.
-pub fn holds_folder(op: &Op, dir: &Dir) -> bool {
+pub fn holds_folder(op: &Op, meets: impl Fn(&Dir) -> bool) -> bool {
     create_of(op).is_some_and(|create| {
         !create.abandoned
-            && (create.ticket.as_ref().is_some_and(|ticket| &ticket.path == dir) || create.probing.as_ref().is_some_and(|(path, _)| path == dir))
+            && (create.ticket.as_ref().is_some_and(|ticket| meets(&ticket.path)) || create.probing.as_ref().is_some_and(|(path, _)| meets(path)))
     })
 }
 
@@ -567,7 +567,7 @@ fn hand_over(state: &mut State, close: OpId, creation: OpId, ticket: Ticket) {
     let Some(teardown) = state.ops.get_mut(&close).and_then(Op::teardown_mut) else { return };
     let consent = &mut teardown.consent;
     if consent.tickets.contains(&creation) && !consent.folders.iter().any(|folder| folder.path == ticket.path) {
-        consent.folders.push(Folder { repo: ticket.repo, path: ticket.path, branch: Some(ticket.branch) });
+        consent.folders.push(Folder { repo: ticket.repo, path: ticket.path, branch: Some(ticket.branch), stays: false });
     }
 }
 

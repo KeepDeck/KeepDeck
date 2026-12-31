@@ -14,6 +14,9 @@ import { sameDirectory } from "./forkRecipe";
 const EMPTY_RETRY_MS = 500;
 const EMPTY_RETRIES = 5;
 
+/** How long the folder's load is waited for, of the time the list has. */
+const LOAD_WAIT_MS = 35_000;
+
 /** How long the default model is waited for once the list is there, and when
  * the list goes without it: the host drops one that takes 45 s. */
 const DEFAULT_WAIT_MS = 5_000;
@@ -35,7 +38,7 @@ interface Offered {
 const isName = (value: unknown): value is string => typeof value === "string" && value !== "";
 
 /** The provider and the model in one id. A model's own id may hold slashes. */
-const rowId = (providerID: string, id: string) => `${providerID}/${id}`;
+export const rowId = (providerID: string, id: string) => `${providerID}/${id}`;
 
 /** One request; null for one that failed or answered no JSON. */
 async function request(ports: ExecPorts, cwd: string, args: readonly string[], timeoutMs?: number): Promise<Record<string, unknown> | null> {
@@ -50,8 +53,23 @@ async function request(ports: ExecPorts, cwd: string, args: readonly string[], t
 
 const located = (path: string, cwd: string) => `${path}?${new URLSearchParams({ "location[directory]": cwd }).toString()}`;
 
+/** Waits until `cwd` has loaded, or until it cannot be told. A server just
+ * started lists the models registered so far; its plugin list stays empty
+ * until the load ends. */
+async function loaded(ports: ExecPorts, cwd: string): Promise<void> {
+  const until = Date.now() + LOAD_WAIT_MS;
+  let unread = 0;
+  while (Date.now() < until) {
+    const said = await request(ports, cwd, ["GET", located("/api/plugin", cwd)], until - Date.now()).catch(() => null);
+    const data = said?.data;
+    if (Array.isArray(data) ? data.length > 0 : ++unread === 2) return;
+    await new Promise((resolve) => setTimeout(resolve, EMPTY_RETRY_MS));
+  }
+}
+
 async function offeredIn(ports: ExecPorts, cwd: string): Promise<Offered[]> {
   const until = Date.now() + LIST_BUDGET_MS;
+  await loaded(ports, cwd);
   for (let retry = 0; ; retry += 1) {
     const data = (await request(ports, cwd, ["GET", located("/api/model", cwd)], until - Date.now()))?.data;
     if (!Array.isArray(data)) throw new Error(UNREADABLE);

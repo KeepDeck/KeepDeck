@@ -152,6 +152,7 @@ fn roster_allows_a_host_issued_reassignment_in_both_save_orders() {
             ask,
             intent: assign(None),
             candidates: vec![next.into()],
+            numbers: Vec::new(),
             resolved: None,
         });
         sim.drive_leaving(&assigning);

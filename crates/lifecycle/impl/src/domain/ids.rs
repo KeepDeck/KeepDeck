@@ -49,7 +49,7 @@ pub struct PermitId(pub u64);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct AskId(pub u64);
 
-/// A counter that only grows: what mints pane, operation, permit and attempt
+/// A counter that only grows: what mints operation, permit and attempt
 /// numbers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Counter(u64);

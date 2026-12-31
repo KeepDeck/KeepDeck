@@ -8,21 +8,18 @@ import {
   type Pane,
   type Workspace,
 } from "../domain/deck";
-import type { Consent, IntentOutcome, SuspendResult } from "../domain/lifecycle";
+import type { IntentOutcome, SuspendResult } from "../domain/lifecycle";
 import type { WorkspaceRef } from "../domain/workspaceInstance";
 import type { Intent } from "../ipc/generated/lifecycle/Intent";
 import type { Preview } from "../ipc/generated/lifecycle/Preview";
 import { closeMessageFor, type CarrierNote } from "../presentation/closeWords";
 import { intentOutcomeText, refusalText } from "../presentation/lifecycleWords";
 import { suspendResultText } from "../presentation/suspendWords";
+import { consentTo, NOTHING, offerOf } from "./closing/consent";
 import { offerSize, paneFactsOf, type ClosingTarget, type TeamTeardownOffer } from "./closing/closingTarget";
 import type { BackgroundCarrier } from "./liveSessions";
 import type { CloseRequest } from "./agentOrchestrator";
 import type { Deck } from "./useDeck";
-
-/** A close that deletes nothing: an agent's alone, or one whose box was
- * left unticked. */
-const NOTHING: Consent = { stops: [], folders: [], tickets: [] };
 
 /**
  * Owns the confirmed-close flow: all three close paths ([U6]) park a
@@ -138,13 +135,6 @@ export function useCloseFlow(
   const carrierEntries = (panes: readonly Pane[]) =>
     panes.flatMap((pane) => (pane.session?.id ? [{ agentType: pane.agentType, sessionId: pane.session.id }] : []));
 
-  /** The machine's offer, as the consent a ticked box would give. */
-  const offerOf = (offer: Preview): TeamTeardownOffer => ({
-    stops: offer.stops,
-    folders: offer.folders,
-    tickets: offer.creations,
-  });
-
   const refOf = (ws: Workspace): WorkspaceRef => ({ id: ws.id, instance: ws.instance });
 
   const requestCloseAgent = (wsId: string, paneId: string, label: string) => {
@@ -220,10 +210,8 @@ export function useCloseFlow(
     if (!closing) return;
     // The destructive choice is settled here and nowhere later: the offer
     // the dialog showed, frozen as the consent, against the box the user
-    // actually ticked. The machine re-checks it at the confirm: what is gone
-    // narrows it, and anything it did not show asks again.
-    const consent = ({ stops, folders, tickets }: TeamTeardownOffer): Consent =>
-      deleteWorktree ? { stops, folders, tickets } : { ...NOTHING, stops };
+    // actually ticked.
+    const consent = (offer: TeamTeardownOffer) => consentTo(offer, deleteWorktree);
     const wsId = closing.workspace.id;
     switch (closing.kind) {
       case "agent": {

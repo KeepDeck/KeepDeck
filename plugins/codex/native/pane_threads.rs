@@ -187,7 +187,13 @@ impl Link {
             if message.get("id").is_none()
                 && matches!(
                     method.as_str(),
-                    Some("turn/started" | "turn/completed" | "item/started" | "item/completed")
+                    Some(
+                        "turn/started"
+                            | "turn/completed"
+                            | "item/started"
+                            | "item/completed"
+                            | "thread/settings/updated"
+                    )
                 )
             {
                 grant.control.observe(Some(self.id), message);
@@ -217,6 +223,7 @@ impl Link {
             return;
         }
         grant.control.bind(id, installed, Some(self.id));
+        grant.control.runs_on(Some(self.id), id, &result["model"], &result["reasoningEffort"]);
     }
 }
 
@@ -262,7 +269,16 @@ mod tests {
         let mut client = link();
         let pane = Arc::get_mut(&mut client.pane).unwrap();
         pane.server = server;
-        Arc::get_mut(&mut pane.grant).unwrap().pid = std::process::id();
+        let (tell, told) = std::sync::mpsc::channel();
+        let publish = move |event: &'static str, _, report: Value| {
+            if event == crate::bridge::AGENT_REPORT_EVENT {
+                tell.send(json!([report["threadId"], report["model"], report["effort"]])).unwrap();
+            }
+        };
+        let held = Arc::get_mut(&mut pane.grant).unwrap();
+        held.pid = std::process::id();
+        held.control = super::super::Control::reporting(held.pid, Box::new(publish));
+        held.control.bind("old", false, None);
         let grant = &client.pane.grant;
         for (i, developer) in [json!("original"), json!("edited"), json!(false)]
             .into_iter()
@@ -319,7 +335,11 @@ mod tests {
             assert_eq!(request["params"]["config"]["hooks.state"], json!({}));
             let thread = format!("new-{i}");
             let send = |value: Value| client.response(value.to_string().as_bytes(), &folder);
-            send(json!({"id":i,"result":{"thread":{"id":thread},"cwd":folder}}));
+            send(json!({"id":i,"result":{"thread":{"id":thread},"cwd":folder,"model":"alpha","reasoningEffort":"low"}}));
+            send(json!({"method":"thread/settings/updated","params":{"threadId":thread,
+                "threadSettings":{"model":"beta","effort":"high"}}}));
+            assert_eq!(told.try_recv().unwrap(), json!([thread, "alpha", "low"]));
+            assert_eq!(told.try_recv().unwrap(), json!([thread, "beta", "high"]));
             assert_eq!(grant.control.installed(&thread), expected.is_some());
             send(json!({"method":"turn/started","params":{"threadId":thread,"turn":{"id":"t"}}}));
             send(

@@ -16,7 +16,7 @@ fn alpha() -> Place {
 
 /// A list of one model.
 fn catalog(id: &str) -> Catalog {
-    let row = Row { id: id.into(), label: id.into(), version: None, resolved_id: None, efforts: vec![], default_effort: None };
+    let row = Row { id: id.into(), label: id.into(), version: None, description: None, resolved_id: None, efforts: vec![], default_effort: None };
     Catalog { models: vec![row], default_id: None }
 }
 

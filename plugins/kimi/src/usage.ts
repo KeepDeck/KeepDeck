@@ -22,6 +22,7 @@ import {
   type UsageWindow,
 } from "@keepdeck/plugin-api";
 import type { KimiModelTable } from "./models";
+import { kimiModelWatches } from "./reportedModel";
 
 /**
  * Kimi usage — two normalizers because kimi splits its data in two:
@@ -60,13 +61,15 @@ export function kimiAgentsDirectory(store: string): string {
  * request's output cap, never the window, so it feeds no gauge. Each lane's
  * watch keeps only what its reading needs: the full request carries the
  * prompt, and naming a few scalars is what keeps a conversation inside the
- * store.
+ * store. The records of what the conversation runs on come first
+ * ([`kimiModelWatches`]): they are no calls and feed no reading here.
  *
  * Kimi writes a call ONCE and gives it no id: its place in the wire is its
  * id. A fork copies the wire whole, places and original times alike — the
  * usage history drops those copies by their time, as older than the fork.
  */
 export const kimiUsageWatches: readonly TailWatch[] = [
+  ...kimiModelWatches,
   {
     match: [{ key: "type", equals: "usage.record" }],
     keep: ["type", "model", "usage", "usageScope"],
@@ -82,7 +85,7 @@ export const kimiUsageWatches: readonly TailWatch[] = [
   },
   {
     match: [{ key: "type", equals: "usage.record" }],
-    keep: ["type", "model", "usage"],
+    keep: ["type", "model", "usage", "usageScope"],
     lane: "calls",
   },
 ];

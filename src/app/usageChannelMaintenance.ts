@@ -3,6 +3,7 @@ import { log } from "../ipc/log";
 import { readStoreCold } from "../ipc/usage";
 import { paneMembership, paneMembershipKey } from "./paneMembership";
 import { claimOf } from "./limitsIntake";
+import type { PaneModels } from "./paneModels";
 import { usageSourceTimestamp } from "./usageProvenance";
 import type { UsageLane, UsageLaneContext } from "./usageChannelSource";
 
@@ -14,7 +15,7 @@ export function createUsageMaintenanceLane({
   usage,
   limits,
   attribution,
-}: UsageLaneContext): UsageLane {
+}: UsageLaneContext, models: Pick<PaneModels, "retain">): UsageLane {
   let disposed = false;
   const swept = new Set<string>();
   let membershipKey: string | null = null;
@@ -84,6 +85,7 @@ export function createUsageMaintenanceLane({
     membershipKey = nextKey;
     const live = paneMembership(nextKey);
     usage.retainPanes(live);
+    models.retain(live);
     // Per-pane state is retired by the deck's membership as well as by a
     // process ending, and the attribution ledger holds per-pane state: left
     // out of this half it would be a map that only ever grows.

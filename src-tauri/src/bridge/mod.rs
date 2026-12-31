@@ -51,7 +51,7 @@ use wire::{printable, SESSION_BOUND_EVENT};
 // `Report` on these two event names. `SessionBound` and its event name never
 // leave the bridge — a binding is built from an envelope and emitted in the
 // same breath, and nothing outside re-emits one.
-pub use wire::{Report, AGENT_STATUS_EVENT, USAGE_REPORT_EVENT};
+pub use wire::{Report, AGENT_STATUS_EVENT, AGENT_REPORT_EVENT};
 
 /// An envelope larger than this is refused — reporters send small JSON (a
 /// statusline payload runs a few KB; the cap leaves generous headroom for

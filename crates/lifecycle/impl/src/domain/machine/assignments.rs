@@ -1,4 +1,5 @@
-//! A pane number can be reused after a restart. Only the identity loaded
+//! A pane number is no identity: earlier builds counted panes, and gave one
+//! again after a restart. Only the identity loaded
 //! with its seat or issued by the host for a successful change can return.
 pub(super) mod registry;
 
