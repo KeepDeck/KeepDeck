@@ -553,6 +553,15 @@ pub fn answer_op(op: &mut Op, fx: &mut Fx, answer: Answer) {
 }
 
 pub fn update(state: &State, event: Event) -> Next<State, Effect> {
+    // The writer and the page can both report a save. Only a higher
+    // revision can unblock work. MembershipsSaved still owes a roster
+    // update and an answer even at a revision already on disk.
+    if matches!(event,
+        Event::Page { event: PageEvent::DeckSaved { revision }, .. } | Event::DeckSaved { revision }
+            if Some(revision) <= state.saved
+    ) {
+        return stay();
+    }
     let mut next = state.clone();
     let mut fx = Fx(Vec::new());
     step(&mut next, event, &mut fx);
