@@ -1,5 +1,5 @@
 use super::*;
-use crate::domain::sync::{Branch, Inspection, Upstream};
+use crate::domain::sync::{Branch, Direct, Inspection, Upstream};
 use wire::{
     GitIntegrationKind as Kind, GitIntegrationPlan, GitRelation as Relation,
     GitSyncStrategy as Strategy,
@@ -38,7 +38,7 @@ fn pulling(strategy: Strategy) -> State {
         || ids.next().unwrap().into(),
     );
     assert!(matches!(step(&mut state,start(2,"pull")).as_slice(),
-        [Effect::InspectContact{inspection:Inspection::Direct{more:true},plan,..}]
+        [Effect::InspectContact{inspection:Inspection::Direct(Direct::Fetch{more:true}),plan,..}]
             if matches!(&plan.purpose,GitContactPurpose::Pull{reference} if reference=="refs/heads/main")));
     state
 }

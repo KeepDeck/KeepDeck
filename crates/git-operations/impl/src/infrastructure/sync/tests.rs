@@ -361,7 +361,14 @@ fn reconfigured_contacts_are_retired_before_transport() {
         journal::Journal::with_roots(dir.join("journal"), Arc::new(crate::domain::Roots::default));
     let slot = contact::Slot::default();
     assert_eq!(
-        inspect(&pin, &plan, &ACTIVE, slot.clone(), &journal, false),
+        inspect(
+            &pin,
+            &plan,
+            &ACTIVE,
+            slot.clone(),
+            &journal,
+            Direct::Fetch { more: false }
+        ),
         Err(Stale)
     );
     assert!(slot.lock().unwrap().is_none());

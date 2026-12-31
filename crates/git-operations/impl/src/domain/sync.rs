@@ -31,8 +31,14 @@ pub(crate) struct Upstream {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Inspection {
     Review,
-    Direct { more: bool },
+    Direct(Direct),
     Integrate { kind: GitIntegrationKind },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Direct {
+    Fetch { more: bool },
+    Push { publish: bool },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -238,9 +244,10 @@ impl Run {
             plan: step.contact.clone(),
             inspection: match &step.action {
                 Action::Pull(pull) => pull.inspection(),
-                _ => Inspection::Direct {
+                Action::Fetch => Inspection::Direct(Direct::Fetch {
                     more: self.steps.len() > 1,
-                },
+                }),
+                Action::Push { publish } => Inspection::Direct(Direct::Push { publish: *publish }),
             },
         });
         selected.planner.pending = Some(ask);

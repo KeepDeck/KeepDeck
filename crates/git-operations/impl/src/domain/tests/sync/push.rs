@@ -1,5 +1,5 @@
 use super::*;
-use crate::domain::sync::{Branch, Upstream};
+use crate::domain::sync::{Branch, Direct, Inspection, Upstream};
 use wire::{GitPushHistory, GitPushMode, GitPushPlan};
 
 fn sending(present: bool) -> State {
@@ -40,7 +40,8 @@ fn sending(present: bool) -> State {
         true,
     );
     assert!(matches!(step(&mut state,start(2,"push")).as_slice(),
-        [Effect::InspectContact{plan,..}] if matches!(&plan.purpose,GitContactPurpose::PublishBranch{force:None,branch,..} if branch=="main")));
+        [Effect::InspectContact{plan, inspection:Inspection::Direct(Direct::Push{publish}), ..}]
+        if *publish != present && matches!(&plan.purpose,GitContactPurpose::PublishBranch{force:None,branch,..} if branch=="main")));
     state
 }
 

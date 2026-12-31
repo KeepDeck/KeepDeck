@@ -689,8 +689,8 @@ impl Effects<Effect, Event> for Handler {
                             crate::domain::sync::Inspection::Integrate { kind } => {
                                 sync::integrate(pin, &plan, kind, cancelled, &journal)
                             }
-                            crate::domain::sync::Inspection::Direct { more } => {
-                                sync::inspect(pin, &plan, cancelled, slot, &journal, more)
+                            crate::domain::sync::Inspection::Direct(direct) => {
+                                sync::inspect(pin, &plan, cancelled, slot, &journal, direct)
                             }
                             crate::domain::sync::Inspection::Review => {
                                 contact::inspect(pin, &plan, cancelled, slot, &journal)

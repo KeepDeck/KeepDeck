@@ -2,7 +2,7 @@
 //! The planner decides which one can be inspected and which write may follow.
 use super::{contact, content, journal, GitOperations, Pin};
 use crate::domain::{
-    sync::{Branch, Offers, Upstream},
+    sync::{Branch, Direct, Offers, Upstream},
     wire::*,
     Approval, Catalog, Event, Observed, Reply,
 };
@@ -280,7 +280,7 @@ pub(super) fn inspect(
     cancelled: &AtomicBool,
     slot: contact::Slot,
     journal: &journal::Journal,
-    more: bool,
+    direct: Direct,
 ) -> Reply {
     let checkout = pin.checkout.get().ok_or(Revoked)?;
     let mut held = pin
@@ -301,7 +301,16 @@ pub(super) fn inspect(
     }
     let mut current = plan.clone();
     current.version.clone_from(&before.version);
-    let result = contact::inspect_prepared(checkout, &current, contact, cancelled, slot, journal);
+    let update_only = matches!(direct, Direct::Push { publish: false });
+    let result = contact::inspect_prepared(
+        checkout,
+        &current,
+        contact,
+        cancelled,
+        slot,
+        journal,
+        update_only,
+    );
     if cancelled.load(Ordering::Acquire) {
         return Err(RemoteCancelled);
     }
@@ -312,7 +321,9 @@ pub(super) fn inspect(
     }
     let result = result?;
     if let Observed::Approved(Approval::Fetch(fetch)) = &result {
-        if more && (plan.purpose == GitContactPurpose::Fetch || fetch.tip.is_some()) {
+        if matches!(direct, Direct::Fetch { more: true })
+            && (plan.purpose == GitContactPurpose::Fetch || fetch.tip.is_some())
+        {
             held.previous = Some((before, fetch.clone()));
             install(pin, held, cancelled)?;
         }

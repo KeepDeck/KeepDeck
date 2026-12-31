@@ -77,7 +77,7 @@ impl Pull {
         if self.tip.is_some() {
             Inspection::Integrate { kind: self.kind() }
         } else {
-            Inspection::Direct { more: true }
+            Inspection::Direct(Direct::Fetch { more: true })
         }
     }
 

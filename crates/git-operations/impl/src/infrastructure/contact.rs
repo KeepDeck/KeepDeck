@@ -178,7 +178,7 @@ pub(super) fn inspect(
         .unwrap()
         .take_if(|p| p.token == plan.token)
         .ok_or(GitFailure::Stale)?;
-    inspect_prepared(checkout, plan, prepared.contact, cancelled, slot, journal)
+    inspect_prepared(checkout, plan, prepared.contact, cancelled, slot, journal, false)
 }
 
 pub(super) fn inspect_prepared(
@@ -188,6 +188,7 @@ pub(super) fn inspect_prepared(
     cancelled: &AtomicBool,
     slot: Slot,
     journal: &super::journal::Journal,
+    update_only: bool,
 ) -> Reply {
     // No index or tree content is sent. Contact revalidates the effective
     // destination and credentials on both sides of the read.
@@ -231,6 +232,7 @@ pub(super) fn inspect_prepared(
                 expected: &lease.expected,
             },
             Some(_) => return Err(GitFailure::Stale),
+            None if update_only => push::Intent::Update,
             None => push::Intent::Normal,
         };
         let request = push::Branch {

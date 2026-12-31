@@ -64,7 +64,7 @@ fn creation_and_fast_forward_require_the_exact_advertisement_and_keep_tracking_u
             Ok(Outcome::Rejected)
         );
         assert_eq!(git(remote, &["rev-parse", TARGET], b""), mid);
-        let ff = plan(&c, remote, &tip, TARGET, Intent::Normal).unwrap();
+        let ff = plan(&c, remote, &tip, TARGET, Intent::Update).unwrap();
         assert_eq!(ff.history.outgoing_total, 1);
         assert_eq!(ff.history.outgoing[0].oid, tip);
         let ready = ff.prepared.unwrap();
@@ -103,6 +103,16 @@ fn a_disappearing_destination_cannot_redirect_the_push_to_a_nested_branch() {
         Some(BranchError::Push(Error::Contact(Unsupported)))
     );
     git(remote, &["update-ref", "-d", &nested], b"");
+    // The local pack boundary refuses even an empty alternates file.
+    // A vanished destination must stop an update before reaching it.
+    let alternates = dir.join(".git/objects/info/alternates");
+    fs::write(&alternates, b"").unwrap();
+    assert_eq!(
+        plan(&c, remote, &tip, TARGET, Intent::Update).err(),
+        Some(BranchError::Push(Missing))
+    );
+    fs::remove_file(alternates).unwrap();
+    assert_eq!(git(remote, &["for-each-ref"], b""), "");
     let extra = prepare();
     git(
         extra.scratch.root(),
@@ -165,7 +175,7 @@ fn force_needs_visible_history_separate_intent_and_an_unchanged_second_clone() {
     assert_eq!(objects(dir), database);
     assert!(!dir.join(".git/FETCH_HEAD").exists());
     fetch();
-    let comparison = request(Intent::Normal).unwrap();
+    let comparison = request(Intent::Update).unwrap();
     assert!(comparison.prepared.is_none());
     assert_eq!(comparison.history.lost[0].oid, first);
     assert_eq!(comparison.history.outgoing[0].oid, tip);
