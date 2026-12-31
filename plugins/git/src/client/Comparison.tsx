@@ -12,7 +12,7 @@ import { LineTools, useChangeGutter, type LineControls } from "./LineTools";
 import "./comparison.css";
 
 // A Git revision has no live assets. Even an ordinary image must not fetch a URL.
-const imageDescription: Components["img"] = ({ alt }) => <em>{alt}</em>;
+const imageDescription: Components["img"] = ({ alt }) => <em>{alt?.trim() || "Image"}</em>;
 const documentParts: Components = {
   a: ({ children }) => <span>{children}</span>,
 };
