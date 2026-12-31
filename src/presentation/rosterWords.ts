@@ -1,12 +1,13 @@
 /**
  * What the role catalog's judges of a team say, in words: why a member was
  * not taken, why a roster is no team, why a role was not changed, and why
- * an agent may not start another. The
+ * an agent may not start another, or control one. The
  * judges — `keepdeck-roles`'s roster functions — hand over codes and
  * addresses; every door that meets one says it through these, so a refusal
  * reads the same whichever door it came through.
  */
 import { headAddress, peerRole, type ReassignRefusal } from "../domain/mail";
+import type { ControlRefusal } from "../ipc/generated/roles/ControlRefusal";
 import type { PowerRefusal } from "../ipc/generated/roles/PowerRefusal";
 import type { RoleRefusal } from "../ipc/generated/roles/RoleRefusal";
 import type { RoleRefused } from "../ipc/generated/roles/RoleRefused";
@@ -77,6 +78,16 @@ export function spawnRefusalWords(refusal: SpawnRefusal): string {
       return roleRefusalOf(refusal.refusal);
     case "otherStanding":
       return `a role that does not lead starts only roles that stand as it does — yours ${STANDING_WORDS[refusal.own]}, and the one asked ${STANDING_WORDS[refusal.asked]}`;
+  }
+}
+
+/** Why an agent may not control the agent or the team it named. */
+export function controlRefusalWords(refusal: ControlRefusal): string {
+  switch (refusal.kind) {
+    case "power":
+      return powerRefusalWords(refusal.refusal);
+    case "otherTeam":
+      return "an agent controls its own team only";
   }
 }
 

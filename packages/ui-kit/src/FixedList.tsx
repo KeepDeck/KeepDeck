@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { flushSync } from "react-dom";
 import { BY_KEY } from "./focusShown";
 import { movedItselfTo, scrolledTo, SPARE_ROWS, type ScrollRun } from "./spareRows";
@@ -13,6 +13,9 @@ interface FixedListProps<T> {
   render(item: T, index: number, tabIndex: number): ReactNode;
   onReachEnd?(): void;
   initialTop?: number;
+  /** Reapply initialTop once when the dataset changes, keeping keyed rows mounted. */
+  revision?: string | number;
+  listRef?: Ref<HTMLUListElement>;
   /** Reveal a new selection without taking focus from its controls. */
   revealIndex?: number;
   /** When the selection clears, return focus once to the last revealed row. */
@@ -20,26 +23,36 @@ interface FixedListProps<T> {
   onScrollTop?(top: number): void;
 }
 
-// For append-only snapshots of equal-height rows. Remount on replacement.
+function rowWindow(top: number, height: number, spare: number, rowHeight: number) {
+  const first = Math.max(0, Math.floor(top / rowHeight));
+  const last = height ? Math.ceil((top + height) / rowHeight) + spare : 0;
+  return { first, last, from: Math.max(0, first - spare), height };
+}
+
+// For pages of equal-height rows. Keep revision stable across appends.
 // Row offsets and keyboard destinations are arithmetic, so adding a page
 // never measures, scans or rekeys the already loaded prefix.
 export function FixedList<T>({
   items, itemKey, rowHeight, ariaLabel, className, render, onReachEnd, initialTop = 0,
-  revealIndex, focusOnClear = false, onScrollTop,
+  revealIndex, focusOnClear = false, onScrollTop, revision, listRef,
 }: FixedListProps<T>) {
   const box = useRef<HTMLDivElement>(null);
   const start = useRef(initialTop);
   const run = useRef<ScrollRun | null>(null);
-  const [{ first, last, from }, setRange] = useState({ first: 0, last: 0, from: 0 });
+  const dataset = useRef(revision);
+  const [range, setRange] = useState({ revision, first: 0, last: 0, from: 0, height: 0 });
+  // Render the replacement at its own position on the very first commit.
+  // Otherwise a large prepend unmounts the focused row before scrollTop moves.
+  const { first, last, from } = range.revision === revision ? range
+    : rowWindow(initialTop, range.height, SPARE_ROWS, rowHeight);
   const pending = useRef<number | null>(null);
   useFocusHandoff(box);
 
   const measure = useCallback((top: number, height: number, spare: number) => {
-    const next = Math.max(0, Math.floor(top / rowHeight));
-    const end = height ? Math.ceil((top + height) / rowHeight) + spare : 0;
-    const begin = Math.max(0, next - spare);
-    setRange(before => next === before.first && end === before.last && begin === before.from
-      ? before : { first: next, last: end, from: begin });
+    const next = rowWindow(top, height, spare, rowHeight);
+    const current = dataset.current;
+    setRange(before => current === before.revision && next.first === before.first && next.last === before.last
+      && next.from === before.from && height === before.height ? before : { ...next, revision: current });
   }, [rowHeight]);
 
   useLayoutEffect(() => {
@@ -67,6 +80,17 @@ export function FixedList<T>({
     ? revealIndex : undefined;
   const previous = useRef<number | undefined>(undefined);
   useLayoutEffect(() => {
+    const list = box.current;
+    if (!list || dataset.current === revision) return;
+    dataset.current = revision;
+    pending.current = null;
+    previous.current = undefined;
+    start.current = initialTop;
+    list.scrollTop = initialTop;
+    run.current = null;
+    measure(list.scrollTop, list.clientHeight, SPARE_ROWS);
+  }, [revision, initialTop, measure]);
+  useLayoutEffect(() => {
     const old = previous.current;
     previous.current = selected;
     const list = box.current;
@@ -78,7 +102,7 @@ export function FixedList<T>({
       pending.current = old;
       reveal(list, old);
     }
-  }, [focusOnClear, reveal, revealIndex, selected]);
+  }, [focusOnClear, reveal, revealIndex, selected, revision]);
 
   useLayoutEffect(() => {
     if (pending.current === null) return;
@@ -137,7 +161,7 @@ export function FixedList<T>({
         flushSync(() => measure(top, clientHeight, speed.spare));
         onScrollTop?.(top);
       }}>
-      <ul aria-label={ariaLabel} style={{ position: "relative", height: items.length * rowHeight, listStyle: "none", margin: 0, padding: 0 }}>
+      <ul ref={listRef} aria-label={ariaLabel} style={{ position: "relative", height: items.length * rowHeight, listStyle: "none", margin: 0, padding: 0 }}>
         {children}
       </ul>
     </div>

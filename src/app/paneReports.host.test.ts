@@ -27,7 +27,7 @@ describe("a pane's reports through the bridge, on the host", () => {
     type: "session.bound",
     payload: { sessionId, ...(source !== undefined && { source }) },
   });
-  const usage = (usedPct: number) => ({ type: "usage.report", payload: { usedPct } });
+  const usage = (usedPct: number) => ({ type: "agent.report", payload: { usedPct } });
   /** The pane's usage as the page holds it. */
   const usageOf = (d: Deck, paneId: string) => d.runtime.paneUsage.getSnapshot().panes.get(paneId);
   /** What the deck still owes the journal on disk. */

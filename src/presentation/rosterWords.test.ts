@@ -66,7 +66,7 @@ describe("rosterWords", () => {
   });
 
   it("says why an agent may not start one: its powers in their own words, a team not its own, a role standing elsewhere", () => {
-    const power = { kind: "mayNot", power: "spawnAgents" } as const;
+    const power = { kind: "mayNot", power: "manageAgents" } as const;
     expect(spawnRefusalWords({ kind: "power", refusal: power })).toBe(powerRefusalWords(power));
     expect(spawnRefusalWords({ kind: "otherTeam" })).toBe("an agent adds agents to its own team only");
     expect(spawnRefusalWords({ kind: "otherStanding", own: "reports", asked: "leads" })).toBe(

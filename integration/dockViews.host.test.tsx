@@ -46,7 +46,7 @@ function Tools({ deck }: { deck: Deck }) {
         tabs={{
           owner: plugins.pluginViews, contributions: plugins.pluginRegistries.views.list(),
           instance: deck.workspace().instance, snapshot: () => toWorkspaceSnapshot(deck.workspace()),
-          selectedPaneId: null, crashes: [], onOpenPreview() {},
+          selectedPaneId: null, openTeamId: null, crashes: [], onOpenPreview() {},
         }}
         activeTab={viewByWs[wsId]?.dockTab ?? "keepdeck.files:files"}
         onSelectTab={tabId => store.dispatch({ type: "setDockTab", wsId, tabId })}
@@ -248,7 +248,7 @@ describe("Files and Git on the host", () => {
       };
       const report = async (usedPct: number) => {
         await act(async () => {
-          expect(await d.report(paneId, { type: "usage.report", payload: { usedPct } })).toBe(204);
+          expect(await d.report(paneId, { type: "agent.report", payload: { usedPct } })).toBe(204);
         });
         expect(d.runtime.paneUsage.getSnapshot().panes.get(paneId)?.context?.usedPct).toBe(usedPct);
       };

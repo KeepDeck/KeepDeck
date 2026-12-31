@@ -57,12 +57,16 @@ function gitHost() {
   const paths = ["src/browser-check.txt", "src/second.txt"];
   const stage = { mode: 0o100644, oid: "b2".repeat(20) };
   const graphVersion = "fixed-tips";
+  const localBranch = "refs/heads/main";
+  const trackingBranch = "refs/remotes/origin/main";
+  const remote = { name: "origin", url: "https://example.invalid/repo.git", push: null };
+  const tip = { oid: head.oid, commit: head.oid, symbolic: null, upstream: null };
   /** @type {string | undefined} */
   let active;
   /** @type {((changed: boolean) => void) | undefined} */
   let pending;
   let clean = false;
-  /** @type {Pick<GitOperations, "discover" | "snapshot" | "graph" | "worktrees" | "remotes" | "waitForChange" | "compareLocal" | "close">} */
+  /** @type {Pick<GitOperations, "discover" | "snapshot" | "graph" | "branchSummary" | "syncOptions" | "worktrees" | "remotes" | "waitForChange" | "compareLocal" | "close">} */
   const service = {
     async discover(workspace) {
       assert.equal(workspace.id, "ws-build");
@@ -75,7 +79,12 @@ function gitHost() {
       return { ok: true, value: {
         scope, version: "status-" + ++calls.snapshot, head, submodulesUnchecked: false,
         repository: {
-          graphVersion, refs: [], upstream: null, ahead: null, behind: null, resolved: [], operation: { kind: "none" },
+          graphVersion, upstream: "origin/main", ahead: 0, behind: 0, resolved: [], operation: { kind: "none" },
+          refs: [
+            { ...tip, name: localBranch, upstream: trackingBranch },
+            { ...tip, name: trackingBranch },
+            { ...tip, name: "refs/remotes/origin/HEAD", symbolic: trackingBranch },
+          ],
         },
         changes: clean ? [] : paths.map(path => ({
           path, staged: ".", unstaged: "M",
@@ -89,7 +98,34 @@ function gitHost() {
     },
     async remotes(scope) {
       assert.equal(scope, active);
-      return { ok: true, value: [] };
+      return { ok: true, value: [remote] };
+    },
+    async syncOptions(scope, version, preferences) {
+      assert.equal(scope, active);
+      assert.equal(version, "status-" + calls.snapshot);
+      assert.equal(preferences.remote, null);
+      assert.equal(preferences.pull, "ffOnly");
+      assert.equal(preferences.access.length, 0);
+      /** @type {Omit<import("@keepdeck/plugin-api").GitSyncOption, "intentId" | "reference">} */
+      const option = { remote: remote.name, address: remote.url, access: "anonymous", primary: true, reason: null };
+      return { ok: true, value: {
+        scope, version,
+        fetch: [{ ...option, intentId: scope + "/" + version + "/fetch", reference: null }],
+        pull: [{ ...option, intentId: scope + "/" + version + "/pull", reference: localBranch }],
+        push: [{ ...option, intentId: scope + "/" + version + "/push", reference: localBranch }],
+        fetchAll: null,
+      } };
+    },
+    async branchSummary(scope, version, target) {
+      assert.equal(scope, active);
+      assert.equal(version, graphVersion);
+      assert.equal(target.head, head.oid);
+      assert.equal(target.base.kind, "ref");
+      assert.equal(target.base.name, trackingBranch);
+      assert.equal(target.base.oid, head.oid);
+      return { ok: true, value: {
+        scope, version, target, headOnly: 0, baseOnly: 0, mergeBase: { kind: "unique", oid: head.oid }, shallow: false,
+      } };
     },
     async graph(scope, version) {
       calls.graph++;
@@ -211,6 +247,9 @@ export async function checkGitRender(realm) {
       const row = host.querySelector(".kdg-commits .kdg-commit");
       assert.equal(row?.querySelector(".kdg-subject")?.textContent, "Render a built plugin", host.textContent);
       assert.ok(row?.querySelector("svg circle"));
+      assert.equal(host.querySelector(".kdg-branch-counter")?.getAttribute("aria-label"), "0 commits not on origin/main");
+      assert.equal(host.querySelector('button[aria-label="Fetch"]')?.getAttribute("data-git-sync"),
+        `scope-${git.calls.discover}/status-${git.calls.snapshot}/fetch`);
     };
     checkGraph();
     assert.equal(git.watching(), true);

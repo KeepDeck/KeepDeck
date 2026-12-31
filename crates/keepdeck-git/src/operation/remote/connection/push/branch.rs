@@ -12,8 +12,12 @@ use ContactError::{Changed, Limit, Unsupported};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Intent<'a> {
+    /// Allow creation only when the caller can authorize a new branch.
     Normal,
-    Force { expected: &'a str },
+    Update,
+    Force {
+        expected: &'a str,
+    },
 }
 
 pub struct Branch<'a> {
@@ -80,6 +84,9 @@ impl Contact {
         let before = self
             .inspect_with(checkout, cancelled, Some(merge), command)?
             .remove(merge);
+        if intent == Intent::Update && before.is_none() {
+            return Err(Error::Missing.into());
+        }
         if let Intent::Force { expected } = intent {
             if before.as_deref() != Some(expected) {
                 return Err(Error::Mismatch.into());
@@ -87,7 +94,7 @@ impl Contact {
         }
         let history = History::read(checkout, version, branch, oid, before.as_deref(), cancelled)?;
         if history.lost_total != 0 {
-            if intent == Intent::Normal {
+            if !matches!(intent, Intent::Force { .. }) {
                 return Ok(BranchPlan {
                     history,
                     prepared: None,

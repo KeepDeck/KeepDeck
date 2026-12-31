@@ -4,4 +4,4 @@
  * A power a role grants its holder. Each is protection: a door that needs
  * one refuses a holder whose role does not grant it.
  */
-export type Capability = "assignWork" | "manageRoster" | "createRoles" | "spawnAgents" | "manageBoard";
+export type Capability = "assignWork" | "manageRoster" | "createRoles" | "manageAgents" | "manageBoard";

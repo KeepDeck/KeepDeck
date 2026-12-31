@@ -1,29 +1,30 @@
-import type { GitFailure, GitGraphRow, GitOperations, GitSearch } from "@keepdeck/plugin-api";
+import type { GitFailure, GitGraphRow, GitOperations, GitTagFrom, GitTagRef } from "@keepdeck/plugin-api";
 import { referenceIndex } from "./navigationModel";
 import { gitName } from "./names";
 import { commitHeight, createGraphWalk, noCommits, type GraphPosition, type GraphRows } from "./graphWalk";
 import { createHistory, type FirstPages } from "./history";
-import type { Session } from "./session";
+import { branchQuery, historyQuery, type HistoryQuery } from "./historyQuery";
+import { createBranchHistory, type BranchChoice } from "./branchHistory";
+import { targetOf, type Session } from "./session";
+import { confirmTagRange, resolveTagRange, sameTagRange, type TagComparison } from "./tagComparison";
 
-type SearchMode = Exclude<GitSearch["kind"], "clear" | "tip">;
-const initialInput = { mode: "message" as SearchMode, text: "", invalid: false };
+type RowRefs = Pick<ReturnType<typeof referenceIndex>, "labels" | "tips">;
 
-function invalidQuery(mode: SearchMode, text: string, width: number) {
-  if (!text) return false;
-  if (mode === "sha") return text.length > width || /[^\da-f]/i.test(text);
-  if (text.includes("\0")) return true;
-  const bytes = new TextEncoder().encode(text).length;
-  if (mode === "path") return bytes > 16 * 1024 || text.split("/").some(part => !part || part === "." || part === "..");
-  return bytes > 4096 || /[\r\n]/.test(text);
-}
+const initialInput = { text: "", invalid: false, composing: false };
 
-interface Results {
-  mode: SearchMode | "tip";
-  text: string;
+interface Results extends HistoryQuery {
+  mode: HistoryQuery["query"]["kind"];
   rows: GraphRows;
   loading: boolean;
-  next?: string;
+  /** The confirmed count is still a lower bound, even during recovery. */
+  more?: boolean;
   failure?: GitFailure | "limit";
+  revision?: number;
+  tagComparison?: TagComparison;
+}
+
+function startMatches(query: HistoryQuery["query"], position?: GraphPosition) {
+  return createGraphWalk(query.kind === "tagRange" || (query.kind === "branchRange" && !query.filter), position);
 }
 
 export type GraphModel = ReturnType<typeof createGraphModel>;
@@ -35,90 +36,40 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
   let input = initialInput;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let results: Results | null = null;
+  // Only a completed page replaces the painted results. Never chain old
+  // result objects or retain their cursors while typing the next query.
+  let shown: { rows: GraphRows; revision?: number; version?: string; refs?: RowRefs } | undefined;
+  let revision = 0;
   let matches = createGraphWalk(false);
   let request: symbol | undefined;
+  let clearing: symbol | undefined;
   let scope: string | undefined;
   let version: string | undefined;
+  let generation = 0;
   let matchPlace: GraphPosition | undefined;
   let refs = referenceIndex();
+  let painting: RowRefs | undefined;
   let upstream: string | undefined;
   let jump = 0;
+  let checkout: string | undefined;
+  let resume: { checkout: string; plan: HistoryQuery } | undefined;
+  const branch = createBranchHistory(git, session);
+  let choosing = false;
 
   const offSession = session.subscribe(sync);
   sync();
-  const history = createHistory(git, session, pages);
+  const history = createHistory(git, session, pages,
+    oid => !results && !!painting && !painting.labels.has(oid) && refs.labels.has(oid));
+  const offHistory = history.subscribe(() => {
+    if (!history.getSnapshot().replacing) painting = undefined;
+  });
 
   function publish(value: Results | null) {
+    if (value?.failure && value.revision === undefined && (value.mode === "branchRange" || value.mode === "tagRange")) {
+      shown = { rows: noCommits };
+    }
     results = value;
     for (const listener of listeners) listener();
-  }
-
-  function search(mode: Results["mode"], text: string, position?: GraphPosition) {
-    if (!scope || !version) return;
-    matchPlace = position;
-    matches = createGraphWalk(false, position);
-    read({ mode, text, rows: noCommits, loading: true });
-  }
-
-  function read(previous: Results) {
-    if (!scope || !version) return;
-    const { mode, text } = previous;
-    const query: GitSearch = mode === "tip" ? { kind: mode, oid: text }
-      : mode === "path" ? { kind: mode, path: text } : { kind: mode, text };
-    request = Symbol();
-    void receive(request, git.search(scope, version, query, matches.next()));
-    if (previous !== results || !previous.loading) publish({ ...previous, loading: true, next: undefined });
-  }
-
-  // Never capture the old Results (and its pages) in a cancelled request.
-  async function receive(token: symbol, reply: ReturnType<GitOperations["search"]>) {
-    const result = await reply.catch(() => ({ ok: false, error: "unavailable" } as const));
-    if (request !== token || !results || !scope) return;
-    request = undefined;
-    if (!result.ok) {
-      publish({ ...results, loading: false, failure: result.error });
-      if (result.error === "revoked" || result.error === "changed") session.invalidate(scope, result.error);
-      else if (result.error === "stale") session.refresh();
-      return;
-    }
-    const rows = matches.append(result.value);
-    if (!rows) return read(results);
-    if (typeof rows === "string") {
-      publish({ ...results, loading: false, failure: rows });
-      return;
-    }
-    const { mode, text } = results;
-    if (mode === "tip" && !results.rows.length) history.select(rows.at(0) ?? null);
-    else history.restoreFromMatches(result.value.rows);
-    publish({ mode, text, rows, loading: false, next: matches.more() ? matches.next() : undefined });
-  }
-
-  function sync() {
-    const snapshot = session.getSnapshot().snapshot;
-    const current = snapshot?.repository?.graphVersion;
-    const sameGraph = scope === snapshot?.scope && version === current;
-    // The upstream setting can change without moving any of the tips.
-    const tracking = snapshot?.repository?.upstream;
-    const remote = tracking ? gitName(tracking) : undefined;
-    if (!sameGraph || upstream !== remote) {
-      refs = referenceIndex(snapshot);
-      upstream = remote;
-    }
-    if (sameGraph) return;
-    if (scope !== snapshot?.scope || !current) {
-      cancelTimer();
-      input = initialInput;
-    }
-    const repeat = scope === snapshot?.scope && current && results;
-    scope = snapshot?.scope;
-    version = current;
-    matchPlace = undefined;
-    request = undefined;
-    if (repeat && repeat.mode !== "tip") search(repeat.mode, repeat.text);
-    else {
-      matches = createGraphWalk(false);
-      publish(null);
-    }
   }
 
   function cancelTimer() {
@@ -126,60 +77,265 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     timer = undefined;
   }
 
-  function retire() {
-    if (results && scope && version && (request || matches.next())) {
+  function search({ query, text, fallback }: HistoryQuery, position?: GraphPosition, delay = false) {
+    if (!scope || !version) return;
+    cancelTimer();
+    matchPlace = position;
+    matches = startMatches(query, position);
+    const start: Results = { query, text, fallback, mode: query.kind, rows: noCommits, loading: true };
+    if (query.kind === "tagRange") {
+      history.select(null);
+      const from = query.from.kind === "tag" ? query.from.tag : null;
+      if (!resolveTagRange(refs.groups.tags, { to: query.to, from })) {
+        publish({ ...start, loading: false, failure: "stale" });
+        return;
+      }
+    }
+    if (!delay) return read(start);
+    timer = setTimeout(() => {
+      timer = undefined;
+      if (results === start) read(start);
+    }, 220);
+    publish(start);
+  }
+
+  function read(previous: Results, comparison = previous.tagComparison) {
+    if (!scope || !version) return;
+    clearing = undefined;
+    request = Symbol();
+    void receive(request, git.search(scope, version, previous.query, matches.next()), comparison);
+    if (previous !== results || !previous.loading) publish({ ...previous, loading: true });
+  }
+
+  function failed(current: Results, failure: GitFailure | "limit", cursor = false) {
+    if ((current.mode === "tagRange" || current.mode === "branchRange") && failure === "stale") {
+      // An expired range also invalidates previously confirmed pages.
+      retire(cursor);
+      history.select(null);
+      publish({ mode: current.mode, query: current.query, text: current.text, rows: noCommits, loading: false, failure });
+    } else publish({ ...current, loading: false, failure });
+  }
+
+  // Never capture the old Results (and its pages) in a cancelled request.
+  async function receive(token: symbol, reply: ReturnType<GitOperations["search"]>, comparison?: TagComparison) {
+    const result = await reply.catch(() => ({ ok: false, error: "unavailable" } as const));
+    if (request !== token || !results || !scope) return;
+    request = undefined;
+    if (!result.ok) {
+      const refresh = result.error === "stale" && results.mode !== "tagRange" && results.mode !== "branchRange";
+      failed(results, result.error);
+      if (result.error === "revoked" || result.error === "changed") session.invalidate(scope, result.error);
+      else if (refresh) session.refresh();
+      return;
+    }
+    const page = result.value;
+    if (page.scope !== scope || page.version !== version) {
+      return failed(results, "stale", !!page.next);
+    }
+    if (results.query.kind === "tagRange") {
+      // A rewind starts another native walk even when the displayed
+      // revision already exists. Only its first page carries the bounds.
+      if (page.tagRange && comparison && !sameTagRange(page.tagRange, comparison.range)) {
+        return failed(results, "stale", !!page.next);
+      }
+      if (matches.next() === undefined) {
+        comparison = page.tagRange && confirmTagRange(refs.groups.tags, results.query, page.tagRange);
+      }
+      if (!comparison) return failed(results, "stale", !!page.next);
+    } else if (page.tagRange) {
+      return failed(results, "stale");
+    }
+    const rows = matches.append(page);
+    if (!rows) return read(results, comparison);
+    if (typeof rows === "string") return failed(results, rows, !!page.next);
+    if (results.fallback && !rows.length && !page.next) {
+      const { text } = results;
+      search({ text, query: { kind: "text", text } });
+      return;
+    }
+    const first = results.revision === undefined;
+    if ((results.mode === "tip" || results.mode === "sha") && first) history.select(rows.at(0) ?? null);
+    else if (!comparison) history.restoreFromMatches(page.rows, !page.next);
+    const id = results.revision ?? ++revision;
+    // Search and the unfiltered walk can finish in either order. Retain
+    // only the two display maps for this result, never the navigation groups.
+    shown = { rows, revision: id, version, refs: { labels: refs.labels, tips: refs.tips } };
+    publish({ ...results, rows, revision: id, loading: false, more: matches.more(),
+      tagComparison: comparison });
+  }
+
+  function sync() {
+    const { snapshot, facts, teamId, scope: access, failure, loading, rechecking } = session.getSnapshot();
+    const current = snapshot?.repository?.graphVersion;
+    const sameGraph = scope === snapshot?.scope && version === current;
+    const sameScope = !!scope && scope === snapshot?.scope;
+    const tracking = snapshot?.repository?.upstream;
+    const remote = tracking ? gitName(tracking) : undefined;
+    if (!sameGraph || upstream !== remote) {
+      // Refs for actions are always current. Keep the two display maps
+      // with the old rows until their replacement has arrived.
+      if (!current && !rechecking) painting = undefined;
+      else if (!sameGraph && (sameScope || rechecking) && !painting) painting = { labels: refs.labels, tips: refs.tips };
+      refs = referenceIndex(snapshot);
+      upstream = remote;
+    }
+    branch.sync(refs.groups);
+    const target = branch.getSnapshot().target;
+    if (failure || (facts.place !== "hidden" && !loading && !current)) resume = undefined;
+    if (sameGraph) {
+      // Preferences can arrive after the initial snapshot.
+      if (!choosing && results?.query.kind === "branchRange" && results.query.target !== target) openBranch();
+      return;
+    }
+    // A → B → A can finish before B returns. Even though the version
+    // matches the painted graph again, its file selections have expired.
+    generation++;
+    let repeat: HistoryQuery | undefined = results?.query.kind === "tagRange" || results?.query.kind === "branchRange"
+      ? { query: results.query, text: results.text }
+      : input.invalid || input.composing ? undefined : historyQuery(input.text);
+    if (!current && checkout && repeat && (facts.place === "hidden" || (loading && !failure))) {
+      resume = { checkout, plan: repeat };
+    }
+    checkout = current && access?.checkoutId
+      ? JSON.stringify([targetOf(facts, teamId), access.checkoutId]) : undefined;
+    if (!sameScope || !current) {
+      if (results?.mode === "tagRange" || results?.mode === "branchRange") history.select(null);
+      repeat = resume && checkout === resume.checkout ? resume.plan : undefined;
+      input = repeat?.text ? { ...initialInput, text: repeat.text } : initialInput;
+      // On resume there is no verified page to paint behind this query.
+      // The unfiltered walk can finish first, even from its local preview.
+      shown = repeat ? { rows: noCommits } : undefined;
+    }
+    if (current) resume = undefined;
+    if (current && repeat?.query.kind === "branchRange") {
+      repeat = target && branchQuery(target, repeat.text);
+      if (repeat) history.requireMatch();
+      else {
+        history.select(null);
+        input = initialInput;
+      }
+    }
+    const delay = timer !== undefined;
+    cancelTimer();
+    scope = snapshot?.scope;
+    version = current;
+    matchPlace = undefined;
+    request = clearing = undefined;
+    if (current && repeat) search(repeat, undefined, delay);
+    else {
+      matches = createGraphWalk(false);
+      shown = undefined;
+      publish(null);
+    }
+  }
+
+  // Invalidate the token synchronously, including during composition and
+  // debounce. A late clear may invalidate only the scope that initiated it.
+  function retire(cancel = !!results && !!(request || matches.next())) {
+    request = undefined;
+    if (cancel && scope && version) {
       const closing = scope;
       const token = Symbol();
-      request = token;
+      clearing = token;
       void git.search(closing, version, { kind: "clear" }).then(result => {
-        if (request === token && !result.ok && (result.error === "changed" || result.error === "revoked")) {
+        if (clearing === token && !result.ok && (result.error === "changed" || result.error === "revoked")) {
           session.invalidate(closing, result.error);
         }
       }, () => {});
     }
-    if (results) {
-      matchPlace = undefined;
-      matches = createGraphWalk(false);
-    }
-    publish(null);
+    matchPlace = undefined;
+    matches = createGraphWalk(false);
   }
 
   function clear() {
     cancelTimer();
-    input = { ...initialInput, mode: input.mode };
+    input = initialInput;
+    resume = undefined;
     retire();
+    shown = undefined;
+    publish(null);
   }
 
-  function find(mode: SearchMode, text: string, when: "now" | "typing" | "composing" = "now") {
+  function find(text: string, when: "now" | "typing" | "composing" = "now") {
     if (!scope || !version) return;
-    cancelTimer();
-    if (results?.mode === mode && results.text === text) return;
-    const snapshot = session.getSnapshot().snapshot;
-    const width = snapshot?.head.kind === "unborn" ? snapshot.repository?.refs[0]?.oid.length : snapshot?.head.oid.length;
-    const invalid = when !== "composing" && invalidQuery(mode, text, width ?? 64);
-    input = { mode, text, invalid };
-    if (text && !invalid && when !== "composing") {
-      if (when === "now") return search(mode, text);
-      timer = setTimeout(() => {
-        timer = undefined;
-        search(mode, text);
-      }, 220);
+    const range = results?.query.kind === "branchRange" ? results.query : undefined;
+    if (!range && !text && when !== "composing") return clear();
+    const composing = when === "composing";
+    if (!composing && !input.composing && !input.invalid && results && results.mode !== "tip" && results.text === text && !results.failure) {
+      if (timer !== undefined && when === "now") {
+        cancelTimer();
+        read(results);
+      }
+      return;
     }
-    // Drop the previous walk immediately. Its answer must not win during the pause.
+    cancelTimer();
     retire();
+    const plan = composing ? undefined : range ? branchQuery(range.target, text) : historyQuery(text);
+    input = { text, invalid: !composing && !plan, composing };
+    if (plan) {
+      if (range) history.select(null);
+      search(plan, undefined, when === "typing" && !!text);
+    } else if (range && results) publish({ ...results, more: false, loading: false });
+    else publish(null);
+  }
+
+  function openBranch(choice?: BranchChoice) {
+    if (!scope || !version) return;
+    if (choice) {
+      choosing = true;
+      try { branch.choose(choice); } finally { choosing = false; }
+    }
+    const target = branch.getSnapshot().target;
+    history.select(null);
+    if (!target) return clear();
+    cancelTimer();
+    retire();
+    input = initialInput;
+    search({ text: "", query: { kind: "branchRange", target, filter: null } });
+  }
+
+  function locate(oid: string) {
+    const walk = history.getSnapshot();
+    const index = walk.replacing ? undefined : walk.rows.locate(oid);
+    const row = index === undefined ? undefined : walk.rows.at(index);
+    if (row?.oid === oid) {
+      jump++;
+      clear();
+      history.select(row, index);
+    } else if ((results?.mode === "tip" || results?.mode === "sha") && results.text === oid && !results.failure) {
+      const previous = results.rows.at(0);
+      if (previous) history.select(previous);
+    } else {
+      jump++;
+      cancelTimer();
+      retire();
+      input = initialInput;
+      // A merge base can be an ordinary ancestor without a ref. Tip lookup
+      // accepts only published tips. SHA search stays within the pinned graph.
+      search({ query: refs.labels.has(oid) ? { kind: "tip", oid } : { kind: "sha", text: oid }, text: oid });
+    }
   }
 
   return {
     history,
-    line: (row: GitGraphRow) => history.getSnapshot().rows.line(row),
-    width: () => history.getSnapshot().rows.width,
+    branch,
+    openBranch,
+    openMergeBase() {
+      const base = branch.getSnapshot().summary?.mergeBase;
+      if (base?.kind === "unique" && results?.mode === "branchRange") locate(base.oid);
+    },
+    subscribeWidths: session.subscribe,
+    getWidths: () => session.getSnapshot().graphWidths,
+    saveWidths: session.setGraphWidths,
+    line: (row: GitGraphRow) => (shown?.rows ?? history.getSnapshot().rows).line(row),
     labels: (oid: string) => refs.labels.get(oid),
+    rowRefs: () => shown?.refs ? shown.version === version ? refs : shown.refs : painting ?? refs,
     referenceGroups: () => refs.groups,
-    place: (matches: boolean) => matches ? matchPlace?.top : history.place(),
+    place: (matching: boolean) => matching ? matchPlace?.top : history.place(),
     remember(matching: boolean, place: number) {
       if (!matching) return history.scrolled(place);
       const index = Math.floor(place / commitHeight);
-      if (!results || !(index >= 0 && index < results.rows.length)) return;
+      if (results?.revision === undefined || !(index >= 0 && index < results.rows.length)) return;
       matchPlace = { top: place, length: results.rows.length };
       if (!results.failure && matches.seek(index, results.loading)) read(results);
     },
@@ -188,46 +344,52 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
       return () => { listeners.delete(listener); };
     },
     getSnapshot: () => results,
+    get generation() { return generation; },
     getInput: () => input,
+    displayed: () => shown,
     find,
     retry() {
-      if (results?.failure) search(results.mode, results.text, matchPlace);
+      if (!results?.failure) return;
+      if (results.revision === undefined) return search(results, matchPlace);
+      // The cursor is single-use, but this replay still belongs to the
+      // confirmed query. Keep its revision and rows until the replay lands.
+      matches = startMatches(results.query, matchPlace);
+      read({ ...results, failure: undefined });
     },
     more() {
-      if (results?.next && matches.advance()) read(results);
+      if (results?.more && !results.loading && !results.failure && matches.advance()) read(results);
     },
     clear,
     jump: () => jump,
-    openTip(oid: string) {
-      if (!refs.labels.has(oid)) return;
+    openTags(to: GitTagRef, from: GitTagFrom = { kind: "auto" }) {
+      if (!scope || !version) return;
       cancelTimer();
+      retire();
       input = initialInput;
-      jump++;
-      const index = history.getSnapshot().rows.locate(oid);
-      const row = index === undefined ? undefined : history.getSnapshot().rows.at(index);
-      if (row?.oid === oid) {
-        clear();
-        history.select(row, index);
-      } else {
-        history.select(null);
-        search("tip", oid);
-      }
+      search({ query: { kind: "tagRange", to, from }, text: "" });
+    },
+    openTip(oid: string) {
+      if (refs.labels.has(oid)) locate(oid);
     },
     workingTree() {
-      if (results?.mode === "tip") clear();
+      if (results && ["tip", "sha", "tagRange", "branchRange"].includes(results.mode)) clear();
       history.select(null);
     },
     dispose() {
       cancelTimer();
       input = initialInput;
       offSession();
+      offHistory();
+      branch.dispose();
       history.dispose();
       listeners.clear();
+      shown = resume = undefined;
       results = null;
-      request = undefined;
+      request = clearing = undefined;
       matches = createGraphWalk(false);
       refs = referenceIndex();
-      scope = version = undefined;
+      painting = undefined;
+      scope = version = checkout = undefined;
     },
   };
 }

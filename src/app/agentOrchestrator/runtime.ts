@@ -88,7 +88,13 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     if (!workspace || !findTeam(workspace, teamId)) return null;
     const snapshot = machine.snapshot();
     const controls = snapshot?.starts?.teams[teamId];
-    return controls ? { ...controls, gates: snapshot?.gates[teamId] ?? null } : null;
+    if (!controls) return null;
+    // The machine keeps members by id, which says nothing of their order.
+    const inOrder = <Cohort extends { take: string[] }>(cohort: Cohort): Cohort => ({
+      ...cohort,
+      take: workspace.panes.flatMap(({ id }) => (cohort.take.includes(id) ? [id] : [])),
+    });
+    return { suspend: inOrder(controls.suspend), resume: inOrder(controls.resume), gates: snapshot?.gates[teamId] ?? null };
   }
 
   /**

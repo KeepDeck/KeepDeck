@@ -95,8 +95,8 @@ export function paneFactsOf(
   };
 }
 
-/** How many worktrees an offer covers: the folders it names and the
- * creations still out, each of which makes one it cannot name yet. */
+/** How many worktrees an offer covers: the folders it names that git can
+ * remove, and the creations still out, each of which makes one it cannot name yet. */
 export function offerSize(offer: TeamTeardownOffer): number {
-  return offer.folders.length + offer.tickets.length;
+  return offer.folders.filter((folder) => !folder.stays).length + offer.tickets.length;
 }

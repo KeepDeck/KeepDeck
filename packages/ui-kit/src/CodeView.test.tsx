@@ -316,6 +316,32 @@ describe("CodeView", () => {
     }
   });
 
+  it.each([false, true])("answers the next arrow after the reader scrolls away from a move in flight, Shift %s", async shiftKey => {
+    const text = "abcd\n".repeat(500);
+    await show(text);
+    const rects = glyphRects((_, col) => new DOMRect(col * 10, 0, 10, 20));
+    try {
+      key("ArrowRight");
+      scroll(6000);
+      // More held repeats than the queue takes, and the row never mounts.
+      for (let i = 0; i < 8; i++) key("ArrowDown", { shiftKey, repeat: i > 0 });
+      scroll(6000);
+      act(() => {
+        window.dispatchEvent(new Event("blur"));
+        window.dispatchEvent(new Event("focus"));
+      });
+      key("ArrowDown", { shiftKey });
+      expect(panel.scrollTop).toBeLessThan(400);
+      scroll(panel.scrollTop);
+      expect(panel.querySelector<HTMLElement>("[data-caret]")?.dataset.line).toBe("1");
+      expect(copy()).toBe(shiftKey ? text.slice(1, 6) : "");
+      key("ArrowUp", { shiftKey });
+      expect(panel.querySelector<HTMLElement>("[data-caret]")?.dataset.line).toBe("0");
+    } finally {
+      rects.mockRestore();
+    }
+  });
+
   it("measures a retired long origin before taking a visual page step", async () => {
     const line = "abcd".repeat(4096);
     await show(line + "\n" + "next\n".repeat(500), true);

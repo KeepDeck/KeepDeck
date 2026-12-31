@@ -51,6 +51,7 @@ const MIN_EVENT_GAP: Duration = Duration::from_millis(100);
 fn git_failure(error: GitError) -> String {
     match error {
         GitError::InvalidInput(_) => "git_invalid_input",
+        GitError::ExternalFilter => "git_external_filter",
         GitError::Spawn(_) => "git_io_failed",
         GitError::Command { .. } => "git_command_failed",
         GitError::Timeout { .. } => "git_timeout",

@@ -106,7 +106,23 @@ impl From<upstream::Target> for GitTrackingTip {
     }
 }
 
-pub(super) fn run(checkout: &Checkout, plan: &GitRemotePlan) -> Result<Outcome, GitFailure> {
+pub(super) fn run(
+    checkout: &Checkout,
+    plan: &GitRemotePlan,
+    journal: &super::journal::Journal,
+) -> Result<Outcome, GitFailure> {
+    let retired = plan.retired_tracking();
+    if !retired.is_empty() {
+        let snapshot =
+            keepdeck_git::snapshot::read_for_index(checkout).map_err(|_| GitFailure::Stale)?;
+        if snapshot.version != plan.version {
+            return Err(GitFailure::Stale);
+        }
+        let refs = snapshot.refs.ok_or(GitFailure::RemoteUnsupported)?;
+        journal
+            .retire_tracking(checkout, &refs, &retired)
+            .map_err(|_| GitFailure::IndexJournal)?;
+    }
     let version = &plan.version;
     let proof = &plan.evidence;
     match Command::from(&plan.action) {

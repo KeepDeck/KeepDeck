@@ -13,6 +13,7 @@
    built FROM, so a feature file that has a genuine one-off still wins on
    source order. */
 @import "./button.css";
+@import "./checkbox.css";
 @import "./markdownCode.css";
 @import "./chip.css";
 @import "./badges.css";

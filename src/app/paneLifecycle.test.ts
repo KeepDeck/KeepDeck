@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createPaneLifecycle,
   type LifecycleAttribution,
+  type LifecycleModels,
   type LifecycleTracker,
   type LifecycleUsage,
 } from "./paneLifecycle";
@@ -10,6 +11,11 @@ const usage = {
   clearPane: vi.fn<LifecycleUsage["clearPane"]>(),
   beginPaneSession: vi.fn<LifecycleUsage["beginPaneSession"]>(),
 } satisfies LifecycleUsage;
+
+const models = {
+  clear: vi.fn<LifecycleModels["clear"]>(),
+  unbound: vi.fn<LifecycleModels["unbound"]>(),
+} satisfies LifecycleModels;
 
 const tracker = {
   clear: vi.fn<LifecycleTracker["clear"]>(),
@@ -24,8 +30,9 @@ describe("paneLifecycle", () => {
   beforeEach(() => vi.clearAllMocks());
 
   it("retires EVERY holder — the set diverging is the bug this owner exists for", () => {
-    createPaneLifecycle(usage, tracker, attribution).retire("pane-1");
+    createPaneLifecycle(usage, models, tracker, attribution).retire("pane-1");
     expect(usage.clearPane).toHaveBeenCalledWith("pane-1");
+    expect(models.clear).toHaveBeenCalledWith("pane-1");
     expect(tracker.clear).toHaveBeenCalledWith("pane-1");
     expect(tracker.sessionChanged).not.toHaveBeenCalled();
     expect(attribution.retire).toHaveBeenCalledWith("pane-1");
@@ -34,7 +41,7 @@ describe("paneLifecycle", () => {
   it("a new session generation restarts both telemetry stores — the activity as a change of conversation, not a retire", () => {
     // A retire drops every held report with the process; a change of
     // conversation keeps the process, and with it a held `ready`.
-    createPaneLifecycle(usage, tracker, attribution).beginSession(
+    createPaneLifecycle(usage, models, tracker, attribution).beginSession(
       "pane-1",
       "session-2",
     );
@@ -47,7 +54,7 @@ describe("paneLifecycle", () => {
     // A `/clear` is the pane's OWN agent minting a new id — the pane has
     // still bound once in this process generation, and forgetting that here
     // would re-open the door for the next fresh session that is not its own.
-    createPaneLifecycle(usage, tracker, attribution).beginSession(
+    createPaneLifecycle(usage, models, tracker, attribution).beginSession(
       "pane-1",
       "session-2",
     );
@@ -60,8 +67,10 @@ describe("paneLifecycle", () => {
     // previous session to differ from and would say nothing. The process is
     // still the pane's own, and its next session must not read as foreign.
     const began = vi.fn();
-    createPaneLifecycle(usage, tracker, attribution, () => null, began).endSession("pane-1");
+    createPaneLifecycle(usage, models, tracker, attribution, () => null, began).endSession("pane-1");
     expect(usage.clearPane).toHaveBeenCalledWith("pane-1");
+    expect(models.unbound).toHaveBeenCalledWith("pane-1");
+    expect(models.clear).not.toHaveBeenCalled();
     expect(tracker.sessionChanged).toHaveBeenCalledWith("pane-1");
     expect(tracker.clear).not.toHaveBeenCalled();
     expect(began).toHaveBeenCalledWith("pane-1");

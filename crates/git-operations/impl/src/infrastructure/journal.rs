@@ -1,8 +1,10 @@
 //! One journal per exclusively owned home. Workers share the same Journal.
 //! Serialize the short disk transitions, never the Git operations themselves.
+mod publication;
+
 use crate::domain::{
     journal::{update, Digest, Event, Ledger, Operation, Record},
-    wire::{GitFailure, GitIndexAction, GitIndexRecovery},
+    wire::{GitFailure, GitIndexAction, GitIndexRecovery, GitSyncReceipt},
 };
 use keepdeck_fs::beneath::{open_beneath, open_dir, stat_beneath, stat_of, Kind, Stat};
 use keepdeck_git::{
@@ -270,8 +272,13 @@ impl Journal {
         id: String,
         name: &str,
         receipt: push::Receipt,
-    ) -> io::Result<Pending<'_>> {
-        self.start(
+        refs: &[keepdeck_git::refs::Reference],
+    ) -> io::Result<PendingPush<'_>> {
+        let tip = receipt
+            .after
+            .clone()
+            .filter(|_| receipt.reference.starts_with("refs/heads/"));
+        let pending = self.start(
             checkout,
             Evidence {
                 context: Sha256::digest(receipt.reference.as_bytes()).into(),
@@ -285,7 +292,19 @@ impl Journal {
                 before: receipt.before,
                 after: receipt.after,
             },
-        )
+        )?;
+        if let Some(tip) = tip.as_deref() {
+            // Persist the history before dispatch. A lost reply retains the
+            // evidence, an explicit rejection removes only this attempt.
+            if let Err(error) = self.stage_push(checkout, &pending.id, tip, refs) {
+                pending.finish(false)?;
+                return Err(error);
+            }
+        }
+        Ok(PendingPush {
+            pending,
+            branch: tip.is_some(),
+        })
     }
 
     pub(super) fn begin_fetch(
@@ -293,6 +312,7 @@ impl Journal {
         checkout: &Checkout,
         id: String,
         receipt: fetch::Receipt,
+        sync: Option<GitSyncReceipt>,
     ) -> io::Result<Pending<'_>> {
         self.start(
             checkout,
@@ -302,6 +322,7 @@ impl Journal {
             },
             id,
             Operation::Fetch {
+                sync: sync.map(Box::new),
                 fetch: receipt.remote,
                 destination: receipt.destination,
                 after: receipt.after,
@@ -414,6 +435,7 @@ impl Journal {
         checkout: &Checkout,
         id: String,
         plan: &crate::domain::wire::GitIntegrationPlan,
+        sync: Option<GitSyncReceipt>,
     ) -> io::Result<Pending<'_>> {
         let rewrite = plan.rewrite.as_ref().map(|plan| {
             plan.resume
@@ -426,6 +448,7 @@ impl Journal {
             evidence,
             id,
             Operation::Integration {
+                sync: sync.map(Box::new),
                 integration: plan.kind,
                 rewrite,
                 head: plan.head.clone(),
@@ -803,6 +826,11 @@ fn observe(
     record.recovery(observed, current)
 }
 
+pub(super) struct PendingPush<'a> {
+    pending: Pending<'a>,
+    branch: bool,
+}
+
 pub(super) struct Pending<'a> {
     journal: &'a Journal,
     checkout: Digest,
@@ -862,7 +890,7 @@ mod tests {
             .0
     }
 
-    fn fixture() -> (tempfile::TempDir, Checkout, PathBuf) {
+    pub(super) fn fixture() -> (tempfile::TempDir, Checkout, PathBuf) {
         let home = tempfile::tempdir().unwrap();
         let root = home.path().join("private-repo");
         fs::create_dir(&root).unwrap();
@@ -1029,7 +1057,7 @@ mod tests {
             after: None,
         };
         let pending = journal
-            .begin_push(&checkout, id.clone(), remote, receipt)
+            .begin_push(&checkout, id.clone(), remote, receipt, &[])
             .unwrap();
         assert_eq!(recover(&checkout, &journal), None);
         assert!(journal.acknowledge_push(&checkout, &id).is_err());
@@ -1068,6 +1096,7 @@ mod tests {
                         before: None,
                         after: Some("c".repeat(40)),
                     },
+                    &[],
                 )
                 .unwrap(),
         );
@@ -1122,7 +1151,7 @@ mod tests {
         };
         drop(
             Journal::new(path.clone())
-                .begin_push(&checkout, id.clone(), "origin", receipt)
+                .begin_push(&checkout, id.clone(), "origin", receipt, &[])
                 .unwrap(),
         );
         let reopened = Journal::new(path);
@@ -1162,6 +1191,7 @@ mod tests {
                     index::evidence(&checkout).unwrap(),
                     key,
                     Operation::Integration {
+                        sync: None,
                         integration: GitIntegrationKind::Rebase,
                         rewrite: Some(id.clone()),
                         head: head.clone(),
@@ -1212,6 +1242,7 @@ mod tests {
                 index::evidence(&checkout).unwrap(),
                 Uuid::new_v4().to_string(),
                 Operation::Integration {
+                    sync: None,
                     integration: crate::domain::wire::GitIntegrationKind::Rebase,
                     rewrite: None,
                     head: git(checkout.selected(), &["rev-parse", "HEAD"], b""),
@@ -1278,6 +1309,7 @@ mod tests {
                     index::evidence(&checkout).unwrap(),
                     Uuid::new_v4().to_string(),
                     Operation::Integration {
+                        sync: None,
                         integration: GitIntegrationKind::Merge,
                         rewrite: None,
                         head: head.clone(),
@@ -1339,6 +1371,7 @@ mod tests {
         for n in 1..=128 {
             let operation = if n <= 2 {
                 Operation::Fetch {
+                    sync: None,
                     fetch: remote.clone(), destination: destination.clone(), after: [2; 32],
                 }
             } else {
@@ -1385,6 +1418,7 @@ mod tests {
         for n in 1..=128 {
             let operation = match n {
                 1 => Operation::Fetch {
+                    sync: None,
                     fetch: remote.clone(),
                     destination: destination.clone(),
                     after: [2; 32],
@@ -1443,6 +1477,10 @@ mod tests {
         let after = fetch::observe(&checkout, &remote, &destination).unwrap();
         git(dir, &["update-ref", "-d", reference], b"");
         let journal = Journal::new(path.clone());
+        let command = GitSyncReceipt::FetchAll {
+            id: Uuid::new_v4().to_string(),
+            last: false,
+        };
         drop(
             journal
                 .begin_fetch(
@@ -1454,6 +1492,7 @@ mod tests {
                         before,
                         after,
                     },
+                    Some(command.clone()),
                 )
                 .unwrap(),
         );
@@ -1461,7 +1500,11 @@ mod tests {
         let receipt = fs::read_to_string(&path).unwrap();
         assert!(!receipt.contains(name) && !receipt.contains(url));
         let status = || match recover(&Checkout::open(dir).unwrap(), &Journal::new(path.clone())) {
-            Some(GitIndexRecovery::Fetch { status, .. }) => status,
+            Some(GitIndexRecovery::Fetch {
+                status,
+                sync: Some(sync),
+                ..
+            }) if *sync == command => status,
             other => panic!("expected a tracking receipt, got {other:?}"),
         };
         assert_eq!(status(), GitIndexStatus::Before);

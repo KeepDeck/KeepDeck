@@ -68,6 +68,10 @@ describe("normalizeOpencodeUsage", () => {
     expect(result?.calls).toBeUndefined();
   });
 
+  it("finds nothing in a report of the model alone", () => {
+    expect(normalizeOpencodeUsage({ agent: "opencode", sessionId: "ses_root", model: { providerID: "zai", id: "glm-5.3" } }, AT)).toBeNull();
+  });
+
   it("returns null for a non-object payload", () => {
     expect(normalizeOpencodeUsage("nope", AT)).toBeNull();
   });

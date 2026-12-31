@@ -1,6 +1,6 @@
 import type { GitOperations, GitResult, GitSnapshot, GitStage, GitStashAction, GitStashEntry,
   GitStashFile, GitStashPlan } from "@keepdeck/plugin-api";
-import { Button, noAutoCorrect, Segmented } from "@keepdeck/ui-kit";
+import { Button, Checkbox, noAutoCorrect, Segmented } from "@keepdeck/ui-kit";
 import { useLayoutEffect, useRef, useState } from "react";
 import { stashLabels } from "./activity";
 import { reasons } from "./GitActivity";
@@ -98,7 +98,7 @@ function StashContents({ git, snapshot, busy, leaving, close, start, message, se
         {invalidMessage && <p role="alert">Use up to 1,024 bytes without control characters.</p>}
         <div className="kdg-stash-list">
           {changes.slice(0, limit).map((row, i) => <label key={i}>
-            <input type="checkbox" checked={indices.has(i)} onChange={event => {
+            <Checkbox checked={indices.has(i)} onChange={event => {
               const next = new Set(indices);
               if (event.currentTarget.checked) next.add(i);
               else next.delete(i);
@@ -144,7 +144,7 @@ function StashContents({ git, snapshot, busy, leaving, close, start, message, se
           onChange={value => review(value === "drop" ? { kind: "drop", key: entry.key }
             : { kind: "apply", key: entry.key, pop: value === "pop", index: restoreIndex.current })} />
         {restore && <label>
-          <input type="checkbox" checked={restore.index} disabled={disabled} onChange={event => {
+          <Checkbox checked={restore.index} disabled={disabled} onChange={event => {
             restoreIndex.current = event.currentTarget.checked;
             review({ ...restore, index: restoreIndex.current });
           }} />

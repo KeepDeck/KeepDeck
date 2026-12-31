@@ -102,7 +102,7 @@ describe("the pane follows the session on screen", () => {
     await courier.event(created);
     follower().start(dir, tui);
     // Bound, and the history it hydrated (one step) reported.
-    await until(() => deck.envelopes.some((e) => e.type === "usage.report"));
+    await until(() => deck.envelopes.some((e) => e.type === "agent.report"));
     deck.envelopes.length = 0;
   };
 
@@ -123,9 +123,9 @@ describe("the pane follows the session on screen", () => {
     // only after both are out.
     const order = types();
     expect(order.indexOf("session.bound")).toBe(0);
-    expect(order.indexOf("usage.report")).toBeGreaterThan(0);
-    expect(order.indexOf("mail.ask")).toBeGreaterThan(order.indexOf("usage.report"));
-    const usage = deck.envelopes.find((e) => e.type === "usage.report");
+    expect(order.indexOf("agent.report")).toBeGreaterThan(0);
+    expect(order.indexOf("mail.ask")).toBeGreaterThan(order.indexOf("agent.report"));
+    const usage = deck.envelopes.find((e) => e.type === "agent.report");
     expect(usage.payload).toMatchObject({
       sessionId: "ses_b",
       steps: [{ id: "prt_ses_b", sessionID: "ses_b", modelID: "claude-sonnet-5", created: 1 }],

@@ -64,10 +64,60 @@ export function mergeCatalog(existing: ReviewSummary[], incoming: ReviewSummary[
   return [...existing, ...incoming.filter(item => !seen.has(item.current.reviewUid))];
 }
 
-// Live assignment changes stay within a checkout. Keep no roster, draft
-// or past assignment here, and let the host check every write.
-type AssignmentChange = (current: ReviewRound, assignment?: ReviewAssignment) => void;
-export type AssignmentChanges = Set<AssignmentChange>;
+type AssignmentChange = (current: ReviewRound, assignment?: ReviewAssignment | null) => void;
+type Assigned = { latest?: ReviewAssignment | null; epochs: Set<string | null>; pending: number };
+
+/** The latest confirmed assignment of each review, shared by the panels of
+ * one checkout. The host never reuses an epoch and only these panels change
+ * it, so an epoch already replaced here can only come from a late answer.
+ * Keep no roster or draft here, and let the host check every write. */
+export class AssignmentChanges {
+  readonly listeners = new Set<AssignmentChange>();
+  private readonly reviews = new Map<string, Assigned>();
+
+  private review(reviewUid: string) {
+    let review = this.reviews.get(reviewUid);
+    if (!review) this.reviews.set(reviewUid, review = { epochs: new Set(), pending: 0 });
+    return review;
+  }
+
+  /** Run one read or write of a review, including taking its answer. Only
+   * these can bring back a replaced epoch, so with none left forget them. */
+  async track(reviewUid: string, work: () => Promise<void>) {
+    const review = this.review(reviewUid);
+    review.pending++;
+    try {
+      await work();
+    } finally {
+      if (!--review.pending) {
+        review.epochs = new Set(review.latest === undefined ? [] : [review.latest?.epoch ?? null]);
+      }
+    }
+  }
+
+  /** Take an assignment the host reported. Returns the one to show. */
+  confirm(reviewUid: string, assignment: ReviewAssignment | null) {
+    const review = this.review(reviewUid);
+    const epoch = assignment?.epoch ?? null;
+    if (!review.epochs.has(epoch)) {
+      review.epochs.add(epoch);
+      review.latest = assignment;
+    }
+    return review.latest;
+  }
+
+  /** Take the answer to a write. Without an assignment its result is unknown,
+   * which casts doubt only on the epoch that write would have replaced. */
+  settle(current: ReviewRound, expectedEpoch: string | null, assignment: ReviewAssignment | undefined, from: AssignmentChange) {
+    const review = this.review(current.reviewUid);
+    if (assignment) this.confirm(current.reviewUid, assignment);
+    const epoch = review.latest?.epoch ?? null;
+    if (epoch !== (assignment ? assignment.epoch : expectedEpoch)) return review.latest;
+    const shown = assignment && review.latest;
+    for (const listener of this.listeners) if (listener !== from) listener(current, shown);
+    return shown;
+  }
+}
 
 type Access = {
   catalog: ReviewSummary[];
@@ -84,7 +134,7 @@ const empty: Access = { catalog: [], seats: [] };
 /** One explicit visit to the public review catalog. No comparison, draft
  * text or grant operation is retained by this controller. */
 export function createReviewAccess(
-  git: Pick<GitOperations, "reviewAccess">, scope: string, changes: AssignmentChanges = new Set(),
+  git: Pick<GitOperations, "reviewAccess">, scope: string, changes = new AssignmentChanges(),
 ) {
   let state = empty;
   let active = false;
@@ -103,8 +153,13 @@ export function createReviewAccess(
     set({ ...state, revoked: false, assignment: selected?.current.number === current.number ? assignment : undefined });
   };
 
-  async function request(action: GitReviewAccessAction) {
+  function request(action: GitReviewAccessAction) {
     if (!active || pending) return;
+    if (action.kind === "reviews") return perform(action);
+    return changes.track(action.kind === "review" ? action.reviewUid : action.current.reviewUid, () => perform(action));
+  }
+
+  async function perform(action: GitReviewAccessAction) {
     pending = action;
     const earlier = action.kind === "reviews" && action.before !== undefined;
     set({
@@ -117,18 +172,17 @@ export function createReviewAccess(
       .catch(() => ({ ok: false, error: "unavailable" } as const));
     // A revoke can settle after the access panel was closed. A lost
     // receipt also invalidates the old grant in any open comparison.
-    if (action.kind === "assign") {
-      const revoked = answer.ok && answer.result.kind === "assignment" && answer.result.assignment.assignmentUuid === null
-        ? answer.result.assignment : undefined;
-      for (const listener of changes) if (listener !== changed) listener(action.current, revoked);
-    }
+    const revoked = action.kind === "assign" && answer.ok && answer.result.kind === "assignment" &&
+      answer.result.assignment.assignmentUuid === null ? answer.result.assignment : undefined;
+    const settled = action.kind === "assign"
+      ? changes.settle(action.current, action.expectedEpoch, revoked, changed) : undefined;
     if (pending !== action) return;
     pending = undefined;
     const done = { ...state, loading: false };
     // A refused or lost write is never replayed. Require a fresh read of
     // the round and assignment before exposing another Revoke button.
     if (!answer.ok) return set({
-      ...(answer.error === "denied" ? empty : done), assignment: undefined, failure: answer.error,
+      ...(answer.error === "denied" ? empty : done), assignment: settled, failure: answer.error,
     });
     const { result, recipients: seats } = answer;
     if (action.kind === "reviews" && result.kind === "reviews") {
@@ -136,15 +190,14 @@ export function createReviewAccess(
     }
     if (action.kind === "review" && result.kind === "review" && result.review.current.reviewUid === action.reviewUid) {
       const catalog = state.catalog.map(item => item.current.reviewUid === action.reviewUid ? result.review : item);
-      const sameRound = state.catalog.find(item => item.current.reviewUid === action.reviewUid)?.current.number
-        === result.review.current.number;
+      const latest = changes.confirm(action.reviewUid, result.assignment);
       return set({ ...done, catalog, seats,
-        assignment: revision === assignmentRevision ? result.assignment : sameRound ? state.assignment : undefined });
+        assignment: revision === assignmentRevision || state.assignment !== undefined ? latest : undefined });
     }
-    if (action.kind === "assign" && result.kind === "assignment" && result.assignment.assignmentUuid === null) {
-      return set({ ...done, seats, assignment: result.assignment, revoked: true });
+    if (revoked) {
+      return set({ ...done, seats, assignment: settled, revoked: settled?.epoch === revoked.epoch });
     }
-    set({ ...done, assignment: undefined, failure: "conflict" });
+    set({ ...done, assignment: settled, failure: "conflict" });
   }
 
   return {
@@ -152,9 +205,9 @@ export function createReviewAccess(
     getSnapshot: () => state,
     start() {
       active = true;
-      changes.add(changed);
+      changes.listeners.add(changed);
       void request({ kind: "reviews" });
-      return () => { active = false; pending = undefined; state = empty; changes.delete(changed); };
+      return () => { active = false; pending = undefined; state = empty; changes.listeners.delete(changed); };
     },
     refresh() { return request({ kind: "reviews" }); },
     earlier() {
@@ -194,7 +247,7 @@ function toggle(items: string[], id: string) {
 
 /** One controller per comparison. Never load a snapshot in response to scrolling or focus. */
 export function createReview(
-  git: Pick<GitOperations, "review">, file: GitComparison, inputs = new ReviewInputs(), changes: AssignmentChanges = new Set(),
+  git: Pick<GitOperations, "review">, file: GitComparison, inputs = new ReviewInputs(), changes = new AssignmentChanges(),
 ) {
   const { pending, removals } = inputs;
   let state: State = { ...initial, recovered: [...pending.values()] };
@@ -294,7 +347,11 @@ export function createReview(
     set({ assignment: state.current.number === current.number ? assignment : undefined });
   };
 
-  async function page(id: number, reviewUid: string, cursor: ReviewPage) {
+  function page(id: number, reviewUid: string, cursor: ReviewPage) {
+    return changes.track(reviewUid, () => readPage(id, reviewUid, cursor));
+  }
+
+  async function readPage(id: number, reviewUid: string, cursor: ReviewPage) {
     const revision = assignmentRevision;
     const result = await request(id, { kind: "review", reviewUid, page: cursor });
     if (result?.kind !== "review") return;
@@ -305,9 +362,10 @@ export function createReview(
       set({ failure: "conflict" });
       return;
     }
+    const latest = changes.confirm(reviewUid, result.assignment);
     const patch: Partial<State> = {
       current: review.current,
-      assignment: revision === assignmentRevision ? result.assignment : changed ? undefined : state.assignment,
+      assignment: revision === assignmentRevision || state.assignment !== undefined ? latest : undefined,
       catalog: [review, ...state.catalog.filter(item => item.current.reviewUid !== reviewUid)],
       next: { ...state.next, [items.kind]: next },
     };
@@ -446,6 +504,9 @@ export function createReview(
         selected: reload ? [messageId] : [...selected],
       });
       if (reload && await list(id)) {
+        // A replayed receipt or drafts saved elsewhere can leave this one off
+        // the newest page. The next comment must not go to a hidden review.
+        clearMissingSelection();
         set({ selected: reviewDrafts(state).map(d => d.message.messageId).filter(key => selected.has(key)) });
       }
     });
@@ -486,15 +547,13 @@ export function createReview(
     const { current, assignment, seats } = state;
     if (!current || !currentSummary(state) || assignment === undefined) return;
     if (assignmentUuid && !seats.some(seat => seat.assignmentUuid === assignmentUuid)) return;
-    return run(async id => {
-      const result = await request(id, {
-        kind: "assign", current, assignmentUuid, expectedEpoch: assignment?.epoch ?? null,
-      });
+    return run(id => changes.track(current.reviewUid, async () => {
+      const expectedEpoch = assignment?.epoch ?? null;
+      const result = await request(id, { kind: "assign", current, assignmentUuid, expectedEpoch });
       // A lost response can mean a successful change. Reload before another grant.
       const updated = result?.kind === "assignment" ? result.assignment : undefined;
-      set({ assignment: updated });
-      for (const listener of changes) if (listener !== assignmentChanged) listener(current, updated);
-    });
+      set({ assignment: changes.settle(current, expectedEpoch, updated, assignmentChanged) });
+    }));
   }
 
   function submit(action?: ReviewTransition) {
@@ -518,14 +577,14 @@ export function createReview(
     subscribe(fn: () => void) {
       listeners.add(fn);
       if (listeners.size === 1) {
-        changes.add(assignmentChanged);
+        changes.listeners.add(assignmentChanged);
         removals.add(pruneRecovered);
         pruneRecovered();
       }
       return () => {
         listeners.delete(fn);
         if (!listeners.size) {
-          changes.delete(assignmentChanged);
+          changes.listeners.delete(assignmentChanged);
           removals.delete(pruneRecovered);
         }
       };

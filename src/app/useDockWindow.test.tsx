@@ -166,7 +166,7 @@ it.each(["pending", "open", "select"])("keeps a temporary tool when the remember
     const popup = useDockWindow("one", false);
     return <DockRegion
       tabs={{
-        owner, contributions: views.list(), crashes: [], instance: "one", selectedPaneId: null,
+        owner, contributions: views.list(), crashes: [], instance: "one", selectedPaneId: null, openTeamId: null,
         snapshot: () => ({ id: "one", instance: "one", name: "One", cwd: "/", panes: [], teams: [] }),
         onOpenPreview: popup.requestPreview,
       }}
@@ -216,7 +216,7 @@ it("never delivers the previous window to a closed dock in the next workspace", 
       <DockRegion
         key={instance}
         tabs={{
-          owner, contributions: views.list(), crashes: [], instance, selectedPaneId: null,
+          owner, contributions: views.list(), crashes: [], instance, selectedPaneId: null, openTeamId: null,
           snapshot: () => ({ id: instance, instance, name: instance, cwd: "/", panes: [], teams: [] }),
           onOpenPreview: popup.requestPreview,
         }}
@@ -328,7 +328,7 @@ it("moves Files and Git by notification only after confirmed close, keeping one 
         request={request}
         tabs={{
           owner: manager.pluginViews, contributions: views.list(), crashes: [],
-          instance: ref.instance, selectedPaneId: null,
+          instance: ref.instance, selectedPaneId: null, openTeamId: null,
           snapshot: () => ({ ...ref, name: "Workspace", cwd: "/", panes: [], teams: [] }),
           onOpenPreview: window.requestPreview,
         }}

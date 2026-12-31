@@ -49,6 +49,7 @@ pub(super) fn failure(error: branch::Error) -> GitFailure {
     match error {
         Changed => GitFailure::Stale,
         Busy => GitFailure::Busy,
+        ExternalFilter => GitFailure::ExternalFilter,
         Unsupported => GitFailure::OperationUnsupported,
         Unavailable => GitFailure::Unavailable,
         Dirty => GitFailure::OperationDirty,

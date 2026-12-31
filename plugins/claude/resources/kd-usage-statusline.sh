@@ -13,7 +13,7 @@
 # user configured for themselves. Three jobs give it back, in this order, all
 # best-effort:
 #
-#  1. Report: wrap stdin VERBATIM into a bridge `usage.report` envelope — the
+#  1. Report: wrap stdin VERBATIM into a bridge `agent.report` envelope — the
 #     webview's normalizer owns the statusline schema, so this script must
 #     never pick fields out of it (a lossy reporter would strip future data).
 #     Same tmp + rename publish as the session hook. FIRST, because claude
@@ -195,7 +195,7 @@ send_envelope() {
     # nested run's statusline holds a valid secret and would otherwise
     # overwrite this pane's numbers with another session's.
     [ -n "$reporter" ] && extra="$extra,\"reporter\":\"$reporter\""
-    send_envelope "$(printf '{"v":3,"type":"usage.report","paneId":"%s","token":"%s","payload":{"agent":"claude","statusline":%s%s}}' \
+    send_envelope "$(printf '{"v":3,"type":"agent.report","paneId":"%s","token":"%s","payload":{"agent":"claude","statusline":%s%s}}' \
       "$pane" "$token" "$payload" "$extra")"
   fi
 fi

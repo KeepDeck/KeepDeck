@@ -387,7 +387,7 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
      * and the page is told of them. */
     async function reports(d: Deck, paneId: string, ...windows: Said[]) {
       now();
-      expect(await d.report(paneId, { type: "usage.report", payload: { limits: { windows } } })).toBe(204);
+      expect(await d.report(paneId, { type: "agent.report", payload: { limits: { windows } } })).toBe(204);
       const shown = ({ windowMinutes, meter, usedPct }: Said) => d.usage.window(STUB_AGENT, { windowMinutes, meter })?.usedPct === usedPct;
       await until("the page is told of it", () => windows.every(shown));
     }

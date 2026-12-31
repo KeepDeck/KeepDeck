@@ -5,4 +5,4 @@
  * it. Who is on the team, who hands out work and who runs the board are no
  * part of it: they change while the role stays.
  */
-export type Section = { "kind": "charter" } | { "kind": "team" } | { "kind": "mail", task: boolean, } | { "kind": "board" } | { "kind": "manageBoard" } | { "kind": "assignWork", board: boolean, } | { "kind": "manageRoster" } | { "kind": "createRoles" } | { "kind": "spawnAgents" };
+export type Section = { "kind": "charter" } | { "kind": "team" } | { "kind": "mail", task: boolean, } | { "kind": "board" } | { "kind": "manageBoard" } | { "kind": "assignWork", board: boolean, } | { "kind": "manageRoster" } | { "kind": "createRoles" } | { "kind": "manageAgents" };

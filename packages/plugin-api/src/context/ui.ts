@@ -71,6 +71,9 @@ export interface VisibleView {
   interactive: boolean;
   workspace: WorkspaceSnapshot;
   selectedPaneId: string | null;
+  /** The team open on the stage, or null at the team cards. Older hosts
+   * omit this fact. Service access is determined by the host. */
+  openTeamId?: string | null;
 }
 
 export type ViewFacts = VisibleView | { place: "hidden" };

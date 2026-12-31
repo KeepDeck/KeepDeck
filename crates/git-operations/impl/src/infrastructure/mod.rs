@@ -23,6 +23,7 @@ mod snapshot;
 mod discard;
 mod reset;
 mod stash;
+mod sync;
 mod submodule;
 mod tag;
 mod tree;
@@ -30,10 +31,11 @@ mod worktree;
 pub use worktree::failure as worktree_failure;
 
 use crate::domain::wire::{
-    GitCommitPage, GitCommitRange, GitCommitRequest, GitCommitRequirements, GitComparison,
-    GitExtent, GitFailure, GitFile, GitFileRequest, GitGraphPage, GitGraphRequest, GitHead,
-    GitLocalRequest, GitName, GitNotice, GitRangeChoice, GitRangeExport, GitScope, GitSearch,
-    GitSnapshot, GitTarget, GitTracePage, GitTraceRequest, GitTreeDirectory, GitTreePage,
+    GitBranchSummary, GitBranchTarget, GitCommitPage, GitCommitRange, GitCommitRequest,
+    GitCommitRequirements, GitComparison, GitExtent, GitFailure, GitFile, GitFileRequest,
+    GitGraphPage, GitGraphRequest, GitHead, GitLocalRequest, GitName, GitNotice, GitRangeChoice,
+    GitRangeExport, GitScope, GitSearch, GitSnapshot, GitTarget, GitTracePage, GitTraceRequest,
+    GitTreeDirectory, GitTreePage,
 };
 use crate::domain::{
     update, work, Catalog, ChangeSource, Effect, Event, Listing, Observed, Read, Reply, Revision,
@@ -103,6 +105,7 @@ struct Pin {
     checkout: OnceLock<Checkout>,
     commit: Mutex<Option<commit::Prepared>>,
     contact: Mutex<Option<contact::Prepared>>,
+    sync: Mutex<Option<sync::Prepared>>,
     submodule: Mutex<Option<(String, submodule::Held)>>,
     prepared: Mutex<Option<Arc<graph::Tips>>>,
     local: Mutex<Option<Arc<comparison::Local>>>,
@@ -170,6 +173,7 @@ impl GitOperations {
             preload: None,
             walk: None,
             search: None,
+            summary: None,
             tree: None,
             local: None,
             comparison: None,
@@ -306,6 +310,22 @@ impl GitOperations {
     ) -> Result<GitGraphPage, GitFailure> {
         match self.page(owner, key, request, Listing::History).await? {
             Observed::Page(page) => Ok(page),
+            _ => Err(GitFailure::Unavailable),
+        }
+    }
+
+    pub async fn branch_summary(
+        &self,
+        owner: String,
+        key: String,
+        request: GitGraphRequest,
+        target: GitBranchTarget,
+    ) -> Result<GitBranchSummary, GitFailure> {
+        match self
+            .page(owner, key, request, Listing::Summary(target))
+            .await?
+        {
+            Observed::Summary(summary) => Ok(summary),
             _ => Err(GitFailure::Unavailable),
         }
     }
@@ -486,6 +506,7 @@ impl GitOperations {
 
 enum Reader {
     History(Arc<graph::Shared>, Option<GitSearch>),
+    Summary(GitBranchTarget, Arc<AtomicBool>),
     Tree(tree::Reader, GitTreeDirectory),
     Changes(Arc<revision::Table>, ChangeSource, Arc<AtomicBool>),
 }
@@ -495,6 +516,9 @@ impl Reader {
         match self {
             Self::History(shared, query) => {
                 graph::read(pin, tips, &shared, scope, query).map(Observed::Page)
+            }
+            Self::Summary(target, cancelled) => {
+                graph::summary(pin, tips, scope, target, &cancelled).map(Observed::Summary)
             }
             Self::Changes(table, range, cancelled) => table
                 .page(pin, scope, tips.version.clone(), range, &cancelled)
@@ -546,6 +570,7 @@ struct Handler {
     preload: Option<graph::Walk>,
     walk: Option<graph::Walk>,
     search: Option<graph::Walk>,
+    summary: Option<comparison::Pending>,
     tree: Option<tree::Walk>,
     local: Option<Arc<comparison::Local>>,
     comparison: Option<comparison::Pending>,
@@ -639,7 +664,14 @@ impl Effects<Effect, Event> for Handler {
                         }),
                     );
             }
-            Effect::InspectContact { ask, key, target, generation, plan } => {
+            Effect::InspectContact {
+                ask,
+                key,
+                target,
+                generation,
+                plan,
+                inspection,
+            } => {
                 let latest = self.latest.clone();
                 let journal = self.journal.clone();
                 let slot = contact::Slot::default();
@@ -653,7 +685,17 @@ impl Effects<Effect, Event> for Handler {
                         if cancelled.load(Ordering::Acquire) {
                             return Err(GitFailure::RemoteCancelled);
                         }
-                        contact::inspect(pin, &plan, cancelled, slot, &journal)
+                        match inspection {
+                            crate::domain::sync::Inspection::Integrate { kind } => {
+                                sync::integrate(pin, &plan, kind, cancelled, &journal)
+                            }
+                            crate::domain::sync::Inspection::Direct(direct) => {
+                                sync::inspect(pin, &plan, cancelled, slot, &journal, direct)
+                            }
+                            crate::domain::sync::Inspection::Review => {
+                                contact::inspect(pin, &plan, cancelled, slot, &journal)
+                            }
+                        }
                     }),
                 );
             }
@@ -731,6 +773,11 @@ impl Effects<Effect, Event> for Handler {
                         ask,
                         key,
                         move |pin, scope, cancelled| match catalog {
+                            Catalog::Sync {
+                                version,
+                                preferences,
+                                ..
+                            } => sync::options(pin, scope, version, preferences, cancelled),
                             Catalog::Submodules { version } => submodule::read(pin, &version, cancelled),
                             Catalog::DiscardPoints { version } => discard::read(pin, &version, &journal, cancelled),
                             Catalog::ResetPoints { version } => reset::read(pin, &version, &journal, cancelled),
@@ -789,6 +836,7 @@ impl Effects<Effect, Event> for Handler {
             }
             Effect::StopWalk(Stream::History) => self.walk = None,
             Effect::StopWalk(Stream::Search) => self.search = None,
+            Effect::StopWalk(Stream::Summary) => self.summary = None,
             Effect::StopWalk(Stream::Tree) => self.tree = None,
             Effect::StopWalk(Stream::Changes) => self.changes = None,
             Effect::ReadPage {
@@ -799,6 +847,13 @@ impl Effects<Effect, Event> for Handler {
                 listing,
             } => {
                 let (stream, reader) = match listing {
+                    Listing::Summary(target) => {
+                        let pending = self.summary.insert(comparison::Pending::default());
+                        (
+                            Stream::Summary,
+                            Some(Reader::Summary(target, pending.0.clone())),
+                        )
+                    }
                     Listing::History | Listing::Search(_) => {
                         let (stream, walk, query) = if let Listing::Search(query) = listing {
                             (Stream::Search, &mut self.search, Some(query))
@@ -888,6 +943,8 @@ impl Effects<Effect, Event> for Handler {
                     self.publishing = None;
                     self.preload = None;
                     self.walk = None;
+                    self.search = None;
+                    self.summary = None;
                     self.tree = None;
                     self.tips = None;
                     self.comparison = None;

@@ -174,7 +174,7 @@ describe("what is told of the usage, on the host", { timeout: 60_000 }, () => {
   it("keeps the day of an agent that used nothing in the streak, over a cleared conversation and a restart", async () => {
     const d = await open();
     const { paneId } = await d.agentUp();
-    expect(await d.report(paneId, { type: "usage.report", payload: { usedPct: 40 } })).toBe(204);
+    expect(await d.report(paneId, { type: "agent.report", payload: { usedPct: 40 } })).toBe(204);
     const streak = (of: Deck) => {
       of.runtime.streakFeed.look("streak", [{ kind: "streak" }]);
       return streakOf(of.runtime.streakFeed.getSnapshot("streak").reply)?.found.days ?? null;

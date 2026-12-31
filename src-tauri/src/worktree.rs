@@ -467,6 +467,20 @@ fn at_ticket(repo_path: &Path, path: &Path, branch: &str) -> Result<AtTicket, St
     })
 }
 
+/// Whether `git worktree remove` can take each of `paths`: a linked worktree of
+/// `repo_path`, whose listing leads with the main one. Outside a repository
+/// there is none. A listing git could not give settles nothing: the removal
+/// itself then says why it failed.
+pub(crate) fn removable<'a>(repo_path: &Path, paths: impl Iterator<Item = &'a Path>) -> Vec<bool> {
+    let listed = repo::is_git_repo(repo_path).then(|| worktree::list(repo_path));
+    let linked = |path| match &listed {
+        None => false,
+        Some(Err(_)) => true,
+        Some(Ok(rows)) => rows.iter().skip(1).any(|row| worktree::paths_match(&row.path, path)),
+    };
+    paths.map(linked).collect()
+}
+
 /// The branches born in a checkout, read from its reflog — before it is
 /// removed, which erases that evidence. A checkout that is not there is an
 /// error: the plan then records it absent.
@@ -1037,7 +1051,7 @@ mod tests {
                     worktree_base: None, repo: None,
                 };
                 let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| Event::Assigning {
-                    ask, intent, candidates: Vec::new(), resolved,
+                    ask, intent, candidates: Vec::new(), numbers: Vec::new(), resolved,
                 }));
                 assert!(matches!(reply, Response::Replied(Answer::Refused { refusal: Refusal::LocationHeld })));
                 for layout in [&parent, &child] {
@@ -1660,6 +1674,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&stray);
         std::fs::create_dir_all(&stray).unwrap();
         std::fs::write(stray.join("work.txt"), "mine").unwrap();
+
+        // So a close does not offer it, nor the main checkout; a worktree it does.
+        let wt = repo.with_file_name("keepdeck-not-a-husk-wt");
+        let _ = std::fs::remove_dir_all(&wt);
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        git(&repo, &["worktree", "add", "-q", wt.to_str().unwrap()]);
+        assert_eq!(removable(&repo, [&wt, &stray, &repo].into_iter().map(|path| path.as_path())), [true, false, false]);
+        assert_eq!(removable(&stray, [wt.as_path()].into_iter()), [false], "outside a repository there is no worktree");
+        let _ = std::fs::remove_dir_all(&wt);
 
         let result = remove_planned_checkout(&RepoLocks::default(), &repo, &stray, true);
 

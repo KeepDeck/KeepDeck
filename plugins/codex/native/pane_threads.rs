@@ -1,7 +1,7 @@
 //! On /new the TUI starts a thread on its own socket. Its request omits
 //! the pane's reporters and MCP servers. Associate the reply with this
 //! socket's request before admitting hooks or observing any tool calls.
-use super::{instructions, Grant, REGISTRY};
+use super::{config::LIST_CHANGED, instructions, Grant, REGISTRY};
 use keepdeck_pty_sessions::domain::sessions::{CallerPlace, Standing};
 use keepdeck_pty_sessions::infrastructure::table::Table;
 use serde_json::{json, Value};
@@ -93,6 +93,11 @@ fn patch(
     }
     if overrides.get("thread_unload_delay_secs").is_none() {
         overrides["thread_unload_delay_secs"] = json!(0);
+    }
+    if overrides.get(LIST_CHANGED).is_none() && overrides.get("features").is_none() {
+        if let Some(value) = config.get(LIST_CHANGED) {
+            overrides[LIST_CHANGED] = value.clone();
+        }
     }
     let text = match &params["developerInstructions"] {
         Value::Null
@@ -187,7 +192,13 @@ impl Link {
             if message.get("id").is_none()
                 && matches!(
                     method.as_str(),
-                    Some("turn/started" | "turn/completed" | "item/started" | "item/completed")
+                    Some(
+                        "turn/started"
+                            | "turn/completed"
+                            | "item/started"
+                            | "item/completed"
+                            | "thread/settings/updated"
+                    )
                 )
             {
                 grant.control.observe(Some(self.id), message);
@@ -217,6 +228,7 @@ impl Link {
             return;
         }
         grant.control.bind(id, installed, Some(self.id));
+        grant.control.runs_on(Some(self.id), id, &result["model"], &result["reasoningEffort"]);
     }
 }
 
@@ -262,7 +274,16 @@ mod tests {
         let mut client = link();
         let pane = Arc::get_mut(&mut client.pane).unwrap();
         pane.server = server;
-        Arc::get_mut(&mut pane.grant).unwrap().pid = std::process::id();
+        let (tell, told) = std::sync::mpsc::channel();
+        let publish = move |event: &'static str, _, report: Value| {
+            if event == crate::bridge::AGENT_REPORT_EVENT {
+                tell.send(json!([report["threadId"], report["model"], report["effort"]])).unwrap();
+            }
+        };
+        let held = Arc::get_mut(&mut pane.grant).unwrap();
+        held.pid = std::process::id();
+        held.control = super::super::Control::reporting(held.pid, Box::new(publish));
+        held.control.bind("old", false, None);
         let grant = &client.pane.grant;
         for (i, developer) in [json!("original"), json!("edited"), json!(false)]
             .into_iter()
@@ -319,7 +340,11 @@ mod tests {
             assert_eq!(request["params"]["config"]["hooks.state"], json!({}));
             let thread = format!("new-{i}");
             let send = |value: Value| client.response(value.to_string().as_bytes(), &folder);
-            send(json!({"id":i,"result":{"thread":{"id":thread},"cwd":folder}}));
+            send(json!({"id":i,"result":{"thread":{"id":thread},"cwd":folder,"model":"alpha","reasoningEffort":"low"}}));
+            send(json!({"method":"thread/settings/updated","params":{"threadId":thread,
+                "threadSettings":{"model":"beta","effort":"high"}}}));
+            assert_eq!(told.try_recv().unwrap(), json!([thread, "alpha", "low"]));
+            assert_eq!(told.try_recv().unwrap(), json!([thread, "beta", "high"]));
             assert_eq!(grant.control.installed(&thread), expected.is_some());
             send(json!({"method":"turn/started","params":{"threadId":thread,"turn":{"id":"t"}}}));
             send(
@@ -377,7 +402,7 @@ mod tests {
         let dir = tempfile::tempdir_in("/tmp").unwrap();
         let folder = dir.path().canonicalize().unwrap();
         let original = json!({"method":"thread/start","params":{"threadSource":"user","ephemeral":false,"cwd":folder,"developerInstructions":null,"config":{"other":true}}});
-        let config = json!({"hooks.SessionStart":[1],"hooks.state":{"k":2},"mcp_servers.keepdeck":{},"approval_policy":"never"});
+        let config = json!({"hooks.SessionStart":[1],"hooks.state":{"k":2},"mcp_servers.keepdeck":{},"features.mcp_tool_list_changed":true,"approval_policy":"never"});
         let apply =
             |request: &mut Value| patch(request, &folder, &config, "role", Some("user\n\nrole"));
         let mut request = original.clone();
@@ -385,7 +410,7 @@ mod tests {
         assert_eq!(request["params"]["developerInstructions"], "user\n\nrole");
         assert_eq!(
             request["params"]["config"],
-            json!({"other":true,"thread_unload_delay_secs":0,"hooks.SessionStart":[1],"hooks.state":{"k":2},"mcp_servers.keepdeck":{}})
+            json!({"other":true,"thread_unload_delay_secs":0,"hooks.SessionStart":[1],"hooks.state":{"k":2},"mcp_servers.keepdeck":{},"features.mcp_tool_list_changed":true})
         );
         for (path, value) in [
             ("/method", json!("thread/resume")),

@@ -193,6 +193,58 @@ impl Frozen {
             .env("GIT_WORK_TREE", &layout.root);
     }
 
+    // A configured filter alone doesn't mean Git had to hash a file. After a
+    // fatal status, vary only the required flags in the command-free projection.
+    // Discard the raw result and confirm the failure wasn't transient.
+    pub fn needs_clean(
+        &self,
+        dir: &Path,
+        layout: &Layout,
+        status: impl Fn() -> (Command, Vec<String>),
+        cap: usize,
+    ) -> bool {
+        let (mut probe, args) = command(
+            dir,
+            &[
+                "config",
+                "-z",
+                "--name-only",
+                "--get-regexp",
+                r"^filter\..*\.required$",
+            ],
+        );
+        self.configure(&mut probe, layout);
+        let Ok(keys) = run(probe, args, 16 * 1024) else {
+            return false;
+        };
+        let Some(keys) = keys.bytes.strip_suffix(&[0]).filter(|_| !keys.truncated) else {
+            return false;
+        };
+        // The projection can repeat an explicit required key when forcing
+        // a driver. Keep the same driver limit and preserve arbitrary names.
+        let keys: BTreeSet<_> = keys.split(|b| *b == 0).collect();
+        if keys.len() > 128 {
+            return false;
+        }
+        let (mut git, args) = status();
+        git.env("GIT_CONFIG_COUNT", keys.len().to_string());
+        for (i, key) in keys.into_iter().enumerate() {
+            if !key.starts_with(b"filter.") || !key.ends_with(b".required") {
+                return false;
+            }
+            git.env(format!("GIT_CONFIG_KEY_{i}"), OsStr::from_bytes(key))
+                .env(format!("GIT_CONFIG_VALUE_{i}"), "false");
+        }
+        if !run(git, args, cap).is_ok_and(|out| !out.truncated) {
+            return false;
+        }
+        let (git, args) = status();
+        matches!(
+            run(git, args, cap),
+            Err(GitError::Command { status: Some(128), .. })
+        )
+    }
+
     pub fn verify(&self) -> Result<(), GitError> {
         self.sources.verify()
     }

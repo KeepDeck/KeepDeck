@@ -7,11 +7,14 @@
 import type { ModelChoice } from "@keepdeck/plugin-api";
 import type { ModelRow } from "../ipc/generated/model-catalog/ModelRow";
 import type { ModelsAnswer } from "../ipc/generated/model-catalog/ModelsAnswer";
+import { matchesEitherLayout } from "./rowSearch";
 
 export const MODEL_PICK_WORDS = {
   model: "Model",
   effort: "Effort",
   own: "CLI's own settings",
+  search: "Search models",
+  noneFound: "No model matches",
   reading: "Reading the models…",
   failed: "Could not read the models. Reopen this dialog to try again.",
   stale: "Could not refresh the models. This list may be out of date.",
@@ -107,6 +110,16 @@ export function modelPickView({ remembered, pick, answer }: ModelPick): ModelPic
   };
 }
 
+/** The rows a typed text leaves: each word of it is in the name, beside the
+ * name or in the id, where the provider stands. Not in the description: its
+ * common words would bring back rows nobody meant. The CLI's own settings go
+ * by their name alone: what stands beside them is the default model's name,
+ * and a search for that model would lead with them. */
+export function rowsFound(rows: readonly PickRow[], text: string): PickRow[] {
+  const found = matchesEitherLayout(text);
+  return rows.filter(({ name, aside, value }) => found(value === NOT_CHOSEN ? { name } : { name, also: `${aside ?? ""}\n${value}` }));
+}
+
 function hintOf(answer: ModelsAnswer | null): string | null {
   if (answer === null) return MODEL_PICK_WORDS.reading;
   if (answer.kind === "failed") return MODEL_PICK_WORDS.failed;
@@ -118,10 +131,11 @@ function modelRows(remembered: ModelChoice | null, pick: ModelChoice | null, ans
   const usual = catalog?.models.find(({ id }) => id === catalog.defaultId);
   const own: PickRow = { value: NOT_CHOSEN, name: MODEL_PICK_WORDS.own, ...(usual && { aside: usual.label }) };
   const listed = (catalog?.models ?? []).map(
-    ({ id, label, version, resolvedId }): PickRow => ({
+    ({ id, label, version, description, resolvedId }): PickRow => ({
       value: id,
       name: version ? `${label} ${version}` : label,
       ...(resolvedId !== undefined && resolvedId !== id && { aside: resolvedId }),
+      ...(description !== undefined && { description }),
     }),
   );
   // Without a list the remembered model is all there is to choose from.

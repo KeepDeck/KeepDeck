@@ -358,7 +358,7 @@ export function stubPlugin(control: StubAgentControl): PluginInstall {
     // under a read capability, as a CLI's does.
     capabilities: [
       { kind: "exec", commands: ["node", "$SHELL"] },
-      { kind: "commands", execute: ["agent.focus"] },
+      { kind: "commands", execute: ["agent.focus", "agent.close", "team.retry"] },
       ...(control.history ? [{ kind: "fs" as const, scope: "everywhere" as const }] : []),
     ],
     contributes: {

@@ -70,6 +70,9 @@ export const normalizeOpencodeUsage: UsageNormalizer = (payload, at) => {
     .map(opencodeCall)
     .filter((call): call is UsageCall => call !== null);
 
+  // A report of something else, such as the model, says nothing of usage.
+  if (sequence === undefined && contextTokens === undefined && calls.length === 0) return null;
+
   const pane: PaneUsage = {
     agent: "opencode",
     ...(sessionId ? { sessionId } : {}),

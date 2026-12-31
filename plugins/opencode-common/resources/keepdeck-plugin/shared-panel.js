@@ -123,7 +123,7 @@ export function startPanel(path, context, router, dir, hasDraft) {
     const pane = paneSession();
     const types = ["session.created", "session.execution.started", "session.execution.succeeded", "session.execution.failed",
       "session.execution.interrupted", "session.step.started", "session.step.ended", "session.step.failed",
-      "permission.asked", "permission.replied", "form.created", "form.replied", "form.cancelled"];
+      "session.model.selected", "permission.asked", "permission.replied", "form.created", "form.replied", "form.cancelled"];
     // Whatever is on screen: a conversation can be compacted after the user
     // left it, and the courier has to know when they come back.
     stops.push(bus.on("session.compaction.ended", (event) => {

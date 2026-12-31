@@ -19,6 +19,12 @@ function PageNumber({ page, pages, jump }: {
   </form>;
 }
 
+/** A failed page's Retry button leaves with the next picture or page, and
+ * the focus on it would leave too. A reader who moved elsewhere keeps theirs. */
+function keepFocus(region: HTMLElement | null) {
+  if (region?.contains(region.ownerDocument.activeElement)) region.focus({ preventScroll: true });
+}
+
 export function PdfView({ document }: { document: FsPreview }) {
   const box = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>({ page: 1 });
@@ -76,6 +82,7 @@ export function PdfView({ document }: { document: FsPreview }) {
           failed("invalid");
           return;
         }
+        keepFocus(box.current);
         setView({ page, pages: result.pages, image: result });
       }, failed).finally(() => {
         pending = false;
@@ -104,9 +111,7 @@ export function PdfView({ document }: { document: FsPreview }) {
 
   function jump(next: number) {
     if (!pages || next < 1 || next > pages || page === next) return;
-    // A page turn removes the failed page's Retry button.
-    const region = box.current;
-    if (region?.contains(region.ownerDocument.activeElement)) region.focus({ preventScroll: true });
+    keepFocus(box.current);
     setView({ page: next, pages });
   }
   return <section className="files__image" aria-label="PDF preview">

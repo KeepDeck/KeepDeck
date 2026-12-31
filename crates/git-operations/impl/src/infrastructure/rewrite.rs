@@ -148,8 +148,13 @@ pub(super) fn initial(
     target: &str,
     reference: Option<&str>,
     steps: Option<Vec<crate::domain::wire::GitRewriteStep>>,
+    journal: &Journal,
 ) -> Result<(plan::Plan, GitRewritePlan), Failure> {
-    let (plan, messages) = plan::rewrite(checkout, version, target, reference).map_err(failure)?;
+    let (mut plan, messages) =
+        plan::rewrite(checkout, version, target, reference).map_err(failure)?;
+    plan.published |= journal
+        .published(checkout, plan::Kind::Rebase, &plan)
+        .map_err(|_| Failure::IndexJournal)?;
     let originals = plan
         .commits
         .iter()
@@ -289,6 +294,7 @@ pub(super) fn run(
             &approved.target,
             approved.reference.as_deref(),
             Some(plan.steps.clone()),
+            journal,
         )?;
         if now != approved.into() || &checked != plan {
             return Err(Failure::Stale);
@@ -303,7 +309,7 @@ pub(super) fn run(
         Event::Start
     };
     let receipt = journal
-        .begin_integration(checkout, id, approved)
+        .begin_integration(checkout, id, approved, None)
         .map_err(|_| Failure::IndexJournal)?;
     let execute = || {
         saved.save(journal, checkout)?;

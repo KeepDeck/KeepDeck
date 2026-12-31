@@ -17,7 +17,7 @@ import { heard, NO_FACTS } from "../presentation/terminal/surfaceFacts";
 
 // The terminal core's doors: what the surface sends each terminal, in order,
 // and what else it asks of them.
-const core = vi.hoisted(() => ({ sent: [] as { session: number; input: Input }[], asked: [] as unknown[][], layouts: [] as Layout[], laid: [] as ViewTerminal[][], link: null as Link | null }));
+const core = vi.hoisted(() => ({ sent: [] as { session: number; input: Input }[], asked: [] as unknown[][], layouts: [] as Layout[], laid: [] as ViewTerminal[][], link: null as Link | Promise<Link | null> | null }));
 vi.mock("../ipc/terminal", () => ({
   inputTerminal: (session: number, input: Input) => {
     core.sent.push({ session, input });
@@ -518,6 +518,32 @@ describe("the terminal surface's holes, the pointer and the wheel over them", ()
     await vi.waitFor(() => expect(core.asked).toHaveLength(2));
     await Promise.resolve();
     expect(opened).toHaveLength(1);
+  });
+
+  it("opens only the newer of two links when the older answer comes late, and neither once let go", async () => {
+    const answers: ((link: Link | null) => void)[] = [];
+    const click = () => {
+      core.link = new Promise((resolve) => answers.push(resolve));
+      hole.element.dispatchEvent(mouse("mousedown", { clientX: 130, clientY: 60, button: 0, buttons: 1, detail: 1, metaKey: true }));
+    };
+    const answer = async (at: number, target: string | null) => {
+      answers[at](target === null ? null : { kind: "path", target });
+      await Promise.resolve();
+    };
+    told.tell({ kind: "hover", view: 1, cursor: "pointer", link: true });
+    click();
+    click();
+    await answer(1, "second");
+    await answer(0, "first");
+    // A later click that finds nothing leaves the earlier one its link.
+    click();
+    click();
+    await answer(3, null);
+    await answer(2, "third");
+    click();
+    letGo();
+    await answer(4, "gone");
+    expect(opened.map(([link]) => link.target)).toEqual(["second", "third"]);
   });
 
   it("sends a Cmd-press where its view says no link is to the view, as any press", () => {

@@ -4,7 +4,16 @@ import { workingRows } from "./workingRows";
 import { ReviewInputs } from "./reviewModel";
 import { lineAction, lineRanges, pickLines, sameLines, type LineDraft, type PickLines } from "./lineSelection";
 import type { History } from "./history";
+import type { GraphModel } from "./graphModel";
 import { targetOf, type Session } from "./session";
+
+export interface CommitLocation {
+  oid: string;
+  parent: string | null;
+  key: string;
+}
+
+type Location = CommitLocation | { key: string; path: string; view: GitLocalView };
 
 export type FileSource = {
   scope: string;
@@ -13,7 +22,7 @@ export type FileSource = {
   path: string;
 } & (
   | { kind: "local"; key: string; view: GitLocalView }
-  | { kind: "commit"; selection: string; oid: string }
+  | { kind: "commit"; selection: string; oid: string; location?: CommitLocation; rangeRevision?: number }
 );
 
 export interface MergeEditor {
@@ -25,6 +34,7 @@ export interface MergeEditor {
 }
 
 interface Preview {
+  rebinding?: boolean;
   merge?: MergeEditor;
   unsupported?: "resolutionTooLarge" | "resolutionUnsupported";
   source: FileSource;
@@ -39,7 +49,8 @@ interface Preview {
 export type FilePreview = ReturnType<typeof createFilePreview>;
 export type OpenFile = (file: FileSource) => void;
 
-export function createFilePreview(git: GitOperations, session: Session, history: History) {
+export function createFilePreview(git: GitOperations, session: Session, history: History,
+  graph?: Pick<GraphModel, "getSnapshot" | "subscribe">) {
   const listeners = new Set<() => void>();
   let state: Preview | null = null;
   let reading: AbortController | undefined;
@@ -48,6 +59,21 @@ export function createFilePreview(git: GitOperations, session: Session, history:
   const edits = new Map<string, MergeEditor & { source: Local }>();
   let reviewInputs = new ReviewInputs();
   let editTarget: string | undefined;
+  let editCheckout: string | undefined;
+  let bookmark: { target: string; checkout: string; version: string; location: Location } | undefined;
+  let replacing: { location: CommitLocation; holdDiff: boolean } | undefined;
+  let scroll = { top: 0, left: 0 };
+
+  // Called before session.update releases the checkout and clears history.
+  // Never save a row number, selection handle, diff or staged-line intent.
+  function suspend() {
+    const { scope } = session.getSnapshot();
+    const source = state?.source;
+    if (!source || !editTarget || !scope?.checkoutId || !current(source)) return;
+    const location = source.kind === "local"
+      ? { key: source.key, path: source.path, view: source.view } : source.location;
+    if (location) bookmark = { target: editTarget, checkout: scope.checkoutId, version: source.version, location };
+  }
 
   function publish(value: Preview | null) {
     reading?.abort();
@@ -58,15 +84,46 @@ export function createFilePreview(git: GitOperations, session: Session, history:
 
   function current(source: FileSource) {
     const { snapshot } = session.getSnapshot();
-    return snapshot?.scope === source.scope &&
-      (source.kind === "commit" ? snapshot.repository?.graphVersion : snapshot.version) === source.version;
+    if (!snapshot || snapshot.scope !== source.scope) return false;
+    if (source.kind === "local") return snapshot.version === source.version;
+    if (snapshot.repository?.graphVersion !== source.version) return false;
+    if (source.rangeRevision === undefined) return true;
+    const search = graph?.getSnapshot();
+    const tip = search?.query.kind === "branchRange" ? search.query.target.head : search?.tagComparison?.choice?.right;
+    return search?.revision === source.rangeRevision && tip === source.oid
+      && !history.getSnapshot().selected;
   }
 
-  // A failed refresh can drop a restored commit without changing scope
-  // or graph version. Its diff must leave with the commit inspector.
+  // A range owns its diff across background pages, but a new search
+  // retires the selection even when the target commit stays the same.
+  const offSearch = graph?.subscribe(() => {
+    const source = state?.source;
+    if (source?.kind === "commit" && source.rangeRevision !== undefined && !current(source)) publish(null);
+  });
+
+  // Only the same live walk can request a version handoff. Retire the
+  // comparison and its selection immediately, keeping only the raw paths.
   const offHistory = history.subscribe(() => {
     const source = state?.source;
-    if (source?.kind === "commit" && history.getSnapshot().selected?.oid !== source.oid) publish(null);
+    const { selected, loading, replacing: pending, selectedOid } = history.getSnapshot();
+    if (pending && selectedOid && source?.kind === "commit" && source.oid === selectedOid && source.location) {
+      // The refreshed range can take further pages to confirm membership.
+      // While waiting, the list stays usable and the old diff unmounts.
+      replacing = { location: source.location, holdDiff: !history.isAwaitingMatch(source.oid) };
+      publish(null);
+      return;
+    }
+    if (replacing) {
+      const { oid, parent } = replacing.location;
+      if ((pending && selectedOid === oid) || history.isAwaitingMatch(oid)) return;
+      if (selected?.oid !== oid || (parent === null ? selected.parents.length !== 0 : !selected.parents.includes(parent))) {
+        replacing = undefined;
+        publish(null);
+      }
+    }
+    if (source?.kind === "commit" && (source.rangeRevision !== undefined ? !!selected : selected?.oid !== source.oid)) publish(null);
+    if (bookmark && "oid" in bookmark.location && session.getSnapshot().snapshot &&
+        !loading && selected?.oid !== bookmark.location.oid) bookmark = undefined;
   });
 
   // Never reuse a status index from an older observation. An unrelated
@@ -74,19 +131,37 @@ export function createFilePreview(git: GitOperations, session: Session, history:
   const unsubscribe = session.subscribe(() => {
     // A dock hide releases the live grant, not the user's draft. A new
     // selection must read again before offering any write.
-    const { facts, teamId } = session.getSnapshot();
+    const { facts, teamId, snapshot, scope, setup, failure } = session.getSnapshot();
     if (facts.place !== "hidden") {
       const target = targetOf(facts, teamId);
-      if (editTarget !== target) {
+      const checkout = scope && (scope.checkoutId ? `checkout:${scope.checkoutId}` : `scope:${scope.scope}`);
+      if (editTarget !== target || (scope && editCheckout !== checkout)) {
         edits.clear();
+        editCheckout = checkout;
         // Detach late results for the previous checkout, even at the same path.
         reviewInputs = new ReviewInputs();
       }
       editTarget = target;
+      if (bookmark && (target !== bookmark.target || setup || (failure === "revoked" && "oid" in bookmark.location) ||
+          (scope && scope.checkoutId !== bookmark.checkout))) bookmark = undefined;
+      if (bookmark && snapshot) {
+        const { location, version } = bookmark;
+        if ("oid" in location) {
+          if (snapshot.repository?.graphVersion !== version) bookmark = undefined;
+        } else {
+          bookmark = undefined;
+          if (snapshot.version === version) {
+            const row = workingRows(snapshot.changes).find(item => item.key === location.key);
+            if (row?.kind === "file") {
+              void load({ ...location, kind: "local", scope: snapshot.scope, version, index: row.index });
+              return;
+            }
+          }
+        }
+      }
     }
     if (!state || current(state.source)) return;
     const { source } = state;
-    const { snapshot } = session.getSnapshot();
     if (source.kind === "local" && snapshot?.scope === source.scope) {
       if (state.missingAt === snapshot.version || state.merge?.status === "saving") return;
       const row = workingRows(snapshot.changes).find(item => item.key === source.key);
@@ -108,13 +183,13 @@ export function createFilePreview(git: GitOperations, session: Session, history:
     publish(null);
   });
 
-  async function load(source: FileSource, intent: "open" | "review" | "clear" = "open") {
+  async function load(source: FileSource, intent: "open" | "review" | "clear" | "rebind" = "open") {
     if (!current(source)) return;
     const previous = state?.source;
     const draft = intent !== "clear" && previous?.kind === "local" && source.kind === "local" &&
       previous.key === source.key && previous.scope === source.scope ? state?.draft : undefined;
     if (draft && intent === "open" && previous?.version === source.version && !state?.failure) return;
-    const pending = { source, draft, loading: true };
+    const pending = { source, draft, loading: true, rebinding: intent === "rebind" };
     publish(pending);
     if (state !== pending) return;
     const { scope, version, index } = source;
@@ -281,8 +356,14 @@ export function createFilePreview(git: GitOperations, session: Session, history:
     };
   }
 
+  function commitLocation() {
+    if (replacing) return replacing.location;
+    if (bookmark && "oid" in bookmark.location) return bookmark.location;
+    return state?.source.kind === "commit" ? state.source.location : undefined;
+  }
+
   return {
-    lineControls, mergeControls, detachedDrafts,
+    lineControls, mergeControls, detachedDrafts, commitLocation,
     get reviewInputs() { return reviewInputs; },
     hasDrafts: () => edits.size > 0,
     async applyConflict(...args: Parameters<Session["applyConflict"]>) {
@@ -297,15 +378,32 @@ export function createFilePreview(git: GitOperations, session: Session, history:
       return () => { listeners.delete(listener); };
     },
     getSnapshot: () => state,
-    open(source: FileSource) { void load(source); },
-    close() { publish(null); },
+    isRebinding: () => !!replacing?.holdDiff || !!state?.rebinding,
+    suspend,
+    get scroll() { return scroll; },
+    open(source: FileSource) {
+      if (!current(source)) return;
+      const location = source.kind === "commit" && source.location;
+      const previous = commitLocation();
+      const same = location && previous && location.oid === previous.oid && location.parent === previous.parent &&
+        location.key === previous.key;
+      if (!same) scroll = { top: 0, left: 0 };
+      const rebind = same && !!replacing?.holdDiff;
+      replacing = undefined;
+      bookmark = undefined;
+      void load(source, rebind ? "rebind" : "open");
+    },
+    close() { replacing = undefined; bookmark = undefined; publish(null); },
     dispose() {
       reading?.abort();
       reading = undefined;
       state = null;
+      replacing = undefined;
+      bookmark = undefined;
       edits.clear();
       reviewInputs.pending.clear();
       editTarget = undefined;
+      offSearch?.();
       offHistory();
       unsubscribe();
       listeners.clear();

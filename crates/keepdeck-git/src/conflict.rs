@@ -44,7 +44,7 @@ impl From<SnapshotError> for Error {
     fn from(error: SnapshotError) -> Self {
         match error {
             SnapshotError::Changed => Changed,
-            SnapshotError::Unavailable => Unavailable,
+            SnapshotError::Unavailable | SnapshotError::ExternalFilter => Unavailable,
         }
     }
 }

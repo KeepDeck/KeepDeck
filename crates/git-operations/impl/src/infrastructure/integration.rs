@@ -56,6 +56,7 @@ impl GitIntegrationKind {
 pub(super) fn run(
     checkout: &keepdeck_git::checkout::Checkout,
     approved: &GitIntegrationPlan,
+    journal: &super::journal::Journal,
 ) -> Result<control::Outcome, control::Error> {
     if let Some(kind) = approved.kind.single() {
         return single::run(
@@ -66,13 +67,18 @@ pub(super) fn run(
             &approved.into(),
         );
     }
+    let kind = approved.kind.range()?;
+    let expected = approved.into();
+    let remembered = journal
+        .published(checkout, kind, &expected)
+        .map_err(|_| control::Error::Unavailable)?;
     start::run(
         checkout,
         &approved.version,
-        approved.kind.range()?,
-        &approved.target,
+        kind,
+        remembered,
         approved.reference.as_deref(),
-        &approved.into(),
+        &expected,
     )
 }
 
@@ -97,6 +103,24 @@ pub(super) fn preview(
         Preview::Branch(r) => return super::branch::preview(pin, scope, r, cancelled),
         Preview::Integration(r) => r,
     };
+    preview_plan(
+        pin,
+        scope,
+        request,
+        cancelled,
+        journal,
+        plan::Source::Selection,
+    )
+}
+
+pub(super) fn preview_plan(
+    pin: &Pin,
+    scope: String,
+    request: GitPlanRequest,
+    cancelled: &AtomicBool,
+    journal: &super::journal::Journal,
+    source: plan::Source<'_>,
+) -> Reply {
     let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
     let (plan, rewrite) = content::checked(checkout, cancelled, || {
         use crate::domain::wire::GitRewriteRequest;
@@ -127,6 +151,7 @@ pub(super) fn preview(
                     &request.target,
                     request.reference.as_deref(),
                     steps,
+                    journal,
                 )?,
                 GitRewriteRequest::Acknowledge { id } => {
                     if request.reference.is_some() {
@@ -151,18 +176,23 @@ pub(super) fn preview(
             };
             return Ok((plan, Some(approved)));
         }
-        plan::preview(
+        let kind = request
+            .kind
+            .range()
+            .map_err(super::conflict_action::failure)?;
+        let mut plan = plan::preview_from(
             checkout,
             &request.version,
-            request
-                .kind
-                .range()
-                .map_err(super::conflict_action::failure)?,
+            kind,
             &request.target,
             request.reference.as_deref(),
+            source,
         )
-        .map(|plan| (plan, None))
-        .map_err(super::conflict_action::failure)
+        .map_err(super::conflict_action::failure)?;
+        plan.published |= journal
+            .published(checkout, kind, &plan)
+            .map_err(|_| GitFailure::IndexJournal)?;
+        Ok((plan, None))
     })?;
     Ok(Observed::Approved(Approval::Integration(Arc::new(
         GitIntegrationPlan {

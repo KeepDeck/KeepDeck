@@ -259,6 +259,10 @@ mod tests {
         let some: Grants = [Capability::ManageBoard, Capability::CreateRoles].into_iter().collect();
         assert_eq!(record(r#"{"grants":["manageBoard","createRoles","manageBoard"]}"#).grants, Field::Valid(some));
         assert_eq!(record(r#"{"grants":[]}"#).grants, Field::Valid(Grants::NONE));
+        // The name the power had while it only started agents.
+        let manages: Grants = [Capability::ManageAgents, Capability::ManageBoard].into_iter().collect();
+        assert_eq!(record(r#"{"grants":["spawnAgents","manageBoard"]}"#).grants, Field::Valid(manages.clone()));
+        assert_eq!(serde_json::to_string(&manages).unwrap(), r#"["manageAgents","manageBoard"]"#, "a write says the new name");
         for wrong in [r#""manageBoard""#, "null", r#"["manageBoard","rule"]"#, r#"["ManageBoard"]"#, "[1]"] {
             assert_eq!(record(&format!(r#"{{"grants":{wrong}}}"#)).grants, Field::Invalid, "{wrong}");
         }
@@ -267,7 +271,7 @@ mod tests {
     #[test]
     fn what_a_write_puts_down_reads_back_as_written() {
         let written = RoleTexts { core_lines: 1, ..texts("Docs", "writes the docs", &["You WRITE.", "You do not ship."]) };
-        let grants: Grants = [Capability::AssignWork, Capability::SpawnAgents].into_iter().collect();
+        let grants: Grants = [Capability::AssignWork, Capability::ManageAgents].into_iter().collect();
         let declares = Shape { place: Place::Declares { standing: DeclaredStanding::Peer, repeatable: false }, grants: grants.clone() };
         let own = record(&content_of(&written, Some(&declares)));
         let fields = Record { texts: written.clone(), core_ignored: false, implements: Field::Absent, repeatable: Field::Valid(false), standing: Field::Valid(Standing::Peer), grants: Field::Valid(grants.clone()) };

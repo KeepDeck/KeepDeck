@@ -222,6 +222,32 @@ start.
 A resume keeps the conversation's own pair. A fork is opened on the pair of
 its source. `model/list` gives the models to choose from (`src/models.ts`).
 
+### What a conversation runs on now
+
+The server says it. The reply to `thread/start`, `thread/resume` and
+`thread/fork` carries `model` and `reasoningEffort`. After that
+`thread/settings/updated` carries the new pair at once, with no turn needed,
+also when only the effort changed. In plan mode the effort is the plan's own.
+Checked on 0.180.0 with no network; the fields are in the source from 0.177.0.
+
+The adapter passes both on as one `agent.report` with the thread's id, the
+model and the effort (`native/subscription.rs`), and `src/reportedModel.ts`
+reads it. What comes before the terminal is live waits for it, apart from the
+status.
+
+- The effort is null when a conversation is resumed that nobody chose a pair
+  for: Codex does not save the effort it took from `config.toml`.
+- Only the subscribers of a thread hear `thread/settings/updated`. That is the
+  adapter's own connection, and after `/new` the relay's. A change is taken
+  only from the connection that holds the thread.
+
+Two gaps after `/new` come from how the pane is bound to the new conversation:
+
+- Without a relay (a pane with no role, or Codex below 0.180) the pane is not
+  bound to it, so the pair of the conversation left stays shown.
+- With a relay the new pair shows from the first prompt, when the pane is
+  bound.
+
 ## Hooks
 
 | Event | Used for | Asks for mail |

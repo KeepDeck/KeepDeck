@@ -9,6 +9,7 @@ import {
   kimiWireNormalizer,
   normalizeKimiUsages,
 } from "./usage";
+import { kimiModel } from "./reportedModel";
 
 const AT = 1_784_800_000_000;
 
@@ -36,7 +37,7 @@ function tailed(
     (candidate) => candidate.lane === lane && !candidate.context && watchMatches(candidate, record),
   );
   if (!watch) throw new Error(`no declared ${lane} watch carries this record`);
-  const contextWatch = kimiUsageWatches.find((candidate) => candidate.context);
+  const contextWatch = kimiUsageWatches.find((candidate) => candidate.context && !candidate.name);
   return {
     agent: "kimi",
     sourceAt: record.time,
@@ -105,6 +106,48 @@ describe("normalizeKimiWire", () => {
         },
       ],
     });
+  });
+
+  /** What the model part says of each of `records` in turn, the watches walked
+   * in their order as the host walks them: a record goes with the named
+   * contexts held when an ordinary watch takes it. */
+  function said(...records: Record<string, unknown>[]) {
+    const context: Record<string, unknown> = {};
+    return records.map((record) => {
+      let attached: Record<string, unknown> | undefined;
+      for (const watch of kimiUsageWatches) {
+        if (watch.lane !== "calls" || !watchMatches(watch, record)) continue;
+        if (watch.name) context[watch.name] = watchProject(watch, record);
+        else if (!watch.context) attached ??= { ...context };
+      }
+      const carried = tailed(record, "calls");
+      const report = { ...carried, session: "session_1", event: { ...carried.event, context: attached } };
+      // Settings are no calls and no reading of usage.
+      if (record.type !== "usage.record") expect(normalizeKimiWire(report, AT)).toBeNull();
+      const answer = kimiModel.normalize(report);
+      expect(answer?.sessionId ?? "session_1").toBe("session_1");
+      return answer && [answer.choice.id, answer.choice.effort].filter(Boolean).join(" ");
+    });
+  }
+
+  it("says what a conversation runs on as it is set, and again with a turn on that model", () => {
+    const update = (set: Record<string, unknown>) => ({ type: "config.update", ...set });
+    const turn = (model: string) => ({ ...RECORD, model });
+    expect(
+      said(
+        update({ thinkingEffort: "high" }),
+        { type: "profile.bind", modelAlias: "alpha", thinkingEffort: "medium" },
+        update({ thinkingEffort: "low" }),
+        turn("alpha"),
+        update({ modelAlias: "beta", thinkingEffort: "low" }),
+        turn("alpha"),
+        update({ thinkingEffort: "off" }),
+        { ...turn("beta"), usageScope: "session" },
+        { ...turn("beta"), usageScope: "prediction" },
+        update({ modelAlias: "gamma" }),
+        turn("gamma"),
+      ),
+    ).toEqual([null, "alpha medium", "alpha low", "alpha low", "beta low", null, "beta off", null, null, "gamma", "gamma"]);
   });
 
   /** The model a record naming `model` is booked under, after `request`. */

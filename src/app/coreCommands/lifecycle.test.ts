@@ -31,7 +31,7 @@ describe("pane.write and the lifecycle", () => {
     reachOf.mockImplementation((paneId) => (paneId === "pane-2" ? { kind: "closing" } : { kind: "running" }));
     paneTerminals.sessions.set("pane-2", 2);
 
-    const result = await registry.execute("pane.write", { agent: "reviewer", text: "hello", submit: true }, PERSON);
+    const result = await registry.execute("pane.write", { agent: "pane-2", text: "hello", submit: true }, PERSON);
 
     expect(result.ok).toBe(false);
     expect(JSON.stringify(result)).toContain(refusalText({ kind: "targetLeaving" }));
@@ -51,7 +51,7 @@ describe("pane.write and the lifecycle", () => {
     const { registry } = setup([deck()]);
     paneTerminals.sessions.set("pane-2", 2);
 
-    const result = await registry.execute("pane.write", { agent: "reviewer", text: "hello" }, PERSON);
+    const result = await registry.execute("pane.write", { agent: "pane-2", text: "hello" }, PERSON);
 
     expect(result.ok).toBe(true);
     expect(paneTerminals.sent).toEqual([{ session: 2, input: { kind: "paste", text: "hello", submit: false, by: "deck" } }]);

@@ -15,11 +15,11 @@ impl Row {
     }
 }
 
-// Only display fields may be shortened. Consume their tails without
-// allocating space for them, and insist on the terminating NUL.
-fn field(input: &mut impl BufRead, limit: usize, shorten: bool) -> Result<(String, bool), Error> {
-    let mut bytes = Vec::new();
-    let mut cut = false;
+// Always consume the complete field, including its terminating NUL.
+pub(super) fn chunks(
+    input: &mut impl BufRead,
+    mut receive: impl FnMut(&[u8]) -> Result<(), Error>,
+) -> Result<(), Error> {
     loop {
         let chunk = input.fill_buf().map_err(GitError::Spawn)?;
         if chunk.is_empty() {
@@ -27,6 +27,20 @@ fn field(input: &mut impl BufRead, limit: usize, shorten: bool) -> Result<(Strin
         }
         let end = chunk.iter().position(|&b| b == 0);
         let len = end.unwrap_or(chunk.len());
+        receive(&chunk[..len])?;
+        input.consume(len + usize::from(end.is_some()));
+        if end.is_some() {
+            return Ok(());
+        }
+    }
+}
+
+// Only display fields may be shortened.
+fn field(input: &mut impl BufRead, limit: usize, shorten: bool) -> Result<(String, bool), Error> {
+    let mut bytes = Vec::new();
+    let mut cut = false;
+    chunks(input, |chunk| {
+        let len = chunk.len();
         let keep = len.min(limit - bytes.len());
         if keep < len {
             if !shorten {
@@ -35,11 +49,8 @@ fn field(input: &mut impl BufRead, limit: usize, shorten: bool) -> Result<(Strin
             cut = true;
         }
         bytes.extend_from_slice(&chunk[..keep]);
-        input.consume(len + usize::from(end.is_some()));
-        if end.is_some() {
-            break;
-        }
-    }
+        Ok(())
+    })?;
     if cut {
         if let Err(e) = std::str::from_utf8(&bytes) {
             if e.error_len().is_none() {
