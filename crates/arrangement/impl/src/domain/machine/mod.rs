@@ -222,8 +222,10 @@ impl State {
     /// reconciled as the machine reconciles it, each member the lead as the
     /// machine holds it, a fork after its source as its arrival says.
     pub fn shape_of(&self, team: &TeamId, members: &[PaneId]) -> Shape {
-        let shape = self.rows.get(team).map_or(&Shape::Even, |row| &row.shape);
-        self.reconciled(team, shape, members)
+        let Some(row) = self.rows.get(team) else {
+            return Shape::Even;
+        };
+        self.reconciled(team, row.shape_for(members), members)
     }
 
     /// `shape` reconciled with `members` of `team`.
@@ -423,7 +425,7 @@ impl UndoKind {
                 ..
             } => UndoKind::LeadOthers { lead: *lead },
             Step::Shape {
-                by: Change::Resized,
+                by: Change::Resized | Change::ResizedFocus { .. },
                 ..
             } => UndoKind::Resized,
             Step::Shape {
@@ -862,7 +864,13 @@ fn resized(
             return unchanged(ask, None);
         };
         let shape = state.reconciled(team, &Shape::Custom(tree), panes);
-        reshape(state, ask, team, current, shape, Change::Resized)
+        let by = match &current {
+            Shape::Custom(tree) if standard_focus(tree).is_some() => Change::ResizedFocus {
+                original: tree.places(),
+            },
+            _ => Change::Resized,
+        };
+        reshape(state, ask, team, current, shape, by)
     })
 }
 

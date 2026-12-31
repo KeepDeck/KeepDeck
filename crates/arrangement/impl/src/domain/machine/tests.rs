@@ -1931,6 +1931,42 @@ fn a_divider_resize_loses_its_undo_when_one_of_the_two_panes_leaves() {
 }
 
 #[test]
+fn a_focus_resize_survives_other_departures_until_its_divider_leaves() {
+    let ids = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+    let tell = |n, ids: &[u64]| Event::Roster {
+        n,
+        roster: roster(C, ids),
+    };
+    let team_of_nine = after(&chromed(), tell(2, &ids));
+    let chosen = after_asked(&team_of_nine, ask(C, FOCUS_TEAM_LEAD));
+    let track = divider(C, &ids, &[], (2, 3), true);
+    let (adjusted, effects) = stepped(&chosen, ask(C, resize(track, 48.0)));
+    assert_eq!(effects, [resized()]);
+
+    let first = after(&adjusted, tell(3, &[1, 2, 3, 5, 6, 7, 8, 9]));
+    let Shape::Custom(manual) = &adjusted.rows[&team(C)].shape else {
+        panic!("resized Focus")
+    };
+    assert_eq!(
+        first.rows[&team(C)].shape,
+        Shape::Custom(manual.keep(&|pane| pane != PaneId(4)).unwrap())
+    );
+    assert!(first.rows[&team(C)].undo.is_some());
+
+    let remaining = [1, 2, 5, 6, 7, 8, 9];
+    let expected = Shape::Custom(lead_others(PaneId(1), &panes(&remaining)));
+    assert_eq!(first.shape_of(&team(C), &panes(&remaining)), expected);
+    let last = after(&first, tell(4, &remaining));
+    assert_eq!(
+        last.rows[&team(C)],
+        Row {
+            shape: expected,
+            undo: None
+        }
+    );
+}
+
+#[test]
 fn a_divider_released_on_the_even_grid_within_6_px_of_where_it_stands_changes_nothing() {
     // A member hidden too: the tree the picture is fixed as holds it after
     // 10, and is no even grid of the three — yet nothing moved.

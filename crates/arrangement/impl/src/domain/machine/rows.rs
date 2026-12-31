@@ -7,7 +7,26 @@ use keepdeck_lifecycle_api::{PaneId, TeamId};
 
 use super::store::Doc;
 use super::{Roster, Row, State};
-use crate::domain::shape::{Shape, Step};
+use crate::domain::lead::resize_is_gone;
+use crate::domain::shape::{Change, Shape, Step};
+
+impl Row {
+    /// Once the last effect of a Focus resize leaves, its Undo target is the
+    /// arrangement again. That target retains the order of forks that landed
+    /// since the gesture.
+    pub(super) fn shape_for(&self, members: &[PaneId]) -> &Shape {
+        match (&self.shape, &self.undo) {
+            (
+                Shape::Custom(tree),
+                Some(Step::Shape {
+                    before,
+                    by: Change::ResizedFocus { original },
+                }),
+            ) if resize_is_gone(tree, original, members) => before,
+            _ => &self.shape,
+        }
+    }
+}
 
 /// What of `state` goes to disk: each team's shape that is not the even
 /// grid, and the arrivals.
@@ -53,7 +72,7 @@ pub(super) fn reconcile_team(state: &mut State, team: &TeamId) {
         }
     }
     if let Some(row) = state.rows.get(team).cloned() {
-        let shape = state.reconciled(team, &row.shape, &members);
+        let shape = state.shape_of(team, &members);
         let undo = match row.undo {
             Some(Step::Shape { before, by }) => {
                 let before = state.reconciled(team, &before, &members);

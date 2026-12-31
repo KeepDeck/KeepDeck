@@ -75,10 +75,29 @@ pub(super) fn surviving_focus(
     original: &[PaneId],
     remaining: &[PaneId],
 ) -> Option<PaneId> {
-    let pane = tree.focus()?;
-    let mut standard = lead_others(pane, original);
-    if original.len() != remaining.len() {
-        standard = standard.keep(&|pane| remaining.contains(&pane))?;
+    tree.focus()
+        .filter(|&pane| matches_focus(tree, pane, original, remaining))
+}
+
+/// Whether a departure removes the last effect of a resize on the original
+/// Focus panes. Panes that arrived after the gesture have no weight in this
+/// comparison.
+pub(super) fn resize_is_gone(tree: &Tree, original: &[PaneId], members: &[PaneId]) -> bool {
+    if tree.places().iter().all(|pane| members.contains(pane)) {
+        return false;
     }
-    (*tree == standard).then_some(pane)
+    let Some(kept) = tree.keep(&|pane| original.contains(&pane) && members.contains(&pane)) else {
+        return true;
+    };
+    original
+        .first()
+        .is_some_and(|&focused| matches_focus(&kept, focused, original, &kept.places()))
+}
+
+fn matches_focus(tree: &Tree, focused: PaneId, original: &[PaneId], remaining: &[PaneId]) -> bool {
+    let standard = lead_others(focused, original);
+    if original.len() == remaining.len() {
+        return *tree == standard;
+    }
+    standard.keep(&|pane| remaining.contains(&pane)).as_ref() == Some(tree)
 }
