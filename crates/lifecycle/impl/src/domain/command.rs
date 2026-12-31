@@ -69,6 +69,22 @@ pub struct StartTarget {
     pub input: u32,
 }
 
+/// Compare the stopped pane and its team to the ones whose new directory
+/// was probed. The old conversation must already be saved at its own start.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct FreshStart {
+    pub target: StartTarget,
+    pub team: TeamId,
+    pub assignment_uuid: Option<String>,
+    pub expected: StartIdle,
+    pub conversation: Option<SessionKey>,
+    pub from: Dir,
+    pub cwd: Dir,
+    pub branch: Option<String>,
+}
+
 /// A change of a pane's idle marker a start asks of the deck.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -200,6 +216,7 @@ pub enum Cmd {
         put_back: bool,
     },
     ClearSuspended { workspace: WorkspaceId, pane: PaneId },
+    BeginFresh { change: Box<FreshStart> },
     /// A start's change of the target's idle marker — made only while the
     /// marker is still `expected`, and the conversation it clears still
     /// `conversation`: one changed since answers rejected.
@@ -352,6 +369,7 @@ impl Cmd {
             | Cmd::ClearArchived { .. }
             | Cmd::MarkStopped { .. }
             | Cmd::MarkSuspended { .. }
+            | Cmd::BeginFresh { .. }
             | Cmd::ClearSuspended { .. }
             | Cmd::SetWake { .. } => Owner::Deck,
             Cmd::DeleteTeamTasks { .. } | Cmd::ForgetBoards { .. } | Cmd::RetainTeams { .. } => Owner::Boards,

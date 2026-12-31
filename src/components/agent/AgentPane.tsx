@@ -1,6 +1,5 @@
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { useRestart } from "./useRestart";
-import type { StartFreshRoles } from "../../presentation/startFreshView";
 import type { StartAfterExit } from "../../presentation/paneExitView";
 import type { UnconnectedLaunch } from "../../domain/agents";
 import type { IntentOutcome } from "../../domain/lifecycle";
@@ -119,12 +118,8 @@ export interface AgentPaneProps {
   /** The missing directory blocking revival, when the pane can't wake where it
    * was ([F7] restore reconcile). */
   blockedDir?: string | null;
-  /** What Start fresh asks before the move: a role, when the pane's own
-   * cannot come along to the workspace folder's team; null when it can. */
-  startFreshRoles?: StartFreshRoles | null;
-  /** Detach from the missing worktree and start fresh in the workspace cwd —
-   * under `role` when the card asked for one. */
-  onStartFresh?(role?: string): void;
+  /** Start in the current folder of the same team. */
+  onStartFresh?(): void;
   /** Ask for this pane back — the idle card's Resume and, on a pane whose
    * folder is gone, its "Look again". One gesture with two labels rather than
    * two props pointing at one handler: the card already knows which state it
@@ -277,7 +272,6 @@ export function AgentPane({
   canStartFresh = false,
   onRestart,
   onStartFresh,
-  startFreshRoles,
   onResume,
   onRetryProvision,
 }: AgentPaneProps) {
@@ -446,7 +440,6 @@ export function AgentPane({
             resumeSessionId={resumeSessionId}
             now={now}
             {...(onResume ? { onResume } : {})}
-            startFreshRoles={startFreshRoles ?? null}
             {...(onStartFresh ? { onStartFresh } : {})}
           />
         ) : body === "plan-failed" ? (

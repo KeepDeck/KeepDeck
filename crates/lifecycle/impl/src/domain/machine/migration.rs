@@ -104,7 +104,7 @@ impl Usage {
         self.incomplete || !self.ambiguous.is_empty()
     }
 
-    fn uncertain(&self, workspace: &WorkspaceId, id: &str) -> bool {
+    pub(super) fn uncertain(&self, workspace: &WorkspaceId, id: &str) -> bool {
         self.incomplete || self.ambiguous.iter().any(|key| &key.ws_id == workspace && key.session_id == id)
     }
 
@@ -119,7 +119,7 @@ impl Usage {
         match intent {
             Intent::Continue { workspace, source, landing, .. } => self.uncertain(workspace, &source.session)
                 || matches!(landing, Landing::NewTeam { site: Site::New { .. }, .. }),
-            Intent::Restart { pane, .. } | Intent::Wake { pane, .. } | Intent::Relocate { pane, .. }
+            Intent::StartFresh { pane, .. } | Intent::Restart { pane, .. } | Intent::Wake { pane, .. } | Intent::Relocate { pane, .. }
             | Intent::Reassign { pane, .. } | Intent::Resume { pane, .. } | Intent::RetryPlan { pane, .. }
             | Intent::DismissOccupied { pane, .. } => self.panes.contains(pane),
             Intent::ControlTeam { action: TeamAction::Resume, named, .. } => named.iter().any(|id| self.panes.contains(id)),

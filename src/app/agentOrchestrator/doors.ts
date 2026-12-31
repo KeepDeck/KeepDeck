@@ -17,18 +17,18 @@ import {
   nextAutoTeamName,
   sessionClaimant,
   teamIdsOf,
-  teamWorkingIn,
   workspaceName,
   worktreeBaseDirOf,
   type PaneSuspendRefusal,
   type TeamActs,
   type Workspace,
 } from "../../domain/deck";
-import { memberDraft, type MemberAnswer, type IntentOutcome, type ResumeOutcome, type Site, type SuspendResult } from "../../domain/lifecycle";
+import { memberDraft, type MemberAnswer, type IntentOutcome, type ResumeOutcome, type SuspendResult } from "../../domain/lifecycle";
 import type { SessionHandle } from "../../domain/journal";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
 import type { RestartTarget } from "../../ipc/generated/lifecycle/RestartTarget";
+import type { RunId } from "../../ipc/generated/lifecycle/RunId";
 import type { StartPane } from "../../ipc/generated/lifecycle/StartPane";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
 import type { DeckStore } from "../deckStore";
@@ -49,6 +49,7 @@ export interface LifecycleDoorsDeps {
   deck: DeckStore;
   send(intent: Intent): Promise<Reply>;
   restartTarget(paneId: string): RestartTarget | null;
+  startRun(paneId: string): RunId | null;
   startPane(paneId: string): StartPane | undefined;
   probe: WorktreeProbePort;
   published(): Promise<number | null>;
@@ -95,12 +96,6 @@ const GONE: IntentOutcome = { kind: "refused", refusal: { kind: "notFound" } };
 /** A suspend the machine took is under way; anything else is its answer. */
 function suspendResultOf(outcome: IntentOutcome): SuspendResult {
   return outcome.kind === "accepted" ? { kind: "suspending" } : outcome;
-}
-
-/** The team already working at `site` in `ws`, the one a new agent joins. */
-function teamAt(ws: Workspace, site: Site): string | null {
-  const cwd = site.kind === "root" ? ws.cwd : site.kind === "existing" ? site.cwd : null;
-  return cwd === null ? null : (teamWorkingIn(ws, cwd)?.id ?? null);
 }
 
 /** The file a fork of `record` copies: what the binding reported, else what
@@ -353,15 +348,11 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
     },
     resumeSession: (wsId, record, opts) => continueSession(wsId, record, "resume", opts),
     forkSession: (wsId, record, opts) => continueSession(wsId, record, "fork", opts),
-    async startFresh(wsId, paneId, role) {
-      const ws = findWorkspace(workspaces(), wsId);
-      if (!ws) return GONE;
-      const root = teamAt(ws, { kind: "root" }) ?? newTeamId();
-      // A new conversation in the root, up again there: one ask, the
-      // machine's to carry out. The old notes go before it can rise, as for
-      // any ask back.
+    async startFresh(wsId, paneId) {
+      if (!findPane(workspaces(), wsId, paneId)) return GONE;
+      const run = deps.startRun(paneId);
       deps.askedBack([paneId]);
-      const outcome = await ask({ kind: "relocate", workspace: wsId, pane: paneId, root, role: role ?? null });
+      const outcome = await ask({ kind: "startFresh", workspace: wsId, pane: paneId, run });
       if (outcome.kind !== "accepted") deps.startRefused(paneId, outcome);
       return outcome;
     },

@@ -308,6 +308,8 @@ pub enum Intent {
     /// of a team's: a suspended one is resumed, one parked or waiting is
     /// marked asked for, and either is owed a start.
     Wake { workspace: WorkspaceId, pane: PaneId },
+    /// Begin a new conversation on the same team from a missing-folder card.
+    StartFresh { workspace: WorkspaceId, pane: PaneId, run: Option<RunId> },
     /// A single decision for the members the caller saw, never later arrivals.
     ControlTeam { workspace: WorkspaceId, instance: String, team: TeamId, action: TeamAction, named: Vec<PaneId> },
     /// The person asks again for the plan of the pane's attempt `run` whose
@@ -385,6 +387,7 @@ impl Intent {
             | Intent::Stop { workspace, .. }
             | Intent::Suspend { workspace, .. }
             | Intent::Resume { workspace, .. }
+            | Intent::StartFresh { workspace, .. }
             | Intent::Wake { workspace, .. }
             | Intent::ControlTeam { workspace, .. }
             | Intent::RetryPlan { workspace, .. }
@@ -403,6 +406,7 @@ impl Intent {
             | Intent::RetryPlan { .. }
             | Intent::DismissOccupied { .. } => Class::Gated,
             Intent::EditWorkspace { .. }
+            | Intent::StartFresh { .. }
             | Intent::CreateWorkspace { .. }
             | Intent::CreateTeam { .. }
             | Intent::Retry { .. }
@@ -434,6 +438,7 @@ impl Intent {
             | Intent::RemoveUnheld { .. } => true,
             Intent::CreateWorkspace { .. }
             | Intent::EditWorkspace { .. }
+            | Intent::StartFresh { .. }
             | Intent::Seat { .. }
             | Intent::Relocate { .. }
             | Intent::Restore { .. }

@@ -45,6 +45,10 @@ impl Op {
                 scope.teams.insert(create.team.clone());
                 scope.panes.extend(create.members.iter().map(|member| member.pane));
             }
+            Kind::Fresh(change) => {
+                scope.panes.insert(change.target.pane);
+                scope.teams.insert(change.team.clone());
+            }
             Kind::CreateWorkspace | Kind::Restore => scope.workspace = Some(self.workspace.clone()),
             Kind::RemoveUnheld(unheld) => {
                 scope.folders.insert(unheld.path.clone());
@@ -613,6 +617,14 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
                 return refuse(fx, ask, refusal);
             }
             resume(state, Some(ask), workspace, pane, fx);
+        }
+        Intent::StartFresh { workspace, pane, run } => {
+            if let Some(reason) = PaneCheck::new(&Reading::live(state), &workspace, pane).wake_refusal() {
+                return refuse(fx, ask, reason);
+            }
+            if let Err(reason) = start::begin_fresh(state, ask, pane, run) {
+                refuse(fx, ask, reason);
+            }
         }
         Intent::Wake { workspace, pane } => match wake(state, workspace, pane, fx) {
             Ok(op) => fx.answer(ask, Answer::Accepted { op, minted: Minted::default() }),

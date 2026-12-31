@@ -147,10 +147,9 @@ describe("the runtime and the lifecycle machine, on the host", () => {
     });
   });
 
-  it("asks the machine to move a member whose folder is gone onto the root's team, writing nothing itself", async () => {
+  it("asks the machine for a fresh conversation in the team's current folder, writing nothing itself", async () => {
     let d = await open();
     const { ws } = await d.agentUp();
-    const root = d.workspace().teams?.[0]?.id;
     const folder = join(host().work, "service");
     mkdirSync(folder);
     const paneId = await d.addAgent({ role: "lead", site: { kind: "existing", cwd: folder } });
@@ -162,26 +161,25 @@ describe("the runtime and the lifecycle machine, on the host", () => {
     d = deck = await startDeck(host());
     await d.resumeParked(paneId);
     await host().until("its folder is gone, on its card", () => d.runtime.orchestrator.getView().blocked[paneId] === folder && d.decided(), 15_000);
-    const own = d.pane(paneId).team.teamId;
+    const own = d.pane(paneId).team;
+    mkdirSync(folder);
     const before = d.runtime.deckStore.getSnapshot().workspaces;
     const mark = d.intents().length;
-    const fresh = d.runtime.orchestrator.startFresh(ws.id, paneId, "reviewer");
+    const fresh = d.runtime.orchestrator.startFresh(ws.id, paneId);
     // Nothing of the page's own: the deck moves by the machine's commands.
     expect(d.runtime.deckStore.getSnapshot().workspaces).toBe(before);
-    await host().until("asked of the machine", () => d.intents().some((intent) => intent.kind === "relocate"));
-    expect(d.intents().find((intent) => intent.kind === "relocate")).toMatchObject({ workspace: ws.id, pane: paneId, root });
-    await host().until("on the root's team, and up there", () => d.pane(paneId).team.teamId === root && d.slot(paneId) === "live", 15_000);
+    await host().until("asked of the machine", () => d.intents().some((intent) => intent.kind === "startFresh"));
+    expect(d.intents().find((intent) => intent.kind === "startFresh")).toMatchObject({ workspace: ws.id, pane: paneId });
+    await host().until("up again", () => d.slot(paneId) === "live", 15_000);
     // Up by that one ask, answered: nothing asked it back besides.
     expect(await fresh).toMatchObject({ kind: "accepted" });
-    expect(d.intents().slice(mark).filter((intent) => intent.kind === "wake")).toEqual([]);
+    expect(d.intents().slice(mark).filter((intent) => intent.kind === "wake" || intent.kind === "relocate")).toEqual([]);
     const launches = d.launches(paneId);
-    // A new conversation, in the workspace's folder; its card says nothing
-    // of the folder any more. The team whose folder went keeps its card.
-    expect(launches[launches.length - 1]?.cwd).toBe(host().work);
+    expect(launches[launches.length - 1]?.cwd).toBe(folder);
     expect(launches[launches.length - 1]?.args).not.toContain("--resume");
     expect(d.pane(paneId).session?.id).not.toBe(session);
     expect(d.runtime.orchestrator.getView().blocked[paneId]).toBeUndefined();
-    expect(d.workspace().teams?.map((team) => team.id)).toContain(own);
+    expect(d.pane(paneId).team).toEqual(own);
   });
 });
 

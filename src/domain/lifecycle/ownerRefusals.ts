@@ -36,6 +36,8 @@ export type OwnerRefusal =
   | { kind: "role"; why: RoleRefusal; role: string; open?: readonly string[]; problem?: TeamProblem }
   /** The conversation it resumes is open in another agent. */
   | { kind: "sessionHeld" }
+  /** The binding being replaced cannot be confirmed on disk. */
+  | { kind: "historyUnavailable" }
   /** A team's worktree settles only on its branch. */
   | { kind: "noBranch" }
   /** The owner carries no such command: KeepDeck asked the wrong one. */
@@ -98,6 +100,7 @@ export function ownerRefusalOf(why: unknown): OwnerRefusal {
     case "wrongOwner":
       return text(why.command) ? { kind: "wrongOwner", command: why.command } : UNKNOWN;
     case "teamFull":
+    case "historyUnavailable":
     case "sessionHeld":
     case "noBranch":
     case "notAsked":

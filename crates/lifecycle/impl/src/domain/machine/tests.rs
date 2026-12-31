@@ -5533,6 +5533,12 @@ fn every_due() -> Vec<Due> {
         Cmd::Fork { workspace: w(), pane: p(1), source: SessionKey { agent: "cli-a".into(), session: "s-1".into() }, cwd: Dir::new("/repo"), draft: draft() },
         Cmd::ReleasePlugins { workspace: w() },
         Cmd::IdentifyAssignments { assignments: BTreeMap::from([(p(1), ASSIGNMENT.into())]) },
+        Cmd::BeginFresh { change: Box::new(crate::domain::command::FreshStart {
+            target: crate::domain::command::StartTarget { workspace: w(), instance: "ws-a#1".into(), pane: p(1), run: model::RunId(OpId(2)), input: 3 },
+            team: team("1"), assignment_uuid: Some(ASSIGNMENT.into()), expected: model::StartIdle::Parked,
+            conversation: Some(SessionKey { agent: "cli-a".into(), session: "s-1".into() }),
+            from: Dir::new("/old"), cwd: Dir::new("/repo"), branch: None,
+        }) },
     ];
     for cmd in &every {
         match cmd {
@@ -5555,6 +5561,7 @@ fn every_due() -> Vec<Due> {
             | Cmd::MarkStopped { .. }
             | Cmd::MarkSuspended { .. }
             | Cmd::ClearSuspended { .. }
+            | Cmd::BeginFresh { .. }
             | Cmd::SetWake { .. }
             | Cmd::DeleteTeamTasks { .. }
             | Cmd::ForgetBoards { .. }
@@ -5924,6 +5931,7 @@ fn is_plan(cmd: &Cmd) -> bool {
 /// A start's command for `pane`.
 fn for_pane(cmd: &Cmd, pane: u64) -> bool {
     match cmd {
+        Cmd::BeginFresh { change } => change.target.pane == PaneId(pane),
         Cmd::SetWake { target, .. }
         | Cmd::ProbeDir { target, .. }
         | Cmd::PreparePlan { target, .. }

@@ -47,6 +47,7 @@ function doors(ws: Workspace = deck(), take: string[] = []) {
   const probe = vi.fn(async (_dir: string) => ({ exists: true }));
   const lifecycle = createLifecycleDoors({
     restartTarget: projected,
+    startRun: () => null,
     startPane: () => pane,
     probe,
     deck: store,

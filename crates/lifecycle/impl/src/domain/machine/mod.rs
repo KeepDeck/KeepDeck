@@ -122,7 +122,7 @@ impl Sent {
     }
 
     fn clears_conversation(&self) -> bool {
-        matches!(self.cmd, Cmd::SetWake { edit: WakeEdit::ClearConversation, .. })
+        matches!(self.cmd, Cmd::BeginFresh { .. } | Cmd::SetWake { edit: WakeEdit::ClearConversation, .. })
     }
 
     /// No answer is awaited for it any more: its owner's came, or it lapsed
@@ -195,6 +195,7 @@ pub enum Kind {
     Seat(create::Seat),
     Fork(Box<Fork>),
     Relocate(create::Relocate),
+    Fresh(Box<crate::domain::command::FreshStart>),
     Teardown(Box<Teardown>),
     Restore,
     Resume { pane: PaneId },
@@ -242,6 +243,7 @@ impl Op {
             Kind::CreateWorkspace
             | Kind::EditWorkspace { .. }
             | Kind::Seat(_)
+            | Kind::Fresh(_)
             | Kind::Relocate(_)
             | Kind::Restore
             | Kind::Resume { .. }
@@ -727,7 +729,7 @@ fn rollback(op: &mut Op) {
         Kind::Fork(fork) => fork.stage = ForkStage::RollingBack,
         Kind::RemoveUnheld(unheld) => unheld.rolling_back = true,
         Kind::ManageWorktree(job) => job.rolling_back = true,
-        Kind::CreateWorkspace | Kind::EditWorkspace { .. } | Kind::Seat(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
+        Kind::CreateWorkspace | Kind::EditWorkspace { .. } | Kind::Seat(_) | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
     }
 }
 
@@ -738,7 +740,7 @@ fn rolling_back(op: &Op) -> bool {
         Kind::Fork(fork) => fork.stage == ForkStage::RollingBack,
         Kind::RemoveUnheld(unheld) => unheld.rolling_back,
         Kind::ManageWorktree(job) => job.rolling_back,
-        Kind::CreateWorkspace | Kind::EditWorkspace { .. } | Kind::Seat(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => false,
+        Kind::CreateWorkspace | Kind::EditWorkspace { .. } | Kind::Seat(_) | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => false,
     }
 }
 
@@ -814,6 +816,7 @@ fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
         Kind::Create(_) => create::advance_create(state, id, fx),
         Kind::Seat(_) => create::advance_seat(state, id, fx),
         Kind::Fork(_) => create::advance_fork(state, id, fx),
+        Kind::Fresh(_) => start::advance_fresh(state, id, fx),
         Kind::Relocate(_) => create::advance_relocate(state, id, fx),
         Kind::Teardown(_) => teardown::advance(state, id, fx),
         Kind::Restore | Kind::Resume { .. } => create::advance_flag(state, id, fx),
@@ -898,7 +901,7 @@ pub fn work(state: &State) -> Owed<Effect, Event> {
             Kind::RemoveUnheld(unheld) => teardown::work_unheld(state, id, unheld, owed),
             Kind::Reconcile(reconcile) => boot::work(id, reconcile, owed),
             Kind::Seat(seat) => create::owe_plan_deadline(id, op, seat.plan_expired, owed),
-            Kind::CreateWorkspace | Kind::EditWorkspace { .. } | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Start { .. } => owed,
+            Kind::CreateWorkspace | Kind::EditWorkspace { .. } | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Start { .. } => owed,
         };
     }
     removals_only_once_loaded(state, launch::work(state, owed))

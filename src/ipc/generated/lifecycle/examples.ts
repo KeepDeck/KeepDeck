@@ -1276,6 +1276,37 @@ export const dues: Due[] = [
       "op": 1
     },
     "owner": "deck"
+  },
+  {
+    "cmd": {
+      "change": {
+        "assignmentUuid": "1b7ac324-a0a5-4bdd-8780-68dd358f8e3f",
+        "branch": null,
+        "conversation": {
+          "agent": "cli-a",
+          "session": "s-1"
+        },
+        "cwd": "/repo",
+        "expected": {
+          "kind": "parked"
+        },
+        "from": "/old",
+        "target": {
+          "input": 3,
+          "instance": "ws-a#1",
+          "pane": "pane-1",
+          "run": 2,
+          "workspace": "ws-a"
+        },
+        "team": "team-1"
+      },
+      "kind": "beginFresh"
+    },
+    "id": {
+      "index": 43,
+      "op": 1
+    },
+    "owner": "deck"
   }
 ];
 

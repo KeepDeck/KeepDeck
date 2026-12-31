@@ -112,10 +112,6 @@ vi.mock("./deck/TeamSessions", async () => {
   };
 });
 
-/** The role catalog's answers to the stage's asks: whether a blocked pane's
- * role comes along is Rust's, so a test says what the catalog answered. */
-const carried = vi.hoisted(() => ({ byPane: new Map<string, unknown>() }));
-vi.mock("../app/useRosterAnswers", () => ({ useCarried: () => carried.byPane }));
 // The catalog the page holds: the one KeepDeck ships.
 vi.mock("../app/useRoleCatalog", async () => {
   const { shipped } = await import("../ipc/generated/roles/catalogExamples");
@@ -1543,10 +1539,7 @@ describe("DeckStage — the teams level", () => {
     expect(present(document.querySelector(".deck__grid-empty-title"), "the .deck__grid-empty-title element").textContent).toBe("No agents on this team");
   });
 
-  it("asks the folder-gone card for the role the catalog offers when the pane's cannot come along to the root's team", () => {
-    // The catalog says the root's lead is taken, and the team is open to
-    // an implementer past the one it holds.
-    carried.byPane = new Map([["pane-3", { kind: "refused", refusal: { why: "taken", address: "lead", open: [{ role: "impl", address: "impl-2" }] } }]]);
+  it("can start fresh with the current team when the old folder is gone", () => {
     const lost = {
       ...workspaces[0],
       teams: [...workspaces[0].teams, team("team-lost", "/repo/gone")],
@@ -1565,18 +1558,11 @@ describe("DeckStage — the teams level", () => {
       idleBlocked: { "pane-3": "/repo/gone" },
       viewByWs: { "ws-1": { teamOpen: "team-lost" } },
     });
-    act(() => present(document.querySelector<HTMLButtonElement>(".pane__card-role .dropdown__button"), "the .pane__card-role .dropdown__button element").click());
-    const impl = present([...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(
-      (b) => b.textContent === "Implementer",
-    ), "the matching element");
-    act(() => impl.click());
     const startFresh = present([...document.querySelectorAll<HTMLButtonElement>(".pane__card-action")].find((b) =>
       b.textContent?.startsWith("Start fresh"),
     ), "the matching element");
     act(() => startFresh.click());
-    // Asking for the role picked, by its id: the catalog seats it.
-    expect(callbacks.onStartFresh).toHaveBeenCalledWith("ws-1", "pane-3", "impl");
-    carried.byPane = new Map();
+    expect(callbacks.onStartFresh).toHaveBeenCalledWith("ws-1", "pane-3");
   });
 
   it("hides the cards while a team is open", () => {

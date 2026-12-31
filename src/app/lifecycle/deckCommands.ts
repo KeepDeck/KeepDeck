@@ -438,6 +438,51 @@ export function createDeckCommands(
     return judged.stale ?? done;
   }
 
+  /** Compare and write the whole change in one draft. An in-memory bound
+   * still in the append queue cannot stand in for the saved conversation. */
+  async function beginFresh(id: CommandId, { change }: Extract<Cmd, { kind: "beginFresh" }>): Promise<Outcome> {
+    const { target, team, assignmentUuid, expected, conversation, from, cwd, branch } = change;
+    const stands = () => ports.due(id) && ports.facts.names(target);
+    const judged: { stale: Outcome | null } = { stale: null };
+    const done = await written((deck) => {
+      const ws = workspace(target.workspace, deck);
+      const pane = ws?.panes.find((candidate) => candidate.id === target.pane);
+      const original = pane?.start;
+      const start = ws && pane && startFromTeam(ws, pane);
+      const current = ws && !ws.archived && ws.instance === target.instance && ports.due(id)
+        && pane && pane.team.teamId === team && (pane.team.assignmentUuid ?? null) === assignmentUuid
+        && original?.kind === "fixed" && start?.kind === "fixed" && start.cwd === cwd && (start.branch ?? null) === branch;
+      const idle = startIdleOf(pane?.idle);
+      // A replay after the write sees a new input version and the exact
+      // requested result. A later binding is never part of that result.
+      const waking = expected.kind === "ready" ? expected : { kind: "waking", origin: "manual", from: expected };
+      if (current && !pane.session && sameFact(idle, waking) && sameFact(original, start)) {
+        judged.stale = null;
+        return null;
+      }
+      const read = current && original.cwd === from && sameFact(idle, expected) && sameFact(conversationOf(pane), conversation)
+        && (pane.session?.id ?? null) === (conversation?.session ?? null);
+      judged.stale = staleStep(ports.facts, !!read, target);
+      if (!current || judged.stale) return null;
+      if (conversation) {
+        const { journal } = deck.getSnapshot();
+        const matches = (record: { agent: string; sessionId: string }) =>
+          record.agent === conversation.agent && record.sessionId === conversation.session;
+        const saved = journal.records[ws.id]?.find(matches);
+        if (!saved || saved.cwd !== from || saved.branch !== original.branch ||
+            (saved.state === "live" && saved.paneId !== pane.id) ||
+            journal.tail.some((event) => event.wsId === ws.id && event.e === "bound" && matches(event.record))) {
+          return { kind: "historyUnavailable" };
+        }
+      }
+      deck.applyWorkspaceEdit({ ...ws, panes: ws.panes.map((p) => p === pane ? { ...p, start } : p) });
+      if (conversation) deck.setPaneSession(ws.id, pane.id, null);
+      deck.requestPanesWake(ws.id, [pane.id]);
+      return null;
+    }, stands);
+    return judged.stale ?? done;
+  }
+
   function carry(id: CommandId, cmd: Cmd): Outcome | Promise<Outcome> {
     switch (cmd.kind) {
       case "addWorkspace": {
@@ -536,6 +581,8 @@ export function createDeckCommands(
         });
       case "clearSuspended":
         return through((deck) => deck.requestPanesWake(cmd.workspace, [cmd.pane]));
+      case "beginFresh":
+        return beginFresh(id, cmd);
       case "setWake":
         return setWake(id, cmd);
       default:

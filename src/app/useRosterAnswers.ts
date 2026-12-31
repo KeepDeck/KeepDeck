@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { log } from "../ipc/log";
-import type { Admission } from "../ipc/generated/roles/Admission";
 import type { Judged } from "../ipc/generated/roles/Judged";
 import type { Seat } from "../ipc/generated/roles/Seat";
 import { rosterDoors } from "../ipc/roles";
@@ -73,25 +72,4 @@ export function useBoardRunner(held: readonly Seat[]): Seat | null | undefined {
   const key = JSON.stringify(held);
   const runners = useJudged(new Map([[key, held]]), (team: readonly Seat[]) => rosterDoors.boardRunners(team)).get(key);
   return runners && (runners[0] ?? null);
-}
-
-/** A move asked of the catalog: onto a team holding `held`, carrying
- * `seat`. */
-export interface CarryAsk {
-  held: readonly Seat[];
-  seat: Seat;
-}
-
-/** The catalog's answer to each carry in `asks`, by their key — none for
- * one not answered yet against the catalog the page holds. */
-export function useCarried(asks: ReadonlyMap<string, CarryAsk>): ReadonlyMap<string, Admission> {
-  const keyOf = (ask: CarryAsk) => JSON.stringify([ask.held, ask.seat]);
-  const questions = new Map([...asks.values()].map((ask) => [keyOf(ask), ask]));
-  const carried = useJudged(questions, (ask: CarryAsk) => rosterDoors.carry(ask.held, ask.seat));
-  const byKey = new Map<string, Admission>();
-  for (const [key, ask] of asks) {
-    const answer = carried.get(keyOf(ask));
-    if (answer) byKey.set(key, answer);
-  }
-  return byKey;
 }

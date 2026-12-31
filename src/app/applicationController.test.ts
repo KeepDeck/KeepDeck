@@ -489,7 +489,7 @@ describe("application controller", () => {
     controller.dispose();
   });
 
-  it("starts a pane afresh, and shows it to the person once the machine took it onto the root's team", async () => {
+  it("starts a pane afresh, and shows it to the person once the machine accepts the request", async () => {
     let answer: (outcome: IntentOutcome) => void = () => {};
     const { deck, orchestrator, focus, writer, controller } = startingFresh(
       new Promise((resolve) => {
@@ -497,11 +497,9 @@ describe("application controller", () => {
       }),
     );
 
-    controller.startFresh("ws-1", "pane-2", "reviewer");
+    controller.startFresh("ws-1", "pane-2");
     await flush();
-    expect(orchestrator.startFresh).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-2", "reviewer");
-    // The machine answers once the pane is on the root's team: no show
-    // before it.
+    expect(orchestrator.startFresh).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-2");
     expect(writer.show).not.toHaveBeenCalled();
 
     answer({ kind: "accepted", op: 2, minted: { workspace: null, team: null, panes: [] } });

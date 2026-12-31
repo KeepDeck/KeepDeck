@@ -42,9 +42,6 @@ import { minimizeRefusal } from "../presentation/stage/minimize";
 import { onShownLoan, visiblePanes } from "../presentation/stage/onStage";
 import { boundaryStyle, cornerPlaces, dividerStyle, OFF_GRID, placesOf } from "../presentation/stage/stageCss";
 import { CORNER_WORDS, DIVIDER_WORDS } from "../presentation/arrangementWords";
-import { startFreshAsks, startFreshRolesOf } from "../presentation/startFreshView";
-import { useCarried } from "../app/useRosterAnswers";
-import { useRoleCatalog } from "../app/useRoleCatalog";
 import { useRuntimePart } from "../app/runtimeContext";
 import { useHeldBoard } from "../app/tasks/useHeldBoard";
 import { useWindowFocused } from "../app/useWindowFocused";
@@ -57,9 +54,6 @@ import type { IntentOutcome } from "../domain/lifecycle";
 import type { Snapshot } from "../ipc/generated/arrangement/Snapshot";
 import type { RestartTarget } from "../ipc/generated/lifecycle/RestartTarget";
 import type { RunId } from "../ipc/generated/lifecycle/RunId";
-
-/** No catalog yet: no labels to give. */
-const NO_ROLES: readonly { id: string; label: string }[] = [];
 
 /** A pane of a workspace's `panes` by the name its header gives it; one
  * that is none of them by its id. Titles number by the pane's ORIGINAL
@@ -192,9 +186,7 @@ interface DeckStageProps {
    *  the deck shows them an error tile (with retry) instead of "Waking
    *  up…": paneId → the attempt the retry names. */
   failedPanes: Record<string, FailedPlan>;
-  /** Detach a blocked pane from its gone worktree and start it fresh —
-   * under `role` when its own could not come along. */
-  onStartFresh(wsId: string, paneId: string, role?: string): void;
+  onStartFresh(wsId: string, paneId: string): void;
   onStopAgent(workspace: Workspace, paneId: string): void;
   /** Wake a suspended or parked pane from its idle card. */
   onResumeAgent(wsId: string, paneId: string): void;
@@ -307,11 +299,6 @@ export function DeckStage({
   onRetryPlanBuild,
 }: DeckStageProps) {
   const shown = visibleWorkspaces(workspaces);
-  // Whether each blocked pane's role comes along to its workspace folder's
-  // team is the role catalog's answer, asked before the card offers the
-  // move.
-  const carried = useCarried(startFreshAsks(shown, idleBlocked));
-  const roles = useRoleCatalog()?.roles ?? NO_ROLES;
   // Whether the person is in the window, for every title's keyboard mark.
   const windowFocused = useWindowFocused();
   // A divider's drag, and a corner's, and a tile's move by its header, on
@@ -539,10 +526,7 @@ export function DeckStage({
               onClose={() => onCloseAgent(ws.id, pane.id, displayTitle)}
               onRename={(name) => onRenamePane(ws.id, pane.id, name)}
               onTitle={(t) => onPaneTitle(ws.id, pane.id, t)}
-              startFreshRoles={
-                idleBlocked[pane.id] ? startFreshRolesOf(carried.get(pane.id), roles) : null
-              }
-              onStartFresh={(role) => onStartFresh(ws.id, pane.id, role)}
+              onStartFresh={() => onStartFresh(ws.id, pane.id)}
               onRestartRunning={restart?.canResume ? () => {
                 void onRestartAgent(ws.id, pane.id, "resume", restart);
               } : undefined}

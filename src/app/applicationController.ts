@@ -111,10 +111,8 @@ export interface ApplicationController {
    * (`paneHotkeyTarget`) minimized through the stage's one door, which says
    * its own refusal in the hint channel. Nothing with no agent to act on. */
   minimizeAgent(): void;
-  /** Start a pane whose team's folder is gone afresh on the workspace's
-   * root team, and show it to the person once the machine took it there.
-   * A refusal shows nothing: the pane's card already says why. */
-  startFresh(wsId: string, paneId: string, role?: string): void;
+  /** Show the pane once the machine accepts a fresh start on its team. */
+  startFresh(wsId: string, paneId: string): void;
   /** Go to what `notification` told of — its line in the bell pressed, or its
    * system banner clicked. Nothing at all behind an open dialog, where it
    * would go unseen; an artifact opens in the browser, dialog or not.
@@ -412,10 +410,8 @@ export function createApplicationController({
       if (target) void stage.minimize(target.wsId, target.paneId);
     },
 
-    // The machine answers once the pane is on the root's team: the show
-    // finds it there.
-    startFresh(wsId, paneId, role) {
-      void orchestrator.startFresh(wsId, paneId, role).then((outcome) => {
+    startFresh(wsId, paneId) {
+      void orchestrator.startFresh(wsId, paneId).then((outcome) => {
         if (outcome.kind === "accepted") showPane(wsId, paneId);
       });
     },

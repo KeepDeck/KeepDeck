@@ -1021,6 +1021,41 @@ describe("a start's change of a pane's marker", () => {
     return { ...deck, pane, target, stale, setWake };
   }
 
+  it("releases the old binding only after its bound is on disk and never clears a later conversation on replay", async () => {
+    const deck = await wakeRig({ reason: "parked" }, true);
+    const start = { kind: "fixed", cwd: "/old", branch: "before" } as const;
+    const before = deck.store.getSnapshot();
+    deck.actions.hydrate({
+      ...before,
+      workspaces: before.workspaces.map((ws) => ({ ...ws, panes: ws.panes.map((pane) => ({ ...pane, start })) })),
+    });
+    const pane = deck.pane();
+    if (!pane) throw new Error("missing pane");
+    const cmd: Cmd = {
+      kind: "beginFresh",
+      change: {
+        target: deck.target(), team: pane.team.teamId, assignmentUuid: pane.team.assignmentUuid ?? null,
+        from: start.cwd, cwd: "/wt/kd-app-1", branch: "kd/app/1", expected: { kind: "parked" }, conversation: SESSION,
+      },
+    };
+    const refusal = { kind: "rejected", why: { kind: "historyUnavailable" } };
+    expect(await deck.carry(cmd)).toEqual(refusal);
+    deck.actions.setPaneSession("ws-a", pane.id, { id: SESSION.session, boundAt: "2026-12-01T00:00:00Z" });
+    expect(await deck.carry(cmd)).toEqual(refusal);
+    expect(deck.pane()).toEqual(pane);
+    deck.actions.journalFlushed(deck.store.getSnapshot().journal.tail.length);
+    expect(await deck.carry(cmd)).toMatchObject({ kind: "applied" });
+    expect(deck.pane()?.start).toEqual({ kind: "fixed", cwd: "/wt/kd-app-1", branch: "kd/app/1" });
+    expect(deck.pane()?.session).toBeUndefined();
+    expect(deck.store.getSnapshot().journal.records["ws-a"]).toContainEqual(expect.objectContaining({
+      agent: SESSION.agent, sessionId: SESSION.session, state: "closed", cwd: start.cwd, branch: start.branch,
+    }));
+    expect(await deck.carry(cmd)).toEqual({ kind: "unchanged", revision: deck.store.revision() });
+    deck.actions.setPaneSession("ws-a", pane.id, { id: "another", boundAt: "2026-12-02T00:00:00Z" });
+    expect(await deck.carry(cmd)).toEqual(deck.stale());
+    expect(deck.pane()?.session?.id).toBe("another");
+  });
+
   it("writes each change as the machine read the pane, and answers the revision it landed at", async () => {
     const parked = await wakeRig({ reason: "parked" });
     expect(await parked.setWake("beginManual", { kind: "parked" })).toEqual({ kind: "applied", revision: parked.store.revision() });

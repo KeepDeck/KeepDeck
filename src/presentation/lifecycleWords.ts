@@ -92,6 +92,8 @@ export function ownerRefusalText(refusal: OwnerRefusal): string {
       return TEAM_FULL_MESSAGE;
     case "role":
       return roleRefusalWords(refusal.why, refusal.role, refusal.open, refusal.problem);
+    case "historyUnavailable":
+      return "KeepDeck couldn’t verify the saved conversation in history. Try again after it’s saved.";
     case "sessionHeld":
       return sessionHeldText();
     case "noBranch":

@@ -7,16 +7,9 @@
  * active-workspace panes) and persists only when its directory is gone; the
  * other reasons wait for the user.
  */
-import { useState } from "react";
 import type { PaneIdle } from "../../../domain/deck";
 import { formatAge } from "../../../presentation/format";
-import { NO_ROLE, ROLE_WORDS } from "../../../presentation/roleChoiceView";
-import { START_FRESH_WORDS, startFreshPick, startFreshPickOf, type StartFreshRoles } from "../../../presentation/startFreshView";
-import { STARTING_LABEL } from "../../../presentation/terminal/paneTerminalView";
-import { Dropdown } from "../../../ui/Dropdown";
-
-/** The pane's own role comes along: nothing to ask. */
-const CARRIES: StartFreshRoles = { kind: "carries" };
+import { START_FRESH_LABEL, STARTING_LABEL } from "../../../presentation/terminal/paneTerminalView";
 
 export function StoppedBody({
   idle,
@@ -26,7 +19,6 @@ export function StoppedBody({
   resumeSessionId,
   now,
   onResume,
-  startFreshRoles,
   onStartFresh,
 }: {
   idle: PaneIdle;
@@ -40,21 +32,8 @@ export function StoppedBody({
   resumeSessionId?: string | null;
   now: number;
   onResume?: () => void;
-  /** What Start fresh asks before the move: a role to pick, when the pane's
-   * own cannot come along to the workspace folder's team; null when it can. */
-  startFreshRoles?: StartFreshRoles | null;
-  /** Start fresh — under `role` when the card asked for one. */
-  onStartFresh?: (role?: string) => void;
+  onStartFresh?: () => void;
 }) {
-  const [picked, setRoleId] = useState(NO_ROLE);
-  const fresh: StartFreshRoles = startFreshRoles ?? CARRIES;
-  // The roster under the card can change while it stands: a pick the
-  // team is no longer open to is no pick.
-  const roleId = startFreshPickOf(fresh, picked);
-  // A lost pick is discarded, not hidden: the role coming back later is
-  // not somebody choosing it again.
-  if (roleId !== picked) setRoleId(roleId);
-  const pick = startFreshPick(fresh, roleId);
   return (
     <div className="pane__card" role="status">
       {blockedDir ? (
@@ -63,36 +42,15 @@ export function StoppedBody({
           <span className="pane__exit-sub pane__card-path" title={blockedDir}>
             {blockedDir}
           </span>
-          {/* Two ways out, and the order matters: looking again costs nothing
-              and keeps the session, while starting fresh throws the binding
-              away with the folder. */}
           {onResume && (
             <button type="button" className="pane__card-action" onClick={onResume}>
               Look again
             </button>
           )}
-          {/* A refused move says why here, beside the button that asked. */}
           {wakeError && <span className="pane__exit-sub pane__wake-error">{wakeError}</span>}
-          {onStartFresh && fresh.kind === "pick" && (
-            <>
-              <span className="pane__exit-sub">{START_FRESH_WORDS.pickRole}</span>
-              <Dropdown
-                className="pane__card-role"
-                options={fresh.roles.optionsFor(roleId)}
-                value={roleId}
-                onChange={setRoleId}
-                ariaLabel={ROLE_WORDS.label}
-              />
-            </>
-          )}
           {onStartFresh && (
-            <button
-              type="button"
-              className="pane__card-action"
-              disabled={!pick.ready}
-              onClick={() => onStartFresh(pick.role)}
-            >
-              {START_FRESH_WORDS.action}
+            <button type="button" className="pane__card-action" onClick={() => onStartFresh()}>
+              {START_FRESH_LABEL}
             </button>
           )}
         </>

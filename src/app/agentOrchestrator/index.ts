@@ -98,10 +98,8 @@ export interface AgentOrchestrator {
   /** Fork a journal session into a new pane on the team it names, in that
    * team's directory. */
   forkSession(wsId: string, record: SessionHandle, opts: ContinueOptions): Promise<IntentOutcome>;
-  /** Move a pane whose team's folder is gone onto the workspace root's team
-   * and start a fresh conversation there; `role` is the person's pick when
-   * its own cannot come along. */
-  startFresh(wsId: string, paneId: string, role?: string): Promise<IntentOutcome>;
+  /** Start a new conversation in the current folder of the pane's team. */
+  startFresh(wsId: string, paneId: string): Promise<IntentOutcome>;
   /** Ask the machine for a stopped pane back: a suspended one resumed, any
    * other marked asked for. Refused up front when the pane cannot rise
    * now. */

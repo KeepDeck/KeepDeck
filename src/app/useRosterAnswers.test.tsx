@@ -2,7 +2,6 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Admission } from "../ipc/generated/roles/Admission";
 import type { Judged } from "../ipc/generated/roles/Judged";
 import type { OpenRole } from "../ipc/generated/roles/OpenRole";
 import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
@@ -11,14 +10,14 @@ import type { RoleChoice } from "../presentation/roleChoiceView";
 
 /** The role doors, as the feeds ask them: each ask held until the test
  * answers it. */
-const doors = vi.hoisted(() => ({ open: vi.fn(), carry: vi.fn(), boardRunners: vi.fn() }));
+const doors = vi.hoisted(() => ({ open: vi.fn(), boardRunners: vi.fn() }));
 vi.mock("../ipc/roles", () => ({ rosterDoors: doors }));
 /** The catalog the page holds. */
 const page = vi.hoisted(() => ({ catalog: null as RoleCatalog | null }));
 vi.mock("./useRoleCatalog", () => ({ useRoleCatalog: () => page.catalog }));
 
 import { shipped } from "../ipc/generated/roles/catalogExamples";
-import { useBoardRunner, useCarried, useRoleChoice, type CarryAsk } from "./useRosterAnswers";
+import { useBoardRunner, useRoleChoice } from "./useRosterAnswers";
 
 const named = (fingerprint: string): RoleCatalog => ({ ...shipped, fingerprint });
 
@@ -39,14 +38,9 @@ const seats = (...addresses: string[]): Seat[] => addresses.map(seat);
 describe("the feeds of the role catalog's answers about a team", () => {
   let root: Root;
   let choice: RoleChoice | null = null;
-  let carried: ReadonlyMap<string, Admission> = new Map();
 
   function Choice({ held }: { held: readonly Seat[] }) {
     choice = useRoleChoice(held);
-    return null;
-  }
-  function Carried({ asks }: { asks: ReadonlyMap<string, CarryAsk> }) {
-    carried = useCarried(asks);
     return null;
   }
   const offered = () => choice?.optionsFor("x").map((option) => option.value);
@@ -57,7 +51,6 @@ describe("the feeds of the role catalog's answers about a team", () => {
     if (!host) throw new Error("no host");
     root = createRoot(host);
     doors.open.mockReset();
-    doors.carry.mockReset();
     page.catalog = named("c-1");
   });
   afterEach(() => act(() => root.unmount()));
@@ -121,24 +114,5 @@ describe("the feeds of the role catalog's answers about a team", () => {
     expect(runner).toEqual(seat("peer-1"));
     await act(async () => root.render(createElement(Runner, { held: seats("impl-1") })));
     expect(runner).toBeNull();
-  });
-
-  it("gives each carry the catalog's answer by its key, and none under another catalog", async () => {
-    const mine = pending<Admission>();
-    const other = pending<Admission>();
-    doors.carry.mockReturnValueOnce(mine.promise).mockReturnValueOnce(other.promise);
-    const asks = new Map<string, CarryAsk>([
-      ["pane-1", { held: seats("lead"), seat: seat("lead") }],
-      ["pane-2", { held: [], seat: seat("impl-1") }],
-    ]);
-    act(() => root.render(createElement(Carried, { asks })));
-    expect(carried.size).toBe(0);
-    expect(doors.carry).toHaveBeenCalledWith(seats("lead"), seat("lead"));
-    await act(async () => {
-      mine.give({ catalog: "c-1", verdict: { kind: "admitted", seat: seat("lead") } });
-      other.give({ catalog: "c-9", verdict: { kind: "admitted", seat: seat("impl-1") } });
-    });
-    expect([...carried.keys()]).toEqual(["pane-1"]);
-    expect(carried.get("pane-1")).toEqual({ kind: "admitted", seat: seat("lead") });
   });
 });

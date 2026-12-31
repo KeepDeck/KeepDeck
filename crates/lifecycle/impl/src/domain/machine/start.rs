@@ -8,6 +8,9 @@
 //! Until the page's first set of facts — its handshake brings it — all of
 //! this is off.
 
+mod fresh;
+pub(super) use fresh::{advance_fresh, begin_fresh};
+
 use super::snapshot::{PanePhase, Reading, TeamPhase, WorkspacePhase};
 use super::create::ForkStage;
 use super::{launch, Fx, Kind, LaunchOwner, LeaseAsk, Op, Permit, Sent, State};
@@ -511,6 +514,11 @@ fn judge(read: &Reading, pane: PaneId, row: Option<&StartRow>) -> Decision {
     }
     if state.usage.panes.contains(&pane) {
         return wait(Cause::Placement);
+    }
+    // A replacement may already show up on the page before its save.
+    // Keep Missing until that one write settles, including a same-cwd wake.
+    if state.ops.values().any(|op| matches!(&op.kind, Kind::Fresh(change) if change.target.pane == pane)) {
+        return wait(Cause::InFlight);
     }
     // Nothing is let in while the sessions are gone: a launch not handed
     // over yet gives its permit back, its open left out as it was.

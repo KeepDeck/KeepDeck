@@ -286,10 +286,33 @@ fn a_reopened_member_and_a_new_seat_launch_only_in_their_own_folders() {
     sim.pane_facts(1, |pane| pane.cwd = Some(Dir::new(old)));
     assert!(matches!(&sim.steps(1)[0].cmd, Cmd::ProbeDir { dir, .. } if *dir == Dir::new(old)));
     sim.apply(|cmd| is_probe(cmd) && for_pane(cmd, 1));
-    sim.pane_facts(2, |pane| pane.cwd = Some(Dir::new("/offline")));
+    sim.pane_facts(2, |pane| {
+        pane.cwd = Some(Dir::new("/offline"));
+        pane.conversation = Some(conversation());
+        pane.bound = true;
+    });
     sim.reply(|cmd| is_probe(cmd) && for_pane(cmd, 2), probed(ProbeResult::Missing));
     assert_eq!(sim.stage(2), Some(&Stage::Held { cause: Hold::MissingDir { dir: Dir::new("/offline") } }));
     assert!(sim.steps(2).is_empty());
+
+    // The page can publish the replacement before it has saved the deck.
+    let run = sim.row(2).unwrap().run;
+    let ask = sim.intent(Intent::StartFresh { workspace: ws(), pane: PaneId(2), run: Some(run) });
+    assert!(matches!(&sim.steps(2)[0].cmd, Cmd::ProbeDir { dir, .. } if *dir == Dir::new(FOLDER)));
+    sim.apply(|cmd| is_probe(cmd) && for_pane(cmd, 2));
+    sim.apply(|cmd| matches!(cmd, Cmd::BeginFresh { .. }));
+    sim.pane_facts(2, |pane| {
+        pane.input += 1;
+        pane.cwd = Some(Dir::new(FOLDER));
+        pane.conversation = None;
+        pane.bound = false;
+    });
+    assert_eq!(sim.answer(ask), None);
+    assert_eq!(sim.state.world.panes[&PaneId(2)].start, Some(Dir::new("/offline")));
+    assert!(!sim.steps(2).iter().any(|due| is_plan(&due.cmd)));
+    sim.save();
+    assert!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })));
+    assert!(matches!(&sim.steps(2)[0].cmd, Cmd::PreparePlan { mode: PlanMode::Fresh { .. }, .. }));
 
     sim.intent(seat("1"));
     sim.apply(|cmd| matches!(cmd, Cmd::AddPane { .. }));
@@ -298,7 +321,7 @@ fn a_reopened_member_and_a_new_seat_launch_only_in_their_own_folders() {
         facts.panes.insert(PaneId(4), start_pane("1", FOLDER));
     });
 
-    for (n, expected, other) in [(1, old, FOLDER), (4, FOLDER, old)] {
+    for (n, expected, other) in [(1, old, FOLDER), (2, FOLDER, "/offline"), (4, FOLDER, old)] {
         let prepare = sim.steps(n).remove(0);
         assert!(matches!(&prepare.cmd, Cmd::PreparePlan { cwd, .. } if *cwd == Dir::new(expected)), "{prepare:?}");
         sim.apply(|cmd| is_plan(cmd) && for_pane(cmd, n));

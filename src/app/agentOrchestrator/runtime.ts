@@ -34,7 +34,7 @@ import { createRunViewStore } from "./view";
 import { createStartupSilenceWatch } from "./startupSilence";
 import type { AgentOrchestrator, AgentOrchestratorDeps, StagedSkillsAsk } from ".";
 import { errorMessage } from "@keepdeck/plugin-api";
-import { intentOutcomeText } from "../../presentation/lifecycleWords";
+import { intentOutcomeText, restartOutcomeText } from "../../presentation/lifecycleWords";
 
 /**
  * The page's side of a pane's run. Whether a pane starts, and when, is the
@@ -266,6 +266,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     deck,
     send: machine.send,
     restartTarget: (pane) => startView(pane)?.actions.restart ?? null,
+    startRun: (pane) => startView(pane)?.run ?? null,
     startPane: startFacts.pane,
     probe,
     published: machine.published,
@@ -277,7 +278,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
       if (paneIds.filter((paneId) => runView.clearNotes(paneId)).length > 0) publish();
     },
     startRefused(paneId, outcome) {
-      const why = intentOutcomeText(outcome);
+      const why = restartOutcomeText(outcome, "fresh");
       if (why === null) return;
       log.warn("web:orchestrator", `${paneId}: start fresh refused — ${why}`);
       runView.markWakeFailed(paneId, why);

@@ -2,6 +2,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { sendIntent } from "../../ipc/lifecycle";
 import { callsOf, commandsHeard, useHost } from "../../testing/host/host";
 import { bindOnDisk, quitAfter, retireOnDisk, startDeck, type Deck, type DeckStart } from "../../testing/host/deck";
 import type { StubAgentControl } from "../../testing/host/stubPlugin";
@@ -265,8 +266,6 @@ describe("how an agent comes up, on the host", () => {
     // Put away, as the deck and the machine both say: the archive is over.
     await host().until("put away", () => d.workspace().archived?.phase === "archived" && d.workspacePhase() === "archived", 15_000);
     const teams = d.workspace().teams?.map((row) => row.id);
-    // The machine refuses the move — with no team at the root to land on, as
-    // with one; the page writes nothing of its own around the refusal.
     expect(await d.runtime.orchestrator.startFresh(ws.id, paneId)).toMatchObject({ kind: "refused", refusal: { kind: "archived" } });
     await d.decidedAnew();
     expect(d.cause(paneId)).toBe("archived");
@@ -277,7 +276,7 @@ describe("how an agent comes up, on the host", () => {
     expect(d.launches(paneId)).toHaveLength(1);
   });
 
-  it("starts fresh carrying the agent's own role — at the next number where its number is held — refused where it cannot stand, saying why, and under the role the person picks then", async () => {
+  it("relocates explicitly with a free address, refusing a taken role until another is picked", async () => {
     const folder = join(host().work, "service");
     const { ws, root, lead, impl, leadId, implId } = await quitAfter(
       host(),
@@ -300,6 +299,8 @@ describe("how an agent comes up, on the host", () => {
     await tryMissingFolder(d, impl, folder);
     expect(d.pane(lead).team.assignmentUuid).toBe(leadId);
     expect(d.pane(impl).team.assignmentUuid).toBe(implId);
+    const relocate = (pane: string, role: string | null = null) =>
+      sendIntent({ kind: "relocate", workspace: ws.id, pane, root, role });
     const expectMove = (pane: string, requestedRole: string | null, landedRole: string, mark: number) => {
       const assignmentUuid = expectAssignment(d, pane, root, landedRole);
       expect([leadId, implId]).not.toContain(assignmentUuid);
@@ -309,22 +310,22 @@ describe("how an agent comes up, on the host", () => {
     // Its own role carried: impl-1 is held on the root's team, so it lands
     // as impl-2 there.
     const implMark = host().tape.length;
-    expect((await d.runtime.orchestrator.startFresh(ws.id, impl)).kind).toBe("accepted");
+    expect(await relocate(impl)).toMatchObject({ kind: "answered", answer: { kind: "accepted" } });
     await host().until("on the root's team", () => d.pane(impl).team.teamId === root, 15_000);
     expectMove(impl, null, "impl-2", implMark);
-    // A lead cannot join a team that has one: it stays where it is, and its
-    // card says why.
+    // A lead cannot join a team that has one.
     const own = { ...d.pane(lead).team };
     const session = d.pane(lead).session?.id;
-    expect((await d.runtime.orchestrator.startFresh(ws.id, lead)).kind).toBe("refused");
-    expect(view(d).wakeFailed[lead]).toContain('"lead" is taken on that team');
+    expect(await relocate(lead)).toMatchObject({
+      kind: "answered",
+      answer: { kind: "refused", refusal: { kind: "rejected", why: { kind: "role", why: "taken", role: "lead" } } },
+    });
     expect(d.pane(lead).team).toEqual(own);
     expect(d.pane(lead).session?.id).toBe(session);
-    // Its folder is still gone, and its card still says so beside the why.
     expect(view(d).blocked[lead]).toBe(folder);
     // Then under the role the person picks.
     const leadMark = host().tape.length;
-    expect((await d.runtime.orchestrator.startFresh(ws.id, lead, "reviewer-1")).kind).toBe("accepted");
+    expect(await relocate(lead, "reviewer-1")).toMatchObject({ kind: "answered", answer: { kind: "accepted" } });
     await host().until("on the root's team, as picked", () => d.pane(lead).team.teamId === root, 15_000);
     expectMove(lead, "reviewer-1", "reviewer-1", leadMark);
     expect(d.pane(lead).team.assignmentUuid).not.toBe(d.pane(impl).team.assignmentUuid);
