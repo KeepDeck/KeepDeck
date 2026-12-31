@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import type { GitGraphRow, GitOperations, GitReference, GitSnapshot, VisibleView } from "@keepdeck/plugin-api";
 import { createGraphModel } from "./graphModel";
+import { commitHeight } from "./graphWalk";
 import { historyQuery } from "./historyQuery";
 import { createSession } from "./session";
 import { tagRef } from "./tagComparison";
@@ -319,6 +320,54 @@ const release = { name: "refs/tags/release/new", oid: "d".repeat(40), commit: hi
 const base = { ...release, name: "refs/tags/first", oid: "e".repeat(40), commit: "f".repeat(40) };
 const alias = { ...release, name: "refs/tags/alias" };
 const range = { to: tagRef(release), from: tagRef(base) };
+
+it("keeps the confirmed lower bound while retrying tag pages from the top", async () => {
+  const { graph, git, session } = await fixture(false, undefined, [release, base]);
+  const commits = Array.from({ length: 257 }, (_, index) => ({
+    ...hit, oid: (index + 1).toString(16).padStart(40, "0"), subject: "commit " + index,
+  }));
+  let thirdAvailable = false;
+  git.search.mockImplementation(async (scope, version, _query, next) => {
+    const start = Number(next ?? 0);
+    if (start === 256 && !thirdAvailable) return { ok: false, error: "unavailable" };
+    const end = Math.min(start + 128, commits.length);
+    return ok({ scope, version, rows: commits.slice(start, end), next: end < commits.length ? String(end) : null,
+      ...(start === 0 && { tagRange: range }) });
+  });
+  try {
+    graph.openTags(range.to);
+    await vi.waitFor(() => expect(graph.getSnapshot()?.rows.length).toBe(128));
+    graph.more();
+    await vi.waitFor(() => expect(graph.getSnapshot()?.rows.length).toBe(256));
+    expect(graph.getSnapshot()?.more).toBe(true);
+    graph.remember(true, 250 * commitHeight);
+    graph.more();
+    await vi.waitFor(() => expect(graph.getSnapshot()?.failure).toBe("unavailable"));
+
+    graph.remember(true, 0);
+    const revision = graph.getSnapshot()?.revision;
+    thirdAvailable = true;
+    graph.retry();
+    await vi.waitFor(() => expect(graph.getSnapshot()?.loading).toBe(false));
+    expect(graph.getSnapshot()).toMatchObject({ rows: { length: 256, end: 128 }, more: true, revision });
+    expect(graph.place(true)).toBe(0);
+    expect(git.search.mock.calls.map(call => call[3])).toEqual([undefined, "128", "256", undefined]);
+
+    graph.remember(true, 118 * commitHeight);
+    await vi.waitFor(() => expect(graph.getSnapshot()?.rows.end).toBe(256));
+    expect(graph.getSnapshot()?.more).toBe(true);
+    graph.more();
+    await vi.waitFor(() => expect(graph.getSnapshot()?.rows.length).toBe(257));
+    const result = graph.getSnapshot();
+    expect(result?.more).toBe(false);
+    expect(commits.map((_, index) => result?.rows.at(index)?.oid)).toEqual(commits.map(row => row.oid));
+    expect(graph.place(true)).toBe(118 * commitHeight);
+    expect(git.search.mock.calls.map(call => call[3])).toEqual([undefined, "128", "256", undefined, "128", "256"]);
+  } finally {
+    graph.dispose();
+    session.dispose();
+  }
+});
 
 it("keeps the confirmed range on continuation and returns from a selected commit to the same summary", async () => {
   const { graph, git, session } = await fixture(false, undefined, [release, base]);
