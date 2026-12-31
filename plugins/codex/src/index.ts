@@ -35,6 +35,7 @@ import {
   codexRoleContext,
   renderCodexMail,
 } from "./status";
+import { codexModel } from "./reportedModel";
 import { locateRollout } from "./store";
 import { codexTail } from "./tail";
 import {
@@ -203,6 +204,7 @@ export function registerCodex(ctx: CodexPorts): void {
         normalize: normalizeCodexRateLimits,
       },
     },
+    model: codexModel,
     status: {
       program: { app: "codex", normalize: normalizeCodexProgram },
       normalize: normalizeCodexStatus,

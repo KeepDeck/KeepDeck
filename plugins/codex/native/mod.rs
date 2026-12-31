@@ -545,7 +545,7 @@ fn connect(request: Request<'_>) -> Result<Connected, String> {
         address,
         profile,
         activation,
-        status,
+        publish,
         table,
     } = request;
     let settings: Settings =
@@ -558,7 +558,7 @@ fn connect(request: Request<'_>) -> Result<Connected, String> {
         client: Secret::new(Uuid::new_v4().to_string()),
         hook: Secret::new(Uuid::new_v4().to_string()),
         library: spec.held_secret().ok_or("missing MCP identity")?,
-        control: Control::reporting(pid, status),
+        control: Control::reporting(pid, publish),
     });
     let config = config::configure(spec, &settings, &grant, profile)?;
     let mut connection = Connection {
@@ -654,6 +654,7 @@ fn connect(request: Request<'_>) -> Result<Connected, String> {
         ..held
     });
     connection.grant.control.bind(id, installed, None);
+    connection.grant.control.runs_on(None, id, &result["model"], &result["reasoningEffort"]);
     // A resumed thread can already be working when the RPC returns.
     // The control connection consumes any earlier notifications in rpc.
     if result["thread"]["status"]["type"] == "active" {
@@ -988,13 +989,23 @@ mod tests {
         }
     }
 
-    /// Connect a pane in `folder` to the server at `path`, as the host does for
-    /// `operation` with `choice`; the conversation its terminal resumes too.
     fn connected(
         path: &Path,
         folder: &Path,
         operation: Value,
         choice: Option<&ModelChoice>,
+    ) -> Result<(Connected, String), String> {
+        connected_telling(path, folder, operation, choice, Box::new(|_, _, _| {}))
+    }
+
+    /// Connect a pane in `folder` to the server at `path`, as the host does for
+    /// `operation` with `choice`; the conversation its terminal resumes too.
+    fn connected_telling(
+        path: &Path,
+        folder: &Path,
+        operation: Value,
+        choice: Option<&ModelChoice>,
+        publish: crate::service_client::Publish,
     ) -> Result<(Connected, String), String> {
         let pane = PaneId(1);
         let profile = tempfile::tempdir_in("/tmp").unwrap();
@@ -1011,7 +1022,7 @@ mod tests {
             address: &format!("unix://{}", path.display()),
             profile: profile.path(),
             activation: Arc::new(Activation::new(pane, |_| None)),
-            status: Box::new(|_, _| {}),
+            publish,
             table: Weak::new(),
         })?;
         let [.., resume, id] = &spec.args[..] else { panic!("{:?}", spec.args) };
@@ -1150,6 +1161,51 @@ mod tests {
         for (n, (id, kept)) in started.into_iter().enumerate() {
             let resumed = rpc(&mut socket, 20 + n as u64, "thread/resume", json!({"threadId":id})).unwrap();
             assert_eq!(named_pair(&resumed), Ok(Some(kept)));
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_real_codex_tells_what_the_conversation_runs_on_at_its_opening_and_at_each_change() {
+        let Some(server) = RealServer::start("model = \"gpt-6.3-sol\"\nmodel_reasoning_effort = \"low\"\n") else {
+            return;
+        };
+        drop(real_client(&server.socket));
+        let folder = tempfile::tempdir_in("/tmp").unwrap();
+        let chosen = pair("gpt-6.3-sol", Some("low"));
+        // The effort of the configuration is not saved, so a resume names none.
+        for (before, effort) in [(None, json!("low")), (Some(Some(&chosen)), json!("low")), (Some(None), Value::Null)] {
+            let mut operation = json!({"kind":"start"});
+            if let Some(choice) = before {
+                let (_, id) = connected(&server.socket, folder.path(), operation, choice).unwrap();
+                operation = json!({"kind":"resume","id":id});
+            }
+            let (send, received) = std::sync::mpsc::channel();
+            let publish = move |event: &'static str, _, report: Value| {
+                if event == crate::bridge::AGENT_REPORT_EVENT {
+                    let _ = send.send(json!([report["threadId"], report["model"], report["effort"]]));
+                }
+            };
+            let (_connection, id) =
+                connected_telling(&server.socket, folder.path(), operation, None, Box::new(publish)).unwrap();
+            let next = || received.recv_timeout(Duration::from_secs(10)).unwrap();
+            assert_eq!(next(), json!([id, "gpt-6.3-sol", effort]), "{before:?}");
+            // The terminal is another client of the server.
+            let mut terminal = real_client(&server.socket);
+            rpc(&mut terminal, 2, "thread/resume", json!({"threadId":id,"excludeTurns":true})).unwrap();
+            let plan = json!({"mode":"plan","settings":{"model":"gpt-6.3-astra","reasoning_effort":"medium","developer_instructions":null}});
+            for (n, (change, model, effort)) in [
+                (json!({"model":"gpt-6.3-astra","effort":"high"}), "gpt-6.3-astra", "high"),
+                (json!({"effort":"low"}), "gpt-6.3-astra", "low"),
+                (json!({"collaborationMode":plan}), "gpt-6.3-astra", "medium"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let mut params = change;
+                params["threadId"] = json!(id);
+                rpc(&mut terminal, 10 + n as u64, "thread/settings/update", params).unwrap();
+                assert_eq!(next(), json!([id, model, effort]), "{before:?}");
+            }
         }
     }
 

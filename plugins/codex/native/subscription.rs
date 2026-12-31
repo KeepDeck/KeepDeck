@@ -2,6 +2,8 @@
 //! No TUI traffic crosses this socket. The MCP request may arrive before
 //! the server's item/started event, so the two are joined by call ID.
 use super::{Grant, Socket};
+use crate::bridge::{AGENT_REPORT_EVENT, AGENT_STATUS_EVENT};
+use crate::service_client::Publish;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex};
@@ -86,12 +88,12 @@ struct Thread {
     releasing: Option<String>,
 }
 
-// The server broadcasts changes to every control socket. Only the socket
+// The server broadcasts changes of status to every control socket. Only the socket
 // that owns this conversation may publish them. Keep delivery ordered with
 // /new without holding the hook admission lock during IPC.
 #[derive(Default)]
 struct Feed {
-    sink: Option<(u32, crate::service_client::Status)>,
+    sink: Option<(u32, Publish)>,
     thread: Option<String>,
     active: Option<bool>,
     approval: bool,
@@ -103,6 +105,7 @@ impl Feed {
     fn send(&self, thread: &str) {
         if let Some((pid, send)) = &self.sink {
             send(
+                AGENT_STATUS_EVENT,
                 *pid,
                 json!({
                     "agent":"codex", "kind":"service.status", "session":thread,
@@ -183,10 +186,10 @@ pub(super) struct Control {
 }
 
 impl Control {
-    pub(super) fn reporting(pid: u32, status: crate::service_client::Status) -> Self {
+    pub(super) fn reporting(pid: u32, publish: Publish) -> Self {
         Self {
             feed: Mutex::new(Feed {
-                sink: Some((pid, status)),
+                sink: Some((pid, publish)),
                 ..Feed::default()
             }),
             ..Self::default()
@@ -241,8 +244,30 @@ impl Control {
         thread.installed && thread.id == id
     }
 
+    /// What the server says a conversation runs on, an unset effort as null.
+    /// Counts only for the bound one, from the connection that holds it: the
+    /// server tells a change to the subscribers of the thread alone.
+    pub(super) fn runs_on(&self, link: Option<uuid::Uuid>, id: &str, model: &Value, effort: &Value) {
+        // Held to the end: no other conversation is bound meanwhile.
+        let feed = self.feed.lock().unwrap();
+        let current = self.thread.lock().unwrap();
+        let held = !id.is_empty() && current.id == id && current.link == link;
+        drop(current);
+        if let (true, Some((pid, send))) = (held, &feed.sink) {
+            let report = json!({"agent":"codex", "threadId":id, "model":model, "effort":effort});
+            send(AGENT_REPORT_EVENT, *pid, report);
+        }
+    }
+
     pub(super) fn observe(&self, link: Option<uuid::Uuid>, event: Value) {
         let method = event["method"].as_str().unwrap_or_default();
+        if method == "thread/settings/updated" && event.get("id").is_none() {
+            let params = &event["params"];
+            let settings = &params["threadSettings"];
+            let thread = params["threadId"].as_str().unwrap_or_default();
+            self.runs_on(link, thread, &settings["model"], &settings["effort"]);
+            return;
+        }
         if link.is_none()
             && event.get("id").is_none()
             && matches!(
@@ -407,8 +432,8 @@ mod tests {
         let (send, received) = std::sync::mpsc::channel();
         let control = Control::reporting(
             42,
-            Box::new(move |pid, report| {
-                assert_eq!(pid, 42);
+            Box::new(move |event, pid, report| {
+                assert_eq!((event, pid), (AGENT_STATUS_EVENT, 42));
                 send.send(report).unwrap();
             }),
         );
@@ -467,7 +492,7 @@ mod tests {
     #[test]
     fn idle_between_goal_turns_is_distinct_from_a_completed_goal() {
         let (send, received) = std::sync::mpsc::channel();
-        let control = Control::reporting(42, Box::new(move |_, report| send.send(report).unwrap()));
+        let control = Control::reporting(42, Box::new(move |_, _, report| send.send(report).unwrap()));
         control.bind("main", false, None);
         let goal = |thread: &str, status: &str| {
             json!({"method":"thread/goal/updated",
@@ -488,6 +513,41 @@ mod tests {
         control.observe(None, goal("main", "complete"));
         assert_eq!(received.try_recv().unwrap()["goalActive"], false);
         assert!(received.try_recv().is_err());
+    }
+
+    #[test]
+    fn the_model_is_the_bound_threads_from_the_connection_that_holds_it() {
+        let (send, received) = std::sync::mpsc::channel();
+        let control = Control::reporting(
+            42,
+            Box::new(move |event, _, report| {
+                if event == AGENT_REPORT_EVENT {
+                    send.send(report).unwrap();
+                }
+            }),
+        );
+        let updated = |thread: &str, model: &str, effort: Value| {
+            json!({"method":"thread/settings/updated","params":{"threadId":thread,
+                "threadSettings":{"model":model,"effort":effort,"cwd":"/private"}}})
+        };
+        let said = |thread: &str, model: &str, effort: Value| {
+            json!({"agent":"codex","threadId":thread,"model":model,"effort":effort})
+        };
+        let link = uuid::Uuid::new_v4();
+        control.bind("main", false, None);
+        control.runs_on(None, "main", &json!("alpha"), &json!("high"));
+        assert_eq!(received.try_recv().unwrap(), said("main", "alpha", json!("high")));
+        control.observe(None, updated("other", "beta", json!("low")));
+        control.observe(Some(link), updated("main", "beta", json!("low")));
+        assert!(received.try_recv().is_err());
+        control.observe(None, updated("main", "beta", Value::Null));
+        assert_eq!(received.try_recv().unwrap(), said("main", "beta", Value::Null));
+        control.bind("next", true, Some(link));
+        control.observe(None, updated("main", "alpha", json!("high")));
+        control.observe(None, updated("next", "alpha", json!("high")));
+        assert!(received.try_recv().is_err());
+        control.observe(Some(link), updated("next", "alpha", json!("low")));
+        assert_eq!(received.try_recv().unwrap(), said("next", "alpha", json!("low")));
     }
 
     #[tokio::test]
