@@ -97,7 +97,7 @@ export const branchLabels = {
 
 const resolutionRefusals = {
   operationDirty: "Local edits could be overwritten. Inspect the working tree before proceeding.",
-  externalFilter: "Git has an external file filter configured, such as Git LFS. KeepDeck can’t safely update files with this configuration. Use Git in a terminal.",
+  externalFilter: "An external Git filter is blocking this operation. KeepDeck won’t run filters such as Git LFS to check or update files. If you trust this repository, use Git in a terminal, then refresh Git.",
   operationUnsupported: "This operation needs manual attention. Check Git settings and finish in a terminal.",
   operationUnresolved: "Resolve all conflicts before continuing.",
   resolutionUnsupported: "This conflict can’t be edited here.",

@@ -12,6 +12,8 @@ If the repository changes during a read, KeepDeck retries automatically. The las
 
 [Find a commit](#find-and-compare-commits) · [Branch history](#read-branch-history) · [Compare tags](#compare-tags) · [Stage and commit](#stage-and-commit) · [Restore discarded changes](#discard-and-restore-files) · [Fetch, pull and push](#fetch-pull-and-push) · [Keyboard shortcuts](#keyboard-reference-for-macos)
 
+Git may need an external filter such as Git LFS to check a file against the index when you open or refresh a working directory or choose **Lock**. KeepDeck won’t run the filter or show an unverified list of changes. If you trust the repository, run `git status` in a terminal with the filter installed. Handle any changes that require the filter there, then click **Refresh Git** in KeepDeck.
+
 ## Choose a directory or change branches
 
 Open **Git navigation**. A single click selects a row. Double-click to open a directory or review a checkout.

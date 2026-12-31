@@ -98,10 +98,8 @@ pub(super) struct Prepared {
 }
 
 fn read(checkout: &Checkout) -> Result<Snapshot, GitFailure> {
-    snapshot::read_for_index(checkout).map_err(|error| match error {
-        snapshot::SnapshotError::Changed => Stale,
-        snapshot::SnapshotError::Unavailable => Unavailable,
-    })
+    snapshot::read_for_index(checkout)
+        .map_err(|error| super::snapshot::failure(error, GitFailure::Stale))
 }
 
 fn id() -> String {

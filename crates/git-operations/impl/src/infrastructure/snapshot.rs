@@ -10,6 +10,16 @@ use keepdeck_git::snapshot::{self, SnapshotError};
 use keepdeck_git::status::{Stage, StatusEntry, StatusKind, Tracked};
 use std::sync::Arc;
 
+// A changed observation invalidates a request based on an earlier snapshot.
+// During discovery the caller can instead retry with a fresh checkout.
+pub(super) fn failure(error: SnapshotError, changed: GitFailure) -> GitFailure {
+    match error {
+        SnapshotError::Changed => changed,
+        SnapshotError::Unavailable => GitFailure::Unavailable,
+        SnapshotError::ExternalFilter => GitFailure::ExternalFilter,
+    }
+}
+
 pub(super) fn read(
     pin: &super::Pin,
     journal: Option<&super::journal::Journal>,
@@ -23,10 +33,7 @@ pub(super) fn read(
             shared.preload(checkout, first);
         }
     })
-    .map_err(|error| match error {
-        SnapshotError::Changed => GitFailure::Changed,
-        SnapshotError::Unavailable => GitFailure::Unavailable,
-    })?;
+    .map_err(|error| failure(error, GitFailure::Changed))?;
     if observation.refs.is_some() {
         super::graph::prepare(pin, &observation)?;
     }
