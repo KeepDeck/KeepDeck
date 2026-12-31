@@ -6,6 +6,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { intentOutcomeText } from "../presentation/lifecycleWords";
 import { useAgentDialog } from "./useAgentDialog";
 import { useAppAlerts } from "./useAppAlerts";
 import { useAgentRunView } from "./useAgentRunView";
@@ -53,9 +54,7 @@ import {
   visibleWorkspaces,
   type SpawnConfig,
   type Workspace,
-  type WorkspacePatch,
   type WorkspacePlace,
-  type WorkspaceUpdateResult,
 } from "../domain/deck";
 import type { SessionRecord } from "../domain/journal";
 import type { AppInfo } from "../ipc/app";
@@ -71,7 +70,7 @@ import { pluginCrashes, subscribePluginCrashes } from "./pluginHealth";
 import { addTeamDoorOpen, bellDoorOpen, dockDoorOpen, memberDoor } from "./doors";
 import { BAR_WORDS, type BarLevel } from "../presentation/barView";
 import { agentMark, type MarkOf } from "../presentation/agentMark";
-import { layoutMark, type WorkspaceCrumbView } from "../presentation/workspaceCrumbView";
+import { layoutMark, WORKSPACE_WORDS, type WorkspaceCrumbView } from "../presentation/workspaceCrumbView";
 import { stripView } from "../presentation/stripView";
 import type { NeedsYouRow } from "../presentation/needsYouView";
 import { useNeedsYouRows } from "./useNeedsYouRows";
@@ -439,9 +438,11 @@ export function useAppController(runtime: AppRuntime) {
   const shownWs = strip.active;
   const workspaceCrumb: WorkspaceCrumbView | null = shownWs && {
     view: shownWs,
-    onRename: (name: string) => {
+    onRename: async (name, from) => {
       const ws = findWorkspace(deck.workspaces, shownWs.id);
-      if (ws) orchestrator.updateWorkspace({ id: ws.id, instance: ws.instance }, { name });
+      if (!ws) return;
+      const why = intentOutcomeText(await orchestrator.updateWorkspace({ ...ws, name: from }, { name }));
+      if (why !== null) pushAlert(WORKSPACE_WORDS.renameFailed, why);
     },
     onMove: (place: WorkspacePlace) => deck.moveWorkspace(shownWs.id, place),
     onArchive: () => archiveFlow.request(shownWs.id),
@@ -564,11 +565,8 @@ export function useAppController(runtime: AppRuntime) {
         modal.closeWorkspaces();
         runtime.application.activateTeam(wsId, teamId);
       },
-      onUpdate: (wsId: string, patch: WorkspacePatch): WorkspaceUpdateResult => {
-        const ws = findWorkspace(deck.workspaces, wsId);
-        if (!ws) return { ok: false, refusal: { kind: "unknown-workspace" } };
-        return orchestrator.updateWorkspace({ id: ws.id, instance: ws.instance }, patch);
-      },
+      lockedRoots: runView.lockedRoots,
+      onUpdate: orchestrator.updateWorkspace,
     },
     deck,
     dismissAlert,

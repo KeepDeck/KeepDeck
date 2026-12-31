@@ -19,6 +19,7 @@
  * while it does not. The handshake brings the first set. A replacement
  * page sends its first set directly, continuing the same machine's sequence.
  */
+import type { WorkspaceSettings } from "../../ipc/generated/lifecycle/WorkspaceSettings";
 import { membersOf, paneBranch, paneExecutionCwd, paneResumeSessionId, remoteEndpointOf, type DeckState, type Pane, type PaneIdle, type Workspace } from "../../domain/deck";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { Outcome } from "../../ipc/generated/lifecycle/Outcome";
@@ -39,6 +40,11 @@ function canonical(value: unknown): string {
       ? Object.fromEntries(Object.entries(inner).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
       : inner,
   );
+}
+
+/** Compare exactly the fields that a workspace edit can replace. */
+export function workspaceSettingsOf({ name, mark, cwd, worktreeBaseDir }: Workspace): WorkspaceSettings {
+  return { name, mark: mark ?? null, cwd, worktreeBaseDir };
 }
 
 /** Whether two facts read the same to the machine. */

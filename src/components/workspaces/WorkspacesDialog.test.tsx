@@ -6,8 +6,6 @@ import type {
   RepoCheckout,
   UnheldRemovalRequest,
   Workspace,
-  WorkspacePatch,
-  WorkspaceUpdateResult,
 } from "../../domain/deck";
 import type { Claim, IntentOutcome } from "../../domain/lifecycle";
 import { createWorkspaceInstance, type WorkspaceRef } from "../../domain/workspaceInstance";
@@ -36,7 +34,9 @@ describe("WorkspacesDialog", () => {
     onArchive: vi.fn(),
     onCloseWorkspace: vi.fn(),
     onClose: vi.fn(),
-    onUpdate: vi.fn<(wsId: string, patch: WorkspacePatch) => WorkspaceUpdateResult>(() => ({ ok: true, workspaces: [] })),
+    onUpdate: vi.fn<WorkspacesDialogProps["onUpdate"]>(async () => ({
+      kind: "accepted", op: 1, minted: { workspace: null, team: null, panes: [] },
+    })),
     pickFolder: vi.fn<(title: string) => Promise<string | null>>(() => Promise.resolve("/picked")),
     listWorktrees: vi.fn<(repo: string) => Promise<RepoCheckout[]>>(() => Promise.resolve([])),
     claimsOn: vi.fn(async (): Promise<Claim[]> => []),
@@ -49,9 +49,9 @@ describe("WorkspacesDialog", () => {
     onOpenTeam: vi.fn(),
   };
   const render = (over: Partial<WorkspacesDialogProps> = {}) =>
-    act(() =>
+    act(async () =>
       root.render(
-        createElement(WorkspacesDialog, { workspaces: DECK, activeId: "ws-1", focus: null, canClose: true, ...acts, ...over }),
+        createElement(WorkspacesDialog, { lockedRoots: [], workspaces: DECK, activeId: "ws-1", focus: null, canClose: true, ...acts, ...over }),
       ),
     );
   const rows = () => Array.from(document.querySelectorAll<HTMLButtonElement>(".workspaces__row"));
@@ -68,8 +68,8 @@ describe("WorkspacesDialog", () => {
   });
   afterEach(() => act(() => root.unmount()));
 
-  it("lists every workspace, archived ones under their own heading, and opens a row's page", () => {
-    render();
+  it("lists every workspace, archived ones under their own heading, and opens a row's page", async () => {
+    await render();
     const groups = Array.from(document.querySelectorAll(".workspaces__group")).map((g) =>
       Array.from(g.children).map((part) => part.textContent),
     );
@@ -87,8 +87,8 @@ describe("WorkspacesDialog", () => {
     expect(acts.onFocus).toHaveBeenCalledWith("ws-2");
   });
 
-  it("narrows the list as the search is typed", () => {
-    render();
+  it("narrows the list as the search is typed", async () => {
+    await render();
     const search = present(document.querySelector<HTMLInputElement>(".workspaces__search"), "the search field");
     act(() => {
       present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value"), "value").set?.call(search, "blo");
@@ -97,8 +97,8 @@ describe("WorkspacesDialog", () => {
     expect(rows().map((row) => row.querySelector(".workspaces__row-name")?.textContent)).toEqual(["Blog"]);
   });
 
-  it("offers Restore on an archive's page where Archive stands on a page in use, and says nobody is woken", () => {
-    render({ focus: "ws-2" });
+  it("offers Restore on an archive's page where Archive stands on a page in use, and says nobody is woken", async () => {
+    await render({ focus: "ws-2" });
     const banner = present(document.querySelector(".workspaces__banner"), "the archive's banner");
     expect(banner.textContent).toContain("nobody is woken");
     // The banner says; the foot acts — beside Close, as Archive does.
@@ -109,8 +109,8 @@ describe("WorkspacesDialog", () => {
     expect(acts.onRestore).toHaveBeenCalledWith("ws-2");
   });
 
-  it("hands Archive and Close back to the flows that own them", () => {
-    render();
+  it("hands Archive and Close back to the flows that own them", async () => {
+    await render();
     // The acts sit beneath the scrolling content, not inside it.
     expect(document.querySelector(".workspaces__pane .workspaces__foot")).toBeNull();
     const foot = present(document.querySelector(".workspaces__page > .workspaces__foot"), "the page's foot");
@@ -121,68 +121,68 @@ describe("WorkspacesDialog", () => {
     expect(acts.onCloseWorkspace).toHaveBeenCalledWith("ws-1");
   });
 
-  it("renames the workspace when its name field is left", () => {
-    render();
+  it("renames the workspace when its name field is left", async () => {
+    await render();
     const field = present(document.querySelector<HTMLInputElement>("input[aria-label='Name']"), "the name field");
     act(() => {
       present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value"), "value").set?.call(field, "Web app");
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    act(() => {
+    await act(async () => {
       field.focus();
       field.blur();
     });
-    expect(acts.onUpdate).toHaveBeenCalledWith("ws-1", { name: "Web app" });
+    expect(acts.onUpdate).toHaveBeenCalledWith(DECK[0], { name: "Web app" });
   });
 
   it("moves an empty workspace's folder through the picker, and sets or clears its worktree folder", async () => {
-    render();
+    await render();
     await act(async () => button("Choose…").click());
     expect(acts.pickFolder).toHaveBeenCalledWith("Choose the workspace's working directory");
-    expect(acts.onUpdate).toHaveBeenCalledWith("ws-1", { cwd: "/picked" });
+    expect(acts.onUpdate).toHaveBeenCalledWith(DECK[0], { cwd: "/picked" });
 
-    render({ workspaces: [ws("ws-1", "Web", { worktreeBaseDir: "/wt" }), DECK[1]] });
-    act(() => button("Clear").click());
-    expect(acts.onUpdate).toHaveBeenCalledWith("ws-1", { worktreeBaseDir: null });
+    await render({ workspaces: [{ ...DECK[0], worktreeBaseDir: "/wt" }, DECK[1]] });
+    await act(async () => button("Clear").click());
+    expect(acts.onUpdate).toHaveBeenCalledWith({ ...DECK[0], worktreeBaseDir: "/wt" }, { worktreeBaseDir: "" });
   });
 
-  it("keeps the folder of a workspace that has teams, and says why", () => {
-    render({ workspaces: [ws("ws-1", "Web", { teams: [{ id: "t1", name: "api", location: { kind: "attached", cwd: "/wt/api" } }] }), DECK[1]] });
+  it("keeps the folder of a workspace that has teams, and says why", async () => {
+    await render({ lockedRoots: ["ws-1"], workspaces: [ws("ws-1", "Web", { teams: [{ id: "t1", name: "api", location: { kind: "attached", cwd: "/wt/api" } }] }), DECK[1]] });
     expect(document.querySelector("[aria-label=\"Choose the workspace's working directory\"]")).toBeNull();
     expect(document.body.textContent).toContain("Can be changed only while the workspace has no teams and no agents.");
   });
 
-  it("says why an edit was refused", () => {
-    acts.onUpdate.mockReturnValueOnce({ ok: false, refusal: { kind: "unknown-workspace" } });
-    render({ workspaces: [ws("ws-1", "Web", { worktreeBaseDir: "/wt" }), DECK[1]] });
-    act(() => button("Clear").click());
-    expect(document.querySelector("[role='alert']")?.textContent).toBe("This workspace is no longer open.");
+  it("says why an edit was refused", async () => {
+    acts.onUpdate.mockResolvedValueOnce({ kind: "refused", refusal: { kind: "notFound" } });
+    await render({ workspaces: [{ ...DECK[0], worktreeBaseDir: "/wt" }, DECK[1]] });
+    await act(async () => button("Clear").click());
+    expect(document.querySelector("[role='alert']")?.textContent).toBe("It is no longer there.");
   });
 
-  it("shows an archive's fields as they are, and offers no edit", () => {
-    render({ focus: "ws-2" });
+  it("shows an archive's fields as they are, and offers no edit", async () => {
+    await render({ focus: "ws-2" });
     expect(present(document.querySelector<HTMLInputElement>("input[aria-label='Name']"), "the name field").readOnly).toBe(true);
     expect(Array.from(document.querySelectorAll("button")).some((b) => b.textContent === "Choose…")).toBe(false);
     expect(document.body.textContent).toContain("restore it to change it");
   });
 
-  it("sets the mark's letters when that field is left, showing the name's letters until then", () => {
-    render();
+  it("sets the mark's letters when that field is left, showing the name's letters until then", async () => {
+    await render();
     const field = present(document.querySelector<HTMLInputElement>("input[aria-label='Mark letters']"), "the letters field");
     expect(field.placeholder).toBe("We");
     act(() => {
       present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value"), "value").set?.call(field, "W");
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    act(() => {
+    await act(async () => {
       field.focus();
       field.blur();
     });
-    expect(acts.onUpdate).toHaveBeenCalledWith("ws-1", { mark: "W" });
+    expect(acts.onUpdate).toHaveBeenCalledWith(DECK[0], { mark: "W" });
   });
 
-  it("closes on its ✕", () => {
-    render();
+  it("closes on its ✕", async () => {
+    await render();
     act(() => present(document.querySelector<HTMLButtonElement>("[aria-label='Close workspaces']"), "the close button").click());
     expect(acts.onClose).toHaveBeenCalledOnce();
   });

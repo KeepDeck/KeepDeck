@@ -154,6 +154,21 @@ describe("assignment identity", () => {
 });
 
 describe("the deck's owner of lifecycle commands", () => {
+  it("replays workspace edits only over their source or their exact result", async () => {
+    const { carry, store, ws } = rig();
+    await carry(workspace);
+    const expected = { name: "app", cwd: "/repo", worktreeBaseDir: null, mark: null };
+    const target = { ...expected, name: "new", mark: "N" };
+    const replay: Cmd = { kind: "applyWorkspaceEdit", workspace: "ws-a", instance: null, expected, target };
+    expect(await carry(replay)).toEqual({ kind: "applied", revision: store.revision() });
+    const revision = store.revision();
+    expect(await carry(replay)).toEqual({ kind: "unchanged", revision });
+    expect(await carry({ ...replay, instance: "old" })).toMatchObject({ kind: "rejected" });
+    expect(await carry({ ...replay, target: { ...target, mark: null } })).toMatchObject({ kind: "rejected" });
+    expect(store.revision()).toBe(revision);
+    expect(ws()).toMatchObject(target);
+  });
+
   it("adds a workspace from its draft, answers the revision it landed at, and answers a repeat unchanged", async () => {
     const { store, carry, ws } = rig();
     expect(await carry(workspace)).toEqual({ kind: "applied", revision: store.revision() });

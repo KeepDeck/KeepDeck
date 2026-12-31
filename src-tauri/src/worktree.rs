@@ -1046,9 +1046,11 @@ mod tests {
                 std::os::unix::fs::symlink(&child.root, &late_alias).unwrap();
                 let cwd = Dir::new(late_alias.to_str().unwrap());
                 let resolved = Some(managed::resolved(&cwd).unwrap());
-                let intent = keepdeck_lifecycle::domain::model::Intent::Describe {
-                    workspace: nested_target.workspace.clone(), name: "late".into(), cwd,
-                    worktree_base: None, repo: None,
+                use keepdeck_lifecycle::domain::model::{Intent, WorkspacePatch};
+                let intent = Intent::EditWorkspace {
+                    workspace: nested_target.workspace.clone(), page: 0, instance: "late".into(),
+                    expected: Default::default(), repo: None,
+                    patch: Box::new(WorkspacePatch { cwd: Some(cwd.as_str().into()), ..Default::default() }),
                 };
                 let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| Event::Assigning {
                     ask, intent, candidates: Vec::new(), numbers: Vec::new(), resolved,

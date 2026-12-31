@@ -3,13 +3,12 @@ import type {
   RepoCheckout,
   UnheldRemovalRequest,
   Workspace,
-  WorkspacePatch,
-  WorkspaceUpdateResult,
 } from "../../domain/deck";
+import { intentOutcomeText } from "../../presentation/lifecycleWords";
+import type { WorkspacePatch } from "../../ipc/generated/lifecycle/WorkspacePatch";
 import type { Claim, IntentOutcome } from "../../domain/lifecycle";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import {
-  updateRefusalWords,
   WORKSPACES_WORDS,
   workspacesWindowView,
   type WorkspaceListGroup,
@@ -23,6 +22,7 @@ import { WorktreesSection } from "./WorktreesSection";
 
 export interface WorkspacesDialogProps {
   workspaces: Workspace[];
+  lockedRoots: readonly string[];
   activeId: string;
   /** The workspace whose page is open, when one was picked or named. */
   focus: string | null;
@@ -31,7 +31,7 @@ export interface WorkspacesDialogProps {
   onArchive(wsId: string): void;
   onCloseWorkspace(wsId: string): void;
   /** Edit the page's workspace; the domain's answer comes back. */
-  onUpdate(wsId: string, patch: WorkspacePatch): WorkspaceUpdateResult;
+  onUpdate(workspace: Workspace, patch: WorkspacePatch): Promise<IntentOutcome>;
   pickFolder(title: string): Promise<string | null>;
   listWorktrees(repo: string): Promise<RepoCheckout[]>;
   /** What the lifecycle says holds a folder. */
@@ -54,6 +54,7 @@ export interface WorkspacesDialogProps {
  */
 export function WorkspacesDialog({
   workspaces,
+  lockedRoots,
   activeId,
   focus,
   onFocus,
@@ -75,7 +76,8 @@ export function WorkspacesDialog({
   // the question, not the window.
   const surface = useRef<HTMLDivElement>(null);
   useEscape(onClose, canClose, surface);
-  const view = workspacesWindowView({ workspaces, activeId, query, focus, now: Date.now() });
+  const view = workspacesWindowView({ workspaces, lockedRoots, activeId, query, focus, now: Date.now() });
+  const page = view.page;
   return (
     <ModalOverlay>
       <div
@@ -104,32 +106,27 @@ export function WorkspacesDialog({
             {view.noMatch && <span className="settings__hint workspaces__none">{WORKSPACES_WORDS.noMatch}</span>}
           </nav>
           <section className="workspaces__page">
-            {view.page && (
+            {page && (
               <Page
                 // A page per workspace: what one was being typed into is not
                 // carried onto the next.
-                key={view.page.id}
-                page={view.page}
+                key={page.workspace.instance}
+                page={page}
                 onRestore={onRestore}
                 onArchive={onArchive}
                 onCloseWorkspace={onCloseWorkspace}
                 onUpdate={onUpdate}
                 pickFolder={pickFolder}
               >
-                {(() => {
-                  const ws = workspaces.find((candidate) => candidate.id === view.page?.id);
-                  return ws ? (
-                    <WorktreesSection
-                      workspace={ws}
-                      workspaces={workspaces}
-                      listWorktrees={listWorktrees}
-                      claimsOn={claimsOn}
-                      onRemove={(request) => onRemoveWorktree({ id: ws.id, instance: ws.instance }, request)}
-                      onNewTeam={ws.archived ? null : () => onNewTeam(ws.id)}
-                      onOpenTeam={onOpenTeam}
-                    />
-                  ) : null;
-                })()}
+                <WorktreesSection
+                  workspace={page.workspace}
+                  workspaces={workspaces}
+                  listWorktrees={listWorktrees}
+                  claimsOn={claimsOn}
+                  onRemove={(request) => onRemoveWorktree(page.workspace, request)}
+                  onNewTeam={page.workspace.archived ? null : () => onNewTeam(page.id)}
+                  onOpenTeam={onOpenTeam}
+                />
               </Page>
             )}
           </section>
@@ -181,15 +178,14 @@ function Page({
   onRestore(wsId: string): void;
   onArchive(wsId: string): void;
   onCloseWorkspace(wsId: string): void;
-  onUpdate(wsId: string, patch: WorkspacePatch): WorkspaceUpdateResult;
+  onUpdate(workspace: Workspace, patch: WorkspacePatch): Promise<IntentOutcome>;
   pickFolder(title: string): Promise<string | null>;
 }) {
   const { state, acts, fields } = page;
   /** What the last edit was refused for, until the next one. */
   const [refusal, setRefusal] = useState<string | null>(null);
   const update = (patch: WorkspacePatch) => {
-    const result = onUpdate(page.id, patch);
-    setRefusal(result.ok ? null : updateRefusalWords(result.refusal));
+    void onUpdate(page.workspace, patch).then((outcome) => setRefusal(intentOutcomeText(outcome)));
   };
   const choose = (title: string, apply: (path: string) => WorkspacePatch) => {
     void pickFolder(title).then((path) => {
@@ -232,7 +228,10 @@ function Page({
               readOnly={!fields.editable}
               aria-label={WORKSPACES_WORDS.name}
               onBlur={(event) => {
-                if (fields.editable && event.currentTarget.value !== fields.name) update({ name: event.currentTarget.value });
+                if (fields.editable && event.currentTarget.value !== fields.name) {
+                  update({ name: event.currentTarget.value });
+                  event.currentTarget.value = fields.name;
+                }
               }}
               onKeyDown={(event) => {
                 if (event.key === "Enter") event.currentTarget.blur();
@@ -250,7 +249,10 @@ function Page({
               readOnly={!fields.editable}
               aria-label={WORKSPACES_WORDS.mark}
               onBlur={(event) => {
-                if (fields.editable && event.currentTarget.value !== fields.mark) update({ mark: event.currentTarget.value });
+                if (fields.editable && event.currentTarget.value !== fields.mark) {
+                  update({ mark: event.currentTarget.value });
+                  event.currentTarget.value = fields.mark;
+                }
               }}
               onKeyDown={(event) => {
                 if (event.key === "Enter") event.currentTarget.blur();
@@ -299,7 +301,7 @@ function Page({
                     {WORKSPACES_WORDS.choose}
                   </button>
                   {fields.worktreeBaseDir !== null && (
-                    <button type="button" className="form__dir-btn" onClick={() => update({ worktreeBaseDir: null })}>
+                    <button type="button" className="form__dir-btn" onClick={() => update({ worktreeBaseDir: "" })}>
                       {WORKSPACES_WORDS.clear}
                     </button>
                   )}

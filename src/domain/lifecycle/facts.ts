@@ -33,6 +33,7 @@ export interface WorkspaceFacts {
   id: string;
   name: string;
   cwd: string;
+  mark: string | null;
   /** Where its new worktrees go; none: a new worktree needs a place typed by
    * hand. */
   worktreeBase: string | null;
@@ -69,6 +70,7 @@ export function deckFactsOf(workspaces: readonly Workspace[]): DeckFacts {
       id: ws.id,
       name: ws.name,
       cwd: ws.cwd,
+      mark: ws.mark ?? null,
       worktreeBase: ws.worktreeBaseDir,
       archived: ws.archived?.phase === "archived",
       archiving: ws.archived?.phase === "archiving",

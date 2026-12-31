@@ -93,6 +93,8 @@ pub struct Snapshot {
     pub sessions_down: bool,
     pub forgotten: Forgotten,
     pub workspaces: BTreeMap<WorkspaceId, WorkspacePhase>,
+    #[serde(default)]
+    pub locked_roots: BTreeSet<WorkspaceId>,
     pub teams: BTreeMap<TeamId, TeamPhase>,
     pub gates: BTreeMap<TeamId, TeamGates>,
     pub panes: BTreeMap<PaneId, PanePhase>,
@@ -369,6 +371,7 @@ pub fn snapshot(state: &State) -> Snapshot {
         open: state.open(),
         sessions_down: state.sessions_down,
         forgotten: state.forgotten.clone(),
+        locked_roots: super::edit::locked_roots(state),
         workspaces,
         teams,
         gates,

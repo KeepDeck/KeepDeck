@@ -6,8 +6,7 @@ import type {
 import { sameModelChoice } from "../agents";
 import { appendPane, removePane, type Pane } from "./panes";
 import { suspendedAt } from "./panes/stamp";
-import { teamsOf } from "./teams/collection";
-import { normalizePath, sameDirectory } from "./teams/claims";
+import { normalizePath } from "./teams/claims";
 import type { Team } from "./teams/model";
 
 /** What the create-workspace form submits: the spec a new workspace is
@@ -248,28 +247,17 @@ export function setWorkspacePluginSlot(
   });
 }
 
-/** The name a workspace is born with when the user leaves the field blank —
- * and the one an empty rename resets to: ONE derivation for both moments,
- * from the folder it works in — what the create form suggests too — never
- * from the id, which is a random token. A folder with no name of its own
- * (the root) gives "Workspace". */
+/** The folder name suggested by the create form. */
 export function autoWorkspaceName(cwd: string): string {
   return baseName(cwd) || "Workspace";
 }
 
-/** The name a workspace takes from what someone typed: the text trimmed,
- * or [`autoWorkspaceName`] of its folder when nothing is left. ONE rule for
- * the moment a workspace is born and every later edit, so a blank field
- * means the same thing in the create form, the Workspaces window and a
- * command. */
+/** The name supplied at creation or the suggestion for a blank name. */
 export function workspaceName(raw: string, cwd: string): string {
   return raw.trim() || autoWorkspaceName(cwd);
 }
 
-/** The worktree base folder a workspace takes from what someone typed:
- * trimmed — the deck compares paths trimmed (`normalizePath`), and a pasted
- * " /wt " means /wt — and a blank field is no base folder at all. ONE rule
- * for creation and every later edit. */
+/** A blank base folder at creation means no base. */
 export function worktreeBaseDirOf(raw: string | null): string | null {
   const path = raw?.trim() ?? "";
   return path === "" ? null : path;
@@ -278,117 +266,11 @@ export function worktreeBaseDirOf(raw: string | null): string | null {
 /** The longest letters a mark holds — what fits its tile. */
 export const WORKSPACE_MARK_MAX = 2;
 
-/**
- * A workspace's own letters from what someone typed — ONE rule for the page,
- * the command and the document: trimmed; 1-2 CHARACTERS, counted by code
- * point so any script fits ("KD", "Ра", "项目") and an emoji is one; blank is
- * no mark of its own (the letters go back to the name's). Longer is refused.
- */
+/** Read one or two Unicode code points from a stored mark. */
 export function parseWorkspaceMark(raw: string): { mark: string | undefined } | { refused: "mark-too-long" } {
   const mark = raw.trim();
   if (mark === "") return { mark: undefined };
   return Array.from(mark).length > WORKSPACE_MARK_MAX ? { refused: "mark-too-long" } : { mark };
-}
-
-/** Whether `path` names a folder from the root rather than from wherever
- * the app happens to run: `/…`, `C:\…`, or a `\\server\share` path. A
- * workspace's directory is where its agents start, its repository and its
- * worktrees' repo — a relative one names a different folder per process. */
-export function isAbsolutePath(path: string): boolean {
-  return /^(\/|[A-Za-z]:[\\/]|\\\\)/.test(path);
-}
-
-/** What an edit may change on a workspace. Absent = leave as is. The values
- * are what someone typed: [`workspaceName`] and [`worktreeBaseDirOf`] decide
- * what blank means, exactly as at birth. */
-export interface WorkspacePatch {
-  name?: string;
-  /** Its own letters; blank = back to the name's ([`parseWorkspaceMark`]). */
-  mark?: string;
-  cwd?: string;
-  /** `null` or blank = no base folder. */
-  worktreeBaseDir?: string | null;
-}
-
-/** Why an edit was refused — kinds, never words: each surface says them its
- * own way (a field hint, a command error). */
-export type WorkspaceUpdateRefusal =
-  | { kind: "unknown-workspace" }
-  /** Put away: nothing of it changes until it is restored. */
-  | { kind: "archived" }
-  | { kind: "cwd-not-empty"; teams: number; panes: number }
-  | { kind: "blank-cwd" }
-  | { kind: "relative-cwd" }
-  | { kind: "mark-too-long" };
-
-export type WorkspaceUpdateResult =
-  | { ok: true; workspaces: Workspace[] }
-  | { ok: false; refusal: WorkspaceUpdateRefusal };
-
-/**
- * Whether a workspace's working directory is fixed now — THE rule, asked by
- * the edit that would change it and by every surface that offers to.
- *
- * Only an EMPTY workspace may move: its teams, and their agents, run in the
- * root or were planted against its repository (their worktrees are torn
- * down with git run in `cwd`), so moving it under them would leave their
- * processes behind and point their cleanup at another repository. Null
- * when the directory may change; otherwise what holds it.
- */
-export function cwdLocked(ws: Workspace): { teams: number; panes: number } | null {
-  const teams = teamsOf(ws).length;
-  const panes = ws.panes.length;
-  return teams > 0 || panes > 0 ? { teams, panes } : null;
-}
-
-/**
- * Edit one workspace lifetime — the ONE transition for its own fields: its
- * name, its worktree base folder and, while nothing runs there, its working
- * directory.
- *
- * Addressed by the exact lifetime, so an edit begun against a workspace that
- * was closed meanwhile lands nowhere. An archived workspace is read-only.
- * Refuses rather than half-applies. A patch that changes nothing returns the
- * same array, so a surface that writes on every blur causes no transition.
- */
-export function updateWorkspace(
-  workspaces: Workspace[],
-  ref: WorkspaceRef,
-  patch: WorkspacePatch,
-): WorkspaceUpdateResult {
-  const ws = findWorkspaceByRef(workspaces, ref);
-  if (!ws) return { ok: false, refusal: { kind: "unknown-workspace" } };
-  if (ws.archived) return { ok: false, refusal: { kind: "archived" } };
-  const next: Workspace = { ...ws };
-  // Trimmed, the way the deck compares every path; the same folder is no move.
-  const cwd = patch.cwd?.trim();
-  if (cwd !== undefined && !sameDirectory(cwd, ws.cwd)) {
-    if (cwd === "") return { ok: false, refusal: { kind: "blank-cwd" } };
-    if (!isAbsolutePath(cwd)) return { ok: false, refusal: { kind: "relative-cwd" } };
-    const held = cwdLocked(ws);
-    if (held) return { ok: false, refusal: { kind: "cwd-not-empty", ...held } };
-    next.cwd = cwd;
-  }
-  // After the move: a blank name is the folder's, and it is the NEW folder.
-  if (patch.name !== undefined) next.name = workspaceName(patch.name, next.cwd);
-  if (patch.worktreeBaseDir !== undefined) {
-    next.worktreeBaseDir = worktreeBaseDirOf(patch.worktreeBaseDir);
-  }
-  if (patch.mark !== undefined) {
-    const parsed = parseWorkspaceMark(patch.mark);
-    if ("refused" in parsed) return { ok: false, refusal: { kind: parsed.refused } };
-    if (parsed.mark === undefined) delete next.mark;
-    else next.mark = parsed.mark;
-  }
-  const changed =
-    next.name !== ws.name ||
-    next.cwd !== ws.cwd ||
-    next.worktreeBaseDir !== ws.worktreeBaseDir ||
-    next.mark !== ws.mark;
-  return {
-    ok: true,
-    workspaces: changed ? workspaces.map((w) => (w === ws ? next : w)) : workspaces,
-  };
 }
 
 /**

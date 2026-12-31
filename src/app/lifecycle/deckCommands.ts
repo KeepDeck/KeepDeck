@@ -70,7 +70,7 @@ import { stageSteps } from "../stageActions";
 import { logFrameFault } from "../stageFrames";
 import { ownerRefused, type CommandOwner } from "../lifecycleSnapshot";
 import { landingOf } from "./landingOf";
-import { conversationOf, sameFact, staleStep, startIdleOf, type StartFactsOwner } from "./startFacts";
+import { conversationOf, sameFact, staleStep, startIdleOf, workspaceSettingsOf, type StartFactsOwner } from "./startFacts";
 
 /** A member being seated: its pane, its draft — whose role is the ask until
  * the catalog answers, then the address it gave — the role the catalog
@@ -444,6 +444,20 @@ export function createDeckCommands(
         if (!draft) return rejected({ kind: "unreadable", what: "workspace" });
         return through((deck) => deck.createWorkspace({ id: cmd.workspace, instance: createWorkspaceInstance(), ...draft, panes: [] }));
       }
+      case "applyWorkspaceEdit":
+        return written((deck) => {
+          const ws = workspace(cmd.workspace, deck);
+          if (!ws || ws.archived || (cmd.instance !== null && ws.instance !== cmd.instance)) return { kind: "gone", what: "workspace" };
+          const current = workspaceSettingsOf(ws);
+          if (sameFact(current, cmd.target)) return null;
+          if (!sameFact(current, cmd.expected)) return { kind: "failed" };
+          const { mark, ...fields } = cmd.target;
+          const next = { ...ws, ...fields };
+          if (mark === null) delete next.mark;
+          else next.mark = mark;
+          deck.applyWorkspaceEdit(next);
+          return null;
+        });
       case "addTeam":
         return addTeam(cmd);
       case "retryTeam":

@@ -125,6 +125,13 @@ fn is_false(value: &bool) -> bool {
 pub enum Cmd {
     // ------------------------------------------------------------ the deck
     AddWorkspace { workspace: WorkspaceId, draft: Draft },
+    ApplyWorkspaceEdit {
+        workspace: WorkspaceId,
+        /// Only a replay on a replacement page has no instance.
+        instance: Option<String>,
+        expected: Box<crate::domain::model::WorkspaceSettings>,
+        target: Box<crate::domain::model::WorkspaceSettings>,
+    },
     /// A new team with its first members — applied whole or not at all.
     AddTeam { workspace: WorkspaceId, team: TeamId, draft: Draft, place: TeamPlace, members: Vec<Member> },
     /// A failed creation is tried again: the card shows it creating.
@@ -328,6 +335,7 @@ impl Cmd {
     pub fn owner(&self) -> Owner {
         match self {
             Cmd::AddWorkspace { .. }
+            | Cmd::ApplyWorkspaceEdit { .. }
             | Cmd::AddTeam { .. }
             | Cmd::RetryTeam { .. }
             | Cmd::SettleTeam { .. }

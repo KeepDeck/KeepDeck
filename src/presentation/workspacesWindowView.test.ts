@@ -28,7 +28,7 @@ const DECK = [
   ws("ws-4", "Spike", "/tmp/spike", { at: HOURS(2), phase: "archived" }),
 ];
 const view = (over: Partial<WorkspacesWindowInput> = {}) =>
-  workspacesWindowView({ workspaces: DECK, activeId: "ws-1", query: "", focus: null, now: NOW, ...over });
+  workspacesWindowView({ lockedRoots: ["ws-1"], workspaces: DECK, activeId: "ws-1", query: "", focus: null, now: NOW, ...over });
 const ids = (rows: readonly { id: string }[]) => rows.map((row) => row.id);
 
 describe("workspacesWindowView — the list", () => {
@@ -61,7 +61,7 @@ describe("workspacesWindowView — the list", () => {
     expect(view({ focus: "ws-3" }).archived.rows.find((row) => row.id === "ws-3")?.selected).toBe(true);
     // Every workspace archived: nobody on screen, the first one opens.
     expect(view({ activeId: "" }).page?.id).toBe("ws-1");
-    expect(workspacesWindowView({ workspaces: [], activeId: "", query: "", focus: null, now: NOW }).page).toBeNull();
+    expect(workspacesWindowView({ lockedRoots: ["ws-1"], workspaces: [], activeId: "", query: "", focus: null, now: NOW }).page).toBeNull();
   });
 });
 
@@ -90,7 +90,7 @@ describe("workspacesWindowView — the page", () => {
 
   it("says what an archive still owes", () => {
     const owing = ws("ws-5", "Owing", "/o", { at: HOURS(1), phase: "archived", warnings: { reaps: ["p1"], disarm: true } });
-    const page = workspacesWindowView({ workspaces: [owing], activeId: "", query: "", focus: "ws-5", now: NOW }).page;
+    const page = workspacesWindowView({ lockedRoots: ["ws-1"], workspaces: [owing], activeId: "", query: "", focus: "ws-5", now: NOW }).page;
     expect(page?.state).toMatchObject({
       owed: "1 agent did not stop cleanly; KeepDeck's files could not be taken out of its folders — tried again on the next launch.",
     });
@@ -110,7 +110,7 @@ describe("workspacesWindowView — the page", () => {
 
   it("will not close one still being archived, and says why", () => {
     const busy = ws("ws-6", "Busy", "/b", { at: HOURS(0), phase: "archiving" });
-    const page = workspacesWindowView({ workspaces: [busy], activeId: "", query: "", focus: null, now: NOW }).page;
+    const page = workspacesWindowView({ lockedRoots: ["ws-1"], workspaces: [busy], activeId: "", query: "", focus: null, now: NOW }).page;
     expect(page?.state.kind).toBe("archiving");
     expect(page?.acts.close).toEqual({ disabled: true, refusal: "It can be closed once the archive has stopped its agents." });
     expect(page?.acts.restore).toBe(true);

@@ -27,6 +27,11 @@ export type Refusal =
   | { kind: "locationHeld" }
   | { kind: "targetLeaving" }
   | { kind: "archived" }
+  | { kind: "workspaceChanged" }
+  | { kind: "blankCwd" }
+  | { kind: "relativeCwd" }
+  | { kind: "cwdNotEmpty"; teams: number; panes: number }
+  | { kind: "markTooLong" }
   /** The pane is not down: there is nothing to bring back. */
   | { kind: "alreadyUp" }
   | { kind: "cannotStop" }

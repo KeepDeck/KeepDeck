@@ -745,6 +745,7 @@ export function createAppRuntime(
     transcripts: sessionIndex,
     bindings: { subscribe: onBound },
     machine: {
+      published: (): Promise<number | null> => lifecycleConnection.published(),
       send: sendIntent,
       snapshot: lifecycleSnapshot.current,
       subscribe: lifecycleSnapshot.subscribe,

@@ -44,6 +44,16 @@ export function refusalText(refusal: Refusal): string {
       return "It is on its way out.";
     case "archived":
       return "Its workspace is archived.";
+    case "workspaceChanged":
+      return "The workspace changed while you were editing it. Check its settings and try again.";
+    case "blankCwd":
+      return "A workspace needs a working directory.";
+    case "relativeCwd":
+      return "The working directory must be a full path.";
+    case "cwdNotEmpty":
+      return "The working directory can be changed only while the workspace has no teams and no agents.";
+    case "markTooLong":
+      return "A mark holds at most two characters.";
     case "alreadyUp":
       return "It is already running.";
     case "cannotStop":

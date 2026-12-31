@@ -1,6 +1,7 @@
 import type { AgentRestartMode } from "../../domain/agents";
 import type { CwdArmAsk, McpAccessAsk, SpawnPlan } from "../spawnSpecs";
-import type { AgentLifecycle, Pane, RunningTeams, SpawnConfig, TeamActs, UnheldRemovalRequest, Workspace, WorkspacePatch, WorkspaceUpdateResult } from "../../domain/deck";
+import type { WorkspacePatch } from "../../ipc/generated/lifecycle/WorkspacePatch";
+import type { AgentLifecycle, Pane, RunningTeams, SpawnConfig, TeamActs, UnheldRemovalRequest, Workspace } from "../../domain/deck";
 import type { AgentDraft, Consent, IntentOutcome, MemberAnswer, MemberAsker, ResumeOutcome, Site, SuspendResult } from "../../domain/lifecycle";
 import type { SessionHandle } from "../../domain/journal";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
@@ -65,10 +66,8 @@ export interface AgentOrchestrator {
   close(request: CloseRequest): Promise<IntentOutcome>;
   /** Put a workspace away: its agents stopped and kept, its folders kept. */
   archive(workspace: WorkspaceRef): Promise<IntentOutcome>;
-  /** Edit a workspace — its name, its letters, its folder while it holds
-   * nothing, its worktree base — and tell the machine, which names, roots
-   * and places what comes after by the edit. The deck's verdict, at once. */
-  updateWorkspace(workspace: WorkspaceRef, patch: WorkspacePatch): WorkspaceUpdateResult;
+  /** Ask for one atomic edit against the settings the person saw. */
+  updateWorkspace(workspace: Workspace, patch: WorkspacePatch): Promise<IntentOutcome>;
   /** Bring an archived workspace back; nobody in it is woken. */
   restore(workspace: WorkspaceRef): Promise<IntentOutcome>;
   /** Remove a checkout of the workspace's repository nobody holds — one
@@ -133,6 +132,7 @@ export interface FailedPlan {
 }
 
 export interface AgentRunView {
+  lockedRoots: readonly string[];
   /** Teams with at least one running agent across all workspaces. */
   runningTeams: RunningTeams;
   /** paneId → missing directory. */
@@ -283,6 +283,7 @@ export interface PaneLifecyclePort {
  * snapshot it publishes, the commands it still asks for, and the ends of
  * the processes it opened. */
 export interface LifecycleMachinePort {
+  published(): Promise<number | null>;
   send(intent: Intent): Promise<Reply>;
   /** The newest snapshot, or null before the first. */
   snapshot(): Snapshot | null;

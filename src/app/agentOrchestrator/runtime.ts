@@ -10,7 +10,6 @@ import type { Reply } from "../../ipc/generated/lifecycle/Reply";
 import type { StartView } from "../../ipc/generated/lifecycle/StartView";
 import type { Grid } from "../../ipc/generated/terminal/Grid";
 import { log } from "../../ipc/log";
-import { createDeckActions, type DeckActions } from "../deckActions";
 import {
   askedPlanOf,
   buildStartPlan,
@@ -48,7 +47,6 @@ import { intentOutcomeText } from "../../presentation/lifecycleWords";
  */
 export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): AgentOrchestrator {
   const { deck, spawnContext, agents, sessions, plugins, probe, machine, mcpAccess, armCwd, firstSize } = deps;
-  const actions: DeckActions = createDeckActions(deck);
   /** The machine's start view of a pane, the newest — none before it names
    * it. */
   const startView = (paneId: string): StartView | null => machine.snapshot()?.starts?.panes[paneId] ?? null;
@@ -264,27 +262,13 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     steps: startSteps,
   });
 
-  /** Settles once the machine has opened its barrier — it opens once a
-   * launch. */
-  const opened = new Promise<void>((resolve) => {
-    const unsubscribe = machine.subscribe(() => {
-      if (machine.snapshot()?.open !== true) return;
-      unsubscribe();
-      resolve();
-    });
-    if (machine.snapshot()?.open === true) {
-      unsubscribe();
-      resolve();
-    }
-  });
   const doors = createLifecycleDoors({
     deck,
-    actions,
     send: machine.send,
     restartTarget: (pane) => startView(pane)?.actions.restart ?? null,
     startPane: startFacts.pane,
     probe,
-    opened: () => opened,
+    published: machine.published,
     continuations,
     transcripts: deps.transcripts,
     teamActs,

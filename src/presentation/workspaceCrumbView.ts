@@ -24,7 +24,7 @@ export interface ActiveWorkspace {
 export interface WorkspaceCrumbView {
   view: ActiveWorkspace;
   /** Empty = back to the auto name, which the domain rename implements. */
-  onRename(name: string): void;
+  onRename(name: string, from: string): void;
   /** Move the workspace to `place` in the strip's column. */
   onMove(place: WorkspacePlace): void;
   /** Ask to put the workspace away — the confirm comes first. */
@@ -45,6 +45,7 @@ export interface WorkspaceCrumbView {
 export const WORKSPACE_WORDS = {
   menu: (name: string) => `Workspace ${name} actions`,
   rename: "Rename",
+  renameFailed: "Could not rename the workspace",
   moveUp: "Move up",
   moveDown: "Move down",
   archive: "Archive",

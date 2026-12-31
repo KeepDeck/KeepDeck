@@ -131,6 +131,9 @@ pub(super) fn protected(state: &State, except: Option<OpId>) -> BTreeSet<Dir> {
             continue;
         }
         dirs.extend(op.scope().folders);
+        if let Some(path) = super::edit::moving_to(op) {
+            dirs.insert(path);
+        }
         if let Some(creation) = create::create_of(op) {
             if let Site::Existing { cwd } = &creation.site {
                 dirs.insert(cwd.clone());

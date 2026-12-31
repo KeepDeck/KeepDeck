@@ -61,7 +61,7 @@ pub struct Permit {
     pub dir: Option<Dir>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub branches: Vec<String>,
-    /// Captured at writer admission. Describe can change the live mapping.
+    /// Captured at writer admission. An edit can change the live mapping.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space: Option<Dir>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -49,6 +49,13 @@ pub(super) fn activate(state: &mut State, ask: AskId, page: u64, fx: &mut Fx) {
     state.revision_floor = floor;
     state.assignments.page_changed(state.saved);
     for sent in state.ops.values_mut().flat_map(|op| &mut op.sent) {
+        // An edit has no dependent steps until durable. A replacement
+        // must compare its hydrated copy and may explicitly reject it.
+        if let crate::domain::command::Cmd::ApplyWorkspaceEdit { instance, .. } = &mut sent.cmd {
+            *instance = None;
+            sent.outcome = None;
+            sent.needs_receipt = false;
+        }
         if sent.cmd.owner() == Owner::Deck && sent.answered() && !sent.settled(state.saved) {
             // A removal and a conversation clear both hold their next step
             // until saved. The restored pane can now be parked: its stale

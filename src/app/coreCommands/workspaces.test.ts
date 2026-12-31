@@ -338,35 +338,6 @@ describe("workspace commands", () => {
   });
 
   describe("workspace.update", () => {
-    it("edits the active workspace when none is named, and answers what it now is", async () => {
-      const { registry, deck } = setup(twoWorkspaces());
-      const result = await registry.execute("workspace.update", { name: "api", worktreeBaseDir: "/wt" }, PERSON);
-      expect(result).toEqual({ ok: true, value: { workspaceId: "ws-1", name: "api", mark: null, worktreeBaseDir: "/wt" } });
-      expect(deck.workspaces[1].name).toBe("site");
-    });
-
-    it("edits the workspace it names", async () => {
-      const { registry, deck } = setup(twoWorkspaces());
-      await registry.execute("workspace.update", { workspace: "site", name: "landing" }, PERSON);
-      expect(deck.workspaces.map((ws) => ws.name)).toEqual(["web", "landing"]);
-    });
-
-    it("a blank name is the folder's name; a blank folder clears it; an omitted one is left alone", async () => {
-      const { registry, deck } = setup([workspace({ cwd: "/Users/me/kernel", worktreeBaseDir: "/wt" })]);
-      await registry.execute("workspace.update", { name: "api" }, PERSON);
-      expect(deck.workspaces[0].worktreeBaseDir).toBe("/wt");
-      await registry.execute("workspace.update", { name: "  ", worktreeBaseDir: "" }, PERSON);
-      expect(deck.workspaces[0]).toMatchObject({ name: "kernel", worktreeBaseDir: null });
-    });
-
-    it("never moves a workspace: the directory is the person's to change", async () => {
-      const { registry, deck } = setup([workspace({})]);
-      const title = registry.list().find((command) => command.id === "workspace.update")?.title ?? "";
-      expect(title).not.toContain("working directory");
-      await registry.execute("workspace.update", { cwd: "/elsewhere", name: "x" }, PERSON);
-      expect(deck.workspaces[0].cwd).toBe("/repo");
-    });
-
     it("refuses a blank workspace rather than editing the active one", async () => {
       const { registry, deck } = setup(twoWorkspaces());
       const result = await registry.execute("workspace.update", { workspace: " ", name: "x" }, PERSON);
@@ -379,17 +350,6 @@ describe("workspace commands", () => {
       const { registry } = setup([workspace({})]);
       const result = await registry.execute("workspace.update", { workspace: "web" }, PERSON);
       expect(result).toEqual({ ok: false, error: { code: "failed", message: "nothing to change — pass name, mark or worktreeBaseDir" } });
-    });
-
-    it("sets a mark's letters, refuses more than two characters, and a blank goes back to the name's", async () => {
-      const { registry, deck } = setup([workspace({})]);
-      const set = await registry.execute("workspace.update", { mark: "Wb" }, PERSON);
-      expect(set).toMatchObject({ ok: true, value: { mark: "Wb" } });
-      const tooLong = await registry.execute("workspace.update", { mark: "Web" }, PERSON);
-      expect(tooLong).toEqual({ ok: false, error: { code: "failed", message: 'argument "mark" holds at most two characters' } });
-      expect(deck.workspaces[0].mark).toBe("Wb");
-      await registry.execute("workspace.update", { mark: "" }, PERSON);
-      expect(deck.workspaces[0].mark).toBeUndefined();
     });
 
     it("refuses an archived workspace, naming it", async () => {

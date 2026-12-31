@@ -1,7 +1,7 @@
 import type { AgentInfo } from "../../domain/agents";
 import type { CommandRegistry } from "../../domain/commands";
 import type { PaneActivity } from "../../domain/status";
-import type { AgentLifecycle, WorkspacePatch, WorkspaceUpdateResult } from "../../domain/deck";
+import type { AgentLifecycle } from "../../domain/deck";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import type { IntentOutcome, ResumeOutcome, SuspendResult } from "../../domain/lifecycle";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
@@ -88,7 +88,7 @@ export interface CoreCommandDeps {
   resumeTeam: AgentOrchestrator["resumeTeam"];
   /** Edit a workspace — the same door the settings form and the rename
    * use, so the lifecycle hears every edit. */
-  updateWorkspace(workspace: WorkspaceRef, patch: WorkspacePatch): WorkspaceUpdateResult;
+  updateWorkspace: AgentOrchestrator["updateWorkspace"];
   /** Land a new agent pane, worktree create and all — the same entry point
    * the agent dialog uses, so a spawn asked for by voice or MCP goes
    * through the same sequence as one asked for by hand. */

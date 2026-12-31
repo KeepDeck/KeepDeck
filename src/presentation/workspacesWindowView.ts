@@ -9,11 +9,9 @@
  * strip with every agent as it is — nobody is woken.
  */
 import {
-  cwdLocked,
   teamsOf,
   type Workspace,
   type WorkspaceArchived,
-  type WorkspaceUpdateRefusal,
 } from "../domain/deck";
 import { formatAge } from "./format";
 import { counted } from "./countWords";
@@ -51,25 +49,6 @@ export const WORKSPACES_WORDS = {
   readOnly: "An archived workspace is kept as it was — restore it to change it.",
 } as const;
 
-/** A refused edit, said on the page. The domain decided it; a picker never
- * hands a blank or relative folder, but the words stand for every kind. */
-export function updateRefusalWords(refusal: WorkspaceUpdateRefusal): string {
-  switch (refusal.kind) {
-    case "unknown-workspace":
-      return "This workspace is no longer open.";
-    case "archived":
-      return WORKSPACES_WORDS.readOnly;
-    case "cwd-not-empty":
-      return WORKSPACES_WORDS.cwdLocked;
-    case "blank-cwd":
-      return "A workspace needs a working directory.";
-    case "relative-cwd":
-      return "The working directory must be a full path.";
-    case "mark-too-long":
-      return "A mark holds one or two characters.";
-  }
-}
-
 export interface WorkspaceListRow {
   id: string;
   name: string;
@@ -87,6 +66,7 @@ export interface WorkspaceListGroup {
 }
 
 export interface WorkspacePageView {
+  workspace: Workspace;
   id: string;
   name: string;
   initials: string;
@@ -124,6 +104,7 @@ export interface WorkspacesWindowView {
 }
 
 export interface WorkspacesWindowInput {
+  lockedRoots: readonly string[];
   workspaces: readonly Workspace[];
   activeId: string;
   /** What the search field holds. */
@@ -156,7 +137,7 @@ function owedLine(marker: WorkspaceArchived): string | null {
   return `${parts.join("; ")} — tried again on the next launch.`;
 }
 
-function pageOf(ws: Workspace, initials: string, now: number): WorkspacePageView {
+function pageOf(ws: Workspace, initials: string, now: number, locked: boolean): WorkspacePageView {
   const marker = ws.archived;
   const teams = teamsOf(ws).length;
   const state: WorkspacePageView["state"] = !marker
@@ -169,6 +150,7 @@ function pageOf(ws: Workspace, initials: string, now: number): WorkspacePageView
           owed: owedLine(marker),
         };
   return {
+    workspace: ws,
     id: ws.id,
     name: ws.name,
     initials,
@@ -179,7 +161,7 @@ function pageOf(ws: Workspace, initials: string, now: number): WorkspacePageView
       editable: marker === undefined,
       name: ws.name,
       mark: ws.mark ?? "",
-      cwd: { path: ws.cwd, locked: cwdLocked(ws) !== null },
+      cwd: { path: ws.cwd, locked },
       worktreeBaseDir: ws.worktreeBaseDir,
     },
     acts: {
@@ -229,6 +211,6 @@ export function workspacesWindowView(input: WorkspacesWindowInput): WorkspacesWi
       ),
     },
     noMatch: found.length === 0 && workspaces.length > 0,
-    page: picked ? pageOf(picked, initialsOf(picked), now) : null,
+    page: picked ? pageOf(picked, initialsOf(picked), now, input.lockedRoots.includes(picked.id)) : null,
   };
 }

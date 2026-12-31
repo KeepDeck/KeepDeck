@@ -58,7 +58,7 @@ function dependencies() {
     retryProvisioning: vi.fn<ApplicationOrchestrator["retryProvisioning"]>(async () => accepted),
     createWorkspace: vi.fn<ApplicationOrchestrator["createWorkspace"]>(async () => accepted),
     reachOf: vi.fn<ApplicationOrchestrator["reachOf"]>(() => ({ kind: "running" })),
-    updateWorkspace: vi.fn<ApplicationOrchestrator["updateWorkspace"]>(() => ({ ok: false, refusal: { kind: "unknown-workspace" } })),
+    updateWorkspace: vi.fn<ApplicationOrchestrator["updateWorkspace"]>(async () => ({ kind: "refused", refusal: { kind: "notFound" } })),
     startFresh: vi.fn<ApplicationOrchestrator["startFresh"]>(async () => accepted),
   } satisfies ApplicationOrchestrator;
   return { plugins, orchestrator };

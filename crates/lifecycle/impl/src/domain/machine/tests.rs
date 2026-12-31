@@ -44,6 +44,7 @@ fn pane_facts(n: u64, team_name: &str) -> PaneFacts {
 fn deck() -> DeckFacts {
     DeckFacts {
         workspaces: vec![WorkspaceFacts {
+            mark: None,
             id: ws(),
             name: "app".into(),
             cwd: Dir::new("/repo"),
@@ -2646,6 +2647,7 @@ fn the_first_free_place_skips_what_the_disk_holds_and_two_creations_get_two_numb
 fn a_place_held_in_one_workspace_is_not_given_in_another() {
     let mut facts = deck();
     facts.workspaces.push(WorkspaceFacts {
+        mark: None,
         id: WorkspaceId("ws-b".into()),
         name: "app".into(),
         cwd: Dir::new("/repo"),
@@ -2686,6 +2688,7 @@ fn a_branch_is_held_within_its_repository_and_not_across_unrelated_ones() {
     let mut facts = deck();
     facts.workspaces[0].repo = Some(Dir::new("/repo/.git"));
     let workspace = |id: &str, cwd: &str, repo: &str| WorkspaceFacts {
+        mark: None,
         id: WorkspaceId(id.into()),
         name: "app".into(),
         cwd: Dir::new(cwd),
@@ -2714,6 +2717,7 @@ fn a_branch_is_held_within_its_repository_and_not_across_unrelated_ones() {
 /// of the first's.
 fn beside_another_and_a_twin(facts: &mut DeckFacts) -> (WorkspaceId, WorkspaceId) {
     let workspace = |id: &str, cwd: &str, repo: &str| WorkspaceFacts {
+        mark: None,
         id: WorkspaceId(id.into()),
         name: "other".into(),
         cwd: Dir::new(cwd),
@@ -2933,27 +2937,101 @@ fn a_resume_plan_that_comes_after_its_deadline_lands_nothing() {
     }
 }
 
+fn edit_request(sim: &Sim, workspace: WorkspaceId, patch: model::WorkspacePatch) -> Intent {
+    let ws = &sim.state.world.workspaces[&workspace];
+    let instance = sim.state.starts.facts.as_ref().unwrap().workspaces[&workspace].instance.clone();
+    Intent::EditWorkspace {
+        workspace, page: sim.state.page, instance,
+        expected: Box::new(model::WorkspaceSettings {
+            name: ws.name.clone(), cwd: ws.cwd.as_str().into(), mark: ws.mark.clone(),
+            worktree_base_dir: ws.base.as_ref().map(|base| base.as_str().into()),
+        }),
+        patch: Box::new(patch), repo: None,
+    }
+}
+
+fn is_workspace_edit(cmd: &Cmd) -> bool {
+    matches!(cmd, Cmd::ApplyWorkspaceEdit { .. })
+}
+
+#[test]
+fn a_workspace_edit_validates_the_whole_patch_before_asking_for_a_write() {
+    let mut sim = Sim::starting(root_facts());
+    assert_eq!(snapshot(&sim.state).locked_roots, BTreeSet::from([ws()]));
+    for (workspace, path, why) in [
+        (ws(), "/other", Refusal::CwdNotEmpty { teams: 2, panes: 3 }),
+        (elsewhere(), "  ", Refusal::BlankCwd),
+        (elsewhere(), "other", Refusal::RelativeCwd),
+    ] {
+        let ask = sim.intent(edit_request(&sim, workspace, model::WorkspacePatch {
+            name: Some("new".into()), cwd: Some(path.into()), ..Default::default()
+        }));
+        assert_eq!(sim.refusal(ask), Some(why));
+    }
+    let ask = sim.intent(edit_request(&sim, ws(), model::WorkspacePatch { cwd: Some("/repo/".into()), ..Default::default() }));
+    sim.accepted_op(ask);
+    assert!(sim.pending_matching(is_workspace_edit).is_empty());
+    assert_eq!(sim.state.world.workspaces[&ws()].name, "app");
+}
+
+#[test]
+fn a_workspace_edit_and_a_new_root_team_cannot_pass_each_other() {
+    let mut sim = Sim::starting(root_facts());
+    let edit = edit_request(&sim, elsewhere(), model::WorkspacePatch { cwd: Some("/new".into()), ..Default::default() });
+    let make = Intent::CreateTeam { workspace: elsewhere(), team: team("new"), site: Site::Root, draft: draft(), members: vec![] };
+    for stale_page in [true, false] {
+        let mut stale = edit.clone();
+        if let Intent::EditWorkspace { page, instance, .. } = &mut stale {
+            if stale_page { *page += 1; } else { *instance = "replaced".into(); }
+        }
+        let ask = sim.intent(stale);
+        assert_eq!(sim.refusal(ask), Some(Refusal::WorkspaceChanged));
+    }
+    let moving = sim.intent(edit.clone());
+    let blocked = sim.intent(make.clone());
+    assert_eq!(sim.refusal(blocked), Some(Refusal::Busy));
+    sim.reply(is_workspace_edit, Outcome::Applied { revision: None });
+    assert_eq!(sim.refusal(moving), Some(Refusal::WorkspaceChanged));
+    assert_eq!(sim.state.world.workspaces[&elsewhere()].cwd, Dir::new("/b"));
+    let creating = sim.intent(make);
+    assert!(sim.refusal(creating).is_none());
+    let blocked = sim.intent(edit);
+    assert_eq!(sim.refusal(blocked), Some(Refusal::Busy));
+    assert!(sim.pending_matching(is_workspace_edit).is_empty());
+}
+
+fn moved_workspace(sim: &mut Sim, cwd: &str, repo: Option<Dir>) {
+    let mut intent = edit_request(sim, elsewhere(), model::WorkspacePatch { cwd: Some(cwd.into()), ..Default::default() });
+    if let Intent::EditWorkspace { repo: to, .. } = &mut intent { *to = repo; }
+    let ask = sim.intent(intent);
+    sim.apply(is_workspace_edit);
+    sim.save();
+    assert!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })), "{:?}", sim.answer(ask));
+}
+
 #[test]
 fn an_edited_workspace_names_roots_and_places_what_comes_after_by_its_edit() {
-    let mut sim = Sim::booted();
-    let before = super::queries::suggest(&sim.state, &ws(), 1).expect("a place under the old base");
-    assert!(before.1.path.as_str().starts_with("/wt/"), "{:?}", before.1);
-    let ask = sim.intent(Intent::Describe {
-        workspace: ws(),
-        name: "web".into(),
-        cwd: Dir::new("/repo2"),
-        worktree_base: Some(Dir::new("/wt2")),
-        repo: Some(Dir::new("/repo2/.git")),
-    });
+    let mut sim = Sim::starting(root_facts());
+    let ask = sim.intent(edit_request(&sim, elsewhere(), model::WorkspacePatch {
+        name: Some(" ".into()), cwd: Some(" /web ".into()), mark: Some(" 🦀a ".into()), worktree_base_dir: Some(" /wt2 ".into()),
+    }));
+    sim.apply(is_workspace_edit);
+    assert!(sim.answer(ask).is_none());
+    assert_eq!(sim.state.world.workspaces[&elsewhere()].cwd, Dir::new("/b"));
+    sim.save();
     assert!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })));
-    let edited = &sim.state.world.workspaces[&ws()];
-    assert_eq!((edited.cwd.as_str(), edited.repo.as_ref().map(Dir::as_str)), ("/repo2", Some("/repo2/.git")));
-    let (_, place) = super::queries::suggest(&sim.state, &ws(), 1).expect("a place under the new base");
+    let edited = &sim.state.world.workspaces[&elsewhere()];
+    assert_eq!((edited.cwd.as_str(), edited.mark.as_deref()), ("/web", Some("🦀a")));
+    let (_, place) = super::queries::suggest(&sim.state, &elsewhere(), 1).unwrap();
     assert!(place.path.as_str().starts_with("/wt2/") && place.path.as_str().contains("web"), "{place:?}");
     assert!(place.branch.contains("web"), "{place:?}");
-    // No base any more: no place to suggest.
-    sim.intent(Intent::Describe { workspace: ws(), name: "web".into(), cwd: Dir::new("/repo2"), worktree_base: None, repo: None });
-    assert_eq!(super::queries::suggest(&sim.state, &ws(), 1), None);
+    sim.facts(|facts| facts.workspaces.get_mut(&elsewhere()).unwrap().cwd = "/web".into());
+    sim.intent(edit_request(&sim, elsewhere(), model::WorkspacePatch {
+        worktree_base_dir: Some(" ".into()), mark: Some("".into()), ..Default::default()
+    }));
+    sim.drive();
+    assert!(sim.state.world.workspaces[&elsewhere()].mark.is_none());
+    assert_eq!(super::queries::suggest(&sim.state, &elsewhere(), 1), None);
 }
 
 // ---------------------------------------------------------------- boot
@@ -4174,6 +4252,7 @@ fn a_close_previews_exactly_the_refusal_its_confirm_meets() {
     // A team of another workspace, named under this one: not found.
     let mut facts = deck();
     facts.workspaces.push(WorkspaceFacts {
+        mark: None,
         id: WorkspaceId("ws-b".into()),
         name: "other".into(),
         cwd: Dir::new("/other"),
@@ -5228,6 +5307,11 @@ fn every_refusal() -> Vec<Refusal> {
         Refusal::LocationHeld,
         Refusal::TargetLeaving,
         Refusal::Archived,
+        Refusal::WorkspaceChanged,
+        Refusal::BlankCwd,
+        Refusal::RelativeCwd,
+        Refusal::CwdNotEmpty { teams: 1, panes: 2 },
+        Refusal::MarkTooLong,
         Refusal::AlreadyUp,
         Refusal::CannotStop,
         Refusal::CannotSuspend,
@@ -5251,6 +5335,11 @@ fn every_refusal() -> Vec<Refusal> {
             | Refusal::LocationHeld
             | Refusal::TargetLeaving
             | Refusal::Archived
+            | Refusal::WorkspaceChanged
+            | Refusal::BlankCwd
+            | Refusal::RelativeCwd
+            | Refusal::CwdNotEmpty { .. }
+            | Refusal::MarkTooLong
             | Refusal::AlreadyUp
             | Refusal::CannotStop
             | Refusal::CannotSuspend
@@ -5273,6 +5362,7 @@ fn every_due() -> Vec<Due> {
     let p = PaneId;
     let every = vec![
         Cmd::AddWorkspace { workspace: w(), draft: draft() },
+        Cmd::ApplyWorkspaceEdit { workspace: w(), instance: Some("i".into()), expected: Default::default(), target: Default::default() },
         Cmd::AddTeam {
             workspace: w(),
             team: team("n"),
@@ -5356,6 +5446,7 @@ fn every_due() -> Vec<Due> {
     for cmd in &every {
         match cmd {
             Cmd::AddWorkspace { .. }
+            | Cmd::ApplyWorkspaceEdit { .. }
             | Cmd::AddTeam { .. }
             | Cmd::RetryTeam { .. }
             | Cmd::SettleTeam { .. }
@@ -5705,6 +5796,7 @@ fn elsewhere() -> WorkspaceId {
 fn start_deck() -> DeckFacts {
     let mut facts = deck();
     facts.workspaces.push(WorkspaceFacts {
+        mark: None,
         id: elsewhere(),
         name: "b".into(),
         cwd: Dir::new("/b"),
@@ -9851,8 +9943,8 @@ fn nested_write_excludes_other_placements_until_release_and_rechecks_occupancy()
 #[test]
 fn root_write_reserves_branch_names_until_release_without_rebinding_a_team() {
     let mut sim = Sim::starting(root_facts());
-    sim.intent(Intent::Describe { workspace: ws(), name: "app".into(), cwd: Dir::new("/repo"), worktree_base: None, repo: Some(Dir::new("/repo/.git")) });
-    sim.intent(Intent::Describe { workspace: elsewhere(), name: "b".into(), cwd: Dir::new("/b"), worktree_base: None, repo: Some(Dir::new("/b/.git")) });
+    sim.state.world.workspaces.get_mut(&ws()).unwrap().repo = Some(Dir::new("/repo/.git"));
+    sim.state.world.workspaces.get_mut(&elsewhere()).unwrap().repo = Some(Dir::new("/b/.git"));
     let begin = |sim: &mut Sim, location: Option<TeamId>, names: &[&str], changes_attachment| {
         let live = &sim.state.live_roots().0[&ws()];
         let generation = location.as_ref().map_or(live.directory.generation, |id| live.teams[id].generation);
@@ -9912,8 +10004,8 @@ fn moving_a_tip_exempts_only_the_requesting_teams_exact_attachment() {
 fn a_delayed_branch_read_blocks_new_names_until_its_plan_holds_the_observed_names() {
     for (origin, busy) in [(Some("/shared"), true), (Some("/different"), false), (None, true)] {
         let mut sim = Sim::starting(root_facts());
-        sim.intent(Intent::Describe { workspace: ws(), name: "app".into(), cwd: Dir::new("/repo"), worktree_base: None, repo: origin.map(Dir::new) });
-        sim.intent(Intent::Describe { workspace: elsewhere(), name: "b".into(), cwd: Dir::new("/b"), worktree_base: None, repo: Some(Dir::new("/shared")) });
+        sim.state.world.workspaces.get_mut(&ws()).unwrap().repo = origin.map(Dir::new);
+        sim.state.world.workspaces.get_mut(&elsewhere()).unwrap().repo = Some(Dir::new("/shared"));
         let begin = |sim: &mut Sim, name: &str| {
             let ask = sim.next_ask();
             let generation = sim.state.live_roots().0[&elsewhere()].directory.generation;
@@ -9955,17 +10047,14 @@ fn a_delayed_branch_read_blocks_new_names_until_its_plan_holds_the_observed_name
 fn a_root_write_holds_the_original_repository_when_its_workspace_moves() {
     for origin in [Some(Dir::new("/repo/.git")), None] {
         let mut sim = Sim::starting(root_facts());
-        let describe = |workspace, cwd, repo| Intent::Describe {
-            workspace, name: "app".into(), cwd: Dir::new(cwd), worktree_base: None, repo,
-        };
-        sim.intent(describe(ws(), "/repo", Some(Dir::new("/repo/.git"))));
-        sim.intent(describe(elsewhere(), "/b", origin));
+        sim.state.world.workspaces.get_mut(&ws()).unwrap().repo = Some(Dir::new("/repo/.git"));
+        sim.state.world.workspaces.get_mut(&elsewhere()).unwrap().repo = origin;
         let generation = sim.state.live_roots().0[&elsewhere()].directory.generation;
         let ask = sim.next_ask();
         let claim = keepdeck_lifecycle_api::BranchClaim { names: vec!["topic".into()], ..Default::default() };
         sim.send(Event::BeginRootWrite { ask, workspace: elsewhere(), team: None, generation, claim });
         let Some(Answer::Leased { permit }) = sim.answer(ask) else { panic!("writer") };
-        sim.intent(describe(elsewhere(), "/other", Some(Dir::new("/other/.git"))));
+        moved_workspace(&mut sim, "/other", Some(Dir::new("/other/.git")));
         assert_eq!(sim.state.world.workspaces[&elsewhere()].cwd, Dir::new("/other"));
         assert!(super::create::held(&sim.state, &ws()).holds_branch("topic"));
         let busy = standalone(&mut sim, "/old", "/new", "different");
@@ -10023,11 +10112,10 @@ fn live_roots_revoke_before_cleanup_and_never_fall_back_to_the_workspace() {
 fn live_roots_revoke_when_the_lifecycle_moves_first() {
     let mut sim = Sim::starting(root_facts());
     let before = sim.state.live_roots().0[&elsewhere()].clone();
-    let describe = |cwd| Intent::Describe {
-        workspace: elsewhere(), name: "b".into(), cwd: Dir::new(cwd), worktree_base: None, repo: None,
-    };
-    sim.intent(describe("/other"));
+    moved_workspace(&mut sim, "/other", None);
     assert!(!sim.state.live_roots().0.contains_key(&elsewhere()));
-    sim.intent(describe("/b"));
+    sim.facts(|facts| facts.workspaces.get_mut(&elsewhere()).unwrap().cwd = "/other".into());
+    moved_workspace(&mut sim, "/b", None);
+    sim.facts(|facts| facts.workspaces.get_mut(&elsewhere()).unwrap().cwd = "/b".into());
     assert_ne!(before.directory.generation, sim.state.live_roots().0[&elsewhere()].directory.generation);
 }

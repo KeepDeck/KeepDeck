@@ -4,7 +4,7 @@ import type { PaneFacts } from "./PaneFacts";
 import type { TeamFacts } from "./TeamFacts";
 import type { WorkspaceId } from "./WorkspaceId";
 
-export type WorkspaceFacts = { id: WorkspaceId, name: string, cwd: Dir, 
+export type WorkspaceFacts = { id: WorkspaceId, name: string, mark: string | null, cwd: Dir, 
 /**
  * Where its new worktrees go; none: a new worktree needs a place typed
  * by hand.

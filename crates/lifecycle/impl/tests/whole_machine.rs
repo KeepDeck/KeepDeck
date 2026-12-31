@@ -517,6 +517,7 @@ fn facts(rng: &mut Rng) -> DeckFacts {
     };
     DeckFacts {
         workspaces: vec![WorkspaceFacts {
+            mark: None,
             id: ws(1),
             name: "w".into(),
             cwd: dir("/repo"),
@@ -625,6 +626,7 @@ fn booted() -> World {
     let mut world = World::new(7, QUIET);
     let deck = DeckFacts {
         workspaces: vec![WorkspaceFacts {
+            mark: None,
             id: ws(1),
             name: "w".into(),
             cwd: dir("/repo"),

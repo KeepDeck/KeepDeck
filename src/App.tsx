@@ -492,6 +492,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               onRestore={workspacesWindow.onRestore}
               onArchive={workspacesWindow.onArchive}
               onCloseWorkspace={workspacesWindow.onCloseWorkspace}
+              lockedRoots={workspacesWindow.lockedRoots}
               onUpdate={workspacesWindow.onUpdate}
               pickFolder={pickFolder}
               listWorktrees={listWorktrees}

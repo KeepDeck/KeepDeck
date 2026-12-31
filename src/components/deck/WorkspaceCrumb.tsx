@@ -28,7 +28,7 @@ export function WorkspaceCrumb({
   renameAsked,
   onRenameAsked,
 }: WorkspaceCrumbView) {
-  const rename = useInlineRename((_key, name) => onRename(name));
+  const rename = useInlineRename((_key, name, from) => onRename(name, from));
   const { name } = workspace;
   // A rename asked for from a mark's menu lands here, where the name is —
   // once per ask: on the ask arriving, never again while it stands (that

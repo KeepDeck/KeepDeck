@@ -740,7 +740,14 @@ describe("the agents' lifecycle commands, on the host", () => {
     mkdirSync(base);
     await uiOn(d);
     const ask = await driver(d);
-    const updated = answered(await ask("workspace.update", { workspace: ws.id, name: "renamed", mark: "R", worktreeBaseDir: base }));
+    const before = d.workspace();
+    expect(refused(await ask("workspace.update", { workspace: ws.id, name: "partial", mark: "ABC" }))).toContain("two characters");
+    expect(d.workspace()).toMatchObject({ name: before.name, cwd: before.cwd });
+    const updated = answered(await ask("workspace.update", { workspace: ws.id, name: "renamed", mark: "R", worktreeBaseDir: base, cwd: "/ignored" }));
+    expect(d.workspace().cwd).toBe(before.cwd);
+    expect(await d.runtime.orchestrator.updateWorkspace(before, { name: "stale" })).toMatchObject({
+      kind: "refused", refusal: { kind: "workspaceChanged" },
+    });
     expect(updated).toMatchObject({ workspaceId: ws.id, name: "renamed", mark: "R", worktreeBaseDir: base });
     expect(d.workspace()).toMatchObject({ name: "renamed", mark: "R", worktreeBaseDir: base });
 
@@ -753,6 +760,7 @@ describe("the agents' lifecycle commands, on the host", () => {
     expect(refused(await ask("workspace.update", { workspace: ws.id }))).toContain("nothing to change");
     expect(refused(await ask("workspace.update", { workspace: "", name: "x" }))).not.toBe("");
     expect(d.workspace().name).toBe("renamed");
+    expect(answered(await ask("workspace.update", { mark: "" }))).toMatchObject({ name: "renamed", mark: null, worktreeBaseDir: base });
   });
 
   it("team.retry retries a failed worktree create through the machine, and refuses a team with nothing to retry", async () => {

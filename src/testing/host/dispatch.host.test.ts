@@ -26,6 +26,7 @@ describe("the host harness — the page's IPC against the app itself", () => {
   const workspace = (cwd: string): WorkspaceFacts => ({
     id: "ws-1",
     name: "ws",
+    mark: null,
     cwd,
     worktreeBase: null,
     archived: false,

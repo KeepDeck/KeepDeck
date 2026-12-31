@@ -62,7 +62,7 @@ impl Op {
                     scope.folders.extend(own.and_then(|create| create.ticket.as_ref()).map(|ticket| ticket.path.clone()));
                 }
             }
-            Kind::Seat(_) | Kind::Relocate(_) | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
+            Kind::EditWorkspace { .. } | Kind::Seat(_) | Kind::Relocate(_) | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
         }
         scope
     }
@@ -277,9 +277,12 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
     if !known && !matches!(intent, Intent::CreateWorkspace { .. }) {
         return refuse(fx, ask, Refusal::NotFound);
     }
+    if super::edit::blocks(state, &intent) {
+        return refuse(fx, ask, Refusal::Busy);
+    }
     let journaled = intent.journaled();
     if let Some(path) = intent.placement() {
-        if super::managed::reserved(state, path) || resolved.as_ref().is_some_and(|at| super::managed::reserved(state, at)) {
+        if super::managed::reserved(state, &path) || resolved.as_ref().is_some_and(|at| super::managed::reserved(state, at)) {
             return refuse(fx, ask, Refusal::LocationHeld);
         }
         // A running worker has already taken its immutable set of protected
@@ -295,20 +298,31 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
             if known || state.forgotten.workspaces.contains(&workspace) || !state.holders_of_workspace(&workspace).is_empty() {
                 return refuse(fx, ask, Refusal::Busy);
             }
-            state.world.workspaces.insert(workspace.clone(), Workspace { name, cwd, base: worktree_base, archived: false, repo });
+            state.world.workspaces.insert(workspace.clone(), Workspace { name, mark: None, cwd, base: worktree_base, archived: false, repo });
             let id = state.mint_op();
             let mut op = Op::new(workspace.clone(), ask, false, Kind::CreateWorkspace);
             op.send(crate::domain::command::Cmd::AddWorkspace { workspace, draft });
             state.ops.insert(id, op);
         }
-        Intent::Describe { workspace, name, cwd, worktree_base, repo } => {
-            let ws = state.world.workspaces.get_mut(&workspace).expect("known");
-            ws.name = name;
-            ws.base = worktree_base;
-            ws.cwd = cwd;
-            ws.repo = repo;
-            let op = state.mint_op();
-            fx.answer(ask, Answer::Accepted { op, minted: Minted::default() });
+        Intent::EditWorkspace { workspace, page, instance, expected, patch, repo } => {
+            if let Some(reason) = workspace_refusal(&Reading::live(state), &workspace) {
+                return refuse(fx, ask, reason);
+            }
+            let edit = super::edit::plan(state, &workspace, page, &instance, &expected, *patch);
+            match edit {
+                Err(reason) => refuse(fx, ask, reason),
+                Ok(target) if target == *expected => {
+                    fx.answer(ask, Answer::Accepted { op: state.mint_op(), minted: Minted::default() });
+                }
+                Ok(target) => {
+                    let id = state.mint_op();
+                    let mut op = Op::new(workspace.clone(), ask, false, Kind::EditWorkspace { repo });
+                    op.send(crate::domain::command::Cmd::ApplyWorkspaceEdit {
+                        workspace, instance: Some(instance), expected, target: Box::new(target),
+                    });
+                    state.ops.insert(id, op);
+                }
+            }
         }
         Intent::CreateTeam { workspace, team, site, draft, members } => {
             if id_taken(state, &team) {

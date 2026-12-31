@@ -202,6 +202,33 @@ pub enum TeamAction {
     Resume,
 }
 
+/// The exact settings on the deck. Preserve the spelling of untouched
+/// paths, even when two spellings have the same directory key.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct WorkspaceSettings {
+    pub name: String,
+    pub mark: Option<String>,
+    pub cwd: String,
+    pub worktree_base_dir: Option<String>,
+}
+
+/// Missing fields stay put. Blank letters and base clear those settings.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct WorkspacePatch {
+    #[ts(optional)]
+    pub name: Option<String>,
+    #[ts(optional)]
+    pub mark: Option<String>,
+    #[ts(optional)]
+    pub cwd: Option<String>,
+    #[ts(optional)]
+    pub worktree_base_dir: Option<String>,
+}
+
 /// What a door asks the lifecycle to do — the closed set; an operation the
 /// set does not name is a new variant here, never a flag from TS.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -220,16 +247,13 @@ pub enum Intent {
         #[ts(skip)]
         repo: Option<Dir>,
     },
-    /// The workspace was edited — its name, its folder, its worktree base:
-    /// new places are named, put and rooted after them. Applied as told:
-    /// that a folder moves only while the workspace holds nothing is the
-    /// deck's rule (its `updateWorkspace`), the one gate an edit passes.
-    Describe {
+    EditWorkspace {
         workspace: WorkspaceId,
-        name: String,
-        cwd: Dir,
-        worktree_base: Option<Dir>,
-        /// Its folder's repository — the host fills it, as for a creation.
+        #[ts(type = "number")]
+        page: u64,
+        instance: String,
+        expected: Box<WorkspaceSettings>,
+        patch: Box<WorkspacePatch>,
         #[serde(default)]
         #[ts(skip)]
         repo: Option<Dir>,
@@ -319,12 +343,13 @@ pub enum Class {
 
 impl Intent {
     /// A caller-supplied location that can acquire a new workspace or team.
-    pub fn placement(&self) -> Option<&Dir> {
+    pub fn placement(&self) -> Option<Dir> {
         match self {
-            Self::CreateWorkspace { cwd, .. } | Self::Describe { cwd, .. } => Some(cwd),
+            Self::CreateWorkspace { cwd, .. } => Some(cwd.clone()),
+            Self::EditWorkspace { patch, .. } => patch.cwd.as_deref().map(Dir::new),
             Self::CreateTeam { site, .. } | Self::Continue { landing: Landing::NewTeam { site, .. }, .. } => match site {
-                Site::Existing { cwd } => Some(cwd),
-                Site::New { place: Some(place), .. } => Some(&place.path),
+                Site::Existing { cwd } => Some(cwd.clone()),
+                Site::New { place: Some(place), .. } => Some(place.path.clone()),
                 _ => None,
             },
             _ => None,
@@ -343,7 +368,7 @@ impl Intent {
     pub fn workspace(&self) -> &WorkspaceId {
         match self {
             Intent::CreateWorkspace { workspace, .. }
-            | Intent::Describe { workspace, .. }
+            | Intent::EditWorkspace { workspace, .. }
             | Intent::CreateTeam { workspace, .. }
             | Intent::Retry { workspace, .. }
             | Intent::Seat { workspace, .. }
@@ -376,9 +401,9 @@ impl Intent {
             | Intent::Wake { .. }
             | Intent::ControlTeam { .. }
             | Intent::RetryPlan { .. }
-            | Intent::DismissOccupied { .. }
-            | Intent::Describe { .. } => Class::Gated,
-            Intent::CreateWorkspace { .. }
+            | Intent::DismissOccupied { .. } => Class::Gated,
+            Intent::EditWorkspace { .. }
+            | Intent::CreateWorkspace { .. }
             | Intent::CreateTeam { .. }
             | Intent::Retry { .. }
             | Intent::CloseAgent { .. }
@@ -408,7 +433,7 @@ impl Intent {
             | Intent::Archive { .. }
             | Intent::RemoveUnheld { .. } => true,
             Intent::CreateWorkspace { .. }
-            | Intent::Describe { .. }
+            | Intent::EditWorkspace { .. }
             | Intent::Seat { .. }
             | Intent::Relocate { .. }
             | Intent::Restore { .. }
@@ -452,6 +477,11 @@ pub enum Refusal {
     TargetLeaving,
     /// Its workspace is archived, or being archived.
     Archived,
+    WorkspaceChanged,
+    BlankCwd,
+    RelativeCwd,
+    CwdNotEmpty { teams: usize, panes: usize },
+    MarkTooLong,
     /// The pane is not down: there is nothing to bring back.
     AlreadyUp,
     /// The pane cannot be suspended in its current state.

@@ -40,6 +40,7 @@ const OPEN: Snapshot = {
   forgotten: { workspaces: [], teams: [], panes: [] },
   workspaces: {},
   teams: {},
+  lockedRoots: [],
   gates: {},
   panes: {},
   commands: [],
@@ -94,6 +95,7 @@ function orchestratorOver(state: DeckState, store: DeckStore = createDeckStore(s
   const size = sizeDoor();
   const told = new Set<() => void>();
   const machine = {
+    published: async () => 1,
     send: vi.fn(async (_intent: Intent): Promise<Reply> => ({ kind: "unavailable" })),
     snapshot: () => OPEN,
     subscribe(listener: () => void) {

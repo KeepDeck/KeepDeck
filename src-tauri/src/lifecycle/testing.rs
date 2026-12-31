@@ -61,6 +61,7 @@ pub fn ws() -> WorkspaceId {
 pub fn deck() -> DeckFacts {
     DeckFacts {
         workspaces: vec![WorkspaceFacts {
+            mark: None,
             id: ws(),
             name: "app".into(),
             cwd: Dir::new("/repo"),

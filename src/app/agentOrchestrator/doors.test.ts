@@ -6,7 +6,6 @@ import type { Intent } from "../../ipc/generated/lifecycle/Intent";
 import type { RestartTarget } from "../../ipc/generated/lifecycle/RestartTarget";
 import type { StartPane } from "../../ipc/generated/lifecycle/StartPane";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
-import { createDeckActions } from "../deckActions";
 import { createDeckStore } from "../deckStore";
 import { landingOf } from "../lifecycle/landingOf";
 import { createLifecycleDoors } from "./doors";
@@ -51,9 +50,8 @@ function doors(ws: Workspace = deck(), take: string[] = []) {
     startPane: () => pane,
     probe,
     deck: store,
-    actions: createDeckActions(store),
     send,
-    opened: () => Promise.resolve(),
+    published: () => Promise.resolve(1),
     continuations,
     transcripts: { locateTranscript: async () => null },
     teamActs: () => ({ suspend: { take, skip: [] }, resume: { take, skip: [] }, gates: null }),
@@ -69,6 +67,27 @@ function doors(ws: Workspace = deck(), take: string[] = []) {
   };
   return { store, lifecycle, send, askedBack, landingAsked, continuations, pane, projected, target, probe };
 }
+
+it("can stop a pane in another workspace while an edit is waiting for its receipt", async () => {
+  const ws = deck();
+  const other = teamedWorkspace("ws-2", ["pane-4"], "team-3");
+  const { lifecycle, store, send } = doors(ws);
+  store.dispatch({ type: "createWorkspace", workspace: other, at: "2026-12-01T00:00:00Z" });
+  let release!: () => void;
+  let started!: () => void;
+  const editing = new Promise<void>((resolve) => { started = resolve; });
+  const held = new Promise<Reply>((resolve) => { release = () => resolve(ACCEPTED); });
+  send.mockImplementation(async (intent) => {
+    if (intent.kind !== "editWorkspace") return ACCEPTED;
+    started();
+    return held;
+  });
+  const pending = lifecycle.updateWorkspace(other, { name: "new" });
+  await editing;
+  expect(await lifecycle.stop(ws, "pane-1")).toMatchObject({ kind: "accepted" });
+  release();
+  await pending;
+});
 
 describe("one intent for a team", () => {
   it("only sends the confirmed members and reports each refusal", async () => {
@@ -110,6 +129,7 @@ describe("the member a continued session lands as", () => {
     const ws = deck();
     const { store, lifecycle, send, continuations } = doors(ws);
     const pending = [
+      lifecycle.updateWorkspace(ws, { name: "stale" }),
       lifecycle.createPane({ workspace: ws, pane: { agentType: "claude" }, role: "impl", team: "team-1", asker: "user" }),
       lifecycle.createTeam({ workspace: ws, name: "Team", site: { kind: "root" } }),
       lifecycle.resumeSession(ws.id, record("s-1"), onto("team-1")),

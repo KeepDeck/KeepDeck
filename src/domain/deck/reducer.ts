@@ -17,7 +17,6 @@ import {
   closeWorkspace,
   moveWorkspace,
   rememberModel,
-  updateWorkspace,
   resolveActiveId,
   restoreWorkspace,
   setWorkspacePluginSlot,
@@ -201,12 +200,8 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
       }
       return { ...state, workspaces, journal };
     }
-    case "updateWorkspace": {
-      // A refused edit changes nothing: the caller learns why from the same
-      // domain answer before it dispatches (deckActions).
-      const result = updateWorkspace(state.workspaces, action.ref, action.patch);
-      return result.ok ? withWorkspaces(state, result.workspaces) : state;
-    }
+    case "applyWorkspaceEdit":
+      return withWorkspaces(state, state.workspaces.map((ws) => ws.instance === action.workspace.instance ? action.workspace : ws));
     case "rememberModel":
       return withWorkspaces(state, rememberModel(state.workspaces, action.ref, action.agentType, action.choice));
     case "moveWorkspace":

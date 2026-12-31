@@ -47,6 +47,8 @@ export interface LifecycleConnection {
   /** The latest acknowledgement, withheld until this page is connected. */
   taken(): number | null;
   failed(): boolean;
+  /** Wait until the machine knows the current workspace lifetimes on this page. */
+  published(): Promise<number | null>;
   subscribe(listener: () => void): () => void;
   dispose(): void;
 }
@@ -217,6 +219,18 @@ export function connectLifecycle(deps: LifecycleConnectionDeps): LifecycleConnec
   return {
     taken: () => taken,
     failed: () => ended,
+    published() {
+      const wanted = deps.starts.seq();
+      return new Promise((resolve) => {
+        function check() {
+          if (!ended && (taken === null || taken < wanted)) return;
+          stop();
+          resolve(ended ? null : deps.page);
+        }
+        const stop = subscribe(check);
+        check();
+      });
+    },
     subscribe,
     dispose,
   };

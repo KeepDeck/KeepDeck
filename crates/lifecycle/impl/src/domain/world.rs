@@ -23,6 +23,8 @@ pub struct DeckFacts {
 pub struct WorkspaceFacts {
     pub id: WorkspaceId,
     pub name: String,
+    #[serde(default)]
+    pub mark: Option<String>,
     pub cwd: Dir,
     /// Where its new worktrees go; none: a new worktree needs a place typed
     /// by hand.
@@ -73,6 +75,8 @@ pub struct PaneFacts {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Workspace {
     pub name: String,
+    #[serde(default)]
+    pub mark: Option<String>,
     pub cwd: Dir,
     pub base: Option<Dir>,
     pub archived: bool,
@@ -145,7 +149,7 @@ impl World {
         for ws in &facts.workspaces {
             world.workspaces.insert(
                 ws.id.clone(),
-                Workspace { name: ws.name.clone(), cwd: ws.cwd.clone(), base: ws.worktree_base.clone(), archived: ws.archived, repo: ws.repo.clone() },
+                Workspace { name: ws.name.clone(), mark: ws.mark.clone(), cwd: ws.cwd.clone(), base: ws.worktree_base.clone(), archived: ws.archived, repo: ws.repo.clone() },
             );
             for team in &ws.teams {
                 let at = match &team.at {
@@ -207,6 +211,7 @@ mod tests {
     pub(crate) fn facts() -> DeckFacts {
         DeckFacts {
             workspaces: vec![WorkspaceFacts {
+                mark: None,
                 id: WorkspaceId("ws-a".into()),
                 name: "app".into(),
                 cwd: Dir::new("/repo"),

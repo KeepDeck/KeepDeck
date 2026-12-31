@@ -46,6 +46,36 @@ fn applied(page: u64, id: CommandId, revision: u64) -> Event {
 }
 
 #[test]
+fn an_unsaved_workspace_edit_rechecks_the_replacement_and_finishes_even_on_conflict() {
+    for conflict in [true, false] {
+        let mut sim = Sim::starting(root_facts());
+        let ask = sim.intent(edit_request(&sim, elsewhere(), model::WorkspacePatch { name: Some("new".into()), ..Default::default() }));
+        let id = sim.pending_matching(is_workspace_edit)[0].id;
+        sim.send(applied(0, id, 40));
+        let base = activate(&mut sim, 1);
+        assert!(base >= 40);
+        sim.send(saved(0, base + 10));
+        assert!(sim.answer(ask).is_none());
+        let replay = &sim.pending_matching(is_workspace_edit)[0];
+        assert_eq!(replay.id, id);
+        assert!(matches!(replay.cmd, Cmd::ApplyWorkspaceEdit { instance: None, .. }));
+        if conflict {
+            sim.send(answer(1, id, Outcome::Rejected { why: why("failed") }));
+            assert_eq!(sim.refusal(ask), Some(Refusal::Rejected { why: why("failed") }));
+            assert_eq!(sim.state.world.workspaces[&elsewhere()].name, "b");
+        } else {
+            sim.send(answer(1, id, Outcome::Unchanged { revision: Some(Revision(base + 2)) }));
+            sim.send(saved(1, base + 1));
+            assert!(sim.answer(ask).is_none());
+            sim.send(saved(1, base + 3));
+            assert_eq!(sim.accepted_op(ask), id.op);
+            assert_eq!(sim.state.world.workspaces[&elsewhere()].name, "new");
+        }
+        assert!(!sim.state.ops.contains_key(&id.op));
+    }
+}
+
+#[test]
 fn an_unsaved_conversation_clear_rechecks_the_restored_pane_instead_of_waiting_for_a_receipt() {
     for stale_first in [true, false] {
         let (mut sim, _) = restarting_bound(RestartMode::Fresh);

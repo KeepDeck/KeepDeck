@@ -5,14 +5,14 @@ import type { Pane, PaneSession } from "./panes";
 import type { DeckState } from "./reducer";
 import type { Team, TeamLocation } from "./teams/model";
 import type { TasksBy } from "./workspaceView";
-import type { ArchiveWarnings, Workspace, WorkspacePatch, WorkspacePlace } from "./workspaces";
+import type { ArchiveWarnings, Workspace, WorkspacePlace } from "./workspaces";
 import type { WorkspaceRef } from "../workspaceInstance";
 
 export type DeckAction =
   | { type: "selectWorkspace"; id: string }
   | { type: "createWorkspace"; workspace: Workspace; at: string }
   | { type: "addAgentPane"; id: string; pane: Pane }
-  | { type: "updateWorkspace"; ref: WorkspaceRef; patch: WorkspacePatch }
+  | { type: "applyWorkspaceEdit"; workspace: Workspace }
   | { type: "rememberModel"; ref: WorkspaceRef; agentType: string; choice: ModelChoice | null }
   | { type: "moveWorkspace"; id: string; place: WorkspacePlace }
   /** `sealTitle` is the title the pane's journal record freezes with — what

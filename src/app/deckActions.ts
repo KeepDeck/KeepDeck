@@ -4,7 +4,6 @@ import {
   findTeam,
   findWorkspace,
   paneFrozenTitle,
-  updateWorkspace,
   type ArchiveWarnings,
   type DeckState,
   type Pane,
@@ -12,9 +11,7 @@ import {
   type Team,
   type TeamLocation,
   type Workspace,
-  type WorkspacePatch,
   type WorkspacePlace,
-  type WorkspaceUpdateResult,
   type TasksBy,
 } from "../domain/deck";
 import type { WorkspaceRef } from "../domain/workspaceInstance";
@@ -41,7 +38,7 @@ import { mintWorkspaceId } from "./ids";
  * hook), and the moment an action carries per-instance state — a debounce, a
  * batching buffer — two sets would silently be two behaviours.
  */
-export type DeckActions = Omit<AllDeckActions, FrameKeyAction | "identifyAssignments">;
+export type DeckActions = Omit<AllDeckActions, FrameKeyAction | "identifyAssignments" | "applyWorkspaceEdit">;
 
 /** Every transition of the deck, the ones that move a frame's key included:
  * the set a draft of the deck's one queue of writes is given (`deckWrites`). */
@@ -156,15 +153,7 @@ function buildDeckActions(store: DeckStore) {
     },
     addAgentPane: (id: string, pane: Pane) =>
       dispatch({ type: "addAgentPane", id, pane }),
-    /** Edit one workspace lifetime's own fields. The domain answers first,
-     * against the same snapshot the dispatch lands on, so a refusal reaches
-     * the caller as a reason instead of vanishing in a no-op dispatch; on
-     * success the answer is the array the store holds. */
-    updateWorkspace: (ref: WorkspaceRef, patch: WorkspacePatch): WorkspaceUpdateResult => {
-      const verdict = updateWorkspace(store.getSnapshot().workspaces, ref, patch);
-      if (!verdict.ok) return verdict;
-      return { ok: true, workspaces: dispatch({ type: "updateWorkspace", ref, patch }).workspaces };
-    },
+    applyWorkspaceEdit: (workspace: Workspace) => dispatch({ type: "applyWorkspaceEdit", workspace }),
     /** What a person last started an agent on; null = the CLI's own settings. */
     rememberModel: (ref: WorkspaceRef, agentType: string, choice: ModelChoice | null) =>
       dispatch({ type: "rememberModel", ref, agentType, choice }),

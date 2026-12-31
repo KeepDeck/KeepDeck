@@ -14,11 +14,7 @@ import {
   rememberModel,
   parentDir,
   stepPlaces,
-  updateWorkspace,
   parseWorkspaceMark,
-  cwdLocked,
-  isAbsolutePath,
-  type WorkspaceUpdateResult,
   resolveActiveId,
   archiveWorkspace,
   restoreWorkspace,
@@ -124,119 +120,6 @@ describe("a workspace's name and folders", () => {
     expect(autoWorkspaceName("")).toBe("Workspace");
   });
 
-});
-
-describe("updateWorkspace", () => {
-  const ok = (result: WorkspaceUpdateResult): Workspace[] => {
-    if (!result.ok) throw new Error(`refused: ${result.refusal.kind}`);
-    return result.workspaces;
-  };
-  const refused = (result: WorkspaceUpdateResult) => (result.ok ? null : result.refusal);
-  /** A workspace nothing has run in yet: no agent, so no team either. */
-  const empty = (id: string): Workspace => {
-    const { teams: _none, ...bare } = ws(id, []);
-    return bare;
-  };
-  const withTeam = (id: string): Workspace => ({ ...empty(id), teams: [{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/tmp" } }] });
-
-  it("an empty name reverts to the auto name from the workspace's folder, not its id", () => {
-    const target = { ...ws("ws-a1b2c3d4", [1]), cwd: "/repo/site" };
-    expect(ok(updateWorkspace([target], target, { name: "   " }))[0].name).toBe("site");
-  });
-
-  it("an emptied name in the same edit as a move is the NEW folder's name", () => {
-    const a = { ...empty("a"), name: "old" };
-    expect(ok(updateWorkspace([a], a, { name: "", cwd: "/Users/me/kernel" }))[0]).toMatchObject({
-      name: "kernel",
-      cwd: "/Users/me/kernel",
-    });
-  });
-
-  it("edits the target workspace only, and only the fields the patch names", () => {
-    const [a, b] = [ws("a", [1]), ws("b", [2])];
-    const after = ok(updateWorkspace([a, b], a, { name: "my-api" }));
-    expect(after[0]).toEqual({ ...a, name: "my-api" });
-    expect(after[1]).toBe(b);
-  });
-
-  it("sets and clears the worktree base folder with the birth rule", () => {
-    const a = empty("a");
-    const set = ok(updateWorkspace([a], a, { worktreeBaseDir: "/wt" }));
-    expect(set[0].worktreeBaseDir).toBe("/wt");
-    expect(ok(updateWorkspace(set, a, { worktreeBaseDir: "  " }))[0].worktreeBaseDir).toBeNull();
-    expect(ok(updateWorkspace(set, a, { worktreeBaseDir: null }))[0].worktreeBaseDir).toBeNull();
-  });
-
-  it("moves the working directory of an empty workspace, taken trimmed", () => {
-    const a = empty("a");
-    expect(ok(updateWorkspace([a], a, { cwd: " /moved " }))[0].cwd).toBe("/moved");
-  });
-
-  it("refuses to move the working directory under a team, with its agents or without them", () => {
-    const teamed = withTeam("a");
-    expect(refused(updateWorkspace([teamed], teamed, { cwd: "/elsewhere" }))).toEqual({
-      kind: "cwd-not-empty",
-      teams: 1,
-      panes: 0,
-    });
-    const working = ws("b", [1]);
-    expect(refused(updateWorkspace([working], working, { cwd: "/elsewhere" }))).toEqual({
-      kind: "cwd-not-empty",
-      teams: 1,
-      panes: 1,
-    });
-  });
-
-  it("refuses a blank or relative working directory", () => {
-    const a = empty("a");
-    expect(refused(updateWorkspace([a], a, { cwd: "  " }))).toEqual({ kind: "blank-cwd" });
-    expect(refused(updateWorkspace([a], a, { cwd: "repo" }))).toEqual({ kind: "relative-cwd" });
-    expect(isAbsolutePath("C:\\repo")).toBe(true);
-    expect(isAbsolutePath("\\\\server\\share")).toBe(true);
-  });
-
-  it("the same folder spelled otherwise is no move — not even for a workspace with teams", () => {
-    const teamed = withTeam("b");
-    const list = [teamed];
-    expect(ok(updateWorkspace(list, teamed, { cwd: `${teamed.cwd}/` }))).toBe(list);
-  });
-
-  it("refuses the whole patch, not part of it", () => {
-    const teamed = withTeam("a");
-    expect(updateWorkspace([teamed], teamed, { name: "x", cwd: "/elsewhere" }).ok).toBe(false);
-  });
-
-  it("lands on the exact lifetime it was asked for, or nowhere", () => {
-    const gone = empty("ws-1");
-    const successor = empty("ws-1");
-    expect(refused(updateWorkspace([successor], gone, { name: "x" }))).toEqual({ kind: "unknown-workspace" });
-  });
-
-  it("refuses to edit an archived workspace — nothing of it changes until it is restored", () => {
-    const put: Workspace = { ...empty("a"), archived: { at: "2026-11-16T00:00:00.000Z", phase: "archived" } };
-    expect(refused(updateWorkspace([put], put, { name: "x" }))).toEqual({ kind: "archived" });
-  });
-
-  it("answers the same array when nothing changes", () => {
-    const teamed = withTeam("a");
-    const list = [teamed];
-    expect(ok(updateWorkspace(list, teamed, { name: "a", cwd: teamed.cwd }))).toBe(list);
-  });
-
-  it("sets a workspace's own letters, refuses more than two characters, and a blank clears them", () => {
-    const a = empty("a");
-    const set = ok(updateWorkspace([a], a, { mark: " Kd " }));
-    expect(set[0].mark).toBe("Kd");
-    expect(refused(updateWorkspace(set, a, { mark: "KDX" }))).toEqual({ kind: "mark-too-long" });
-    const cleared = ok(updateWorkspace(set, a, { mark: "  " }));
-    expect("mark" in cleared[0]).toBe(false);
-  });
-
-  it("cwdLocked: what holds the directory, or null when nothing does", () => {
-    expect(cwdLocked(empty("a"))).toBeNull();
-    expect(cwdLocked(withTeam("a"))).toEqual({ teams: 1, panes: 0 });
-    expect(cwdLocked(ws("a", [1, 2]))).toEqual({ teams: 1, panes: 2 });
-  });
 });
 
 describe("moveWorkspace", () => {

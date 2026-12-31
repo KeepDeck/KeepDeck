@@ -40,6 +40,7 @@ fn claimed(home: &std::path::Path) -> crate::single::Owned {
 fn deck(cwd: &str) -> DeckFacts {
     DeckFacts {
         workspaces: vec![WorkspaceFacts {
+            mark: None,
             id: ws(),
             name: "app".into(),
             cwd: Dir::new(cwd),

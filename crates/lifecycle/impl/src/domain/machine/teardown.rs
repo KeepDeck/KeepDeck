@@ -281,7 +281,7 @@ fn held(state: &State, except: Option<OpId>, meets: impl Fn(&Dir) -> bool) -> bo
     // Admitted, not yet a session: the process may cross into the folder at
     // any moment, unless the asking teardown took the launch to its boundary.
     let launches = state.attempts.values().any(|attempt| attempt.dir.as_ref().is_some_and(&meets) && (attempt.by.is_none() || attempt.by != except));
-    let ops = state.ops.iter().any(|(&id, op)| Some(id) != except && (op.scope().folders.iter().any(&meets) || super::create::holds_folder(op, &meets)));
+    let ops = state.ops.iter().any(|(&id, op)| Some(id) != except && (op.scope().folders.iter().any(&meets) || super::edit::moving_to(op).as_ref().is_some_and(&meets) || super::create::holds_folder(op, &meets)));
     teams || sessions || launches || ops || state.writers.values().any(|write| write.dir.as_ref().is_some_and(&meets))
 }
 

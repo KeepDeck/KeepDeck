@@ -17,7 +17,6 @@ import {
   teamFull,
   teamIdsOf,
   teamNameTaken,
-  updateWorkspace,
   type AgentLifecycle,
   type TeamLocation,
   type Workspace,
@@ -171,20 +170,10 @@ function fakeDeck(workspaces: Workspace[]) {
   return deck;
 }
 
-/** The workspace edit door over the deck stub: the domain's own transition,
- * as the real door makes it. */
-function editDoor(deck: { workspaces: Workspace[] }) {
-  return vi.fn<CoreCommandDeps["updateWorkspace"]>((ref, patch) => {
-    const result = updateWorkspace(deck.workspaces, ref, patch);
-    if (result.ok) deck.workspaces = result.workspaces;
-    return result;
-  });
-}
-
 export function setup(workspaces: Workspace[]) {
   const registry = createCommandRegistry();
   const deck = fakeDeck(workspaces);
-  const updateWorkspace = editDoor(deck);
+  const updateWorkspace = vi.fn<CoreCommandDeps["updateWorkspace"]>();
   const requestCloseAgent = vi.fn();
   const close = vi.fn<CoreCommandDeps["close"]>(async () => accepted({}));
   const previewClose = vi.fn<CoreCommandDeps["previewClose"]>(async () => ({ refusal: null, stops: [], folders: [], creations: [], lastOf: null }));

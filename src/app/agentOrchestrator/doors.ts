@@ -7,8 +7,8 @@
  * the answer as an [`IntentOutcome`].
  *
  * One thing stays the page's at the door: a reference that outlived its
- * workspace's lifetime reaches nothing — the machine knows ids, and only the
- * page knows which lifetime a stale dialog was opened against.
+ * workspace's lifetime reaches nothing. A picker keeps the settings its
+ * dialog saw, so an edit elsewhere cannot silently change its target.
  */
 import {
   findPane,
@@ -31,14 +31,11 @@ import type { Intent } from "../../ipc/generated/lifecycle/Intent";
 import type { RestartTarget } from "../../ipc/generated/lifecycle/RestartTarget";
 import type { StartPane } from "../../ipc/generated/lifecycle/StartPane";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
-import type { DeckActions } from "../deckActions";
 import type { DeckStore } from "../deckStore";
 import { mintTeamId, mintWorkspaceId } from "../ids";
 import type { ContinuationPlans } from "../lifecycle/continuationPlans";
-import { sameFact } from "../lifecycle/startFacts";
+import { sameFact, workspaceSettingsOf } from "../lifecycle/startFacts";
 import { intentOutcomeOf } from "../lifecycle/outcome";
-import { log } from "../../ipc/log";
-import { intentOutcomeText } from "../../presentation/lifecycleWords";
 import type {
   AgentOrchestrator,
   ContinueOptions,
@@ -50,14 +47,11 @@ import type {
 
 export interface LifecycleDoorsDeps {
   deck: DeckStore;
-  actions: DeckActions;
   send(intent: Intent): Promise<Reply>;
   restartTarget(paneId: string): RestartTarget | null;
   startPane(paneId: string): StartPane | undefined;
   probe: WorktreeProbePort;
-  /** Settles once the machine has opened its barrier: an edit made before
-   * that is told it then, instead of being refused and lost for the launch. */
-  opened(): Promise<void>;
+  published(): Promise<number | null>;
   /** Note what a continued session's plan is built from, before its intent
    * goes. */
   continuations: Pick<ContinuationPlans, "expect">;
@@ -123,28 +117,26 @@ export async function forkTranscriptOf(
 export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
   const workspaces = () => deps.deck.getSnapshot().workspaces;
   const lifetime = (ref: WorkspaceRef) => findWorkspaceByRef(workspaces(), ref);
-  /** The machine hears a workspace's edit before anything asked after it:
-   * the host takes intents concurrently, so one sent while an edit is on its
-   * way could overtake it — and a team asked for right after a rename would
-   * be named by the old name. Intents only: a query (a place hint) asked in
-   * the very instant of an edit may still read the copy before it. */
-  let edits: Promise<unknown> = Promise.resolve();
+  // A dependent intent must not overtake an edit still crossing the IPC boundary.
+  const edits = new Map<string, Promise<IntentOutcome>>();
   const send = async (intent: Intent): Promise<IntentOutcome> => intentOutcomeOf(await deps.send(intent));
   const ask = async (intent: Intent): Promise<IntentOutcome> => {
-    await edits;
+    if (intent.kind === "archive" || intent.kind === "closeWorkspace" || intent.kind === "removeUnheld") {
+      await edits.get(intent.workspace);
+    }
     return send(intent);
   };
   const newTeamId = () => mintTeamId(teamIdsOf(workspaces()));
 
   async function createPane(request: CreatePaneRequest): Promise<IntentOutcome> {
-    await edits;
+    await edits.get(request.workspace.id);
     const ws = lifetime(request.workspace);
     if (!ws) return GONE;
     return send({ kind: "seat", workspace: ws.id, team: request.team, member: memberDraft(request.pane, request.role, request.asker) });
   }
 
   async function createTeam(request: CreateTeamRequest): Promise<IntentOutcome> {
-    await edits;
+    await edits.get(request.workspace.id);
     const ws = lifetime(request.workspace);
     if (!ws) return GONE;
     const name = request.name.trim() || nextAutoTeamName(ws);
@@ -176,7 +168,7 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
     const transcriptPath = how === "fork" ? await forkTranscriptOf(record, deps.transcripts.locateTranscript) : undefined;
     // A transcript lookup or an edit may outlive the workspace. Its
     // successor must receive neither this intent nor its source notes.
-    await edits;
+    await edits.get(wsId);
     if (!lifetime(ws)) return GONE;
     const source = { agent: record.agent, session: record.sessionId };
     // What is known of the conversation; what this ask wants — its YOLO
@@ -246,7 +238,7 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
   ): Promise<MemberAnswer<T | Exclude<IntentOutcome, { kind: "accepted" }>>[]> {
     const ws = findWorkspace(workspaces(), wsId);
     if (!ws || !named.length) return [];
-    await edits;
+    await edits.get(wsId);
     if (!lifetime(ws)) return named.map((paneId) => ({ paneId, outcome: { kind: "refused", refusal: { kind: "notFound" } } }));
     if (action === "resume") deps.askedBack(named);
     const reply = await deps.send({ kind: "controlTeam", workspace: wsId, instance: ws.instance, team, action, named: [...named] });
@@ -311,28 +303,21 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
       const ws = lifetime(ref);
       return ws ? ask({ kind: "archive", workspace: ws.id }) : GONE;
     },
-    updateWorkspace(ref, patch) {
-      const before = lifetime(ref);
-      const result = deps.actions.updateWorkspace(ref, patch);
-      const after = result.ok ? findWorkspaceByRef(result.workspaces, ref) : undefined;
-      if (!before || !after) return result;
-      // The machine names, roots and places new teams from its own copy of
-      // these: it hears every change of them, in the order the edits land.
-      const base = worktreeBaseDirOf(after.worktreeBaseDir);
-      if (after.name !== before.name || after.cwd !== before.cwd || base !== worktreeBaseDirOf(before.worktreeBaseDir)) {
-        const describe: Intent = { kind: "describe", workspace: after.id, name: after.name, cwd: after.cwd, worktreeBase: base };
-        // After the edits before it, and once the machine is open; past the
-        // barrier, which is this edit itself.
-        const told = edits.then(deps.opened).then(() => send(describe)).then(
-          (outcome) => {
-            const why = intentOutcomeText(outcome);
-            if (why !== null) log.warn("web:orchestrator", `${after.id}: the machine was not told of its edit — ${why}`);
-          },
-          (e: unknown) => log.warn("web:orchestrator", `${after.id}: the machine was not told of its edit — ${String(e)}`),
-        );
-        edits = told;
-      }
-      return result;
+    updateWorkspace(ws, patch) {
+      const expected = workspaceSettingsOf(ws);
+      const run = async (): Promise<IntentOutcome> => {
+        const page = await deps.published();
+        if (page === null) return { kind: "unanswered", reply: { kind: "unavailable" } };
+        if (!lifetime(ws)) return GONE;
+        return send({ kind: "editWorkspace", workspace: ws.id, instance: ws.instance, page, expected, patch });
+      };
+      const pending = Promise.resolve(edits.get(ws.id)).then(run)
+        .catch((): IntentOutcome => ({ kind: "unanswered", reply: { kind: "unknown" } }));
+      edits.set(ws.id, pending);
+      void pending.then(() => {
+        if (edits.get(ws.id) === pending) edits.delete(ws.id);
+      });
+      return pending;
     },
     async restore(ref) {
       const ws = lifetime(ref);
@@ -349,7 +334,7 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
         const available = deps.startPane(paneId)?.available;
         return { kind: "refused", refusal: { kind: available === false ? "agentUnavailable" : "busy" } };
       }
-      await edits;
+      await edits.get(wsId);
       const folder = () => restartFolder(wsId, paneId, target, mode === "resume");
       const cwd = folder();
       if (typeof cwd !== "string") return cwd;

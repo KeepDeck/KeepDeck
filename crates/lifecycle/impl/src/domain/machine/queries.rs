@@ -332,6 +332,7 @@ mod tests {
         let pane = |n: u64, name: &str| PaneFacts { id: PaneId(n), team: team(name), remote: false, suspended: false };
         let deck = DeckFacts {
             workspaces: vec![WorkspaceFacts {
+                mark: None,
                 id: ws(),
                 name: "app".into(),
                 cwd: Dir::new("/repo"),

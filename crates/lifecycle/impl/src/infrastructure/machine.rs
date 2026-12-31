@@ -122,6 +122,7 @@ mod tests {
     fn deck() -> DeckFacts {
         DeckFacts {
             workspaces: vec![WorkspaceFacts {
+                mark: None,
                 id: ws(),
                 name: "app".into(),
                 cwd: Dir::new("/repo"),

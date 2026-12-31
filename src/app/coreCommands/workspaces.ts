@@ -9,32 +9,14 @@ import {
   teamsOf,
   type AgentLifecycle,
   type Team,
-  type WorkspacePatch,
-  type WorkspaceUpdateRefusal,
 } from "../../domain/deck";
 import type { PaneActivity } from "../../domain/status";
 import { teamOf } from "../../domain/mail";
 import { rawStr, requiredStr } from "./args";
 import type { CoreCommandDeps } from ".";
-import { targetWorkspace, workspaceArchivedMessage } from "./targets";
-
-/** A refused edit in a command's words. The domain decided the refusal; the
- * Workspaces window words the same kinds its own way. A directory is never
- * this command's to change, so its refusals never come here. */
-function updateRefusalText(refusal: WorkspaceUpdateRefusal, name: string): string {
-  switch (refusal.kind) {
-    case "unknown-workspace":
-      return "the workspace is gone";
-    case "archived":
-      return workspaceArchivedMessage({ name });
-    case "mark-too-long":
-      return 'argument "mark" holds at most two characters';
-    case "blank-cwd":
-    case "relative-cwd":
-    case "cwd-not-empty":
-      return "the working directory is not this command's to change";
-  }
-}
+import { targetWorkspace } from "./targets";
+import { intentOutcomeText } from "../../presentation/lifecycleWords";
+import type { WorkspacePatch } from "../../ipc/generated/lifecycle/WorkspacePatch";
 
 /** Activity belongs to the confirmed run. A missing view or missing
  * activity for that run leaves the roster without a report. */
@@ -162,7 +144,7 @@ export function registerWorkspaceCommands(
           description: "Folder new team worktrees are suggested under; blank clears it",
         },
       ],
-      run: (args) => {
+      run: async (args) => {
         const deck = deps.deck();
         // Present-but-blank is refused, not read as "omitted": targetWorkspace
         // answers an omitted one with the ACTIVE workspace, and a caller that
@@ -181,9 +163,9 @@ export function registerWorkspaceCommands(
         if (Object.keys(patch).length === 0) {
           throw new CommandRefusal("nothing to change — pass name, mark or worktreeBaseDir");
         }
-        const result = deps.updateWorkspace({ id: ws.id, instance: ws.instance }, patch);
-        if (!result.ok) throw new CommandRefusal(updateRefusalText(result.refusal, ws.name));
-        const updated = result.workspaces.find((candidate) => candidate.instance === ws.instance);
+        const why = intentOutcomeText(await deps.updateWorkspace(ws, patch));
+        if (why !== null) throw new CommandRefusal(why);
+        const updated = deps.deck().workspaces.find((candidate) => candidate.instance === ws.instance);
         if (!updated) throw new CommandRefusal("the workspace is gone");
         return {
           workspaceId: updated.id,
