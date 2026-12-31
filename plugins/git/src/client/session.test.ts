@@ -1203,16 +1203,24 @@ it.each(["replacement", "revoked"] as const)("retires a displayed checkout as so
 
 it("retries a checkout replacement once and never reclaims a revoked scope", async () => {
   const git = fixture();
-  git.discover.mockResolvedValueOnce(ok(scope("old"))).mockResolvedValueOnce(ok(scope("again")));
-  git.snapshot.mockResolvedValue({ ok: false, error: "changed" });
+  git.discover.mockResolvedValueOnce(ok(scope("old"))).mockResolvedValueOnce(ok(scope("again")))
+    .mockResolvedValueOnce(ok(scope("latest")));
   const session = createSession(git, panel);
+  await until(session, s => !!s.snapshot);
+  session.invalidate("old", "changed");
+  await until(session, s => !!s.snapshot);
+  session.invalidate("again", "changed");
+  await until(session, s => !!s.snapshot || !!s.failure);
+  expect(session.getSnapshot().snapshot?.scope).toBe("latest");
+  git.snapshot.mockResolvedValue({ ok: false, error: "changed" });
+  session.invalidate("latest", "changed");
   await until(session, (s) => s.failure === "changed");
-  expect(git.close.mock.calls).toEqual([["old"], ["again"]]);
+  expect(git.close.mock.calls).toEqual([["old"], ["again"], ["latest"], ["root"]]);
   git.snapshot.mockResolvedValueOnce(ok(snapshot("root", "manual")));
   git.waitForChange.mockResolvedValueOnce({ ok: false, error: "revoked" });
   session.refresh();
   await until(session, (s) => s.failure === "revoked");
-  expect(git.discover).toHaveBeenCalledTimes(3);
+  expect(git.discover).toHaveBeenCalledTimes(5);
   expect(session.getSnapshot().scope).toBeUndefined();
   session.dispose();
 });

@@ -318,6 +318,9 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
     if (active !== selection) return;
     if (!result.ok) return fail(selection, result.error);
     const snapshot = result.value;
+    // Discovery alone cannot confirm a replacement. A successful snapshot
+    // ends this attempt, so a later replacement gets its own retry.
+    selection.retryChange = true;
     returningTeam = undefined;
     selection.reading = false;
     const again = selection.queued;
@@ -788,7 +791,6 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
       if (!active || active.recheckPush || state.setup || state.watchLost || state.scope?.indexLocked || state.scope?.recovery?.kind === "unavailable" ||
           ((last?.action === "commit" || last?.action === "operation") && last.outcome === "unknown" && !state.committing)) start(state.facts, state.teamId);
       else if (state.scope) {
-        active.retryChange = true;
         publish({ requirements: undefined, settingsRevision: (state.settingsRevision ?? 0) + 1 });
         if (active && state.scope) void read(active, state.scope);
       }
