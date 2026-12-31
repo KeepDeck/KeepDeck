@@ -72,6 +72,7 @@ export function heard(facts: SurfaceFacts, fact: TerminalFact): SurfaceFacts {
     case "scrollerStyle":
       return { ...facts, scroller: fact.style, track: fact.track };
     case "title":
+      if (facts.titles.get(fact.session) === fact.title) return facts;
       return { ...facts, titles: new Map(facts.titles).set(fact.session, fact.title) };
     case "freed": {
       const kept = unlost(facts, fact.session);

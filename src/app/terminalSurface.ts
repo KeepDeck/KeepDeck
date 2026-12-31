@@ -206,7 +206,11 @@ interface HeldHole {
  * window's scroll gesture for its view, at most once a frame, at the
  * pointer's point.
  */
-export function startTerminalSurface(terminals: TerminalWindow, { phase, measure, gesture }: StageMeasuring, person: PersonHeard): TerminalSurface {
+export function startTerminalSurface(
+  terminals: Pick<TerminalWindow, "claimed" | "facts" | "subscribe">,
+  { phase, measure, gesture }: StageMeasuring,
+  person: PersonHeard,
+): TerminalSurface {
   const views = new Map<ViewId, RetainedTerminal>();
   const holes = new Map<ViewId, HeldHole>();
   let claimed: Claimed | null = null;
