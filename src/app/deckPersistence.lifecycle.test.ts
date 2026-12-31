@@ -1,14 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createJournalPersistence } from "./journalPersistence";
+import { draftActions } from "./deckActions";
 import type { DeckLoad } from "../domain/lifecycle";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { createDeckStore } from "./deckStore";
 import { createDeckPersistence, type DeckPersistence } from "./deckPersistence";
 
 const ipc = vi.hoisted(() => ({
+  loadJournal: () => Promise.resolve([]),
+  appendJournal: vi.fn<(lines: string[]) => Promise<void>>(),
   loadDeckState: vi.fn<() => Promise<string | null>>(),
   saveDeckState: vi.fn<(json: string) => Promise<void>>(() => Promise.resolve()),
   quarantineDeckState: vi.fn<() => Promise<void>>(() => Promise.resolve()),
 }));
+vi.mock("../ipc/journal", () => ipc);
 vi.mock("../ipc/state", () => ipc);
 vi.mock("./settingsManager", () => ({
   initSettings: () => Promise.resolve(),
@@ -161,6 +166,34 @@ describe("the deck's boot snapshot and saved revisions", () => {
     await vi.runAllTimersAsync();
     expect(ipc.saveDeckState).toHaveBeenCalledTimes(1);
     expect(saved).toHaveBeenLastCalledWith(store.revision());
+  });
+
+  it("keeps the last pane on disk until its session binding survives a failed append", async () => {
+    vi.useFakeTimers();
+    ipc.loadDeckState.mockResolvedValue(STORED);
+    ipc.appendJournal.mockRejectedValueOnce(new Error("disk full")).mockResolvedValue(undefined);
+    const store = createDeckStore();
+    const actions = draftActions(store);
+    const saved = vi.fn<(revision: number) => void>();
+    persistence = createDeckPersistence(store, 1, () => {}, saved);
+    const journal = createJournalPersistence(store, persistence);
+    try {
+      persistence.connected();
+      await vi.runAllTimersAsync();
+      actions.setPaneSession("ws-1", "pane-1", { id: "s-1", boundAt: "2026-11-21T00:00:00.000Z" });
+      actions.closeAgent("ws-1", "pane-1");
+      const closed = store.revision();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.getSnapshot().journal.tail[0].e).toBe("bound");
+      expect(ipc.saveDeckState.mock.lastCall?.[0]).toContain('"s-1"');
+      expect(saved.mock.lastCall?.[0]).toBeLessThan(closed);
+      await vi.runAllTimersAsync();
+      expect(store.getSnapshot().journal.tail).toEqual([]);
+      expect(ipc.saveDeckState.mock.lastCall?.[0]).toContain('"panes":[]');
+      expect(saved.mock.lastCall?.[0]).toBeGreaterThanOrEqual(closed);
+    } finally {
+      journal.dispose();
+    }
   });
 
   it("parks a deck whose unreadable file could not be set aside, as a failed read is, and writes nothing over it", async () => {

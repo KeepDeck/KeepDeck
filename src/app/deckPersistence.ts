@@ -95,7 +95,15 @@ export function createDeckPersistence(
       docExtras,
       newer,
     );
-    return { json, workspaces: state.workspaces };
+    // A close, unbind or switch can overtake journal_append. The previous
+    // snapshot must stand until each binding absent from this one has been
+    // synced. Trimming the journal outbox triggers deckChanged again.
+    const awaitingAppend = state.journal.tail.some((event) =>
+      event.e === "bound" && !state.workspaces.find((ws) => ws.id === event.wsId)?.panes.some((pane) =>
+        pane.id === event.record.paneId && pane.agentType === event.record.agent && pane.session?.id === event.record.sessionId,
+      ),
+    );
+    return { json, workspaces: state.workspaces, awaitingAppend };
   }
 
   function clearTimer(): void {
@@ -116,7 +124,7 @@ export function createDeckPersistence(
     if (disposed || frozen || !connected) return;
     clearTimer();
     dirtySince = null;
-    if (saving) return;
+    if (saving || serialized.awaitingAppend) return;
     const { json: serializedAtStart, workspaces } = serialized;
     const seats = workspaces.flatMap((workspace) =>
       workspace.panes.map((pane) => ({
@@ -138,7 +146,7 @@ export function createDeckPersistence(
         // A revision that came while it was out, writing nothing past it, is
         // on disk with it — the save that follows a change of its own may
         // never come.
-        onSaved(serialized.json === serializedAtStart ? deck.revision() : revisionAtStart);
+        onSaved(!serialized.awaitingAppend && serialized.json === serializedAtStart ? deck.revision() : revisionAtStart);
         if (serialized.json !== serializedAtStart) flushNow();
       },
       (error) => {
@@ -176,7 +184,7 @@ export function createDeckPersistence(
     // A revision that writes nothing new — the file already says this deck —
     // is on disk as it stands: nothing will ever be saved to say so, and a
     // deck command answered at it would wait for that save for good.
-    if (loaded && !saving && serialized.json === lastSaved && !frozen && !disposed) onSaved(deck.revision());
+    if (loaded && !saving && !serialized.awaitingAppend && serialized.json === lastSaved && !frozen && !disposed) onSaved(deck.revision());
     reconcileSave();
   }
 
