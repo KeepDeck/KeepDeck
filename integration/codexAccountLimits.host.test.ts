@@ -10,6 +10,7 @@ import { createDeckStore } from "../src/app/deckStore";
 import { createPaneAttribution } from "../src/app/paneAttribution";
 import { createLimitsFeed } from "../src/app/limitsFeed";
 import { createLimitsIntake } from "../src/app/limitsIntake";
+import { createPaneModels } from "../src/app/paneModels";
 import { createPaneUsage } from "../src/app/paneUsage";
 import { createUsageChannel } from "../src/app/usageChannel";
 import { seatOnRoot } from "../src/domain/deck/teams/testSupport";
@@ -60,7 +61,7 @@ describe("Codex account limits across a plan change", () => {
       swapSources: () => [],
     });
     const channel = createUsageChannel(deck, { list: () => [{ entry }], subscribe: () => () => {} }, usage,
-      attribution, { subscribe: () => () => {}, dispose() {} }, { feed: limits, intake });
+      createPaneModels(() => {}), attribution, { subscribe: () => () => {}, dispose() {} }, { feed: limits, intake });
     const codex = () => limits.getSnapshot()?.agents.find((known) => known.agent === "codex");
     const windows = () => {
       const account = codex()?.account;

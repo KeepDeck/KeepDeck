@@ -339,7 +339,9 @@ does not use it.
 ## Usage
 
 - The statusLine reporter delivers rate limits, cost, model, context window
-  and last-turn tokens, both on events and on a timer.
+  and last-turn tokens, both on events and on a timer. It is sent once, as
+  `agent.report`: `src/usage.ts` reads the numbers and
+  `src/reportedModel.ts` the model and effort.
 - Session token totals come from the transcript (assistant records,
   de-duplicated by message id), including subagent transcripts in
   `<transcript>/subagents/`. They are kept per model (`message.model`),

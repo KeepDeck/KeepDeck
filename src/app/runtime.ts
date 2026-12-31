@@ -160,6 +160,7 @@ import { createLimitsFeed } from "./limitsFeed";
 import { createLimitsIntake } from "./limitsIntake";
 import { createModelCatalogs } from "./modelCatalogs";
 import { createNoticeCarrier } from "./noticeCarrier";
+import { createPaneModels } from "./paneModels";
 import { createPaneUsage } from "./paneUsage";
 import { createUsageChannel } from "./usageChannel";
 import { createUsageFeed, usageLedger } from "./usageFeed";
@@ -524,6 +525,7 @@ export function createAppRuntime(
   // them. Runtime state like the deck store: the orchestrator retires panes
   // and the bridge channels report in with no component mounted.
   const paneUsage = createPaneUsage(limitsIntake.anew);
+  const paneModels = createPaneModels(createDeckActions(deckStore).conversationRan);
   const statusTracker = createAgentStatusTracker();
   // The session-search index's freshness owner — needs are declared by
   // surfaces (browser, spawn picker), when to scan is decided here.
@@ -549,6 +551,7 @@ export function createAppRuntime(
   // owner looks it up instead of holding it — hence the forward reference.
   const lifecycle = createPaneLifecycle(
     paneUsage,
+    paneModels,
     statusTracker,
     attribution,
     () => mail.current(),
@@ -946,6 +949,7 @@ export function createAppRuntime(
         deckStore,
         plugins.pluginRegistries.agents,
         paneUsage,
+        paneModels,
         attribution,
         bindings,
         { feed: limits, intake: limitsIntake },

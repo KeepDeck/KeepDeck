@@ -53,6 +53,7 @@ import {
   claudeUsageWatches,
   normalizeClaudeStatusline,
 } from "./usage";
+import { claudeModel } from "./reportedModel";
 import { claudeUsageProof } from "./usageProof";
 import { forkClaudeSession, type ClaudeForkStore } from "./fork";
 import { claudeHistory, type HistoryPorts } from "./history";
@@ -360,6 +361,7 @@ export function registerClaude(ctx: ClaudePorts): void {
       },
       proof: claudeUsageProof(ctx.services.fs),
     },
+    model: claudeModel,
     // The Mod states the transcript tail's status facts itself, from
     // inside the process: once it says hello, that process's tail carries
     // usage records only — one source per process.

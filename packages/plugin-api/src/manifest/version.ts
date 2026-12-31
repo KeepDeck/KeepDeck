@@ -7,6 +7,8 @@
  * meeting it finds out why.
  *
  * Revision history:
+ *   106 — A built-in agent says what its conversations run on in a part of its
+ *        own, `model`. `runsOn` of a usage normalizer is removed.
  *   105 — An agent can list its models (`models.list`), and say in an effort's
  *        `description` what that level does. Launch hooks receive an
  *        optional modelChoice. A plan or shared client reports in modelDelivery
@@ -55,7 +57,7 @@
  * The team.create and team.add commands now require an explicit agentType
  * for each new member. Their argument specs are available from the registry.
  */
-export const API_VERSION = 105;
+export const API_VERSION = 106;
 
 /** Oldest contract the current host can execute. Raise only for a breaking change. */
 export const MIN_COMPATIBLE_API_VERSION = 100;

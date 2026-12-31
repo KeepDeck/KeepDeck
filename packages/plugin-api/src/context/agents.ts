@@ -35,6 +35,9 @@ export interface AgentContribution {
    * failed) — see `context/status.ts`. Absent = the agent reports no
    * status and its pane shows none. */
   status?: AgentStatus;
+  /** API 106. How to read what this agent's conversations run on. For
+   * built-in plugins only. Absent = the agent does not say. */
+  model?: AgentModel;
   /** How to read this agent's session bindings, where its words differ from
    * the shared ones. Absent = the shared reading. */
   binding?: AgentBinding;
@@ -169,6 +172,18 @@ export interface AgentIconPath {
 export interface ModelChoice {
   id: string;
   effort?: string;
+}
+
+/** API 106. What an agent says one of its conversations runs on now. */
+export interface AgentModel {
+  /** Read one report of the agent, as its reporter sent it. Null when it
+   * names no model or no conversation. `sessionId` is the CLI's own id of the
+   * conversation. The pair is whole: an effort the report does not give is
+   * left out, never taken from an earlier one. The host asks about each live
+   * report of a main conversation, whatever `usage` makes of it. It keeps the
+   * answer with the conversation and hands it to the next resume or fork as
+   * `lastModel`. */
+  normalize(report: unknown): { sessionId: string; choice: ModelChoice } | null;
 }
 
 /** API 105. One level a model can run at. */
@@ -609,7 +624,7 @@ export interface ResumePlanInput extends SpawnPlanInput {
   /** The recorded session to resume. */
   sessionId: string;
   /** API 105. The model and the effort this conversation last ran on, as
-   * its normalizer said in `runsOn`. For a CLI that forgets part of it. Nobody
+   * its `model.normalize` said. For a CLI that forgets part of it. Nobody
    * asked for it now: the plan reports no `modelDelivery`. */
   lastModel?: ModelChoice;
 }
@@ -760,7 +775,7 @@ export interface ForkPlanInput extends SpawnPlanInput {
   /** The source session being forked. */
   sessionId: string;
   /** API 105. The model and the effort the source last ran on, as its
-   * normalizer said in `runsOn`. As for a resume, nobody asked for it now. */
+   * `model.normalize` said. As for a resume, nobody asked for it now. */
   lastModel?: ModelChoice;
   /** The directory the session was recorded in. It may no longer exist —
    * recipes operate on the agent's store, never on the original dir. */

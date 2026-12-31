@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CARRIED_RECORD } from "@keepdeck/plugin-api";
 import { present, watchMatches, watchProject } from "@keepdeck/plugin-api/testing";
+import { claudeModel } from "./reportedModel";
 import { claudeUsageWatches, normalizeClaudeStatusline } from "./usage";
 
 /** The documented statusLine stdin (docs 2.1.x), as the reporter forwards
@@ -35,15 +36,15 @@ const AT = 1_738_400_000_000;
 
 describe("normalizeClaudeStatusline", () => {
   it("says what the conversation runs on, by claude's own ids", () => {
-    const runsOn = (line: Record<string, unknown>) => normalizeClaudeStatusline(report({ ...FULL, ...line }), AT)?.runsOn;
+    const runs = (line: Record<string, unknown>) => claudeModel.normalize(report({ ...FULL, ...line }));
     // As 2.1.358 sends them: a model without levels has no `effort`.
-    expect(runsOn({ model: { id: "claude-opus-4-6[1m]", display_name: "Opus 4.6" }, effort: { level: "xhigh" } })).toStrictEqual({
+    expect(runs({ model: { id: "claude-opus-4-6[1m]", display_name: "Opus 4.6" }, effort: { level: "xhigh" } })).toStrictEqual({
       sessionId: "abc-123",
       choice: { id: "claude-opus-4-6[1m]", effort: "xhigh" },
     });
-    expect(runsOn({})).toStrictEqual({ sessionId: "abc-123", choice: { id: "claude-opus-4-8" } });
+    expect(runs({})).toStrictEqual({ sessionId: "abc-123", choice: { id: "claude-opus-4-8" } });
     for (const line of [{ model: { display_name: "Opus" } }, { model: undefined }, { session_id: "" }]) {
-      expect(runsOn(line)).toBeUndefined();
+      expect(runs(line)).toBeNull();
     }
   });
 
