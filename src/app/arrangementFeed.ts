@@ -29,7 +29,6 @@ import type { arrangementFeed, arrangementSubscribe, FeedFault } from "../ipc/ar
 import type { Arrival } from "../ipc/generated/arrangement/Arrival";
 import type { Chrome } from "../ipc/generated/arrangement/Chrome";
 import type { Feed } from "../ipc/generated/arrangement/Feed";
-import type { PageRoster } from "../ipc/generated/arrangement/PageRoster";
 import type { Snapshot } from "../ipc/generated/arrangement/Snapshot";
 import { log } from "../ipc/log";
 import { rosterSends, rostersOf } from "../presentation/stage/rosterSends";
@@ -121,8 +120,6 @@ export function createArrangementFeed(deps: ArrangementFeedDeps): ArrangementFee
   /** The gates waiting, each for the message it waits for the machine to
    *  have taken — none: the deck's members, not sent yet. */
   const gates = new Set<{ upTo: Numbered | null; open: () => void }>();
-  /** The rosters the machine was told last. */
-  let sent: PageRoster[] = [];
   let membersSent = false;
   let afterMembers: () => void = () => {};
   const members = new Promise<void>((resolve) => {
@@ -229,12 +226,17 @@ export function createArrangementFeed(deps: ArrangementFeedDeps): ArrangementFee
     members(loaded) {
       if (membersSent || disposed) return;
       membersSent = true;
-      sent = rostersOf(deps.deck.getSnapshot());
+      let { workspaces } = deps.deck.getSnapshot();
+      let sent = rostersOf({ workspaces });
       const deck = send({ kind: "deck", loaded, rosters: sent });
       last = deck;
       for (const gate of gates) gate.upTo ??= deck;
       stopDeck = deps.deck.subscribe(() => {
-        const rosters = rostersOf(deps.deck.getSnapshot());
+        const next = deps.deck.getSnapshot().workspaces;
+        // Every roster input lives in workspaces. View changes retain that array.
+        if (next === workspaces) return;
+        workspaces = next;
+        const rosters = rostersOf({ workspaces });
         for (const roster of rosterSends(rosters, sent)) last = send({ kind: "roster", ...roster });
         sent = rosters;
       });
