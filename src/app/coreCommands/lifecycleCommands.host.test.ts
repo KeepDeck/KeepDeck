@@ -819,7 +819,7 @@ describe("the agents' lifecycle commands, on the host", () => {
     expect(flow().closing).toBeNull();
   });
 
-  it("refuses every control to an agent without the power and to a lead of another team, and asks nothing of the machine", async () => {
+  it("refuses control to an agent without the power and to a lead of another team, and asks nothing of the machine", async () => {
     const d = await open();
     const { ws, lead, team, member } = await ledUp(d);
     await uiOn(d);
@@ -830,10 +830,11 @@ describe("the agents' lifecycle commands, on the host", () => {
     await d.upAndBound(peer);
     const stranger = await d.addAgent({ role: "lead", site: { kind: "existing", cwd: other } });
     await d.upAndBound(stranger);
+    // One of each kind: every command that controls is asked in control.test.
     const controls = (agent: string, onTeam: string): [string, RawArgs][] => [
-      ...["agent.close", "agent.stop", "agent.suspend", "agent.resume", "agent.restart"].map((id): [string, RawArgs] => [id, { workspace: ws.id, agent }]),
+      ["agent.close", { workspace: ws.id, agent }],
       ["pane.write", { workspace: ws.id, agent, text: "hi" }],
-      ...["team.suspend", "team.resume", "team.retry", "team.disband"].map((id): [string, RawArgs] => [id, { workspace: ws.id, team: onTeam }]),
+      ["team.disband", { workspace: ws.id, team: onTeam, deleteWorktree: true }],
     ];
     const starts: [string, RawArgs][] = [
       ["team.create", { workspace: ws.id, directory: "root", shared: true, agentType: STUB_AGENT, model: "cli-default", role: "peer" }],
