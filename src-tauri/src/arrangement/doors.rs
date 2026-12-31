@@ -76,14 +76,20 @@ pub async fn arrangement_ask(
 pub fn arrangement_subscribe(arrangement: State<'_, Arrangement>, on_snapshot: Channel<Snapshot>) {
     let mut states = arrangement.state();
     tauri::async_runtime::spawn(async move {
+        let mut previous = None;
         loop {
             // Read and let go at once: the machine publishes under it.
             let (state, version) = {
                 let at = states.borrow_and_update();
                 (Arc::clone(&at.value), at.version)
             };
-            let snapshot = Snapshot::of(&state, version);
-            if on_snapshot.send(snapshot).is_err() || states.changed().await.is_err() {
+            if let Some(snapshot) = Snapshot::changed(&state, version, previous.as_deref()) {
+                if on_snapshot.send(snapshot).is_err() {
+                    return;
+                }
+            }
+            previous = Some(state);
+            if states.changed().await.is_err() {
                 return;
             }
         }

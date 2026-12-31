@@ -3001,6 +3001,55 @@ fn a_door_reads_the_lead_the_machine_holds() {
 // What the page hears.
 
 #[test]
+fn retrying_a_read_only_publishes_changes_to_the_temporary_stage() {
+    let fresh = State::new(REFERENCE);
+    let failed = after(&fresh, loaded(Read::Failed));
+    let retry = after(&failed, Event::RetryRead { attempt: 0 });
+    let failed_again = after(
+        &retry,
+        Event::Loaded {
+            attempt: 1,
+            read: Read::Failed,
+        },
+    );
+    assert!(Snapshot::changed(&failed, 1, Some(&fresh)).is_some());
+    assert!(
+        Snapshot::changed(&retry, 2, None).is_some(),
+        "a new subscription"
+    );
+    assert!(Snapshot::changed(&retry, 2, Some(&failed)).is_none());
+    assert!(Snapshot::changed(&failed_again, 3, Some(&retry)).is_none());
+
+    // A watch may coalesce a retry with a real change.
+    let chrome = after(
+        &retry,
+        Event::Chrome {
+            n: 1,
+            chrome: chrome(7.0),
+        },
+    );
+    assert_eq!(
+        Snapshot::changed(&chrome, 3, Some(&failed)).unwrap().seen,
+        1
+    );
+    let cell = after(&retry, Event::Cell(cell(9)));
+    assert!(Snapshot::changed(&cell, 3, Some(&failed)).is_some());
+    let restored = after(
+        &retry,
+        Event::Loaded {
+            attempt: 1,
+            read: Read::Missing,
+        },
+    );
+    assert_eq!(
+        Snapshot::changed(&restored, 3, Some(&failed))
+            .unwrap()
+            .version,
+        3
+    );
+}
+
+#[test]
 fn the_page_hears_whether_the_file_is_read_and_each_team_s_places() {
     assert!(!Snapshot::of(&State::new(REFERENCE), 0).read);
     let state = State {

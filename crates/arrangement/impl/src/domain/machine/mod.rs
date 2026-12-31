@@ -1096,6 +1096,24 @@ pub struct TeamShape {
 }
 
 impl Snapshot {
+    /// The publication for a subscription that last saw `previous`.
+    pub fn changed(state: &State, version: u64, previous: Option<&State>) -> Option<Snapshot> {
+        // On the temporary grid every page feed (chrome and rosters included)
+        // advances seen. Cell measurements arrive separately. No saved tree
+        // is available to edit yet. A retry alone changes none of these facts.
+        if state.storage_issue() == Some(StorageIssue::RetryingRead)
+            && previous.is_some_and(|last| {
+                last.storage_issue() == Some(StorageIssue::RetryingRead)
+                    && last.seen == state.seen
+                    && last.cell == state.cell
+                    && last.rev == state.rev
+            })
+        {
+            return None;
+        }
+        Some(Self::of(state, version))
+    }
+
     /// What the page hears of `state`.
     pub fn of(state: &State, version: u64) -> Snapshot {
         let teams = state
