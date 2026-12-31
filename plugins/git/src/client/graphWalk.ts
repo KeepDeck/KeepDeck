@@ -6,6 +6,7 @@ export const commitHeight = 34;
 
 // The host also caps a reply at 128 rows and 512 KiB. Bound both the
 // number of replies and the payload, including variable-length parent lists.
+const maxPageUnits = 512 * 1024;
 const maxPages = 16;
 const maxUnits = 2 * 1024 * 1024;
 const maxColumns = 4096;
@@ -143,15 +144,20 @@ export function createGraphWalk(draw: boolean, position?: GraphPosition) {
     return snapshot(chunks.slice(), length, end, width);
   }
 
+  function advance() {
+    if (!next) return false;
+    goal = length;
+    until = length + 1;
+    return true;
+  }
+
   return {
     seek, append,
     next: () => next,
     more: () => !complete && !!next,
-    advance() {
-      if (!next) return false;
-      goal = length;
-      until = length + 1;
-      return true;
+    advance,
+    advanceAtTop() {
+      return chunks[0]?.start === 0 && chunks.length < maxPages && units <= maxUnits - maxPageUnits && advance();
     },
   };
 }

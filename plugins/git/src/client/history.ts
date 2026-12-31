@@ -55,11 +55,13 @@ interface Walk {
   restartAfter: number;
   replaying?: boolean;
   anchor?: Anchor;
+  prependCandidate?: { from: string; oid: string };
 }
 
 // A changed graph has no reusable cursors or known extent. Look at most
 // one resident window ahead, even when the previous walk was much deeper.
 const replacementPages = 16;
+const prependPages = 8;
 
 const empty: HistoryState = { rows: noCommits, loading: false, more: false, selected: null };
 
@@ -121,7 +123,7 @@ export function createHistory(git: GitOperations, session: Session, pages: First
     });
   }
 
-  function read(walk: Walk, preview?: GitGraphRow[]): void {
+  function read(walk: Walk, preview?: GitGraphRow[], background = false): void {
     const { scope, version } = walk;
     const next = walk.cursor.next();
     if (walk.anchor) {
@@ -133,17 +135,17 @@ export function createHistory(git: GitOperations, session: Session, pages: First
         rows, rowsVersion: version, selected: restored(preview, null),
         preview, loading: true, more: false,
       });
-    } else if (!walk.pages || !state.loading) {
+    } else if (!background && (!walk.pages || !state.loading)) {
       publish({ ...(!walk.pages ? withoutRows() : state), loading: true, more: false });
     }
     if (active !== walk) return;
     walk.pending = Symbol();
     const request = next === undefined ? git.graph(scope, version) : git.graph(scope, version, next);
-    void receive(walk.pending, request);
+    void receive(walk.pending, request, background);
   }
 
   // A pending request must not pin the preview or an abandoned walk.
-  async function receive(token: symbol, request: ReturnType<GitOperations["graph"]>) {
+  async function receive(token: symbol, request: ReturnType<GitOperations["graph"]>, background: boolean) {
     const result = await request.catch(() => ({ ok: false, error: "unavailable" } as const));
     if (active?.pending !== token) return;
     const walk = active;
@@ -151,24 +153,27 @@ export function createHistory(git: GitOperations, session: Session, pages: First
     const { scope } = walk;
     const preview = state.preview;
     if (!result.ok) {
+      walk.prependCandidate = undefined;
       pages.delete(key);
       if (result.error === "changed" || result.error === "revoked") return session.invalidate(scope, result.error);
-      if (result.error === "stale" && !walk.anchor && !walk.replaying && walk.pages > walk.restartAfter) {
+      if (result.error === "stale" && !background && !walk.anchor && !walk.replaying && walk.pages > walk.restartAfter) {
         if (preview) publish({ ...withoutRows(), loading: true });
         if (active === walk) refresh(walk);
         return;
       }
-      publish({ ...(preview || walk.anchor ? withoutRows() : state), loading: false, failure: result.error });
+      publish({ ...(preview || walk.anchor ? withoutRows() : state), loading: false, more: false, failure: result.error });
       return;
     }
     const page = result.value;
     if (page.scope !== walk.scope || page.version !== walk.version) {
+      walk.prependCandidate = undefined;
       pages.delete(key);
-      publish({ ...withoutRows(), failure: "stale" });
+      publish({ ...(background ? state : withoutRows()), loading: false, more: false, failure: "stale" });
       return;
     }
     const rows = walk.cursor.append(page);
     if (typeof rows === "string") {
+      walk.prependCandidate = undefined;
       publish({ ...(walk.anchor ? withoutRows() : state), loading: false, more: false, failure: rows });
       return;
     }
@@ -176,16 +181,26 @@ export function createHistory(git: GitOperations, session: Session, pages: First
     walk.pages++;
     if (!rows) return read(walk);
     let prepend: HistoryState["prepend"];
+    if (walk.prependCandidate) {
+      const { from, oid } = walk.prependCandidate;
+      const index = page.rows.findIndex(row => row.oid === oid);
+      if (index >= 0) {
+        prepend = { from, count: rows.end - page.rows.length + index };
+        walk.prependCandidate = undefined;
+      }
+    }
     if (walk.anchor) {
       const { top, oid } = walk.anchor;
       const before = !top && state.rows.at(0);
       const after = rows.at(0);
       if (before && after && before.oid !== after.oid && state.rowsVersion) {
         const index = rows.locate(before.oid);
-        // Disjoint pages can also mean a long branch disappeared. Only
-        // animate a previously unseen tip, without walking to find overlap.
-        if (index || (page.next && isNewTip?.(after.oid) && state.rows.locate(after.oid) === undefined)) {
-          prepend = { from: state.rowsVersion, count: index ?? page.rows.length };
+        if (index) {
+          prepend = { from: state.rowsVersion, count: index };
+        } else if (page.next && isNewTip?.(after.oid) && state.rows.locate(after.oid) === undefined) {
+          // A disjoint first page can also be a reset. Paint it immediately,
+          // then look for the old top in the same live walk.
+          walk.prependCandidate = { from: state.rowsVersion, oid: before.oid };
         }
       }
       const index = Math.floor(top / commitHeight);
@@ -213,6 +228,9 @@ export function createHistory(git: GitOperations, session: Session, pages: First
       ? restored(page.rows, null) ?? (explicitSelection ? state.selected : null)
       : restored(page.rows) ?? (index === undefined ? null : rows.at(index) ?? null);
     publish({ rows, rowsVersion: walk.version, prepend, selected, loading: false, more: walk.cursor.more() });
+    if (active !== walk || walk.pending || !walk.prependCandidate) return;
+    if (walk.pages < prependPages && walk.cursor.advanceAtTop()) read(walk, undefined, true);
+    else walk.prependCandidate = undefined;
   }
 
   function resumeCursor() {
@@ -310,7 +328,7 @@ export function createHistory(git: GitOperations, session: Session, pages: First
       return () => { listeners.delete(listener); };
     },
     more() {
-      if (active && state.more && active.cursor.advance()) read(active);
+      if (active && !active.pending && state.more && active.cursor.advance()) read(active);
     },
     retry() {
       if (!active || !state.failure || refreshing) return;
@@ -327,8 +345,9 @@ export function createHistory(git: GitOperations, session: Session, pages: First
       const index = Math.floor(top / commitHeight);
       if (!active || state.replacing || !(index >= 0 && index < state.rows.length)) return;
       position = { target: active.target, version: active.version, top, length: state.rows.length };
+      if (top) active.prependCandidate = undefined;
       if (state.revealIndex !== undefined) publish({ ...state, revealIndex: undefined });
-      if (!state.failure && !state.preview && !refreshing && active.cursor.seek(index, state.loading)) read(active);
+      if (!state.failure && !state.preview && !refreshing && active.cursor.seek(index, state.loading || !!active.pending)) read(active);
     },
     requireMatch() {
       if (!active) return;

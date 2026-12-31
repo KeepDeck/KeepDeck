@@ -12,14 +12,16 @@ interface Movement {
 // keep their layout, and a second delivery never queues behind the first.
 export function useGraphMotion(revision: string | number | undefined, matches: boolean, prepend: HistoryState["prepend"]) {
   const list = useRef<HTMLUListElement>(null);
-  const previous = useRef(revision);
+  const previous = useRef<{ revision: typeof revision; from?: typeof revision; prepend?: HistoryState["prepend"] }>({ revision });
   const active = useRef<Movement | undefined>(undefined);
   useLayoutEffect(() => () => active.current?.cancel(), []);
 
   useLayoutEffect(() => {
-    const before = previous.current;
-    if (revision === before) return;
-    previous.current = revision;
+    const changed = revision !== previous.current.revision;
+    const from = changed ? previous.current.revision : previous.current.from;
+    const count = !matches && prepend && prepend.from === from ? Math.min(prepend.count, 3) : 0;
+    if (!changed && (!count || prepend === previous.current.prepend)) return;
+    previous.current = { revision, from, prepend };
     const running = active.current;
     const progress = running?.animation.effect?.getComputedTiming().progress ?? 1;
     const remaining = (running?.distance ?? 0) * (1 - progress);
@@ -31,7 +33,6 @@ export function useGraphMotion(revision: string | number | undefined, matches: b
     const media = node.ownerDocument.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)");
     if (media?.matches) return;
 
-    const count = !matches && prepend && prepend.from === before ? Math.min(prepend.count, 3) : 0;
     if (!matches && (!count || viewport.scrollTop > 0)) return;
     const distance = count ? Math.min(3 * commitHeight, count * commitHeight + remaining) : 0;
     const animation = matches

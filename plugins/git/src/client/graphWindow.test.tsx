@@ -467,47 +467,87 @@ it("publishes new tips with their rows and caps a large insert at one short moti
     const animate = vi.fn(() => ({ cancel }));
     Object.defineProperty(inner, "animate", { value: animate });
     const first = present(inner.querySelector(".kdg-commit"), "old head");
-    const refresh = async (version: string, start: number, branch?: number) => {
-      const refs = branch ? [{ name: "refs/heads/topic", oid: oid(branch), commit: oid(branch), upstream: null, symbolic: null }] : [];
-      git.snapshot.mockResolvedValueOnce(ok({ ...snapshot, head: { ...head, oid: oid(start) },
+    const originals = Array.from({ length: total }, (_, index) => row(index));
+    const firstHead = { ...row(6000), parents: [head.oid] };
+    const single = [firstHead, ...originals];
+    const bulk = Array.from({ length: 1000 }, (_, index) => ({
+      ...row(7000 + index), parents: [index === 999 ? firstHead.oid : oid(7001 + index)],
+    })).concat(single);
+    const topic = { ...row(8100), parents: [firstHead.oid] };
+    const refresh = async (version: string, tip: GitGraphRow, rows: GitGraphRow[], branch?: GitGraphRow) => {
+      const refs = branch ? [{ name: "refs/heads/topic", oid: branch.oid, commit: branch.oid, upstream: null, symbolic: null }] : [];
+      git.snapshot.mockResolvedValueOnce(ok({ ...snapshot, head: { ...head, oid: tip.oid },
         repository: { ...present(snapshot.repository, "repository"), graphVersion: version, refs } }));
-      let finish!: () => void;
-      git.graph.mockImplementationOnce(() => new Promise(resolve => {
-        const rows = version === "first" ? [row(start), ...page().rows.slice(0, 127)] : page(String(branch ?? start)).rows;
-        finish = () => resolve(ok({ ...page(), version, rows }));
-      }));
+      function read(start: number) {
+        const end = start + 128;
+        return ok({ scope: snapshot.scope, version, rows: rows.slice(start, end), next: end < rows.length ? String(end) : null });
+      }
+      let finishFirst!: () => void;
+      let finishSecond: (() => void) | undefined;
+      git.graph.mockImplementation(async (_scope, _version, next) => {
+        if (!next) return new Promise(resolve => { finishFirst = () => resolve(read(0)); });
+        if (next === "128" && (version === "bulk" || version === "scroll away")) {
+          return new Promise(resolve => { finishSecond = () => resolve(read(128)); });
+        }
+        return read(Number(next));
+      });
       await act(async () => session.refresh());
-      return finish;
+      return { finishFirst, finishSecond: () => present(finishSecond, "next page")() };
     };
-    const update = await refresh("first", 6000);
+    const update = await refresh("first", firstHead, single);
     expect(inner.querySelector(".kdg-commit")).toBe(first);
     expect(first.textContent).toContain("HEAD");
     expect(graph.labels(oid(0))).toBeUndefined();
     expect(first.hasAttribute("disabled")).toBe(true);
-    await act(async () => update());
+    await act(async () => update.finishFirst());
     expect(inner.querySelector('[data-index="1"] button')).toBe(first);
     expect(first.textContent).not.toContain("HEAD");
     expect(animate).toHaveBeenCalledWith(
       [{ transform: "translateY(-34px)" }, { transform: "translateY(0px)" }], expect.objectContaining({ duration: 200 }),
     );
-    const bulk = await refresh("bulk", 7000);
-    await act(async () => bulk());
+    const large = await refresh("bulk", bulk[0], bulk);
+    await act(async () => large.finishFirst());
+    const newHead = present(inner.querySelector<HTMLButtonElement>(".kdg-commit"), "new head");
+    expect(newHead.textContent).toContain(bulk[0].subject);
+    expect(newHead.disabled).toBe(false);
+    expect(animate).toHaveBeenCalledOnce();
+    await act(async () => large.finishSecond());
+    expect(graph.history.getSnapshot().prepend?.count).toBe(1000);
+    expect(git.graph.mock.calls.filter(([, version]) => version === "bulk")).toHaveLength(8);
     expect(cancel).toHaveBeenCalledOnce();
+    expect(animate).toHaveBeenCalledTimes(2);
     expect(animate).toHaveBeenLastCalledWith(
       [{ transform: "translateY(-102px)" }, { transform: "translateY(0px)" }], expect.objectContaining({ duration: 200 }),
     );
     list.dispatchEvent(new Event("wheel"));
     expect(cancel).toHaveBeenCalledTimes(2);
-    const refs = await refresh("refs", 7000);
-    await act(async () => refs());
+    const refs = await refresh("refs", bulk[0], bulk);
+    await act(async () => refs.finishFirst());
     expect(animate).toHaveBeenCalledTimes(2);
-    const added = await refresh("added", 7000, 8000);
-    await act(async () => added());
+    const added = await refresh("added", bulk[0], [topic, ...bulk], topic);
+    await act(async () => added.finishFirst());
     expect(animate).toHaveBeenCalledTimes(3);
-    const removed = await refresh("removed", 7000);
-    await act(async () => removed());
+    const removed = await refresh("removed", bulk[0], bulk);
+    await act(async () => removed.finishFirst());
     expect(animate).toHaveBeenCalledTimes(3);
-    expect(git.graph).toHaveBeenCalledTimes(6);
+    expect(graph.history.getSnapshot().prepend).toBeUndefined();
+    const reset = await refresh("reset", originals[0], originals);
+    await act(async () => reset.finishFirst());
+    expect(animate).toHaveBeenCalledTimes(3);
+    expect(graph.history.getSnapshot().prepend).toBeUndefined();
+    expect(git.graph.mock.calls.filter(([, version]) => version === "reset")).toHaveLength(8);
+
+    const scrollAway = await refresh("scroll away", bulk[0], bulk);
+    await act(async () => scrollAway.finishFirst());
+    await act(async () => {
+      list.scrollTop = 2 * commitHeight;
+      list.dispatchEvent(new Event("scroll"));
+      list.scrollTop = 0;
+      list.dispatchEvent(new Event("scroll"));
+    });
+    await act(async () => scrollAway.finishSecond());
+    expect(animate).toHaveBeenCalledTimes(3);
+    expect(git.graph.mock.calls.filter(([, version]) => version === "scroll away")).toHaveLength(2);
   } finally {
     act(() => root.unmount());
     restore();
