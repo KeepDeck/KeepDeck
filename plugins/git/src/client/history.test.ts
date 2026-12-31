@@ -453,7 +453,7 @@ it("keeps the reading anchor across repeated changes and a new HEAD only in the 
   const commits = Array.from({ length: 256 }, (_, i) => String(i));
   const changed = { ok: false, error: "changed" } as const;
   const fresh = { scope: "new", checkoutId, head, linked: false, extent: "checkout" } as const;
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   try {
     git.graph.mockResolvedValueOnce(page(commits.slice(0, 128), "second"))
       .mockResolvedValueOnce(page(commits.slice(128), "old"));
@@ -489,6 +489,8 @@ it("keeps the reading anchor across repeated changes and a new HEAD only in the 
     expect(history.place()).toBe(155 * commitHeight + 7);
     expect(git.graph.mock.calls.slice(2)).toEqual([["new", "g2"], ["new", "g2", "fresh"], ["new", "g2", "last"]]);
 
+    // Let this retry series settle before simulating an independent change.
+    await vi.advanceTimersByTimeAsync(1_000);
     git.discover.mockResolvedValueOnce(ok({ ...fresh, checkoutId: "b".repeat(64) }));
     git.snapshot.mockResolvedValueOnce(changed).mockResolvedValueOnce(ok(snapshot("new", "g2")));
     git.graph.mockReturnValueOnce(new Promise(() => {}));
