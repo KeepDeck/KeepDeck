@@ -128,6 +128,7 @@ interface ShapeTurn {
 const CONFIRM_RETRY_MS = 1_000;
 
 const DONE: StageOutcome = { kind: "done" };
+const WAIT_FOR_SHAPE = Symbol("wait for a successor shape");
 
 /** How a write of the stage ended: done — with what its plan answered — or
  * not written, as an action's outcome says. */
@@ -166,7 +167,7 @@ export function createStageActions(
       const focus = writes.viewOf(workspaceId)?.focus;
       // Preserve a newer maximize and its keyboard owner. Only the original
       // visit to the cards may still open the team on the person's behalf.
-      return delayedFocus.get(team) === owner && (!focus || focus === spotlights) && here.workspaceId === workspaceId &&
+      return delayedFocus.get(team) === owner && !shaping.has(team) && (!focus || focus === spotlights) && here.workspaceId === workspaceId &&
         (here.team === team || (here === from && here.team === undefined && !renamed?.()));
     };
   }
@@ -220,12 +221,16 @@ export function createStageActions(
     delayedFocus.set(team, turn.successor);
     turn.release();
     const late = await request;
-    while (delayedFocus.get(team) === turn.successor) {
+    return await waitForFocusTurn(team, turn.successor) ? late : null;
+  }
+
+  async function waitForFocusTurn(team: string, owner: AbortSignal): Promise<boolean> {
+    while (delayedFocus.get(team) === owner) {
       const next = shaping.get(team);
-      if (!next) return late;
+      if (!next) return true;
       await next.result;
     }
-    return null;
+    return false;
   }
 
   async function ask(team: string, intent: Intent, turn?: ShapeTurn): Promise<Extract<AskAnswer, { kind: "answered" }> | { kind: "gone" } | { kind: "unanswered" }> {
@@ -286,17 +291,28 @@ export function createStageActions(
     const { rev, outcome } = answer.answered;
     if (outcome.kind === "refused") return { kind: "refused", refusal: outcome.refusal };
     const { canApplyFocus } = turn;
-    const view = await wrote(
-      (draft) => {
-        if (canApplyFocus && !canApplyFocus()) return [];
-        return afterShapeOn(
-          stageSteps(draft), workspaceId, team, outcome, asker,
-          renamed?.() ?? false, moveSelectionIsCurrent?.() ?? true, intent,
-        );
-      },
-      { team, rev },
-      canApplyFocus ?? moveSelectionIsCurrent ?? renamed,
-    );
+    const plan = (draft: DeckDraft) => {
+      if (canApplyFocus && !canApplyFocus()) {
+        // A successor may already have changed the host. Leave the queue
+        // before waiting for its answer, since its own write uses this queue.
+        if (shaping.has(team)) throw WAIT_FOR_SHAPE;
+        return [];
+      }
+      return afterShapeOn(
+        stageSteps(draft), workspaceId, team, outcome, asker,
+        renamed?.() ?? false, moveSelectionIsCurrent?.() ?? true, intent,
+      );
+    };
+    let view: Wrote<string[]>;
+    for (;;) {
+      try {
+        view = await wrote(plan, { team, rev }, canApplyFocus ?? moveSelectionIsCurrent ?? renamed);
+        break;
+      } catch (error) {
+        if (error !== WAIT_FOR_SHAPE) throw error;
+        if (!(await waitForFocusTurn(team, turn.successor))) return { kind: "unanswered" };
+      }
+    }
     switch (view.kind) {
       case "done": {
         if (outcome.kind !== "visibility") return { kind: "done", outcome };

@@ -583,7 +583,11 @@ describe("a team's shape, from the stage's writer", () => {
     expect(viewOf(deck.store)?.teamOpen).toBe(navigation === "stay" ? "team-1" : undefined);
   });
 
-  it("drops the planned Focus reveal when Even grid takes effect during frame preparation", async () => {
+  it.each([
+    ["Even grid answers first", { intent: { kind: "evenGrid" }, asker: "crumb" }, { kind: "applied", step: { kind: "evenGrid" } }, true],
+    ["Even grid's answer is late", { intent: { kind: "evenGrid" }, asker: "crumb" }, { kind: "applied", step: { kind: "evenGrid" } }, false],
+    ["a resize is refused after the frame arrives", resize, { kind: "refused", refusal: { kind: "pairGone" } }, false],
+  ] as const)("checks the successor before applying a planned Focus reveal: %s", async (_name, next, outcome, replyFirst) => {
     const deck = await rig(deckWith({ minimized: ["pane-1"] }));
     const release = await refusedAfterFocus(deck, "crumb");
     deck.door.hold();
@@ -592,13 +596,29 @@ describe("a team's shape, from the stage's writer", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(deck.door.calls.length).toBeGreaterThan(frames);
 
-    deck.answer(3, { kind: "applied", step: { kind: "evenGrid" } });
-    const grid = deck.stage.shape("ws-1", "team-1", { intent: { kind: "evenGrid" }, asker: "crumb" });
+    const reply = deck.holdAnswer();
+    const successor = deck.stage.shape("ws-1", "team-1", next);
     await vi.advanceTimersByTimeAsync(0);
-    expect(deck.asked.map(([, intent]) => intent.kind)).toEqual(["leadOthers", "resize", "evenGrid"]);
-    deck.door.release();
-    expect((await grid).kind).toBe("done");
+    expect(deck.asked[2]).toEqual(["team-1", next.intent]);
+    if (outcome.kind === "applied") deck.door.rev = 3;
+    if (replyFirst) {
+      reply(deck.door.rev, outcome);
+      await vi.advanceTimersByTimeAsync(0);
+    }
+
+    if (replyFirst) deck.door.release();
+    else deck.door.give();
+    const queued = vi.fn();
+    void deck.writes.write(() => queued());
+    await vi.advanceTimersByTimeAsync(0);
     expect(viewOf(deck.store)?.minimized).toEqual(["pane-1"]);
+    expect(queued).toHaveBeenCalledOnce();
+    deck.door.release();
+    if (!replyFirst) reply(deck.door.rev, outcome);
+    expect((await successor).kind).toBe(outcome.kind === "refused" ? "refused" : "done");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(viewOf(deck.store)?.minimized).toEqual(outcome.kind === "refused" ? undefined : ["pane-1"]);
+    expect(deck.asked.map(([, intent]) => intent.kind)).toEqual(["leadOthers", "resize", next.intent.kind]);
   });
 
   it("lets a successor use the team when an earlier shape never answers", async () => {
