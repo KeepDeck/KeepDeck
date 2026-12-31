@@ -322,7 +322,7 @@ export function createHistory(git: GitOperations, session: Session, pages: First
       }
     },
     select,
-    place: () => active && position?.top,
+    place: () => active?.anchor?.top ?? interrupted?.anchor.top ?? (active && position?.top),
     scrolled(top: number) {
       const index = Math.floor(top / commitHeight);
       if (!active || state.replacing || !(index >= 0 && index < state.rows.length)) return;

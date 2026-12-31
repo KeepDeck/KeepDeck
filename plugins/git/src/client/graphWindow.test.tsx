@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import type { GitGraphPage, GitGraphRow, GitOperations, GitSnapshot, VisibleView } from "@keepdeck/plugin-api";
+import type { GitGraphPage, GitGraphRow, GitOperations, GitResult, GitSnapshot, VisibleView } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { Graph } from "./Graph";
@@ -37,13 +37,13 @@ function page(next?: string): GitGraphPage {
     next: from + 128 >= total ? null : String(from + 128) };
 }
 
-async function fixture() {
+async function fixture(checkoutId?: string) {
   const git = {
     branchSummary: vi.fn<GitOperations["branchSummary"]>().mockResolvedValue({ ok: false, error: "unavailable" }),
     syncOptions: vi.fn<GitOperations["syncOptions"]>().mockResolvedValue({ ok: false, error: "unavailable" }),
     startSync: vi.fn<GitOperations["startSync"]>().mockResolvedValue({ ok: false, error: "stale" }),
     cancelSync: vi.fn<GitOperations["cancelSync"]>().mockResolvedValue(undefined),
-    discover: vi.fn<GitOperations["discover"]>().mockResolvedValue(ok({ head, scope: "repo", linked: false, extent: "checkout" })),
+    discover: vi.fn<GitOperations["discover"]>().mockResolvedValue(ok({ head, scope: "repo", checkoutId, linked: false, extent: "checkout" })),
     snapshot: vi.fn<GitOperations["snapshot"]>().mockResolvedValue(ok(snapshot)),
     waitForChange: vi.fn<GitOperations["waitForChange"]>().mockImplementation(() => new Promise(() => {})),
     graph: vi.fn<GitOperations["graph"]>().mockImplementation(async (_, __, next) => ok(page(next))),
@@ -76,6 +76,84 @@ async function fixture() {
   await ready();
   return { graph, history, session, pages, git, ready };
 }
+
+it.each(["new version", "same version", "replaced", "revoked"])("keeps the scroll frame on rediscovery of history (%s)", async mode => {
+  const { graph, history, git, session } = await fixture("checkout");
+  installResizeObserver();
+  const unpin = pinListViewport("kdg-commits", 204, 640, commitHeight);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const onMenu = vi.fn();
+  const render = (current: GitSnapshot) =>
+    root.render(<Graph key={current.scope} graph={graph} snapshot={current} onMenu={onMenu} onTip={graph.openTip} />);
+  const list = () => host.querySelector<HTMLElement>(".kdg-commits");
+  const top = 154 * commitHeight + 7;
+  const changed = { ok: false, error: "changed" } as const;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  try {
+    await act(async () => {
+      history.more();
+      render(snapshot);
+    });
+    const previous = present(list(), "old list");
+    const selected = present(history.getSnapshot().rows.at(158), "selected commit");
+    await act(async () => {
+      previous.scrollTop = top;
+      previous.dispatchEvent(new Event("scroll"));
+      history.select(selected);
+    });
+    expect(history.place()).toBe(top);
+    expect(previous.scrollTop).toBe(top);
+
+    const sameVersion = mode === "same version";
+    const version = sameVersion ? "g" : "g2";
+    const current = { ...snapshot, scope: "new", head: sameVersion ? head : { ...head, oid: oid(9000) },
+      repository: { ...present(snapshot.repository, "repository"), graphVersion: version } };
+    const rows = Array.from({ length: 256 }, (_, i) => row(i));
+    if (!sameVersion) rows.unshift({ ...row(9000), parents: [head.oid] });
+    const updated = (start = 0): GitGraphPage => ({ scope: current.scope, version,
+      rows: rows.slice(start, start + 128), next: start + 128 < rows.length ? String(start + 128) : null });
+    let finish!: (value: GitResult<GitGraphPage>) => void;
+    git.graph.mockImplementation(async (_scope, _version, next) => next ? ok(updated(Number(next)))
+      : new Promise(resolve => { finish = resolve; }));
+    git.snapshot.mockResolvedValueOnce(changed).mockResolvedValueOnce(changed).mockResolvedValueOnce(changed)
+      .mockResolvedValue(ok(current));
+    git.discover.mockResolvedValue(ok({ scope: current.scope,
+      checkoutId: mode === "replaced" ? "other" : "checkout", head: current.head, linked: false, extent: "checkout" }));
+    await act(async () => {
+      session.refresh();
+      await vi.advanceTimersByTimeAsync(750);
+      render(current);
+    });
+    if (mode === "replaced") {
+      expect(list()).toBeNull();
+    } else {
+      expect(present(list(), "intermediate list").scrollTop).toBe(top);
+      const stale = present(list()?.querySelector<HTMLButtonElement>(".kdg-commit"), "held row");
+      expect(stale.disabled).toBe(true);
+      stale.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      expect(onMenu).not.toHaveBeenCalled();
+    }
+
+    await act(async () => {
+      finish(mode === "revoked" ? { ok: false, error: "revoked" } : ok(updated()));
+    });
+    if (mode === "revoked") {
+      expect(list()).toBeNull();
+      expect(history.place()).toBeUndefined();
+    } else {
+      expect(present(list(), "confirmed list").scrollTop).toBe(mode === "replaced" ? 0 : top + (sameVersion ? 0 : commitHeight));
+      expect(history.getSnapshot().selected?.oid).toBe(mode === "replaced" ? undefined : selected.oid);
+    }
+  } finally {
+    act(() => root.unmount());
+    vi.useRealTimers();
+    graph.dispose();
+    session.dispose();
+    host.remove();
+    unpin();
+  }
+});
 
 it("keeps IME edits private, submits once on Enter and cancels pending input on Escape", async () => {
   const { graph, git, session } = await fixture();
