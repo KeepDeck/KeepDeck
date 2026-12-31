@@ -65,7 +65,7 @@ export const remoteRefusals = {
   remoteMismatch: "The remote reference points to a different object. No changes were sent.",
   pushHooks: "A pre-push hook requires Git in a terminal.",
   pushSigning: "This push requires signing. Use Git in a terminal.",
-  pushDiverged: "Your branch and its destination have diverged. Nothing was sent. Choose Review outgoing commits under the Push arrow.",
+  pushDiverged: "The remote branch has commits missing from your local branch. Nothing was sent. Choose Review outgoing commits under the Push arrow.",
   pushRejected: "The remote rejected the update. Check the destination and permissions.",
   remotePruneHead: "Pruning would remove the target of the remote’s default branch. Fetch without pruning or update its HEAD first.",
   remoteUnsupported: "This remote configuration can’t be changed safely here.",

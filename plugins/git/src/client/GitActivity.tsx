@@ -86,6 +86,9 @@ function describe(entry: Entry) {
         return name + " · Accepted by the server" +
           (entry.sync ? ". Fetch from the upstream remote to refresh the outgoing count." : "");
       }
+      if (entry.command === "publishBranch" && entry.outcome === "remoteMissing") {
+        return name + " · The server didn’t list the destination branch. Nothing was pushed. Choose Review outgoing commits under the Push arrow to check before creating it.";
+      }
       if (entry.outcome === "indexJournal") return name + " · " + pushJournalFailure;
       if (entry.outcome === "unknown") return name + " · Server update not confirmed. Inspect the push destination before trying again.";
     }
