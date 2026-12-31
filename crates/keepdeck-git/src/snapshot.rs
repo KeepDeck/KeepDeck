@@ -105,6 +105,7 @@ pub fn read_with_history(
     let mut start = Some(start);
     checkout.verify().map_err(|_| Changed)?;
     let private = open_dir(&checkout.layout().private).map_err(|_| Unavailable)?;
+    let common = open_dir(&checkout.layout().common).map_err(|_| Unavailable)?;
     let mut modes: Option<(Stat, bool)> = None;
     let references = (include_shared && checkout.selected() == checkout.layout().root)
         .then(|| refs::Reader::new(checkout.selected()));
@@ -112,28 +113,55 @@ pub fn read_with_history(
         .map_err(|_| Unavailable)
         .and_then(|dir| {
             twice(|files| {
+                let before = Stamps::read(&private, &common)?;
                 // Share the mode scan only for an unchanged index.
                 // Neither the status nor its filter configuration is cached.
-                let stamp = || status::index_stamp(&private).map_err(|_| Unavailable);
-                let before = stamp()?;
                 let cached = modes
-                    .filter(|(stat, _)| Some(*stat) == before)
+                    .filter(|(stat, _)| Some(*stat) == before.index)
                     .map(|(_, value)| value);
-                let item = observe(checkout, &dir, references.as_ref(), cached, files)?;
-                if before != stamp()? {
+                let item = observe(checkout, &dir, references.as_ref(), cached, files);
+                // A branch switch or a config write can fail the status read
+                // itself. That is a race, not an unreadable repository.
+                if before != Stamps::read(&private, &common)? {
                     return Err(Changed);
                 }
+                let item = item?;
                 if let Some(start) = start.take() {
                     if matches!(item.shallow, Some(Shallow(Some(_)))) {
                         start(&item);
                     }
                 }
-                modes = before.map(|stat| (stat, item.status.submodules_unchecked));
+                modes = before.index.map(|stat| (stat, item.status.submodules_unchecked));
                 Ok(item)
             })
         });
     checkout.verify().map_err(|_| Changed)?;
     result
+}
+
+/// Files Git rewrites on an ordinary commit, switch or configuration change.
+#[derive(Eq, PartialEq)]
+struct Stamps {
+    index: Option<Stat>,
+    head: Option<Stat>,
+    worktree_config: Option<Stat>,
+    config: Option<Stat>,
+}
+
+impl Stamps {
+    fn read(private: &File, common: &File) -> Result<Self, SnapshotError> {
+        let stamp = |dir, name| match stat_beneath(dir, Path::new(name)) {
+            Ok(stat) => Ok(Some(stat)),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(_) => Err(Unavailable),
+        };
+        Ok(Self {
+            index: status::index_stamp(private).map_err(|_| Unavailable)?,
+            head: stamp(private, "HEAD")?,
+            worktree_config: stamp(private, "config.worktree")?,
+            config: stamp(common, "config")?,
+        })
+    }
 }
 
 fn twice(
