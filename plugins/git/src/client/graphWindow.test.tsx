@@ -473,3 +473,43 @@ it("commits column widths only on release, supports cancellation and keeps the m
     session.dispose();
   }
 });
+
+it("keeps confirmed branch pages through a failed replay but drops them on a failed new filter", async () => {
+  const { graph, git, history, session, ready } = await fixture();
+  const unavailable = { ok: false, error: "unavailable" } as const;
+  try {
+    graph.openBranch({ kind: "commit", oid: oid(500) });
+    await ready();
+    graph.more();
+    await ready();
+    const rows = present(graph.displayed(), "branch commits").rows;
+    const selected = present(rows.at(170), "second page");
+    history.select(selected);
+    graph.remember(true, 170 * commitHeight);
+    git.search.mockResolvedValueOnce(unavailable);
+    graph.more();
+    await ready();
+    expect(graph.displayed()?.rows).toBe(rows);
+    git.search.mockResolvedValueOnce(ok(page())).mockResolvedValueOnce(unavailable);
+    graph.retry();
+    await ready();
+    expect(graph.getSnapshot()?.failure).toBe("unavailable");
+    expect(graph.displayed()?.rows).toBe(rows);
+    expect(history.getSnapshot().selected).toBe(selected);
+    expect(graph.place(true)).toBe(170 * commitHeight);
+
+    git.search.mockImplementation(async (_, __, query) => query.kind === "clear" ? ok(page()) : unavailable);
+    graph.find("different");
+    expect(graph.displayed()?.rows).toBe(rows);
+    await ready();
+    expect(graph.displayed()?.rows.length).toBe(0);
+    expect(history.getSnapshot().selected).toBeNull();
+    git.search.mockResolvedValueOnce(ok({ ...page(), rows: [row(1000)], next: null }));
+    graph.retry();
+    await ready();
+    expect(graph.displayed()?.rows.at(0)?.oid).toBe(oid(1000));
+  } finally {
+    graph.dispose();
+    session.dispose();
+  }
+});

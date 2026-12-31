@@ -20,6 +20,10 @@ interface Results extends HistoryQuery {
   tagComparison?: TagComparison;
 }
 
+function startMatches(query: HistoryQuery["query"], position?: GraphPosition) {
+  return createGraphWalk(query.kind === "tagRange" || (query.kind === "branchRange" && !query.filter), position);
+}
+
 export type GraphModel = ReturnType<typeof createGraphModel>;
 
 // The view owns both walks. A move between documents unmounts the list,
@@ -72,7 +76,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     if (!scope || !version) return;
     cancelTimer();
     matchPlace = position;
-    matches = createGraphWalk(query.kind === "tagRange" || (query.kind === "branchRange" && !query.filter), position);
+    matches = startMatches(query, position);
     const start: Results = { query, text, fallback, mode: query.kind, rows: noCommits, loading: true };
     if (query.kind === "tagRange") {
       history.select(null);
@@ -334,7 +338,12 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     displayed: () => shown,
     find,
     retry() {
-      if (results?.failure) search(results, matchPlace);
+      if (!results?.failure) return;
+      if (results.revision === undefined) return search(results, matchPlace);
+      // The cursor is single-use, but this replay still belongs to the
+      // confirmed query. Keep its revision and rows until the replay lands.
+      matches = startMatches(results.query, matchPlace);
+      read({ ...results, failure: undefined });
     },
     more() {
       if (results?.next && !results.failure && matches.advance()) read(results);
