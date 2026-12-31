@@ -803,7 +803,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
                     <span>{selected.author}{selected.authorTruncated && "…"} · {commitDate(selected.timestamp)}</span>
                     <code>{selected.oid}</code>
                   </header>}
-                  <CommitFiles key={JSON.stringify([snapshot.scope, repo.graphVersion, selected.oid, choice && comparison?.attempt])} choice={choice}
+                  <CommitFiles key={JSON.stringify([graph.generation, selected.oid, choice && comparison?.attempt])} choice={choice}
                     git={git} scope={snapshot.scope} version={repo.graphVersion} row={selected} invalidate={session.invalidate}
                     session={session} resume={preview.commitLocation()} dismissResume={preview.close}
                     browser={browser && !browser.visiting ? browser : undefined}

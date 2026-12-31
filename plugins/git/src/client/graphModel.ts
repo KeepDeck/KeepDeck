@@ -45,6 +45,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
   let clearing: symbol | undefined;
   let scope: string | undefined;
   let version: string | undefined;
+  let generation = 0;
   let matchPlace: GraphPosition | undefined;
   let refs = referenceIndex();
   let painting: RowRefs | undefined;
@@ -186,6 +187,9 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
       if (!choosing && results?.query.kind === "branchRange" && results.query.target !== target) openBranch();
       return;
     }
+    // A → B → A can finish before B returns. Even though the version
+    // matches the painted graph again, its file selections have expired.
+    generation++;
     let repeat: HistoryQuery | undefined = results?.query.kind === "tagRange" || results?.query.kind === "branchRange"
       ? { query: results.query, text: results.text }
       : input.invalid || input.composing ? undefined : historyQuery(input.text);
@@ -340,6 +344,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
       return () => { listeners.delete(listener); };
     },
     getSnapshot: () => results,
+    get generation() { return generation; },
     getInput: () => input,
     displayed: () => shown,
     find,

@@ -275,7 +275,9 @@ async function inspectView(change: GitCommitChange, local: GitChange[] = [], row
   git.discover = async () => ({ ok: true, value: { scope: "scope", checkoutId: "checkout", head, extent: "checkout", linked: false } });
   git.snapshot = async () => ({ ok: true, value: {
     scope: "scope", version: "dirty", head, changes: local, submodulesUnchecked: false,
-    repository: { graphVersion, refs: [], upstream: null, ahead: null, behind: null, resolved: [], operation: { kind: "none" } },
+    repository: { graphVersion, refs: graphVersion === "updated"
+      ? [{ name: "refs/tags/release", oid: commit, commit, upstream: null, symbolic: null }] : [],
+      upstream: null, ahead: null, behind: null, resolved: [], operation: { kind: "none" } },
   } });
   git.waitForChange = () => new Promise(() => {});
   git.graph = async () => ({ ok: true, value: { scope: "scope", version: "refs", rows, next: null } });
@@ -326,7 +328,7 @@ it("reopens the same merge file through the new selection and forgets a missing 
   expect(host.querySelector(".kdg-preview")).toBeNull();
 });
 
-it.each(["restore", "dismiss", "parent removed", "file removed"])("holds a historical diff through graph refresh: %s", async outcome => {
+it.each(["restore", "refs reverted", "dismiss", "parent removed", "file removed"])("holds a historical diff through graph refresh: %s", async outcome => {
   const { git, refresh } = await inspectView(added(0));
   const range = { commit, parent: parents[1] };
   act(() => present(pickerNamed("Compare with", host), "parent picker").click());
@@ -340,6 +342,10 @@ it.each(["restore", "dismiss", "parent removed", "file removed"])("holds a histo
     .mockReturnValueOnce(new Promise(resolve => { finishDiff = resolve; }));
   await act(async () => present(host.querySelector<HTMLButtonElement>(".kdg-change"), "changed file").click());
   const previous = present(host.querySelector(".kdg-preview"), "diff");
+  vi.mocked(git.changes).mockClear();
+  await refresh("refs");
+  expect(git.changes).not.toHaveBeenCalled();
+  expect(git.compareCommit).toHaveBeenCalledOnce();
   let finishGraph!: (value: GitResult<GitGraphPage>) => void;
   git.graph = () => new Promise(resolve => { finishGraph = resolve; });
   await refresh("updated");
@@ -356,16 +362,23 @@ it.each(["restore", "dismiss", "parent removed", "file removed"])("holds a histo
     ok: true, value: { scope, version, range, selection: "fresh", changes, next: null },
   }));
   const row = outcome === "parent removed" ? { ...original, parents: [parents[0]] } : original;
-  await act(async () => finishGraph({ ok: true, value: { scope: "scope", version: "updated", rows: [origin, row], next: null } }));
-  if (outcome !== "restore") {
+  const late = finishGraph;
+  const version = outcome === "refs reverted" ? "refs" : "updated";
+  if (outcome === "refs reverted") await refresh(version);
+  await act(async () => finishGraph({ ok: true, value: { scope: "scope", version, rows: [origin, row], next: null } }));
+  if (outcome !== "restore" && outcome !== "refs reverted") {
     expect(git.compareCommit).toHaveBeenCalledOnce();
     expect(host.querySelector(".kdg-preview")).toBeNull();
     return;
   }
-  expect(git.changes).toHaveBeenLastCalledWith("scope", "updated", range);
-  expect(git.compareCommit).toHaveBeenLastCalledWith("scope", "updated", "fresh", 1, expect.any(AbortSignal));
+  expect(git.changes).toHaveBeenLastCalledWith("scope", version, range);
+  expect(git.compareCommit).toHaveBeenLastCalledWith("scope", version, "fresh", 1, expect.any(AbortSignal));
   expect(previous.isConnected && previous.hasAttribute("inert")).toBe(true);
-  await act(async () => finishDiff(comparison("updated")));
+  await act(async () => finishDiff(comparison(version)));
+  if (outcome === "refs reverted") {
+    await act(async () => late({ ok: true, value: { scope: "scope", version: "updated", rows: [origin], next: null } }));
+    expect(git.compareCommit).toHaveBeenCalledTimes(2);
+  }
   expect(host.querySelector(".kdg-preview")?.hasAttribute("inert")).toBe(false);
   expect(host.querySelector(".kdg-preview .kdg-target")?.textContent).toBe("file-0");
 });

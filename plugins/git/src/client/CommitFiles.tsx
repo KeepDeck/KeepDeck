@@ -231,7 +231,7 @@ export function RangeFiles(props: SharedProps & { choice: Extract<GitRangeChoice
   return <SelectionFiles {...props} oid={props.choice.right} />;
 }
 
-// The panel keys this component by scope, graph version and commit. A WIP
+// The panel keys this component by graph generation and commit. A WIP
 // refresh keeps the chosen parent, while a new range starts at the top.
 export function CommitFiles({ row: { oid, parents }, ...props }: Props) {
   const saved = props.resume?.oid === oid && !props.choice ? props.resume.parent : undefined;
