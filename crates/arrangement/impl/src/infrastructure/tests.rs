@@ -24,7 +24,7 @@ use crate::domain::lead::lead_others;
 use crate::domain::machine::store::{Doc, NotWritten, Read, ShapeStore};
 use crate::domain::machine::{
     Answered, Arrival, Feed, Intent, Member, Outcome, Refusal, Roster, SaveFault, State, Store,
-    UndoKind, Unsaved,
+    UndoKind, Unsaved, Write,
 };
 use crate::domain::shape::tests::{leaf, split};
 use crate::domain::shape::{Axis, Shape};
@@ -187,7 +187,7 @@ async fn ready_run() {
 }
 
 /// The machine's state once `fact` holds of it.
-async fn until(arrangement: &Arrangement, fact: impl Fn(&State) -> bool) -> State {
+async fn until(arrangement: &Arrangement, fact: impl Fn(&State) -> bool) -> Arc<State> {
     let mut states = arrangement.state();
     let said = tokio::time::timeout(PATIENCE, states.wait_for(|at| fact(&at.value))).await;
     let at = said
@@ -242,6 +242,7 @@ async fn a_write_with_no_answer_tells_the_fork_it_is_retried_by_the_limit_and_is
         state.attempt == 1 && state.saved == state.rev
     })
     .await;
+    assert_eq!(state.write, Write::Normal);
     // The wait moved no clock: a longer pause would be jumped over here once
     // the held write is let go.
     assert_eq!(
@@ -249,7 +250,6 @@ async fn a_write_with_no_answer_tells_the_fork_it_is_retried_by_the_limit_and_is
         Duration::from_secs(3),
         "tried again when the pause is over, no later"
     );
-    assert_eq!(state.failed, None);
     assert_eq!(*double.asked.borrow(), 2, "the write, then one again");
     let written = Doc {
         teams: BTreeMap::new(),
@@ -310,10 +310,7 @@ async fn a_file_that_could_not_be_moved_aside_is_never_written() {
     let double = Double::new(said(Read::Unreadable), said(false), None);
     let arrangement = Arrangement::start(double.clone(), REFERENCE);
     arrangement.feed(deck());
-    until(&arrangement, |state| {
-        state.store == Store::Read { writable: false }
-    })
-    .await;
+    until(&arrangement, |state| state.store == Store::QuarantineFailed).await;
     assert_eq!(
         fork(&arrangement).await,
         Response::Replied(Arrival::NotSaved {
@@ -328,8 +325,8 @@ async fn a_file_that_could_not_be_moved_aside_is_never_written() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_read_with_no_answer_leaves_the_file_and_writes_nothing() {
-    let (_find, found) = channel();
+async fn a_read_with_no_answer_opens_the_stage_and_retries_after_the_pause() {
+    let (find, found) = channel();
     let double = Double::new(found, said(true), None);
     let mut reads = double.reads.subscribe();
     let arrangement = Arrangement::start(double.clone(), REFERENCE);
@@ -345,8 +342,24 @@ async fn a_read_with_no_answer_leaves_the_file_and_writes_nothing() {
     );
     tokio::time::advance(SECOND).await;
     let state = until(&arrangement, State::read).await;
-    assert_eq!(state.store, Store::Read { writable: false });
+    assert_eq!(state.store, Store::ReadFailed { attempt: 0 });
     assert_eq!(*double.asides.borrow(), 0, "not moved aside");
+    assert!(double.writes().is_empty());
+    // Keep the OS read blocked across two retries.
+    for _ in 0..2 {
+        tokio::time::advance(Duration::from_secs(3)).await;
+        ready_run().await;
+        tokio::time::advance(STEP_LIMIT).await;
+        ready_run().await;
+    }
+    assert_eq!(*reads.borrow(), 1, "only the first read is blocked");
+    // Its late answer cannot release writes. A fresh read may now begin.
+    find.send(Read::Missing).unwrap();
+    tokio::time::advance(Duration::from_secs(3)).await;
+    answered(reads.wait_for(|&reads| reads == 2)).await.unwrap();
+    find.send(Read::Newer).unwrap();
+    until(&arrangement, |state| state.store == Store::Newer).await;
+    assert!(double.writes().is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -363,12 +376,12 @@ async fn a_move_aside_with_no_answer_leaves_nothing_written_this_run() {
     tokio::time::advance(STEP_LIMIT - SECOND).await;
     assert_eq!(
         arrangement.state().borrow().value.store,
-        Store::Quarantining,
+        Store::Quarantining { attempt: 0 },
         "no answer before the limit"
     );
     tokio::time::advance(SECOND).await;
     let state = until(&arrangement, State::read).await;
-    assert_eq!(state.store, Store::Read { writable: false });
+    assert_eq!(state.store, Store::QuarantineFailed);
 }
 
 #[tokio::test(start_paused = true)]
@@ -428,7 +441,7 @@ async fn an_intent_is_answered_in_the_version_its_change_is_framed_in() {
         framed.rev,
         answer.rev
     );
-    let led = Shape::Custom(lead_others(PaneId(1), &members()));
+    let led = Shape::Custom(lead_others(PaneId(1), &team_asked().members));
     assert_ne!(
         frame(&CHROME, &team_asked(), &led),
         frame(&CHROME, &team_asked(), &Shape::Even)

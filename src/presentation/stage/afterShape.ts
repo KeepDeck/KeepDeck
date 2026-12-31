@@ -8,6 +8,7 @@
  * moved given the keyboard. The machine decides the shape; this decides the
  * view around it, and the stage's writer takes the steps.
  */
+import { findPane, hiddenBy } from "../../domain/deck";
 import type { Intent } from "../../ipc/generated/arrangement/Intent";
 import type { Outcome } from "../../ipc/generated/arrangement/Outcome";
 import type { Refusal } from "../../ipc/generated/arrangement/Refusal";
@@ -27,18 +28,17 @@ export type ShapeAsker = "card" | "crumb" | "divider" | "plaque";
 export interface ShapeAsk {
   intent: Intent;
   asker: ShapeAsker;
+  /** A header move can still update the layout after its selection is stale. */
+  moveSelectionIsCurrent?: () => boolean;
 }
 
-/** How an item of a team's shape ended, as the stage's writer answers it
- * (app/stageActions.ts): the machine's outcome, its view written with the
- * frame of the new shape in; refused by the machine, with why, nothing
- * written; no answer to its ask, nothing written; failed — the frames'
- * fault kept the view back, as it keeps any action of the stage's, after
- * the machine's `outcome` stood; or outlived by the runtime. */
+/** The outcome and its written view, or what kept the action from finishing.
+ * A confirming action has already written its view and can retry the fact. */
 export type ShapeResult =
-  | { kind: "done"; outcome: Exclude<Outcome, { kind: "refused" }> }
+  | { kind: "done"; outcome: Exclude<Outcome, { kind: "refused" | "visibility" }> }
   | { kind: "refused"; refusal: Refusal }
   | { kind: "unanswered" }
+  | { kind: "confirming" }
   | { kind: "failed"; fault: FrameFaultCode; outcome: Exclude<Outcome, { kind: "refused" }> }
   | { kind: "gone" };
 
@@ -56,7 +56,7 @@ export type ShapeSteps = UnhideSteps & MinimizeSteps & Pick<RevealSteps, "open">
  * one rule, the last on its grid kept there — the keyboard of one selected
  * going to the first member left on the grid; the team's maximize ended,
  * so the shape is seen; and the keyboard given to a tile moved by its
- * header (`afterMoveOn`), last, so nothing after takes it away. */
+ * header (`afterMoveOn`) while its selection is still current. */
 export function afterShapeOn(
   steps: ShapeSteps,
   workspaceId: string,
@@ -66,8 +66,11 @@ export function afterShapeOn(
   /** A rename started on the workspace's team cards since the item was
    * asked. */
   renamed = false,
+  selectMovedPane = true,
   intent?: Intent,
-): void {
+): string[] {
+  const before = steps.getSnapshot();
+  const onTeam = (pane: string) => findPane(before.workspaces, workspaceId, pane)?.team.teamId === team;
   // The team first, as a show opens it: a team keeps its own maximize, and
   // the one it is opened with is ended below; the selection the opening
   // repairs lands on the team then in view. Only from the cards level: a
@@ -78,17 +81,30 @@ export function afterShapeOn(
   // that maximize would spring up, and its end below send the member to
   // the shelf the person never saw it leave.
   settleLoneLoanOn(steps, workspaceId, team);
-  // A repeated Focus has no applied step to name its wide tile. If that
-  // pane is on loan, keep it visible when the maximize ends below.
-  if (outcome.kind === "unchanged" && intent?.kind === "leadOthers" && intent.selected) {
+  // Older hosts omit the lead when Focus keeps the shape. An explicitly
+  // requested pane on loan stays visible when its maximize ends.
+  if (outcome.kind === "unchanged" && outcome.lead === undefined &&
+      intent?.kind === "leadOthers" && intent.selected !== undefined && onTeam(intent.selected)) {
     keepOn(steps, workspaceId, intent.selected);
   }
-  for (const paneId of shownBy(outcome)) unhideOn(steps, workspaceId, paneId, "leave");
-  for (const paneId of minimizedBy(outcome)) minimizeOn(steps, workspaceId, paneId);
+  const visibility = visibilityOf(outcome);
+  const panes = visibility?.panes.filter(onTeam) ?? [];
+  for (const pane of panes) {
+    if (visibility?.change === "hide") minimizeOn(steps, workspaceId, pane);
+    else unhideOn(steps, workspaceId, pane, "leave");
+  }
   // Every outcome, unchanged too: each item ends the maximize, so what it
   // made — or kept — is seen.
   endMaximizeOn(steps, workspaceId, team);
-  afterMoveOn(steps, workspaceId, outcome);
+  if (selectMovedPane) afterMoveOn(steps, workspaceId, outcome);
+  if (outcome.kind !== "visibility") return [];
+  const after = steps.getSnapshot().viewByWs[workspaceId];
+  return panes.filter((pane) => {
+    const reasons = hiddenBy(after, pane);
+    if (outcome.change === "show") return reasons.length === 0;
+    // Ending a loan may return a member to the shelf for reasons it already had.
+    return hiddenBy(before.viewByWs[workspaceId], pane).length === 0 && reasons.includes("minimized");
+  });
 }
 
 /** `team` opened as its card asked — by a click, or an item of its shape
@@ -99,21 +115,19 @@ export function openFromCardOn(steps: Pick<ShapeSteps, "open">, workspaceId: str
   if (!renamed) steps.open(workspaceId, team);
 }
 
-/** The members `outcome` brings back onto the grid: the wide tile of
- * Focus and the members Undo unhides. */
-function shownBy(outcome: Exclude<Outcome, { kind: "refused" }>): readonly string[] {
+/** Visibility requested by the initial answer, including hosts that report
+ * minimized/undone directly. Confirmation replies never plan another write. */
+function visibilityOf(outcome: Exclude<Outcome, { kind: "refused" }>): { change: "hide" | "show"; panes: string[] } | null {
   switch (outcome.kind) {
-    case "applied":
-      return outcome.step.kind === "leadOthers" ? [outcome.step.lead] : [];
+    case "visibility":
+      return outcome;
     case "undone":
-      return outcome.unhide;
+      return { change: "show", panes: outcome.unhide };
     case "unchanged":
-      return [];
+      return outcome.lead === undefined ? null : { change: "show", panes: [outcome.lead] };
+    case "applied":
+      if (outcome.step.kind === "minimized") return { change: "hide", panes: outcome.step.panes };
+      if (outcome.step.kind === "leadOthers") return { change: "show", panes: [outcome.step.lead] };
+      return null;
   }
-}
-
-/** The members `outcome` minimizes: the side a divider's release took past
- * its minimum — no one else. */
-function minimizedBy(outcome: Exclude<Outcome, { kind: "refused" }>): readonly string[] {
-  return outcome.kind === "applied" && outcome.step.kind === "minimized" ? outcome.step.panes : [];
 }

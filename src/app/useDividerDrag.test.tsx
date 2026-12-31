@@ -442,6 +442,7 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
     disposals.push(queue.dispose, hints.dispose);
     const outcomes: Outcome[] = [
       { kind: "applied", step: { kind: "resized" } },
+      { kind: "visibility", attempt: 2, change: "hide", panes: ["pane-2", "pane-3"] },
       { kind: "applied", step: { kind: "minimized", panes: ["pane-2", "pane-3"] } },
     ];
     const intents: Intent[] = [];
@@ -494,7 +495,7 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
     await draggedTo(160);
     release(160);
     await settle();
-    expect(intents.map((intent) => intent.kind)).toEqual(["resize", "gestureMinimized"]);
+    expect(intents.map((intent) => intent.kind)).toEqual(["resize", "gestureMinimized", "visibilityWritten"]);
     expect(deck.getSnapshot().viewByWs["ws-1"]?.minimized).toEqual(["pane-2", "pane-3"]);
     key("b");
     expect([document.activeElement, typed]).toEqual([input, ["a", "Escape", "b"]]);
@@ -809,6 +810,7 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
       disposals.push(queue.dispose, hints.dispose);
       const outcomes: Outcome[] = [
         { kind: "applied", step: { kind: "resized" } },
+        { kind: "visibility", attempt: 2, change: "hide", panes: ["pane-3"] },
         { kind: "applied", step: { kind: "minimized", panes: ["pane-3"] } },
       ];
       const intents: Intent[] = [];
@@ -856,7 +858,7 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
       await draggedTo(10, 90);
       release(10, 90);
       await settle();
-      expect(intents.map((intent) => intent.kind)).toEqual(["resizeCorner", "gestureMinimized"]);
+      expect(intents.map((intent) => intent.kind)).toEqual(["resizeCorner", "gestureMinimized", "visibilityWritten"]);
       expect(deck.getSnapshot().viewByWs["ws-1"]?.minimized).toEqual(["pane-3"]);
       key("b");
       expect([document.activeElement, typed]).toEqual([input, ["a", "Escape", "b"]]);

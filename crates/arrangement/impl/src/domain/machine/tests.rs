@@ -131,9 +131,13 @@ fn arrivals(pairs: &[(u64, u64)]) -> BTreeMap<PaneId, PaneId> {
         .collect()
 }
 
+fn loaded(read: Read) -> Event {
+    Event::Loaded { attempt: 0, read }
+}
+
 /// The machine with the file read — there was none — nothing written.
 fn read() -> State {
-    after(&State::new(REFERENCE), Event::Loaded(Read::Missing))
+    after(&State::new(REFERENCE), loaded(Read::Missing))
 }
 
 /// The machine read, its deck loaded whole: team A — lead 1, then 2 and 3,
@@ -225,7 +229,7 @@ fn a_chrome_is_taken_with_its_number() {
     let state = fed(1, chrome(6.0));
     assert_eq!(state.chrome, Some(chrome(6.0)));
     assert_eq!(state.seen, 1);
-    assert_eq!(Snapshot::of(&state).seen, 1, "the page hears it");
+    assert_eq!(Snapshot::of(&state, 0).seen, 1, "the page hears it");
     assert_eq!(state.reference, REFERENCE, "the reference stays");
 }
 
@@ -300,7 +304,7 @@ fn a_cell_is_no_message_of_the_page_s_and_moves_no_number() {
     let state = after(&fed(2, chrome(6.0)), Event::Cell(cell(16)));
     assert_eq!(state.seen, 2, "seen stays where the page's message left it");
     assert_eq!(
-        Snapshot::of(&state).seen,
+        Snapshot::of(&state, 0).seen,
         2,
         "the page hears the same number"
     );
@@ -499,8 +503,8 @@ fn a_team_of_no_member_on_a_deck_is_gone_as_a_roster_of_none_tells() {
     assert_eq!(deck.rosters.get(&team(A)), None);
     assert_eq!(deck.rows.get(&team(A)), None);
     assert_eq!(
-        Snapshot::of(&deck).teams,
-        Snapshot::of(&gone).teams,
+        Snapshot::of(&deck, 0).teams,
+        Snapshot::of(&gone, 0).teams,
         "the page hears the team gone either way"
     );
 }
@@ -596,7 +600,7 @@ fn a_deck_loaded_whole_forgets_what_it_lacks_a_pane_gone_to_another_team_too() {
 #[test]
 fn a_deck_loaded_whole_before_the_file_is_read_forgets_nothing_yet() {
     let unread = State {
-        store: Store::Unread,
+        store: Store::Reading { attempt: 0 },
         ..world()
     };
     let state = after(&unread, deck(2, Load::Loaded, &[roster(A, &[1, 2, 3])]));
@@ -686,12 +690,12 @@ fn a_failed_write_tells_those_waiting_it_is_retried_and_keeps_the_arrival_owed()
             [arrival(1, not_saved(Unsaved::Retrying { fault }))]
         );
         assert_eq!(failed.waiting, []);
-        assert_eq!(failed.failed, Some(fault));
+        assert_eq!(failed.write, Write::Failed(fault));
         assert_eq!(failed.arrivals, state.arrivals, "the arrival stays, owed");
         assert_eq!(
             work(&failed).into_iter().collect::<Vec<_>>(),
             [Work::After(
-                SAVE_RETRY,
+                STORE_RETRY,
                 Event::Retry {
                     attempt: state.attempt
                 }
@@ -735,7 +739,7 @@ fn an_arrival_while_the_write_waits_to_be_retried_is_told_at_once() {
 #[test]
 fn with_nothing_written_this_run_an_arrival_is_told_off_and_kept_in_memory() {
     let before = State {
-        store: Store::Read { writable: false },
+        store: Store::QuarantineFailed,
         ..world()
     };
     let (state, effects) = stepped(&before, arrived(1, A, 4, 2));
@@ -795,11 +799,11 @@ fn the_same_arrival_not_yet_written_waits_for_the_revision_now() {
 #[test]
 fn the_same_arrival_with_nothing_to_wait_for_is_told_its_code_at_once() {
     let off = State {
-        store: Store::Read { writable: false },
+        store: Store::QuarantineFailed,
         ..world()
     };
     let failed = State {
-        failed: Some(SaveFault::Unknown),
+        write: Write::Failed(SaveFault::Unknown),
         rev: 5,
         ..world()
     };
@@ -829,7 +833,7 @@ fn an_arrival_of_a_member_on_the_deck_is_not_kept() {
 #[test]
 fn those_waiting_when_nothing_is_written_any_more_are_told_off() {
     let waiting = State {
-        store: Store::Quarantining,
+        store: Store::Quarantining { attempt: 0 },
         waiting: vec![Waiter {
             ask: AskId(1),
             rev: 5,
@@ -840,7 +844,7 @@ fn those_waiting_when_nothing_is_written_any_more_are_told_off() {
     let (state, effects) = stepped(&waiting, Event::Quarantined { ok: false });
     assert_eq!(effects, [arrival(1, not_saved(Unsaved::Off))]);
     assert_eq!(state.waiting, []);
-    assert_eq!(state.store, Store::Read { writable: false });
+    assert_eq!(state.store, Store::QuarantineFailed);
 }
 
 // Reading the file: nothing written before.
@@ -848,8 +852,11 @@ fn those_waiting_when_nothing_is_written_any_more_are_told_off() {
 #[test]
 fn a_new_machine_reads_the_file_and_writes_nothing() {
     let state = State::new(REFERENCE);
-    assert_eq!(state.store, Store::Unread);
-    assert_eq!(work(&state), Owed::nothing().run(Effect::Load));
+    assert_eq!(state.store, Store::Reading { attempt: 0 });
+    assert_eq!(
+        work(&state),
+        Owed::nothing().run(Effect::Load { attempt: 0 })
+    );
 }
 
 #[test]
@@ -867,7 +874,7 @@ fn an_arrival_before_the_file_is_read_is_told_off_and_written_once_with_the_file
     );
     assert_eq!(
         work(&heard),
-        Owed::nothing().run(Effect::Load),
+        Owed::nothing().run(Effect::Load { attempt: 0 }),
         "no write before the read"
     );
 
@@ -875,8 +882,8 @@ fn an_arrival_before_the_file_is_read_is_told_off_and_written_once_with_the_file
         teams: BTreeMap::from([(team(A), Shape::Custom(lead_and(1, &[2, 3])))]),
         arrivals: BTreeMap::new(),
     };
-    let state = after(&heard, Event::Loaded(Read::Stored(file)));
-    assert_eq!(state.store, Store::Read { writable: true });
+    let state = after(&heard, loaded(Read::Stored(file)));
+    assert_eq!(state.store, Store::Ready);
     let writes: Vec<_> = work(&state).into_iter().collect();
     let doc = Doc {
         teams: BTreeMap::from([(team(A), Shape::Custom(lead_and(1, &[2, 3])))]),
@@ -914,7 +921,7 @@ fn what_the_file_keeps_is_reconciled_with_the_members_known() {
             (team(C), arrivals(&[(12, 10)])),
         ]),
     };
-    let state = after(&known, Event::Loaded(Read::Stored(file.clone())));
+    let state = after(&known, loaded(Read::Stored(file.clone())));
     assert_eq!(
         state.rows[&team(A)],
         custom(lead_and(1, &[2, 4, 3])),
@@ -949,7 +956,7 @@ fn a_file_read_with_a_deck_not_loaded_whole_forgets_nothing() {
         &State::new(REFERENCE),
         deck(1, Load::Quarantined, &[roster(A, &[1, 2])]),
     );
-    let state = after(&before, Event::Loaded(Read::Stored(file.clone())));
+    let state = after(&before, loaded(Read::Stored(file.clone())));
     assert_eq!(doc_of(&state), file);
     assert_eq!(state.rev, state.saved, "nothing to write");
 }
@@ -965,7 +972,7 @@ fn an_arrival_heard_since_the_deck_s_handshake_is_no_orphan_of_it() {
         teams: BTreeMap::new(),
         arrivals: BTreeMap::from([(team(A), arrivals(&[(4, 3), (7, 1)]))]),
     };
-    let state = after(&heard, Event::Loaded(Read::Stored(file)));
+    let state = after(&heard, loaded(Read::Stored(file)));
     assert_eq!(
         state.arrivals,
         BTreeMap::from([(team(A), arrivals(&[(4, 2)]))]),
@@ -983,8 +990,8 @@ fn a_file_that_matches_what_is_known_is_not_written() {
         teams: BTreeMap::from([(team(A), Shape::Custom(lead_and(1, &[2, 3])))]),
         arrivals: BTreeMap::new(),
     };
-    let state = after(&known, Event::Loaded(Read::Stored(file)));
-    assert_eq!(state.store, Store::Read { writable: true });
+    let state = after(&known, loaded(Read::Stored(file)));
+    assert_eq!(state.store, Store::Ready);
     assert_eq!(state.rev, state.saved);
     assert_eq!(work(&state), Owed::nothing());
 }
@@ -997,33 +1004,33 @@ fn a_file_keeping_what_was_heard_meanwhile_is_not_written_again() {
         teams: BTreeMap::new(),
         arrivals: BTreeMap::from([(team(A), arrivals(&[(4, 2)]))]),
     };
-    let state = after(&heard, Event::Loaded(Read::Stored(file)));
+    let state = after(&heard, loaded(Read::Stored(file)));
     assert_eq!((state.rev, state.saved), (1, 1), "what is read is written");
     assert_eq!(work(&state), Owed::nothing());
 }
 
 #[test]
 fn no_file_is_an_empty_one() {
-    let state = after(&State::new(REFERENCE), Event::Loaded(Read::Missing));
-    assert_eq!(state.store, Store::Read { writable: true });
+    let state = after(&State::new(REFERENCE), loaded(Read::Missing));
+    assert_eq!(state.store, Store::Ready);
     assert_eq!(work(&state), Owed::nothing(), "nothing to write");
-    assert!(Snapshot::of(&state).read);
+    assert!(Snapshot::of(&state, 0).read);
 }
 
 #[test]
 fn an_unreadable_file_is_moved_aside_and_the_shapes_start_anew() {
     let heard = stepped(&State::new(REFERENCE), arrived(1, A, 4, 2)).0;
-    let state = after(&heard, Event::Loaded(Read::Unreadable));
-    assert_eq!(state.store, Store::Quarantining);
+    let state = after(&heard, loaded(Read::Unreadable));
+    assert_eq!(state.store, Store::Quarantining { attempt: 0 });
     assert_eq!(
         work(&state),
         Owed::nothing().run(Effect::Quarantine),
         "no write"
     );
-    assert!(!Snapshot::of(&state).read);
+    assert!(!Snapshot::of(&state, 0).read);
 
     let aside = after(&state, Event::Quarantined { ok: true });
-    assert_eq!(aside.store, Store::Read { writable: true });
+    assert_eq!(aside.store, Store::Ready);
     assert_eq!(
         save_owed(&aside),
         Some(Effect::Save {
@@ -1038,34 +1045,102 @@ fn an_unreadable_file_is_moved_aside_and_the_shapes_start_anew() {
     );
 
     let stuck = after(&state, Event::Quarantined { ok: false });
-    assert_eq!(stuck.store, Store::Read { writable: false });
+    assert_eq!(
+        Snapshot::of(&stuck, 0).storage,
+        Some(StorageIssue::QuarantineFailed)
+    );
     assert_eq!(work(&stuck), Owed::nothing(), "nothing written this run");
 }
 
 #[test]
-fn a_newer_file_or_one_not_read_is_left_as_it_is_and_nothing_is_written() {
+fn a_newer_file_is_left_as_it_is_and_nothing_is_written() {
     let heard = stepped(&State::new(REFERENCE), arrived(1, A, 4, 2)).0;
-    for read in [Read::Newer, Read::Failed] {
-        let state = after(&heard, Event::Loaded(read.clone()));
-        assert_eq!(state.store, Store::Read { writable: false }, "{read:?}");
-        assert_eq!(state.rows, BTreeMap::new(), "{read:?}: every team even");
-        assert_eq!(state.arrivals, heard.arrivals, "{read:?}: kept in memory");
-        assert_eq!(
-            work(&state),
-            Owed::nothing(),
-            "{read:?}: no write, nothing moved aside"
-        );
-        assert!(Snapshot::of(&state).read, "{read:?}");
-    }
+    let state = after(&heard, loaded(Read::Newer));
+    assert_eq!(state.arrivals, heard.arrivals);
+    assert_eq!(work(&state), Owed::nothing());
+    let snapshot = Snapshot::of(&state, 0);
+    assert!(snapshot.read);
+    assert_eq!(snapshot.storage, Some(StorageIssue::Newer));
+}
+
+#[test]
+fn a_read_failure_keeps_the_stage_open_but_refuses_edits_until_the_file_is_loaded() {
+    let before = after(
+        &State::new(REFERENCE),
+        deck(1, Load::Loaded, &[roster(C, &[9, 10, 11])]),
+    );
+    let failed = after(&before, loaded(Read::Failed));
+    let snapshot = Snapshot::of(&failed, 0);
+    assert!(snapshot.read);
+    assert_eq!(snapshot.storage, Some(StorageIssue::RetryingRead));
+    assert_eq!(snapshot.teams[0].offers.lead_others, no(Refusal::NotRead));
+    assert_eq!(
+        work(&failed),
+        Owed::nothing().after(STORE_RETRY, Event::RetryRead { attempt: 0 })
+    );
+    let retry = after(&failed, Event::RetryRead { attempt: 0 });
+    assert_eq!(
+        work(&retry),
+        Owed::nothing().run(Effect::Load { attempt: 1 })
+    );
+    assert!(
+        update(&retry, loaded(Read::Missing)).state.is_none(),
+        "late first read"
+    );
+    let next = update(&retry, ask(C, FOCUS_TEAM_LEAD));
+    assert_eq!(next.effects, [refusal(Refusal::NotRead)]);
+    let heard = stepped(&retry, arrived(2, C, 12, 10)).0;
+    let heard = stepped(&heard, arrived(3, C, 13, 10)).0;
+    let heard = stepped(&heard, arrived(4, C, 14, 11)).0;
+    let joined = after(
+        &heard,
+        Event::Roster {
+            n: 2,
+            roster: roster(C, &[9, 10, 11, 12, 13]),
+        },
+    );
+    let remaining = after(
+        &joined,
+        Event::Roster {
+            n: 3,
+            roster: roster(C, &[9, 10, 11, 12]),
+        },
+    );
+    let old = Doc {
+        teams: BTreeMap::from([(team(C), Shape::Custom(lead_and(9, &[10, 11])))]),
+        arrivals: BTreeMap::new(),
+    };
+    let restored = after(
+        &remaining,
+        Event::Loaded {
+            attempt: 1,
+            read: Read::Stored(old),
+        },
+    );
+    let snapshot = Snapshot::of(&restored, 20);
+    assert_eq!(snapshot.storage, None);
+    assert_eq!(snapshot.teams[0].offers.even, Offer::Open);
+    assert_eq!(snapshot.teams[0].places, panes(&[9, 10, 12, 11]));
+    assert_eq!(restored.rows[&team(C)], custom(lead_and(9, &[10, 12, 11])));
+    assert_eq!(
+        restored.arrivals,
+        BTreeMap::from([(team(C), arrivals(&[(14, 11)]))]),
+        "12 has its place, 13 left, and 14 is still to land"
+    );
+    assert_eq!(
+        save_owed(&restored),
+        Some(Effect::Save {
+            rev: restored.rev,
+            attempt: 0,
+            doc: doc_of(&restored),
+        })
+    );
 }
 
 #[test]
 fn the_file_is_read_once() {
     let state = read();
-    for event in [
-        Event::Loaded(Read::Unreadable),
-        Event::Quarantined { ok: false },
-    ] {
+    for event in [loaded(Read::Unreadable), Event::Quarantined { ok: false }] {
         let next = update(&state, event);
         assert_eq!((next.state, next.effects), (None, vec![]));
     }
@@ -1085,7 +1160,7 @@ fn a_revision_not_written_is_written_while_this_run_writes() {
         })
     );
     let off = State {
-        store: Store::Read { writable: false },
+        store: Store::QuarantineFailed,
         ..state
     };
     assert_eq!(work(&off), Owed::nothing());
@@ -1095,7 +1170,7 @@ fn a_revision_not_written_is_written_while_this_run_writes() {
 fn after_a_pause_a_failed_write_is_tried_again_in_a_new_attempt() {
     let failed = State {
         rev: 5,
-        failed: Some(SaveFault::Failed),
+        write: Write::Failed(SaveFault::Failed),
         ..world()
     };
     let retried = after(
@@ -1105,7 +1180,22 @@ fn after_a_pause_a_failed_write_is_tried_again_in_a_new_attempt() {
         },
     );
     assert_eq!(retried.attempt, failed.attempt + 1);
-    assert_eq!(retried.failed, None);
+    assert_eq!(
+        Snapshot::of(&failed, 0).storage,
+        Some(StorageIssue::RetryingWrite)
+    );
+    assert_eq!(
+        Snapshot::of(&retried, 0).storage,
+        Some(StorageIssue::RetryingWrite)
+    );
+    let saved = after(
+        &retried,
+        Event::Saved {
+            rev: retried.rev,
+            attempt: retried.attempt,
+        },
+    );
+    assert_eq!(Snapshot::of(&saved, 0).storage, None);
     assert_eq!(
         save_owed(&retried),
         Some(Effect::Save {
@@ -1124,7 +1214,7 @@ fn another_attempt_s_outcome_changes_nothing() {
         ..world()
     };
     let failed = State {
-        failed: Some(SaveFault::Failed),
+        write: Write::Failed(SaveFault::Failed),
         ..state.clone()
     };
     for (state, event) in [
@@ -1300,7 +1390,30 @@ fn undo_of_a_gesture_that_minimised_shows_its_members_still_on_the_team() {
         },
     );
     let (state, effects) = stepped(&before, undo(A));
-    assert_eq!(effects, [undone(&[3])], "9 is no member");
+    assert_eq!(
+        state.rows[&team(A)].undo,
+        before.rows[&team(A)].undo,
+        "frame not written yet"
+    );
+    assert_eq!(
+        effects,
+        [visibility(1, Visibility::Show, &[3])],
+        "9 is no member"
+    );
+    // Its frame failed: the next Undo can prepare the same write again.
+    let retry = Event::Asked {
+        ask: AskId(2),
+        team: team(A),
+        intent: Intent::Undo,
+    };
+    let (state, _) = stepped(&state, retry);
+    let stale = update(&state, written(A, 1, &[3]));
+    assert_eq!(stale.state, None);
+    let (state, effects) = stepped(&state, written(A, 2, &[3]));
+    assert_eq!(effects, [undone(&[3])]);
+    let replay = update(&state, written(A, 2, &[3]));
+    assert_eq!(replay.state, None);
+    assert_eq!(replay.effects, effects);
     assert_eq!(
         state.rows[&team(A)],
         custom(lead_and(1, &[2, 3])),
@@ -1310,7 +1423,7 @@ fn undo_of_a_gesture_that_minimised_shows_its_members_still_on_the_team() {
 }
 
 #[test]
-fn a_step_is_reconciled_with_the_members_as_the_shape_is_and_never_made_nor_dropped_by_it() {
+fn roster_changes_drop_shape_steps_that_have_no_effect_and_prune_minimized_steps() {
     let mut before = world();
     before.rows.insert(
         team(A),
@@ -1328,27 +1441,7 @@ fn a_step_is_reconciled_with_the_members_as_the_shape_is_and_never_made_nor_drop
         },
     );
     let two = split(Axis::Across, vec![(3.0, leaf(1)), (2.0, leaf(2))]);
-    assert_eq!(state.rows[&team(A)].shape, Shape::Custom(two.clone()));
-    assert_eq!(
-        state.rows[&team(A)].undo,
-        Some(led_from(Shape::Custom(two), 1)),
-        "what changed it as it was"
-    );
-    // 2 leaves too: fewer than two places — the even grid, the step stays.
-    let state = after(
-        &state,
-        Event::Roster {
-            n: 3,
-            roster: roster(A, &[1]),
-        },
-    );
-    assert_eq!(
-        state.rows[&team(A)],
-        Row {
-            shape: Shape::Even,
-            undo: Some(led_from(Shape::Even, 1))
-        }
-    );
+    assert_eq!(state.rows[&team(A)], custom(two));
 
     // The members a gesture minimised: those still on the team; none left,
     // no step.
@@ -1389,6 +1482,24 @@ fn answer(outcome: Outcome) -> Effect {
         ask: AskId(1),
         outcome,
     }
+}
+
+fn visibility(attempt: u64, change: Visibility, ids: &[u64]) -> Effect {
+    answer(Outcome::Visibility(VisibilityCommand {
+        attempt,
+        change,
+        panes: panes(ids),
+    }))
+}
+
+fn written(name: &str, attempt: u64, ids: &[u64]) -> Event {
+    ask(
+        name,
+        Intent::VisibilityWritten {
+            attempt,
+            panes: panes(ids),
+        },
+    )
 }
 
 fn refusal(refusal: Refusal) -> Effect {
@@ -1512,7 +1623,7 @@ fn focus_lays_the_selected_member_first_and_keeps_the_grid_for_undo() {
     );
     assert_eq!(
         state.rows[&team(C)].shape,
-        Shape::Custom(lead_others(PaneId(11), &members(&[9, 10, 11])))
+        Shape::Custom(lead_others(PaneId(11), &panes(&[9, 10, 11])))
     );
     assert_eq!(state.rows[&team(C)].undo, Some(led_from(Shape::Even, 11)));
 }
@@ -1540,7 +1651,7 @@ fn lead_others_chosen_for_an_arrangement_keeps_the_arrangement_as_its_step() {
     assert_eq!(
         state.rows[&team(A)],
         Row {
-            shape: Shape::Custom(lead_others(PaneId(1), &members(&[1, 2, 3]))),
+            shape: Shape::Custom(lead_others(PaneId(1), &panes(&[1, 2, 3]))),
             undo: Some(led_from(Shape::Custom(lead_and(1, &[2, 3])), 1)),
         }
     );
@@ -1549,12 +1660,34 @@ fn lead_others_chosen_for_an_arrangement_keeps_the_arrangement_as_its_step() {
 
 #[test]
 fn a_shape_chosen_that_is_the_team_s_already_is_unchanged_its_step_and_revision_kept() {
-    let mut before = after_asked(&with_c(), ask(C, FOCUS_TEAM_LEAD));
-    // Another step than the shape's own: kept as it is.
-    before.rows.get_mut(&team(C)).expect("C's row").undo = Some(Step::Minimized(panes(&[10])));
-    let next = update(&before, ask(C, FOCUS_TEAM_LEAD));
-    assert_eq!(next.state, None, "nothing changed, the step neither");
-    assert_eq!(next.effects, [answer(Outcome::Unchanged)]);
+    for state in [with_c(), chromed()] {
+        let focus = Intent::LeadOthers {
+            selected: Some(PaneId(10)),
+        };
+        let chosen = after_asked(&state, ask(C, focus.clone()));
+        let waiting = after(&chosen, arrived(1, C, 12, 9));
+        let ids = [9, 10, 11, 12, 13, 14, 15, 16];
+        let first = waiting.shape_of(&team(C), &panes(&ids));
+        let state = after(
+            &waiting,
+            Event::Roster {
+                n: 2,
+                roster: roster(C, &ids),
+            },
+        );
+        assert!(!state.arrivals.contains_key(&team(C)));
+        assert_eq!(state.rows[&team(C)].shape, first);
+        let places = panes(&[10, 9, 12, 13, 14, 15, 16, 11]);
+        assert_eq!(first, Shape::Custom(lead_others(PaneId(10), &places)));
+        let next = update(&state, ask(C, focus));
+        assert_eq!(next.state, None, "the layout, Undo and revision stay");
+        assert_eq!(
+            next.effects,
+            [answer(Outcome::Unchanged {
+                lead: Some(PaneId(10))
+            })]
+        );
+    }
 }
 
 #[test]
@@ -1584,7 +1717,7 @@ fn an_intent_asked_before_the_shapes_file_is_read_is_refused_and_the_file_s_row_
         )
     };
     let quarantining = State {
-        store: Store::Quarantining,
+        store: Store::Quarantining { attempt: 0 },
         ..unread.clone()
     };
     let divider = || divider(C, &[9, 10, 11], &[], (9, 10), false);
@@ -1620,7 +1753,7 @@ fn an_intent_asked_before_the_shapes_file_is_read_is_refused_and_the_file_s_row_
         teams: BTreeMap::from([(team(C), kept.clone())]),
         arrivals: BTreeMap::new(),
     };
-    let read = after(&unread, Event::Loaded(Read::Stored(file)));
+    let read = after(&unread, loaded(Read::Stored(file)));
     assert_eq!(
         read.rows[&team(C)],
         Row {
@@ -1659,7 +1792,7 @@ fn undo_takes_back_what_was_chosen_once_and_then_there_is_nothing_to_undo() {
 #[test]
 fn the_members_told_after_a_choice_keep_its_step_reconciled_and_undo_open() {
     let led = after_asked(&with_c(), ask(C, FOCUS_TEAM_LEAD));
-    for (n, ids) in [(2, &[9, 10, 11, 12][..]), (3, &[9, 11])] {
+    for (n, ids) in [(2, &[9, 10, 11, 12][..]), (3, &[9, 11]), (4, &[9])] {
         let state = after(
             &led,
             Event::Roster {
@@ -1672,7 +1805,7 @@ fn the_members_told_after_a_choice_keep_its_step_reconciled_and_undo_open() {
             Some(led_from(Shape::Even, 9)),
             "{ids:?}"
         );
-        let heard = Snapshot::of(&state);
+        let heard = Snapshot::of(&state, 0);
         let c = heard
             .teams
             .iter()
@@ -1856,6 +1989,76 @@ fn a_divider_released_on_the_even_grid_fixes_it_moves_two_shares_and_undo_takes_
 }
 
 #[test]
+fn a_divider_resize_loses_its_undo_when_one_of_the_two_panes_leaves() {
+    let before = after(
+        &chromed(),
+        Event::Roster {
+            n: 2,
+            roster: roster(C, &[9, 10]),
+        },
+    );
+    let track = divider(C, &[9, 10], &[], (9, 10), false);
+    let (state, effects) = stepped(&before, ask(C, resize(track, 98.2)));
+    assert_eq!(effects, [resized()]);
+
+    let state = after(
+        &state,
+        Event::Roster {
+            n: 3,
+            roster: roster(C, &[9]),
+        },
+    );
+    let snapshot = Snapshot::of(&state, 0);
+    let c = snapshot
+        .teams
+        .iter()
+        .find(|shape| shape.team == team(C))
+        .expect("C is heard");
+    assert_eq!(c.undo, None);
+    assert_eq!(c.offers.undo, no(Refusal::NothingToUndo));
+    assert_eq!(
+        update(&state, undo(C)).effects,
+        [refusal(Refusal::NothingToUndo)]
+    );
+}
+
+#[test]
+fn a_focus_resize_survives_other_departures_until_its_divider_leaves() {
+    let ids = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+    let tell = |n, ids: &[u64]| Event::Roster {
+        n,
+        roster: roster(C, ids),
+    };
+    let team_of_nine = after(&chromed(), tell(2, &ids));
+    let chosen = after_asked(&team_of_nine, ask(C, FOCUS_TEAM_LEAD));
+    let track = divider(C, &ids, &[], (2, 3), true);
+    let (adjusted, effects) = stepped(&chosen, ask(C, resize(track, 48.0)));
+    assert_eq!(effects, [resized()]);
+
+    let first = after(&adjusted, tell(3, &[1, 2, 3, 5, 6, 7, 8, 9]));
+    let Shape::Custom(manual) = &adjusted.rows[&team(C)].shape else {
+        panic!("resized Focus")
+    };
+    assert_eq!(
+        first.rows[&team(C)].shape,
+        Shape::Custom(manual.keep(&|pane| pane != PaneId(4)).unwrap())
+    );
+    assert!(first.rows[&team(C)].undo.is_some());
+
+    let remaining = [1, 2, 5, 6, 7, 8, 9];
+    let expected = Shape::Custom(lead_others(PaneId(1), &panes(&remaining)));
+    assert_eq!(first.shape_of(&team(C), &panes(&remaining)), expected);
+    let last = after(&first, tell(4, &remaining));
+    assert_eq!(
+        last.rows[&team(C)],
+        Row {
+            shape: expected,
+            undo: None
+        }
+    );
+}
+
+#[test]
 fn a_divider_released_on_the_even_grid_within_6_px_of_where_it_stands_changes_nothing() {
     // A member hidden too: the tree the picture is fixed as holds it after
     // 10, and is no even grid of the three — yet nothing moved.
@@ -1864,7 +2067,7 @@ fn a_divider_released_on_the_even_grid_within_6_px_of_where_it_stands_changes_no
         for by in [5.9, -5.9] {
             let next = update(&chromed(), ask(C, resize(track.clone(), by)));
             assert_eq!(next.state, None, "{hidden:?} {by}");
-            assert_eq!(next.effects, [answer(Outcome::Unchanged)]);
+            assert_eq!(next.effects, [answer(Outcome::Unchanged { lead: None })]);
         }
     }
 }
@@ -1911,7 +2114,7 @@ fn a_row_this_build_cannot_read_is_released_as_the_even_grid_it_lays() {
     );
     let next = update(&before, ask(C, resize(nine_ten(), 5.0)));
     assert_eq!(next.state, None, "within 6 px: the row stands");
-    assert_eq!(next.effects, [answer(Outcome::Unchanged)]);
+    assert_eq!(next.effects, [answer(Outcome::Unchanged { lead: None })]);
     let (state, effects) = stepped(&before, ask(C, resize(nine_ten(), 98.2)));
     assert_eq!(effects, [resized()]);
     let row = &state.rows[&team(C)];
@@ -1997,7 +2200,11 @@ fn a_double_click_on_a_split_even_already_changes_nothing() {
     for (name, track) in [(C, nine_ten()), (A, column)] {
         let next = update(&before, ask(name, Intent::Equalize { track }));
         assert_eq!(next.state, None, "{name}");
-        assert_eq!(next.effects, [answer(Outcome::Unchanged)], "{name}");
+        assert_eq!(
+            next.effects,
+            [answer(Outcome::Unchanged { lead: None })],
+            "{name}"
+        );
     }
 }
 
@@ -2098,7 +2305,7 @@ fn a_corner_released_within_6_px_of_where_it_stands_moves_only_its_other_boundar
     for (across, down) in [(5.9, -5.9), (-5.9, 5.9), (0.0, 0.0)] {
         let next = update(&before, ask(C, resize_corner(cross.clone(), across, down)));
         assert_eq!(next.state, None, "{across}, {down}");
-        assert_eq!(next.effects, [answer(Outcome::Unchanged)]);
+        assert_eq!(next.effects, [answer(Outcome::Unchanged { lead: None })]);
     }
     // Within 6 px across, 29.4 px down: the boundaries across stand, even.
     let (state, effects) = stepped(&before, ask(C, resize_corner(cross.clone(), 5.9, 29.4)));
@@ -2175,7 +2382,7 @@ fn a_corner_double_clicked_evens_both_boundaries_splits_out_in_one_step() {
     // Even already: nothing.
     let next = update(&state, ask(C, equalize()));
     assert_eq!(next.state, None);
-    assert_eq!(next.effects, [answer(Outcome::Unchanged)]);
+    assert_eq!(next.effects, [answer(Outcome::Unchanged { lead: None })]);
 }
 
 #[test]
@@ -2185,20 +2392,18 @@ fn a_side_minimised_by_a_gesture_is_the_step_of_the_members_on_the_team_the_shap
         panes: panes(&[3, 9, 2]),
     };
     let (state, effects) = stepped(&before, ask(A, minimized));
+    assert_eq!(effects, [visibility(1, Visibility::Hide, &[3, 2])]);
+    assert_eq!(state.rows, before.rows);
+    let (state, effects) = stepped(&state, written(A, 1, &[2, 9]));
     assert_eq!(
         effects,
         [answer(Outcome::Applied {
-            step: UndoKind::Minimized {
-                panes: panes(&[3, 2])
-            }
+            step: UndoKind::Minimized { panes: panes(&[2]) }
         })]
     );
     assert_eq!(
-        state.rows[&team(A)],
-        Row {
-            shape: Shape::Custom(lead_and(1, &[2, 3])),
-            undo: Some(Step::Minimized(panes(&[3, 2]))),
-        }
+        state.rows[&team(A)].undo,
+        Some(Step::Minimized(panes(&[2])))
     );
     assert_eq!(
         doc_of(&state),
@@ -2207,8 +2412,19 @@ fn a_side_minimised_by_a_gesture_is_the_step_of_the_members_on_the_team_the_shap
     );
     assert_eq!(state.rev, before.rev, "nothing to write");
     others_stay(&before, &state, A);
+    // The deck write landed and the host took its fact, but the reply was lost.
+    let replay = update(&state, written(A, 1, &[2, 9]));
+    assert_eq!(replay.state, None);
+    assert_eq!(replay.effects, effects);
+    let changed_fact = update(&state, written(A, 1, &[3]));
+    assert_eq!(changed_fact.state, None);
+    assert_eq!(
+        changed_fact.effects,
+        [answer(Outcome::Unchanged { lead: None })]
+    );
     let (state, effects) = stepped(&state, undo(A));
-    assert_eq!(effects, [undone(&[3, 2])]);
+    assert_eq!(effects, [visibility(1, Visibility::Show, &[2])]);
+    let (state, _) = stepped(&state, written(A, 1, &[2]));
     assert_eq!(state.rows[&team(A)], custom(lead_and(1, &[2, 3])));
 
     // A team in the even grid holds the step with no row on the file.
@@ -2217,6 +2433,7 @@ fn a_side_minimised_by_a_gesture_is_the_step_of_the_members_on_the_team_the_shap
         panes: panes(&[10]),
     };
     let state = after_asked(&before, ask(C, minimized));
+    let state = after_asked(&state, written(C, 1, &[10]));
     assert_eq!(
         state.rows[&team(C)],
         Row {
@@ -2229,13 +2446,69 @@ fn a_side_minimised_by_a_gesture_is_the_step_of_the_members_on_the_team_the_shap
 }
 
 #[test]
+fn a_late_visibility_fact_cannot_advertise_a_superseded_step() {
+    let gesture = Intent::GestureMinimized { panes: panes(&[2]) };
+    let pending = after_asked(&world(), ask(A, gesture));
+    let fact = || written(A, 1, &[2]);
+    let accepted = after_asked(&pending, fact());
+    for event in [
+        deck(2, Load::Loaded, &[roster(A, &[1, 2, 3])]),
+        Event::Roster {
+            n: 2,
+            roster: roster(A, &[1, 3]),
+        },
+        ask(A, Intent::EvenGrid),
+        Event::Asked {
+            ask: AskId(2),
+            team: team(A),
+            intent: Intent::Undo,
+        },
+    ] {
+        let newer = after_asked(&accepted, event);
+        let late = update(&newer, fact());
+        assert_eq!(late.state, None);
+        assert_eq!(late.effects, [answer(Outcome::Unchanged { lead: None })]);
+    }
+}
+
+#[test]
 fn a_gesture_that_minimised_no_member_of_the_team_changes_nothing() {
     for gone in [&[9][..], &[]] {
         let minimized = Intent::GestureMinimized { panes: panes(gone) };
         let next = update(&world(), ask(A, minimized));
         assert_eq!(next.state, None, "{gone:?}");
-        assert_eq!(next.effects, [answer(Outcome::Unchanged)], "{gone:?}");
+        assert_eq!(
+            next.effects,
+            [answer(Outcome::Unchanged { lead: None })],
+            "{gone:?}"
+        );
     }
+
+    // The target turned out to be the last visible pane when the deck write landed.
+    let resized = after_asked(&chromed(), ask(C, resize(nine_ten(), 98.2)));
+    let gesture = ask(
+        C,
+        Intent::GestureMinimized {
+            panes: panes(&[10]),
+        },
+    );
+    let pending = after_asked(&resized, gesture);
+    let unchanged = after_asked(&pending, written(C, 1, &[]));
+    assert_eq!(unchanged.rows, resized.rows);
+    let undone = after_asked(&unchanged, undo(C));
+    assert!(
+        !undone.rows.contains_key(&team(C)),
+        "the earlier resize still goes back to even"
+    );
+
+    // A newer shape operation can finish even if the visibility reply never came.
+    let newer = after_asked(&pending, undo(C));
+    assert!(!newer.rows.contains_key(&team(C)));
+    assert_eq!(update(&newer, written(C, 1, &[10])).state, None);
+
+    // A reply from the old page after its replacement's deck handshake.
+    let reloaded = after_asked(&pending, deck(20, Load::Loaded, &[roster(C, &[9, 10, 11])]));
+    assert_eq!(update(&reloaded, written(C, 1, &[10])).state, None);
 }
 
 #[test]
@@ -2259,8 +2532,14 @@ fn a_gesture_before_the_shapes_file_is_read_is_refused_and_changes_nothing() {
         eleven_onto_nine(How::Swap),
     ] {
         let (taken, _) = stepped(&read, ask(C, intent.clone()));
-        assert_ne!(taken.rows[&team(C)], uneven, "taken once read: {intent:?}");
-        for store in [Store::Unread, Store::Quarantining] {
+        assert!(
+            taken.rows[&team(C)] != uneven || taken.visibility.contains_key(&team(C)),
+            "taken once read: {intent:?}"
+        );
+        for store in [
+            Store::Reading { attempt: 0 },
+            Store::Quarantining { attempt: 0 },
+        ] {
             let unread = State {
                 store,
                 ..read.clone()
@@ -2289,7 +2568,7 @@ fn a_gesture_asked_with_no_chrome_held_changes_nothing() {
     ] {
         let next = update(&before, ask(C, intent));
         assert_eq!(next.state, None);
-        assert_eq!(next.effects, [answer(Outcome::Unchanged)]);
+        assert_eq!(next.effects, [answer(Outcome::Unchanged { lead: None })]);
     }
     // A release with no cell held: no way to tell where its tracks reach,
     // nor what a half moved beside another holds.
@@ -2305,7 +2584,7 @@ fn a_gesture_asked_with_no_chrome_held_changes_nothing() {
     ] {
         let next = update(&uncelled, ask(C, intent));
         assert_eq!(next.state, None);
-        assert_eq!(next.effects, [answer(Outcome::Unchanged)]);
+        assert_eq!(next.effects, [answer(Outcome::Unchanged { lead: None })]);
     }
 }
 
@@ -2503,7 +2782,7 @@ fn a_tile_released_beside_where_it_stands_already_changes_nothing() {
     // The analyst under the reviewer: it stands there.
     let next = update(&before, of_one(move_of(&[], 5, 4, How::Below)));
     assert_eq!(next.state, None);
-    assert_eq!(next.effects, [answer(Outcome::Unchanged)]);
+    assert_eq!(next.effects, [answer(Outcome::Unchanged { lead: None })]);
 }
 
 #[test]
@@ -2618,7 +2897,7 @@ fn the_machine_answers_each_release_as_its_zone_lands() {
                     }
                     Lands::Stays => {
                         seen[1] = true;
-                        assert_eq!(effects, [answer(Outcome::Unchanged)], "{at}");
+                        assert_eq!(effects, [answer(Outcome::Unchanged { lead: None })], "{at}");
                     }
                     Lands::NoRoom => {
                         seen[2] = true;
@@ -2760,8 +3039,57 @@ fn a_door_reads_the_lead_the_machine_holds() {
 // What the page hears.
 
 #[test]
+fn retrying_a_read_only_publishes_changes_to_the_temporary_stage() {
+    let fresh = State::new(REFERENCE);
+    let failed = after(&fresh, loaded(Read::Failed));
+    let retry = after(&failed, Event::RetryRead { attempt: 0 });
+    let failed_again = after(
+        &retry,
+        Event::Loaded {
+            attempt: 1,
+            read: Read::Failed,
+        },
+    );
+    assert!(Snapshot::changed(&failed, 1, Some(&fresh)).is_some());
+    assert!(
+        Snapshot::changed(&retry, 2, None).is_some(),
+        "a new subscription"
+    );
+    assert!(Snapshot::changed(&retry, 2, Some(&failed)).is_none());
+    assert!(Snapshot::changed(&failed_again, 3, Some(&retry)).is_none());
+
+    // A watch may coalesce a retry with a real change.
+    let chrome = after(
+        &retry,
+        Event::Chrome {
+            n: 1,
+            chrome: chrome(7.0),
+        },
+    );
+    assert_eq!(
+        Snapshot::changed(&chrome, 3, Some(&failed)).unwrap().seen,
+        1
+    );
+    let cell = after(&retry, Event::Cell(cell(9)));
+    assert!(Snapshot::changed(&cell, 3, Some(&failed)).is_some());
+    let restored = after(
+        &retry,
+        Event::Loaded {
+            attempt: 1,
+            read: Read::Missing,
+        },
+    );
+    assert_eq!(
+        Snapshot::changed(&restored, 3, Some(&failed))
+            .unwrap()
+            .version,
+        3
+    );
+}
+
+#[test]
 fn the_page_hears_whether_the_file_is_read_and_each_team_s_places() {
-    assert!(!Snapshot::of(&State::new(REFERENCE)).read);
+    assert!(!Snapshot::of(&State::new(REFERENCE), 0).read);
     let state = State {
         rosters: BTreeMap::from([
             (team(A), members(&[1, 2, 3])),
@@ -2781,8 +3109,10 @@ fn the_page_hears_whether_the_file_is_read_and_each_team_s_places() {
         ..world()
     };
     assert_eq!(
-        Snapshot::of(&state),
+        Snapshot::of(&state, 0),
         Snapshot {
+            version: 0,
+            storage: None,
             seen: 1,
             read: true,
             teams: vec![
@@ -2829,7 +3159,7 @@ fn the_page_hears_every_item_refused_until_the_shapes_file_is_read() {
         &State::new(REFERENCE),
         deck(1, Load::Loaded, &[roster(C, &[9, 10, 11])]),
     );
-    let heard = Snapshot::of(&unread);
+    let heard = Snapshot::of(&unread, 0);
     assert!(!heard.read);
     assert_eq!(
         heard.teams[0].offers,
@@ -2873,14 +3203,14 @@ fn the_page_hears_each_team_s_lead_its_offers_and_what_its_undo_takes_back() {
             (
                 team(C),
                 Row {
-                    shape: Shape::Custom(lead_others(PaneId(9), &members(&[9, 10]))),
+                    shape: Shape::Custom(lead_others(PaneId(9), &panes(&[9, 10]))),
                     undo: Some(led_from(Shape::Even, 9)),
                 },
             ),
         ]),
         ..world()
     };
-    let heard: Vec<(Option<PaneId>, Offers, Option<UndoKind>)> = Snapshot::of(&state)
+    let heard: Vec<(Option<PaneId>, Offers, Option<UndoKind>)> = Snapshot::of(&state, 0)
         .teams
         .into_iter()
         .map(|shape| (shape.lead, shape.offers, shape.undo))

@@ -41,7 +41,7 @@
  * once, even while an answer is still owed by a door or a gate that will
  * never give it now.
  */
-import type { DeckAction, DeckState } from "../domain/deck";
+import type { DeckAction, DeckState, WorkspaceView } from "../domain/deck";
 import type { FrameFault } from "../ipc/arrangement";
 import type { ArrangementFeed, ForkArrival } from "./arrangementFeed";
 import { draftActions, type AllDeckActions } from "./deckActions";
@@ -68,7 +68,17 @@ export type Written<T> =
   | { kind: "failed"; fault: FrameFault }
   | { kind: "gone" };
 
+interface StageLocation {
+  readonly workspaceId: string;
+  readonly team: string | undefined;
+}
+
 export interface DeckWrites {
+  /** The current visit to a workspace's cards or team. A return to the
+   * same place is a new visit. */
+  location(): StageLocation;
+  /** The workspace view as it stands when a write is acknowledged. */
+  viewOf(workspaceId: string): WorkspaceView | undefined;
   /** Plan a write on a draft of the deck, and write it once every step
    * before it is done, the forks it seats are answered by the arrangement,
    * and the frames of the deck it makes are in — with `renew`, those of the
@@ -121,6 +131,14 @@ export function createDeckWrites(
   /** Where a fork's arrival is told, and answered. */
   feed: Pick<ArrangementFeed, "arrived">,
 ): DeckWrites {
+  let location: StageLocation;
+  function trackLocation() {
+    const { activeId, viewByWs } = store.getSnapshot();
+    const team = viewByWs[activeId]?.teamOpen;
+    if (location?.workspaceId !== activeId || location.team !== team) location = { workspaceId: activeId, team };
+  }
+  trackLocation();
+  const stopTracking = store.subscribe(trackLocation);
   let disposed = false;
   let leave: () => void = () => {};
   /** Settles to gone once the runtime goes: a step waiting for its frames
@@ -156,12 +174,15 @@ export function createDeckWrites(
   }
 
   return {
+    location: () => location,
+    viewOf: (workspaceId) => store.getSnapshot().viewByWs[workspaceId],
     write(plan, renew, basis) {
       const run = tail.then(() => step(plan, renew, basis));
       tail = run.catch(() => undefined);
       return run;
     },
     dispose() {
+      stopTracking();
       disposed = true;
       leave();
     },

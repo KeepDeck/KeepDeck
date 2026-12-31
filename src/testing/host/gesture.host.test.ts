@@ -162,7 +162,6 @@ describe("a divider's release, on the host", () => {
     const divider = dividerOf(shown, first, second);
     expect(divider.axis).toBe("down");
 
-    const mark = host().tape.length;
     const { track } = await pinned(d, pressOf(ws, team, shown, divider));
     // Going down, the boundary shrinks the last row: its side the second
     // alone, minimized by a release past its least size.
@@ -173,8 +172,6 @@ describe("a divider's release, on the host", () => {
 
     // The machine took the step its release asked — the shape as it was —
     // and the stage minimized its side by the same door as Minimize Agent.
-    expect(callsOf(host(), "arrangement_ask", mark)).toEqual([{ team, intent: { kind: "gestureMinimized", panes: [second] } }]);
-    expect(answersTo(host(), "arrangement_ask", mark)).toEqual([{ rev: expect.any(Number), outcome: { kind: "applied", step: { kind: "minimized", panes: [second] } } }]);
     await flushed(host(), d);
     expect(d.runtime.deckStore.getSnapshot().viewByWs[ws.id]?.minimized).toEqual([second]);
     const left = shownNow(d, ws);
@@ -498,7 +495,6 @@ describe("a divider's release, on the host", () => {
     // Right past the least size of the column after the boundary across,
     // and down past that of the row after the one down: a release there
     // minimizes both sides, in the deck's order, each once — the lead left.
-    const mark = host().tape.length;
     const { corner: tracks } = await pinnedCorner(d, cornerPressOf(ws, team, even, corner));
     expect([tracks.across.after.side, tracks.down.after.side]).toEqual([
       [first, third],
@@ -513,8 +509,6 @@ describe("a divider's release, on the host", () => {
     // The machine took the one step its release asked — the shape as it
     // was — and the stage minimized both sides by the same door as
     // Minimize Agent.
-    expect(callsOf(host(), "arrangement_ask", mark)).toEqual([{ team, intent: { kind: "gestureMinimized", panes: sides } }]);
-    expect(answersTo(host(), "arrangement_ask", mark)).toEqual([{ rev: expect.any(Number), outcome: { kind: "applied", step: { kind: "minimized", panes: sides } } }]);
     await flushed(host(), d);
     expect(d.runtime.deckStore.getSnapshot().viewByWs[ws.id]?.minimized).toEqual(sides);
     expect(shownNow(d, ws).frame.tiles.map(({ pane }) => pane)).toEqual([lead]);

@@ -63,7 +63,7 @@ pub(crate) fn holding(shape: Shape, members: &[u64], cell: CellFacts) -> State {
     let mut state = State {
         cell: Some(cell),
         chrome: Some(CHROME),
-        store: Store::Read { writable: true },
+        store: Store::Ready,
         ..State::new(REFERENCE)
     };
     state.rosters.insert(team(), roster);
@@ -74,14 +74,7 @@ pub(crate) fn holding(shape: Shape, members: &[u64], cell: CellFacts) -> State {
 /// Team 1 of [`FIVE`] arranged lead and others: the lead at the left, 3 to
 /// 2, the four others stacked at its right.
 pub(crate) fn lead_and_others(cell: CellFacts) -> State {
-    let members: Vec<Member> = FIVE
-        .iter()
-        .map(|&id| Member {
-            pane: PaneId(id),
-            lead: id == 1,
-        })
-        .collect();
-    let shape = Shape::Custom(lead_others(PaneId(1), &members));
+    let shape = Shape::Custom(lead_others(PaneId(1), &FIVE.map(PaneId)));
     holding(shape, &FIVE, cell)
 }
 
@@ -973,6 +966,25 @@ fn a_release_that_moves_no_weight_or_leaves_a_part_none_lays_nothing() {
     let bits = Shape::Custom(split(Axis::Across, vec![(0.6, leaf(1)), (1.4, leaf(2))]));
     let pair = ask(&[1, 2], &[], (1, 2), WIDE, false);
     assert_eq!(release(&bits, &pair, 0.0), None, "to the bit");
+    // At 1400 px of tile width the divider is 7 px from even. At 900 px
+    // it is within the snap distance, but returning to the press keeps it.
+    let close = Shape::Custom(split(
+        Axis::Across,
+        vec![(707.0, leaf(1)), (693.0, leaf(2))],
+    ));
+    let narrow = ask(
+        &[1, 2],
+        &[],
+        (1, 2),
+        StageArea {
+            width: 900.0 + CHROME.gap,
+            ..WIDE
+        },
+        false,
+    );
+    assert_eq!(release(&close, &narrow, 0.0), None, "back at the press");
+    let snapped = release(&close, &narrow, -1.0).expect("a release that snaps");
+    assert_eq!(weights_beside(&snapped, 1), [700.0, 700.0]);
     // 2 spans 545.6 px: past it, 2 would weigh nothing or less.
     assert_eq!(release(&shape, &asked, 545.6), None);
     assert_eq!(release(&shape, &asked, 600.0), None);
@@ -1270,14 +1282,7 @@ fn a_release_stands_a_boundary_even_only_where_its_way_goes() {
     // The lead and five stacked at its right; the last two's boundary moved
     // 7 px down on a stage 570 px tall, then the stage 490 px tall.
     let six = [1, 2, 3, 4, 5, 6];
-    let roster: Vec<Member> = six
-        .iter()
-        .map(|&id| Member {
-            pane: PaneId(id),
-            lead: id == 1,
-        })
-        .collect();
-    let shape = Shape::Custom(lead_others(PaneId(1), &roster));
+    let shape = Shape::Custom(lead_others(PaneId(1), &six.map(PaneId)));
     let state = holding(shape, &six, CELL);
     let tall = StageArea {
         width: 1382.0,

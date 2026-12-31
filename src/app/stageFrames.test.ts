@@ -10,6 +10,7 @@ import { log } from "../ipc/log";
 import { askOf } from "../presentation/stage/frameKey";
 import { createArrangementFeed } from "./arrangementFeed";
 import { createDeckStore } from "./deckStore";
+import { createDeckWrites } from "./deckWrites";
 import { createStageFrames, type Prepared } from "./stageFrames";
 import { frameDoor, shownFrame } from "./stageFrames.test-support";
 
@@ -86,6 +87,7 @@ const disposals: (() => void)[] = [];
 afterEach(() => {
   for (const dispose of disposals.splice(0)) dispose();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 /**
@@ -118,11 +120,12 @@ function rig(initial: DeckState, door: typeof arrangementFrame, chrome: Chrome |
   return {
     store,
     frames,
+    feed,
     /** The kinds of the messages fed so far, in order. */
     fedKinds: () => fed.mock.calls.map(([message]) => message.kind),
-    hear(seen: number) {
+    hear(seen: number, status: Pick<Snapshot, "storage" | "version"> = {}) {
       if (onSnapshot === null) throw new Error("nothing subscribed to the snapshot");
-      onSnapshot({ seen, read: true, teams: [] });
+      onSnapshot({ seen, read: true, teams: [], ...status });
     },
     /** The frame `wsId` shows in `state`. */
     frameIn: (state: DeckState, wsId: string) => frames.of(workspaceIn(state, wsId), state.viewByWs[wsId]),
@@ -147,8 +150,13 @@ describe("the first fill", () => {
     expect(door.calls).toEqual([]);
     expect(deck.frames.filled()).toBe(false);
 
+    vi.useFakeTimers();
+    door.hold();
     deck.hear(HANDSHAKE);
-    await flush();
+    await vi.advanceTimersByTimeAsync(5_100);
+    expect(deck.frames.filled()).toBe(false);
+    door.release();
+    await vi.advanceTimersByTimeAsync(0);
     expect(door.calls).toEqual([[askIn(DECK, "ws-1"), askIn(DECK, "ws-2")]]);
     expect(deck.frames.filled()).toBe(true);
     for (const wsId of ["ws-1", "ws-2"]) {
@@ -165,6 +173,70 @@ describe("the first fill", () => {
     const now = deck.store.getSnapshot();
     expect(now.activeId).toBe("ws-2");
     expect(deck.frameIn(now, "ws-2")).toEqual({ ask: askIn(now, "ws-2"), frame: shownFrame(askIn(now, "ws-2")) });
+    expect(door.calls).toHaveLength(1);
+  });
+
+  it.each(["lost", "answered"])("shows the first usable frame when the retry is %s", async (retry) => {
+    vi.useFakeTimers();
+    const first = frameDoor();
+    const second = frameDoor();
+    first.hold();
+    second.hold();
+    let door = first;
+    const deck = rig(ONE, (asks) => door.door(asks));
+    deck.hear(HANDSHAKE);
+    await vi.advanceTimersByTimeAsync(5_100);
+    door = second;
+    deck.hear(HANDSHAKE + 1);
+    expect(second.calls).toEqual([[askIn(ONE, "ws-1")]]);
+
+    if (retry === "answered") second.release();
+    await vi.advanceTimersByTimeAsync(0);
+    const before = deck.frameIn(ONE, "ws-1");
+    const changed = vi.fn();
+    deck.frames.subscribe(changed);
+    first.release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(deck.frames.filled()).toBe(true);
+    if (retry === "lost") {
+      expect(before).toBeNull();
+      expect(changed).toHaveBeenCalledOnce();
+    } else {
+      expect(deck.frameIn(ONE, "ws-1")).toBe(before);
+      expect(changed).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each(["cached", "in flight", "timed out"])("replaces a temporary frame (%s) when the same key recovers", async (initial) => {
+    vi.useFakeTimers();
+    const temporaryDoor = frameDoor();
+    if (initial !== "cached") temporaryDoor.hold();
+    let door = temporaryDoor;
+    const deck = rig(ONE, (asks) => door.door(asks));
+    deck.hear(HANDSHAKE, { version: 1, storage: { kind: "retryingRead" } });
+    await vi.advanceTimersByTimeAsync(initial === "timed out" ? 5_100 : 0);
+    const temporary = deck.frameIn(ONE, "ws-1");
+    expect(temporary === null).toBe(initial !== "cached");
+    expect(temporaryDoor.calls).toEqual([[askIn(ONE, "ws-1")]]);
+
+    door = frameDoor();
+    door.hold();
+    door.rev = 20;
+    deck.hear(HANDSHAKE, { version: 20 });
+    if (initial === "in flight") temporaryDoor.release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(deck.frameIn(ONE, "ws-1")).toBe(temporary);
+    expect(door.calls).toEqual([[askIn(ONE, "ws-1")]]);
+    door.release();
+    await vi.advanceTimersByTimeAsync(0);
+    const recovered = deck.frameIn(ONE, "ws-1");
+    expect(recovered).not.toBe(temporary);
+    expect(recovered).not.toBeNull();
+
+    temporaryDoor.release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(deck.frameIn(ONE, "ws-1")).toBe(recovered);
+    deck.hear(HANDSHAKE, { version: 21 });
     expect(door.calls).toHaveLength(1);
   });
 
@@ -215,6 +287,49 @@ describe("the first fill", () => {
 });
 
 describe("prepare", () => {
+  it.each(["same key and revision", "new key", "new revision"])("retries a deck write with %s while the first answer is still out", async (retry) => {
+    const first = frameDoor();
+    const second = frameDoor();
+    const initial = frameDoor();
+    let door = initial;
+    const deck = await filled(ONE, (asks) => door.door(asks));
+    const writes = createDeckWrites(deck.store, deck.frames, deck.feed);
+    disposals.push(writes.dispose);
+    vi.useFakeTimers();
+
+    first.hold();
+    door = first;
+    const attempt = writes.write((draft) => draft.toggleMinimize("ws-1", "pane-2"));
+    await vi.advanceTimersByTimeAsync(5_100);
+    expect(await attempt).toEqual({ kind: "failed", fault: { kind: "unreachable" } });
+    expect(deck.store.getSnapshot().viewByWs["ws-1"]?.minimized).toBeUndefined();
+
+    second.hold();
+    const renew = retry === "new revision" ? { team: "team-1", rev: 2 } : undefined;
+    second.rev = renew?.rev ?? first.rev;
+    door = second;
+    const pane = retry === "new key" ? "pane-1" : "pane-2";
+    const next = after(ONE, { type: "toggleMinimize", wsId: "ws-1", paneId: pane });
+    const retried = settled(writes.write((draft) => draft.toggleMinimize("ws-1", pane), renew));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(second.calls).toEqual([[askIn(next, "ws-1")]]);
+
+    first.release();
+    await vi.advanceTimersByTimeAsync(0);
+    if (retry === "same key and revision") {
+      expect(retried()).toMatchObject({ kind: "written", changed: true });
+      await vi.advanceTimersByTimeAsync(5_100);
+    } else {
+      expect(retried()).toBeUndefined();
+      expect(deck.frameIn(after(ONE, MINIMIZE_2), "ws-1")).toBeNull();
+      second.release();
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    expect(retried()).toMatchObject({ kind: "written", changed: true });
+    expect(deck.store.getSnapshot().viewByWs["ws-1"]?.minimized).toEqual([pane]);
+    expect(second.calls).toHaveLength(1);
+  });
+
   it("is ready in a microtask, without the door, when every frame of the next deck is in", async () => {
     const door = frameDoor();
     const deck = await filled(DECK, door.door);
@@ -317,11 +432,10 @@ describe("a page whose chrome did not read", () => {
 });
 
 describe("an answer", () => {
-  it("of an older state is not laid over the frame a newer one gave the same key", async () => {
-    // A slow door, held, at the machine's state 1, and a fast one at 2.
+  it.each([1, 2])("keeps the newer request's frame when an older request at revision %i arrives last", async (rev) => {
     const slow = frameDoor();
     slow.hold();
-    slow.rev = 1;
+    slow.rev = rev;
     const fast = frameDoor();
     fast.rev = 2;
     let route = slow;

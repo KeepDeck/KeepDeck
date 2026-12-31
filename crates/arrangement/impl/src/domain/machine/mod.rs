@@ -37,8 +37,9 @@
 //!   what it keeps joins what the machine heard meanwhile — an arrival heard
 //!   meanwhile over the file's — and is written once, if it differs. A file
 //!   that cannot be read is moved aside, and the shapes start anew; one a
-//!   newer build wrote, one the disk would not give, or one that could not
-//!   be moved aside is left as it is, and nothing is written this run.
+//!   newer build wrote, or one that could not be moved aside, is left alone.
+//!   Disk access failures are retried, with a temporary grid until the file
+//!   is available. Shape edits wait and fork arrivals are retained meanwhile.
 //! - WHAT IS KEPT IS WRITTEN AS WORK. Each change of what goes to disk — the
 //!   shapes that are not the even grid, and the arrivals — is a new
 //!   revision, and while one is not written, writing it is the machine's
@@ -62,7 +63,7 @@
 //!   the members, the even grid if it is one, its step the shape before
 //!   it; a gesture that lays nothing new changes nothing, its step kept. A
 //!   side released past its least size changes no shape: the members of it
-//!   still on the team are the team's step. Each waits for the shapes'
+//!   actually hidden by the page become the team's step. Each waits for the shapes'
 //!   file, as the ⋯'s items do.
 //! - A TILE MOVED BY ITS HEADER RESHAPES ITS TEAM AS IT STANDS. Its
 //!   release is laid again, in the same queue, on the team's shape as it
@@ -89,6 +90,8 @@
 //! [`zones`]: super::zones
 
 mod rows;
+mod visibility;
+pub use visibility::{Visibility, VisibilityAttempt, VisibilityCommand};
 pub mod store;
 #[cfg(test)]
 mod tests;
@@ -107,7 +110,7 @@ pub use super::reconcile::Member;
 use super::chrome::{Chrome, Reference};
 use super::gesture::corner::{corner_equalized, corner_released, CornerAsk, CornerBy};
 use super::gesture::{equalized, released, TrackAsk};
-use super::lead::{lead_of, lead_others};
+use super::lead::{lead_of, lead_others, standard_focus};
 use super::offers::{self, offers, Offers};
 use super::reconcile::reconcile;
 use super::shape::{Change, Shape, Step, Tree};
@@ -116,21 +119,41 @@ use super::zones::{moved, How, Moved, Standing, ZonesAsk};
 use rows::doc_of;
 use store::{Doc, Read};
 
-/// The pause before a write that failed is tried again.
-pub const SAVE_RETRY: Duration = Duration::from_secs(3);
+/// The pause before retrying a failed read or write.
+pub const STORE_RETRY: Duration = Duration::from_secs(3);
 
 /// The id of an ask the machine answers: an arrival, or an intent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct AskId(pub u64);
 
-/// Where the shapes' file stands: not read yet (`Unread`); unreadable, and
-/// being moved aside (`Quarantining`); or read, and whether this run
-/// writes it (`writable`).
+/// Where the shapes' file stands. Only Ready permits writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Store {
-    Unread,
-    Quarantining,
-    Read { writable: bool },
+    Reading { attempt: u64 },
+    ReadFailed { attempt: u64 },
+    Quarantining { attempt: u64 },
+    Ready,
+    Newer,
+    QuarantineFailed,
+}
+
+impl Store {
+    /// A final base for reconciling rows and consuming arrivals. A protected
+    /// file leaves the existing session-only editing behaviour in place.
+    fn settled(self) -> bool {
+        matches!(self, Self::Ready | Self::Newer | Self::QuarantineFailed)
+    }
+}
+
+/// A persistent warning for the page, until the store recovers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "arrangement/")]
+pub enum StorageIssue {
+    RetryingRead,
+    Newer,
+    QuarantineFailed,
+    RetryingWrite,
 }
 
 /// A team's row: its `shape`, and the step Undo takes back, if any. A team
@@ -158,6 +181,13 @@ pub enum SaveFault {
     Unknown,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Write {
+    Normal,
+    Failed(SaveFault),
+    Retrying,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct State {
     /// The page's chrome, as last taken; none before the page fed it.
@@ -176,6 +206,8 @@ pub struct State {
     pub rosters: BTreeMap<TeamId, Vec<Member>>,
     /// The rows of the teams not in the even grid, or with a step to undo.
     pub rows: BTreeMap<TeamId, Row>,
+    /// Each team's latest visibility attempt, pending or acknowledged.
+    pub visibility: BTreeMap<TeamId, VisibilityAttempt>,
     /// The forks not yet on the deck, by team: newcomer → its source.
     pub arrivals: BTreeMap<TeamId, BTreeMap<PaneId, PaneId>>,
     /// The revision of what goes to disk; 0 before any change.
@@ -184,8 +216,8 @@ pub struct State {
     pub saved: u64,
     /// The write's attempt: a new one after each pause.
     pub attempt: u64,
-    /// Why the last write of this attempt failed, if it did.
-    pub failed: Option<SaveFault>,
+    /// Keep a write warning through the retry until the current revision lands.
+    pub write: Write,
     /// The arrivals whose answer waits for a write.
     pub waiting: Vec<Waiter>,
 }
@@ -199,15 +231,16 @@ impl State {
             cell: None,
             reference,
             seen: 0,
-            store: Store::Unread,
+            store: Store::Reading { attempt: 0 },
             deck: None,
             rosters: BTreeMap::new(),
             rows: BTreeMap::new(),
+            visibility: BTreeMap::new(),
             arrivals: BTreeMap::new(),
             rev: 0,
             saved: 0,
             attempt: 0,
-            failed: None,
+            write: Write::Normal,
             waiting: Vec::new(),
         }
     }
@@ -217,8 +250,10 @@ impl State {
     /// reconciled as the machine reconciles it, each member the lead as the
     /// machine holds it, a fork after its source as its arrival says.
     pub fn shape_of(&self, team: &TeamId, members: &[PaneId]) -> Shape {
-        let shape = self.rows.get(team).map_or(&Shape::Even, |row| &row.shape);
-        self.reconciled(team, shape, members)
+        let Some(row) = self.rows.get(team) else {
+            return Shape::Even;
+        };
+        self.reconciled(team, row.shape_for(members), members)
     }
 
     /// `shape` reconciled with `members` of `team`.
@@ -248,9 +283,25 @@ impl State {
         })
     }
 
-    /// Whether the shapes' file is read.
+    /// Whether the stage can open, including on the temporary grid.
     pub fn read(&self) -> bool {
-        matches!(self.store, Store::Read { .. })
+        !matches!(
+            self.store,
+            Store::Reading { attempt: 0 } | Store::Quarantining { attempt: 0 }
+        )
+    }
+
+    fn storage_issue(&self) -> Option<StorageIssue> {
+        match self.store {
+            Store::Reading { attempt: 0 } | Store::Quarantining { attempt: 0 } => None,
+            Store::Reading { .. } | Store::ReadFailed { .. } | Store::Quarantining { .. } => {
+                Some(StorageIssue::RetryingRead)
+            }
+            Store::Newer => Some(StorageIssue::Newer),
+            Store::QuarantineFailed => Some(StorageIssue::QuarantineFailed),
+            Store::Ready if self.write != Write::Normal => Some(StorageIssue::RetryingWrite),
+            Store::Ready => None,
+        }
     }
 
     /// The panes of `team`'s members, in the deck's order.
@@ -264,12 +315,10 @@ impl State {
     /// for: the file not read or written this run (`Off`); the last write
     /// failed, and not tried again yet (`Retrying`).
     fn held_back(&self) -> Option<Unsaved> {
-        match (self.store, self.failed) {
-            (Store::Read { writable: true }, None) => None,
-            (Store::Read { writable: true }, Some(fault)) => Some(Unsaved::Retrying { fault }),
-            (Store::Unread | Store::Quarantining | Store::Read { writable: false }, _) => {
-                Some(Unsaved::Off)
-            }
+        match (self.store, self.write) {
+            (Store::Ready, Write::Normal | Write::Retrying) => None,
+            (Store::Ready, Write::Failed(fault)) => Some(Unsaved::Retrying { fault }),
+            _ => Some(Unsaved::Off),
         }
     }
 }
@@ -309,6 +358,12 @@ pub enum Intent {
     /// A divider's side — or a corner's sides — released past its least
     /// size: these members minimized.
     GestureMinimized { panes: Vec<PaneId> },
+    /// The matching deck write landed with these members hidden or shown.
+    VisibilityWritten {
+        #[ts(type = "number")]
+        attempt: u64,
+        panes: Vec<PaneId>,
+    },
     /// The tile `zones` names, moved by its header, released on the tile of
     /// `target`: trading places with it, or standing beside it, `how`.
     Move {
@@ -319,17 +374,30 @@ pub enum Intent {
 }
 
 /// How an intent went: the team's shape changed, and what its Undo takes
-/// back now (`Applied`); the shape chosen the team's already (`Unchanged`);
+/// back now (`Applied`); the shape already in place (`Unchanged`), with the
+/// wide tile to show for a repeated Focus;
 /// the step taken back, the members it minimised to show again (`Undone`);
 /// or refused, with why.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "arrangement/")]
 pub enum Outcome {
-    Applied { step: UndoKind },
-    Unchanged,
-    Undone { unhide: Vec<PaneId> },
-    Refused { refusal: Refusal },
+    /// The page must write visibility before the step changes.
+    Visibility(VisibilityCommand),
+    Applied {
+        step: UndoKind,
+    },
+    Unchanged {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        lead: Option<PaneId>,
+    },
+    Undone {
+        unhide: Vec<PaneId>,
+    },
+    Refused {
+        refusal: Refusal,
+    },
 }
 
 /// An intent's outcome, and the version of the arrangement's state it was
@@ -399,7 +467,7 @@ impl UndoKind {
                 ..
             } => UndoKind::LeadOthers { lead: *lead },
             Step::Shape {
-                by: Change::Resized,
+                by: Change::Resized | Change::ResizedFocus { .. },
                 ..
             } => UndoKind::Resized,
             Step::Shape {
@@ -468,7 +536,9 @@ pub enum Event {
         intent: Intent,
     },
     /// What the read of the shapes' file found.
-    Loaded(Read),
+    Loaded { attempt: u64, read: Read },
+    /// The pause after this failed read is over.
+    RetryRead { attempt: u64 },
     /// Whether the unreadable file was moved aside.
     Quarantined { ok: bool },
     /// The revision `rev` is written, by the write of `attempt`.
@@ -490,7 +560,7 @@ pub enum Effect {
     /// Answer the arrival `ask`.
     Arrival { ask: AskId, arrival: Arrival },
     /// Read the shapes' file.
-    Load,
+    Load { attempt: u64 },
     /// Move the unreadable file aside.
     Quarantine,
     /// Write `doc` as the revision `rev`, in `attempt`.
@@ -525,11 +595,13 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             let mut next = state.clone();
             next.seen = n;
             next.deck = Some(loaded);
+            next.visibility.clear();
+            rows::forget_departed(&mut next, &rosters, loaded == Load::Loaded);
             next.rosters = BTreeMap::new();
             for roster in rosters {
                 rows::told(&mut next, roster);
             }
-            if loaded == Load::Loaded && next.read() {
+            if loaded == Load::Loaded && next.store.settled() {
                 rows::forget(&mut next, |_, _| false);
             }
             settle(state, next, &doc_of(state), Vec::new())
@@ -540,6 +612,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             }
             let mut next = state.clone();
             next.seen = n;
+            rows::forget_departed(&mut next, std::slice::from_ref(&roster), false);
             rows::told(&mut next, roster);
             settle(state, next, &doc_of(state), Vec::new())
         }
@@ -550,32 +623,37 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             after,
         } => arrived(state, ask, team, pane, after),
         Event::Asked { ask, team, intent } => asked(state, ask, &team, intent),
-        Event::Loaded(read) => {
-            if state.store != Store::Unread {
+        Event::Loaded { attempt, read } => {
+            if state.store != (Store::Reading { attempt }) {
                 return stay();
             }
             match read {
                 Read::Stored(doc) => read_doc(state, doc),
                 Read::Missing => read_doc(state, Doc::default()),
-                Read::Unreadable => release(
-                    state,
-                    State {
-                        store: Store::Quarantining,
-                        ..state.clone()
-                    },
-                    Vec::new(),
-                ),
-                Read::Newer | Read::Failed => off(state),
+                Read::Unreadable => set_store(state, Store::Quarantining { attempt }),
+                Read::Newer => set_store(state, Store::Newer),
+                Read::Failed => set_store(state, Store::ReadFailed { attempt }),
             }
         }
+        Event::RetryRead { attempt } => {
+            if state.store != (Store::ReadFailed { attempt }) {
+                return stay();
+            }
+            set_store(
+                state,
+                Store::Reading {
+                    attempt: attempt + 1,
+                },
+            )
+        }
         Event::Quarantined { ok } => {
-            if state.store != Store::Quarantining {
+            if !matches!(state.store, Store::Quarantining { .. }) {
                 return stay();
             }
             if ok {
                 read_doc(state, Doc::default())
             } else {
-                off(state)
+                set_store(state, Store::QuarantineFailed)
             }
         }
         Event::Saved { rev, attempt } => {
@@ -584,6 +662,11 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             }
             let next = State {
                 saved: rev,
+                write: if rev == state.rev {
+                    Write::Normal
+                } else {
+                    state.write
+                },
                 ..state.clone()
             };
             release(state, next, Vec::new())
@@ -593,22 +676,23 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             attempt,
             fault,
         } => {
-            if attempt != state.attempt || rev <= state.saved || state.failed == Some(fault) {
+            if attempt != state.attempt || rev <= state.saved || state.write == Write::Failed(fault)
+            {
                 return stay();
             }
             let next = State {
-                failed: Some(fault),
+                write: Write::Failed(fault),
                 ..state.clone()
             };
             release(state, next, Vec::new())
         }
         Event::Retry { attempt } => {
-            if attempt != state.attempt || state.failed.is_none() {
+            if attempt != state.attempt || !matches!(state.write, Write::Failed(_)) {
                 return stay();
             }
             to(State {
                 attempt: attempt + 1,
-                failed: None,
+                write: Write::Retrying,
                 ..state.clone()
             })
         }
@@ -622,22 +706,23 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
 pub fn work(state: &State) -> Owed<Effect, Event> {
     let owed = Owed::nothing();
     match state.store {
-        Store::Unread => owed.run(Effect::Load),
-        Store::Quarantining => owed.run(Effect::Quarantine),
-        Store::Read { writable: false } => owed,
-        Store::Read { writable: true } => match state.failed {
-            Some(_) => owed.after(
-                SAVE_RETRY,
+        Store::Reading { attempt } => owed.run(Effect::Load { attempt }),
+        Store::ReadFailed { attempt } => owed.after(STORE_RETRY, Event::RetryRead { attempt }),
+        Store::Quarantining { .. } => owed.run(Effect::Quarantine),
+        Store::Newer | Store::QuarantineFailed => owed,
+        Store::Ready => match state.write {
+            Write::Failed(_) => owed.after(
+                STORE_RETRY,
                 Event::Retry {
                     attempt: state.attempt,
                 },
             ),
-            None if state.saved < state.rev => owed.run(Effect::Save {
+            Write::Retrying | Write::Normal if state.saved < state.rev => owed.run(Effect::Save {
                 rev: state.rev,
                 attempt: state.attempt,
                 doc: doc_of(state),
             }),
-            None => owed,
+            Write::Retrying | Write::Normal => owed,
         },
     }
 }
@@ -686,7 +771,7 @@ fn release(state: &State, mut next: State, mut effects: Vec<Effect>) -> Next<Sta
 /// once, if it differs from the file.
 fn read_doc(state: &State, doc: Doc) -> Next<State, Effect> {
     let mut next = State {
-        store: Store::Read { writable: true },
+        store: Store::Ready,
         saved: state.rev,
         ..state.clone()
     };
@@ -707,10 +792,10 @@ fn read_doc(state: &State, doc: Doc) -> Next<State, Effect> {
     settle(state, next, &doc, Vec::new())
 }
 
-/// The file left as it is, nothing written this run.
-fn off(state: &State) -> Next<State, Effect> {
+/// A store transition with no document to reconcile.
+fn set_store(state: &State, store: Store) -> Next<State, Effect> {
     let next = State {
-        store: Store::Read { writable: false },
+        store,
         ..state.clone()
     };
     release(state, next, Vec::new())
@@ -743,7 +828,7 @@ fn arrived(
 /// with the offer's code, nothing changed; a divider's gesture, and a tile
 /// moved by its header, taken once the shapes' file is read.
 fn asked(state: &State, ask: AskId, team: &TeamId, intent: Intent) -> Next<State, Effect> {
-    let read = state.read();
+    let read = state.store.settled();
     let members = state.rosters.get(team).map_or(&[][..], Vec::as_slice);
     let panes = state.panes_of(team);
     let current = || state.shape_of(team, &panes);
@@ -762,10 +847,14 @@ fn asked(state: &State, ask: AskId, team: &TeamId, intent: Intent) -> Next<State
             if !panes.contains(&lead) {
                 return Err(Refusal::PairGone);
             }
-            let shape = Shape::Custom(lead_others(lead, members));
-            let shape = state.reconciled(team, &shape, &panes);
+            let current = current();
+            // The tree keeps the order of forks after their arrival records are consumed.
+            let shape = match &current {
+                Shape::Custom(tree) if standard_focus(tree) == Some(lead) => current.clone(),
+                _ => Shape::Custom(lead_others(lead, &panes)),
+            };
             let by = Change::LeadOthers { lead };
-            Ok(reshape(state, ask, team, current(), shape, by))
+            Ok(reshape(state, ask, team, current, shape, by))
         }),
         Intent::Resize { track, by } => {
             resized(state, ask, team, &panes, |current, chrome, cell| {
@@ -786,7 +875,10 @@ fn asked(state: &State, ask: AskId, team: &TeamId, intent: Intent) -> Next<State
             })
         }
         Intent::GestureMinimized { panes: minimized } => offers::read_first(read)
-            .map(|()| gesture_minimized(state, ask, team, &minimized, &panes)),
+            .map(|()| visibility::request(state, ask, team, Visibility::Hide, minimized)),
+        Intent::VisibilityWritten { attempt, panes } => {
+            Ok(visibility::written(state, ask, team, attempt, panes))
+        }
         Intent::Move { zones, target, how } => offers::read_first(read)
             .and_then(|()| move_released(state, ask, team, &zones, target, how, &panes)),
     };
@@ -799,10 +891,10 @@ fn asked(state: &State, ask: AskId, team: &TeamId, intent: Intent) -> Next<State
 }
 
 /// An intent that changes nothing, answered so.
-fn unchanged(ask: AskId) -> Next<State, Effect> {
+fn unchanged(ask: AskId, lead: Option<PaneId>) -> Next<State, Effect> {
     stay().run(Effect::Answer {
         ask,
-        outcome: Outcome::Unchanged,
+        outcome: Outcome::Unchanged { lead },
     })
 }
 
@@ -820,17 +912,23 @@ fn resized(
     panes: &[PaneId],
     lay: impl FnOnce(&Shape, &Chrome, Option<&CellFacts>) -> Option<Tree>,
 ) -> Result<Next<State, Effect>, Refusal> {
-    offers::read_first(state.read()).map(|()| {
+    offers::read_first(state.store.settled()).map(|()| {
         let current = state.shape_of(team, panes);
         let laid = state
             .chrome
             .as_ref()
             .and_then(|chrome| lay(&current, chrome, state.cell.as_ref()));
         let Some(tree) = laid else {
-            return unchanged(ask);
+            return unchanged(ask, None);
         };
         let shape = state.reconciled(team, &Shape::Custom(tree), panes);
-        reshape(state, ask, team, current, shape, Change::Resized)
+        let by = match &current {
+            Shape::Custom(tree) if standard_focus(tree).is_some() => Change::ResizedFocus {
+                original: tree.places(),
+            },
+            _ => Change::Resized,
+        };
+        reshape(state, ask, team, current, shape, by)
     })
 }
 
@@ -859,7 +957,7 @@ fn move_released(
         return Err(Refusal::PairGone);
     }
     let (Some(chrome), Some(cell)) = (state.chrome.as_ref(), state.cell.as_ref()) else {
-        return Ok(unchanged(ask));
+        return Ok(unchanged(ask, None));
     };
     let current = state.shape_of(team, panes);
     let by = match how {
@@ -873,35 +971,10 @@ fn move_released(
     };
     match moved(&standing, chrome, cell, zones, target, how) {
         Moved::Shape(shape) => Ok(reshape(state, ask, team, current, shape, by)),
-        Moved::Stays => Ok(unchanged(ask)),
+        Moved::Stays => Ok(unchanged(ask, None)),
         Moved::NoRoom => Err(Refusal::NoRoom),
         Moved::PairGone => Err(Refusal::PairGone),
     }
-}
-
-/// The members `minimized` a divider's gesture minimised in `team`, whose
-/// members are `panes`: those of them on the team are its step, its shape
-/// as it is; none of them on it changes nothing.
-fn gesture_minimized(
-    state: &State,
-    ask: AskId,
-    team: &TeamId,
-    minimized: &[PaneId],
-    panes: &[PaneId],
-) -> Next<State, Effect> {
-    let kept: Vec<PaneId> = minimized
-        .iter()
-        .copied()
-        .filter(|pane| panes.contains(pane))
-        .collect();
-    if kept.is_empty() {
-        return unchanged(ask);
-    }
-    let shape = state
-        .rows
-        .get(team)
-        .map_or(Shape::Even, |row| row.shape.clone());
-    applied(state, ask, team, shape, Step::Minimized(kept))
 }
 
 /// `team`'s shape, `current`, chosen to be `shape` `by` the person: the same
@@ -916,7 +989,11 @@ fn reshape(
     by: Change,
 ) -> Next<State, Effect> {
     if shape == current {
-        return unchanged(ask);
+        let lead = match by {
+            Change::LeadOthers { lead } => Some(lead),
+            _ => None,
+        };
+        return unchanged(ask, lead);
     }
     let step = Step::Shape {
         before: current,
@@ -941,6 +1018,7 @@ fn applied(
         },
     };
     let mut next = state.clone();
+    next.visibility.remove(team);
     rows::put(
         &mut next,
         team,
@@ -956,26 +1034,18 @@ fn applied(
 /// before it, reconciled with the members now, or the members it minimised
 /// shown again.
 fn undo(state: &State, ask: AskId, team: &TeamId, step: Step) -> Next<State, Effect> {
-    let mut next = state.clone();
-    let members = next.panes_of(team);
-    let shape = next
-        .rows
-        .get(team)
-        .map_or(Shape::Even, |row| row.shape.clone());
-    let (shape, unhide) = match step {
-        Step::Shape { before, .. } => (next.reconciled(team, &before, &members), Vec::new()),
-        Step::Minimized(panes) => (
-            shape,
-            panes
-                .into_iter()
-                .filter(|pane| members.contains(pane))
-                .collect(),
-        ),
+    let shape = match step {
+        Step::Shape { before, .. } => state.reconciled(team, &before, &state.panes_of(team)),
+        Step::Minimized(panes) => {
+            return visibility::request(state, ask, team, Visibility::Show, panes)
+        }
     };
+    let mut next = state.clone();
+    next.visibility.remove(team);
     rows::put(&mut next, team, Row { shape, undo: None });
     let answer = Effect::Answer {
         ask,
-        outcome: Outcome::Undone { unhide },
+        outcome: Outcome::Undone { unhide: Vec::new() },
     };
     settle(state, next, &doc_of(state), vec![answer])
 }
@@ -993,10 +1063,16 @@ pub enum Feed {
 }
 
 /// What the page hears of the machine: the number of the last message it
-/// took, whether the shapes' file is read, and each team's shape.
+/// took, whether the stage can open, any storage warning, and each team's shape.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[ts(export, export_to = "arrangement/")]
 pub struct Snapshot {
+    // Publication version on the scale of Framed.rev. Older snapshots omit it.
+    #[ts(as = "Option<f64>", optional)]
+    pub version: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub storage: Option<StorageIssue>,
     #[ts(type = "number")]
     pub seen: u64,
     pub read: bool,
@@ -1020,8 +1096,26 @@ pub struct TeamShape {
 }
 
 impl Snapshot {
+    /// The publication for a subscription that last saw `previous`.
+    pub fn changed(state: &State, version: u64, previous: Option<&State>) -> Option<Snapshot> {
+        // On the temporary grid every page feed (chrome and rosters included)
+        // advances seen. Cell measurements arrive separately. No saved tree
+        // is available to edit yet. A retry alone changes none of these facts.
+        if state.storage_issue() == Some(StorageIssue::RetryingRead)
+            && previous.is_some_and(|last| {
+                last.storage_issue() == Some(StorageIssue::RetryingRead)
+                    && last.seen == state.seen
+                    && last.cell == state.cell
+                    && last.rev == state.rev
+            })
+        {
+            return None;
+        }
+        Some(Self::of(state, version))
+    }
+
     /// What the page hears of `state`.
-    pub fn of(state: &State) -> Snapshot {
+    pub fn of(state: &State, version: u64) -> Snapshot {
         let teams = state
             .rosters
             .iter()
@@ -1038,12 +1132,19 @@ impl Snapshot {
                     custom,
                     places,
                     lead: lead_of(members),
-                    offers: offers(state.read(), &state.shape_of(team, &panes), members, step),
+                    offers: offers(
+                        state.store.settled(),
+                        &state.shape_of(team, &panes),
+                        members,
+                        step,
+                    ),
                     undo: step.map(UndoKind::of),
                 }
             })
             .collect();
         Snapshot {
+            version,
+            storage: state.storage_issue(),
             seen: state.seen,
             read: state.read(),
             teams,

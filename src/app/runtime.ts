@@ -1013,6 +1013,7 @@ export function createAppRuntime(
       reviews.dispose();
       application.dispose();
       terminals.dispose();
+      stageActions.dispose();
       deckWrites.dispose();
       hints.dispose();
       stageGesture.dispose();

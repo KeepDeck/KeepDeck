@@ -58,6 +58,7 @@ const disposals: (() => void)[] = [];
 afterEach(() => {
   for (const dispose of disposals.splice(0)) dispose();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 /** Where the gesture asks a team's shape: each item asked, in order, and
@@ -214,18 +215,23 @@ describe("a divider's gesture over the stage", () => {
     expect(deck.heard.flatMap(([, picture]) => (picture === null ? [] : [picture.workspaceId]))).toEqual(["ws-2"]);
   });
 
-  it("keeps the picture and the hold until the release's item of the shape has ended, then lets both go in one change", async () => {
+  it.each(["answered", "lost"])("lets go of both the picture and the terminals when the resize reply is %s", async (reply) => {
     const deck = await pinned();
     const picture = deck.gesture.getSnapshot();
+    vi.useFakeTimers();
 
     const released = deck.gesture.release(40);
     expect(deck.shapes.asked).toEqual([["ws-1", "team-1", { intent: { kind: "resize", track: TRACK_ASK, by: 40 }, asker: "divider" }]]);
-    await flush();
+    await vi.advanceTimersByTimeAsync(0);
     expect(deck.gesture.held()).toBe(true);
     expect(deck.gesture.getSnapshot()).toBe(picture);
     expect(deck.heard).toEqual([]);
 
-    deck.shapes.end();
+    if (reply === "lost") {
+      await vi.advanceTimersByTimeAsync(5_100);
+    } else {
+      deck.shapes.end();
+    }
     await released;
     expect(deck.gesture.held()).toBe(false);
     expect(deck.gesture.getSnapshot()).toBeNull();
@@ -576,7 +582,7 @@ describe("a tile's move by its header over the stage", () => {
     const picture = deck.gesture.getSnapshot();
 
     const released = deck.gesture.releaseMove(aimAt("pane-1", "right"));
-    expect(deck.shapes.asked).toEqual([["ws-1", "team-1", { intent: { kind: "move", zones: ZONES_ASK, target: "pane-1", how: "right" }, asker: "divider" }]]);
+    expect(deck.shapes.asked).toEqual([["ws-1", "team-1", expect.objectContaining({ intent: { kind: "move", zones: ZONES_ASK, target: "pane-1", how: "right" }, asker: "divider" })]]);
     await flush();
     expect(deck.gesture.held()).toBe(true);
     expect(deck.gesture.getSnapshot()).toBe(picture);
@@ -594,7 +600,7 @@ describe("a tile's move by its header over the stage", () => {
 
     void deck.gesture.releaseMove(aimAt("pane-2", "swap"));
 
-    expect(deck.shapes.asked).toEqual([["ws-1", "team-1", { intent: { kind: "move", zones: ZONES_ASK, target: "pane-2", how: "swap" }, asker: "divider" }]]);
+    expect(deck.shapes.asked).toEqual([["ws-1", "team-1", expect.objectContaining({ intent: { kind: "move", zones: ZONES_ASK, target: "pane-2", how: "swap" }, asker: "divider" })]]);
   });
 
   it.each<[string, MoveAim | null]>([

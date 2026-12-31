@@ -32,15 +32,17 @@
  * The plaque's Undo takes the plaque down at once, and is such an item of
  * its team's.
  */
-import type { arrangementAsk, FrameFault } from "../ipc/arrangement";
+import type { arrangementAsk, AskAnswer, FrameFault } from "../ipc/arrangement";
+import type { Intent } from "../ipc/generated/arrangement/Intent";
 import { log } from "../ipc/log";
-import { hintOfShape, PLAQUE_UNDO, type Plaque } from "../presentation/hints";
+import { hintOfShape, PLAQUE_UNDO, type Hint, type Plaque } from "../presentation/hints";
 import { inFrontOn, revealOn, showOn, type PaneSelectionPort, type RevealSteps } from "../presentation/paneViewActions";
 import { afterShapeOn, openFromCardOn, type ShapeAsk, type ShapeResult } from "../presentation/stage/afterShape";
 import { minimizeOn, type MinimizeRefusal, type MinimizeSteps } from "../presentation/stage/minimize";
 import { flipSpotlightOn, keepOn } from "../presentation/stage/unhide";
 import type { DeckDraft, DeckWrites } from "./deckWrites";
 import type { HintChannel } from "./hintChannel";
+import { stageReply } from "./stageReply";
 import { logFrameFault, type Renew } from "./stageFrames";
 
 /** How an action of the stage ended: written, or kept back by the frames'
@@ -110,7 +112,23 @@ export function stageSteps(draft: DeckDraft): RevealSteps & PaneSelectionPort & 
   };
 }
 
+interface PendingVisibility {
+  workspaceId: string;
+  fact: Extract<Intent, { kind: "visibilityWritten" }>;
+  hint?: Hint;
+  sending?: Promise<ShapeResult>;
+}
+
+interface ShapeTurn {
+  successor: AbortSignal;
+  canApplyFocus?: () => boolean;
+  release(): void;
+}
+
+const CONFIRM_RETRY_MS = 1_000;
+
 const DONE: StageOutcome = { kind: "done" };
+const WAIT_FOR_SHAPE = Symbol("wait for a successor shape");
 
 /** How a write of the stage ended: done — with what its plan answered — or
  * not written, as an action's outcome says. */
@@ -118,10 +136,17 @@ type Wrote<T> = { kind: "done"; value: T } | Exclude<StageOutcome, { kind: "done
 
 export function createStageActions(
   writes: DeckWrites,
-  hints: Pick<HintChannel, "show" | "dismiss" | "shaped">,
+  hints: Pick<HintChannel, "show" | "dismiss" | "shaped" | "current">,
   /** The arrangement's door a team's shape is asked through. */
   arrangement: { ask: typeof arrangementAsk },
-): StageActions {
+): StageActions & { dispose(): void } {
+  let disposed = false;
+  // A second shape ask must see the first one's committed step on this team.
+  const shaping = new Map<string, { result: Promise<ShapeResult>; successor: AbortController }>();
+  // Only an explicit refusal leaves the earlier Focus current.
+  const delayedFocus = new Map<string, AbortSignal>();
+  // If the IPC answer is lost after the write, replay its fact before the next ask.
+  const unconfirmed = new Map<string, PendingVisibility>();
   /** The renames started on each workspace's team cards, counted. */
   const renames = new Map<string, number>();
   const renamesOn = (workspaceId: string) => renames.get(workspaceId) ?? 0;
@@ -133,6 +158,19 @@ export function createStageActions(
     const asked = renamesOn(workspaceId);
     return () => renamesOn(workspaceId) !== asked;
   };
+
+  function focusViewAt(workspaceId: string, team: string, owner: AbortSignal, renamed?: () => boolean) {
+    const from = writes.location();
+    const spotlights = writes.viewOf(workspaceId)?.focus;
+    return () => {
+      const here = writes.location();
+      const focus = writes.viewOf(workspaceId)?.focus;
+      // Preserve a newer maximize and its keyboard owner. Only the original
+      // visit to the cards may still open the team on the person's behalf.
+      return delayedFocus.get(team) === owner && !shaping.has(team) && (!focus || focus === spotlights) && here.workspaceId === workspaceId &&
+        (here.team === team || (here === from && here.team === undefined && !renamed?.()));
+    };
+  }
 
   /** One write of the queue, planned by `plan` on its draft — with
    * `renew`, once the frames of the renewed team are of its state, and
@@ -171,26 +209,121 @@ export function createStageActions(
     return { kind: "refused", refusal };
   }
 
+  async function shapeReply(team: string, intent: Intent, request: Promise<AskAnswer>, turn: ShapeTurn): Promise<AskAnswer | null> {
+    // A gesture only proposes visibility. Dropping its reply leaves deck and Undo intact.
+    const answer = await stageReply(request, intent.kind === "gestureMinimized" ? undefined : turn.successor);
+    if (answer?.kind === "answered" && answer.answered.outcome.kind === "refused") return answer;
+    delayedFocus.delete(team);
+    if (disposed || answer !== null || intent.kind !== "leadOthers") return answer;
+
+    // Release the caller and the team's queue. The original Focus can still
+    // finish its view once every successor has answered without replacing it.
+    delayedFocus.set(team, turn.successor);
+    turn.release();
+    const late = await request;
+    return await waitForFocusTurn(team, turn.successor) ? late : null;
+  }
+
+  async function waitForFocusTurn(team: string, owner: AbortSignal): Promise<boolean> {
+    while (delayedFocus.get(team) === owner) {
+      const next = shaping.get(team);
+      if (!next) return true;
+      await next.result;
+    }
+    return false;
+  }
+
+  async function ask(team: string, intent: Intent, turn?: ShapeTurn): Promise<Extract<AskAnswer, { kind: "answered" }> | { kind: "gone" } | { kind: "unanswered" }> {
+    if (disposed) return { kind: "gone" };
+    const request = arrangement.ask(team, intent);
+    const answer = await (turn ? shapeReply(team, intent, request, turn) : stageReply(request));
+    if (disposed) return { kind: "gone" };
+    if (answer === null) return { kind: "unanswered" };
+    if (answer.kind === "answered") return answer;
+    log.warn("web:stage", `the layout's ask got no answer: ${intent.kind} of ${team}: ${answer.fault.error}`);
+    return { kind: "unanswered" };
+  }
+
+  async function sendFact(team: string, pending: PendingVisibility): Promise<ShapeResult> {
+    const reply = await ask(team, pending.fact);
+    if (reply.kind === "gone") return reply;
+    if (reply.kind === "unanswered" || reply.answered.outcome.kind === "visibility") return { kind: "confirming" };
+    const { outcome } = reply.answered;
+    const result: ShapeResult = outcome.kind === "refused" ? { kind: "refused", refusal: outcome.refusal } : { kind: "done", outcome };
+    unconfirmed.delete(team);
+    if (pending.hint && hints.current() === pending.hint) {
+      hints.dismiss(pending.hint);
+      const end = hintOfShape(pending.workspaceId, team, result, writes.viewOf(pending.workspaceId));
+      if (end) hints.shaped(end);
+    }
+    return result;
+  }
+
+  // A retry and an Undo arriving together must see the same acknowledgement.
+  function confirm(team: string, pending: PendingVisibility): Promise<ShapeResult> {
+    pending.sending ??= sendFact(team, pending).finally(() => {
+      delete pending.sending;
+    });
+    return pending.sending;
+  }
+
+  function retryConfirmation(team: string, pending: PendingVisibility): void {
+    setTimeout(async () => {
+      if (unconfirmed.get(team) !== pending) return;
+      if ((await confirm(team, pending)).kind === "confirming") retryConfirmation(team, pending);
+    }, CONFIRM_RETRY_MS);
+  }
+
   /** `team`'s arrangement asked `intent`, and the view after its outcome
    * written as one write — with the team renewed at the state the outcome
    * was answered in. */
-  async function shaped(workspaceId: string, team: string, { intent, asker }: ShapeAsk): Promise<ShapeResult> {
-    const renamed = asker === "card" ? renamedSince(workspaceId) : undefined;
-    const answer = await arrangement.ask(team, intent);
-    if (answer.kind === "fault") {
-      log.warn("web:stage", `the layout's ask got no answer: ${intent.kind} of ${team}: ${answer.fault.error}`);
-      return { kind: "unanswered" };
+  async function shaped(workspaceId: string, team: string, { intent, asker, moveSelectionIsCurrent }: ShapeAsk, turn: ShapeTurn, renamed?: () => boolean): Promise<ShapeResult> {
+    if (disposed) return { kind: "gone" };
+    const previous = unconfirmed.get(team);
+    if (previous) {
+      const confirmed = await confirm(team, previous);
+      // Undo consumes the current step, and a new gesture replaces the
+      // attempt. Neither can proceed safely until the host took this fact.
+      if (confirmed.kind === "confirming" && (intent.kind === "undo" || intent.kind === "gestureMinimized")) return confirmed;
     }
+    const answer = await ask(team, intent, turn);
+    if (answer.kind !== "answered") return answer;
     const { rev, outcome } = answer.answered;
     if (outcome.kind === "refused") return { kind: "refused", refusal: outcome.refusal };
-    const view = await wrote(
-      (draft) => afterShapeOn(stageSteps(draft), workspaceId, team, outcome, asker, renamed?.() ?? false, intent),
-      { team, rev },
-      renamed,
-    );
+    const { canApplyFocus } = turn;
+    const plan = (draft: DeckDraft) => {
+      if (canApplyFocus && !canApplyFocus()) {
+        // A successor may already have changed the host. Leave the queue
+        // before waiting for its answer, since its own write uses this queue.
+        if (shaping.has(team)) throw WAIT_FOR_SHAPE;
+        return [];
+      }
+      return afterShapeOn(
+        stageSteps(draft), workspaceId, team, outcome, asker,
+        renamed?.() ?? false, moveSelectionIsCurrent?.() ?? true, intent,
+      );
+    };
+    let view: Wrote<string[]>;
+    for (;;) {
+      try {
+        view = await wrote(plan, { team, rev }, canApplyFocus ?? moveSelectionIsCurrent ?? renamed);
+        break;
+      } catch (error) {
+        if (error !== WAIT_FOR_SHAPE) throw error;
+        if (!(await waitForFocusTurn(team, turn.successor))) return { kind: "unanswered" };
+      }
+    }
     switch (view.kind) {
-      case "done":
-        return { kind: "done", outcome };
+      case "done": {
+        if (outcome.kind !== "visibility") return { kind: "done", outcome };
+        if (disposed) return { kind: "gone" };
+        const fact = { kind: "visibilityWritten", attempt: outcome.attempt, panes: view.value } as const;
+        const pending = { workspaceId, fact };
+        unconfirmed.set(team, pending);
+        const result = await confirm(team, pending);
+        if (result.kind === "confirming") retryConfirmation(team, pending);
+        return result;
+      }
       case "failed":
         return { kind: "failed", fault: view.fault, outcome };
       case "gone":
@@ -201,13 +334,48 @@ export function createStageActions(
   /** `team`'s shape asked `ask`, the view written after it, and the hint
    * its end shows shown — or the plaque it takes down taken down. */
   async function shape(workspaceId: string, team: string, ask: ShapeAsk): Promise<ShapeResult> {
-    const result = await shaped(workspaceId, team, ask);
-    const end = hintOfShape(workspaceId, team, result);
-    if (end !== null) hints.shaped(end);
+    const renamed = ask.asker === "card" ? renamedSince(workspaceId) : undefined;
+    const successor = new AbortController();
+    const canApplyFocus = ask.intent.kind === "leadOthers" ? focusViewAt(workspaceId, team, successor.signal, renamed) : undefined;
+    const run = () => new Promise<ShapeResult>((resolve, reject) => {
+      const turn: ShapeTurn = {
+        successor: successor.signal,
+        release() {
+          turn.canApplyFocus = canApplyFocus;
+          resolve({ kind: "unanswered" });
+        },
+      };
+      shaped(workspaceId, team, ask, turn, renamed).finally(() => {
+        if (delayedFocus.get(team) === turn.successor) delayedFocus.delete(team);
+      }).then(resolve, reject);
+    });
+    const previous = shaping.get(team);
+    previous?.successor.abort();
+    const current = previous ? previous.result.then(run, run) : run();
+    shaping.set(team, { result: current, successor });
+    let result: ShapeResult;
+    try {
+      result = await current;
+    } finally {
+      if (shaping.get(team)?.result === current) shaping.delete(team);
+    }
+    if (disposed) return { kind: "gone" };
+    const end = hintOfShape(workspaceId, team, result, writes.viewOf(workspaceId));
+    if (end !== null) {
+      const pending = unconfirmed.get(team);
+      if (result.kind === "confirming" && pending && end.kind === "show") pending.hint = end.hint;
+      hints.shaped(end);
+    }
     return result;
   }
 
   return {
+    dispose() {
+      disposed = true;
+      for (const { successor } of shaping.values()) successor.abort();
+      unconfirmed.clear();
+      delayedFocus.clear();
+    },
     enterTeam: (workspaceId, team) => act((draft) => draft.openTeam(workspaceId, team)),
     enterFromCard(workspaceId, team) {
       const renamed = renamedSince(workspaceId);

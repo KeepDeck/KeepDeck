@@ -28,7 +28,7 @@ use keepdeck_arrangement::domain::gesture::corner::{corner_track, CornerAsk};
 use keepdeck_arrangement::domain::gesture::{track, PressAsk, Pressed, TrackAsk, TrackRefusal};
 use keepdeck_arrangement::domain::lead::lead_others;
 use keepdeck_arrangement::domain::machine::{
-    Answered, Arrival, Intent, Member, Outcome, Refusal, Snapshot, State, TeamShape, UndoKind,
+    Answered, Arrival, Intent, Outcome, Refusal, Snapshot, State, TeamShape, UndoKind,
 };
 use keepdeck_arrangement::domain::offers::{Offer, Offers};
 use keepdeck_arrangement::domain::shape::{Axis, Part, Shape, Tree};
@@ -218,7 +218,7 @@ fn numbered(app: &AppHandle<MockRuntime>, message: Feed) -> u64 {
 
 /// The machine's state once it took the page's message numbered `n` — so
 /// once it took every event sent it before.
-fn took(app: &AppHandle<MockRuntime>, n: u64) -> State {
+fn took(app: &AppHandle<MockRuntime>, n: u64) -> Arc<State> {
     let mut states = app.state::<Arrangement>().state();
     tauri::async_runtime::block_on(async move {
         let took = tokio::time::timeout(PATIENCE, states.wait_for(|at| at.value.seen >= n)).await;
@@ -1145,7 +1145,7 @@ fn a_fork_heard_is_on_disk_by_its_answer_and_stands_after_its_source_once_the_ma
     let app = started();
     read_by_now(app.handle());
     let n = numbered(app.handle(), deck(forked));
-    let snapshot = Snapshot::of(&took(app.handle(), n));
+    let snapshot = Snapshot::of(&took(app.handle(), n), 0);
 
     assert_eq!(
         snapshot.teams,
@@ -1190,7 +1190,7 @@ fn an_arrival_naming_no_pane_as_its_source_is_answered_and_its_fork_stands_as_an
     let state = took(app, n);
     assert!(state.arrivals.is_empty(), "no source kept");
     assert_eq!(
-        Snapshot::of(&state).teams,
+        Snapshot::of(&state, 0).teams,
         [arranged_as(&[1, 2, 3, 4])],
         "the fork after the newest, as any newcomer"
     );
@@ -1319,17 +1319,10 @@ fn the_frame_door_asked_after_the_ask_door_lays_the_team_as_its_answer_made_it()
     let even = framed();
     let again = asked(app, Intent::Undo);
 
-    let members: Vec<Member> = [(1, true), (2, false), (3, false)]
-        .into_iter()
-        .map(|(pane, lead)| Member {
-            pane: PaneId(pane),
-            lead,
-        })
-        .collect();
     let lead_and_others = frame(
         &CHROME,
         &ask,
-        &Shape::Custom(lead_others(PaneId(1), &members)),
+        &Shape::Custom(lead_others(PaneId(1), &ask.members)),
     );
     assert_ne!(lead_and_others, frame(&CHROME, &ask, &Shape::Even));
     assert_eq!(

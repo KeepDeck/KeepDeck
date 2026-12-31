@@ -39,6 +39,7 @@ import { useRuntimePart } from "./runtimeContext";
 import { pinnedOn, type PinnedGesture, type PinnedMove } from "./stageGesture";
 import { useStagePress } from "./useStagePress";
 import { keyboardAfterMove } from "../presentation/stage/afterMove";
+import { stageHoldsDrag } from "../presentation/dragCancel";
 import { movable, moveAim, type MoveAim } from "../presentation/stage/dropZones";
 import type { StageFrame } from "../presentation/stage/frameKey";
 import { placeDragLabel, type DragPoint } from "../ui/dragManager";
@@ -86,6 +87,7 @@ export function useHeaderMove(
 ): HeaderMove {
   const gesture = useRuntimePart("stageGesture");
   const focus = useRuntimePart("paneInputFocus");
+  const deck = useRuntimePart("deckStore");
   const pinned = useSyncExternalStore(gesture.subscribe, gesture.getSnapshot);
   const latest = useRef({ workspaceId, shown, nameOf });
   latest.current = { workspaceId, shown, nameOf };
@@ -96,6 +98,22 @@ export function useHeaderMove(
   const [aim, setAim] = useState<MoveAim | null>(null);
   const aimed = useRef<MoveAim | null>(null);
   const [chip, setChip] = useState<{ name: string } | null>(null);
+  const pending = useRef<(() => boolean) | null>(null);
+
+  useLayoutEffect(() => {
+    // A selection that moved away and back still superseded the release.
+    const stop = deck.subscribe(() => {
+      if (pending.current?.() === false) pending.current = null;
+    });
+    // A field can take the keyboard without changing the pane selection.
+    const clearPending = () => { pending.current = null; };
+    document.addEventListener("focusin", clearPending, true);
+    return () => {
+      document.removeEventListener("focusin", clearPending, true);
+      clearPending();
+      stop();
+    };
+  }, [deck, focus, gesture]);
 
   /** The move aimed at `next`: rendered only if it is another zone. */
   const aimTo = useCallback((next: MoveAim | null) => {
@@ -146,9 +164,24 @@ export function useHeaderMove(
           // while its release is written, and the one released.
           const released = aimAt(current);
           aimTo(released);
-          void gesture.releaseMove(released).then((result) => {
+          const selected = deck.getSnapshot().viewByWs[workspaceId]?.select;
+          const focusVersion = focus.getSnapshot().version;
+          const origin = { workspaceId, teamId: asked.team, tiles: [paneId] };
+          const isCurrent = () => {
+            const after = deck.getSnapshot();
+            return pending.current === isCurrent
+              && after.viewByWs[workspaceId]?.select === selected
+              && focus.getSnapshot().version === focusVersion
+              && stageHoldsDrag(after, origin);
+          };
+          pending.current = isCurrent;
+          void gesture.releaseMove(released, isCurrent).then((result) => {
             const pane = keyboardAfterMove(result);
-            if (pane !== null) focus.requestFocus(pane);
+            // A changed selection takes the keyboard through the active pane.
+            // A selection that stayed needs an explicit request.
+            if (pane !== null && isCurrent()) focus.requestFocus(pane);
+          }).finally(() => {
+            if (pending.current === isCurrent) pending.current = null;
           });
         },
         cancel: () => {
@@ -157,7 +190,7 @@ export function useHeaderMove(
         },
       });
     },
-    [aimAt, aimTo, begin, focus, gesture, paint],
+    [aimAt, aimTo, begin, deck, focus, gesture, paint],
   );
 
   const gridRef = useCallback(

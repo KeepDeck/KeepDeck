@@ -261,6 +261,20 @@ describe("createArrangementFeed", () => {
       expect(machine.sent()[2]).toEqual({ kind: "roster", team: "team-2", members: [] });
       expect(machine.sent()).toHaveLength(3);
     });
+
+    it("feeds a changed seat when the same deck write also moves the selection", async () => {
+      const { machine, store } = await membered();
+      store.dispatchAll([
+        {
+          type: "settleRoster", wsId: "ws-1", teamId: "team-2", name: "team-2",
+          members: [{ paneId: "pane-3", role: "lead", roleId: "chief" }],
+        },
+        { type: "selectPane", wsId: "ws-1", paneId: "pane-3" },
+      ]);
+      expect(machine.sent().slice(2)).toEqual([
+        { kind: "roster", team: "team-2", members: [{ pane: "pane-3", seat: { address: "lead", roleId: "chief" } }] },
+      ]);
+    });
   });
 
   describe("a fork's arrival", () => {

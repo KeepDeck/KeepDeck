@@ -1204,7 +1204,7 @@ describe("DeckStage — a tile moved by its header on the open team's stage", ()
 
     act(() => void window.dispatchEvent(pointerEvent("pointerup", { clientX: 480, clientY: 300 })));
     await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
-    expect(shapes).toEqual([["ws-1", "team-1", { intent: { kind: "move", zones: { frame: ask, area: { width: 1440, height: 860 }, source: "pane-2" }, target: "pane-1", how: "right" }, asker: "divider" }]]);
+    expect(shapes).toEqual([["ws-1", "team-1", expect.objectContaining({ intent: { kind: "move", zones: { frame: ask, area: { width: 1440, height: 860 }, source: "pane-2" }, target: "pane-1", how: "right" }, asker: "divider" })]]);
     expect(document.querySelector(".deck__move-chip")).toBeNull();
     expect(document.querySelector(".deck__drop")).toBeNull();
     expect(callbacks.onSelectPane).not.toHaveBeenCalled();

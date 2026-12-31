@@ -29,7 +29,6 @@ import type { arrangementFeed, arrangementSubscribe, FeedFault } from "../ipc/ar
 import type { Arrival } from "../ipc/generated/arrangement/Arrival";
 import type { Chrome } from "../ipc/generated/arrangement/Chrome";
 import type { Feed } from "../ipc/generated/arrangement/Feed";
-import type { PageRoster } from "../ipc/generated/arrangement/PageRoster";
 import type { Snapshot } from "../ipc/generated/arrangement/Snapshot";
 import { log } from "../ipc/log";
 import { rosterSends, rostersOf } from "../presentation/stage/rosterSends";
@@ -76,13 +75,14 @@ export interface ArrangementFeed {
    *  no answer came: the deck's writes do not wait on a door that gives
    *  none. */
   arrived(arrival: ForkArrival): Promise<ArrivedAnswer>;
-  /** The gate: settles once a snapshot says the machine read its shapes and
+  /** The gate: settles once a snapshot says the stage can open and
    *  took everything the page sent, from the deck's members on, as of this
    *  call — `seen` at or past the number the door answered the last message
    *  with; the deck's members, while they are not sent yet. */
   taken(): Promise<void>;
-  /** Be told of each snapshot heard. */
-  subscribe(listener: () => void): () => void;
+  /** Each snapshot heard. When the machine leaves its temporary grid, its
+   *  publication version is the minimum for subsequent frames. */
+  subscribe(listener: (restoredAt?: number) => void): () => void;
   /** The last snapshot heard — the same object until another is heard;
    *  null before the first. */
   snapshot(): Snapshot | null;
@@ -121,14 +121,12 @@ export function createArrangementFeed(deps: ArrangementFeedDeps): ArrangementFee
   /** The gates waiting, each for the message it waits for the machine to
    *  have taken — none: the deck's members, not sent yet. */
   const gates = new Set<{ upTo: Numbered | null; open: () => void }>();
-  /** The rosters the machine was told last. */
-  let sent: PageRoster[] = [];
   let membersSent = false;
   let afterMembers: () => void = () => {};
   const members = new Promise<void>((resolve) => {
     afterMembers = resolve;
   });
-  const listeners = new Set<() => void>();
+  const listeners = new Set<(restoredAt?: number) => void>();
   let retry: ReturnType<typeof setTimeout> | null = null;
   let wake: (() => void) | null = null;
   let unlisten: (() => void) | null = null;
@@ -136,7 +134,7 @@ export function createArrangementFeed(deps: ArrangementFeedDeps): ArrangementFee
   let started = false;
   let disposed = false;
 
-  /** Whether the machine took `message`: it read its shapes, and its
+  /** Whether the machine took `message`: the stage can open, and its
    *  snapshot has seen the number the door answered `message` with. */
   const took = (message: Numbered | null) =>
     message !== null && message.n !== null && heardLast !== null && heardLast.read && heardLast.seen >= message.n;
@@ -151,9 +149,10 @@ export function createArrangementFeed(deps: ArrangementFeedDeps): ArrangementFee
 
   const heard = (snapshot: Snapshot) => {
     if (disposed) return;
+    const leftTemporaryGrid = heardLast?.storage?.kind === "retryingRead" && snapshot.storage?.kind !== "retryingRead";
     heardLast = snapshot;
     settle();
-    for (const listener of [...listeners]) listener();
+    for (const listener of [...listeners]) listener(leftTemporaryGrid ? snapshot.version : undefined);
   };
 
   /** A second, or until the feed goes. */
@@ -229,12 +228,17 @@ export function createArrangementFeed(deps: ArrangementFeedDeps): ArrangementFee
     members(loaded) {
       if (membersSent || disposed) return;
       membersSent = true;
-      sent = rostersOf(deps.deck.getSnapshot());
+      let { workspaces } = deps.deck.getSnapshot();
+      let sent = rostersOf({ workspaces });
       const deck = send({ kind: "deck", loaded, rosters: sent });
       last = deck;
       for (const gate of gates) gate.upTo ??= deck;
       stopDeck = deps.deck.subscribe(() => {
-        const rosters = rostersOf(deps.deck.getSnapshot());
+        const next = deps.deck.getSnapshot().workspaces;
+        // Every roster input lives in workspaces. View changes retain that array.
+        if (next === workspaces) return;
+        workspaces = next;
+        const rosters = rostersOf({ workspaces });
         for (const roster of rosterSends(rosters, sent)) last = send({ kind: "roster", ...roster });
         sent = rosters;
       });

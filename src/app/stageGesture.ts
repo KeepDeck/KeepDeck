@@ -28,10 +28,9 @@
  *   past either least size, the members of the corner's entry for it
  *   minimized; anywhere else, both boundaries resized, each by its own
  *   travel. Either is an item of the team's shape, asked from a divider
- *   (`stage.shape`); the picture and the hold stay until it has ended — its
- *   view written once the frame of the state it made is in — and then go
- *   together, in one change. Released before both were in, or as the other
- *   kind's release, it is cancelled.
+ *   (`stage.shape`). The picture and the hold go together once the view is
+ *   written or the wait for it expires. Released before both were in, or
+ *   as the other kind's release, it is cancelled.
  * - Cancelled: nothing is asked; the picture and the hold go.
  * - A double-click asks the split of a divider, or those of a corner's two
  *   boundaries, equal, as an item of the team's shape: nothing is pinned or
@@ -43,8 +42,8 @@
  *   Released on a zone whose release lays tiles anew, it asks the machine to
  *   `move` the tile there, as an item of the team's shape asked from a
  *   divider — the open stage, as a corner's is — the picture and the hold
- *   kept until it has ended; on a zone that stays, one with no room, none at
- *   all, or before its zones are in, it is cancelled.
+ *   kept while waiting for its answer. On a zone that stays, one with no
+ *   room, none at all, or before its zones are in, it is cancelled.
  */
 import type { Workspace, WorkspaceView } from "../domain/deck";
 import type { arrangementFrame, arrangementTrack, arrangementZones } from "../ipc/arrangement";
@@ -63,7 +62,7 @@ import type { Zones } from "../ipc/generated/arrangement/Zones";
 import type { ZonesAsk } from "../ipc/generated/arrangement/ZonesAsk";
 import type { StageArea } from "../ipc/generated/terminal/StageArea";
 import { log } from "../ipc/log";
-import type { ShapeResult } from "../presentation/stage/afterShape";
+import type { ShapeAsk, ShapeResult } from "../presentation/stage/afterShape";
 import type { MoveAim } from "../presentation/stage/dropZones";
 import type { StageFrame } from "../presentation/stage/frameKey";
 import { afterSides, minimizedAsk } from "../presentation/stage/minimize";
@@ -72,6 +71,7 @@ import { cornerReleaseIntent, releaseIntent, type Travel } from "../presentation
 import type { StageActions } from "./stageActions";
 import { logFrameFault, type StageFrames } from "./stageFrames";
 import type { StageMeasures } from "./stageMeasure";
+import { stageReply } from "./stageReply";
 
 /** A divider of `team`, open on `workspaceId`'s stage, pressed: the team's
  * frame `ask` as the stage shows it, the members the divider stands
@@ -157,8 +157,8 @@ export interface StageGesture {
    * and the press's picture asked for. A gesture that lasts is replaced. */
   start(ask: GestureAsk): void;
   /** The gesture let go `travel` px along its axis from the press: its
-   * item of the team's shape asked, the picture and the hold kept until it
-   * has ended. */
+   * item of the team's shape asked, the picture and the hold kept while
+   * waiting for the result. */
   release(travel: number): Promise<void>;
   /** The gesture called off: nothing asked, the picture and the hold go. */
   cancel(): void;
@@ -169,8 +169,8 @@ export interface StageGesture {
    * the press's picture asked for. A gesture that lasts is replaced. */
   startCorner(ask: CornerGestureAsk): void;
   /** The corner's gesture let go `travel` from the press, across and down:
-   * its item of the team's shape asked, the picture and the hold kept until
-   * it has ended. */
+   * its item of the team's shape asked, the picture and the hold kept while
+   * waiting for the result. */
   releaseCorner(travel: Travel): Promise<void>;
   /** The corner `ask` names double-clicked: the splits of both its
    * boundaries asked equal. */
@@ -180,9 +180,9 @@ export interface StageGesture {
   startMove(ask: MoveGestureAsk): void;
   /** The move let go `aim`ed where it was — at a zone, or at none: a
    * release that lays tiles anew asked to move the tile there, the picture
-   * and the hold kept until it has ended — how it ended; any other calls it
-   * off, asking nothing (null). */
-  releaseMove(aim: MoveAim | null): Promise<ShapeResult | null>;
+   * and hold kept for a bounded wait. A current move can still answer
+   * after the hold goes. A cancelled or superseded move answers null. */
+  releaseMove(aim: MoveAim | null, selectionIsCurrent?: () => boolean): Promise<ShapeResult | null>;
   /** The press's picture pinned — the same object until it changes; null
    * with none. */
   getSnapshot(): PinnedGesture | null;
@@ -266,7 +266,7 @@ export function shownFrame(frames: Pick<StageFrames, "of">, gesture: Pick<StageG
 
 export function createStageGesture({ track, frame, zones, stage, measure }: StageGestureDeps): StageGesture {
   let live: Live | null = null;
-  let started = 0;
+  let generation = 0;
   let disposed = false;
   const listeners = new Set<() => void>();
 
@@ -345,26 +345,33 @@ export function createStageGesture({ track, frame, zones, stage, measure }: Stag
    * stage's area: the one that lasted replaced. */
   function begin(ask: Pressing, pressAt: (area: StageArea) => PressAsk | MoveAsk): void {
     if (disposed) return;
-    started += 1;
+    generation += 1;
     const area = areaFor(`a gesture over ${ask.team} did not start`);
     if (area === null) {
       become(null);
       return;
     }
-    const gesture: Live = { at: started, ask, press: pressAt(area), pinned: null };
+    const gesture: Live = { at: generation, ask, press: pressAt(area), pinned: null };
     become(gesture);
     void pin(gesture);
   }
 
-  /** The release of `gesture`, asking `intent` as an item of its team's
-   * shape from a divider: the picture and the hold kept until it has ended,
-   * then let go in one change — how it ended. */
-  async function shaped(gesture: Live, intent: Intent): Promise<ShapeResult> {
+  /** Release the picture and terminal hold together when the write finishes
+   * or its answer takes too long. A header move still needs the actual
+   * outcome to give the keyboard back. */
+  async function shaped(gesture: Live, intent: Intent, moveSelectionIsCurrent?: () => boolean): Promise<ShapeResult | null> {
+    const ask: ShapeAsk = moveSelectionIsCurrent
+      ? { intent, asker: "divider", moveSelectionIsCurrent }
+      : { intent, asker: "divider" };
+    let answered: ShapeResult | null;
+    let result: Promise<ShapeResult>;
     try {
-      return await stage.shape(gesture.ask.workspaceId, gesture.ask.team, { intent, asker: "divider" });
+      result = stage.shape(gesture.ask.workspaceId, gesture.ask.team, ask);
+      answered = await stageReply(result);
     } finally {
       if (live === gesture) become(null);
     }
+    return intent.kind === "move" ? result : answered;
   }
 
   /** A double-click on what `ask` names: `intentAt` the stage's area asked
@@ -393,6 +400,7 @@ export function createStageGesture({ track, frame, zones, stage, measure }: Stag
       await shaped(gesture, releaseIntent(pinned.track, asked, travel));
     },
     cancel() {
+      generation += 1;
       become(null);
     },
     async equalize(ask) {
@@ -418,7 +426,7 @@ export function createStageGesture({ track, frame, zones, stage, measure }: Stag
     startMove(ask) {
       begin(ask, (area) => ({ kind: "move", frame: ask.ask, area, source: ask.source }));
     },
-    async releaseMove(aim) {
+    async releaseMove(aim, selectionIsCurrent) {
       const gesture = live;
       if (gesture === null) return null;
       const { pinned, press } = gesture;
@@ -427,7 +435,9 @@ export function createStageGesture({ track, frame, zones, stage, measure }: Stag
         return null;
       }
       const { kind, ...asked } = press;
-      return shaped(gesture, { kind: "move", zones: asked, target: aim.target, how: aim.how });
+      const current = () => !disposed && generation === gesture.at && (selectionIsCurrent?.() ?? true);
+      const result = await shaped(gesture, { kind: "move", zones: asked, target: aim.target, how: aim.how }, current);
+      return current() ? result : null;
     },
     getSnapshot: () => live?.pinned ?? null,
     held: () => live !== null,

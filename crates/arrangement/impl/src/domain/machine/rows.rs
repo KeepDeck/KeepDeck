@@ -7,7 +7,26 @@ use keepdeck_lifecycle_api::{PaneId, TeamId};
 
 use super::store::Doc;
 use super::{Roster, Row, State};
-use crate::domain::shape::{Shape, Step};
+use crate::domain::lead::resize_is_gone;
+use crate::domain::shape::{Change, Shape, Step};
+
+impl Row {
+    /// Once the last effect of a Focus resize leaves, its Undo target is the
+    /// arrangement again. That target retains the order of forks that landed
+    /// since the gesture.
+    pub(super) fn shape_for(&self, members: &[PaneId]) -> &Shape {
+        match (&self.shape, &self.undo) {
+            (
+                Shape::Custom(tree),
+                Some(Step::Shape {
+                    before,
+                    by: Change::ResizedFocus { original },
+                }),
+            ) if resize_is_gone(tree, original, members) => before,
+            _ => &self.shape,
+        }
+    }
+}
 
 /// What of `state` goes to disk: each team's shape that is not the even
 /// grid, and the arrivals.
@@ -28,32 +47,65 @@ pub(super) fn doc_of(state: &State) -> Doc {
     }
 }
 
+/// While the file is unavailable, keep a fork's source until its saved
+/// tree can place it. A fork that already joined and then left no longer
+/// needs a place. A partial deck says nothing about an omitted team.
+pub(super) fn forget_departed(state: &mut State, rosters: &[Roster], whole_deck: bool) {
+    if state.store.settled() {
+        return;
+    }
+    state.arrivals.retain(|team, panes| {
+        let Some(before) = state.rosters.get(team) else {
+            return true;
+        };
+        let now = rosters.iter().find(|r| r.team == *team);
+        if whole_deck || now.is_some() {
+            panes.retain(|pane, _| {
+                !before.iter().any(|m| m.pane == *pane)
+                    || now.is_some_and(|r| r.members.iter().any(|m| m.pane == *pane))
+            });
+        }
+        !panes.is_empty()
+    });
+}
+
 /// `roster` told: its team's members now, held — none, the team is gone,
 /// and held no more — and its row reconciled with them.
 pub(super) fn told(state: &mut State, roster: Roster) {
     let Roster { team, members } = roster;
+    if state.rosters.get(&team) != Some(&members)
+        && state
+            .visibility
+            .get_mut(&team)
+            .is_some_and(|attempt| !attempt.retain_for_roster(&members))
+    {
+        state.visibility.remove(&team);
+    }
     if members.is_empty() {
         state.rosters.remove(&team);
     } else {
         state.rosters.insert(team.clone(), members);
     }
-    reconcile_team(state, &team);
+    // A fork can join the roster before its saved tree is available.
+    // Keep its source until read_doc can place it in that tree.
+    if state.store.settled() {
+        reconcile_team(state, &team);
+    }
 }
 
 /// `team`'s row reconciled with its members as `state` holds them — its
-/// shape, and its step: a shape before as the shape is, what changed it as
-/// it was, the members a gesture minimised kept to those still members,
-/// none when none is — and the arrivals of its members taken off: they
-/// stand now.
+/// shape, and its step: a previous shape kept if it still differs from the
+/// current one, and the members a gesture minimised kept to those still
+/// members — and the arrivals of its members taken off: they stand now.
 pub(super) fn reconcile_team(state: &mut State, team: &TeamId) {
     let members = state.panes_of(team);
     if let Some(row) = state.rows.get(team).cloned() {
-        let shape = state.reconciled(team, &row.shape, &members);
+        let shape = state.shape_of(team, &members);
         let undo = match row.undo {
-            Some(Step::Shape { before, by }) => Some(Step::Shape {
-                before: state.reconciled(team, &before, &members),
-                by,
-            }),
+            Some(Step::Shape { before, by }) => {
+                let before = state.reconciled(team, &before, &members);
+                (before != shape).then_some(Step::Shape { before, by })
+            }
             Some(Step::Minimized(panes)) => {
                 let kept: Vec<PaneId> = panes
                     .into_iter()

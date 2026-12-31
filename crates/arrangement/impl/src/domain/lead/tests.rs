@@ -34,7 +34,7 @@ fn stack(ids: &[u64]) -> Tree {
 
 #[test]
 fn the_lead_stands_at_the_left_at_three_fifths_and_the_others_stack_in_the_deck_s_order() {
-    let tree = lead_others(PaneId(1), &members(&[1, 3, 2], Some(1)));
+    let tree = lead_others(PaneId(1), &[1, 3, 2].map(PaneId));
     assert_eq!(
         tree,
         split(Axis::Across, vec![(0.6, focused(1)), (0.4, stack(&[3, 2]))])
@@ -43,7 +43,7 @@ fn the_lead_stands_at_the_left_at_three_fifths_and_the_others_stack_in_the_deck_
 
 #[test]
 fn a_lead_anywhere_in_the_deck_stands_at_the_left() {
-    let tree = lead_others(PaneId(5), &members(&[2, 3, 5, 4], Some(5)));
+    let tree = lead_others(PaneId(5), &[2, 3, 5, 4].map(PaneId));
     assert_eq!(
         tree,
         split(
@@ -55,7 +55,7 @@ fn a_lead_anywhere_in_the_deck_stands_at_the_left() {
 
 #[test]
 fn one_other_is_its_own_leaf() {
-    let tree = lead_others(PaneId(2), &members(&[1, 2], Some(2)));
+    let tree = lead_others(PaneId(2), &[1, 2].map(PaneId));
     assert_eq!(
         tree,
         split(Axis::Across, vec![(0.6, focused(2)), (0.4, leaf(1))])
@@ -64,7 +64,7 @@ fn one_other_is_its_own_leaf() {
 
 #[test]
 fn seven_stand_as_the_lead_and_a_stack_of_six() {
-    let tree = lead_others(PaneId(1), &members(&[1, 2, 3, 4, 5, 6, 7], Some(1)));
+    let tree = lead_others(PaneId(1), &[1, 2, 3, 4, 5, 6, 7].map(PaneId));
     assert_eq!(
         tree,
         split(
@@ -82,7 +82,7 @@ fn pair(left: u64, right: u64) -> Tree {
 #[test]
 fn past_six_the_others_stand_in_two_columns_row_by_row_an_odd_last_one_across_both() {
     // The lead in the middle of the deck: the others keep the deck's order.
-    let eight = lead_others(PaneId(4), &members(&[1, 2, 3, 4, 5, 6, 7, 8], Some(4)));
+    let eight = lead_others(PaneId(4), &[1, 2, 3, 4, 5, 6, 7, 8].map(PaneId));
     let rows = vec![
         (1.0, pair(1, 2)),
         (1.0, pair(3, 5)),
@@ -96,7 +96,7 @@ fn past_six_the_others_stand_in_two_columns_row_by_row_an_odd_last_one_across_bo
             vec![(0.6, focused(4)), (0.4, split(Axis::Down, rows))]
         )
     );
-    let nine = lead_others(PaneId(1), &members(&[1, 2, 3, 4, 5, 6, 7, 8, 9], Some(1)));
+    let nine = lead_others(PaneId(1), &[1, 2, 3, 4, 5, 6, 7, 8, 9].map(PaneId));
     let rows = [(2, 3), (4, 5), (6, 7), (8, 9)].map(|(left, right)| (1.0, pair(left, right)));
     assert_eq!(
         nine,
@@ -120,9 +120,8 @@ fn the_others_keep_two_rows_in_the_least_window_up_to_thirteen_members() {
         cell: CELL,
     };
     for n in 2..=13 {
-        let ids: Vec<u64> = (1..=n).collect();
-        let shape = Shape::Custom(lead_others(PaneId(1), &members(&ids, Some(1))));
-        let panes: Vec<PaneId> = ids.iter().copied().map(PaneId).collect();
+        let panes: Vec<_> = (1..=n).map(PaneId).collect();
+        let shape = Shape::Custom(lead_others(PaneId(1), &panes));
         let grids = grids_at_reference(&least, &shape, &panes);
         assert_eq!(grids.len(), panes.len(), "{n}");
         assert!(grids.values().all(|grid| grid.rows >= 2), "{n}: {grids:?}");
@@ -131,7 +130,7 @@ fn the_others_keep_two_rows_in_the_least_window_up_to_thirteen_members() {
 
 #[test]
 fn a_lead_alone_stands_alone() {
-    assert_eq!(lead_others(PaneId(1), &members(&[1], Some(1))), focused(1));
+    assert_eq!(lead_others(PaneId(1), &[PaneId(1)]), focused(1));
 }
 
 #[test]
@@ -155,7 +154,7 @@ fn laid(ids: &[u64], lead: u64, hidden: &[u64]) -> Frame {
             maximized: None,
         },
     };
-    let tree = lead_others(PaneId(lead), &members(ids, Some(lead)));
+    let tree = lead_others(PaneId(lead), &ask.members);
     frame(&CHROME, &ask, &Shape::Custom(tree))
 }
 
@@ -214,7 +213,8 @@ proptest! {
         let ids: Vec<u64> = (1..=n).collect();
         let lead = ids[at % ids.len()];
         let team = members(&ids, Some(lead));
-        let tree = lead_others(PaneId(lead), &team);
+        let panes: Vec<_> = ids.iter().copied().map(PaneId).collect();
+        let tree = lead_others(PaneId(lead), &panes);
         let shape = Shape::Custom(tree);
         prop_assert_eq!(reconcile(&shape, &team, &BTreeMap::new(), None), shape.clone());
 

@@ -91,12 +91,14 @@ pub enum Shape {
 /// What changed a team's shape: the even grid chosen, lead + others around
 /// `lead`, a divider or a corner dragged or double-clicked (`Resized`), or
 /// the tile of `pane` moved by its header — beside another (`Moved`), or
-/// trading places with it (`Swapped`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// trading places with it (`Swapped`). A resize of standard Focus keeps its
+/// original pane order in the Undo step while its target follows the roster.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
     EvenGrid,
     LeadOthers { lead: PaneId },
     Resized,
+    ResizedFocus { original: Vec<PaneId> },
     Moved { pane: PaneId },
     Swapped { pane: PaneId },
 }

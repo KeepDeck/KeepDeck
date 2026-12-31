@@ -35,6 +35,7 @@ import { log } from "../ipc/log";
 import { askOf, frameKey, stageAsks, type StageAsk, type StageFrame } from "../presentation/stage/frameKey";
 import type { ArrangementFeed } from "./arrangementFeed";
 import type { DeckWatch } from "./deckStore";
+import { stageReply } from "./stageReply";
 
 /** Log that `what` was not done because the frames failed, with the
  *  door's code — one line, the same for every asker of the frames. */
@@ -94,18 +95,22 @@ interface Held {
  *  door's fault, or null. */
 type Call = Promise<FrameFault | null>;
 
+/** A key can take any answer since it was requested, until it is pruned
+ * or a later call supplies a frame. The current call bounds the wait. */
+interface FrameRequest {
+  acceptFrom: number;
+  waiting?: Call;
+}
+
 export function createStageFrames({ deck, door, feed }: StageFramesDeps): StageFrames {
   const cache = new Map<string, Held>();
   /** Each renewed team's floor: the state its frames are laid on at the
    *  least, not to be stale. It only rises. */
   const floors = new Map<string, number>();
-  /** The call asking each key now: a key one call asks no other asks. */
-  const asking = new Map<string, Call>();
-  /** The keys waited for: those of the deck shown and of the deck being
-   *  prepared, as of the last prepare, and every one asked since. A key
-   *  that is not — it left with the deck that had it — is not laid in, nor
-   *  held, nor waited for on its call any more. */
-  let kept = new Set<string>();
+  let restoredFloor = 0;
+  const floorOf = (team: string) => Math.max(restoredFloor, floors.get(team) ?? 0);
+  const requests = new Map<string, FrameRequest>();
+  let lastCall = 0;
   const listeners = new Set<() => void>();
   /** Whether the machine took this page's deck. */
   let open = false;
@@ -124,7 +129,7 @@ export function createStageFrames({ deck, door, feed }: StageFramesDeps): StageF
     const out = new Map<string, StageAsk>();
     for (const one of asks) {
       const held = cache.get(one.key);
-      if (held === undefined || held.rev < (floors.get(one.ask.team) ?? 0)) out.set(one.key, one);
+      if (held === undefined || held.rev < floorOf(one.ask.team)) out.set(one.key, one);
     }
     return [...out.values()];
   };
@@ -134,14 +139,16 @@ export function createStageFrames({ deck, door, feed }: StageFramesDeps): StageF
    *  so is a frame of an older state than the one held, or than its team's
    *  floor — a shape since taken back would show between two of the
    *  frames that stand. */
-  const lay = (asks: readonly StageAsk[], framed: Framed) => {
+  const lay = (asks: readonly StageAsk[], framed: Framed, callId: number) => {
     let changed = false;
     asks.forEach(({ key, ask }, at) => {
       const frame = framed.frames[at];
-      if (frame === undefined || !kept.has(key)) return;
-      if (framed.rev < (floors.get(ask.team) ?? 0)) return;
+      const request = requests.get(key);
+      if (frame === undefined || request === undefined || callId < request.acceptFrom) return;
+      if (framed.rev < floorOf(ask.team)) return;
       const held = cache.get(key);
       if (held !== undefined && held.rev > framed.rev) return;
+      request.acceptFrom = callId;
       cache.set(key, { rev: framed.rev, shown: { ask, frame } });
       changed = true;
     });
@@ -150,34 +157,59 @@ export function createStageFrames({ deck, door, feed }: StageFramesDeps): StageF
 
   /** One call of the door for `asks`, whose keys no call asks now. */
   const ask = (asks: readonly StageAsk[]): Call => {
-    for (const { key } of asks) kept.add(key);
-    const call: Call = door(asks.map(({ ask: one }) => one)).then((answer) => {
-      for (const { key } of asks) if (asking.get(key) === call) asking.delete(key);
-      if (answer.kind === "fault") return answer.fault;
-      lay(asks, answer.framed);
-      return null;
+    const callId = ++lastCall;
+    const floorAtRequest = restoredFloor;
+    const received = door(asks.map(({ ask: one }) => one)).then((answer) => {
+      if (answer.kind === "framed") lay(asks, answer.framed, callId);
+      return answer;
     });
-    for (const { key } of asks) asking.set(key, call);
+    const call: Call = stageReply(received).then<FrameFault | null>((answer) => {
+      if (answer === null) return { kind: "unreachable" };
+      return answer.kind === "fault" ? answer.fault : null;
+    }).finally(() => {
+      for (const { key } of asks) {
+        const request = requests.get(key);
+        if (request?.waiting === call) delete request.waiting;
+      }
+      // Recovery could not refill keys still waiting for this call.
+      if (restoredFloor > floorAtRequest) fill();
+    });
+    for (const { key } of asks) {
+      requests.set(key, { acceptFrom: requests.get(key)?.acceptFrom ?? callId, waiting: call });
+    }
     return call;
   };
 
-  /** Every frame of `asks` in: those a call asks now are waited for on it,
-   *  the rest asked in one call. Null once all are in, or the fault of a
-   *  call waited for. A key that left while its call was out, or whose
-   *  answer came below its team's floor, is asked again, should it still be
-   *  lacking. */
+  /** Every frame of `asks` in: ask missing keys in one call and use any
+   *  frame that lands. Null once all are in, or the fault of a call waited
+   *  for if frames are still missing. A key that left while its call was out,
+   *  or whose answer came below its team's floor, is asked again if needed. */
   const bring = async (asks: readonly StageAsk[]): Promise<FrameFault | null> => {
     for (;;) {
       const lack = lacking(asks);
       if (lack.length === 0) return null;
       const calls = new Set<Call>();
       for (const { key } of lack) {
-        const call = asking.get(key);
+        const call = requests.get(key)?.waiting;
         if (call !== undefined) calls.add(call);
       }
-      const fresh = lack.filter(({ key }) => !asking.has(key));
+      const fresh = lack.filter(({ key }) => !requests.get(key)?.waiting);
       if (fresh.length > 0) calls.add(ask(fresh));
-      for (const fault of await Promise.all(calls)) if (fault !== null) return fault;
+
+      let onFrames!: () => void;
+      const ready = new Promise<null>((resolve) => {
+        onFrames = () => {
+          if (lacking(asks).length === 0) resolve(null);
+        };
+        listeners.add(onFrames);
+      });
+      try {
+        const replies = Promise.all(calls).then((faults) => faults.find((fault) => fault !== null) ?? null);
+        const fault = await Promise.race([ready, replies]);
+        if (fault !== null && lacking(asks).length > 0) return fault;
+      } finally {
+        listeners.delete(onFrames);
+      }
     }
   };
 
@@ -186,7 +218,7 @@ export function createStageFrames({ deck, door, feed }: StageFramesDeps): StageF
    *  change or snapshot asks again. */
   const fill = () => {
     if (!open || disposed) return;
-    const fresh = lacking(stageAsks(deck.getSnapshot())).filter(({ key }) => !asking.has(key));
+    const fresh = lacking(stageAsks(deck.getSnapshot())).filter(({ key }) => !requests.get(key)?.waiting);
     if (fresh.length === 0) return;
     void ask(fresh).then((fault) => {
       if (fault !== null) logFrameFault("the stage's frames were not filled", fault);
@@ -195,14 +227,13 @@ export function createStageFrames({ deck, door, feed }: StageFramesDeps): StageF
 
   /** Hold only the frames of `keep`, and wait for nothing else. */
   const prune = (keep: Set<string>) => {
-    kept = keep;
     let changed = false;
     for (const key of [...cache.keys()]) {
       if (keep.has(key)) continue;
       cache.delete(key);
       changed = true;
     }
-    for (const key of [...asking.keys()]) if (!keep.has(key)) asking.delete(key);
+    for (const key of requests.keys()) if (!keep.has(key)) requests.delete(key);
     if (changed) notify();
   };
 
@@ -210,7 +241,10 @@ export function createStageFrames({ deck, door, feed }: StageFramesDeps): StageF
     start() {
       if (started || disposed) return;
       started = true;
-      stops = [deck.subscribe(fill), feed.subscribe(fill)];
+      stops = [deck.subscribe(fill), feed.subscribe((restoredAt) => {
+        if (restoredAt !== undefined) restoredFloor = restoredAt;
+        fill();
+      })];
       void feed.taken().then(() => {
         open = true;
         fill();
@@ -242,6 +276,7 @@ export function createStageFrames({ deck, door, feed }: StageFramesDeps): StageF
       disposed = true;
       for (const stop of stops) stop();
       stops = [];
+      requests.clear();
       listeners.clear();
     },
   };

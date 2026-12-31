@@ -81,9 +81,9 @@ fn holding(cell: Option<CellFacts>, read: bool, chrome: Option<Chrome>) -> State
         cell,
         chrome,
         store: if read {
-            Store::Read { writable: true }
+            Store::Ready
         } else {
-            Store::Unread
+            Store::Reading { attempt: 0 }
         },
         ..State::new(AT.reference)
     }

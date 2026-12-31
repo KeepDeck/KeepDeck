@@ -35,6 +35,7 @@ import {
 } from "./domain/deck";
 import { pickFolder } from "./ipc/dialogs";
 import { inspectRepo, listBranches, listWorktrees, probeWorktree } from "./ipc/worktree";
+import { storageWarning } from "./presentation/arrangementWords";
 import { intentOutcomeText, restartOutcomeText } from "./presentation/lifecycleWords";
 import { claimsOn } from "./ipc/lifecycle";
 import {
@@ -196,6 +197,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
   // say. Derived rather than spelled in the markup: the phase machine is the
   // updater's, and a switch over it belongs somewhere it can be asserted.
   const updateAction = updateActionView(updateState);
+  const layoutWarning = storageWarning(arrangement?.storage);
   return (
     <div className="deck">
       <WorkspaceStrip
@@ -239,6 +241,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
             : null
         }
       />
+      {layoutWarning && <div className="deck__layout-warning" role="status">{layoutWarning}</div>}
       <div className="deck__body">
         <div className="deck__stage">
           {/* No stage until the frames of every workspace on it are in: the
