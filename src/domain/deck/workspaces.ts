@@ -22,12 +22,19 @@ export interface SpawnConfig {
   worktreeBaseDir: string | null;
 }
 
+export interface ProjectFolder {
+  id: string;
+  path: string;
+}
+
 /** A workspace owns its own set of agent panes, rooted at one working
  * directory. Each pane carries its OWN agent type — they were homogeneous only
  * while a workspace was created with a batch. Switching the active workspace
  * swaps which set the grid shows; inactive workspaces keep their panes (and
  * live sessions) mounted. */
 export interface Workspace {
+  /** Stable project-local ids. The first path is also exposed as cwd. */
+  folders?: readonly ProjectFolder[];
   /** `ws-` and a random token, minted once and never handed to another
    * workspace (`mintWorkspaceId`). Older decks hold `ws-N`; those stay
    * valid. */

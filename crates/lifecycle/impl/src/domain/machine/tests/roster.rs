@@ -4,6 +4,7 @@ pub(super) fn loaded(facts: StartFacts, roster: Roster, candidates: Vec<String>)
     let mut sim = Sim::new(Vec::new());
     let ask = sim.next_ask();
     let event = PageEvent::Handshake {
+        bindings: None,
         ask,
         deck: start_deck(),
         load: Load::Loaded,
@@ -187,6 +188,7 @@ fn roster_forgets_a_seat_added_and_removed_after_quarantine_but_not_the_seats_ne
     let mut sim = Sim::new(Vec::new());
     let ask = sim.next_ask();
     let event = PageEvent::Handshake {
+        bindings: None,
         ask,
         deck: start_deck(),
         load: Load::Quarantined,

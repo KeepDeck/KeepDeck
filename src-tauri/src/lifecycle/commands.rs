@@ -64,6 +64,7 @@ pub async fn lifecycle_boot_handshake(
     mut deck: DeckFacts,
     load: Load,
     starts: Option<StartFacts>,
+    bindings: Option<Box<keepdeck_lifecycle::domain::machine::migration::BindingFacts>>,
 ) -> Result<Reply, String> {
     for workspace in &mut deck.workspaces {
         workspace.repo = repo_of(&workspace.cwd);
@@ -76,10 +77,13 @@ pub async fn lifecycle_boot_handshake(
     let home = crate::paths::keepdeck_home().ok_or("no home directory for app state")?;
     let document = current.document;
     let roster = current.memberships.open(&home, &deck, starts.as_ref(), load, document);
+    // A migration answers the handshake only after the same page saves
+    // its deck. Release the writer first. The machine rechecks the page.
+    drop(current);
     let candidates = starts.iter().flat_map(|facts| facts.panes.values())
         .filter(|pane| pane.assignment_uuid.is_none()).map(|_| uuid::Uuid::new_v4().to_string()).collect();
     Ok(reply(lifecycle.requester().request(|ask| Event::Page {
-        page, event: PageEvent::Handshake { ask, deck, load, starts, candidates, roster: Some(roster) },
+        page, event: PageEvent::Handshake { ask, deck, load, starts, candidates, bindings, roster: Some(roster) },
     }).await))
 }
 
@@ -151,7 +155,7 @@ pub fn lifecycle_hook_ended(lifecycle: tauri::State<'_, Lifecycle>, op: OpId) {
 
 #[tauri::command]
 pub fn lifecycle_deck_saved(lifecycle: tauri::State<'_, Lifecycle>, page: u64, revision: Revision) {
-    lifecycle.requester().send(Event::Page { page, event: PageEvent::DeckSaved { revision } });
+    lifecycle.requester().send(Event::Page { page, event: PageEvent::SameDeck { revision } });
 }
 
 /// What a close would end and may delete — the machine's rule first, then

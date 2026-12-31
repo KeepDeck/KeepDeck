@@ -102,6 +102,7 @@ export function createJournalPersistence(
     if (
       hydrateStarted ||
       state.restoring ||
+      state.waitingForHost ||
       state.frozen !== null ||
       loaded === null
     ) {

@@ -105,6 +105,52 @@ describe("usePersistence", () => {
     expect(JSON.parse(ipc.saveDeckState.mock.calls[0][0]).activeId).toBe("ws-1");
   });
 
+  it("retries the frozen migration before connection and reopens its recorded start without a second write", async () => {
+    let disk = STORED;
+    ipc.loadDeckState.mockImplementation(async () => disk);
+    ipc.saveDeckState.mockRejectedValueOnce(new Error("disk full")).mockImplementationOnce(async json => {
+      disk = json;
+      // The write landed but its reply never reached the page.
+      return new Promise<void>(() => {});
+    });
+    async function open(page: number) {
+      const store = createDeckStore();
+      const owner = createDeckPersistence(store, page);
+      await new Promise<void>(resolve => owner.subscribe(() => {
+        if (owner.getSnapshot().load) resolve();
+      }));
+      return { store, owner };
+    }
+    const first = await open(1);
+    persistence = first.owner;
+    const start = { kind: "fixed", cwd: "/unavailable", branch: "old" } as const;
+    const plan = { revision: first.store.revision() + 1, main: ["team-1"], starts: { "pane-1": start } };
+    first.owner.migrate(plan);
+    first.owner.migrate(plan);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(disk).toBe(STORED);
+    expect(first.owner.getSnapshot().waitingForHost).toBe(true);
+    await vi.runOnlyPendingTimersAsync();
+    expect(JSON.parse(disk)).toMatchObject({ version: 19, minVersion: 19 });
+    first.owner.connected();
+    first.owner.dispose();
+
+    const second = await open(2);
+    second.owner.connected();
+    await vi.runOnlyPendingTimersAsync();
+    const [ws] = second.store.getSnapshot().workspaces;
+    expect(ws.folders).toEqual([{ id: "root", path: "/repo" }]);
+    expect(ws.panes[0].start).toEqual(start);
+    expect(ipc.saveDeckState).toHaveBeenCalledTimes(2);
+    second.owner.dispose();
+
+    disk = disk.replace('"folderId":"root"', '"folderId":"missing"');
+    const damaged = await open(3);
+    expect(damaged.owner.getSnapshot().frozen).toEqual({ kind: "unreadable" });
+    expect(ipc.quarantineDeckState).not.toHaveBeenCalled();
+    damaged.owner.dispose();
+  });
+
   it("sends the seats of the same serialized revision, including unassigned panes", async () => {
     const stored = JSON.parse(STORED);
     const uuid = "1b7ac324-a0a5-4bdd-8780-68dd358f8e3f";
@@ -413,9 +459,10 @@ describe("usePersistence", () => {
             name: "restored",
             cwd: "/repo",
             worktreeBaseDir: null,
+            folders: [{ id: "root", path: "/repo" }],
             futureWsField: 7,
-            teams: [{ id: "team-1", name: "restored", cwd: "/repo" }],
-            panes: [{ id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" }, futurePaneField: "x" }],
+            teams: [{ id: "team-1", name: "restored", cwd: "/repo", target: { kind: "main", folderId: "root" } }],
+            panes: [{ id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" }, start: { kind: "fixed", cwd: "/repo" }, futurePaneField: "x" }],
           },
         ],
       }),
@@ -425,7 +472,8 @@ describe("usePersistence", () => {
     expect(frozen).toBeNull();
     expect(deck.workspaces.map((w) => w.id)).toEqual(["ws-1"]);
 
-    // The boot save round-trips the future fields verbatim.
+    // The next edit round-trips the future fields verbatim.
+    act(() => transitions.addAgentPane("ws-1", NEW_AGENT));
     await act(async () => vi.runOnlyPendingTimers());
     const saved = JSON.parse(
       ipc.saveDeckState.mock.calls[ipc.saveDeckState.mock.calls.length - 1][0],
@@ -439,7 +487,11 @@ describe("usePersistence", () => {
     // A revision after this one may shut out builds before it for a reason
     // this build cannot see: its file must not open to them by our saves —
     // this launch's, or the next one's, which reads what this one wrote.
-    ipc.loadDeckState.mockResolvedValue(STORED.replace('"version":11,"minVersion":11', '"version":99,"minVersion":16'));
+    const future = JSON.parse(STORED);
+    future.workspaces[0].folders = [{ id: "primary", path: "/repo" }];
+    future.workspaces[0].teams[0].target = { kind: "main", folderId: "primary" };
+    future.workspaces[0].panes[0].start = { kind: "fixed", cwd: "/repo" };
+    ipc.loadDeckState.mockResolvedValue(JSON.stringify({ ...future, version: 99, minVersion: 16 }));
     await mount();
     await act(async () => vi.runOnlyPendingTimers());
     act(() => transitions.addAgentPane("ws-1", NEW_AGENT));

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { StoredJournal } from "../journalPersistence";
 import type { DeckLoad } from "../../domain/lifecycle";
 import type { Workspace } from "../../domain/deck";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
@@ -22,9 +23,9 @@ const ws: Workspace = { id: "ws-a", instance: createWorkspaceInstance(), name: "
 const remove: Due = { id: { op: 1, index: 0 }, owner: "deck", cmd: { kind: "removeWorkspace", workspace: ws.id } };
 const STARTS: StartFacts = { seq: 3, deckRev: 1, active: "ws-a", catalogReady: false, contextReady: true, workspaces: {}, panes: {} };
 
-function rig() {
+function rig(history?: Promise<StoredJournal | null>) {
   const order: string[] = [];
-  let loaded: { workspaces: readonly Workspace[]; load: DeckLoad } | null = null;
+  let loaded: { workspaces: readonly Workspace[]; load: DeckLoad; legacy: boolean } | null = null;
   const loadListeners = new Set<() => void>();
   const ports = {
     sendStartFacts: vi.fn<LifecycleConnectionPorts["sendStartFacts"]>().mockResolvedValue(undefined),
@@ -49,8 +50,11 @@ function rig() {
   const warn = vi.fn();
   const booted = vi.fn();
   const stopped = vi.fn();
+  const migrate = vi.fn();
   const connection = connectLifecycle({
     page: PAGE,
+    history,
+    migrate,
     ports,
     snapshot,
     loaded: () => loaded,
@@ -65,6 +69,7 @@ function rig() {
   });
   return {
     order,
+    migrate,
     ports,
     snapshot,
     carry,
@@ -81,7 +86,7 @@ function rig() {
     stopped,
     connection,
     load(load: DeckLoad, workspaces: readonly Workspace[] = [ws]) {
-      loaded = { workspaces, load };
+      loaded = { workspaces, load, legacy: !!history };
       for (const listener of [...loadListeners]) listener();
     },
   };
@@ -266,6 +271,28 @@ describe("connectLifecycle", () => {
       expect(r.resumeStarts).not.toHaveBeenCalled();
       expect(r.booted).not.toHaveBeenCalled();
     }
+  });
+
+  it("waits for the original session index and carries the migration while the handshake is still waiting for its save", async () => {
+    let read!: (value: StoredJournal) => void;
+    const r = rig(new Promise(resolve => { read = resolve; }));
+    r.ports.handshake.mockImplementationOnce(async () => {
+      r.ports.subscribe.mock.calls[0][0]({ kind: "snapshot", versioned: {
+        version: 1, snapshot: { ...versioned.snapshot, page: PAGE, open: false, starts: null,
+          migration: { revision: 2, main: [], starts: {} } },
+      } });
+      throw new Error("reply lost");
+    });
+    r.load("loaded");
+    await settled();
+    expect(r.ports.handshake).not.toHaveBeenCalled();
+    read({ records: {}, foreign: false, incomplete: { foreign: 0, garbage: 1, ambiguous: [] } });
+    await vi.waitFor(() => expect(r.migrate).toHaveBeenCalledOnce());
+    expect(r.booted).not.toHaveBeenCalled();
+    expect(r.ports.handshake.mock.calls[0][3]?.history?.garbage).toBe(1);
+    r.hear(2, STARTS.seq);
+    await vi.waitFor(() => expect(r.booted).toHaveBeenCalledOnce());
+    r.connection.dispose();
   });
 
   it.each(["answered", "lost"])("accepts an early acknowledgement of its own cold handshake (reply %s)", async mode => {

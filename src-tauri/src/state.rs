@@ -99,7 +99,7 @@ pub async fn deck_state_save(
     let states = requester.machine().state();
     let change = {
         let state = states.borrow();
-        if !state.value.accepts_revision(revision) {
+        if !state.value.accepts_save(revision) {
             return Err("stalePage".into());
         }
         state.value.prepare_memberships(&seats)

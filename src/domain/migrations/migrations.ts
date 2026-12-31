@@ -118,10 +118,11 @@ export type MigrationOutcome =
  *  17 — a saved pane is stopped until explicitly started. Suspend is local
  *       to the session. A v16 reader can start a pane with no idle marker.
  *  18 — Pane.team.assignmentUuid identifies one assignment across launches.
+ *  19 — project folders, team targets and immutable pane starts.
  */
-export const DECK_STATE_VERSION = 18;
-/** A v17 writer rebuilds Pane.team without the assignment identity. */
-export const DECK_MIN_READER = 18;
+export const DECK_STATE_VERSION = 19;
+/** An older writer would lose the distinction between team and pane. */
+export const DECK_MIN_READER = 19;
 
 /**
  * The oldest deck revision this build reads. Every deck written since 0.22.0
@@ -240,6 +241,9 @@ const DECK_MIGRATIONS: Record<number, Migration> = {
   15: migrateDeckFromV15toV16,
   16: migrateDeckFromV16toV17,
   17: migrateDeckFromV17toV18,
+  // The missing bindings require the session index and operation journal.
+  // Lifecycle supplies them together before the first write.
+  18: (doc) => doc,
 };
 
 /**

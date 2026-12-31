@@ -217,7 +217,7 @@ fn only_the_active_page_can_boot_or_acknowledge_the_same_sequence() {
             let ask = sim.next_ask();
             let mut facts = root_facts();
             facts.seq = 80;
-            let event = PageEvent::Handshake { ask, roster: None, candidates: Vec::new(), deck: start_deck(), load: Load::Loaded, starts: Some(facts) };
+            let event = PageEvent::Handshake { ask, bindings: None, roster: None, candidates: Vec::new(), deck: start_deck(), load: Load::Loaded, starts: Some(facts) };
             sim.send(Event::Page { page, event });
             assert_eq!(sim.state.open(), page == 1);
             if page == 0 {
@@ -266,5 +266,89 @@ fn only_the_active_page_can_boot_or_acknowledge_the_same_sequence() {
         assert_eq!(live.instance, "ws-a#2");
         assert_eq!(live.directory.assigned_at, 2);
         assert_ne!(live.directory.generation, old);
+    }
+}
+
+use super::migration::{BindingFacts, PaneStart, RecordedStart, SessionHistory};
+
+fn legacy_boot(sim: &mut Sim, revision: u64, incomplete: bool, base: &str) -> AskId {
+    let mut deck = deck();
+    deck.workspaces[0].teams.push(TeamFacts {
+        id: team("n"), at: TeamAtFacts::Provisioning {
+            repo: Some(Dir::new("/repo")), path: Dir::new("/wt/new"),
+            branch: Some("new".into()), base: Some(base.into()),
+        },
+    });
+    deck.workspaces[0].panes.push(pane_facts(4, "n"));
+    let mut facts = start_facts();
+    facts.deck_rev = Revision(revision);
+    facts.panes.insert(PaneId(4), StartPane { cwd: None, ..start_pane("n", "") });
+    for id in [1, 2] {
+        facts.panes.get_mut(&PaneId(id)).unwrap().bound = true;
+    }
+    let bindings = BindingFacts {
+        sessions: BTreeMap::from([(PaneId(1), "same".into()), (PaneId(2), "missing".into())]),
+        history: Some(SessionHistory {
+            records: BTreeMap::from([(ws(), vec![
+                RecordedStart { session_id: "same".into(), agent: "cli-b".into(), cwd: "/other".into(), branch: None },
+                RecordedStart { session_id: "same".into(), agent: "cli-a".into(), cwd: "/offline/old".into(), branch: Some("old".into()) },
+            ])]),
+            garbage: u32::from(incomplete), foreign: 0, ambiguous: vec![],
+        }),
+    };
+    let ask = sim.next_ask();
+    let event = PageEvent::Handshake {
+        ask, deck, load: Load::Loaded, starts: Some(facts), candidates: vec![],
+        bindings: Some(Box::new(bindings)), roster: Some(Roster::default()),
+    };
+    sim.send(Event::Page { page: sim.state.page, event });
+    ask
+}
+
+#[test]
+fn legacy_bindings_wait_for_the_native_write_on_the_page_that_received_them() {
+    for memberships in [false, true] {
+        let ticket = Ticket {
+            issue: Some(crate::domain::journal::CreationIssue::Metadata),
+            repo: Dir::new("/repo"), path: Dir::new("/wt/new"), branch: "new".into(), base: Some("main".into()),
+        };
+        let op = OpId(5);
+        let entry = Entry {
+            op, workspace: ws(), work: Work::Create { team: team("n"), ticket },
+            joined: vec![], commands: vec![], done: vec![],
+        };
+        let mut sim = Sim::new(vec![entry.clone()]);
+        let bad = legacy_boot(&mut sim, 1, false, "other");
+        assert_eq!(sim.refusal(bad), Some(Refusal::Changed));
+        let bad = legacy_boot(&mut sim, 1, true, "main");
+        assert_eq!(sim.refusal(bad), Some(Refusal::Changed));
+        assert!(snapshot(&sim.state).migration.is_none());
+        let lost = legacy_boot(&mut sim, 1, false, "main");
+        let plan = snapshot(&sim.state).migration.unwrap();
+        assert_eq!(plan.main.into_iter().collect::<Vec<_>>(), [team("r")]);
+        assert_eq!(plan.starts[&PaneId(1)], PaneStart::Fixed { cwd: "/offline/old".into(), branch: Some("old".into()) });
+        assert_eq!(plan.starts[&PaneId(2)], PaneStart::Team);
+        assert_eq!(plan.starts[&PaneId(4)], PaneStart::Pending);
+        sim.send(Event::Page { page: 0, event: PageEvent::SameDeck { revision: plan.revision } });
+        sim.send(saved(0, 3));
+        assert!(sim.owed().is_empty() && sim.answer(lost).is_none());
+        let floor = activate(&mut sim, 1);
+        assert!(floor >= plan.revision.0);
+        let ask = legacy_boot(&mut sim, floor + 1, false, "main");
+        let revision = Revision(floor + 2);
+        sim.send(saved(0, revision.0));
+        assert!(!sim.state.open() && sim.state.ops.is_empty() && sim.answer(ask).is_none());
+        let event = if memberships {
+            PageEvent::MembershipsSaved { ask: sim.next_ask(), revision, write: MembershipWrite::default() }
+        } else {
+            PageEvent::DeckSaved { revision }
+        };
+        sim.send(Event::Page { page: 1, event });
+        assert!(matches!(sim.answer(ask), Some(Answer::Booted { .. })));
+        assert!(sim.state.open() && snapshot(&sim.state).migration.is_none());
+        sim.drive();
+        assert!(sim.state.ops[&op].owed);
+        assert_eq!(sim.disk[&op], entry);
+        assert!(sim.cleaned.iter().all(|step| matches!(step, Clean::Retain { .. })));
     }
 }

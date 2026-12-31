@@ -5740,7 +5740,7 @@ const ASSIGNMENT: &str = "1b7ac324-a0a5-4bdd-8780-68dd358f8e3f";
 fn with_assignments(facts: StartFacts, candidates: Vec<String>) -> Sim {
     let mut sim = Sim::new(Vec::new());
     let ask = sim.next_ask();
-    let event = PageEvent::Handshake { ask, deck: deck(), load: Load::Loaded, starts: Some(facts), candidates, roster: None };
+    let event = PageEvent::Handshake { ask, bindings: None, deck: deck(), load: Load::Loaded, starts: Some(facts), candidates, roster: None };
     sim.send(Event::Page { page: 0, event });
     sim
 }

@@ -781,15 +781,18 @@ export function createAppRuntime(
   // has loaded — the handshake that lowers the barrier.
   const lifecycleConnection = connectLifecycle({
     page,
+    history: journalPersistence.read,
+    migrate: deckPersistence.migrate,
+    park: deckPersistence.park,
     ports: {
       subscribe: subscribeLifecycle,
-      handshake: (deck, load, starts) => bootHandshake(page, deck, load, starts),
+      handshake: (deck, load, starts, bindings) => bootHandshake(page, deck, load, starts, bindings),
       sendStartFacts: facts => sendStartFacts(page, facts),
     },
     snapshot: lifecycleSnapshot,
     loaded: () => {
       const load = deckPersistence.getSnapshot().load;
-      return load === null ? null : { workspaces: deckStore.getSnapshot().workspaces, load };
+      return load === null ? null : { workspaces: deckStore.getSnapshot().workspaces, load, legacy: deckPersistence.legacy() };
     },
     subscribeLoaded: deckPersistence.subscribe,
     starts: orchestrator.startFacts,

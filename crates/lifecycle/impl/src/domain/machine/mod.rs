@@ -15,6 +15,7 @@ mod create;
 mod edit;
 mod launch;
 mod managed;
+pub mod migration;
 mod page;
 mod sessions;
 mod rows;
@@ -277,6 +278,8 @@ pub struct State {
     #[serde(default)]
     revision_floor: Option<Revision>,
     pub boot: boot::Boot,
+    #[serde(default)]
+    migration: Option<Box<migration::Pending>>,
     /// The sessions machine is gone: nothing launches until a restart.
     pub sessions_down: bool,
     pub world: World,
@@ -495,6 +498,7 @@ impl State {
             facts_page: 0,
             revision_floor: None,
             boot: boot::Boot::Waiting { journal },
+            migration: None,
             sessions_down: false,
             world: World::default(),
             assignments: assignments::Assignments::default(),
@@ -581,7 +585,7 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
         Event::ActivatePage { ask, page } => page::activate(state, ask, page, fx),
         Event::Page { page, event } => page::receive(state, page, event, fx),
         // Events recorded before pages were numbered belong to page zero.
-        Event::Handshake { ask, deck, load, starts } => page::receive(state, 0, PageEvent::Handshake { ask, deck, load, starts, candidates: Vec::new(), roster: None }, fx),
+        Event::Handshake { ask, deck, load, starts } => page::receive(state, 0, PageEvent::Handshake { ask, deck, load, starts, bindings: None, candidates: Vec::new(), roster: None }, fx),
         Event::StartFacts { facts } => page::receive(state, 0, PageEvent::StartFacts { facts }, fx),
         Event::ExitObserved { ask, report } => start::exit_observed(state, ask, report, fx),
         Event::Intent { ask, intent } => capture::intent(state, ask, intent, Vec::new(), Vec::new(), None, fx),

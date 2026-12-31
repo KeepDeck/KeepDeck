@@ -1,6 +1,7 @@
-import { deckImmediateKey, hydrateDeck, serializeDeck, type DeckNotice } from "../domain/deck";
+import { deckImmediateKey, hydrateDeck, serializeDeck, startFromTeam, type DeckNotice, type Workspace } from "../domain/deck";
 import { emptyJournal } from "../domain/journal";
 import type { DeckLoad } from "../domain/lifecycle";
+import type { DeckMigration } from "../ipc/generated/lifecycle/DeckMigration";
 import { log } from "../ipc/log";
 import {
   loadDeckState,
@@ -48,7 +49,11 @@ export function createDeckPersistence(
   page: number,
   onNotice: (notice: DeckNotice) => void = () => {},
   onSaved: (revision: number) => void = () => {},
-): DeckPersistence {
+): DeckPersistence & {
+  legacy(): boolean;
+  migrate(plan: DeckMigration): void;
+  park(): void;
+} {
   const actions = createDeckActions(deck);
   const listeners = new Set<() => void>();
   let snapshot: DeckPersistenceSnapshot = { restoring: true, waitingForHost: false, frozen: null, load: null };
@@ -67,6 +72,8 @@ export function createDeckPersistence(
    * kept. */
   let newer: { version: number; floor: number } | null = null;
   let serialized = serializeSnapshot();
+  let legacy = false;
+  let migration: { revision: number; snapshot: typeof serialized; key: string } | null = null;
   let immediate = deckImmediateKey(deck.getSnapshot());
 
   function emit(next: DeckPersistenceSnapshot): void {
@@ -121,11 +128,13 @@ export function createDeckPersistence(
   }
 
   function flushNow(): void {
-    if (disposed || frozen || !connected) return;
+    const pending = migration;
+    if (disposed || frozen || (!connected && !pending)) return;
     clearTimer();
     dirtySince = null;
-    if (saving || serialized.awaitingAppend) return;
-    const { json: serializedAtStart, workspaces } = serialized;
+    const writing = pending?.snapshot ?? serialized;
+    if (saving || writing.awaitingAppend) return;
+    const { json: serializedAtStart, workspaces } = writing;
     const seats = workspaces.flatMap((workspace) =>
       workspace.panes.map((pane) => ({
         pane: pane.id,
@@ -134,12 +143,14 @@ export function createDeckPersistence(
         uuid: pane.team.assignmentUuid ?? null,
       })),
     );
-    const immediateAtStart = immediate;
-    const revisionAtStart = deck.revision();
+    const immediateAtStart = pending?.key ?? immediate;
+    const revisionAtStart = pending?.revision ?? deck.revision();
     saving = true;
     void saveDeckState(serializedAtStart, page, revisionAtStart, seats).then(
       () => {
-        if (disposed) return;
+        // A migration is confirmed by the native writer's snapshot alone.
+        // Never substitute a page acknowledgement for that receipt.
+        if (disposed || pending) return;
         lastSaved = serializedAtStart;
         lastImmediate = immediateAtStart;
         saving = false;
@@ -150,7 +161,7 @@ export function createDeckPersistence(
         if (serialized.json !== serializedAtStart) flushNow();
       },
       (error) => {
-        if (disposed) return;
+        if (disposed || pending !== migration) return;
         log.warn(
           "web:persist",
           `deck state save failed: ${errorMessage(error)}`,
@@ -184,7 +195,7 @@ export function createDeckPersistence(
     // A revision that writes nothing new — the file already says this deck —
     // is on disk as it stands: nothing will ever be saved to say so, and a
     // deck command answered at it would wait for that save for good.
-    if (loaded && !saving && !serialized.awaitingAppend && serialized.json === lastSaved && !frozen && !disposed) onSaved(deck.revision());
+    if (connected && loaded && !saving && !serialized.awaitingAppend && serialized.json === lastSaved && !frozen && !disposed) onSaved(deck.revision());
     reconcileSave();
   }
 
@@ -218,6 +229,7 @@ export function createDeckPersistence(
         });
         return;
       }
+      if (result.kind === "corrupt" && result.preserve) return park();
       if (result.kind === "corrupt" || result.kind === "tooOld") {
         log.error(
           "web:persist",
@@ -249,7 +261,14 @@ export function createDeckPersistence(
       }
       docExtras = result.deck.docExtras;
       newer = result.deck.newer;
+      legacy = result.deck.version < 19;
       actions.hydrate(result.deck.state);
+      if (!legacy) {
+        // Use the canonical form as the baseline. Cold launch drops transient
+        // fields and parks panes even if nobody edited the file.
+        lastSaved = serialized.json;
+        lastImmediate = immediate;
+      }
     })
     .catch((error) => {
       if (disposed) return;
@@ -257,9 +276,7 @@ export function createDeckPersistence(
         "web:persist",
         `deck state load failed → session parked, saving disabled: ${errorMessage(error)}`,
       );
-      frozen = true;
-      load = "readFailed";
-      emit({ restoring: true, waitingForHost: false, frozen: { kind: "unreadable" }, load: null });
+      park();
     })
     .finally(() => {
       if (disposed) return;
@@ -268,7 +285,39 @@ export function createDeckPersistence(
       emit({ restoring: false, waitingForHost: !connected && !frozen, frozen: snapshot.frozen, load });
     });
 
+  function park(): void {
+    if (disposed || frozen) return;
+    frozen = true;
+    load = "readFailed";
+    emit({ restoring: !loaded, waitingForHost: false, frozen: { kind: "unreadable" }, load: loaded ? load : null });
+  }
+
   return {
+    legacy: () => legacy,
+    park,
+    migrate(plan) {
+      if (disposed || frozen || connected || migration || !loaded || !legacy) return;
+      const state = deck.getSnapshot();
+      if (deck.revision() + 1 !== plan.revision ||
+        state.workspaces.some(ws => ws.panes.some(pane => !plan.starts[pane.id]))) return park();
+      const workspaces = state.workspaces.map((ws): Workspace => ({
+        ...ws,
+        folders: [{ id: "root", path: ws.cwd }],
+        teams: ws.teams?.map(team => ({
+          ...team,
+          target: team.location.kind === "provisioning" ? { kind: "pending" }
+            : plan.main.includes(team.id) ? { kind: "main", folderId: "root" } : { kind: "legacy" },
+        })),
+        panes: ws.panes.map(pane => {
+          const start = plan.starts[pane.id];
+          return { ...pane, start: start.kind === "team" ? startFromTeam(ws, pane) : start };
+        }),
+      }));
+      actions.hydrate({ ...state, workspaces });
+      if (deck.revision() !== plan.revision) return park();
+      migration = { revision: plan.revision, snapshot: serialized, key: immediate };
+      flushNow();
+    },
     getSnapshot: () => snapshot,
     subscribe(listener) {
       listeners.add(listener);
@@ -276,6 +325,14 @@ export function createDeckPersistence(
     },
     connected() {
       if (connected || disposed) return;
+      if (migration) {
+        clearTimer();
+        lastSaved = migration.snapshot.json;
+        lastImmediate = migration.key;
+        migration = null;
+        saving = false;
+        legacy = false;
+      }
       connected = true;
       if (snapshot.waitingForHost) emit({ ...snapshot, waitingForHost: false });
       reconcileSave();

@@ -73,12 +73,12 @@ function mutablePersistence(initial: DeckPersistenceSnapshot): {
   };
 }
 
-function Probe({ restoring, frozen }: { restoring: boolean; frozen: boolean }) {
+function Probe({ restoring, frozen, waitingForHost = false }: { restoring: boolean; frozen: boolean; waitingForHost?: boolean }) {
   const [owners] = useState(() => {
     const store = createDeckStore();
     const persistence = mutablePersistence({
       restoring,
-      waitingForHost: false,
+      waitingForHost,
       frozen: frozen ? { kind: "unreadable" } : null,
       load: frozen ? "readFailed" : null,
     });
@@ -91,11 +91,11 @@ function Probe({ restoring, frozen }: { restoring: boolean; frozen: boolean }) {
   useEffect(() => {
     owners.persistence.set({
       restoring,
-      waitingForHost: false,
+      waitingForHost,
       frozen: frozen ? { kind: "unreadable" } : null,
       load: frozen ? "readFailed" : null,
     });
-  }, [frozen, owners, restoring]);
+  }, [frozen, owners, restoring, waitingForHost]);
   journalPersistence = owners.journal;
   deck = useDeck(owners.store);
   transitions = draftActions(owners.store);
@@ -143,7 +143,7 @@ describe("useJournalPersistence", () => {
     journalPersistence.dispose();
   });
 
-  const mount = async (props: { restoring: boolean; frozen: boolean }) => {
+  const mount = async (props: { restoring: boolean; frozen: boolean; waitingForHost?: boolean }) => {
     await act(async () => root.render(createElement(Probe, props)));
     await act(async () => {});
   };
@@ -158,6 +158,10 @@ describe("useJournalPersistence", () => {
       restoreWorkspace("ws-1");
     });
     expect(deck.journal.records).toEqual({}); // not hydrated while restoring
+    await mount({ restoring: false, frozen: false, waitingForHost: true });
+    expect((await journalPersistence.read)?.records["ws-1"][0].state).toBe("live");
+    expect(deck.journal.records).toEqual({});
+    expect(ipc.appendJournal).not.toHaveBeenCalled();
 
     await mount({ restoring: false, frozen: false });
 

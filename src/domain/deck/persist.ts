@@ -4,6 +4,8 @@ import { emptyJournal } from "../journal";
 import type { DeckState, WorkspaceView } from "./reducer";
 import { ALL_TEAMS } from "./workspaceView";
 import type { Pane, WorktreeIntent } from "./panes";
+import { sameDirectory } from "./teams/claims";
+import { findTeam } from "./teams/collection";
 import { paneProvisioning } from "./roots";
 import { liveSpotlights } from "./spotlights";
 import {
@@ -11,6 +13,7 @@ import {
   resolveActiveId,
   workspaceIdsAreUnique,
   type ArchiveWarnings,
+  type ProjectFolder,
   type Workspace,
   type WorkspaceArchived,
 } from "./workspaces";
@@ -50,6 +53,8 @@ export { DECK_STATE_VERSION } from "../migrations";
  * are minted by the lifecycle machine, from the deck it is handed at boot,
  * so hydration seeds no mint. */
 export interface HydratedDeck {
+  /** Revision before climbing the ladder. */
+  version: number;
   state: DeckState;
   /** Unknown top-level keys of the stored document (a newer revision's
    * fields) — handed back to `serializeDeck` so saves never strip them. */
@@ -78,7 +83,7 @@ export type DeckNotice = { kind: "tooOld"; version: number };
  * saving is disabled entirely. */
 export type HydrateDeckResult =
   | { kind: "ok"; deck: HydratedDeck }
-  | { kind: "corrupt" }
+  | { kind: "corrupt"; preserve?: boolean }
   | DeckNotice
   | { kind: "incompatible"; version: number; minVersion: number };
 
@@ -112,6 +117,7 @@ export function serializeDeck(
       // Sparse: only letters the person chose.
       ...(ws.mark !== undefined && { mark: ws.mark }),
       cwd: ws.cwd,
+      folders: ws.folders?.map((folder, i) => i === 0 ? { ...folder, path: ws.cwd } : folder) ?? [{ id: "root", path: ws.cwd }],
       worktreeBaseDir: ws.worktreeBaseDir,
       ...(ws.lastModels !== undefined && { lastModels: ws.lastModels }),
       // Sparse: only a workspace put away carries the marker, written whole.
@@ -133,6 +139,7 @@ export function serializeDeck(
               ...team.extras,
               id: team.id,
               name: team.name,
+              target: teamTarget(ws, team),
               ...(placement.cwd !== undefined && { cwd: placement.cwd }),
               ...(placement.branch !== undefined && { branch: placement.branch }),
               ...(placement.provisioning !== undefined && {
@@ -148,8 +155,7 @@ export function serializeDeck(
           // Sparse: only the armed mode hits disk.
           ...(p.yolo === true && { yolo: true }),
           ...(p.modelChoice !== undefined && { modelChoice: p.modelChoice }),
-          // The pane's own placement is a remote endpoint or nothing: its
-          // directory is its team's, written on the team above.
+          // A remote endpoint is independent of the local start directory.
           ...(p.location !== undefined && { remoteEndpoint: p.location.endpoint }),
           ...(p.name !== undefined && { name: p.name }),
           ...(p.autoTitle !== undefined && { autoTitle: p.autoTitle }),
@@ -164,6 +170,7 @@ export function serializeDeck(
             ...(p.team.roleId !== null && { roleId: p.team.roleId }),
             ...(p.team.assignmentUuid !== undefined && { assignmentUuid: p.team.assignmentUuid }),
           },
+          start: p.start?.kind === "fixed" ? p.start : startFromTeam(ws, p),
           ...(p.session !== undefined && { session: p.session }),
         })),
       };
@@ -262,7 +269,7 @@ function archiveKey(archived: WorkspaceArchived | undefined): string {
  * and selection entries pointing at unknown ids.
  */
 export function hydrateDeck(json: string): HydrateDeckResult {
-  const corrupt = { kind: "corrupt" } as const;
+  let corrupt: HydrateDeckResult = { kind: "corrupt" };
   let parsed: unknown;
   try {
     parsed = JSON.parse(json);
@@ -274,11 +281,16 @@ export function hydrateDeck(json: string): HydrateDeckResult {
   if (outcome.kind === "incompatible" || outcome.kind === "tooOld") return outcome;
   if (outcome.kind === "unusable") return corrupt;
   const raw = outcome.doc;
+  const version = Number(parsed.version);
+  const bound = version >= 19;
+  // A damaged reference is not permission to discard a project and
+  // reconcile its stores against a new, empty deck.
+  if (bound) corrupt = { kind: "corrupt", preserve: true };
   if (!Array.isArray(raw.workspaces)) return corrupt;
 
   const workspaces: Workspace[] = [];
   for (const w of raw.workspaces) {
-    const ws = readWorkspace(w);
+    const ws = readWorkspace(w, bound);
     if (!ws) return corrupt;
     workspaces.push(ws);
   }
@@ -310,6 +322,7 @@ export function hydrateDeck(json: string): HydrateDeckResult {
   return {
     kind: "ok",
     deck: {
+      version,
       state: {
         workspaces,
         activeId,
@@ -370,6 +383,7 @@ const WS_KNOWN_KEYS: ReadonlySet<string> = new Set([
   "name",
   "mark",
   "cwd",
+  "folders",
   "worktreeBaseDir",
   "lastModels",
   // NOT listed: "setup" — deck v5's one-time worktree command, retired with
@@ -435,11 +449,13 @@ const TEAM_KNOWN_KEYS: ReadonlySet<string> = new Set([
   "name",
   "cwd",
   "branch",
+  "target",
   "provisioning",
 ]);
 
 const PANE_KNOWN_KEYS: ReadonlySet<string> = new Set([
   "id",
+  "start",
   "agentType",
   "yolo",
   "modelChoice",
@@ -451,9 +467,55 @@ const PANE_KNOWN_KEYS: ReadonlySet<string> = new Set([
   "idle", // Consume old pause markers so they never ride along in extras.
 ]);
 
-/** The object's keys outside `known` — a newer revision's fields, preserved
- * verbatim across our save round-trips. */
-function readWorkspace(value: unknown): Workspace | null {
+function teamTarget(ws: Workspace, team: Team): Team["target"] {
+  if (team.location.kind === "provisioning") return team.target?.kind === "pending" ? team.target : { kind: "pending" };
+  if (team.target && team.target.kind !== "pending") return team.target;
+  return sameDirectory(team.location.cwd, ws.cwd) ? { kind: "main", folderId: ws.folders?.[0].id ?? "root" } : { kind: "legacy" };
+}
+
+/** Snapshot the team's placement as written, including its original spelling. */
+export function startFromTeam(ws: Workspace, pane: Pane): Pane["start"] {
+  const at = findTeam(ws, pane.team.teamId)?.location;
+  if (!at) return;
+  return at.kind === "attached"
+    ? { kind: "fixed", cwd: at.cwd, ...(at.branch !== undefined && { branch: at.branch }) }
+    : pane.start ?? { kind: "pending" };
+}
+
+function readFolders(value: unknown, cwd: string): ProjectFolder[] | null {
+  if (!Array.isArray(value)) return null;
+  const folders: ProjectFolder[] = [];
+  for (const folder of value) {
+    if (!isJsonRecord(folder)) return null;
+    const { id, path } = folder;
+    if (typeof id !== "string" || !id.trim() ||
+      typeof path !== "string" || !path.trim() ||
+      folders.some((prior) => prior.id === id || sameDirectory(prior.path, path))) return null;
+    folders.push({ ...folder, id, path });
+  }
+  return folders[0]?.path === cwd ? folders : null;
+}
+
+function readTarget(value: unknown, team: Team, folders: ProjectFolder[]): Team["target"] {
+  if (!isJsonRecord(value)) return;
+  const at = team.location;
+  if (at.kind === "provisioning") return value.kind === "pending" ? { ...value, kind: "pending" } : undefined;
+  if (value.kind === "legacy" && at.cwd.trim()) return { ...value, kind: "legacy" };
+  if (value.kind === "main" && typeof value.folderId === "string" &&
+    folders.some((folder) => folder.id === value.folderId && sameDirectory(folder.path, at.cwd))) {
+    return { ...value, kind: "main", folderId: value.folderId };
+  }
+}
+
+function readStart(value: unknown, team: Team): Pane["start"] {
+  if (!isJsonRecord(value)) return;
+  if (value.kind === "pending" && team.location.kind === "provisioning") return { ...value, kind: "pending" };
+  if (value.kind !== "fixed" || typeof value.cwd !== "string" || !value.cwd.trim()) return;
+  if (value.branch !== undefined && typeof value.branch !== "string") return;
+  return { ...value, kind: "fixed", cwd: value.cwd };
+}
+
+function readWorkspace(value: unknown, bound: boolean): Workspace | null {
   if (!isJsonRecord(value)) return null;
   const { id, name, cwd, worktreeBaseDir } = value;
   if (typeof id !== "string" || typeof name !== "string" || typeof cwd !== "string")
@@ -462,6 +524,8 @@ function readWorkspace(value: unknown): Workspace | null {
   if (!Array.isArray(value.panes)) return null;
   if (value.teams !== undefined && !Array.isArray(value.teams)) return null;
 
+  const folders = bound ? readFolders(value.folders, cwd) : undefined;
+  if (folders === null) return null;
   // Teams first: a pane's membership names one by id, and an id that names
   // no team here is damage.
   const teams: Team[] = [];
@@ -469,6 +533,12 @@ function readWorkspace(value: unknown): Workspace | null {
   for (const t of value.teams ?? []) {
     const team = readTeam(t);
     if (!team || teamIds.has(team.id)) return null;
+    if (folders) {
+      if (!isJsonRecord(t)) return null;
+      const target = readTarget(t.target, team, folders);
+      if (!target) return null;
+      team.target = target;
+    }
     teamIds.add(team.id);
     teams.push(team);
   }
@@ -477,6 +547,13 @@ function readWorkspace(value: unknown): Workspace | null {
   for (const p of value.panes) {
     const pane = readPane(p, teamIds);
     if (!pane) return null;
+    if (folders) {
+      const team = teams.find((row) => row.id === pane.team.teamId);
+      if (!team || !isJsonRecord(p)) return null;
+      const start = readStart(p.start, team);
+      if (!start) return null;
+      pane.start = start;
+    }
     panes.push(pane);
   }
   // Every creation path clamps a TEAM to MAX_PANES, so an oversized
@@ -492,6 +569,7 @@ function readWorkspace(value: unknown): Workspace | null {
   const ws: Workspace = {
     id,
     instance: createWorkspaceInstance(),
+    ...(folders && { folders }),
     name,
     cwd,
     worktreeBaseDir,

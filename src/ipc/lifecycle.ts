@@ -10,6 +10,7 @@
  * whose order against the first could matter.
  */
 import { Channel, invoke } from "@tauri-apps/api/core";
+import type { BindingFacts } from "./generated/lifecycle/BindingFacts";
 import type { Claim } from "./generated/lifecycle/Claim";
 import type { CommandId } from "./generated/lifecycle/CommandId";
 import type { DeckFacts } from "./generated/lifecycle/DeckFacts";
@@ -40,8 +41,8 @@ export async function subscribeLifecycle(onHeard: (heard: Heard) => void): Promi
 
 /** The deck as loaded, and how it loaded, with the page's first facts
  * about its panes: the barrier comes down on it. */
-export function bootHandshake(page: number, deck: DeckFacts, load: Load, starts: StartFacts): Promise<Reply> {
-  return invoke<Reply>("lifecycle_boot_handshake", { page, deck, load, starts });
+export function bootHandshake(page: number, deck: DeckFacts, load: Load, starts: StartFacts, bindings?: BindingFacts): Promise<Reply> {
+  return invoke<Reply>("lifecycle_boot_handshake", { page, deck, load, starts, bindings });
 }
 
 export function sendIntent(intent: Intent): Promise<Reply> {

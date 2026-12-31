@@ -12,7 +12,7 @@ describe("migrateDeck — revision ladder + compatibility floor", () => {
   it("the deck + settings revisions are the expected values", () => {
     // Pin the bumps so a forgotten version bump (the r3 SETTINGS miss) fails
     // loudly rather than silently shrinking the ladder-loop's coverage.
-    expect(DECK_STATE_VERSION).toBe(18);
+    expect(DECK_STATE_VERSION).toBe(19);
     expect(DECK_OLDEST_READ).toBe(11);
     expect(SETTINGS_VERSION).toBe(32);
   });

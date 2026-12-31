@@ -88,6 +88,9 @@ pub struct Snapshot {
     pub page: u64,
     /// The barrier is down.
     pub open: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub migration: Option<super::migration::DeckMigration>,
     pub sessions_down: bool,
     pub forgotten: Forgotten,
     pub workspaces: BTreeMap<WorkspaceId, WorkspacePhase>,
@@ -368,6 +371,7 @@ pub fn snapshot(state: &State) -> Snapshot {
     Snapshot {
         page: state.page,
         open: state.open(),
+        migration: state.migration.as_ref().map(|pending| pending.plan.clone()),
         sessions_down: state.sessions_down,
         forgotten: state.forgotten.clone(),
         locked_roots: super::edit::locked_roots(state),
