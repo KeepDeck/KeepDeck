@@ -118,8 +118,9 @@ pub fn add(repo: &Path, path: &Path, branch: &str, base_commit: &str) -> Result<
     // so a non-UTF-8 path isn't corrupted.
     // No clock: the checkout runs smudge filters and the post-checkout hook,
     // and a large tree takes as long as it takes (see `run_git_provisioning`).
-    let there_before = crate::repo::branch_exists(repo, branch)?;
-    let added = run_git_provisioning(
+    // A failed add can leave either object behind. The branch name and
+    // starting commit do not identify its creator, even under a repo lock.
+    run_git_provisioning(
         repo,
         [
             OsStr::new("worktree"),
@@ -131,20 +132,7 @@ pub fn add(repo: &Path, path: &Path, branch: &str, base_commit: &str) -> Result<
             path.as_os_str(),
             OsStr::new(base_commit),
         ],
-    );
-    // git makes the branch before it checks the tree out, and leaves it when
-    // the checkout cannot be made — and then the same add, retried, is
-    // refused for a branch that "already exists". A failed add takes back
-    // the branch it made: only one that was not there before, that no
-    // checkout stands on — a failure after the checkout was made (its
-    // post-checkout hook) leaves a checkout on it, which keeps it — and only
-    // while it still stands where it was made, so nothing anyone wrote goes.
-    // When git cannot say whether a checkout stands on it, one does: a
-    // branch is never taken from under a checkout on a guess.
-    if added.is_err() && !there_before && !branch_checked_out(repo, branch).unwrap_or(true) {
-        let _ = run_git(repo, ["update-ref", "-d", &format!("refs/heads/{branch}"), base_commit]);
-    }
-    added.map(drop)
+    ).map(drop)
 }
 
 /// Whether a checkout of the repository stands on `branch`. What a caller
