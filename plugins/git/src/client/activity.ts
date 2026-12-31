@@ -232,12 +232,15 @@ export function createActivity() {
     if (recent.length > 50) recent.pop();
   }
   return {
-    // Init and Clone start without a checkout. Claim their folder-only
-    // results once, when the first root is discovered after installation.
-    bindSetup(folder: string, checkout: string) {
-      for (const item of recent) {
+    // The first checkout observation consumes the folder-only result.
+    bindSetup(folder: string, checkout: string | null) {
+      for (let index = recent.length - 1; index >= 0; index--) {
+        const item = recent[index];
         if (item.target === folder && item.entry.action === "operation" &&
-            (item.entry.command === "initRepository" || item.entry.command === "cloneRepository")) item.target = checkout;
+            (item.entry.command === "initRepository" || item.entry.command === "cloneRepository")) {
+          if (checkout) item.target = checkout;
+          else recent.splice(index, 1);
+        }
       }
     },
     operation(target: string, command: Operation, outcome: OperationEntry["outcome"], receiptId?: string,

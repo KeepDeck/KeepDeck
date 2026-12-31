@@ -134,7 +134,8 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
   const options = new Map<string, CommitOptions>();
   const pendingActions = new Map<string, Operation>();
   const pendingCommits = new Set<string>();
-  const pendingSetups = new Map<string, { checkout?: string }>();
+  // Null records a discovery that could not identify the checkout for this setup.
+  const pendingSetups = new Map<string, { checkout?: string | null }>();
   const activity = createActivity();
   let state: SessionState = { ...readPreferences(), facts: initial, loading: false, watchLost: false, draft: "" };
   let workspaceId = initial.workspace.id;
@@ -143,8 +144,8 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
   let active: Selection | undefined;
   // Stage changes while Git is visible only affect the next opening.
   let openingTeam = stageTeam(initial);
-  let rootChosen = false;
-  let returningCheckout: { target: string; checkoutId: string } | undefined;
+  let chosenFolder: { target: string; checkoutId?: string } | undefined;
+  let returningFolder: { target: string; checkoutId?: string } | undefined;
   let opening = 0;
   // A watch failure can release the scope before publication replies.
   // Never carry the previous binding into a new discovery.
@@ -226,7 +227,10 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
       facts.workspace.instance === state.facts.workspace.instance && facts.workspace.id === state.facts.workspace.id &&
       (!!rechecking || (!!state.switching && !state.rechecking && !unsettled) || (!!state.snapshot && teamId !== state.teamId));
     release();
-    if (facts.place !== "hidden" && returningCheckout?.target !== target) returningCheckout = undefined;
+    if (facts.place !== "hidden") {
+      if (chosenFolder?.target !== target) chosenFolder = undefined;
+      if (returningFolder?.target !== target) returningFolder = undefined;
+    }
     displayedCheckout = undefined;
     const selection: Selection | undefined = target ? { target, checkout: "", changes, reading: false, queued: false, waiting: false } : undefined;
     active = selection;
@@ -242,7 +246,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
       const run = () => {
         clearTimeout(selection.retry?.timer);
         selection.retry = undefined;
-        void discover(selection, facts, teamId, returningCheckout?.checkoutId);
+        void discover(selection, facts, teamId, returningFolder?.checkoutId);
       };
       const delay = retryDelay(changes);
       if (delay) selection.retry = { timer: setTimeout(run, delay), run };
@@ -283,7 +287,10 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
       ? result.value.extent !== "checkout" || result.value.checkoutId !== expectedCheckout
       : result.error === "notCheckout" || ("setup" in result && result.setup));
     const nextTeam = replaced ? defaultTeam(state.facts, teamId) : teamId;
-    if (active === selection && replaced) rootChosen = false;
+    if (active === selection && replaced) {
+      chosenFolder = undefined;
+      returningFolder = undefined;
+    }
     if (active !== selection || nextTeam !== teamId) {
       if (result.ok) git.close(result.value.scope);
       else if ("setup" in result) result.setup?.close();
@@ -297,6 +304,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
           result.setup.close();
           return fail(selection, "revoked");
         }
+        if (chosenFolder?.target === selection.target) chosenFolder.checkoutId = undefined;
         publish({ setup: result.setup, loading: false, switching: false, rechecking: undefined, unsettled: false, recent: activity.forTarget(selection.target) });
         return;
       }
@@ -308,11 +316,11 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
     const checkout = JSON.stringify([selection.target, identity || ++opening]);
     selection.checkout = checkout;
     displayedCheckout = checkout;
-    if (scope.extent === "checkout") {
-      const setup = pendingSetups.get(selection.target);
-      if (setup) setup.checkout ??= checkout;
-      activity.bindSetup(selection.target, checkout);
-    }
+    if (chosenFolder?.target === selection.target) chosenFolder.checkoutId = identity || undefined;
+    const setup = pendingSetups.get(selection.target);
+    const setupCheckout = identity ? checkout : null;
+    if (setup && setup.checkout === undefined) setup.checkout = setupCheckout;
+    activity.bindSetup(selection.target, setupCheckout);
     activity.restore(checkout, scope.earlierRecovery);
     activity.restore(checkout, scope.recovery);
     selection.draftKey = draftKey(checkout, scope.head);
@@ -369,7 +377,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
     // History and file reads can still report Changed after a good snapshot.
     // A rapid failure stays in the same retry series.
     if (selection.changes) selection.stableSince ??= performance.now();
-    returningCheckout = undefined;
+    returningFolder = undefined;
     selection.reading = false;
     const again = selection.queued;
     selection.queued = false;
@@ -745,10 +753,12 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
       if (disposed) return;
       if (facts.place === "hidden") {
         if (state.facts.place !== "hidden") {
-          // Hiding between attempts can still return to the same checkout.
+          // A manual choice can outlive discovery. Only a known checkout
+          // identity can be used to verify that the directory is the same copy.
+          const target = targetOf(state.facts, state.teamId);
           const checkoutId = state.scope?.extent === "checkout" ? state.scope.checkoutId : state.rechecking;
-          if (active && checkoutId && (state.teamId !== undefined || rootChosen)) {
-            returningCheckout = { target: active.target, checkoutId };
+          if (target && ((checkoutId && state.teamId !== undefined) || chosenFolder?.target === target)) {
+            returningFolder = { target, checkoutId: checkoutId ?? chosenFolder?.checkoutId ?? returningFolder?.checkoutId };
           }
           start(facts, state.teamId);
         }
@@ -765,13 +775,13 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
       const { teamId } = state;
       if (changed || state.facts.place === "hidden") {
         const context = stageTeam(facts);
-        const previous = !changed && openingTeam === context ? returningCheckout : undefined;
+        const previous = !changed && openingTeam === context ? returningFolder : undefined;
         openingTeam = context;
         if (previous && previous.target === targetOf(facts, teamId)) {
           start(facts, teamId);
         } else {
-          rootChosen = false;
-          returningCheckout = undefined;
+          chosenFolder = undefined;
+          returningFolder = undefined;
           start(facts, defaultTeam(facts, previous ? teamId : undefined));
         }
       } else if (targetOf(state.facts, teamId) !== targetOf(facts, teamId)) {
@@ -790,7 +800,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
       if (!selection || !state.setup || state.setupStatus || state.facts.place === "hidden" || !state.facts.interactive) return;
       const task = new AbortController();
       selection.setup = task;
-      const installation: { checkout?: string } = {};
+      const installation: { checkout?: string | null } = {};
       pendingSetups.set(selection.target, installation);
       const run = state.setup.run(request, click, task.signal);
       publish({ setupStatus: request.kind });
@@ -802,12 +812,12 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
       if (active !== selection) {
         // Hiding the panel requests cancellation. A late install may
         // still finish, so retain its verdict only for the original root.
-        if (reply.ok || status === "unavailable") {
+        if (installation.checkout !== null && (reply.ok || status === "unavailable")) {
           activity.operation(installation.checkout ?? selection.target, request.kind === "init" ? "initRepository" : "cloneRepository",
             reply.ok ? reply.value : "unknown");
         }
         if (targetOf(state.facts, state.teamId) === selection.target) {
-          if (installation.checkout && installation.checkout !== displayedCheckout) {
+          if (installation.checkout === null || (installation.checkout && installation.checkout !== displayedCheckout)) {
             publish({ setupStatus: undefined });
             return;
           }
@@ -835,8 +845,12 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
     },
     select(teamId?: string) {
       if (disposed || state.facts.place === "hidden" || active?.setup) return;
-      rootChosen = teamId === undefined;
-      if (state.setup || teamId !== state.teamId || (!active && state.failure && targetOf(state.facts, teamId))) {
+      const target = targetOf(state.facts, teamId);
+      if (chosenFolder?.target !== target) {
+        const checkoutId = state.scope?.extent === "checkout" ? state.scope.checkoutId : state.rechecking;
+        chosenFolder = target ? { target, checkoutId: teamId === state.teamId ? checkoutId : undefined } : undefined;
+      }
+      if (state.setup || teamId !== state.teamId || (!active && state.failure && target)) {
         start(state.facts, teamId);
       }
     },
@@ -910,7 +924,8 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
       options.clear();
       drafts.clear();
       activity.clear();
-      returningCheckout = undefined;
+      chosenFolder = undefined;
+      returningFolder = undefined;
       state = { facts: { place: "hidden" }, draft: "", loading: false, watchLost: false };
       for (const listener of listeners) listener();
       listeners.clear();

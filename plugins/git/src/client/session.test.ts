@@ -79,7 +79,7 @@ it("blocks navigation during setup and keeps a late partial result with the orig
   session.dispose();
 });
 
-it("binds a setup reply received while hidden only to the first checkout opened in that folder", async () => {
+it.each([true, false])("binds a setup reply received while hidden only to an identified checkout (checkoutId present: %s)", async identified => {
   const git = fixture();
   const reply = deferred<GitResult<"partial">>();
   const setup = { cwd: "/repo", run: vi.fn(() => reply.promise), close: vi.fn() };
@@ -92,10 +92,15 @@ it("binds a setup reply received while hidden only to the first checkout opened 
   await pending;
   expect(session.getSnapshot().setupStatus).toBeUndefined();
   expect(git.discover).toHaveBeenCalledOnce();
+  if (!identified) {
+    const legacy = scope("root");
+    delete legacy.checkoutId;
+    git.discover.mockResolvedValueOnce(ok(legacy));
+  }
   session.update(panel);
   expect(session.getSnapshot().recent).toEqual([]);
   await until(session, s => !!s.snapshot);
-  expect(session.getSnapshot().recent).toMatchObject([{ command: "initRepository", outcome: "partial" }]);
+  expect(session.getSnapshot().recent).toMatchObject(identified ? [{ command: "initRepository", outcome: "partial" }] : []);
   git.discover.mockResolvedValueOnce(ok({ ...scope("replacement"), checkoutId: "b".repeat(64) }));
   session.invalidate("root", "changed");
   await until(session, s => s.snapshot?.scope === "replacement");
@@ -1051,7 +1056,7 @@ it.each(["removed", "moved", "replaced", "notCheckout"])("returns to the root wh
   session.dispose();
 });
 
-it.each(["hide", "unavailable", "revoked"] as const)("keeps team conflict edits through %s during rediscovery", async reason => {
+it.each(["hide", "unavailable", "revoked", "legacy"] as const)("checks checkout identity for team conflict edits during rediscovery (%s)", async reason => {
   const git = fixture();
   const stage = { mode: 0o100644, oid: "a".repeat(40) };
   const data: GitSnapshot = {
@@ -1068,7 +1073,9 @@ it.each(["hide", "unavailable", "revoked"] as const)("keeps team conflict edits 
   const history = createHistory(git, session, new Map());
   const preview = createFilePreview(git, session, history);
   await until(session, s => !!s.snapshot);
-  git.discover.mockResolvedValueOnce(ok(scope("team")));
+  const first = scope("team");
+  if (reason === "legacy") delete first.checkoutId;
+  git.discover.mockResolvedValueOnce(ok(first));
   git.snapshot.mockResolvedValueOnce(ok(data));
   session.select("review");
   await until(session, s => s.snapshot === data);
@@ -1082,7 +1089,9 @@ it.each(["hide", "unavailable", "revoked"] as const)("keeps team conflict edits 
   preview.suspend();
   session.update({ place: "hidden" });
   const pending = deferred<GitResult<GitScope>>();
-  git.discover.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(ok(scope("fresh")));
+  const fresh = { ...first, scope: "fresh" };
+  if (reason !== "legacy") git.discover.mockReturnValueOnce(pending.promise);
+  git.discover.mockResolvedValueOnce(ok(fresh));
   git.snapshot.mockResolvedValueOnce(ok({ ...data, scope: "fresh" }));
   session.update(panel);
   if (reason === "hide") {
@@ -1090,18 +1099,23 @@ it.each(["hide", "unavailable", "revoked"] as const)("keeps team conflict edits 
     session.update({ place: "hidden" });
     session.update(panel);
     pending.resolve(ok(scope("late")));
-  } else {
+  } else if (reason !== "legacy") {
     pending.resolve({ ok: false, error: reason });
     await until(session, s => s.failure === reason);
     session.refresh();
   }
   await until(session, s => s.snapshot?.scope === "fresh");
   expect(git.discover).toHaveBeenLastCalledWith({ id: "ws", instance: "one" }, "review", expect.any(AbortSignal));
+  if (reason === "legacy") {
+    expect(preview.hasDrafts()).toBe(false);
+    expect(preview.reviewInputs).not.toBe(inputs);
+    preview.open({ ...file.source, scope: "fresh" });
+  }
   await until(preview, s => !!s?.merge);
   expect(preview.getSnapshot()?.merge).toMatchObject({
-    draft: { text: "manual" }, file: { scope: "fresh", token: "fresh-token" },
+    draft: { text: reason === "legacy" ? "original" : "manual" }, file: { scope: "fresh", token: "fresh-token" },
   });
-  expect(preview.reviewInputs).toBe(inputs);
+  if (reason !== "legacy") expect(preview.reviewInputs).toBe(inputs);
   expect(git.saveResolution).not.toHaveBeenCalled();
   preview.dispose();
   history.dispose();
@@ -1205,6 +1219,9 @@ it("keeps an explicit root in the same team until its checkout is replaced", asy
     await until(session, s => !!s.snapshot);
     expect(session.getSnapshot()).toMatchObject({ teamId: undefined, draft: "Root draft" });
 
+    git.snapshot.mockResolvedValueOnce({ ok: false, error: "unavailable" });
+    session.refresh();
+    await until(session, s => s.failure === "unavailable");
     session.update({ place: "hidden" });
     git.discover.mockResolvedValueOnce(ok({ ...scope("replacement"), checkoutId: "b".repeat(64) }))
       .mockResolvedValueOnce(ok(scope("review")));
@@ -1213,6 +1230,51 @@ it("keeps an explicit root in the same team until its checkout is replaced", asy
     expect(session.getSnapshot()).toMatchObject({ teamId: "review", draft: "", snapshot: { scope: "review" } });
     expect(git.discover.mock.calls.map(([, team]) => team)).toEqual(["review", undefined, undefined, undefined, "review"]);
     expect(git.close).toHaveBeenCalledWith("replacement");
+  } finally {
+    session.dispose();
+  }
+});
+
+it.each(["folder", "legacy checkout", "setup", "pending"] as const)("reopens an explicitly selected root with %s in the same team", async kind => {
+  const git = fixture();
+  git.discover.mockResolvedValueOnce(ok(scope("team")));
+  const team: VisibleView = { ...panel, openTeamId: "review" };
+  const session = createSession(git, team);
+  const pending = deferred<GitResult<GitScope>>();
+  const folder = { ...scope("root"), extent: kind === "legacy checkout" ? "checkout" as const : "folder" as const };
+  delete folder.checkoutId;
+  const firstSetup = { cwd: "/repo", run: vi.fn(), close: vi.fn() };
+  const nextSetup = { ...firstSetup, close: vi.fn() };
+  try {
+    await until(session, s => !!s.snapshot);
+    if (kind === "pending") git.discover.mockReturnValueOnce(pending.promise);
+    else if (kind === "setup") git.discover.mockResolvedValueOnce({ ok: false, error: "notCheckout", setup: firstSetup });
+    else git.discover.mockResolvedValueOnce(ok(folder));
+    session.select();
+    if (kind !== "pending") await until(session, s => !s.loading);
+    if (kind === "legacy checkout") session.setDraft("Old draft");
+
+    session.update({ place: "hidden" });
+    expect(git.discover.mock.calls[1][2]?.aborted).toBe(kind === "pending");
+    if (kind === "setup") git.discover.mockResolvedValueOnce({ ok: false, error: "notCheckout", setup: nextSetup });
+    else git.discover.mockResolvedValueOnce(ok({ ...folder, scope: "reopened" }));
+    session.update(team);
+    expect(git.discover.mock.calls.map(([, teamId]) => teamId)).toEqual(["review", undefined, undefined]);
+    await until(session, s => !s.loading);
+    expect(session.getSnapshot()).toMatchObject({ teamId: undefined, draft: "", recent: [] });
+    if (kind === "setup") {
+      expect(firstSetup.close).toHaveBeenCalledOnce();
+      expect(session.getSnapshot().setup).toBe(nextSetup);
+    } else {
+      expect(session.getSnapshot().snapshot?.scope).toBe("reopened");
+    }
+    if (kind === "pending") {
+      pending.resolve(ok(folder));
+      await pending.promise;
+      await Promise.resolve();
+      expect(git.close).toHaveBeenCalledWith("root");
+      expect(git.snapshot).not.toHaveBeenCalledWith("root");
+    }
   } finally {
     session.dispose();
   }

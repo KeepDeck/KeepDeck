@@ -134,9 +134,10 @@ export function createFilePreview(git: GitOperations, session: Session, history:
     const { facts, teamId, snapshot, scope, setup, failure } = session.getSnapshot();
     if (facts.place !== "hidden") {
       const target = targetOf(facts, teamId);
-      if (editTarget !== target || (scope && editCheckout !== scope.checkoutId)) {
+      const checkout = scope && (scope.checkoutId ? `checkout:${scope.checkoutId}` : `scope:${scope.scope}`);
+      if (editTarget !== target || (scope && editCheckout !== checkout)) {
         edits.clear();
-        editCheckout = scope?.checkoutId;
+        editCheckout = checkout;
         // Detach late results for the previous checkout, even at the same path.
         reviewInputs = new ReviewInputs();
       }
