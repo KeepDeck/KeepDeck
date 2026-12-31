@@ -727,6 +727,7 @@ fn compose<R: tauri::Runtime>(
             roles::roles_instructions,
             roles::roles_reassign,
             roles::roles_spawn,
+            roles::roles_control,
             ports::ports_allocate,
             plugins_fs::plugins_scan,
             plugins_fs::plugin_resource_path,

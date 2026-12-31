@@ -4,6 +4,7 @@ import type { PaneActivity } from "../../domain/status";
 import type { AgentLifecycle, WorkspacePatch, WorkspaceUpdateResult } from "../../domain/deck";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import type { IntentOutcome, ResumeOutcome, SuspendResult } from "../../domain/lifecycle";
+import type { ControlRefusal } from "../../ipc/generated/roles/ControlRefusal";
 import type { Seat } from "../../ipc/generated/roles/Seat";
 import type { SpawnRefusal } from "../../ipc/generated/roles/SpawnRefusal";
 import type { Asker } from "../../ipc/generated/shell/Asker";
@@ -94,6 +95,10 @@ export interface CoreCommandDeps {
    * catalog's refusal, or null when it may. Asked before either door above
    * is. */
   judgeSpawn(asker: Asker, onto: string | null, held: readonly Seat[], role: string): Promise<SpawnRefusal | null>;
+  /** Whether `asker` may control `team` and the agents on it: the role
+   * catalog's refusal, or null when it may. Every command that controls one
+   * asks it through `controlled`. */
+  judgeControl(asker: Asker, team: string): Promise<ControlRefusal | null>;
   /** The models each agent offers, for the doors above and `agent.models`. */
   models: ModelsPort;
   /** The teams the lifecycle machine says work in a folder — what an

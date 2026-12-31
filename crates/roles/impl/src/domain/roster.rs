@@ -460,10 +460,10 @@ pub fn reassign(roles: &[Role], caller: &Seat, others: &[Seat], current: &Seat, 
     }
 }
 
-/// Who asks to start an agent: the person, or an agent by the seat it holds
-/// on its team, by id.
+/// Who asks to start an agent, or to control one: the person, or an agent by
+/// the seat it holds on its team, by id.
 #[derive(Clone, Copy, Debug)]
-pub enum Spawner<'a> {
+pub enum Manager<'a> {
     Person,
     Agent { seat: &'a Seat, team: &'a str },
 }
@@ -494,7 +494,40 @@ pub enum SpawnRefusal {
     OtherStanding { own: Standing, asked: Standing },
 }
 
-/// Whether `spawner` may start an agent under the role `asked` — its id, or
+/// Why an agent may not control another agent, or a team.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+#[ts(export, export_to = "roles/")]
+pub enum ControlRefusal {
+    /// Its role does not grant managing agents.
+    Power { refusal: PowerRefusal },
+    /// On a team other than its own: an agent controls its own team only.
+    OtherTeam,
+}
+
+/// The role on `seat`, when it grants managing agents. A seat the catalog
+/// cannot account for holds no role, and grants nothing.
+fn managing<'a>(roles: &'a [Role], seat: &Seat) -> Result<&'a Role, PowerRefusal> {
+    let power = Capability::ManageAgents;
+    seat_role(roles, seat).filter(|role| role.grants.may(power)).ok_or(PowerRefusal::MayNot { power })
+}
+
+/// Whether `manager` may control `team` and the agents on it: stop, start
+/// again, close or type into one, suspend or disband the team. None when it
+/// may. The person may control any. An agent needs a role that grants
+/// managing agents, and controls its own team only, itself included. Judged
+/// in that order.
+pub fn judge_control(roles: &[Role], manager: Manager, team: &str) -> Option<ControlRefusal> {
+    let Manager::Agent { seat, team: own } = manager else {
+        return None;
+    };
+    match managing(roles, seat) {
+        Err(refusal) => Some(ControlRefusal::Power { refusal }),
+        Ok(_) => (team != own).then_some(ControlRefusal::OtherTeam),
+    }
+}
+
+/// Whether `manager` may start an agent under the role `asked` — its id, or
 /// an address — `onto` a team, by the role on its seat: none when it may.
 /// The person starts any. An agent needs a role that grants starting
 /// agents; it adds onto its own team only; the team must take the role
@@ -508,14 +541,13 @@ pub enum SpawnRefusal {
 /// the catalog had not made yet among them, is refused in the admission's
 /// words, with the roles the team takes instead. The admission is asked
 /// again where the agent lands; the two read the same.
-pub fn judge_spawn(roles: &[Role], spawner: Spawner, onto: Onto, asked: &str) -> Option<SpawnRefusal> {
-    let Spawner::Agent { seat, team } = spawner else {
+pub fn judge_spawn(roles: &[Role], manager: Manager, onto: Onto, asked: &str) -> Option<SpawnRefusal> {
+    let Manager::Agent { seat, team } = manager else {
         return None;
     };
-    // A seat the catalog cannot account for holds no role, and grants
-    // nothing.
-    let Some(own) = seat_role(roles, seat).filter(|role| role.grants.may(Capability::ManageAgents)) else {
-        return Some(SpawnRefusal::Power { refusal: PowerRefusal::MayNot { power: Capability::ManageAgents } });
+    let own = match managing(roles, seat) {
+        Ok(role) => role,
+        Err(refusal) => return Some(SpawnRefusal::Power { refusal }),
     };
     let held = match onto {
         Onto::Team { team: target, .. } if target != team => return Some(SpawnRefusal::OtherTeam),
@@ -1068,8 +1100,8 @@ mod tests {
         merge(&files.iter().map(|(id, json)| (id.to_string(), read_entry(json.as_bytes()))).collect::<BTreeMap<_, _>>()).roles
     }
 
-    fn agent<'a>(seat: &'a Seat, team: &'a str) -> Spawner<'a> {
-        Spawner::Agent { seat, team }
+    fn agent<'a>(seat: &'a Seat, team: &'a str) -> Manager<'a> {
+        Manager::Agent { seat, team }
     }
 
     fn may_not(power: Capability) -> Option<SpawnRefusal> {
@@ -1115,8 +1147,8 @@ mod tests {
     fn the_person_starts_any_agent_anywhere() {
         let roles = spawning();
         for asked in ["lead", "elder", "chief", "impl", "gone", ""] {
-            assert_eq!(judge_spawn(&roles, Spawner::Person, on("team-2", &led()), asked), None, "{asked}");
-            assert_eq!(judge_spawn(&roles, Spawner::Person, Onto::NewTeam, asked), None, "{asked}");
+            assert_eq!(judge_spawn(&roles, Manager::Person, on("team-2", &led()), asked), None, "{asked}");
+            assert_eq!(judge_spawn(&roles, Manager::Person, Onto::NewTeam, asked), None, "{asked}");
         }
     }
 
@@ -1135,6 +1167,23 @@ mod tests {
         assert_eq!(judge_spawn(&roles, agent(&Seat::at("mate-1"), "team-1"), Onto::NewTeam, "lead"), other_standing(Standing::Peer, Standing::Leads));
         assert_eq!(judge_spawn(&roles, agent(&Seat::at("hand-2"), "team-1"), Onto::NewTeam, "lead"), other_standing(Standing::Reports, Standing::Leads));
         assert_eq!(judge_spawn(&roles, agent(&starter(), "team-1"), Onto::NewTeam, "lead"), beyond_own(&[AssignWork, ManageRoster, CreateRoles, ManageBoard]));
+    }
+
+    #[test]
+    fn an_agent_controls_its_own_team_only_and_with_a_role_that_grants_it() {
+        let roles = spawning();
+        let lost = Seat { address: "lead".into(), role_id: Some("gone".into()) };
+        let power = PowerRefusal::MayNot { power: Capability::ManageAgents };
+        for seat in [Seat::at("impl-1"), Seat::at("reviewer-1"), Seat::at("peer-1"), chief(), lost] {
+            for team in ["team-1", "team-2"] {
+                assert_eq!(judge_control(&roles, agent(&seat, "team-1"), team), Some(ControlRefusal::Power { refusal: power.clone() }), "{seat:?} {team}");
+            }
+        }
+        for seat in [Seat::at("lead"), Seat::at("hand-1"), Seat::at("mate-1"), starter()] {
+            assert_eq!(judge_control(&roles, agent(&seat, "team-1"), "team-1"), None, "{seat:?}");
+            assert_eq!(judge_control(&roles, agent(&seat, "team-1"), "team-2"), Some(ControlRefusal::OtherTeam), "{seat:?}");
+        }
+        assert_eq!(judge_control(&roles, Manager::Person, "team-2"), None);
     }
 
     #[test]

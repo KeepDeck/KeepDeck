@@ -69,7 +69,7 @@ describe("who may start an agent", () => {
     const added = await registry.execute("team.add", { workspace: "web", agentType: "claude", model: "cli-default", team: "team-1", role: "impl-1" }, gone);
     for (const result of [made, added]) {
       expect(result.ok).toBe(false);
-      expect(message(result)).toContain("only an agent pane can start agents");
+      expect(message(result)).toContain("only an agent pane can manage agents");
     }
     expect(judgeSpawn).not.toHaveBeenCalled();
     expect(createTeam).not.toHaveBeenCalled();

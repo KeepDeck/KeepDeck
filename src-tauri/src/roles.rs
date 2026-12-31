@@ -1,7 +1,7 @@
 //! The role catalog's doors for the page: its catalog told down a channel,
 //! a change asked as a person typed it, a team's seats judged — who may join
 //! it, at which seat, and which seat a member takes when its role changes —
-//! and whether whoever asks may start an agent at all. The catalog — its
+//! and whether whoever asks may start an agent, or control one. The catalog — its
 //! machine, its folder `<keepdeck home>/roles`, every rule — is
 //! `keepdeck-roles`; these decode, call it, and encode. A team is given as
 //! its facts: the seats its members hold.
@@ -14,7 +14,7 @@ use keepdeck_roles::infrastructure::sessions::RoleSessions;
 use keepdeck_roles::domain::address::{self, AddressBook, Reach, Resolved, Sender};
 use keepdeck_roles::domain::machine::{Caller, ChangeForm, CommandForm, Preview, RoleCatalog};
 use keepdeck_roles::domain::role::{Grants, Place, Role};
-use keepdeck_roles::domain::roster::{self, Admission, Onto, OpenRole, Reassignment, Seat, Seating, SpawnRefusal, Spawner};
+use keepdeck_roles::domain::roster::{self, Admission, ControlRefusal, Manager, Onto, OpenRole, Reassignment, Seat, Seating, SpawnRefusal};
 use keepdeck_roles::domain::sections::{draft_instructions, DraftInstructions};
 use keepdeck_roles::infrastructure::publisher::CatalogSink;
 use keepdeck_roles::infrastructure::reader::{self, Judged};
@@ -196,14 +196,25 @@ pub async fn roles_reassign(state: State<'_, RolesState>, caller: Seat, others: 
 #[tauri::command]
 pub async fn roles_spawn(state: State<'_, RolesState>, asker: Asker, onto: Option<String>, held: Vec<Seat>, role: String) -> Result<Judged<Option<SpawnRefusal>>, ()> {
     Ok(judged(&state, |roles| {
-        let spawner = match &asker {
-            Asker::User => Spawner::Person,
-            Asker::Agent { seat, team_id } => Spawner::Agent { seat, team: team_id },
-        };
         let onto = onto.as_deref().map_or(Onto::NewTeam, |team| Onto::Team { team, held: &held });
-        roster::judge_spawn(roles, spawner, onto, &role)
+        roster::judge_spawn(roles, manager_of(&asker), onto, &role)
     })
     .await)
+}
+
+/// Whether `asker` may control `team` and the agents on it: the refusal, or
+/// none when it may. Every command an agent can control one through asks it
+/// first; the person's own controls do not.
+#[tauri::command]
+pub async fn roles_control(state: State<'_, RolesState>, asker: Asker, team: String) -> Result<Judged<Option<ControlRefusal>>, ()> {
+    Ok(judged(&state, |roles| roster::judge_control(roles, manager_of(&asker), &team)).await)
+}
+
+fn manager_of(asker: &Asker) -> Manager<'_> {
+    match asker {
+        Asker::User => Manager::Person,
+        Asker::Agent { seat, team_id } => Manager::Agent { seat, team: team_id },
+    }
 }
 
 #[cfg(test)]

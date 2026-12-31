@@ -52,11 +52,10 @@ describe("agent.focus / agent.close / pane.write", () => {
     expect(showPane).not.toHaveBeenCalled();
   });
 
-  it.each(bringingForward)("%s from a pane the deck no longer holds reveals the pane: no person asked", async (id, args) => {
+  it("agent.focus from a pane the deck no longer holds reveals the pane: no person asked", async () => {
     const { registry, showPane, revealPane } = setup([twoPanes()]);
-    paneTerminals.sessions.set("p2", 2);
 
-    const result = await registry.execute(id, args, FROM_NO_PANE);
+    const result = await registry.execute("agent.focus", { agent: "p2" }, FROM_NO_PANE);
 
     expect(result).toEqual({ ok: true, value: { workspaceId: "ws-1", paneId: "p2" } });
     expect(revealPane).toHaveBeenCalledExactlyOnceWith("ws-1", "p2");

@@ -1,7 +1,9 @@
 import { CommandRefusal } from "../../presentation/commandFailure";
-import type { CommandArgs, CommandRegistry } from "../../domain/commands";
+import type { CommandArgs, CommandRegistry, CommandSource } from "../../domain/commands";
 import { createFailed, createIsOut, teamNameTaken } from "../../domain/deck";
+import { CONTROL_WORDS } from "../../presentation/agentControlWords";
 import { requiredStr, str } from "./args";
+import { controlled } from "./control";
 import type { CoreCommandDeps } from ".";
 import { refusedBy } from "./refused";
 import { targetTeam, targetWorkspace } from "./targets";
@@ -18,7 +20,7 @@ export function registerTeamLifecycleCommands(
   registry: CommandRegistry,
   deps: Pick<
     CoreCommandDeps,
-    "deck" | "activateTeam" | "requestDisbandTeam" | "requestSuspendTeam" | "resumeTeam" | "retryProvisioning"
+    "deck" | "activateTeam" | "requestDisbandTeam" | "requestSuspendTeam" | "resumeTeam" | "retryProvisioning" | "judgeControl"
   >,
 ): (() => void)[] {
   const TEAM = {
@@ -39,6 +41,13 @@ export function registerTeamLifecycleCommands(
     const team = targetTeam(ws, requiredStr(args, "team"));
     return { ws, team };
   };
+
+  /** The team a command controls, once its caller may. */
+  const controlledTeam = (args: CommandArgs, source: CommandSource) =>
+    controlled(deps, source, () => {
+      const { ws, team } = named(args);
+      return { ws, team, teamId: team.id };
+    });
 
   return [
     registry.register({
@@ -80,10 +89,10 @@ export function registerTeamLifecycleCommands(
     }),
     registry.register({
       id: "team.retry",
-      title: "Retry a team's failed worktree create — the card's Retry",
+      title: `Retry a team's failed worktree create — the card's Retry. ${CONTROL_WORDS.needs}`,
       args: [TEAM, WORKSPACE],
-      run: async (args) => {
-        const { ws, team } = named(args);
+      run: async (args, source) => {
+        const { ws, team } = await controlledTeam(args, source);
         const location = team.location;
         // Only a FAILED create is retried: one still running would be
         // issued twice, and a team that already runs has nothing to make.
@@ -115,18 +124,18 @@ export function registerTeamLifecycleCommands(
       id: "team.suspend",
       title: "Ask to suspend a team (opens the confirmation dialog)",
       args: [TEAM, WORKSPACE],
-      run: (args) => {
-        const { ws, team } = named(args);
+      run: async (args, source) => {
+        const { ws, team } = await controlledTeam(args, source);
         const confirming = deps.requestSuspendTeam(ws.id, team.id);
         return { workspaceId: ws.id, teamId: team.id, confirming };
       },
     }),
     registry.register({
       id: "team.resume",
-      title: "Resume eligible stopped members of a team and report each request",
+      title: `Resume eligible stopped members of a team and report each request. ${CONTROL_WORDS.needs}`,
       args: [TEAM, WORKSPACE],
-      run: async (args) => {
-        const { ws, team } = named(args);
+      run: async (args, source) => {
+        const { ws, team } = await controlledTeam(args, source);
         const members = await deps.resumeTeam(ws.id, team.id);
         return { workspaceId: ws.id, teamId: team.id, members };
       },
@@ -135,8 +144,8 @@ export function registerTeamLifecycleCommands(
       id: "team.disband",
       title: "Disband a team (opens the confirm dialog, worktree offer included)",
       args: [TEAM, WORKSPACE],
-      run: (args) => {
-        const { ws, team } = named(args);
+      run: async (args, source) => {
+        const { ws, team } = await controlledTeam(args, source);
         deps.requestDisbandTeam(ws.id, team.id);
         return { workspaceId: ws.id, teamId: team.id, name: team.name, confirm: "dialog" };
       },

@@ -161,6 +161,8 @@ export interface ApplicationControllerDeps {
   reportedModelOf?: CoreCommandDeps["reportedModelOf"];
   /** The role catalog's word on whether whoever asks may start an agent. */
   judgeSpawn: CoreCommandDeps["judgeSpawn"];
+  /** The role catalog's word on whether whoever asks may control a team. */
+  judgeControl: CoreCommandDeps["judgeControl"];
   /** The models each agent offers. */
   models: CoreCommandDeps["models"];
   /** The role catalog, for the roles commands. */
@@ -182,6 +184,7 @@ export function createApplicationController({
   activityOf = () => undefined,
   reportedModelOf = () => undefined,
   judgeSpawn,
+  judgeControl,
   models,
   roles,
   teamsIn,
@@ -353,6 +356,7 @@ export function createApplicationController({
         createPane: orchestrator.createPane,
         createTeam: orchestrator.createTeam,
         judgeSpawn,
+        judgeControl,
         models,
         teamsIn,
         activateTeam,

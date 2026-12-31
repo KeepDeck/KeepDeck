@@ -1,13 +1,15 @@
 import { CommandRefusal } from "../../presentation/commandFailure";
-import type { ArgSpec, CommandRegistry, CommandSource } from "../../domain/commands";
+import type { ArgSpec, CommandArgs, CommandRegistry, CommandSource } from "../../domain/commands";
 import { paneDisplayTitle, teamOfPane } from "../../domain/deck";
 import { commandAsker } from "../asker";
 import { typeIntoPane } from "../typeIntoPane";
+import { CONTROL_WORDS } from "../../presentation/agentControlWords";
 import { agentIntentOutcomeText, refusalText, restartOutcomeText } from "../../presentation/lifecycleWords";
 import { resumeOutcomeText } from "../../presentation/resumeWords";
 import { personAsked } from "../../presentation/stage/landing";
 import { suspendResultText } from "../../presentation/suspendWords";
 import { requiredStr, str, text } from "./args";
+import { controlled } from "./control";
 import type { CoreCommandDeps } from ".";
 import { namedPane, selectedPane, targetPane, targetWorkspace } from "./targets";
 
@@ -18,7 +20,7 @@ import { namedPane, selectedPane, targetPane, targetWorkspace } from "./targets"
  */
 export function registerPaneCommands(
   registry: CommandRegistry,
-  deps: Pick<CoreCommandDeps, "deck" | "agents" | "showPane" | "revealPane" | "requestCloseAgent" | "stopAgent" | "restartAgent" | "suspendAgent" | "resumeAgent" | "reachOf">,
+  deps: Pick<CoreCommandDeps, "deck" | "agents" | "showPane" | "revealPane" | "requestCloseAgent" | "stopAgent" | "restartAgent" | "suspendAgent" | "resumeAgent" | "reachOf" | "judgeControl">,
 ): (() => void)[] {
   /** A pane brought in front of the person as its caller asks: the
    * person's call — through a plugin, the voice — shows it, as a tray chip
@@ -28,6 +30,13 @@ export function registerPaneCommands(
     const shown = personAsked(commandAsker(source, deps.deck().workspaces)?.kind);
     (shown ? deps.showPane : deps.revealPane)(wsId, paneId);
   };
+  /** The pane a command controls, by its id, once its caller may. */
+  const controlledPane = (args: CommandArgs, source: CommandSource) =>
+    controlled(deps, source, () => {
+      const ws = targetWorkspace(deps.deck(), str(args, "workspace"));
+      const pane = targetPane(ws, requiredStr(args, "agent"));
+      return { ws, pane, teamId: pane.team.teamId, label: paneDisplayTitle(pane, ws.panes.indexOf(pane), deps.agents()) };
+    });
   const AGENT: ArgSpec = {
     name: "agent",
     type: "string",
@@ -86,26 +95,18 @@ export function registerPaneCommands(
       id: "agent.close",
       title: "Close an agent pane (opens the confirm dialog)",
       args: paneArgs,
-      run: (args) => {
-        const deck = deps.deck();
-        const agents = deps.agents();
-        const ws = targetWorkspace(deck, str(args, "workspace"));
-        const pane = targetPane(ws, requiredStr(args, "agent"));
-        const label = paneDisplayTitle(pane, ws.panes.indexOf(pane), agents);
+      run: async (args, source) => {
+        const { ws, pane, label } = await controlledPane(args, source);
         deps.requestCloseAgent(ws.id, pane.id, label);
         return { workspaceId: ws.id, paneId: pane.id, confirm: "dialog" };
       },
     }),
     registry.register({
       id: "agent.stop",
-      title: "Stop an agent in place and keep its conversation",
+      title: `Stop an agent in place and keep its conversation. ${CONTROL_WORDS.needs}`,
       args: paneArgs,
-      run: async (args) => {
-        const deck = deps.deck();
-        const agents = deps.agents();
-        const ws = targetWorkspace(deck, str(args, "workspace"));
-        const pane = targetPane(ws, requiredStr(args, "agent"));
-        const label = paneDisplayTitle(pane, ws.panes.indexOf(pane), agents);
+      run: async (args, source) => {
+        const { ws, pane, label } = await controlledPane(args, source);
         const refused = agentIntentOutcomeText(await deps.stopAgent(ws, pane.id), label);
         if (refused !== null) throw new CommandRefusal(refused);
         return { workspaceId: ws.id, paneId: pane.id };
@@ -113,20 +114,16 @@ export function registerPaneCommands(
     }),
     registry.register({
       id: "agent.restart",
-      title: "Restart an agent in its current conversation or explicitly start a new session",
+      title: `Restart an agent in its current conversation or explicitly start a new session. ${CONTROL_WORDS.needs}`,
       args: [...paneArgs, {
         name: "mode",
         type: "string",
         description: 'Use "resume" (default) to keep the current conversation or "fresh" to start a new session',
       }],
-      run: async (args) => {
+      run: async (args, source) => {
         const mode = args.mode === undefined ? "resume" : requiredStr(args, "mode");
         if (mode !== "resume" && mode !== "fresh") throw new CommandRefusal('Expected mode "resume" or "fresh".');
-        const deck = deps.deck();
-        const agents = deps.agents();
-        const ws = targetWorkspace(deck, str(args, "workspace"));
-        const pane = targetPane(ws, requiredStr(args, "agent"));
-        const label = paneDisplayTitle(pane, ws.panes.indexOf(pane), agents);
+        const { ws, pane, label } = await controlledPane(args, source);
         const refused = restartOutcomeText(await deps.restartAgent(ws.id, pane.id, mode), mode);
         if (refused !== null) throw new CommandRefusal(`${label} — ${refused}`);
         return { workspaceId: ws.id, paneId: pane.id };
@@ -134,17 +131,13 @@ export function registerPaneCommands(
     }),
     registry.register({
       id: "agent.suspend",
-      title: "Suspend an agent pane (stops it, keeps the pane)",
+      title: `Suspend an agent pane (stops it, keeps the pane). ${CONTROL_WORDS.needs}`,
       args: paneArgs,
       // Not destructive, and so not behind the confirm dialog `agent.close`
       // uses: the pane, its worktree and its session all survive, and the
       // agent comes back with a resume.
-      run: async (args) => {
-        const deck = deps.deck();
-        const agents = deps.agents();
-        const ws = targetWorkspace(deck, str(args, "workspace"));
-        const pane = targetPane(ws, requiredStr(args, "agent"));
-        const label = paneDisplayTitle(pane, ws.panes.indexOf(pane), agents);
+      run: async (args, source) => {
+        const { ws, pane, label } = await controlledPane(args, source);
         // A caller that hears "ok" must be able to believe it, and one that
         // hears "no" deserves the real reason — the same sentence the hotkey
         // shows, not a second guess at it.
@@ -155,16 +148,12 @@ export function registerPaneCommands(
     }),
     registry.register({
       id: "agent.resume",
-      title: "Resume a stopped agent pane",
+      title: `Resume a stopped agent pane. ${CONTROL_WORDS.needs}`,
       args: paneArgs,
       // The inverse of `agent.suspend`. Without it an automation that parks an
       // agent has stranded it: nothing it can address brings the pane back.
-      run: async (args) => {
-        const deck = deps.deck();
-        const agents = deps.agents();
-        const ws = targetWorkspace(deck, str(args, "workspace"));
-        const pane = targetPane(ws, requiredStr(args, "agent"));
-        const label = paneDisplayTitle(pane, ws.panes.indexOf(pane), agents);
+      run: async (args, source) => {
+        const { ws, pane, label } = await controlledPane(args, source);
         // The flow decides and reports; guessing the answer here is what let
         // the sibling command claim success for a resume that did nothing.
         const refused = resumeOutcomeText(await deps.resumeAgent(ws.id, pane.id), label);
@@ -174,7 +163,7 @@ export function registerPaneCommands(
     }),
     registry.register({
       id: "pane.write",
-      title: "Send text into an agent pane",
+      title: `Send text into an agent pane. ${CONTROL_WORDS.needs}`,
       args: [
         { name: "text", type: "string", required: true, description: "Text to send" },
         AGENT,
@@ -207,9 +196,7 @@ export function registerPaneCommands(
             `unknown pane.write mode ${JSON.stringify(String(mode))} — expected "type" or "paste"`,
           );
         }
-        const deck = deps.deck();
-        const ws = targetWorkspace(deck, str(args, "workspace"));
-        const pane = targetPane(ws, requiredStr(args, "agent"));
+        const { ws, pane } = await controlledPane(args, source);
         // Through the shared reader, VERBATIM: a lone space is legitimate text
         // to send a terminal, so this is the one argument kind that must not be
         // trimmed or refused for being blank.

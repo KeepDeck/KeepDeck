@@ -30,6 +30,7 @@ import { shipped } from "../../ipc/generated/roles/catalogExamples";
 import type { CommandAsked } from "../../ipc/generated/roles/CommandAsked";
 import type { CommandForm } from "../../ipc/generated/roles/CommandForm";
 import type { RoleCatalog } from "../../ipc/generated/roles/RoleCatalog";
+import type { ControlRefusal } from "../../ipc/generated/roles/ControlRefusal";
 import type { Seating } from "../../ipc/generated/roles/Seating";
 import type { SpawnRefusal } from "../../ipc/generated/roles/SpawnRefusal";
 import type { Asker } from "../../ipc/generated/shell/Asker";
@@ -271,6 +272,8 @@ export function setup(workspaces: Workspace[]) {
    * the way. Who may start what is the catalog's, tested in
    * `keepdeck-roles`; a test that needs a refusal says which one it gives. */
   const judgeSpawn = vi.fn(async (_asker: Asker, _onto: string | null, _held: readonly TeamSeat[], _role: string): Promise<SpawnRefusal | null> => null);
+  /** The control judge, as the catalog would answer: nothing in the way. */
+  const judgeControl = vi.fn(async (_asker: Asker, _team: string): Promise<ControlRefusal | null> => null);
   /** The lists of models, as the machine that keeps them answers: by default
    * one that has whatever it is asked for. Whether a list has a choice is
    * tested in `keepdeck-model-catalog`; a test says what it lacks. */
@@ -327,6 +330,7 @@ export function setup(workspaces: Workspace[]) {
     createPane,
     createTeam,
     judgeSpawn,
+    judgeControl,
     models,
     teamsIn,
     activateTeam,
@@ -361,6 +365,7 @@ export function setup(workspaces: Workspace[]) {
     createPane,
     createTeam,
     judgeSpawn,
+    judgeControl,
     models,
     teamsIn,
     activateTeam,

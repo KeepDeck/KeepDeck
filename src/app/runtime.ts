@@ -4,7 +4,7 @@ import { readImageTempPath, readText, writeText } from "../ipc/clipboard";
 import { log } from "../ipc/log";
 import { pendingIpcCallbacks } from "../ipc/ipcCallbacks";
 import { askBannerPermission, bannerPermission } from "../ipc/notify";
-import { rolesResolve, rolesSpawn, rosterDoors } from "../ipc/roles";
+import { rolesControl, rolesResolve, rolesSpawn, rosterDoors } from "../ipc/roles";
 import { pointerInWindow, pointerOnWindow, windowSubscribe } from "../ipc/window";
 import { probeWorktree } from "../ipc/worktree";
 import { contributionSupportsResume } from "../plugins/agents/implementation";
@@ -832,6 +832,7 @@ export function createAppRuntime(
       return process.kind === "live" ? paneModels.last(paneId, process.session, sessionId) : undefined;
     },
     judgeSpawn: rolesSpawn,
+    judgeControl: rolesControl,
     models: modelCatalogs,
     roles: { catalog: getRoleCatalog, create: createRole },
     teamsIn,
