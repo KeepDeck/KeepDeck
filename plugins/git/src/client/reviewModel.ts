@@ -446,6 +446,9 @@ export function createReview(
         selected: reload ? [messageId] : [...selected],
       });
       if (reload && await list(id)) {
+        // A replayed receipt or drafts saved elsewhere can leave this one off
+        // the newest page. The next comment must not go to a hidden review.
+        clearMissingSelection();
         set({ selected: reviewDrafts(state).map(d => d.message.messageId).filter(key => selected.has(key)) });
       }
     });

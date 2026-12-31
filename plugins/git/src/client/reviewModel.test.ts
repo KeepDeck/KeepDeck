@@ -96,6 +96,31 @@ it("clears a private selection that disappears before the catalog fails", async 
   expect(review.mock.calls[review.mock.calls.length - 1]?.[2]).toMatchObject({ kind: "create", review: undefined });
 });
 
+it("starts a new review when a replayed save is no longer among the listed drafts", async () => {
+  const others = Array.from({ length: 16 }, (_, i) => ({
+    ...draft, message: { reviewUid: "other" + i, messageId: "other" + i },
+  }));
+  const review = vi.fn<GitOperations["review"]>()
+    .mockResolvedValueOnce(reply({ kind: "drafts", before: null, items: others }))
+    .mockResolvedValueOnce(reply({ kind: "reviews", before: null, items: [] }))
+    .mockRejectedValueOnce(new Error("lost receipt"))
+    .mockResolvedValueOnce(reply({ kind: "draft", draft }))
+    .mockResolvedValueOnce(reply({ kind: "drafts", before: 14, items: others }))
+    .mockResolvedValueOnce(reply({ kind: "draft", draft: others[0] }));
+  const model = createReview({ review }, file);
+  await model.refresh();
+  model.pick("after", 0, false);
+  model.body("note");
+  await model.save();
+  await model.save();
+  expect(review.mock.calls[2]).toEqual(review.mock.calls[3]);
+  expect(model.getSnapshot()).toMatchObject({ notice: "saved", current: undefined, selected: [], body: "", drafts: others });
+  model.pick("after", 0, false);
+  model.body("Another note");
+  await model.save();
+  expect(review.mock.calls[5][2]).toMatchObject({ kind: "create", review: undefined, body: "Another note" });
+});
+
 it("retires the old draft cursors immediately after saving, even if the newest page is unavailable", async () => {
   const saved = { ...draft, body: "New", message: { ...draft.message, messageId: "new" } };
   const catalog = reply({ kind: "reviews", before: null, items: [summary] });
