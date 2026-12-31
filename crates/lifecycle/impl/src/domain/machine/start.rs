@@ -1093,9 +1093,11 @@ pub(super) fn running_open(state: &State, pane: PaneId, terminal: SessionId) -> 
     (session == terminal && shown(state, pane, fact) == Some(Cause::Running)).then_some(open)
 }
 
-/// What the pane's slot shows of a launch, if it holds one.
+/// What the pane's slot shows of a launch, if it holds one. While a role
+/// change replaces the process, the page may still report the previous one's
+/// end: only an end of the replacement's own open can end the new attempt.
 fn shown(state: &State, pane: PaneId, fact: &StartPane) -> Option<Cause> {
-    match &fact.slot {
+    let cause = match &fact.slot {
         Slot::Empty => None,
         Slot::Starting { .. } => Some(Cause::Starting),
         Slot::Live { open, session } => {
@@ -1128,7 +1130,18 @@ fn shown(state: &State, pane: PaneId, fact: &StartPane) -> Option<Cause> {
         }
         Slot::Exited { .. } => Some(Cause::Exited),
         Slot::Failed { .. } => Some(Cause::Failed),
+    };
+    match cause {
+        Some(Cause::Exited | Cause::Failed) if state.starts.rows.get(&pane).is_some_and(|row| replaces(row, &fact.slot)) => Some(Cause::Starting),
+        cause => cause,
     }
+}
+
+/// The row is owed a restart not pinned to the launch a caller saw — a role
+/// change's, a start fresh's — and `slot` does not hold its own.
+fn replaces(row: &StartRow, slot: &Slot) -> bool {
+    matches!(row.debt, Some(Debt::Restart { pinned: false, .. }))
+        && !matches!(&row.stage, Stage::Opening { launch, .. } if Some(launch.open) == slot.open())
 }
 
 /// Nothing asked for the pane, its slot empty, and its workspace not the

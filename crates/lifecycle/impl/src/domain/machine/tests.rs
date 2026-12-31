@@ -9459,7 +9459,7 @@ fn an_assignment_must_stop_only_the_terminal_the_caller_saw_idle() {
 #[test]
 fn an_assignment_waits_for_stop_and_the_saved_seat_before_starting_fresh() {
     for accepted in [false, true] {
-        let (mut sim, _, live) = resumed_and_running(WakeOrigin::Manual);
+        let (mut sim, launch, live) = resumed_and_running(WakeOrigin::Manual);
         sim.facts(|facts| facts.active = Some(elsewhere()));
         let ask = sim.intent(assign(Some(live)));
         assert_eq!(sim.answer(ask), None);
@@ -9468,6 +9468,8 @@ fn an_assignment_waits_for_stop_and_the_saved_seat_before_starting_fresh() {
         assert_eq!(sim.pending_matching(assigning).len(), 1);
         assert_eq!(sim.answer(ask), None);
         assert!(sim.pending_matching(|cmd| is_plan(cmd) && for_pane(cmd, 1)).is_empty());
+        // The page reports the stopped process's end, and nothing later yet.
+        ended(&mut sim, &launch, live);
         if accepted {
             sim.apply(assigning);
             assert_eq!(sim.answer(ask), None);
@@ -9479,6 +9481,7 @@ fn an_assignment_waits_for_stop_and_the_saved_seat_before_starting_fresh() {
             assert_eq!(sim.refusal(ask), Some(Refusal::Rejected { why: why("role") }));
             assert!(matches!(sim.row(1).and_then(|row| row.debt), Some(Debt::Restart { mode: RestartMode::Resume, .. })));
         }
+        assert_eq!(status_of(&sim, 1), Some(AgentLifecycle::Starting), "accepted: {accepted}");
     }
 }
 
