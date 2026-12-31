@@ -6,11 +6,10 @@ import type { ShapeResult } from "./afterShape";
 describe("keyboardAfterMove", () => {
   const moved: Outcome = { kind: "applied", step: { kind: "moved", pane: "pane-3" } };
 
-  it.each<[string, Outcome]>([
+  it.each<[string, Extract<Outcome, { kind: "applied" }>]>([
     ["moved beside another", moved],
     ["swapped with another", { kind: "applied", step: { kind: "swapped", pane: "pane-3" } }],
   ])("asks the keyboard for the tile %s once the view after it is written", (_, outcome) => {
-    if (outcome.kind === "refused") throw new Error("a written outcome");
     expect(keyboardAfterMove({ kind: "done", outcome })).toBe("pane-3");
   });
 

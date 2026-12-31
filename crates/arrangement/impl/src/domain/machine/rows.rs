@@ -46,6 +46,12 @@ pub(super) fn told(state: &mut State, roster: Roster) {
 /// members — and the arrivals of its members taken off: they stand now.
 pub(super) fn reconcile_team(state: &mut State, team: &TeamId) {
     let members = state.panes_of(team);
+    if let Some(command) = state.visibility.get_mut(team) {
+        command.panes.retain(|pane| members.contains(pane));
+        if command.panes.is_empty() {
+            state.visibility.remove(team);
+        }
+    }
     if let Some(row) = state.rows.get(team).cloned() {
         let shape = state.reconciled(team, &row.shape, &members);
         let undo = match row.undo {

@@ -62,7 +62,7 @@
 //!   the members, the even grid if it is one, its step the shape before
 //!   it; a gesture that lays nothing new changes nothing, its step kept. A
 //!   side released past its least size changes no shape: the members of it
-//!   still on the team are the team's step. Each waits for the shapes'
+//!   actually hidden by the page become the team's step. Each waits for the shapes'
 //!   file, as the ⋯'s items do.
 //! - A TILE MOVED BY ITS HEADER RESHAPES ITS TEAM AS IT STANDS. Its
 //!   release is laid again, in the same queue, on the team's shape as it
@@ -89,6 +89,8 @@
 //! [`zones`]: super::zones
 
 mod rows;
+mod visibility;
+pub use visibility::{Visibility, VisibilityCommand};
 pub mod store;
 #[cfg(test)]
 mod tests;
@@ -176,6 +178,8 @@ pub struct State {
     pub rosters: BTreeMap<TeamId, Vec<Member>>,
     /// The rows of the teams not in the even grid, or with a step to undo.
     pub rows: BTreeMap<TeamId, Row>,
+    /// Visibility awaiting a deck write, at most one attempt per team.
+    pub visibility: BTreeMap<TeamId, VisibilityCommand>,
     /// The forks not yet on the deck, by team: newcomer → its source.
     pub arrivals: BTreeMap<TeamId, BTreeMap<PaneId, PaneId>>,
     /// The revision of what goes to disk; 0 before any change.
@@ -203,6 +207,7 @@ impl State {
             deck: None,
             rosters: BTreeMap::new(),
             rows: BTreeMap::new(),
+            visibility: BTreeMap::new(),
             arrivals: BTreeMap::new(),
             rev: 0,
             saved: 0,
@@ -309,6 +314,12 @@ pub enum Intent {
     /// A divider's side — or a corner's sides — released past its least
     /// size: these members minimized.
     GestureMinimized { panes: Vec<PaneId> },
+    /// The matching deck write landed with these members hidden or shown.
+    VisibilityWritten {
+        #[ts(type = "number")]
+        attempt: u64,
+        panes: Vec<PaneId>,
+    },
     /// The tile `zones` names, moved by its header, released on the tile of
     /// `target`: trading places with it, or standing beside it, `how`.
     Move {
@@ -327,6 +338,8 @@ pub enum Intent {
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "arrangement/")]
 pub enum Outcome {
+    /// The page must write visibility before the step changes.
+    Visibility(VisibilityCommand),
     Applied {
         step: UndoKind,
     },
@@ -536,6 +549,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             let mut next = state.clone();
             next.seen = n;
             next.deck = Some(loaded);
+            next.visibility.clear();
             next.rosters = BTreeMap::new();
             for roster in rosters {
                 rows::told(&mut next, roster);
@@ -801,7 +815,10 @@ fn asked(state: &State, ask: AskId, team: &TeamId, intent: Intent) -> Next<State
             })
         }
         Intent::GestureMinimized { panes: minimized } => offers::read_first(read)
-            .map(|()| gesture_minimized(state, ask, team, &minimized, &panes)),
+            .map(|()| visibility::request(state, ask, team, Visibility::Hide, minimized)),
+        Intent::VisibilityWritten { attempt, panes } => {
+            Ok(visibility::written(state, ask, team, attempt, &panes))
+        }
         Intent::Move { zones, target, how } => offers::read_first(read)
             .and_then(|()| move_released(state, ask, team, &zones, target, how, &panes)),
     };
@@ -894,31 +911,6 @@ fn move_released(
     }
 }
 
-/// The members `minimized` a divider's gesture minimised in `team`, whose
-/// members are `panes`: those of them on the team are its step, its shape
-/// as it is; none of them on it changes nothing.
-fn gesture_minimized(
-    state: &State,
-    ask: AskId,
-    team: &TeamId,
-    minimized: &[PaneId],
-    panes: &[PaneId],
-) -> Next<State, Effect> {
-    let kept: Vec<PaneId> = minimized
-        .iter()
-        .copied()
-        .filter(|pane| panes.contains(pane))
-        .collect();
-    if kept.is_empty() {
-        return unchanged(ask, None);
-    }
-    let shape = state
-        .rows
-        .get(team)
-        .map_or(Shape::Even, |row| row.shape.clone());
-    applied(state, ask, team, shape, Step::Minimized(kept))
-}
-
 /// `team`'s shape, `current`, chosen to be `shape` `by` the person: the same
 /// shape changes nothing and keeps the team's step; another is the team's,
 /// its step `current` and what changed it.
@@ -960,6 +952,7 @@ fn applied(
         },
     };
     let mut next = state.clone();
+    next.visibility.remove(team);
     rows::put(
         &mut next,
         team,
@@ -975,26 +968,18 @@ fn applied(
 /// before it, reconciled with the members now, or the members it minimised
 /// shown again.
 fn undo(state: &State, ask: AskId, team: &TeamId, step: Step) -> Next<State, Effect> {
-    let mut next = state.clone();
-    let members = next.panes_of(team);
-    let shape = next
-        .rows
-        .get(team)
-        .map_or(Shape::Even, |row| row.shape.clone());
-    let (shape, unhide) = match step {
-        Step::Shape { before, .. } => (next.reconciled(team, &before, &members), Vec::new()),
-        Step::Minimized(panes) => (
-            shape,
-            panes
-                .into_iter()
-                .filter(|pane| members.contains(pane))
-                .collect(),
-        ),
+    let shape = match step {
+        Step::Shape { before, .. } => state.reconciled(team, &before, &state.panes_of(team)),
+        Step::Minimized(panes) => {
+            return visibility::request(state, ask, team, Visibility::Show, panes)
+        }
     };
+    let mut next = state.clone();
+    next.visibility.remove(team);
     rows::put(&mut next, team, Row { shape, undo: None });
     let answer = Effect::Answer {
         ask,
-        outcome: Outcome::Undone { unhide },
+        outcome: Outcome::Undone { unhide: Vec::new() },
     };
     settle(state, next, &doc_of(state), vec![answer])
 }

@@ -1300,7 +1300,28 @@ fn undo_of_a_gesture_that_minimised_shows_its_members_still_on_the_team() {
         },
     );
     let (state, effects) = stepped(&before, undo(A));
-    assert_eq!(effects, [undone(&[3])], "9 is no member");
+    assert_eq!(
+        state.rows[&team(A)].undo,
+        before.rows[&team(A)].undo,
+        "frame not written yet"
+    );
+    assert_eq!(
+        effects,
+        [visibility(1, Visibility::Show, &[3])],
+        "9 is no member"
+    );
+    // Its frame failed: the next Undo can prepare the same write again.
+    let retry = Event::Asked {
+        ask: AskId(2),
+        team: team(A),
+        intent: Intent::Undo,
+    };
+    let (state, _) = stepped(&state, retry);
+    let stale = update(&state, written(A, 1, &[3]));
+    assert_eq!(stale.state, None);
+    let (state, effects) = stepped(&state, written(A, 2, &[3]));
+    assert_eq!(effects, [undone(&[3])]);
+    assert_eq!(update(&state, written(A, 2, &[3])).state, None);
     assert_eq!(
         state.rows[&team(A)],
         custom(lead_and(1, &[2, 3])),
@@ -1369,6 +1390,24 @@ fn answer(outcome: Outcome) -> Effect {
         ask: AskId(1),
         outcome,
     }
+}
+
+fn visibility(attempt: u64, change: Visibility, ids: &[u64]) -> Effect {
+    answer(Outcome::Visibility(VisibilityCommand {
+        attempt,
+        change,
+        panes: panes(ids),
+    }))
+}
+
+fn written(name: &str, attempt: u64, ids: &[u64]) -> Event {
+    ask(
+        name,
+        Intent::VisibilityWritten {
+            attempt,
+            panes: panes(ids),
+        },
+    )
 }
 
 fn refusal(refusal: Refusal) -> Effect {
@@ -2225,20 +2264,18 @@ fn a_side_minimised_by_a_gesture_is_the_step_of_the_members_on_the_team_the_shap
         panes: panes(&[3, 9, 2]),
     };
     let (state, effects) = stepped(&before, ask(A, minimized));
+    assert_eq!(effects, [visibility(1, Visibility::Hide, &[3, 2])]);
+    assert_eq!(state.rows, before.rows);
+    let (state, effects) = stepped(&state, written(A, 1, &[2, 9]));
     assert_eq!(
         effects,
         [answer(Outcome::Applied {
-            step: UndoKind::Minimized {
-                panes: panes(&[3, 2])
-            }
+            step: UndoKind::Minimized { panes: panes(&[2]) }
         })]
     );
     assert_eq!(
-        state.rows[&team(A)],
-        Row {
-            shape: Shape::Custom(lead_and(1, &[2, 3])),
-            undo: Some(Step::Minimized(panes(&[3, 2]))),
-        }
+        state.rows[&team(A)].undo,
+        Some(Step::Minimized(panes(&[2])))
     );
     assert_eq!(
         doc_of(&state),
@@ -2248,7 +2285,8 @@ fn a_side_minimised_by_a_gesture_is_the_step_of_the_members_on_the_team_the_shap
     assert_eq!(state.rev, before.rev, "nothing to write");
     others_stay(&before, &state, A);
     let (state, effects) = stepped(&state, undo(A));
-    assert_eq!(effects, [undone(&[3, 2])]);
+    assert_eq!(effects, [visibility(1, Visibility::Show, &[2])]);
+    let (state, _) = stepped(&state, written(A, 1, &[2]));
     assert_eq!(state.rows[&team(A)], custom(lead_and(1, &[2, 3])));
 
     // A team in the even grid holds the step with no row on the file.
@@ -2257,6 +2295,7 @@ fn a_side_minimised_by_a_gesture_is_the_step_of_the_members_on_the_team_the_shap
         panes: panes(&[10]),
     };
     let state = after_asked(&before, ask(C, minimized));
+    let state = after_asked(&state, written(C, 1, &[10]));
     assert_eq!(
         state.rows[&team(C)],
         Row {
@@ -2280,6 +2319,32 @@ fn a_gesture_that_minimised_no_member_of_the_team_changes_nothing() {
             "{gone:?}"
         );
     }
+
+    // The target turned out to be the last visible pane when the deck write landed.
+    let resized = after_asked(&chromed(), ask(C, resize(nine_ten(), 98.2)));
+    let gesture = ask(
+        C,
+        Intent::GestureMinimized {
+            panes: panes(&[10]),
+        },
+    );
+    let pending = after_asked(&resized, gesture);
+    let unchanged = after_asked(&pending, written(C, 1, &[]));
+    assert_eq!(unchanged.rows, resized.rows);
+    let undone = after_asked(&unchanged, undo(C));
+    assert!(
+        !undone.rows.contains_key(&team(C)),
+        "the earlier resize still goes back to even"
+    );
+
+    // A newer shape operation can finish even if the visibility reply never came.
+    let newer = after_asked(&pending, undo(C));
+    assert!(!newer.rows.contains_key(&team(C)));
+    assert_eq!(update(&newer, written(C, 1, &[10])).state, None);
+
+    // A reply from the old page after its replacement's deck handshake.
+    let reloaded = after_asked(&pending, deck(20, Load::Loaded, &[roster(C, &[9, 10, 11])]));
+    assert_eq!(update(&reloaded, written(C, 1, &[10])).state, None);
 }
 
 #[test]
@@ -2303,7 +2368,10 @@ fn a_gesture_before_the_shapes_file_is_read_is_refused_and_changes_nothing() {
         eleven_onto_nine(How::Swap),
     ] {
         let (taken, _) = stepped(&read, ask(C, intent.clone()));
-        assert_ne!(taken.rows[&team(C)], uneven, "taken once read: {intent:?}");
+        assert!(
+            taken.rows[&team(C)] != uneven || taken.visibility.contains_key(&team(C)),
+            "taken once read: {intent:?}"
+        );
         for store in [Store::Unread, Store::Quarantining] {
             let unread = State {
                 store,

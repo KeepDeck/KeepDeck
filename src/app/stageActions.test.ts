@@ -49,7 +49,7 @@ const UNANSWERED: AskAnswer = { kind: "fault", fault: { kind: "unreachable", err
  * none, with none set. */
 function askDoor() {
   const asked: [string, Intent][] = [];
-  const answers: AskAnswer[] = [];
+  const answers: (AskAnswer | Promise<AskAnswer>)[] = [];
   return {
     door: {
       ask: (team: string, intent: Intent) => {
@@ -58,6 +58,9 @@ function askDoor() {
       },
     },
     asked,
+    loseAnswer() {
+      answers.push(new Promise<AskAnswer>(() => {}));
+    },
     /** Answer the next ask with `outcome`, given at the machine's state `rev`. */
     answer(rev: number, outcome: Outcome) {
       answers.push({ kind: "answered", answered: { rev, outcome } });
@@ -76,17 +79,20 @@ async function rig(state: DeckState) {
   const ask = askDoor();
   disposals.push(queue.dispose, hints.dispose);
   await flush();
+  const stage = createStageActions(queue.writes, hints, ask.door);
+  disposals.push(stage.dispose);
   return {
     store,
     hints,
     asked: ask.asked,
+    loseAnswer: ask.loseAnswer,
     /** The machine's state moves on to `rev`, and the next ask is answered
      * `outcome` in it: the frame door lays its frames on it from now on. */
     answer(rev: number, outcome: Outcome) {
       queue.door.rev = rev;
       ask.answer(rev, outcome);
     },
-    stage: createStageActions(queue.writes, hints, ask.door),
+    stage,
     ...queue,
   };
 }
@@ -363,6 +369,7 @@ describe("a team's shape, from the stage's writer", () => {
     expect(deck.hints.current()).toBeNull();
 
     expect(await deck.stage.minimize("ws-1", "pane-1")).toEqual(DONE);
+    deck.answer(2, { kind: "visibility", attempt: 9, change: "show", panes: ["pane-1"] });
     deck.answer(2, { kind: "undone", unhide: ["pane-1"] });
     expect(await deck.stage.shape("ws-1", "team-1", { intent: { kind: "undo" }, asker: "crumb" })).toEqual({ kind: "done", outcome: { kind: "undone", unhide: ["pane-1"] } });
     expect(viewOf(deck.store)).toEqual({ teamOpen: "team-1" });
@@ -557,6 +564,7 @@ describe("a divider's release past the minimum, from the stage's writer", () => 
     const deck = await rig(deckWith({ select: "pane-2" }));
     const revision = deck.store.revision();
     const asked = deck.door.calls.length;
+    deck.answer(2, { kind: "visibility", attempt: 11, change: "hide", panes: ["pane-2"] });
     deck.answer(2, { kind: "applied", step: { kind: "minimized", panes: ["pane-2"] } });
 
     expect(await deck.stage.shape("ws-1", "team-1", released)).toEqual({
@@ -564,7 +572,6 @@ describe("a divider's release past the minimum, from the stage's writer", () => 
       outcome: { kind: "applied", step: { kind: "minimized", panes: ["pane-2"] } },
     });
 
-    expect(deck.asked).toEqual([["team-1", { kind: "gestureMinimized", panes: ["pane-2"] }]]);
     expect(viewOf(deck.store)).toEqual({ teamOpen: "team-1", select: "pane-1", minimized: ["pane-2"] });
     expect(deck.store.revision()).toBe(revision + 1);
     expect(deck.unframed).toEqual([]);
@@ -578,18 +585,54 @@ describe("a divider's release past the minimum, from the stage's writer", () => 
       undo: { label: "Undo", plaque },
     });
 
-    deck.answer(3, { kind: "undone", unhide: ["pane-2"] });
-    expect(await deck.stage.undoPlaque(plaque)).toEqual({ kind: "done", outcome: { kind: "undone", unhide: ["pane-2"] } });
+    const undoCommand: Outcome = { kind: "visibility", attempt: 12, change: "show", panes: ["pane-2"] };
+    deck.answer(3, undoCommand);
+    deck.door.fail({ kind: "unreachable" });
+    expect((await deck.stage.undoPlaque(plaque)).kind).toBe("failed");
+    expect(viewOf(deck.store)?.minimized).toEqual(["pane-2"]);
+    expect(deck.hints.current()).toEqual({ kind: "stageFailed", fault: { kind: "unreachable" } });
+
+    deck.answer(4, { ...undoCommand, attempt: 13 });
+    deck.answer(4, { kind: "undone", unhide: ["pane-2"] });
+    expect(await deck.stage.shape("ws-1", "team-1", { intent: { kind: "undo" }, asker: "crumb" })).toEqual({ kind: "done", outcome: { kind: "undone", unhide: ["pane-2"] } });
     expect(deck.asked).toEqual([
       ["team-1", { kind: "gestureMinimized", panes: ["pane-2"] }],
+      ["team-1", { kind: "visibilityWritten", attempt: 11, panes: ["pane-2"] }],
       ["team-1", { kind: "undo" }],
+      ["team-1", { kind: "undo" }],
+      ["team-1", { kind: "visibilityWritten", attempt: 13, panes: ["pane-2"] }],
     ]);
     expect(viewOf(deck.store)).toEqual({ teamOpen: "team-1", select: "pane-1" });
     expect(deck.unframed).toEqual([]);
   });
 
+  it("replays the landed visibility after a lost confirmation without another gesture", async () => {
+    const deck = await rig(deckWith());
+    vi.useFakeTimers();
+    try {
+      deck.answer(2, { kind: "visibility", attempt: 5, change: "hide", panes: ["pane-2"] });
+      deck.loseAnswer();
+      const hidden = deck.stage.shape("ws-1", "team-1", released);
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersToNextTimerAsync();
+      expect(await hidden).toEqual({ kind: "unanswered" });
+      expect(viewOf(deck.store)?.minimized).toEqual(["pane-2"]);
+      const landed = deck.store.revision();
+      deck.answer(3, { kind: "applied", step: { kind: "minimized", panes: ["pane-2"] } });
+      await vi.advanceTimersToNextTimerAsync();
+      expect(deck.asked.slice(1)).toEqual([
+        ["team-1", { kind: "visibilityWritten", attempt: 5, panes: ["pane-2"] }],
+        ["team-1", { kind: "visibilityWritten", attempt: 5, panes: ["pane-2"] }],
+      ]);
+      expect(deck.store.revision()).toBe(landed);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("takes the plaque of its team down once a divider's resize took the team's one Undo — so no Undo is asked under its name — and leaves another team's", async () => {
     const deck = await rig(deckWith({ select: "pane-2" }));
+    deck.answer(2, { kind: "visibility", attempt: 5, change: "hide", panes: ["pane-2"] });
     deck.answer(2, { kind: "applied", step: { kind: "minimized", panes: ["pane-2"] } });
     await deck.stage.shape("ws-1", "team-1", released);
     expect(deck.hints.current()).toEqual({ kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "minimized", panes: ["pane-2"] } });
@@ -619,11 +662,14 @@ describe("a divider's release past the minimum, from the stage's writer", () => 
     // pane-1 minimized since the press: pane-2 is the last on team-1's grid.
     const deck = await rig(deckWith({ select: "pane-2", minimized: ["pane-1"] }));
     const before = deck.store.getSnapshot();
-    deck.answer(2, { kind: "applied", step: { kind: "minimized", panes: ["pane-2"] } });
+    deck.answer(2, { kind: "visibility", attempt: 5, change: "hide", panes: ["pane-2"] });
+    deck.answer(2, { kind: "unchanged" });
 
     expect((await deck.stage.shape("ws-1", "team-1", released)).kind).toBe("done");
 
     expect(deck.store.getSnapshot()).toBe(before);
+    expect(deck.asked[deck.asked.length - 1]).toEqual(["team-1", { kind: "visibilityWritten", attempt: 5, panes: [] }]);
+    expect(deck.hints.current()).toBeNull();
   });
 
   it.each<[string, Outcome | null]>([

@@ -109,7 +109,10 @@ export function hintOfShape(workspaceId: string, team: string, answer: ShapeResu
     case "unanswered":
       return { kind: "show", hint: { kind: "shapeUnanswered" } };
     case "failed":
-      return { kind: "show", hint: answer.outcome.kind === "unchanged" ? { kind: "stageFailed", fault: answer.fault } : { kind: "shapeUnshown" } };
+      if (answer.outcome.kind === "unchanged" || answer.outcome.kind === "visibility") {
+        return { kind: "show", hint: { kind: "stageFailed", fault: answer.fault } };
+      }
+      return { kind: "show", hint: { kind: "shapeUnshown" } };
     case "gone":
       return null;
   }

@@ -2,6 +2,7 @@
 import type { PaneId } from "../lifecycle/PaneId";
 import type { Refusal } from "./Refusal";
 import type { UndoKind } from "./UndoKind";
+import type { VisibilityCommand } from "./VisibilityCommand";
 
 /**
  * How an intent went: the team's shape changed, and what its Undo takes
@@ -10,4 +11,4 @@ import type { UndoKind } from "./UndoKind";
  * the step taken back, the members it minimised to show again (`Undone`);
  * or refused, with why.
  */
-export type Outcome = { "kind": "applied", step: UndoKind, } | { "kind": "unchanged", lead?: PaneId, } | { "kind": "undone", unhide: Array<PaneId>, } | { "kind": "refused", refusal: Refusal, };
+export type Outcome = { "kind": "visibility" } & VisibilityCommand | { "kind": "applied", step: UndoKind, } | { "kind": "unchanged", lead?: PaneId, } | { "kind": "undone", unhide: Array<PaneId>, } | { "kind": "refused", refusal: Refusal, };

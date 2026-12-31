@@ -21,7 +21,7 @@ const nobodyBack: [string, Shaped][] = [
 ];
 
 /** The side of a divider a release took past its minimum: `panes`. */
-const minimized = (...panes: string[]): Shaped => ({ kind: "applied", step: { kind: "minimized", panes } });
+const minimized = (...panes: string[]): Shaped => ({ kind: "visibility", attempt: 1, change: "hide", panes });
 
 /** pane-1 off the grid by each reason alone, and by both at once. */
 const leadHidden: [string, WorkspaceView][] = [
@@ -115,7 +115,7 @@ describe("afterShapeOn", () => {
   it("shows every member Undo unhides, without the keyboard", async () => {
     const deck = stageDeck(deckWith({ select: "pane-1", minimized: ["pane-2"], suspendedTray: ["pane-3"] }));
 
-    await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", { kind: "undone", unhide: ["pane-2", "pane-3"] }, "crumb"));
+    await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", { kind: "visibility", attempt: 1, change: "show", panes: ["pane-2", "pane-3"] }, "crumb"));
 
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1" });
   });
@@ -165,13 +165,12 @@ describe("afterShapeOn after a divider's release past the minimum", () => {
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3", minimized: ["pane-1", "pane-2"] });
   });
 
-  it("minimizes no one off the grid already, and no one the deck does not have", async () => {
+  it("reports only members newly minimized by the write", async () => {
     const deck = stageDeck(deckWith({ select: "pane-1", minimized: ["pane-2"] }));
-    const before = deck.getSnapshot();
-
-    await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", minimized("pane-2", "pane-9"), "divider"));
-
-    expect(deck.getSnapshot()).toBe(before);
+    const command = minimized("pane-2", "pane-9", "pane-3", "pane-1");
+    const hidden = await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", command, "divider"));
+    expect(hidden).toEqual(["pane-3"]);
+    expect(deck.getSnapshot().viewByWs["ws-1"]?.minimized).toEqual(["pane-2", "pane-3"]);
   });
 
   it.each(nobodyBack)("minimizes no one after %s", async (_, outcome) => {
@@ -211,7 +210,7 @@ describe("afterShapeOn beside a member on loan to the maximize, alone on its gri
 
   it.each<[string, Shaped, string]>([
     ["lead + others stands its lead", leadOthers, "pane-2"],
-    ["Undo unhides a member", { kind: "undone", unhide: ["pane-2"] }, "pane-1"],
+    ["Undo unhides a member", { kind: "visibility", attempt: 1, change: "show", panes: ["pane-2"] }, "pane-1"],
   ])("keeps it on the stage when %s beside it — no maximize the person never saw springs up only to send it to the shelf", async (_, outcome, still) => {
     const deck = lone();
 

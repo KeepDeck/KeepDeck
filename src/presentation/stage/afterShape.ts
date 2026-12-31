@@ -8,6 +8,7 @@
  * moved given the keyboard. The machine decides the shape; this decides the
  * view around it, and the stage's writer takes the steps.
  */
+import { findPane, hiddenBy } from "../../domain/deck";
 import type { Intent } from "../../ipc/generated/arrangement/Intent";
 import type { Outcome } from "../../ipc/generated/arrangement/Outcome";
 import type { Refusal } from "../../ipc/generated/arrangement/Refusal";
@@ -31,12 +32,12 @@ export interface ShapeAsk {
 
 /** How an item of a team's shape ended, as the stage's writer answers it
  * (app/stageActions.ts): the machine's outcome, its view written with the
- * frame of the new shape in; refused by the machine, with why, nothing
- * written; no answer to its ask, nothing written; failed — the frames'
+ * frame of the new shape in; refused by the machine, with why; no answer to the intent or its
+ * visibility confirmation; failed — the frames'
  * fault kept the view back, as it keeps any action of the stage's, after
  * the machine's `outcome` stood; or outlived by the runtime. */
 export type ShapeResult =
-  | { kind: "done"; outcome: Exclude<Outcome, { kind: "refused" }> }
+  | { kind: "done"; outcome: Exclude<Outcome, { kind: "refused" | "visibility" }> }
   | { kind: "refused"; refusal: Refusal }
   | { kind: "unanswered" }
   | { kind: "failed"; fault: FrameFaultCode; outcome: Exclude<Outcome, { kind: "refused" }> }
@@ -66,7 +67,9 @@ export function afterShapeOn(
   /** A rename started on the workspace's team cards since the item was
    * asked. */
   renamed = false,
-): void {
+): string[] {
+  const before = steps.getSnapshot();
+  const onTeam = (pane: string) => findPane(before.workspaces, workspaceId, pane)?.team.teamId === team;
   // The team first, as a show opens it: a team keeps its own maximize, and
   // the one it is opened with is ended below; the selection the opening
   // repairs lands on the team then in view. Only from the cards level: a
@@ -77,12 +80,28 @@ export function afterShapeOn(
   // that maximize would spring up, and its end below send the member to
   // the shelf the person never saw it leave.
   settleLoneLoanOn(steps, workspaceId, team);
-  for (const paneId of shownBy(outcome)) unhideOn(steps, workspaceId, paneId, "leave");
-  for (const paneId of minimizedBy(outcome)) minimizeOn(steps, workspaceId, paneId);
+  const panes = outcome.kind === "visibility" ? outcome.panes.filter(onTeam) : [];
+  if (outcome.kind === "visibility") {
+    for (const pane of panes) {
+      if (outcome.change === "hide") minimizeOn(steps, workspaceId, pane);
+      else unhideOn(steps, workspaceId, pane, "leave");
+    }
+  } else {
+    const lead = focusPane(outcome);
+    if (lead !== undefined && onTeam(lead)) unhideOn(steps, workspaceId, lead, "leave");
+  }
   // Every outcome, unchanged too: each item ends the maximize, so what it
   // made — or kept — is seen.
   endMaximizeOn(steps, workspaceId, team);
   afterMoveOn(steps, workspaceId, outcome);
+  if (outcome.kind !== "visibility") return [];
+  const after = steps.getSnapshot().viewByWs[workspaceId];
+  return panes.filter((pane) => {
+    const reasons = hiddenBy(after, pane);
+    if (outcome.change === "show") return reasons.length === 0;
+    // Ending a loan may return a member to the shelf for reasons it already had.
+    return hiddenBy(before.viewByWs[workspaceId], pane).length === 0 && reasons.includes("minimized");
+  });
 }
 
 /** `team` opened as its card asked — by a click, or an item of its shape
@@ -93,21 +112,9 @@ export function openFromCardOn(steps: Pick<ShapeSteps, "open">, workspaceId: str
   if (!renamed) steps.open(workspaceId, team);
 }
 
-/** The members `outcome` brings back onto the grid: the wide tile of
- * Focus and the members Undo unhides. */
-function shownBy(outcome: Exclude<Outcome, { kind: "refused" }>): readonly string[] {
-  switch (outcome.kind) {
-    case "applied":
-      return outcome.step.kind === "leadOthers" ? [outcome.step.lead] : [];
-    case "undone":
-      return outcome.unhide;
-    case "unchanged":
-      return outcome.lead === undefined ? [] : [outcome.lead];
-  }
-}
-
-/** The members `outcome` minimizes: the side a divider's release took past
- * its minimum — no one else. */
-function minimizedBy(outcome: Exclude<Outcome, { kind: "refused" }>): readonly string[] {
-  return outcome.kind === "applied" && outcome.step.kind === "minimized" ? outcome.step.panes : [];
+/** The wide tile to reveal for either outcome of Focus. */
+function focusPane(outcome: Exclude<Outcome, { kind: "refused" | "visibility" }>): string | undefined {
+  if (outcome.kind === "unchanged") return outcome.lead;
+  if (outcome.kind === "applied" && outcome.step.kind === "leadOthers") return outcome.step.lead;
+  return undefined;
 }
