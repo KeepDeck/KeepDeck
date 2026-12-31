@@ -2,6 +2,7 @@
 import { paneTerminals, resetCoreCommandTestState, setup, workspace } from "./testSupport";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { CommandSource } from "../../domain/commands";
+import type { Workspace } from "../../domain/deck";
 import type { ControlRefusal } from "../../ipc/generated/roles/ControlRefusal";
 import { CONTROL_WORDS } from "../../presentation/agentControlWords";
 import { controlRefusalWords } from "../../presentation/rosterWords";
@@ -77,5 +78,21 @@ describe("who may control an agent", () => {
     const moved = await doors.registry.execute("agent.stop", { agent: "p2" }, from("p1"));
     expect(moved).toMatchObject({ ok: false, error: { message: CONTROL_WORDS.moved } });
     untouched(doors);
+  });
+
+  it.each<[string, (ws: Workspace) => void]>([
+    ["lost its role", (ws) => (ws.panes[0].team = { roleId: null, teamId: "team-1", role: "impl-9" })],
+    ["changed teams", (ws) => (ws.panes[0].team = { roleId: null, teamId: "team-2", role: "impl-1" })],
+    ["left the deck", (ws) => ws.panes.splice(0, 1)],
+  ])("refuses a caller that %s while it was judged, or while the machine was asked what a disband deletes", async (_, change) => {
+    for (const wait of ["judgeControl", "previewClose"] as const) {
+      const doors = setup([teamed()]);
+      const meanwhile = () => change(doors.deck.workspaces[0]);
+      if (wait === "judgeControl") doors.judgeControl.mockImplementationOnce(async () => (meanwhile(), null));
+      else doors.previewClose.mockImplementationOnce(async () => (meanwhile(), { refusal: null, stops: [], folders: [], creations: [], lastOf: null }));
+      const result = await doors.registry.execute("team.disband", { team: "docs" }, from("p1"));
+      expect(result, wait).toMatchObject({ ok: false, error: { message: CONTROL_WORDS.moved } });
+      expect(doors.close, wait).not.toHaveBeenCalled();
+    }
   });
 });

@@ -154,13 +154,14 @@ export function registerTeamLifecycleCommands(
       title: `Disband a team: end every agent on it and remove the team. The answer names its folder and says whether it is kept. ${CONTROL_WORDS.needs}`,
       args: [TEAM, WORKSPACE, { name: "deleteWorktree", type: "boolean", description: CONTROL_WORDS.deleteWorktree }],
       run: async (args, source) => {
-        const { ws, team, asker } = await controlledTeam(args, source);
+        const { ws, team, asker, still } = await controlledTeam(args, source);
         const named = { workspaceId: ws.id, teamId: team.id, name: team.name };
         if (asker.kind === "user") {
           deps.requestDisbandTeam(ws.id, team.id);
           return { ...named, confirm: "dialog" };
         }
         const offer = await deps.previewClose({ kind: "disband", workspace: ws.id, team: team.id, consent: NOTHING });
+        still();
         if (offer.refusal !== null) throw new CommandRefusal(refusalText(offer.refusal));
         const consent = consentTo(offerOf(offer), args.deleteWorktree === true);
         const outcome = await deps.close({ kind: "team", workspace: { id: ws.id, instance: ws.instance }, teamId: team.id, consent });
