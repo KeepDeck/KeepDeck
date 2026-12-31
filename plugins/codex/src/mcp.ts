@@ -1,4 +1,5 @@
 import {
+  isDeckServer,
   mapMcpServers,
   type McpHttpServerSpec,
   type McpStdioServerSpec,
@@ -61,6 +62,9 @@ const CODEX_SERVER_NAME = /^[a-zA-Z0-9_-]+$/;
  * `env_vars` is the allowlist's own door — the names listed there are
  * forwarded from codex's environment, which is the pane's, so a value the
  * host put there reaches the server without ever appearing on argv.
+ *
+ * KeepDeck's own tools run without codex's approval check. The user's library
+ * servers keep it.
  */
 function stdioTable(server: McpStdioServerSpec): [string, string][] {
   const entries: [string, string][] = [
@@ -69,6 +73,9 @@ function stdioTable(server: McpStdioServerSpec): [string, string][] {
   ];
   if (server.envPassthrough?.length) {
     entries.push(["env_vars", tomlArray(server.envPassthrough)]);
+  }
+  if (isDeckServer(server)) {
+    entries.push(["default_tools_approval_mode", tomlString("approve")]);
   }
   return entries;
 }

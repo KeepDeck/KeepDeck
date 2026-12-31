@@ -1014,7 +1014,7 @@ mod tests {
         spec.secret = Some("made-up".into());
         let bridge = json!({"pane":pane.to_string(), "token":"made-up"}).to_string();
         spec.env = vec![("KEEPDECK_BRIDGE".into(), bridge)];
-        let config = json!({"socket":"/nowhere", "library":[], "auto":true,
+        let config = json!({"socket":"/nowhere", "library":["notes"], "auto":true,
             "operation":operation, "role":null});
         let connected = connect(Request {
             spec: &mut spec,
@@ -1097,6 +1097,10 @@ mod tests {
             assert_eq!(methods, expected, "{choice:?} {opened}");
             let start = &asked[2].1;
             assert_eq!(start["config"][config::LIST_CHANGED], true);
+            // Only the deck's own server skips Codex's approval check.
+            let approval = |name| start["config"][name].get("default_tools_approval_mode");
+            assert_eq!(approval("mcp_servers.keepdeck"), Some(&json!("approve")));
+            assert_eq!(approval("mcp_servers.notes"), None);
             assert_eq!(start.get("model"), choice.map(|choice| json!(choice.id)).as_ref());
             let effort = choice.and_then(|choice| choice.effort.as_ref());
             assert_eq!(start["config"].get("model_reasoning_effort"), effort.map(|effort| json!(effort)).as_ref());
