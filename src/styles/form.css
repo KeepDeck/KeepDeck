@@ -602,7 +602,8 @@
   outline-offset: 1px;
 }
 
-.dropdown__option:focus-visible {
+.dropdown__option:focus-visible,
+.dropdown__option--standing {
   outline: 1px solid var(--kd-focus);
   outline-offset: -1px;
 }
@@ -729,6 +730,27 @@
   .dropdown__menu--floating[data-placed] {
     animation: none;
   }
+}
+
+/* A menu's search field, held at the top while the options scroll under it:
+   the menu's own top inset is the field's, so no row shows above it. */
+.dropdown__menu--search {
+  padding-top: 0;
+  /* An option scrolled to stops under the field, not behind it. */
+  scroll-padding-top: 44px;
+}
+
+.dropdown__search {
+  position: sticky;
+  top: 0;
+  padding: 4px 0;
+  background-color: var(--kd-float);
+}
+
+.dropdown__search-input {
+  box-sizing: border-box;
+  width: 100%;
+  margin-bottom: 0;
 }
 
 .dropdown__option {
