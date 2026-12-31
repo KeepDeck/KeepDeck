@@ -8,6 +8,8 @@
 
 Reading local history and committing stay local. **Push** sends commits to a Git server. **Publish selected** shares review comments inside KeepDeck.
 
+If the repository changes during a read, KeepDeck retries automatically. The last graph can stay visible with its controls paused. If updates continue, choose **Retry now** to check immediately or **Stop waiting** to choose another working directory.
+
 [Find a commit](#find-and-compare-commits) · [Branch history](#read-branch-history) · [Compare tags](#compare-tags) · [Stage and commit](#stage-and-commit) · [Restore discarded changes](#discard-and-restore-files) · [Fetch, pull and push](#fetch-pull-and-push) · [Keyboard shortcuts](#keyboard-reference-for-macos)
 
 ## Choose a directory or change branches
@@ -43,7 +45,7 @@ Hover over the label or focus the commit with the keyboard to see the full list 
 
 In **Git navigation**, use the menu beside **Tags** to choose **Newest first** (the default), **Oldest first**, **Name A–Z** or **Name Z–A**. Date sorting uses the tagger date for annotated tags and the commit date for lightweight tags on commits. Tags without a known date come last in either date order. KeepDeck remembers the order per workspace.
 
-Drag dividers to resize columns or navigation groups. Double-click to reset sizes. **Message** fills the remaining width. Each open group scrolls separately. KeepDeck remembers sizes, collapsed groups, navigation visibility, diff mode and **Wrap** per workspace. Search text stays out of saved settings.
+The date appears at the far right of the graph when there is room. Drag dividers to resize columns or navigation groups. Double-click to reset sizes. **Message** fills the remaining width. Each open group scrolls separately. KeepDeck remembers sizes, collapsed groups, navigation visibility, diff mode and **Wrap** per workspace. Search text stays out of saved settings.
 
 ### Read branch history
 
@@ -97,6 +99,12 @@ Git records ordered parent SHAs. Branch names can move or disappear. Match the S
 
 Viewing a parent changes only the diff. **Cherry-pick into current branch…** and **Revert on current branch…** ask for **Mainline parent** separately. Verify **Selected base** before confirming. Cherry-pick applies that parent-to-merge change to your current branch. Revert applies its inverse.
 
+## Preview a Markdown change
+
+Open a changed `.md` or `.markdown` file, select **File**, then click **Preview** beside **Wrap**. Click **Preview** again to return to the source with your previous wrapping preference.
+
+The preview uses the revision shown in **File**. For example, click a removed line in **Split** before choosing **File** to read the earlier document. Links appear as text and images show their descriptions. Large documents keep the source view when **Preview** is unavailable.
+
 ## Stage and commit
 
 For a whole file, use **+** beside the filename. For part of a modified text file, open **Hunks**, **Inline** or **Split**. Select added and removed lines in the margin, or use **≡** for a hunk. Choose **Stage selected**. In **Staged**, use **Unstage selected** to leave those edits in the working file. Partial staging needs a tracked regular file with unchanged path and mode.
@@ -148,6 +156,8 @@ Open **Connection…** to see addresses and access methods. HTTPS starts with **
 **Remember access** leaves the Push destination unchanged. For example, if the button targets `origin/topic`, remembering credentials for `fork` still leaves the button pointing to `origin/topic`. To send to `fork`, click the action in the `fork` row. Hover over the main **Push** button to verify its destination before using it.
 
 Use **Remember source and access** under **Fetch** to choose a default remote. **Pull** still follows the current branch’s upstream. With multiple configured sources, **Fetch all remotes** runs through the listed servers in order. If one fails, earlier updates stay applied.
+
+After an interruption, **Activity** can confirm a download even when the remaining steps are uncertain. Check the branch and tracking refs before retrying. Reopening Git never repeats a fetch or pull.
 
 ### Review before applying
 
