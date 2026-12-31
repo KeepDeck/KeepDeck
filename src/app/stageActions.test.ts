@@ -5,6 +5,7 @@ import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { log } from "../ipc/log";
 import type { AskAnswer } from "../ipc/arrangement";
 import type { Intent } from "../ipc/generated/arrangement/Intent";
+import type { UndoKind } from "../ipc/generated/arrangement/UndoKind";
 import type { Outcome } from "../ipc/generated/arrangement/Outcome";
 import { hintView, type Plaque } from "../presentation/hints";
 import type { ShapeAsk } from "../presentation/stage/afterShape";
@@ -59,8 +60,12 @@ function askDoor() {
       },
     },
     asked,
-    loseAnswer() {
-      answers.push(new Promise<AskAnswer>(() => {}));
+    holdAnswer() {
+      let release!: (rev: number, outcome: Outcome) => void;
+      answers.push(new Promise((resolve) => {
+        release = (rev, outcome) => resolve({ kind: "answered", answered: { rev, outcome } });
+      }));
+      return release;
     },
     /** Answer the next ask with `outcome`, given at the machine's state `rev`. */
     answer(rev: number, outcome: Outcome) {
@@ -86,7 +91,7 @@ async function rig(state: DeckState) {
     store,
     hints,
     asked: ask.asked,
-    loseAnswer: ask.loseAnswer,
+    holdAnswer: ask.holdAnswer,
     /** The machine's state moves on to `rev`, and the next ask is answered
      * `outcome` in it: the frame door lays its frames on it from now on. */
     answer(rev: number, outcome: Outcome) {
@@ -489,6 +494,33 @@ describe("a team's shape, from the stage's writer", () => {
     expect(deck.hints.current()).toEqual({ kind: "shapeRefused", refusal: { kind: "nothingToUndo" } });
   });
 
+  it("reveals the lead and ends spotlight when Focus answers late", async () => {
+    const deck = await rig(deckWith({ minimized: ["pane-1"], focus: ["pane-2"] }));
+    vi.useFakeTimers();
+    const release = deck.holdAnswer();
+    const focus = deck.stage.shape("ws-1", "team-1", { intent: { kind: "leadOthers" }, asker: "crumb" });
+    await vi.advanceTimersByTimeAsync(5_100);
+    release(1, { kind: "applied", step: { kind: "leadOthers", lead: "pane-1" } });
+    expect((await focus).kind).toBe("done");
+    expect(viewOf(deck.store)).toEqual({ teamOpen: "team-1" });
+  });
+
+  it("lets a successor use the team when an earlier shape never answers", async () => {
+    const deck = await rig(deckWith({ minimized: ["pane-1"] }));
+    vi.useFakeTimers();
+    const release = deck.holdAnswer();
+    const focus = deck.stage.shape("ws-1", "team-1", { intent: { kind: "leadOthers" }, asker: "crumb" });
+    deck.answer(2, { kind: "applied", step: { kind: "evenGrid" } });
+    const grid = deck.stage.shape("ws-1", "team-1", { intent: { kind: "evenGrid" }, asker: "crumb" });
+    await vi.advanceTimersToNextTimerAsync();
+    expect((await grid).kind).toBe("done");
+    expect((await focus).kind).toBe("unanswered");
+    release(1, { kind: "applied", step: { kind: "leadOthers", lead: "pane-1" } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(viewOf(deck.store)?.minimized).toEqual(["pane-1"]);
+    expect(deck.hints.current()).toMatchObject({ kind: "shaped", step: { kind: "evenGrid" } });
+  });
+
   it("writes nothing when its ask got no answer: the action failed, logged, and no answer said in the hint channel", async () => {
     const warn = vi.spyOn(log, "warn");
     const deck = await rig(deckWith({ focus: ["pane-1"] }));
@@ -607,28 +639,43 @@ describe("a divider's release past the minimum, from the stage's writer", () => 
     expect(deck.unframed).toEqual([]);
   });
 
-  it("replays the landed visibility after a lost confirmation without another gesture", async () => {
+  it.each([false, true])("recovers a lost confirmation, preserving a newer hint if present (%s)", async (newer) => {
     const deck = await rig(deckWith());
     vi.useFakeTimers();
-    try {
-      deck.answer(2, { kind: "visibility", attempt: 5, change: "hide", panes: ["pane-2"] });
-      deck.loseAnswer();
-      const hidden = deck.stage.shape("ws-1", "team-1", released);
-      await vi.advanceTimersByTimeAsync(0);
-      await vi.advanceTimersToNextTimerAsync();
-      expect(await hidden).toEqual({ kind: "unanswered" });
-      expect(viewOf(deck.store)?.minimized).toEqual(["pane-2"]);
-      const landed = deck.store.revision();
-      deck.answer(3, { kind: "applied", step: { kind: "minimized", panes: ["pane-2"] } });
-      await vi.advanceTimersToNextTimerAsync();
-      expect(deck.asked.slice(1)).toEqual([
-        ["team-1", { kind: "visibilityWritten", attempt: 5, panes: ["pane-2"] }],
-        ["team-1", { kind: "visibilityWritten", attempt: 5, panes: ["pane-2"] }],
-      ]);
-      expect(deck.store.revision()).toBe(landed);
-    } finally {
-      vi.useRealTimers();
-    }
+    deck.answer(2, { kind: "visibility", attempt: 5, change: "hide", panes: ["pane-2"] });
+    deck.holdAnswer();
+    const hidden = deck.stage.shape("ws-1", "team-1", released);
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersToNextTimerAsync();
+    expect((await hidden).kind).toBe("confirming");
+    expect(viewOf(deck.store)?.minimized).toEqual(["pane-2"]);
+    const landed = deck.store.revision();
+    const other: Plaque = { kind: "shaped", workspaceId: "ws-1", team: "team-2", step: { kind: "evenGrid" } };
+    if (newer) deck.hints.show(other);
+    const step: UndoKind = { kind: "minimized", panes: ["pane-2"] };
+    deck.answer(3, { kind: "applied", step });
+    await vi.advanceTimersToNextTimerAsync();
+    expect(deck.asked.slice(1)).toEqual([
+      ["team-1", { kind: "visibilityWritten", attempt: 5, panes: ["pane-2"] }],
+      ["team-1", { kind: "visibilityWritten", attempt: 5, panes: ["pane-2"] }],
+    ]);
+    expect(deck.hints.current()).toEqual(newer ? other : { kind: "shaped", workspaceId: "ws-1", team: "team-1", step });
+    expect(deck.store.revision()).toBe(landed);
+  });
+
+  it("keeps Undo from consuming an older step while the gesture is unconfirmed", async () => {
+    const deck = await rig(deckWith());
+    vi.useFakeTimers();
+    deck.answer(2, { kind: "visibility", attempt: 7, change: "hide", panes: ["pane-2"] });
+    await deck.stage.shape("ws-1", "team-1", released);
+    const undo: ShapeAsk = { intent: { kind: "undo" }, asker: "crumb" };
+    await deck.stage.shape("ws-1", "team-1", undo);
+    expect(deck.asked.map(([, intent]) => intent.kind)).toEqual(["gestureMinimized", "visibilityWritten", "visibilityWritten"]);
+    deck.answer(3, { kind: "applied", step: { kind: "minimized", panes: ["pane-2"] } });
+    deck.answer(4, { kind: "visibility", attempt: 8, change: "show", panes: ["pane-2"] });
+    deck.answer(4, { kind: "undone", unhide: ["pane-2"] });
+    expect((await deck.stage.shape("ws-1", "team-1", undo)).kind).toBe("done");
+    expect(viewOf(deck.store)?.minimized).toBeUndefined();
   });
 
   it("releases a lost frame and ignores its late answer after another shape", async () => {
@@ -646,6 +693,17 @@ describe("a divider's release past the minimum, from the stage's writer", () => 
     expect((await hidden).kind).toBe("failed");
     expect((await grid).kind).toBe("done");
     expect(viewOf(deck.store)?.minimized).toBeUndefined();
+  });
+
+  it("applies visibility from a host that answers the gesture and Undo directly", async () => {
+    const deck = await rig(deckWith());
+    deck.answer(2, { kind: "applied", step: { kind: "minimized", panes: ["pane-2"] } });
+    await deck.stage.shape("ws-1", "team-1", released);
+    expect(viewOf(deck.store)?.minimized).toEqual(["pane-2"]);
+    deck.answer(3, { kind: "undone", unhide: ["pane-2"] });
+    await deck.stage.shape("ws-1", "team-1", { intent: { kind: "undo" }, asker: "crumb" });
+    expect(viewOf(deck.store)?.minimized).toBeUndefined();
+    expect(deck.asked).toHaveLength(2);
   });
 
   it("takes the plaque of its team down once a divider's resize took the team's one Undo — so no Undo is asked under its name — and leaves another team's", async () => {

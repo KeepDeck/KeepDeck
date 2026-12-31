@@ -24,6 +24,7 @@ export type Hint =
   | { kind: "shapeRefused"; refusal: Refusal }
   | { kind: "shapeUnanswered" }
   | { kind: "shapeUnshown" }
+  | { kind: "visibilityPending" }
   | { kind: "minimizeRefused"; refusal: MinimizeRefusal };
 
 /** The plaque: a team's shape changed, with what its Undo takes back. */
@@ -58,6 +59,8 @@ export function hintView(hint: Hint): HintView {
       return { text: shapeRefusalText(hint.refusal), undo: null };
     case "shapeUnanswered":
       return { text: NO_ANSWER, undo: null };
+    case "visibilityPending":
+      return { text: "Waiting for layout confirmation.", undo: null };
     case "shapeUnshown":
       return { text: SHAPE_WORDS.unshown, undo: null };
     case "minimizeRefused":
@@ -106,6 +109,8 @@ export function hintOfShape(workspaceId: string, team: string, answer: ShapeResu
       }
     case "refused":
       return { kind: "show", hint: { kind: "shapeRefused", refusal: answer.refusal } };
+    case "confirming":
+      return { kind: "show", hint: { kind: "visibilityPending" } };
     case "unanswered":
       return { kind: "show", hint: { kind: "shapeUnanswered" } };
     case "failed":
@@ -139,6 +144,7 @@ export function takenDownBy(hint: Hint, input: PersonInput): boolean {
     case "stageFailed":
     case "shapeRefused":
     case "shapeUnanswered":
+    case "visibilityPending":
     case "shapeUnshown":
     case "minimizeRefused":
       return false;

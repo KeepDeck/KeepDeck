@@ -30,16 +30,13 @@ export interface ShapeAsk {
   asker: ShapeAsker;
 }
 
-/** How an item of a team's shape ended, as the stage's writer answers it
- * (app/stageActions.ts): the machine's outcome, its view written with the
- * frame of the new shape in; refused by the machine, with why; no answer to the intent or its
- * visibility confirmation; failed — the frames'
- * fault kept the view back, as it keeps any action of the stage's, after
- * the machine's `outcome` stood; or outlived by the runtime. */
+/** The outcome and its written view, or what kept the action from finishing.
+ * A confirming action has already written its view and can retry the fact. */
 export type ShapeResult =
   | { kind: "done"; outcome: Exclude<Outcome, { kind: "refused" | "visibility" }> }
   | { kind: "refused"; refusal: Refusal }
   | { kind: "unanswered" }
+  | { kind: "confirming" }
   | { kind: "failed"; fault: FrameFaultCode; outcome: Exclude<Outcome, { kind: "refused" }> }
   | { kind: "gone" };
 
@@ -80,15 +77,11 @@ export function afterShapeOn(
   // that maximize would spring up, and its end below send the member to
   // the shelf the person never saw it leave.
   settleLoneLoanOn(steps, workspaceId, team);
-  const panes = outcome.kind === "visibility" ? outcome.panes.filter(onTeam) : [];
-  if (outcome.kind === "visibility") {
-    for (const pane of panes) {
-      if (outcome.change === "hide") minimizeOn(steps, workspaceId, pane);
-      else unhideOn(steps, workspaceId, pane, "leave");
-    }
-  } else {
-    const lead = focusPane(outcome);
-    if (lead !== undefined && onTeam(lead)) unhideOn(steps, workspaceId, lead, "leave");
+  const visibility = visibilityOf(outcome);
+  const panes = visibility?.panes.filter(onTeam) ?? [];
+  for (const pane of panes) {
+    if (visibility?.change === "hide") minimizeOn(steps, workspaceId, pane);
+    else unhideOn(steps, workspaceId, pane, "leave");
   }
   // Every outcome, unchanged too: each item ends the maximize, so what it
   // made — or kept — is seen.
@@ -112,9 +105,19 @@ export function openFromCardOn(steps: Pick<ShapeSteps, "open">, workspaceId: str
   if (!renamed) steps.open(workspaceId, team);
 }
 
-/** The wide tile to reveal for either outcome of Focus. */
-function focusPane(outcome: Exclude<Outcome, { kind: "refused" | "visibility" }>): string | undefined {
-  if (outcome.kind === "unchanged") return outcome.lead;
-  if (outcome.kind === "applied" && outcome.step.kind === "leadOthers") return outcome.step.lead;
-  return undefined;
+/** Visibility requested by the initial answer, including hosts that report
+ * minimized/undone directly. Confirmation replies never plan another write. */
+function visibilityOf(outcome: Exclude<Outcome, { kind: "refused" }>): { change: "hide" | "show"; panes: string[] } | null {
+  switch (outcome.kind) {
+    case "visibility":
+      return outcome;
+    case "undone":
+      return { change: "show", panes: outcome.unhide };
+    case "unchanged":
+      return outcome.lead === undefined ? null : { change: "show", panes: [outcome.lead] };
+    case "applied":
+      if (outcome.step.kind === "minimized") return { change: "hide", panes: outcome.step.panes };
+      if (outcome.step.kind === "leadOthers") return { change: "show", panes: [outcome.step.lead] };
+      return null;
+  }
 }

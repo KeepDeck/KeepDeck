@@ -35,13 +35,14 @@
 import type { arrangementAsk, AskAnswer, FrameFault } from "../ipc/arrangement";
 import type { Intent } from "../ipc/generated/arrangement/Intent";
 import { log } from "../ipc/log";
-import { hintOfShape, PLAQUE_UNDO, type Plaque } from "../presentation/hints";
+import { hintOfShape, PLAQUE_UNDO, type Hint, type Plaque } from "../presentation/hints";
 import { inFrontOn, revealOn, showOn, type PaneSelectionPort, type RevealSteps } from "../presentation/paneViewActions";
 import { afterShapeOn, openFromCardOn, type ShapeAsk, type ShapeResult } from "../presentation/stage/afterShape";
 import { minimizeOn, type MinimizeRefusal, type MinimizeSteps } from "../presentation/stage/minimize";
 import { flipSpotlightOn, keepOn } from "../presentation/stage/unhide";
 import type { DeckDraft, DeckWrites } from "./deckWrites";
 import type { HintChannel } from "./hintChannel";
+import { stageReply } from "./stageReply";
 import { logFrameFault, type Renew } from "./stageFrames";
 
 /** How an action of the stage ended: written, or kept back by the frames'
@@ -111,8 +112,13 @@ export function stageSteps(draft: DeckDraft): RevealSteps & PaneSelectionPort & 
   };
 }
 
-type VisibilityFact = Extract<Intent, { kind: "visibilityWritten" }>;
-const ASK_WAIT_MS = 5_000;
+interface PendingVisibility {
+  workspaceId: string;
+  fact: Extract<Intent, { kind: "visibilityWritten" }>;
+  hint?: Hint;
+  sending?: Promise<ShapeResult>;
+}
+
 const CONFIRM_RETRY_MS = 1_000;
 
 const DONE: StageOutcome = { kind: "done" };
@@ -123,15 +129,15 @@ type Wrote<T> = { kind: "done"; value: T } | Exclude<StageOutcome, { kind: "done
 
 export function createStageActions(
   writes: DeckWrites,
-  hints: Pick<HintChannel, "show" | "dismiss" | "shaped">,
+  hints: Pick<HintChannel, "show" | "dismiss" | "shaped" | "current">,
   /** The arrangement's door a team's shape is asked through. */
   arrangement: { ask: typeof arrangementAsk },
 ): StageActions & { dispose(): void } {
   let disposed = false;
   // A second shape ask must see the first one's committed step on this team.
-  const shaping = new Map<string, Promise<ShapeResult>>();
+  const shaping = new Map<string, { result: Promise<ShapeResult>; successor: AbortController }>();
   // If the IPC answer is lost after the write, replay its fact before the next ask.
-  const unconfirmed = new Map<string, VisibilityFact>();
+  const unconfirmed = new Map<string, PendingVisibility>();
   /** The renames started on each workspace's team cards, counted. */
   const renames = new Map<string, number>();
   const renamesOn = (workspaceId: string) => renames.get(workspaceId) ?? 0;
@@ -181,55 +187,61 @@ export function createStageActions(
     return { kind: "refused", refusal };
   }
 
-  // Every shape ask is an immediate machine decision. A lost IPC reply must
-  // release its team's queue, even when the transport never rejects the call.
-  async function ask(team: string, intent: Intent): Promise<Extract<AskAnswer, { kind: "answered" }> | { kind: "gone" } | { kind: "unanswered" }> {
+  async function ask(team: string, intent: Intent, successor?: AbortSignal): Promise<Extract<AskAnswer, { kind: "answered" }> | { kind: "gone" } | { kind: "unanswered" }> {
     if (disposed) return { kind: "gone" };
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<null>((resolve) => {
-      timer = setTimeout(() => resolve(null), ASK_WAIT_MS);
-    });
-    try {
-      const answer = await Promise.race([arrangement.ask(team, intent), late]);
-      if (disposed) return { kind: "gone" };
-      if (answer === null) return { kind: "unanswered" };
-      if (answer.kind === "answered") return answer;
-      log.warn("web:stage", `the layout's ask got no answer: ${intent.kind} of ${team}: ${answer.fault.error}`);
-      return { kind: "unanswered" };
-    } finally {
-      clearTimeout(timer);
-    }
+    const answer = await stageReply(arrangement.ask(team, intent), successor);
+    if (disposed) return { kind: "gone" };
+    if (answer === null) return { kind: "unanswered" };
+    if (answer.kind === "answered") return answer;
+    log.warn("web:stage", `the layout's ask got no answer: ${intent.kind} of ${team}: ${answer.fault.error}`);
+    return { kind: "unanswered" };
   }
 
-  async function confirm(team: string, fact: VisibilityFact): Promise<ShapeResult> {
-    const reply = await ask(team, fact);
-    if (reply.kind !== "answered") return reply;
-    if (unconfirmed.get(team) === fact) unconfirmed.delete(team);
+  async function sendFact(team: string, pending: PendingVisibility): Promise<ShapeResult> {
+    const reply = await ask(team, pending.fact);
+    if (reply.kind === "gone") return reply;
+    if (reply.kind === "unanswered" || reply.answered.outcome.kind === "visibility") return { kind: "confirming" };
     const { outcome } = reply.answered;
-    if (outcome.kind === "visibility") return { kind: "unanswered" };
-    if (outcome.kind === "refused") return { kind: "refused", refusal: outcome.refusal };
-    return { kind: "done", outcome };
+    const result: ShapeResult = outcome.kind === "refused" ? { kind: "refused", refusal: outcome.refusal } : { kind: "done", outcome };
+    unconfirmed.delete(team);
+    if (pending.hint && hints.current() === pending.hint) {
+      hints.dismiss(pending.hint);
+      const end = hintOfShape(pending.workspaceId, team, result);
+      if (end) hints.shaped(end);
+    }
+    return result;
   }
 
-  // The write already landed. Recover its Undo even when there is no previous
-  // step in the menu and the person makes no further request.
-  function retryConfirmation(team: string, fact: VisibilityFact): void {
+  // A retry and an Undo arriving together must see the same acknowledgement.
+  function confirm(team: string, pending: PendingVisibility): Promise<ShapeResult> {
+    pending.sending ??= sendFact(team, pending).finally(() => {
+      delete pending.sending;
+    });
+    return pending.sending;
+  }
+
+  function retryConfirmation(team: string, pending: PendingVisibility): void {
     setTimeout(async () => {
-      if (unconfirmed.get(team) !== fact) return;
-      if ((await confirm(team, fact)).kind === "unanswered") retryConfirmation(team, fact);
+      if (unconfirmed.get(team) !== pending) return;
+      if ((await confirm(team, pending)).kind === "confirming") retryConfirmation(team, pending);
     }, CONFIRM_RETRY_MS);
   }
 
   /** `team`'s arrangement asked `intent`, and the view after its outcome
    * written as one write — with the team renewed at the state the outcome
    * was answered in. */
-  async function shaped(workspaceId: string, team: string, { intent, asker }: ShapeAsk, renamed?: () => boolean): Promise<ShapeResult> {
+  async function shaped(workspaceId: string, team: string, { intent, asker }: ShapeAsk, successor: AbortSignal, renamed?: () => boolean): Promise<ShapeResult> {
     if (disposed) return { kind: "gone" };
     const previous = unconfirmed.get(team);
-    // Give the preceding write a chance to land first. Its attempt on the
-    // machine fences a late retry if this intent replaces the step.
-    if (previous) await confirm(team, previous);
-    const answer = await ask(team, intent);
+    if (previous) {
+      const confirmed = await confirm(team, previous);
+      // Undo consumes the current step, and a new gesture replaces the
+      // attempt. Neither can proceed safely until the host took this fact.
+      if (confirmed.kind === "confirming" && (intent.kind === "undo" || intent.kind === "gestureMinimized")) return confirmed;
+    }
+    // A gesture request only proposes visibility. Dropping its reply leaves
+    // both deck and Undo intact and releases the divider's pinned frame.
+    const answer = await ask(team, intent, intent.kind === "gestureMinimized" ? undefined : successor);
     if (answer.kind !== "answered") return answer;
     const { rev, outcome } = answer.answered;
     if (outcome.kind === "refused") return { kind: "refused", refusal: outcome.refusal };
@@ -243,9 +255,10 @@ export function createStageActions(
         if (outcome.kind !== "visibility") return { kind: "done", outcome };
         if (disposed) return { kind: "gone" };
         const fact = { kind: "visibilityWritten", attempt: outcome.attempt, panes: view.value } as const;
-        unconfirmed.set(team, fact);
-        const result = await confirm(team, fact);
-        if (result.kind === "unanswered") retryConfirmation(team, fact);
+        const pending = { workspaceId, fact };
+        unconfirmed.set(team, pending);
+        const result = await confirm(team, pending);
+        if (result.kind === "confirming") retryConfirmation(team, pending);
         return result;
       }
       case "failed":
@@ -259,25 +272,32 @@ export function createStageActions(
    * its end shows shown — or the plaque it takes down taken down. */
   async function shape(workspaceId: string, team: string, ask: ShapeAsk): Promise<ShapeResult> {
     const renamed = ask.asker === "card" ? renamedSince(workspaceId) : undefined;
-    const run = () => shaped(workspaceId, team, ask, renamed);
+    const successor = new AbortController();
+    const run = () => shaped(workspaceId, team, ask, successor.signal, renamed);
     const previous = shaping.get(team);
-    const current = previous ? previous.then(run, run) : run();
-    shaping.set(team, current);
+    previous?.successor.abort();
+    const current = previous ? previous.result.then(run, run) : run();
+    shaping.set(team, { result: current, successor });
     let result: ShapeResult;
     try {
       result = await current;
     } finally {
-      if (shaping.get(team) === current) shaping.delete(team);
+      if (shaping.get(team)?.result === current) shaping.delete(team);
     }
     if (disposed) return { kind: "gone" };
     const end = hintOfShape(workspaceId, team, result);
-    if (end !== null) hints.shaped(end);
+    if (end !== null) {
+      const pending = unconfirmed.get(team);
+      if (result.kind === "confirming" && pending && end.kind === "show") pending.hint = end.hint;
+      hints.shaped(end);
+    }
     return result;
   }
 
   return {
     dispose() {
       disposed = true;
+      for (const { successor } of shaping.values()) successor.abort();
       unconfirmed.clear();
     },
     enterTeam: (workspaceId, team) => act((draft) => draft.openTeam(workspaceId, team)),
