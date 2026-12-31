@@ -202,6 +202,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
     <div className="deck">
       <WorkspaceStrip
         view={strip}
+        workspacesOpen={workspacesWindow.open}
         onSelect={handleSelectWorkspace}
         onEnterTeam={handleEnterTeam}
         onAdd={newWorkspace}

@@ -77,14 +77,17 @@ export interface StripView {
   marks: readonly WorkspaceMark[];
   /** Null while no workspace is archived: then there is no door. */
   archivedDoor: ArchivedDoor | null;
-  /** Null only for a deck with no workspace at all. */
-  active: ActiveWorkspace | null;
+  /** The page to return to from settings. Null when no project is on screen. */
+  active: (ActiveWorkspace & { teamOpen?: string }) | null;
 }
 
 export const STRIP_WORDS = {
   /** The strip as a screen reader names it. */
   nav: "Workspaces",
   addWorkspace: "New workspace",
+  projectSettings: "Project settings",
+  projectSettingsLabel: (name: string) => `Project settings for ${name}`,
+  projectSettingsTitle: (name: string) => `Project settings · ${name}`,
   /** The build at the strip's foot, in full. */
   build: (version: string) => `KeepDeck ${version}`,
   /** The chevron that opens or closes a workspace's team list. */
@@ -122,7 +125,7 @@ export function stripView(
   /** Each workspace's view — which team its stage has open. */
   viewByWs: Readonly<Record<string, WorkspaceView>>,
 ): StripView {
-  let active = null as ActiveWorkspace | null;
+  let active: StripView["active"] = null;
   const shown = visibleWorkspaces(workspaces);
   // Over every workspace, archived ones included: letters stay put when one
   // is put away or restored.
@@ -145,7 +148,7 @@ export function stripView(
     const dot = markDot(teams.map((team) => team.dot), ws.panes.length);
     const steps = stepPlaces(order, ws.id, position);
     if (ws.id === activeId) {
-      active = { id: ws.id, name: ws.name, moveUp: steps.up, moveDown: steps.down };
+      active = { id: ws.id, name: ws.name, moveUp: steps.up, moveDown: steps.down, teamOpen: openTeam?.id };
     }
     return {
       id: ws.id,

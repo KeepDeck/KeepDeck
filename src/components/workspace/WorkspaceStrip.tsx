@@ -23,6 +23,7 @@ import { workspaceMenuActions } from "./workspaceMenuActions";
 
 interface WorkspaceStripProps {
   view: StripView;
+  workspacesOpen: boolean;
   onSelect(id: string): void;
   /** Open team `teamId` of workspace `wsId` — a team row of the slid-open
    * strip. */
@@ -35,7 +36,7 @@ interface WorkspaceStripProps {
    * workspace whose mark it is. */
   markActs: {
     rename(wsId: string): void;
-    settings(wsId: string): void;
+    settings(wsId: string): boolean;
     archive(wsId: string): void;
     close(wsId: string): void;
   };
@@ -74,7 +75,7 @@ interface DragGhost {
 }
 
 /**
- * The left strip: a column of workspace marks — «+» pinned on top, the
+ * The left strip: a column of workspace marks — «+» and settings pinned on top, the
  * marks under it (press-and-hold one to drag it to a new place), the build
  * at the foot. Resting the pointer on it opens it over the stage — the
  * stage does not move (`useEdgeReveal`) — as the team switcher: each
@@ -87,6 +88,7 @@ interface DragGhost {
  */
 export function WorkspaceStrip({
   view,
+  workspacesOpen,
   onSelect,
   onEnterTeam,
   onAdd,
@@ -100,12 +102,25 @@ export function WorkspaceStrip({
   const [markMenu, setMarkMenu] = useState<{ mark: WorkspaceMark; at: { x: number; y: number } } | null>(null);
   const colRef = useRef<HTMLDivElement>(null);
   const reveal = useEdgeReveal(colRef, ghost !== null);
+  const { active } = view;
+  const settingsOpener = useRef<HTMLButtonElement | null>(null);
+
+  // The button is keyed to the page that opened the dialog. Navigation
+  // disconnects it, and a pane or another dialog may already own focus.
+  useEffect(() => {
+    if (workspacesOpen) return;
+    const opener = settingsOpener.current;
+    settingsOpener.current = null;
+    if (opener?.isConnected && document.activeElement === document.body) {
+      opener.focus({ preventScroll: true });
+    }
+  }, [workspacesOpen]);
 
   const listRef = useRef<HTMLUListElement>(null);
   const teams = useStripTeams(reveal.open, ghost?.mark.id ?? null, view, listRef);
   useKeepActiveInView(
     listRef,
-    view.marks.find((mark) => mark.active)?.id ?? null,
+    active?.id ?? null,
     !reveal.open && ghost === null,
   );
   const ghostRef = useRef<HTMLDivElement>(null);
@@ -218,6 +233,31 @@ export function WorkspaceStrip({
             {STRIP_WORDS.addWorkspace}
           </span>
         </button>
+        {active && (
+          <button
+            key={JSON.stringify([active.id, active.teamOpen])}
+            type="button"
+            className="strip__mark strip__mark--settings"
+            aria-haspopup="dialog"
+            aria-label={STRIP_WORDS.projectSettingsLabel(active.name)}
+            title={STRIP_WORDS.projectSettingsTitle(active.name)}
+            onClick={(event) => {
+              if (markActs.settings(active.id)) settingsOpener.current = event.currentTarget;
+            }}
+          >
+            <span className="strip__tile" aria-hidden>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M3 19V5a1 1 0 0 1 1-1h5l2 3h8a2 2 0 0 1 2 2v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z" />
+                <path d="M7 11h10M7 16h10M10 9.5v3M14 14.5v3" />
+              </svg>
+            </span>
+            <span className="strip__name" aria-hidden>
+              {STRIP_WORDS.projectSettings}
+              <small>{active.name}</small>
+            </span>
+          </button>
+        )}
         <ul
           ref={listRef}
           className={`strip__marks${ghost ? " strip__marks--reordering" : ""}`}

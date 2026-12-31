@@ -4,10 +4,9 @@ import { readStyles, ruleBody } from "./testSupport";
 const strip = readStyles("strip.css");
 
 describe("the strip's doors", () => {
-  it("draw «+» and the archive on one unfilled tile, one glyph size", () => {
-    // Two doors, not workspaces: one rule each for both, so neither can
-    // drift into a size or fill of its own.
-    expect(ruleBody(strip, ".strip__mark--add .strip__tile,\n.strip__mark--archive .strip__tile")).toEqual({
+  it("share one unfilled tile, with matching glyph sizes for «+» and the archive", () => {
+    const tiles = ".strip__mark--add .strip__tile,\n.strip__mark--settings .strip__tile,\n.strip__mark--archive .strip__tile";
+    expect(ruleBody(strip, tiles)).toEqual({
       width: "30px",
       height: "30px",
       background: "transparent",

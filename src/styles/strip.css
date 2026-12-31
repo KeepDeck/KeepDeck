@@ -133,17 +133,16 @@
   color: var(--kd-canvas);
 }
 
-/* «+» is pinned above the list, so it never scrolls away however many
-   workspaces there are. Drawn as an outline: a way to add one, not one. */
-.strip__mark--add {
+/* Project actions stay above the scrolling list of workspaces. */
+.strip__mark--add,
+.strip__mark--settings {
   padding: 0;
   margin-bottom: 2px;
 }
 
-/* The column's two doors — «+» at its head, the archive at its foot — are
-   ways somewhere, not workspaces: a smaller, unfilled tile on the marks'
-   axis, in the quiet ink. */
+/* The actions share a smaller, unfilled tile on the marks' axis. */
 .strip__mark--add .strip__tile,
+.strip__mark--settings .strip__tile,
 .strip__mark--archive .strip__tile {
   width: 30px;
   height: 30px;
@@ -157,8 +156,26 @@
   height: 14px;
 }
 
-.strip__mark--add .strip__tile {
+.strip__mark--add .strip__tile,
+.strip__mark--settings .strip__tile {
   box-shadow: inset 0 0 0 1px var(--kd-seam-strong);
+}
+
+.strip__mark--settings .strip__tile {
+  color: var(--kd-text-2);
+}
+
+.strip__mark--settings .strip__name {
+  max-width: 175px;
+  line-height: 16px;
+}
+
+.strip__mark--settings small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--kd-font-small);
+  color: var(--kd-text-3);
 }
 
 /* The door into the archived workspaces, pinned at the column's foot as

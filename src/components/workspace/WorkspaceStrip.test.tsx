@@ -2,7 +2,10 @@
 import { act, createElement, useState, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { StripTeam, StripView, WorkspaceMark } from "../../presentation/stripView";
+import { stripView, type StripTeam, type StripView, type WorkspaceMark } from "../../presentation/stripView";
+import { useModalRouter } from "../../app/useModalRouter";
+import { teamedWorkspace } from "../../domain/deck/reducer.testSupport";
+import { WorkspacesDialog } from "../workspaces/WorkspacesDialog";
 import { WorkspaceStrip } from "./WorkspaceStrip";
 import { moveWorkspace, type WorkspacePlace } from "../../domain/deck";
 import {
@@ -72,6 +75,7 @@ const VIEW: StripView = {
 };
 
 const callbacks = {
+  workspacesOpen: false,
   onSelect: vi.fn(),
   onEnterTeam: vi.fn(),
   onAdd: vi.fn(),
@@ -111,6 +115,75 @@ describe("WorkspaceStrip", () => {
     );
   const byLabel = (label: string) =>
     host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+
+  it("returns focus to project settings on dismissal, but leaves it to the team on navigation", async () => {
+    const project = {
+      ...teamedWorkspace("Beta", []),
+      cwd: "/repo",
+      teams: [{ id: "api", name: "API", location: { kind: "attached" as const, cwd: "/wt/api" } }],
+    };
+    const workspaces = [teamedWorkspace("Alpha", []), project];
+    const unused = () => {
+      throw new Error("unexpected workspace action");
+    };
+    function Deck() {
+      const modal = useModalRouter({ transactionOpen: false });
+      const [teamOpen, openTeam] = useState<string>();
+      const view = stripView(workspaces, () => "idle", project.id, { Beta: { teamOpen } });
+      return (
+        <>
+          <WorkspaceStrip
+            {...callbacks}
+            view={view}
+            version={null}
+            workspacesOpen={modal.workspacesOpen}
+            markActs={{ ...callbacks.markActs, settings: modal.openWorkspaces }}
+          />
+          {modal.workspacesOpen && (
+            <WorkspacesDialog
+              workspaces={workspaces}
+              activeId={project.id}
+              lockedRoots={[]}
+              focus={modal.workspacesFocus}
+              onFocus={modal.focusWorkspace}
+              canClose={modal.canCloseDialog}
+              onClose={modal.closeWorkspaces}
+              listWorktrees={async () => [
+                { path: "/wt/api", branch: "api", head: "b2", detached: false, locked: false, prunable: false, changed: 0 },
+              ]}
+              claimsOn={async () => [{ kind: "team", team: "api" }]}
+              onOpenTeam={(_, teamId) => {
+                modal.closeWorkspaces();
+                openTeam(teamId);
+              }}
+              onArchive={unused}
+              onRestore={unused}
+              onUpdate={unused}
+              pickFolder={unused}
+              onCloseWorkspace={unused}
+              onRemoveWorktree={unused}
+              onNewTeam={unused}
+            />
+          )}
+        </>
+      );
+    }
+    act(() => root.render(inDrags(<Deck />)));
+    const settings = () => present(byLabel("Project settings for Beta"), "Beta settings");
+    const open = async () => act(async () => settings().click());
+    await open();
+    expect(document.querySelector(".workspaces__title h3")?.textContent).toBe("Beta");
+    const go = present([...document.querySelectorAll("button")].find((b) => b.textContent === "Open team"), "open team");
+    act(() => go.click());
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.activeElement).not.toBe(settings());
+
+    await open();
+    await act(async () => present(document.querySelector<HTMLButtonElement>('.workspaces__row[title="Alpha"]'), "Alpha").click());
+    expect(document.querySelector(".workspaces__title h3")?.textContent).toBe("Alpha");
+    act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })));
+    expect(document.activeElement).toBe(settings());
+  });
 
   it("opens a mark's menu on right-click — the crumb's acts, for THAT workspace, archive first", () => {
     render({
