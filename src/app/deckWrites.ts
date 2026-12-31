@@ -41,7 +41,7 @@
  * once, even while an answer is still owed by a door or a gate that will
  * never give it now.
  */
-import type { DeckAction, DeckState } from "../domain/deck";
+import type { DeckAction, DeckState, WorkspaceView } from "../domain/deck";
 import type { FrameFault } from "../ipc/arrangement";
 import type { ArrangementFeed, ForkArrival } from "./arrangementFeed";
 import { draftActions, type AllDeckActions } from "./deckActions";
@@ -69,6 +69,8 @@ export type Written<T> =
   | { kind: "gone" };
 
 export interface DeckWrites {
+  /** The workspace view as it stands when a write is acknowledged. */
+  viewOf(workspaceId: string): WorkspaceView | undefined;
   /** Plan a write on a draft of the deck, and write it once every step
    * before it is done, the forks it seats are answered by the arrangement,
    * and the frames of the deck it makes are in — with `renew`, those of the
@@ -156,6 +158,7 @@ export function createDeckWrites(
   }
 
   return {
+    viewOf: (workspaceId) => store.getSnapshot().viewByWs[workspaceId],
     write(plan, renew, basis) {
       const run = tail.then(() => step(plan, renew, basis));
       tail = run.catch(() => undefined);

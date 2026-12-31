@@ -72,7 +72,7 @@ describe("what the end of an item of a team's shape does to the hint", () => {
       });
     }
     // A release past the minimum is the plaque still: a member left the grid.
-    expect(hintOfShape("ws-1", "team-1", { kind: "done", outcome: { kind: "applied", step: { kind: "minimized", panes: ["pane-2"] } } })).toEqual({
+    expect(hintOfShape("ws-1", "team-1", { kind: "done", outcome: { kind: "applied", step: { kind: "minimized", panes: ["pane-2"] } } }, { minimized: ["pane-2"] })).toEqual({
       kind: "show",
       hint: { kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "minimized", panes: ["pane-2"] } },
     });

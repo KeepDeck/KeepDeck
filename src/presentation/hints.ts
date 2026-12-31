@@ -6,11 +6,13 @@
  * hint shown and its timer are the hint channel's (app/hintChannel.ts);
  * HintHost draws it.
  */
+import { listsPane, type PaneVisibilityView } from "../domain/deck";
 import type { Refusal } from "../ipc/generated/arrangement/Refusal";
 import type { UndoKind } from "../ipc/generated/arrangement/UndoKind";
 import { changeText, frameFaultText, minimizeRefusalText, NO_ANSWER, SHAPE_WORDS, shapeRefusalText, type FrameFaultCode } from "./arrangementWords";
 import type { ShapeAsk, ShapeResult } from "./stage/afterShape";
 import type { MinimizeRefusal } from "./stage/minimize";
+import { standsOnGrid } from "./stage/onStage";
 
 /** A hint the page shows for a while over the deck: what it is about, as
  * codes — a view's action the frames kept back; a team's shape changed,
@@ -92,12 +94,17 @@ export type PlaqueDown = { kind: "plaqueDown"; workspaceId: string; team: string
  * stage's. A shape undone — from the team's ⋯ as from the
  * plaque — takes the team's plaque down: its Undo is spent. The shape
  * unchanged, and the runtime gone, do nothing. */
-export function hintOfShape(workspaceId: string, team: string, answer: ShapeResult): ShapeHint | null {
+export function hintOfShape(workspaceId: string, team: string, answer: ShapeResult, view?: PaneVisibilityView): ShapeHint | null {
   switch (answer.kind) {
-    case "done":
+    case "done": {
       if (answer.outcome.kind === "undone") return { kind: "plaqueDown", workspaceId, team };
       if (answer.outcome.kind !== "applied") return null;
-      switch (answer.outcome.step.kind) {
+      const step = answer.outcome.step;
+      // The person may have shown minimized panes from the tray before acknowledgement.
+      if (step.kind === "minimized" && !step.panes.some((pane) => listsPane(view?.minimized, pane) && !standsOnGrid(view, pane))) {
+        return { kind: "plaqueDown", workspaceId, team };
+      }
+      switch (step.kind) {
         case "resized":
         case "moved":
         case "swapped":
@@ -105,8 +112,9 @@ export function hintOfShape(workspaceId: string, team: string, answer: ShapeResu
         case "evenGrid":
         case "leadOthers":
         case "minimized":
-          return { kind: "show", hint: { kind: "shaped", workspaceId, team, step: answer.outcome.step } };
+          return { kind: "show", hint: { kind: "shaped", workspaceId, team, step } };
       }
+    }
     case "refused":
       return { kind: "show", hint: { kind: "shapeRefused", refusal: answer.refusal } };
     case "confirming":

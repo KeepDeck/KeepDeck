@@ -239,7 +239,7 @@ export function createStageActions(
     unconfirmed.delete(team);
     if (pending.hint && hints.current() === pending.hint) {
       hints.dismiss(pending.hint);
-      const end = hintOfShape(pending.workspaceId, team, result);
+      const end = hintOfShape(pending.workspaceId, team, result, writes.viewOf(pending.workspaceId));
       if (end) hints.shaped(end);
     }
     return result;
@@ -322,7 +322,7 @@ export function createStageActions(
       if (shaping.get(team)?.result === current) shaping.delete(team);
     }
     if (disposed) return { kind: "gone" };
-    const end = hintOfShape(workspaceId, team, result);
+    const end = hintOfShape(workspaceId, team, result, writes.viewOf(workspaceId));
     if (end !== null) {
       const pending = unconfirmed.get(team);
       if (result.kind === "confirming" && pending && end.kind === "show") pending.hint = end.hint;

@@ -670,7 +670,7 @@ describe("a divider's release past the minimum, from the stage's writer", () => 
     expect(deck.unframed).toEqual([]);
   });
 
-  it.each([false, true])("recovers a lost confirmation, preserving a newer hint if present (%s)", async (newer) => {
+  it.each(["still minimized", "newer hint", "shown from the tray"])("recovers a lost visibility confirmation (%s)", async (scenario) => {
     const deck = await rig(deckWith());
     vi.useFakeTimers();
     deck.answer(2, { kind: "visibility", attempt: 5, change: "hide", panes: ["pane-2"] });
@@ -680,17 +680,25 @@ describe("a divider's release past the minimum, from the stage's writer", () => 
     await vi.advanceTimersToNextTimerAsync();
     expect((await hidden).kind).toBe("confirming");
     expect(viewOf(deck.store)?.minimized).toEqual(["pane-2"]);
+    const acknowledge = deck.holdAnswer();
+    await vi.advanceTimersToNextTimerAsync();
+    if (scenario === "shown from the tray") {
+      await deck.stage.show("ws-1", "pane-2");
+      expect(viewOf(deck.store)?.minimized).toBeUndefined();
+    }
     const landed = deck.store.revision();
     const other: Plaque = { kind: "shaped", workspaceId: "ws-1", team: "team-2", step: { kind: "evenGrid" } };
-    if (newer) deck.hints.show(other);
+    if (scenario === "newer hint") deck.hints.show(other);
     const step: UndoKind = { kind: "minimized", panes: ["pane-2"] };
-    deck.answer(3, { kind: "applied", step });
-    await vi.advanceTimersToNextTimerAsync();
+    acknowledge(3, { kind: "applied", step });
+    await vi.advanceTimersByTimeAsync(0);
     expect(deck.asked.slice(1)).toEqual([
       ["team-1", { kind: "visibilityWritten", attempt: 5, panes: ["pane-2"] }],
       ["team-1", { kind: "visibilityWritten", attempt: 5, panes: ["pane-2"] }],
     ]);
-    expect(deck.hints.current()).toEqual(newer ? other : { kind: "shaped", workspaceId: "ws-1", team: "team-1", step });
+    if (scenario === "shown from the tray") expect(deck.hints.current()).toBeNull();
+    else if (scenario === "newer hint") expect(deck.hints.current()).toEqual(other);
+    else expect(deck.hints.current()).toEqual({ kind: "shaped", workspaceId: "ws-1", team: "team-1", step });
     expect(deck.store.revision()).toBe(landed);
   });
 
