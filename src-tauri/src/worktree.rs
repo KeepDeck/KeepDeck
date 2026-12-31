@@ -1236,6 +1236,36 @@ mod tests {
         let _ = std::fs::remove_dir_all(&repo);
     }
 
+    fn install_post_checkout(repo: &Path, script: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let hooks = repo.join(".git/test-hooks");
+        std::fs::create_dir(&hooks).unwrap();
+        let hook = hooks.join("post-checkout");
+        std::fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        git(repo, &["config", "core.hooksPath", hooks.to_str().unwrap()]);
+    }
+
+    fn assert_checkout_kept(repo: &Path, target: &Path, tip: &str) {
+        assert_eq!(std::fs::read(target.join("unsaved")).unwrap(), b"keep\n");
+        assert_eq!(repo::resolve_commit(repo, "refs/heads/kd/new").unwrap(), tip);
+        let rows = worktree::list(repo).unwrap();
+        assert!(rows.iter().any(|row| worktree::paths_match(&row.path, target) && row.branch.as_deref() == Some("kd/new")));
+    }
+
+    #[test]
+    fn a_failed_post_checkout_leaves_the_ticket_uncertain_and_the_checkout_intact() {
+        let repo = init_repo("failed-post-checkout");
+        let base = repo::resolve_commit(&repo, "HEAD").unwrap();
+        install_post_checkout(&repo, "echo keep > unsaved\nexit 1");
+        let output = tempfile::tempdir().unwrap();
+        let target = output.path().join("checkout");
+        let result = create_by_ticket(&RepoLocks::default(), &repo, &target, "kd/new", None);
+        assert!(matches!(result, Err(CreateError::Uncertain { issue: CreationIssue::Add, .. })), "{result:?}");
+        assert_checkout_kept(&repo, &target, &base);
+        std::fs::remove_dir_all(repo).unwrap();
+    }
+
     #[test]
     fn metadata_failure_keeps_the_checkout_and_a_branch_changed_during_add() {
         let repo = init_repo("metadata-failure");
@@ -1250,24 +1280,17 @@ mod tests {
     }
 
     fn check_metadata_failure(repo: &Path) {
-        use std::os::unix::fs::PermissionsExt;
         // A successful add can run a hook before metadata is written. Its
         // changes and a replacement branch tip must survive a later error.
         let original = keepdeck_git::repo::resolve_commit(repo, "HEAD").unwrap();
         git(repo, &["commit", "--allow-empty", "-qm", "base"]);
         let base = keepdeck_git::repo::resolve_commit(repo, "HEAD").unwrap();
-        let hooks = tempfile::tempdir().unwrap();
-        let hook = hooks.path().join("post-checkout");
-        std::fs::write(&hook, "#!/bin/sh\necho keep > unsaved\ngit update-ref refs/heads/kd/new HEAD~1\n").unwrap();
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-        git(repo, &["config", "core.hooksPath", hooks.path().to_str().unwrap()]);
+        install_post_checkout(repo, "echo keep > unsaved\ngit update-ref refs/heads/kd/new HEAD~1");
         let output = tempfile::tempdir().unwrap();
         let target = output.path().join("checkout");
         let result = add_worktree_with_base(repo, &target, "kd/new", &base, Some("refs/heads/invalid branch"));
         assert!(matches!(result, Err(CreateError::Uncertain { issue: CreationIssue::Metadata, .. })));
-        assert_eq!(std::fs::read(target.join("unsaved")).unwrap(), b"keep\n");
-        assert_eq!(keepdeck_git::repo::resolve_commit(repo, "refs/heads/kd/new").unwrap(), original);
-        assert!(worktree::list(repo).unwrap().iter().any(|row| worktree::paths_match(&row.path, &target)));
+        assert_checkout_kept(repo, &target, &original);
         std::fs::remove_dir_all(repo).unwrap();
     }
 
