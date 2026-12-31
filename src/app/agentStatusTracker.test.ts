@@ -506,6 +506,28 @@ describe("agentStatusTracker — the mode an agent says it runs in", () => {
   };
   const say = (mode: string) => ({ agent: "test", event: { mode } });
 
+  it("publishes both badge values together and wakes only the changed field through a restart", () => {
+    const tracker = setup();
+    const activities: [string | undefined, string | undefined][] = [];
+    const modes: (string | undefined)[] = [];
+    tracker.subscribePane("p", "activity", () => {
+      const { panes, modes } = tracker.getSnapshot();
+      activities.push([panes.get("p")?.state, modes.get("p")]);
+    });
+    tracker.subscribePane("p", "mode", () => modes.push(tracker.getSnapshot().modes.get("p")));
+    tracker.started("other", 1);
+    tracker.report("p", { agent: "test", event: { kind: "start", mode: "auto" } }, 2);
+    const working = tracker.getSnapshot();
+    tracker.report("p", say("ask"), 3);
+    tracker.clear("p");
+    tracker.started("p", 4);
+
+    expect(activities).toEqual([["working", "auto"], [undefined, undefined], ["started", undefined]]);
+    expect(modes).toEqual(["auto", "ask", undefined]);
+    expect(working.panes.get("p")?.state).toBe("working");
+    expect(working.modes.get("p")).toBe("auto");
+  });
+
   it("keeps the latest mode per pane, beside an activity it leaves alone", () => {
     const tracker = setup();
     tracker.report("pane-1", { agent: "test", event: { kind: "start" } }, 1);

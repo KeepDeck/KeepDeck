@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import type { AgentPermissionMode } from "@keepdeck/plugin-api";
 import { useRuntimePart } from "./runtimeContext";
 
@@ -9,7 +9,9 @@ import { useRuntimePart } from "./runtimeContext";
  */
 export function usePaneMode(paneId: string): AgentPermissionMode | null {
   const statusTracker = useRuntimePart("statusTracker");
-  return useSyncExternalStore(statusTracker.subscribe, () =>
+  const subscribe = useCallback((listener: () => void) =>
+    statusTracker.subscribePane(paneId, "mode", listener), [statusTracker, paneId]);
+  return useSyncExternalStore(subscribe, () =>
     statusTracker.getSnapshot().modes.get(paneId) ?? null,
   );
 }

@@ -19,6 +19,5 @@ export type PaneActivitySource = Pick<AgentStatusTracker, "subscribe" | "getSnap
 export function usePaneActivities(
   statusTracker: PaneActivitySource,
 ): ReadonlyMap<string, PaneActivity> {
-  return useSyncExternalStore(statusTracker.subscribe, statusTracker.getSnapshot)
-    .panes;
+  return useSyncExternalStore(statusTracker.subscribe, () => statusTracker.getSnapshot().panes);
 }
