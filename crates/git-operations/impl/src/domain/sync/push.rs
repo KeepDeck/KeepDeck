@@ -91,7 +91,7 @@ impl Step {
             return Err(GitFailure::RemoteMissing);
         }
         if history.mode != GitPushMode::Normal || history.lost_total != 0 {
-            return Err(GitFailure::PushRejected);
+            return Err(GitFailure::PushDiverged);
         }
         Ok(())
     }

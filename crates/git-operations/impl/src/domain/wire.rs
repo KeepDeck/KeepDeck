@@ -233,6 +233,9 @@ pub enum GitFailure {
     PullPublished,
     PushHooks,
     PushSigning,
+    /// The histories diverged, so an ordinary push stopped before sending.
+    PushDiverged,
+    /// An approved push was attempted and not accepted.
     PushRejected,
     PushNeedsFetch,
     RemoteCredentials,

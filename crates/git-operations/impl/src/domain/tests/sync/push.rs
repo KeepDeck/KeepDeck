@@ -82,7 +82,7 @@ fn normal_push_never_grants_force_or_recreates_a_disappearing_branch() {
             step(&mut state, result(mode, true)),
             [
                 Effect::StopPlan,
-                Effect::Answer(2, Err(GitFailure::PushRejected))
+                Effect::Answer(2, Err(GitFailure::PushDiverged))
             ]
         );
         assert_eq!(
