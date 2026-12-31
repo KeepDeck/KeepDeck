@@ -35,6 +35,7 @@ import { log } from "../ipc/log";
 import { askOf, frameKey, stageAsks, type StageAsk, type StageFrame } from "../presentation/stage/frameKey";
 import type { ArrangementFeed } from "./arrangementFeed";
 import type { DeckWatch } from "./deckStore";
+import { stageReply } from "./stageReply";
 
 /** Log that `what` was not done because the frames failed, with the
  *  door's code — one line, the same for every asker of the frames. */
@@ -151,8 +152,9 @@ export function createStageFrames({ deck, door, feed }: StageFramesDeps): StageF
   /** One call of the door for `asks`, whose keys no call asks now. */
   const ask = (asks: readonly StageAsk[]): Call => {
     for (const { key } of asks) kept.add(key);
-    const call: Call = door(asks.map(({ ask: one }) => one)).then((answer) => {
+    const call: Call = stageReply(door(asks.map(({ ask: one }) => one))).then((answer) => {
       for (const { key } of asks) if (asking.get(key) === call) asking.delete(key);
+      if (answer === null) return { kind: "unreachable" };
       if (answer.kind === "fault") return answer.fault;
       lay(asks, answer.framed);
       return null;

@@ -39,6 +39,7 @@ const disposals: (() => void)[] = [];
 afterEach(() => {
   for (const dispose of disposals.splice(0)) dispose();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 /** No answer from the arrangement's ask door. */
@@ -628,6 +629,23 @@ describe("a divider's release past the minimum, from the stage's writer", () => 
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("releases a lost frame and ignores its late answer after another shape", async () => {
+    const deck = await rig(deckWith());
+    vi.useFakeTimers();
+    deck.door.hold();
+    deck.answer(2, { kind: "visibility", attempt: 5, change: "hide", panes: ["pane-2"] });
+    const hidden = deck.stage.shape("ws-1", "team-1", released);
+    await vi.advanceTimersByTimeAsync(0);
+    deck.answer(3, { kind: "applied", step: { kind: "evenGrid" } });
+    const grid = deck.stage.shape("ws-1", "team-1", { intent: { kind: "evenGrid" }, asker: "crumb" });
+    await vi.advanceTimersToNextTimerAsync();
+    expect(deck.asked.map(([, intent]) => intent.kind)).toEqual(["gestureMinimized", "evenGrid"]);
+    deck.door.release();
+    expect((await hidden).kind).toBe("failed");
+    expect((await grid).kind).toBe("done");
+    expect(viewOf(deck.store)?.minimized).toBeUndefined();
   });
 
   it("takes the plaque of its team down once a divider's resize took the team's one Undo — so no Undo is asked under its name — and leaves another team's", async () => {
