@@ -417,7 +417,8 @@ fn screen_styles_skip_disabled_and_print_rules_and_keep_commented_selectors() {
         <style media="screen, print and (color)">i {color:green}</style>
         <link rel="stylesheet" media="print" href="hide.css">
         <link rel="stylesheet" disabled href="hide.css">
-        <link rel="stylesheet" media="print and (color), Screen" href="show.css">
+        <link rel="stylesheet" media="print and (color), /* note */ Screen" href="show.css">
+        <style media="print and (color), /* note */ screen">u {color:red}</style>
         <style media="all">/* a */ p{color:blue} /* b */ b{color:red}</style>
         <main class="card">visible</main>"#,
     )
@@ -426,6 +427,7 @@ fn screen_styles_skip_disabled_and_print_rules_and_keep_commented_selectors() {
     assert!(!html.contains("display:none"));
     assert!(html.contains("<style>.card{color:red;}</style>"));
     assert!(html.contains("<style>i{color:green;}</style>"));
+    assert!(html.contains("<style>u{color:red;}</style>"));
     assert!(html.contains("<style>p{color:blue;}b{color:red;}</style>"));
     assert!(html.contains("visible"));
 }

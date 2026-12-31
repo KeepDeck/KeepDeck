@@ -127,13 +127,13 @@ fn screen_style(tag: &Tag) -> bool {
     while !parser.is_exhausted() {
         let medium: std::result::Result<_, ParseError<'_, ()>> =
             parser.parse_until_after(Delimiter::Comma, |query| {
-                let start = query.position();
-                query.expect_ident()?;
-                let kind = query.slice_from(start).trim();
+                // The identifier itself: a source slice would keep the
+                // comments the parser skips on the way to it.
+                let kind = query.expect_ident_cloned()?;
                 query.expect_exhausted()?;
                 Ok(kind)
             });
-        if medium.is_ok_and(|kind| page::screen_style(disabled, Some(kind))) {
+        if medium.is_ok_and(|kind| page::screen_style(disabled, Some(&kind))) {
             return true;
         }
     }
