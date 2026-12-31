@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { act } from "react";
 import { afterEach, describe, expect, it } from "vitest";
@@ -771,9 +771,11 @@ describe("the agents' lifecycle commands, on the host", () => {
     const ws = await d.workspaceUp();
     await uiOn(d);
     const ask = await driver(d);
-    mkdirSync(host().trees, { recursive: true });
-    // git cannot make the worktree: its base folder takes no new entry.
-    chmodSync(host().trees, 0o555);
+    // A file at the configured base blocks parent creation before git
+    // worktree add can leave a branch or checkout behind.
+    const base = host().trees;
+    rmdirSync(base);
+    writeFileSync(base, "", { flag: "wx" });
     let teamId = "";
     try {
       const team = answered(await ask("team.create", { workspace: ws.id, name: "blocked", agentType: STUB_AGENT, model: "cli-default", role: "lead" }));
@@ -783,7 +785,8 @@ describe("the agents' lifecycle commands, on the host", () => {
       await until("the create failed and Retry is open", () =>
         createFailed(teamNamed(d.workspace(), "blocked")?.location) && d.runtime.orchestrator.teamActs(ws.id, teamId)?.gates?.retry === null);
     } finally {
-      chmodSync(host().trees, 0o755);
+      unlinkSync(base);
+      mkdirSync(base);
     }
     // The person's: the team is not its maker's, and nobody on it runs yet.
     const retried = answered(await asPerson(d, "team.retry", { workspace: ws.id, team: teamId }));
