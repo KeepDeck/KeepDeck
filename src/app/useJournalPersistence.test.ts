@@ -2,8 +2,8 @@
 import { act, createElement, useEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { encodeJournalEvent } from "../domain/journal/persist";
-import type { JournalEvent } from "../domain/journal";
+import { decodeJournalLines, encodeJournalEvent } from "../domain/journal/persist";
+import { foldJournal, type JournalEvent } from "../domain/journal";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { seatOnRoot } from "../domain/deck/teams/testSupport";
 import type { Deck } from "./useDeck";
@@ -30,15 +30,15 @@ vi.mock("../ipc/journal", () => ipc);
 
 const T = "2026-07-18T10:00:00.000Z";
 
-const storedLine = (wsId: string, sessionId: string): string =>
+const storedLine = (wsId: string, sessionId: string, agent = "claude", cwd = "/repo"): string =>
   encodeJournalEvent({
     e: "bound",
     v: 1,
     wsId,
     record: {
-      agent: "claude",
+      agent,
       sessionId,
-      cwd: "/repo",
+      cwd,
       boundAt: T,
       paneId: "pane-1",
     },
@@ -275,7 +275,7 @@ describe("useJournalPersistence", () => {
   describe("what a conversation last ran on", () => {
     const alpha = { id: "alpha", effort: "high" };
     const said = (choice: ModelChoice) =>
-      encodeJournalEvent({ e: "ran", v: 1, wsId: "ws-1", sessionId: "s-old", choice, at: T });
+      JSON.stringify({ e: "ran", v: 1, wsId: "ws-1", sessionId: "s-old", choice, at: T });
     const stored = () => [storedLine("ws-1", "s-old"), said(alpha)];
 
     it("waits for the file, and is known before the deck has taken it", async () => {
@@ -297,17 +297,64 @@ describe("useJournalPersistence", () => {
     });
   });
 
-  it("compacts a long, mostly-garbage log before hydrating", async () => {
-    ipc.loadJournal.mockResolvedValue([
-      storedLine("ws-1", "s-old"),
-      ...Array.from({ length: 800 }, () => "{torn"),
-    ]);
-    await mount({ restoring: false, frozen: false });
-    await act(async () => {});
+  const history = [
+    ...Array.from({ length: 600 }, () => storedLine("ws-1", "shared")),
+    storedLine("ws-1", "shared", "codex", "/other"),
+  ];
 
-    expect(ipc.compactJournal).toHaveBeenCalledTimes(1);
-    // The rewrite is the folded state — one record line, no garbage.
-    expect(ipc.compactJournal.mock.calls[0][0]).toHaveLength(1);
-    expect(ipc.compactJournal.mock.calls[0][0][0]).toContain('"record"');
+  const restoreHistory = async (lines: string[]) => {
+    ipc.loadJournal.mockResolvedValue(lines);
+    await mount({ restoring: true, frozen: false });
+    act(() => restoreWorkspace("ws-1"));
+    await mount({ restoring: false, frozen: false });
+    return journalPersistence.read;
+  };
+
+  async function reload(lines: string[]) {
+    ipc.loadJournal.mockResolvedValue([...lines, ...ipc.appendJournal.mock.calls.flat(2)]);
+    const persistence = mutablePersistence({
+      restoring: true, waitingForHost: false, frozen: null, load: null,
+    });
+    const next = createJournalPersistence(createDeckStore(), persistence.port);
+    try {
+      return await next.read;
+    } finally {
+      next.dispose();
+    }
+  }
+
+  it("keeps both agents' paths and their own changes through compaction and reload", async () => {
+    const key = { v: 1, wsId: "ws-1", sessionId: "shared", at: T } as const;
+    await restoreHistory([
+      ...history,
+      encodeJournalEvent({ ...key, e: "ran", agent: "codex", choice: { id: "alpha" } }),
+      encodeJournalEvent({ ...key, e: "sealed", agent: "claude", title: "before" }),
+    ]);
+
+    const [snapshot] = ipc.compactJournal.mock.calls[0];
+    expect(snapshot).toHaveLength(2);
+    const { records } = foldJournal(decodeJournalLines(snapshot).events);
+    expect(records["ws-1"]).toMatchObject([
+      { agent: "claude", cwd: "/repo", state: "closed", title: "before", endedAt: T },
+      { agent: "codex", cwd: "/other", state: "live", ran: { choice: { id: "alpha" }, at: T } },
+    ]);
+    expect(records["ws-1"][0].ran).toBeUndefined();
+    const replay = await reload(snapshot);
+    expect(replay?.records).toEqual(deck.journal.records);
+    expect(replay?.incomplete).toBeUndefined();
+  });
+
+  it.each([
+    ["torn", "{torn"],
+    ["foreign", '{"v":2,"e":"bound","wsId":"ws-1"}'],
+    ["ambiguous", '{"v":1,"e":"deleted","wsId":"ws-1","sessionId":"shared","at":"2"}'],
+  ])("retains evidence of incomplete history after reload (%s line)", async (_, line) => {
+    const lines = [...history, line];
+    const read = await restoreHistory(lines);
+    expect(ipc.compactJournal).not.toHaveBeenCalled();
+    expect(read?.incomplete).toBeDefined();
+    const replay = await reload(lines);
+    expect(replay?.incomplete).toEqual(read?.incomplete);
+    expect(replay?.records["ws-1"].map((r) => r.cwd)).toEqual(["/repo", "/other"]);
   });
 });

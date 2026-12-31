@@ -27,6 +27,12 @@ export interface StoredJournal {
   records: JournalRecords;
   /** It has lines of a newer build, which this one cannot read. */
   foreign: boolean;
+  /** Present if any line could not be decoded or uniquely addressed. */
+  incomplete?: {
+    garbage: number;
+    foreign: number;
+    ambiguous: { wsId: string; sessionId: string }[];
+  };
 }
 
 /** What a conversation last ran on, or undefined when nobody knows. */
@@ -127,23 +133,24 @@ export function createJournalPersistence(
     .then((lines) => {
       if (disposed) return null;
       const { events, garbage, foreign } = decodeJournalLines(lines);
-      if (garbage > 0 || foreign > 0) {
+      const { records, ambiguous } = foldJournal(events);
+      const incomplete = garbage || foreign || ambiguous.length ? { garbage, foreign, ambiguous } : undefined;
+      if (incomplete) {
         log.warn(
           "web:journal",
-          `journal.jsonl: ${garbage} garbage / ${foreign} foreign line(s) skipped`,
+          `journal.jsonl: ${garbage} garbage / ${foreign} foreign / ${ambiguous.length} ambiguous line(s) skipped`,
         );
       }
-      const records = foldJournal(events);
       const recordCount = Object.values(records).reduce(
         (count, list) => count + list.length,
         0,
       );
       loaded = {
         records,
-        compact: shouldCompactJournal(lines.length, recordCount, foreign),
+        compact: shouldCompactJournal(lines.length, recordCount, incomplete !== undefined),
       };
       drain();
-      return { records, foreign: foreign > 0 };
+      return { records, foreign: foreign > 0, incomplete };
     })
     .catch((error) => {
       if (disposed) return null;

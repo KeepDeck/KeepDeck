@@ -36,7 +36,7 @@ const bound = (
 });
 
 const ran = (wsId: string, sessionId: string, choice: ModelChoice, at: string): JournalEvent =>
-  ({ e: "ran", v: 1, wsId, sessionId, choice, at });
+  ({ e: "ran", agent: "claude", v: 1, wsId, sessionId, choice, at });
 
 const HIGH: ModelChoice = { id: "alpha", effort: "high" };
 const PLAIN: ModelChoice = { id: "plain" };
@@ -45,18 +45,24 @@ describe("the file read at once", () => {
   it("comes to what its events make one by one, in the same order", () => {
     const record = (sessionId: string) => ({ agent: "claude" as const, sessionId, cwd: "/r", boundAt: "1", paneId: "p-1" });
     const bound = (wsId: string, sessionId: string): JournalEvent => ({ e: "bound", v: 1, wsId, record: record(sessionId) });
-    const gone = (wsId: string, sessionId: string): JournalEvent => ({ e: "deleted", v: 1, wsId, sessionId, at: "2" });
+    const gone = (wsId: string, sessionId: string): JournalEvent => ({ e: "deleted", agent: "claude", v: 1, wsId, sessionId, at: "2" });
     const events: JournalEvent[] = [
       bound("a", "1"), bound("b", "1"), bound("a", "2"), bound("c", "1"),
-      { e: "ran", v: 1, wsId: "a", sessionId: "2", choice: { id: "m" }, at: "2" },
-      { e: "sealed", v: 1, wsId: "a", sessionId: "2", at: "3", title: "t" },
+      { e: "bound", v: 1, wsId: "a", record: { ...record("1"), agent: "codex", cwd: "/other" } },
+      { e: "ran", agent: "claude", v: 1, wsId: "a", sessionId: "2", choice: { id: "m" }, at: "2" },
+      { e: "sealed", agent: "claude", v: 1, wsId: "a", sessionId: "2", at: "3", title: "t" },
       gone("a", "1"), bound("a", "1"), bound("a", "2"),
       gone("b", "1"), gone("b", "unknown"), bound("b", "2"),
       { e: "wsDeleted", v: 1, wsId: "c", at: "4" },
     ];
-    const file = foldJournal(events);
+    const { records: file } = foldJournal(events);
     expect(JSON.stringify(file)).toBe(JSON.stringify(events.reduce(applyJournalEvent, {})));
-    expect(Object.entries(file).map(([wsId, list]) => [wsId, ...list.map((r) => r.sessionId)])).toEqual([["a", "2", "1"], ["b", "2"]]);
+    expect(file.a).toMatchObject([
+      { agent: "claude", sessionId: "2", title: "t" },
+      { agent: "codex", sessionId: "1", cwd: "/other" },
+      { agent: "claude", sessionId: "1", cwd: "/r" },
+    ]);
+    expect(file.b).toMatchObject([{ sessionId: "2" }]);
   });
 });
 
@@ -77,7 +83,7 @@ describe("what a conversation ran on", () => {
 
   it("outlives its close and a rebind", () => {
     let journal = withJournalEvent(start, ran("ws-1", "s-1", HIGH, T1));
-    journal = withJournalEvent(journal, { e: "sealed", v: 1, wsId: "ws-1", sessionId: "s-1", at: T1 });
+    journal = withJournalEvent(journal, { e: "sealed", agent: "claude", v: 1, wsId: "ws-1", sessionId: "s-1", at: T1 });
     expect(journal.records["ws-1"][0]).toMatchObject({ state: "closed", ran: { choice: HIGH, at: T1 } });
     journal = withJournalEvent(journal, bound("ws-1", "s-1", { paneId: "pane-9" }));
     expect(journal.records["ws-1"][0]).toMatchObject({ state: "live", ran: { choice: HIGH, at: T1 } });
@@ -85,7 +91,7 @@ describe("what a conversation ran on", () => {
 
   it("is told anew by the workspace a conversation comes back to, though it said the same there before", () => {
     const [low, T3] = [{ id: "alpha", effort: "low" }, "2026-07-19T13:00:00.000Z"];
-    const before = foldJournal([bound("ws-1", "s-1"), ran("ws-1", "s-1", HIGH, T0), bound("ws-2", "s-1"), ran("ws-2", "s-1", low, T1)]);
+    const { records: before } = foldJournal([bound("ws-1", "s-1"), ran("ws-1", "s-1", HIGH, T0), bound("ws-2", "s-1"), ran("ws-2", "s-1", low, T1)]);
     const back = bound("ws-1", "s-1", { paneId: "pane-9" });
     const both = new Set(["ws-1", "ws-2"]);
     for (const journal of [
@@ -104,8 +110,8 @@ describe("what a conversation ran on", () => {
   });
 
   it("is looked up over every workspace and journal, the newest word first", () => {
-    const here = foldJournal([bound("ws-1", "s-1"), ran("ws-1", "s-1", PLAIN, T1), bound("ws-2", "s-1"), ran("ws-2", "s-1", HIGH, T2)]);
-    const stored = foldJournal([bound("ws-1", "s-2"), ran("ws-1", "s-2", PLAIN, T0), bound("ws-1", "s-3")]);
+    const { records: here } = foldJournal([bound("ws-1", "s-1"), ran("ws-1", "s-1", PLAIN, T1), bound("ws-2", "s-1"), ran("ws-2", "s-1", HIGH, T2)]);
+    const { records: stored } = foldJournal([bound("ws-1", "s-2"), ran("ws-1", "s-2", PLAIN, T0), bound("ws-1", "s-3")]);
     expect(lastRan([here, stored], "claude", "s-1")).toEqual(HIGH);
     expect(lastRan([here, stored], "claude", "s-2")).toEqual(PLAIN);
     expect(lastRan([here, stored], "claude", "s-3")).toBeUndefined();
@@ -122,6 +128,7 @@ describe("applyJournalEvent", () => {
 
     records = applyJournalEvent(records, {
       e: "sealed",
+      agent: "claude",
       v: 1,
       wsId: "ws-1",
       sessionId: "s-1",
@@ -145,6 +152,7 @@ describe("applyJournalEvent", () => {
     const start = applyJournalEvent({}, bound("ws-1", "s-1"));
     const sealed = applyJournalEvent(start, {
       e: "sealed",
+      agent: "claude",
       v: 1,
       wsId: "ws-1",
       sessionId: "s-1",
@@ -159,6 +167,7 @@ describe("applyJournalEvent", () => {
     expect(
       applyJournalEvent(sealed, {
         e: "sealed",
+        agent: "claude",
         v: 1,
         wsId: "ws-1",
         sessionId: "nope",
@@ -172,6 +181,7 @@ describe("applyJournalEvent", () => {
     records = applyJournalEvent(records, bound("ws-1", "s-2", { paneId: "pane-2" }));
     const one = applyJournalEvent(records, {
       e: "deleted",
+      agent: "claude",
       v: 1,
       wsId: "ws-1",
       sessionId: "s-1",
@@ -180,6 +190,7 @@ describe("applyJournalEvent", () => {
     expect(one["ws-1"].map((r) => r.sessionId)).toEqual(["s-2"]);
     const none = applyJournalEvent(one, {
       e: "deleted",
+      agent: "claude",
       v: 1,
       wsId: "ws-1",
       sessionId: "s-2",
@@ -209,6 +220,7 @@ describe("withJournalEvent", () => {
     expect(one.tail).toHaveLength(1);
     const noop = withJournalEvent(one, {
       e: "deleted",
+      agent: "claude",
       v: 1,
       wsId: "ws-1",
       sessionId: "ghost",
@@ -238,7 +250,7 @@ describe("withJournalEvent", () => {
     const closed = applyJournalEvent({}, bound("ws-1", "s-1"));
     const sealed = withJournalEvent(
       { records: closed, tail: [] },
-      { e: "sealed", v: 1, wsId: "ws-1", sessionId: "s-1", at: T1 },
+      { e: "sealed", agent: "claude", v: 1, wsId: "ws-1", sessionId: "s-1", at: T1 },
     );
     const relive = withJournalEvent(sealed, bound("ws-1", "s-1"));
 
@@ -249,7 +261,7 @@ describe("withJournalEvent", () => {
 
 describe("foldJournal / flushJournalTail", () => {
   it("folds an event sequence into records", () => {
-    const records = foldJournal([
+    const { records } = foldJournal([
       bound("ws-1", "s-1"),
       { e: "sealed", v: 1, wsId: "ws-1", sessionId: "s-1", at: T1 },
       bound("ws-2", "s-9", { paneId: "pane-3" }),
@@ -264,7 +276,7 @@ describe("foldJournal / flushJournalTail", () => {
     // journals must keep folding on load: dropping the fold branch would
     // resurrect every row the user ever forgot. This is the guard at the
     // DISPLAY level — journalRows is what the browser lists.
-    const records = foldJournal([
+    const { records } = foldJournal([
       bound("ws-1", "s-1"),
       bound("ws-1", "s-2", { paneId: "pane-2" }),
       { e: "deleted", v: 1, wsId: "ws-1", sessionId: "s-1", at: T1 },
@@ -285,9 +297,16 @@ describe("foldJournal / flushJournalTail", () => {
 
 describe("hydrateJournalSlice", () => {
   it("gives a record bound before the file was read what the file says it ran on, unless it knows better", () => {
-    const loaded = foldJournal([bound("ws-1", "s-1"), ran("ws-1", "s-1", HIGH, T0)]);
+    const { records: loaded } = foldJournal([bound("ws-1", "s-1"), ran("ws-1", "s-1", HIGH, T0)]);
     const early = withJournalEvent(emptyJournal, bound("ws-1", "s-1", { paneId: "pane-7" }));
     const live = new Set(["ws-1"]);
+    const other = withJournalEvent(emptyJournal, bound("ws-1", "s-1", { agent: "codex", cwd: "/other" }));
+    const hydrated = hydrateJournalSlice(other, loaded, live, T1);
+    expect(hydrated.records["ws-1"]).toMatchObject([
+      { agent: "claude", cwd: "/repo", state: "closed" },
+      { agent: "codex", cwd: "/other", state: "live" },
+    ]);
+    expect(hydrated.records["ws-1"][1].ran).toBeUndefined();
     expect(hydrateJournalSlice(early, loaded, live, T1).records["ws-1"]).toMatchObject([
       { paneId: "pane-7", ran: { choice: HIGH, at: T0 } },
     ]);
@@ -346,6 +365,7 @@ describe("hydrateJournalSlice", () => {
     expect(old).toMatchObject({ state: "live", paneId: "pane-7", boundAt: T2 });
     // Convergence events queued: the orphan prune and the demotion seal
     // (cross-workspace order follows key order — semantically irrelevant).
+    expect(slice.tail.reduce(applyJournalEvent, loaded)).toEqual(slice.records);
     expect(slice.tail.map((e) => e.e).sort()).toEqual([
       "bound",
       "sealed",
@@ -356,7 +376,7 @@ describe("hydrateJournalSlice", () => {
 
 describe("journalRows", () => {
   it("orders newest binding first", () => {
-    const records = foldJournal([
+    const { records } = foldJournal([
       bound("ws-1", "a", { boundAt: T0 }),
       bound("ws-1", "b", { boundAt: T2, paneId: "p2" }),
       bound("ws-1", "c", { boundAt: T1, paneId: "p3" }),

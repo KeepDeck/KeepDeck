@@ -90,14 +90,19 @@ export function handleFromHit(hit: {
   };
 }
 
-/** Journal records per workspace id. Within one workspace, `sessionId` is the
- * record key — a rebind of the same session upserts its record. */
+/** A session id belongs to one agent's store within a workspace. */
 export type JournalRecords = Record<string, SessionRecord[]>;
 
-/**
- * One journal event — both the reducer's state-transition input and the
- * persisted `journal.jsonl` line (`v` versions each line independently).
- */
+type SessionChange = { v: 1; wsId: string; sessionId: string } & (
+  | { e: "sealed"; title?: string; at: string }
+  | { e: "deleted"; at: string }
+  | ({ e: "ran" } & Ran)
+);
+
+/** Early v1 lines omitted the agent on changes to an existing record.
+ * Only the file reader accepts those. Every new change names its agent. */
+export type JournalLine = Exclude<JournalEvent, SessionChange> | (SessionChange & { agent?: AgentType });
+
 export type JournalEvent =
   | {
       e: "bound";
@@ -105,11 +110,8 @@ export type JournalEvent =
       wsId: string;
       record: SessionRecordBase & { paneId: string };
     }
-  | { e: "sealed"; v: 1; wsId: string; sessionId: string; title?: string; at: string }
-  | { e: "deleted"; v: 1; wsId: string; sessionId: string; at: string }
+  | (SessionChange & { agent: AgentType })
   | { e: "wsDeleted"; v: 1; wsId: string; at: string }
-  /** The conversation goes on with this model and effort. */
-  | ({ e: "ran"; v: 1; wsId: string; sessionId: string } & Ran)
   /** A full record verbatim — written ONLY by compaction, which rewrites the
    * log as the folded state (a closed record can't be expressed as
    * bound+sealed: its `paneId` is gone). */
@@ -136,21 +138,22 @@ export function applyJournalEvent(
 ): JournalRecords {
   const list = records[event.wsId] ?? [];
   if (event.e === "wsDeleted") return event.wsId in records ? withoutWorkspace(records, event.wsId) : records;
-  const sessionId = sessionOf(event);
-  const idx = list.findIndex((r) => r.sessionId === sessionId);
+  const key = "record" in event ? event.record : event;
+  const idx = list.findIndex((r) => sameSession(r, key));
   const prior = idx >= 0 ? list[idx] : undefined;
   const next = recordAfter(prior, event);
   if (next === prior) return records;
   if (next) return { ...records, [event.wsId]: idx >= 0 ? replaceAt(list, idx, next) : [...list, next] };
-  const rest = list.filter((r) => r.sessionId !== sessionId);
+  const rest = list.filter((_, i) => i !== idx);
   return rest.length > 0 ? { ...records, [event.wsId]: rest } : withoutWorkspace(records, event.wsId);
 }
 
 /** An event about one conversation. */
-type SessionEvent = Exclude<JournalEvent, { e: "wsDeleted" }>;
+type SessionEvent = Exclude<JournalLine, { e: "wsDeleted" }>;
 
-const sessionOf = (event: SessionEvent): string =>
-  event.e === "bound" || event.e === "record" ? event.record.sessionId : event.sessionId;
+function sameSession(record: SessionRecord, key: Pick<SessionRecord, "agent" | "sessionId">): boolean {
+  return record.agent === key.agent && record.sessionId === key.sessionId;
+}
 
 function withoutWorkspace(records: JournalRecords, wsId: string): JournalRecords {
   const { [wsId]: _gone, ...rest } = records;
@@ -222,16 +225,15 @@ function ranBefore(prior: SessionRecordBase | undefined): Pick<SessionRecordBase
  * another pane goes on with the conversation. */
 function isNoNews(records: JournalRecords, event: JournalEvent): boolean {
   if (event.e !== "ran") return false;
-  const ran = records[event.wsId]?.find((r) => r.sessionId === event.sessionId)?.ran;
+  const ran = records[event.wsId]?.find((r) => sameSession(r, event))?.ran;
   return ran !== undefined && (event.at < ran.at || (!ran.before && sameModelChoice(ran.choice, event.choice)));
 }
 
 function recordsEqual(a: SessionRecord, b: SessionRecord): boolean {
   return (
     a.state === b.state &&
-    a.sessionId === b.sessionId &&
+    sameSession(a, b) &&
     a.cwd === b.cwd &&
-    a.agent === b.agent &&
     a.branch === b.branch &&
     a.yolo === b.yolo &&
     a.title === b.title &&
@@ -257,23 +259,46 @@ export function withJournalEvent(
   return { records, tail: [...journal.tail, event] };
 }
 
-/** Fold a loaded event sequence (journal.jsonl) into records, as
- * {@link applyJournalEvent} does one by one. The file holds every session
- * there was, so each is found by its id and no list is copied. */
-export function foldJournal(events: JournalEvent[]): JournalRecords {
-  const folded = new Map<string, Map<string, SessionRecord>>();
-  for (const event of events) {
+interface WorkspaceLog {
+  /** Order by first insertion, even when two agents' bindings interleave. */
+  rows: Map<number, SessionRecord>;
+  byId: Map<string, Map<AgentType, number>>;
+}
+
+/** Index the file as it is read. An old change without an agent can name
+ * only the sole owner of that id at that point in the log. */
+export function foldJournal(events: JournalLine[]) {
+  const folded = new Map<string, WorkspaceLog>();
+  const ambiguous: { wsId: string; sessionId: string }[] = [];
+  for (const [line, event] of events.entries()) {
+    const { wsId } = event;
     if (event.e === "wsDeleted") {
-      folded.delete(event.wsId);
+      folded.delete(wsId);
       continue;
     }
-    const sessions = folded.get(event.wsId) ?? new Map<string, SessionRecord>();
-    const sessionId = sessionOf(event);
-    const next = recordAfter(sessions.get(sessionId), event);
-    if (next) folded.set(event.wsId, sessions.set(sessionId, next));
-    else if (sessions.delete(sessionId) && sessions.size === 0) folded.delete(event.wsId);
+    const ws: WorkspaceLog = folded.get(wsId) ?? { rows: new Map(), byId: new Map() };
+    const key = "record" in event ? event.record : event;
+    const { sessionId } = key;
+    const owners = ws.byId.get(sessionId) ?? new Map<AgentType, number>();
+    const agent = key.agent ?? (owners.size === 1 ? owners.keys().next().value : undefined);
+    if (agent === undefined) {
+      ambiguous.push({ wsId, sessionId });
+      continue;
+    }
+    const index = owners.get(agent) ?? line;
+    const next = recordAfter(ws.rows.get(index), event);
+    if (next) {
+      ws.rows.set(index, next);
+      ws.byId.set(sessionId, owners.set(agent, index));
+      folded.set(wsId, ws);
+    } else if (ws.rows.delete(index)) {
+      owners.delete(agent);
+      if (!owners.size) ws.byId.delete(sessionId);
+      if (!ws.rows.size) folded.delete(wsId);
+    }
   }
-  return Object.fromEntries([...folded].map(([wsId, sessions]) => [wsId, [...sessions.values()]]));
+  const records = Object.fromEntries([...folded].map(([id, ws]) => [id, [...ws.rows.values()]]));
+  return { records, ambiguous };
 }
 
 /** The persistence hook appended the first `count` tail events to disk. */
@@ -312,26 +337,17 @@ export function hydrateJournalSlice(
     }
     records[wsId] = list.map((r) => {
       if (r.state !== "live") return r;
-      events.push({ e: "sealed", v: 1, wsId, sessionId: r.sessionId, at });
+      events.push({ e: "sealed", v: 1, wsId, agent: r.agent, sessionId: r.sessionId, at });
       const { paneId: _pane, ...base } = r;
       return { ...base, state: "closed", endedAt: at };
     });
   }
-  // Records from this run's own bindings overlay the loaded history.
-  let merged = records;
-  for (const [wsId, list] of Object.entries(current.records)) {
-    for (const record of list) {
-      const existing = merged[wsId] ?? [];
-      const idx = existing.findIndex((r) => r.sessionId === record.sessionId);
-      merged = {
-        ...merged,
-        [wsId]: idx >= 0
-          ? replaceAt(existing, idx, { ...ranBefore(existing[idx]), ...record })
-          : [...existing, record],
-      };
-    }
-  }
-  return { records: merged, tail: [...current.tail, ...events] };
+  // No append runs before hydration. Replay this run's entire outbox after
+  // the previous run's seals, in exactly the order the file will see.
+  return {
+    records: current.tail.reduce(applyJournalEvent, records),
+    tail: [...events, ...current.tail],
+  };
 }
 
 /** The folded state re-expressed as events — what compaction writes so the

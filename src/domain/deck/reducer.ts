@@ -222,6 +222,7 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
             e: "sealed",
             v: 1,
             wsId,
+            agent: closing.agentType,
             sessionId: closing.session.id,
             title: action.sealTitle,
             at: action.at,
@@ -489,6 +490,7 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
           e: "sealed",
           v: 1,
           wsId,
+          agent: pane.agentType,
           sessionId: prev.id,
           title: action.sealTitle,
           at: action.at,
@@ -512,8 +514,9 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
       const ws = state.workspaces.find((w) => w.panes.some((p) => p.id === paneId));
       // Only of the conversation the pane is in: a late word of the one it
       // left is dropped, since a current one comes again on its own.
-      if (!ws || findPane(state.workspaces, ws.id, paneId)?.session?.id !== sessionId) return state;
-      const journal = withJournalEvent(state.journal, { e: "ran", v: 1, wsId: ws.id, sessionId, choice, at });
+      const pane = ws && findPane(state.workspaces, ws.id, paneId);
+      if (!ws || pane?.session?.id !== sessionId) return state;
+      const journal = withJournalEvent(state.journal, { e: "ran", v: 1, wsId: ws.id, agent: pane.agentType, sessionId, choice, at });
       return journal === state.journal ? state : { ...state, journal };
     }
     case "createTeam":

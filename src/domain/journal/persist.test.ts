@@ -30,9 +30,9 @@ const EVENTS: JournalEvent[] = [
       paneId: "pane-1",
     },
   },
-  { e: "sealed", v: 1, wsId: "ws-1", sessionId: "s-1", title: "auth bug", at: T },
-  { e: "ran", v: 1, wsId: "ws-1", sessionId: "s-1", choice: { id: "alpha", effort: "high" }, at: T },
-  { e: "deleted", v: 1, wsId: "ws-1", sessionId: "s-1", at: T },
+  { e: "sealed", v: 1, wsId: "ws-1", agent: "codex", sessionId: "s-1", title: "auth bug", at: T },
+  { e: "ran", v: 1, wsId: "ws-1", agent: "codex", sessionId: "s-1", choice: { id: "alpha", effort: "high" }, at: T },
+  { e: "deleted", v: 1, wsId: "ws-1", agent: "codex", sessionId: "s-1", at: T },
   { e: "wsDeleted", v: 1, wsId: "ws-1", at: T },
   {
     e: "record",
@@ -64,10 +64,11 @@ describe("journal line codec", () => {
       '{"e":"bound","v":1',
       '{"e":"sealed","v":1,"wsId":"ws-1"}',
       "[]",
+      '{"e":"deleted","v":1,"wsId":"ws-1","agent":null,"sessionId":"s-1","at":"2"}',
     ];
     const decoded = decodeJournalLines(lines);
     expect(decoded.events).toEqual([EVENTS[0]]);
-    expect(decoded.garbage).toBe(3);
+    expect(decoded.garbage).toBe(4);
     expect(decoded.foreign).toBe(0);
   });
 
@@ -116,18 +117,18 @@ describe("journal line codec", () => {
       ],
     };
     const lines = snapshotJournal(records).map(encodeJournalEvent);
-    expect(foldJournal(decodeJournalLines(lines).events)).toEqual(records);
+    expect(foldJournal(decodeJournalLines(lines).events).records).toEqual(records);
   });
 });
 
 describe("shouldCompactJournal", () => {
   it("compacts only a long, mostly-superseded log", () => {
-    expect(shouldCompactJournal(100, 1, 0)).toBe(false); // short
-    expect(shouldCompactJournal(600, 500, 0)).toBe(false); // still contributing
-    expect(shouldCompactJournal(900, 100, 0)).toBe(true);
+    expect(shouldCompactJournal(100, 1, false)).toBe(false); // short
+    expect(shouldCompactJournal(600, 500, false)).toBe(false); // still contributing
+    expect(shouldCompactJournal(900, 100, false)).toBe(true);
   });
 
-  it("any foreign line vetoes — a rewrite would drop a newer build's data", () => {
-    expect(shouldCompactJournal(900, 100, 1)).toBe(false);
+  it("skips an incomplete journal", () => {
+    expect(shouldCompactJournal(900, 100, true)).toBe(false);
   });
 });

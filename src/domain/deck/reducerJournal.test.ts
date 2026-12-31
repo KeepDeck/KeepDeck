@@ -75,6 +75,23 @@ describe("deckReducer journal", () => {
     }
   });
 
+  it("keeps the other agent live when two panes report the same id and model", () => {
+    const both = deckReducer(boundState(), {
+      type: "setPaneSession", wsId: "ws-1", paneId: "pane-2",
+      session: { id: "s-1", boundAt: AT }, at: AT,
+    });
+    const word = { type: "conversationRan", sessionId: "s-1", choice: { id: "alpha" }, at: AT } as const;
+    const first = deckReducer(both, { ...word, paneId: "pane-1" });
+    const second = deckReducer(first, { ...word, paneId: "pane-2" });
+    const closed = deckReducer(second, {
+      type: "closeAgent", wsId: "ws-1", paneId: "pane-2", at: AT, sealTitle: "review",
+    });
+    expect(closed.journal.records["ws-1"]).toMatchObject([
+      { agent: "codex", state: "live", cwd: "/repo", ran: { choice: word.choice } },
+      { agent: "claude", state: "closed", cwd: "/repo/wt", ran: { choice: word.choice }, title: "review" },
+    ]);
+  });
+
   it("uses a worktree pane's own cwd and branch", () => {
     const bound = deckReducer(
       state({ workspaces: [journalWorkspace()], activeId: "ws-1" }),
