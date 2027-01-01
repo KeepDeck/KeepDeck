@@ -71,7 +71,8 @@ export function BranchReviewSidebar({
           onChange={event => setFilter(event.target.value)} />
         <label><Checkbox checked={hideViewed} onChange={() => hide(!hideViewed)} /> Hide viewed</label>
       </div>
-      {files.length ? <FixedList className="kdg-stream-file-list" ariaLabel="Changed files" items={files} itemKey={fileKey}
+      {files.length ? <FixedList className="kdg-stream-file-list" ariaLabel="Changed files"
+        items={{ length: files.length, at: index => files[index] }} itemKey={fileKey}
         rowHeight={28} revealIndex={files.findIndex(file => file.key === active)}
         render={(file, _index, tabIndex) => <button type="button" className="kdg-stream-file-link"
           title={file.path} aria-current={file.key === active ? "location" : undefined} tabIndex={tabIndex}

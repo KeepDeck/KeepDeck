@@ -131,15 +131,20 @@ export function createBranchReview(
   let lastPick: string | undefined;
   const listeners = new Set<() => void>();
 
-  function set(patch: Partial<ReviewState>) {
-    state = { ...state, ...patch };
+  function replace(next: ReviewState) {
+    state = next;
     for (const listener of listeners) listener();
+  }
+
+  function set(patch: Partial<ReviewState>) {
+    replace({ ...state, ...patch });
   }
 
   function run<T>(work: (epoch: object) => Promise<T>) {
     const epoch = active;
     if (!epoch || state.loading) return;
     set({ loading: true, failure: undefined, draftFailure: undefined, notice: undefined });
+    if (active !== epoch) return;
     return work(epoch).finally(() => {
       if (epoch === active) set({ loading: false });
     });
@@ -165,17 +170,23 @@ export function createBranchReview(
   async function drafts(epoch: object, append = false) {
     const before = append ? state.older ?? undefined : undefined;
     const result = await request(epoch, { kind: "list", before });
-    if (result?.kind !== "drafts") return;
+    if (active !== epoch || !result) return;
+    if (result.kind !== "drafts") {
+      set({ failure: "unavailable" });
+      return;
+    }
     const seen = new Set(result.items.map(item => item.message.messageId));
-    set({
-      drafts: append ? [...state.drafts.filter(item => !seen.has(item.message.messageId)), ...result.items] : result.items,
-      older: result.before,
-    });
+    const items = append ? [...state.drafts.filter(item => !seen.has(item.message.messageId)), ...result.items] : result.items;
+    if (append && result.before !== null && (before === undefined || result.before >= before || items.length <= state.drafts.length)) {
+      set({ failure: "unavailable" });
+      return;
+    }
+    set({ drafts: items, older: result.before });
   }
 
   async function catalog(epoch: object, before?: number) {
     const result = await request(epoch, { kind: "reviews", before });
-    if (result?.kind !== "reviews") return;
+    if (active !== epoch || result?.kind !== "reviews") return;
     const previous = before ? state.catalog : state.catalog.filter(item => item.current.reviewUid === state.current?.reviewUid &&
       !result.items.some(row => row.current.reviewUid === item.current.reviewUid));
     set({ catalog: mergeCatalog(previous, result.items), earlier: result.before });
@@ -185,7 +196,7 @@ export function createBranchReview(
     const current = state.current;
     if (!current) return;
     const result = await request(epoch, { kind: "review", reviewUid: current.reviewUid, page });
-    if (result?.kind !== "review" || !sameRound(state.current, current)) return;
+    if (active !== epoch || result?.kind !== "review" || !sameRound(state.current, current)) return;
     const { review, items } = result;
     const changed = !sameRound(current, review.current);
     const patch: Partial<ReviewState> = {
@@ -248,10 +259,9 @@ export function createBranchReview(
     return input;
   }
 
-  function location(draft: ReviewDraft) {
+  function location(draft: ReviewDraft, listed = files.getSnapshot()) {
     const local = attempts.locations.get(draft.message.messageId);
     if (local) return local;
-    const listed = files.getSnapshot();
     const thread = !draft.anchor && state.threads.find(item => item.root.revision.threadId === draft.threadId);
     // Before the last page there may still be a second occurrence of the
     // same old path (for example two copies). Resolve only a unique path.
@@ -271,6 +281,7 @@ export function createBranchReview(
     attempts.drafts.set(input.id, action);
     return run(async epoch => {
       const result = await request(epoch, action, file, input);
+      if (active !== epoch) return;
       if (result?.kind !== "draft") {
         const error = state.draftFailure?.error;
         if (error && error !== "unavailable" && error !== "denied") attempts.drafts.delete(input.id);
@@ -303,6 +314,7 @@ export function createBranchReview(
       attempts.publication = publication;
       set({ publication });
       const result = await request(epoch, action);
+      if (active !== epoch) return;
       if (result?.kind !== "publication") {
         if (state.failure && state.failure !== "unavailable" && state.failure !== "denied") {
           attempts.publication = undefined;
@@ -325,7 +337,7 @@ export function createBranchReview(
 
   async function receipts(epoch: object, publicationId: string) {
     const result = await request(epoch, { kind: "deliveries", publicationId });
-    if (result?.kind === "deliveries") set({ receipts: result.items });
+    if (active === epoch && result?.kind === "deliveries") set({ receipts: result.items });
   }
 
   function refresh() {
@@ -333,10 +345,10 @@ export function createBranchReview(
       const first = !state.ready;
       const loaded = state.drafts.length;
       await drafts(epoch);
-      while (!state.failure && state.older && state.drafts.length < loaded) await drafts(epoch, true);
-      if (state.failure) return;
+      while (active === epoch && !state.failure && state.older && state.drafts.length < loaded) await drafts(epoch, true);
+      if (active !== epoch || state.failure) return;
       await catalog(epoch);
-      if (state.failure) return;
+      if (active !== epoch || state.failure) return;
       if (first) {
         const rounds = privateRounds(state);
         const pending = attempts.publication?.action;
@@ -370,7 +382,8 @@ export function createBranchReview(
       return () => {
         if (active !== epoch) return;
         active = undefined;
-        set({ ...initial, current: restore, publication: attempts.publication });
+        lastPick = undefined;
+        replace({ ...initial, current: restore, publication: attempts.publication });
       };
     },
     canWrite, inputHere, location, createInput, save, publish, refresh, select,

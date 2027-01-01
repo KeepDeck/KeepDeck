@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { expect, it, vi } from "vitest";
 import type {
   GitCommitChange, GitCommitPage, GitComparison, GitOperations, GitReviewAction,
@@ -25,8 +26,14 @@ function draft(i: number): ReviewDraft {
   };
 }
 
-function answer(result: GitReviewResult): GitReviewAnswer {
-  return { ok: true, snapshot: "snapshot", recipients: [], result };
+function answer(result: GitReviewResult, snapshot = "snapshot"): GitReviewAnswer {
+  return { ok: true, snapshot, recipients: [], result };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
 }
 
 it("reopens the input’s file, keeps another editor intact, and retries exact selected versions across pages", async () => {
@@ -91,14 +98,19 @@ it("reopens the input’s file, keeps another editor intact, and retries exact s
     list.retain([b]);
     await vi.waitFor(() => expect(list.getSnapshot().data.has(b.key)).toBe(true));
     const aLine = { file: a.key, side: "before", first: 5, end: 6 } as const;
-    const aFirst = model.createInput(aLine)!;
+    const aFirst = model.createInput(aLine);
+    assert(aFirst);
     aFirst.body = "A1";
-    const aInput = model.createInput({ ...aLine, first: 7, end: 8 }, undefined, undefined, true)!;
+    const aInput = model.createInput({ ...aLine, first: 7, end: 8 }, undefined, undefined, true);
+    assert(aInput);
     expect(aInput).toMatchObject({ id: aFirst.id, body: "A1", location: { first: 5, end: 8, side: "before", file: a.key } });
-    const bLocation = model.location(saved[0])!;
-    const bEdit = model.createInput(bLocation, saved[0])!;
+    const bLocation = model.location(saved[0]);
+    assert(bLocation);
+    const bEdit = model.createInput(bLocation, saved[0]);
+    assert(bEdit);
     bEdit.body = "B1";
-    const bNote = model.createInput({ ...bLocation, side: "before" })!;
+    const bNote = model.createInput({ ...bLocation, side: "before" });
+    assert(bNote);
     bNote.body = "B2";
     list.retain([a]);
     await vi.waitFor(() => expect(list.getSnapshot().data.has(a.key)).toBe(true));
@@ -133,4 +145,73 @@ it("reopens the input’s file, keeps another editor intact, and retries exact s
       expect(inputs.getSnapshot()).toHaveLength(2);
     } finally { stopReopened(); }
   } finally { stopReview(); stopFiles(); }
+});
+
+it("stops a paged refresh on close and rejects a continuation that makes no progress", async () => {
+  const change = file(0, "a.ts");
+  const changes = Array.from({ length: 33 }, (_, i) => draft(i));
+  const first = answer({ kind: "drafts", items: changes.slice(0, 16), before: 17 });
+  const second = answer({ kind: "drafts", items: changes.slice(16, 32), before: 1 });
+  const requested = deferred<void>();
+  const delayed = deferred<GitReviewAnswer>();
+  const read = vi.fn(async (before?: number) => before ? second : first);
+  const git: Pick<GitOperations, "range" | "compareCommit" | "review"> = {
+    async range() {
+      return { ok: true, value: { scope: "scope", version: "version", range: { parent: "base", commit: "tip" },
+        selection: "selection", changes: [change], next: null } };
+    },
+    async compareCommit() {
+      const side = change.after && { ...change.after, content: { kind: "text" as const, text: "example\n" } };
+      return { ok: true, value: { scope: "scope", version: "version", before: side, after: side, edits: [] } };
+    },
+    async review(_comparison, _snapshot, action) {
+      if (action.kind === "list") return read(action.before);
+      if (action.kind === "reviews") return answer({ kind: "reviews", items: [], before: null });
+      throw new Error("Unexpected review operation");
+    },
+  };
+  const files = createBranchReviewFiles(git, "scope", "version", choice, () => {});
+  const attempts: ReviewAttempts = { drafts: new Map(), locations: new Map() };
+  const model = createBranchReview(files, "comparison", new BranchReviewInputs(), undefined, attempts, "checkout");
+  const stopFiles = files.start();
+  const stop = model.start();
+  try {
+    await vi.waitFor(() => expect(files.getSnapshot().complete).toBe(true));
+    await model.refresh();
+    await model.older();
+    expect(model.getSnapshot().drafts).toHaveLength(32);
+    expect(model.getSnapshot().older).toBe(1);
+
+    read.mockImplementationOnce(() => { requested.resolve(); return delayed.promise; });
+    const interrupted = model.refresh();
+    await requested.promise;
+    stop();
+    expect(model.getSnapshot()).toMatchObject({ drafts: [], loading: false, ready: false });
+    expect(model.getSnapshot().older).toBeUndefined();
+    expect(model.getSnapshot().snapshot).toBeUndefined();
+
+    const stopAgain = model.start();
+    try {
+      const resumed = model.refresh();
+      delayed.resolve(answer({ kind: "drafts", items: changes.slice(0, 16), before: 17 }, "closed-snapshot"));
+      await interrupted;
+      await resumed;
+      expect(model.getSnapshot()).toMatchObject({ snapshot: "snapshot", older: 17, ready: true });
+      expect(model.getSnapshot().drafts).toHaveLength(16);
+      expect(read.mock.calls.map(([before]) => before)).toEqual([undefined, 17, undefined, undefined]);
+
+      await model.older();
+      read.mockResolvedValueOnce(first).mockResolvedValueOnce({ ok: false, error: "denied" });
+      await model.refresh();
+      expect(model.getSnapshot()).toMatchObject({ failure: "denied", loading: false, older: 17 });
+
+      await model.older();
+      read.mockResolvedValueOnce(first).mockResolvedValueOnce(answer({ kind: "drafts", items: [], before: 16 }));
+      await model.refresh();
+      expect(model.getSnapshot()).toMatchObject({ failure: "unavailable", loading: false, older: 17 });
+      expect(model.getSnapshot().drafts).toHaveLength(16);
+      await model.older();
+      expect(model.getSnapshot().drafts).toHaveLength(32);
+    } finally { stopAgain(); }
+  } finally { stop(); stopFiles(); }
 });

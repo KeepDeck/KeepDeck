@@ -71,6 +71,7 @@ type Props = {
 export function BranchReview({ identity, memory, git, graph, snapshot, branch, panes, copy, invalidate, back }: Props) {
   const live = pairFor(branch, snapshot);
   const [pinned, setPinned] = useState(() => memory.pairs.get(identity));
+  const [reload, setReload] = useState(0);
   const pair = pinned ?? live;
   const backButton = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => { backButton.current?.focus({ preventScroll: true }); }, []);
@@ -118,18 +119,18 @@ export function BranchReview({ identity, memory, git, graph, snapshot, branch, p
     <p className="kdg-stream-empty" role="status">{baseStatus(branch)}</p>
     {branch.failure && <div className="kdg-stream-empty"><Button size="sm" onClick={graph.branch.retry}>Retry</Button></div>}
   </section>;
-  return <ReviewPair key={key} reading={memory.reading(key)} identity={identity} comparison={key} choice={pair.choice}
-    scope={snapshot.scope} version={version} git={git} invalidate={invalidate} panes={panes} copy={copy} back={back} header={header} />;
+  return <ReviewPair key={JSON.stringify([key, snapshot.scope, version, reload])} reading={memory.reading(key)}
+    identity={identity} comparison={key} choice={pair.choice} scope={snapshot.scope} version={version} git={git}
+    invalidate={invalidate} panes={panes} copy={copy} back={back} header={header} restart={() => setReload(value => value + 1)} />;
 }
 
-function ReviewPair({ reading, identity, comparison, choice, scope, version, git, invalidate, panes, copy, back, header }: {
+function ReviewPair({ reading, identity, comparison, choice, scope, version, git, invalidate, panes, copy, back, header, restart }: {
   reading: Reading; identity: string; comparison: string; choice: BranchComparison;
   scope: string; version: string; git: GitOperations; invalidate: Props["invalidate"];
-  panes: PaneSnapshot[]; copy: CopyReviewText; back(): void; header: ReactNode;
+  panes: PaneSnapshot[]; copy: CopyReviewText; back(): void; header: ReactNode; restart(): void;
 }) {
-  const [reload, setReload] = useState(0);
   const files = useMemo(() => createBranchReviewFiles(git, scope, version, choice, invalidate),
-    [git, scope, version, choice, invalidate, reload]);
+    [git, scope, version, choice, invalidate]);
   const model = useMemo(() => createBranchReview(files, comparison, reading.inputs, reading.view.current, reading.attempts, identity),
     [files, comparison, reading, identity]);
   const hasFiles = useSyncExternalStore(files.subscribe, () => !!files.getSnapshot().files.length);
@@ -140,10 +141,9 @@ function ReviewPair({ reading, identity, comparison, choice, scope, version, git
     return () => { stopReview(); stopFiles(); };
   }, [files, model]);
   useEffect(() => { if (hasFiles) void model.refresh(); }, [hasFiles, model]);
-  return <BranchReviewStream key={JSON.stringify([scope, version, reload])}
-    comparison={comparison} files={files} model={model} inputs={reading.inputs}
+  return <BranchReviewStream comparison={comparison} files={files} model={model} inputs={reading.inputs}
     related={input => input.checkout === identity}
-    view={reading.view} panes={panes} copy={copy} restart={() => setReload(value => value + 1)}
+    view={reading.view} panes={panes} copy={copy} restart={restart}
     nextRound={review.snapshot && review.current && <NextReviewRound snapshot={review.snapshot} current={review.current}
       request={(snapshot, action) => files.review(undefined, snapshot, action)} disabled={review.loading || !!review.publication}
       onPresented={current => void model.select(current)} onNewReview={() => void model.select()} />}

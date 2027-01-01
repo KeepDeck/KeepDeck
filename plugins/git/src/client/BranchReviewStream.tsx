@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useHighlights } from "@keepdeck/code-kit";
-import type { PaneSnapshot, ReviewDraft } from "@keepdeck/plugin-api";
+import type { PaneSnapshot, ReviewDraft, ReviewThread } from "@keepdeck/plugin-api";
 import { Button, Checkbox, DisclosureChevron } from "@keepdeck/ui-kit";
 import { DiffLineCells, type ChangeGutter } from "@keepdeck/ui-kit/DiffView";
 import { useRowWindow } from "@keepdeck/ui-kit/useRowWindow";
@@ -75,7 +75,8 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
   const drawerPlace = useRef<Location | undefined>(undefined);
   const [focusLater, setFocusLater] = useState<Location>();
   const [scrollHeight, setScrollHeight] = useState(0);
-  const currentReview = review.catalog.find(item => item.current.reviewUid === review.current?.reviewUid);
+  const round = review.current;
+  const currentReview = review.catalog.find(item => item.current.reviewUid === round?.reviewUid);
   const continueReview = !review.current && review.catalog.find(item => item.snapshot === review.snapshot);
   const otherInputs = entries.filter(input => related(input) && (input.comparison !== comparison ||
     !!review.snapshot && input.snapshot !== review.snapshot)).length;
@@ -84,18 +85,18 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
   // Persist names, flags and a logical place only. All Git capabilities and
   // code text remain in this mounted stream and are released when it closes.
   useLayoutEffect(() => {
-    Object.assign(view, { mode, filter, hideViewed, viewed, closed, collapseAll: allClosed, current: review.current });
+    Object.assign(view, { mode, filter, hideViewed, viewed, closed, collapseAll: allClosed, current: round });
     if (review.ready) view.published = currentReview?.current;
-  }, [view, mode, filter, hideViewed, viewed, closed, allClosed, review.current, review.ready, currentReview]);
+  }, [view, mode, filter, hideViewed, viewed, closed, allClosed, round, review.ready, currentReview]);
 
   const openInputs = useMemo(() => entries.filter(input => input.comparison === comparison &&
-    input.snapshot === review.snapshot && sameRound(input.round, review.current)), [entries, comparison, review.snapshot, review.current]);
+    input.snapshot === review.snapshot && sameRound(input.round, round)), [entries, comparison, review.snapshot, round]);
   const notes = useMemo(() => {
     const byFile = new Map<string, InlineNote[]>();
     const editors = new Map(openInputs.map(input => [editorKey(input.id), input]));
     const edited = new Set(openInputs.map(input => input.edit?.message.messageId));
     const saved = new Map<string, ReviewDraft>();
-    const threads = new Map<string, { thread: typeof review.threads[number]; location: ReviewLocation }>();
+    const threads = new Map<string, { thread: ReviewThread; location: ReviewLocation }>();
     function add(key: string, location: ReviewLocation) {
       const row = { key, location };
       const list = byFile.get(location.file);
@@ -104,8 +105,8 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
     }
     if (!anotherSnapshot) {
       for (const draft of review.drafts) if (!edited.has(draft.message.messageId) &&
-        sameRound(review.current, { reviewUid: draft.message.reviewUid, number: draft.round })) {
-        const location = model.location(draft);
+        sameRound(round, { reviewUid: draft.message.reviewUid, number: draft.round })) {
+        const location = model.location(draft, listing);
         const key = draftKey(draft.message.messageId);
         if (location) {
           add(key, location);
@@ -114,8 +115,8 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
       }
       for (const thread of review.threads) {
         const draft = thread.root.revision;
-        if (draft.round !== review.current?.number) continue;
-        const location = model.location(draft);
+        if (draft.round !== round?.number) continue;
+        const location = model.location(draft, listing);
         const key = threadKey(draft.threadId);
         if (location) {
           add(key, location);
@@ -125,7 +126,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
       for (const [key, input] of editors) add(key, input.location);
     }
     return { byFile, editors, saved, threads };
-  }, [anotherSnapshot, model, openInputs, review.current, review.drafts, review.threads, listing.complete]);
+  }, [anotherSnapshot, model, openInputs, round, review.drafts, review.threads, listing]);
 
   const visible = useMemo(() => {
     const search = filter.trim().toLowerCase();
@@ -211,6 +212,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
   useLayoutEffect(() => {
     const node = scroll.current;
     if (!node) return;
+    setScrollHeight(node.clientHeight);
     let width = node.clientWidth;
     const observer = new ResizeObserver(() => {
       setScrollHeight(node.clientHeight);
@@ -221,7 +223,6 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
     });
     observer.observe(node);
     return () => observer.disconnect();
-    setScrollHeight(node.clientHeight);
   }, []);
 
   // A file or note jump has two stages. Its header exists immediately,
@@ -257,7 +258,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
     }
     view.place = destination;
     jump(undefined);
-  });
+  }, [destination, fileAt, noteAt, lineAt, window, listing.data, listing.complete, view]);
 
   useLayoutEffect(() => {
     if (focusLater && !review.loading) {
@@ -380,15 +381,17 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
     if (drawer) closeDrawer(true);
     else back();
   }}>
-    <header className="kdg-stream-bar">
+    <header className="kdg-stream-bar" onPointerDownCapture={event => {
+      const target = event.target;
+      const Element = event.currentTarget.ownerDocument.defaultView?.Element;
+      if (!Element || !(target instanceof Element)) return;
+      if (target.closest("[data-review-mode-switch]")) modePlace.current = readingPlace(true);
+      if (!drawer && filesButton.current?.contains(target)) drawerPlace.current = readingPlace(true);
+    }}>
       {header}
       <div role="group" aria-label="Review diff view" className="kdg-review-row">
         {(["inline", "split"] as const).map(value => <Button key={value} size="sm" pressed={mode === value}
-          onPointerDown={event => {
-            if (mode !== value && scroll.current?.contains(event.currentTarget.ownerDocument.activeElement)) {
-              modePlace.current = readingPlace(true);
-            }
-          }}
+          data-review-mode-switch={mode !== value ? value : undefined}
           onClick={() => {
             if (value === mode) return;
             jump(modePlace.current ?? readingPlace(true) ?? view.place);
@@ -404,7 +407,6 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
         setRevealFile(returnPlace.file);
       }}>Back to reading</Button>}
       <Button size="sm" className="kdg-stream-files-toggle" ref={filesButton} expanded={drawer}
-        onPointerDown={() => { if (!drawer) drawerPlace.current = readingPlace(true); }}
         onClick={() => drawer ? closeDrawer(true) : setDrawer(true)}>{drawer ? "Hide files" : "Files & drafts"}</Button>
     </header>
     {(anotherSnapshot || continueReview || otherInputs > 0 || listing.failure || review.failure || review.notice || review.loading || review.draftFailure) &&
