@@ -16,6 +16,7 @@ import type { CommandId } from "./generated/lifecycle/CommandId";
 import type { DeckFacts } from "./generated/lifecycle/DeckFacts";
 import type { Dir } from "./generated/lifecycle/Dir";
 import type { ExitReport } from "./generated/lifecycle/ExitReport";
+import type { FolderChange } from "./generated/lifecycle/FolderChange";
 import type { FolderUsage } from "./generated/lifecycle/FolderUsage";
 import type { FolderUsageRead } from "./generated/lifecycle/FolderUsageRead";
 import type { Heard } from "./generated/lifecycle/Heard";
@@ -28,6 +29,7 @@ import type { Outcome } from "./generated/lifecycle/Outcome";
 import type { PermitId } from "./generated/lifecycle/PermitId";
 import type { Place } from "./generated/lifecycle/Place";
 import type { Preview } from "./generated/lifecycle/Preview";
+import type { ProjectFolder } from "./generated/lifecycle/ProjectFolder";
 import type { Reply } from "./generated/lifecycle/Reply";
 import type { StartFacts } from "./generated/lifecycle/StartFacts";
 import type { Revision } from "./generated/lifecycle/Revision";
@@ -96,6 +98,10 @@ export function beginDetach(id: CommandId, read: FolderUsageRead): Promise<Reply
 
 export function readFolderUsage(read: FolderUsageRead): Promise<FolderUsage> {
   return invoke<FolderUsage>("lifecycle_folder_usage", { read });
+}
+
+export function previewFolderChange(read: FolderUsageRead, from: ProjectFolder, path: string): Promise<FolderChange> {
+  return invoke<FolderChange>("lifecycle_preview_folder_change", { read, from, path });
 }
 
 /** What holds a folder: the operations of the machine that name it. */

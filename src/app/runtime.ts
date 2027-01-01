@@ -1,4 +1,4 @@
-import { paneFolders, remoteEndpointOf, type Pane, type Workspace } from "../domain/deck";
+import { paneFolders, remoteEndpointOf, type Pane, type ProjectFolder, type Workspace } from "../domain/deck";
 import { listApplications, openPath, openUrl, resolveLinkPath } from "../ipc/app";
 import { readImageTempPath, readText, writeText } from "../ipc/clipboard";
 import { log } from "../ipc/log";
@@ -69,6 +69,7 @@ import {
   beginDetach,
   bootHandshake,
   claimsOn,
+  previewFolderChange,
   previewIntent,
   readFolderUsage,
   releaseLease,
@@ -89,6 +90,7 @@ import { createLifecycleSnapshot } from "./lifecycleSnapshot";
 import { connectLifecycle, sessionHistory } from "./lifecycle/connection";
 import type { WorkspaceRef } from "../domain/workspaceInstance";
 import type { FolderUsageRead } from "../ipc/generated/lifecycle/FolderUsageRead";
+import type { FolderChange } from "../ipc/generated/lifecycle/FolderChange";
 import type { Outcome } from "../ipc/generated/lifecycle/Outcome";
 import type { FolderUsage } from "../ipc/generated/lifecycle/FolderUsage";
 import { createSavedDeckReporter } from "./lifecycle/savedDeck";
@@ -941,6 +943,13 @@ export function createAppRuntime(
     shell,
     notificationPermission,
     directoryProbe,
+    async previewFolderChange(workspace: WorkspaceRef, from: ProjectFolder, path: string): Promise<FolderChange> {
+      const stale: FolderChange = { kind: "refused", refusal: { kind: "workspaceChanged" } };
+      return withFolderFacts<FolderChange>(workspace, from.id, stale, async (read, current) => {
+        const answer = await previewFolderChange(read, from, path);
+        return current() ? answer : stale;
+      });
+    },
     async folderUsage(workspace: WorkspaceRef, folderId: string): Promise<FolderUsage> {
       const unknown: FolderUsage = { kind: "unknown", users: [] };
       return withFolderFacts<FolderUsage>(workspace, folderId, unknown, async (read, current) => {

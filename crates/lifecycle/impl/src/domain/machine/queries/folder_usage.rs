@@ -98,16 +98,22 @@ impl<'a> Locations<'a> {
 
 /// A snapshot, not permission to detach. Repeat with current facts before
 /// changing a binding. The last folder can be just as unused as any other.
-pub fn folder_usage(
+/// Only a proven move can supply a different observed binding. Recorded
+/// starts and tickets still name the original folder after such a move.
+pub(in crate::domain::machine) fn folder_usage(
     state: &State,
     workspace: &WorkspaceId,
     folder_id: &str,
+    moved: Option<&ProjectFolder>,
     facts: FolderUsageFacts<'_>,
 ) -> FolderUsage {
     let Some(folder) = state.world.workspaces.get(workspace).and_then(|ws| ws.folder(Some(folder_id))) else {
         return if state.boot.cleans() { FolderUsage::Missing } else { FolderUsage::Unknown { users: Vec::new() } };
     };
-    let mut places = Locations::new(folder, &facts);
+    let mut places = Locations::new(moved.unwrap_or(folder), &facts);
+    if moved.is_some() {
+        places.roots.push(&folder.path);
+    }
     places.incomplete |= !state.boot.cleans() || state.facts_page != state.page;
     // Keep a known checkout even if the registration is no longer visible.
     for receipt in &state.receipts {

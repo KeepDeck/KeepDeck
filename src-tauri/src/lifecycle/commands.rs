@@ -12,7 +12,7 @@ use keepdeck_lifecycle::domain::machine::snapshot::{snapshot, Heard, Versioned};
 use keepdeck_lifecycle::domain::machine::start::StartFacts;
 use keepdeck_lifecycle::domain::machine::{Event, LeaseAsk, Load, PageEvent, State};
 use keepdeck_lifecycle::domain::model::{ExitReport, Intent, Place, Reply};
-use keepdeck_lifecycle::domain::world::DeckFacts;
+use keepdeck_lifecycle::domain::world::{DeckFacts, ProjectFolder};
 use keepdeck_lifecycle::infrastructure::requester::reply;
 use tauri::ipc::Channel;
 use tokio::sync::watch;
@@ -182,6 +182,13 @@ pub fn lifecycle_claims(lifecycle: tauri::State<'_, Lifecycle>, path: Dir) -> Ve
 #[tauri::command(async)]
 pub fn lifecycle_folder_usage(lifecycle: tauri::State<'_, Lifecycle>, read: FolderUsageRead) -> FolderUsage {
     super::folder_usage::read_usage(&lifecycle, &read)
+}
+
+#[tauri::command(async)]
+pub fn lifecycle_preview_folder_change(
+    lifecycle: tauri::State<'_, Lifecycle>, read: FolderUsageRead, from: ProjectFolder, path: String,
+) -> queries::FolderChange {
+    super::folder_usage::preview_change(&lifecycle, &read, from, path)
 }
 
 #[tauri::command]

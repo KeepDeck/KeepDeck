@@ -69,6 +69,39 @@ pub struct Selected {
     pub linked: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LinkedIdentity {
+    pub checkout: super::journal::Directory,
+    pub admin: super::journal::Directory,
+}
+
+/// Lossless on the wire, including on volumes without birth times.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "lifecycle/")]
+pub struct LinkedKey {
+    pub checkout: String,
+    pub admin: String,
+}
+
+impl Selected {
+    pub fn directory_key(&self) -> String {
+        format!("{}:{}", self.key.0, self.key.1)
+    }
+}
+
+impl LinkedIdentity {
+    pub fn key(&self) -> LinkedKey {
+        fn stamp(dir: &super::journal::Directory) -> String {
+            let key = format!("{}:{}", dir.device, dir.inode);
+            match dir.created {
+                Some((seconds, nanos)) => format!("{key}:{seconds}:{nanos}"),
+                None => key,
+            }
+        }
+        LinkedKey { checkout: stamp(&self.checkout), admin: stamp(&self.admin) }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Observations {
     /// Physical matches for older attachments without saved identities.
@@ -76,6 +109,10 @@ pub struct Observations {
     pub known_keys: std::collections::BTreeMap<Dir, (u64, u64)>,
     pub selected: Vec<Selected>,
     pub linked: Vec<Dir>,
+    /// Only for verified registrations. A missing stamp never removes a
+    /// path from the inventory.
+    #[serde(default)]
+    pub linked_ids: std::collections::BTreeMap<Dir, LinkedIdentity>,
     pub bases: Vec<Dir>,
 }
 

@@ -4,17 +4,28 @@
 
 use super::{capture, create, Kind, State};
 use crate::domain::dir::Dir;
+use crate::domain::doors::Observations;
 use crate::domain::ids::{AttemptId, OpId, PaneId, TeamId, WorkspaceId};
 use crate::domain::journal::{Receipt, Ticket};
 use crate::domain::model::{Consent, Folder, Intent, Place, Refusal};
 use crate::domain::places;
-use crate::domain::world::TeamAt;
+use crate::domain::world::{ProjectFolder, TeamAt};
 use keepdeck_lifecycle_api::SessionId;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod folder_change;
+pub use folder_change::{ChangeCheck, FolderChange, FolderChangeAction, FolderChangePlan};
 mod folder_usage;
-pub use folder_usage::{folder_usage, FolderUsage, FolderUsageFacts, FolderUser};
+pub(super) use folder_usage::{folder_usage, FolderUsageFacts};
+pub use folder_usage::{FolderUsage, FolderUser};
+
+/// Host observations for one reading of the page's journal index.
+pub struct FolderUsageDisk {
+    pub inspection: Option<Observations>,
+    pub resolved: BTreeMap<Dir, Dir>,
+    pub journal_confirmed: bool,
+}
 
 /// One reading of the page's journal and agent contributions, at the same
 /// revision as the pane facts. Only the machine can locate the selection.
@@ -53,22 +64,27 @@ impl FolderUsageRead {
             && state.plugin_roots().0.get(&self.workspace).is_some_and(|root| root.instance == self.instance)
     }
 
-    pub fn answer(
+    pub fn answer(&self, state: &State, disk: &FolderUsageDisk) -> FolderUsage {
+        self.usage(state, disk, None, disk.inspection.as_ref())
+    }
+
+    fn usage(
         &self,
         state: &State,
-        inspection: Option<&crate::domain::doors::Observations>,
-        resolved: &BTreeMap<Dir, Dir>,
-        journal_confirmed: bool,
+        disk: &FolderUsageDisk,
+        moved: Option<&ProjectFolder>,
+        inspection: Option<&Observations>,
     ) -> FolderUsage {
-        let usage = folder_usage(state, &self.workspace, &self.folder_id, FolderUsageFacts {
+        let facts = FolderUsageFacts {
             history: Some(&self.history),
             supports_resume: &self.supports_resume,
             inspection,
-            resolved,
-        });
+            resolved: &disk.resolved,
+        };
+        let usage = folder_usage(state, &self.workspace, &self.folder_id, moved, facts);
         match usage {
-            FolderUsage::Free if !journal_confirmed => FolderUsage::Unknown { users: Vec::new() },
-            FolderUsage::InUse { users } if !journal_confirmed => FolderUsage::Unknown { users },
+            FolderUsage::Free if !disk.journal_confirmed => FolderUsage::Unknown { users: Vec::new() },
+            FolderUsage::InUse { users } if !disk.journal_confirmed => FolderUsage::Unknown { users },
             other => other,
         }
     }

@@ -1,6 +1,9 @@
 //! Observe a whole selection without changing any checkout. Keep descriptors
 //! open across both reads so a replacement cannot recycle a directory's inode.
-use super::{creation::dir, identity, resolved, DirectoryId, RepoLocks};
+use super::{
+    creation::{dir, stamp},
+    identity, resolved, DirectoryId, RepoLocks,
+};
 use crate::fs_beneath::{identity_of, open_dir};
 use keepdeck_git::{
     checkout::{read_facts, Checkout, Facts, Kind},
@@ -11,7 +14,7 @@ use keepdeck_lifecycle::domain::{
     doors::{
         FolderCheck, Inspection,
         InspectionError::{self, Busy, Unavailable},
-        Observations, Selected,
+        LinkedIdentity, Observations, Selected,
     },
     world::GitIdentity,
 };
@@ -121,6 +124,7 @@ pub(crate) fn inspect(locks: &RepoLocks, check: &FolderCheck) -> Inspection {
     // The map orders only the locks. The deck keeps the picker's order.
     let mut repos = BTreeMap::new();
     let mut linked = Vec::new();
+    let mut linked_ids = BTreeMap::new();
     for (facts, common) in folders.iter().filter_map(|f| f.git.as_ref()) {
         repos.insert(common.key, None);
         for row in facts.registrations.iter().filter(|row| !row.main) {
@@ -175,6 +179,18 @@ pub(crate) fn inspect(locks: &RepoLocks, check: &FolderCheck) -> Inspection {
         if current.as_ref() != folder.git.as_ref().map(|(facts, _)| facts) {
             return Err(Unavailable(folder.path.clone()));
         }
+        for row in current
+            .iter()
+            .flat_map(|facts| &facts.registrations)
+            .filter(|row| !row.main)
+        {
+            if let (Some(checkout), Some(admin)) = (stamp(&row.path), stamp(&row.private)) {
+                linked_ids.insert(
+                    dir(&row.path).ok_or(Busy)?,
+                    LinkedIdentity { checkout, admin },
+                );
+            }
+        }
     }
     // Keep the new picks pinned until after resolving old attachments.
     // Unavailable old folders can still be compared by saved identity.
@@ -194,6 +210,7 @@ pub(crate) fn inspect(locks: &RepoLocks, check: &FolderCheck) -> Inspection {
         known_keys,
         selected,
         linked,
+        linked_ids,
         bases,
     })
 }

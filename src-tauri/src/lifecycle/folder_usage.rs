@@ -9,8 +9,11 @@ use keepdeck_lifecycle::domain::{
     ids::WorkspaceId,
     machine::{
         migration::RecordedStart,
-        queries::{FolderUsage, FolderUsageRead},
+        queries::{FolderChange, FolderUsage, FolderUsageDisk, FolderUsageRead},
+        State,
     },
+    model::Refusal,
+    world::ProjectFolder,
 };
 use std::collections::BTreeSet;
 
@@ -77,6 +80,36 @@ pub(super) fn read_usage(lifecycle: &Lifecycle, read: &FolderUsageRead) -> Folde
     if !read.current(state) {
         return FolderUsage::Unknown { users: Vec::new() };
     }
+    let answer = read.answer(state, &usage_disk(lifecycle, read, state));
+    if states.has_changed().is_err() || states.borrow().version != at.version {
+        return FolderUsage::Unknown { users: Vec::new() };
+    }
+    answer
+}
+
+pub(super) fn preview_change(
+    lifecycle: &Lifecycle,
+    read: &FolderUsageRead,
+    from: ProjectFolder,
+    path: String,
+) -> FolderChange {
+    let states = lifecycle.requester().machine().state();
+    let at = states.borrow().clone();
+    let state = &at.value;
+    let answer = read.change_check(state, from, path).and_then(|check| {
+        let disk = usage_disk(lifecycle, read, state);
+        let candidate = lifecycle.doors().inspect_project(check.candidate());
+        check.answer(state, &disk, candidate)
+    });
+    if states.has_changed().is_err() || states.borrow().version != at.version {
+        return FolderChange::Refused {
+            refusal: Refusal::WorkspaceChanged,
+        };
+    }
+    answer.unwrap_or_else(|refusal| FolderChange::Refused { refusal })
+}
+
+fn usage_disk(lifecycle: &Lifecycle, read: &FolderUsageRead, state: &State) -> FolderUsageDisk {
     let world = &state.world;
     let folder = world
         .workspaces
@@ -110,9 +143,9 @@ pub(super) fn read_usage(lifecycle: &Lifecycle, read: &FolderUsageRead) -> Folde
             })
             .ok()
     });
-    let answer = read.answer(state, inspection.as_ref(), &resolved, confirmed);
-    if states.has_changed().is_err() || states.borrow().version != at.version {
-        return FolderUsage::Unknown { users: Vec::new() };
+    FolderUsageDisk {
+        inspection,
+        resolved,
+        journal_confirmed: confirmed,
     }
-    answer
 }

@@ -546,8 +546,8 @@ fn folder_usage_keeps_the_leads_original_start_after_close_and_reload() {
             path: path.clone(), resolved: path.clone(), key: (1, 2), id: "unused".into(), identity: None, linked: false,
             git: (id != "notes").then(|| GitIdentity { root: path, common: Dir::new(&format!("/{id}/.git")), identity: None }),
         };
-        folder_usage(&sim.state, &ws(), id, FolderUsageFacts {
-            inspection: Some(&Observations { known_keys: Default::default(), selected: vec![selected], linked: vec![Dir::new(linked)], bases: vec![] }),
+        folder_usage(&sim.state, &ws(), id, None, FolderUsageFacts {
+            inspection: Some(&Observations { selected: vec![selected], linked: vec![Dir::new(linked)], ..Default::default() }),
             history: Some(history), supports_resume: &BTreeMap::from([("audit".into(), false)]),
             resolved: &BTreeMap::from([
                 (Dir::new("/kernel"), Dir::new("/kernel")), (Dir::new("/k0"), Dir::new("/k0")),
@@ -584,4 +584,83 @@ fn folder_usage_keeps_the_leads_original_start_after_close_and_reload() {
     history.ambiguous.push(AmbiguousSession { ws_id: ws(), session_id: "s-1".into() });
     assert_eq!(kernel(&sim, &history), FolderUsage::Unknown { users });
     assert_eq!(read(&sim, "notes", &history, "/trees/review"), FolderUsage::Unknown { users: vec![] });
+}
+
+#[test]
+fn change_folder_preserves_closed_starts_and_refuses_a_lost_or_replaced_checkout() {
+    use crate::domain::doors::{LinkedIdentity, Observations, Selected};
+    use crate::domain::world::GitIdentity;
+    use queries::{FolderChange, FolderChangeAction, FolderUsageDisk, FolderUsageRead, FolderUser};
+
+    let mut sim = Sim::starting(root_facts());
+    let git = |path: &str| GitIdentity {
+        root: Dir::new(path), common: Dir::new(&format!("{path}/.git")), identity: Some("common".into()),
+    };
+    let folder = &mut sim.state.world.workspaces.get_mut(&elsewhere()).unwrap().primary;
+    folder.identity = Some("original".into());
+    folder.git_identity = Some(git("/b"));
+    let from = folder.clone();
+    let mut read = FolderUsageRead {
+        page: 0, seq: sim.state.starts.facts.as_ref().unwrap().seq, workspace: elsewhere(),
+        instance: "ws-b#1".into(), folder_id: from.id.clone(), journal_lines: Some(0),
+        history: SessionHistory { records: BTreeMap::new(), garbage: 0, foreign: 0, ambiguous: vec![] },
+        supports_resume: BTreeMap::new(),
+    };
+    let observed = |path: &str, identity: &str| Observations {
+        selected: vec![Selected {
+            path: Dir::new(path), resolved: Dir::new(path), key: (2, 1), id: "fresh".into(),
+            identity: Some(identity.into()), git: Some(git(path)), linked: false,
+        }],
+        bases: vec![Dir::new("/wt")], ..Default::default()
+    };
+    let mut disk = FolderUsageDisk {
+        inspection: Some(observed("/b", "original")), resolved: BTreeMap::new(), journal_confirmed: true,
+    };
+    let preview = |sim: &Sim, read: &FolderUsageRead, disk: &FolderUsageDisk, candidate: Observations| {
+        read.change_check(&sim.state, from.clone(), candidate.selected[0].path.as_str().into())?
+            .answer(&sim.state, disk, Ok(candidate))
+    };
+    let other = observed("/other", "different");
+    assert_eq!(preview(&sim, &read, &disk, observed("/b", "original")), Ok(FolderChange::Same));
+    let Ok(FolderChange::Plan { plan }) = preview(&sim, &read, &disk, other.clone()) else { panic!("free") };
+    assert_eq!(plan.action, FolderChangeAction::Replace);
+    assert_ne!(plan.selected.id, from.id);
+    disk.journal_confirmed = false;
+    assert!(matches!(preview(&sim, &read, &disk, other.clone()), Ok(FolderChange::UsageUnknown { .. })));
+    disk.journal_confirmed = true;
+    read.history.records.insert(elsewhere(), vec![RecordedStart {
+        agent: "cli".into(), session_id: "s".into(), cwd: "/b".into(), branch: None, team_id: None,
+    }]);
+    let Ok(FolderChange::Plan { plan }) = preview(&sim, &read, &disk, other) else { panic!("occupied") };
+    assert_eq!(plan.action, FolderChangeAction::Add);
+    assert!(matches!(plan.users.as_slice(), [FolderUser::Session { .. }]));
+
+    disk.inspection = None;
+    let mut receipt = owned(2);
+    receipt.workspace = elsewhere();
+    // The creation still names the checkout before its first move.
+    // The planned root id is the one now observed at /moved.
+    receipt.ticket.repo = Dir::new("/original");
+    let plan = receipt.ticket.plan.as_mut().unwrap();
+    plan.common = Dir::new("/original/.git");
+    plan.root_id = (2, 1);
+    let destination = receipt.ticket.path.clone();
+    let birth = receipt.ticket.birth.as_mut().unwrap();
+    birth.checkout.created = Some((1, 0));
+    birth.admin.created = Some((2, 0));
+    let id = LinkedIdentity { checkout: birth.checkout.clone(), admin: birth.admin.clone() };
+    sim.state.receipts.push(receipt);
+    let mut moved = observed("/moved", "original");
+    assert!(preview(&sim, &read, &disk, moved.clone()).is_err());
+    moved.linked.push(destination.clone());
+    moved.linked_ids.insert(destination.clone(), id);
+    let Ok(FolderChange::Plan { plan }) = preview(&sim, &read, &disk, moved.clone()) else { panic!("verified move") };
+    assert_eq!(plan.action, FolderChangeAction::Relink);
+    assert_eq!(plan.selected.id, from.id);
+    assert!(matches!(plan.users.as_slice(), [FolderUser::Session { path, .. }] if path == &from.path));
+    moved.linked_ids.get_mut(&destination).unwrap().admin.inode += 1;
+    assert!(preview(&sim, &read, &disk, moved).is_err());
+    let pending = read.change_check(&sim.state, from, "/other".into()).unwrap();
+    sim.facts(|_| {});
+    assert_eq!(pending.answer(&sim.state, &disk, Ok(observed("/other", "different"))), Err(Refusal::WorkspaceChanged));
 }

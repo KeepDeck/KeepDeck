@@ -184,7 +184,7 @@ impl Sim {
             resolved: path.clone(), path, key: (1, i as u64), id: format!("folder-{i}"),
             identity: None, git: None, linked: false,
         }).collect();
-        let mut result = Ok(Observations { known_keys: Default::default(), selected, bases: check.bases, linked: vec![] });
+        let mut result = Ok(Observations { selected, bases: check.bases, ..Default::default() });
         change(&mut result);
         self.send(Event::ProjectInspected { op, result });
     }

@@ -287,11 +287,12 @@ fn known_checkout(state: &State, row: &Selected) -> bool {
     })
 }
 
-fn validate(
+pub(super) fn validate(
     state: &State,
     workspace: &WorkspaceId,
     pending: &Pending,
-    facts: Observations,
+    facts: &Observations,
+    changing: Option<&str>,
 ) -> Result<Vec<ProjectFolder>, Refusal> {
     let check = &pending.check;
     let (base, legacy, existing) = match &pending.action {
@@ -316,18 +317,21 @@ fn validate(
     if let Some(ws) = existing {
         for folder in ws.folders() {
             ids.insert(folder.id.clone());
-            keys.extend(facts.known_keys.get(&folder.path).copied());
+            if Some(folder.id.as_str()) != changing {
+                keys.extend(facts.known_keys.get(&folder.path).copied());
+            }
         }
     }
     let mut folders = Vec::new();
-    for row in facts.selected {
+    for row in &facts.selected {
         let path = row.path.as_str().to_owned();
         if !keys.insert(row.key)
             || existing.is_some_and(|ws| {
                 ws.folders().any(|folder| {
-                    folder.path == row.path
-                        || folder.path == row.resolved
-                        || row.identity.is_some() && folder.identity == row.identity
+                    Some(folder.id.as_str()) != changing
+                        && (folder.path == row.path
+                            || folder.path == row.resolved
+                            || row.identity.is_some() && folder.identity == row.identity)
                 })
             })
         {
@@ -338,7 +342,7 @@ fn validate(
         if !legacy && (row.linked || registered) {
             return Err(Refusal::LinkedFolder { path });
         }
-        if row.git.is_none() && (registered || known_checkout(state, &row)) {
+        if row.git.is_none() && (registered || known_checkout(state, row)) {
             return Err(Refusal::FolderUnavailable { path });
         }
         for at in [&row.path, &row.resolved] {
@@ -364,20 +368,29 @@ fn validate(
         let id = if legacy {
             ProjectFolder::LEGACY_ID.to_owned()
         } else {
-            row.id
+            row.id.clone()
         };
         if id.is_empty() || !ids.insert(id.clone()) {
             return Err(Refusal::Busy);
         }
         folders.push(ProjectFolder {
             id,
-            path: row.path,
-            identity: row.identity,
-            git_identity: row.git,
+            path: row.path.clone(),
+            identity: row.identity.clone(),
+            git_identity: row.git.clone(),
             common: None,
         });
     }
     Ok(folders)
+}
+
+pub(super) fn inspection_refusal(error: InspectionError) -> Refusal {
+    match error {
+        InspectionError::Busy => Refusal::Busy,
+        InspectionError::Unavailable(dir) => Refusal::FolderUnavailable {
+            path: dir.as_str().to_owned(),
+        },
+    }
 }
 
 pub(super) fn inspected(state: &mut State, id: OpId, result: Inspection, fx: &mut Fx) {
@@ -386,13 +399,8 @@ pub(super) fn inspected(state: &mut State, id: OpId, result: Inspection, fx: &mu
         return;
     };
     let checked = result
-        .map_err(|error| match error {
-            InspectionError::Busy => Refusal::Busy,
-            InspectionError::Unavailable(dir) => Refusal::FolderUnavailable {
-                path: dir.as_str().to_owned(),
-            },
-        })
-        .and_then(|facts| validate(state, &op.workspace, pending, facts));
+        .map_err(inspection_refusal)
+        .and_then(|facts| validate(state, &op.workspace, pending, &facts, None));
     let op = state.ops.get_mut(&id).expect("checking project");
     let Kind::InspectProject(pending) = &op.kind else {
         return;
