@@ -333,7 +333,7 @@ pub enum Write {
     Forget { before: f64 },
     /// The ends of files that are owed now, and none for one that is not any
     /// more.
-    Ends(BTreeMap<Session, Option<Arc<UnreadEnd>>>),
+    Ends(Map<Session, Option<Arc<UnreadEnd>>>),
 }
 
 /// A batch, decided: the changes, and each bucket they touch as it is then.
@@ -681,7 +681,7 @@ impl State {
         match chore {
             Chore::SetBucketsAside => (!contents.unreadable.is_empty()).then(|| Write::SetBucketsAside(contents.unreadable.clone())),
             Chore::Seen => (!self.unkept.is_empty()).then(|| Write::Seen(self.unkept.clone())),
-            Chore::Ends => self.ends_to_keep(contents),
+            Chore::Ends => self.ends.to_keep(),
             Chore::Prices => self.prices.clone().map(|(rows, looked)| Write::Prices { rows, looked }),
             Chore::Teams => self.filling.clone().map(Write::Teams),
             Chore::Forget => self.repairs.forget().map(|before| Write::Forget { before }),
@@ -740,8 +740,6 @@ impl State {
             self.queue.delay_all();
         }
         self.turn_repairs_away();
-        let waiting = &self.queue;
-        self.ends.settle(|number| waiting.holds_end(number));
         self.ask_the_page();
         if matches!(self.store, Store::Ready { .. }) && self.flight.is_none() {
             if let Some(step) = self.contents.as_ref().and_then(|contents| self.due(contents)) {
@@ -805,7 +803,7 @@ impl State {
             return;
         }
         if last_look || changes == Changes::default() {
-            self.queue.remove(number);
+            self.finish_batch(number);
             return;
         }
         let mut buckets: BTreeMap<Slot, Bucket> = BTreeMap::new();
@@ -826,7 +824,7 @@ impl State {
     /// The write landed: memory follows the store.
     fn landed(&mut self, of: Origin, write: &Write) {
         match of {
-            Origin::Batch(number) => self.queue.remove(number),
+            Origin::Batch(number) => self.finish_batch(number),
             Origin::Chore(chore) => {
                 self.turns.remove(&chore);
             }
@@ -841,6 +839,8 @@ impl State {
                     }
                     self.unkept.remove_mut(session);
                     self.queue.refresh(session, true);
+                    self.ends.used(session, contents.sessions[session].first_seen);
+                    self.ends.compare(session, contents);
                 }
             }
             Write::Book(booking) => {
@@ -851,6 +851,7 @@ impl State {
                         contents.price_index.record(slot, bucket, &contents.journal);
                         contents.recent.record(&booking.session, slot);
                         self.repairs.bucket_changed(&booking.session, slot);
+                        self.ends.used(&booking.session, bucket.last_at);
                         spent.buckets.insert_mut(slot.clone(), bucket.clone());
                     }
                     for change in &booking.changes.accounts {
@@ -907,7 +908,8 @@ impl State {
                         None => {
                             contents.ends.remove_mut(session);
                         }
-                    };
+                    }
+                    self.ends.compare(session, contents);
                 }
             }
         }
@@ -969,7 +971,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             }
             next.queue.loaded(&contents);
             next.fill(&contents);
-            next.ends_loaded(&contents.ends);
+            next.ends_loaded(&contents);
             // A write that landed unheard is owed no more.
             let owed: Vec<Chore> = CHORES.into_iter().filter(|chore| next.chore(*chore, &contents).is_some()).collect();
             next.turns.retain(|chore, _| owed.contains(chore));
@@ -1053,7 +1055,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             next.see(&session, seen);
             next.readings.now = now;
             let number = next.ticket();
-            next.ends.follow(session.clone(), end, number);
+            next.ends.follow(&session, end, number, next.contents.as_ref());
             next.asked.push(Asked { ask, session, now });
         }
         Event::TeamsKnown(known) => {

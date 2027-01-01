@@ -30,7 +30,6 @@ pub(super) struct Queue {
     stuck: Set<u64>,
     /// Once delayed, a batch stays delayed until it leaves the queue.
     timely: Set<u64>,
-    ends: Set<u64>,
     gathering: Map<(Session, String), u64>,
     tickets: Map<u64, u64>,
     pub(super) timers: Map<u64, Turn>,
@@ -43,10 +42,6 @@ impl Queue {
 
     pub(super) fn delay_all(&mut self) {
         self.timely = Set::default();
-    }
-
-    pub(super) fn holds_end(&self, number: u64) -> bool {
-        self.ends.contains(&number)
     }
 
     pub(super) fn read_from(&self, session: &Session, booked_to: f64) -> f64 {
@@ -140,9 +135,6 @@ impl Queue {
         if !head.is_some_and(|head| self.failed(head)) {
             self.timely.insert_mut(number);
         }
-        if let Some(end) = end {
-            self.ends.insert_mut(end);
-        }
         if let Turn::Gathering(ticket) = turn {
             self.gathering
                 .insert_mut((session.clone(), batch.place.pane_id.clone()), number);
@@ -220,12 +212,10 @@ impl Queue {
         self.refresh(&session, true);
     }
 
-    pub(super) fn remove(&mut self, number: u64) {
+    pub(super) fn remove(&mut self, number: u64) -> Option<(Session, u64)> {
         let waiting = &self.batches[&number];
         let session = Session::of(&waiting.batch);
-        if let Some(end) = waiting.end {
-            self.ends.remove_mut(&end);
-        }
+        let end = waiting.end;
         self.batches.remove_mut(&number);
         self.ready.remove_mut(&number);
         self.timely.remove_mut(&number);
@@ -236,5 +226,6 @@ impl Queue {
         } else {
             self.refresh(&session, true);
         }
+        end.map(|number| (session, number))
     }
 }
