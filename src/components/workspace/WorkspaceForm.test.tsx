@@ -7,10 +7,6 @@ import type { NewWorkspaceDraft } from "../../app/applicationController";
 import type { WorkspaceSave } from "../../app/useWorkspaceCreation";
 import { present } from "@keepdeck/plugin-api/testing";
 
-const worktreeInput = () =>
-  present(document.querySelector<HTMLInputElement>('input[aria-label="Worktree directory"]'), "element 'input[aria-label=\"Worktree directory\"]'");
-const clearBtn = () =>
-  document.querySelector<HTMLButtonElement>(".form__field-btn");
 const button = (text: string) =>
   present(Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.trim() === text), text);
 const nameInput = () => present(document.querySelector<HTMLInputElement>("fieldset > input"), "project name");
@@ -56,10 +52,7 @@ describe("WorkspaceForm", () => {
   });
   afterEach(() => act(() => root.unmount()));
 
-  const render = async (
-    props: Partial<Parameters<typeof WorkspaceForm>[0]> = {},
-    isRepo = false,
-  ) =>
+  const render = async (props: Partial<Parameters<typeof WorkspaceForm>[0]> = {}) =>
     act(async () =>
       root.render(
         createElement(WorkspaceForm, {
@@ -70,18 +63,11 @@ describe("WorkspaceForm", () => {
           save,
           onCreated: () => {},
           pickFolder: async () => "/repo",
-          inspectDir: async () => ({ isRepo, branch: null }),
+          inspectDir: async () => ({ isRepo: false, branch: null }),
           ...props,
         }),
       ),
     );
-
-  /** Mount with a chosen working directory (via the picker, as in the app). */
-  const mount = async (isRepo: boolean) => {
-    await render({}, isRepo);
-    await act(async () => button("Add folder…").click());
-    type(nameInput(), "Mi Pad");
-  };
 
   /** One Escape at the window, as `useEscape` hears it. */
   const escape = (): KeyboardEvent => {
@@ -107,7 +93,7 @@ describe("WorkspaceForm", () => {
 
     while (choices.length) await act(async () => button("Add folder…").click());
     await act(async () => button("Create project").click());
-    expect(created).toEqual([{ name: "Mi Pad", folders: paths, worktreeBaseDir: "" }]);
+    expect(created).toEqual([{ name: "Mi Pad", folders: paths }]);
   });
 
   it("Escape cancels when there is a workspace to return to", async () => {
@@ -124,47 +110,5 @@ describe("WorkspaceForm", () => {
     // No `onCancel` at all on the zero-workspace screen. Claiming the press
     // there swallowed Escape window-wide and dismissed nothing.
     expect(escape().defaultPrevented).toBe(false);
-  });
-
-  it("submits the worktree field as typed — what blank means is the domain's rule", async () => {
-    await mount(false);
-    type(worktreeInput(), "  /base/worktrees  ");
-    await act(async () => button("Create project").click());
-    expect(created[0].worktreeBaseDir).toBe("  /base/worktrees  ");
-  });
-
-  it("clears the field via the inline ✕", async () => {
-    await mount(false);
-    type(worktreeInput(), "/base/worktrees");
-    expect(clearBtn()).not.toBeNull();
-
-    act(() => present(clearBtn(), "Clear button").click());
-    expect(worktreeInput().value).toBe("");
-    await act(async () => button("Create project").click());
-    expect(created[0].worktreeBaseDir).toBe("");
-  });
-
-  it("submits a Git project with a whitespace-only worktree field", async () => {
-    // The isolation question belonged to the batch this form used to spawn.
-    // Nothing runs at create time now, so a blank path in a git repo is just a
-    // blank path — the "+ Team" dialog asks where a team works, and it can
-    // answer for the team it is actually making.
-    await mount(true);
-    type(worktreeInput(), "   ");
-    await act(async () => button("Create project").click());
-    expect(created).toEqual([{ name: "Mi Pad", folders: ["/repo"], worktreeBaseDir: "   " }]);
-    expect(document.body.textContent).not.toContain("No worktree isolation");
-  });
-
-  it("does not expose a setup command field", async () => {
-    await mount(false);
-    const setupInput = () =>
-      document.querySelector('input[aria-label="Worktree setup command"]');
-    expect(setupInput()).toBeNull();
-
-    type(worktreeInput(), "/wt");
-    expect(setupInput()).toBeNull();
-    await act(async () => button("Create project").click());
-    expect(created[0].worktreeBaseDir).toBe("/wt");
   });
 });

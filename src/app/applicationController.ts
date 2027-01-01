@@ -85,7 +85,6 @@ export interface ApplicationUi {
 export interface NewWorkspaceDraft {
   name: string;
   folders: readonly string[];
-  worktreeBaseDir: string;
 }
 
 export interface ApplicationController {
