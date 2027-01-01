@@ -8806,23 +8806,24 @@ fn a_parked_pane_takes_a_wake_and_refuses_a_restart() {
 }
 
 #[test]
-fn a_fresh_restart_after_a_team_change_checks_and_saves_the_new_start_before_planning() {
+fn a_fresh_restart_waits_for_a_team_change_then_checks_and_saves_the_new_start_before_planning() {
     for available in [false, true] {
         let (mut sim, _, _) = resumed_and_running(WakeOrigin::Manual);
         sim.facts(|facts| facts.workspaces = root_facts().workspaces);
+        let ask = sim.intent(sim.restart_request(PaneId(1), RestartMode::Fresh));
         let change = change_to_other_project_root(&mut sim);
         let saved = sim.intent(change);
-        sim.apply(|cmd| matches!(cmd, Cmd::ChangeTeamTarget { .. }));
-        sim.save();
-        sim.accepted_op(saved);
-
-        let ask = sim.intent(sim.restart_request(PaneId(1), RestartMode::Fresh));
         sim.drive_leaving(&|cmd| !matches!(cmd, Cmd::Retire { .. } | Cmd::Release { .. }));
         sim.accepted_op(ask);
         sim.pane_facts(1, |pane| {
             pane.slot = Slot::Empty;
             pane.plan = None;
         });
+        assert!(sim.steps(1).is_empty(), "keep the old conversation while the team changes");
+        sim.apply(|cmd| matches!(cmd, Cmd::ChangeTeamTarget { .. }));
+        assert!(sim.steps(1).is_empty(), "applied but not yet saved");
+        sim.save();
+        sim.accepted_op(saved);
         let steps = sim.steps(1);
         assert!(matches!(&steps[..], [due] if matches!(&due.cmd, Cmd::ProbeDir { dir, .. } if *dir == Dir::new("/b"))), "{steps:?}");
         if !available {

@@ -261,8 +261,7 @@ pub(super) fn landing_blocked(read: &Reading, workspace: &WorkspaceId, team: &Te
     if let Some(refusal) = workspace_refusal(read, workspace) {
         return Some(refusal);
     }
-    if state.ops.values().any(|op| matches!(&op.kind, Kind::ChangeTeamTarget(change) if &change.team == team))
-        || create::moving_team(state, team) {
+    if create::moving_team(state, team) {
         return Some(Refusal::Busy);
     }
     match read.team_phase(team) {

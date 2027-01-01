@@ -147,7 +147,11 @@ impl Op {
 
 /// The team's next target is not settled yet.
 pub(in crate::domain::machine) fn moving_team(state: &State, team: &TeamId) -> bool {
-    state.ops.values().any(|op| matches!(&op.kind, Kind::MoveTeam(change) if change.team() == team) && !op.left_team())
+    state.ops.values().any(|op| match &op.kind {
+        Kind::ChangeTeamTarget(change) => &change.team == team,
+        Kind::MoveTeam(change) => change.team() == team && !op.left_team(),
+        _ => false,
+    })
 }
 
 /// Git answered, or an earlier answer was confirmed on disk.
