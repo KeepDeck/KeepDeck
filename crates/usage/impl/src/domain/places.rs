@@ -23,13 +23,14 @@
 pub mod teams;
 
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use rpds::RedBlackTreeMapSync as Map;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::figures::index::{candidates, Blocks, Candidates, Change};
+use super::figures::index::{candidates, candidates_by, Blocks, Candidates, Change};
 use super::model::Place;
 
 /// 16 November 2026, 00:00 UTC, unix ms: the day 0.33.0 came out. No build
@@ -87,6 +88,34 @@ impl Eq for At {}
 type Number = (String, String);
 type Use = (At, Arc<(String, String)>);
 
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct IdentityKey<'a> {
+    id: &'a str,
+    folder: Option<&'a str>,
+    earlier_name: Option<&'a str>,
+}
+
+impl IdentityKey<'_> {
+    fn owned(&self) -> Identity {
+        let id = self.id.to_owned();
+        match (self.folder, self.earlier_name) {
+            (None, _) => Identity::Token { id },
+            (Some(folder), None) => Identity::Number { id, folder: folder.to_owned() },
+            (Some(folder), Some(name)) => Identity::Earlier { id, folder: folder.to_owned(), name: name.to_owned() },
+        }
+    }
+}
+
+/// Borrow the ledger's strings while assigning one identity to all its rows.
+#[derive(Default)]
+pub(super) struct Identities<'a>(BTreeMap<IdentityKey<'a>, Arc<Identity>>);
+
+impl<'a> Identities<'a> {
+    pub(super) fn get(&self, workspaces: &Workspaces, place: &'a Place, at: f64) -> Arc<Identity> {
+        self.0[&workspaces.identity_key(place, at)].clone()
+    }
+}
+
 /// Every workspace the ledger knows, worked out once for all its rows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Workspaces {
@@ -98,17 +127,32 @@ pub struct Workspaces {
 
 impl Workspaces {
     pub fn of<'a, I: Iterator<Item = (&'a Place, f64)>>(rows: impl Fn() -> I, totals_since: f64, now: f64) -> Workspaces {
+        Self::indexed(rows, totals_since, now).0
+    }
+
+    pub(super) fn indexed<'a, I: Iterator<Item = (&'a Place, f64)>>(
+        rows: impl Fn() -> I,
+        totals_since: f64,
+        now: f64,
+    ) -> (Self, Identities<'a>) {
         let since = since(totals_since, now);
         let holders = candidates(rows().filter_map(|(place, at)| holder_candidate(place, at, since)));
         let mut workspaces = Workspaces { since, holders, uses: Map::default(), known: Map::default() };
+        let mut identities = Identities::default();
         let mut previous = None;
-        workspaces.uses = candidates(rows().map(|(place, at)| {
+        let uses = rows().map(|(place, at)| {
+            let key = workspaces.identity_key(place, at);
             let value = usage(place, at, previous.as_ref());
             previous = Some(value.1.clone());
-            (workspaces.identity(place, at), value)
-        }));
+            (key, value)
+        });
+        workspaces.uses = candidates_by(uses, |key| {
+            let identity = key.owned();
+            identities.0.insert(key, Arc::new(identity.clone()));
+            identity
+        });
         workspaces.known = workspaces.uses.iter().map(|(key, uses)| (key.clone(), workspace(uses))).collect();
-        workspaces
+        (workspaces, identities)
     }
 
     /// The newest name before the cutoff owns the number. If it changes,
@@ -162,13 +206,28 @@ impl Workspaces {
         if !is_number(&id) {
             return Identity::Token { id };
         }
-        let key = (id, place.workspace_cwd.clone());
-        let earlier = at < self.since && self.holder(&key).is_some_and(|name| name != place.workspace_name);
-        let (id, folder) = key;
-        match earlier {
-            true => Identity::Earlier { id, folder, name: place.workspace_name.clone() },
-            false => Identity::Number { id, folder },
+        let number = (id, place.workspace_cwd.clone());
+        let earlier = at < self.since && self.was_held_by_another(&number, &place.workspace_name);
+        let (id, folder) = number;
+        if earlier {
+            Identity::Earlier { id, folder, name: place.workspace_name.clone() }
+        } else {
+            Identity::Number { id, folder }
         }
+    }
+
+    fn identity_key<'a>(&self, place: &'a Place, at: f64) -> IdentityKey<'a> {
+        let id = place.workspace_id.as_str();
+        if !is_number(id) {
+            return IdentityKey { id, folder: None, earlier_name: None };
+        }
+        let earlier = at < self.since
+            && self.was_held_by_another(&(place.workspace_id.clone(), place.workspace_cwd.clone()), &place.workspace_name);
+        IdentityKey { id, folder: Some(&place.workspace_cwd), earlier_name: earlier.then_some(place.workspace_name.as_str()) }
+    }
+
+    fn was_held_by_another(&self, number: &Number, name: &str) -> bool {
+        self.holder(number).is_some_and(|holder| holder != name)
     }
 
     pub fn known(&self) -> &Map<Identity, Workspace> {

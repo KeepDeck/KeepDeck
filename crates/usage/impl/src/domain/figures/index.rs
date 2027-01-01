@@ -37,17 +37,20 @@ impl<K: Ord + Clone, V: Clone + PartialEq> PartialEq for Blocks<K, V> {
 impl<K: Ord + Clone, V: Clone> Blocks<K, V> {
     /// Keys must be unique and in increasing order.
     pub(crate) fn sorted(items: Vec<(K, V)>) -> Self {
-        let mut blocks = Self {
-            runs: Map::default(),
-            size: items.len(),
-        };
         if items.capacity() <= 2 * RUN && items.len() <= RUN {
+            let mut blocks = Self { runs: Map::default(), size: items.len() };
             blocks.put(items);
+            blocks
         } else {
-            let mut items = items.into_iter();
-            while !items.as_slice().is_empty() {
-                blocks.put(items.by_ref().take(RUN).collect());
-            }
+            Self::sorted_iter(items.into_iter())
+        }
+    }
+
+    /// Keys must be unique and in increasing order.
+    pub(super) fn sorted_iter(mut items: impl ExactSizeIterator<Item = (K, V)>) -> Self {
+        let mut blocks = Self { runs: Map::default(), size: items.len() };
+        while items.len() != 0 {
+            blocks.put(items.by_ref().take(RUN).collect());
         }
         blocks
     }
@@ -70,8 +73,13 @@ impl<K: Ord + Clone, V: Clone> Blocks<K, V> {
         self.runs.last()?.1.last()
     }
 
+    pub(super) fn iter(&self) -> impl Iterator<Item = &(K, V)> {
+        self.runs.values().flatten()
+    }
+
+    #[cfg(test)]
     pub(super) fn values(&self) -> impl Iterator<Item = &V> {
-        self.runs.values().flatten().map(|(_, value)| value)
+        self.iter().map(|(_, value)| value)
     }
 
     pub(super) fn since(&self, key: K) -> impl Iterator<Item = &(K, V)> {
@@ -138,6 +146,13 @@ pub(crate) type Candidates<K, V> = Map<K, Blocks<V, usize>>;
 pub(crate) fn candidates<K: Ord + Clone, V: Ord + Clone>(
     items: impl Iterator<Item = (K, V)>,
 ) -> Candidates<K, V> {
+    candidates_by(items, |key| key)
+}
+
+pub(crate) fn candidates_by<K: Ord, G: Ord + Clone, V: Ord + Clone>(
+    items: impl Iterator<Item = (K, V)>,
+    mut group_key: impl FnMut(K) -> G,
+) -> Candidates<G, V> {
     let mut groups = BTreeMap::<K, Vec<(V, usize)>>::new();
     for (group, value) in items {
         groups.entry(group).or_default().push((value, 1));
@@ -153,7 +168,7 @@ pub(crate) fn candidates<K: Ord + Clone, V: Ord + Clone>(
                 kept.1 += next.1;
                 true
             });
-            (key, Blocks::sorted(values))
+            (group_key(key), Blocks::sorted(values))
         })
         .collect()
 }

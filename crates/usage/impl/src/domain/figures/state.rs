@@ -1,6 +1,5 @@
 //! The ledger's rows as the figures count them.
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use super::index::Change;
@@ -27,29 +26,24 @@ impl Figures {
     pub fn of(snapshot: &Snapshot) -> Figures {
         let contents = &snapshot.contents;
         let places = || snapshot.buckets().map(|(_, _, bucket)| (&bucket.place, bucket.last_at));
-        let workspaces = Workspaces::of(places, contents.totals_since, snapshot.now);
+        let (workspaces, identities) = Workspaces::indexed(places, contents.totals_since, snapshot.now);
         let mut figures = Figures { rows: Rows::default(), workspaces, held_back: contents.held_back };
-        let mut identities = BTreeSet::<Arc<Identity>>::new();
         let mut entries = Vec::new();
         for (session, spent) in &contents.sessions {
+            if spent.buckets.is_empty() {
+                continue;
+            }
             let session = Arc::new(session.clone());
             let mut pane = None;
             for (slot, bucket) in &spent.buckets {
                 let source = Arc::new(Source { session: session.clone(), slot: slot.clone() });
-                let identity = figures.workspaces.identity(&bucket.place, bucket.last_at);
-                let workspace = match identities.get(&identity) {
-                    Some(shared) => shared.clone(),
-                    None => {
-                        let shared = Arc::new(identity);
-                        identities.insert(shared.clone());
-                        shared
-                    }
-                };
+                let workspace = identities.get(&figures.workspaces, &bucket.place, bucket.last_at);
                 let row = figures.entry(&source, bucket, &contents.journal, &mut pane, workspace);
                 entries.push((source, bucket.first_at, row));
             }
         }
-        figures.rows.build(entries);
+        drop(identities);
+        figures.rows.build(entries, figures.workspaces.known().size() == 1);
         figures
     }
 

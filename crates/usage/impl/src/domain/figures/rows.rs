@@ -42,23 +42,31 @@ pub(in crate::domain) struct Rows {
 impl Rows {
     /// Input is in (agent, session id, slot) order. Stable sorting only
     /// the leading integer preserves the tie breaker in both indexes.
-    pub(super) fn build(&mut self, entries: Vec<(Address, f64, Arc<Entry>)>) {
+    pub(super) fn build(
+        &mut self,
+        entries: Vec<(Address, f64, Arc<Entry>)>,
+        single_workspace: bool,
+    ) {
         let rows = entries.iter().map(|(_, _, row)| row.as_ref());
         self.sessions = Sessions::of(rows.clone());
         self.teams = Teams::of(rows);
         for agent in entries.chunk_by(|a, b| a.0.session.agent == b.0.session.agent) {
-            let mut quarters: Vec<_> = agent
-                .iter()
-                .map(|(source, first, row)| {
-                    (
-                        (source.slot.quarter, Some(source.clone())),
-                        (*first, row.clone()),
-                    )
-                })
-                .collect();
-            quarters.sort_by_key(|((quarter, _), _)| *quarter);
-            self.quarters
-                .insert_mut(agent[0].0.session.agent.clone(), Blocks::sorted(quarters));
+            let quarters = agent.iter().map(|(source, first, row)| {
+                (
+                    (source.slot.quarter, Some(source.clone())),
+                    (*first, row.clone()),
+                )
+            });
+            let first = &agent[0].0.session;
+            let last = &agent[agent.len() - 1].0.session;
+            let quarters = if Arc::ptr_eq(first, last) {
+                Blocks::sorted_iter(quarters)
+            } else {
+                let mut quarters: Vec<_> = quarters.collect();
+                quarters.sort_by_key(|((quarter, _), _)| *quarter);
+                Blocks::sorted(quarters)
+            };
+            self.quarters.insert_mut(first.agent.clone(), quarters);
         }
         let mut ordered: Vec<_> = entries
             .into_iter()
@@ -66,8 +74,8 @@ impl Rows {
             .collect();
         ordered.sort_by_key(|((at, _), _)| *at);
         self.all = Blocks::sorted(ordered);
-        self.workspaces = grouped(&self.all, |row| &row.workspace);
-        self.agents = grouped(&self.all, |row| &row.session.agent);
+        self.workspaces = grouped(&self.all, single_workspace, |row| &row.workspace);
+        self.agents = grouped(&self.all, self.quarters.size() == 1, |row| &row.session.agent);
     }
 
     pub(super) fn first(&self) -> Option<&Entry> {
@@ -154,16 +162,18 @@ impl Rows {
 }
 
 /// A sole agent or workspace can initially share the entire time index.
-fn grouped<K: Ord + Clone>(all: &Ordered, key: impl Fn(&Entry) -> &K) -> Map<K, Ordered> {
-    let Some((_, first)) = all.first() else {
-        return Map::default();
-    };
-    let first = key(first);
-    if all.values().all(|row| key(row) == first) {
-        return Map::default().insert(first.clone(), all.clone());
+fn grouped<K: Ord + Clone>(
+    all: &Ordered,
+    single: bool,
+    key: impl Fn(&Entry) -> &K,
+) -> Map<K, Ordered> {
+    if single {
+        if let Some((_, row)) = all.first() {
+            return Map::default().insert(key(row).clone(), all.clone());
+        }
     }
     let mut groups = BTreeMap::<&K, Vec<_>>::new();
-    for (moment, row) in all.since((i64::MIN, None)) {
+    for (moment, row) in all.iter() {
         groups
             .entry(key(row))
             .or_default()
