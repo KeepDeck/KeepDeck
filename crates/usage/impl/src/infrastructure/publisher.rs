@@ -359,7 +359,7 @@ mod tests {
     use super::super::wire::FileTroubleForm;
     use super::*;
     use crate::domain::activity::Reports;
-    use crate::domain::awards::measures::measure;
+    use crate::domain::awards::measures::Measurement;
     use crate::domain::awards::standing::Stands;
     use crate::domain::figures::ask::{Found, Window};
     use crate::domain::figures::spans::Period;
@@ -454,7 +454,7 @@ mod tests {
     /// The ledger told last, measured.
     fn measured(told: &Told) -> Arc<Measured> {
         let ledger = told.measurable().borrow().clone().expect("it is loaded").ledger;
-        Arc::new(measure(&ledger.snapshot, &Zone::named("UTC").unwrap()))
+        Measurement::new(&ledger.snapshot.contents, &Zone::named("UTC").unwrap()).measured
     }
 
     fn day(day: i8) -> (Day, Reports) {
