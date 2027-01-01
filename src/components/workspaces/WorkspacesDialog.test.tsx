@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RepoCheckout, UnheldRemovalRequest, Workspace } from "../../domain/deck";
 import type { Claim, IntentOutcome } from "../../domain/lifecycle";
 import { createWorkspaceInstance, type WorkspaceRef } from "../../domain/workspaceInstance";
+import type { FolderUsage } from "../../ipc/generated/lifecycle/FolderUsage";
 import { WorkspacesDialog, type WorkspacesDialogProps } from "./WorkspacesDialog";
 import { present } from "@keepdeck/plugin-api/testing";
 
@@ -21,6 +22,18 @@ const DECK = [
   ws("ws-1", "Web"),
   ws("ws-2", "Blog", { archived: { at: new Date(Date.now() - 3 * 86_400_000).toISOString(), phase: "archived" } }),
 ];
+const kernel = { id: "kernel", path: "/projects/kernel" };
+const k0 = { id: "k0", path: "/projects/k0" };
+const project = ws("ws-b", "Devices", {
+  cwd: kernel.path,
+  folders: [kernel, k0],
+  teams: [{ id: "review", name: "Review", location: { kind: "attached", cwd: k0.path }, target: { kind: "main", folderId: k0.id } }],
+});
+const inspected = { workspaces: [DECK[0], project], focus: project.id };
+const checkout: RepoCheckout = {
+  path: "/worktrees/kernel-review", branch: "review", head: "abcd",
+  detached: false, locked: false, prunable: false, changed: 0,
+};
 
 function deferred<T>() {
   let resolve: ((value: T) => void) | undefined;
@@ -42,6 +55,8 @@ describe("WorkspacesDialog", () => {
     onAddFolder: vi.fn<WorkspacesDialogProps["onAddFolder"]>(async () => ({
       kind: "accepted", op: 1, minted: { workspace: null, team: null, panes: [] },
     })),
+    folderUsage: vi.fn<WorkspacesDialogProps["folderUsage"]>(),
+    onDetachFolder: vi.fn<WorkspacesDialogProps["onDetachFolder"]>(),
     pickFolder: vi.fn<(title: string) => Promise<string | null>>(() => Promise.resolve("/picked")),
     listWorktrees: vi.fn<(repo: string) => Promise<RepoCheckout[]>>(() => Promise.resolve([])),
     inspectRepo: vi.fn<WorkspacesDialogProps["inspectRepo"]>(async () => ({
@@ -64,6 +79,10 @@ describe("WorkspacesDialog", () => {
       ),
     );
   const rows = () => Array.from(document.querySelectorAll<HTMLButtonElement>(".workspaces__row"));
+  const removeButtons = () => Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
+    .filter((button) => button.textContent === "Remove folder…");
+  const removeKernel = () => present(removeButtons().find((button) => button.getAttribute("aria-label")?.includes(kernel.path)), "the kernel folder action");
+  const removalDialog = () => document.querySelector<HTMLElement>("[role='dialog'][aria-labelledby]");
   const button = (text: string) =>
     present(
       Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent === text),
@@ -72,6 +91,8 @@ describe("WorkspacesDialog", () => {
 
   beforeEach(() => {
     for (const fn of Object.values(acts)) fn.mockClear();
+    acts.folderUsage.mockReset();
+    acts.onDetachFolder.mockReset();
     document.body.innerHTML = "";
     root = createRoot(document.body.appendChild(document.createElement("div")));
   });
@@ -237,5 +258,105 @@ describe("WorkspacesDialog", () => {
     expect(acts.onUpdate).not.toHaveBeenCalled();
     expect(document.querySelector("[role='alert']")).toBeNull();
     expect(button("Add folder…").getAttribute("aria-disabled")).toBe("false");
+  });
+
+  it("shows original starts for the inspected project, including a closed session with no team", async () => {
+    acts.folderUsage.mockResolvedValueOnce({
+      kind: "inUse",
+      users: [
+        { kind: "pane", pane: "pane-1", team: "review", conversation: null, path: checkout.path },
+        { kind: "session", conversation: { agent: "claude-code", session: "Review" }, path: checkout.path },
+      ],
+    });
+    await render(inspected);
+    expect(acts.folderUsage).not.toHaveBeenCalled();
+    await act(async () => removeKernel().click());
+    expect(acts.folderUsage).toHaveBeenCalledExactlyOnceWith({ id: project.id, instance: project.instance }, kernel.id);
+    const dialog = present(removalDialog(), "the folder in use dialog");
+    const users = [...dialog.querySelectorAll("li")].map((row) => [row.querySelector("strong")?.textContent, row.textContent?.endsWith(checkout.path)]);
+    expect(users).toEqual([["Review · Session start", true], ["Saved session", true]]);
+    expect(dialog.textContent).toContain(kernel.path);
+    expect([...dialog.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Back to folders"]);
+    await act(async () => button("Back to folders").click());
+    expect(document.activeElement).toBe(removeKernel());
+    expect(acts.onDetachFolder).not.toHaveBeenCalled();
+  });
+
+  it("requires a fresh check when usage is incomplete or the check fails, and Escape returns to the folder", async () => {
+    acts.folderUsage
+      .mockResolvedValueOnce({ kind: "unknown", users: [{ kind: "team", team: "review", path: checkout.path }] })
+      .mockRejectedValueOnce(new Error("IPC unavailable"))
+      .mockResolvedValueOnce({ kind: "free" });
+    await render(inspected);
+    const opener = removeKernel();
+    await act(async () => opener.click());
+    expect(removalDialog()?.querySelector("[role='alert']")?.textContent).toContain("could not verify");
+    expect(removalDialog()?.textContent).toContain(checkout.path);
+    await act(async () => button("Check again").click());
+    expect(removalDialog()?.querySelector("[role='alert']")?.textContent).toContain("Could not check");
+    await act(async () => button("Check again").click());
+    expect(document.activeElement).toBe(button("Cancel"));
+    act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })));
+    expect(removalDialog()).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(acts.onClose).not.toHaveBeenCalled();
+    expect(acts.onDetachFolder).not.toHaveBeenCalled();
+  });
+
+  it.each(["another project", "a new instance of the same project"])("discards a delayed Free after switching to %s", async (destination) => {
+    const late = deferred<FolderUsage>();
+    acts.folderUsage.mockReturnValueOnce(late.promise);
+    await render(inspected);
+    act(() => removeKernel().click());
+    if (destination === "another project") {
+      await render({ ...inspected, focus: DECK[0].id });
+      await render(inspected);
+    } else {
+      await render({ ...inspected, workspaces: [DECK[0], { ...project, instance: createWorkspaceInstance() }] });
+    }
+    await act(async () => late.resolve({ kind: "free" }));
+    expect(removalDialog()).toBeNull();
+    expect(removeButtons()).toHaveLength(2);
+    expect(acts.onDetachFolder).not.toHaveBeenCalled();
+  });
+
+  it("reports a hold found at confirmation and keeps both folders", async () => {
+    acts.folderUsage.mockResolvedValueOnce({ kind: "free" });
+    acts.onDetachFolder.mockResolvedValueOnce({ kind: "refused", refusal: { kind: "locationHeld" } });
+    await render(inspected);
+    await act(async () => removeKernel().click());
+    await act(async () => button("Remove folder").click());
+    expect(acts.onDetachFolder).toHaveBeenCalledExactlyOnceWith({ id: project.id, instance: project.instance }, kernel.id);
+    expect(removalDialog()?.querySelector("[role='alert']")?.textContent).toContain("That place is taken");
+    expect(removalDialog()?.querySelector("h2")?.textContent).toBe("Folder in use");
+    await act(async () => button("Back to folders").click());
+    expect(removeButtons()).toHaveLength(2);
+    expect(document.activeElement).toBe(removeKernel());
+  });
+
+  it("removes the first folder once, waits for the save, and keeps focus in Projects", async () => {
+    const saved = deferred<IntentOutcome>();
+    acts.folderUsage.mockResolvedValueOnce({ kind: "free" });
+    acts.onDetachFolder.mockReturnValueOnce(saved.promise);
+    acts.listWorktrees.mockImplementationOnce(async () => [checkout]);
+    await render(inspected);
+    await act(async () => removeKernel().click());
+    expect(removalDialog()?.querySelector("li")?.textContent).toBe(checkout.path);
+    act(() => {
+      const confirm = button("Remove folder");
+      confirm.click();
+      confirm.click();
+    });
+    expect(acts.onDetachFolder).toHaveBeenCalledExactlyOnceWith({ id: project.id, instance: project.instance }, kernel.id);
+    await render({ ...inspected, workspaces: [DECK[0], { ...project, cwd: k0.path, folders: [k0] }] });
+    expect(removalDialog()?.querySelector("[role='status']")?.textContent).toContain("Waiting");
+    expect(document.querySelector(".workspaces__folder-feedback")).toBeNull();
+    await act(async () => saved.resolve({ kind: "accepted", op: 1, minted: { workspace: null, team: null, panes: [] } }));
+    expect(removalDialog()).toBeNull();
+    expect(removeButtons()).toHaveLength(0);
+    expect(document.querySelector(".workspaces__folder-groups")?.textContent).toContain(k0.path);
+    expect(document.querySelector(".workspaces__folder-groups")?.textContent).not.toContain(kernel.path);
+    expect(document.activeElement).toBe(document.querySelector(".workspaces__folder-toolbar h4"));
+    expect(acts.onClose).not.toHaveBeenCalled();
   });
 });

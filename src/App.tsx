@@ -355,6 +355,8 @@ function App({ runtime }: { runtime: AppRuntime }) {
               onCloseWorkspace={workspacesWindow.onCloseWorkspace}
               onUpdate={workspacesWindow.onUpdate}
               onAddFolder={orchestrator.addFolder}
+              folderUsage={runtime.folderUsage}
+              onDetachFolder={orchestrator.detachFolder}
               pickFolder={pickFolder}
               inspectRepo={inspectRepo}
               listWorktrees={listLinkedWorktrees}

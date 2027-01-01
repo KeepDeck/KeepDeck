@@ -5,22 +5,28 @@ import type {
   Workspace,
 } from "../../domain/deck";
 import { intentOutcomeText } from "../../presentation/lifecycleWords";
+import type { FolderUsage } from "../../ipc/generated/lifecycle/FolderUsage";
 import type { WorkspacePatch } from "../../ipc/generated/lifecycle/WorkspacePatch";
 import type { Claim, IntentOutcome } from "../../domain/lifecycle";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import {
   WORKSPACES_WORDS,
+  folderRemovalView,
+  offersFolderRemoval,
   projectFolderGroups,
   workspacesWindowView,
   type FolderGitInfo,
+  type FolderRemovalState,
   type WorkspaceListGroup,
   type WorkspacePageView,
 } from "../../presentation/workspacesWindowView";
 import { Button } from "../../ui/Button";
 import { CloseButton } from "../../ui/CloseButton";
 import { ModalOverlay } from "../../ui/ModalOverlay";
+import { isBehindModalLayer } from "../../ui/inertBackground";
 import { useEscape } from "../../ui/useEscape";
-import { ProjectFolderAdd, ProjectFolderGroups } from "./ProjectFolders";
+import { ProjectFolderAdd, ProjectFolderGroups, type ProjectFolderRow } from "./ProjectFolders";
+import { ProjectFolderRemoveDialog } from "./ProjectFolderRemoveDialog";
 import { WorktreesSection } from "./WorktreesSection";
 
 export interface WorkspacesDialogProps {
@@ -35,6 +41,8 @@ export interface WorkspacesDialogProps {
   /** Edit the page's workspace; the domain's answer comes back. */
   onUpdate(workspace: Workspace, patch: WorkspacePatch): Promise<IntentOutcome>;
   onAddFolder(workspace: WorkspaceRef, path: string): Promise<IntentOutcome>;
+  folderUsage(workspace: WorkspaceRef, folderId: string): Promise<FolderUsage>;
+  onDetachFolder(workspace: WorkspaceRef, folderId: string): Promise<IntentOutcome>;
   pickFolder(title: string): Promise<string | null>;
   inspectRepo(path: string): Promise<FolderGitInfo>;
   listWorktrees(repo: string): Promise<RepoCheckout[]>;
@@ -55,8 +63,8 @@ export interface WorkspacesDialogProps {
 /**
  * Projects: every workspace — the ones in the strip and the
  * archived ones — on the left, the picked one's page on the right. Draws
- * what `workspacesWindowView` decides; the search is the only state it
- * keeps, and every act goes back to the flow that owns it.
+ * what `workspacesWindowView` decides, with a separate lifetime for each
+ * project's page.
  */
 export function WorkspacesDialog({
   workspaces,
@@ -68,6 +76,8 @@ export function WorkspacesDialog({
   onCloseWorkspace,
   onUpdate,
   onAddFolder,
+  folderUsage,
+  onDetachFolder,
   pickFolder,
   inspectRepo,
   listWorktrees,
@@ -137,39 +147,151 @@ export function WorkspacesDialog({
                 pickFolder={pickFolder}
                 onClose={onClose}
               >
-                <div className="workspaces__directories">
-                  <div className="workspaces__folder-toolbar workspaces__sec">
-                    <h4>
-                      {WORKSPACES_WORDS.folders}
-                      <span className="workspaces__count">{page.folderCount}</span>
-                    </h4>
-                    {page.fields.editable && (
-                      <ProjectFolderAdd workspace={page.workspace} pickFolder={pickFolder} onAddFolder={onAddFolder} />
-                    )}
-                  </div>
-                  <WorktreesSection
-                    workspace={page.workspace}
-                    workspaces={workspaces}
-                    listWorktrees={listWorktrees}
-                    claimsOn={claimsOn}
-                    onRemove={(request) => onRemoveWorktree(page.workspace, request)}
-                    onNewTeam={page.workspace.archived ? null : () => onNewTeam(page.id)}
-                    onOpenTeam={onOpenTeam}
-                    renderFolders={(linked) => (
-                      <ProjectFolderGroups
-                        groups={projectFolderGroups(page.workspace, linked)}
-                        inspectRepo={inspectRepo}
-                        onOpenTeam={page.fields.editable ? (teamId) => onOpenTeam(page.id, teamId) : null}
-                      />
-                    )}
-                  />
-                </div>
+                <ProjectDirectories
+                  page={page}
+                  workspaces={workspaces}
+                  pickFolder={pickFolder}
+                  onAddFolder={onAddFolder}
+                  folderUsage={folderUsage}
+                  onDetachFolder={onDetachFolder}
+                  inspectRepo={inspectRepo}
+                  listWorktrees={listWorktrees}
+                  claimsOn={claimsOn}
+                  onRemoveWorktree={onRemoveWorktree}
+                  onNewTeam={onNewTeam}
+                  onOpenTeam={onOpenTeam}
+                />
               </Page>
             )}
           </section>
         </div>
       </div>
     </ModalOverlay>
+  );
+}
+
+type ProjectDirectoriesProps = Pick<WorkspacesDialogProps,
+  "workspaces" | "pickFolder" | "onAddFolder" | "folderUsage" | "onDetachFolder"
+  | "inspectRepo" | "listWorktrees" | "claimsOn" | "onRemoveWorktree" | "onNewTeam" | "onOpenTeam"
+> & { page: WorkspacePageView };
+
+interface FolderRemoval {
+  project: WorkspaceRef;
+  folder: ProjectFolderRow;
+  opener: HTMLButtonElement;
+  state: FolderRemovalState;
+}
+
+function ProjectDirectories({
+  page,
+  workspaces,
+  pickFolder,
+  onAddFolder,
+  folderUsage,
+  onDetachFolder,
+  inspectRepo,
+  listWorktrees,
+  claimsOn,
+  onRemoveWorktree,
+  onNewTeam,
+  onOpenTeam,
+}: ProjectDirectoriesProps) {
+  const { workspace } = page;
+  // The dialog survives checkout-list refreshes while its workspace page is open.
+  const [removal, setRemoval] = useState<FolderRemoval | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const foldersHeading = useRef<HTMLHeadingElement>(null);
+  const restoreFocus = useRef<HTMLElement | null>(null);
+  const submitted = useRef<FolderRemoval | null>(null);
+  const view = removal && folderRemovalView(workspace, removal.folder, removal.state);
+
+  useLayoutEffect(() => {
+    if (removal || !restoreFocus.current) return;
+    const opener = restoreFocus.current;
+    restoreFocus.current = null;
+    const target = opener.isConnected ? opener : foldersHeading.current;
+    if (!isBehindModalLayer(target)) target?.focus({ preventScroll: true });
+  }, [removal]);
+
+  async function check(project: WorkspaceRef, folder: ProjectFolderRow, opener: HTMLButtonElement) {
+    const request: FolderRemoval = { project, folder, opener, state: { kind: "checking" } };
+    setRemoval(request);
+    setNotice(null);
+    let state: FolderRemovalState;
+    try {
+      state = { kind: "checked", usage: await folderUsage(project, folder.id) };
+    } catch {
+      state = { kind: "checkFailed" };
+    }
+    setRemoval((current) => current === request ? { ...request, state } : current);
+  }
+
+  function close(focusTarget: HTMLElement | null) {
+    restoreFocus.current = focusTarget;
+    submitted.current = null;
+    setRemoval(null);
+  }
+
+  async function confirm() {
+    if (!removal || !view?.confirm || submitted.current === removal) return;
+    submitted.current = removal;
+    const { project, folder } = removal;
+    setRemoval({ ...removal, state: { kind: "removing" } });
+    try {
+      const outcome = await onDetachFolder(project, folder.id);
+      if (outcome.kind === "accepted") {
+        setNotice(WORKSPACES_WORDS.folderRemoved(folder.path));
+        close(foldersHeading.current);
+      } else {
+        setRemoval({ ...removal, state: { kind: "refused", outcome } });
+      }
+    } catch {
+      setRemoval({ ...removal, state: { kind: "removeFailed" } });
+    }
+  }
+
+  return (
+    <div className="workspaces__directories">
+      <div className="workspaces__folder-toolbar workspaces__sec">
+        <h4 ref={foldersHeading} tabIndex={-1}>
+          {WORKSPACES_WORDS.folders}
+          <span className="workspaces__count">{page.folderCount}</span>
+        </h4>
+        {page.fields.editable && (
+          <ProjectFolderAdd workspace={workspace} pickFolder={pickFolder} onAddFolder={onAddFolder} />
+        )}
+        {notice && <span className="settings__hint workspaces__folder-feedback" role="status">{notice}</span>}
+      </div>
+      <WorktreesSection
+        workspace={workspace}
+        workspaces={workspaces}
+        listWorktrees={listWorktrees}
+        claimsOn={claimsOn}
+        onRemove={(request) => onRemoveWorktree(workspace, request)}
+        onNewTeam={workspace.archived ? null : () => onNewTeam(page.id)}
+        onOpenTeam={onOpenTeam}
+        renderFolders={(linked) => (
+          <ProjectFolderGroups
+            groups={projectFolderGroups(workspace, linked)}
+            inspectRepo={inspectRepo}
+            onOpenTeam={page.fields.editable ? (teamId) => onOpenTeam(page.id, teamId) : null}
+            onRemove={offersFolderRemoval(workspace) ? (folder, opener) => {
+              if (!removal) void check({ id: workspace.id, instance: workspace.instance }, folder, opener);
+            } : null}
+          />
+        )}
+      />
+      {removal && view && (
+        <ProjectFolderRemoveDialog
+          path={removal.folder.path}
+          worktrees={removal.folder.worktrees}
+          view={view}
+          onDismiss={() => { if (!view.busy && submitted.current !== removal) close(removal.opener); }}
+          onRetry={() => void check(removal.project, removal.folder, removal.opener)}
+          onConfirm={() => void confirm()}
+        />
+      )}
+    </div>
   );
 }
 

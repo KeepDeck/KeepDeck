@@ -10,14 +10,18 @@
  */
 import {
   baseName,
+  findTeam,
   membersOf,
   sameDirectory,
   teamHeldPath,
   teamsOf,
+  type ProjectFolder,
   type Workspace,
   type WorkspaceArchived,
 } from "../domain/deck";
 import type { IntentOutcome } from "../domain/lifecycle";
+import type { FolderUsage } from "../ipc/generated/lifecycle/FolderUsage";
+import type { FolderUser } from "../ipc/generated/lifecycle/FolderUser";
 import { formatAge } from "./format";
 import { counted } from "./countWords";
 import { intentOutcomeText } from "./lifecycleWords";
@@ -47,6 +51,9 @@ export const WORKSPACES_WORDS = {
   markHint: "One or two characters for its mark in the strip. Leave it blank for letters from the name.",
   folders: "Folders",
   addFolder: "Add folder…",
+  removeFolder: "Remove folder…",
+  removeFolderLabel: (path: string) => `Remove folder… (${path})`,
+  folderRemoved: (path: string) => `${path} was removed from the project. Its files remain on disk.`,
   chooseFolder: "Choose a project folder",
   noTeams: "No teams assigned",
   otherTeams: "Other team directories",
@@ -60,6 +67,105 @@ export const WORKSPACES_WORDS = {
   readOnly: "An archived workspace is kept as it was — restore it to change it.",
   done: "Done",
 } as const;
+
+export const FOLDER_REMOVAL_WORDS = {
+  cancel: "Cancel",
+  back: "Back to folders",
+  retry: "Check again",
+  remove: "Remove folder",
+  keptWorktrees: "Worktrees kept on disk",
+} as const;
+
+export function offersFolderRemoval(workspace: Workspace): boolean {
+  return !workspace.archived && worktreeSources(workspace).length > 1;
+}
+
+export function folderUsageRows(workspace: Workspace, users: readonly FolderUser[]) {
+  return users.map((user) => {
+    const team = user.kind === "session" ? null : findTeam(workspace, user.team)?.name ?? null;
+    switch (user.kind) {
+      case "team":
+        return { key: JSON.stringify(["team", user.team]), team, label: "Working directory", path: user.path };
+      case "pane":
+        return { key: JSON.stringify(["pane", user.pane]), team, label: "Session start", path: user.path };
+      case "session":
+        return {
+          key: JSON.stringify(["session", user.conversation.agent, user.conversation.session]),
+          team,
+          label: "Saved session",
+          path: user.path,
+        };
+    }
+  });
+}
+
+export type FolderRemovalState =
+  | { kind: "checking" | "checkFailed" | "removing" | "removeFailed" }
+  | { kind: "checked"; usage: FolderUsage }
+  | { kind: "refused"; outcome: Exclude<IntentOutcome, { kind: "accepted" }> };
+
+export function folderRemovalView(workspace: Workspace, folder: ProjectFolder, state: FolderRemovalState) {
+  const current = offersFolderRemoval(workspace)
+    && worktreeSources(workspace).some(({ id, path }) => id === folder.id && path === folder.path);
+  const base = {
+    title: "Remove folder from project?",
+    message: "",
+    busy: false,
+    confirm: false,
+    retry: false,
+    refusal: false,
+    users: [] as ReturnType<typeof folderUsageRows>,
+  };
+  if (state.kind === "removing") {
+    return { ...base, title: "Removing folder", message: "Waiting for the project to be saved…", busy: true };
+  }
+  if (!current) {
+    return { ...base, message: "The project’s folders changed. Return to the list and check the folder again.", refusal: true };
+  }
+  switch (state.kind) {
+    case "checking":
+      return { ...base, title: "Checking folder use", message: "Looking for teams and saved sessions that use this folder…" };
+    case "checkFailed":
+      return { ...base, message: "Could not check which teams or sessions use this folder.", retry: true, refusal: true };
+    case "removeFailed":
+      return { ...base, message: "Could not confirm the folder was removed. Check the folder list.", refusal: true };
+    case "refused":
+      return {
+        ...base,
+        title: state.outcome.kind === "refused" && state.outcome.refusal.kind === "locationHeld" ? "Folder in use" : base.title,
+        message: intentOutcomeText(state.outcome),
+        retry: state.outcome.kind === "refused",
+        refusal: true,
+      };
+    case "checked":
+      switch (state.usage.kind) {
+        case "free":
+          return {
+            ...base,
+            message: `This removes the folder only from ${workspace.name}. All files and worktrees stay on disk. Tasks and history stay in the project.`,
+            confirm: true,
+          };
+        case "inUse":
+          return {
+            ...base,
+            title: "Folder in use",
+            message: "You can remove this folder once no team or saved session uses it.",
+            users: folderUsageRows(workspace, state.usage.users),
+          };
+        case "unknown":
+          return {
+            ...base,
+            title: "Folder use could not be verified",
+            message: "KeepDeck could not verify all working directories and saved session paths for this folder.",
+            retry: true,
+            refusal: true,
+            users: folderUsageRows(workspace, state.usage.users),
+          };
+        case "missing":
+          return { ...base, message: "KeepDeck could not find this folder in the project.", retry: true, refusal: true };
+      }
+  }
+}
 
 export type FolderAddState =
   | { kind: "idle" | "picking" | "adding" | "pickerFailed" | "addFailed" }
@@ -106,6 +212,7 @@ export function projectFolderGroups(ws: Workspace, linked: readonly ListedWorktr
     id,
     path,
     name: baseName(path) || path,
+    worktrees: [...new Set(linked.filter((row) => row.source.id === id).map((row) => row.checkout.path))],
     teams: [] as FolderTeamView[],
   }));
   const other: FolderTeamView[] = [];
