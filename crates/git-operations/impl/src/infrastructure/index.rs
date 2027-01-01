@@ -236,13 +236,13 @@ impl Handler {
         self.index = Some(slot.clone());
         events.spawn(async move {
             let result = supervised(move || {
-                let checkout = pin.as_ref().and_then(|pin| pin.checkout.get());
-                Ok(match (checkout, local) {
-                    (Some(checkout), Some(local)) => {
-                        prepare(checkout, &local, request, pair, &slot)
-                    }
-                    _ => Err(GitFailure::Revoked),
-                })
+                let (Some(pin), Some(local)) = (pin, local) else {
+                    return Ok(Err(GitFailure::Revoked));
+                };
+                Ok(pin.serve(|pin| {
+                    let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
+                    prepare(checkout, &local, request, pair, &slot)
+                }))
             })
             .await
             .unwrap_or(Err(GitFailure::Unavailable));

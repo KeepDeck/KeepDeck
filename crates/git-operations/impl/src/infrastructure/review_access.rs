@@ -5,6 +5,7 @@ pub use recorded::RecordedRound;
 
 use super::review::{ReviewFile, Selection};
 use super::{Event, GitFailure, GitOperations, GitTarget, Observed, Pin, Roots};
+use keepdeck_fsm_runtime::supervised;
 use keepdeck_git::checkout::Checkout;
 use keepdeck_git::compare::shelf::Shared;
 use keepdeck_lifecycle_api::{LiveDirectory, LiveRoots};
@@ -172,6 +173,13 @@ impl GitOperations {
             generation,
             recorded: None,
         };
+        // Callers take access again once their own read is over, before they
+        // show it. A registration lost meanwhile has to refuse them here.
+        let pin = access.current().and_then(|held| held.selected.as_ref()?.1.upgrade());
+        let pin = pin.ok_or(GitFailure::Revoked)?;
+        supervised(move || Ok(pin.registered()))
+            .await
+            .unwrap_or(Err(GitFailure::Unavailable))?;
         access
             .hold(&roots.live)
             .ok_or(GitFailure::Revoked)?;

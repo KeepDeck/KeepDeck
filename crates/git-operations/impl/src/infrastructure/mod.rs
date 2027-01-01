@@ -151,6 +151,15 @@ impl Pin {
     fn registered(&self) -> Result<(), GitFailure> {
         self.linked.get().map_or(Ok(()), worktree::Picked::verify)
     }
+
+    /// Every answer read from the checkout leaves through here. The
+    /// registration can pass to a copy while the read is under way, so it is
+    /// checked last, and its loss outweighs whatever the read came back with.
+    fn serve<T>(&self, read: impl FnOnce(&Self) -> Result<T, GitFailure>) -> Result<T, GitFailure> {
+        let result = read(self);
+        self.registered()?;
+        result
+    }
 }
 
 #[derive(Default)]
@@ -732,7 +741,7 @@ impl Handler {
             let scope = key.clone();
             let result = supervised(move || {
                 Ok(match pin.and_then(|p| p.upgrade()) {
-                    Some(pin) => read(&pin, scope, &cancelled),
+                    Some(pin) => pin.serve(|pin| read(pin, scope, &cancelled)),
                     None => Err(GitFailure::Stale),
                 })
             })
@@ -1088,7 +1097,7 @@ impl Effects<Effect, Event> for Handler {
                     let result = supervised(move || {
                         Ok(match (pin.and_then(|p| p.upgrade()), tips, reader) {
                             (Some(pin), Some(tips), Some(reader)) => {
-                                reader.read(&pin, &tips, scope)
+                                pin.serve(|pin| reader.read(pin, &tips, scope))
                             }
                             _ => Err(GitFailure::Stale),
                         })
@@ -1171,15 +1180,9 @@ impl Effects<Effect, Event> for Handler {
                     let scope = key.clone();
                     let result = supervised(move || {
                         Ok(match pin.and_then(|pin| pin.upgrade()) {
-                            Some(pin) => probe(
-                                &pin,
-                                scope,
-                                read,
-                                access,
-                                notify,
-                                &journal,
-                                preload.as_deref(),
-                            ),
+                            Some(pin) => pin.serve(|pin| {
+                                probe(pin, scope, read, access, notify, &journal, preload.as_deref())
+                            }),
                             None => Err(GitFailure::Revoked),
                         })
                     })
@@ -1209,9 +1212,8 @@ fn probe(
     let (path, folder, linked) = match read {
         Read::Open { path, folder, linked } => (path, folder, linked),
         Read::Snapshot { include_shared, .. } => {
-            let value = snapshot::read(pin, Some(journal), scope, include_shared, preload)?;
-            pin.registered()?;
-            return Ok(Observed::Snapshot(Box::new(value)));
+            return snapshot::read(pin, Some(journal), scope, include_shared, preload)
+                .map(|value| Observed::Snapshot(Box::new(value)));
         }
     };
     let checkout = match Checkout::open(Path::new(&path)) {
@@ -1303,7 +1305,6 @@ fn probe(
         return Err(GitFailure::Changed);
     }
     checkout.verify().map_err(|_| GitFailure::Changed)?;
-    pin.registered()?;
     let head = git_head(branch, oid.map_err(|_| GitFailure::HeadUnavailable)?)?;
     let layout = checkout.layout();
     Ok(Observed::Selected(GitScope {

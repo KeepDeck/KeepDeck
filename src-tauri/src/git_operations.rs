@@ -1557,7 +1557,7 @@ async fn a_linked_checkout_is_read_and_written_only_while_its_picked_registratio
     use crate::worktree::{project::folder_stamp, RepoLocks};
     use keepdeck_fsm_runtime::request::Response;
     use keepdeck_git_operations::domain::wire::{
-        GitHead, GitIndexAction, GitIndexOutcome, GitIndexSelection, GitLinked,
+        GitHead, GitIndexAction, GitIndexOutcome, GitIndexSelection, GitLinked, GitLocalView,
     };
     use keepdeck_lifecycle::domain::{dir::Dir, machine::Event, model::{Answer, Intent, Refusal}};
     use std::{fs, path::Path};
@@ -1619,10 +1619,11 @@ async fn a_linked_checkout_is_read_and_written_only_while_its_picked_registratio
         let (ops, owner) = (service.clone(), owner.clone());
         async move {
             let version = ops.snapshot(owner.clone(), key.clone()).await.unwrap().version;
-            ops.prepare_index(owner, key, GitIndexRequest {
-                version, attempt, action: GitIndexAction::Stage,
+            let plan = ops.prepare_index(owner, key, GitIndexRequest {
+                version: version.clone(), attempt, action: GitIndexAction::Stage,
                 selection: GitIndexSelection::Files { indices: vec![0] },
-            }).await.unwrap().id
+            }).await.unwrap();
+            (version, plan.id)
         }
     };
     let apply = |key, id| {
@@ -1642,7 +1643,7 @@ async fn a_linked_checkout_is_read_and_written_only_while_its_picked_registratio
     service.snapshot(owner.clone(), scope.scope).await.unwrap();
     let scope = discover(&picked).await.unwrap();
     assert!(matches!(scope.head, GitHead::Detached { .. }));
-    let id = plan(scope.scope.clone(), 1).await;
+    let (_, id) = plan(scope.scope.clone(), 1).await;
     assert_eq!(staged(), ["base", "base", "base"]);
     let mut writing = apply(scope.scope.clone(), id);
     reached(published, &mut writing).await;
@@ -1654,12 +1655,17 @@ async fn a_linked_checkout_is_read_and_written_only_while_its_picked_registratio
 
     // A repaired copy takes the registration, and the old path still routes.
     fs::write(uart.join("file"), "late").unwrap();
-    let id = plan(scope.scope.clone(), 2).await;
+    let (version, id) = plan(scope.scope.clone(), 2).await;
     assert!(std::process::Command::new("cp").arg("-R").args([&uart, &copy]).status().unwrap().success());
     git(&copy, &["worktree", "repair"]);
     assert_eq!(apply(scope.scope.clone(), id).await.unwrap(), Err(GitFailure::Changed));
     assert_eq!(staged(), ["base", "base", "uart"]);
-    assert_eq!(service.snapshot(owner.clone(), scope.scope).await.err(), Some(GitFailure::Changed));
+    assert_eq!(service.review_access(owner.clone(), scope.scope.clone()).await.err(), Some(GitFailure::Changed));
+    // The old files are still readable, and no snapshot has noticed yet.
+    let request = GitLocalRequest { version, attempt: 1, index: 0, view: GitLocalView::Working };
+    let late = service.compare_local(owner.clone(), scope.scope.clone(), request).await;
+    assert_eq!(late.err(), Some(GitFailure::Changed));
+    assert_eq!(service.snapshot(owner.clone(), scope.scope).await.err(), Some(GitFailure::Revoked));
     assert_eq!(discover(&picked).await, Err(GitFailure::Changed));
 
     // Another registration at the same path needs another pick.
@@ -1670,7 +1676,7 @@ async fn a_linked_checkout_is_read_and_written_only_while_its_picked_registratio
     assert_eq!(discover(&picked).await, Err(GitFailure::Changed));
     let fresh = pick().await;
     let scope = discover(&fresh).await.unwrap().scope;
-    let id = plan(scope.clone(), 1).await;
+    let (_, id) = plan(scope.clone(), 1).await;
     assert_eq!(apply(scope, id).await.unwrap(), Ok(GitIndexOutcome::Applied));
     assert_eq!(staged(), ["base", "base", "fresh"]);
 
