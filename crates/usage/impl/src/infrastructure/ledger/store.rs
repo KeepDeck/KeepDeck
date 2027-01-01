@@ -191,6 +191,7 @@ impl Store {
             }
         }
         let mut unreadable = Set::default();
+        let mut bucket_tokens = BucketTokens::default();
         let mut rows = tx.prepare("SELECT session, start, model, mode, tier, tokens, count, calls, first_at, last_at, place FROM bucket")?;
         let mut rows = rows.query([])?;
         while let Some(row) = rows.next()? {
@@ -201,7 +202,7 @@ impl Store {
                 mode: row.get(3)?,
                 tier: row.get::<_, i64>(4)?.max(0) as u64,
             };
-            match bucket(row) {
+            match bucket(row, &mut bucket_tokens) {
                 Some(bucket) => {
                     spent.buckets.insert_mut(slot, bucket);
                 }
@@ -211,16 +212,8 @@ impl Store {
                 }
             }
         }
-        for (session, key, account) in accounts(&tx)? {
-            if let Some((_, spent)) = sessions.get_mut(&session) {
-                spent.accounts.insert_mut(key, account);
-            }
-        }
-        for (session, process) in processes(&tx)? {
-            if let Some((_, spent)) = sessions.get_mut(&session) {
-                spent.runs.keep(process);
-            }
-        }
+        load_accounts(&tx, &mut sessions)?;
+        load_processes(&tx, &mut sessions)?;
         let held_back = tx.query_row("SELECT COUNT(*) FROM set_aside", [], |r| r.get::<_, i64>(0))? as u64;
         let (corrections, unread_decision) = corrections(&tx)?;
         let contents = Contents {
@@ -412,16 +405,16 @@ fn write_booking(tx: &Transaction<'_>, booking: &Booking) -> Result<()> {
 /// Every account, with its session, and every remembered total: one of a
 /// build that kept no accounts has nothing beside it, and an account outlives
 /// a total that build deleted.
-fn accounts(tx: &Transaction<'_>) -> Result<Vec<(i64, Key, Account)>> {
+fn load_accounts(tx: &Transaction<'_>, sessions: &mut BTreeMap<i64, (Session, Spent)>) -> Result<()> {
     let all = "SELECT t.session, t.key, t.began, t.at, t.tokens, a.model, a.base_at, a.own_at, a.level, a.unexplained, a.before_base, a.until
                  FROM tally t LEFT JOIN account a ON a.key = t.key
                UNION ALL
                SELECT session, key, began, NULL, NULL, model, base_at, own_at, level, unexplained, before_base, until
                  FROM account WHERE key NOT IN (SELECT key FROM tally)";
-    let mut rows = tx.prepare(all)?;
-    let accounts = rows.query_map([], |row| {
+    let mut statement = tx.prepare(all)?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
         let at: Option<f64> = row.get(3)?;
-        let amounts = || Some(Amounts { level: readable(row, 8)?, unexplained: readable(row, 9)?, before_base: readable(row, 10)? });
         let began = row.get(2)?;
         let account = Account {
             model: row.get(5)?,
@@ -430,22 +423,43 @@ fn accounts(tx: &Transaction<'_>) -> Result<Vec<(i64, Key, Account)>> {
             base_at: row.get(6)?,
             own_at: row.get::<_, Option<f64>>(7)?.or(at).unwrap_or(began),
             until: row.get(11)?,
-            amounts: amounts(),
+            amounts: account_amounts(row),
         };
-        Ok((row.get(0)?, Key::from(row.get::<_, [u8; 16]>(1)?), account))
-    })?;
-    Ok(accounts.collect::<rusqlite::Result<_>>()?)
+        let session = row.get(0)?;
+        let key = Key::from(row.get::<_, [u8; 16]>(1)?);
+        if let Some((_, spent)) = sessions.get_mut(&session) {
+            spent.accounts.insert_mut(key, account);
+        }
+    }
+    Ok(())
+}
+
+fn account_amounts(row: &Row<'_>) -> Option<Amounts> {
+    let level = readable(row, 8)?;
+    let unexplained_text = row.get_ref(9).ok()?;
+    let before_base_text = row.get_ref(10).ok()?;
+    let unexplained = serde_json::from_str(unexplained_text.as_str().ok()?).ok()?;
+    // Both amounts are often empty. Read identical text only once.
+    let before_base = if before_base_text == unexplained_text {
+        unexplained
+    } else {
+        serde_json::from_str(before_base_text.as_str().ok()?).ok()?
+    };
+    Some(Amounts { level, unexplained, before_base })
 }
 
 /// Every process of a count, with its session.
-fn processes(tx: &Transaction<'_>) -> Result<Vec<(i64, Process)>> {
-    let mut rows = tx.prepare("SELECT session, began, running, ended, until, begun FROM run")?;
-    let process = |row: &Row<'_>| {
+fn load_processes(tx: &Transaction<'_>, sessions: &mut BTreeMap<i64, (Session, Spent)>) -> Result<()> {
+    let mut statement = tx.prepare("SELECT session, began, running, ended, until, begun FROM run")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
         let process = Process { count: row.get(1)?, running: row.get(2)?, ended: row.get(3)?, until: row.get(4)?, begun: row.get(5)? };
-        Ok((row.get(0)?, process))
-    };
-    let processes = rows.query_map([], process)?;
-    Ok(processes.collect::<rusqlite::Result<_>>()?)
+        let session = row.get(0)?;
+        if let Some((_, spent)) = sessions.get_mut(&session) {
+            spent.runs.keep(process);
+        }
+    }
+    Ok(())
 }
 
 /// The sessions whose file's end nobody read. One whose place cannot be read
@@ -550,9 +564,36 @@ fn correct(tx: &Transaction<'_>, correcting: &Correcting) -> Result<()> {
     Ok(())
 }
 
-fn bucket(row: &Row<'_>) -> Option<Bucket> {
+/// Adjacent buckets can hold identical totals. Keep one successfully
+/// decoded value, keyed by its original SQLite TEXT.
+#[derive(Default)]
+struct BucketTokens {
+    text: Vec<u8>,
+    decoded: Option<TokenCounts>,
+}
+
+impl BucketTokens {
+    // The seven counters fit comfortably. Older JSON can have extra fields.
+    const MAX_TEXT_BYTES: usize = 512;
+
+    fn read(&mut self, row: &Row<'_>) -> Option<TokenCounts> {
+        let ValueRef::Text(text) = row.get_ref(5).ok()? else { return None };
+        if text == self.text {
+            return self.decoded.clone();
+        }
+        let decoded: TokenCounts = serde_json::from_str(std::str::from_utf8(text).ok()?).ok()?;
+        if text.len() <= Self::MAX_TEXT_BYTES {
+            self.text.clear();
+            self.text.extend_from_slice(text);
+            self.decoded = Some(decoded.clone());
+        }
+        Some(decoded)
+    }
+}
+
+fn bucket(row: &Row<'_>, tokens: &mut BucketTokens) -> Option<Bucket> {
     Some(Bucket {
-        tokens: readable(row, 5)?,
+        tokens: tokens.read(row)?,
         count: row.get(6).ok()?,
         calls: row.get(7).ok()?,
         first_at: row.get(8).ok()?,
