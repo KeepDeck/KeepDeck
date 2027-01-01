@@ -52,7 +52,7 @@ async function formOn(d: Deck): Promise<(opening?: AgentDialogOpening) => Promis
     return createElement(Fragment, null,
       dialog && createElement(AgentDialog, {
         ...dialog, target: dialogTarget(dialog, shown.workspaces), teamPlace: dialogPlace(dialog, shown.workspaces, new Map()), journal: {}, roles, placeReads: flow.placeReads, pickFolder: async () => null,
-        searchSessions: flow.searchSessions, sessionClaim: flow.sessionClaim, liveOutside: async () => ({ ok: false }),
+        searchSessions: flow.searchSessions, sessionClaim: flow.sessionClaim, liveOutside: async (): Promise<{ ok: false }> => ({ ok: false }),
         models: { lastModels: {}, askModels: flow.askModels },
         onConfirm: flow.confirm, onCancel: flow.cancel, onYoloChange: flow.yoloToggled,
       }),

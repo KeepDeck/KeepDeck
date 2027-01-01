@@ -85,7 +85,6 @@ describe("WorktreesSection", () => {
   beforeEach(() => {
     listWorktrees.mockReset().mockResolvedValue(ROWS);
     onRemove.mockReset().mockResolvedValue(ACCEPTED);
-    onNewTeam.mockReset();
     document.body.innerHTML = "";
     root = createRoot(document.body.appendChild(document.createElement("div")));
   });
