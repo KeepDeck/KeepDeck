@@ -905,12 +905,26 @@ fn the_newest_unlisted_model_is_dated_by_its_first_use() {
     let of = |model: &str, id: &str, at: f64| UsageCall { model: model.into(), ..call(id, at, 1.0) };
     let hour = 60.0 * MINUTE;
     run.send(batch("s", AT, vec![of("old", "a", AT), of("new", "b", AT + hour)]));
-    run.send(batch("t", AT, vec![of("new", "c", AT + 2.0 * hour), of("old", "d", AT + 3.0 * hour), of("opus", "e", AT + 4.0 * hour)]));
+    run.send(batch("t", AT, vec![
+        of("new", "c", AT + 2.0 * hour),
+        of("old", "d", AT + 3.0 * hour),
+        of("opus", "e", AT + 4.0 * hour),
+        of("tied", "f", AT + hour),
+    ]));
     run.settle(&mut disk);
     assert_eq!(run.state.contents().unwrap().newest_unlisted(), Some(AT + 4.0 * hour), "nothing is listed yet");
     run.send(Event::PricesLooked { entries: Some(entries), etag: None, at: AT });
     run.settle(&mut disk);
     assert_eq!(run.state.contents().unwrap().newest_unlisted(), Some(AT + hour));
+
+    let captured = AT + 5.0 * hour;
+    run.send(batch("s", captured, vec![of("new", "g", AT + hour - MINUTE)]));
+    run.settle(&mut disk);
+    assert_eq!(run.state.contents().unwrap().newest_unlisted(), Some(AT + hour), "the other model still starts at that date");
+
+    run.send(batch("t", captured, vec![of("tied", "h", AT + MINUTE)]));
+    run.settle(&mut disk);
+    assert_eq!(run.state.contents().unwrap().newest_unlisted(), Some(AT + hour - MINUTE), "both first uses moved earlier");
 }
 
 /// By then the store is seen to be good, and no copy of it is being made: the
