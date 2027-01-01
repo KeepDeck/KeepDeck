@@ -133,7 +133,9 @@ function ReviewPair({ reading, identity, comparison, choice, scope, version, git
     [git, scope, version, choice, invalidate]);
   const model = useMemo(() => createBranchReview(files, comparison, reading.inputs, reading.view.current, reading.attempts, identity),
     [files, comparison, reading, identity]);
-  const hasFiles = useSyncExternalStore(files.subscribe, () => !!files.getSnapshot().files.length);
+  const fileList = useSyncExternalStore(files.subscribe, files.getSnapshot);
+  const hasFiles = fileList.files.length > 0;
+  const empty = !hasFiles && fileList.complete;
   const review = useSyncExternalStore(model.subscribe, model.getSnapshot);
   useLayoutEffect(() => {
     const stopReview = model.start();
@@ -141,6 +143,7 @@ function ReviewPair({ reading, identity, comparison, choice, scope, version, git
     return () => { stopReview(); stopFiles(); };
   }, [files, model]);
   useEffect(() => { if (hasFiles) void model.refresh(); }, [hasFiles, model]);
+  useEffect(() => { if (empty) void model.recover(); }, [empty, model]);
   return <BranchReviewStream comparison={comparison} files={files} model={model} inputs={reading.inputs}
     related={input => input.checkout === identity}
     view={reading.view} panes={panes} copy={copy} restart={restart}

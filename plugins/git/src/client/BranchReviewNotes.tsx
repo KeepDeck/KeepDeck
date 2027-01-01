@@ -14,6 +14,19 @@ export function reviewInputLabel(input: BranchInput) {
   return input.location ? reviewLineLabel(input.location) : "Reply";
 }
 
+export function InputStorageStatus({ input, model }: { input: BranchInput; model: BranchReviewModel }) {
+  const status = input.storage;
+  if (!status || status === "stored") return null;
+  if (status === "writing" || status === "discarding") {
+    return <span role="status">{status === "writing" ? "Saving privately…" : "Discarding input…"}</span>;
+  }
+  return <div className="kdg-review-row" role="alert">
+    <span>Couldn’t update private recovery. {reviewErrors[status]}</span>
+    <Button size="sm" variant="ghost" disabled={model.pendingDraft(input.id)}
+      onClick={() => model.retryInput(input)}>Retry recovery</Button>
+  </div>;
+}
+
 export type CopyReviewText = (text: string) => Promise<void>;
 
 export function ReviewText({ text, copy }: { text: string; copy: CopyReviewText }) {
@@ -30,10 +43,11 @@ export function BranchEditor({ input, model, copy, done }: {
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
   const [body, setBody] = useState(input.body);
-  const [tooLong, setTooLong] = useState(false);
+  const tooLong = new TextEncoder().encode(body).length > 64 * 1024;
   const state = model.getSnapshot();
   const pending = model.pendingDraft(input.id);
-  const canWrite = model.canWrite() && model.inputHere(input);
+  const discarding = input.storage === "discarding";
+  const canWrite = model.canWrite() && model.inputHere(input) && !discarding;
   const error = state.draftFailure?.input.id === input.id ? state.draftFailure.error : undefined;
 
   useLayoutEffect(() => {
@@ -47,26 +61,25 @@ export function BranchEditor({ input, model, copy, done }: {
   return <fieldset className="kdg-compose kdg-stream-editor" onSelect={event => {
     if (event.target === field.current && field.current) rememberCaret(input, field.current);
   }}>
-    <legend>{reviewInputLabel(input)} · Unsaved</legend>
+    <legend>{reviewInputLabel(input)} · {input.restored ? "Recovered unsaved input" : "Unsaved"}</legend>
+    {input.storage === "stored" && <span>Stored privately</span>}
+    <InputStorageStatus input={input} model={model} />
     {error && <div role="alert">{reviewErrors[error]}</div>}
     {tooLong && <div role="alert">Input is limited to 64 KiB.</div>}
-    <fieldset disabled={pending}><MarkdownEditor field={field} label={input.edit ? "Edit draft" : input.threadId ? "Reply" : "Comment"}
+    <fieldset disabled={pending || discarding}><MarkdownEditor field={field} label={input.edit ? "Edit draft" : input.threadId ? "Reply" : "Comment"}
       value={body} placeholder="Write a private draft…" preview={<ReviewText text={body} copy={copy} />}
       onChange={value => {
-        const tooLong = value.length > 64 * 1024;
-        setTooLong(tooLong);
-        if (!tooLong) {
-          input.body = value;
-          if (field.current) rememberCaret(input, field.current);
-          setBody(value);
-        }
+        if (field.current) rememberCaret(input, field.current);
+        model.change(input, value);
+        setBody(value);
       }} /></fieldset>
     <div className="kdg-review-row">
-      <Button size="sm" variant="primary" disabled={!canWrite || !body.trim()} onClick={() => {
+      <Button size="sm" variant="primary" disabled={!canWrite || !body.trim() || tooLong} onClick={() => {
         void model.save(input)?.then(draft => { if (draft) done(draft); });
       }}>{pending ? "Retry save" : input.edit ? "Save edit" : "Save draft"}</Button>
       <Button size="sm" variant="ghost" onClick={() => void copy(body)} disabled={!body}>Copy text</Button>
-      <Button size="sm" variant="ghost" disabled={state.loading || pending} onClick={() => { model.discard(input); done(); }}>
+      <Button size="sm" variant="ghost" disabled={state.loading || pending || discarding}
+        onClick={() => { void model.discard(input).then(discarded => { if (discarded) done(); }); }}>
         {input.edit ? "Cancel edit" : "Discard input"}
       </Button>
     </div>

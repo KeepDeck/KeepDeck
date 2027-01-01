@@ -2,7 +2,7 @@
 import { act, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it } from "vitest";
-import type { GitOperations, GitReviewAnswer, GitReviewResult, ReviewDraft, ReviewThread } from "@keepdeck/plugin-api";
+import type { GitOperations, GitReviewAnswer, GitReviewInput, GitReviewResult, ReviewDraft, ReviewThread } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { BranchReviewStream } from "./BranchReviewStream";
@@ -29,9 +29,10 @@ it("keeps historical branch discussions and replies accessible after confirming 
   let summary = { current: first, number: 12, snapshot: "first" };
   let saved: ReviewDraft | undefined;
   let published: ReviewDraft | undefined;
+  const editorStorage = new Map<string, GitReviewInput>();
   const file = { path: "current.ts", mode: 0o100644, oid: "blob" };
   const response = (result: GitReviewResult): GitReviewAnswer => ({ ok: true, snapshot: "second", result, recipients: [] });
-  const git: Pick<GitOperations, "range" | "compareCommit" | "review"> = {
+  const git: Pick<GitOperations, "range" | "compareCommit" | "review" | "reviewInputs"> = {
     async range() {
       return { ok: true, value: {
         scope: "scope", version: "version", range: { parent: "base", commit: "tip" }, selection: "selection",
@@ -45,6 +46,14 @@ it("keeps historical branch discussions and replies accessible after confirming 
         after: { ...file, content: { kind: "text", text: "new code\nmoved selection\n" } },
         edits: [{ before: 0, after: 0, removed: 0, added: 1 }],
       } };
+    },
+    async reviewInputs(_scope, action) {
+      if (action.kind === "privateInputs") {
+        return { ok: true, kind: "privateInputs", items: [...editorStorage.values()], revision: "input-revision" };
+      }
+      if (action.kind === "rememberInput") editorStorage.set(action.input.id, action.input);
+      else editorStorage.delete(action.id);
+      return { ok: true, kind: "inputChanged", revision: "input-revision" };
     },
     async review(_file, snapshot, action) {
       if (action.kind === "list") return response({ kind: "drafts", items: saved ? [saved] : [], before: null });
@@ -67,6 +76,7 @@ it("keeps historical branch discussions and replies accessible after confirming 
       });
       if (action.kind === "replyDraft" && snapshot === summary.snapshot && action.current.number === second.number &&
         action.threadId === discussion.root.revision.threadId) {
+        editorStorage.delete(action.key.slice("branch-input/".length));
         saved = { ...discussion.root.revision, message: { reviewUid: first.reviewUid, messageId: "reply" },
           isReply: true, round: second.number, body: action.body };
         return response({ kind: "draft", draft: saved });
@@ -89,12 +99,13 @@ it("keeps historical branch discussions and replies accessible after confirming 
   };
   const files = createBranchReviewFiles(git, "scope", "version",
     { kind: "branch", left: "base", right: "tip", base: { kind: "commit", oid: "base" } }, () => {});
-  const inputs = new BranchReviewInputs();
-  const model = createBranchReview(files, "comparison", inputs, first, { drafts: new Map(), locations: new Map() }, "checkout");
+  let inputs = new BranchReviewInputs();
+  let model = createBranchReview(files, "comparison", inputs, first, { drafts: new Map(), locations: new Map() }, "checkout");
   const stopFiles = files.start();
-  const stopModel = model.start();
-  const view = { mode: "inline" as const, filter: "", viewed: new Set<string>(), closed: new Set<string>(),
-    collapseAll: false, hideViewed: false };
+  let stopModel = model.start();
+  const newView = () => ({ mode: "inline" as const, filter: "", viewed: new Set<string>(), closed: new Set<string>(),
+    collapseAll: false, hideViewed: false });
+  let view = newView();
   function Stream() {
     const state = useSyncExternalStore(model.subscribe, model.getSnapshot);
     return <BranchReviewStream comparison="comparison" files={files} model={model} inputs={inputs}
@@ -138,11 +149,29 @@ it("keeps historical branch discussions and replies accessible after confirming 
       setValue.call(input, "Fixed in this round");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await click("Save draft", region());
-    expect(region().textContent).toContain("Fixed in this round");
-    expect(diff.textContent).not.toContain("Fixed in this round");
+    expect(editorStorage.size).toBe(1);
+    await act(async () => { root.render(null); stopModel(); });
+    inputs = new BranchReviewInputs();
+    model = createBranchReview(files, "comparison", inputs, undefined, { drafts: new Map(), locations: new Map() }, "checkout");
+    stopModel = model.start();
+    view = newView();
+    await act(async () => { root.render(<Stream />); });
+    await act(async () => { await model.refresh(); });
+    await click("Split");
     const sidebar = present(host.querySelector<HTMLElement>('[aria-label="Review navigation"]'), "review navigation");
     await click("Drafts · 1", sidebar);
+    await click("current.ts · Reply", sidebar);
+    const recovered = present(region().querySelector("textarea"), "recovered reply editor");
+    expect(recovered.value).toBe("Fixed in this round");
+    await click("Inline");
+    expect(region().querySelector("textarea")?.value).toBe("Fixed in this round");
+    await click("Save draft", region());
+    expect(region().textContent).toContain("Fixed in this round");
+    expect(editorStorage.size).toBe(0);
+    expect(host.querySelector('[aria-label="Branch changes"]')?.textContent).not.toContain("Fixed in this round");
+    const publish = [...sidebar.querySelectorAll("button")].find(button => button.textContent === "Publish selected (0)");
+    expect(publish?.disabled).toBe(true);
+    await act(async () => present(sidebar.querySelector<HTMLInputElement>('input[type="checkbox"]'), "draft selection").click());
     await click("Publish selected (1)", sidebar);
     expect(region().textContent).not.toContain("Private reply draft");
     expect(region().textContent).toContain("Fixed in this round");

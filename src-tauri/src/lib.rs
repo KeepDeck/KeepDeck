@@ -489,6 +489,7 @@ fn compose<R: tauri::Runtime>(
             app_info,
             discussions::bridge::review_notices,
             discussions::review::review_git,
+            discussions::input::review_inputs,
             discussions::mail::review_mail,
             discussions::storage::discussion_storage,
             git_operations::git_operations_bind,

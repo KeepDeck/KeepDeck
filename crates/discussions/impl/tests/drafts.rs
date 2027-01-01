@@ -9,6 +9,8 @@ use tempfile::tempdir;
 
 #[path = "drafts/anchors.rs"]
 mod anchors;
+#[path = "drafts/input.rs"]
+mod input;
 #[path = "drafts/notices.rs"]
 mod notices;
 #[path = "drafts/publication.rs"]
@@ -253,6 +255,7 @@ fn private_pages_survive_migration_and_publication_but_not_revocation() {
         .execute_batch(
             "DROP INDEX private_positions; ALTER TABLE messages DROP COLUMN draft_scope; DROP INDEX author_position;
          ALTER TABLE messages DROP COLUMN draft_position; ALTER TABLE rounds DROP COLUMN provenance;
+         DROP TABLE review_inputs;
          PRAGMA user_version=10;",
         )
         .unwrap();
@@ -282,6 +285,7 @@ fn private_pages_survive_migration_and_publication_but_not_revocation() {
             "DROP INDEX private_positions;
              ALTER TABLE messages DROP COLUMN draft_scope;
              ALTER TABLE rounds DROP COLUMN provenance;
+             DROP TABLE review_inputs;
              CREATE INDEX private_positions ON messages(author,draft_position,review,round,id)
                 WHERE visible_at IS NULL;
              PRAGMA user_version=11;

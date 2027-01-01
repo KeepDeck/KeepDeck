@@ -11,6 +11,7 @@ import { sameRound, type BranchInput, type BranchReviewModel } from "./branchRev
 type Props = {
   model: BranchReviewModel;
   inputs: readonly BranchInput[];
+  focusInput?: string;
   panes: PaneSnapshot[];
   copy: CopyReviewText;
 };
@@ -22,18 +23,20 @@ function originalLocation(thread: ReviewThread) {
   return <><bdi dir="ltr">{gitName(anchor.path)}</bdi> · {range}</>;
 }
 
-export function BranchReviewDiscussions({ model, inputs, panes, copy }: Props) {
+export function BranchReviewDiscussions({ model, inputs, panes, copy, focusInput }: Props) {
   const state = model.getSnapshot();
   const opened = state.openThread;
   const heading = useRef<HTMLHeadingElement>(null);
   const threadId = opened?.thread.root.revision.threadId;
-  useLayoutEffect(() => { heading.current?.focus(); }, [threadId]);
+  useLayoutEffect(() => {
+    if (!threadId || !focusInput) heading.current?.focus();
+  }, [threadId, focusInput]);
 
   return <section className="kdg-stream-discussions" aria-label="Published discussions" aria-busy={state.loading}>
     <h2 ref={heading} tabIndex={-1}>{opened ? "Discussion" : "Published discussions"}</h2>
     {opened ? <>
       <Button size="sm" disabled={state.loading} onClick={() => void model.openThread()}>All discussions</Button>
-      <Discussion key={threadId} model={model} inputs={inputs} panes={panes} copy={copy} />
+      <Discussion key={threadId} model={model} inputs={inputs} focusInput={focusInput} panes={panes} copy={copy} />
     </> : <>
       {!state.loading && !state.threads.length && <p>No published discussions.</p>}
       {state.threads.map(thread => {
@@ -52,11 +55,12 @@ export function BranchReviewDiscussions({ model, inputs, panes, copy }: Props) {
   </section>;
 }
 
-function Discussion({ model, inputs, panes, copy }: Props) {
+function Discussion({ model, inputs, panes, copy, focusInput }: Props) {
   const editor = useRef<HTMLDivElement>(null);
-  const [focus, setFocus] = useState<string>();
+  const [focus, setFocus] = useState(focusInput);
   const state = model.getSnapshot();
   const opened = state.openThread;
+  useLayoutEffect(() => { setFocus(focusInput); }, [focusInput]);
   useLayoutEffect(() => {
     if (focus) editor.current?.querySelector("textarea")?.focus();
   }, [focus]);

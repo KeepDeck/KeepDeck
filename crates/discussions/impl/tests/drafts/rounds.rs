@@ -715,6 +715,7 @@ fn only_the_user_assigns_one_public_review_and_notices_do_not_grant_rights() {
         .execute_batch(
             "DROP INDEX private_positions; ALTER TABLE messages DROP COLUMN draft_scope; DROP INDEX author_position; ALTER TABLE messages DROP COLUMN draft_position;
              DROP TABLE thread_tasks; DROP TABLE review_assignments; ALTER TABLE rounds DROP COLUMN provenance;
+             DROP TABLE review_inputs;
              PRAGMA user_version=8;",
         )
         .unwrap();

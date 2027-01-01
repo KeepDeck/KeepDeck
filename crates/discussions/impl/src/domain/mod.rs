@@ -1,5 +1,6 @@
 //! One synchronous transaction. Its subject is fixed at admission. A new
 //! grant, even one for that same subject, cannot substitute for the original.
+pub(crate) mod input;
 pub(crate) mod round;
 pub(crate) mod storage;
 pub(crate) mod thread;
@@ -159,9 +160,11 @@ pub(crate) enum Event<'a> {
 pub(crate) struct Candidate {
     pub revision: Revision,
     pub published: bool,
+    pub editing: bool,
 }
 
 pub(crate) enum Facts {
+    Input(input::Observed),
     Assignment {
         latest: u32,
         epoch: Option<String>,
@@ -232,6 +235,7 @@ pub(crate) enum Write {
 }
 
 pub(crate) enum Effect {
+    WriteInput,
     SetStorage(keepdeck_discussions_api::StorageReport),
     Inspect,
     Append {
@@ -261,7 +265,8 @@ pub(crate) fn update(state: &State, event: Event<'_>) -> Next<State, Effect> {
                 | (Subject::Lifecycle, Operation::ForgetWorkspace { .. }) => true,
                 (Subject::Agent { .. }, Operation::Draft { request, .. }) => !matches!(
                     request,
-                    Request::Assign { .. }
+                    Request::Input(_)
+                        | Request::Assign { .. }
                         | Request::Present {
                             confirmed: true,
                             ..
@@ -345,7 +350,8 @@ fn valid_round(review: &ReviewRound) -> bool {
 pub fn supports_stored_review(request: &Request) -> bool {
     matches!(
         request,
-        Request::Deliveries { .. }
+        Request::Input(_)
+            | Request::Deliveries { .. }
             | Request::Inbox
             | Request::Deliver { .. }
             | Request::Open { .. }
@@ -394,6 +400,10 @@ fn valid(operation: &Operation) -> bool {
     };
     presented
         && match request {
+            Request::Input(request) => matches!(
+                (&resource.source, &target.presentation),
+                (Source::Git { .. }, Presentation::Unavailable)
+            ) && input::valid(request),
             Request::Transition {
                 current,
                 key,
@@ -514,6 +524,9 @@ fn same_members<T: Ord>(requested: &[T], saved: &[T]) -> bool {
 }
 
 fn decide(request: &Request, facts: Facts) -> Effect {
+    if let Request::Input(request) = request {
+        return input::decide(request, facts);
+    }
     use Effect::Answer;
     if !matches!(facts, Facts::Previous { .. } | Facts::Replay(_)) && !storage::bounded(request) {
         return Answer(Err(Failure::Invalid));
@@ -813,7 +826,7 @@ fn decide(request: &Request, facts: Facts) -> Effect {
                 || found
                     .iter()
                     .zip(selected)
-                    .any(|(row, expected)| row.published || row.revision != *expected)
+                    .any(|(row, expected)| row.published || row.editing || row.revision != *expected)
             {
                 return Answer(Err(Failure::Conflict));
             }

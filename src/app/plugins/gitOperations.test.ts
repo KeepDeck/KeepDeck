@@ -158,6 +158,7 @@ function fixture(doors?: Parameters<typeof createGitOperations>[3]) {
     prepareIndex: vi.fn(), decideIndex: vi.fn(),
     review: vi.fn<typeof gitOperations.review>(),
     reviewAccess: vi.fn<typeof gitOperations.reviewAccess>(),
+    reviewInputs: vi.fn<typeof gitOperations.reviewInputs>(),
     compareLocal: vi.fn<typeof gitOperations.compareLocal>(),
     conflict: vi.fn<typeof gitOperations.conflict>(),
     planIntegration: vi.fn<typeof gitOperations.planIntegration>(),
@@ -1423,10 +1424,12 @@ describe("Git commit changes and file versions", () => {
   it("drops review access when the scope or its team assignment retires", async () => {
     const { ipc, service, root } = fixture();
     const action = { kind: "reviews", before: 12 } as const;
+    const privateInputs = { kind: "privateInputs" } as const;
     const denied = { ok: false, error: "denied" };
     ipc.discover.mockResolvedValueOnce({ ...result("folder"), extent: "folder" });
     await service.discover(workspace);
     expect(await service.reviewAccess("folder", action)).toEqual(denied);
+    expect(await service.reviewInputs?.("folder", privateInputs)).toEqual(denied);
     await service.discover(workspace, "review");
     expect(await service.reviewAccess("other", action)).toEqual(denied);
     expect(ipc.reviewAccess).not.toHaveBeenCalled();
@@ -1434,9 +1437,15 @@ describe("Git commit changes and file versions", () => {
     ipc.reviewAccess.mockReturnValueOnce(waiting.promise);
     const pending = service.reviewAccess("first", action);
     expect(ipc.reviewAccess).toHaveBeenCalledExactlyOnceWith("owner", "first", action);
+    const privateRead = deferred<Awaited<ReturnType<typeof gitOperations.reviewInputs>>>();
+    ipc.reviewInputs.mockReturnValueOnce(privateRead.promise);
+    const pendingPrivate = service.reviewInputs?.("first", privateInputs);
+    expect(ipc.reviewInputs).toHaveBeenCalledExactlyOnceWith("owner", "first", privateInputs);
     root.teams.review.assignedAt++;
     waiting.resolve({ ok: true, result: { kind: "reviews", items: [], before: null }, recipients: [] });
+    privateRead.resolve({ ok: true, kind: "privateInputs", items: [], revision: "saved" });
     expect(await pending).toEqual(denied);
+    expect(await pendingPrivate).toEqual(denied);
     expect(await service.reviewAccess("first", action)).toEqual(denied);
     expect(ipc.reviewAccess).toHaveBeenCalledOnce();
   });

@@ -22,6 +22,7 @@ use std::time::Instant;
 use tokio::sync::watch;
 
 pub(crate) mod bridge;
+pub(crate) mod input;
 pub mod mail;
 pub(crate) mod mcp;
 pub(crate) mod review;
@@ -200,7 +201,8 @@ impl Access {
         request: &Request,
     ) -> Option<(Identity, Live<'a>)> {
         let (mut identity, live) = self.live(caller, target)?;
-        if matches!(request, Request::LinkTask { .. }) && live._checkout.is_none() {
+        if matches!(request, Request::LinkTask { .. } | Request::Input(_)) && live._checkout.is_none()
+        {
             return None;
         }
         if let Request::Assign {

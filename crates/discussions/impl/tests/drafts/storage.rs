@@ -23,6 +23,7 @@ const RESTORE_V4: &str = "
     DROP TABLE presentations;
     DROP TABLE workspace_usage;
     DROP TABLE storage_policy;
+    DROP TABLE review_inputs;
     ALTER TABLE rounds DROP COLUMN provenance;
     PRAGMA user_version=4;";
 
@@ -44,6 +45,7 @@ fn recount(db: &Connection) -> i64 {
         "publications",
         "published_versions",
         "notices",
+        "review_inputs",
     ] {
         let mut query = db.prepare(&format!("SELECT * FROM {table}")).unwrap();
         let columns = query.column_count();

@@ -7,6 +7,7 @@ use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::time::Duration;
 use uuid::Uuid;
 
+mod input;
 mod notices;
 mod rows;
 mod storage;
@@ -61,7 +62,7 @@ impl<A: Authority> Store<A> {
                 tx.execute("INSERT INTO profile VALUES (1, ?1)", [uuid()])
                     .map_err(unavailable)?;
             }
-            1..=13 => {}
+            1..=14 => {}
             _ => return Err(Failure::Unavailable),
         }
         if version < 2 {
@@ -107,9 +108,14 @@ impl<A: Authority> Store<A> {
             tx.execute_batch("ALTER TABLE rounds ADD COLUMN provenance TEXT;")
                 .map_err(unavailable)?;
         }
+        if version < 14 {
+            tx.execute_batch(include_str!("inputs.sql"))
+                .map_err(unavailable)?;
+        }
+        input::install(&tx).map_err(unavailable)?;
         storage::install(&tx, version < 5).map_err(unavailable)?;
-        if version < 13 {
-            tx.pragma_update(None, "user_version", 13)
+        if version < 14 {
+            tx.pragma_update(None, "user_version", 14)
                 .map_err(unavailable)?;
         }
         let profile: String = tx

@@ -136,6 +136,9 @@ pub(super) fn inspect(
         }
     }
     match request {
+        Request::Input(request) => super::input::Scope {
+            workspace: &resource.workspace, source: &source, author,
+        }.inspect(tx, request),
         Request::Reviews{before}=>history::catalog(tx,&resource.workspace,&source,*before).map_err(unavailable),
         Request::Review{review_uid,page}=> history::read(tx,&publication::Scope {
             target, source:&source, presentation:&presentation, author
@@ -336,6 +339,12 @@ pub(super) fn apply(
 ) -> Result<Reply, Failure> {
     match (operation, plan) {
         (_, Some(Effect::Answer(reply))) => reply,
+        (Operation::Draft {target, request: Request::Input(request)}, Some(Effect::WriteInput)) => {
+            let source = serialized(serde_json::to_string(&target.resource.source))?;
+            super::input::Scope {
+                workspace: &target.resource.workspace, source: &source, author,
+            }.apply(tx, request)
+        }
         (
             Operation::Draft {
                 request:
@@ -447,6 +456,8 @@ pub(super) fn apply(
         .map(Reply::Publication)
         .map_err(unavailable),
         (Operation::ForgetWorkspace { workspace }, Some(Effect::Delete)) => {
+            tx.execute("DELETE FROM review_inputs WHERE workspace=?1", [workspace]).map_err(unavailable)?;
+            tx.execute("DELETE FROM input_revisions WHERE workspace=?1", [workspace]).map_err(unavailable)?;
             tx.execute("DELETE FROM reviews WHERE workspace = ?1", [workspace])
                 .map_err(unavailable)?;
             Ok(Reply::Forgotten)
@@ -559,6 +570,7 @@ pub(super) fn apply(
             };
             tx.execute("INSERT INTO revisions (message,version,body,request_key,opened_review) VALUES (?1,?2,?3,?4,?5)",
                 params![draft.message.message_id, draft.version, draft.body, key, opened]).map_err(unavailable)?;
+            super::input::promoted(tx, target, author, &key, &draft, opened)?;
             Ok(Reply::Draft(draft))
         }
         _ => Err(Failure::Unavailable),

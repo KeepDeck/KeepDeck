@@ -2,7 +2,7 @@ import type { PaneSnapshot, ReviewDraft } from "@keepdeck/plugin-api";
 import { Button, Checkbox, Dropdown } from "@keepdeck/ui-kit";
 import { FixedList } from "@keepdeck/ui-kit/VirtualList";
 import { authorName, publicReviewOptions } from "./ReviewPanel";
-import { reviewInputLabel, reviewLineLabel, type CopyReviewText } from "./BranchReviewNotes";
+import { InputStorageStatus, reviewInputLabel, reviewLineLabel, type CopyReviewText } from "./BranchReviewNotes";
 import type { BranchReviewFiles, ReviewFile } from "./branchReviewFiles";
 import {
   privateRounds, sameRound, selectedVersions, type BranchInput, type BranchReviewModel,
@@ -42,8 +42,8 @@ export function BranchReviewSidebar({
   comparison, copy, openInput, openDraft, panes,
 }: Props) {
   const state = model.getSnapshot();
-  const here = inputs.filter(input => input.comparison === comparison);
-  const old = inputs.filter(input => input.comparison !== comparison);
+  const here = inputs.filter(input => input.comparison === comparison && model.canOpen(input));
+  const old = inputs.filter(input => !here.includes(input));
   const rounds = privateRounds(state);
   const canRetry = !!state.publication && state.publication.snapshot === state.snapshot;
   const options = [
@@ -53,7 +53,7 @@ export function BranchReviewSidebar({
     })),
     ...publicReviewOptions(state.catalog),
   ];
-  const chosen = selectedVersions(state, here, comparison).length;
+  const chosen = selectedVersions(state, inputs).length;
   const title = (draft: ReviewDraft) => {
     if (draft.isReply) return state.threads.some(item => item.root.revision.threadId === draft.threadId)
       ? "Open reply discussion" : undefined;
@@ -65,7 +65,7 @@ export function BranchReviewSidebar({
   return <>
     <div className="kdg-stream-side-bar">
       <Button size="sm" pressed={!drafts} onClick={() => setDrafts(false)}>Files · {listing.files.length}</Button>
-      <Button size="sm" pressed={drafts} onClick={() => setDrafts(true)}>Drafts · {state.drafts.length + here.length}</Button>
+      <Button size="sm" pressed={drafts} onClick={() => setDrafts(true)}>Drafts · {state.drafts.length + inputs.length}</Button>
     </div>
     {!drafts ? <>
       <div className="kdg-stream-filter">
@@ -100,25 +100,33 @@ export function BranchReviewSidebar({
         <p>Save an input to include it in a publication.</p>
         {here.map(input => {
           const file = input.location && listing.files.find(item => item.key === input.location?.file);
-          const linked = file || (input.threadId && state.threads.some(item => item.root.revision.threadId === input.threadId));
-          const live = model.canOpen(input);
+          const linked = file || input.threadId;
           return <div key={input.id} className="kdg-stream-draft-item">
-            <Button size="sm" variant="ghost" disabled={!linked || !live || state.loading || !!state.publication}
+            <Button size="sm" variant="ghost" disabled={!linked || state.loading || !!state.publication || input.storage === "discarding"}
               onClick={() => openInput(input)} title={input.path}>
               <bdi dir="ltr">{input.path}</bdi> · {reviewInputLabel(input)}
             </Button>
-            {!live && <span>Different snapshot or round</span>}
+            {input.restored && <span>Recovered</span>}
+            <InputStorageStatus input={input} model={model} />
             <Button size="sm" variant="ghost" disabled={!input.body} onClick={() => void copy(input.body)}>Copy text</Button>
-            {!live && <Button size="sm" variant="ghost" disabled={state.loading || model.pendingDraft(input.id)} onClick={() => model.discard(input)}>Discard input</Button>}
+            <Button size="sm" variant="ghost" disabled={state.loading || model.pendingDraft(input.id) || input.storage === "discarding"}
+              onClick={() => void model.discard(input)}>Discard input</Button>
           </div>;
         })}
       </section>}
       {!!old.length && <details>
-        <summary>Unsaved in other comparisons · {old.length}</summary>
+        <summary>Unsaved from another snapshot or round · {old.length}</summary>
         {old.map(input => <div key={input.id} className="kdg-stream-draft-item">
-          <span><bdi dir="ltr">{input.path}</bdi> · {reviewInputLabel(input)} · Open the original comparison to continue.</span>
+          <span><bdi dir="ltr">{input.path}</bdi> · {reviewInputLabel(input)}{input.restored && " · Recovered"}</span>
+          {input.body && <span className="kdg-stream-draft-excerpt">{input.body}</span>}
+          <span>Open the original comparison, or copy your text and choose a new location.</span>
+          {input.quote && <details className="kdg-quote"><summary>Original selection</summary>
+            <pre className="kd-selectable">{input.quote}</pre>
+          </details>}
+          <InputStorageStatus input={input} model={model} />
           <Button size="sm" variant="ghost" disabled={!input.body} onClick={() => void copy(input.body)}>Copy text</Button>
-          <Button size="sm" variant="ghost" disabled={model.pendingDraft(input.id)} onClick={() => model.discard(input)}>Discard input</Button>
+          <Button size="sm" variant="ghost" disabled={state.loading || model.pendingDraft(input.id) || input.storage === "discarding"}
+            onClick={() => void model.discard(input)}>Discard input</Button>
         </div>)}
       </details>}
       <section aria-label="Saved drafts">
@@ -127,12 +135,12 @@ export function BranchReviewSidebar({
         {state.drafts.map(draft => {
           const id = draft.message.messageId;
           const linked = title(draft);
-          const editing = here.some(input => input.edit?.message.messageId === id);
+          const editing = inputs.some(input => input.edit?.message.messageId === id);
           const selected = state.selected.get(id) === draft.version;
           const inRound = sameRound(state.current, { reviewUid: draft.message.reviewUid, number: draft.round });
           return <div key={id} className="kdg-stream-draft-item">
             <label>
-              <Checkbox checked={!editing && selected} disabled={state.loading || !!state.publication || editing || !inRound}
+              <Checkbox checked={!editing && selected} disabled={state.loading || !!state.publication || !!state.inputFailure || editing || !inRound}
                 onChange={() => model.toggle(draft)} /> Include in publication
             </label>
             <Button size="sm" variant="ghost" disabled={!linked || state.loading || !!state.publication}

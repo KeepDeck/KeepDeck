@@ -83,6 +83,9 @@ impl Scope<'_> {
         let sql = format!("{PRIVATE} AND {LATEST} AND review=?5 AND message=?6 AND round=?7");
         let mut query = tx.prepare(&sql)?;
         let mut found = Vec::new();
+        let inputs = super::super::input::Scope {
+            workspace, source: self.source, author: self.author,
+        };
         for item in selected {
             let row = query
                 .query_row(
@@ -105,6 +108,7 @@ impl Scope<'_> {
                                 version: saved.version,
                             },
                             published: row.get(9)?,
+                            editing: inputs.holds(tx, &item.message_id)?,
                         })
                     },
                 )

@@ -36,6 +36,7 @@ export type ReviewView = {
 const editorKey = (id: string) => "editor/" + id;
 const draftKey = (id: string) => "draft/" + id;
 const threadKey = (id: string) => "thread/" + id;
+const noInputs: readonly BranchInput[] = [];
 
 type Props = {
   comparison: string;
@@ -55,7 +56,8 @@ type Props = {
 export function BranchReviewStream({ comparison, files, model, inputs, related, view, panes, copy, restart, nextRound, back, header }: Props) {
   const listing = useSyncExternalStore(files.subscribe, files.getSnapshot);
   const review = useSyncExternalStore(model.subscribe, model.getSnapshot);
-  const entries = useSyncExternalStore(inputs.subscribe, inputs.getSnapshot);
+  const storedEntries = useSyncExternalStore(inputs.subscribe, inputs.getSnapshot);
+  const entries = review.inputsReadable ? storedEntries : noInputs;
   const scroll = useRef<HTMLDivElement>(null);
   const filesButton = useRef<HTMLButtonElement>(null);
   const discussionsButton = useRef<HTMLButtonElement>(null);
@@ -70,6 +72,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
   const [drafts, setDrafts] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [discussions, setDiscussions] = useState(false);
+  const [focusReply, setFocusReply] = useState<string>();
   const [active, setActive] = useState<string>();
   const [revealFile, setRevealFile] = useState(view.place?.file);
   const [destination, jump] = useState<Location | undefined>(view.place);
@@ -320,8 +323,10 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
 
   function openInput(input: BranchInput) {
     if (!input.location) {
-      const thread = review.threads.find(item => item.root.revision.threadId === input.threadId);
-      if (thread) openDiscussion(thread);
+      closeDrawer(false);
+      setFocusReply(input.id);
+      setDiscussions(true);
+      void model.openInputThread(input);
       return;
     }
     setDiscussions(false);
@@ -351,6 +356,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
 
   function openDiscussion(thread?: ReviewThread) {
     closeDrawer(false);
+    setFocusReply(undefined);
     setDiscussions(true);
     void model.openThread(thread);
   }
@@ -432,7 +438,8 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
       <Button size="sm" className="kdg-stream-files-toggle" ref={filesButton} expanded={drawer}
         onClick={() => drawer ? closeDrawer(true) : setDrawer(true)}>{drawer ? "Hide files" : "Files & drafts"}</Button>
     </header>
-    {(anotherSnapshot || continueReview || otherInputs > 0 || listing.failure || review.failure || review.notice || review.loading || review.draftFailure) &&
+    {(anotherSnapshot || continueReview || otherInputs > 0 || listing.failure || review.failure || review.notice ||
+      review.loading || review.draftFailure || review.inputFailure) &&
       <div className="kdg-stream-status">
         {continueReview && !review.loading && <Button size="sm" onClick={() => void model.select(continueReview.current)}>
           Continue review #{continueReview.number}
@@ -453,6 +460,11 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
         {review.draftFailure && <div role="alert">
           <bdi dir="ltr">{review.draftFailure.input.path}</bdi>
           {" · "}{reviewErrors[review.draftFailure.error]}
+        </div>}
+        {review.inputFailure && <div role="alert">Couldn’t read private recovery. {reviewErrors[review.inputFailure]}
+          <Button size="sm" disabled={review.loading} onClick={() => {
+            void (listing.files.length ? model.refresh() : model.recover());
+          }}>Retry recovery</Button>
         </div>}
         {review.notice && <span role="status">{review.notice === "saved" ? "Draft saved · Only visible to you" : "Published in KeepDeck"}</span>}
         {review.loading && <span role="status">Updating review…</span>}
@@ -528,7 +540,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
           })}
         </div>
       </div>
-      {showDiscussions && <BranchReviewDiscussions model={model} inputs={entries} panes={panes} copy={copy} />}
+      {showDiscussions && <BranchReviewDiscussions model={model} inputs={entries} focusInput={focusReply} panes={panes} copy={copy} />}
       <aside className="kdg-stream-sidebar" data-drawer={drawer || undefined} aria-label="Review navigation">
         <BranchReviewSidebar files={visible} listing={listing} viewed={viewed} active={active} filter={filter}
           setFilter={value => { setRevealFile(undefined); setFilter(value); }} hideViewed={hideViewed}

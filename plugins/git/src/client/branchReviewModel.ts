@@ -1,7 +1,8 @@
 import type {
-  GitReviewAction, GitReviewFailure, ReviewAnchor, ReviewDraft, ReviewPage, ReviewPost, ReviewReceipt,
+  GitReviewAction, GitReviewFailure, GitReviewInput, ReviewAnchor, ReviewDraft, ReviewPage, ReviewPost, ReviewReceipt,
   ReviewRecipient, ReviewRound, ReviewSummary, ReviewThread, ReviewTransition,
 } from "@keepdeck/plugin-api";
+import { BranchReviewInputStorage } from "./branchReviewInputStorage";
 import { gitName } from "./names";
 import { mergeCatalog } from "./reviewModel";
 import { reviewPathKey, type BranchReviewFiles, type ReviewFile } from "./branchReviewFiles";
@@ -15,8 +16,11 @@ type Input = {
   path: string;
   snapshot: string;
   round?: ReviewRound;
-  edit?: ReviewDraft;
+  edit?: NonNullable<GitReviewInput["edit"]>;
   body: string;
+  quote?: string;
+  restored?: boolean;
+  storage?: GitReviewFailure | "writing" | "stored" | "discarding";
   caret?: TextSelection;
 };
 export type BranchLineInput = Input & { location: ReviewLocation; origin: number; threadId?: undefined };
@@ -34,6 +38,8 @@ export function sameLocation(a: ReviewLocation, b: ReviewLocation) {
 export class BranchReviewInputs {
   private entries: readonly BranchInput[] = [];
   private readonly listeners = new Set<() => void>();
+  private readonly stores = new Map<string, BranchReviewInputStorage>();
+  private readonly writes = new Map<string, symbol>();
 
   readonly getSnapshot = () => this.entries;
 
@@ -49,18 +55,68 @@ export class BranchReviewInputs {
 
   put(input: BranchInput) {
     const index = this.entries.findIndex(item => item.id === input.id);
-    if (index < 0 && this.entries.length >= 8) return false;
+    if (index < 0 && this.entries.filter(item => item.checkout === input.checkout).length >= 8) return false;
     this.set(index < 0 ? [...this.entries, input] : this.entries.map(item => item.id === input.id ? input : item));
     return true;
   }
 
   forget(id: string) {
+    this.writes.delete(id);
     this.set(this.entries.filter(input => input.id !== id));
   }
 
+  writer(checkout: string) {
+    const saved = this.stores.get(checkout);
+    if (saved) return saved;
+    const writer = new BranchReviewInputStorage();
+    this.stores.set(checkout, writer);
+    return writer;
+  }
+
+  writing(input: BranchInput, status: "writing" | "discarding") {
+    const attempt = Symbol();
+    this.writes.set(input.id, attempt);
+    input.storage = status;
+    this.set([...this.entries]);
+    return (outcome: BranchInput["storage"]) => {
+      if (this.writes.get(input.id) !== attempt) return;
+      this.writes.delete(input.id);
+      input.storage = outcome;
+      this.set([...this.entries]);
+    };
+  }
+
+  restore(items: readonly GitReviewInput[], checkout: string, snapshot: string | undefined, comparison: string) {
+    const disk = new Map(items.map(item => [item.id, item]));
+    const retained = this.entries.filter(input => input.checkout !== checkout ||
+      input.storage !== "stored" || disk.has(input.id));
+    const byId = new Map(retained.map(item => [item.id, item]));
+    for (const item of items) {
+      const { id, round, placement, edit, ...fields } = item;
+      const key = item.snapshot === snapshot ? comparison : "";
+      const local = byId.get(id);
+      if (local) {
+        local.comparison = key;
+        if (local.storage === "stored" && !local.round && round) local.round = round;
+        continue;
+      }
+      const base = { ...fields, id, checkout, comparison: key, edit: edit ?? undefined,
+        restored: true, storage: "stored" as const };
+      if (placement.kind === "line") {
+        const { file, side, first, end, origin } = placement;
+        byId.set(id, { ...base, round: round ?? undefined, origin, location: { file, side, first, end } });
+      } else if (round) {
+        byId.set(id, { ...base, round, threadId: placement.threadId });
+      }
+    }
+    this.set([...byId.values()]);
+  }
+
   join(comparison: string, snapshot: string, round: ReviewRound) {
-    this.set(this.entries.map(edit => edit.comparison === comparison && edit.snapshot === snapshot && !edit.round
-      ? { ...edit, round } : edit));
+    for (const input of this.entries) {
+      if (input.comparison === comparison && input.snapshot === snapshot && !input.round) input.round = round;
+    }
+    this.set([...this.entries]);
   }
 }
 
@@ -77,8 +133,10 @@ type ReviewState = {
   snapshot?: string;
   loading: boolean;
   ready: boolean;
+  inputsReadable: boolean;
   failure?: Failure;
   draftFailure?: { input: BranchInput; error: GitReviewFailure };
+  inputFailure?: GitReviewFailure;
   notice?: "saved" | "published";
   catalog: ReviewSummary[];
   earlier?: number | null;
@@ -97,7 +155,8 @@ type ReviewState = {
 };
 
 const initial: ReviewState = {
-  loading: false, ready: false, catalog: [], drafts: [], selected: new Map(), seats: [], recipients: [], threads: [],
+  loading: false, ready: false, inputsReadable: false, catalog: [], drafts: [], selected: new Map(),
+  seats: [], recipients: [], threads: [],
 };
 
 export function draftLocation(anchor: ReviewAnchor | null, files: readonly ReviewFile[]): ReviewLocation | undefined {
@@ -112,11 +171,10 @@ export function draftLocation(anchor: ReviewAnchor | null, files: readonly Revie
   if (file) return { file: file.key, side: anchor.side, first: anchor.lines.start, end: anchor.lines.end };
 }
 
-export function selectedVersions(state: ReviewState, inputs: readonly BranchInput[], comparison: string) {
+export function selectedVersions(state: ReviewState, inputs: readonly BranchInput[]) {
   const { current } = state;
-  if (!current) return [];
-  const editing = new Set(inputs.filter(item => item.comparison === comparison && item.snapshot === state.snapshot &&
-    sameRound(item.round, state.current)).map(item => item.edit?.message.messageId));
+  if (!current || state.inputFailure) return [];
+  const editing = new Set(inputs.map(item => item.edit?.message.messageId));
   return state.drafts.filter(draft => !editing.has(draft.message.messageId) &&
     draft.message.reviewUid === current.reviewUid && draft.round === current.number &&
     state.selected.get(draft.message.messageId) === draft.version)
@@ -127,12 +185,15 @@ export function createBranchReview(
   files: BranchReviewFiles, comparison: string, inputs: BranchReviewInputs, restore: ReviewRound | undefined,
   attempts: ReviewAttempts, checkout: string,
 ) {
-  let state: ReviewState = { ...initial, current: restore, publication: attempts.publication };
+  const port = files.reviewInputs;
+  const starting = { ...initial, current: restore, inputsReadable: !port };
+  let state: ReviewState = { ...starting, publication: attempts.publication };
   let active: object | undefined;
   let lastPick: string | undefined;
   const threadPages = new Map<string, number>();
   let transition: Extract<GitReviewAction, { kind: "transition" }> | undefined;
   const listeners = new Set<() => void>();
+  const store = inputs.writer(checkout);
 
   function replace(next: ReviewState) {
     state = next;
@@ -159,7 +220,9 @@ export function createBranchReview(
     if (active !== epoch) return;
     if (!answer.ok || (state.snapshot && state.snapshot !== answer.snapshot)) {
       const error = answer.ok ? "conflict" : answer.error;
-      set(input ? { draftFailure: { input, error } } : { failure: error });
+      const patch: Partial<ReviewState> = input ? { draftFailure: { input, error } } : { failure: error };
+      if (port && error === "denied") Object.assign(patch, { inputFailure: error, inputsReadable: false });
+      set(patch);
       return;
     }
     const available = new Set(answer.recipients.map(item => item.assignmentUuid));
@@ -240,12 +303,63 @@ export function createBranchReview(
 
   function canWrite() {
     const review = published();
-    return state.ready && !!state.snapshot && !state.loading && !state.publication &&
+    return state.ready && !!state.snapshot && !state.loading && !state.publication && state.inputFailure !== "denied" &&
       (!review || (review.snapshot === state.snapshot && sameRound(review.current, state.current)));
   }
 
   function inputHere(input: BranchInput) {
     return input.comparison === comparison && input.snapshot === state.snapshot && sameRound(input.round, state.current);
+  }
+
+  function unselect(id: string) {
+    if (!state.selected.has(id)) return;
+    const selected = new Map(state.selected);
+    selected.delete(id);
+    set({ selected });
+  }
+
+  function remember(input: BranchInput, retry = false) {
+    if (!port) {
+      input.storage = "unavailable";
+      return;
+    }
+    const finish = inputs.writing(input, "writing");
+    if (new TextEncoder().encode(input.body).length > 64 * 1024) {
+      finish("quotaExceeded");
+      return;
+    }
+    // Capture this keystroke. A Save ahead in the queue can still join the
+    // composer to the review it just created.
+    const { id, snapshot, body, path, edit, quote } = input;
+    const placement: GitReviewInput["placement"] = input.location
+      ? { kind: "line", ...input.location, origin: input.origin }
+      : { kind: "reply", threadId: input.threadId };
+    const epoch = active;
+    void store.remember(port, id, () => ({ id, snapshot, round: input.round ?? null, body, path,
+      edit: edit ?? null, quote: quote ?? "", placement }), retry).then(error => {
+      if (error === "denied" && epoch === active) set({ inputFailure: error, inputsReadable: false });
+      finish(error ?? "stored");
+    });
+  }
+
+  function quoteAt(location: ReviewLocation) {
+    const limit = 16 * 1024;
+    const content = files.getSnapshot().data.get(location.file)?.comparison?.[location.side]?.content;
+    if (content?.kind !== "text") return "";
+    let first = 0;
+    for (let i = 0; i < location.first; i++) {
+      const next = content.text.indexOf("\n", first);
+      if (next < 0) return "";
+      first = next + 1;
+    }
+    let end = first;
+    for (let i = location.first; i < location.end && end < first + limit; i++) {
+      const next = content.text.indexOf("\n", end);
+      end = next < 0 ? content.text.length : next + 1;
+      if (next < 0) break;
+    }
+    const quote = content.text.slice(first, Math.min(end, first + limit)).replace(/[\uD800-\uDBFF]$/, "");
+    return new TextDecoder().decode(new TextEncoder().encode(quote).subarray(0, limit), { stream: true });
   }
 
   function createInput(location: ReviewLocation, edit?: ReviewDraft, extend = false) {
@@ -261,15 +375,18 @@ export function createBranchReview(
     if (existing && (!previous || attempts.drafts.has(existing.id))) return existing;
     const file = files.getSnapshot().files.find(item => item.key === location.file);
     if (!file) return;
-    const input: BranchLineInput = existing ? { ...existing, location: target } : {
+    const input: BranchLineInput = existing ? { ...existing, location: target, quote: quoteAt(target) } : {
       id: crypto.randomUUID(), comparison, checkout, path: file.path, snapshot: state.snapshot, round: state.current, location: target, origin,
-      edit, body: edit?.body ?? "",
+      edit: edit && { message: edit.message, version: edit.version }, body: edit?.body ?? "",
+      quote: edit?.anchor?.quote ?? quoteAt(target),
     };
     if (!inputs.put(input)) {
       set({ failure: "inputLimit" });
       return;
     }
-    if (!edit) lastPick = input.id;
+    if (edit) unselect(edit.message.messageId);
+    else lastPick = input.id;
+    if (input.edit || input.body || input.storage) remember(input);
     return input;
   }
 
@@ -282,9 +399,16 @@ export function createBranchReview(
     if (existing) return existing;
     const input: BranchReplyInput = {
       id: crypto.randomUUID(), comparison, checkout, path: anchor ? gitName(anchor.path) : "Discussion",
-      snapshot, round: current, threadId, edit, body: edit?.body ?? "",
+      snapshot, round: current, threadId, edit: edit && { message: edit.message, version: edit.version },
+      body: edit?.body ?? "", quote: anchor?.quote,
     };
-    if (inputs.put(input)) return input;
+    if (inputs.put(input)) {
+      if (edit) {
+        unselect(edit.message.messageId);
+        remember(input);
+      }
+      return input;
+    }
     set({ failure: "inputLimit" });
   }
 
@@ -298,7 +422,8 @@ export function createBranchReview(
   }
 
   function save(input: BranchInput) {
-    if (!inputHere(input) || !canWrite() || !input.body.trim()) return;
+    if (!inputHere(input) || !canWrite() || !input.body.trim() || input.storage === "discarding" ||
+        new TextEncoder().encode(input.body).length > 64 * 1024) return;
     const where = input.location;
     const file = where && files.getSnapshot().files.find(item => item.key === where.file);
     if (where && !file) return;
@@ -307,9 +432,9 @@ export function createBranchReview(
       : where ? { kind: "create", side: where.side, first: where.first, end: where.end,
         review: input.round, body: input.body } as const
       : { kind: "replyDraft", current: input.round, threadId: input.threadId, body: input.body } as const;
-    const action = attempts.drafts.get(input.id) ?? { ...content, key: crypto.randomUUID() };
+    const action = attempts.drafts.get(input.id) ?? { ...content, key: "branch-input/" + input.id };
     attempts.drafts.set(input.id, action);
-    return run(async epoch => {
+    return run(epoch => store.save(async () => {
       const result = await request(epoch, action, file, input);
       if (active !== epoch) return;
       if (result?.kind !== "draft") {
@@ -319,7 +444,8 @@ export function createBranchReview(
       }
       const draft = result.draft;
       const current = { reviewUid: draft.message.reviewUid, number: draft.round };
-      const selected = new Map(state.selected).set(draft.message.messageId, draft.version);
+      const selected = new Map(state.selected);
+      selected.delete(draft.message.messageId);
       if (where) attempts.locations.set(draft.message.messageId, where);
       attempts.drafts.delete(input.id);
       inputs.forget(input.id);
@@ -327,11 +453,11 @@ export function createBranchReview(
       set({ current, selected, notice: "saved",
         drafts: [draft, ...state.drafts.filter(item => item.message.messageId !== draft.message.messageId)] });
       return draft;
-    });
+    }));
   }
 
   function publish() {
-    const selected = selectedVersions(state, inputs.getSnapshot(), comparison);
+    const selected = selectedVersions(state, inputs.getSnapshot());
     const { current, snapshot } = state;
     if (!current || !snapshot || (!state.publication && (!canWrite() || !selected.length))) return;
     if (state.publication && state.publication.snapshot !== snapshot) return;
@@ -373,6 +499,21 @@ export function createBranchReview(
     if (active === epoch && result?.kind === "deliveries") set({ receipts: result.items });
   }
 
+  async function recover(epoch: object) {
+    if (!port) return;
+    const answer = await store.read(port);
+    if (active !== epoch) return;
+    if (!answer.ok) {
+      set({
+        inputFailure: answer.error,
+        inputsReadable: answer.error !== "denied" && (state.inputsReadable || !!state.snapshot),
+      });
+      return;
+    }
+    inputs.restore(answer.items, checkout, state.snapshot, comparison);
+    set({ inputFailure: undefined, inputsReadable: true });
+  }
+
   function refresh() {
     return run(async epoch => {
       const first = !state.ready;
@@ -380,6 +521,8 @@ export function createBranchReview(
       await drafts(epoch);
       while (active === epoch && !state.failure && state.older && state.drafts.length < loaded) await drafts(epoch, true);
       if (active !== epoch || state.failure) return;
+      await recover(epoch);
+      if (active !== epoch) return;
       await catalog(epoch);
       if (active !== epoch || state.failure) return;
       if (first) {
@@ -387,8 +530,13 @@ export function createBranchReview(
         const pending = attempts.publication?.action;
         const starting = inputs.getSnapshot().some(input => input.comparison === comparison && input.snapshot === state.snapshot &&
           !input.round && attempts.drafts.get(input.id)?.kind === "create");
+        const recovered = inputs.getSnapshot().filter(input => input.checkout === checkout && input.restored &&
+          input.snapshot === state.snapshot);
+        const resumed = recovered[0]?.round;
+        const recoverRound = resumed && recovered.every(input => sameRound(input.round, resumed)) &&
+          state.catalog.some(item => sameRound(item.current, resumed) && item.snapshot === state.snapshot) ? resumed : undefined;
         const current = pending ? { reviewUid: pending.reviewUid, number: pending.round }
-          : restore ?? (!starting && rounds.size === 1 ? [...rounds.values()][0] : undefined);
+          : restore ?? (!starting && rounds.size === 1 ? [...rounds.values()][0] : recoverRound);
         if (current) set({ current });
       }
       if (published()) {
@@ -404,13 +552,43 @@ export function createBranchReview(
     });
   }
 
-  function select(current?: ReviewRound) {
-    if (state.loading || state.publication) return;
+  function chooseRound(current?: ReviewRound) {
     threadPages.clear();
     transition = undefined;
     set({ current, threads: [], next: undefined, openThread: undefined, selected: new Map(),
       receiptId: undefined, receipts: undefined, failure: undefined, draftFailure: undefined });
+  }
+
+  function select(current?: ReviewRound) {
+    if (state.loading || state.publication) return;
+    chooseRound(current);
     if (published()) return run(epoch => threads(epoch));
+  }
+
+  function canOpen(input: BranchInput) {
+    if (!state.inputsReadable || input.comparison !== comparison || input.snapshot !== state.snapshot) return false;
+    const review = published(input.round);
+    return !review || (review.snapshot === input.snapshot && sameRound(review.current, input.round));
+  }
+
+  function openInputThread(input: BranchReplyInput) {
+    if (!canOpen(input) || state.loading || state.publication) return;
+    const needsThreads = !sameRound(state.current, input.round) || !state.threads.length;
+    if (needsThreads) chooseRound(input.round);
+    return run(async epoch => {
+      if (needsThreads) await threads(epoch);
+      const find = () => state.threads.find(item => item.root.revision.threadId === input.threadId);
+      while (active === epoch && !state.failure && !find() && state.next?.kind === "threads") {
+        const next = state.next;
+        await threads(epoch, next);
+        if (state.next?.after === next.after) break;
+      }
+      if (active !== epoch) return;
+      const thread = find();
+      if (!thread) return;
+      set({ openThread: { thread, replies: [] } });
+      await threads(epoch, { kind: "replies", after: 0, threadId: input.threadId });
+    });
   }
 
   function submit(thread: ReviewThread, action: ReviewTransition) {
@@ -447,18 +625,34 @@ export function createBranchReview(
         lastPick = undefined;
         threadPages.clear();
         transition = undefined;
-        replace({ ...initial, current: restore, publication: attempts.publication });
+        replace({ ...starting, publication: attempts.publication });
       };
     },
-    canWrite, inputHere, location, createInput, replyInput, save, publish, refresh, select, submit,
-    canOpen(input: BranchInput) {
-      if (input.comparison !== comparison || input.snapshot !== state.snapshot) return false;
-      const review = published(input.round);
-      return !review || (review.snapshot === input.snapshot && sameRound(review.current, input.round));
+    canWrite, inputHere, location, createInput, replyInput, save, publish, refresh, select, submit, canOpen, openInputThread,
+    recover() {
+      return run(recover);
+    },
+    change(input: BranchInput, body: string) {
+      if (input.storage === "discarding" || attempts.drafts.has(input.id)) return;
+      input.body = body;
+      remember(input);
+    },
+    retryInput(input: BranchInput) {
+      if (input.storage !== "discarding" && !attempts.drafts.has(input.id)) remember(input, true);
     },
     pendingDraft: (id: string) => attempts.drafts.has(id),
-    discard(input: BranchInput) {
-      if (!attempts.drafts.has(input.id)) inputs.forget(input.id);
+    async discard(input: BranchInput) {
+      if (attempts.drafts.has(input.id) || input.storage === "discarding" || state.loading) return false;
+      if (port) {
+        const epoch = active;
+        const finish = inputs.writing(input, "discarding");
+        const error = await store.discard(port, input.id);
+        if (error === "denied" && epoch === active) set({ inputFailure: error, inputsReadable: false });
+        finish(error);
+        if (error) return false;
+      }
+      inputs.forget(input.id);
+      return true;
     },
     older() {
       if (state.older) return run(epoch => drafts(epoch, true));
@@ -469,6 +663,7 @@ export function createBranchReview(
     toggle(draft: ReviewDraft) {
       const selected = new Map(state.selected);
       const { messageId } = draft.message;
+      if (state.inputFailure || inputs.getSnapshot().some(input => input.edit?.message.messageId === messageId)) return;
       if (selected.get(messageId) === draft.version) selected.delete(messageId);
       else selected.set(messageId, draft.version);
       set({ selected });

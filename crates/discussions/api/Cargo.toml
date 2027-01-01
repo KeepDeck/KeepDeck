@@ -6,6 +6,7 @@ description = "Resources and private draft operations shared by discussion clien
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
+ts-rs = "12"
 
 [dev-dependencies]
 keepdeck-purity = { path = "../../keepdeck-purity" }

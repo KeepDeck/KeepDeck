@@ -1,10 +1,13 @@
 //! An operation names work, never its author. The owner checks the original
 //! grant for this exact operation, including the current workspace instance.
 pub mod anchor;
+mod input;
 mod round;
 use anchor::Anchor;
+pub use input::*;
 pub use round::*;
 use serde::Serialize;
+use ts_rs::TS;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Source {
@@ -44,15 +47,17 @@ pub struct Target {
     pub presentation: Presentation,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "discussionInputs/")]
 pub struct Message {
     pub review_uid: String,
     pub message_id: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "discussionInputs/")]
 pub struct ReviewRound {
     pub review_uid: String,
     pub number: u32,
@@ -149,6 +154,8 @@ pub struct ReviewSummary {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
+    /// Available only to the local author through its live Git checkout.
+    Input(InputRequest),
     /// Public reviews for this work, newest number first.
     Reviews {
         before: Option<u32>,
@@ -352,6 +359,7 @@ pub struct Draft {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Reply {
+    Input(InputAnswer),
     Assignment(Assignment),
     Reviews {
         items: Vec<ReviewSummary>,
