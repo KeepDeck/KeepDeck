@@ -1,12 +1,12 @@
 //! One bounded read of published messages and decisions. It never touches a
 //! draft or an editor: every message comes through its published version.
 use super::publication::{published, Scope};
-use super::thread::decision;
+use super::thread::{decision, last_decision};
 use super::{Assignment, Facts};
 use crate::domain::{thread::status, Subject};
 use keepdeck_discussions_api::{
-    anchor::Anchor, Decided, Given, Mark, PublishedMessage, ReviewRound, Said, Slice, Talk,
-    ThreadAction, ThreadStatus,
+    anchor::Anchor, Decided, Decision, Given, Mark, PublishedMessage, ReviewRound, Said, Slice,
+    Talk, ThreadAction,
 };
 use rusqlite::{params, OptionalExtension, Result, Transaction};
 use std::collections::HashMap;
@@ -47,47 +47,41 @@ struct Visible {
     message: PublishedMessage,
 }
 
-struct ThreadFacts {
-    replies: u32,
-    version: u32,
-    status: ThreadStatus,
+pub(super) struct ThreadFacts {
+    /// Published replies, up to the message asked for.
+    pub replies: u32,
+    pub last: Option<Decision>,
 }
 
-fn thread_facts(
+/// The threads of one bounded page, each by its review and its own ID. Find
+/// the last visible reply and the latest decision once per distinct thread,
+/// in a single statement.
+pub(super) fn thread_facts(
     tx: &Transaction<'_>,
-    current: &ReviewRound,
     until: i64,
-    messages: &[Visible],
-) -> Result<HashMap<String, ThreadFacts>> {
-    // At most ROWS identifiers. Find the last visible reply and the latest
-    // decision once per distinct thread on the page, in a single statement.
-    let threads: Vec<_> = messages
-        .iter()
-        .map(|row| &row.message.revision.thread_id)
-        .collect();
-    let threads = serde_json::to_string(&threads).map_err(|_| rusqlite::Error::InvalidQuery)?;
+    threads: &[(&str, &str)],
+) -> Result<HashMap<(String, String), ThreadFacts>> {
+    let threads = serde_json::to_string(threads).map_err(|_| rusqlite::Error::InvalidQuery)?;
     let mut query = tx.prepare(
-        "SELECT t.thread AS requested_thread, coalesce((
+        "SELECT t.review AS requested_review, t.thread AS requested_thread, coalesce((
                     SELECT r.reply_number FROM messages r
-                     WHERE r.review=?1 AND r.thread=t.thread AND r.is_reply=1 AND r.visible_at<=?2
+                     WHERE r.review=t.review AND r.thread=t.thread AND r.is_reply=1 AND r.visible_at<=?1
                      ORDER BY r.visible_at DESC LIMIT 1
                 ),0) AS replies, d.*
-           FROM (SELECT DISTINCT value AS thread FROM json_each(?3)) t
+           FROM (SELECT DISTINCT json_extract(value,'$[0]') AS review,json_extract(value,'$[1]') AS thread
+                   FROM json_each(?2)) t
            LEFT JOIN decisions d ON d.rowid=(
-               SELECT last.rowid FROM decisions last WHERE last.review=?1 AND last.thread=t.thread
+               SELECT last.rowid FROM decisions last WHERE last.review=t.review AND last.thread=t.thread
                 ORDER BY last.version DESC LIMIT 1
            )",
     )?;
     let facts = query
-        .query_map(params![current.review_uid, until, threads], |row| {
-            let version = row.get::<_, Option<u32>>("version")?;
-            let last = version.map(|_| decision(row)).transpose()?;
+        .query_map(params![until, threads], |row| {
             Ok((
-                row.get("requested_thread")?,
+                (row.get("requested_review")?, row.get("requested_thread")?),
                 ThreadFacts {
                     replies: row.get("replies")?,
-                    version: version.unwrap_or_default(),
-                    status: status(last.as_ref(), current),
+                    last: last_decision(row)?,
                 },
             ))
         })?
@@ -302,18 +296,22 @@ pub(super) fn read(
             Slice::Publication { .. } => now.message,
             _ => until.message,
         };
-        let facts = thread_facts(tx, &current, replies_through, &visible)?;
+        let threads: Vec<_> = visible
+            .iter()
+            .map(|row| (uid, row.message.revision.thread_id.as_str()))
+            .collect();
+        let facts = thread_facts(tx, replies_through, &threads)?;
         for row in visible {
             let thread = facts
-                .get(&row.message.revision.thread_id)
+                .get(&(uid.to_owned(), row.message.revision.thread_id.clone()))
                 .ok_or(rusqlite::Error::InvalidQuery)?;
             talk.messages.push(Said {
                 at: row.at,
                 message: row.message,
                 quoted: row.quoted,
                 placed: row.placed,
-                status: thread.status,
-                version: thread.version,
+                status: status(thread.last.as_ref(), &current),
+                version: thread.last.as_ref().map_or(0, |last| last.version),
                 replies: thread.replies,
             });
         }
