@@ -472,11 +472,12 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
       </Button>}
       <Button size="sm" className="kdg-stream-files-toggle" ref={filesButton} expanded={drawer}
         onClick={() => drawer ? closeDrawer(true) : setDrawer(true)}>{drawer ? "Hide files" : "Files & drafts"}</Button>
+      <span role="status" className="kdg-review-busy">{review.loading && "Updating review…"}</span>
     </header>
     {(anotherSnapshot || continueReview || otherInputs > 0 || listing.failure || review.failure || review.notice ||
-      review.loading || review.draftFailure || review.inputFailure) &&
+      review.draftFailure || review.inputFailure) &&
       <div className="kdg-stream-status">
-        {continueReview && !review.loading && <Button size="sm" onClick={() => void model.select(continueReview.current)}>
+        {continueReview && <Button size="sm" disabled={review.loading} onClick={() => void model.select(continueReview.current)}>
           Continue review #{continueReview.number}
         </Button>}
         {otherInputs > 0 && <div role="status">
@@ -500,7 +501,6 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
           <Button size="sm" disabled={review.loading} onClick={() => { void model.refresh(); }}>Retry recovery</Button>
         </div>}
         {review.notice && <span role="status">{review.notice === "saved" ? "Draft saved · Only visible to you" : "Published in KeepDeck"}</span>}
-        {review.loading && <span role="status">Updating review…</span>}
       </div>}
     {choosing && <BranchDraftTransfer source={choosing.source} destination={choosing.destination}
       thread={destinationThread} round={choosing.current.number} enabled={model.canTransfer(choosing.source)} busy={review.loading}

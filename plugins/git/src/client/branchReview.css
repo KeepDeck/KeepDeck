@@ -30,6 +30,30 @@
   border: 1px solid var(--kd-seam-strong);
 }
 .kdg-stream-range dd { margin: 0 0 4px; }
+/* Loading takes no room: its words are clipped away for screen readers, and
+   the arrow of the comparison turns into a spinner in the same box. */
+.kdg-branch-review .kdg-review-busy {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.kdg-compare { position: relative; display: inline-block; width: 1em; height: 1em; line-height: 1; text-align: center; }
+.kdg-branch-review:has(.kdg-review-busy:not(:empty)) .kdg-compare { color: transparent; }
+.kdg-branch-review:has(.kdg-review-busy:not(:empty)) .kdg-compare::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  border: 2px solid var(--kd-working-line);
+  border-top-color: var(--kd-working);
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .kdg-branch-review:has(.kdg-review-busy:not(:empty)) .kdg-compare::after { animation: kdg-refresh 0.85s linear infinite; }
+}
 .kdg-stream-status {
   overflow: auto;
   max-height: 32%;

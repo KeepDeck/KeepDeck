@@ -95,7 +95,7 @@ export function BranchReview({ identity, checkout, memory, git, graph, snapshot,
         setPinned(undefined);
       }} />
     {pair && <details className="kdg-stream-range">
-      <summary title={pair.choice.left + " → " + pair.choice.right}>→ <bdi dir="ltr">{pair.branch}</bdi></summary>
+      <summary title={pair.choice.left + " → " + pair.choice.right}><span className="kdg-compare" aria-hidden="true">→</span> <bdi dir="ltr">{pair.branch}</bdi></summary>
       <dl>
         <dt>Merge base</dt><dd><code>{pair.choice.left}</code></dd>
         <dt>Tip</dt><dd><code>{pair.choice.right}</code></dd>
