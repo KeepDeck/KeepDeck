@@ -9,6 +9,8 @@
  * side can move alone.
  */
 
+import type { Team } from "../deck/teams/model";
+
 export * from "./drafts";
 export * from "./facts";
 export * from "./ownerRefusals";
@@ -145,11 +147,9 @@ export interface TreeSource {
   checkout: string;
 }
 
-/** Tells a linked worktree's registration from a later one at the same path. */
-export interface LinkedKey {
-  checkout: string;
-  admin: string;
-}
+/** Tells a linked worktree's registration from a later one at the same path.
+ * A team's target keeps the same one. */
+export type LinkedKey = Extract<Team["target"], { kind: "linked" }>["registration"];
 
 /** Where a team's new sessions started when its next place was chosen. The
  * lifecycle moves the team only while this still holds. */

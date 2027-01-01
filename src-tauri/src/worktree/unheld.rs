@@ -121,12 +121,8 @@ impl Listing {
         })
     }
 
-    pub(super) fn selection(&self, shown: &git::WorktreeInfo, count: usize) -> Option<String> {
-        if shown.locked
-            || shown.prunable
-            || shown.head.is_none()
-            || shown.detached != shown.branch.is_none()
-        {
+    pub(super) fn selection(&self, shown: &worktree::Row, count: usize) -> Option<String> {
+        if shown.locked || shown.prunable || shown.head.is_none() {
             return None;
         }
         let observed = self.observe(&dir(&shown.path)?, Some(count))?;

@@ -21,7 +21,7 @@ use std::sync::{Arc, RwLock, TryLockError};
 
 use crate::keyed_locks::{KeyedLocks, PoisonPolicy};
 use keepdeck_fsm_runtime::request::Response;
-use keepdeck_git::{branch, checkout, head, provenance, repo, worktree, worktree_base};
+use keepdeck_git::{branch, checkout, head, operation::{self, worktree::Listed}, provenance, repo, worktree, worktree_base};
 use keepdeck_git_operations::domain::wire::{GitFailure, GitTarget};
 use keepdeck_git_operations::infrastructure::Write as GitWrite;
 use keepdeck_lifecycle::domain::doors::{CreateError, LinkedKey, Protection};
@@ -358,45 +358,27 @@ fn list_worktrees(
     };
     let lock = locks.for_common_dir(&checkout.layout().common)?;
     let _guard = lock.write().expect("repository lock poisoned");
-    checkout.verify().map_err(|error| error.to_string())?;
     let protected = protection();
-    let rows = worktree::list(checkout.selected()).map_err(|error| error.to_string())?;
-    // One read for the whole repository, each registration with its branch.
-    let registered = checkout::read_facts(repo)
-        .ok()
-        .flatten()
-        .map(|facts| facts.registrations)
-        .unwrap_or_default();
-    checkout.verify().map_err(|error| error.to_string())?;
+    let rows = operation::worktree::listed(&checkout).map_err(|error| format!("{error:?}"))?;
     let listing = protected.as_ref().and_then(|holds| unheld::Listing::read(checkout, holds));
     let linked_only = linked_only.unwrap_or_default();
     Ok(rows
         .into_iter()
-        .filter(|row| !row.bare && (!linked_only || !row.main))
-        .map(|row| {
+        .filter(|Listed { row, .. }| !row.bare && (!linked_only || !row.main))
+        .map(|Listed { row, linked }| {
             let changed = if row.prunable || !row.path.exists() {
                 None
             } else {
                 worktree::changed_entries(&row.path).ok()
             };
             let selection = listing.as_ref().and_then(|list| list.selection(&row, changed?));
-            // An unborn branch has no commit there.
-            let registration = registered
-                .iter()
-                .find(|seen| {
-                    seen.path == row.path
-                        && seen.branch == row.branch
-                        && (seen.head.is_none() || seen.head == row.head)
-                })
-                .and_then(project::linked_identity)
-                .map(|id| id.key());
             ListedWorktree {
                 selection,
-                registration,
+                registration: linked.map(|stamps| project::linked_identity(stamps).key()),
                 path: row.path.to_string_lossy().into_owned(),
+                detached: row.branch.is_none(),
                 branch: row.branch,
                 head: row.head,
-                detached: row.detached,
                 locked: row.locked,
                 prunable: row.prunable,
                 changed,
@@ -1292,6 +1274,11 @@ mod tests {
         let without_protection = list_worktrees(&primary, Some(true), &locks, || None).unwrap();
         assert_eq!(without_protection.len(), 2);
         assert!(without_protection.iter().any(|row| row.detached && row.selection.is_none()));
+        // A folder deleted by hand takes only its own worktree out of use.
+        std::fs::remove_dir_all(&detached).unwrap();
+        let rows = list(&primary, Some(true)).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|row| row.registration.is_some() != row.prunable));
     }
 
     #[test]

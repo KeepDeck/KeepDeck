@@ -159,6 +159,12 @@ pub(super) fn read(checkout: &Checkout) -> Result<(Vec<Row>, u64), Error> {
 }
 
 fn read_listing(checkout: &Checkout) -> Result<(Vec<Row>, u64), Error> {
+    let (rows, selected, key) = observe(checkout)?;
+    selected.then_some((rows, key)).ok_or(Changed)
+}
+
+/// The rows, and whether the checkout asked from is one of them.
+fn observe(checkout: &Checkout) -> Result<(Vec<Row>, bool, u64), Error> {
     checkout.verify().map_err(|_| Changed)?;
     let bytes = worktrees::listing(checkout)?;
     let entries = worktrees::parse(&bytes)?;
@@ -221,14 +227,34 @@ fn read_listing(checkout: &Checkout) -> Result<(Vec<Row>, u64), Error> {
         });
     }
     checkout.verify().map_err(|_| Changed)?;
-    if !selected {
-        return Err(Changed);
-    }
-    Ok((rows, fingerprint(bytes)))
+    Ok((rows, selected, fingerprint(bytes)))
 }
 
 pub fn list(checkout: &Checkout) -> Result<Vec<Row>, Error> {
     Ok(read(checkout)?.0)
+}
+
+/// A row to show, with what names its registration.
+pub struct Listed {
+    pub row: Row,
+    /// None for the main entry, and for a link that could not be proved.
+    pub linked: Option<LinkedStamps>,
+}
+
+/// Every row, from any folder of a checkout. Only the markers are read for
+/// each, as for [`Row::linked_id`]. Git names a branch before its directories
+/// are stamped, so a row is one registration only if a second reading finds
+/// it unchanged.
+pub fn listed(checkout: &Checkout) -> Result<Vec<Listed>, Error> {
+    let (rows, _, _) = observe(checkout)?;
+    let again = read_listing(checkout).map_or_else(|_| Vec::new(), |(rows, _)| rows);
+    Ok(rows
+        .into_iter()
+        .map(|row| Listed {
+            linked: row.stamps().filter(|_| again.contains(&row)),
+            row,
+        })
+        .collect())
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -273,10 +299,7 @@ pub(crate) fn verified_registrations(checkout: &Checkout) -> Result<Vec<Registra
                 head: head.cloned(),
                 main: row.main,
                 bare: row.bare,
-                linked: row
-                    .source
-                    .zip(row.admin)
-                    .map(|(checkout, admin)| LinkedStamps { checkout, admin }),
+                linked: row.stamps(),
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -320,6 +343,11 @@ impl Linked {
 }
 
 impl Row {
+    fn stamps(&self) -> Option<LinkedStamps> {
+        let (checkout, admin) = self.source.zip(self.admin)?;
+        Some(LinkedStamps { checkout, admin })
+    }
+
     fn registered_link(&self, common: &Path) -> Result<(Identity, Identity, File), Error> {
         let (source, admin, dir) = registration(common, &self.path)?;
         if self.source != Some(source) || self.admin != Some(admin) {

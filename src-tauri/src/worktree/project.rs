@@ -104,11 +104,11 @@ pub(crate) fn inspect_tree_source(path: &Dir) -> Result<Option<TreeSourceDisk>, 
 }
 
 /// Names a registration the same way wherever one is shown or checked.
-pub(super) fn linked_identity(row: &worktree::Registration) -> Option<LinkedIdentity> {
-    row.linked.map(|stamps| LinkedIdentity {
+pub(super) fn linked_identity(stamps: worktree::LinkedStamps) -> LinkedIdentity {
+    LinkedIdentity {
         checkout: directory(stamps.checkout),
         admin: directory(stamps.admin),
-    })
+    }
 }
 
 struct Folder<'a> {
@@ -241,8 +241,8 @@ pub(crate) fn inspect(locks: &RepoLocks, check: &FolderCheck) -> Inspection {
             .filter(|row| !row.bare)
         {
             let root = dir(&row.path).ok_or(Busy)?;
-            if let Some(id) = linked_identity(row) {
-                linked_ids.insert(root.clone(), id);
+            if let Some(stamps) = row.linked {
+                linked_ids.insert(root.clone(), linked_identity(stamps));
             }
             checkout_heads.insert(
                 root,
