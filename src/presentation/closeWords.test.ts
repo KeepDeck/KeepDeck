@@ -7,6 +7,9 @@ describe("worktreeNotDeletedNotice", () => {
       title: "Failed to delete worktree",
       body: "/wt/1: could not remove /wt/1: busy",
     });
+    const changed = worktreeNotDeletedNotice("/wt/1", "git_worktree_changed");
+    expect(changed.body).toContain("/wt/1");
+    expect(changed.body).not.toContain("git_worktree_changed");
   });
 });
 

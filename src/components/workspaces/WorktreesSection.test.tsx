@@ -20,7 +20,7 @@ const WEB: Workspace = {
 const ROWS: RepoCheckout[] = [
   { path: "/repo", branch: "main", head: "a1", detached: false, locked: false, prunable: false, changed: 0 },
   { path: "/wt/api", branch: "kd/api", head: "b2", detached: false, locked: false, prunable: false, changed: 0 },
-  { path: "/wt/orphan", branch: "kd/orphan", head: "c3", detached: false, locked: false, prunable: false, changed: 2 },
+  { path: "/wt/orphan", selection: "original", branch: "kd/orphan", head: "c3", detached: false, locked: false, prunable: false, changed: 2 },
 ];
 
 describe("WorktreesSection", () => {
@@ -103,12 +103,16 @@ describe("WorktreesSection", () => {
     await render();
     act(() => button("Remove").click());
     expect(document.body.textContent).toContain("Its 2 changed entries are lost with the folder");
+    // A refresh while the question is open must not transfer consent to
+    // a different checkout with the same path, branch and commit.
+    listWorktrees.mockResolvedValueOnce(ROWS.map((row) => ({ ...row, selection: "replacement" })));
+    await render({ claimsOn: async (path) => claimsOn(path) });
     listWorktrees.mockResolvedValue(ROWS.slice(0, 2));
     await act(async () => button("Remove and lose the changes").click());
     // The confirm named the changes: confirming it is the leave to lose them.
-    expect(onRemove).toHaveBeenCalledWith({ path: "/wt/orphan", discardDirty: true });
+    expect(onRemove).toHaveBeenCalledWith({ path: "/wt/orphan", selection: "original", discardDirty: true });
     expect(document.querySelector("[role='status']")?.textContent).toBe("Removing it.");
-    expect(listWorktrees).toHaveBeenCalledTimes(2);
+    expect(listWorktrees).toHaveBeenCalledTimes(3);
     expect(cells()).toHaveLength(2);
   });
 

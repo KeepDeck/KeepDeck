@@ -50,7 +50,7 @@ pub(super) fn check_head(
 
 /// Git hides .git even in a directory whose files all belong to the outer
 /// index. Inspect names relative to held directories without following links.
-pub(super) fn check_nested(path: &Path) -> Result<(), Error> {
+pub fn check_nested(path: &Path) -> Result<(), Error> {
     let root = open_dir(path).map_err(|_| Error::Changed)?;
     let entries = Dir::read_from(&root).map_err(|_| Error::Unavailable)?;
     let mut stack = vec![(root, entries)];

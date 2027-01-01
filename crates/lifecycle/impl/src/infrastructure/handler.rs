@@ -203,7 +203,10 @@ mod tests {
         let late = bounded(clean_limit(&stores), stuck()).await;
         assert!(late.unwrap_err().contains("left owed"));
         assert_eq!(bounded(clean_limit(&stores), async { Ok(()) }).await, Ok(()));
-        let checkout = Clean::Unheld { repo: Dir::new("/repo"), path: Dir::new("/wt"), discard: true };
+        let checkout = Clean::Unheld { target: Box::new(crate::domain::doors::UnheldTarget {
+            repo: Dir::new("/repo"), common: None, path: Dir::new("/wt"), selection: "seen".into(),
+            tag: None, discard: true, protected: Default::default(),
+        }) };
         assert_eq!(clean_limit(&checkout), None);
         let slow_git = tokio::time::timeout(STORE_CLEAN_LIMIT * 10, bounded(None, stuck())).await;
         assert!(slow_git.is_err(), "still waited on, long past any store's limit");

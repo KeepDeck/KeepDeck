@@ -11,6 +11,7 @@
 
 pub(crate) mod creation;
 mod managed;
+pub(crate) mod unheld;
 pub(crate) use managed::{execute_worktree, manage_worktree, resolved};
 
 use std::os::unix::fs::MetadataExt;
@@ -277,6 +278,8 @@ fn base_branch_options(path: &Path) -> Result<Vec<String>, String> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListedWorktree {
+    /// A confirmation can refer only to this observed checkout.
+    pub selection: Option<String>,
     pub path: String,
     pub branch: Option<String>,
     pub head: Option<String>,
@@ -292,17 +295,28 @@ pub struct ListedWorktree {
 /// Every checkout of `repo`, from `git worktree list`, with how much
 /// uncommitted work each holds. `(async)`: it shells out to git per row.
 #[tauri::command(async)]
-pub fn worktree_list(repo: String) -> Result<Vec<ListedWorktree>, String> {
+pub fn worktree_list(
+    repo: String,
+    locks: tauri::State<'_, RepoLocks>,
+    lifecycle: tauri::State<'_, crate::lifecycle::Lifecycle>,
+) -> Result<Vec<ListedWorktree>, String> {
     let path = Path::new(&repo);
     if !repo::is_git_repo(path) {
         return Err(format!("not a git repository: {repo}"));
     }
-    list_worktrees(path)
+    let lock = locks.for_repo(path)?;
+    let _guard = lock.write().expect("repository lock poisoned");
+    let states = lifecycle.requester().machine().state();
+    let protected = keepdeck_lifecycle::domain::machine::queries::unheld_protection(
+        &states.borrow().value, &keepdeck_lifecycle::domain::dir::Dir::new(&repo),
+    );
+    list_worktrees(path, protected.as_ref())
 }
 
 /// [`worktree_list`] body.
-fn list_worktrees(repo: &Path) -> Result<Vec<ListedWorktree>, String> {
+fn list_worktrees(repo: &Path, protected: Option<&keepdeck_lifecycle::domain::doors::Protection>) -> Result<Vec<ListedWorktree>, String> {
     let rows = worktree::list(repo).map_err(|e| e.to_string())?;
+    let listing = protected.and_then(|holds| unheld::Listing::read(keepdeck_git::checkout::Checkout::open(repo).ok()?, holds));
     Ok(rows
         .into_iter()
         .filter(|row| !row.bare)
@@ -312,7 +326,9 @@ fn list_worktrees(repo: &Path) -> Result<Vec<ListedWorktree>, String> {
             } else {
                 worktree::changed_entries(&row.path).ok()
             };
+            let selection = listing.as_ref().and_then(|list| list.selection(&row, changed?));
             ListedWorktree {
+                selection,
                 path: row.path.to_string_lossy().into_owned(),
                 branch: row.branch,
                 head: row.head,
@@ -323,27 +339,6 @@ fn list_worktrees(repo: &Path) -> Result<Vec<ListedWorktree>, String> {
             }
         })
         .collect())
-}
-
-/// Keep the commit a checkout stands on as `refs/tags/<name>` — asked before
-/// a detached checkout is removed, so the commits only it holds are not left
-/// for git to collect. Refuses a name already taken rather than moving it.
-fn save_head(repo: &Path, path: &Path, name: &str) -> Result<String, String> {
-    let rows = worktree::list(repo).map_err(|e| e.to_string())?;
-    let head = rows
-        .into_iter()
-        .find(|row| worktree::paths_match(&row.path, path))
-        .and_then(|row| row.head)
-        .ok_or_else(|| format!("{} is not a checkout of this repository with a commit", path.display()))?;
-    let reference = format!("refs/tags/{name}");
-    // A name in use is refused, never moved.
-    keepdeck_git::repo::create_ref(repo, &reference, &head).map_err(|e| {
-        format!(
-            "could not keep {} as tag {name}: {e}",
-            &head[..head.len().min(7)]
-        )
-    })?;
-    Ok(reference)
 }
 
 /// Inspect a working directory: is it a git repo, and if so its `HEAD`/branch.
@@ -421,27 +416,6 @@ pub(crate) fn born_branches(locks: &RepoLocks, repo_path: &Path, path: &Path) ->
     provenance::created_branch_observations(repo_path, path).map_err(|e| e.to_string())
 }
 
-/// Explicit removal of an unheld checkout. Only this route may carry
-/// consent to discard. Close and rollback use creation receipts.
-pub(crate) fn remove_planned_checkout(locks: &RepoLocks, repo_path: &Path, path: &Path, discard: bool) -> Result<(), String> {
-    let lock = locks.for_repo(repo_path)?;
-    let _guard = lock.write().expect("repository lock poisoned");
-    if !discard && path.exists() && worktree::is_dirty(path).map_err(|e| e.to_string())? {
-        return Err(format!("'{}' holds uncommitted changes: it was not removed", path.display()));
-    }
-    match remove_checkout(repo_path, path, discard)? {
-        None => Ok(()),
-        Some(leftover) => Err(leftover),
-    }
-}
-
-/// Keep a checkout's HEAD as a tag before it goes; a name in use is refused.
-pub(crate) fn tag_head(locks: &RepoLocks, repo_path: &Path, path: &Path, name: &str) -> Result<(), String> {
-    let lock = locks.for_repo(repo_path)?;
-    let _guard = lock.write().expect("repository lock poisoned");
-    save_head(repo_path, path, name).map(drop)
-}
-
 /// Once Git has started, even an error can leave user changes in the
 /// checkout. Preserve the registration and branch for reconciliation.
 fn add_worktree_with_base(
@@ -455,79 +429,6 @@ fn add_worktree_with_base(
         .map_err(|error| CreateError::Uncertain { issue: CreationIssue::Add, reason: error.to_string() })?;
     worktree_base::record(path, base_commit, base_branch_ref, &format!("refs/heads/{branch}"))
         .map_err(|error| CreateError::Uncertain { issue: CreationIssue::Metadata, reason: error.to_string() })
-}
-
-/// Remove the checkout at `path` and its registration, its uncommitted work
-/// included — the consent covers it. The caller holds the repository's lock.
-/// `Ok(Some(why))`: git deregistered the checkout but a leftover directory
-/// would not go; `Err`: git refused before touching anything, and the
-/// checkout is intact.
-///
-/// A checkout already gone must never abort: there is no work left to lose,
-/// and bailing out would leak the `.git` registration forever, so a failed
-/// `git worktree remove` on a gone directory falls through to `prune`. A
-/// removal git ABANDONED MIDWAY is finished the same way ([`husk_verdict`]):
-/// the registration is gone either way, so the leftover directory goes too.
-/// Only a git that refused before touching anything stops it.
-fn remove_checkout(repo_path: &Path, path: &Path, force: bool) -> Result<Option<String>, String> {
-    // Read BEFORE the removal: half the evidence [`husk_verdict`] needs to tell
-    // a git that refused from a git that gave up midway.
-    let registered = is_registered_worktree(repo_path, path);
-
-    let mut leftover = None;
-    match worktree::remove(repo_path, path, force) {
-        Ok(()) => {}
-        // Git refuses to `remove` a worktree whose dir is already gone; only a
-        // failure with the dir still present is a real error.
-        Err(_) if !path.exists() => {}
-        Err(e) if husk_verdict(registered, is_registered_worktree(repo_path, path)) => {
-            // Git deregistered the directory, so no later `git worktree remove`
-            // can address it and the prune below must run either way. Git can
-            // abandon having unlinked nothing at all — a subdirectory it cannot
-            // enter aborts its recursion where it stands — and git had already
-            // agreed to remove every file the leftover still holds.
-            leftover = clear_husk(path).err().map(|why| format!("{e}; {why}"));
-        }
-        // Git refused before touching anything, or could not tell us it did:
-        // the worktree is intact and must stay that way — its branch included.
-        //
-        // There is deliberately NO arm for "a husk an earlier attempt could not
-        // finish". One existed and was removed: it recognised a leftover by a
-        // `.git` pointer whose target was missing, which is ALSO what a healthy
-        // submodule and any worktree under `worktree.useRelativePaths` look like
-        // (git writes those pointers relative to the `.git` file, and `exists()`
-        // resolved them against the process cwd) — so a forced removal git had
-        // refused deleted live trees. It could not have worked anyway: the
-        // evidence it read is a file `clear_husk` may itself unlink before it
-        // fails. A directory left by a failed `clear_husk` is now removed by
-        // hand; recovering it in-app would have to ask git, not the filesystem.
-        Err(e) => return Err(e.to_string()),
-    }
-    // Drop the administrative record (best-effort) — after the remove above,
-    // or INSTEAD of it when the dir vanished externally.
-    if let Err(e) = worktree::prune(repo_path) {
-        log::warn!("worktree: prune after remove failed in {}: {e}", repo_path.display());
-    }
-    Ok(leftover)
-}
-
-/// Did git abandon the removal PAST its own point of no return?
-///
-/// `git worktree remove` deletes the administrative record even when deleting
-/// the working directory fails — "there's no going back from here", in its own
-/// source's words. So a registration that provably vanished across the call
-/// means the worktree no longer exists as far as git is concerned: no later
-/// `git worktree remove` can address the leftover, and abandoning the prune and
-/// the branch reap there is what strands a `kd/…` branch with no worktree.
-///
-/// Pure, and three-valued on purpose. "Registered", "not registered" and "could
-/// not tell" are three different answers, and only the middle one may follow a
-/// "registered": anything else means git refused (a locked worktree,
-/// submodules, a tree dirtier than our own check saw) or that we simply do not
-/// know — and this verdict is what authorizes deleting a directory, so an
-/// unknown must never read as a vanished one.
-fn husk_verdict(before: Option<bool>, after: Option<bool>) -> bool {
-    matches!((before, after), (Some(true), Some(false)))
 }
 
 /// Whether `path` is currently one of `repo_path`'s registered worktrees, or
@@ -551,25 +452,6 @@ fn is_registered_worktree(repo_path: &Path, path: &Path) -> Option<bool> {
             );
             None
         }
-    }
-}
-
-/// Delete what git left behind at `path`.
-///
-/// Called only where [`husk_verdict`] holds AND the caller asked for a forced
-/// removal. Both halves matter: the verdict says git deregistered the directory
-/// so nothing else can clear it, and the force flag is the consent — git may
-/// have abandoned the recursion before unlinking anything, so what is left can
-/// be the user's whole tree, ignored files included. Reported, not thrown, so
-/// the registration and branch cleanup still run.
-fn clear_husk(path: &Path) -> Result<(), String> {
-    match std::fs::remove_dir_all(path) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(format!(
-            "leftover directory '{}' could not be removed: {e}",
-            path.display()
-        )),
     }
 }
 
@@ -948,6 +830,67 @@ mod tests {
         String::from_utf8_lossy(&out.stdout).into_owned()
     }
 
+    use keepdeck_lifecycle::domain::doors::UnheldTarget;
+    use unheld::Action::{Remove, Tag};
+
+    fn selected(repo: &Path, path: &Path, discard: bool) -> UnheldTarget {
+        let path = path.canonicalize().unwrap();
+        let selection = list_worktrees(repo, Some(&Protection::default())).unwrap().into_iter()
+            .find(|row| Path::new(&row.path) == path).and_then(|row| row.selection).unwrap_or_default();
+        UnheldTarget {
+            repo: Dir::new(repo.to_str().unwrap()), common: Some(Dir::new(repo.canonicalize().unwrap().join(".git").to_str().unwrap())),
+            path: Dir::new(path.to_str().unwrap()), selection, tag: None, discard, protected: Protection::default(),
+        }
+    }
+
+    fn remove_planned_checkout(locks: &RepoLocks, repo: &Path, path: &Path, discard: bool) -> Result<(), String> {
+        unheld::apply(locks, &selected(repo, path, discard), Remove)
+    }
+
+    #[test]
+    fn unheld_consent_does_not_follow_a_recreated_checkout_or_new_changes() {
+        let locks = RepoLocks::default();
+        let (repo, wt, branch) = repo_with_worktree("unheld-replacement");
+        let before = selected(&repo, &wt, false);
+        assert!(!before.selection.is_empty());
+        let serialized = serde_json::to_vec(&before).unwrap();
+        git(&repo, &["worktree", "remove", wt.to_str().unwrap()]);
+        git(&repo, &["worktree", "add", "-q", wt.to_str().unwrap(), &branch]);
+        let replay = serde_json::from_slice(&serialized).unwrap();
+        assert!(unheld::apply(&locks, &replay, Remove).is_err());
+        assert_eq!(std::fs::read(wt.join("README.md")).unwrap(), b"hi");
+
+        let draft = wt.join("draft");
+        std::fs::write(&draft, "early").unwrap();
+        let dirty = selected(&repo, &wt, true);
+        assert!(!dirty.selection.is_empty());
+        std::fs::write(&draft, "later edits").unwrap();
+        assert!(unheld::apply(&locks, &dirty, Remove).is_err());
+        assert_eq!(std::fs::read(&draft).unwrap(), b"later edits");
+        let mut current = selected(&repo, &wt, true);
+        let alias = repo.join("alias");
+        std::os::unix::fs::symlink(&wt, &alias).unwrap();
+        current.protected.paths.push(Dir::new(alias.join("subdir").to_str().unwrap()));
+        assert!(unheld::apply(&locks, &current, Remove).is_err());
+        assert_eq!(std::fs::read(&draft).unwrap(), b"later edits");
+        let list = list_worktrees(&repo, Some(&current.protected)).unwrap();
+        assert!(list.iter().all(|row| row.selection.is_none()));
+        current.protected.paths.clear();
+        let other = init_repo("other-unheld");
+        git(&other, &["branch", &branch]);
+        let mut foreign = current.clone();
+        foreign.repo = Dir::new(other.to_str().unwrap());
+        foreign.common = None;
+        assert!(unheld::apply(&locks, &foreign, Remove).is_err());
+        assert_eq!(std::fs::read(&draft).unwrap(), b"later edits");
+        assert!(branch_listed(&other, &branch));
+        std::fs::remove_dir_all(other).unwrap();
+        unheld::apply(&locks, &current, Remove).unwrap();
+        assert!(!wt.exists());
+        assert!(branch_listed(&repo, &branch));
+        std::fs::remove_dir_all(repo).unwrap();
+    }
+
     /// Without leave to discard, a checkout holding uncommitted work —
     /// changed or new files alike — is refused and stays whole; with it, it
     /// goes. A clean one goes either way.
@@ -965,7 +908,7 @@ mod tests {
                 std::fs::write(wt.join("new.txt"), "new").unwrap();
             }
             let refused = remove_planned_checkout(&locks, &repo, &wt, false).expect_err("a dirty checkout is refused");
-            assert!(refused.contains("uncommitted"), "{refused}");
+            assert_eq!(refused, creation::changed());
             assert!(wt.exists(), "{name}: the checkout stays");
             assert!(git_out(&repo, &["worktree", "list", "--porcelain"]).contains(wt.to_string_lossy().as_ref()), "{name}: still registered");
             remove_planned_checkout(&locks, &repo, &wt, true).expect("with leave, it goes");
@@ -1189,7 +1132,7 @@ mod tests {
         std::fs::create_dir_all(wt.join("new/dir")).unwrap();
         std::fs::write(wt.join("new/dir/a.txt"), "a").unwrap();
 
-        let rows = list_worktrees(&repo).expect("listed");
+        let rows = list_worktrees(&repo, Some(&Protection::default())).expect("listed");
 
         assert_eq!(rows.len(), 2, "the main checkout and the linked one");
         let linked = rows.iter().find(|row| row.branch.as_deref() == Some(branch.as_str())).expect("the linked row");
@@ -1207,7 +1150,7 @@ mod tests {
         let (repo, wt, branch) = repo_with_worktree("list-gone");
         std::fs::remove_dir_all(&wt).unwrap();
 
-        let rows = list_worktrees(&repo).expect("listed");
+        let rows = list_worktrees(&repo, Some(&Protection::default())).expect("listed");
 
         let gone = rows.iter().find(|row| row.branch.as_deref() == Some(branch.as_str())).expect("the gone row");
         assert!(gone.prunable);
@@ -1224,53 +1167,28 @@ mod tests {
         git(&wt, &["checkout", "-q", "--detach"]);
         let tip = git_out(&wt, &["rev-parse", "HEAD"]).trim().to_string();
 
-        let saved = save_head(&repo, &wt, "archive/test/save-head").expect("saved");
-        assert_eq!(saved, "refs/tags/archive/test/save-head");
+        let locks = RepoLocks::default();
+        let mut target = selected(&repo, &wt, false);
+        assert!(unheld::apply(&locks, &target, Remove).is_err());
+        target.tag = Some("archive/test/save-head".into());
+        unheld::apply(&locks, &target, Tag).expect("saved");
         assert_eq!(git_out(&repo, &["rev-parse", "archive/test/save-head"]).trim(), tip);
 
         // Taken: refused, and the tag stays where it was.
         git(&wt, &["commit", "-q", "--allow-empty", "-m", "moved on"]);
-        assert!(save_head(&repo, &wt, "archive/test/save-head").is_err());
+        assert!(unheld::apply(&locks, &target, Remove).is_err());
+        target.selection = selected(&repo, &wt, false).selection;
+        assert!(unheld::apply(&locks, &target, Tag).is_err());
+        assert!(unheld::apply(&locks, &target, Remove).is_err());
         assert_eq!(git_out(&repo, &["rev-parse", "archive/test/save-head"]).trim(), tip);
-        let _ = std::fs::remove_dir_all(&wt);
+        target.tag = Some("archive/test/second".into());
+        unheld::apply(&locks, &target, Tag).unwrap();
+        git(&repo, &["tag", "-d", "archive/test/second"]);
+        assert!(unheld::apply(&locks, &target, Remove).is_err());
+        unheld::apply(&locks, &target, Tag).unwrap();
+        unheld::apply(&locks, &target, Remove).unwrap();
+        assert!(!wt.exists());
         let _ = std::fs::remove_dir_all(&repo);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn clear_husk_deletes_the_leftovers_and_tolerates_a_gone_path() {
-        let husk = std::env::temp_dir().join(format!("keepdeck-husk-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&husk);
-        // The shape a half-finished removal leaves: our own arming symlink, a
-        // nested directory, and git's `.git` pointer file.
-        std::fs::create_dir_all(husk.join(".agents")).unwrap();
-        std::os::unix::fs::symlink("/tmp", husk.join(".agents").join("skills")).unwrap();
-        std::fs::write(husk.join(".git"), "gitdir: /nowhere").unwrap();
-
-        clear_husk(&husk).expect("a leftover we can delete must be deleted");
-        assert!(!husk.exists());
-        clear_husk(&husk).expect("already gone is not a failure");
-    }
-
-    #[test]
-    fn husk_verdict_fires_only_on_a_registration_that_provably_vanished() {
-        // The verdict authorizes deleting a directory, so only ONE of the nine
-        // combinations may say yes. "Could not tell" is the dangerous input:
-        // read as "deregistered", it would finish a delete on a worktree git
-        // left whole.
-        assert!(husk_verdict(Some(true), Some(false)));
-        for pair in [
-            (Some(true), None),
-            (Some(true), Some(true)),
-            (None, Some(false)),
-            (None, None),
-            (None, Some(true)),
-            (Some(false), Some(false)),
-            (Some(false), None),
-            (Some(false), Some(true)),
-        ] {
-            assert!(!husk_verdict(pair.0, pair.1), "{pair:?} must not delete");
-        }
     }
 
     /// A worktree whose subdirectory git cannot unlink: the removal fails for
@@ -1352,9 +1270,9 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_husk_git_abandoned_is_a_step_still_owed_and_its_branch_stays() {
+    fn a_partial_git_removal_leaves_the_residual_folder_and_branch_alone() {
         // Git deletes the administrative record even when the directory delete
-        // fails. The leftover stays owed — the step reports it — while the
+        // fails. The failure reaches lifecycle while the
         // registration is gone and the branch stays. An unwritable subdirectory makes git's
         // recursive delete fail for real, without depending on the timing that
         // produced it in the wild (staged-skills arming re-creating `.agents`
@@ -1365,8 +1283,8 @@ mod tests {
         }
         let locks = RepoLocks::default();
 
-        let message = remove_planned_checkout(&locks, &repo, &wt.wt, true).expect_err("an unremovable leftover is still owed");
-        assert!(message.contains("leftover directory"), "leftover not reported: {message}");
+        remove_planned_checkout(&locks, &repo, &wt.wt, true).expect_err("the partial removal is reported");
+        assert!(wt.wt.join("locked/f").exists());
         let list = git_out(&repo, &["worktree", "list", "--porcelain"]);
         assert!(!list.contains("-wt"), "registration leaked:\n{list}");
         assert!(branch_listed(&repo, &branch));
@@ -1857,14 +1775,15 @@ git -C ../other worktree add -qb neighbor "$PWD/nested""#,
     }
 
     #[test]
-    fn a_planned_checkout_goes_with_its_uncommitted_work_and_a_gone_one_is_done() {
+    fn a_planned_checkout_goes_once_and_a_gone_one_cannot_be_confirmed_again() {
         let (repo, wt, _branch) = repo_with_worktree("door-checkout");
         std::fs::write(wt.join("wip.txt"), "uncommitted").unwrap();
         let locks = RepoLocks::default();
-        remove_planned_checkout(&locks, &repo, &wt, true).expect("removed under consent");
+        let target = selected(&repo, &wt, true);
+        unheld::apply(&locks, &target, Remove).expect("removed under consent");
         assert!(!wt.exists());
         assert!(is_registered_worktree(&repo, &wt) == Some(false));
-        remove_planned_checkout(&locks, &repo, &wt, true).expect("a repeat finds it gone");
+        assert!(unheld::apply(&locks, &target, Remove).is_err());
         let _ = std::fs::remove_dir_all(&repo);
     }
 }

@@ -149,7 +149,7 @@ export function worktreeTableView(
         detached: row.branch === null,
         ...holder,
         ...stateOf(row),
-        removable: holder.holderKind === "free" && !row.prunable && !row.locked,
+        removable: holder.holderKind === "free" && !!row.selection && !row.prunable && !row.locked,
       };
     });
   return {

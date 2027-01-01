@@ -295,6 +295,8 @@ pub enum Intent {
     /// A checkout nobody holds goes. `discard`: the person agreed to lose its
     /// uncommitted work — without it, a checkout found dirty is not removed.
     RemoveUnheld {
+        #[serde(default)]
+        selection: Option<String>,
         workspace: WorkspaceId,
         path: Dir,
         tag: Option<String>,
@@ -714,7 +716,7 @@ mod tests {
         assert!(continued(Continuation::Resume, new_worktree).journaled(), "a resume into a new worktree creates one");
 
         assert!(Intent::CloseAgent { workspace: ws(), pane: PaneId(1), consent: Consent::default() }.journaled());
-        assert!(Intent::RemoveUnheld { workspace: ws(), path: Dir::new("/repo/wt"), tag: None, discard: false }.journaled());
+        assert!(Intent::RemoveUnheld { selection: None, workspace: ws(), path: Dir::new("/repo/wt"), tag: None, discard: false }.journaled());
         assert!(!Intent::Restart { workspace: ws(), pane: PaneId(1), target: restart_target(), mode: RestartMode::Fresh }.journaled(), "a restart keeps no entry");
         assert!(!Intent::Seat { workspace: ws(), team: team(), member: draft() }.journaled());
         assert!(!Intent::Wake { workspace: ws(), pane: PaneId(1) }.journaled(), "a wake keeps no entry");

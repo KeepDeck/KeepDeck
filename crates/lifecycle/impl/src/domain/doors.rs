@@ -36,6 +36,19 @@ pub struct Protection {
     pub repositories: Vec<Dir>,
 }
 
+/// The displayed registration and the decision made for it. Each step
+/// takes a fresh snapshot of the locations it must leave alone.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct UnheldTarget {
+    pub repo: Dir,
+    pub common: Option<Dir>,
+    pub path: Dir,
+    pub selection: String,
+    pub tag: Option<String>,
+    pub discard: bool,
+    pub protected: Protection,
+}
+
 pub trait Doors: Send + Sync + 'static {
     fn manage_worktree(
         &self,

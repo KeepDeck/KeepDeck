@@ -191,6 +191,8 @@ export function closeWorkspace(workspaces: Workspace[], id: string): Workspace[]
 /** One checkout of a repository, as `git worktree list` reports it — with
  * how much uncommitted work it holds. */
 export interface RepoCheckout {
+  /** Opaque evidence for this registration and its displayed changes. */
+  selection?: string | null;
   path: string;
   branch: string | null;
   head: string | null;
@@ -205,6 +207,7 @@ export interface RepoCheckout {
 
 /** A checkout no team holds, to remove. */
 export interface UnheldRemovalRequest {
+  selection: string | null;
   path: string;
   /** The person agreed to lose its uncommitted work — what its confirm
    * named. Without it, a checkout found dirty when it goes stays. */

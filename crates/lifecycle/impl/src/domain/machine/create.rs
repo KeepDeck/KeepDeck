@@ -376,7 +376,7 @@ pub fn reserves(op: &Op) -> Option<&SessionKey> {
 
 /// A worker's protection snapshot cannot gain a new occupant. Hold both
 /// spellings from dispatch until the answer, including restored removals.
-pub(super) fn dispatched(state: &State) -> impl Iterator<Item = &Ticket> {
+pub(super) fn dispatched(state: &State) -> impl Iterator<Item = &Dir> {
     let creating = state.ops.values().filter_map(create_of).filter(|c| c.dispatched()).filter_map(|c| c.ticket.as_ref());
     let undoing = state.ops.values().filter_map(|op| {
         let Kind::Fork(fork) = &op.kind else { return None };
@@ -384,11 +384,17 @@ pub(super) fn dispatched(state: &State) -> impl Iterator<Item = &Ticket> {
         fork.create.as_ref()?.ticket.as_ref()
     });
     let closing = state.ops.values().filter_map(Op::teardown).flat_map(super::Teardown::removing);
+    let removing = state.ops.values().filter_map(|op| match &op.kind {
+        Kind::RemoveUnheld(job) if job.running.is_some() => Some(&job.path),
+        _ => None,
+    });
     creating.chain(undoing).chain(closing)
+        .flat_map(|t| std::iter::once(&t.path).chain(t.plan.iter().map(|plan| &plan.destination)))
+        .chain(removing)
 }
 
 pub(super) fn reserved(state: &State, path: &Dir) -> bool {
-    dispatched(state).any(|t| t.path.overlaps(path) || t.plan.as_ref().is_some_and(|plan| plan.destination.overlaps(path)))
+    dispatched(state).any(|dir| dir.overlaps(path))
 }
 
 pub(super) fn create_of(op: &Op) -> Option<&Create> {

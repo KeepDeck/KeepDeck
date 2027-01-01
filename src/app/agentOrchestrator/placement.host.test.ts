@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { listWorktrees } from "../../ipc/worktree";
 import { claimsOn } from "../../ipc/lifecycle";
 import { callsOf, commandsHeard, useHost } from "../../testing/host/host";
 import { startDeck, type Deck } from "../../testing/host/deck";
@@ -132,22 +133,32 @@ describe("where a team runs, on the host", () => {
     expect(d.runtime.statusTracker.getSnapshot().panes.has(fork)).toBe(false);
   });
 
+  async function selected(path: string) {
+    const row = (await listWorktrees(host().work)).find((tree) => tree.path === path);
+    expect(row?.selection).toBeTruthy();
+    return row?.selection ?? null;
+  }
+
   it("refuses to remove a folder no team holds while its workspace is being closed", async () => {
     const d = await open();
     d.gitRepo();
     const ws = await d.workspaceUp();
     const orphan = join(host().trees, "orphan");
     git(host().work, "worktree", "add", "-q", "-b", "orphan", orphan);
+    const file = join(orphan, "note");
+    writeFileSync(file, "keep");
+    const selection = await selected(orphan);
     // The close is under way: the page has not yet heard its workspace go.
     const removing = host().hold({ heard: '"kind":"removeWorkspace"' });
     const consent = await d.consentFor({ kind: "closeWorkspace", workspace: ws.id, consent: { stops: [], folders: [], tickets: [] } });
     expect((await d.runtime.orchestrator.close({ kind: "workspace", workspace: ws, consent })).kind).toBe("accepted");
     await removing.caught;
-    expect(await d.runtime.orchestrator.removeUnheld(ws, { path: orphan, discardDirty: false })).toMatchObject({ kind: "refused", refusal: { kind: "targetLeaving" } });
+    expect(await d.runtime.orchestrator.removeUnheld(ws, { path: orphan, selection, discardDirty: false })).toMatchObject({ kind: "refused", refusal: { kind: "targetLeaving" } });
     removing.release();
     await host().until("the workspace is gone", () => d.runtime.deckStore.getSnapshot().workspaces.length === 0, 15_000);
     // Nothing outlived the workspace to take the folder after it.
-    expect(existsSync(orphan)).toBe(true);
+    expect(readFileSync(file, "utf8")).toBe("keep");
+    await host().until("the folder is free", async () => (await claimsOn(orphan)).length === 0, 15_000);
   });
 
   it("keeps a folder no team holds that became dirty since its removal was confirmed clean, and says so — and removes it with leave to lose the work", async () => {
@@ -156,11 +167,12 @@ describe("where a team runs, on the host", () => {
     const ws = await d.workspaceUp();
     const orphan = join(host().trees, "orphan");
     git(host().work, "worktree", "add", "-q", "-b", "orphan", orphan);
+    const selection = await selected(orphan);
     // Confirmed as clean; an editor writes into it before the removal runs.
     const work = join(orphan, "draft.txt");
     writeFileSync(work, "unsaved elsewhere");
     const kept = host().tape.length;
-    expect(await d.runtime.orchestrator.removeUnheld(ws, { path: orphan, discardDirty: false })).toMatchObject({ kind: "accepted" });
+    expect(await d.runtime.orchestrator.removeUnheld(ws, { path: orphan, selection, discardDirty: false })).toMatchObject({ kind: "accepted" });
     await host().until("its removal is said to have failed", () =>
       host().tape.some(({ way, line }) => way === "← host" && line.includes('"kind":"worktreeNotDeleted"') && line.includes(orphan)), 15_000);
     // It ends there: the machine holds the folder against no next ask — its
@@ -169,10 +181,10 @@ describe("where a team runs, on the host", () => {
     await host().until("its removal is over", () => d.over(kept), 15_000);
     await host().until("nobody holds the folder", async () => (await claimsOn(orphan)).length === 0, 15_000);
     expect(host().journalEmpty()).toBe(true);
-    expect(existsSync(work)).toBe(true);
+    expect(readFileSync(work, "utf8")).toBe("unsaved elsewhere");
     // With the person's leave to lose it, it goes.
     const lost = host().tape.length;
-    expect((await d.runtime.orchestrator.removeUnheld(ws, { path: orphan, discardDirty: true })).kind).toBe("accepted");
+    expect((await d.runtime.orchestrator.removeUnheld(ws, { path: orphan, selection: await selected(orphan), discardDirty: true })).kind).toBe("accepted");
     await host().until("it is gone, and its removal is over", () => !existsSync(orphan) && d.over(lost), 15_000);
   });
 

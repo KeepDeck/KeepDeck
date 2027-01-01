@@ -59,10 +59,10 @@ impl Doors for AppDoors {
 
     fn clean(&self, how: &Clean) -> Result<(), String> {
         match how {
-            Clean::Unheld { repo, path: at, discard } => worktree::remove_planned_checkout(&self.locks, path(repo), path(at), *discard),
+            Clean::Unheld { target } => worktree::unheld::apply(&self.locks, target, worktree::unheld::Action::Remove),
             Clean::Checkout { ticket, protected } => worktree::creation::cleanup(&self.locks, ticket, protected, worktree::creation::Cleanup::Checkout),
             Clean::BranchAt { ticket, protected } => worktree::creation::cleanup(&self.locks, ticket, protected, worktree::creation::Cleanup::Branch),
-            Clean::TagHead { repo, path: at, tag } => worktree::tag_head(&self.locks, path(repo), path(at), tag),
+            Clean::TagHead { target } => worktree::unheld::apply(&self.locks, target, worktree::unheld::Action::Tag),
             Clean::Disarm { dir } => self.stores.disarm(dir),
             Clean::Stores { workspace } => self.stores.forget(workspace),
             Clean::Retain { workspaces } => self.stores.retain(workspaces),

@@ -322,7 +322,7 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
     async removeUnheld(ref, request) {
       const ws = lifetime(ref);
       if (!ws) return GONE;
-      return ask({ kind: "removeUnheld", workspace: ws.id, path: request.path, tag: request.keepHeadAs ?? null, discard: request.discardDirty });
+      return ask({ kind: "removeUnheld", workspace: ws.id, path: request.path, selection: request.selection, tag: request.keepHeadAs ?? null, discard: request.discardDirty });
     },
     async restart(wsId, paneId, mode, target = deps.restartTarget(paneId)) {
       if (!findPane(workspaces(), wsId, paneId)) return GONE;

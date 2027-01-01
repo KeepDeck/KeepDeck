@@ -1023,9 +1023,10 @@ pub fn step_done(state: &mut State, id: OpId, step: Step, result: StepResult, fx
             }
         }
         Kind::RemoveUnheld(unheld) => {
-            if unheld.done.contains(&step) {
+            if !unheld.running.as_ref().is_some_and(|(active, _)| active == &step) {
                 return;
             }
+            unheld.running = None;
             match result {
                 Ok(()) => unheld.done.push(step),
                 Err(reason) => {
@@ -1112,6 +1113,10 @@ pub fn work(state: &State, id: OpId, op: &Op, teardown: &Teardown, mut owed: Owe
 /// tagged if asked, the checkout removed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Unheld {
+    #[serde(default)]
+    selection: Option<String>,
+    #[serde(default)]
+    pub(super) running: Option<(Step, Box<crate::domain::doors::UnheldTarget>)>,
     pub path: Dir,
     pub tag: Option<String>,
     /// The repository it removes from, taken while its workspace stood. None
@@ -1127,16 +1132,20 @@ pub struct Unheld {
 }
 
 impl Unheld {
-    pub fn new(path: Dir, tag: Option<String>, repo: Option<Dir>, discard: bool) -> Unheld {
-        Unheld { path, tag, repo, discard, done: Vec::new(), failed: false, rolling_back: false, answered: false }
+    pub fn new(path: Dir, tag: Option<String>, repo: Option<Dir>, discard: bool, selection: Option<String>) -> Unheld {
+        Unheld { path, tag, repo, discard, selection, running: None, done: Vec::new(), failed: false, rolling_back: false, answered: false }
     }
 
     pub fn journaled(&self) -> Work {
-        Work::RemoveUnheld { path: self.path.clone(), tag: self.tag.clone(), repo: self.repo.clone(), discard: self.discard }
+        Work::RemoveUnheld { selection: self.selection.clone(), path: self.path.clone(), tag: self.tag.clone(), repo: self.repo.clone(), discard: self.discard }
     }
 
     pub(super) fn complete(&self) -> bool {
-        self.steps().iter().all(|step| self.done.contains(step))
+        self.done.contains(&Step::Checkout { path: self.path.clone() })
+    }
+
+    pub(super) fn can_resume(&self) -> bool {
+        self.selection.as_ref().is_some_and(|key| !key.is_empty()) && self.steps().starts_with(&self.done)
     }
 
     fn steps(&self) -> Vec<Step> {
@@ -1161,6 +1170,7 @@ pub fn advance_unheld(state: &mut State, id: OpId, fx: &mut Fx) {
         answer_op(op, fx, Answer::Accepted { op: id, minted: Minted::default() });
         return;
     }
+    let op = &state.ops[&id];
     let Kind::RemoveUnheld(unheld) = &op.kind else { return };
     // A step that would not go ends the removal once it is said: the checkout
     // stands — found dirty with nothing agreed to lose, or its tag refused —
@@ -1173,26 +1183,39 @@ pub fn advance_unheld(state: &mut State, id: OpId, fx: &mut Fx) {
         return;
     }
     if unheld.complete() {
-        finish(state, id);
+        return finish(state, id);
+    }
+    if unheld.running.is_some() || !state.boot.open() {
+        return;
+    }
+    let Some(step) = unheld.steps().get(unheld.done.len()).cloned() else { return };
+    let (Some(repo), Some(selection)) = (&unheld.repo, &unheld.selection) else { return };
+    let workspace = state.world.workspaces.get(&op.workspace);
+    let stale = !state.boot.cleans() || state.sessions_down
+        || !workspace.is_some_and(|ws| &ws.cwd == repo)
+        || checkout_held(state, &unheld.path, Some(id));
+    let target = crate::domain::doors::UnheldTarget {
+        repo: repo.clone(),
+        common: workspace.and_then(|ws| ws.repo.clone()),
+        path: unheld.path.clone(),
+        selection: selection.clone(),
+        tag: unheld.tag.clone(),
+        discard: unheld.discard,
+        protected: super::managed::protection(state, id, Default::default(), Default::default()),
+    };
+    let Kind::RemoveUnheld(job) = &mut state.ops.get_mut(&id).expect("removal").kind else { return };
+    job.running = Some((step.clone(), Box::new(target)));
+    if stale {
+        step_done(state, id, step, Err("git_worktree_changed".into()), fx);
     }
 }
 
-pub fn work_unheld(state: &State, id: OpId, unheld: &Unheld, mut owed: Owed<Effect, Event>) -> Owed<Effect, Event> {
-    if !unheld.answered || unheld.failed || !state.boot.open() {
-        return owed;
-    }
-    let Some(repo) = unheld.repo.clone() else { return owed };
-    for step in unheld.steps() {
-        if unheld.done.contains(&step) {
-            continue;
-        }
-        let how = match &step {
-            Step::Tag { path, name } => Clean::TagHead { repo: repo.clone(), path: path.clone(), tag: name.clone() },
-            Step::Checkout { path } => Clean::Unheld { repo: repo.clone(), path: path.clone(), discard: unheld.discard },
-            _ => continue,
-        };
-        owed = owed.run(Effect::Clean { op: id, step, how });
-        break;
-    }
-    owed
+pub fn work_unheld(id: OpId, unheld: &Unheld, owed: Owed<Effect, Event>) -> Owed<Effect, Event> {
+    let Some((step, target)) = &unheld.running else { return owed };
+    let how = match step {
+        Step::Tag { .. } => Clean::TagHead { target: target.clone() },
+        Step::Checkout { .. } => Clean::Unheld { target: target.clone() },
+        _ => return owed,
+    };
+    owed.run(Effect::Clean { op: id, step: step.clone(), how })
 }

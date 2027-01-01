@@ -669,18 +669,22 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
             }
             start::dismiss_occupied(state, ask, pane, run, fx);
         }
-        Intent::RemoveUnheld { workspace, path, tag, discard } => {
+        Intent::RemoveUnheld { workspace, path, tag, discard, selection } => {
             // A workspace that is leaving takes nothing new — its close
             // removes what it holds; a removal begun now would outlive it.
             if Reading::live(state).workspace_leaving(&workspace) {
                 return refuse(fx, ask, Refusal::TargetLeaving);
             }
-            if teardown::checkout_held(state, &path, None) {
+            if !state.boot.cleans() || state.sessions_down || teardown::checkout_held(state, &path, None) {
                 return refuse(fx, ask, Refusal::Busy);
             }
-            let repo = state.world.workspaces.get(&workspace).map(|ws| ws.cwd.clone());
+            let Some(selection) = selection.filter(|key| !key.is_empty()) else {
+                return refuse(fx, ask, Refusal::NotFound);
+            };
+            let repo = state.world.workspaces[&workspace].cwd.clone();
             let id = state.mint_op();
-            state.ops.insert(id, Op::new(workspace, ask, true, Kind::RemoveUnheld(Unheld::new(path, tag, repo, discard))));
+            let unheld = Unheld::new(path, tag, Some(repo), discard, Some(selection));
+            state.ops.insert(id, Op::new(workspace, ask, true, Kind::RemoveUnheld(unheld)));
         }
     }
 }

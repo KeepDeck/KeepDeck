@@ -475,14 +475,14 @@ pub enum Warning {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Clean {
     /// Only a separate, explicit removal may request discard.
-    Unheld { repo: Dir, path: Dir, discard: bool },
+    Unheld { target: Box<crate::domain::doors::UnheldTarget> },
     Checkout { ticket: Box<Ticket>, protected: crate::domain::doors::Protection },
     BranchAt { ticket: Box<Ticket>, protected: crate::domain::doors::Protection },
     Disarm { dir: Dir },
     /// This workspace's data, out of the stores of Rust.
     Stores { workspace: WorkspaceId },
     /// A checkout's HEAD kept as a tag; a tag name in use is refused.
-    TagHead { repo: Dir, path: Dir, tag: String },
+    TagHead { target: Box<crate::domain::doors::UnheldTarget> },
     Discard { plugin: String, paths: Vec<String> },
     /// Boot's reconciliation: the stores keep only these workspaces' data.
     Retain { workspaces: Vec<WorkspaceId> },
@@ -907,7 +907,7 @@ pub fn work(state: &State) -> Owed<Effect, Event> {
             Kind::Fork(fork) => create::work_fork(state, id, op, fork, owed),
             Kind::Teardown(teardown) => teardown::work(state, id, op, teardown, owed),
             Kind::ManageWorktree(job) => managed::work(id, job, owed),
-            Kind::RemoveUnheld(unheld) => teardown::work_unheld(state, id, unheld, owed),
+            Kind::RemoveUnheld(unheld) => teardown::work_unheld(id, unheld, owed),
             Kind::Reconcile(reconcile) => boot::work(id, reconcile, owed),
             Kind::Seat(seat) => create::owe_plan_deadline(id, op, seat.plan_expired, owed),
             Kind::CreateWorkspace | Kind::EditWorkspace { .. } | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Start { .. } => owed,

@@ -19,6 +19,7 @@ const ws = (id: string, name: string, teams: Team[], over: Partial<Workspace> = 
 });
 const row = (path: string, over: Partial<RepoCheckout> = {}): RepoCheckout => ({
   path,
+  selection: "seen",
   branch: `kd/${path.split("/").pop()}`,
   head: "2ce52ed0123456789",
   detached: false,
@@ -63,6 +64,12 @@ describe("worktreeTableView", () => {
     ]);
     expect([rows[4].state, rows[4].stateKind]).toEqual(["3 uncommitted", "changed"]);
     expect(worktreeTableView([row("/repo", { branch: "main" })], claimsOf, WEB, DECK)).toMatchObject({ acts: false, removable: false });
+    const unknown = row("/wt/unknown", { selection: undefined });
+    const alone = worktreeTableView([unknown], claimsOf, WEB, DECK);
+    expect(alone).toMatchObject({ acts: false, removable: false, rows: [{ holderKind: "free" }] });
+    const mixed = worktreeTableView([unknown, row("/wt/api"), row("/wt/orphan")], claimsOf, WEB, DECK);
+    expect(mixed.rows.map((r) => r.removable)).toEqual([false, false, true]);
+    expect(mixed.rows[1].team?.teamId).toBe("t1");
     expect(worktreeTableView([row("/wt/orphan")], claimsOf, WEB, DECK)).toMatchObject({ acts: true, removable: true });
     expect(worktreeTableView([row("/wt/api")], claimsOf, WEB, DECK)).toMatchObject({ acts: true, removable: false });
     // A team can be opened from its row — unless its workspace is archived.
@@ -109,7 +116,7 @@ describe("worktreeTableView", () => {
     const { rows } = worktreeTableView(
       [
         row("/a"),
-        row("/b", { changed: null }),
+        row("/b", { changed: null, selection: null }),
         row("/c", { prunable: true, changed: null }),
         row("/d", { locked: true }),
         row("/e", { branch: null, detached: true }),
@@ -126,7 +133,7 @@ describe("worktreeTableView", () => {
       ["clean", "clean"],
     ]);
     // A folder that is gone, or a locked one, is not offered for removal.
-    expect(rows.map((r) => r.removable)).toEqual([true, true, false, false, true]);
+    expect(rows.map((r) => r.removable)).toEqual([true, false, false, false, true]);
     expect([rows[4].branch, rows[4].detached]).toEqual(["2ce52ed", true]);
   });
 

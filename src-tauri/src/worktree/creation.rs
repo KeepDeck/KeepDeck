@@ -15,13 +15,13 @@ use keepdeck_lifecycle::domain::{
 };
 use std::{collections::BTreeSet, fs, os::unix::fs::MetadataExt, path::Path, time::UNIX_EPOCH};
 
-fn dir(path: &Path) -> Option<Dir> {
+pub(super) fn dir(path: &Path) -> Option<Dir> {
     let name = path.to_str()?;
     let dir = Dir::new(name);
     (dir.as_str() == name && path.is_absolute()).then_some(dir)
 }
 
-fn stamp(path: &Path) -> Option<Directory> {
+pub(super) fn stamp(path: &Path) -> Option<Directory> {
     let meta = path.symlink_metadata().ok()?;
     let created = meta
         .created()
@@ -103,39 +103,62 @@ fn registrations(checkout: &Checkout, destination: Option<&Path>) -> Option<Vec<
     (worktree::list(checkout).ok()? == rows).then_some(rows)
 }
 
-// Other projects must stay clear throughout add. In the source Git we
-// expect no overlap before add and exactly the new registration afterwards.
-fn intersecting(source: &Checkout, at: &Dir, protected: &Protection) -> Option<Vec<worktree::Row>> {
-    for path in &protected.paths {
-        if at.overlaps(&resolved(path).ok()?) {
-            return None;
-        }
-    }
-    for base in &protected.bases {
-        if at.contains(&resolved(base).ok()?) {
-            return None;
-        }
-    }
-    let mut checked = BTreeSet::from([source.layout().common.clone()]);
-    for repo in &protected.repositories {
-        let project = Checkout::open(Path::new(repo.as_str())).ok()?;
-        if checked.insert(project.layout().common.clone()) {
-            let root = Checkout::open(&project.layout().root).ok()?;
-            for row in registrations(&root, None)? {
-                if at.overlaps(&dir(&row.path)?) {
-                    return None;
+/// Resolve every project and hold once per listing or write, including
+/// registrations that are absent from the source repository.
+pub(super) struct Inventory {
+    paths: Vec<Dir>,
+    bases: Vec<Dir>,
+    rows: Vec<worktree::Row>,
+}
+
+impl Inventory {
+    pub(super) fn read(
+        source: &Checkout,
+        protected: &Protection,
+        destination: Option<&Path>,
+    ) -> Option<Self> {
+        let resolve = |dirs: &[Dir]| {
+            dirs.iter()
+                .map(|d| resolved(d).ok())
+                .collect::<Option<Vec<_>>>()
+        };
+        let mut paths = resolve(&protected.paths)?;
+        let bases = resolve(&protected.bases)?;
+        let mut checked = BTreeSet::from([source.layout().common.clone()]);
+        for repo in &protected.repositories {
+            let project = Checkout::open(Path::new(repo.as_str())).ok()?;
+            if checked.insert(project.layout().common.clone()) {
+                let root = Checkout::open(&project.layout().root).ok()?;
+                for row in registrations(&root, None)? {
+                    paths.push(dir(&row.path)?);
                 }
             }
+            project.verify().ok()?;
         }
-        project.verify().ok()?;
+        let rows = registrations(source, destination)?;
+        Some(Self { paths, bases, rows })
     }
-    let mut found = Vec::new();
-    for row in registrations(source, Some(Path::new(at.as_str())))? {
-        if at.overlaps(&dir(&row.path)?) {
-            found.push(row);
+
+    pub(super) fn intersecting(&self, at: &Dir) -> Option<Vec<worktree::Row>> {
+        if self.paths.iter().any(|path| at.overlaps(path))
+            || self.bases.iter().any(|base| at.contains(base))
+        {
+            return None;
         }
+        let mut found = Vec::new();
+        for row in &self.rows {
+            if at.overlaps(&dir(&row.path)?) {
+                found.push(row.clone());
+            }
+        }
+        Some(found)
     }
-    Some(found)
+}
+
+// In the source Git we expect no overlap before add and exactly the new
+// registration afterwards.
+fn intersecting(source: &Checkout, at: &Dir, protected: &Protection) -> Option<Vec<worktree::Row>> {
+    Inventory::read(source, protected, Some(Path::new(at.as_str())))?.intersecting(at)
 }
 
 fn registration(
@@ -207,7 +230,7 @@ fn confirm(
     }))
 }
 
-fn changed() -> String {
+pub(super) fn changed() -> String {
     "git_worktree_changed".into()
 }
 

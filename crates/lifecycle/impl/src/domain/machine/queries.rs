@@ -353,6 +353,17 @@ pub fn claims(state: &State, dir: &Dir) -> Vec<Claim> {
     claims
 }
 
+/// A listing can only offer removal while the machine can account for
+/// every place in use. The worker takes another snapshot on dispatch.
+pub fn unheld_protection(state: &State, repo: &Dir) -> Option<crate::domain::doors::Protection> {
+    if !state.boot.cleans() || state.sessions_down || state.usage.unknown()
+        || !state.world.workspaces.values().any(|ws| &ws.cwd == repo)
+    {
+        return None;
+    }
+    Some(super::managed::projects(state, super::managed::protected(state, None).into_iter().collect()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

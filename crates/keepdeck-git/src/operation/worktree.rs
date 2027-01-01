@@ -7,6 +7,7 @@ use super::branch::{self, worktrees};
 use super::{control, exists, fingerprint, marker, Operation};
 use crate::{checkout::Checkout, cmd, guard, head, refs, repo, status, worktree_base, GitError};
 pub use apply::{reconcile, run, ResultState};
+pub use remove::check_nested;
 use keepdeck_fs::beneath::{open_dir, Kind};
 use std::fs::{File, Metadata};
 use std::io::ErrorKind;

@@ -168,9 +168,10 @@ pub enum Work {
         space: Option<Dir>,
     },
     Archive { panes: Vec<PaneId> },
-    /// The repository is the one taken when it was accepted: it needs no
-    /// workspace row to finish. Absent only from an entry written before.
+    /// A legacy path alone can never authorize removal after a restart.
     RemoveUnheld {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        selection: Option<String>,
         path: Dir,
         tag: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -2675,12 +2675,12 @@ fn a_checkout_with_a_launch_admitted_into_it_is_not_unheld() {
     // Admitted, not yet a session: the process may cross into it any moment.
     // The worktree table hears the same hold the removal meets.
     assert_eq!(super::queries::claims(&sim.state, &dir), vec![super::queries::Claim::Launch { attempt }]);
-    let remove = sim.intent(Intent::RemoveUnheld { workspace: ws(), path: dir.clone(), tag: None, discard: false });
+    let remove = sim.intent(Intent::RemoveUnheld { selection: Some("selected".into()), workspace: ws(), path: dir.clone(), tag: None, discard: false });
     assert_eq!(sim.refusal(remove), Some(Refusal::Busy));
     // Once the launch is a session and over, the folder is free.
     let session = sim.appear(owner, Some(attempt), Some("/wt/kd-app-old"));
     sim.send(Event::SessionEnded { session });
-    let remove = sim.intent(Intent::RemoveUnheld { workspace: ws(), path: dir, tag: None, discard: false });
+    let remove = sim.intent(Intent::RemoveUnheld { selection: Some("selected".into()), workspace: ws(), path: dir, tag: None, discard: false });
     assert_eq!(sim.refusal(remove), None);
 }
 
@@ -2692,12 +2692,13 @@ fn an_unheld_removal_carries_whether_its_uncommitted_work_may_go() {
     for discard in [false, true] {
         let mut sim = Sim::booted();
         let dir = Dir::new("/wt/kd-app-old");
-        sim.intent(Intent::RemoveUnheld { workspace: ws(), path: dir.clone(), tag: None, discard });
+        sim.intent(Intent::RemoveUnheld { selection: Some("selected".into()), workspace: ws(), path: dir.clone(), tag: None, discard });
         sim.drive();
-        assert!(sim.cleaned.contains(&Clean::Unheld { repo: Dir::new("/repo"), path: dir, discard }), "{:?}", sim.cleaned);
+        assert!(sim.cleaned.iter().any(|how| matches!(how, Clean::Unheld { target }
+            if target.repo == Dir::new("/repo") && target.path == dir && target.discard == discard && target.selection == "selected")), "{:?}", sim.cleaned);
     }
     let old: Work = serde_json::from_str(r#"{"kind":"removeUnheld","path":"/wt/x","tag":null}"#).unwrap();
-    assert!(matches!(old, Work::RemoveUnheld { discard: false, .. }), "{old:?}");
+    assert!(matches!(old, Work::RemoveUnheld { selection: None, discard: false, .. }), "{old:?}");
 }
 
 /// A checkout the removal could not take — found dirty, say, with nothing
@@ -2707,14 +2708,45 @@ fn an_unheld_removal_carries_whether_its_uncommitted_work_may_go() {
 fn an_unheld_checkout_that_would_not_go_is_said_and_the_removal_ends() {
     let mut sim = Sim::booted();
     let dir = Dir::new("/wt/kd-app-old");
-    sim.intent(Intent::RemoveUnheld { workspace: ws(), path: dir.clone(), tag: None, discard: false });
+    sim.intent(Intent::RemoveUnheld { selection: Some("selected".into()), workspace: ws(), path: dir.clone(), tag: None, discard: false });
     sim.drive_with(&failing(|how| matches!(how, Clean::Unheld { .. })));
     assert!(sim.carried.iter().any(|cmd| matches!(cmd, Cmd::WorktreeNotDeleted { path, .. } if *path == dir)), "no notice: {:?}", sim.carried);
     assert!(sim.state.ops.values().all(|op| !matches!(op.kind, Kind::RemoveUnheld(_))), "ended, not owed: {:?}", sim.state.ops);
-    let again = sim.intent(Intent::RemoveUnheld { workspace: ws(), path: dir.clone(), tag: None, discard: true });
+    let again = sim.intent(Intent::RemoveUnheld { selection: Some("selected".into()), workspace: ws(), path: dir.clone(), tag: None, discard: true });
     assert_eq!(sim.refusal(again), None);
     sim.drive();
-    assert!(sim.cleaned.contains(&Clean::Unheld { repo: Dir::new("/repo"), path: dir, discard: true }));
+    assert!(sim.cleaned.iter().any(|how| matches!(how, Clean::Unheld { target } if target.path == dir && target.discard)));
+}
+
+#[test]
+fn an_unheld_tag_must_be_durable_before_the_selected_checkout_can_go() {
+    let path = Dir::new("/wt/orphan");
+    let mut sim = Sim::booted();
+    let request = |selection| Intent::RemoveUnheld {
+        workspace: ws(), path: path.clone(), tag: Some("keep".into()), discard: true, selection,
+    };
+    let legacy = sim.intent(request(None));
+    assert_eq!(sim.refusal(legacy), Some(Refusal::NotFound));
+    sim.intent(request(Some("shown".into())));
+    sim.flush_journals();
+    let op = *sim.disk.keys().next().unwrap();
+    let tag = Step::Tag { path: path.clone(), name: "keep".into() };
+    let checkout = Step::Checkout { path: path.clone() };
+    sim.send(Event::StepDone { op, step: checkout.clone(), result: Ok(()) });
+    assert!(sim.owed().iter().any(|e| matches!(e, Effect::Clean { how: Clean::TagHead { target }, .. } if target.selection == "shown")));
+    sim.send(Event::StepDone { op, step: tag.clone(), result: Ok(()) });
+    assert!(!sim.owed().iter().any(|e| matches!(e, Effect::Clean { .. })));
+    sim.flush_journals();
+    let entry: Entry = serde_json::from_slice(&serde_json::to_vec(&sim.disk[&op]).unwrap()).unwrap();
+    assert_eq!(entry.done, vec![tag.clone()]);
+    let mut restored = Sim::booted_with(deck(), vec![entry]);
+    restored.send(Event::StepDone { op, step: tag, result: Err("late".into()) });
+    assert!(super::create::reserved(&restored.state, &Dir::new("/wt/orphan/src")));
+    restored.drive();
+    assert!(restored.cleaned.iter().any(|how| matches!(how, Clean::Unheld { target }
+        if target.selection == "shown" && target.tag.as_deref() == Some("keep") && target.discard)));
+    assert!(!restored.cleaned.iter().any(|how| matches!(how, Clean::TagHead { .. })));
+    assert!(restored.disk.is_empty());
 }
 
 /// A stored repo and even explicit consent to discard say nothing about
@@ -2724,7 +2756,7 @@ fn a_restored_removal_never_borrows_a_root_or_removes_a_replacement() {
     let unheld = |op: u64, repo: Option<&str>| Entry {
         op: OpId(op),
         workspace: WorkspaceId("ws-gone".into()),
-        work: Work::RemoveUnheld { path: Dir::new("/wt/orphan"), tag: None, repo: repo.map(Dir::new), discard: false },
+        work: Work::RemoveUnheld { selection: None, path: Dir::new("/wt/orphan"), tag: None, repo: repo.map(Dir::new), discard: false },
         joined: vec![],
         commands: vec![],
         done: vec![],
@@ -2733,10 +2765,12 @@ fn a_restored_removal_never_borrows_a_root_or_removes_a_replacement() {
     old.workspace = ws();
     let mut complete = unheld(5, Some("/repo"));
     complete.done.push(Step::Checkout { path: Dir::new("/wt/orphan") });
-    let pending = [unheld(3, Some("/repo")), old];
-    let mut sim = Sim::booted_with(deck(), vec![pending[0].clone(), pending[1].clone(), complete]);
+    let mut legacy = unheld(6, Some("/repo"));
+    legacy.workspace = ws();
+    let pending = [unheld(3, Some("/repo")), old, legacy];
+    let mut sim = Sim::booted_with(deck(), vec![pending[0].clone(), pending[1].clone(), pending[2].clone(), complete]);
     sim.drive();
-    assert!(!sim.cleaned.iter().any(|how| matches!(how, Clean::Checkout { .. })));
+    assert!(!sim.cleaned.iter().any(|how| matches!(how, Clean::Checkout { .. } | Clean::Unheld { .. } | Clean::TagHead { .. })));
     assert_eq!(sim.disk.into_values().collect::<Vec<_>>(), pending);
 }
 

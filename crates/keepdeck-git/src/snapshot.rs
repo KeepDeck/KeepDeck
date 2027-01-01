@@ -43,6 +43,21 @@ pub struct Snapshot {
     pub version: String,
 }
 
+impl Snapshot {
+    /// Compare visible changes across process restarts. Like the status
+    /// itself this covers staged identities and working file metadata.
+    /// A tag created between observations must not change this value.
+    pub fn changes_id(&self) -> u64 {
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        self.status.entries.hash(&mut hash);
+        for file in &self.worktree {
+            file.index.hash(&mut hash);
+            hash_stat(file.stat, &mut hash);
+        }
+        hash.finish()
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SnapshotError {
     Changed,

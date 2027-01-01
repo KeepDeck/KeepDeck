@@ -128,7 +128,10 @@ function leftLine(name: string, why: string): string {
 /** The notice the lifecycle leaves when a close's cleanup could not delete a
  * worktree: the folder, and the reason the cleanup was given. */
 export function worktreeNotDeletedNotice(path: string, reason: string): { title: string; body: string } {
-  return { title: "Failed to delete worktree", body: leftLine(path, reason) };
+  const why = reason === "git_worktree_changed"
+    ? "KeepDeck couldn’t verify that this was the same worktree. Check the folder before trying again."
+    : reason;
+  return { title: "Failed to delete worktree", body: leftLine(path, why) };
 }
 
 export function worktreeRecoveryNotice(path: string, partial: boolean): { title: string; body: string } {
