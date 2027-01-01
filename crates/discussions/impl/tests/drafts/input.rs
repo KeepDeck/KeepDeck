@@ -182,6 +182,16 @@ fn private_input_survives_reopen_and_never_implicitly_publishes_the_saved_revisi
         owner.run(&mut store, Subject::User, publish(1)),
         Err(Failure::Conflict)
     );
+    let unchanged = draft(owner.run(
+        &mut store,
+        Subject::User,
+        on(&target, create(Some(&round.review_uid), "second", "B0")),
+    ));
+    let batch = super::publication::publish(&round.review_uid, "editing-batch", &[&unchanged, &saved]);
+    assert_eq!(
+        owner.run(&mut store, Subject::User, on(&target, batch)),
+        Err(Failure::Conflict)
+    );
     assert!(
         matches!(owner.run(&mut store, agent(FIRST), on(&target, Request::List { before: None })),
         Ok(Reply::Drafts { items, .. }) if items.is_empty())

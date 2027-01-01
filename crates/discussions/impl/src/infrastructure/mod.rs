@@ -322,7 +322,9 @@ impl<A: Authority> Store<A> {
                             return Err(Failure::Denied);
                         }
                         let result = if let (Some(item), Operation::Draft { target, .. }) = (retry, operation) {
-                            let presence = self.authority.presence(&commit_guard, target, &item.recipient)
+                            let presence = self.authority
+                                .recipient_presence(&commit_guard, target, std::slice::from_ref(&item.recipient))
+                                .get(&item.recipient).copied()
                                 .ok_or(Failure::Denied)?;
                             notices::retry(&tx, &item, presence)?
                         } else {
@@ -351,9 +353,9 @@ impl<A: Authority> Store<A> {
                                 _ => None,
                             };
                             if let Some((id, recipients)) = batch {
-                                notices::enqueue(&tx, id, recipients, &self.profile, |recipient| {
-                                    self.authority.presence(&commit_guard, target, recipient)
-                                })?;
+                                let presence = self.authority
+                                    .recipient_presence(&commit_guard, target, recipients);
+                                notices::enqueue(&tx, id, recipients, &self.profile, &presence)?;
                             }
                         }
                         let growth = storage::measure(&tx, operation).map_err(unavailable)?;

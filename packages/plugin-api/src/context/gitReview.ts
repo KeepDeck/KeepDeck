@@ -101,7 +101,7 @@ export type GitReviewResult =
   | { kind: "assignment"; assignment: ReviewAssignment }
   | { kind: "review"; review: ReviewSummary; assignment: ReviewAssignment | null; items: ReviewItems; next: ReviewPage | null }
   | { kind: "publication"; publication: { id: string; reviewUid: string; number: number; round: number } }
-  | { kind: "notification"; id: string }
+  | { kind: "notification"; id: string; delivery?: ReviewReceipt }
   | { kind: "decision"; decision: ReviewDecision }
   | { kind: "round"; current: ReviewRound }
   | { kind: "roundPreview"; preview: ReviewRoundPreview }

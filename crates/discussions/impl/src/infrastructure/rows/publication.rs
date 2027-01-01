@@ -1,5 +1,5 @@
 use super::super::notices;
-use super::{damaged, draft, uuid, Facts, LATEST, OWNED, PRIVATE};
+use super::{damaged, draft, uuid, Facts, EDITING, LATEST, OWNED, PRIVATE};
 use crate::domain::{Candidate, PublicationReplay};
 use keepdeck_discussions_api::{Presentation, Publication, PublishedMessage, Revision, Target};
 use rusqlite::{params, OptionalExtension, Result, Transaction};
@@ -83,46 +83,42 @@ impl Scope<'_> {
         if !bounded {
             return Ok(Facts::Oversize);
         }
-        let sql =
-            format!("{OWNED} {PRIVATE} AND {LATEST} AND review=?5 AND message=?6 AND round=?7");
+        let ids: Vec<_> = selected.iter().map(|item| &item.message_id).collect();
+        let ids = serde_json::to_string(&ids).map_err(|_| rusqlite::Error::InvalidQuery)?;
+        // Drive the join from the selected IDs and seek to each owned draft.
+        // Save the caller's order by array index without a SQL sort.
+        let sql = format!(
+            "SELECT d.*, chosen.key AS position, {EDITING} AS editing
+             FROM json_each(?6) chosen
+             CROSS JOIN ({OWNED} {PRIVATE} AND {LATEST} AND review=?5 AND round=?7) d
+               ON d.message=chosen.value"
+        );
         let mut query = tx.prepare(&sql)?;
-        let mut found = Vec::new();
-        let inputs = super::super::input::Scope {
+        let mut rows = query.query(params![
             workspace,
-            source: self.source,
-            author: self.author,
-        };
-        for item in selected {
-            let row = query
-                .query_row(
-                    params![
-                        workspace,
-                        self.source,
-                        self.presentation,
-                        self.author,
-                        review,
-                        item.message_id,
-                        round
-                    ],
-                    |row| {
-                        // Validate the stored selection against the pinned round
-                        // before any publication can make it visible.
-                        let saved = draft(row)?;
-                        Ok(Candidate {
-                            revision: Revision {
-                                message_id: saved.message.message_id,
-                                version: saved.version,
-                            },
-                            is_reply: saved.is_reply,
-                            published: row.get(9)?,
-                            editing: inputs.holds(tx, &item.message_id)?,
-                        })
-                    },
-                )
-                .optional()?;
-            if let Some(row) = row {
-                found.push(row)
-            }
+            self.source,
+            self.presentation,
+            self.author,
+            review,
+            ids,
+            round
+        ])?;
+        let mut found = Vec::new();
+        found.resize_with(selected.len(), || None);
+        while let Some(row) = rows.next()? {
+            let position = row.get::<_, u32>("position")? as usize;
+            // Validate the stored selection against the pinned round
+            // before any publication can make it visible.
+            let saved = draft(row)?;
+            found[position] = Some(Candidate {
+                revision: Revision {
+                    message_id: saved.message.message_id,
+                    version: saved.version,
+                },
+                is_reply: saved.is_reply,
+                published: row.get(9)?,
+                editing: row.get("editing")?,
+            });
         }
         let current = tx.query_row(
             "SELECT max(p.number) FROM rounds p JOIN reviews r ON r.uid=p.review
@@ -133,7 +129,7 @@ impl Scope<'_> {
         Ok(Facts::Selection {
             opened: self.target.presentation != Presentation::Unavailable,
             current,
-            found,
+            found: found.into_iter().flatten().collect(),
         })
     }
 }

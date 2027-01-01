@@ -320,7 +320,7 @@ pub struct Publication {
     pub number: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, serde::Deserialize)]
 #[serde(
     tag = "kind",
     rename_all_fields = "camelCase",
@@ -424,6 +424,11 @@ pub enum Reply {
     Publication(Publication),
     Notification {
         id: String,
+    },
+    NotificationDelivery {
+        id: String,
+        recipient: Author,
+        status: DeliveryStatus,
     },
     Published {
         number: u32,

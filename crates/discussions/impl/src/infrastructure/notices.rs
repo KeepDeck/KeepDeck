@@ -7,7 +7,7 @@ use keepdeck_discussions_api::{
     Target,
 };
 use rusqlite::{params, OptionalExtension, Result, Transaction};
-use std::collections::BTreeSet;
+use std::collections::{HashMap, HashSet};
 
 // The receiving mailbox retains at most 50 entries, including ordinary mail.
 const RECENT_LINK_LIMIT: i64 = 50;
@@ -38,16 +38,20 @@ pub(super) fn enqueue(
     batch: &str,
     recipients: &[Author],
     profile: &str,
-    presence: impl Fn(&Author) -> Option<Presence>,
+    presence: &HashMap<&Author, Presence>,
 ) -> std::result::Result<(), Failure> {
     let mut insert = tx
         .prepare("INSERT INTO notices(id,publication,recipient,status) VALUES(?1,?2,?3,?4)")
         .map_err(unavailable)?;
-    for recipient in recipients.iter().collect::<BTreeSet<_>>() {
+    let mut inserted = HashSet::with_capacity(recipients.len());
+    for recipient in recipients {
+        if !inserted.insert(recipient) {
+            continue;
+        }
         let key = recipient_key(profile, recipient).ok_or(Failure::Invalid)?;
-        let status = queue_status(presence(recipient).ok_or(Failure::Denied)?);
+        let (stored_status, _) = queue_status(*presence.get(recipient).ok_or(Failure::Denied)?);
         insert
-            .execute(params![uuid(), batch, key, status])
+            .execute(params![uuid(), batch, key, stored_status])
             .map_err(unavailable)?;
     }
     Ok(())
@@ -63,10 +67,10 @@ fn recipient_key(profile: &str, recipient: &Author) -> Option<String> {
     }
 }
 
-fn queue_status(presence: Presence) -> &'static str {
+fn queue_status(presence: Presence) -> (&'static str, DeliveryStatus) {
     match presence {
-        Presence::Ready => "pending",
-        Presence::Stopped => "stopped",
+        Presence::Ready => ("pending", DeliveryStatus::Pending),
+        Presence::Stopped => ("stopped", DeliveryStatus::Stopped),
     }
 }
 
@@ -143,18 +147,21 @@ pub(super) fn retry(
     item: &Delivery,
     presence: Presence,
 ) -> std::result::Result<Reply, Failure> {
+    let (stored_status, status) = queue_status(presence);
     if tx
         .execute(
             "UPDATE notices SET status=?2 WHERE id=?1 AND status IN ('stopped','refused')",
-            params![item.notice.id, queue_status(presence)],
+            params![item.notice.id, stored_status],
         )
         .map_err(unavailable)?
         != 1
     {
         return Err(Failure::Unavailable);
     }
-    Ok(Reply::Notification {
+    Ok(Reply::NotificationDelivery {
         id: item.notice.link.publication_id.clone(),
+        recipient: item.recipient.clone(),
+        status,
     })
 }
 
@@ -287,6 +294,13 @@ pub(super) fn inspect(
         Request::Inbox | Request::MailInbox | Request::Deliver { .. } => "b.message",
         _ => "NULL",
     };
+    // Keep the sender's batch in recipient order. Inbox rows retain arrival order.
+    let order = match request {
+        Request::Deliveries { .. } | Request::NotificationDeliveries { .. } => {
+            "(substr(n.recipient,1,5) <> 'user:'), n.recipient"
+        }
+        _ => "n.rowid",
+    };
     let mut query = tx.prepare(&format!(
         "SELECT n.id,b.review,b.id,a.number,b.round,n.recipient,n.status,s.presentation,
                 b.publication IS NULL,{message}
@@ -295,7 +309,7 @@ pub(super) fn inspect(
          JOIN reviews r ON r.uid=b.review
          JOIN rounds s ON s.review=b.review AND s.number=b.round
          WHERE r.workspace=?1 AND r.source=?2 AND {filter}
-         ORDER BY n.rowid"
+         ORDER BY {order}"
     ))?;
     let mut rows = match (batch, retrying.as_deref()) {
         (Some(id), Some(recipient)) => {

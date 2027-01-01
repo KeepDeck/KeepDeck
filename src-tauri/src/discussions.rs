@@ -16,7 +16,7 @@ use keepdeck_lifecycle_api::{PaneId, SessionId, TeamId, WorkspaceId};
 use keepdeck_mcp_connections::ResourceGrant;
 use keepdeck_pty_sessions::domain::sessions::Sessions;
 use std::cell::OnceCell;
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -54,7 +54,7 @@ struct Identity {
     page: u64,
     root: u64,
     team: Option<u64>,
-    recipients: BTreeMap<String, (PaneId, u64)>,
+    recipients: review::Membership,
 }
 
 impl Identity {
@@ -188,7 +188,7 @@ struct Live<'a> {
     sessions: Option<watch::Ref<'a, At<Sessions<Tag>>>>,
     grant: Option<MutexGuard<'a, Option<ResourceGrant>>>,
     git: Option<GitProvenance>,
-    recipients: Option<BTreeMap<String, (PaneId, u64)>>,
+    recipients: Option<review::Membership>,
 }
 
 fn live_session(
@@ -398,7 +398,7 @@ impl Access {
             page: machine.page,
             root: root.directory.generation,
             team: generation,
-            recipients: BTreeMap::new(),
+            recipients: HashMap::new(),
         };
         Some((
             identity,
@@ -457,56 +457,57 @@ impl Authority for Access {
         })
     }
 
-    fn presence(
+    fn recipient_presence<'r>(
         &self,
         guard: &Self::Guard<'_>,
         target: &Target,
-        recipient: &Author,
-    ) -> Option<Presence> {
-        let live = guard.as_ref()?;
-        let Author::Agent { assignment_uuid } = recipient else {
-            return Some(Presence::Ready);
+        recipients: &'r [Author],
+    ) -> HashMap<&'r Author, Presence> {
+        let Some(live) = guard else {
+            return HashMap::new();
         };
         let machine = &live.state.value;
         let workspace = WorkspaceId(target.resource.workspace.clone());
-        if let Some(recipients) = &live.recipients {
-            let &(pane, _) = recipients.get(assignment_uuid)?;
-            let rows = &live.sessions.as_ref()?.value;
-            return Some(if live_session(machine, rows, &workspace, pane).is_some() {
-                Presence::Ready
-            } else {
-                Presence::Stopped
-            });
-        }
-        let root = machine.live_roots().0.get(&workspace)?;
-        let (&pane, fact) = machine
-            .starts
-            .facts
-            .as_ref()?
-            .panes
+        let unscoped = live.recipients.is_none().then(|| {
+            machine.assignment_panes(recipients.iter().filter_map(review::recipient_uuid))
+        });
+        recipients
             .iter()
-            .find(|(_, fact)| fact.assignment_uuid.as_ref() == Some(assignment_uuid))?;
-        if fact.workspace != workspace
-            || fact.instance != root.instance
-            || !root.teams.contains_key(&fact.team)
-            || machine.assignment_uuid(pane)? != assignment_uuid
-            || machine
-                .forgotten
-                .source(&workspace, Some(&fact.team), Some(&pane))
-        {
-            return None;
-        }
-        if let Some(grant) = &live.grant {
-            if grant.as_ref()?.team != fact.team.0 {
-                return None;
-            }
-        }
-        let rows = &live.sessions.as_ref()?.value;
-        Some(if live_session(machine, rows, &workspace, pane).is_some() {
-            Presence::Ready
-        } else {
-            Presence::Stopped
-        })
+            .filter_map(|recipient| {
+                let Some(uuid) = review::recipient_uuid(recipient) else {
+                    return Some((recipient, Presence::Ready));
+                };
+                let pane = if let Some(members) = &live.recipients {
+                    members.get(uuid)?.0
+                } else {
+                    let pane = unscoped.as_ref()?.get(uuid).copied().flatten()?;
+                    let fact = machine.starts.facts.as_ref()?.panes.get(&pane)?;
+                    let root = machine.live_roots().0.get(&workspace)?;
+                    if fact.workspace != workspace
+                        || fact.instance != root.instance
+                        || !root.teams.contains_key(&fact.team)
+                        || machine
+                            .forgotten
+                            .source(&workspace, Some(&fact.team), Some(&pane))
+                    {
+                        return None;
+                    }
+                    if let Some(grant) = &live.grant {
+                        if grant.as_ref()?.team != fact.team.0 {
+                            return None;
+                        }
+                    }
+                    pane
+                };
+                let rows = &live.sessions.as_ref()?.value;
+                let presence = if live_session(machine, rows, &workspace, pane).is_some() {
+                    Presence::Ready
+                } else {
+                    Presence::Stopped
+                };
+                Some((recipient, presence))
+            })
+            .collect()
     }
 
     fn notify(&self, grant: &Grant, guard: &Self::Guard<'_>, notice: &Notice) -> Option<Ack> {

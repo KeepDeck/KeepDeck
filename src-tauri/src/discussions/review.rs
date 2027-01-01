@@ -25,6 +25,8 @@ pub(crate) struct Response {
     recipients: Vec<Recipient>,
 }
 
+pub(super) type Membership = HashMap<String, (PaneId, u64)>;
+
 // The picker and the authority use the same live checkout membership.
 pub(super) fn candidates<'a>(
     scope: &'a ReviewAccess,
@@ -76,12 +78,9 @@ pub(super) fn membership(
     state: &State,
     recipients: &[Author],
     allow_missing: bool,
-) -> Option<std::collections::BTreeMap<String, (PaneId, u64)>> {
-    let requested = recipients.iter().filter_map(|author| match author {
-        Author::Agent { assignment_uuid } => Some(assignment_uuid.as_str()),
-        Author::User => None,
-    });
-    let mut members = std::collections::BTreeMap::new();
+) -> Option<Membership> {
+    let requested = recipients.iter().filter_map(recipient_uuid);
+    let mut members = HashMap::new();
     for (id, pane) in state.assignment_panes(requested) {
         let member = pane.and_then(|pane| Some((pane, candidate_generation(scope, state, pane)?)));
         if let Some(member) = member {
@@ -91,6 +90,13 @@ pub(super) fn membership(
         }
     }
     Some(members)
+}
+
+pub(super) fn recipient_uuid(author: &Author) -> Option<&str> {
+    match author {
+        Author::Agent { assignment_uuid } => Some(assignment_uuid.as_str()),
+        Author::User => None,
+    }
 }
 
 fn recipients(scope: &ReviewAccess, state: &State) -> Vec<Recipient> {

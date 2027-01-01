@@ -363,6 +363,8 @@ enum Output {
     },
     Notification {
         id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        delivery: Option<Receipt>,
     },
     Decision {
         decision: Decision,
@@ -456,6 +458,7 @@ impl Answer {
                 | Reply::Drafts { .. }
                 | Reply::DraftDiscarded
                 | Reply::Notification { .. }
+                | Reply::NotificationDelivery { .. }
                 | Reply::Deliveries(_)
                 | Reply::Review(Review {
                     items: ReviewItems::Rounds(_),
@@ -569,7 +572,15 @@ impl Answer {
                 },
             },
             Reply::Publication(publication) => Output::Publication { publication },
-            Reply::Notification { id } => Output::Notification { id },
+            Reply::Notification { id } => Output::Notification { id, delivery: None },
+            Reply::NotificationDelivery {
+                id,
+                recipient,
+                status,
+            } => Output::Notification {
+                id,
+                delivery: Some(Receipt { recipient, status }),
+            },
             Reply::Decision(decision) => Output::Decision { decision },
             Reply::Round(current) => Output::Round { current },
             Reply::RoundPreview(preview) => Output::RoundPreview { preview },

@@ -12,6 +12,7 @@ use keepdeck_discussions_api::{
     RoundChange, Slice, Source, Target,
 };
 use keepdeck_fsm::{stay, to, Next};
+use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Subject {
@@ -77,14 +78,15 @@ pub trait Authority {
         None
     }
 
-    /// Confirm membership under the commit guard. Missing means no route.
-    fn presence(
+    /// Resolve the requested recipients together under the commit guard.
+    /// Missing entries have no route.
+    fn recipient_presence<'r>(
         &self,
         _guard: &Self::Guard<'_>,
         _target: &Target,
-        _recipient: &Author,
-    ) -> Option<Presence> {
-        None
+        _recipients: &'r [Author],
+    ) -> HashMap<&'r Author, Presence> {
+        HashMap::new()
     }
 
     /// The caller is the recipient, authenticated at this gate. A channel
@@ -915,15 +917,12 @@ fn decide(request: &Request, facts: Facts) -> Effect {
             }
         }
         (Request::Notify { .. }, Facts::NotificationRound) => Effect::EnqueueNotification,
-        (
-            Request::RetryNotification {
-                notification_id, ..
-            },
-            Facts::RetryNotice(item),
-        ) => match item.status {
+        (Request::RetryNotification { .. }, Facts::RetryNotice(item)) => match item.status {
             DeliveryStatus::Pending | DeliveryStatus::Delivered => {
-                Answer(Ok(Reply::Notification {
-                    id: notification_id.clone(),
+                Answer(Ok(Reply::NotificationDelivery {
+                    id: item.notice.link.publication_id,
+                    recipient: item.recipient,
+                    status: item.status,
                 }))
             }
             DeliveryStatus::Stopped | DeliveryStatus::Refused => {

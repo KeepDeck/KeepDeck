@@ -8,7 +8,7 @@ use crate::domain::command::{Cmd, Outcome, Revision};
 use crate::domain::ids::PaneId;
 use crate::domain::world::World;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct Assignments(BTreeMap<PaneId, Expected>);
@@ -148,26 +148,25 @@ impl State {
     pub fn assignment_panes<'a>(
         &self,
         identities: impl IntoIterator<Item = &'a str>,
-    ) -> BTreeMap<&'a str, Option<PaneId>> {
-        let mut requested: BTreeMap<_, _> = identities.into_iter().map(|id| (id, None)).collect();
+    ) -> HashMap<&'a str, Option<PaneId>> {
+        let mut requested: HashMap<_, _> = identities.into_iter().map(|id| (id, None)).collect();
         let Some(facts) = self.starts.facts.as_ref() else {
             return requested;
         };
         if requested.is_empty() {
             return requested;
         }
-        let mut repeated = std::collections::BTreeSet::new();
+        let mut repeated = HashSet::new();
         for (&pane, fact) in &facts.panes {
             let Some(uuid) = fact.assignment_uuid.as_deref() else {
                 continue;
             };
-            let Some((&id, slot)) = requested.get_key_value(uuid) else {
+            let Some(slot) = requested.get_mut(uuid) else {
                 continue;
             };
-            if slot.is_some() {
-                repeated.insert(id);
+            if slot.replace(pane).is_some() {
+                repeated.insert(uuid);
             }
-            requested.insert(id, Some(pane));
         }
         for (&uuid, pane) in &mut requested {
             if repeated.contains(uuid)

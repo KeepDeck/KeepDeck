@@ -157,15 +157,6 @@ impl Scope<'_> {
             revision: self.advance(tx)?,
         }))
     }
-
-    pub(super) fn holds(&self, tx: &Transaction<'_>, message: &str) -> rusqlite::Result<bool> {
-        tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM review_inputs
-             WHERE workspace=?1 AND source=?2 AND author=?3 AND message=?4)",
-            params![self.workspace, self.source, self.author, message],
-            |row| row.get(0),
-        )
-    }
 }
 
 pub(super) fn promoted(

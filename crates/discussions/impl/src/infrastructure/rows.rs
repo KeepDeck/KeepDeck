@@ -23,6 +23,9 @@ const OWNED: &str =
 const PRIVATE: &str = "AND discarded=0";
 const LATEST: &str =
     "version = (SELECT max(v.version) FROM revisions v WHERE v.message = d.message)";
+const EDITING: &str =
+    "EXISTS(SELECT 1 FROM review_inputs i
+     WHERE i.workspace=?1 AND i.source=?2 AND i.author=?4 AND i.message=d.message)";
 
 fn damaged(column: usize) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(
@@ -312,19 +315,19 @@ pub(super) fn inspect(
             Ok(found.unwrap_or(Facts::Missing))
         }
         Request::DiscardDraft { message, .. } => {
-            let inputs = super::input::Scope { workspace: &resource.workspace, source: &source, author };
             let bound = match &target.presentation {
                 Presentation::Unavailable => None,
                 _ => Some(&presentation),
             };
             tx.query_row(
-                &format!("{OWNED} AND review=?5 AND message=?6 AND {LATEST}"),
+                &format!("SELECT d.*, {EDITING} AS editing
+                          FROM ({OWNED} AND review=?5 AND message=?6 AND {LATEST}) d"),
                 params![resource.workspace, source, bound, author, message.review_uid, message.message_id],
                 |row| Ok(Facts::Removal {
                     version: row.get("version")?,
                     discarded: row.get("discarded")?,
                     published: row.get(9)?,
-                    editing: inputs.holds(tx, &message.message_id)?,
+                    editing: row.get("editing")?,
                 }),
             ).optional().map(|facts| facts.unwrap_or(Facts::Missing)).map_err(unavailable)
         }

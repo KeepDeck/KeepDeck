@@ -1,9 +1,10 @@
-use keepdeck_discussions::{Authority, Store, Subject};
+use keepdeck_discussions::{Authority, Presence, Store, Subject};
 use keepdeck_discussions_api::{
-    Draft, Failure, GitProvenance, Message, Operation, Presentation, Reply, Request, Resource,
-    Source, Target,
+    Author, Draft, Failure, GitProvenance, Message, Operation, Presentation, Reply, Request,
+    Resource, Source, Target,
 };
 use rusqlite::Connection;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use tempfile::tempdir;
 
@@ -74,13 +75,16 @@ impl Authority for Owner {
             .descends
     }
 
-    fn presence(
+    fn recipient_presence<'r>(
         &self,
         guard: &Self::Guard<'_>,
         _: &Target,
-        who: &keepdeck_discussions_api::Author,
-    ) -> Option<keepdeck_discussions::Presence> {
-        guard.receiver.presence(who)
+        recipients: &'r [Author],
+    ) -> HashMap<&'r Author, Presence> {
+        recipients
+            .iter()
+            .filter_map(|who| guard.receiver.presence(who).map(|presence| (who, presence)))
+            .collect()
     }
 
     fn notify(

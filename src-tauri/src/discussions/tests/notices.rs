@@ -39,51 +39,76 @@ fn unexpected() -> Receiver {
 fn a_restarted_agent_collects_the_original_link_without_a_diff_and_only_a_receiving_ack_counts() {
     let dir = tempfile::tempdir().unwrap();
     let repo = working_repo(dir.path());
-    let host = Host::open(dir.path(), FIRST, Forget::default().gate());
+    let second = "33333333-3333-4333-8333-333333333333";
+    let host = Host::with_members(
+        dir.path(),
+        Forget::default().gate(),
+        "/repo",
+        &[(1, 7, FIRST), (2, 8, second)],
+    );
     let file = opened(&repo);
     let mut work = target();
     work.resource.source = file.source().clone();
     work.presentation = file.presentation();
     let original = file.capture(&work.presentation, Side::After, 0..1).unwrap();
-    let save = |req| {
-        let (ticket, _held) = host
-            .db
-            .user(host.page(), work.clone(), req, deadline())
-            .unwrap();
+    let save = |req| -> Result<Reply, Failure> {
+        let (ticket, _held) = host.db.user(host.page(), work.clone(), req, deadline())?;
         let (checkout, selection) = working(&repo);
         let mut reply = None;
         host.db
-            .execute_git(ticket, checkout, selection, None, |answer| reply = Some(answer))
-            .unwrap();
-        reply.unwrap().unwrap()
+            .execute_git(ticket, checkout, selection, None, |answer| {
+                reply = Some(answer)
+            })?;
+        reply.unwrap()
     };
     let Reply::Draft(saved) = save(Request::Create {
         review: None,
         anchor: Some(original.clone()),
         key: "draft".into(),
         body: "one".into(),
-    }) else {
+    })
+    .unwrap() else {
         panic!()
     };
-    host.sessions.send_modify(|rows| rows.value.rows.clear());
-    let Reply::Publication(batch) = save(Request::Publish {
-        review_uid: saved.message.review_uid,
+    let member = |uuid: &str| Author::Agent {
+        assignment_uuid: uuid.into(),
+    };
+    let publish = |recipients| Request::Publish {
+        review_uid: saved.message.review_uid.clone(),
         round: 1,
         key: "publish".into(),
         message: None,
         selected: vec![Selected {
-            message_id: saved.message.message_id,
+            message_id: saved.message.message_id.clone(),
             version: 1,
         }],
-        recipients: vec![
-            Author::Agent {
-                assignment_uuid: FIRST.into(),
-            },
-            Author::User,
-        ],
-    }) else {
+        recipients,
+    };
+    let replace_second = |uuid: &str| {
+        host.lifecycle.send_modify(|at| {
+            let facts = at.value.starts.facts.as_mut().unwrap();
+            facts.panes.get_mut(&PaneId(2)).unwrap().assignment_uuid = Some(uuid.into());
+        });
+    };
+    replace_second(FIRST);
+    assert_eq!(
+        save(publish(vec![Author::User, member(FIRST)])),
+        Err(Failure::Denied)
+    );
+    replace_second(second);
+    host.sessions.send_modify(|rows| {
+        rows.value.rows.remove(&7);
+    });
+    let request = publish(vec![
+        member(second),
+        Author::User,
+        member(FIRST),
+        member(second),
+    ]);
+    let Reply::Publication(batch) = save(request.clone()).unwrap() else {
         panic!()
     };
+    assert_eq!(save(request), Ok(Reply::Publication(batch.clone())));
     let report = Request::Deliveries {
         publication_id: batch.id.clone(),
     };
@@ -97,7 +122,16 @@ fn a_restarted_agent_collects_the_original_link_without_a_diff_and_only_a_receiv
     else {
         panic!()
     };
-    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        rows.iter()
+            .map(|row| (&row.recipient, &row.status))
+            .collect::<Vec<_>>(),
+        vec![
+            (&Author::User, &DeliveryStatus::Pending),
+            (&member(FIRST), &DeliveryStatus::Stopped),
+            (&member(second), &DeliveryStatus::Pending),
+        ]
+    );
     let deliver = Request::Deliver {
         publication_id: batch.id.clone(),
         notice_id: rows
@@ -108,9 +142,6 @@ fn a_restarted_agent_collects_the_original_link_without_a_diff_and_only_a_receiv
             .id
             .clone(),
     };
-    assert!(rows.iter().any(
-        |d| d.status == DeliveryStatus::Stopped && matches!(d.recipient, Author::Agent { .. })
-    ));
     assert!(host
         .db
         .agent(

@@ -395,7 +395,6 @@ fn notify_reopens_its_round_and_retries_only_the_addressed_failed_delivery() {
     let Reply::Notification { id } = user(&mut store, request.clone()).unwrap() else {
         panic!()
     };
-    let recorded = Reply::Notification { id: id.clone() };
     drop(store);
     let mut store = Store::open(&path, owner.clone()).unwrap();
     assert_eq!(
@@ -465,15 +464,22 @@ fn notify_reopens_its_round_and_retries_only_the_addressed_failed_delivery() {
         notification_id: id.clone(),
         recipient: member(recipient),
     };
-    assert_eq!(user(&mut store, retry(SECOND)), Ok(recorded));
+    let receipt = |recipient, status| Ok(Reply::NotificationDelivery {
+        id: id.clone(),
+        recipient: member(recipient),
+        status,
+    });
+    assert_eq!(
+        user(&mut store, retry(SECOND)),
+        receipt(SECOND, DeliveryStatus::Delivered)
+    );
     assert_eq!(
         user(&mut store, retry(FIRST)),
-        Ok(Reply::Notification { id: id.clone() })
+        receipt(FIRST, DeliveryStatus::Stopped)
     );
-    assert_eq!(
-        inbox(user(&mut store, report()))[1].status,
-        DeliveryStatus::Delivered
-    );
+    let rows = inbox(user(&mut store, report()));
+    assert_eq!(rows[0].status, DeliveryStatus::Stopped);
+    assert_eq!(rows[1].status, DeliveryStatus::Delivered);
     let delivered = deliver(&mut store, FIRST, &first_id).unwrap();
     assert_eq!(deliver(&mut store, FIRST, &first_id), Ok(delivered));
     {
