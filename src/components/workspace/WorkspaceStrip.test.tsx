@@ -143,7 +143,6 @@ describe("WorkspaceStrip", () => {
             <WorkspacesDialog
               workspaces={workspaces}
               activeId={project.id}
-              lockedRoots={[]}
               focus={modal.workspacesFocus}
               onFocus={modal.focusWorkspace}
               canClose={modal.canCloseDialog}
@@ -159,7 +158,9 @@ describe("WorkspaceStrip", () => {
               onArchive={unused}
               onRestore={unused}
               onUpdate={unused}
+              onAddFolder={unused}
               pickFolder={unused}
+              inspectRepo={async () => ({ isRepo: true, branch: "main", head: null })}
               onCloseWorkspace={unused}
               onRemoveWorktree={unused}
               onNewTeam={unused}
@@ -173,7 +174,7 @@ describe("WorkspaceStrip", () => {
     const open = async () => act(async () => settings().click());
     await open();
     expect(document.querySelector(".workspaces__title h3")?.textContent).toBe("Beta");
-    const go = present([...document.querySelectorAll("button")].find((b) => b.textContent === "Open team"), "open team");
+    const go = present(document.querySelector<HTMLButtonElement>('[aria-label="Open team API"]'), "team in its folder group");
     act(() => go.click());
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(document.activeElement).not.toBe(settings());
@@ -183,6 +184,20 @@ describe("WorkspaceStrip", () => {
     expect(document.querySelector(".workspaces__title h3")?.textContent).toBe("Alpha");
     act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })));
     expect(document.activeElement).toBe(settings());
+
+    const alpha = present(host.querySelector<HTMLButtonElement>('[data-ws-id="Alpha"] .strip__mark'), "Alpha mark");
+    act(() => void alpha.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+    const settingsItem = present(
+      [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((item) => item.textContent === "Workspace settings"),
+      "Workspace settings menu item",
+    );
+    await act(async () => settingsItem.click());
+    expect(document.querySelector(".workspaces__title h3")?.textContent).toBe("Alpha");
+    expect(host.querySelector(".strip__mark[aria-current='true']")?.closest("[data-ws-id]")?.getAttribute("data-ws-id")).toBe("Beta");
+    act(() => present(
+      [...document.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent === "Done"), "Done",
+    ).click());
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
   it("opens a mark's menu on right-click — the crumb's acts, for THAT workspace, archive first", () => {

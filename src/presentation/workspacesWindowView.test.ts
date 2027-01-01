@@ -23,12 +23,14 @@ const DECK = [
       { id: "p2", agentType: "claude", team: { roleId: null, teamId: "t1", role: "impl-1" } },
     ],
   }),
-  ws("ws-2", "Site", "/Users/me/site"),
+  ws("ws-2", "Site", "/Users/me/site", undefined, {
+    folders: [{ id: "site", path: "/Users/me/site" }, { id: "notes", path: "/Users/me/research-notes" }],
+  }),
   ws("ws-3", "Old blog", "/Users/me/blog", { at: HOURS(50), phase: "archived" }),
   ws("ws-4", "Spike", "/tmp/spike", { at: HOURS(2), phase: "archived" }),
 ];
 const view = (over: Partial<WorkspacesWindowInput> = {}) =>
-  workspacesWindowView({ lockedRoots: ["ws-1"], workspaces: DECK, activeId: "ws-1", query: "", focus: null, now: NOW, ...over });
+  workspacesWindowView({ workspaces: DECK, activeId: "ws-1", query: "", focus: null, now: NOW, ...over });
 const ids = (rows: readonly { id: string }[]) => rows.map((row) => row.id);
 
 describe("workspacesWindowView — the list", () => {
@@ -40,9 +42,9 @@ describe("workspacesWindowView — the list", () => {
     expect(ids(v.archived.rows)).toEqual(["ws-4", "ws-3"]);
   });
 
-  it("says nothing beside a workspace in use, and when each archive was put away", () => {
+  it("counts teams beside a project in use, and says when each archive was put away", () => {
     const v = view();
-    expect(v.inStrip.rows.map((row) => row.meta)).toEqual([null, null]);
+    expect(v.inStrip.rows.map((row) => row.meta)).toEqual(["1 team", "0 teams"]);
     expect(v.archived.rows.map((row) => row.meta)).toEqual(["2h ago", "2d ago"]);
   });
 
@@ -50,6 +52,7 @@ describe("workspacesWindowView — the list", () => {
     expect(ids(view({ query: "BLOG" }).archived.rows)).toEqual(["ws-3"]);
     expect(ids(view({ query: "/tmp" }).archived.rows)).toEqual(["ws-4"]);
     expect(ids(view({ query: "  site " }).inStrip.rows)).toEqual(["ws-2"]);
+    expect(ids(view({ query: "research-notes" }).inStrip.rows)).toEqual(["ws-2"]);
     const none = view({ query: "nothing like it" });
     expect(none.noMatch).toBe(true);
     expect(none.inStrip.count).toBe(0);
@@ -61,7 +64,7 @@ describe("workspacesWindowView — the list", () => {
     expect(view({ focus: "ws-3" }).archived.rows.find((row) => row.id === "ws-3")?.selected).toBe(true);
     // Every workspace archived: nobody on screen, the first one opens.
     expect(view({ activeId: "" }).page?.id).toBe("ws-1");
-    expect(workspacesWindowView({ lockedRoots: ["ws-1"], workspaces: [], activeId: "", query: "", focus: null, now: NOW }).page).toBeNull();
+    expect(workspacesWindowView({ workspaces: [], activeId: "", query: "", focus: null, now: NOW }).page).toBeNull();
   });
 });
 
@@ -71,8 +74,7 @@ describe("workspacesWindowView — the page", () => {
     expect(page).toMatchObject({
       name: "KeepDeck",
       initials: "KD",
-      cwd: "/Users/me/keepdeck",
-      facts: "1 team · 2 agents",
+      facts: "1 folder · 1 team",
       state: { kind: "in-use" },
       acts: { restore: false, archive: true, close: { disabled: false } },
     });
@@ -90,7 +92,7 @@ describe("workspacesWindowView — the page", () => {
 
   it("says what an archive still owes", () => {
     const owing = ws("ws-5", "Owing", "/o", { at: HOURS(1), phase: "archived", warnings: { reaps: ["p1"], disarm: true } });
-    const page = workspacesWindowView({ lockedRoots: ["ws-1"], workspaces: [owing], activeId: "", query: "", focus: "ws-5", now: NOW }).page;
+    const page = workspacesWindowView({ workspaces: [owing], activeId: "", query: "", focus: "ws-5", now: NOW }).page;
     expect(page?.state).toMatchObject({
       owed: "1 agent did not stop cleanly; KeepDeck's files could not be taken out of its folders — tried again on the next launch.",
     });
@@ -101,16 +103,14 @@ describe("workspacesWindowView — the page", () => {
       editable: true,
       name: "KeepDeck",
       mark: "",
-      cwd: { path: "/Users/me/keepdeck", locked: true },
       worktreeBaseDir: null,
     });
-    expect(view({ focus: "ws-2" }).page?.fields.cwd.locked).toBe(false);
     expect(view({ focus: "ws-3" }).page?.fields.editable).toBe(false);
   });
 
   it("will not close one still being archived, and says why", () => {
     const busy = ws("ws-6", "Busy", "/b", { at: HOURS(0), phase: "archiving" });
-    const page = workspacesWindowView({ lockedRoots: ["ws-1"], workspaces: [busy], activeId: "", query: "", focus: null, now: NOW }).page;
+    const page = workspacesWindowView({ workspaces: [busy], activeId: "", query: "", focus: null, now: NOW }).page;
     expect(page?.state.kind).toBe("archiving");
     expect(page?.acts.close).toEqual({ disabled: true, refusal: "It can be closed once the archive has stopped its agents." });
     expect(page?.acts.restore).toBe(true);

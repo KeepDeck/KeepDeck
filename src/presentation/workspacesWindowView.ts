@@ -1,5 +1,5 @@
 /**
- * What the Workspaces window shows — every workspace in one place, decided
+ * What Projects shows — every workspace in one place, decided
  * apart from the markup: the list (the ones in the strip, then the archived
  * ones, newest first, narrowed by a search over name and folder) and the
  * page of the one picked.
@@ -9,21 +9,29 @@
  * strip with every agent as it is — nobody is woken.
  */
 import {
+  baseName,
+  membersOf,
+  sameDirectory,
+  teamHeldPath,
   teamsOf,
   type Workspace,
   type WorkspaceArchived,
 } from "../domain/deck";
+import type { IntentOutcome } from "../domain/lifecycle";
 import { formatAge } from "./format";
 import { counted } from "./countWords";
+import { intentOutcomeText } from "./lifecycleWords";
+import { teamBranchOf } from "./teamCardView";
 import { workspaceMarks } from "./workspaceMark";
+import { worktreeSources, type ListedWorktree } from "./worktreeTableView";
 
 export const WORKSPACES_WORDS = {
-  title: "Workspaces",
-  close: "Close workspaces",
-  search: "Find a workspace",
+  title: "Projects",
+  close: "Close Projects",
+  search: "Search projects",
   inStrip: "Active",
   archived: "Archived",
-  noMatch: "No workspace matches.",
+  noMatch: "No project matches.",
   restore: "Restore",
   archive: "Archive",
   closeWorkspace: "Close workspace",
@@ -37,24 +45,109 @@ export const WORKSPACES_WORDS = {
   mark: "Mark letters",
   markHint: "One or two characters for its mark in the strip. Leave it blank for letters from the name.",
   folders: "Folders",
-  workingDirectory: "Working directory",
-  worktreeFolder: "Worktree folder",
+  addFolder: "Add folder…",
+  chooseFolder: "Choose a project folder",
+  noTeams: "No teams assigned",
+  otherTeams: "Other team directories",
+  openTeam: (name: string) => `Open team ${name}`,
+  worktreeFolder: "Worktree directory",
   choose: "Choose…",
   clear: "Clear",
-  chooseWorkingDirectory: "Choose the workspace's working directory",
   chooseWorktreeFolder: "Choose where new teams' worktrees go",
-  cwdLocked: "The first project folder sets this directory.",
   noWorktreeFolder: "Next to the repo (suggested per team)",
   worktreeFolderHint: "Where new teams' worktrees go. Existing worktrees stay where they are.",
   readOnly: "An archived workspace is kept as it was — restore it to change it.",
+  done: "Done",
 } as const;
+
+export type FolderAddState =
+  | { kind: "idle" | "picking" | "adding" | "pickerFailed" | "addFailed" }
+  | { kind: "answered"; outcome: IntentOutcome };
+
+export function folderAddView(state: FolderAddState) {
+  return {
+    pending: state.kind === "picking" || state.kind === "adding",
+    status: state.kind === "adding" ? "Adding folder…" : null,
+    refusal: state.kind === "pickerFailed"
+      ? "Could not open the folder picker. Try again."
+      : state.kind === "addFailed"
+        ? "Could not confirm the folder was added. Check the list and try again."
+        : state.kind === "answered" ? intentOutcomeText(state.outcome) : null,
+  };
+}
+
+export interface FolderTeamView {
+  id: string;
+  name: string;
+  path: string;
+  branch: string | null;
+  agents: string;
+}
+
+function gitLocation(branch: string | null, head: string | null): string | null {
+  return branch ?? head?.slice(0, 7) ?? null;
+}
+
+export interface FolderGitInfo {
+  isRepo: boolean;
+  branch: string | null;
+  head: string | null;
+}
+
+export function folderGitLocation(repo: FolderGitInfo | null): string | null {
+  return repo?.isRepo ? gitLocation(repo.branch, repo.head) : null;
+}
+
+/** Group by the recorded main target, the explicit source of a pending
+ * worktree, or the attached path and its listed Git registration. */
+export function projectFolderGroups(ws: Workspace, linked: readonly ListedWorktree[]) {
+  const folders = worktreeSources(ws).map(({ id, path }) => ({
+    id,
+    path,
+    name: baseName(path) || path,
+    teams: [] as FolderTeamView[],
+  }));
+  const other: FolderTeamView[] = [];
+
+  for (const team of teamsOf(ws)) {
+    const path = teamHeldPath(team);
+    const checkouts = team.location.kind === "attached"
+      ? linked.filter((row) => sameDirectory(row.checkout.path, path))
+      : [];
+    const checkout = checkouts[0]?.checkout;
+    const sourceIds = new Set(checkouts.map(({ source }) => source.id));
+    const folder = folders.find((candidate) => {
+      if (team.target?.kind === "main") return candidate.id === team.target.folderId;
+      const source = team.location.kind === "provisioning" ? team.location.intent.repo : path;
+      return sameDirectory(candidate.path, source);
+    }) ?? (team.target?.kind !== "main" && sourceIds.size === 1
+      ? folders.find((candidate) => sourceIds.has(candidate.id))
+      : undefined);
+    const row = {
+      id: team.id,
+      name: team.name,
+      path,
+      branch: checkout ? gitLocation(checkout.branch, checkout.head) : teamBranchOf(team),
+      agents: counted(membersOf(ws, team.id).length, "agent"),
+    };
+    (folder?.teams ?? other).push(row);
+  }
+
+  return {
+    folders: folders.map((folder) => ({
+      ...folder,
+      count: folder.teams.length ? counted(folder.teams.length, "team") : WORKSPACES_WORDS.noTeams,
+    })),
+    other,
+  };
+}
 
 export interface WorkspaceListRow {
   id: string;
   name: string;
   initials: string;
-  /** When it was archived — nothing for a workspace in use. */
-  meta: string | null;
+  /** Team count while in use, or when it was archived. */
+  meta: string;
   selected: boolean;
 }
 
@@ -70,8 +163,8 @@ export interface WorkspacePageView {
   id: string;
   name: string;
   initials: string;
-  cwd: string;
-  /** "2 teams · 5 agents". */
+  folderCount: number;
+  /** "2 folders · 5 teams". */
   facts: string;
   /** In use, still being archived, or archived — with what it still owes. */
   state:
@@ -90,7 +183,6 @@ export interface WorkspacePageView {
     name: string;
     /** The person's own letters, or "" — then `initials` are the name's. */
     mark: string;
-    cwd: { path: string; locked: boolean };
     worktreeBaseDir: string | null;
   };
 }
@@ -104,7 +196,6 @@ export interface WorkspacesWindowView {
 }
 
 export interface WorkspacesWindowInput {
-  lockedRoots: readonly string[];
   workspaces: readonly Workspace[];
   activeId: string;
   /** What the search field holds. */
@@ -118,7 +209,8 @@ export interface WorkspacesWindowInput {
  * case aside — what a person calls a workspace, and where it is. */
 function matches(ws: Workspace, query: string): boolean {
   const q = query.trim().toLowerCase();
-  return q === "" || ws.name.toLowerCase().includes(q) || ws.cwd.toLowerCase().includes(q);
+  return q === "" || ws.name.toLowerCase().includes(q) ||
+    worktreeSources(ws).some((folder) => folder.path.toLowerCase().includes(q));
 }
 
 /** When it was put away, as a number to sort and age by. */
@@ -137,9 +229,10 @@ function owedLine(marker: WorkspaceArchived): string | null {
   return `${parts.join("; ")} — tried again on the next launch.`;
 }
 
-function pageOf(ws: Workspace, initials: string, now: number, locked: boolean): WorkspacePageView {
+function pageOf(ws: Workspace, initials: string, now: number): WorkspacePageView {
   const marker = ws.archived;
   const teams = teamsOf(ws).length;
+  const folderCount = worktreeSources(ws).length;
   const state: WorkspacePageView["state"] = !marker
     ? { kind: "in-use" }
     : marker.phase === "archiving"
@@ -154,14 +247,13 @@ function pageOf(ws: Workspace, initials: string, now: number, locked: boolean): 
     id: ws.id,
     name: ws.name,
     initials,
-    cwd: ws.cwd,
-    facts: `${counted(teams, "team")} · ${counted(ws.panes.length, "agent")}`,
+    folderCount,
+    facts: `${counted(folderCount, "folder")} · ${counted(teams, "team")}`,
     state,
     fields: {
       editable: marker === undefined,
       name: ws.name,
       mark: ws.mark ?? "",
-      cwd: { path: ws.cwd, locked },
       worktreeBaseDir: ws.worktreeBaseDir,
     },
     acts: {
@@ -185,7 +277,7 @@ export function workspacesWindowView(input: WorkspacesWindowInput): WorkspacesWi
   // The letters the strip shows — one pass, so the window cannot disagree.
   const letters = workspaceMarks(workspaces);
   const initialsOf = (ws: Workspace) => letters.get(ws.id) ?? "?";
-  const row = (ws: Workspace, meta: string | null): WorkspaceListRow => ({
+  const row = (ws: Workspace, meta: string): WorkspaceListRow => ({
     id: ws.id,
     name: ws.name,
     initials: initialsOf(ws),
@@ -201,7 +293,7 @@ export function workspacesWindowView(input: WorkspacesWindowInput): WorkspacesWi
     inStrip: {
       label: WORKSPACES_WORDS.inStrip,
       count: inStrip.length,
-      rows: inStrip.map((ws) => row(ws, null)),
+      rows: inStrip.map((ws) => row(ws, counted(teamsOf(ws).length, "team"))),
     },
     archived: {
       label: WORKSPACES_WORDS.archived,
@@ -211,6 +303,6 @@ export function workspacesWindowView(input: WorkspacesWindowInput): WorkspacesWi
       ),
     },
     noMatch: found.length === 0 && workspaces.length > 0,
-    page: picked ? pageOf(picked, initialsOf(picked), now, input.lockedRoots.includes(picked.id)) : null,
+    page: picked ? pageOf(picked, initialsOf(picked), now) : null,
   };
 }

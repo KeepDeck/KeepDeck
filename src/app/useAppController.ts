@@ -573,7 +573,6 @@ export function useAppController(runtime: AppRuntime) {
         modal.closeWorkspaces();
         runtime.application.activateTeam(wsId, teamId);
       },
-      lockedRoots: runView.lockedRoots,
       onUpdate: orchestrator.updateWorkspace,
     },
     deck,

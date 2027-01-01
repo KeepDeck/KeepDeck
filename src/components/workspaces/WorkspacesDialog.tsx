@@ -10,7 +10,9 @@ import type { Claim, IntentOutcome } from "../../domain/lifecycle";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import {
   WORKSPACES_WORDS,
+  projectFolderGroups,
   workspacesWindowView,
+  type FolderGitInfo,
   type WorkspaceListGroup,
   type WorkspacePageView,
 } from "../../presentation/workspacesWindowView";
@@ -18,11 +20,11 @@ import { Button } from "../../ui/Button";
 import { CloseButton } from "../../ui/CloseButton";
 import { ModalOverlay } from "../../ui/ModalOverlay";
 import { useEscape } from "../../ui/useEscape";
+import { ProjectFolderAdd, ProjectFolderGroups } from "./ProjectFolders";
 import { WorktreesSection } from "./WorktreesSection";
 
 export interface WorkspacesDialogProps {
   workspaces: Workspace[];
-  lockedRoots: readonly string[];
   activeId: string;
   /** The workspace whose page is open, when one was picked or named. */
   focus: string | null;
@@ -32,7 +34,9 @@ export interface WorkspacesDialogProps {
   onCloseWorkspace(wsId: string): void;
   /** Edit the page's workspace; the domain's answer comes back. */
   onUpdate(workspace: Workspace, patch: WorkspacePatch): Promise<IntentOutcome>;
+  onAddFolder(workspace: WorkspaceRef, path: string): Promise<IntentOutcome>;
   pickFolder(title: string): Promise<string | null>;
+  inspectRepo(path: string): Promise<FolderGitInfo>;
   listWorktrees(repo: string): Promise<RepoCheckout[]>;
   /** What the lifecycle says holds a folder. */
   claimsOn(path: string): Promise<Claim[]>;
@@ -47,14 +51,13 @@ export interface WorkspacesDialogProps {
 }
 
 /**
- * The Workspaces window: every workspace — the ones in the strip and the
+ * Projects: every workspace — the ones in the strip and the
  * archived ones — on the left, the picked one's page on the right. Draws
  * what `workspacesWindowView` decides; the search is the only state it
  * keeps, and every act goes back to the flow that owns it.
  */
 export function WorkspacesDialog({
   workspaces,
-  lockedRoots,
   activeId,
   focus,
   onFocus,
@@ -62,7 +65,9 @@ export function WorkspacesDialog({
   onArchive,
   onCloseWorkspace,
   onUpdate,
+  onAddFolder,
   pickFolder,
+  inspectRepo,
   listWorktrees,
   claimsOn,
   onRemoveWorktree,
@@ -76,7 +81,7 @@ export function WorkspacesDialog({
   // the question, not the window.
   const surface = useRef<HTMLDivElement>(null);
   useEscape(onClose, canClose, surface);
-  const view = workspacesWindowView({ workspaces, lockedRoots, activeId, query, focus, now: Date.now() });
+  const view = workspacesWindowView({ workspaces, activeId, query, focus, now: Date.now() });
   const page = view.page;
   return (
     <ModalOverlay>
@@ -117,16 +122,35 @@ export function WorkspacesDialog({
                 onCloseWorkspace={onCloseWorkspace}
                 onUpdate={onUpdate}
                 pickFolder={pickFolder}
+                onClose={onClose}
               >
-                <WorktreesSection
-                  workspace={page.workspace}
-                  workspaces={workspaces}
-                  listWorktrees={listWorktrees}
-                  claimsOn={claimsOn}
-                  onRemove={(request) => onRemoveWorktree(page.workspace, request)}
-                  onNewTeam={page.workspace.archived ? null : () => onNewTeam(page.id)}
-                  onOpenTeam={onOpenTeam}
-                />
+                <div className="workspaces__directories">
+                  <div className="workspaces__folder-toolbar workspaces__sec">
+                    <h4>
+                      {WORKSPACES_WORDS.folders}
+                      <span className="workspaces__count">{page.folderCount}</span>
+                    </h4>
+                    {page.fields.editable && (
+                      <ProjectFolderAdd workspace={page.workspace} pickFolder={pickFolder} onAddFolder={onAddFolder} />
+                    )}
+                  </div>
+                  <WorktreesSection
+                    workspace={page.workspace}
+                    workspaces={workspaces}
+                    listWorktrees={listWorktrees}
+                    claimsOn={claimsOn}
+                    onRemove={(request) => onRemoveWorktree(page.workspace, request)}
+                    onNewTeam={page.workspace.archived ? null : () => onNewTeam(page.id)}
+                    onOpenTeam={onOpenTeam}
+                    renderFolders={(linked) => (
+                      <ProjectFolderGroups
+                        groups={projectFolderGroups(page.workspace, linked)}
+                        inspectRepo={inspectRepo}
+                        onOpenTeam={page.fields.editable ? (teamId) => onOpenTeam(page.id, teamId) : null}
+                      />
+                    )}
+                  />
+                </div>
               </Page>
             )}
           </section>
@@ -157,7 +181,7 @@ function ListGroup({ group, onPick }: { group: WorkspaceListGroup; onPick(wsId: 
             {row.initials}
           </span>
           <span className="workspaces__row-name">{row.name}</span>
-          {row.meta !== null && <span className="workspaces__row-meta">{row.meta}</span>}
+          <span className="workspaces__row-meta">{row.meta}</span>
         </button>
       ))}
     </>
@@ -171,6 +195,7 @@ function Page({
   onCloseWorkspace,
   onUpdate,
   pickFolder,
+  onClose,
   children,
 }: {
   children?: ReactNode;
@@ -180,17 +205,13 @@ function Page({
   onCloseWorkspace(wsId: string): void;
   onUpdate(workspace: Workspace, patch: WorkspacePatch): Promise<IntentOutcome>;
   pickFolder(title: string): Promise<string | null>;
+  onClose(): void;
 }) {
   const { state, acts, fields } = page;
   /** What the last edit was refused for, until the next one. */
   const [refusal, setRefusal] = useState<string | null>(null);
   const update = (patch: WorkspacePatch) => {
     void onUpdate(page.workspace, patch).then((outcome) => setRefusal(intentOutcomeText(outcome)));
-  };
-  const choose = (title: string, apply: (path: string) => WorkspacePatch) => {
-    void pickFolder(title).then((path) => {
-      if (path !== null) update(apply(path));
-    });
   };
   return (
     <>
@@ -202,11 +223,8 @@ function Page({
           </span>
           <div className="workspaces__title">
             <h3>{page.name}</h3>
-            <span className="workspaces__path" title={page.cwd}>
-              {page.cwd}
-            </span>
+            <span className="workspaces__facts">{page.facts}</span>
           </div>
-          <span className="workspaces__facts">{page.facts}</span>
         </header>
         {state.kind !== "in-use" && (
           <div className="workspaces__banner" role="status">
@@ -216,6 +234,7 @@ function Page({
             </span>
           </div>
         )}
+        {children}
         <section className="workspaces__sec">
           <h4>{WORKSPACES_WORDS.identity}</h4>
           <label className="workspaces__field">
@@ -262,28 +281,8 @@ function Page({
           </label>
         </section>
         <section className="workspaces__sec">
-          <h4>{WORKSPACES_WORDS.folders}</h4>
+          <h4>{WORKSPACES_WORDS.worktreeFolder}</h4>
           <div className="workspaces__field">
-            <span className="form__label">{WORKSPACES_WORDS.workingDirectory}</span>
-            <div className="form__dir">
-              <span className="form__dir-path" title={fields.cwd.path}>
-                <span>{fields.cwd.path}</span>
-              </span>
-              {fields.editable && !fields.cwd.locked && (
-                <button
-                  type="button"
-                  className="form__dir-btn"
-                  aria-label={WORKSPACES_WORDS.chooseWorkingDirectory}
-                  onClick={() => choose(WORKSPACES_WORDS.chooseWorkingDirectory, (cwd) => ({ cwd }))}
-                >
-                  {WORKSPACES_WORDS.choose}
-                </button>
-              )}
-            </div>
-            {fields.editable && fields.cwd.locked && <span className="settings__hint">{WORKSPACES_WORDS.cwdLocked}</span>}
-          </div>
-          <div className="workspaces__field">
-            <span className="form__label">{WORKSPACES_WORDS.worktreeFolder}</span>
             <div className="form__dir">
               <span className={`form__dir-path${fields.worktreeBaseDir ? "" : " form__dir-path--empty"}`}>
                 <span>{fields.worktreeBaseDir ?? WORKSPACES_WORDS.noWorktreeFolder}</span>
@@ -294,9 +293,9 @@ function Page({
                     type="button"
                     className="form__dir-btn"
                     aria-label={WORKSPACES_WORDS.chooseWorktreeFolder}
-                    onClick={() =>
-                      choose(WORKSPACES_WORDS.chooseWorktreeFolder, (worktreeBaseDir) => ({ worktreeBaseDir }))
-                    }
+                    onClick={() => void pickFolder(WORKSPACES_WORDS.chooseWorktreeFolder).then((worktreeBaseDir) => {
+                      if (worktreeBaseDir !== null) update({ worktreeBaseDir });
+                    })}
                   >
                     {WORKSPACES_WORDS.choose}
                   </button>
@@ -317,7 +316,6 @@ function Page({
             </span>
           )}
         </section>
-        {children}
       </div>
       <footer className="workspaces__foot">
         {/* Why Close is refused, read before the buttons it is about. */}
@@ -343,6 +341,7 @@ function Page({
         >
           {WORKSPACES_WORDS.closeWorkspace}
         </button>
+        <Button onClick={onClose}>{WORKSPACES_WORDS.done}</Button>
       </footer>
     </>
   );

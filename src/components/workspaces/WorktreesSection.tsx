@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { ProjectFolder, RepoCheckout, UnheldRemovalRequest, Workspace } from "../../domain/deck";
 import type { Claim, IntentOutcome } from "../../domain/lifecycle";
 import {
@@ -28,6 +28,8 @@ export interface WorktreesSectionProps {
   onNewTeam: (() => void) | null;
   /** Open the team a checkout belongs to. */
   onOpenTeam(wsId: string, teamId: string): void;
+  /** Folder groups use the same sourced checkout listing as the table. */
+  renderFolders?(linked: readonly ListedWorktree[]): ReactNode;
 }
 
 export function WorktreesSection(props: WorktreesSectionProps) {
@@ -50,6 +52,7 @@ function WorktreesForSources({
   onRemove,
   onNewTeam,
   onOpenTeam,
+  renderFolders,
 }: WorktreesSectionProps & { sources: readonly ProjectFolder[] }) {
   const [folders] = useState(sources);
   const [listings, setListings] = useState<ReadonlyMap<string, SourceListing>>(() => new Map());
@@ -80,9 +83,10 @@ function WorktreesForSources({
   }, [listWorktrees, claimsOn, folders, reads]);
 
   const ready = folders.map((source) => listings.get(source.id)).filter((listing) => Array.isArray(listing));
-  const table = worktreeTableView(ready.flat(), workspace, workspaces);
+  const linked = ready.flat();
+  const table = worktreeTableView(linked, workspace, workspaces);
 
-  return (
+  const section = (
     <section className="workspaces__sec">
       <h4>
         {WORKTREE_WORDS.title}
@@ -177,4 +181,5 @@ function WorktreesForSources({
       )}
     </section>
   );
+  return <>{renderFolders?.(linked)}{section}</>;
 }

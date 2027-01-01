@@ -1,0 +1,194 @@
+import { useEffect, useRef, useState } from "react";
+import { GitBranchIcon, PlusIcon } from "@keepdeck/ui-kit/icons";
+import type { IntentOutcome } from "../../domain/lifecycle";
+import type { WorkspaceRef } from "../../domain/workspaceInstance";
+import {
+  WORKSPACES_WORDS,
+  folderAddView,
+  folderGitLocation,
+  type FolderAddState,
+  type FolderGitInfo,
+  type FolderTeamView,
+  type projectFolderGroups,
+} from "../../presentation/workspacesWindowView";
+import { Button } from "../../ui/Button";
+import { isBehindModalLayer } from "../../ui/inertBackground";
+
+type Groups = ReturnType<typeof projectFolderGroups>;
+type InspectRepo = (path: string) => Promise<FolderGitInfo>;
+
+export function ProjectFolderAdd({
+  workspace,
+  pickFolder,
+  onAddFolder,
+}: {
+  workspace: WorkspaceRef;
+  pickFolder(title: string): Promise<string | null>;
+  onAddFolder(workspace: WorkspaceRef, path: string): Promise<IntentOutcome>;
+}) {
+  const [state, setState] = useState<FolderAddState>({ kind: "idle" });
+  const addButton = useRef<HTMLButtonElement>(null);
+  const busy = useRef(false);
+  const view = folderAddView(state);
+
+  async function add() {
+    const opener = addButton.current;
+    if (!opener || busy.current) return;
+    const target = { id: workspace.id, instance: workspace.instance };
+    busy.current = true;
+    setState({ kind: "picking" });
+    let submitted = false;
+    try {
+      const path = await pickFolder(WORKSPACES_WORDS.chooseFolder);
+      // Leaving this project unmounts the control, even on a trip back to it.
+      if (addButton.current !== opener) return;
+      if (path === null) {
+        setState({ kind: "idle" });
+        return;
+      }
+
+      submitted = true;
+      setState({ kind: "adding" });
+      const outcome = await onAddFolder(target, path);
+      if (addButton.current === opener) setState({ kind: "answered", outcome });
+    } catch {
+      if (addButton.current === opener) setState({ kind: submitted ? "addFailed" : "pickerFailed" });
+    } finally {
+      busy.current = false;
+      if (addButton.current === opener && document.activeElement === document.body && !isBehindModalLayer(opener)) {
+        opener.focus({ preventScroll: true });
+      }
+    }
+  }
+
+  return (
+    <>
+      <button
+        ref={addButton}
+        type="button"
+        className="workspaces__sec-act workspaces__folder-add kd-btn kd-btn--sm kd-btn--primary"
+        aria-disabled={view.pending}
+        onClick={() => void add()}
+      >
+        <PlusIcon />
+        {WORKSPACES_WORDS.addFolder}
+      </button>
+      {view.status && <span className="settings__hint workspaces__folder-feedback" role="status">{view.status}</span>}
+      {view.refusal && (
+        <span className="settings__hint settings__hint--warn workspaces__folder-feedback" role="alert">
+          {view.refusal}
+        </span>
+      )}
+    </>
+  );
+}
+
+export function ProjectFolderGroups({
+  groups,
+  inspectRepo,
+  onOpenTeam,
+}: {
+  groups: Groups;
+  inspectRepo: InspectRepo;
+  onOpenTeam: ((teamId: string) => void) | null;
+}) {
+  return (
+    <div className="workspaces__folder-groups">
+      {groups.folders.map((folder) => (
+        <FolderGroup
+          key={JSON.stringify([folder.id, folder.path])}
+          folder={folder}
+          inspectRepo={inspectRepo}
+          onOpenTeam={onOpenTeam}
+        />
+      ))}
+      {groups.other.length > 0 && (
+        <details className="workspaces__folder-group" open>
+          <summary className="workspaces__folder-summary">{WORKSPACES_WORDS.otherTeams}</summary>
+          <FolderTeams teams={groups.other} onOpenTeam={onOpenTeam} />
+        </details>
+      )}
+    </div>
+  );
+}
+
+function FolderGroup({
+  folder,
+  inspectRepo,
+  onOpenTeam,
+}: {
+  folder: Groups["folders"][number];
+  inspectRepo: InspectRepo;
+  onOpenTeam: ((teamId: string) => void) | null;
+}) {
+  const [repo, setRepo] = useState<FolderGitInfo | null>(null);
+  useEffect(() => {
+    let current = true;
+    void inspectRepo(folder.path).then(
+      (info) => { if (current) setRepo(info); },
+      () => { if (current) setRepo(null); },
+    );
+    return () => { current = false; };
+  }, [folder.path, inspectRepo]);
+  const branch = folderGitLocation(repo);
+  const heading = (
+    <span className="workspaces__folder-info">
+      <span className="workspaces__folder-name">
+        <strong>{folder.name}</strong>
+        {branch && <Branch name={branch} />}
+        <span className="workspaces__count">{folder.count}</span>
+      </span>
+      <span className="workspaces__path" title={folder.path}>{folder.path}</span>
+    </span>
+  );
+  return folder.teams.length ? (
+    <details className="workspaces__folder-group" open>
+      <summary className="workspaces__folder-summary">{heading}</summary>
+      <FolderTeams teams={folder.teams} onOpenTeam={onOpenTeam} />
+    </details>
+  ) : (
+    <div className="workspaces__folder-group">
+      <div className="workspaces__folder-summary workspaces__folder-summary--empty">{heading}</div>
+    </div>
+  );
+}
+
+function FolderTeams({ teams, onOpenTeam }: {
+  teams: readonly FolderTeamView[];
+  onOpenTeam: ((teamId: string) => void) | null;
+}) {
+  return (
+    <ul className="workspaces__folder-teams">
+      {teams.map((team) => (
+        <li key={team.id} className="workspaces__folder-team">
+          <span className="workspaces__folder-info">
+            <span className="workspaces__folder-name">
+              {onOpenTeam ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  label={WORKSPACES_WORDS.openTeam(team.name)}
+                  onClick={() => onOpenTeam(team.id)}
+                >
+                  {team.name}
+                </Button>
+              ) : <strong>{team.name}</strong>}
+              {team.branch && <Branch name={team.branch} />}
+            </span>
+            <span className="workspaces__path" title={team.path}>{team.path}</span>
+          </span>
+          <span className="workspaces__count">{team.agents}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Branch({ name }: { name: string }) {
+  return (
+    <span className="worktrees__branch" title={name}>
+      <GitBranchIcon />
+      <span className="worktrees__branch-name">{name}</span>
+    </span>
+  );
+}
