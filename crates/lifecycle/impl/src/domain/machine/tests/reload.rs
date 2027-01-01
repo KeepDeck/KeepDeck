@@ -274,6 +274,7 @@ use super::migration::{AmbiguousSession, BindingFacts, MissingBinding, PaneStart
 fn legacy_boot(sim: &mut Sim, revision: u64, incomplete: bool, base: &str) -> AskId {
     let mut deck = start_deck();
     deck.workspaces[0].teams.push(TeamFacts {
+        common: None,
         id: team("n"), at: TeamAtFacts::Provisioning {
             repo: Some(Dir::new("/repo")), path: Dir::new("/wt/new"),
             branch: Some("new".into()), base: Some(base.into()),
@@ -377,7 +378,7 @@ fn incomplete_history_keeps_other_projects_open_without_replaying_removals_or_st
     assert_eq!(start::decide(&sim.state, PaneId(1)).cause, start::Cause::Placement);
     sim.intent(edit_request(&sim, elsewhere(), model::WorkspacePatch { name: Some("New".into()), ..Default::default() }));
     assert_eq!(sim.pending_matching(is_workspace_edit).len(), 1);
-    assert!(queries::suggest(&sim.state, &ws(), 1).is_none());
+    assert!(queries::suggest(&sim.state, &ws(), None, 1).is_none());
     assert!(!queries::claims(&sim.state, &Dir::new("/other")).is_empty());
     let removal = sim.intent(Intent::RemoveUnheld { folder_id: None, selection: Some("selected".into()), workspace: elsewhere(), path: Dir::new("/other"), tag: None, discard: true });
     assert_eq!(sim.refusal(removal), Some(Refusal::LocationHeld));
@@ -767,6 +768,7 @@ fn relinking_an_additional_folder_withdraws_only_its_main_teams_until_saved() {
     let mut facts = root_facts();
     for (id, folder_id) in [(team("main"), Some(from.id.clone())), (team("legacy"), None)] {
         deck.workspaces[1].teams.push(TeamFacts {
+            common: None,
             id: id.clone(), at: TeamAtFacts::Attached { cwd: from.path.clone(), branch: None },
         });
         facts.workspaces.get_mut(&elsewhere()).unwrap().teams.insert(id, start::StartDirectory {

@@ -131,7 +131,7 @@ mod tests {
                 archived: false,
                 archiving: false,
                 repo: None,
-                teams: vec![TeamFacts { id: TeamId("team-r".into()), at: TeamAtFacts::Attached { cwd: Dir::new("/repo"), branch: None } }],
+                teams: vec![TeamFacts { common: None, id: TeamId("team-r".into()), at: TeamAtFacts::Attached { cwd: Dir::new("/repo"), branch: None } }],
                 panes: vec![
                     PaneFacts { start: None, id: PaneId(1), team: TeamId("team-r".into()), remote: false, suspended: false },
                     PaneFacts { start: None, id: PaneId(2), team: TeamId("team-r".into()), remote: false, suspended: false },
@@ -262,7 +262,7 @@ mod tests {
     async fn a_probe_that_cannot_look_says_the_place_is_taken() {
         let dir = tempfile::tempdir().unwrap();
         let requester = booted(dir.path(), Arc::new(FakeDoors { panic_on_probe: true, ..FakeDoors::default() })).await;
-        let site = Site::New { place: Some(Place { path: Dir::new("/wt/mine"), branch: "mine".into() }), base: None };
+        let site = Site::New { place: Some(Place { path: Dir::new("/wt/mine"), branch: "mine".into() }), base: None, source: None };
         let intent = Intent::CreateTeam { workspace: ws(), team: TeamId("team-n".into()), site, draft: Draft::default(), members: vec![] };
         // A place taken as free would wait on its creation, which no owner
         // here carries out: the refusal is the prompt answer.

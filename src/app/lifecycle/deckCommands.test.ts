@@ -585,20 +585,23 @@ describe("the deck's owner of lifecycle commands", () => {
       workspace: "ws-a",
       team: "team-n",
       draft: { name: "api" },
-      place: { kind: "provisioning", op: 4, path: "/wt/kd-app-1", branch: "kd/app/1", base: null },
+      place: { kind: "provisioning", op: 4, repo: "/src/k0", path: "/wt/kd-app-1", branch: "kd/app/1", base: null },
       members: [member("pane-1", "lead")],
     });
-    const location = () => {
+    const team = () => {
       const current = ws();
-      return current ? findTeam(current, "team-n")?.location : undefined;
+      return current ? findTeam(current, "team-n") : undefined;
     };
+    const location = () => team()?.location;
     expect(ws()?.panes[0].start).toEqual({ kind: "pending" });
-    expect(location()).toMatchObject({ kind: "provisioning", intent: { path: "/wt/kd-app-1", branch: "kd/app/1" } });
+    expect(location()).toMatchObject({ kind: "provisioning", intent: { repo: "/src/k0", path: "/wt/kd-app-1", branch: "kd/app/1" } });
     await carry({ kind: "failTeam", workspace: "ws-a", team: "team-n", reason: "no space" });
     expect(location()).toMatchObject({ error: "no space" });
     await carry({ kind: "retryTeam", workspace: "ws-a", team: "team-n" });
     expect(location()).not.toHaveProperty("error");
-    await carry({ kind: "settleTeam", workspace: "ws-a", team: "team-n", cwd: "/wt/kd-app-1", branch: "kd/app/1" });
+    const target = { kind: "linked", folderId: "k0", path: "/wt/kd-app-1", registration: { checkout: "1:3", admin: "1:4" } } as const;
+    await carry({ kind: "settleTeam", workspace: "ws-a", team: "team-n", cwd: "/wt/kd-app-1", branch: "kd/app/1", target });
+    expect(team()?.target).toEqual(target);
     expect(ws()?.panes[0].start).toEqual({ kind: "fixed", cwd: "/wt/kd-app-1", branch: "kd/app/1" });
     expect(location()).toEqual({ kind: "attached", cwd: "/wt/kd-app-1", branch: "kd/app/1" });
   });

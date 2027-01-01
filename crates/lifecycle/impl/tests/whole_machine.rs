@@ -343,8 +343,8 @@ impl World {
         let site = match self.rng.below(4) {
             0 => Site::Root,
             1 => Site::Existing { cwd: dir("/repo/wt/shared") },
-            2 => Site::New { place: None, base: None },
-            _ => Site::New { place: Some(Place { path: dir(&format!("/repo/wt/hand-{}", self.rng.below(3))), branch: format!("hand/{}", self.rng.below(3)) }), base: None },
+            2 => Site::New { place: None, base: None, source: None },
+            _ => Site::New { place: Some(Place { path: dir(&format!("/repo/wt/hand-{}", self.rng.below(3))), branch: format!("hand/{}", self.rng.below(3)) }), base: None, source: None },
         };
         let source = SessionKey { agent: "claude".into(), session: format!("s{}", self.rng.below(3)) };
         match self.rng.below(16) {
@@ -552,8 +552,8 @@ fn facts(rng: &mut Rng) -> DeckFacts {
             archived: false,
             archiving: rng.chance(10),
             teams: vec![
-                TeamFacts { id: team(1), at: TeamAtFacts::Attached { cwd: dir("/repo/wt/w-1"), branch: Some("kd/w/1".into()) } },
-                TeamFacts { id: team(2), at: second },
+                TeamFacts { common: None, id: team(1), at: TeamAtFacts::Attached { cwd: dir("/repo/wt/w-1"), branch: Some("kd/w/1".into()) } },
+                TeamFacts { common: None, id: team(2), at: second },
             ],
             panes,
             repo: Some(dir("/repo/.git")),
@@ -661,7 +661,7 @@ fn booted() -> World {
             worktree_base: Some(dir("/repo/wt")),
             archived: false,
             archiving: false,
-            teams: vec![TeamFacts { id: team(1), at: TeamAtFacts::Attached { cwd: dir("/repo/wt/w-1"), branch: Some("kd/w/1".into()) } }],
+            teams: vec![TeamFacts { common: None, id: team(1), at: TeamAtFacts::Attached { cwd: dir("/repo/wt/w-1"), branch: Some("kd/w/1".into()) } }],
             panes: vec![PaneFacts { start: None, id: PaneId(1), team: team(1), remote: false, suspended: false }],
             repo: Some(dir("/repo/.git")),
         }],

@@ -556,6 +556,7 @@ mod tests {
                 teams: [(&previous, "/k0"), (&current, "/k0-new")]
                     .into_iter()
                     .map(|(id, cwd)| TeamFacts {
+                        common: None,
                         id: id.clone(),
                         at: TeamAtFacts::Attached {
                             cwd: Dir::new(cwd),

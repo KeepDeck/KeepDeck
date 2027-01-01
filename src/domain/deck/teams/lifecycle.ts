@@ -64,13 +64,14 @@ export function createTeam(
 }
 
 /** The team's background worktree create landed: pin it to the created
- * directory and drop the card. SAME array for a gone team or one that was
- * not provisioning. */
+ * directory, and to the project folder it was made from when that is
+ * proven, and drop the card. SAME array for a gone team or one that was not
+ * provisioning. */
 export function resolveTeamProvisioning(
   workspaces: Workspace[],
   workspaceId: string,
   teamId: string,
-  worktree: { cwd: string; branch: string },
+  { target, ...worktree }: { cwd: string; branch: string; target?: Team["target"] },
 ): Workspace[] {
   const ws = workspaces.find((candidate) => candidate.id === workspaceId);
   const team = ws ? findTeam(ws, teamId) : undefined;
@@ -78,7 +79,7 @@ export function resolveTeamProvisioning(
   const location: TeamLocation = { kind: "attached", ...worktree };
   return workspaces.map((row) => row.id !== workspaceId ? row : {
     ...row,
-    teams: row.teams?.map((candidate) => candidate.id === teamId ? { ...candidate, location } : candidate),
+    teams: row.teams?.map((candidate) => candidate.id === teamId ? { ...candidate, location, ...(target && { target }) } : candidate),
     panes: row.panes.map((pane) => pane.team.teamId === teamId && pane.start?.kind === "pending"
       ? { ...pane, start: startAt(location) }
       : pane),

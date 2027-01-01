@@ -255,14 +255,13 @@ function buildDeckActions(store: DeckStore) {
     resolveTeamProvisioning: (
       wsId: string,
       teamId: string,
-      worktree: { cwd: string; branch: string },
+      worktree: { cwd: string; branch: string; target?: Team["target"] },
     ) =>
       dispatch({
         type: "resolveTeamProvisioning",
         wsId,
         teamId,
-        cwd: worktree.cwd,
-        branch: worktree.branch,
+        ...worktree,
       }),
     setTeamProvisioningError: (wsId: string, teamId: string, error: string | null) =>
       dispatch({ type: "setTeamProvisioningError", wsId, teamId, error }),

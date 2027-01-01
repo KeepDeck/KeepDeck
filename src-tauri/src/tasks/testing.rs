@@ -21,7 +21,7 @@ pub fn deck() -> DeckFacts {
         repo: None,
         teams: teams
             .iter()
-            .map(|team| TeamFacts { id: TeamId((*team).into()), at: TeamAtFacts::Attached { cwd: Dir::new(&format!("/{id}/{team}")), branch: None } })
+            .map(|team| TeamFacts { common: None, id: TeamId((*team).into()), at: TeamAtFacts::Attached { cwd: Dir::new(&format!("/{id}/{team}")), branch: None } })
             .collect(),
         panes: vec![],
     };

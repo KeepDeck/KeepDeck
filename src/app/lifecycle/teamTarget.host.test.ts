@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { locationFor } from "../../ipc/lifecycle";
 import { startDeck, type Deck } from "../../testing/host/deck";
 import { useHost } from "../../testing/host/host";
 import { flushed } from "../../testing/host/stage";
@@ -190,6 +191,63 @@ describe("team target", () => {
     await again.resumeParked(pane);
     await checkCwd(again);
     expect(again.workspace().teams?.find((row) => row.name === "uart")?.target).toMatchObject(target);
+  });
+
+  it("makes a worktree from the second repository and lands the team there after a crash", async () => {
+    const h = host();
+    const kernel = join(h.work, "kernel");
+    const k0 = join(h.work, "k0");
+    const made = join(h.trees, "k0-review");
+    init(kernel, "kernel-main");
+    git(kernel, "branch", "review");
+    init(k0, "k0-main");
+    const refs = (cwd: string) => git(cwd, "for-each-ref", "--format=%(refname) %(objectname)").toString();
+    const trees = (cwd: string) => git(cwd, "worktree", "list", "--porcelain").toString();
+    const tip = git(k0, "rev-parse", "HEAD").toString().trim();
+    const before = [refs(kernel), trees(kernel)];
+    const deckFile = join(h.home, "deck.json");
+    writeFileSync(deckFile, JSON.stringify({
+      version: 19, minVersion: 19, activeId: "ws-1",
+      workspaces: [{
+        id: "ws-1", name: "Mi Pad", cwd: kernel, worktreeBaseDir: null,
+        folders: [{ id: "kernel", path: kernel }, { id: "k0", path: k0 }], teams: [], panes: [],
+      }],
+    }));
+    const first = deck = await startDeck(h);
+    await h.until("both folders are published", () => first.decided());
+    const workspace = first.workspace();
+    const review = { path: made, branch: "review" };
+    expect(await locationFor(workspace.id, review, "kernel")).toMatchObject({ held: "disk", source: null });
+    const { held, source } = await locationFor(workspace.id, review, "k0");
+    if (held || !source) throw new Error(`no place in k0: ${held}`);
+
+    const settling = h.hold({ heard: '"kind":"settleTeam"' });
+    const landed = await first.runtime.orchestrator.createTeam({
+      workspace, name: "review", site: { kind: "new", place: review, base: null, source },
+      member: { pane: { agentType: STUB_AGENT }, role: "lead", asker: "agent" },
+    });
+    if (landed.kind !== "accepted") throw new Error(JSON.stringify(landed));
+    const pane = landed.minted.panes[0];
+    await settling.caught;
+    await first.deckSaved();
+    first.dispose();
+    deck = undefined;
+    await h.relaunch("crash");
+
+    const again = deck = await startDeck(h);
+    await h.until("the team is in its worktree with its member stopped", () => again.decided() && again.cause(pane) === "parked");
+    await again.resumeParked(pane);
+    await again.upAndBound(pane);
+    await again.type(pane, "pwd");
+    await h.until("the stub runs in k0's worktree", () => again.output(pane).includes(`stub: cwd ${made}`));
+    await flushed(h, again);
+    await again.deckSaved();
+    expect(JSON.parse(readFileSync(deckFile, "utf8"))).toMatchObject({
+      workspaces: [{ teams: [{ name: "review", cwd: made, branch: "review", target: { kind: "linked", folderId: "k0", path: made } }] }],
+    });
+    expect(trees(k0).match(/^worktree .*/gm)).toEqual([`worktree ${k0}`, `worktree ${made}`]);
+    expect(git(made, "rev-parse", "HEAD", "--abbrev-ref", "HEAD").toString().trim().split("\n")).toEqual([tip, "review"]);
+    expect([refs(kernel), trees(kernel)]).toEqual(before);
   });
 
   it("keeps both disputed checkouts uncertain after Close until a new bound", async () => {

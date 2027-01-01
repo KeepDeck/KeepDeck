@@ -81,6 +81,14 @@ impl Ticket {
     }
 }
 
+impl CreationPlan {
+    /// Identifies the repository this plan was made from, at `folder`.
+    pub fn checkout_key(&self, folder: &Dir) -> String {
+        let (common, root) = (self.common_id, self.root_id);
+        format!("{}:{}:{}:{}:{}\n{}", common.0, common.1, root.0, root.1, folder.as_str(), self.common.as_str())
+    }
+}
+
 /// A successful creation outlives the operation's unfinished-work entry.
 /// The owner and attempt are fixed before the deck can settle the team.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

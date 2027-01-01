@@ -517,6 +517,7 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
         resolveTeamProvisioning(state.workspaces, action.wsId, action.teamId, {
           cwd: action.cwd,
           branch: action.branch,
+          target: action.target,
         }),
       );
     case "setTeamProvisioningError":

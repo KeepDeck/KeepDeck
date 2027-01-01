@@ -553,6 +553,9 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
                     let members = vec![crate::domain::command::Member { pane, draft: member, assignment_uuid: ids.next() }];
                     let journaled = matches!(site, Site::New { .. });
                     let create = create::Create::new(team, draft, site, members, Some(source), false);
+                    if let Err(reason) = create.check_source(state, &workspace) {
+                        return refuse(fx, ask, reason);
+                    }
                     state.ops.insert(id, Op::new(workspace, ask, journaled, Kind::Create(Box::new(create))));
                     return;
                 }
@@ -572,7 +575,11 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
                             if let Some(refusal) = workspace_refusal(&read, &workspace) {
                                 return refuse(fx, ask, refusal);
                             }
-                            Some(create::Create::new(team.clone(), draft.clone(), site.clone(), Vec::new(), None, true))
+                            let create = create::Create::new(team.clone(), draft.clone(), site.clone(), Vec::new(), None, true);
+                            if let Err(reason) = create.check_source(state, &workspace) {
+                                return refuse(fx, ask, reason);
+                            }
+                            Some(create)
                         }
                     };
                     let team = match &landing {

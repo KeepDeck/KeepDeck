@@ -131,7 +131,15 @@ export interface Place {
 export type Site =
   | { kind: "root" }
   | { kind: "existing"; cwd: string }
-  | { kind: "new"; place: Place | null; base: string | null };
+  | { kind: "new"; place: Place | null; base: string | null; source?: TreeSource };
+
+/** The project folder a new worktree is made from, as the place hint gave
+ * it: handed back unchanged. */
+export interface TreeSource {
+  instance: string;
+  folderId: string;
+  checkout: string;
+}
 
 /** How the deck loaded at boot — what the handshake tells the machine, so
  * it never reconciles against a deck that is not the person's:

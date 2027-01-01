@@ -164,7 +164,7 @@ fn creation_saved(state: &mut State, entry: &Entry, team: &TeamId, ticket: &Tick
         return false;
     }
     match (&sent.command.cmd, &mut row.at) {
-        (Cmd::SettleTeam { workspace, team: target, cwd, branch }, TeamAt::Attached { cwd: saved, branch: saved_branch }) => {
+        (Cmd::SettleTeam { workspace, team: target, cwd, branch, .. }, TeamAt::Attached { cwd: saved, branch: saved_branch }) => {
             workspace == &entry.workspace && target == team && cwd == saved && cwd == &ticket.path
                 && branch == saved_branch && branch.as_ref() == Some(&ticket.branch)
         }
@@ -223,10 +223,11 @@ fn pending_creation(state: &State, entry: &Entry, team: &TeamId, ticket: &Ticket
             return None;
         }
         match &sent.command.cmd {
-            Cmd::AddTeam { workspace, team: target, place: crate::domain::command::TeamPlace::Provisioning { op, path, branch, base }, .. }
-                if workspace == &entry.workspace && target == team && *op == entry.op && path == &ticket.path && branch == &ticket.branch && base == &ticket.base => requested = true,
+            Cmd::AddTeam { workspace, team: target, place: crate::domain::command::TeamPlace::Provisioning { op, repo, path, branch, base }, .. }
+                if workspace == &entry.workspace && target == team && *op == entry.op && repo.as_ref().is_none_or(|repo| repo == &ticket.repo)
+                    && path == &ticket.path && branch == &ticket.branch && base == &ticket.base => requested = true,
             Cmd::RetryTeam { workspace, team: target } if workspace == &entry.workspace && target == team => requested = true,
-            Cmd::SettleTeam { workspace, team: target, cwd, branch } if !sent.settled && index + 1 == entry.commands.len()
+            Cmd::SettleTeam { workspace, team: target, cwd, branch, .. } if !sent.settled && index + 1 == entry.commands.len()
                 && workspace == &entry.workspace && target == team && cwd == &ticket.path && branch.as_ref() == Some(&ticket.branch) => {}
             Cmd::FailTeam { .. } | Cmd::SettleTeam { .. } | Cmd::RetryTeam { .. } | Cmd::AddTeam { .. } => return None,
             _ => {}
@@ -330,7 +331,7 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], deck: &DeckFacts
             Kind::Teardown(Box::new(teardown))
         }
         Work::Create { team, ticket } => {
-            let mut create = Create::new(team.clone(), Draft(serde_json::Value::Null), Site::New { place: None, base: ticket.base.clone() }, Vec::new(), None, false);
+            let mut create = Create::new(team.clone(), Draft(serde_json::Value::Null), Site::New { place: None, base: ticket.base.clone(), source: None }, Vec::new(), None, false);
             create.ticket = Some(ticket.clone());
             create.stage = CreateStage::Settling;
             owed = create.uncertain() || !creation_saved(state, entry, team, ticket);

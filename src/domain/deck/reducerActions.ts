@@ -110,6 +110,7 @@ export type DeckAction =
       teamId: string;
       cwd: string;
       branch: string;
+      target?: Team["target"];
     }
   | { type: "setTeamProvisioningError"; wsId: string; teamId: string; error: string | null }
   | { type: "renameTeam"; wsId: string; teamId: string; name: string }

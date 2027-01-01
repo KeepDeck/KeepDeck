@@ -665,7 +665,8 @@ export function createDeckCommands(
       case "settleTeam": {
         const branch = cmd.branch;
         if (branch === null) return rejected({ kind: "noBranch" });
-        return through((deck) => deck.resolveTeamProvisioning(cmd.workspace, cmd.team, { cwd: cmd.cwd, branch }));
+        const { cwd, target } = cmd;
+        return through((deck) => deck.resolveTeamProvisioning(cmd.workspace, cmd.team, { cwd, branch, ...(target && { target }) }));
       }
       case "failTeam":
         return through((deck) => deck.setTeamProvisioningError(cmd.workspace, cmd.team, cmd.reason));
@@ -841,6 +842,6 @@ function locationOf(ws: Workspace, place: Exclude<TeamPlace, { kind: "checking" 
   if (place.kind === "attached") return { kind: "attached", cwd: place.cwd, ...(place.branch !== null && { branch: place.branch }) };
   return {
     kind: "provisioning",
-    intent: { repo: ws.cwd, path: place.path, branch: place.branch, ...(place.base !== null && { base: place.base }), index: 0 },
+    intent: { repo: place.repo ?? ws.cwd, path: place.path, branch: place.branch, ...(place.base !== null && { base: place.base }), index: 0 },
   };
 }

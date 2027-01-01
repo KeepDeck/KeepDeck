@@ -122,6 +122,10 @@ impl ProjectFolder {
 pub struct TeamFacts {
     pub id: TeamId,
     pub at: TeamAtFacts,
+    /// The repository its directory is a checkout of. The host fills it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub common: Option<Dir>,
 }
 
 /// Where the deck says a team runs — every team runs somewhere.
@@ -180,12 +184,29 @@ impl Workspace {
             .or_else(|| self.additional.is_empty().then_some(&self.primary))
     }
 
-    pub fn tree_base(&self) -> Option<Dir> {
+    /// The folder a new worktree is made from: the chosen one, or the only
+    /// one. Several folders without a choice name none.
+    pub fn tree_source(&self, id: Option<&str>) -> Option<&ProjectFolder> {
+        match id {
+            Some(id) => self.folder(Some(id)),
+            None => self.additional.is_empty().then_some(&self.primary),
+        }
+    }
+
+    pub fn tree_base(&self, source: &ProjectFolder) -> Option<Dir> {
         self.base.clone().or_else(|| {
-            self.primary.common.as_ref()?;
-            let (parent, _) = self.primary.path.as_str().rsplit_once('/')?;
+            source.common.as_ref()?;
+            let (parent, _) = source.path.as_str().rsplit_once('/')?;
             Some(Dir::new(if parent.is_empty() { "/" } else { parent }))
         })
+    }
+
+    /// What the automatic places of `source` are named after.
+    pub fn tree_name<'a>(&'a self, source: &'a ProjectFolder) -> &'a str {
+        if self.additional.is_empty() {
+            return &self.name;
+        }
+        source.path.as_str().rsplit('/').next().unwrap_or_default()
     }
 }
 
@@ -219,6 +240,9 @@ impl TeamAt {
 pub struct Team {
     pub workspace: WorkspaceId,
     pub at: TeamAt,
+    /// The repository found at its directory. None: not known.
+    #[serde(default)]
+    pub common: Option<Dir>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -266,7 +290,7 @@ impl World {
                     }
                     TeamAtFacts::Provisioning { path, branch, .. } => TeamAt::Unplaced { path: Some(path.clone()), branch: branch.clone() },
                 };
-                world.teams.insert(team.id.clone(), Team { workspace: ws.id.clone(), at });
+                world.teams.insert(team.id.clone(), Team { workspace: ws.id.clone(), at, common: team.common.clone() });
             }
             for pane in &ws.panes {
                 // Older decks only carried the team placement.
@@ -329,11 +353,13 @@ mod tests {
                 repo: None,
                 teams: vec![
                     TeamFacts {
+                        common: None,
                         id: TeamId("team-1".into()),
                         at: TeamAtFacts::Attached { cwd: Dir::new("/wt/kd-app-1/"), branch: Some("kd/app/1".into()) },
                     },
-                    TeamFacts { id: TeamId("team-2".into()), at: TeamAtFacts::Attached { cwd: Dir::new("/repo"), branch: None } },
+                    TeamFacts { common: None, id: TeamId("team-2".into()), at: TeamAtFacts::Attached { cwd: Dir::new("/repo"), branch: None } },
                     TeamFacts {
+                        common: None,
                         id: TeamId("team-3".into()),
                         at: serde_json::from_str(r#"{"kind":"provisioning","path":"/wt/kd-app-3","branch":null}"#).unwrap(),
                     },

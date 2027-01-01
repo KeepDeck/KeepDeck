@@ -8,7 +8,7 @@ use crate::domain::{
             CheckedTeamTarget, ExistingTeamTarget, FolderUsageDisk, FolderUsageRead, LocationUser,
             TeamTargetPreview, TeamTargetRequest,
         },
-        Sent,
+        roots, Sent,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -121,10 +121,21 @@ impl Selection {
 
 impl Create {
     pub(crate) fn select_target(&mut self, state: &State, workspace: &WorkspaceId) -> Result<(), Refusal> {
-        if !matches!(self.site, Site::New { .. }) {
-            self.selection = Some(Box::new(Selection::new(state, workspace, None, &self.site)?));
+        if matches!(self.site, Site::New { .. }) {
+            return self.check_source(state, workspace);
         }
+        self.selection = Some(Box::new(Selection::new(state, workspace, None, &self.site)?));
         Ok(())
+    }
+
+    /// A new worktree needs the repository the person chose. With several
+    /// folders and no choice there is none to fall back on.
+    pub(crate) fn check_source(&self, state: &State, workspace: &WorkspaceId) -> Result<(), Refusal> {
+        let Site::New { source, .. } = &self.site else { return Ok(()) };
+        let ws = &state.world.workspaces[workspace];
+        let bound = source.as_ref().is_none_or(|chosen| roots::live_binding(state, workspace, &chosen.instance));
+        let folder = ws.tree_source(source.as_ref().map(|chosen| chosen.folder_id.as_str()));
+        folder.filter(|_| bound).map(|_| ()).ok_or(Refusal::WorkspaceChanged)
     }
 }
 
@@ -269,9 +280,11 @@ pub(crate) fn advance_target(state: &mut State, id: OpId, fx: &mut Fx) {
     let answer = if let Some(reason) = super::refused(outcome) {
         Answer::refused(reason)
     } else {
-        let destination = change.granted().expect("checked receipt").destination();
+        let granted = change.granted().expect("checked receipt");
+        let (destination, common) = (granted.destination(), granted.git.as_ref().map(|git| git.common.clone()));
         let team = state.world.teams.get_mut(&change.team).expect("held team");
         team.at = TeamAt::Attached { cwd: destination.cwd, branch: destination.branch };
+        team.common = common;
         Answer::Accepted { op: id, minted: Minted::default() }
     };
     answer_op(op, fx, answer);

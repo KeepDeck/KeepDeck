@@ -65,7 +65,16 @@ pub enum TeamPlace {
     },
     Attached { cwd: Dir, branch: Option<String> },
     /// Its worktree is being created by the ticket of `op`.
-    Provisioning { op: OpId, path: Dir, branch: String, base: Option<String> },
+    Provisioning {
+        op: OpId,
+        /// The folder its repository was chosen by. Older entries name none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        repo: Option<Dir>,
+        path: Dir,
+        branch: String,
+        base: Option<String>,
+    },
 }
 
 /// A pane added with its team.
@@ -219,7 +228,16 @@ pub enum Cmd {
     /// A failed creation is tried again: the card shows it creating.
     RetryTeam { workspace: WorkspaceId, team: TeamId },
     /// The team's worktree is there: it runs from now on.
-    SettleTeam { workspace: WorkspaceId, team: TeamId, cwd: Dir, branch: Option<String> },
+    SettleTeam {
+        workspace: WorkspaceId,
+        team: TeamId,
+        cwd: Dir,
+        branch: Option<String>,
+        /// The project folder the new worktree belongs to, once proven.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        target: Option<TeamBinding>,
+    },
     /// The team's creation failed; its card offers Retry.
     FailTeam { workspace: WorkspaceId, team: TeamId, reason: String },
     /// A new pane. The applicator asks the role rule and the session check

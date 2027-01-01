@@ -13,9 +13,10 @@ use keepdeck_lifecycle::domain::machine::snapshot::{snapshot, Heard, Versioned};
 use keepdeck_lifecycle::domain::machine::start::StartFacts;
 use keepdeck_lifecycle::domain::machine::{check_team_share, Event, LeaseAsk, Load, PageEvent, State, TeamShareCheck};
 use keepdeck_lifecycle::domain::model::{ExitReport, Intent, Place, Reply, Site};
-use keepdeck_lifecycle::domain::world::{DeckFacts, ProjectFolder};
+use keepdeck_lifecycle::domain::world::{DeckFacts, ProjectFolder, TeamAtFacts};
 use keepdeck_lifecycle::infrastructure::requester::reply;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use tauri::ipc::Channel;
 use tokio::sync::watch;
 
@@ -68,10 +69,20 @@ pub async fn lifecycle_boot_handshake(
     starts: Option<StartFacts>,
     bindings: Option<Box<keepdeck_lifecycle::domain::machine::migration::BindingFacts>>,
 ) -> Result<Reply, String> {
+    // Read anew at each handshake, once for each directory. What the page
+    // says of a repository is never taken.
+    let mut seen = BTreeMap::new();
+    let mut repo_at = |dir: &Dir| seen.entry(dir.clone()).or_insert_with(|| repo_of(dir)).clone();
     for workspace in &mut deck.workspaces {
-        workspace.repo = repo_of(&workspace.cwd);
+        workspace.repo = repo_at(&workspace.cwd);
         for folder in workspace.folders.iter_mut().flatten() {
-            folder.common = if folder.path == workspace.cwd { workspace.repo.clone() } else { repo_of(&folder.path) };
+            folder.common = repo_at(&folder.path);
+        }
+        for team in &mut workspace.teams {
+            team.common = match &team.at {
+                TeamAtFacts::Attached { cwd, .. } => repo_at(cwd),
+                TeamAtFacts::Provisioning { .. } => None,
+            };
         }
     }
     let mut current = file.acquire(page).await?;
@@ -235,28 +246,39 @@ pub async fn lifecycle_begin_detach(lifecycle: tauri::State<'_, Lifecycle>, id: 
     }).await))
 }
 
-/// The place hint, or the verdict on a place typed by hand — the machine's
-/// rule first, then the disk's word.
+/// The place hint for a folder's new worktree, or the verdict on a place
+/// typed by hand — the machine's rule first, then the disk's word. Without
+/// a folder it speaks for the project's only one.
 #[tauri::command(async)]
-pub fn lifecycle_location(lifecycle: tauri::State<'_, Lifecycle>, workspace: WorkspaceId, candidate: Option<Place>) -> Location {
+pub fn lifecycle_location(
+    lifecycle: tauri::State<'_, Lifecycle>,
+    workspace: WorkspaceId,
+    candidate: Option<Place>,
+    folder_id: Option<String>,
+) -> Location {
     let state = state_now(&lifecycle);
     let doors = lifecycle.doors();
-    let Some(repo) = state.world.workspaces.get(&workspace).map(|ws| ws.primary.path.clone()) else {
-        return Location { place: candidate, held: None };
+    let chosen = folder_id.as_deref();
+    let Some(folder) = state.world.workspaces.get(&workspace).and_then(|ws| ws.tree_source(chosen)) else {
+        return Location { place: candidate, held: None, source: None };
     };
+    let probe = |place: &Place| doors.probe(&folder.path, &place.path, &place.branch, None)
+        .map(|plan| queries::tree_source(&state, &workspace, folder, &plan));
     if let Some(place) = candidate {
-        let held = queries::check(&state, &workspace, &place)
-            .or_else(|| doors.probe(&repo, &place.path, &place.branch, None).is_err().then_some(PlaceHeld::Disk));
-        return Location { place: Some(place), held };
+        let (held, source) = match queries::check(&state, &workspace, chosen, &place) {
+            Some(held) => (Some(held), None),
+            None => probe(&place).map_or((Some(PlaceHeld::Disk), None), |source| (None, source)),
+        };
+        return Location { place: Some(place), held, source };
     }
     let mut from = 1;
     for _ in 0..SUGGEST_TRIES {
-        let Some((n, place)) = queries::suggest(&state, &workspace, from) else { break };
-        match doors.probe(&repo, &place.path, &place.branch, None) {
-            Ok(_) => return Location { place: Some(place), held: None },
+        let Some((n, place)) = queries::suggest(&state, &workspace, chosen, from) else { break };
+        match probe(&place) {
+            Ok(source) => return Location { place: Some(place), held: None, source },
             Err(keepdeck_lifecycle::domain::doors::ProbeFailure::Unavailable) => break,
             Err(keepdeck_lifecycle::domain::doors::ProbeFailure::Taken) => from = n.saturating_add(1),
         }
     }
-    Location { place: None, held: None }
+    Location { place: None, held: None, source: None }
 }

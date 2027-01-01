@@ -6,4 +6,8 @@ import type { TeamDestination } from "./TeamDestination";
 /**
  * Where a team row says it runs.
  */
-export type TeamPlace = { "kind": "checking", folderId: string, instance: string, replay: TeamDestination | null, } | { "kind": "attached", cwd: Dir, branch: string | null, } | { "kind": "provisioning", op: OpId, path: Dir, branch: string, base: string | null, };
+export type TeamPlace = { "kind": "checking", folderId: string, instance: string, replay: TeamDestination | null, } | { "kind": "attached", cwd: Dir, branch: string | null, } | { "kind": "provisioning", op: OpId, 
+/**
+ * The folder its repository was chosen by. Older entries name none.
+ */
+repo?: Dir, path: Dir, branch: string, base: string | null, };
