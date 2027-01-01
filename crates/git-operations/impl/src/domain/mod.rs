@@ -11,6 +11,7 @@ pub(crate) mod history;
 pub(crate) mod index;
 mod integration;
 pub(crate) mod journal;
+pub mod pair;
 pub mod reading;
 pub(crate) mod reset;
 pub(crate) mod review;

@@ -4,6 +4,7 @@ use super::*;
 use crate::mcp::git::Intent;
 use keepdeck_discussions_api::Resource;
 use keepdeck_git_operations::domain::reading::Reading;
+use keepdeck_git_operations::infrastructure::review::Pair;
 use keepdeck_lifecycle_api::LiveDirectory;
 use keepdeck_mcp_connections::WorkerRequest;
 use serde::Deserialize;
@@ -54,6 +55,8 @@ struct Lease {
     cursors: Keys<execute::More>,
     readings: Keys<Arc<Reading>>,
     lists: Keys<Arc<execute::List>>,
+    comparisons: Keys<(Arc<GitProvenance>, Presentation)>,
+    pairs: Keys<Arc<Pair>>,
 }
 
 /// What an agent can name again in this session, in a bounded number and
@@ -147,6 +150,8 @@ impl Lease {
             cursors: Keys::new(0),
             readings: Keys::new(execute::READINGS),
             lists: Keys::new(execute::LISTS),
+            comparisons: Keys::new(0),
+            pairs: Keys::new(execute::LISTS),
         })
     }
 

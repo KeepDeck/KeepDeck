@@ -1,9 +1,11 @@
 //! Capture only on an explicit review request. A caller supplies an authorized
 //! checkout, never file paths, quotations, authors or stored object identities.
+mod pair;
 #[cfg(test)]
 mod tests;
 
 use super::{journal, revision, snapshot, Pin};
+pub use pair::{branch, Pair, Unopened};
 use crate::domain::{anchor, wire::*, ChangeSource, Observed, Revision};
 pub use crate::domain::{
     anchor::Position,
@@ -21,7 +23,7 @@ use std::{
     ops::Range,
     sync::{
         atomic::{AtomicBool, Ordering},
-        OnceLock,
+        Arc, OnceLock,
     },
 };
 
@@ -38,6 +40,16 @@ pub enum Selection {
         graph: String,
         choice: GitRangeChoice,
         index: u32,
+    },
+    /// Commits that the host has recorded. The page cannot name them: they
+    /// are read without asking whether a branch still leads there.
+    #[serde(skip)]
+    Recorded {
+        source: Arc<GitProvenance>,
+        /// None selects the comparison as a whole, without the text of a file.
+        index: Option<u32>,
+        /// A new round shows the code of today, not only code that existed.
+        latest: bool,
     },
 }
 
@@ -85,6 +97,18 @@ fn hash(source: &Comparison) -> Result<Sha256, GitFailure> {
     Ok(hash)
 }
 
+/// The snapshot of a comparison whose two sides are immutable.
+fn seal(comparison: &Comparison, provenance: &GitProvenance) -> Result<[u8; 32], GitFailure> {
+    let mut hash = hash(comparison)?;
+    if provenance.kind == GitComparisonKind::Branch {
+        hash.update(b"branch\0");
+        serde_json::to_writer(&mut hash, provenance).map_err(|_| GitFailure::Unavailable)?;
+    }
+    let after = provenance.after.as_deref();
+    hash.update(after.ok_or(GitFailure::Unavailable)?.as_bytes());
+    Ok(hash.finalize().into())
+}
+
 fn pinned(checkout: Checkout) -> Result<(Pin, GitSnapshot), GitFailure> {
     let pin = Pin::default();
     pin.checkout.set(checkout).map_err(|_| GitFailure::Stale)?;
@@ -114,6 +138,14 @@ impl ReviewFile {
     ) -> Result<Self, GitFailure> {
         if cancel.load(Ordering::Acquire) {
             return Err(GitFailure::Stale);
+        }
+        if let Selection::Recorded {
+            source,
+            index,
+            latest,
+        } = selection
+        {
+            return Pair::reopen(&checkout, source, index, latest, cancel);
         }
         let source = identify(&checkout)?;
         let (pin, state) = pinned(checkout)?;
@@ -183,6 +215,7 @@ impl ReviewFile {
                     branch,
                 )?
             }
+            Selection::Recorded { .. } => return Err(GitFailure::Stale),
         };
         let latest =
             keepdeck_git::snapshot::read_for_index(checkout).map_err(|_| GitFailure::Changed)?;
@@ -393,18 +426,7 @@ impl ReviewFile {
             base,
             branch: branch.map(<[u8]>::to_vec),
         };
-        let mut hash = hash(&comparison)?;
-        if kind == GitComparisonKind::Branch {
-            hash.update(b"branch\0");
-            serde_json::to_writer(&mut hash, &provenance).map_err(|_| GitFailure::Unavailable)?;
-        }
-        hash.update(
-            provenance
-                .after
-                .as_deref()
-                .ok_or(GitFailure::Unavailable)?
-                .as_bytes(),
-        );
+        let snapshot = seal(&comparison, &provenance)?;
         let Observed::Comparison(pair) = table.read(
             pin,
             String::new(),
@@ -423,7 +445,7 @@ impl ReviewFile {
             source,
             comparison,
             provenance,
-            snapshot: hash.finalize().into(),
+            snapshot,
             pair: *pair,
             contents: Default::default(),
             renamed: table.renamed(index),

@@ -5,14 +5,14 @@ use crate::{
 };
 use serde_json::{json, Value};
 
-fn seat(assignment: &str, epoch: &str) -> Seat {
+pub(super) fn seat(assignment: &str, epoch: &str) -> Seat {
     serde_json::from_value(json!({"pane":"pane-1","session":7,"assignment":assignment,
         "workspace":ws().0,"instance":"ws-a#1","team":"team-r","role":"impl",
         "roleId":null,"shared":true,"epoch":epoch}))
     .unwrap()
 }
 
-fn setup(dir: &Path, repo: &Path, assignment: &str) -> (Host, McpBridge) {
+pub(super) fn setup(dir: &Path, repo: &Path, assignment: &str) -> (Host, McpBridge) {
     let host = Host::with_root(
         dir,
         assignment,
@@ -28,12 +28,12 @@ fn setup(dir: &Path, repo: &Path, assignment: &str) -> (Host, McpBridge) {
     (host, bridge)
 }
 
-fn line(tool: &str, args: Value) -> Value {
+pub(super) fn line(tool: &str, args: Value) -> Value {
     json!({"jsonrpc":"2.0","id":"original","method":"tools/call",
         "params":{"name":format!("keepdeck_git_{tool}"),"arguments":args}})
 }
 
-fn call(bridge: &McpBridge, tool: &str, args: Value) -> Value {
+pub(super) fn call(bridge: &McpBridge, tool: &str, args: Value) -> Value {
     let rpc = bridge.review_test_line(line(tool, args).to_string(), || "live".into());
     assert_eq!(rpc["id"], "original");
     assert!(rpc.get("result").is_some(), "{rpc}");

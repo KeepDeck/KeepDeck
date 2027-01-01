@@ -9,9 +9,24 @@ use keepdeck_mcp_connections::ProtectedTools;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
+/// Where the two commits of a comparison come from.
+pub(crate) enum Origin {
+    /// The branch as it is now, against this base.
+    Base(String),
+    /// What a published round compared.
+    Round(ReviewRound),
+    /// A comparison already opened in this session.
+    Opened(String),
+}
+
 pub(crate) enum Intent {
     Changes,
+    Compare(Origin),
     Diff(GitLocalRequest),
+    File {
+        comparison: String,
+        index: u32,
+    },
     Lines {
         file: String,
         side: Pane,
@@ -36,6 +51,7 @@ pub(super) fn routes() -> ProtectedTools<Intent> {
     let mut routes = ProtectedTools::<Intent>::new();
     for tool in [
         "changes",
+        "compare",
         "diff",
         "lines",
         "more",
@@ -195,6 +211,17 @@ impl Args {
     fn decode(mut self, tool: &str) -> Option<Intent> {
         let call = match tool {
             "changes" => Intent::Changes,
+            "compare" => Intent::Compare(if self.0.contains_key("comparison") {
+                Origin::Opened(self.take("comparison")?)
+            } else if self.0.contains_key("base") {
+                Origin::Base(self.take("base")?)
+            } else {
+                Origin::Round(self.round()?)
+            }),
+            "diff" if self.0.contains_key("comparison") => Intent::File {
+                comparison: self.take("comparison")?,
+                index: self.take("index")?,
+            },
             "diff" => Intent::Diff(GitLocalRequest {
                 version: self.take("version")?,
                 index: self.take("index")?,
