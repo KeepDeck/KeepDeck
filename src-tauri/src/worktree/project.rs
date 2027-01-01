@@ -279,10 +279,13 @@ pub(crate) fn inspect(locks: &RepoLocks, check: &FolderCheck) -> Inspection {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{git, project_repo};
+    use super::super::{
+        list_worktrees,
+        tests::{git, project_repo},
+    };
     use super::*;
     use keepdeck_lifecycle::domain::world::ProjectFolder;
-    use std::{fs, os::unix::fs::symlink};
+    use std::{fs, os::unix::fs::symlink, sync::TryLockError};
 
     #[test]
     fn checks_the_selected_subdirectory_and_both_repositories_without_reordering() {
@@ -340,6 +343,15 @@ mod tests {
         let plan = super::super::creation::probe(&first, &destination, "next", None).unwrap();
         assert_eq!(source.checkout, plan.checkout_key(&first));
         drop(guard);
+
+        // A listing in progress admits the check and still keeps writers out.
+        let rows = list_worktrees(Path::new(first.as_str()), None, &locks, || {
+            let facts = inspect(&locks, &check).expect("checked beside a listing");
+            assert!(facts.selected.iter().any(|row| row.path == first));
+            assert!(matches!(lock.try_write(), Err(TryLockError::WouldBlock)));
+            None
+        });
+        assert_eq!(rows.unwrap().len(), 1);
 
         let old = Folder::read(&check.paths[3]).unwrap();
         fs::rename(&plain, base.join("away")).unwrap();

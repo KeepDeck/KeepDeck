@@ -50,6 +50,7 @@ fn identity(path: &Path) -> std::io::Result<DirectoryId> {
 
 /// Shared refs and worktree changes take the common directory exclusively.
 /// An index write shares that lock and excludes only its own private directory.
+/// A listing shares it as well, so a check of the same repository can run beside it.
 /// The main checkout uses the same directory in both roles, hence two maps.
 ///
 /// Two agents spawning at once would otherwise race on the repo's `.git`
@@ -357,7 +358,9 @@ fn list_worktrees(
         return Ok(Vec::new());
     };
     let lock = locks.for_common_dir(&checkout.layout().common)?;
-    let _guard = lock.write().expect("repository lock poisoned");
+    // Keeps refs and registrations still while reading. A removal checks the
+    // selection again under the exclusive lock.
+    let _guard = lock.read().expect("repository lock poisoned");
     let protected = protection();
     let rows = operation::worktree::listed(&checkout).map_err(|error| format!("{error:?}"))?;
     let listing = protected.as_ref().and_then(|holds| unheld::Listing::read(checkout, holds));
@@ -1177,9 +1180,14 @@ mod tests {
         std::fs::write(wt.join("wip.txt"), "uncommitted").unwrap();
         std::fs::create_dir_all(wt.join("new/dir")).unwrap();
         std::fs::write(wt.join("new/dir/a.txt"), "a").unwrap();
+        // A plain status would record the new time of an unchanged file.
+        let touched = std::fs::File::options().write(true).open(repo.join("README.md")).unwrap();
+        touched.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1)).unwrap();
+        let index = std::fs::read(repo.join(".git/index")).unwrap();
 
         let rows = list_worktrees(&repo, None, &RepoLocks::default(), || Some(Protection::default())).expect("listed");
 
+        assert!(std::fs::read(repo.join(".git/index")).unwrap() == index, "a listing leaves the index alone");
         assert_eq!(rows.len(), 2, "the main checkout and the linked one");
         let linked = rows.iter().find(|row| row.branch.as_deref() == Some(branch.as_str())).expect("the linked row");
         // A file and an untracked directory: two entries, as git counts them.

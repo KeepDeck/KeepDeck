@@ -280,9 +280,11 @@ pub fn is_dirty(path: &Path) -> Result<bool, GitError> {
 /// How many entries `git status` reports as changed in the worktree at
 /// `path`: modified, staged, deleted and untracked ones (an untracked
 /// directory counts once). Ignored files are not counted — and are lost
-/// with the folder all the same.
+/// with the folder all the same. Never refreshes the index: callers share
+/// the repository with other readers.
 pub fn changed_entries(path: &Path) -> Result<usize, GitError> {
-    let out = run_git(path, ["status", "--porcelain", "--untracked-files=normal"])?;
+    let args = ["--no-optional-locks", "status", "--porcelain", "--untracked-files=normal"];
+    let out = run_git(path, args)?;
     Ok(out.lines().filter(|line| !line.trim().is_empty()).count())
 }
 
