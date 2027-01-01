@@ -13,7 +13,7 @@ import type { Asker } from "../../ipc/generated/shell/Asker";
 import { checkTeamShare } from "../../ipc/lifecycle";
 import { log } from "../../ipc/log";
 import { nextYolo } from "../newAgentDefaults";
-import { rawStr, requiredStr, str } from "./args";
+import { rawStr, requiredStr, str, text } from "./args";
 import { managerOf } from "./control";
 import { deliverTask } from "./deliverTask";
 import { MODEL_ARGS, modelAsked, requireModel } from "./models";
@@ -168,8 +168,9 @@ export function registerSpawnCommands(
         {
           name: "directory",
           type: "string",
+          required: true,
           description:
-            "Where the team runs: omitted, a NEW git worktree from the workspace's folder if it is in Git and a worktree base is set, else that folder; \"root\", the folder itself; else the path of a workspace folder or of a worktree of its repository. Pass a path when the workspace has several folders",
+            "Absolute path of a workspace folder or an existing linked worktree of its repository. See workspace.list for paths. Required even for one folder. This command never adds a folder or creates a worktree.",
         },
         {
           name: "shared",
@@ -201,7 +202,8 @@ export function registerSpawnCommands(
        * and its users for explicit confirmation in the next call. */
       run: async (args, source) => {
         const name = str(args, "name");
-        const directory = str(args, "directory");
+        // Preserve the exact path for lifecycle to verify, including whitespace.
+        const directory = text(args, "directory");
         const role = requiredStr(args, "role");
         const ws = targetWorkspace(deps.deck(), requiredStr(args, "workspace"));
         // A new team holds nobody.

@@ -8,7 +8,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { CommandArgs, RawArgs } from "../../domain/commands";
 import { createFailed, type Workspace } from "../../domain/deck";
 import type { Shape } from "../../ipc/generated/roles/Shape";
+import { locationFor } from "../../ipc/lifecycle";
 import { rolesSession } from "../../ipc/roleSession";
+import { refusalText } from "../../presentation/lifecycleWords";
 import { roleFormsOf } from "../../presentation/roleInstructions";
 import { shipped } from "../../ipc/generated/roles/catalogExamples";
 import { rolesChange } from "../../ipc/roles";
@@ -16,7 +18,7 @@ import { unresolvedWords, type Unresolved } from "../../presentation/mailWords";
 import { formFaultWords, powerRefusalWords, roleNotDoneWords } from "../../presentation/roleCatalogWords";
 import { controlRefusalWords, reassignRefusalWords, spawnRefusalWords } from "../../presentation/rosterWords";
 import type { useAppCloseFlow as UseAppCloseFlow } from "../useApplicationUi";
-import { useHost } from "../../testing/host/host";
+import { callsOf, useHost } from "../../testing/host/host";
 import { startDeck, type Answer, type Deck } from "../../testing/host/deck";
 import { mountInPage } from "../../testing/host/page";
 import { STUB_AGENT, type StubAgentControl } from "../../testing/host/stubPlugin";
@@ -185,45 +187,48 @@ describe("the agents' lifecycle commands, on the host", () => {
     return { flow: mounted.current, alerts };
   }
 
-  it("team.create gives its first agent a new worktree in a repository, and starts it there", async () => {
+  it("requires an explicit path even for a single folder and never creates a worktree", async () => {
     const d = await open();
+    const h = host();
     d.gitRepo();
     const ws = await d.workspaceUp();
     await uiOn(d);
     const ask = await driver(d);
-    const made = answered(await ask("team.create", { workspace: ws.id, agentType: STUB_AGENT, model: "cli-default", role: "lead" }));
-    const paneId = text(made, "paneId");
-    const teamId = text(made, "teamId");
-    const worktree = worktreeIn(made);
-    expect(worktree.path.startsWith(host().trees)).toBe(true);
-
-    await d.upAndBound(paneId);
-    expect(attachedAt(d, teamId)).toBe(worktree.path);
-    expect(existsSync(worktree.path)).toBe(true);
-    expect(branches()).toContain(worktree.branch);
-    expect(d.launches(paneId).map(({ cwd }) => cwd)).toEqual([worktree.path]);
-    expect(d.intents().map(({ kind }) => kind)).toContain("createTeam");
-
-    // A start elsewhere in the project while the place is read changes nothing about it.
-    const preview = host().hold({ reply: "lifecycle_preview_mcp_team" });
-    const another = ask("team.create", { workspace: ws.id, name: "another", agentType: STUB_AGENT, model: "cli-default", role: "lead" });
-    try {
-      await preview.caught;
-      await d.memberUp(teamId, "impl-1");
-      await savedBindings(d);
-    } finally {
-      preview.release();
+    const args = { workspace: ws.id, agentType: STUB_AGENT, model: "cli-default", role: "lead" };
+    const disk = () => ({
+      branches: branches(),
+      trees: execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: h.work, encoding: "utf8" }),
+      files: readdirSync(h.trees),
+    });
+    const before = disk();
+    const mark = h.tape.length;
+    expect(d.workspace().folders.map(({ path }) => path)).toEqual([h.work]);
+    expect(refused(await ask("team.create", args))).toContain("directory");
+    for (const directory of ["", "root"]) {
+      expect(refused(await ask("team.create", { ...args, directory }))).toBe(refusalText({ kind: "directoryRequired" }));
     }
-    const next = worktreeIn(answered(await another));
-    expect(next.path).not.toBe(worktree.path);
-    expect(next.branch).not.toBe(worktree.branch);
+    refused(await ask("team.create", { ...args, directory: h.home }));
+    refused(await ask("team.create", { ...args, directory: h.work + " " }));
+    expect(d.workspace().folders.map(({ path }) => path)).toEqual([h.work]);
+    expect(d.workspace().teams ?? []).toEqual([]);
+    expect(d.workspace().panes).toEqual([]);
+    expect(callsOf(h, "pty_open", mark)).toEqual([]);
+    expect(callsOf(h, "lifecycle_intent", mark)).toEqual([]);
+    expect(disk()).toEqual(before);
+
+    const made = answered(await ask("team.create", { ...args, directory: h.work }));
+    const pane = text(made, "paneId");
+    await d.upAndBound(pane);
+    expect(attachedAt(d, text(made, "teamId"))).toBe(h.work);
+    expect(d.launches(pane).map(({ cwd }) => cwd)).toEqual([h.work]);
+    expect(disk()).toEqual(before);
   });
 
   it("starts explicit MCP paths in their own repository, and asks for one where a project has several folders", async () => {
     const h = host();
     const kernel = join(h.work, "kernel");
     const k0 = join(h.work, "k0");
-    const k0Tree = join(h.trees, "k0-review");
+    const k0Tree = join(h.trees, "k0-debug");
     const driverFolder = join(h.work, "driver");
     const git = (cwd: string, ...args: string[]) => execFileSync("git", args, {
       cwd, env: { PATH: process.env.PATH, HOME: h.home, GIT_CONFIG_NOSYSTEM: "1" }, encoding: "utf8",
@@ -258,7 +263,7 @@ describe("the agents' lifecycle commands, on the host", () => {
       id: project.id, folders: [{ id: "kernel", path: kernel }, { id: "k0", path: k0 }],
     }));
     const args = { workspace: project.id, agentType: STUB_AGENT, model: "cli-default", role: "lead" };
-    const create = (name: string, directory?: string) => ask("team.create", { ...args, name, ...(directory && { directory }) });
+    const create = (name: string, directory: string) => ask("team.create", { ...args, name, directory });
     const cwd = async (made: object, path: string, source: object) => {
       const pane = text(made, "paneId");
       await d.upAndBound(pane);
@@ -278,7 +283,7 @@ describe("the agents' lifecycle commands, on the host", () => {
     }
 
     // Of two folders none is taken for a caller that names no directory.
-    for (const directory of [undefined, "root"]) refused(await create("unplaced", directory));
+    refused(await ask("team.create", { ...args, name: "unplaced" }));
     expect(teamNamed(d.workspace(), "unplaced")).toBeUndefined();
 
     await cwd(answered(await create("kernel", kernel)), kernel, { folderId: "kernel" });
@@ -330,7 +335,7 @@ describe("the agents' lifecycle commands, on the host", () => {
 
     // Another team can join before this caller answers. Use an empty team so
     // disbanding it later removes its use of the checkout.
-    const folder = d.workspace().folders[0];
+    const folder = d.workspace().folders.find(({ path }) => path === host().work);
     if (!folder) throw new Error("no workspace folder");
     const target = await d.runtime.previewTeamTarget(d.workspace(), folder.id, { kind: "main" });
     if (target.kind !== "ready") throw new Error(JSON.stringify(target));
@@ -407,7 +412,7 @@ describe("the agents' lifecycle commands, on the host", () => {
     await uiOn(d);
     const ask = await driver(d);
     const teams = d.workspace().teams?.length ?? 0;
-    expect(refused(await ask("team.create", { workspace: ws.id, directory: "root", name: "odd", agentType: STUB_AGENT, model: "cli-default", role: "wizard" }))).toContain("wizard");
+    expect(refused(await ask("team.create", { workspace: ws.id, directory: host().work, name: "odd", agentType: STUB_AGENT, model: "cli-default", role: "wizard" }))).toContain("wizard");
     expect(d.workspace().teams?.length ?? 0).toBe(teams);
     expect(teamNamed(d.workspace(), "odd")).toBeUndefined();
   });
@@ -494,7 +499,7 @@ describe("the agents' lifecycle commands, on the host", () => {
       await uiOn(d);
       const ask = asAgent(d, lead);
       const before = untouched(d);
-      expect(refused(await ask("team.create", { workspace: ws.id, shared: true, directory: "root", role: "lead" }))).toContain("agentType");
+      expect(refused(await ask("team.create", { workspace: ws.id, shared: true, directory: host().work, role: "lead" }))).toContain("agentType");
       expect(refused(await ask("team.add", { workspace: ws.id, team: d.pane(lead).team.teamId, role: "impl-1" }))).toContain("agentType");
       expect(untouched(d)).toEqual(before);
     });
@@ -508,7 +513,7 @@ describe("the agents' lifecycle commands, on the host", () => {
       const before = untouched(d);
       const words = spawnRefusalWords({ kind: "power", refusal: { kind: "mayNot", power: "manageAgents" } });
       expect(refused(await ask("team.add", { workspace: ws.id, team: teamId, agentType: STUB_AGENT, model: "cli-default", role: "reviewer-1" }))).toBe(words);
-      expect(refused(await ask("team.create", { workspace: ws.id, directory: "root", shared: true, agentType: STUB_AGENT, model: "cli-default", role: "lead" }))).toBe(words);
+      expect(refused(await ask("team.create", { workspace: ws.id, directory: host().work, shared: true, agentType: STUB_AGENT, model: "cli-default", role: "lead" }))).toBe(words);
       expect(untouched(d)).toEqual(before);
     });
 
@@ -532,7 +537,7 @@ describe("the agents' lifecycle commands, on the host", () => {
       await uiOn(d);
       const ask = asAgent(d, peer);
       const before = untouched(d);
-      expect(refused(await ask("team.create", { workspace: ws.id, directory: "root", agentType: STUB_AGENT, model: "cli-default", role: "lead" }))).toBe(
+      expect(refused(await ask("team.create", { workspace: ws.id, directory: host().work, agentType: STUB_AGENT, model: "cli-default", role: "lead" }))).toBe(
         spawnRefusalWords({ kind: "otherStanding", own: "peer", asked: "leads" }),
       );
       expect(untouched(d)).toEqual(before);
@@ -928,6 +933,17 @@ describe("the agents' lifecycle commands, on the host", () => {
     expect(d.launches(paneId)).toHaveLength(2);
   });
 
+  // The explicit worktree action is separate from the MCP team.create tool.
+  async function newWorktree(d: Deck) {
+    await savedBindings(d);
+    const ws = d.workspace();
+    const folder = ws.folders.find(({ path }) => path === host().work);
+    if (!folder) throw new Error("the repository is missing");
+    const { source, place } = await locationFor(ws.id, null, folder.id);
+    if (!source || !place) throw new Error("no place for a worktree");
+    return { kind: "new", place, base: null, source } as const;
+  }
+
   it("workspace.update changes the workspace on the deck, and the next team's worktree goes under the new base", async () => {
     const d = await open();
     d.gitRepo();
@@ -950,11 +966,11 @@ describe("the agents' lifecycle commands, on the host", () => {
     expect(updated).toMatchObject({ workspaceId: ws.id, name: "renamed", mark: "R", worktreeBaseDir: base });
     expect(d.workspace()).toMatchObject({ name: "renamed", mark: "R", worktreeBaseDir: base });
 
-    const team = answered(await ask("team.create", { workspace: ws.id, name: "next", agentType: STUB_AGENT, model: "cli-default", role: "lead" }));
-    const worktree = worktreeIn(team);
-    expect(worktree.path.startsWith(base)).toBe(true);
-    await until("next is made under the new base", () => attachedAt(d, text(team, "teamId")) === worktree.path);
-    expect(existsSync(worktree.path)).toBe(true);
+    const site = await newWorktree(d);
+    expect(site.place.path.startsWith(base + "/")).toBe(true);
+    const team = await d.teamUp("next", site, ws);
+    await until("next is made under the new base", () => attachedAt(d, team) === site.place.path && d.settled());
+    expect(existsSync(site.place.path)).toBe(true);
 
     expect(refused(await ask("workspace.update", { workspace: ws.id }))).toContain("nothing to change");
     expect(refused(await ask("workspace.update", { workspace: "", name: "x" }))).not.toBe("");
@@ -969,16 +985,15 @@ describe("the agents' lifecycle commands, on the host", () => {
     d.gitRepo();
     const ws = await d.workspaceUp();
     await uiOn(d);
-    const ask = await driver(d);
-    // A file at the configured base blocks parent creation before git
-    // worktree add can leave a branch or checkout behind.
+    const site = await newWorktree(d);
+    // A file at the configured base blocks parent creation before Git
+    // can leave a branch or checkout behind.
     const base = host().trees;
     rmdirSync(base);
     writeFileSync(base, "", { flag: "wx" });
-    let teamId = "";
+    let teamId: string;
     try {
-      const team = answered(await ask("team.create", { workspace: ws.id, name: "blocked", agentType: STUB_AGENT, model: "cli-default", role: "lead" }));
-      teamId = text(team, "teamId");
+      teamId = await d.teamUp("blocked", site, ws);
       // The create failed, and the machine has let it go: the team's Retry
       // is open, as its menu reads it.
       await until("the create failed and Retry is open", () =>
@@ -1052,7 +1067,7 @@ describe("the agents' lifecycle commands, on the host", () => {
       ["team.disband", { workspace: ws.id, team: onTeam, deleteWorktree: true }],
     ];
     const starts: [string, RawArgs][] = [
-      ["team.create", { workspace: ws.id, directory: "root", shared: true, agentType: STUB_AGENT, model: "cli-default", role: "peer" }],
+      ["team.create", { workspace: ws.id, directory: host().work, shared: true, agentType: STUB_AGENT, model: "cli-default", role: "peer" }],
       ["team.add", { workspace: ws.id, team: d.pane(peer).team.teamId, agentType: STUB_AGENT, model: "cli-default", role: "peer" }],
     ];
     const mayNot = powerRefusalWords({ kind: "mayNot", power: "manageAgents" });
@@ -1086,15 +1101,13 @@ describe("the agents' lifecycle commands, on the host", () => {
   it("team.disband from its lead removes the clean worktree and branch only with deleteWorktree", async () => {
     const d = await open();
     d.gitRepo();
-    const { ws, ask, disband } = await disbandScenario(d);
+    const { ws, disband } = await disbandScenario(d);
     const teamUp = async (name: string) => {
-      // Born with its lead, which rises once the worktree is made.
-      const made = answered(await ask("team.create", { workspace: ws.id, name, agentType: STUB_AGENT, model: "cli-default", role: "lead" }));
-      const team = text(made, "teamId");
-      const worktree = worktreeIn(made);
-      await until(`${name} is made`, () => attachedAt(d, team) === worktree.path);
-      const lead = text(made, "paneId");
-      await d.upAndBound(lead);
+      const site = await newWorktree(d);
+      const worktree = site.place;
+      const team = await d.teamUp(name, site, ws);
+      await until(`${name} is made`, () => attachedAt(d, team) === worktree.path && d.settled());
+      const lead = await d.memberUp(team, "lead");
       // Both checkouts are clean so only deleteWorktree decides their fate.
       return { team, lead, worktree };
     };

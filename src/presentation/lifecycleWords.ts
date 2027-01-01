@@ -59,7 +59,7 @@ export function refusalText(refusal: Refusal): string {
     case "relativeCwd":
       return "The working directory must be a full path.";
     case "directoryRequired":
-      return "Choose a working directory for the team.";
+      return "Choose a working directory using the full path of a project folder or an existing linked worktree.";
     case "ambiguousDirectory":
       return `More than one project folder matches ${refusal.path}. Choose a directory with a single matching folder.`;
     case "markTooLong":

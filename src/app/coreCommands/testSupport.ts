@@ -7,7 +7,7 @@ import { createCommandRegistry } from "../commands/registry";
  * Every suite must import THIS module before anything else that reaches the
  * mocked IPC. The doubles below register when this module evaluates, and
  * `../coreCommands` — which every suite also wants — pulls the real
- * `ipc/worktree` in if it is imported first.
+ * `ipc/lifecycle` in if it is imported first.
  */
 import { vi } from "vitest";
 import type { AgentInfo } from "../../domain/agents";
@@ -20,11 +20,10 @@ import {
   teamIdsOf,
   teamNameTaken,
   type AgentLifecycle,
-  type TeamLocation,
   type Workspace,
 } from "../../domain/deck";
 import { seatOnRoot, testTeamId, type SeatedPane } from "../../domain/deck/teams/testSupport";
-import { memberDraft, roleRefused, type AgentDraft, type IntentOutcome, type MemberAsker, type Minted, type OwnerRefusal, type ResumeOutcome, type SuspendResult, type TreeSource } from "../../domain/lifecycle";
+import { memberDraft, roleRefused, type AgentDraft, type IntentOutcome, type MemberAsker, type Minted, type OwnerRefusal, type ResumeOutcome, type SuspendResult } from "../../domain/lifecycle";
 import { seatsOnTeam, type TeamSeat } from "../../domain/mail";
 import type { PaneActivity } from "../../domain/status";
 import { shipped } from "../../ipc/generated/roles/catalogExamples";
@@ -45,54 +44,9 @@ import { registerCoreCommands, type CommandDeck, type CoreCommandDeps } from "."
 const GONE: IntentOutcome = { kind: "refused", refusal: { kind: "notFound" } };
 const rejected = (why: OwnerRefusal): IntentOutcome => ({ kind: "refused", refusal: { kind: "rejected", why } });
 
-/** The workspace's folder as the place hint names it for a new worktree. */
-export function treeSource(ws: Workspace): TreeSource {
-  return { instance: ws.instance, folderId: ws.folders[0].id, checkout: "shown" };
-}
-
-/** Where the deck draws a team the machine made at `site`: attached to the
- * folder that exists, or a worktree card heading for its place —
- * the one typed, else the workspace's first. */
-function locationAt(ws: Workspace, site: CreateTeamRequest["site"]): TeamLocation {
-  switch (site.kind) {
-    case "checked":
-      return { kind: "attached", cwd: site.checked.cwd };
-    case "existing":
-      return { kind: "attached", cwd: site.cwd };
-    case "new":
-      return {
-        kind: "provisioning",
-        intent: {
-          repo: ws.folders[0].path,
-          path: site.place?.path ?? `${ws.worktreeBaseDir ?? "/wt"}/kd-${ws.name}-1`,
-          branch: site.place?.branch ?? `kd/${ws.name}/1`,
-          index: 0,
-        },
-      };
-  }
-}
-
 /** The person's call, as it reaches a command: through a plugin it drives
  * — voice — which acts on the person's gesture. */
 export const PERSON: CommandSource = { kind: "plugin", pluginId: "keepdeck.voice" };
-
-// Let a command's preview wait here while a test changes the live deck.
-export const repoMode = {
-  isRepo: false,
-  inspect: null as null | (() => Promise<{
-    isRepo: boolean;
-    head: string;
-    branch: string;
-  }>),
-};
-vi.mock("../../ipc/worktree", () => ({
-  probeWorktree: async () => ({
-    exists: false,
-    isWorktree: false,
-    empty: false,
-    branch: null,
-  }),
-}));
 
 vi.mock("../../ipc/lifecycle", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../ipc/lifecycle")>();
@@ -268,7 +222,10 @@ export function setup(workspaces: Workspace[]) {
     const teamName = name.trim() || nextAutoTeamName(ws);
     if (teamNameTaken(ws, teamName)) return rejected({ kind: "notTaken", what: "team" });
     const id = testTeamId(teamIdsOf(workspaces));
-    const landing: Workspace = { ...ws, teams: [...(ws.teams ?? []), { id, name: teamName, location: locationAt(ws, site) }] };
+    if (site.kind !== "checked") throw new Error("team.create needs a checked directory");
+    const landing: Workspace = {
+      ...ws, teams: [...(ws.teams ?? []), { id, name: teamName, location: { kind: "attached", cwd: site.checked.cwd } }],
+    };
     if (member) return seat(ws, landing, id, id, member.pane, member.role, member.asker);
     ws.teams = landing.teams;
     return accepted({ team: id });
@@ -288,14 +245,11 @@ export function setup(workspaces: Workspace[]) {
   /** The machine's word on who works in a folder: here, the teams the deck
    * draws attached there. */
   const previewMcpTeam = vi.fn<CoreCommandDeps["previewMcpTeam"]>(async (ws, directory) => {
-    if (directory === undefined && ws.worktreeBaseDir && (await repoMode.inspect?.() ?? repoMode).isRepo) {
-      return { kind: "ready", cwd: ws.folders[0].path, site: { kind: "new", place: null, base: null, source: treeSource(ws) } };
-    }
-    const [folder] = ws.folders;
-    const target = directory === undefined || directory === "root"
-      ? { kind: "main" as const }
-      : { kind: "projectPath" as const, path: normalizePath(directory) };
-    const path = target.kind === "main" ? folder.path : target.path;
+    const path = normalizePath(directory);
+    if (!path || path === "root") return { kind: "refused", refusal: { kind: "directoryRequired" } };
+    const folder = ws.folders.find((row) => sameDirectory(row.path, path));
+    if (!folder || directory.trim() !== directory) return { kind: "refused", refusal: { kind: "folderUnavailable", path } };
+    const target = { kind: "projectPath" as const, path };
     const preview = teamPreview(ws, folder.id, target, workspaces.flatMap((row) =>
       (row.teams ?? []).filter((team) => team.location.kind === "attached" && sameDirectory(team.location.cwd, path))
         .map(({ id }) => ({ workspace: row.id, team: id, user: { kind: "team" as const, team: id, path } })),
@@ -403,8 +357,6 @@ export function setup(workspaces: Workspace[]) {
 }
 
 export function resetCoreCommandTestState() {
-  repoMode.isRepo = false;
-  repoMode.inspect = null;
   settingsState.current = null;
   paneTerminals.sessions.clear();
   paneTerminals.sent.splice(0);

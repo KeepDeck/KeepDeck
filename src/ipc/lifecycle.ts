@@ -120,7 +120,7 @@ export function previewTeamTarget(read: FolderUsageRead, team: TeamId | null, ta
   return invoke<TeamTargetPreview>("lifecycle_preview_team_target", { read, team, target });
 }
 
-export function previewMcpTeam(read: FolderUsageRead, folders: readonly ProjectFolder[], directory: string | undefined): Promise<McpTeamSite> {
+export function previewMcpTeam(read: FolderUsageRead, folders: readonly ProjectFolder[], directory: string): Promise<McpTeamSite> {
   return invoke<McpTeamSite>("lifecycle_preview_mcp_team", { read, folders, directory });
 }
 

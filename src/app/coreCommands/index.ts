@@ -110,7 +110,7 @@ export interface CoreCommandDeps {
   /** The models each agent offers, for the doors above and `agent.models`. */
   models: ModelsPort;
   /** Resolve the command's directory against its original workspace. */
-  previewMcpTeam(workspace: Workspace, directory: string | undefined): Promise<import("../../ipc/generated/lifecycle/McpTeamSite").McpTeamSite>;
+  previewMcpTeam(workspace: Workspace, directory: string): Promise<import("../../ipc/generated/lifecycle/McpTeamSite").McpTeamSite>;
   /** Put the person inside a team — its workspace on screen, the team open
    * on the stage — the operation a team card performs. */
   activateTeam(wsId: string, teamId: string): void;
