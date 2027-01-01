@@ -15,9 +15,14 @@ See [Shared agent servers](shared-services.md) for process ownership, terminal r
 ## Choosing a team directory over MCP
 
 Scripts that omitted `directory` or sent `"root"` to `team.create` must now
-send an absolute path, even for a project with one folder. The command starts
-in an existing directory. To create a worktree, use the separate worktree
-action for the intended project folder first.
+send an absolute path, even for a project with one folder. MCP `team.create`
+accepts only an existing project folder or linked worktree. KeepDeck exposes
+no MCP tool for creating a worktree.
+
+To create a team in a new worktree in KeepDeck, click **+ Team**. Under
+**Working directory**, click **Create worktree…**. Choose the source project
+folder under **Repository**, review the branch and path, then click
+**Create worktree & team**.
 
 Call `workspace_list` with `{}` to find the project and its `folders`. Each
 folder has an `id` and a `path`. A project can have zero folders and has no
