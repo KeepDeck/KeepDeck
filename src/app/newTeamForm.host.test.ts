@@ -121,10 +121,8 @@ describe("the new team form, on the host", () => {
     await h.until("k0 is read", ready("Create team"));
     // The kernel's late list adds its row and takes nothing from k0.
     const uart = join(h.trees, "uart");
-    await act(async () => {
-      trees.release();
-      await h.until("the kernel's worktree is listed", () => rowOf(uart) !== undefined);
-    });
+    await act(async () => trees.release());
+    await h.until("the kernel's worktree is listed", () => rowOf(uart) !== undefined);
     expect(rowOf(uart)?.textContent).toContain("worktree of kernel");
     expect(rowOf(uart)?.getAttribute("aria-pressed")).toBe("false");
     expect(rowOf(k0)?.getAttribute("aria-pressed")).toBe("true");
@@ -236,8 +234,10 @@ describe("the new team form, on the host", () => {
     await act(async () => { await slow.caught; });
     await press("Cancel");
     await openForm();
-    await act(async () => { slow.release(); });
-    await flushed(h, d);
+    const before = h.tape.length;
+    await act(async () => slow.release());
+    await h.until("the closed form's folder is checked", () => h.tape.slice(before).some(({ line }) => line.includes('"requiresShare"')));
+    await act(async () => {});
     expect(rowOf(kernel)).toBeUndefined();
     expect(ready("Create team")()).toBe(false);
 
