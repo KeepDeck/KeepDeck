@@ -25,6 +25,7 @@ import type { Intent } from "./generated/lifecycle/Intent";
 import type { LeaseAsk } from "./generated/lifecycle/LeaseAsk";
 import type { Load } from "./generated/lifecycle/Load";
 import type { Location } from "./generated/lifecycle/Location";
+import type { McpTeamSite } from "./generated/lifecycle/McpTeamSite";
 import type { OpId } from "./generated/lifecycle/OpId";
 import type { Outcome } from "./generated/lifecycle/Outcome";
 import type { PermitId } from "./generated/lifecycle/PermitId";
@@ -117,6 +118,10 @@ export function previewFolderChange(read: FolderUsageRead, from: ProjectFolder, 
 
 export function previewTeamTarget(read: FolderUsageRead, team: TeamId | null, target: ExistingTeamTarget): Promise<TeamTargetPreview> {
   return invoke<TeamTargetPreview>("lifecycle_preview_team_target", { read, team, target });
+}
+
+export function previewMcpTeam(read: FolderUsageRead, folders: readonly ProjectFolder[], base: string | null, directory: string | undefined): Promise<McpTeamSite> {
+  return invoke<McpTeamSite>("lifecycle_preview_mcp_team", { read, folders, base, directory });
 }
 
 /** What holds a folder: the operations of the machine that name it. */

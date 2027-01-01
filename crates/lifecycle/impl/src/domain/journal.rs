@@ -84,9 +84,12 @@ impl Ticket {
 impl CreationPlan {
     /// Identifies the repository this plan was made from, at `folder`.
     pub fn checkout_key(&self, folder: &Dir) -> String {
-        let (common, root) = (self.common_id, self.root_id);
-        format!("{}:{}:{}:{}:{}\n{}", common.0, common.1, root.0, root.1, folder.as_str(), self.common.as_str())
+        checkout_key(folder, &self.common, self.common_id, self.root_id)
     }
+}
+
+pub fn checkout_key(folder: &Dir, common: &Dir, common_id: (u64, u64), root_id: (u64, u64)) -> String {
+    format!("{}:{}:{}:{}:{}\n{}", common_id.0, common_id.1, root_id.0, root_id.1, folder.as_str(), common.as_str())
 }
 
 /// A successful creation outlives the operation's unfinished-work entry.

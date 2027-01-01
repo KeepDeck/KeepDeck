@@ -9,7 +9,7 @@ use crate::domain::{
     doors::{LinkedKey, Observations, Selected},
     ids::{TeamId, WorkspaceId},
     machine::{capture, create, managed, roots, snapshot::Reading, State},
-    model::{Refusal, SessionKey},
+    model::{Refusal, SessionKey, Site, TreeSource},
     world::{GitIdentity, ProjectFolder, TeamAt},
 };
 use serde::{Deserialize, Serialize};
@@ -23,6 +23,8 @@ pub enum ExistingTeamTarget {
     Linked { path: Dir },
     /// A path supplied by a single-folder client.
     Directory { path: Dir },
+    /// An MCP path that must resolve to one project folder or its registered checkout.
+    ProjectPath { path: Dir },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -108,6 +110,15 @@ pub enum TeamTargetPreview {
     },
 }
 
+#[derive(Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum McpTeamSite {
+    Ready { site: Site, cwd: Dir },
+    UsageUnknown { users: Vec<LocationUser> },
+    Refused { refusal: Refusal },
+}
+
 fn unavailable(path: &Dir) -> Refusal {
     Refusal::FolderUnavailable {
         path: path.as_str().to_owned(),
@@ -132,8 +143,23 @@ impl TeamTargetRequest {
                 return Err(Refusal::WorkspaceChanged);
             }
         }
+        if let ExistingTeamTarget::ProjectPath { path } = &self.target {
+            if self.team.is_some() || !path.as_str().starts_with('/') {
+                return Err(Refusal::WorkspaceChanged);
+            }
+        }
         workspace.folder(Some(&self.folder_id))
             .ok_or(Refusal::WorkspaceChanged)
+    }
+
+    pub fn inspection_paths(&self, state: &State) -> Result<Vec<Dir>, Refusal> {
+        let folder = self.source(state)?;
+        Ok(match &self.target {
+            ExistingTeamTarget::ProjectPath { path } => state.world.workspaces[&self.workspace]
+                .folders().map(|folder| folder.path.clone()).chain([path.clone()]).collect(),
+            ExistingTeamTarget::Directory { path } if path != &folder.path => vec![folder.path.clone(), path.clone()],
+            _ => vec![folder.path.clone()],
+        })
     }
 
     fn previous(&self, state: &State) -> Result<Option<PreviousTeamTarget>, Refusal> {
@@ -181,7 +207,8 @@ impl CheckedTeamTarget {
         // A linked checkout can be requested through an alias but start at its registered path.
         path.overlaps(self.checkout_root())
             || path.overlaps(&self.cwd)
-            || matches!(&self.request.target, ExistingTeamTarget::Directory { path: alias } if path.overlaps(alias))
+            || matches!(&self.request.target, ExistingTeamTarget::Directory { path: alias }
+                | ExistingTeamTarget::ProjectPath { path: alias } if path.overlaps(alias))
     }
 
     pub fn destination(&self) -> crate::domain::command::TeamDestination {
@@ -196,6 +223,75 @@ impl CheckedTeamTarget {
 }
 
 impl FolderUsageRead {
+    /// The caller captured these folders before its first wait. Enrichment
+    /// with the current Git common directory belongs to the host.
+    pub fn mcp_team_request(
+        &self,
+        state: &State,
+        folders: &[ProjectFolder],
+        base: Option<&Dir>,
+        directory: Option<&str>,
+    ) -> Result<TeamTargetRequest, Refusal> {
+        let ws = state.world.workspaces.get(&self.workspace).ok_or(Refusal::WorkspaceChanged)?;
+        if !self.current(state) || (directory.is_none() && ws.base.as_ref() != base) || !ws.folders().map(|folder| {
+            (&folder.id, &folder.path, &folder.identity, &folder.git_identity)
+        }).eq(folders.iter().map(|folder| {
+            (&folder.id, &folder.path, &folder.identity, &folder.git_identity)
+        })) {
+            return Err(Refusal::WorkspaceChanged);
+        }
+        let target = match directory {
+            None | Some("root") => ExistingTeamTarget::Main,
+            Some(path) if ws.additional.is_empty() => ExistingTeamTarget::Directory { path: Dir::new(path) },
+            Some(path) => ExistingTeamTarget::ProjectPath { path: Dir::new(path) },
+        };
+        let mut request = self.target_request(None, target);
+        request.folder_id.clone_from(&ws.primary.id);
+        request.source(state)?;
+        Ok(request)
+    }
+
+    pub fn mcp_team_site(
+        &self,
+        state: &State,
+        mut request: TeamTargetRequest,
+        default_directory: bool,
+        disk: &FolderUsageDisk,
+    ) -> McpTeamSite {
+        let ready = || -> Result<_, Refusal> {
+            let folder = request.source(state)?;
+            let inspection = disk.inspection.as_ref().ok_or_else(|| unavailable(match &request.target {
+                ExistingTeamTarget::Directory { path } | ExistingTeamTarget::ProjectPath { path } => path,
+                _ => &folder.path,
+            }))?;
+            if let ExistingTeamTarget::ProjectPath { path } = &request.target {
+                let (id, _, _) = project_path(&state.world.workspaces[&request.workspace], path, inspection)?;
+                request.folder_id = id.to_owned();
+            } else if default_directory && state.world.workspaces[&request.workspace].base.is_some() {
+                let row = selected_folder(folder, inspection).ok_or_else(|| unavailable(&folder.path))?;
+                if row.git.is_some() {
+                    let checkout = inspection.checkout_keys.get(&folder.path).ok_or_else(|| unavailable(&folder.path))?;
+                    return Ok(McpTeamSite::Ready {
+                        cwd: folder.path.clone(),
+                        site: Site::New {
+                            place: None, base: None, source: Some(TreeSource {
+                                instance: request.instance.clone(), folder_id: folder.id.clone(), checkout: checkout.clone(),
+                            }),
+                        },
+                    });
+                }
+            }
+            Ok(match self.target_preview_request(state, request, disk) {
+                TeamTargetPreview::Ready { checked, users, .. } => McpTeamSite::Ready {
+                    cwd: checked.cwd.clone(), site: Site::Checked { checked, users, share: false },
+                },
+                TeamTargetPreview::UsageUnknown { users } => McpTeamSite::UsageUnknown { users },
+                TeamTargetPreview::Refused { refusal } => McpTeamSite::Refused { refusal },
+            })
+        };
+        ready().unwrap_or_else(|refusal| McpTeamSite::Refused { refusal })
+    }
+
     /// Saved pane starts that still disagree with the journal's current binding.
     pub fn share_disputed_paths<'a>(&'a self, state: &'a State) -> impl Iterator<Item = &'a Dir> {
         self.history
@@ -250,12 +346,20 @@ impl FolderUsageRead {
         target: ExistingTeamTarget,
         disk: &FolderUsageDisk,
     ) -> TeamTargetPreview {
+        self.target_preview_request(state, self.target_request(team, target), disk)
+    }
+
+    fn target_preview_request(
+        &self,
+        state: &State,
+        request: TeamTargetRequest,
+        disk: &FolderUsageDisk,
+    ) -> TeamTargetPreview {
         if !self.same_revision(state) {
             return TeamTargetPreview::Refused {
                 refusal: Refusal::WorkspaceChanged,
             };
         }
-        let request = self.target_request(team, target);
         let Some(inspection) = &disk.inspection else {
             let refusal = match request.source(state) {
                 Ok(folder) => unavailable(&folder.path),
@@ -357,6 +461,36 @@ fn selected_folder<'a>(folder: &ProjectFolder, disk: &'a Observations) -> Option
     (same_folder(folder, row) && row.resolved.as_str().starts_with('/')).then_some(row)
 }
 
+fn project_path<'a>(
+    project: &'a crate::domain::world::Workspace,
+    path: &Dir,
+    disk: &'a Observations,
+) -> Result<(&'a str, &'a Selected, &'a Selected), Refusal> {
+    let (at, rows) = disk.selected.split_last().ok_or_else(|| unavailable(path))?;
+    if at.path != *path || rows.len() != 1 + project.additional.len() {
+        return Err(unavailable(path));
+    }
+    let folders = || project.folders().zip(rows);
+    if !folders().all(|(folder, row)| same_folder(folder, row)) {
+        return Err(Refusal::WorkspaceChanged);
+    }
+    let mut exact = folders().filter(|(_, row)| row.resolved == at.resolved);
+    if let Some((folder, row)) = exact.next() {
+        return if exact.next().is_none() { Ok((&folder.id, row, at)) } else { Err(Refusal::WorkspaceChanged) };
+    }
+    let target = at.git.as_ref().filter(|git| {
+        git.root == at.resolved && at.linked && disk.linked_ids.contains_key(&git.root)
+    }).ok_or_else(|| unavailable(path))?;
+    let mut owners = folders().filter(|(_, row)| row.git.as_ref().is_some_and(|git| {
+        git.common == target.common && git.identity == target.identity
+    }));
+    let (folder, row) = owners.next().ok_or_else(|| unavailable(path))?;
+    if owners.next().is_some() {
+        return Err(Refusal::WorkspaceChanged);
+    }
+    Ok((&folder.id, row, at))
+}
+
 fn checked_target(
     state: &State,
     request: &TeamTargetRequest,
@@ -364,14 +498,24 @@ fn checked_target(
 ) -> Result<CheckedTeamTarget, Refusal> {
     let folder = request.source(state)?;
     let previous = request.previous(state)?;
-    let row = selected_folder(folder, disk).ok_or_else(|| unavailable(&folder.path))?;
+    let (row, project_directory) = if let ExistingTeamTarget::ProjectPath { path } = &request.target {
+        let (id, row, at) = project_path(&state.world.workspaces[&request.workspace], path, disk)?;
+        if id != folder.id { return Err(Refusal::WorkspaceChanged); }
+        (row, Some(at))
+    } else {
+        (selected_folder(folder, disk).ok_or_else(|| unavailable(&folder.path))?, None)
+    };
     use crate::domain::command::TeamBinding;
     let folder_id = folder.id.clone();
     let mut binding = TeamBinding::Main { folder_id: folder_id.clone() };
     let mut directory = None;
     let (cwd, resolved, git) = match &request.target {
-        ExistingTeamTarget::Directory { path } if path != &row.path => {
-            let [_, at] = disk.selected.as_slice() else { return Err(unavailable(path)) };
+        ExistingTeamTarget::Directory { path } | ExistingTeamTarget::ProjectPath { path }
+            if path != &row.path || project_directory.is_some() => {
+            let at = match (project_directory, disk.selected.as_slice()) {
+                (Some(at), _) | (None, [_, at]) => at,
+                _ => return Err(unavailable(path)),
+            };
             if at.path != *path || !at.resolved.as_str().starts_with('/') {
                 return Err(unavailable(path));
             }
@@ -390,7 +534,8 @@ fn checked_target(
                             path: at.resolved.clone(),
                             registration: checkout.registration.clone().ok_or_else(|| unavailable(path))?,
                         },
-                    _ => TeamBinding::Legacy,
+                    _ if project_directory.is_none() => TeamBinding::Legacy,
+                    _ => return Err(unavailable(path)),
                 };
                 // Recheck the requested alias, but start and save a linked team at its registered path.
                 let cwd = match &binding {
@@ -400,7 +545,7 @@ fn checked_target(
                 (cwd.clone(), at.resolved.clone(), git)
             }
         }
-        ExistingTeamTarget::Main | ExistingTeamTarget::Directory { .. } => {
+        ExistingTeamTarget::Main | ExistingTeamTarget::Directory { .. } | ExistingTeamTarget::ProjectPath { .. } => {
             if disk.selected.len() != 1 { return Err(unavailable(&row.path)); }
             let git = if let Some(git) = &row.git {
                 Some(

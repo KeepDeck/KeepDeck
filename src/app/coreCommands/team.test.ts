@@ -186,15 +186,13 @@ describe("team.create", () => {
   });
 
   it("refuses a directory a team here works in unasked — naming the team, and the way to mean it", async () => {
-    const { registry, createTeam, previewTeamTarget } = setup([teamed()]);
+    const { registry, createTeam } = setup([teamed()]);
     const result = await registry.execute(
       "team.create",
       { workspace: "web", agentType: "claude", name: "second", directory: "/wt/api/", role: "lead" },
       PERSON,
     );
     expect(result.ok).toBe(false);
-    // The machine is asked about the folder as one spelling names it.
-    expect(previewTeamTarget).toHaveBeenCalledWith(expect.anything(), "root", { kind: "directory", path: "/wt/api" });
     // The refusal names whose the directory is, and the flag for when the
     // agent means a second team there.
     expect(message(result)).toContain("team-1");

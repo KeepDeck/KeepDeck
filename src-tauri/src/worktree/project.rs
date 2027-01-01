@@ -16,6 +16,7 @@ use keepdeck_lifecycle::domain::{
         InspectionError::{self, Busy, Unavailable},
         LinkedIdentity, Observations, Selected,
     },
+    journal::checkout_key,
     world::GitIdentity,
 };
 use std::{
@@ -63,7 +64,13 @@ pub(crate) fn folder_stamp(path: &Path) -> Option<String> {
 struct Folder<'a> {
     path: &'a Dir,
     selected: Pin,
-    git: Option<(Facts, Pin)>,
+    git: Option<Repository>,
+}
+
+struct Repository {
+    facts: Facts,
+    common: Pin,
+    root: Pin,
 }
 
 impl<'a> Folder<'a> {
@@ -75,7 +82,8 @@ impl<'a> Folder<'a> {
             None => None,
             Some(facts) => {
                 let common = Pin::open(&facts.layout.common).ok_or_else(unavailable)?;
-                Some((facts, common))
+                let root = Pin::open(&facts.layout.root).ok_or_else(unavailable)?;
+                Some(Repository { facts, common, root })
             }
         };
         Ok(Self {
@@ -91,8 +99,11 @@ impl<'a> Folder<'a> {
         if !self.selected.current(requested) {
             return Err(unavailable());
         }
-        let git = if let Some((facts, common)) = &self.git {
-            if facts.selected != self.selected.path || !common.current(&facts.layout.common) {
+        let git = if let Some(Repository { facts, common, root }) = &self.git {
+            if facts.selected != self.selected.path
+                || !common.current(&facts.layout.common)
+                || !root.current(&facts.layout.root)
+            {
                 return Err(unavailable());
             }
             Some(GitIdentity {
@@ -113,8 +124,14 @@ impl<'a> Folder<'a> {
             linked: self
                 .git
                 .as_ref()
-                .is_some_and(|(facts, _)| facts.kind == Kind::Linked),
+                .is_some_and(|repo| repo.facts.kind == Kind::Linked),
         })
+    }
+
+    fn checkout_key(&self) -> Option<String> {
+        let Repository { common, root, .. } = self.git.as_ref()?;
+        let key = |pin: &Pin| (pin.key.device, pin.key.inode);
+        Some(checkout_key(self.path, &dir(&common.path)?, key(common), key(root)))
     }
 }
 
@@ -130,7 +147,7 @@ pub(crate) fn inspect(locks: &RepoLocks, check: &FolderCheck) -> Inspection {
     let mut linked = Vec::new();
     let mut linked_ids = BTreeMap::new();
     let mut checkout_heads = BTreeMap::new();
-    for (facts, common) in folders.iter().filter_map(|f| f.git.as_ref()) {
+    for Repository { facts, common, .. } in folders.iter().filter_map(|f| f.git.as_ref()) {
         repos.insert(common.key, None);
         for row in facts.registrations.iter().filter(|row| !row.main) {
             linked.push(dir(&row.path).ok_or(Busy)?);
@@ -181,7 +198,7 @@ pub(crate) fn inspect(locks: &RepoLocks, check: &FolderCheck) -> Inspection {
     for folder in &folders {
         let current = read_facts(Path::new(folder.path.as_str()))
             .map_err(|_| Unavailable(folder.path.clone()))?;
-        if current.as_ref() != folder.git.as_ref().map(|(facts, _)| facts) {
+        if current.as_ref() != folder.git.as_ref().map(|repo| &repo.facts) {
             return Err(Unavailable(folder.path.clone()));
         }
         for row in current
@@ -224,6 +241,9 @@ pub(crate) fn inspect(locks: &RepoLocks, check: &FolderCheck) -> Inspection {
         linked,
         linked_ids,
         checkout_heads,
+        checkout_keys: folders.iter()
+            .filter_map(|folder| folder.checkout_key().map(|key| (folder.path.clone(), key)))
+            .collect(),
         bases,
     })
 }

@@ -14,6 +14,7 @@ import type { AgentInfo } from "../../domain/agents";
 import { type CommandSource } from "../../domain/commands";
 import {
   nextAutoTeamName,
+  normalizePath,
   sameDirectory,
   teamFull,
   teamIdsOf,
@@ -72,24 +73,16 @@ function locationAt(ws: Workspace, site: CreateTeamRequest["site"]): TeamLocatio
  * — voice — which acts on the person's gesture. */
 export const PERSON: CommandSource = { kind: "plugin", pluginId: "keepdeck.voice" };
 
-// Repo inspection is per-test switchable; probes report every path free.
-const hoistedRepoMode = vi.hoisted(() => ({
+// Let a command's preview wait here while a test changes the live deck.
+export const repoMode = {
   isRepo: false,
   inspect: null as null | (() => Promise<{
     isRepo: boolean;
     head: string;
     branch: string;
   }>),
-}));
-export const repoMode = hoistedRepoMode;
+};
 vi.mock("../../ipc/worktree", () => ({
-  inspectRepo: () =>
-    hoistedRepoMode.inspect?.() ??
-    Promise.resolve({
-      isRepo: hoistedRepoMode.isRepo,
-      head: "abc",
-      branch: "main",
-    }),
   probeWorktree: async () => ({
     exists: false,
     isWorktree: false,
@@ -291,14 +284,22 @@ export function setup(workspaces: Workspace[]) {
   };
   /** The machine's word on who works in a folder: here, the teams the deck
    * draws attached there. */
-  const previewTeamTarget = vi.fn<CoreCommandDeps["previewTeamTarget"]>(async (ref, folderId, target) => {
-    const ws = lifetime(ref);
-    if (!ws) return { kind: "refused", refusal: { kind: "notFound" } };
+  const previewMcpTeam = vi.fn<CoreCommandDeps["previewMcpTeam"]>(async (ws, directory) => {
+    if (directory === undefined && ws.worktreeBaseDir && (await repoMode.inspect?.() ?? repoMode).isRepo) {
+      return { kind: "ready", cwd: ws.cwd, site: { kind: "new", place: null, base: null } };
+    }
+    const folderId = ws.folders?.[0].id ?? "root";
+    const target = directory === undefined || directory === "root"
+      ? { kind: "main" as const }
+      : { kind: "directory" as const, path: normalizePath(directory) };
     const path = target.kind === "main" ? ws.cwd : target.path;
-    return teamPreview(ws, folderId, target, workspaces.flatMap((row) =>
+    const preview = teamPreview(ws, folderId, target, workspaces.flatMap((row) =>
       (row.teams ?? []).filter((team) => team.location.kind === "attached" && sameDirectory(team.location.cwd, path))
         .map(({ id }) => ({ workspace: row.id, team: id, user: { kind: "team" as const, team: id, path } })),
     ));
+    return preview.kind === "ready"
+      ? { kind: "ready", cwd: preview.checked.cwd, site: { kind: "checked", checked: preview.checked, users: preview.users, share: false } }
+      : preview;
   });
   const openSettings = vi.fn(() => true);
   const openUsage = vi.fn(() => true);
@@ -347,7 +348,7 @@ export function setup(workspaces: Workspace[]) {
     judgeSpawn,
     judgeControl,
     models,
-    previewTeamTarget,
+    previewMcpTeam,
     activateTeam,
     requestDisbandTeam,
     requestSuspendTeam,
@@ -386,7 +387,7 @@ export function setup(workspaces: Workspace[]) {
     judgeSpawn,
     judgeControl,
     models,
-    previewTeamTarget,
+    previewMcpTeam,
     activateTeam,
     requestDisbandTeam,
     requestSuspendTeam,

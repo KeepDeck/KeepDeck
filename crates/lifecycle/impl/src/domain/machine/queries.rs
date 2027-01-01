@@ -20,7 +20,7 @@ mod folder_usage;
 pub(super) use folder_usage::{folder_usage, FolderUsageFacts};
 pub use folder_usage::{FolderUsage, FolderUser, LocationUser};
 mod team_target;
-pub use team_target::{CheckedTeamTarget, ExistingTeamTarget, PreviousTeamTarget, TeamTargetPreview, TeamTargetRequest};
+pub use team_target::{CheckedTeamTarget, ExistingTeamTarget, McpTeamSite, PreviousTeamTarget, TeamTargetPreview, TeamTargetRequest};
 
 /// A missing final entry and the volume its physical parent is on now.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

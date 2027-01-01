@@ -116,6 +116,9 @@ pub struct Observations {
     /// HEAD of each verified checkout, keyed by its canonical root.
     #[serde(default)]
     pub checkout_heads: std::collections::BTreeMap<Dir, CheckoutHead>,
+    /// Source fingerprints for the selected project directories.
+    #[serde(default)]
+    pub checkout_keys: std::collections::BTreeMap<Dir, String>,
     pub bases: Vec<Dir>,
 }
 

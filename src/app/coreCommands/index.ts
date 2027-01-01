@@ -1,7 +1,7 @@
 import type { AgentInfo } from "../../domain/agents";
 import type { CommandRegistry } from "../../domain/commands";
 import type { PaneActivity } from "../../domain/status";
-import type { AgentLifecycle } from "../../domain/deck";
+import type { AgentLifecycle, Workspace } from "../../domain/deck";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import type { IntentOutcome, ResumeOutcome, SuspendResult } from "../../domain/lifecycle";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
@@ -109,9 +109,8 @@ export interface CoreCommandDeps {
   judgeControl(asker: Asker, team: string): Promise<ControlRefusal | null>;
   /** The models each agent offers, for the doors above and `agent.models`. */
   models: ModelsPort;
-  /** The teams the lifecycle machine says work in a folder — what an
-   * occupied directory is refused by, naming its team. */
-  previewTeamTarget: import("../teamBirth").PreviewTarget;
+  /** Resolve the command's directory against its original workspace. */
+  previewMcpTeam(workspace: Workspace, directory: string | undefined): Promise<import("../../ipc/generated/lifecycle/McpTeamSite").McpTeamSite>;
   /** Put the person inside a team — its workspace on screen, the team open
    * on the stage — the operation a team card performs. */
   activateTeam(wsId: string, teamId: string): void;

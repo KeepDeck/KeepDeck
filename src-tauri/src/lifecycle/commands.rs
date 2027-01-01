@@ -221,6 +221,17 @@ pub fn lifecycle_preview_team_target(
     super::folder_usage::preview_target(&lifecycle, &read, team, target)
 }
 
+#[tauri::command(async)]
+pub fn lifecycle_preview_mcp_team(
+    lifecycle: tauri::State<'_, Lifecycle>,
+    read: FolderUsageRead,
+    folders: Vec<ProjectFolder>,
+    base: Option<Dir>,
+    directory: Option<String>,
+) -> queries::McpTeamSite {
+    super::folder_usage::preview_mcp_team(&lifecycle, &read, &folders, base.as_ref(), directory.as_deref())
+}
+
 #[tauri::command]
 pub fn lifecycle_check_team_share(site: Site, shared: bool, confirmation: Option<String>) -> TeamShareCheck {
     check_team_share(site, shared, confirmation.as_deref(), |snapshot| {

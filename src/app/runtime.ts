@@ -71,6 +71,7 @@ import {
   previewFolderChange,
   previewIntent,
   previewTeamTarget,
+  previewMcpTeam,
   readFolderUsage,
   releaseLease,
   reportApplied,
@@ -899,7 +900,14 @@ export function createAppRuntime(
     previewClose: previewIntent,
     models: modelCatalogs,
     roles: { catalog: getRoleCatalog, create: createRole },
-    previewTeamTarget: previewTarget,
+    previewMcpTeam: (workspace, directory) => {
+      const folders = workspace.folders ?? [{ id: "root", path: workspace.cwd }];
+      const stale = { kind: "refused", refusal: { kind: "workspaceChanged" } } as const;
+      return withFolderFacts<Awaited<ReturnType<typeof previewMcpTeam>>>(workspace, folders[0].id, stale, async (read, current) => {
+        const answer = await previewMcpTeam(read, folders, workspace.worktreeBaseDir, directory);
+        return current() ? answer : stale;
+      }, "all").catch(() => ({ kind: "usageUnknown", users: [] }));
+    },
   });
   const openReference = createReferenceOpener({ deck: deckStore, feed: tasks.access.feed, application });
   const pluginDeckBridge = createPluginDeckBridge(deckStore, plugins);

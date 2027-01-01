@@ -144,7 +144,7 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
-      previewTeamTarget: async () => ({ kind: "usageUnknown", users: [] }),
+      previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const view = ui();
     controller.bindUi(view);
@@ -204,7 +204,7 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
-      previewTeamTarget: async () => ({ kind: "usageUnknown", users: [] }),
+      previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const view = ui();
     controller.bindUi(view);
@@ -275,7 +275,7 @@ describe("application controller", () => {
         previewClose: noPreview,
         models: { ask: async () => ({ kind: "notOffered" }) },
         roles: noRoles,
-        previewTeamTarget: async () => ({ kind: "usageUnknown", users: [] }),
+        previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
       });
       controller.bindUi(ui());
       disposals.push(() => controller.dispose());
@@ -349,7 +349,7 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
-      previewTeamTarget: async () => ({ kind: "usageUnknown", users: [] }),
+      previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const view = ui();
     controller.bindUi(view);
@@ -404,7 +404,7 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
-      previewTeamTarget: async () => ({ kind: "usageUnknown", users: [] }),
+      previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const view = ui();
     controller.bindUi(view);
@@ -455,7 +455,7 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
-      previewTeamTarget: async () => ({ kind: "usageUnknown", users: [] }),
+      previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     controller.bindUi(ui());
     return { deck, orchestrator, focus, writer, controller, plugins, target };
@@ -549,7 +549,7 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
-      previewTeamTarget: async () => ({ kind: "usageUnknown", users: [] }),
+      previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const view = ui();
     controller.bindUi(view);
@@ -635,7 +635,7 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
-      previewTeamTarget: async () => ({ kind: "usageUnknown", users: [] }),
+      previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const view = ui();
     controller.bindUi(view);
@@ -663,7 +663,7 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
-      previewTeamTarget: async () => ({ kind: "usageUnknown", users: [] }),
+      previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const stats: Notification = { id: "n-1", title: "Badge", severity: "info", at: 0, source: { type: "stats", tab: "achievements" } };
     const task: Notification = { id: "n-2", title: "A task", severity: "info", at: 0, source: { type: "tasks", workspace: { id: target.id, instance: target.instance }, taskId: "task-7" } };
@@ -703,7 +703,7 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
-      previewTeamTarget: async () => ({ kind: "usageUnknown", users: [] }),
+      previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const view = ui();
     controller.bindUi(view);
@@ -731,7 +731,7 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
-      previewTeamTarget: async () => ({ kind: "usageUnknown", users: [] }),
+      previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const view = ui();
     controller.bindUi(view);
@@ -764,7 +764,7 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
-      previewTeamTarget: async () => ({ kind: "usageUnknown", users: [] }),
+      previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const view = ui();
     controller.bindUi(view);
@@ -807,7 +807,7 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
-      previewTeamTarget: async () => ({ kind: "usageUnknown", users: [] }),
+      previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const view = ui();
     controller.bindUi(view);

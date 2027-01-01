@@ -202,6 +202,81 @@ describe("the agents' lifecycle commands, on the host", () => {
     expect(d.intents().map(({ kind }) => kind)).toContain("createTeam");
   });
 
+  it("keeps the legacy MCP root and starts explicit MCP paths in their own repository", async () => {
+    const h = host();
+    const kernel = join(h.work, "kernel");
+    const k0 = join(h.work, "k0");
+    const k0Tree = join(h.trees, "k0-review");
+    const driverFolder = join(h.work, "driver");
+    const git = (cwd: string, ...args: string[]) => execFileSync("git", args, {
+      cwd, env: { PATH: process.env.PATH, HOME: h.home, GIT_CONFIG_NOSYSTEM: "1" }, encoding: "utf8",
+    }).trim();
+    for (const [repo, branch] of [[kernel, "kernel-main"], [k0, "k0-main"]]) {
+      mkdirSync(repo);
+      git(repo, "init", "-q", "-b", branch);
+      git(repo, "-c", "user.name=kd", "-c", "user.email=kd@localhost", "commit", "-q", "--allow-empty", "-m", branch);
+    }
+    git(k0, "worktree", "add", "-q", "-b", "review", k0Tree);
+    mkdirSync(driverFolder);
+    writeFileSync(join(h.home, "deck.json"), JSON.stringify({
+      version: 19, minVersion: 19, activeId: "ws-1",
+      workspaces: [{
+        id: "ws-1", name: "Mi Pad", cwd: kernel, worktreeBaseDir: h.trees,
+        folders: [{ id: "kernel", path: kernel }, { id: "k0", path: k0 }], panes: [],
+      }, {
+        id: "ws-2", name: "Driver", cwd: driverFolder, worktreeBaseDir: null, panes: [],
+      }],
+    }));
+    const d = await open();
+    await uiOn(d);
+    const project = d.workspace();
+    const caller = d.runtime.deckStore.getSnapshot().workspaces.find(({ id }) => id === "ws-2");
+    if (!caller) throw new Error("driver workspace is missing");
+    const driverPane = await d.addAgent({ workspace: caller, role: "lead" });
+    await d.upAndBound(driverPane);
+    await savedBindings(d);
+    const ask = asAgent(d, driverPane);
+    expect(answered(await ask("workspace.list", {}))).toContainEqual(expect.objectContaining({ id: project.id, cwd: kernel }));
+    const args = { workspace: project.id, agentType: STUB_AGENT, model: "cli-default", role: "lead" };
+    const create = (name: string, directory?: string) => ask("team.create", { ...args, name, ...(directory && { directory }) });
+    const cwd = async (made: object, path: string, target: object) => {
+      const pane = text(made, "paneId");
+      await d.upAndBound(pane);
+      await d.type(pane, "pwd");
+      await until(`the first member runs in ${path}`, () => d.output(pane).includes(`stub: cwd ${path}`));
+      expect(teamNamed(d.workspace(), text(made, "name"))?.target).toMatchObject(target);
+      await savedBindings(d);
+    };
+    const gitState = (repo: string) => [git(repo, "show-ref"), git(repo, "worktree", "list", "--porcelain")];
+    const beforeK0 = gitState(k0);
+    const made = answered(await create("default"));
+    const worktree = worktreeIn(made);
+    expect(worktree.path.startsWith(`${h.trees}/`)).toBe(true);
+    await cwd(made, worktree.path, { kind: "linked", folderId: "kernel" });
+    expect(git(kernel, "rev-parse", worktree.branch)).toBe(git(kernel, "rev-parse", "HEAD"));
+    expect(git(kernel, "worktree", "list", "--porcelain")).toContain(`worktree ${worktree.path}`);
+    const afterDefault = gitState(kernel);
+    expect(gitState(k0)).toEqual(beforeK0);
+
+    await cwd(answered(await create("root", "root")), kernel, { kind: "main", folderId: "kernel" });
+    const begin = h.hold({ request: "lifecycle_begin_detach" });
+    const stale = create("stale", k0);
+    await begin.caught;
+    git(k0, "switch", "-q", "-c", "moved");
+    begin.release();
+    refused(await stale);
+    expect(teamNamed(d.workspace(), "stale")).toBeUndefined();
+    expect(d.workspace().panes).toHaveLength(2);
+    refused(await create("outside", driverFolder));
+    expect(teamNamed(d.workspace(), "outside")).toBeUndefined();
+
+    const afterSwitch = gitState(k0);
+    await cwd(answered(await create("k0", k0)), k0, { kind: "main", folderId: "k0" });
+    await cwd(answered(await create("review", k0Tree)), k0Tree, { kind: "linked", folderId: "k0" });
+    expect(gitState(kernel)).toEqual(afterDefault);
+    expect(gitState(k0)).toEqual(afterSwitch);
+  });
+
   it("team.create shares only the checkout and users confirmed through MCP", async () => {
     const d = await open();
     d.gitRepo();
