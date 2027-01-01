@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { listWorktrees } from "../../ipc/worktree";
 import { claimsOn } from "../../ipc/lifecycle";
 import { callsOf, commandsHeard, useHost } from "../../testing/host/host";
-import { startDeck, type Deck } from "../../testing/host/deck";
+import { deckOnDisk, quitAfter, startDeck, type Deck } from "../../testing/host/deck";
+import { STUB_AGENT } from "../../testing/host/stubPlugin";
 
 /**
  * Where a team runs, end to end on the app itself: the workspace's root, a
@@ -61,6 +62,84 @@ describe("where a team runs, on the host", () => {
     await host().until("the team is gone, and the disband is over", () => d.workspace().panes.length === 0 && d.over(mark), 15_000);
     expect(existsSync(cwd)).toBe(false);
     expect(git(host().work, "branch", "--list", branch)).toBe("");
+  });
+
+  it("keeps each team of a v18 deck in the worktree it ran in, and ties it to a folder only by a receipt", async () => {
+    const outside = join(host().trees, "outside");
+    const before = join(host().work, "before");
+    const outsideTeam = "team-outside";
+    const closedLead = "pane-770000000001";
+    const made = await quitAfter(
+      host(),
+      async (d) => {
+        d.gitRepo();
+        const ws = await d.workspaceUp();
+        const paneId = await d.addAgent({ role: "lead", site: { kind: "new", place: null, base: null } });
+        return { wsId: ws.id, paneId, session: await d.upAndBound(paneId), teamId: d.pane(paneId).team.teamId, cwd: firstCwd(d, paneId) };
+      },
+      (onDisk, { session }) => onDisk.includes(session),
+      ({ wsId }) => {
+        mkdirSync(before);
+        git(host().work, "worktree", "add", "-q", "-b", "outside", outside);
+        // The deck as the last release wrote it: one directory, no folders,
+        // and neither a team's source nor a pane's own start.
+        const deckFile = join(host().home, "deck.json");
+        const { activeId, workspaces: [ws] } = JSON.parse(readFileSync(deckFile, "utf8"));
+        const { folders: _folders, ...project } = ws;
+        writeFileSync(deckFile, JSON.stringify({
+          version: 18, minVersion: 18, activeId,
+          workspaces: [{
+            ...project, cwd: host().work,
+            teams: [
+              ...ws.teams.map(({ source: _source, ...team }: Record<string, unknown>) => team),
+              { id: outsideTeam, name: "outside", cwd: outside, branch: "outside" },
+            ],
+            panes: [
+              ...ws.panes.map(({ start: _start, ...pane }: Record<string, unknown>) => pane),
+              { id: closedLead, agentType: STUB_AGENT, team: { teamId: outsideTeam, role: "lead" }, session: { id: "earlier", boundAt: "1" } },
+            ],
+          }],
+        }));
+        appendFileSync(join(host().home, "journal.jsonl"), JSON.stringify({
+          v: 1, e: "bound", wsId,
+          record: { agent: STUB_AGENT, sessionId: "earlier", paneId: closedLead, cwd: before, teamId: outsideTeam, boundAt: "1" },
+        }) + "\n");
+      },
+    );
+    const worktrees = git(host().work, "worktree", "list", "--porcelain");
+    const saved = () => JSON.parse(deckOnDisk(host())).workspaces[0];
+
+    const d = await open();
+    await host().until("the upgraded deck is up", () => d.settled(), 15_000);
+    const upgraded = saved();
+    expect(upgraded).toMatchObject({
+      id: made.wsId,
+      folders: [{ id: "root", path: host().work }],
+      teams: [
+        { id: made.teamId, cwd: made.cwd, source: { folderId: "root", registration: { checkout: expect.any(String), admin: expect.any(String) } } },
+        { id: outsideTeam, cwd: outside, branch: "outside", source: null },
+      ],
+      panes: [
+        { id: made.paneId, start: { kind: "fixed", cwd: made.cwd }, session: { id: made.session } },
+        { id: closedLead, start: { kind: "fixed", cwd: before }, session: { id: "earlier" } },
+      ],
+    });
+
+    const member = await d.memberUp(outsideTeam, "impl-1");
+    await d.type(member, "pwd");
+    await host().until("the new member says where it runs", () => d.output(member).includes(`stub: cwd ${outside}`), 15_000);
+    await d.deckSaved();
+    d.dispose();
+    deck = null;
+    await host().relaunch("quit");
+
+    const again = await open();
+    await host().until("the deck is up again", () => again.settled(), 15_000);
+    expect(saved().folders).toEqual(upgraded.folders);
+    expect(saved().teams).toEqual(upgraded.teams);
+    expect(again.pane(member).start).toMatchObject({ kind: "fixed", cwd: outside });
+    expect(again.pane(closedLead).start).toMatchObject({ kind: "fixed", cwd: before });
+    expect(git(host().work, "worktree", "list", "--porcelain")).toBe(worktrees);
   });
 
   /** A fork of the agent's conversation onto `team` under `role`, asked. */
