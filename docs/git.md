@@ -207,9 +207,11 @@ An agent on the team reads staged and working changes with the Git tools of Keep
 | `keepdeck_git_more` | The next part of any of these |
 
 - One answer holds up to 16 KiB. `next` is set while there is more. A line too long for one answer is divided: `cut` marks the unfinished line, and the next part gives its byte `offset` in the line.
+- A path that takes more than 4 KiB in the answer is shortened, and `pathCut` gives its full length in bytes. The file still opens by its `index`.
 - Lines count from zero, and the end of a range is not included.
 - `coarse` means that the lines were too many or too different to match, so one block covers everything between the equal start and end. `same` means equal text. `notText` means that a side is binary, a link, a submodule or larger than 1 MiB, as its `kind` says.
-- `conflict` means that the code changed since the first part. Start again from `keepdeck_git_changes`. `denied` for a key means that it has expired or belongs to another session. Open the diff again.
+- Later parts and other lines show the code as it was when the diff was opened, even if the files have changed since. KeepDeck keeps up to 4 MiB of opened diffs and 1 MiB of lists for each agent session. What no longer fits is read again when it is needed.
+- `conflict` means that the code has changed: the earlier text is no longer kept, or a comment was written on it. Start again from `keepdeck_git_changes`. `denied` for a key means that it has expired or belongs to another session. Open the diff again.
 
 ## Keyboard reference for macOS
 

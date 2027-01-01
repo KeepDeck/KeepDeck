@@ -207,13 +207,16 @@ fn closed_dock_uses_the_live_assignment_for_private_drafts_and_public_authors() 
 }
 
 #[test]
-fn a_cursor_reads_on_from_the_same_version_in_its_own_session_only() {
+fn a_cursor_reads_on_from_what_it_was_given_or_reports_a_conflict() {
     let temp = tempfile::tempdir().unwrap();
     let repo = working_repo(temp.path());
     let long = "é\"\u{1f600}".repeat(9000);
     fs::write(repo.join("a"), format!("{long}\nend\n")).unwrap();
     for n in 0..250 {
-        fs::write(repo.join(format!("new-{n:03}")), "x\n").unwrap();
+        fs::write(repo.join(format!("new-{n:03}-{}", "x".repeat(180))), "x\n").unwrap();
+    }
+    for n in 0..5 {
+        fs::write(repo.join(format!("big-{n}")), "x".repeat(1_000_000)).unwrap();
     }
     let (host, bridge) = setup(temp.path(), &repo, FIRST);
     let bounded = |value: Value| {
@@ -231,7 +234,7 @@ fn a_cursor_reads_on_from_the_same_version_in_its_own_session_only() {
         }
         part = more(&part);
     }
-    assert_eq!((paths.len(), &first["total"]), (251, &json!(251)));
+    assert_eq!((paths.len(), &first["total"]), (256, &json!(256)));
     assert!(paths.iter().enumerate().all(|(n, row)| row["index"] == n));
 
     let open = json!({"version":first["version"],"index":0,"view":"working"});
@@ -258,16 +261,87 @@ fn a_cursor_reads_on_from_the_same_version_in_its_own_session_only() {
     assert_eq!(lines["part"], json!({"lines":[1,2],"text":"end\n"}));
     assert_eq!(lines["next"], Value::Null);
 
+    // Other files take the place of this one, and it is read again.
+    let crowd = |version: &Value| {
+        for index in 1..6 {
+            let open = json!({"version":version,"index":index,"view":"working"});
+            assert_eq!(call(&bridge, "diff", open)["diff"], "blocks");
+        }
+    };
+    let second = more(&diff)["blocks"].clone();
+    crowd(&first["version"]);
+    assert_eq!(more(&diff)["blocks"], second);
+
+    // What is kept outlives the files. A comment on it does not.
     fs::write(repo.join("a"), "moved on\n").unwrap();
-    let stale = |tool: &str, args: Value| call(&bridge, tool, args)["code"].clone();
-    assert_eq!(stale("more", json!({"cursor":diff["next"]})), "conflict");
-    assert_eq!(stale("lines", ask), "conflict");
-    fs::remove_file(repo.join("new-000")).unwrap();
-    assert_eq!(stale("more", json!({"cursor":first["next"]})), "conflict");
-    drop(host);
-    let (_host, other) = setup(temp.path(), &repo, FIRST);
-    let foreign = call(&other, "more", json!({"cursor":first["next"]}));
-    assert_eq!(foreign["code"], "denied");
+    assert_eq!(more(&diff)["blocks"], second);
+    assert_eq!(call(&bridge, "lines", ask.clone())["part"], lines["part"]);
+    let listed = more(&first)["changes"].clone();
+    assert_eq!(listed[0], paths[first["changes"].as_array().unwrap().len()]);
+    let code = |tool: &str, args: Value| call(&bridge, tool, args)["code"].clone();
+    let note = json!({"file":diff["file"],"snapshot":diff["snapshot"],"side":"after",
+        "first":1,"end":2,"body":"late","key":"late"});
+    assert_eq!(code("create", note), "conflict");
+
+    // Once it has to be read again, the change shows.
+    let mut version = Value::Null;
+    for _ in 0..20 {
+        version = call(&bridge, "changes", json!({}))["version"].clone();
+    }
+    crowd(&version);
+    assert_eq!(code("more", json!({"cursor":first["next"]})), "conflict");
+    assert_eq!(code("more", json!({"cursor":diff["next"]})), "conflict");
+    assert_eq!(code("lines", ask.clone()), "conflict");
+
+    // A kept text still belongs to the grant it was read under.
+    let owner = &bridge.native.owner;
+    let kept = call(&bridge, "diff", json!({"version":version,"index":1,"view":"working"}));
+    assert!(owner.replace(host.page(), 2, vec![]));
+    let next = line("more", json!({"cursor":kept["next"]})).to_string();
+    let revoked = bridge.review_test_line(next, || "live".into());
+    assert!(revoked.get("error").is_some());
+    assert!(owner.replace(host.page(), 3, vec![seat(FIRST, "live")]));
+    owner.refresh();
+    assert_eq!(code("more", json!({"cursor":kept["next"]})), "denied");
+    assert_eq!(code("lines", json!({"file":kept["file"],"side":"after","first":0,"end":1})), "denied");
+}
+
+#[test]
+fn a_path_too_long_for_an_answer_is_marked_and_its_file_still_opens() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = working_repo(temp.path());
+    // No file system takes this name, but the index and a commit do.
+    let path = "\u{1}".repeat(3014);
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(&repo)
+            .env("HOME", temp.path())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .args(["-c", "user.name=test", "-c", "user.email=test@example.com"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let blob = git(&["rev-parse", "HEAD:a"]);
+    git(&["update-index", "--add", "--cacheinfo", &format!("100644,{blob},{path}")]);
+    let tree = git(&["write-tree"]);
+    let commit = git(&["commit-tree", &tree, "-p", "HEAD", "-m", "long"]);
+    git(&["update-ref", "HEAD", &commit]);
+    git(&["update-index", "--force-remove", &path]);
+    let (_host, bridge) = setup(temp.path(), &repo, FIRST);
+    let changes = call(&bridge, "changes", json!({}));
+    let row = &changes["changes"][0];
+    assert!(changes.to_string().len() <= 16 * 1024);
+    assert_eq!((&changes["total"], &row["pathCut"]), (&json!(2), &json!(3014)));
+    assert!(path.starts_with(row["path"].as_str().unwrap()));
+    let open = json!({"version":changes["version"],"index":0,"view":"staged"});
+    let diff = call(&bridge, "diff", open);
+    assert!(diff.to_string().len() <= 16 * 1024);
+    assert_eq!(diff["before"]["pathCut"], 3014);
+    assert_eq!(diff["blocks"][0]["text"], "-before\n");
 }
 
 #[test]

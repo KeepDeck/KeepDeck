@@ -465,8 +465,9 @@ impl ReviewFile {
         *self.contents[index].get_or_init(|| Sha256::digest(text).into())
     }
 
-    pub fn file(&self) -> &GitComparison {
-        &self.pair
+    /// What it read, for an owner that goes on after the checkout moves.
+    pub fn into_comparison(self) -> GitComparison {
+        self.pair
     }
 
     pub fn capture(

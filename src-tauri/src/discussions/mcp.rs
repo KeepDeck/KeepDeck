@@ -3,6 +3,7 @@
 use super::*;
 use crate::mcp::git::Intent;
 use keepdeck_discussions_api::Resource;
+use keepdeck_git_operations::domain::reading::Reading;
 use keepdeck_lifecycle_api::LiveDirectory;
 use keepdeck_mcp_connections::WorkerRequest;
 use serde::Deserialize;
@@ -51,35 +52,49 @@ struct Lease {
     opening: Mutex<()>,
     files: Keys<(Selection, Presentation)>,
     cursors: Keys<execute::More>,
+    readings: Keys<Arc<Reading>>,
+    lists: Keys<Arc<execute::List>>,
 }
 
-/// What an agent can name again in this session. The key unused for the
-/// longest time goes first, so a lost answer can still be asked for again.
-struct Keys<T>(Mutex<VecDeque<(String, T)>>);
-
-impl<T> Default for Keys<T> {
-    fn default() -> Self {
-        Self(Mutex::default())
-    }
+/// What an agent can name again in this session, in a bounded number and
+/// size. The key unused for the longest time goes first, so a lost answer
+/// can still be asked for again.
+struct Keys<T> {
+    entries: Mutex<VecDeque<(String, usize, T)>>,
+    bytes: usize,
 }
 
 impl<T: Clone> Keys<T> {
-    fn keep(&self, key: String, value: T) -> Result<(), Failure> {
-        let mut keys = self.0.lock().map_err(|_| Failure::Unavailable)?;
-        if keys.len() == 64 {
-            keys.pop_front();
+    fn new(bytes: usize) -> Self {
+        Self {
+            entries: Mutex::default(),
+            bytes,
         }
-        keys.push_back((key, value));
+    }
+
+    fn keep(&self, key: String, size: usize, value: T) -> Result<(), Failure> {
+        let mut entries = self.entries.lock().map_err(|_| Failure::Unavailable)?;
+        entries.retain(|(k, ..)| k != &key);
+        let mut total = size + entries.iter().map(|(_, size, _)| size).sum::<usize>();
+        while entries.len() == 64 || total > self.bytes {
+            let Some((_, size, _)) = entries.pop_front() else {
+                break;
+            };
+            total -= size;
+        }
+        entries.push_back((key, size, value));
         Ok(())
     }
 
-    fn find(&self, key: &str) -> Result<T, Failure> {
-        let mut keys = self.0.lock().map_err(|_| Failure::Unavailable)?;
-        let at = keys.iter().position(|(k, _)| k == key);
-        let entry = at.and_then(|at| keys.remove(at)).ok_or(Failure::Denied)?;
-        let value = entry.1.clone();
-        keys.push_back(entry);
-        Ok(value)
+    fn find(&self, key: &str) -> Result<Option<T>, Failure> {
+        let mut entries = self.entries.lock().map_err(|_| Failure::Unavailable)?;
+        let at = entries.iter().position(|(k, ..)| k == key);
+        let Some(entry) = at.and_then(|at| entries.remove(at)) else {
+            return Ok(None);
+        };
+        let value = entry.2.clone();
+        entries.push_back(entry);
+        Ok(Some(value))
     }
 }
 
@@ -128,8 +143,10 @@ impl Lease {
             directory,
             mount: OnceLock::new(),
             opening: Mutex::new(()),
-            files: Keys::default(),
-            cursors: Keys::default(),
+            files: Keys::new(0),
+            cursors: Keys::new(0),
+            readings: Keys::new(execute::READINGS),
+            lists: Keys::new(execute::LISTS),
         })
     }
 

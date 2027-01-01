@@ -4,7 +4,10 @@
 use super::*;
 use keepdeck_discussions_api::ReviewLink;
 use keepdeck_git_operations::{
-    domain::{reading::At, wire::GitFailure},
+    domain::{
+        reading::{At, Name, Reading},
+        wire::{GitFailure, GitName},
+    },
     infrastructure::review::{changes, Pane},
 };
 use serde_json::{json, Value};
@@ -16,11 +19,18 @@ const ANSWER: usize = 16 * 1024;
 const KEYS: usize = 64;
 const CHANGES: usize = 100;
 
-/// Where the rest of an answer starts. It names the request and what it read,
-/// so a changed checkout is a conflict and never a mix of two versions.
+/// Bytes of the comparisons and of the lists that a session keeps, so that
+/// reading on does not read the checkout again. One file always fits.
+pub(super) const READINGS: usize = 4 * 1024 * 1024;
+pub(super) const LISTS: usize = 1024 * 1024;
+
+/// Where the rest of an answer starts. It names what the first part was read
+/// from. That stays as it was, or is read again and must be the same version,
+/// so the parts never mix two.
 #[derive(Clone)]
 pub(super) enum More {
     Changes {
+        list: String,
         version: String,
         from: usize,
     },
@@ -31,9 +41,23 @@ pub(super) enum More {
     Lines {
         file: String,
         side: Pane,
-        range: Range<usize>,
+        range: Range<u32>,
         at: At,
     },
+}
+
+struct Change {
+    path: GitName,
+    staged: char,
+    unstaged: char,
+}
+
+/// The changed files of one version, or as many of them as may be kept.
+pub(super) struct List {
+    version: String,
+    total: usize,
+    from: usize,
+    rows: Vec<Change>,
 }
 
 #[derive(Default)]
@@ -128,12 +152,31 @@ impl Work<'_> {
 
     /// The file behind a key, only while it is still the one that was shown.
     fn reopen(&self, key: &str) -> Result<(ReviewFile, Selection, Presentation), Failure> {
-        let (selection, presentation) = self.lease.files.find(key)?;
+        let (selection, presentation) = self.lease.files.find(key)?.ok_or(Failure::Denied)?;
         let file = self.file(&selection)?;
         if file.presentation() != presentation {
             return Err(Failure::Conflict);
         }
         Ok((file, selection, presentation))
+    }
+
+    /// What the agent was shown under a key. It owes nothing to the files of
+    /// today: a write checks them by itself, in `reopen`.
+    fn reading(&self, key: &str) -> Result<(Presentation, Arc<Reading>), Failure> {
+        let known = self.lease.files.find(key)?.ok_or(Failure::Denied)?;
+        if let Some(reading) = self.lease.readings.find(key)? {
+            return Ok((known.1, reading));
+        }
+        let (file, _, presentation) = self.reopen(key)?;
+        Ok((presentation, self.hold(key, file)?))
+    }
+
+    fn hold(&self, key: &str, file: ReviewFile) -> Result<Arc<Reading>, Failure> {
+        let reading = Arc::new(Reading::new(file.into_comparison()));
+        self.lease
+            .readings
+            .keep(key.to_owned(), reading.size(), reading.clone())?;
+        Ok(reading)
     }
 
     /// Fill `head` with what fits beside it, and a cursor to the rest.
@@ -144,57 +187,95 @@ impl Work<'_> {
     ) -> Result<Value, Failure> {
         let cursor = uuid::Uuid::new_v4().to_string();
         head["next"] = json!(cursor);
-        let room = ANSWER.saturating_sub(head.to_string().len() + KEYS).max(KEYS);
+        let room = ANSWER
+            .saturating_sub(head.to_string().len() + KEYS)
+            .max(KEYS);
         match fill(&mut head, room)? {
-            Some(more) => self.lease.cursors.keep(cursor, more)?,
+            Some(more) => self.lease.cursors.keep(cursor, 0, more)?,
             None => head["next"] = Value::Null,
         }
         Ok(head)
     }
 
-    fn changes(&self, after: Option<(String, usize)>) -> Result<Value, Failure> {
+    /// Observe the changed files, and keep those from `from` on.
+    fn list(&self, key: &str, version: Option<&str>, from: usize) -> Result<Arc<List>, Failure> {
         let state = changes(self.mount.checkout()?).map_err(failure)?;
-        let from = match after {
-            Some((version, _)) if version != state.version => return Err(Failure::Conflict),
-            Some((_, from)) => from,
-            None => 0,
-        };
-        let head = json!({"version":state.version,"total":state.changes.len()});
+        if version.is_some_and(|version| version != state.version) {
+            return Err(Failure::Conflict);
+        }
+        let mut size = 0;
+        let mut rows = Vec::new();
+        for c in state.changes.iter().skip(from) {
+            let path = match &c.path {
+                GitName::Text(text) => text.len(),
+                GitName::Raw { bytes } => bytes.len(),
+            };
+            size += size_of::<Change>() + path;
+            if !rows.is_empty() && size > LISTS {
+                break;
+            }
+            rows.push(Change {
+                path: c.path.clone(),
+                staged: c.staged,
+                unstaged: c.unstaged,
+            });
+        }
+        rows.shrink_to_fit();
+        let list = Arc::new(List {
+            total: state.changes.len(),
+            version: state.version,
+            from,
+            rows,
+        });
+        self.lease
+            .lists
+            .keep(key.to_owned(), size.min(LISTS), list.clone())?;
+        Ok(list)
+    }
+
+    fn changes(&self, key: String, list: &List, from: usize) -> Result<Value, Failure> {
+        let head = json!({"version":list.version,"total":list.total});
         self.answer(head, |head, mut room| {
             let mut rows = Vec::new();
-            let mut more = None;
-            for (index, c) in state.changes.iter().enumerate().skip(from) {
-                let row = json!({
-                    "index":index,"path":c.path,"staged":c.staged,"unstaged":c.unstaged
-                });
+            for (index, c) in (from..).zip(&list.rows[from - list.from..]) {
+                let mut row = json!(Name::from(&c.path));
+                row["index"] = json!(index);
+                row["staged"] = json!(c.staged);
+                row["unstaged"] = json!(c.unstaged);
                 let size = row.to_string().len() + 1;
                 if !rows.is_empty() && (rows.len() == CHANGES || size > room) {
-                    more = Some(More::Changes {
-                        version: state.version.clone(),
-                        from: index,
-                    });
                     break;
                 }
                 room = room.saturating_sub(size);
                 rows.push(row);
             }
+            let end = from + rows.len();
             head["changes"] = json!(rows);
-            Ok(more)
+            Ok((end < list.total).then(|| More::Changes {
+                list: key,
+                version: list.version.clone(),
+                from: end,
+            }))
         })
     }
 
-    fn diff(&self, key: String, file: &ReviewFile, at: Option<At>) -> Result<Value, Failure> {
-        let Presentation::Git { snapshot } = file.presentation() else {
+    fn diff(
+        &self,
+        key: String,
+        presentation: Presentation,
+        reading: &Reading,
+        at: Option<At>,
+    ) -> Result<Value, Failure> {
+        let Presentation::Git { snapshot } = presentation else {
             return Err(Failure::Invalid);
         };
-        let pair = file.file();
         let mut head = json!({"file":key,"snapshot":snapshot});
         if at.is_none() {
-            head["before"] = json!(pair.before.as_ref().map(|side| side.facts()));
-            head["after"] = json!(pair.after.as_ref().map(|side| side.facts()));
+            head["before"] = json!(reading.before());
+            head["after"] = json!(reading.after());
         }
         self.answer(head, |head, room| {
-            let (outcome, blocks, next) = pair.blocks(at.unwrap_or_default(), room);
+            let (outcome, blocks, next) = reading.blocks(at, room);
             head["diff"] = json!(outcome);
             head["blocks"] = json!(blocks);
             Ok(next.map(|at| More::Diff { file: key, at }))
@@ -205,13 +286,12 @@ impl Work<'_> {
         &self,
         key: String,
         side: Pane,
-        range: Range<usize>,
-        at: At,
+        range: Range<u32>,
+        at: Option<At>,
     ) -> Result<Value, Failure> {
-        let (file, ..) = self.reopen(&key)?;
+        let (_, reading) = self.reading(&key)?;
         self.answer(json!({"file":key,"side":side}), |head, room| {
-            let (part, next) = file
-                .file()
+            let (part, next) = reading
                 .passage(side, range.clone(), at, room)
                 .ok_or(Failure::Invalid)?;
             head["part"] = json!(part);
@@ -229,35 +309,56 @@ impl Work<'_> {
             return Err(Failure::Denied);
         }
         match intent {
-            Intent::Changes => self.changes(None),
+            Intent::Changes => {
+                let key = uuid::Uuid::new_v4().to_string();
+                let list = self.list(&key, None, 0)?;
+                self.changes(key, &list, 0)
+            }
             Intent::Diff(req) => {
                 let selection = Selection::Local(req);
                 let file = self.file(&selection)?;
+                let presentation = file.presentation();
                 let key = uuid::Uuid::new_v4().to_string();
                 self.lease
                     .files
-                    .keep(key.clone(), (selection, file.presentation()))?;
-                self.diff(key, &file, None)
+                    .keep(key.clone(), 0, (selection, presentation.clone()))?;
+                let reading = self.hold(&key, file)?;
+                self.diff(key, presentation, &reading, None)
             }
             Intent::Lines {
                 file,
                 side,
                 first,
                 end,
-            } => self.lines(file, side, first as usize..end as usize, At::default()),
-            Intent::More { cursor } => match self.lease.cursors.find(&cursor)? {
-                More::Changes { version, from } => self.changes(Some((version, from))),
-                More::Diff { file: key, at } => {
-                    let (file, ..) = self.reopen(&key)?;
-                    self.diff(key, &file, Some(at))
+            } => self.lines(file, side, first..end, None),
+            Intent::More { cursor } => {
+                match self.lease.cursors.find(&cursor)?.ok_or(Failure::Denied)? {
+                    More::Changes {
+                        list: key,
+                        version,
+                        from,
+                    } => {
+                        let kept = self.lease.lists.find(&key)?.filter(|list| {
+                            (list.from..list.from + list.rows.len()).contains(&from)
+                        });
+                        let list = match kept {
+                            Some(list) => list,
+                            None => self.list(&key, Some(&version), from)?,
+                        };
+                        self.changes(key, &list, from)
+                    }
+                    More::Diff { file: key, at } => {
+                        let (presentation, reading) = self.reading(&key)?;
+                        self.diff(key, presentation, &reading, Some(at))
+                    }
+                    More::Lines {
+                        file,
+                        side,
+                        range,
+                        at,
+                    } => self.lines(file, side, range, Some(at)),
                 }
-                More::Lines {
-                    file,
-                    side,
-                    range,
-                    at,
-                } => self.lines(file, side, range, at),
-            },
+            }
             Intent::Open {
                 review_uid,
                 publication_id,

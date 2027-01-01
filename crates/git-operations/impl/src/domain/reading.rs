@@ -1,10 +1,12 @@
 //! Hand a comparison to an agent in parts of a bounded size. A part holds
 //! the changed lines and a few around them, never a silent cut: it says
 //! where a long line stopped, and the next part goes on from that byte.
+//! A comparison is laid out once. A part costs what it holds, however far
+//! into the file it starts.
 use super::review::Pane;
 use super::wire::{GitComparison, GitContent, GitFileVersion, GitLineEdit, GitName};
 use serde::Serialize;
-use std::ops::Range;
+use std::{mem::size_of, ops::Range};
 
 const CONTEXT: usize = 3;
 /// A longer unchanged line ends the context. It can be read on request.
@@ -12,12 +14,17 @@ const WIDE: usize = 512;
 const BLOCKS: usize = 64;
 /// The most that a block's coordinates and keys take in JSON.
 const FRAME: usize = 112;
+/// Git allows a path whose escapes alone would fill an answer.
+const NAME: usize = 4096;
 const UNFINISHED: &str = "\n\\ No newline at end of file\n";
 
-/// The first line of a part, and the byte in it, counted over the whole read.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Where a part starts: a line of a run, where that line begins in the text
+/// of its side, and the byte in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct At {
-    row: usize,
+    run: usize,
+    line: usize,
+    start: usize,
     byte: usize,
 }
 
@@ -56,10 +63,41 @@ pub struct Passage {
     pub text: String,
 }
 
+/// A path as an agent sees it: whole, or its start and its full length.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Name {
+    path: GitName,
+    #[serde(rename = "pathCut", skip_serializing_if = "Option::is_none")]
+    cut: Option<usize>,
+}
+
+impl From<&GitName> for Name {
+    fn from(name: &GitName) -> Self {
+        let mut room = NAME;
+        let mut fits = |cost: usize| {
+            let left = room.checked_sub(cost);
+            room = left.unwrap_or(0);
+            left.is_some()
+        };
+        let path = match name {
+            GitName::Text(text) => {
+                GitName::Text(text.chars().take_while(|&c| fits(cost(c))).collect())
+            }
+            GitName::Raw { bytes } => GitName::Raw {
+                // Up to three digits and a comma.
+                bytes: bytes.iter().copied().take_while(|_| fits(4)).collect(),
+            },
+        };
+        let cut = (path != *name).then(|| name.bytes().len());
+        Self { path, cut }
+    }
+}
+
 /// A side without its text.
 #[derive(Debug, PartialEq, Eq, Serialize)]
-pub struct Facts<'a> {
-    path: &'a GitName,
+pub struct Facts {
+    #[serde(flatten)]
+    name: Name,
     mode: Option<u32>,
     kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -69,7 +107,7 @@ pub struct Facts<'a> {
 }
 
 impl GitFileVersion {
-    pub fn facts(&self) -> Facts<'_> {
+    fn facts(&self) -> Facts {
         let (kind, size, lines) = match &self.content {
             GitContent::Text { text } => (
                 "text",
@@ -82,7 +120,7 @@ impl GitFileVersion {
             GitContent::Gitlink => ("gitlink", None, None),
         };
         Facts {
-            path: &self.path,
+            name: Name::from(&self.path),
             mode: self.mode,
             kind,
             size,
@@ -93,93 +131,117 @@ impl GitFileVersion {
 
 /// Lines of one kind that follow each other in a block.
 struct Run {
-    block: usize,
+    block: u32,
     sign: Option<char>,
-    before: usize,
-    after: usize,
-    count: usize,
+    before: u32,
+    after: u32,
+    count: u32,
+    /// Where the first line begins in the text it is read from.
+    start: u32,
 }
 
-struct Row<'a> {
-    block: usize,
-    sign: Option<char>,
-    before: usize,
-    after: usize,
-    line: &'a str,
+/// One comparison, ready to be read from any place without a second look at
+/// the lines before it. It owns its text, so what it gives never changes.
+pub struct Reading {
+    before: Option<GitFileVersion>,
+    after: Option<GitFileVersion>,
+    outcome: Outcome,
+    runs: Vec<Run>,
 }
 
-fn lines(side: Option<&GitFileVersion>) -> Option<Vec<&str>> {
+fn text(side: Option<&GitFileVersion>) -> Option<&str> {
     match side.map(|file| &file.content) {
-        None => Some(Vec::new()),
-        Some(GitContent::Text { text }) => Some(text.split_inclusive('\n').collect()),
+        None => Some(""),
+        Some(GitContent::Text { text }) => Some(text),
         Some(_) => None,
     }
 }
 
-impl GitComparison {
-    /// The changed blocks from `at`, in at most `room` bytes of JSON.
-    /// The same comparison always continues from the same line.
-    pub fn blocks(&self, at: At, room: usize) -> (Outcome, Vec<Block>, Option<At>) {
-        let (Some(a), Some(b)) = (lines(self.before.as_ref()), lines(self.after.as_ref())) else {
-            return (Outcome::NotText, Vec::new(), None);
-        };
-        if a == b {
-            return (Outcome::Same, Vec::new(), None);
-        }
-        let whole;
-        let (outcome, edits) = match &self.edits {
-            Some(edits) => (Outcome::Blocks, edits.as_slice()),
-            None => {
-                whole = [between(&a, &b)];
-                (Outcome::Coarse, whole.as_slice())
-            }
-        };
-        let runs = runs(edits, &a);
-        let rows = runs.iter().flat_map(|run| {
-            let (a, b) = (&a, &b);
-            (0..run.count).map(move |i| {
-                let before = run.before + if run.sign == Some('+') { 0 } else { i };
-                let after = run.after + if run.sign == Some('-') { 0 } else { i };
-                Row {
-                    block: run.block,
-                    sign: run.sign,
-                    before,
-                    after,
-                    line: if run.sign == Some('+') {
-                        b[after]
-                    } else {
-                        a[before]
-                    },
+impl Reading {
+    pub fn new(pair: GitComparison) -> Self {
+        let GitComparison {
+            before,
+            after,
+            edits,
+            ..
+        } = pair;
+        let (outcome, runs) = match (text(before.as_ref()), text(after.as_ref())) {
+            (Some(a), Some(b)) if a == b => (Outcome::Same, Vec::new()),
+            (Some(a), Some(b)) => {
+                let a: Vec<_> = a.split_inclusive('\n').collect();
+                let b: Vec<_> = b.split_inclusive('\n').collect();
+                match edits {
+                    Some(edits) => (Outcome::Blocks, runs(&edits, &a, &b)),
+                    None => (Outcome::Coarse, runs(&[between(&a, &b)], &a, &b)),
                 }
-            })
-        });
-        let (blocks, next) = part(rows, at, room);
-        (outcome, blocks, next)
+            }
+            _ => (Outcome::NotText, Vec::new()),
+        };
+        Self {
+            before,
+            after,
+            outcome,
+            runs,
+        }
     }
 
-    /// Exact text of `range` on one side, from `at`. The end can lie past
-    /// the last line, the start cannot.
+    /// The bytes it keeps in memory.
+    pub fn size(&self) -> usize {
+        let text = |side: &Option<GitFileVersion>| match side.as_ref().map(|file| &file.content) {
+            Some(GitContent::Text { text }) => text.capacity(),
+            _ => 0,
+        };
+        size_of::<Self>()
+            + text(&self.before)
+            + text(&self.after)
+            + self.runs.capacity() * size_of::<Run>()
+    }
+
+    pub fn before(&self) -> Option<Facts> {
+        self.before.as_ref().map(GitFileVersion::facts)
+    }
+
+    pub fn after(&self) -> Option<Facts> {
+        self.after.as_ref().map(GitFileVersion::facts)
+    }
+
+    /// The changed blocks from `at`, or from the first one, in at most
+    /// `room` bytes of JSON.
+    pub fn blocks(&self, at: Option<At>, room: usize) -> (Outcome, Vec<Block>, Option<At>) {
+        let sides = [&self.before, &self.after].map(|side| text(side.as_ref()).unwrap_or(""));
+        let (blocks, next) = part(sides, &self.runs, at, room);
+        (self.outcome, blocks, next)
+    }
+
+    /// Exact text of `range` on one side, from `at` or from its start. The
+    /// end can lie past the last line, the start cannot.
     pub fn passage(
         &self,
         side: Pane,
-        range: Range<usize>,
-        at: At,
+        range: Range<u32>,
+        at: Option<At>,
         room: usize,
     ) -> Option<(Passage, Option<At>)> {
-        let file = match side {
+        let text = text(match side {
             Pane::Before => self.before.as_ref(),
             Pane::After => self.after.as_ref(),
+        })?;
+        let start = match at {
+            Some(_) => 0,
+            None => {
+                let skipped = text.split_inclusive('\n').take(range.start as usize);
+                skipped.map(str::len).sum::<usize>()
+            }
         };
-        let all = lines(file)?;
-        let chosen = all.get(range.start..range.end.min(all.len()))?;
-        let rows = chosen.iter().enumerate().map(|(i, line)| Row {
+        let run = Run {
             block: 0,
             sign: None,
-            before: range.start + i,
-            after: range.start + i,
-            line,
-        });
-        let (mut blocks, next) = part(rows, at, room);
+            before: range.start,
+            after: range.start,
+            count: range.end.checked_sub(range.start)?,
+            start: start as u32,
+        };
+        let (mut blocks, next) = part([text; 2], &[run], at, room);
         let block = blocks.pop()?;
         let passage = Passage {
             lines: block.before,
@@ -216,18 +278,25 @@ fn near<'a>(lines: impl Iterator<Item = &'a &'a str>) -> usize {
         .count()
 }
 
-fn runs(edits: &[GitLineEdit], a: &[&str]) -> Vec<Run> {
+fn bytes(lines: &[&str]) -> usize {
+    lines.iter().map(|line| line.len()).sum()
+}
+
+fn runs(edits: &[GitLineEdit], a: &[&str], b: &[&str]) -> Vec<Run> {
     let mut runs: Vec<Run> = Vec::new();
     let mut block = 0;
+    // The next line of both sides, and where it begins in their texts.
     let (mut x, mut y) = (0, 0);
-    let mut push = |block, sign, before, after, count| {
+    let (mut old, mut new) = (0, 0);
+    let mut push = |block, sign, before: usize, after: usize, count: usize, start: usize| {
         if count > 0 {
             runs.push(Run {
                 block,
                 sign: Some(sign),
-                before,
-                after,
-                count,
+                before: before as u32,
+                after: after as u32,
+                count: count as u32,
+                start: start as u32,
             });
         }
     };
@@ -237,93 +306,118 @@ fn runs(edits: &[GitLineEdit], a: &[&str]) -> Vec<Run> {
         let gap = &a[x..before];
         let lead = near(gap.iter().rev());
         let tail = if i == 0 { 0 } else { near(gap.iter()) };
+        let end = old + bytes(gap);
         if i > 0 && tail + lead >= gap.len() {
-            push(block, ' ', x, y, gap.len());
+            push(block, ' ', x, y, gap.len(), old);
         } else {
-            push(block, ' ', x, y, tail);
+            push(block, ' ', x, y, tail, old);
             block += 1;
-            push(block, ' ', before - lead, after - lead, lead);
+            let start = end - bytes(&gap[gap.len() - lead..]);
+            push(block, ' ', before - lead, after - lead, lead, start);
         }
-        push(block, '-', before, after, removed);
-        push(block, '+', before + removed, after, added);
+        new += end - old;
+        push(block, '-', before, after, removed, end);
+        push(block, '+', before + removed, after, added, new);
         (x, y) = (before + removed, after + added);
+        old = end + bytes(&a[before..x]);
+        new += bytes(&b[after..y]);
     }
-    push(block, ' ', x, y, near(a[x..].iter()));
+    push(block, ' ', x, y, near(a[x..].iter()), old);
+    runs.shrink_to_fit();
     runs
 }
 
-fn part<'a>(
-    rows: impl Iterator<Item = Row<'a>>,
-    at: At,
+/// Lines of `runs` from `at`. Only the text it hands over is looked at.
+fn part(
+    [before, after]: [&str; 2],
+    runs: &[Run],
+    at: Option<At>,
     mut room: usize,
 ) -> (Vec<Block>, Option<At>) {
     let mut blocks: Vec<Block> = Vec::new();
     let mut open = None;
-    for (n, row) in rows.enumerate().skip(at.row) {
-        let byte = if n == at.row { at.byte } else { 0 };
-        let rest = &row.line[byte..];
-        let fresh = open != Some(row.block);
-        let mark = if row.sign.is_some() && !row.line.ends_with('\n') {
-            UNFINISHED
-        } else {
-            ""
-        };
-        let frame = if fresh { FRAME } else { 0 } + usize::from(row.sign.is_some());
-        let (taken, used) = fit(rest, room.saturating_sub(frame));
-        let cost = frame + used + mark.chars().map(cost).sum::<usize>();
-        let whole = taken == rest.len() && cost <= room;
-        // Only a line too long for a part of its own is ever divided.
-        if !blocks.is_empty() && (!whole || (fresh && blocks.len() == BLOCKS)) {
-            return (blocks, Some(At { row: n, byte }));
-        }
-        if fresh {
-            open = Some(row.block);
-            blocks.push(Block {
-                before: [row.before; 2],
-                after: [row.after; 2],
-                offset: (byte > 0).then_some(byte),
-                cut: false,
-                text: String::new(),
-            });
-        }
-        if let Some(block) = blocks.last_mut() {
-            block.text.extend(row.sign);
-            block.text.push_str(&rest[..taken]);
-            if row.sign != Some('+') {
-                block.before[1] = row.before + 1;
+    let first = at.map_or(0, |at| at.run);
+    for (n, run) in runs.iter().enumerate().skip(first) {
+        let text = if run.sign == Some('+') { after } else { before };
+        let mut here = at.filter(|at| at.run == n).unwrap_or(At {
+            run: n,
+            line: 0,
+            start: run.start as usize,
+            byte: 0,
+        });
+        while here.line < run.count as usize {
+            let rest = &text[here.start + here.byte..];
+            if rest.is_empty() && here.byte == 0 {
+                break;
             }
-            if row.sign != Some('-') {
-                block.after[1] = row.after + 1;
-            }
-            if whole {
-                block.text.push_str(mark);
+            let old = run.before as usize + if run.sign == Some('+') { 0 } else { here.line };
+            let new = run.after as usize + if run.sign == Some('-') { 0 } else { here.line };
+            let fresh = open != Some(run.block);
+            let frame = if fresh { FRAME } else { 0 } + usize::from(run.sign.is_some());
+            let (taken, used, ended) = fit(rest, room.saturating_sub(frame));
+            let mark = if ended && run.sign.is_some() && !rest[..taken].ends_with('\n') {
+                UNFINISHED
             } else {
-                block.cut = true;
-                return (
-                    blocks,
-                    Some(At {
-                        row: n,
-                        byte: byte + taken,
-                    }),
-                );
+                ""
+            };
+            let cost = frame + used + mark.chars().map(cost).sum::<usize>();
+            let whole = ended && (mark.is_empty() || cost <= room);
+            // Only a line too long for a part of its own is ever divided.
+            let full = !whole || cost > room || (fresh && blocks.len() == BLOCKS);
+            if !blocks.is_empty() && full {
+                return (blocks, Some(here));
             }
+            if fresh {
+                open = Some(run.block);
+                blocks.push(Block {
+                    before: [old; 2],
+                    after: [new; 2],
+                    offset: (here.byte > 0).then_some(here.byte),
+                    cut: false,
+                    text: String::new(),
+                });
+            }
+            if let Some(block) = blocks.last_mut() {
+                block.text.extend(run.sign);
+                block.text.push_str(&rest[..taken]);
+                if run.sign != Some('+') {
+                    block.before[1] = old + 1;
+                }
+                if run.sign != Some('-') {
+                    block.after[1] = new + 1;
+                }
+                if whole {
+                    block.text.push_str(mark);
+                } else {
+                    block.cut = true;
+                    here.byte += taken;
+                    return (blocks, Some(here));
+                }
+            }
+            room = room.saturating_sub(cost);
+            here.start += here.byte + taken;
+            here.byte = 0;
+            here.line += 1;
         }
-        room = room.saturating_sub(cost);
     }
     (blocks, None)
 }
 
-/// How much of `text` fits, in its own bytes and in those of its JSON.
-/// The first character always fits, so every part moves on.
-fn fit(text: &str, room: usize) -> (usize, usize) {
+/// How much of the first line of `text` fits, in its own bytes and in those
+/// of its JSON, and whether that is all of it. The first character always
+/// fits, so every part moves on.
+fn fit(text: &str, room: usize) -> (usize, usize, bool) {
     let mut used = 0;
     for (i, c) in text.char_indices() {
         if i > 0 && used + cost(c) > room {
-            return (i, used);
+            return (i, used, false);
         }
         used += cost(c);
+        if c == '\n' {
+            return (i + 1, used, true);
+        }
     }
-    (text.len(), used)
+    (text.len(), used, true)
 }
 
 /// Bytes of one character inside a JSON string.
@@ -361,10 +455,10 @@ mod tests {
     }
 
     /// Read to the end as an agent does, from the parts and the old side only.
-    fn rebuild(pair: &GitComparison, before: &str, room: usize) -> (String, usize) {
+    fn rebuild(pair: &Reading, before: &str, room: usize) -> (String, usize) {
         let mut sides = [BTreeMap::<usize, String>::new(), BTreeMap::new()];
         let (mut removed, mut added) = (BTreeSet::new(), BTreeSet::new());
-        let mut at = At::default();
+        let mut at = None;
         let mut parts = 0;
         loop {
             let (_, blocks, next) = pair.blocks(at, room);
@@ -410,7 +504,7 @@ mod tests {
                 usize::from(blocks.last().unwrap().cut)
             );
             match next {
-                Some(next) => at = next,
+                Some(next) => at = Some(next),
                 None => break,
             }
         }
@@ -471,8 +565,8 @@ mod tests {
                 false,
             ),
         ] {
-            let pair = pair(before, after);
-            assert_eq!(pair.blocks(At::default(), 1024).0, outcome);
+            let pair = Reading::new(pair(before, after));
+            assert_eq!(pair.blocks(None, 1024).0, outcome);
             let (text, parts) = rebuild(&pair, before.unwrap_or(""), 1024);
             assert_eq!(text, after.unwrap_or(""));
             assert_eq!(parts == 1, one);
@@ -481,45 +575,42 @@ mod tests {
 
     #[test]
     fn no_blocks_never_pass_for_no_change() {
-        let mut same = pair(Some("a\n"), Some("a\n"));
-        same.edits = None;
-        assert_eq!(
-            same.blocks(At::default(), 1024),
-            (Outcome::Same, vec![], None)
-        );
+        let read = |mut pair: GitComparison| {
+            pair.edits = None;
+            let (outcome, blocks, next) = Reading::new(pair).blocks(None, 1024);
+            assert!(next.is_none());
+            (
+                outcome,
+                blocks.into_iter().map(|b| b.text).collect::<String>(),
+            )
+        };
+        let same = pair(Some("a\n"), Some("a\n"));
+        assert_eq!(read(same), (Outcome::Same, "".into()));
         let mut lost = pair(Some("a\n"), Some("b\n"));
-        lost.edits = None;
-        assert_eq!(lost.blocks(At::default(), 1024).1[0].text, "-a\n+b\n");
+        assert_eq!(read(lost.clone()), (Outcome::Coarse, "-a\n+b\n".into()));
         lost.after = file(GitContent::TooLarge { size: 9 });
-        assert_eq!(
-            lost.blocks(At::default(), 1024),
-            (Outcome::NotText, vec![], None)
-        );
+        assert_eq!(read(lost), (Outcome::NotText, "".into()));
     }
 
     #[test]
     fn a_passage_reads_the_exact_lines_and_only_existing_ones() {
         let long = "й".repeat(3000);
         let text = format!("a\r\n{long}\nend");
-        let pair = pair(None, Some(&text));
-        let (mut at, mut read, mut offsets) = (At::default(), String::new(), vec![]);
+        let pair = Reading::new(pair(None, Some(&text)));
+        let (mut at, mut read, mut offsets) = (None, String::new(), vec![]);
         loop {
             let (part, next) = pair.passage(Pane::After, 1..9, at, 1024).unwrap();
             offsets.push(part.offset.unwrap_or(0));
             assert_eq!(part.lines[0], if read.len() > long.len() { 2 } else { 1 });
             read += &part.text;
             let Some(next) = next else { break };
-            at = next;
+            at = Some(next);
         }
         assert_eq!(read, format!("{long}\nend"));
         assert_eq!(offsets[..3], [0, 912, 1824]);
         for range in [3..4, 1..1, 2..1] {
-            assert!(pair
-                .passage(Pane::After, range, At::default(), 1024)
-                .is_none());
+            assert!(pair.passage(Pane::After, range, None, 1024).is_none());
         }
-        assert!(pair
-            .passage(Pane::Before, 0..1, At::default(), 1024)
-            .is_none());
+        assert!(pair.passage(Pane::Before, 0..1, None, 1024).is_none());
     }
 }

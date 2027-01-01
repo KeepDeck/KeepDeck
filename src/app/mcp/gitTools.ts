@@ -37,7 +37,7 @@ function tool(name: string, title: string, ...args: CommandArgSpec[]): BuiltinTo
 // channel. It never projects this value or runs a plugin command.
 export const nativeGit = Symbol("native Git review");
 export const gitTools = [
-  tool("changes", "List local changes in the assigned team checkout. Pass next to keepdeck_git_more until it is null."),
+  tool("changes", "List local changes in the assigned team checkout. Pass next to keepdeck_git_more until it is null. pathCut: path is only the start of a name of that many bytes. Open it by index."),
   tool("diff", "Read the changed blocks of one local diff, with up to three lines around, and get a file key and snapshot."
     + " A block gives its lines on both sides as [first, end), zero based, and patch text."
     + " diff is blocks, coarse (lines not matched, one block spans them all), same (equal text) or notText (see kind of each side)." + parts,
@@ -45,7 +45,8 @@ export const gitTools = [
     text("view", "working or staged.")),
   tool("lines", "Read more lines on one side of an open diff, without patch signs." + parts, file,
     text("side", "before or after."), number("first", "First line, zero based."), number("end", "Exclusive end line.")),
-  tool("more", "Read the next part of a list, diff or lines. After conflict the code has changed: start from keepdeck_git_changes."
+  tool("more", "Read the next part of a list, diff or lines, as the code was when the first part was read."
+    + " After conflict the code has changed and that text is gone: start from keepdeck_git_changes."
     + " After denied the key has expired: open the diff again.", text("cursor", "next from the previous part.")),
   tool("drafts", "List your private drafts across the selected snapshot, newest first. For the next page send before and snapshot from this result.", file,
     number("before", "Cursor from the previous page. Stop when null.", false),
