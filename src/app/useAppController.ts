@@ -189,7 +189,7 @@ export function useAppController(runtime: AppRuntime) {
   const [renameAsk, setRenameAsk] = useState<string | null>(null);
   const transactions = [
     agentFlow.dialog,
-    // The "another team works here — create anyway?" question is a
+    // The question about sharing a folder in use is a
     // transaction like any other: it holds the keyboard and blocks the
     // settings layer while it stands.
     agentFlow.sharedAsk,

@@ -973,10 +973,13 @@ export async function startDeck(
     if (!share) return site;
     const ws = runtime.deckStore.getSnapshot().workspaces.find((row) => row.id === ref.id && row.instance === ref.instance);
     if (!ws) throw new Error("workspace gone before Share");
-    const { teamBirth } = await import("../../app/teamBirth");
-    const birth = await teamBirth(ws, "", site, runtime.previewTeamTarget);
-    if (birth.kind !== "ready" || birth.site.kind !== "checked") throw new Error(`cannot share: ${JSON.stringify(birth)}`);
-    return { ...birth.site, share };
+    if (site.kind === "new") throw new Error("a new worktree has nobody to share with");
+    const [folder, ...others] = ws.folders ?? [{ id: "root", path: ws.cwd }];
+    if (others.length) throw new Error("several folders: pick one and preview it");
+    const target = site.kind === "root" ? { kind: "main" as const } : { kind: "directory" as const, path: site.cwd };
+    const shown = await runtime.previewTeamTarget(ws, folder.id, target);
+    if (shown.kind !== "ready") throw new Error(`cannot share: ${JSON.stringify(shown)}`);
+    return { kind: "checked" as const, checked: shown.checked, users: shown.users, share };
   }
   async function addAgent({ agentType = STUB_AGENT, endpoint, workspace: into, yolo, role, team, site, share, asker = "agent" }: AgentAsk): Promise<string> {
     const draft = { agentType, ...(endpoint !== undefined && { location: { kind: "remote" as const, endpoint } }), yolo };

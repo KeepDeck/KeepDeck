@@ -11,10 +11,11 @@
  * door holds no retry of its own.
  */
 import type { ModelChoice } from "@keepdeck/plugin-api";
-import type { AgentDialogResult, AgentDialogTarget } from "../domain/agents";
+import type { AgentDialogResult, AgentDialogTarget, AgentLocation } from "../domain/agents";
 import type { SessionHandle } from "../domain/journal";
+import type { TeamTargetHead } from "../ipc/generated/lifecycle/TeamTargetHead";
 import { findTeam, findWorkspaceByRef, NO_AGENT_MESSAGE, WORKSPACE_GONE_MESSAGE, type Workspace } from "../domain/deck";
-import { agentDraftFromRequest, siteFromAgentRequest, type IntentOutcome, type Site } from "../domain/lifecycle";
+import { agentDraftFromRequest, type IntentOutcome } from "../domain/lifecycle";
 import type { WorkspaceRef } from "../domain/workspaceInstance";
 import { intentOutcomeText } from "../presentation/lifecycleWords";
 import type { AgentOrchestrator, ContinueOptions } from "./agentOrchestrator";
@@ -29,6 +30,9 @@ export interface DoorRequest {
   workspace: WorkspaceRef;
   target: AgentDialogTarget;
   result: AgentDialogResult;
+  /** Whether the person still waits for a new team. Asked once its place is
+   * read: a form closed before that makes nothing. */
+  wanted?(): boolean;
 }
 
 /** Which door a refusal is about — the surface picks the notice by it. */
@@ -41,7 +45,7 @@ export type DoorOutcome =
   /** Not a refusal: the directory is another team's, and the person has
    * not been asked whether a second team may work there. `anyway` is the
    * SAME create, issued once the person says yes. */
-  | { kind: "ask-shared"; users: string[]; path: string; anyway(): Promise<DoorOutcome> };
+  | { kind: "ask-shared"; users: string[]; path: string; head: TeamTargetHead | null; anyway(): Promise<DoorOutcome> };
 
 /** A recorded session resumed onto a team without the dialog — the empty
  * team's sessions list, where the role is the one thing asked. */
@@ -84,8 +88,9 @@ export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
   const { orchestrator, deck, stage } = deps;
 
   /** The "+ Team" door: a team and nothing else — no agent lands here. */
-  async function makeTeam(ws: Workspace, workspace: WorkspaceRef, name: string, site: Site): Promise<DoorOutcome> {
-    const birth = await teamBirth(ws, name, site, deps.previewTeamTarget);
+  async function makeTeam(ws: Workspace, workspace: WorkspaceRef, name: string, location: AgentLocation, wanted: () => boolean): Promise<DoorOutcome> {
+    const birth = await teamBirth(ws, name, location, deps.previewTeamTarget);
+    if (!wanted()) return DONE;
     if (birth.kind === "taken") return refused("team", `A team called “${birth.name}” already exists here.`);
     if (birth.kind !== "ready") return refused("team", unavailableTarget(birth));
     const selected = birth.site;
@@ -95,7 +100,7 @@ export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
       return answered("team", made);
     };
     if (selected.kind === "checked" && selected.users.length) {
-      return { kind: "ask-shared", users: directoryUsers(deck.workspaces(), selected.users), path: selected.checked.cwd, anyway: () => make(true) };
+      return { kind: "ask-shared", users: directoryUsers(deck.workspaces(), selected.users), path: selected.checked.cwd, head: selected.checked.git?.head ?? null, anyway: () => make(true) };
     }
     return make();
   }
@@ -125,7 +130,7 @@ export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
   return {
     resumeSession: ({ workspace, teamId, handle, role }) => continueOnto(workspace, teamId, { mode: "resume", handle }, { role }),
 
-    async confirm({ workspace, target, result }) {
+    async confirm({ workspace, target, result, wanted = () => true }) {
       const ws = findWorkspaceByRef(deck.workspaces(), workspace);
       if (!ws) {
         // Said rather than returned quietly: the dialog has already closed,
@@ -133,7 +138,8 @@ export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
         return refused(target.kind === "new-team" ? "team" : "member", WORKSPACE_GONE_MESSAGE);
       }
       if (target.kind === "new-team") {
-        return makeTeam(ws, workspace, result.teamName ?? target.suggestedName, siteFromAgentRequest(result));
+        if (!result.location) throw new Error("a new team was confirmed without a place");
+        return makeTeam(ws, workspace, result.teamName ?? target.suggestedName, result.location, wanted);
       }
       const { agentType } = result;
       if (!agentType?.trim()) return refused("member", NO_AGENT_MESSAGE);

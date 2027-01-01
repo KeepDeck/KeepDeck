@@ -1,6 +1,7 @@
 import type { ModelChoice } from "@keepdeck/plugin-api";
 import { startingYolo, type AgentType } from "./agents";
 import type { SessionHandle } from "../journal";
+import type { TreeSource } from "../lifecycle";
 
 /** Backend probe of a candidate worktree path (mirrors the Rust `PathProbe`). */
 export interface PathProbe {
@@ -13,61 +14,6 @@ export interface PathProbe {
   empty: boolean;
   /** The branch checked out there, when it's a worktree on a branch. */
   branch: string | null;
-}
-
-/**
- * How the entered worktree path resolves in the agent dialog ([F2] — the
- * per-agent worktree/main choice is DERIVED FROM THE PATH, not a toggle):
- * an empty path runs in the workspace's main repo; a free path creates a new
- * worktree; an existing worktree is attached; anything else is unusable.
- */
-export type LocationKind =
-  | "main" // empty path → run in the workspace's main repo (no worktree)
-  | "checking" // path entered, probe still in flight
-  | "new" // path is free → create a new worktree there
-  | "existing" // path is a git worktree → attach the agent to it ([F12])
-  | "occupied" // a worktree create or removal holds it → nothing to use yet
-  | "blocked"; // path exists but isn't a worktree → can't use it
-
-/**
- * What the LIFECYCLE knows about a candidate directory — the fact a location
- * field needs beside the disk's, and the one vocabulary every such field
- * speaks.
- *
- * `"worked-in"` — a team works there. That is not a refusal: a directory is
- * joined (a fork, a member) or shared with consent (a new team), so the
- * field treats it as the plain attach it is and the door asks the question.
- * `"held"` — a worktree is being made there, or removed: nothing is there to
- * attach to that will stay, and git makes no second worktree on one path,
- * so nothing can use it until that ends.
- */
-export type DirectoryState = "free" | "worked-in" | "held";
-
-/**
- * Classify a candidate worktree path. Pure. What the lifecycle says
- * outranks the probe — it is also the truer answer: a directory a team
- * works in reads as an ATTACH whatever the disk reports, because the team is
- * the thing being joined and the disk may be lying (a worktree removed
- * behind the app's back, a plain folder a `team.create` was pointed at).
- * Asking the probe there is how a path a team holds came to be offered as a
- * NEW worktree and then refused on submit.
- *
- * With the deck silent, the probe decides: an existing EMPTY dir counts as
- * "new" — git can create a worktree into it; only a non-empty non-worktree
- * dir is blocked.
- */
-export function classifyLocation(
-  path: string,
-  probe: PathProbe | null,
-  state: DirectoryState = "free",
-): LocationKind {
-  if (!path.trim()) return "main";
-  if (state === "held") return "occupied";
-  if (state === "worked-in") return "existing";
-  if (!probe) return "checking";
-  if (!probe.exists) return "new";
-  if (probe.isWorktree) return "existing";
-  return probe.empty ? "new" : "blocked";
 }
 
 /** Whether the base-branch input can seed a new worktree: empty defers to the
@@ -84,40 +30,21 @@ export function isKnownBaseBranch(
   return branches.includes(name);
 }
 
-/** Whether Create is allowed for a classified location + current branch input.
- * A new worktree needs a branch name and a usable base ([`isKnownBaseBranch`]
- * — only "new" creates a branch, so only it consults `baseOk`); a
- * still-probing, occupied or blocked path can't be created. Pure. */
-export function canCreateAgent(
-  kind: LocationKind,
-  branch: string,
-  baseOk = true,
-): boolean {
-  switch (kind) {
-    case "main":
-    case "existing":
-      return true;
-    case "new":
-      return branch.trim().length > 0 && baseOk;
-    case "checking":
-    case "occupied":
-    case "blocked":
-      return false;
-  }
-}
-
-/** The resolved location for a new agent, chosen in the agent dialog. */
+/** Where a new team starts, chosen in the agent dialog: a project folder,
+ * one of its repository's worktrees, or a new worktree made from it. */
 export type AgentLocation =
-  | { kind: "main" }
+  | { kind: "main"; folderId: string }
+  | { kind: "existing"; folderId: string; path: string }
   | {
       kind: "new";
       path: string;
       branch: string;
-      /** The local branch the worktree's new branch forks from; absent/empty
-       * = the repo HEAD at create time (the default since before the picker). */
+      /** The local branch the new one forks from. Absent = the repository's
+       * HEAD at create time. */
       baseBranch?: string;
-    }
-  | { kind: "existing"; path: string; branch: string };
+      /** What the lifecycle gave with this place: the folder it is made from. */
+      source: TreeSource;
+    };
 
 /** The dialog's "Start from" choice: a fresh conversation, or an existing
  * session of the SELECTED agent continued in place (resume) or copied into
@@ -126,9 +53,7 @@ export type SessionStartMode = "new" | "resume" | "fork";
 
 /** Whether Create is allowed for the "Start from" choice. New sessions
  * always pass; continuing needs a picked session, and resume additionally a
- * resumable one. Pure — the location gate
- * ([`canCreateAgent`]) composes with this, except for resume, which ignores
- * the location entirely (it runs in the session's recorded cwd). */
+ * resumable one. Pure. */
 export function canStartFromSession(
   mode: SessionStartMode,
   picked: boolean,
@@ -172,7 +97,8 @@ export interface AgentDialogResult {
   agentType: AgentType | null;
   /** Optional custom display name; blank falls back to the derived title. */
   name: string;
-  location: AgentLocation;
+  /** Where the team starts. Set for a new team alone. */
+  location?: AgentLocation;
   /** Run with permission prompts disabled — only ever true for an agent
    * whose plugin declares YOLO support (the dialog gates the toggle). */
   yolo: boolean;
@@ -185,8 +111,7 @@ export interface AgentDialogResult {
    * CLI's own settings. Absent = no model was asked about. */
   modelChoice?: ModelChoice | null;
   /** Continue an existing session instead of starting fresh: resume runs it
-   * in its recorded cwd (`location` is then advisory only), fork copies it
-   * into the chosen location. Absent = a fresh conversation. */
+   * in its recorded cwd, fork copies it into the team's directory. Absent = a fresh conversation. */
   session?: { mode: "resume" | "fork"; handle: SessionHandle };
   /** The name of the team this agent starts — set only by the "+ Team"
    * door, where the agent is the team's first. Absent for a member joining

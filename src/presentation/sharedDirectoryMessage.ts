@@ -1,6 +1,7 @@
 import type { Workspace } from "../domain/deck";
 import type { CheckedTeamTarget } from "../ipc/generated/lifecycle/CheckedTeamTarget";
 import type { LocationUser } from "../ipc/generated/lifecycle/LocationUser";
+import type { TeamTargetHead } from "../ipc/generated/lifecycle/TeamTargetHead";
 import type { TeamTargetPreview } from "../ipc/generated/lifecycle/TeamTargetPreview";
 import { refusalText } from "./lifecycleWords";
 
@@ -21,10 +22,19 @@ export function directoryUsers(workspaces: readonly Workspace[], users: readonly
   });
 }
 
-export function sharedDirectoryAsk(users: readonly string[], directory: string) {
+/** The question before a team joins a folder in use: the folder as it was
+ * checked, and everyone found there. */
+export function sharedDirectoryAsk({ users, path, head }: { users: readonly string[]; path: string; head: TeamTargetHead | null }) {
+  const at = head === null ? [] : [head.kind === "branch" ? `Branch: ${head.name}` : `Commit: ${head.commit}`];
   return {
-    title: "Share this directory?",
-    message: `${directory} is already in use. Agents will share files and any branch checked out here.\n\n${users.join("\n")}`,
+    title: "Share this folder?",
+    message: [
+      [path, ...at].join("\n"),
+      `Agents will share files${head ? " and the branch checked out here" : ""}. Already in use by:`,
+      users.join("\n"),
+    ].join("\n\n"),
+    confirmLabel: "Share folder",
+    cancelLabel: "Back",
   };
 }
 

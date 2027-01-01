@@ -5,6 +5,8 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentDialog } from "./AgentDialog";
+import { PLACE_WORDS, type NewTeamAsk } from "../../presentation/newTeamPlace";
+import type { PlaceReads } from "./useNewTeamPlace";
 import type { ModelPickDeps } from "./useModelPick";
 import { ROLE_WORDS, roleChoiceView } from "../../presentation/roleChoiceView";
 import { forkPickLine } from "../../presentation/sessionResumeView";
@@ -19,7 +21,7 @@ const LED: OpenRole[] = [
   { role: "tester", address: "tester-1" },
   { role: "analyst", address: "analyst-1" },
 ];
-import type { AgentDialogResult, AgentDialogTarget, PathProbe } from "../../domain/agents";
+import type { AgentDialogResult, AgentDialogTarget } from "../../domain/agents";
 import { roleById } from "../../domain/mail";
 import { NO_AGENT_MESSAGE } from "../../domain/deck";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -75,7 +77,23 @@ vi.mock("../../app/useAgents", () => ({
   resetAgentsCache: () => {},
 }));
 
-const MISSING: PathProbe = { exists: false, isWorktree: false, empty: false, branch: null };
+const NEW_TEAM = { kind: "new-team" as const, suggestedName: "Team 3" };
+const KERNEL = { id: "kernel", path: "/work/kernel" };
+const K0 = { id: "k0", path: "/work/k0" };
+const form = (folders: NewTeamAsk["folders"], over: Partial<NewTeamAsk> = {}): NewTeamAsk =>
+  ({ folders, sending: false, refusal: null, revision: 0, ...over });
+/** Two repositories, each with a worktree and a free place of its own. */
+const REPOS: PlaceReads = {
+  inspect: async (path) => ({ isRepo: true, branch: path === KERNEL.path ? "mainline" : "main" }),
+  trees: async (path) => [{ path: `${path}-uart`, branch: "uart", head: null, detached: false, locked: false, prunable: false, changed: 0 }],
+  branches: async () => ["main", "mainline", "stable"],
+  holders: async () => ({ words: null, available: true }),
+  place: async (folderId, candidate) => ({
+    place: candidate ?? { path: `/work/kd-${folderId}-1`, branch: `kd/${folderId}/1` },
+    held: null,
+    source: { instance: "i", folderId, checkout: `${folderId}-checkout` },
+  }),
+};
 
 const setValue = present(present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value"), "input value property descriptor").set, "input value setter");
 
@@ -97,13 +115,15 @@ describe("AgentDialog targets", () => {
     catalog.agents = [CLAUDE];
     catalog.loading = false;
     defaultAgentType = "claude";
+    reads = REPOS;
   });
+  let reads: PlaceReads;
   afterEach(() => act(() => root.unmount()));
   let defaultAgentType: AgentDialogResult["agentType"];
 
   const mount = (
     target: AgentDialogTarget,
-    repo: { cwd: string; branch: string | null } | null,
+    newTeam: NewTeamAsk | null,
     open: readonly OpenRole[] = shipped.openToNew,
     preset?: SessionPreset,
     role?: string,
@@ -119,14 +139,8 @@ describe("AgentDialog targets", () => {
           defaultAgentType,
           remoteEnabled: false,
           defaultYolo: false,
-          repo,
-          suggestedPath: "",
-          suggestedBranch: "",
-          probePath: async () => MISSING,
-          listBranches: async () => [],
-          branchForPath: async () => null,
-          directoryAt: async () => "free" as const,
-          nextFreeLocation: async () => null,
+          newTeam,
+          placeReads: reads,
           pickFolder: async () => null,
           searchSessions: async () => ({ rows: [], total: 0 }),
           sessionClaim: () => null,
@@ -167,10 +181,10 @@ describe("AgentDialog targets", () => {
   const createBtn = () => present(document.querySelector<HTMLButtonElement>(".form__create"), "element \".form__create\"");
 
   it("a new team is a name and a directory — no agent, so none of the agent's questions", async () => {
-    await mount({ kind: "new-team", suggestedName: "Team 3" }, { cwd: "/repo", branch: "main" });
+    await mount(NEW_TEAM, form([KERNEL]));
     expect(text()).toContain("New team");
     expect(present(byLabel("Team name"), "Team name field").value).toBe("Team 3");
-    expect(byLabel("Worktree path")).not.toBeNull();
+    expect(text()).toContain(KERNEL.path);
     expect(byLabel("Agent name")).toBeNull();
     expect(text()).not.toContain("Start from");
     expect(text()).not.toContain("YOLO");
@@ -179,14 +193,14 @@ describe("AgentDialog targets", () => {
 
     type(present(byLabel("Team name"), "Team name field"), "  docs ");
     submit();
-    expect(confirmed[0]).toMatchObject({ teamName: "docs", location: { kind: "main" } });
+    expect(confirmed[0]).toMatchObject({ teamName: "docs", location: { kind: "main", folderId: "kernel" } });
     expect("role" in confirmed[0]).toBe(false);
   });
 
   it("a new team needs no agent: with none installed it is still made, naming none", async () => {
     catalog.agents = [];
     defaultAgentType = null;
-    await mount({ kind: "new-team", suggestedName: "Team 3" }, null);
+    await mount(NEW_TEAM, form([KERNEL]));
     expect(createBtn().disabled).toBe(false);
     submit();
     expect(confirmed[0]).toMatchObject({ agentType: null, teamName: "Team 3" });
@@ -222,11 +236,107 @@ describe("AgentDialog targets", () => {
     expect(confirmed[0]).toMatchObject({ agentType: "claude", role: "impl" });
   });
 
-  it("a cleared team name falls back to the suggestion rather than an empty team", async () => {
-    await mount({ kind: "new-team", suggestedName: "Team 3" }, null);
+  it("asks for a name again once it is cleared", async () => {
+    await mount(NEW_TEAM, form([KERNEL]));
     type(present(byLabel("Team name"), "Team name field"), "   ");
+    expect(createBtn().disabled).toBe(true);
     submit();
-    expect(confirmed[0].teamName).toBe("Team 3");
+    expect(confirmed).toEqual([]);
+  });
+
+  describe("the place of a new team", () => {
+    const button = (label: string) =>
+      present([...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label), label);
+    const press = (label: string) => act(async () => button(label).click());
+    const pick = async (folder: string) => {
+      act(() => present(document.querySelector<HTMLButtonElement>(".team-place__folder .dropdown__button"), "folder picker").click());
+      const option = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((b) => b.textContent?.includes(folder));
+      await act(async () => present(option, folder).click());
+    };
+    const value = (label: string) => present(byLabel(label), label).value;
+    /** `reads`, with every answer of the kernel's repository held back, and
+     * each round of them let go by itself. */
+    const heldKernel = () => {
+      const rounds: (() => void)[] = [];
+      const held = <T,>(answer: Promise<T>) => new Promise<T>((resolve) => rounds.push(() => void answer.then(resolve)));
+      return {
+        rounds,
+        reads: {
+          ...REPOS,
+          trees: (path) => path === KERNEL.path ? held(REPOS.trees(path)) : REPOS.trees(path),
+          place: (id, at) => id === "kernel" ? held(REPOS.place(id, at)) : REPOS.place(id, at),
+        } satisfies PlaceReads,
+      };
+    };
+
+    it("waits for a folder of several, and sends the picked one's place with its own source", async () => {
+      await mount(NEW_TEAM, form([KERNEL, K0]));
+      expect(createBtn().disabled).toBe(true);
+      await pick("k0");
+      await press(PLACE_WORDS.kinds.new);
+      type(present(byLabel(PLACE_WORDS.base), "base"), "stable");
+      submit();
+      expect(confirmed[0]?.location).toEqual({
+        kind: "new", path: "/work/kd-k0-1", branch: "kd/k0/1", baseBranch: "stable",
+        source: { instance: "i", folderId: "k0", checkout: "k0-checkout" },
+      });
+    });
+
+    it("drops the kernel's late answers once k0 is picked", async () => {
+      const kernel = heldKernel();
+      reads = kernel.reads;
+      await mount(NEW_TEAM, form([KERNEL, K0]));
+      type(present(byLabel("Team name"), "name"), "handoff");
+      await pick("kernel");
+      await pick("k0");
+      await act(async () => kernel.rounds.forEach((release) => release()));
+      await press(PLACE_WORDS.kinds.existing);
+      expect(text()).toContain("/work/k0-uart");
+      expect(text()).not.toContain("/work/kernel-uart");
+      await press(PLACE_WORDS.kinds.new);
+      expect(value(PLACE_WORDS.path)).toBe("/work/kd-k0-1");
+      submit();
+      expect(confirmed[0]).toMatchObject({ teamName: "handoff", location: { path: "/work/kd-k0-1", source: { folderId: "k0" } } });
+    });
+
+    it("back on the kernel, waits for its new answers and keeps a path typed meanwhile", async () => {
+      const kernel = heldKernel();
+      reads = kernel.reads;
+      await mount(NEW_TEAM, form([KERNEL, K0]));
+      await pick("kernel");
+      const first = kernel.rounds.splice(0);
+      await pick("k0");
+      await pick("kernel");
+      await press(PLACE_WORDS.kinds.new);
+      await act(async () => first.forEach((release) => release()));
+      expect(value(PLACE_WORDS.path)).toBe("");
+      expect(createBtn().disabled).toBe(true);
+      type(present(byLabel(PLACE_WORDS.path), "path"), "/work/mine");
+      await act(async () => kernel.rounds.forEach((release) => release()));
+      expect(value(PLACE_WORDS.path)).toBe("/work/mine");
+      expect(value(PLACE_WORDS.branch)).toBe("mine");
+    });
+
+    it("keeps what was filled in through a refusal, and reads the place again", async () => {
+      let asked = 0;
+      reads = { ...REPOS, place: async (id, at) => {
+        const answer = await REPOS.place(id, at);
+        return { ...answer, source: answer.source && { ...answer.source, checkout: `read-${++asked}` } };
+      } };
+      await mount(NEW_TEAM, form([KERNEL]));
+      type(present(byLabel("Team name"), "name"), "docs");
+      await press(PLACE_WORDS.kinds.new);
+      type(present(byLabel(PLACE_WORDS.branch), "branch"), "docs/api");
+      await mount(NEW_TEAM, form([KERNEL], { sending: true }));
+      expect(createBtn().disabled).toBe(true);
+      await mount(NEW_TEAM, form([KERNEL], { refusal: "Not now.", revision: 1 }));
+      expect(text()).toContain("Not now.");
+      expect(value("Team name")).toBe("docs");
+      expect(value(PLACE_WORDS.branch)).toBe("docs/api");
+      await vi.waitFor(() => expect(createBtn().disabled).toBe(false));
+      submit();
+      expect(confirmed[0]?.location).toMatchObject({ branch: "docs/api", source: { checkout: `read-${asked}` } });
+    });
   });
 
   const roleOptions = () => {

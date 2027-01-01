@@ -35,7 +35,7 @@ import {
   findWorkspace,
 } from "./domain/deck";
 import { pickFolder } from "./ipc/dialogs";
-import { inspectRepo, listBranches, listLinkedWorktrees, probeWorktree } from "./ipc/worktree";
+import { inspectRepo, listLinkedWorktrees } from "./ipc/worktree";
 import { storageWarning } from "./presentation/arrangementWords";
 import { intentOutcomeText, restartOutcomeText } from "./presentation/lifecycleWords";
 import { claimsOn } from "./ipc/lifecycle";
@@ -413,14 +413,8 @@ function App({ runtime }: { runtime: AppRuntime }) {
               role={agentFlow.dialog.role}
               defaultYolo={agentFlow.dialog.defaultYolo}
               remoteEnabled={agentFlow.dialog.remoteEnabled}
-              repo={agentFlow.dialog.repo}
-              suggestedPath={agentFlow.dialog.suggestedPath}
-              suggestedBranch={agentFlow.dialog.suggestedBranch}
-              probePath={probeWorktree}
-              listBranches={listBranches}
-              branchForPath={agentFlow.branchFor}
-              directoryAt={agentFlow.directoryAt}
-              nextFreeLocation={agentFlow.nextFree}
+              newTeam={agentFlow.dialog.newTeam}
+              placeReads={agentFlow.placeReads}
               pickFolder={pickFolder}
               searchSessions={agentFlow.searchSessions}
               sessionClaim={agentFlow.sessionClaim}
@@ -433,12 +427,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
           )}
           {agentFlow.sharedAsk && (
             <ConfirmDialog
-              {...sharedDirectoryAsk(
-                agentFlow.sharedAsk.users,
-                agentFlow.sharedAsk.path,
-              )}
-              confirmLabel="Create anyway"
-              cancelLabel="Cancel"
+              {...sharedDirectoryAsk(agentFlow.sharedAsk)}
               onConfirm={agentFlow.sharedAsk.confirm}
               onCancel={agentFlow.sharedAsk.cancel}
             />

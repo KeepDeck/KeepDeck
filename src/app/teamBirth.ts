@@ -1,8 +1,8 @@
-import { normalizePath, teamNameTaken, type Workspace } from "../domain/deck";
-import type { Site } from "../domain/lifecycle";
+import type { AgentLocation } from "../domain/agents";
+import { teamNameTaken, type Workspace } from "../domain/deck";
 import type { WorkspaceRef } from "../domain/workspaceInstance";
 import type { ExistingTeamTarget } from "../ipc/generated/lifecycle/ExistingTeamTarget";
-import type { Site as CreationSite } from "../ipc/generated/lifecycle/Site";
+import type { Site } from "../ipc/generated/lifecycle/Site";
 import type { TeamTargetPreview } from "../ipc/generated/lifecycle/TeamTargetPreview";
 
 export type PreviewTarget = (ws: WorkspaceRef, folderId: string, target: ExistingTeamTarget) => Promise<TeamTargetPreview>;
@@ -10,17 +10,20 @@ export type PreviewTarget = (ws: WorkspaceRef, folderId: string, target: Existin
 type Birth =
   | { kind: "taken"; name: string }
   | Exclude<TeamTargetPreview, { kind: "ready" }>
-  | { kind: "ready"; site: Extract<CreationSite, { kind: "new" | "checked" }> };
+  | { kind: "ready"; site: Extract<Site, { kind: "new" | "checked" }> };
 
-/** The original doors have no folder picker. Only a sole project folder
- * supplies a selection. Keep the actual preview through the answer. */
-export async function teamBirth(ws: Workspace, name: string, site: Site, preview: PreviewTarget): Promise<Birth> {
+/** What the lifecycle is asked for a new team at the place picked in the
+ * form. A folder in use comes back with the preview that was shown, which
+ * the consent is then given for. */
+export async function teamBirth(ws: Workspace, name: string, location: AgentLocation, preview: PreviewTarget): Promise<Birth> {
   const asked = name.trim();
   if (asked && teamNameTaken(ws, asked)) return { kind: "taken", name: asked };
-  if (site.kind === "new") return { kind: "ready", site };
-  const folders = ws.folders ?? [{ id: "root", path: ws.cwd }];
-  if (folders.length !== 1) return { kind: "refused", refusal: { kind: "workspaceChanged" } };
-  const result = await preview(ws, folders[0].id, site.kind === "root" ? { kind: "main" } : { kind: "directory", path: normalizePath(site.cwd) });
+  if (location.kind === "new") {
+    const { path, branch, baseBranch, source } = location;
+    return { kind: "ready", site: { kind: "new", place: { path, branch }, base: baseBranch ?? null, source } };
+  }
+  const target: ExistingTeamTarget = location.kind === "main" ? { kind: "main" } : { kind: "linked", path: location.path };
+  const result = await preview(ws, location.folderId, target);
   if (result.kind !== "ready") return result;
   return { kind: "ready", site: { kind: "checked", checked: result.checked, users: result.users, share: false } };
 }

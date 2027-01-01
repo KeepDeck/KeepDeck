@@ -1,13 +1,13 @@
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import type { JournalRecords } from "../../domain/journal";
-import type { SessionClaimKey } from "../../domain/deck";
+import type { ProjectFolder, SessionClaimKey } from "../../domain/deck";
+import { PLACE_WORDS, type NewTeamAsk } from "../../presentation/newTeamPlace";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   agentRemoteSchemes,
   agentSessionCapabilities,
   agentSupportsNew,
   agentSupportsYolo,
-  canCreateAgent,
   remoteValid,
   canStartFromSession,
   dialogStartingYolo,
@@ -16,8 +16,6 @@ import {
   type AgentDialogResult,
   type AgentDialogTarget,
   type AgentType,
-  type DirectoryState,
-  type PathProbe,
   type SessionPickRow,
   type SessionStartMode,
 } from "../../domain/agents";
@@ -31,8 +29,8 @@ import type { Page } from "../../app/usePagedSessionSearch";
 import { useSessionPicker } from "./useSessionPicker";
 import { ModelFields } from "./ModelFields";
 import { useModelPick, type ModelPickDeps } from "./useModelPick";
-import { WorktreeLocationField } from "./WorktreeLocationField";
-import { useWorktreeLocation } from "./useWorktreeLocation";
+import { NewTeamPlaceField } from "./NewTeamPlaceField";
+import { useNewTeamPlace, type PlaceReads } from "./useNewTeamPlace";
 import { Dropdown } from "../../ui/Dropdown";
 import { AgentGlyph } from "../../ui/AgentGlyph";
 import { YoloField } from "../../ui/YoloField";
@@ -50,6 +48,8 @@ import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
 
 export type { AgentDialogResult } from "../../domain/agents";
+
+const NO_FOLDERS: readonly ProjectFolder[] = [];
 
 export interface AgentDialogProps {
   workspace: WorkspaceRef;
@@ -77,37 +77,11 @@ export interface AgentDialogProps {
    *  spec, tests) states it explicitly so a forgotten pass can't silently
    *  hide remote. */
   remoteEnabled: boolean;
-  /** The workspace repo, when its working dir is a git repo — enables the
-   * worktree location field. Null → the agent just runs in the workspace cwd,
-   * so there's no worktree choice to make and the field is hidden ([F2]). */
-  repo: { cwd: string; branch: string | null } | null;
-  /** Prefilled worktree path — non-empty only when the workspace has a base
-   * folder set ([F2]: suggest a default only then, otherwise start empty =
-   * main repo). Editable; empty means the agent runs in the main repo. */
-  suggestedPath: string;
-  /** Prefilled branch for a new worktree — the initial value of the live
-   * branch suggestion (`branchForPath` keeps it following the path). */
-  suggestedBranch: string;
-  /** Probe a candidate worktree path for the live hint (injected — the dialog
-   * itself stays free of IPC). */
-  probePath(path: string): Promise<PathProbe>;
-  /** The repo's local branches — the base-branch picker's options (injected).
-   * A rejection degrades the picker to a free-text field: base validation
-   * needs the list, so without one everything passes. */
-  listBranches(repo: string): Promise<string[]>;
-  /** The branch the current path implies — keeps the branch following the
-   * worktree name while the user hasn't edited it. Null = no usable name
-   * (the previous suggestion stays). */
-  branchForPath(path: string): Promise<string | null>;
-  /** What the lifecycle says holds a candidate path — see
-   * [`DirectoryState`]. Injected (the dialog stays free of IPC) and owned by
-   * the dialog's hook. */
-  directoryAt(path: string): Promise<DirectoryState>;
-  /** The machine's next free place — the "Use next available" action for
-   * an occupied or blocked path; null when none can be offered. */
-  nextFreeLocation(
-    currentPath: string,
-  ): Promise<{ path: string; branch: string } | null>;
+  /** Null for a member. */
+  newTeam: NewTeamAsk | null;
+  /** What the form asks of a picked folder (injected, the dialog stays
+   * free of IPC). */
+  placeReads: PlaceReads;
   /** Native folder picker; null when cancelled. Injected for the same reason. */
   pickFolder(title: string): Promise<string | null>;
   /** One PAGE of an agent's sessions from the search index for the "Start
@@ -142,14 +116,10 @@ export interface AgentDialogProps {
 }
 
 /**
- * Modal behind "+ Team" and "Add member". The per-agent worktree/main choice is
- * DERIVED FROM THE PATH ([F2]), not a toggle: an empty "Worktree" field runs
- * the agent in the workspace's main repo; a path creates a new worktree there
- * (or attaches to an existing one). A live hint — modeled on the create
- * wizard's git-detected hint — says what the current path will do. The branch
- * follows the worktree's folder name until the user edits it (the ↺ reset
- * re-attaches it to the path). Agent type and location are per-agent, not
- * tied to the workspace; the type list is the detected install catalog ([F1]).
+ * Modal behind "+ Team" and "Add member". A new team is a name and a place
+ * ([`useNewTeamPlace`]); its form stands until the create is answered, so a
+ * refusal keeps what was typed. A member is an agent on its team; its type is
+ * picked from the detected install catalog ([F1]).
  */
 export function AgentDialog({
   workspace,
@@ -161,14 +131,8 @@ export function AgentDialog({
   role,
   defaultYolo,
   remoteEnabled,
-  repo,
-  suggestedPath,
-  suggestedBranch,
-  probePath,
-  listBranches,
-  branchForPath,
-  directoryAt,
-  nextFreeLocation,
+  newTeam,
+  placeReads,
   pickFolder,
   searchSessions,
   sessionClaim,
@@ -180,9 +144,8 @@ export function AgentDialog({
 }: AgentDialogProps) {
   const [agentType, setAgentType] = useState<AgentType | null>(defaultAgentType);
   const [name, setName] = useState("");
-  // The new team's name, seeded with the deck's own suggestion so the field
-  // opens filled rather than empty-and-complaining; cleared, the suggestion
-  // is what lands.
+  // The new team's name, seeded with the deck's own suggestion. Cleared, it
+  // is asked for again.
   const [teamName, setTeamName] = useState(
     target.kind === "new-team" ? target.suggestedName : "",
   );
@@ -202,17 +165,10 @@ export function AgentDialog({
     setFlippedYolo(on);
     onYoloChange(on);
   };
-  // WHERE the team runs — its own feature, with its own mind and its own
-  // four async collaborators ([`useWorktreeLocation`]).
-  const location = useWorktreeLocation({
-    repo,
-    suggestedPath,
-    suggestedBranch,
-    probePath,
-    listBranches,
-    branchForPath,
-    directoryAt,
-    nextFreeLocation,
+  const place = useNewTeamPlace({
+    folders: newTeam?.folders ?? NO_FOLDERS,
+    reads: placeReads,
+    revision: newTeam?.revision ?? 0,
     pickFolder,
   });
   // "Start from" ([F8] spawn-time continuation): fresh conversation, resume,
@@ -347,7 +303,6 @@ export function AgentDialog({
   const start = memberStartView(target, startMode, remote);
   const modelPick = useModelPick(member && startMode === "new" && !remote ? agentType : null, models);
   const endpointOk = remoteValid(endpoint, remote ? remoteSchemes : null);
-  const { kind, baseOk } = location;
   // A pick is only usable for the CURRENTLY selected agent. Switching agents
   // clears `picked`, but a click on a row still showing from the previous
   // agent (during the search's debounce window) can set a cross-agent handle;
@@ -375,23 +330,17 @@ export function AgentDialog({
     [sessions, loadingMore, startMode, resumeBlockOf, pickedId, now],
   );
   const sessionOk = canStartFromSession(startMode, validPick !== null, pickedBlock === null);
-  // Resume ignores the location entirely (locked to the recorded cwd — the
-  // whole worktree block is hidden); everything else gates on both. Remote
-  // ignores the local location too (the agent's cwd is on the box) and only
-  // needs a valid endpoint — the Worktree + Start-from sections are hidden.
+  // Remote is a fresh session on the box: it only needs a valid endpoint.
   // A member takes a role whatever it starts from — fresh, resumed or
   // forked, it is on the team under an address teammates can write to.
+  const location = place.view.location;
   const valid = forTeam
-    ? canCreateAgent(kind, location.branch, baseOk)
+    ? location !== null && teamName.trim() !== "" && !newTeam?.sending
     : agentBlock === null &&
       agentStartsBy(agents, agentType, startMode) &&
       roleAddress !== null &&
       !modelPick.view?.blocked &&
-      (remote
-        ? endpointOk
-        : startMode === "resume"
-          ? sessionOk
-          : canCreateAgent(kind, location.branch, baseOk) && sessionOk);
+      (remote ? endpointOk : sessionOk);
 
   return (
     <ModalOverlay>
@@ -404,7 +353,7 @@ export function AgentDialog({
             onConfirm({
               agentType,
               name,
-              location: location.buildLocation(),
+              ...(location && { location }),
               yolo: yolo && supportsYolo,
               ...(remote && endpointOk ? { remoteEndpoint: endpoint.trim() } : {}),
               ...(modelPick.view && { modelChoice: modelPick.pick }),
@@ -413,7 +362,7 @@ export function AgentDialog({
                   session: { mode: startMode, handle: validPick.handle },
                 }),
               ...(target.kind === "new-team" && {
-                teamName: teamName.trim() || target.suggestedName,
+                teamName: teamName.trim(),
               }),
               ...(member && roleAsk !== null && { role: roleAsk }),
             });
@@ -431,6 +380,7 @@ export function AgentDialog({
               className="form__input"
               value={teamName}
               onChange={(e) => setTeamName(e.target.value)}
+              readOnly={newTeam?.sending}
               placeholder={target.suggestedName}
               aria-label="Team name"
               autoFocus
@@ -647,12 +597,14 @@ export function AgentDialog({
           </>
         )}
 
-        {forTeam && repo && (
-          <WorktreeLocationField
-            location={location}
-            repoBranch={repo.branch}
-            suggestedPath={suggestedPath}
-          />
+        {newTeam && (
+          // Held while the create is out: what is shown is what was sent.
+          <fieldset className="team-place__fields" disabled={newTeam.sending}>
+            <NewTeamPlaceField place={place} />
+          </fieldset>
+        )}
+        {newTeam?.refusal && !newTeam.sending && (
+          <p className="team-place__error kd-selectable" role="alert">{newTeam.refusal}</p>
         )}
 
         {member && supportsYolo && <YoloField checked={yolo} onChange={flipYolo} />}
@@ -663,7 +615,7 @@ export function AgentDialog({
           </button>
           <button type="submit" className="form__create" disabled={!valid}>
             {forTeam
-              ? "Create team"
+              ? newTeam?.sending ? PLACE_WORDS.checking : place.view.submit
               : startMode === "resume" && !remote
                 ? "Resume session"
                 : startMode === "fork" && !remote

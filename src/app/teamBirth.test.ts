@@ -18,7 +18,7 @@ const here = ws("ws-1", "web", [{ id: "team-1", name: "api", cwd: "/wt/api" }]);
 describe("teamBirth", () => {
   it("stops at a name a team here answers to, before the machine is asked anything", async () => {
     const preview = vi.fn();
-    expect(await teamBirth(here, " api ", { kind: "root" }, preview)).toEqual({ kind: "taken", name: "api" });
+    expect(await teamBirth(here, " api ", { kind: "main", folderId: "root" }, preview)).toEqual({ kind: "taken", name: "api" });
     expect(preview).not.toHaveBeenCalled();
   });
 });

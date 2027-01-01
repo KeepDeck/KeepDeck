@@ -196,18 +196,6 @@ export function StopFillIcon() {
   );
 }
 
-/** Arrow driving into the next fixed slot — "use the next available one"
- * (Lucide `arrow-right-to-line`, ISC). */
-export function NextIcon() {
-  return (
-    <svg {...iconProps}>
-      <path d="M17 12H3" />
-      <path d="m11 18 6-6-6-6" />
-      <path d="M21 5v14" />
-    </svg>
-  );
-}
-
 /** An arrow into what stands beside it (Lucide `arrow-right`, ISC). */
 export function IntoIcon() {
   return (

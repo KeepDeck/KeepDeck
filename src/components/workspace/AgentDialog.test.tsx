@@ -5,6 +5,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentDialog } from "./AgentDialog";
+import type { PlaceReads } from "./useNewTeamPlace";
 import type { ModelPickDeps } from "./useModelPick";
 import type { ModelsAnswer } from "../../ipc/generated/model-catalog/ModelsAnswer";
 import {
@@ -23,8 +24,6 @@ import type { AgentHistory } from "@keepdeck/plugin-api";
 import type { HistorySource, ScanReport } from "../../app/historyScan";
 import type {
   AgentDialogResult,
-  DirectoryState,
-  PathProbe,
   SessionPickRow,
 } from "../../domain/agents";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -154,23 +153,17 @@ const MEMBER = {
   cwd: "/repo/wt",
 };
 
-/** Probe results: an attachable worktree, a not-yet-existing dir, and a
- * non-empty non-worktree dir (blocked). */
-const WORKTREE: PathProbe = { exists: true, isWorktree: true, empty: false, branch: "kd/ws/2" };
-const MISSING: PathProbe = { exists: false, isWorktree: false, empty: false, branch: null };
-const BLOCKED: PathProbe = { exists: true, isWorktree: false, empty: false, branch: null };
+/** A member's dialog asks nothing of a folder. */
+const NO_PLACES: PlaceReads = {
+  inspect: async () => ({ isRepo: false, branch: null }),
+  trees: async () => [],
+  branches: async () => [],
+  holders: async () => ({ words: null, available: true }),
+  place: async () => ({ place: null, held: null, source: null }),
+};
 
-const pathInput = () =>
-  present(document.querySelector<HTMLInputElement>('input[aria-label="Worktree path"]'), "element 'input[aria-label=\"Worktree path\"]'");
-const branchInput = () =>
-  document.querySelector<HTMLInputElement>('input[aria-label="Branch name"]');
 const createBtn = () =>
   present(document.querySelector<HTMLButtonElement>(".form__create"), "element \".form__create\"");
-/** The inline occupied-path actions are icon-only — find them by their label. */
-const choiceBtn = (label: string) =>
-  document.querySelector<HTMLButtonElement>(
-    `.form__choice[aria-label="${label}"]`,
-  );
 const errorText = () => document.querySelector(".form__error")?.textContent;
 
 /** Pick the member's role — nothing is picked for it, so a member dialog
@@ -204,325 +197,6 @@ const submit = () =>
       .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   });
 
-describe("AgentDialog worktree location flow", () => {
-  let host: HTMLElement;
-  let root: Root;
-  let confirmed: AgentDialogResult[];
-
-  beforeEach(() => {
-    vi.useFakeTimers();
-    document.body.innerHTML = "";
-    host = document.body.appendChild(document.createElement("div"));
-    root = createRoot(host);
-    confirmed = [];
-    catalog.supportsResume = true;
-    catalog.supportsFork = true;
-    sessionIndex.ensureFresh.mockClear();
-  });
-  afterEach(() => {
-    act(() => root.unmount());
-    vi.useRealTimers();
-    catalog.supportsResume = true;
-    catalog.supportsFork = true;
-  });
-
-  /** Let the debounced probe fire and its promise land. */
-  const settleProbe = async () =>
-    act(async () => {
-      vi.advanceTimersByTime(250);
-    });
-
-  /** Mount prefilled with `/base/kd-ws-2`, which probes as a live worktree
-   * and which the deck reports as blocked unless overridden; other paths
-   * probe as new/missing. `occupancyOf` is the deck's answer to "does this
-   * path pause the form" — a directory another team merely works in is NOT
-   * one, so a shared directory is spelled here as no entry at all. The
-   * base-branch options default to a small local list; `branches: null`
-   * simulates an unavailable listing (the IPC rejected). */
-  const mount = async (
-    opts: {
-      probeOf?: Record<string, PathProbe>;
-      occupancyOf?: Record<string, DirectoryState>;
-      branches?: string[] | null;
-    } = {},
-  ) => {
-    const probeOf = opts.probeOf ?? { "/base/kd-ws-2": WORKTREE };
-    const occupancyOf = opts.occupancyOf ?? { "/base/kd-ws-2": "held" as const };
-    const branches = opts.branches === undefined ? ["develop", "main"] : opts.branches;
-    return act(async () =>
-      root.render(
-        createElement(AgentDialog, {
-          workspace: WORKSPACE, journal: {},
-          defaultAgentType: "claude" as const,
-          remoteEnabled: false,
-          target: { kind: "new-team" as const, suggestedName: "Team 3" },
-          roles: roleChoiceView(shipped.openToNew, shipped.roles),
-          defaultYolo: false,
-          repo: { cwd: "/repo", branch: "main" },
-          suggestedPath: "/base/kd-ws-2",
-          suggestedBranch: "kd/ws/2",
-          probePath: async (p: string) => probeOf[p] ?? MISSING,
-          listBranches: async () => {
-            if (branches === null) throw new Error("git unavailable");
-            return branches;
-          },
-          // The real derivation lives in useAgentDialog (tested there); this
-          // fake mirrors its contract: canonical kd-ws-<n> folders map to
-          // kd/ws/<n>, anything else implies its own folder name.
-          branchForPath: async (p: string) => {
-            const folder = p.slice(p.lastIndexOf("/") + 1);
-            const m = /^kd-ws-(\d+)$/.exec(folder);
-            return m ? `kd/ws/${m[1]}` : folder || null;
-          },
-          directoryAt: async (p: string): Promise<DirectoryState> => occupancyOf[p] ?? "free",
-          nextFreeLocation: async () => ({ path: "/base/kd-ws-3", branch: "kd/ws/3" }),
-          pickFolder: async () => null,
-          searchSessions: async () => ({ rows: [], total: 0 }),
-          sessionClaim: () => null,
-          liveOutside: async () => ({ ok: true, ids: new Set<string>() }),
-          models: NO_MODELS,
-          onConfirm: (r: AgentDialogResult) => confirmed.push(r),
-          onCancel: () => {},
-          onYoloChange: () => {},
-        }),
-      ),
-    );
-  };
-
-  it("a directory another team works in does not block a team — it reads as a plain attach", async () => {
-    // The deck answers no block for a directory a team merely works in
-    // (`teamPathBlock`, pinned in the domain): teams share directories, and
-    // the create asks the person whose it is. The form says what the path IS.
-    await mount({ probeOf: { "/base/kd-ws-2": WORKTREE }, occupancyOf: {} });
-    await settleProbe();
-    expect(errorText()).toBeUndefined();
-    expect(choiceBtn("Use next available")).toBeNull();
-    expect(createBtn().disabled).toBe(false);
-    submit();
-    expect(confirmed[0]?.location).toEqual({
-      kind: "existing",
-      path: "/base/kd-ws-2",
-      branch: "kd/ws/2",
-    });
-  });
-
-  it("a directory a team works in reads as an ATTACH even when the disk says it is gone", async () => {
-    // The deck is the truer answer: the team is the thing being joined, and
-    // the directory may be missing behind the app's back (or a plain folder a
-    // `team.create` was pointed at). Asking the probe here offered the path
-    // as a NEW worktree and then had the create refuse it — a dead end with a
-    // message about a create that was not running.
-    await mount({ probeOf: {}, occupancyOf: { "/base/kd-ws-2": "worked-in" } });
-    await settleProbe();
-    expect(errorText()).toBeUndefined();
-    expect(createBtn().disabled).toBe(false);
-    submit();
-    expect(confirmed[0]?.location).toMatchObject({
-      kind: "existing",
-      path: "/base/kd-ws-2",
-    });
-  });
-
-  it("a directory a worktree create or removal holds blocks Create — no consent buys a second create", async () => {
-    await mount({
-      probeOf: {},
-      occupancyOf: { "/base/kd-ws-2": "held" },
-    });
-    // Asked with the probe, and outranking it: nothing is there to attach
-    // to that will stay, and git makes no second worktree on the path.
-    await settleProbe();
-    expect(errorText()).toBe("A worktree is still being created or removed there");
-    expect(choiceBtn("Use next available")).toBeTruthy();
-    expect(createBtn().disabled).toBe(true);
-  });
-
-  it("Use next available swaps in the free path and its branch", async () => {
-    // Offered where the path is genuinely unusable — here a worktree create
-    // is still heading for it.
-    await mount({ probeOf: {}, occupancyOf: { "/base/kd-ws-2": "held" } });
-    await settleProbe();
-    await act(async () => present(choiceBtn("Use next available"), "Use next available button").click());
-    expect(pathInput().value).toBe("/base/kd-ws-3");
-    await settleProbe(); // free path probes as new → branch field appears
-    expect(branchInput()?.value).toBe("kd/ws/3");
-    expect(createBtn().disabled).toBe(false);
-    submit();
-    expect(confirmed).toEqual([
-      {
-        agentType: "claude",
-        name: "",
-        location: {
-          kind: "new",
-          path: "/base/kd-ws-3",
-          branch: "kd/ws/3",
-          // The untouched base field carries the prefilled current branch.
-          baseBranch: "main",
-        },
-        yolo: false,
-        // The untouched team name carries the deck's suggestion.
-        teamName: "Team 3",
-      },
-    ]);
-  });
-
-  it("a second shared directory is as usable as the first — nothing to re-consent to in the form", async () => {
-    await mount({
-      probeOf: { "/base/kd-ws-2": WORKTREE, "/base/kd-ws-4": WORKTREE },
-      occupancyOf: {},
-    });
-    await settleProbe();
-    expect(createBtn().disabled).toBe(false);
-    type(pathInput(), "/base/kd-ws-4");
-    await settleProbe();
-    expect(errorText()).toBeUndefined();
-    expect(createBtn().disabled).toBe(false);
-    submit();
-    expect(confirmed[0]?.location).toMatchObject({
-      kind: "existing",
-      path: "/base/kd-ws-4",
-    });
-  });
-
-  it("a blocked path offers Use next available — an error, but not a dead end", async () => {
-    // The prefilled dir has files and isn't a worktree (e.g. a leftover
-    // folder): no pane holds it, so the state comes from the probe.
-    await mount({
-      probeOf: { "/base/kd-ws-2": BLOCKED },
-      occupancyOf: {},
-    });
-    await settleProbe();
-    expect(errorText()).toBe(
-      "Folder has files and isn't a worktree — pick a new or empty folder",
-    );
-    expect(choiceBtn("Use next available")).toBeTruthy();
-    expect(choiceBtn("Attach anyway")).toBeNull(); // nothing to attach to
-    expect(createBtn().disabled).toBe(true);
-    await act(async () => present(choiceBtn("Use next available"), "Use next available button").click());
-    expect(pathInput().value).toBe("/base/kd-ws-3");
-    await settleProbe(); // free path probes as new → branch field appears
-    expect(branchInput()?.value).toBe("kd/ws/3");
-    expect(createBtn().disabled).toBe(false);
-  });
-
-  it("the branch follows the path's folder name while untouched", async () => {
-    await mount({ probeOf: {}, occupancyOf: {} }); // prefill probes as new
-    await settleProbe();
-    expect(branchInput()?.value).toBe("kd/ws/2");
-    type(pathInput(), "/base/kd-ws-7");
-    await settleProbe();
-    expect(branchInput()?.value).toBe("kd/ws/7");
-    // A hand-named folder implies its own name as the branch.
-    type(pathInput(), "/base/fix-login");
-    await settleProbe();
-    expect(branchInput()?.value).toBe("fix-login");
-  });
-
-  it("an edited branch stays the user's; reset re-attaches it to the path", async () => {
-    await mount({ probeOf: {}, occupancyOf: {} });
-    await settleProbe();
-    type(present(branchInput(), "branch input"), "my/branch");
-    type(pathInput(), "/base/kd-ws-5");
-    await settleProbe();
-    expect(branchInput()?.value).toBe("my/branch"); // the edit wins
-    // ↺ resets to the branch the CURRENT path implies, not the open-time one…
-    const reset = present(document.querySelector<HTMLButtonElement>(
-      '[aria-label="Reset to the suggested branch"]',
-    ), "element '[aria-label=\"Reset to the suggested branch\"]'");
-    await act(async () => reset.click());
-    expect(branchInput()?.value).toBe("kd/ws/5");
-    // …and the branch follows the path again from here on.
-    type(pathInput(), "/base/kd-ws-6");
-    await settleProbe();
-    expect(branchInput()?.value).toBe("kd/ws/6");
-  });
-
-  const baseInput = () =>
-    document.querySelector<HTMLInputElement>('input[aria-label="Base branch"]');
-
-  it("the base-branch picker exists only where a branch is CREATED", async () => {
-    // Attaching to an existing worktree forks nothing — no base to pick.
-    await mount({ probeOf: { "/base/kd-ws-2": WORKTREE }, occupancyOf: {} });
-    await settleProbe();
-    expect(baseInput()).toBeNull();
-    // A free path creates a branch — the picker appears.
-    type(pathInput(), "/base/kd-ws-9");
-    await settleProbe();
-    expect(baseInput()).not.toBeNull();
-  });
-
-  it("an unknown base blocks Create with its own error; a listed one passes", async () => {
-    await mount({ probeOf: {}, occupancyOf: {} });
-    await settleProbe();
-    expect(createBtn().disabled).toBe(false);
-    type(present(baseInput(), "base branch input"), "dev");
-    expect(errorText()).toBe("No such local branch");
-    expect(createBtn().disabled).toBe(true);
-    type(present(baseInput(), "base branch input"), "develop");
-    expect(errorText()).toBeUndefined();
-    expect(createBtn().disabled).toBe(false);
-  });
-
-  it("prefills the repo's current branch; a pick rides the result, cleared means HEAD", async () => {
-    await mount({ probeOf: {}, occupancyOf: {} });
-    await settleProbe();
-    // The field names its default outright — no placeholder to decode.
-    expect(present(baseInput(), "base branch input").value).toBe("main");
-    submit();
-    type(present(baseInput(), "base branch input"), "develop");
-    submit();
-    type(present(baseInput(), "base branch input"), ""); // cleared = fork from the repo HEAD
-    submit();
-    expect(confirmed.map((r) => r.location)).toEqual([
-      { kind: "new", path: "/base/kd-ws-2", branch: "kd/ws/2", baseBranch: "main" },
-      { kind: "new", path: "/base/kd-ws-2", branch: "kd/ws/2", baseBranch: "develop" },
-      { kind: "new", path: "/base/kd-ws-2", branch: "kd/ws/2", baseBranch: undefined },
-    ]);
-  });
-
-  it("an unavailable branch list degrades to free text — never blocks the dialog", async () => {
-    await mount({ probeOf: {}, occupancyOf: {}, branches: null });
-    await settleProbe();
-    type(present(baseInput(), "base branch input"), "anything-goes");
-    expect(errorText()).toBeUndefined();
-    expect(createBtn().disabled).toBe(false);
-  });
-
-  it("opens at full height: a prefilled path shows the fields before any probe", async () => {
-    await mount({ probeOf: {}, occupancyOf: {} });
-    // No settleProbe — the layout must not wait for the first probe.
-    expect(branchInput()).not.toBeNull();
-    expect(baseInput()).not.toBeNull();
-    // …while Create still does: mid-probe nothing can be submitted.
-    expect(createBtn().disabled).toBe(true);
-    submit();
-    expect(confirmed).toEqual([]);
-  });
-
-  it("editing the path keeps the fields mounted through the re-probe — no layout jump", async () => {
-    await mount({ probeOf: {}, occupancyOf: {} });
-    await settleProbe();
-    expect(branchInput()).not.toBeNull();
-    type(pathInput(), "/base/kd-ws-9");
-    // Probe in flight ("Checking path…"): the fields hold their ground.
-    expect(branchInput()).not.toBeNull();
-    expect(baseInput()).not.toBeNull();
-    expect(createBtn().disabled).toBe(true);
-    await settleProbe();
-    expect(branchInput()).not.toBeNull();
-    expect(createBtn().disabled).toBe(false);
-  });
-
-  it("a path that settles as an existing worktree still drops the fields", async () => {
-    await mount({ probeOf: { "/wt/other": WORKTREE }, occupancyOf: {} });
-    await settleProbe();
-    type(pathInput(), "/wt/other");
-    expect(branchInput()).not.toBeNull(); // sticky while checking…
-    await settleProbe();
-    expect(branchInput()).toBeNull(); // …but the settled truth wins
-    expect(baseInput()).toBeNull();
-  });
-});
-
 describe("AgentDialog agent picker", () => {
   let host: HTMLElement;
   let root: Root;
@@ -548,14 +222,8 @@ describe("AgentDialog agent picker", () => {
           target: MEMBER,
           roles: roleChoiceView(shipped.openToNew, shipped.roles),
           defaultYolo: false,
-          repo: null,
-          suggestedPath: "",
-          suggestedBranch: "",
-          probePath: async () => MISSING,
-          listBranches: async () => [],
-          branchForPath: async () => null,
-          directoryAt: async () => "free" as const,
-          nextFreeLocation: async () => null,
+          newTeam: null,
+          placeReads: NO_PLACES,
           pickFolder: async () => null,
           searchSessions: async () => ({ rows: [], total: 0 }),
           sessionClaim: () => null,
@@ -604,14 +272,8 @@ describe("AgentDialog YOLO toggle", () => {
           target: MEMBER,
           roles: roleChoiceView(shipped.openToNew, shipped.roles),
           defaultYolo,
-          repo: null,
-          suggestedPath: "",
-          suggestedBranch: "",
-          probePath: async () => MISSING,
-          listBranches: async () => [],
-          branchForPath: async () => null,
-          directoryAt: async () => "free" as const,
-          nextFreeLocation: async () => null,
+          newTeam: null,
+          placeReads: NO_PLACES,
           pickFolder: async () => null,
           searchSessions: async () => ({ rows: [], total: 0 }),
           sessionClaim: () => null,
@@ -739,14 +401,8 @@ describe("AgentDialog start-from session picker", () => {
           target: MEMBER,
           roles: roleChoiceView(shipped.openToNew, shipped.roles),
           defaultYolo: false,
-          repo: { cwd: "/repo", branch: "main" },
-          suggestedPath: "",
-          suggestedBranch: "",
-          probePath: async () => MISSING,
-          listBranches: async () => ["main"],
-          branchForPath: async () => null,
-          directoryAt: async () => "free" as const,
-          nextFreeLocation: async () => null,
+          newTeam: null,
+          placeReads: NO_PLACES,
           pickFolder: async () => null,
           searchSessions: async () => ({ rows: SESSIONS, total: SESSIONS.length }),
           sessionClaim: (session: { sessionId: string }) => (session.sessionId === "s-claimed" ? ("running" as const) : null),
@@ -1174,14 +830,8 @@ describe("AgentDialog start-from paging", () => {
           target: MEMBER,
           roles: roleChoiceView(shipped.openToNew, shipped.roles),
           defaultYolo: false,
-          repo: { cwd: "/repo", branch: "main" },
-          suggestedPath: "",
-          suggestedBranch: "",
-          probePath: async () => MISSING,
-          listBranches: async () => ["main"],
-          branchForPath: async () => null,
-          directoryAt: async () => "free" as const,
-          nextFreeLocation: async () => null,
+          newTeam: null,
+          placeReads: NO_PLACES,
           pickFolder: async () => null,
           searchSessions,
           sessionClaim: () => null,
@@ -1241,14 +891,8 @@ describe("AgentDialog start-from paging", () => {
           target: MEMBER,
           roles: roleChoiceView(shipped.openToNew, shipped.roles),
           defaultYolo: false,
-          repo: { cwd: "/repo", branch: "main" },
-          suggestedPath: "",
-          suggestedBranch: "",
-          probePath: async () => MISSING,
-          listBranches: async () => ["main"],
-          branchForPath: async () => null,
-          directoryAt: async () => "free" as const,
-          nextFreeLocation: async () => null,
+          newTeam: null,
+          placeReads: NO_PLACES,
           pickFolder: async () => null,
           searchSessions,
           sessionClaim: () => null,
@@ -1303,14 +947,8 @@ describe("AgentDialog start-from paging", () => {
           target: MEMBER,
           roles: roleChoiceView(shipped.openToNew, shipped.roles),
           defaultYolo: false,
-          repo: { cwd: "/repo", branch: "main" },
-          suggestedPath: "",
-          suggestedBranch: "",
-          probePath: async () => MISSING,
-          listBranches: async () => ["main"],
-          branchForPath: async () => null,
-          directoryAt: async () => "free" as const,
-          nextFreeLocation: async () => null,
+          newTeam: null,
+          placeReads: NO_PLACES,
           pickFolder: async () => null,
           searchSessions,
           sessionClaim: () => null,
@@ -1357,14 +995,8 @@ describe("AgentDialog start-from paging", () => {
           target: MEMBER,
           roles: roleChoiceView(shipped.openToNew, shipped.roles),
           defaultYolo: false,
-          repo: { cwd: "/repo", branch: "main" },
-          suggestedPath: "",
-          suggestedBranch: "",
-          probePath: async () => MISSING,
-          listBranches: async () => ["main"],
-          branchForPath: async () => null,
-          directoryAt: async () => "free" as const,
-          nextFreeLocation: async () => null,
+          newTeam: null,
+          placeReads: NO_PLACES,
           pickFolder: async () => null,
           searchSessions,
           sessionClaim: () => null,
@@ -1456,14 +1088,8 @@ describe("AgentDialog cross-agent pick guard", () => {
           target: MEMBER,
           roles: roleChoiceView(shipped.openToNew, shipped.roles),
           defaultYolo: false,
-          repo: { cwd: "/repo", branch: "main" },
-          suggestedPath: "",
-          suggestedBranch: "",
-          probePath: async () => MISSING,
-          listBranches: async () => ["main"],
-          branchForPath: async () => null,
-          directoryAt: async () => "free" as const,
-          nextFreeLocation: async () => null,
+          newTeam: null,
+          placeReads: NO_PLACES,
           pickFolder: async () => null,
           searchSessions: async () => ({
             rows: CLAUDE_SESSIONS,
@@ -1576,14 +1202,8 @@ describe("remote gating (Experimental setting)", () => {
           defaultAgentType: agent as AgentDialogResult["agentType"],
           defaultYolo: false,
           remoteEnabled,
-          repo: null,
-          suggestedPath: "",
-          suggestedBranch: "",
-          probePath: async () => MISSING,
-          listBranches: async () => ["main"],
-          branchForPath: async () => null,
-          directoryAt: async () => "free" as const,
-          nextFreeLocation: async () => null,
+          newTeam: null,
+          placeReads: NO_PLACES,
           pickFolder: async () => null,
           searchSessions: async () => ({ rows: [], total: 0 }),
           sessionClaim: () => null,
@@ -1632,14 +1252,8 @@ describe("remote gating (Experimental setting)", () => {
           target: MEMBER,
           roles: roleChoiceView(shipped.openToNew, shipped.roles),
           defaultYolo: false,
-          repo: null,
-          suggestedPath: "",
-          suggestedBranch: "",
-          probePath: async () => MISSING,
-          listBranches: async () => [],
-          branchForPath: async () => null,
-          directoryAt: async () => "free" as const,
-          nextFreeLocation: async () => null,
+          newTeam: null,
+          placeReads: NO_PLACES,
           pickFolder: async () => null,
           searchSessions: async () => ({ rows: [], total: 0 }),
           sessionClaim: () => null,
@@ -1776,14 +1390,8 @@ describe("AgentDialog picker ↔ sessionIndexManager (integration)", () => {
           target: MEMBER,
           roles: roleChoiceView(shipped.openToNew, shipped.roles),
           defaultYolo: false,
-          repo: { cwd: "/repo", branch: "main" },
-          suggestedPath: "",
-          suggestedBranch: "",
-          probePath: async () => MISSING,
-          listBranches: async () => ["main"],
-          branchForPath: async () => null,
-          directoryAt: async () => "free" as const,
-          nextFreeLocation: async () => null,
+          newTeam: null,
+          placeReads: NO_PLACES,
           pickFolder: async () => null,
           searchSessions,
           sessionClaim: () => null,

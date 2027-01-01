@@ -71,8 +71,7 @@
   color: var(--kd-text-3);
 }
 
-/* Worktree path picker ([F2]): a SuggestedInput plus a Choose… button.
-   Empty field = run in the main repo. */
+/* A worktree's path: a SuggestedInput plus a Choose… button. */
 .form__path {
   display: flex;
   align-items: stretch;
@@ -186,36 +185,6 @@
 .form__yolo-hint {
   font-size: var(--kd-font-small);
   color: var(--kd-text-3);
-}
-
-/* Inline resolution actions under an occupied-path warning ("Use next
-   available" / "Attach anyway") — icon buttons, the user decides right in
-   the flow; the tooltip carries the words. Pulls up against the warning line
-   the same way hints pull up to fields. */
-.form__choices {
-  display: flex;
-  gap: 6px;
-  margin-top: -14px;
-  margin-bottom: 20px;
-}
-
-.form__choice {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  padding: 5px 8px;
-  border: 1px solid var(--kd-seam);
-  border-radius: var(--kd-radius-control);
-  background-color: var(--kd-tile);
-  color: var(--kd-text-3);
-  cursor: pointer;
-}
-
-.form__choice:hover {
-  background-color: var(--kd-hover);
-  border-color: var(--kd-seam-strong);
-  color: var(--kd-text-2);
 }
 
 .form__dir-btn,

@@ -22,9 +22,9 @@ const workspace = (): Workspace => ({
 const fresh = (): AgentDialogResult => ({
   agentType: "claude",
   name: "",
-  location: { kind: "main" },
   yolo: false,
 });
+const SOURCE = { instance: "i", folderId: "root", checkout: "c" };
 const handle = { agent: "claude" as const, sessionId: "s-1", cwd: "/repo", title: "t" };
 
 const accepted = (team: string | null = null): IntentOutcome => ({
@@ -55,7 +55,7 @@ function setup(ws: Workspace = workspace(), teamsAt: Record<string, string[]> = 
   });
   const ref = { id: ws.id, instance: ws.instance };
   const team = (result: Partial<AgentDialogResult> = {}) =>
-    doors.confirm({ workspace: ref, target: { kind: "new-team", suggestedName: "Team 2" }, result: { ...fresh(), ...result } });
+    doors.confirm({ workspace: ref, target: { kind: "new-team", suggestedName: "Team 2" }, result: { ...fresh(), location: { kind: "main", folderId: "root" }, ...result } });
   const member = (result: Partial<AgentDialogResult> = {}, cwd: string | null = "/repo") =>
     doors.confirm({
       workspace: ref,
@@ -70,13 +70,13 @@ describe("agent doors — a new team", () => {
     const h = setup();
     const outcome = await h.team({
       teamName: "docs",
-      location: { kind: "new", path: "/base/kd-KeepDeck-2", branch: "kd/KeepDeck/2", baseBranch: "develop" },
+      location: { kind: "new", path: "/base/kd-KeepDeck-2", branch: "kd/KeepDeck/2", baseBranch: "develop", source: SOURCE },
     });
     expect(outcome).toEqual({ kind: "done" });
     expect(h.createTeam).toHaveBeenCalledWith({
       workspace: h.ref,
       name: "docs",
-      site: { kind: "new", place: { path: "/base/kd-KeepDeck-2", branch: "kd/KeepDeck/2" }, base: "develop" },
+      site: { kind: "new", place: { path: "/base/kd-KeepDeck-2", branch: "kd/KeepDeck/2" }, base: "develop", source: SOURCE },
     });
     // A new worktree's place is the machine's to refuse: nothing asks who
     // works there.
@@ -87,7 +87,7 @@ describe("agent doors — a new team", () => {
 
   it("falls back to the suggested name when the dialog gave none", async () => {
     const h = setup(workspace(), {});
-    await h.team({ location: { kind: "existing", path: "/elsewhere", branch: "" } });
+    await h.team({ location: { kind: "existing", folderId: "root", path: "/wt/api" } });
     expect(h.createTeam).toHaveBeenCalledWith(expect.objectContaining({ name: "Team 2" }));
   });
 
@@ -95,7 +95,7 @@ describe("agent doors — a new team", () => {
     const h = setup();
     const held: IntentOutcome = { kind: "refused", refusal: { kind: "locationHeld" } };
     h.createTeam.mockResolvedValueOnce(held);
-    expect(await h.team({ teamName: "docs", location: { kind: "new", path: "/base/x", branch: "kd/x" } })).toEqual({
+    expect(await h.team({ teamName: "docs", location: { kind: "new", path: "/base/x", branch: "kd/x", source: SOURCE } })).toEqual({
       kind: "refused",
       door: "team",
       message: intentOutcomeText(held),
@@ -119,6 +119,29 @@ describe("agent doors — a new team", () => {
     expect(await asked.anyway()).toEqual({ kind: "done" });
     expect(h.createTeam).toHaveBeenCalledExactlyOnceWith({ workspace: h.ref, name: "docs", site: expect.objectContaining({ kind: "checked", share: true, users: [expect.objectContaining({ team: "team-1" })] }) });
     expect(h.enterTeam).toHaveBeenCalledWith("ws-1", "team-2");
+  });
+
+  it("asks about the picked folder alone, and a worktree only as one of its repository", async () => {
+    const h = setup();
+    await h.team({ teamName: "a", location: { kind: "main", folderId: "k0" } });
+    await h.team({ teamName: "b", location: { kind: "existing", folderId: "k0", path: "/wt/k0" } });
+    expect(h.previewTeamTarget.mock.calls.map(([, folder, target]) => [folder, target])).toEqual([
+      ["k0", { kind: "main" }],
+      ["k0", { kind: "linked", path: "/wt/k0" }],
+    ]);
+  });
+
+  it("makes nothing for a form closed while its folder was being read", async () => {
+    const h = setup();
+    const outcome = await h.doors.confirm({
+      workspace: h.ref,
+      target: { kind: "new-team", suggestedName: "Team 2" },
+      result: { ...fresh(), teamName: "docs", location: { kind: "main", folderId: "root" } },
+      wanted: () => false,
+    });
+    expect(outcome).toEqual({ kind: "done" });
+    expect(h.createTeam).not.toHaveBeenCalled();
+    expect(h.enterTeam).not.toHaveBeenCalled();
   });
 
   it("answers the create's refusal like any other — the workspace can go while the question stands", async () => {

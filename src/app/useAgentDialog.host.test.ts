@@ -66,6 +66,16 @@ describe("the agent dialog, on the host", () => {
     return { flow: mounted.current, failures };
   }
 
+  /** A new worktree where the machine puts one, as the form takes it. */
+  const freePlace = async (d: Deck) => {
+    const { locationFor } = await import("../ipc/lifecycle");
+    const { place, source } = await locationFor(d.workspace().id, null);
+    if (!place || !source) throw new Error("no free place");
+    return { kind: "new" as const, ...place, source };
+  };
+  /** The workspace's own folder, picked in the form. */
+  const mainFolder = (d: Deck) => ({ kind: "main" as const, folderId: d.workspace().folders?.[0]?.id ?? "root" });
+
   /** The first workspace's first team. */
   const teamOf = (d: Deck) => {
     const teamId = d.workspace().teams?.[0]?.id;
@@ -87,7 +97,7 @@ describe("the agent dialog, on the host", () => {
       for (const [yolo, role] of [[true, "impl-1"], [false, "impl-2"]] as const) {
         await act(async () => flow().openFor(d.workspace(), { kind: "member", teamId }));
         await act(async () => {
-          flow().confirm({ agentType: "stub", name: "", location: { kind: "main" }, yolo, role });
+          flow().confirm({ agentType: "stub", name: "", yolo, role });
         });
       }
       await until("both are said", () => logged("dialog confirmed").length === 2);
@@ -104,7 +114,7 @@ describe("the agent dialog, on the host", () => {
       const { flow } = await dialogOn(d);
       await act(async () => flow().openFor(d.workspace(), { kind: "member", teamId }));
       await act(async () => {
-        flow().confirm({ agentType: "stub", name: "", location: { kind: "main" }, yolo: false, role: "impl-1" });
+        flow().confirm({ agentType: "stub", name: "", yolo: false, role: "impl-1" });
       });
       await until("it is said", () => logged("dialog confirmed").length === 1);
       expect(trail(teamId).filter((line) => line.includes("confirmed"))).toEqual([`${teamId}: member dialog confirmed — stub, YOLO off (the agent declares no YOLO)`]);
@@ -119,15 +129,15 @@ describe("the agent dialog, on the host", () => {
       // "+ Team" submits its hidden picker's agent and the YOLO default; it
       // lands an empty team, so neither is what happened.
       await act(async () => flow().openFor(d.workspace()));
-      const team = flow().dialog;
-      if (!team) throw new Error("no team dialog");
+      const location = await freePlace(d);
       await act(async () => {
-        flow().confirm({ agentType: "stub", name: "", location: { kind: "new", path: team.suggestedPath, branch: team.suggestedBranch }, yolo: true, teamName: "docs" });
+        flow().confirm({ agentType: "stub", name: "", location, yolo: true, teamName: "docs" });
       });
+      await until("the form is closed", () => flow().dialog === null);
       // A member confirmed with no agent picked is refused: no YOLO either.
       await act(async () => flow().openFor(d.workspace(), { kind: "member", teamId }));
       await act(async () => {
-        flow().confirm({ agentType: null, name: "", location: { kind: "main" }, yolo: false });
+        flow().confirm({ agentType: null, name: "", yolo: false });
       });
       await until("both are said", () => logged("dialog confirmed").length === 2);
       expect(logged("dialog confirmed")).toEqual([expect.stringMatching(/new-team dialog confirmed — no agent, YOLO n\/a$/), expect.stringMatching(/member dialog confirmed — no agent, YOLO n\/a$/)]);
@@ -148,7 +158,7 @@ describe("the agent dialog, on the host", () => {
       act(() => flow().yoloToggled(false));
       act(() => flow().yoloToggled(true));
       await act(async () => {
-        flow().confirm({ agentType: "stub", name: "", location: { kind: "main" }, yolo: true, role: "impl-1" });
+        flow().confirm({ agentType: "stub", name: "", yolo: true, role: "impl-1" });
       });
       // A flip with no dialog open belongs to no trail.
       act(() => flow().yoloToggled(false));
@@ -156,7 +166,7 @@ describe("the agent dialog, on the host", () => {
       const fork = flow().dialog?.preset;
       if (!fork) throw new Error("no fork dialog");
       await act(async () => {
-        flow().confirm({ agentType: "stub", name: "", location: { kind: "main" }, yolo: true, role: "impl-2", session: { mode: "fork", handle: fork.handle } });
+        flow().confirm({ agentType: "stub", name: "", yolo: true, role: "impl-2", session: { mode: "fork", handle: fork.handle } });
       });
       await act(async () => flow().forkPaneSession(d.workspace().id, reviewer));
       await until("the last dialog opened", () => trail(teamId).length === 8);
@@ -173,76 +183,7 @@ describe("the agent dialog, on the host", () => {
     });
   });
 
-  describe("where a new team goes", () => {
-    /** The machine's own answer for the workspace's next free place. */
-    const machineSays = async (wsId: string) => {
-      const { locationFor } = await import("../ipc/lifecycle");
-      return (await locationFor(wsId, null)).place;
-    };
-
-    it("opens on the machine's next free place for a new team", async () => {
-      const d = await open();
-      d.gitRepo();
-      const ws = await d.workspaceUp();
-      const { flow } = await dialogOn(d);
-      const from = host().tape.length;
-      await act(async () => flow().openFor(d.workspace()));
-      expect(callsOf(host(), "lifecycle_location", from)).toEqual([{ workspace: ws.id, candidate: null }]);
-      const place = await machineSays(ws.id);
-      expect(flow().dialog).toMatchObject({ suggestedPath: place?.path, suggestedBranch: place?.branch });
-    });
-
-    it("asks the machine for the next free place again, and offers nothing when it cannot say", async () => {
-      const d = await open();
-      d.gitRepo();
-      const ws = await d.workspaceUp();
-      const { flow } = await dialogOn(d);
-      await act(async () => flow().openFor(d.workspace()));
-      const place = await machineSays(ws.id);
-      expect(await flow().nextFree()).toEqual(place);
-      host().fail("lifecycle_location");
-      expect(await flow().nextFree()).toBeNull();
-    });
-
-    it("leaves the place empty, and asks the machine nothing, in a workspace with no folder for new teams", async () => {
-      const d = await open();
-      d.gitRepo();
-      const made = await d.runtime.orchestrator.createWorkspace({ name: "ws", cwd: host().work, worktreeBaseDir: null });
-      expect(made.kind).toBe("accepted");
-      const { flow } = await dialogOn(d);
-      const from = host().tape.length;
-      await act(async () => flow().openFor(d.workspace()));
-      expect(flow().dialog).toMatchObject({ suggestedPath: "", suggestedBranch: "" });
-      expect(callsOf(host(), "lifecycle_location", from)).toEqual([]);
-    });
-
-    it("names the machine's branch for a folder of its scheme, and any other folder by its own name", async () => {
-      const d = await open();
-      d.gitRepo();
-      await d.workspaceUp();
-      const { flow } = await dialogOn(d);
-      await act(async () => flow().openFor(d.workspace()));
-      const team = flow().dialog;
-      if (!team) throw new Error("no team dialog");
-      const scheme = team.suggestedPath.slice(team.suggestedPath.lastIndexOf("/") + 1);
-      expect(await flow().branchFor(`/elsewhere/${scheme}`)).toBe(team.suggestedBranch);
-      // Anything else is taken as the branch verbatim: the backend
-      // sanitizes it when it makes the branch.
-      expect(await flow().branchFor("/anywhere/fix-login")).toBe("fix-login");
-      expect(await flow().branchFor("")).toBeNull();
-    });
-
-    it("asks the machine who holds a folder, as one spelling of it names it", async () => {
-      const d = await open();
-      await d.agentUp();
-      const { flow } = await dialogOn(d);
-      const from = host().tape.length;
-      // The workspace's own team works in its root: asked with a trailing
-      // slash, the machine is asked of the folder as it keys it, and says so.
-      expect(await flow().directoryAt(`${host().work}/`)).toBe("worked-in");
-      expect(callsOf(host(), "lifecycle_claims", from)).toEqual([{ path: host().work }]);
-    });
-
+  describe("what the machine answers", () => {
     it("says so when the machine refuses the member it was asked for", async () => {
       // The dialog has closed by the time the answer comes back: a refusal
       // dropped is an agent the person asked for that never appears.
@@ -254,7 +195,7 @@ describe("the agent dialog, on the host", () => {
       await act(async () => flow().openFor(d.workspace(), { kind: "member", teamId }));
       // Its lead is the one lead the team has.
       await act(async () => {
-        flow().confirm({ agentType: "stub", name: "", location: { kind: "main" }, yolo: false, role: "lead" });
+        flow().confirm({ agentType: "stub", name: "", yolo: false, role: "lead" });
       });
       await until("the refusal is said", () => failures.length > 0);
       expect(failures).toEqual([expect.stringMatching(/^create: .+/)]);
@@ -268,15 +209,14 @@ describe("the agent dialog, on the host", () => {
       await d.workspaceUp();
       const { flow } = await dialogOn(d);
       await act(async () => flow().openFor(d.workspace()));
-      const team = flow().dialog;
-      if (!team) throw new Error("no team dialog");
+      const place = await freePlace(d);
       const asked = d.intents().length;
       await act(async () => {
-        flow().confirm({ agentType: "stub", name: "", location: { kind: "new", path: team.suggestedPath, branch: team.suggestedBranch, baseBranch: "develop" }, yolo: false, teamName: "docs" });
+        flow().confirm({ agentType: "stub", name: "", location: { ...place, baseBranch: "develop" }, yolo: false, teamName: "docs" });
       });
       await until("the team is asked for", () => d.intents().length > asked);
       expect(d.intents().slice(asked)).toEqual([
-        expect.objectContaining({ site: { kind: "new", place: { path: team.suggestedPath, branch: team.suggestedBranch }, base: "develop" } }),
+        expect.objectContaining({ site: { kind: "new", place: { path: place.path, branch: place.branch }, base: "develop", source: place.source } }),
       ]);
       await until("the team stands", () => (d.workspace().teams ?? []).some((made) => made.name === "docs"));
       expect(d.workspace().panes).toEqual([]);
@@ -294,21 +234,20 @@ describe("the agent dialog, on the host", () => {
       read: expect.objectContaining({ workspace: ws.id, instance: ws.instance, cwd: host().work, records: [] }),
     });
     /** A member dialog confirmed to start from the session, as `mode`. */
-    const startFrom = async (d: Deck, flow: () => Flow, mode: "resume" | "fork", over: { name?: string; yolo?: boolean; role: string; location?: Parameters<Flow["confirm"]>[0]["location"] }) => {
+    const startFrom = async (d: Deck, flow: () => Flow, mode: "resume" | "fork", over: { name?: string; yolo?: boolean; role: string }) => {
       await act(async () => flow().openFor(d.workspace(), { kind: "member", teamId: teamOf(d) }));
       await act(async () => {
-        flow().confirm({ agentType: "stub", name: over.name ?? "", location: over.location ?? { kind: "main" }, yolo: over.yolo ?? false, role: over.role, session: { mode, handle: handle() } });
+        flow().confirm({ agentType: "stub", name: over.name ?? "", yolo: over.yolo ?? false, role: over.role, session: { mode, handle: handle() } });
       });
     };
 
-    it("resumes onto the team with the pane's name and YOLO, whatever location was left in the form", async () => {
+    it("resumes onto the team with the pane's name and YOLO", async () => {
       const d = await open({ yolo: true });
       await d.agentUp();
       const teamId = teamOf(d);
       const { flow } = await dialogOn(d);
       const from = d.intents().length;
-      // A location left over from before the mode switch: it has no say.
-      await startFrom(d, flow, "resume", { name: "  api  ", yolo: true, role: "impl-1", location: { kind: "new", path: "/x", branch: "b" } });
+      await startFrom(d, flow, "resume", { name: "  api  ", yolo: true, role: "impl-1" });
       await until("it is asked for", () => continued(d, from).length === 1);
       expect(continued(d, from)).toEqual([
         expect.objectContaining({ how: "resume", landing: history(d.workspace(), teamId), source: { agent: "stub", session: "s-old" }, member: expect.objectContaining({ name: "api", yolo: true, role: "impl-1" }) }),
@@ -427,28 +366,23 @@ describe("the agent dialog, on the host", () => {
       expect(flow().dialog).toMatchObject({ workspace: { id: two.id }, target: { teamId: there }, ...shown });
       expect(continued(d, from)).toHaveLength(1);
       await act(async () => {
-        flow().confirm({ agentType: "stub", name: "", location: { kind: "main" }, yolo: true, role: "impl", session: { mode: "resume", handle: found } });
+        flow().confirm({ agentType: "stub", name: "", yolo: true, role: "impl", session: { mode: "resume", handle: found } });
       });
       await until("the confirmed resume is asked for", () => continued(d, from).length === 2);
       expect(continued(d, from)[1]).toMatchObject({ how: "resume", landing: history(dialogWs, there), source: { agent: STUB_AGENT, session: inYolo }, member: { role: "impl", yolo: true } });
     });
 
-    it("forks into the team's own directory, whatever location was left in the form, each with the YOLO picked for it", async () => {
+    it("forks into the team's own directory, each with the YOLO picked for it", async () => {
       const d = await open({ yolo: true });
       await d.agentUp();
       const teamId = teamOf(d);
       const { flow, failures } = await dialogOn(d);
       const from = d.intents().length;
-      const leftovers = [
-        { kind: "main" as const },
-        { kind: "existing" as const, path: "/wt/x", branch: "kd/x" },
-        { kind: "new" as const, path: join(host().trees, "kd-x-1"), branch: "kd/x/1", baseBranch: "develop" },
-      ];
       // The machine's fork steps wait until all three are asked: what each
       // fork is built from is noted before the first of them is built.
       const forking = host().hold({ heard: '"kind":"fork"' });
-      for (const [n, location] of leftovers.entries()) {
-        await startFrom(d, flow, "fork", { yolo: n === 0, role: `impl-${n + 1}`, location });
+      for (const n of [1, 2, 3]) {
+        await startFrom(d, flow, "fork", { yolo: n === 1, role: `impl-${n}` });
       }
       await until("each is asked for", () => continued(d, from).length === 3);
       await forking.caught;
@@ -626,7 +560,7 @@ describe("the agent dialog, on the host", () => {
       await act(async () => flow().openFor(d.workspace(), { kind: "member", teamId }));
       // No repo inspection, no suggestion: a member runs where its team runs.
       expect(callsOf(host(), "worktree_inspect", from)).toEqual([]);
-      expect(flow().dialog).toMatchObject({ target: { kind: "member", teamId, teamName, cwd: host().work }, repo: null, suggestedPath: "" });
+      expect(flow().dialog).toMatchObject({ target: { kind: "member", teamId, teamName, cwd: host().work }, newTeam: null });
       // The picker asks the catalog with the roster the team holds, and the
       // catalog answers what it is open to.
       const dialog = flow().dialog;
@@ -636,7 +570,7 @@ describe("the agent dialog, on the host", () => {
       expect(offered).toContain("impl-1");
       expect(offered).not.toContain("lead");
       await act(async () => {
-        flow().confirm({ agentType: "stub", name: "", location: { kind: "main" }, yolo: false, role: "impl-1" });
+        flow().confirm({ agentType: "stub", name: "", yolo: false, role: "impl-1" });
       });
       await until("it is seated", () => newPanes(d, before).length > 0);
       // The person asked for it, and the member's draft says so.
@@ -670,26 +604,6 @@ describe("the agent dialog, on the host", () => {
       await until("the team settles in its worktree", () => d.workspace().teams?.find((team) => team.id === web)?.location?.kind === "attached");
     });
 
-    it("opens no dialog for a workspace that closed while its repo was being looked at", async () => {
-      const d = await open();
-      d.gitRepo();
-      const { ws } = await d.agentUp();
-      const { flow } = await dialogOn(d);
-      const looking = host().hold({ reply: "worktree_inspect" });
-      let opening: Promise<void> = Promise.resolve();
-      await act(async () => {
-        opening = flow().openFor(d.workspace());
-        await looking.caught;
-      });
-      const consent = await d.consentFor({ kind: "closeWorkspace", workspace: ws.id, consent: { stops: [], folders: [], tickets: [] } });
-      expect((await d.runtime.orchestrator.close({ kind: "workspace", workspace: ws, consent })).kind).toBe("accepted");
-      await until("the workspace is gone", () => d.runtime.deckStore.getSnapshot().workspaces.length === 0);
-      await act(async () => {
-        looking.release();
-        await opening;
-      });
-      expect(flow().dialog).toBeNull();
-    });
   });
 
   describe("a new team", () => {
@@ -699,10 +613,11 @@ describe("the agent dialog, on the host", () => {
       await act(async () => flow().openFor(d.workspace()));
       const team = flow().dialog;
       if (!team) throw new Error("no team dialog");
+      const place = await freePlace(d);
       await act(async () => {
-        flow().confirm({ agentType: "stub", name: "", location: { kind: "new", path: team.suggestedPath, branch: team.suggestedBranch }, yolo: false, ...over });
+        flow().confirm({ agentType: "stub", name: "", location: place, yolo: false, ...over });
       });
-      return team;
+      return { target: team.target, place };
     };
     /** The team is on the deck with its worktree made — not still being
      * created, when git may yet be writing into the repository the row's
@@ -722,7 +637,7 @@ describe("the agent dialog, on the host", () => {
       if (team.target.kind === "new-team") expect(names).not.toContain(team.target.suggestedName);
       await until("the team is made", () => made(d, "docs"));
       expect(d.intents().slice(asked)).toEqual([
-        expect.objectContaining({ kind: "createTeam", draft: { name: "docs" }, site: { kind: "new", place: { path: team.suggestedPath, branch: team.suggestedBranch }, base: null }, members: [] }),
+        expect.objectContaining({ kind: "createTeam", draft: { name: "docs" }, site: { kind: "new", place: { path: team.place.path, branch: team.place.branch }, base: null, source: team.place.source }, members: [] }),
       ]);
       const docs = d.workspace().teams?.find((made) => made.name === "docs")?.id;
       await until("it is entered", () => teamOpen(d) === docs);
@@ -734,18 +649,20 @@ describe("the agent dialog, on the host", () => {
       await d.agentUp();
       const taken = d.workspace().teams?.[0]?.name ?? "";
       const { flow, failures } = await dialogOn(d);
+      const refusal = () => flow().dialog?.newTeam?.refusal ?? null;
       const before = teamOpen(d);
       await plusTeam(flow, d, { teamName: taken });
-      await until("the taken name is said", () => failures.length === 1);
-      expect(failures[0]).toContain(`“${taken}” already exists`);
+      await until("the taken name is said in the form", () => refusal() !== null);
+      expect(refusal()).toContain(`“${taken}” already exists`);
       expect(teamOpen(d)).toBe(before);
       // A worktree another team already stands in: its place is held.
       const docs = await plusTeam(flow, d, { teamName: "docs" });
       const docsId = () => d.workspace().teams?.find((made) => made.name === "docs")?.id;
       await until("docs is made, entered", () => made(d, "docs") && teamOpen(d) === docsId());
-      await plusTeam(flow, d, { teamName: "web", location: { kind: "new", path: docs.suggestedPath, branch: "kd/web" } });
-      await until("the held place is said", () => failures.length === 2);
-      expect(failures[1]).toMatch(/^team: .+/);
+      await plusTeam(flow, d, { teamName: "web", location: { ...docs.place, branch: "kd/web" } });
+      await until("the held place is said in the form", () => refusal() !== null);
+      // Its form is there to say it: no notice over it.
+      expect(failures).toEqual([]);
       expect((d.workspace().teams ?? []).some((made) => made.name === "web")).toBe(false);
       expect(teamOpen(d)).toBe(docsId());
     });
@@ -760,30 +677,32 @@ describe("the agent dialog, on the host", () => {
       if (!holder) throw new Error("no team");
       const { flow, failures } = await dialogOn(d);
       const asked = d.intents().length;
-      await plusTeam(flow, d, { teamName: "docs", location: { kind: "existing", path: host().work, branch: "main" } });
+      await plusTeam(flow, d, { teamName: "docs", location: mainFolder(d) });
       await until("the question is asked", () => flow().sharedAsk !== null);
       // Not a failure: nobody has been asked yet, and nothing was made.
       expect(failures).toEqual([]);
       expect(flow().sharedAsk).toMatchObject({ path: host().work, users: expect.arrayContaining([expect.stringContaining(holder.id)]) });
-      expect(flow().dialog).toBeNull();
+      expect(flow().dialog?.newTeam).toMatchObject({ sending: true, refusal: null });
       expect(d.intents().slice(asked).some((intent) => intent.kind === "createTeam")).toBe(false);
       await act(async () => flow().sharedAsk?.confirm());
       await until("the team stands", () => (d.workspace().teams ?? []).some((made) => made.name === "docs"));
       expect(d.intents().slice(asked)).toEqual([expect.objectContaining({ kind: "createTeam", draft: { name: "docs" }, site: expect.objectContaining({ kind: "checked", share: true, checked: expect.objectContaining({ cwd: host().work }) }) })]);
       expect(flow().sharedAsk).toBeNull();
       await until("it is entered", () => teamOpen(d) === d.workspace().teams?.find((made) => made.name === "docs")?.id);
+      expect(flow().dialog).toBeNull();
     });
 
-    it("drops the create when that question is cancelled", async () => {
+    it("goes back to the form, with nothing made, when that question is cancelled", async () => {
       const d = await open();
       d.gitRepo();
       await d.agentUp();
       const { flow } = await dialogOn(d);
       const asked = d.intents().length;
-      await plusTeam(flow, d, { teamName: "docs", location: { kind: "existing", path: host().work, branch: "main" } });
+      await plusTeam(flow, d, { teamName: "docs", location: mainFolder(d) });
       await until("the question is asked", () => flow().sharedAsk !== null);
       act(() => flow().sharedAsk?.cancel());
       expect(flow().sharedAsk).toBeNull();
+      expect(flow().dialog?.newTeam).toMatchObject({ sending: false, refusal: null });
       // A team asked for after it does go out — and by then a create the
       // cancel let through would have gone first.
       await plusTeam(flow, d, { teamName: "web" });
@@ -805,7 +724,7 @@ describe("the agent dialog, on the host", () => {
         const asked = d.intents().length;
         await act(async () => flow().openFor(d.workspace(), { kind: "member", teamId }));
         await act(async () => {
-          flow().confirm({ agentType: "stub", name: "", location: { kind: "main" }, yolo, role });
+          flow().confirm({ agentType: "stub", name: "", yolo, role });
         });
         await until("the member lands", () => newPanes(d, before).length === 1);
         const seated = d.intents().slice(asked).find((intent) => intent.kind === "seat");
@@ -829,7 +748,7 @@ describe("the agent dialog, on the host", () => {
       const asked = d.intents().length;
       await act(async () => flow().openFor(d.workspace(), { kind: "member", teamId }));
       await act(async () => {
-        flow().confirm({ agentType: "stub", name: "vps agent", location: { kind: "main" }, yolo: false, role: "impl-1", remoteEndpoint: "ws://127.0.0.1:9" });
+        flow().confirm({ agentType: "stub", name: "vps agent", yolo: false, role: "impl-1", remoteEndpoint: "ws://127.0.0.1:9" });
       });
       await until("the member lands", () => newPanes(d, before).length === 1);
       expect(newPanes(d, before)[0]).toMatchObject({ agentType: "stub", location: { kind: "remote", endpoint: "ws://127.0.0.1:9" }, team: { teamId } });
