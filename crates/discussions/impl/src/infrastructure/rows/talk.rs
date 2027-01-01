@@ -5,9 +5,11 @@ use super::thread::decision;
 use super::{Assignment, Facts};
 use crate::domain::{thread::status, Subject};
 use keepdeck_discussions_api::{
-    anchor::Anchor, Decided, Given, Mark, ReviewRound, Said, Slice, Talk, ThreadAction,
+    anchor::Anchor, Decided, Given, Mark, PublishedMessage, ReviewRound, Said, Slice, Talk,
+    ThreadAction, ThreadStatus,
 };
 use rusqlite::{params, OptionalExtension, Result, Transaction};
+use std::collections::HashMap;
 
 /// Rows of one part, however short their texts are.
 const ROWS: usize = 128;
@@ -38,6 +40,61 @@ impl Room {
     }
 }
 
+struct Visible {
+    at: Given,
+    quoted: bool,
+    placed: Option<u32>,
+    message: PublishedMessage,
+}
+
+struct ThreadFacts {
+    replies: u32,
+    version: u32,
+    status: ThreadStatus,
+}
+
+fn thread_facts(
+    tx: &Transaction<'_>,
+    current: &ReviewRound,
+    until: i64,
+    messages: &[Visible],
+) -> Result<HashMap<String, ThreadFacts>> {
+    // At most ROWS identifiers. Find the last visible reply and the latest
+    // decision once per distinct thread on the page, in a single statement.
+    let threads: Vec<_> = messages
+        .iter()
+        .map(|row| &row.message.revision.thread_id)
+        .collect();
+    let threads = serde_json::to_string(&threads).map_err(|_| rusqlite::Error::InvalidQuery)?;
+    let mut query = tx.prepare(
+        "SELECT t.thread AS requested_thread, coalesce((
+                    SELECT r.reply_number FROM messages r
+                     WHERE r.review=?1 AND r.thread=t.thread AND r.is_reply=1 AND r.visible_at<=?2
+                     ORDER BY r.visible_at DESC LIMIT 1
+                ),0) AS replies, d.*
+           FROM (SELECT DISTINCT value AS thread FROM json_each(?3)) t
+           LEFT JOIN decisions d ON d.rowid=(
+               SELECT last.rowid FROM decisions last WHERE last.review=?1 AND last.thread=t.thread
+                ORDER BY last.version DESC LIMIT 1
+           )",
+    )?;
+    let facts = query
+        .query_map(params![current.review_uid, until, threads], |row| {
+            let version = row.get::<_, Option<u32>>("version")?;
+            let last = version.map(|_| decision(row)).transpose()?;
+            Ok((
+                row.get("requested_thread")?,
+                ThreadFacts {
+                    replies: row.get("replies")?,
+                    version: version.unwrap_or_default(),
+                    status: status(last.as_ref(), current),
+                },
+            ))
+        })?
+        .collect();
+    facts
+}
+
 pub(super) fn read(
     tx: &Transaction<'_>,
     scope: &Scope<'_>,
@@ -50,11 +107,16 @@ pub(super) fn read(
             "SELECT n.number,(SELECT max(number) FROM rounds WHERE review=r.uid),
                     a.assignment_uuid,a.epoch,
                     (SELECT max(visible_at) FROM messages WHERE review=r.uid AND visible_at IS NOT NULL),
-                    (SELECT count(*) FROM decisions WHERE review=r.uid)
+                    coalesce(?4,(SELECT count(*) FROM decisions WHERE review=r.uid))
                FROM public_reviews n JOIN reviews r ON r.uid=n.review
                LEFT JOIN review_assignments a ON a.review=n.review
               WHERE n.workspace=?1 AND r.workspace=n.workspace AND r.source=?2 AND r.uid=?3",
-            params![scope.target.resource.workspace, scope.source, uid],
+            params![
+                scope.target.resource.workspace,
+                scope.source,
+                uid,
+                ask.until.map(|mark| mark.decision)
+            ],
             |row| {
                 let assignment_uuid = row.get(2)?;
                 let assignment = row.get::<_, Option<String>>(3)?;
@@ -73,7 +135,7 @@ pub(super) fn read(
     let Some((number, assignment, now)) = header else {
         return Ok(Facts::Missing);
     };
-    let (filter, name, mark) = match ask.slice {
+    let (messages, filter, name, mark) = match ask.slice {
         Slice::Publication { publication_id } => {
             // Another reader of this checkout learns nothing from the ID.
             let last: Option<i64> = tx.query_row(
@@ -89,6 +151,7 @@ pub(super) fn read(
                 return Ok(Facts::Missing);
             };
             (
+                "messages m",
                 "v.publication=?4",
                 publication_id.as_str(),
                 Mark { message, ..now },
@@ -104,9 +167,14 @@ pub(super) fn read(
             if !known {
                 return Ok(Facts::Missing);
             }
-            ("m.thread=?4", thread_id.as_str(), now)
+            (
+                "messages m INDEXED BY thread_positions",
+                "m.thread=?4",
+                thread_id.as_str(),
+                now,
+            )
         }
-        Slice::Since(_) => ("d.author<>?4", scope.author, now),
+        Slice::Since(_) => ("messages m", "d.author<>?4", scope.author, now),
     };
     let until = ask.until.unwrap_or(match ask.slice {
         Slice::Publication { .. } => mark,
@@ -116,9 +184,6 @@ pub(super) fn read(
         review_uid: uid.into(),
         number: now.round,
     };
-    let mut latest = tx.prepare(
-        "SELECT * FROM decisions WHERE review=?1 AND thread=?2 ORDER BY version DESC LIMIT 1",
-    )?;
     let mut talk = Talk {
         number,
         round: now.round,
@@ -140,46 +205,65 @@ pub(super) fn read(
                 d.git_source,d.payload,v.publication,d.author,m.visible_at,d.original_presentation,d.is_reply,
                 length(CAST(d.body AS BLOB)) AS size,
                 (SELECT a.original_round FROM anchors a WHERE a.review=d.review AND a.thread=d.thread) AS placed,
-                (SELECT count(*) FROM messages a WHERE a.review=m.review AND a.thread=m.thread
-                    AND a.is_reply=1 AND a.visible_at IS NOT NULL) AS replies,
-                NOT EXISTS(SELECT 1 FROM messages a JOIN published_versions b ON b.message=a.id
-                    WHERE a.review=m.review AND a.thread=m.thread AND a.visible_at<m.visible_at
-                      AND b.publication=v.publication) AS leads
-           FROM messages m
+                CASE WHEN ?5 THEN NOT EXISTS(
+                    SELECT 1 FROM messages a JOIN published_versions b ON b.message=a.id
+                     WHERE a.review=m.review AND a.thread=m.thread AND a.visible_at<m.visible_at
+                       AND b.publication=v.publication
+                ) ELSE m.is_reply=0 END AS quoted
+           FROM {messages}
            JOIN published_versions v ON v.message=m.id
            JOIN anchored_drafts d ON d.message=m.id AND d.version=v.version
           WHERE m.review=?1 AND m.visible_at>?2 AND m.visible_at<=?3 AND {filter}
           ORDER BY m.visible_at"
     ))?;
-    let mut rows = query.query(params![uid, ask.after.message, until.message, name])?;
+    let mut rows = query.query(params![
+        uid,
+        ask.after.message,
+        until.message,
+        name,
+        matches!(ask.slice, Slice::Publication { .. })
+    ])?;
+    let mut visible = Vec::new();
     while let Some(row) = rows.next()? {
         if !room.take(row.get::<_, u32>("size")? as usize) {
             talk.more = true;
-            return Ok(Facts::Talk(talk));
+            break;
         }
         let message = published(row)?;
-        let last = latest
-            .query_row(params![uid, message.revision.thread_id], decision)
-            .optional()?;
-        let quoted = match ask.slice {
-            Slice::Publication { .. } => row.get("leads")?,
-            _ => !message.revision.is_reply,
-        };
+        let quoted = row.get("quoted")?;
         if let (true, Some(Anchor::GitV1(lines))) = (quoted, &message.revision.anchor) {
             room.bytes = room.bytes.saturating_sub(lines.excerpt.quote.len());
         }
-        talk.messages.push(Said {
+        visible.push(Visible {
             at: Given {
                 message: row.get("visible_at")?,
                 ..ask.after
             },
-            status: status(last.as_ref(), &current),
-            version: last.map_or(0, |d| d.version),
-            replies: row.get("replies")?,
             quoted,
             placed: row.get("placed")?,
             message,
         });
+    }
+
+    if !visible.is_empty() {
+        let facts = thread_facts(tx, &current, until.message, &visible)?;
+        for row in visible {
+            let thread = facts
+                .get(&row.message.revision.thread_id)
+                .ok_or(rusqlite::Error::InvalidQuery)?;
+            talk.messages.push(Said {
+                at: row.at,
+                message: row.message,
+                quoted: row.quoted,
+                placed: row.placed,
+                status: thread.status,
+                version: thread.version,
+                replies: thread.replies,
+            });
+        }
+    }
+    if talk.more {
+        return Ok(Facts::Talk(talk));
     }
 
     // A decision has no time of its own. Within one review the rows keep the

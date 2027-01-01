@@ -176,7 +176,15 @@ pub(super) fn publish(
         tx.prepare("INSERT INTO published_versions(publication,message,version) VALUES(?1,?2,?3)")?;
     let mut position:i64=tx.query_row("SELECT coalesce(max(visible_at),0) FROM messages WHERE review=?1 AND visible_at IS NOT NULL",[review],|row| row.get(0))?;
     let mut expose = tx.prepare(
-        "UPDATE messages SET visible_at=?1,draft_scope=NULL WHERE id=?2 AND review=?3 AND visible_at IS NULL",
+        "UPDATE messages AS exposed
+            SET visible_at=?1, draft_scope=NULL,
+                reply_number=CASE WHEN exposed.is_reply=1 THEN 1+coalesce((
+                    SELECT previous.reply_number FROM messages previous
+                     WHERE previous.review=exposed.review AND previous.thread=exposed.thread
+                       AND previous.is_reply=1 AND previous.visible_at IS NOT NULL
+                     ORDER BY previous.visible_at DESC LIMIT 1
+                ),0) END
+          WHERE exposed.id=?2 AND exposed.review=?3 AND exposed.visible_at IS NULL",
     )?;
     for item in selected {
         position = position

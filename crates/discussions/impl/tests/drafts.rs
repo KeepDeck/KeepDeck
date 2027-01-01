@@ -223,7 +223,17 @@ fn draft(reply: Result<Reply, Failure>) -> Draft {
     found
 }
 
+fn restore_v15(db: &Connection) {
+    db.execute_batch(
+        "DROP INDEX thread_positions;
+         ALTER TABLE messages DROP COLUMN reply_number;
+         PRAGMA user_version=15;",
+    )
+    .unwrap();
+}
+
 fn restore_v14(db: &Connection) {
+    restore_v15(db);
     db.execute_batch(
         "DROP VIEW anchored_drafts;
          DROP INDEX private_positions;

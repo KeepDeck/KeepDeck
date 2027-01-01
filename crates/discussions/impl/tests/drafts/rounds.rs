@@ -1162,3 +1162,141 @@ fn a_reply_notice_follows_its_published_root_and_only_that_thread_across_rounds(
         Err(Failure::Missing)
     );
 }
+
+#[test]
+fn talk_reply_counts_survive_migration_and_stay_at_the_first_page_mark() {
+    use keepdeck_discussions_api::{Given, Slice, Talk};
+
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("db");
+    let owner = Owner::working_rounds();
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    let root = draft(owner.run(
+        &mut store,
+        agent(FIRST),
+        on(&git(), create(None, "root", "note")),
+    ));
+    let uid = &root.message.review_uid;
+    receipt(owner.run(
+        &mut store,
+        agent(FIRST),
+        on(&git(), publish(uid, "root-public", &[&root])),
+    ));
+    let epoch = assigned(owner.run(&mut store, Subject::User, on(&git(), assign(&root))));
+    owner
+        .run(
+            &mut store,
+            agent(SECOND),
+            on(
+                &git(),
+                transition(&root, 1, 0, "ready", ThreadAction::Ready, &epoch),
+            ),
+        )
+        .unwrap();
+    let mut expected = Vec::new();
+    for i in 0..130 {
+        expected.push(draft(owner.run(
+            &mut store,
+            agent(SECOND),
+            on(&git(), reply(&root, 1, &format!("old-{i}"))),
+        )));
+    }
+    let publish_old = publish(
+        uid,
+        "old-public",
+        &expected.iter().rev().collect::<Vec<_>>(),
+    );
+    receipt(owner.run(&mut store, agent(SECOND), on(&git(), publish_old)));
+    let late = draft(owner.run(
+        &mut store,
+        agent(SECOND),
+        on(&git(), reply(&root, 1, "late")),
+    ));
+    let discarded = draft(owner.run(
+        &mut store,
+        agent(SECOND),
+        on(&git(), reply(&root, 1, "discarded")),
+    ));
+
+    drop(store);
+    restore_v15(&Connection::open(&path).unwrap());
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    let read = |store: &mut Store<Owner>, after, until, room| {
+        let Reply::Talk(talk) = owner
+            .run(
+                store,
+                agent(FIRST),
+                on(
+                    &git(),
+                    Request::Talk {
+                        review_uid: uid.clone(),
+                        slice: Slice::Thread {
+                            thread_id: root.thread_id.clone(),
+                        },
+                        after,
+                        until,
+                        room,
+                    },
+                ),
+            )
+            .unwrap()
+        else {
+            panic!("expected published discussion");
+        };
+        talk
+    };
+    let Talk {
+        messages,
+        mark,
+        more: true,
+        ..
+    } = read(&mut store, Given::default(), None, 4096)
+    else {
+        panic!("expected a continuation");
+    };
+    assert_eq!(messages.len(), 128);
+    assert_eq!(messages[0].message.revision, root);
+    for (said, written) in messages[1..].iter().zip(expected.iter().rev()) {
+        assert_eq!(&said.message.revision, written);
+    }
+    assert!(messages.iter().all(|said| said.replies == 130
+        && said.status == ThreadStatus::Ready
+        && said.version == 1));
+
+    owner
+        .run(
+            &mut store,
+            agent(SECOND),
+            on(
+                &git(),
+                Request::DiscardDraft {
+                    message: discarded.message,
+                    expected_version: discarded.version,
+                },
+            ),
+        )
+        .unwrap();
+    let before_publish = read(&mut store, Given::default(), None, 1);
+    assert_eq!(before_publish.messages[0].replies, 130);
+    let send = on(&git(), publish(uid, "late-public", &[&late]));
+    let saved = receipt(owner.run(&mut store, agent(SECOND), send.clone()));
+    assert_eq!(receipt(owner.run(&mut store, agent(SECOND), send)), saved);
+
+    let after = messages.last().unwrap().at;
+    let tail = read(&mut store, after, Some(mark), 4096);
+    assert!(!tail.more);
+    assert_eq!(tail.mark, mark);
+    assert_eq!(tail.messages.len(), 3);
+    for (said, written) in tail.messages.iter().zip(expected[..3].iter().rev()) {
+        assert_eq!(&said.message.revision, written);
+        assert_eq!(said.replies, 130);
+    }
+
+    drop(store);
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    let now = read(&mut store, after, None, 4096);
+    assert!(!now.more);
+    assert_eq!(now.messages.len(), 4);
+    assert_eq!(now.messages.last().unwrap().message.revision, late);
+    assert!(now.messages.iter().all(|said| said.replies == 131));
+}
