@@ -127,12 +127,14 @@ export function WorkspacesDialog({
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
-            <ListGroup group={view.inStrip} onPick={onFocus} />
-            <ListGroup group={view.archived} onPick={onFocus} />
-            {view.noMatch && <span className="settings__hint workspaces__none">{WORKSPACES_WORDS.noMatch}</span>}
             <Button className="workspaces__new-project" variant="ghost" size="sm" ref={newProject} onClick={onNewProject}>
               {WORKSPACES_WORDS.newProject}
             </Button>
+            <div className="workspaces__groups">
+              <ListGroup group={view.inStrip} onPick={onFocus} />
+              <ListGroup group={view.archived} onPick={onFocus} />
+              {view.noMatch && <span className="settings__hint workspaces__none">{WORKSPACES_WORDS.noMatch}</span>}
+            </div>
           </nav>
           <section className="workspaces__page">
             {page && (

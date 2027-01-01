@@ -9,12 +9,23 @@
 }
 
 .workspaces__list {
-  gap: 1px;
+  gap: 8px;
+  overflow: visible;
 }
 
 .workspaces__search {
-  margin: 0 0 10px;
+  flex-shrink: 0;
+  margin: 0;
   font-size: var(--kd-font-small);
+}
+
+.workspaces__groups {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 /* A group's name in the nav's small caps, and its count beside it as a
@@ -75,8 +86,8 @@
 }
 
 .workspaces__new-project {
+  flex-shrink: 0;
   align-self: flex-start;
-  margin-top: 8px;
 }
 
 /* A workspace's letters, as its mark in the strip says them. */
