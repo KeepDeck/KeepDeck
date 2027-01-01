@@ -816,7 +816,7 @@ describe("application controller", () => {
     orchestrator.restore.mockResolvedValueOnce(busy);
     controller.restoreWorkspace("ws-1");
     expect(orchestrator.restore).toHaveBeenCalledWith({ id: "ws-1", instance: ws.instance });
-    await vi.waitFor(() => expect(view.pushAlert).toHaveBeenCalledWith("Couldn't restore the workspace", intentOutcomeText(busy)));
+    await vi.waitFor(() => expect(view.pushAlert).toHaveBeenCalledWith("Couldn't restore the project", intentOutcomeText(busy)));
 
     controller.restoreWorkspace("ws-gone");
     expect(orchestrator.restore).toHaveBeenCalledTimes(1);

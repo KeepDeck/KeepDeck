@@ -53,7 +53,7 @@ export function refusalText(refusal: Refusal): string {
     case "linkedFolder":
       return `${refusal.path} is a linked worktree. Choose a folder in the main checkout.`;
     case "workspaceChanged":
-      return "The workspace changed while you were editing it. Check its settings and try again.";
+      return "The project changed while you were editing it. Check its settings and try again.";
     case "blankCwd":
       return "A workspace needs a working directory.";
     case "relativeCwd":

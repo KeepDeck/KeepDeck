@@ -27,6 +27,7 @@ import type { PaneInputFocusPort } from "../presentation/paneInputFocusControlle
 import { createPaneActivation } from "../presentation/paneViewActions";
 import { paneHotkeyTarget } from "../presentation/stage/hotkeyTargets";
 import { intentOutcomeText } from "../presentation/lifecycleWords";
+import { WORKSPACES_WORDS } from "../presentation/workspacesWindowView";
 import type { TaskFocus } from "../presentation/tasks/dialogState";
 import type { Arrival } from "./useModalRouter";
 import { askForTeamBack } from "./resumeOutcome";
@@ -451,7 +452,7 @@ export function createApplicationController({
     restoreWorkspace(wsId) {
       const ws = findWorkspace(deck.getSnapshot().workspaces, wsId);
       if (!ws) return;
-      void orchestrator.restore({ id: ws.id, instance: ws.instance }).then(sayRefusal("Couldn't restore the workspace"));
+      void orchestrator.restore({ id: ws.id, instance: ws.instance }).then(sayRefusal(WORKSPACES_WORDS.restoreRefusedTitle));
     },
 
     dispose() {

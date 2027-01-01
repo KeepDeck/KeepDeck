@@ -22,6 +22,10 @@ export interface ArchiveConfirmView {
   cancelLabel: string;
 }
 
+export const ARCHIVE_WORDS = {
+  refusedTitle: "Can't archive this project",
+} as const;
+
 function agentsSentence(stopping: number, suspended: number, detached: number): string {
   const parts: string[] = [];
   if (stopping > 0) {

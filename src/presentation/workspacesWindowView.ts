@@ -38,6 +38,7 @@ export const WORKSPACES_WORDS = {
   noMatch: "No project matches.",
   newProject: "+ New project…",
   restore: "Restore",
+  restoreRefusedTitle: "Couldn't restore the project",
   archive: "Archive",
   closeWorkspace: "Close project",
   archivedBanner: (when: string) =>

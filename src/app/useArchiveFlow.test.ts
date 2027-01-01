@@ -51,7 +51,7 @@ describe("useArchiveFlow", () => {
 
   it("asks first, and archives the exact workspace it asked about only on confirm", async () => {
     await request("ws-1");
-    expect(flow.confirming?.title).toBe("Archive “Web”?");
+    expect(flow.confirming?.title).toBe("Archive project “Web”?");
     expect(archive).not.toHaveBeenCalled();
 
     await act(async () => flow.confirm());
@@ -70,7 +70,7 @@ describe("useArchiveFlow", () => {
     preview.mockResolvedValue({ ...offer([]), refusal: { kind: "alreadyClosing" } });
     await request("ws-1");
     expect(flow.confirming).toBeNull();
-    expect(onRefused).toHaveBeenCalledWith("Can't archive this workspace", "“Web” is being closed, so it cannot be archived.");
+    expect(onRefused).toHaveBeenCalledWith("Can't archive this project", "“Web” is being closed, so it cannot be archived.");
   });
 
   it("opens nothing for a preview that comes back after its ask was cancelled or asked again", async () => {
@@ -85,7 +85,7 @@ describe("useArchiveFlow", () => {
     act(() => flow.request("ws-1"));
     await request("ws-2");
     await act(async () => answer(offer(["ws-1-p"])));
-    expect(flow.confirming?.title).toBe("Archive “Site”?");
+    expect(flow.confirming?.title).toBe("Archive project “Site”?");
   });
 
   it("cancel archives nothing", async () => {
@@ -121,7 +121,7 @@ describe("useArchiveFlow", () => {
     archive.mockResolvedValue({ kind: "refused", refusal: { kind: "alreadyClosing" } });
     await request("ws-1");
     await act(async () => flow.confirm());
-    expect(onRefused).toHaveBeenCalledWith("Can't archive this workspace", "“Web” is being closed, so it cannot be archived.");
+    expect(onRefused).toHaveBeenCalledWith("Can't archive this project", "“Web” is being closed, so it cannot be archived.");
     expect(present(onRefused.mock.calls[0], "the alert")).toHaveLength(2);
   });
 });

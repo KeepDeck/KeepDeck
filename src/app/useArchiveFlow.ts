@@ -15,10 +15,8 @@ import { findWorkspace, findWorkspaceByRef, type Workspace } from "../domain/dec
 import type { WorkspaceRef } from "../domain/workspaceInstance";
 import type { Intent } from "../ipc/generated/lifecycle/Intent";
 import type { Preview } from "../ipc/generated/lifecycle/Preview";
-import { archiveConfirmView, archiveRefusalText, type ArchiveConfirmView } from "../presentation/archiveView";
+import { ARCHIVE_WORDS, archiveConfirmView, archiveRefusalText, type ArchiveConfirmView } from "../presentation/archiveView";
 import type { AgentOrchestrator } from "./agentOrchestrator";
-
-const REFUSED_TITLE = "Can't archive this workspace";
 
 export interface ArchiveFlow {
   /** The confirm standing, or null. */
@@ -59,7 +57,7 @@ export function useArchiveFlow(deps: {
         if (ask !== latest.current) return;
         if (preview.refusal) {
           const refusal = archiveRefusalText({ kind: "refused", refusal: preview.refusal }, name);
-          if (refusal) deps.onRefused(REFUSED_TITLE, refusal);
+          if (refusal) deps.onRefused(ARCHIVE_WORDS.refusedTitle, refusal);
           return;
         }
         setAsked({ ref, stopping: preview.stops.length });
@@ -71,7 +69,7 @@ export function useArchiveFlow(deps: {
       const { name } = live;
       void deps.archive({ id: live.id, instance: live.instance }).then((outcome) => {
         const refusal = archiveRefusalText(outcome, name);
-        if (refusal) deps.onRefused(REFUSED_TITLE, refusal);
+        if (refusal) deps.onRefused(ARCHIVE_WORDS.refusedTitle, refusal);
       });
     },
     cancel: settle,
