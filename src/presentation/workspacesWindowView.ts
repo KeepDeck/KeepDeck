@@ -37,10 +37,10 @@ export const WORKSPACES_WORDS = {
   archived: "Archived",
   noMatch: "No project matches.",
   newProject: "+ New project…",
-  restore: "Restore",
+  restore: "Restore project",
   restoreRefusedTitle: "Couldn't restore the project",
-  archive: "Archive",
-  closeWorkspace: "Close project",
+  archive: "Archive project",
+  closeWorkspace: "Close project…",
   archivedBanner: (when: string) =>
     `Archived ${when}. Its agents are suspended; teams, worktrees, board and artifacts are kept.`,
   archivingBanner: "Being archived — its agents are stopping.",

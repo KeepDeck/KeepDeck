@@ -145,7 +145,7 @@ describe("WorkspacesDialog", () => {
     expect(banner.textContent).toContain("nobody is woken");
     // The archive banner is informational.
     expect(banner.querySelector("button")).toBeNull();
-    act(() => button("Restore").click());
+    act(() => button("Restore project").click());
     expect(acts.onRestore).toHaveBeenCalledWith("ws-2");
   });
 
@@ -153,9 +153,9 @@ describe("WorkspacesDialog", () => {
     await render();
     // The acts sit beneath the scrolling content, not inside it.
     expect(document.querySelector(".workspaces__pane .workspaces__foot")).toBeNull();
-    act(() => button("Archive").click());
+    act(() => button("Archive project").click());
     expect(acts.onArchive).toHaveBeenCalledWith("ws-1");
-    act(() => button("Close project").click());
+    act(() => button("Close project…").click());
     expect(acts.onCloseWorkspace).toHaveBeenCalledWith("ws-1");
   });
 

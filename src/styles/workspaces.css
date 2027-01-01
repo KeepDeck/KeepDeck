@@ -585,11 +585,26 @@ button.workspaces__folder-heading {
 .workspaces__foot {
   display: flex;
   flex: none;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
+  flex-direction: column;
+  gap: 8px;
   padding-top: 12px;
+}
+
+/* The project's acts on the left, Done on the right. Where both do not fit,
+   Done takes a line of its own, still on the right. */
+.workspaces__foot-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 10px 24px;
+}
+
+.workspaces__foot-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-right: auto;
 }
 
 .workspaces__refusal {
