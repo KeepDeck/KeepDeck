@@ -2068,16 +2068,18 @@ impl Away {
     /// The booted world — with a team at its root or without one, a team
     /// whose creation failed, a suspended agent — its workspace put here.
     fn world(self, root_team: bool) -> Sim {
-        let mut facts = deck();
+        let mut facts = start_deck();
+        let mut starts = root_facts();
         if !root_team {
             facts.workspaces[0].teams.retain(|row| row.id != team("r"));
             facts.workspaces[0].panes.retain(|row| row.team != team("r"));
+            starts.panes.remove(&PaneId(3));
         }
         // Saved as still being made, with no entry: it boots failed.
         facts.workspaces[0].teams.push(TeamFacts { common: None, id: team("p"), at: TeamAtFacts::Provisioning { repo: Some(Dir::new("/repo")), base: None, path: Dir::new("/wt/kd-app-5"), branch: Some("kd/app/5".into()) } });
         facts.workspaces[0].panes[1].suspended = true;
-        let mut sim = Sim::booted_with(facts, Vec::new());
-        sim.drive();
+        starts.panes.get_mut(&PaneId(2)).unwrap().idle = StartIdle::Suspended { at: "1".into() };
+        let mut sim = Sim::starting_with(facts, starts);
         match self {
             Away::Archived | Away::Archiving => {
                 sim.intent(Intent::Archive { workspace: ws() });
@@ -2162,12 +2164,21 @@ fn nothing_is_made_or_landed_in_a_workspace_archived_being_archived_or_being_clo
             for (what, intent) in making_intents() {
                 let mut sim = away.world(root_team);
                 let (teams, panes) = (sim.state.world.teams.len(), sim.state.world.panes.len());
+                let resume = matches!(&intent, Intent::Continue { how: Continuation::Resume, .. });
                 let ask = sim.intent(intent);
                 away.settle(&mut sim);
                 let case = format!("{what}, {away:?}, a root team: {root_team}");
                 // Refused for where the workspace stands — never as unknown.
                 let refusal = sim.refusal(ask);
-                assert!(matches!(refusal, Some(Refusal::Archived | Refusal::Busy | Refusal::TargetLeaving | Refusal::AlreadyClosing)), "{case}: {refusal:?}");
+                if resume {
+                    let expected = match away {
+                        Away::Archived | Away::Archiving => Refusal::Archived,
+                        Away::Closing => Refusal::TargetLeaving,
+                    };
+                    assert_eq!(refusal, Some(expected), "{case}");
+                } else {
+                    assert!(matches!(refusal, Some(Refusal::Archived | Refusal::Busy | Refusal::TargetLeaving | Refusal::AlreadyClosing)), "{case}: {refusal:?}");
+                }
                 assert_eq!((sim.state.world.teams.len(), sim.state.world.panes.len()), (teams, panes), "{case}: nothing is made");
             }
         }
@@ -7039,10 +7050,14 @@ fn is_wake(cmd: &Cmd) -> bool {
 impl Sim {
     /// Booted with the page's first facts about its panes: the starts are on.
     fn starting(facts: StartFacts) -> Sim {
+        Sim::starting_with(start_deck(), facts)
+    }
+
+    fn starting_with(deck: DeckFacts, facts: StartFacts) -> Sim {
         let mut sim = Sim::new(Vec::new());
         sim.state.receipts.push(owned(1));
         let ask = sim.next_ask();
-        sim.send(Event::Handshake { ask, deck: start_deck(), load: Load::Loaded, starts: Some(facts) });
+        sim.send(Event::Handshake { ask, deck, load: Load::Loaded, starts: Some(facts) });
         sim.drive();
         sim.log.clear();
         sim

@@ -78,7 +78,7 @@ describe("the app launched again on the same home", () => {
     const ws = first.workspace();
     const ran = async (d: Deck, pane: string, cwd: string) => {
       const session = await d.upAndBound(pane);
-      const reports = () => d.output(pane).split(`stub: cwd ${cwd}`).length - 1;
+      const reports = () => d.output(pane).split("\n").filter(line => line === `stub: cwd ${cwd}`).length;
       const before = reports();
       await d.type(pane, "pwd");
       await h.until(`the stub reports ${cwd}`, () => reports() > before);
@@ -89,6 +89,7 @@ describe("the app launched again on the same home", () => {
     const original = await ran(first, lead, kernel);
     const team = first.pane(lead).team.teamId;
     const records = (d: Deck) => d.runtime.deckStore.getSnapshot().journal.records[ws.id];
+    const history = (d: Deck) => records(d).map(({ sessionId, cwd }) => [sessionId, cwd]).sort();
     const before = structuredClone(records(first));
     expect(before).toMatchObject([{ sessionId: original, cwd: kernel }]);
     await first.deckSaved();
@@ -108,22 +109,23 @@ describe("the app launched again on the same home", () => {
     saving.release();
     expect((await moving).kind).toBe("accepted");
     const member = await ran(first, await joining, k0);
+    expect(member).not.toBe(original);
+    const both = [[original, kernel], [member, k0]].sort();
+    expect(history(first)).toEqual(both);
     expect(records(first)?.filter(row => row.sessionId === original)).toEqual(before);
     await first.deckSaved();
 
     const d = await again("quit");
     await d.resumeParked(lead);
     expect(await ran(d, lead, kernel)).toBe(original);
+    expect(history(d)).toEqual(both);
     await d.restartReady(lead);
     expect((await d.runtime.orchestrator.restart(ws.id, lead, "fresh")).kind).toBe("accepted");
     await h.until("the restarted lead gets a new process", () => d.launches(lead).length === 3 && d.slot(lead) === "live");
     const fresh = await ran(d, lead, k0);
-    expect(fresh).not.toBe(original);
-    expect(records(d)).toEqual(expect.arrayContaining([
-      expect.objectContaining({ sessionId: original, cwd: kernel, state: "closed" }),
-      expect.objectContaining({ sessionId: member, cwd: k0 }),
-      expect.objectContaining({ sessionId: fresh, cwd: k0 }),
-    ]));
+    expect([original, member]).not.toContain(fresh);
+    expect(history(d)).toEqual([...both, [fresh, k0]].sort());
+    expect(records(d).find(row => row.sessionId === original)?.state).toBe("closed");
   });
 
   it("crashed once a team's worktree was made but before the team landed in it: the next launch lands it there", async () => {
