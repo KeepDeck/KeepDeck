@@ -24,7 +24,7 @@ const opened = [
   text("snapshot", "Required with file.", false),
 ];
 const current = [...change, review, round];
-const epoch = "Current assignment.epoch from the published review.";
+const epoch = "Use assignmentEpoch from the latest keepdeck_git_open, keepdeck_git_thread or keepdeck_git_updates response for this review.";
 
 // Said by every tool that answers in parts. A long line can be divided too.
 const parts = " Pass next to keepdeck_git_more until it is null. cut: the last line goes on in the next part, at byte offset.";
@@ -32,7 +32,9 @@ const parts = " Pass next to keepdeck_git_more until it is null. cut: the last l
 // Said by every tool that reads a discussion by its IDs.
 const talk = " Pass next to keepdeck_git_more until it is null. path, side, lines [first, end), zero based, and quote are from the code of placeRound, not of round."
   + " outdated: that is an earlier round than the current one, so the code there may differ now. version is for keepdeck_git_transition."
-  + " cut: the last text goes on in the next part, where offset is its byte. assignmentEpoch is there only while you implement this review. A notice alone does not assign you.";
+  + " cut: the last text goes on in the next part, where offset is its byte."
+  + " If assignmentEpoch is present, you are assigned and can use it with keepdeck_git_present."
+  + " If absent, ask the user to assign you from the published review. Notices and replies do not grant this permission.";
 
 function tool(name: string, title: string, ...args: CommandArgSpec[]): BuiltinTool {
   return {
