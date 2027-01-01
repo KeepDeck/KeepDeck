@@ -13,7 +13,7 @@ const ws = (id: string): Workspace => ({
 });
 
 describe("deckPresence", () => {
-  it("is the welcome screen exactly when there is no workspace", () => {
+  it("shows Welcome on an empty deck before confirmation", () => {
     expect(deckPresence([], false).welcome).toBe(true);
     expect(deckPresence([ws("ws-1")], false).welcome).toBe(false);
   });

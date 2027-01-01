@@ -714,42 +714,6 @@ describe("application controller", () => {
     expect(view.setCreating).toHaveBeenCalledExactlyOnceWith(false);
   });
 
-  it("asks for the workspace and closes the form, and says the machine's refusal", async () => {
-    const deck = createDeckStore();
-    const { plugins, orchestrator } = dependencies();
-    const controller = createApplicationController({
-      deck,
-      plugins,
-      orchestrator,
-      paneInputFocus: paneInputFocus(),
-      stage: stage(),
-      skills: noSkills(),
-      mcpLibrary: noMcp(),
-      registry: createCommandRegistry(),
-      judgeSpawn: async () => null,
-      judgeControl: async () => null,
-      previewClose: noPreview,
-      models: { ask: async () => ({ kind: "notOffered" }) },
-      roles: noRoles,
-      teamsIn: async () => [],
-    });
-    const view = ui();
-    controller.bindUi(view);
-
-    controller.createWorkspace({ name: "Workspace", cwd: "/repo", worktreeBaseDir: null });
-    await Promise.resolve();
-
-    expect(orchestrator.createWorkspace).toHaveBeenCalledWith({ name: "Workspace", cwd: "/repo", worktreeBaseDir: null });
-    expect(view.setCreating).toHaveBeenCalledWith(false);
-    expect(view.pushAlert).not.toHaveBeenCalled();
-
-    // The machine's refusal is said, in its words.
-    const barred: IntentOutcome = { kind: "refused", refusal: { kind: "barrierUp" } };
-    orchestrator.createWorkspace.mockResolvedValueOnce(barred);
-    controller.createWorkspace({ name: "Other", cwd: "/other", worktreeBaseDir: null });
-    await vi.waitFor(() => expect(view.pushAlert).toHaveBeenCalledWith("Couldn't create the workspace", intentOutcomeText(barred)));
-  });
-
   it("retries a team's worktree and says the machine's refusal, never drops it", async () => {
     const deck = createDeckStore();
     const { plugins, orchestrator } = dependencies();

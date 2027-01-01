@@ -52,7 +52,6 @@ import {
   openTeamOf,
   stagePanes,
   visibleWorkspaces,
-  type SpawnConfig,
   type Workspace,
   type WorkspacePlace,
 } from "../domain/deck";
@@ -142,15 +141,24 @@ export function useAppController(runtime: AppRuntime) {
   // No workspace: the welcome screen, whose folder picker the New
   // Workspace command opens too.
   const welcome = useWelcomeFlow(pickFolder);
-  const presence = deckPresence(deck.workspaces, creating);
+  const presence = deckPresence(deck.workspaces, creating, welcome.state.step.kind === "confirm");
+  const welcomeEntry = presence.newWorkspace === "welcome";
+  useLayoutEffect(() => {
+    if (welcomeEntry) setCreating(false);
+  }, [welcomeEntry]);
   // The workspaces a person navigates and is called back to — every one
   // not archived. Identity and retention keep reading `deck.workspaces`.
   const shownWorkspaces = useMemo(() => visibleWorkspaces(deck.workspaces), [deck.workspaces]);
-  const noWorkspace = presence.welcome;
   /** New Workspace (⌘N, the strip's «+»): the form over the deck, or — with
    * no workspace yet — the welcome screen's folder picker. */
-  const newWorkspace = () =>
-    presence.newWorkspace === "welcome" ? welcome.openFolder() : setCreating(true);
+  const newWorkspace = () => {
+    if (welcomeEntry) {
+      welcome.openFolder();
+    } else {
+      welcome.reset();
+      setCreating(true);
+    }
+  };
   const active = findWorkspace(deck.workspaces, deck.activeId) ?? null;
   const { error, alertSeq, pushAlert, pushReviewAlert, dismissAlert } = useAppAlerts(active, runtime.reviewVisibility);
   const runsYolo = useMemo(() => paneYoloReader(runtime.statusTracker, orchestrator), [runtime.statusTracker, orchestrator]);
@@ -662,16 +670,10 @@ export function useAppController(runtime: AppRuntime) {
     settingsSection: modal.settingsSection,
     showBell,
     showForm,
-    noWorkspace,
+    showWelcome: presence.welcome,
     allArchived: presence.allArchived,
     welcome,
     newWorkspace,
-    /** The welcome screen's workspace: a form left open over a deck that
-     * lost its last workspace meanwhile must not come back over this one. */
-    createFromWelcome: (config: SpawnConfig) => {
-      setCreating(false);
-      handleCreateWorkspace(config);
-    },
     skillsOpen: modal.skillsOpen,
     mcpOpen: modal.mcpOpen,
     artifactsOpen: modal.artifactsOpen,

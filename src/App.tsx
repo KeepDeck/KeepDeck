@@ -174,11 +174,10 @@ function App({ runtime }: { runtime: AppRuntime }) {
     showBell,
     needsYou,
     showForm,
-    noWorkspace,
+    showWelcome,
     allArchived,
     welcome,
     newWorkspace,
-    createFromWelcome,
     skillsOpen,
     mcpOpen,
     artifactsOpen,
@@ -348,6 +347,8 @@ function App({ runtime }: { runtime: AppRuntime }) {
             <ModalOverlay>
               <WorkspaceForm
                 onCreate={handleCreateWorkspace}
+                save={runtime.deckPersistence}
+                onCreated={() => setCreating(false)}
                 onCancel={!canOpenDialog ? undefined : () => setCreating(false)}
                 pickFolder={pickFolder}
                 inspectDir={inspectRepo}
@@ -359,12 +360,13 @@ function App({ runtime }: { runtime: AppRuntime }) {
               <AllArchivedStage onOpenArchived={workspacesWindow.openArchived} onCreate={newWorkspace} />
             </div>
           )}
-          {noWorkspace && (
+          {showWelcome && (
             <div className="deck__overlay">
               <WelcomeStage
                 flow={welcome}
                 agents={agents}
-                onCreate={createFromWelcome}
+                onCreate={handleCreateWorkspace}
+                save={runtime.deckPersistence}
                 pickFolder={pickFolder}
                 inspectDir={inspectRepo}
               />

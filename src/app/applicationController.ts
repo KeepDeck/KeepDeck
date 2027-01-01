@@ -2,7 +2,7 @@ import type { ReviewDestination } from "./reviewNotices";
 import { reviewTitle, reviewUnavailable } from "../presentation/reviewNoticeWords";
 import type { AgentInfo } from "../domain/agents";
 import type { CommandRegistry } from "../domain/commands";
-import { findWorkspace, tellInputBlock, type SpawnConfig } from "../domain/deck";
+import { findWorkspace, tellInputBlock } from "../domain/deck";
 import type { IntentOutcome } from "../domain/lifecycle";
 import type { Notification } from "../domain/notifications";
 import type { PaneActivity } from "../domain/status";
@@ -22,7 +22,7 @@ import {
   followPluginNotification,
   workspaceForNotification,
 } from "./notificationNavigation";
-import type { AgentOrchestrator } from "./agentOrchestrator";
+import type { AgentOrchestrator, WorkspaceCreationObserver } from "./agentOrchestrator";
 import type { PaneInputFocusPort } from "../presentation/paneInputFocusController";
 import { createPaneActivation } from "../presentation/paneViewActions";
 import { paneHotkeyTarget } from "../presentation/stage/hotkeyTargets";
@@ -82,6 +82,12 @@ export interface ApplicationUi {
   pushAlert(title: string, message: string): void;
 }
 
+export interface NewWorkspaceDraft {
+  name: string;
+  folders: readonly string[];
+  worktreeBaseDir: string;
+}
+
 export interface ApplicationController {
   start(): void;
   bindUi(ui: ApplicationUi): () => void;
@@ -118,7 +124,7 @@ export interface ApplicationController {
    * would go unseen; an artifact opens in the browser, dialog or not.
    * Whether it was done. */
   openNotification(notification: Notification): boolean;
-  createWorkspace(config: SpawnConfig): void;
+  createWorkspace(draft: NewWorkspaceDraft, observer: WorkspaceCreationObserver): Promise<IntentOutcome>;
   /** Retry a team's failed worktree create, saying the machine's refusal. */
   retryProvisioning(wsId: string, teamId: string): void;
   /** Ask back every member a team's Resume would take, saying who is not
@@ -422,12 +428,7 @@ export function createApplicationController({
       return true;
     },
 
-    // The form closes at once; the workspace lands, active, by the
-    // machine's command — or the machine's refusal is said.
-    createWorkspace(config) {
-      ui?.setCreating(false);
-      void orchestrator.createWorkspace(config).then(sayRefusal("Couldn't create the workspace"));
-    },
+    createWorkspace: (draft, observer) => orchestrator.createWorkspace(draft, observer),
 
     // The tile's and the crumb's Retry: the team turns to creating by the
     // machine's command — or the machine's refusal is said.

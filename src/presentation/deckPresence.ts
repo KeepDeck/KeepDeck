@@ -3,15 +3,13 @@
  * it ask: the welcome screen, where New Workspace leads, and whether the
  * create form is on screen (which the layering then treats as a modal layer).
  *
- * The welcome screen is the way in when there is no workspace at all, and
- * then it is the ONLY way in: New Workspace opens its folder picker, and a
- * form asked for over it never paints. Once a workspace exists, the form
- * opens over the deck — whatever the strip happens to draw.
+ * The welcome screen is the way in when there is no workspace. Its confirm
+ * step stays on screen while the first project is being saved.
  */
 import type { Workspace } from "../domain/deck";
 
 export interface DeckPresence {
-  /** No workspace at all: the welcome screen replaces the deck. */
+  /** Welcome covers the deck, including an open confirmation. */
   welcome: boolean;
   /** Where New Workspace (⌘N, the strip's «+») leads: with a workspace, the
    * form over the deck; with none, the welcome screen's folder picker — the
@@ -19,8 +17,7 @@ export interface DeckPresence {
   newWorkspace: "form" | "welcome";
   /** The create form is on screen: asked for, and over a deck. */
   formOpen: boolean;
-  /** There are workspaces, and every one is archived: nothing to draw, and
-   * the stage says where they went instead of standing empty. */
+  /** Every workspace is archived and the stage can show that message. */
   allArchived: boolean;
 }
 
@@ -36,11 +33,13 @@ export function deckPresence(
   workspaces: readonly Workspace[],
   /** The person asked for the create form. */
   creating: boolean,
+  confirmingWelcome = false,
 ): DeckPresence {
-  const welcome = workspaces.length === 0;
+  const empty = workspaces.length === 0;
+  const welcome = empty || confirmingWelcome;
   return {
     welcome,
-    newWorkspace: welcome ? "welcome" : "form",
+    newWorkspace: empty ? "welcome" : "form",
     formOpen: creating && !welcome,
     allArchived: !welcome && workspaces.every((ws) => ws.archived !== undefined),
   };

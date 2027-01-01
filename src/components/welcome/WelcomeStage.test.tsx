@@ -41,7 +41,6 @@ const agents: AgentInfo[] = [
 describe("WelcomeStage", () => {
   let host: HTMLDivElement;
   let root: Root;
-  let created: unknown[];
   let picked: string | null;
   let unpin: () => void;
   beforeEach(() => {
@@ -49,7 +48,6 @@ describe("WelcomeStage", () => {
     unpin = pinListViewport("welcome__projects", 400, 600, 52);
     host = document.body.appendChild(document.createElement("div"));
     root = createRoot(host);
-    created = [];
     picked = "/Users/me/fresh";
     index.needs = 0;
     projects.current = [];
@@ -62,13 +60,21 @@ describe("WelcomeStage", () => {
 
   function Harness() {
     const flow = useWelcomeFlow(() => Promise.resolve(picked));
-    return createElement(WelcomeStage, {
+    const props: Parameters<typeof WelcomeStage>[0] = {
       flow,
       agents,
-      onCreate: (config) => created.push(config),
+      onCreate: async () => ({ kind: "unanswered", reply: { kind: "unavailable" } }),
+      save: {
+        getSnapshot: () => ({ restoring: false, waitingForHost: false, frozen: null, load: "loaded", failedRevision: null }),
+        subscribe: () => () => {},
+        savedRevision: () => null,
+        subscribeSaved: () => () => {},
+        retrySave: () => {},
+      },
       pickFolder: () => Promise.resolve(null),
       inspectDir: () => Promise.resolve({ isRepo: false, branch: null }),
-    });
+    };
+    return createElement(WelcomeStage, props);
   }
   const mount = () => act(async () => root.render(createElement(Harness)));
   const names = () => [...host.querySelectorAll(".welcome__project-name")].map((n) => n.textContent);
@@ -82,26 +88,11 @@ describe("WelcomeStage", () => {
     expect(names()).toEqual(["KeepDeck"]);
   });
 
-  it("opens a folder, confirms it named after it, and creates it — Back returning to the choice", async () => {
-    await mount();
-    await act(async () => present(host.querySelector<HTMLButtonElement>(".welcome__open"), "the .welcome__open element").click());
-    const name = () => host.querySelector<HTMLInputElement>('input[aria-label="Workspace name"]');
-    expect(name()?.value).toBe("fresh");
-    act(() => present([...host.querySelectorAll("button")].find((b) => b.textContent === "Back"), "the button elements").click());
-    expect(host.querySelector(".welcome")).not.toBeNull();
-    await act(async () => present(host.querySelector<HTMLButtonElement>(".welcome__open"), "the .welcome__open element").click());
-    await act(async () => present(host.querySelector("form"), "the form element").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
-    // The fields as typed — what a blank folder means is the domain's rule.
-    expect(created).toEqual([{ name: "fresh", cwd: "/Users/me/fresh", worktreeBaseDir: "" }]);
-    // The next time there is no workspace, the welcome starts over — not on this confirm.
-    expect(host.querySelector(".welcome")).not.toBeNull();
-  });
-
   it("takes a recent project straight to confirming it", async () => {
     projects.current = [{ root: "/Users/me/KeepDeck", sessions: 3, lastAt: Date.now() }];
     await mount();
     await act(async () => present(host.querySelector<HTMLButtonElement>(".welcome__project"), "the .welcome__project element").click());
-    expect(host.querySelector<HTMLInputElement>('input[aria-label="Workspace name"]')?.value).toBe("KeepDeck");
+    expect(host.querySelector<HTMLInputElement>('fieldset > input')?.value).toBe("KeepDeck");
   });
 
   it("stays on the choice when the picker closes without a folder", async () => {

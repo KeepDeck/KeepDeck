@@ -1,5 +1,5 @@
 import type { AgentInfo } from "../../domain/agents";
-import type { SpawnConfig } from "../../domain/deck";
+import type { WorkspaceCreate, WorkspaceSave } from "../../app/useWorkspaceCreation";
 import type { WelcomeFlow } from "../../app/useWelcomeFlow";
 import { welcomeView } from "../../presentation/welcomeView";
 import { useWallClock } from "../../ui/useWallClock";
@@ -17,12 +17,14 @@ export function WelcomeStage({
   flow,
   agents,
   onCreate,
+  save,
   pickFolder,
   inspectDir,
 }: {
   flow: WelcomeFlow;
   agents: readonly AgentInfo[];
-  onCreate(config: SpawnConfig): void;
+  onCreate: WorkspaceCreate;
+  save: WorkspaceSave;
   pickFolder(title: string): Promise<string | null>;
   inspectDir(path: string): Promise<{ isRepo: boolean; branch: string | null }>;
 }) {
@@ -35,10 +37,9 @@ export function WelcomeStage({
         // A new folder is a new confirm: the form starts over from it.
         key={step.dir}
         confirm={{ dir: step.dir, onBack: flow.back }}
-        onCreate={(config) => {
-          flow.reset();
-          onCreate(config);
-        }}
+        onCreate={onCreate}
+        save={save}
+        onCreated={flow.reset}
         pickFolder={pickFolder}
         inspectDir={inspectDir}
       />
