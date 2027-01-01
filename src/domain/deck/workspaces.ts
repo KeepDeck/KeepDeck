@@ -26,6 +26,7 @@ export interface ProjectFolder {
   path: string;
   identity?: string;
   gitIdentity?: { root: string; common: string; identity?: string };
+  sessionOrigins?: { conversation: { agent: string; session: string }; cwd: string }[];
 }
 
 /** A workspace owns its own set of agent panes, rooted at one working

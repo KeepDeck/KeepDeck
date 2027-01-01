@@ -71,9 +71,12 @@ function paneFacts(pane: Pane): PaneFacts {
 /** Only the fields the host reads. The deck keeps the original records,
  * including fields written by newer versions. */
 export function folderFactsOf(folders: readonly ProjectFolder[]): ProjectFolder[] {
-  return folders.map(({ id, path, identity, gitIdentity }) => ({
+  return folders.map(({ id, path, identity, gitIdentity, sessionOrigins }) => ({
     id, path: normalizePath(path),
     ...(identity !== undefined && { identity }),
+    ...(sessionOrigins && { sessionOrigins: sessionOrigins.map(({ conversation: { agent, session }, cwd }) => ({
+      conversation: { agent, session }, cwd: normalizePath(cwd),
+    })) }),
     ...(gitIdentity && { gitIdentity: {
       root: normalizePath(gitIdentity.root), common: normalizePath(gitIdentity.common),
       ...(gitIdentity.identity !== undefined && { identity: gitIdentity.identity }),

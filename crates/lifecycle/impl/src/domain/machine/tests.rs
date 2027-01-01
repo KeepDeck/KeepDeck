@@ -2911,7 +2911,7 @@ fn two_roots() -> DeckFacts {
     row.repo = Some(Dir::new("/repo/.git"));
     row.folders = Some(vec![
         ProjectFolder::legacy(row.cwd.clone(), row.repo.clone()),
-        ProjectFolder { id: "second".into(), path: Dir::new("/second"), identity: None, git_identity: None, common: Some(Dir::new("/second/.git")) },
+        ProjectFolder { id: "second".into(), path: Dir::new("/second"), identity: None, git_identity: None, session_origins: None, common: Some(Dir::new("/second/.git")) },
     ]);
     facts
 }
@@ -6191,21 +6191,21 @@ fn every_due() -> Vec<Due> {
             workspace: w(), instance: Some("i".into()), folder_id: "root".into(),
             expected: vec![crate::domain::world::ProjectFolder::legacy(Dir::new("/repo"), None)],
             target: vec![crate::domain::world::ProjectFolder {
-                id: "replacement".into(), path: Dir::new("/replacement"), common: None, identity: None, git_identity: None,
+                id: "replacement".into(), path: Dir::new("/replacement"), common: None, identity: None, git_identity: None, session_origins: None,
             }],
         },
         Cmd::DetachFolder {
             workspace: w(), instance: Some("i".into()), folder_id: "notes".into(),
             expected: vec![crate::domain::world::ProjectFolder::legacy(Dir::new("/repo"), None),
                 crate::domain::world::ProjectFolder {
-                    id: "notes".into(), path: Dir::new("/notes"), common: None, identity: None, git_identity: None,
+                    id: "notes".into(), path: Dir::new("/notes"), common: None, identity: None, git_identity: None, session_origins: None,
                 }],
         },
         Cmd::AddFolder {
             workspace: w(), instance: Some("i".into()),
             expected: vec![crate::domain::world::ProjectFolder::legacy(Dir::new("/repo"), None)],
             folder: Box::new(crate::domain::world::ProjectFolder {
-                id: "notes".into(), path: Dir::new("/notes"), common: None, identity: None, git_identity: None,
+                id: "notes".into(), path: Dir::new("/notes"), common: None, identity: None, git_identity: None, session_origins: None,
             }),
         },
     ];
@@ -10492,8 +10492,8 @@ fn plugin_roots_include_a_confirmed_archive_without_panes_or_any_active_workspac
         let row = deck.workspaces.last_mut().unwrap();
         row.archived = true;
         row.folders = Some(vec![
-            crate::domain::world::ProjectFolder { id: "first".into(), path: row.cwd.clone(), identity: None, git_identity: None, common: None },
-            crate::domain::world::ProjectFolder { id: "second".into(), path: Dir::new("/extra"), identity: None, git_identity: None, common: None },
+            crate::domain::world::ProjectFolder { id: "first".into(), path: row.cwd.clone(), identity: None, git_identity: None, session_origins: None, common: None },
+            crate::domain::world::ProjectFolder { id: "second".into(), path: Dir::new("/extra"), identity: None, git_identity: None, session_origins: None, common: None },
         ]);
         let root = facts.workspaces.get_mut(&elsewhere()).unwrap();
         root.archived = Some(true);
@@ -11056,7 +11056,7 @@ fn plugin_roots_and_native_writes_revoke_on_disagreement_even_if_the_first_folde
     let live = sim.state.live_roots().0[&elsewhere()].directory.generation;
     let plugins = sim.state.plugin_roots().clone();
     sim.state.world.workspaces.get_mut(&elsewhere()).unwrap().additional.push(crate::domain::world::ProjectFolder {
-        id: "second".into(), path: Dir::new("/second"), identity: None, git_identity: None, common: None,
+        id: "second".into(), path: Dir::new("/second"), identity: None, git_identity: None, session_origins: None, common: None,
     });
     sim.facts(|facts| facts.workspaces.get_mut(&elsewhere()).unwrap().folder_id = Some("root".into()));
     sim.facts(|_| {});

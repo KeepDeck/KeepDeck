@@ -6,7 +6,7 @@ use super::{
 use crate::domain::dir::Dir;
 use crate::domain::doors::{FolderCheck, Inspection, LinkedKey, Observations};
 use crate::domain::machine::project;
-use crate::domain::world::{GitIdentity, ProjectFolder};
+use crate::domain::world::{GitIdentity, ProjectFolder, SessionOrigin};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use ts_rs::TS;
@@ -96,6 +96,7 @@ impl FolderUsageRead {
         if folder.path != from.path
             || folder.identity != from.identity
             || folder.git_identity != from.git_identity
+            || folder.session_origins != from.session_origins
         {
             return Err(Refusal::WorkspaceChanged);
         }
@@ -181,6 +182,20 @@ impl<'a> ChangeCheck<'a> {
             FolderUsage::InUse { users } => (FolderChangeAction::Add, users),
             FolderUsage::Free => (FolderChangeAction::Replace, Vec::new()),
         };
+        if moved {
+            // A pane can bind after the move. Once closed, its pane id is
+            // gone from the journal, so wait for a stable conversation key.
+            if users.iter().any(|user| matches!(user, FolderUser::Pane { conversation: None, .. })) {
+                return Ok(FolderChange::UsageUnknown { users });
+            }
+            let origins: Vec<_> = users.iter()
+                .filter_map(FolderUser::recorded_start)
+                .map(|(key, cwd)| SessionOrigin { conversation: key.clone(), cwd: cwd.clone() })
+                .collect();
+            if !origins.is_empty() || folder.session_origins.is_some() {
+                selected.session_origins = Some(origins);
+            }
+        }
         let linked = |facts: &Observations| {
             // Plain selections also see other repositories' registrations.
             if facts.selected.first().is_some_and(|row| row.git.is_some()) {

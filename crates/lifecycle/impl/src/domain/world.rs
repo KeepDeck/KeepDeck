@@ -6,6 +6,7 @@
 use crate::domain::dir::Dir;
 use crate::domain::ids::{OpId, PaneId, TeamId, WorkspaceId};
 use crate::domain::journal::Ticket;
+use crate::domain::model::SessionKey;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use ts_rs::TS;
@@ -59,10 +60,22 @@ pub struct ProjectFolder {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub git_identity: Option<GitIdentity>,
+    /// Proven during a move. A start counts only while its pane or
+    /// resumable conversation still exists in this project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub session_origins: Option<Vec<SessionOrigin>>,
     /// Current discovery, independent of the last verified attachment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub common: Option<Dir>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "lifecycle/")]
+pub struct SessionOrigin {
+    pub conversation: SessionKey,
+    pub cwd: Dir,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -90,7 +103,7 @@ impl ProjectFolder {
     pub const LEGACY_ID: &'static str = "root";
 
     pub fn legacy(path: Dir, common: Option<Dir>) -> Self {
-        Self { id: Self::LEGACY_ID.into(), path, common, identity: None, git_identity: None }
+        Self { id: Self::LEGACY_ID.into(), path, common, identity: None, git_identity: None, session_origins: None }
     }
 
     pub fn branch_space(&self) -> &Dir {

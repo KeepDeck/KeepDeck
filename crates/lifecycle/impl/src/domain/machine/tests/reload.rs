@@ -548,7 +548,7 @@ fn folder_usage_keeps_the_leads_original_start_after_close_and_reload() {
     let project = &mut deck.workspaces[0];
     project.cwd = Dir::new("/kernel");
     project.folders = Some(["kernel", "k0", "notes"].map(|id| ProjectFolder {
-        id: id.into(), path: Dir::new(&format!("/{id}")), identity: None, git_identity: None, common: None,
+        id: id.into(), path: Dir::new(&format!("/{id}")), identity: None, git_identity: None, session_origins: None, common: None,
     }).to_vec());
     project.teams.truncate(1);
     project.teams[0].at = TeamAtFacts::Attached { cwd: Dir::new("/k0"), branch: None };
@@ -634,7 +634,7 @@ fn folder_usage_keeps_the_leads_original_start_after_close_and_reload() {
 fn change_folder_preserves_closed_starts_and_refuses_a_lost_or_replaced_checkout() {
     use crate::domain::doors::{LinkedIdentity, Observations, Selected};
     use crate::domain::world::GitIdentity;
-    use queries::{FolderChange, FolderChangeAction, FolderUsageDisk, FolderUsageRead, FolderUser};
+    use queries::{FolderChange, FolderChangeAction, FolderUsage, FolderUsageDisk, FolderUsageRead, FolderUser};
 
     let mut sim = Sim::starting(root_facts());
     let git = |path: &str| GitIdentity {
@@ -703,6 +703,23 @@ fn change_folder_preserves_closed_starts_and_refuses_a_lost_or_replaced_checkout
     assert_eq!(plan.action, FolderChangeAction::Relink);
     assert_eq!(plan.selected.id, from.id);
     assert!(matches!(plan.users.as_slice(), [FolderUser::Session { path, .. }] if path == &from.path));
+    // The old path now resolves to an unrelated checkout. Only the original
+    // conversation follows this binding, even if a different team resumes it.
+    let mut restarted = Sim::starting(root_facts());
+    restarted.state.world.workspaces.get_mut(&elsewhere()).unwrap().primary = plan.selected;
+    let mut current = disk.clone();
+    current.inspection = Some(moved.clone());
+    current.resolved.insert(from.path.clone(), from.path.clone());
+    let mut resumed = read.clone();
+    let record = &mut resumed.history.records.get_mut(&elsewhere()).unwrap()[0];
+    record.team_id = Some(team("other"));
+    record.bound_at = Some("later".into());
+    assert_eq!(resumed.answer(&restarted.state, &current), FolderUsage::InUse { users: plan.users });
+    resumed.history.records.get_mut(&elsewhere()).unwrap()[0].agent = "another".into();
+    assert_eq!(resumed.answer(&restarted.state, &current), FolderUsage::Free);
+    current.journal_confirmed = false;
+    assert!(matches!(resumed.answer(&restarted.state, &current), FolderUsage::Unknown { .. }));
+
     moved.linked_ids.get_mut(&destination).unwrap().admin.inode += 1;
     assert!(preview(&sim, &read, &disk, moved).is_err());
 

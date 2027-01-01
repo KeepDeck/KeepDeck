@@ -615,6 +615,7 @@ pub(super) fn validate(
             path: row.path.clone(),
             identity: row.identity.clone(),
             git_identity: row.git.clone(),
+            session_origins: None,
             common: None,
         });
     }

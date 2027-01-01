@@ -41,6 +41,16 @@ pub enum FolderUser {
     },
 }
 
+impl FolderUser {
+    pub(super) fn recorded_start(&self) -> Option<(&SessionKey, &Dir)> {
+        match self {
+            Self::Pane { conversation: Some(key), path, .. }
+            | Self::Session { conversation: key, path } => Some((key, path)),
+            Self::Team { .. } | Self::Pane { conversation: None, .. } => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
@@ -154,9 +164,21 @@ pub(in crate::domain::machine) fn folder_usage(
         }
     }
 
+    // A previous move can leave a different checkout at the original cwd.
+    // Resolve only actual starts from this project through the saved binding.
+    // The global Share check continues to compare physical paths.
+    let mut origins = BTreeMap::new();
+    for source in state.world.workspaces[workspace].folders() {
+        for origin in source.session_origins.iter().flatten() {
+            let key = (&origin.conversation, &origin.cwd);
+            if origins.insert(key, source.id == folder_id).is_some() {
+                places.incomplete = true;
+            }
+        }
+    }
     let used = collect_users(
         state,
-        UserScope::Project(workspace),
+        UserScope::Project { workspace, origins: &origins },
         &facts,
         |path, source| {
             let requested = matches!(source,
@@ -191,6 +213,12 @@ impl CollectedUsers {
         included: Option<bool>,
         entry: LocationUser,
     ) -> Option<usize> {
+        let included = match scope {
+            UserScope::Project { origins, .. } => entry.user.recorded_start()
+                .and_then(|key| origins.get(&key).copied())
+                .or(included),
+            UserScope::All { .. } => included,
+        };
         self.incomplete |=
             included.is_none() && !scope.excludes(&entry.workspace, entry.team.as_ref());
         if included != Some(true) {
@@ -210,7 +238,10 @@ struct SeenStart {
 
 #[derive(Clone, Copy)]
 pub(super) enum UserScope<'a> {
-    Project(&'a WorkspaceId),
+    Project {
+        workspace: &'a WorkspaceId,
+        origins: &'a BTreeMap<(&'a SessionKey, &'a Dir), bool>,
+    },
     All {
         journal_confirmed: bool,
         own_team: Option<(&'a WorkspaceId, &'a TeamId)>,
@@ -245,7 +276,7 @@ pub(super) fn collect_users(
         incomplete: !state.boot.cleans() || state.facts_page != state.page,
     };
     let in_scope = |id: &WorkspaceId| match scope {
-        UserScope::Project(project) => id == project,
+        UserScope::Project { workspace, .. } => id == workspace,
         UserScope::All { .. } => true,
     };
     for (team, row) in &state.world.teams {
@@ -314,7 +345,7 @@ pub(super) fn collect_users(
                 },
             );
             used.incomplete |= previous.is_some_and(|previous| {
-                matches!(scope, UserScope::Project(_))
+                matches!(scope, UserScope::Project { .. })
                     || previous.user_index.is_some()
                     || user_index.is_some()
             });
@@ -426,7 +457,7 @@ pub(super) fn collect_users(
             }
             // One key, two starts: retain both candidates, never choose by
             // order or by the team's current working directory.
-            used.incomplete |= matches!(scope, UserScope::Project(_))
+            used.incomplete |= matches!(scope, UserScope::Project { .. })
                 || previous.user_index.is_some()
                 || included == Some(true);
         }

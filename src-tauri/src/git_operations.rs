@@ -1412,6 +1412,7 @@ async fn returning_to_the_same_checkout_retires_only_writes_still_waiting_for_ad
         ProjectFolder::legacy(row.cwd.clone(), row.repo.clone()),
         ProjectFolder {
             id: "second".into(), path: dir(&b), identity: folder_stamp(&b),
+            session_origins: None,
             common: Some(dir(&common)), git_identity: Some(GitIdentity {
                 root: dir(&b), common: dir(&common), identity: folder_stamp(&common),
             }),
