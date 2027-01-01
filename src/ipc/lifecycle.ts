@@ -34,6 +34,8 @@ import type { ProjectFolder } from "./generated/lifecycle/ProjectFolder";
 import type { Reply } from "./generated/lifecycle/Reply";
 import type { ResumeCandidate } from "./generated/lifecycle/ResumeCandidate";
 import type { ResumeIssue } from "./generated/lifecycle/ResumeIssue";
+import type { Site } from "./generated/lifecycle/Site";
+import type { TeamShareCheck } from "./generated/lifecycle/TeamShareCheck";
 import type { StartFacts } from "./generated/lifecycle/StartFacts";
 import type { TeamId } from "./generated/lifecycle/TeamId";
 import type { TeamTargetPreview } from "./generated/lifecycle/TeamTargetPreview";
@@ -120,6 +122,10 @@ export function previewTeamTarget(read: FolderUsageRead, team: TeamId | null, ta
 /** What holds a folder: the operations of the machine that name it. */
 export function claimsOn(path: Dir): Promise<Claim[]> {
   return invoke<Claim[]>("lifecycle_claims", { path });
+}
+
+export function checkTeamShare(site: Site, shared: boolean, confirmation: string | undefined): Promise<TeamShareCheck> {
+  return invoke<TeamShareCheck>("lifecycle_check_team_share", { site, shared, confirmation });
 }
 
 /** The place hint for a new team, or the verdict on one typed by hand. */

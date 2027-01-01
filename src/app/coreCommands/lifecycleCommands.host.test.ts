@@ -120,6 +120,12 @@ describe("the agents' lifecycle commands, on the host", () => {
     return result.error.message;
   }
 
+  function confirmation(message: string): string {
+    const value = message.match(/^Retry with shared: true and shareConfirmation: "(v1-[a-f0-9]{64})"/)?.[1];
+    if (!value) throw new Error(`no share confirmation in ${message}`);
+    return value;
+  }
+
   const teamNamed = (ws: Workspace, name: string) => (ws.teams ?? []).find((team) => team.name === name);
   const panesOf = (ws: Workspace, teamId: string) => ws.panes.filter((pane) => pane.team.teamId === teamId);
   const attachedAt = (d: Deck, teamId: string) => {
@@ -196,26 +202,104 @@ describe("the agents' lifecycle commands, on the host", () => {
     expect(d.intents().map(({ kind }) => kind)).toContain("createTeam");
   });
 
-  it("team.create makes a team at the root with its first agent seated, and refuses a second there unless it is meant to share", async () => {
+  it("team.create shares only the checkout and users confirmed through MCP", async () => {
     const d = await open();
+    d.gitRepo();
     const ws = await d.workspaceUp();
     await uiOn(d);
     const ask = await driver(d);
-    const one = answered(await ask("team.create", { workspace: ws.id, directory: "root", name: "one", agentType: STUB_AGENT, model: "cli-default", role: "lead" }));
-    await until("one is made at the root", () => attachedAt(d, text(one, "teamId")) === host().work);
-    // Born with its member, under the role asked for: the team lands with
-    // it seated, or not at all.
-    const [member] = panesOf(d.workspace(), text(one, "teamId"));
-    expect(member?.id).toBe(text(one, "paneId"));
-    expect(member?.team.role).toBe("lead");
-    await d.upAndBound(member.id);
+    const args = { workspace: ws.id, directory: "root", name: "shared", agentType: STUB_AGENT, model: "cli-default", role: "lead" };
+    const create = (shareConfirmation?: string, shared = true) => ask("team.create", {
+      ...args, shared, ...(shareConfirmation && { shareConfirmation }),
+    });
+    const first = answered(await ask("team.create", { ...args, name: "first" }));
+    const firstPane = text(first, "paneId");
+    const firstTeam = text(first, "teamId");
+    expect(panesOf(d.workspace(), firstTeam).map(({ id, team }) => [id, team.role])).toEqual([[firstPane, "lead"]]);
+    await d.upAndBound(firstPane);
     await savedBindings(d);
 
-    expect(refused(await ask("team.create", { workspace: ws.id, directory: "root", name: "two", agentType: STUB_AGENT, model: "cli-default", role: "lead" }))).toContain("one");
-    expect(teamNamed(d.workspace(), "two")).toBeUndefined();
+    const effects = () => ({
+      teams: d.workspace().teams?.map(({ id }) => id),
+      panes: d.workspace().panes.map(({ id }) => id),
+      intents: d.intents().length,
+    });
+    const before = effects();
+    const shown = refused(await create());
+    expect(shown).toContain(firstTeam);
+    const initial = confirmation(shown);
+    expect(confirmation(refused(await create(initial, false)))).toBe(initial);
+    expect(effects()).toEqual(before);
 
-    const two = answered(await ask("team.create", { workspace: ws.id, directory: "root", name: "two", shared: true, agentType: STUB_AGENT, model: "cli-default", role: "peer" }));
-    await until("two shares the root", () => attachedAt(d, text(two, "teamId")) === host().work);
+    // Another team can join before this caller answers. Use an empty team so
+    // disbanding it later removes its use of the checkout.
+    const folder = d.workspace().folders?.[0];
+    if (!folder) throw new Error("no workspace folder");
+    const target = await d.runtime.previewTeamTarget(d.workspace(), folder.id, { kind: "main" });
+    if (target.kind !== "ready") throw new Error(JSON.stringify(target));
+    const extra = await d.runtime.orchestrator.createTeam({
+      workspace: ws, name: "second", site: { kind: "checked", checked: target.checked, users: target.users, share: true },
+    });
+    if (extra.kind !== "accepted" || extra.minted.team === null) throw new Error(JSON.stringify(extra));
+    const extraTeam = extra.minted.team;
+    await until("the second team is attached", () => attachedAt(d, extraTeam) === host().work);
+    await savedBindings(d);
+
+    const withTwoUsers = effects();
+    const added = refused(await create(initial));
+    expect(added).toContain(firstTeam);
+    expect(added).toContain(extraTeam);
+    expect(confirmation(added)).not.toBe(initial);
+    expect(effects()).toEqual(withTwoUsers);
+
+    const closing = host().tape.length;
+    const closed = await d.runtime.orchestrator.close({
+      workspace: ws, kind: "team", teamId: extraTeam, consent: { stops: [], folders: [], tickets: [] },
+    });
+    expect(closed.kind).toBe("accepted");
+    await until("the second team is gone", () => !d.workspace().teams?.some(({ id }) => id === extraTeam));
+    await until("the disband is over", () => d.over(closing));
+    await savedBindings(d);
+
+    const withOneUser = effects();
+    const removed = refused(await create(confirmation(added)));
+    expect(removed).toContain(firstTeam);
+    expect(removed).not.toContain(extraTeam);
+    expect(effects()).toEqual(withOneUser);
+
+    // Same directory and users, different checked-out branch.
+    execFileSync("git", ["switch", "-q", "-c", "share-next"], {
+      cwd: host().work, env: { PATH: process.env.PATH, HOME: host().home, GIT_CONFIG_NOSYSTEM: "1" },
+    });
+    const switched = refused(await create(confirmation(removed)));
+    expect(switched).toContain("share-next");
+    expect(confirmation(switched)).not.toBe(confirmation(removed));
+    expect(effects()).toEqual(withOneUser);
+
+    const unavailable = join(host().home, "unavailable");
+    const moved = join(host().home, "moved");
+    mkdirSync(unavailable);
+    const offline = await d.runtime.orchestrator.createTeam({
+      workspace: ws, name: "offline", site: { kind: "existing", cwd: unavailable },
+    });
+    if (offline.kind !== "accepted" || offline.minted.team === null) throw new Error(JSON.stringify(offline));
+    const offlineTeam = offline.minted.team;
+    await until("the third team is attached", () => attachedAt(d, offlineTeam) === unavailable);
+    await savedBindings(d);
+    const beforeUnknown = effects();
+    renameSync(unavailable, moved);
+    try {
+      expect(refused(await create(confirmation(switched)))).toBe("KeepDeck could not verify who uses this directory. Check the project and try again.");
+      expect(effects()).toEqual(beforeUnknown);
+    } finally {
+      renameSync(moved, unavailable);
+    }
+
+    const shared = answered(await create(confirmation(switched)));
+    const pane = text(shared, "paneId");
+    await d.upAndBound(pane);
+    expect(attachedAt(d, text(shared, "teamId"))).toBe(host().work);
+    expect(d.launches(pane).map(({ cwd }) => cwd)).toEqual([host().work]);
   });
 
   it("team.create lands no team when its first agent cannot be seated", async () => {
@@ -932,11 +1016,12 @@ describe("the agents' lifecycle commands, on the host", () => {
     const plain = join(host().work, "plain");
     mkdirSync(plain);
     writeFileSync(join(plain, "unsaved.txt"), "not in git");
-    const createPlain = (shared?: true) => ask("team.create", {
-      workspace: ws.id, directory: plain, agentType: STUB_AGENT, model: "cli-default", role: "lead", ...(shared && { shared }),
+    const createPlain = (shareConfirmation?: string) => ask("team.create", {
+      workspace: ws.id, directory: plain, agentType: STUB_AGENT, model: "cli-default", role: "lead",
+      ...(shareConfirmation && { shared: true, shareConfirmation }),
     });
-    const settle = async (shared?: true) => {
-      const made = answered(await createPlain(shared));
+    const settle = async (shareConfirmation?: string) => {
+      const made = answered(await createPlain(shareConfirmation));
       const lead = text(made, "paneId");
       await d.upAndBound(lead);
       return { team: text(made, "teamId"), lead };
@@ -944,7 +1029,8 @@ describe("the agents' lifecycle commands, on the host", () => {
     await disband(await settle(), { deleteWorktree: true });
     expect(existsSync(join(plain, "unsaved.txt"))).toBe(true);
     await savedBindings(d);
-    expect(refused(await createPlain())).toContain("shared");
-    await settle(true);
+    const shown = refused(await createPlain());
+    expect(shown).toContain(plain);
+    await settle(confirmation(shown));
   });
 });

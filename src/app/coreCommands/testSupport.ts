@@ -98,6 +98,18 @@ vi.mock("../../ipc/worktree", () => ({
   }),
 }));
 
+vi.mock("../../ipc/lifecycle", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../ipc/lifecycle")>();
+  const checkTeamShare: typeof actual.checkTeamShare = async (site, shared, confirmation) => {
+    if (site.kind !== "checked") return { kind: "allowed", site };
+    if (site.users.length && (!shared || confirmation !== "test-share")) {
+      return { kind: "required", checked: site.checked, users: site.users, confirmation: "test-share" };
+    }
+    return { kind: "allowed", site: { ...site, share: shared } };
+  };
+  return { ...actual, checkTeamShare };
+});
+
 const hoistedSettingsState = vi.hoisted(() => ({
   current: null as { defaultYolo?: boolean } | null,
 }));

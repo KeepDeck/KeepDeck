@@ -39,7 +39,7 @@ describe("who may start an agent", () => {
     const { registry, judgeSpawn, createTeam } = setup([teamed()]);
     const made = await registry.execute("team.create", { workspace: "web", agentType: "claude", model: "cli-default", directory: "/elsewhere", role: "lead" }, FROM_LEAD);
     expect(made.ok).toBe(true);
-    expect(judgeSpawn).toHaveBeenCalledExactlyOnceWith({ kind: "agent", seat: { address: "lead", roleId: null }, teamId: "team-1" }, null, [], "lead");
+    expect(judgeSpawn).toHaveBeenLastCalledWith({ kind: "agent", seat: { address: "lead", roleId: null }, teamId: "team-1" }, null, [], "lead");
     expect(createTeam).toHaveBeenCalledOnce();
   });
 
@@ -232,11 +232,11 @@ describe("team.create", () => {
     expect(message(result)).toContain("shared: true");
   });
 
-  it("makes the second team in the directory when the agent says it means it", async () => {
+  it("makes the second team after the agent confirms the offered directory and its users", async () => {
     const { registry, deck } = setup([teamed()]);
     const result = await registry.execute(
       "team.create",
-      { workspace: "web", agentType: "claude", name: "second", directory: "/wt/api/", shared: true, role: "lead" },
+      { workspace: "web", agentType: "claude", name: "second", directory: "/wt/api/", shared: true, shareConfirmation: "test-share", role: "lead" },
       PERSON,
     );
     expect(result.ok).toBe(true);

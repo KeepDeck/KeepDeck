@@ -4,11 +4,64 @@ use super::{answer_op, finish, Answer, Cmd, Create, Fx, Kind, Outcome, Refusal, 
 use crate::domain::{
     ids::{AskId, CommandId},
     machine::{
-        queries::{CheckedTeamTarget, ExistingTeamTarget, FolderUsageDisk, FolderUsageRead, TeamTargetPreview, TeamTargetRequest},
+        queries::{
+            CheckedTeamTarget, ExistingTeamTarget, FolderUsageDisk, FolderUsageRead, LocationUser,
+            TeamTargetPreview, TeamTargetRequest,
+        },
         Sent,
     },
 };
 use serde::{Deserialize, Serialize};
+
+#[derive(Debug, PartialEq, Serialize, ts_rs::TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum TeamShareCheck {
+    Allowed { site: Site },
+    Required {
+        confirmation: String,
+        checked: Box<CheckedTeamTarget>,
+        users: Vec<LocationUser>,
+    },
+    TargetChanged,
+}
+
+/// Match a command's explicit consent against the offered checkout and all
+/// its users. The caller still sends this same selection through begin_target.
+pub fn check_team_share(
+    site: Site,
+    shared: bool,
+    presented: Option<&str>,
+    fingerprint: impl FnOnce(&[u8]) -> String,
+) -> TeamShareCheck {
+    match site {
+        site @ Site::New { .. } if presented.is_none() => TeamShareCheck::Allowed { site },
+        Site::Checked { checked, users, .. } => {
+            if !users.is_empty() || presented.is_some() {
+                let Some(snapshot) = share_snapshot(&checked, &users) else {
+                    return TeamShareCheck::TargetChanged;
+                };
+                let confirmation = fingerprint(&snapshot);
+                if !shared || presented != Some(confirmation.as_str()) {
+                    return TeamShareCheck::Required { confirmation, checked, users };
+                }
+            }
+            TeamShareCheck::Allowed { site: Site::Checked { checked, users, share: shared } }
+        }
+        Site::Root | Site::Existing { .. } | Site::New { .. } => TeamShareCheck::TargetChanged,
+    }
+}
+
+fn share_snapshot(checked: &CheckedTeamTarget, users: &[LocationUser]) -> Option<Vec<u8>> {
+    // Ordering can change between readings without changing who uses the directory.
+    let mut users = users
+        .iter()
+        .map(serde_json::to_string)
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    users.sort_unstable();
+    serde_json::to_vec(&(checked, users)).ok()
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Selection {
@@ -137,5 +190,50 @@ pub(crate) fn begin_target(state: &mut State, ask: AskId, id: CommandId, read: &
             answer_op(op, fx, Answer::refused(reason));
             finish(state, id.op);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::{command::TeamBinding, dir::Dir, ids::TeamId, machine::queries::FolderUser};
+
+    #[test]
+    fn share_confirmation_covers_the_user_set_even_if_everyone_leaves() {
+        let cwd = Dir::new("/repo");
+        let workspace = WorkspaceId("web".into());
+        let checked = Box::new(CheckedTeamTarget {
+            request: TeamTargetRequest {
+                workspace: workspace.clone(), instance: "web#1".into(), team: None, folder_id: "root".into(),
+                target: ExistingTeamTarget::Main,
+            },
+            previous: None, folder: cwd.clone(), resolved_folder: cwd.clone(),
+            directory_key: None, directory_identity: None, binding: TeamBinding::Legacy,
+            folder_key: "1:2".into(), folder_identity: None, cwd: cwd.clone(), resolved: cwd.clone(), git: None,
+        });
+        let user = |id: &str| {
+            let team = TeamId(id.into());
+            LocationUser {
+                workspace: workspace.clone(), team: Some(team.clone()),
+                user: FolderUser::Team { team, path: cwd.clone() },
+            }
+        };
+        let offered = |users, presented: Option<&str>| {
+            let site = Site::Checked { checked: checked.clone(), users, share: false };
+            check_team_share(site, true, presented, |snapshot| String::from_utf8_lossy(snapshot).into_owned())
+        };
+
+        let TeamShareCheck::Required { confirmation, .. } = offered(vec![user("a"), user("b")], None) else {
+            panic!("an occupied directory requires a confirmation");
+        };
+        assert!(matches!(
+            offered(vec![user("b"), user("a")], Some(&confirmation)),
+            TeamShareCheck::Allowed { .. }
+        ));
+        let TeamShareCheck::Required { confirmation: empty, users, .. } = offered(vec![], Some(&confirmation)) else {
+            panic!("the offered users have all left");
+        };
+        assert!(users.is_empty());
+        assert!(matches!(offered(vec![], Some(&empty)), TeamShareCheck::Allowed { .. }));
     }
 }

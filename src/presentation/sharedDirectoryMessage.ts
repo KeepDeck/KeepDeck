@@ -1,4 +1,5 @@
 import type { Workspace } from "../domain/deck";
+import type { CheckedTeamTarget } from "../ipc/generated/lifecycle/CheckedTeamTarget";
 import type { LocationUser } from "../ipc/generated/lifecycle/LocationUser";
 import type { TeamTargetPreview } from "../ipc/generated/lifecycle/TeamTargetPreview";
 import { refusalText } from "./lifecycleWords";
@@ -27,6 +28,19 @@ export function sharedDirectoryAsk(users: readonly string[], directory: string) 
   };
 }
 
-export function sharedDirectoryRefusal(users: readonly string[]): string {
-  return `This directory is already in use. Pass shared: true to share it, or name another.\n${users.join("\n")}`;
+export function sharedDirectoryRefusal(checked: CheckedTeamTarget, users: readonly string[], confirmation: string): string {
+  const head = checked.git?.head;
+  const branch = head?.kind === "branch" ? ` (branch “${head.name}”)` : "";
+  const detached = head?.kind === "detached" ? ` (commit ${head.commit})` : "";
+  const choice = `“${checked.cwd}”${branch}${detached}`;
+  const usage = users.length > 0
+    ? `${choice} is already in use. Review who shares the files and any checked-out branch.`
+    : `No teams or sessions currently use ${choice}. Review the updated selection.`;
+  return [
+    `Retry with shared: true and shareConfirmation: "${confirmation}", or choose another directory.`,
+    usage,
+    ...users,
+  ].join("\n");
 }
+
+export const sharedDirectoryChanged = "The directory selection changed. Review it and make a new request without the earlier shareConfirmation.";

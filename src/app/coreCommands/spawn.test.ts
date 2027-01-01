@@ -137,18 +137,20 @@ describe("a new agent, as a door starts it", () => {
     settingsState.current = { defaultYolo: true };
     const { registry, deck } = setup([workspace({})]);
 
-    await registry.execute(
+    const claude = await registry.execute(
       "team.create",
       { role: "lead", workspace: "web", agentType: "claude" },
       PERSON,
     );
+    expect(claude.ok).toBe(true);
     expect(deck.workspaces[0].panes[0].yolo).toBe(true);
 
-    await registry.execute(
+    const codex = await registry.execute(
       "team.create",
-      { role: "lead", workspace: "web", agentType: "codex", shared: true },
+      { role: "lead", workspace: "web", agentType: "codex", directory: "/codex" },
       PERSON,
     );
+    expect(codex.ok).toBe(true);
     // codex's fixture declares no support — the default must not leak, and
     // off never lands as an explicit false (sparse like every other surface).
     expect("yolo" in deck.workspaces[0].panes[1]).toBe(false);
@@ -342,8 +344,10 @@ describe("the model an agent is started on", () => {
     expect(createPane.mock.calls[0][0].pane.modelChoice).toEqual(choice);
     expect(added).toMatchObject({ ok: true, value: { model: "id:one", effort: "high" } });
 
-    for (const [directory, cwd] of [["/elsewhere", "/elsewhere"], ["root", "/repo"], [undefined, "/repo"]]) {
-      const made = await registry.execute("team.create", { ...CREATE, ...(directory && { directory }), shared: true, model: "id:one" }, PERSON);
+    for (const [directory, cwd, shareConfirmation] of [["/elsewhere", "/elsewhere"], ["root", "/repo"], [undefined, "/repo", "test-share"]]) {
+      const made = await registry.execute("team.create", {
+        ...CREATE, ...(directory && { directory }), shared: true, ...(shareConfirmation && { shareConfirmation }), model: "id:one",
+      }, PERSON);
       expect(made).toMatchObject({ ok: true, value: { model: "id:one" } });
       expect(models.ask).toHaveBeenLastCalledWith({ ...place, cwd }, "settled", { id: "one" });
     }

@@ -10,6 +10,7 @@
 use super::boundary::Boundary;
 mod target;
 pub(super) use target::begin_target;
+pub use target::{check_team_share, TeamShareCheck};
 use super::{answer_op, durable, finish, Clean, Effect, Event, Fx, Kind, Op, State, StepResult, Timer, Warning, HOOK_DEADLINE};
 use crate::domain::command::{Cmd, Member, Outcome, Revision, TeamPlace};
 use crate::domain::dir::Dir;

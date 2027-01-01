@@ -11,10 +11,11 @@ use keepdeck_lifecycle::domain::machine::queries::{self, Claim, FolderUsage, Fol
 use keepdeck_fsm_runtime::At;
 use keepdeck_lifecycle::domain::machine::snapshot::{snapshot, Heard, Versioned};
 use keepdeck_lifecycle::domain::machine::start::StartFacts;
-use keepdeck_lifecycle::domain::machine::{Event, LeaseAsk, Load, PageEvent, State};
-use keepdeck_lifecycle::domain::model::{ExitReport, Intent, Place, Reply};
+use keepdeck_lifecycle::domain::machine::{check_team_share, Event, LeaseAsk, Load, PageEvent, State, TeamShareCheck};
+use keepdeck_lifecycle::domain::model::{ExitReport, Intent, Place, Reply, Site};
 use keepdeck_lifecycle::domain::world::{DeckFacts, ProjectFolder};
 use keepdeck_lifecycle::infrastructure::requester::reply;
+use sha2::{Digest, Sha256};
 use tauri::ipc::Channel;
 use tokio::sync::watch;
 
@@ -207,6 +208,13 @@ pub fn lifecycle_preview_team_target(
     target: queries::ExistingTeamTarget,
 ) -> queries::TeamTargetPreview {
     super::folder_usage::preview_target(&lifecycle, &read, team, target)
+}
+
+#[tauri::command]
+pub fn lifecycle_check_team_share(site: Site, shared: bool, confirmation: Option<String>) -> TeamShareCheck {
+    check_team_share(site, shared, confirmation.as_deref(), |snapshot| {
+        format!("v1-{:x}", Sha256::digest(snapshot))
+    })
 }
 
 #[tauri::command]

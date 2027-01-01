@@ -45,7 +45,7 @@ pub(crate) use assignments::Claimants;
 pub use assignments::registry::{MembershipWrite, Roster, SavedSeat};
 pub use boot::Load;
 pub use page::PageEvent;
-pub use create::{Create, CreateStage, Fork, ForkStage};
+pub use create::{check_team_share, Create, CreateStage, Fork, ForkStage, TeamShareCheck};
 pub use sessions::Sessions;
 pub use launch::{Attempt, LaunchOwner, LeaseAsk, Permit, Session, SessionOwner, SessionState};
 pub use teardown::{TearPhase, Teardown};

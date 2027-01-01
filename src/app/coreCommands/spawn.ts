@@ -8,13 +8,14 @@ import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import { CONTROL_WORDS } from "../../presentation/agentControlWords";
 import { MODEL_COMMAND_WORDS, modelAskedFor } from "../../presentation/modelCommandView";
 import { spawnRefusalWords } from "../../presentation/rosterWords";
-import { directoryUsers, sharedDirectoryRefusal, unavailableTarget } from "../../presentation/sharedDirectoryMessage";
+import { directoryUsers, sharedDirectoryChanged, sharedDirectoryRefusal, unavailableTarget } from "../../presentation/sharedDirectoryMessage";
 import { teamBirth } from "../teamBirth";
 import type { Asker } from "../../ipc/generated/shell/Asker";
+import { checkTeamShare } from "../../ipc/lifecycle";
 import { log } from "../../ipc/log";
 import { inspectRepo } from "../../ipc/worktree";
 import { nextYolo } from "../newAgentDefaults";
-import { requiredStr, str } from "./args";
+import { rawStr, requiredStr, str } from "./args";
 import { managerOf } from "./control";
 import { deliverTask } from "./deliverTask";
 import { MODEL_ARGS, modelAsked, requireModel } from "./models";
@@ -189,7 +190,12 @@ export function registerSpawnCommands(
           name: "shared",
           type: "boolean",
           description:
-            "Allow sharing this directory and its branch with the listed teams and sessions. Without this, an occupied directory is refused and its users are listed",
+            "Confirm sharing the directory and its branch with the teams and sessions shown in the previous refusal. For an occupied directory, also pass shareConfirmation from that refusal",
+        },
+        {
+          name: "shareConfirmation",
+          type: "string",
+          description: "The confirmation value from the team.create refusal for this directory and its listed users. Pass it with shared: true after reviewing the directory and users",
         },
         ROLE_ARG,
         AGENT_TYPE_ARG,
@@ -206,19 +212,15 @@ export function registerSpawnCommands(
        * team lands with it, or not at all. Its other members join it
        * through `team.add`, from the team itself.
        *
-       * A directory a team already works in is refused by DEFAULT, naming
-       * that team: two teams in one directory run on the same files and
-       * branch. Teams may still share one — the "+ Team" door asks the
-       * person and takes "create anyway" — so an agent that means it says
-       * so with `shared`. A name a team here answers to is refused either
-       * way. */
+       * When a directory is in use, the refusal offers that checkout
+       * and its users for explicit confirmation in the next call. */
       run: async (args, source) => {
         const name = str(args, "name");
         const directory = str(args, "directory");
         const role = requiredStr(args, "role");
         // A new team holds nobody.
         const judge = () => judged(source, null, [], role);
-        const asker = await judge();
+        await judge();
         const folder = (ws: Workspace) => (directory === undefined || directory === "root" ? ws.cwd : directory);
         const answer = await recruit(args, source, str(args, "paneName"), folder, judge, async ({ current, workspace, pane, live }) => {
           // Where a team goes when nobody names a folder is the host's
@@ -232,15 +234,26 @@ export function registerSpawnCommands(
                 ? { kind: "root" }
                 : { kind: "existing", cwd: directory };
           const birth = await teamBirth(live(), name ?? "", site, deps.previewTeamTarget);
-          if (birth.kind === "taken") throw new CommandRefusal(`a team called “${birth.name}” already exists here — name the new team otherwise`);
-          if (birth.kind !== "ready") throw new CommandRefusal(unavailableTarget(birth));
-          const selected = birth.site;
-          if (selected.kind === "checked" && selected.users.length && args.shared !== true) {
-            throw new CommandRefusal(sharedDirectoryRefusal(directoryUsers(deps.deck().workspaces, selected.users)));
-          }
+          const selection = birth.kind === "ready"
+            ? await checkTeamShare(birth.site, args.shared === true, rawStr(args, "shareConfirmation"))
+            : birth;
+          const asker = await judge();
           live();
-          const confirmed = selected.kind === "checked" ? { ...selected, share: args.shared === true } : selected;
-          return { landed: await deps.createTeam({ workspace, name: name ?? "", site: confirmed, member: { pane, role, asker: asker.kind } }) };
+          switch (selection.kind) {
+            case "taken":
+              throw new CommandRefusal(`a team called “${selection.name}” already exists here — name the new team otherwise`);
+            case "refused":
+            case "usageUnknown":
+              throw new CommandRefusal(unavailableTarget(selection));
+            case "targetChanged":
+              throw new CommandRefusal(sharedDirectoryChanged);
+            case "required":
+              throw new CommandRefusal(sharedDirectoryRefusal(
+                selection.checked, directoryUsers(deps.deck().workspaces, selection.users), selection.confirmation,
+              ));
+            case "allowed":
+              return { landed: await deps.createTeam({ workspace, name: name ?? "", site: selection.site, member: { pane, role, asker: asker.kind } }) };
+          }
         });
         // Read back rather than echoed: the name may be the auto one.
         const ws = deps.deck().workspaces.find((candidate) => candidate.id === answer.workspaceId);
