@@ -357,7 +357,10 @@ fn discarding_the_last_saved_draft_keeps_independent_input_saveable() {
         ),
         Err(Failure::Conflict)
     );
-    assert_eq!(list(&owner, &mut store, &target).1, [independent.clone()]);
+    assert_eq!(
+        list(&owner, &mut store, &target).1,
+        std::slice::from_ref(&independent)
+    );
     let request = Request::Create {
         review: Some(round),
         anchor: None,
