@@ -34,11 +34,24 @@ const TABLES: &[(&str, &str, &str)] = &[
     ("public_reviews", "review workspace", ""),
     ("publications", "id review author request_key", REVIEW),
     ("published_versions", "publication message", BATCH),
-    ("notices", "id publication recipient status", BATCH),
-    ("review_inputs", "workspace source author id snapshot message payload", ""),
+    (
+        "notice_batches",
+        "id review author request_key publication message",
+        REVIEW,
+    ),
+    (
+        "notices",
+        "id publication recipient status",
+        "JOIN notice_batches b ON b.id=t.publication JOIN reviews r ON r.uid=b.review",
+    ),
+    (
+        "review_inputs",
+        "workspace source author id snapshot message payload",
+        "",
+    ),
 ];
 
-fn charge(columns: &str, row: &str) -> String {
+fn charge(table: &str, columns: &str, row: &str) -> String {
     let mut expression = String::from("128");
     for column in columns.split_whitespace() {
         if column == "status" {
@@ -46,6 +59,13 @@ fn charge(columns: &str, row: &str) -> String {
         } else {
             expression.push_str(&format!(" + coalesce(octet_length({row}.{column}),0)"));
         }
+    }
+    if table == "notice_batches" {
+        // A publication already accounts for this batch's metadata.
+        return format!(
+            "CASE WHEN {row}.publication IS NULL THEN {expression}
+                  ELSE coalesce(octet_length({row}.message),0) END"
+        );
     }
     expression
 }
@@ -86,15 +106,15 @@ pub(super) fn install(tx: &Transaction<'_>, migrate: bool) -> Result<()> {
             } else {
                 "r.workspace"
             };
-            let size = charge(columns, "t");
+            let size = charge(table, columns, "t");
             tx.execute_batch(&format!(
                 "INSERT INTO workspace_usage
                  SELECT {workspace},sum({size}) FROM {table} t {join} GROUP BY {workspace}
                  ON CONFLICT(workspace) DO UPDATE SET used=used+excluded.used;"
             ))?;
         }
-        let new = charge(columns, "NEW");
-        let old = charge(columns, "OLD");
+        let new = charge(table, columns, "NEW");
+        let old = charge(table, columns, "OLD");
         tx.execute_batch(&format!(
             "CREATE TEMP TRIGGER add_{table} AFTER INSERT ON main.{table} BEGIN
                 UPDATE byte_delta SET value=value+({new}); END;

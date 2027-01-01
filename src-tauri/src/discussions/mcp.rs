@@ -244,7 +244,12 @@ impl Lease {
                     if &lease.original != grant
                         || target.resource != expected
                         || target.presentation != Presentation::Unavailable
-                        || !matches!(request, Request::Inbox | Request::Deliver { .. })
+                        || !matches!(
+                            request,
+                            Request::MailInbox
+                                | Request::DeliveredNoticeIds
+                                | Request::Deliver { .. }
+                        )
                     {
                         return false;
                     }

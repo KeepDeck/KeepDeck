@@ -16,6 +16,7 @@ use keepdeck_lifecycle_api::{PaneId, SessionId, TeamId, WorkspaceId};
 use keepdeck_mcp_connections::ResourceGrant;
 use keepdeck_pty_sessions::domain::sessions::Sessions;
 use std::cell::OnceCell;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -53,7 +54,17 @@ struct Identity {
     page: u64,
     root: u64,
     team: Option<u64>,
-    recipients: Vec<(PaneId, u64)>,
+    recipients: BTreeMap<String, (PaneId, u64)>,
+}
+
+impl Identity {
+    fn matches(&self, approved: &Self, request: &Request) -> bool {
+        self.subject == approved.subject
+            && self.page == approved.page
+            && self.root == approved.root
+            && self.team == approved.team
+            && (matches!(request, Request::Notify { .. }) || self.recipients == approved.recipients)
+    }
 }
 
 #[derive(Default)]
@@ -177,6 +188,7 @@ struct Live<'a> {
     sessions: Option<watch::Ref<'a, At<Sessions<Tag>>>>,
     grant: Option<MutexGuard<'a, Option<ResourceGrant>>>,
     git: Option<GitProvenance>,
+    recipients: Option<BTreeMap<String, (PaneId, u64)>>,
 }
 
 fn live_session(
@@ -200,6 +212,16 @@ fn live_session(
         .then_some(id)
 }
 
+fn notice_recipients(request: &Request) -> Option<&[Author]> {
+    match request {
+        Request::Publish { recipients, .. } | Request::Notify { recipients, .. } => {
+            Some(recipients)
+        }
+        Request::RetryNotification { recipient, .. } => Some(std::slice::from_ref(recipient)),
+        _ => None,
+    }
+}
+
 impl Access {
     fn live<'a>(&'a self, caller: &'a Caller, target: &Target) -> Option<(Identity, Live<'a>)> {
         self.live_scope(
@@ -221,7 +243,11 @@ impl Access {
                 || (matches!(caller, Caller::User { .. })
                     && matches!(
                         request,
-                        Request::PastDrafts { .. } | Request::DiscardDraft { .. }
+                        Request::PastDrafts { .. }
+                            | Request::DiscardDraft { .. }
+                            | Request::Notify { .. }
+                            | Request::RetryNotification { .. }
+                            | Request::NotificationDeliveries { .. }
                     )))
         {
             return None;
@@ -244,17 +270,20 @@ impl Access {
                 identity.team = Some(generation);
             }
         }
-        if let (
-            Caller::User {
-                scope: Some(scope), ..
-            },
-            Request::Publish { recipients, .. },
-        ) = (caller, request)
+        if let Caller::User {
+            scope: Some(scope), ..
+        } = caller
         {
-            // Validate against the same checkout as the picker at approval
-            // and again under the transaction guard. Even a move away and
-            // back changes the directory generation of that recipient.
-            identity.recipients = review::membership(scope, &live.state.value, recipients)?;
+            if let Some(recipients) = notice_recipients(request) {
+                // Pin the exact assignment and directory generation at admission
+                // for a new outbox entry. A receipt can outlive its recipient.
+                identity.recipients = review::membership(
+                    scope,
+                    &live.state.value,
+                    recipients,
+                    matches!(request, Request::Notify { .. }),
+                )?;
+            }
         }
         Some((identity, live))
     }
@@ -369,7 +398,7 @@ impl Access {
             page: machine.page,
             root: root.directory.generation,
             team: generation,
-            recipients: Vec::new(),
+            recipients: BTreeMap::new(),
         };
         Some((
             identity,
@@ -380,6 +409,7 @@ impl Access {
                 sessions,
                 grant,
                 git: None,
+                recipients: None,
             },
         ))
     }
@@ -439,6 +469,15 @@ impl Authority for Access {
         };
         let machine = &live.state.value;
         let workspace = WorkspaceId(target.resource.workspace.clone());
+        if let Some(recipients) = &live.recipients {
+            let &(pane, _) = recipients.get(assignment_uuid)?;
+            let rows = &live.sessions.as_ref()?.value;
+            return Some(if live_session(machine, rows, &workspace, pane).is_some() {
+                Presence::Ready
+            } else {
+                Presence::Stopped
+            });
+        }
         let root = machine.live_roots().0.get(&workspace)?;
         let (&pane, fact) = machine
             .starts
@@ -525,6 +564,7 @@ impl Authority for Access {
                         sessions: None,
                         grant: None,
                         git: None,
+                        recipients: None,
                     }),
                 ))
             }
@@ -538,7 +578,10 @@ impl Authority for Access {
                 let cancelled = &ticket.active.cancelled;
                 if cancelled.load(Ordering::Acquire)
                     || Instant::now() >= ticket.deadline
-                    || self.live_request(&ticket.caller, target, request)?.0 != ticket.identity
+                    || !self
+                        .live_request(&ticket.caller, target, request)?
+                        .0
+                        .matches(&ticket.identity, request)
                 {
                     return None;
                 }
@@ -554,18 +597,31 @@ impl Authority for Access {
                 if cancelled.load(Ordering::Acquire) {
                     return None;
                 }
-                let (now, mut live) = self.live_request(&ticket.caller, target, request)?;
+                let (mut now, mut live) = self.live_request(&ticket.caller, target, request)?;
                 if live.sessions.is_none()
-                    && matches!(request,Request::Publish{recipients,..} if recipients.iter().any(|who|matches!(who,Author::Agent{..})))
+                    && notice_recipients(request).is_some_and(|recipients| {
+                        recipients
+                            .iter()
+                            .any(|who| matches!(who, Author::Agent { .. }))
+                    })
                 {
                     live.sessions = Some(self.sessions.borrow());
                     self.sessions.has_changed().ok()?;
                 }
-                if now != ticket.identity || Instant::now() >= ticket.deadline {
+                if !now.matches(&ticket.identity, request) || Instant::now() >= ticket.deadline {
                     return None;
                 }
                 live._activation = Some(active);
                 live.git = git;
+                if matches!(ticket.caller, Caller::User { scope: Some(_), .. })
+                    && notice_recipients(request).is_some()
+                {
+                    // Outbox writes still require the recipient pinned at approval.
+                    now.recipients.retain(|uuid, member| {
+                        ticket.identity.recipients.get(uuid) == Some(&*member)
+                    });
+                    live.recipients = Some(now.recipients);
+                }
                 Some((now.subject, Some(live)))
             }
             _ => None,
@@ -657,6 +713,11 @@ impl Discussions {
         request: Request,
         deadline: Instant,
     ) -> Result<(Ticket, Revocation), Failure> {
+        if matches!(request, Request::Notify { .. })
+            && !keepdeck_discussions::request_within_storage_limits(&request)
+        {
+            return Err(Failure::Invalid);
+        }
         let identity = self
             .access
             .live_request(&caller, &target, &request)
@@ -759,7 +820,8 @@ impl Discussions {
         // A committed batch may have lost its response. Wake outside every
         // guard, without carrying data or treating the event as a receipt.
         if let Operation::Draft {
-            request: Request::Publish { .. },
+            request:
+                Request::Publish { .. } | Request::Notify { .. } | Request::RetryNotification { .. },
             ..
         } = op
         {

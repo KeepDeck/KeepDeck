@@ -6,6 +6,7 @@ pub(super) fn publish(uid: &str, key: &str, items: &[&Draft]) -> Request {
         review_uid: uid.into(),
         round: items.first().map_or(1, |d| d.round),
         key: key.into(),
+        message: None,
         recipients: vec![],
         selected: items
             .iter()

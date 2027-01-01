@@ -170,6 +170,7 @@ fn private_input_survives_reopen_and_never_implicitly_publishes_the_saved_revisi
                 }],
                 recipients: Vec::new(),
                 key: "chosen".into(),
+                message: None,
             },
         )
     };

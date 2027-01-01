@@ -30,59 +30,67 @@ pub(super) fn candidates<'a>(
     scope: &'a ReviewAccess,
     state: &'a State,
 ) -> impl Iterator<Item = (PaneId, &'a str, u64)> + 'a {
-    let target = scope.target();
-    let roots = state.live_roots();
-    let root = roots.0.get(&target.workspace);
-    state
+    let candidates: Vec<_> = state
         .starts
         .facts
         .iter()
         .flat_map(|facts| &facts.panes)
-        .filter_map(move |(&pane, seat)| {
-            let root = root?;
-            if seat.workspace != target.workspace
-                || seat.instance != target.instance
-                || state
-                    .forgotten
-                    .source(&target.workspace, Some(&seat.team), Some(&pane))
-            {
-                return None;
-            }
-            let directory = root.teams.get(&seat.team)?;
-            if !match &target.team {
-                Some(team) => team.id == seat.team,
-                None => directory.cwd == root.directory.cwd,
-            } {
-                return None;
-            }
-            Some((pane, state.assignment_uuid(pane)?, directory.generation))
+        .filter_map(|(&pane, fact)| {
+            Some((
+                pane,
+                candidate_generation(scope, state, pane)?,
+                fact.assignment_uuid.as_deref()?,
+            ))
         })
+        .collect();
+    let holders = state.assignment_panes(candidates.iter().map(|&(_, _, uuid)| uuid));
+    candidates
+        .into_iter()
+        .filter_map(move |(pane, generation, uuid)| {
+            (holders.get(uuid) == Some(&Some(pane))).then_some((pane, uuid, generation))
+        })
+}
+
+fn candidate_generation(scope: &ReviewAccess, state: &State, pane: PaneId) -> Option<u64> {
+    let target = scope.target();
+    let seat = state.starts.facts.as_ref()?.panes.get(&pane)?;
+    let root = state.live_roots().0.get(&target.workspace)?;
+    if seat.workspace != target.workspace
+        || seat.instance != target.instance
+        || state
+            .forgotten
+            .source(&target.workspace, Some(&seat.team), Some(&pane))
+    {
+        return None;
+    }
+    let directory = root.teams.get(&seat.team)?;
+    let selected = match &target.team {
+        Some(team) => team.id == seat.team,
+        None => directory.cwd == root.directory.cwd,
+    };
+    selected.then_some(directory.generation)
 }
 
 pub(super) fn membership(
     scope: &ReviewAccess,
     state: &State,
     recipients: &[Author],
-) -> Option<Vec<(PaneId, u64)>> {
-    let mut requested: std::collections::BTreeSet<_> = recipients
-        .iter()
-        .filter_map(|author| match author {
-            Author::Agent { assignment_uuid } => Some(assignment_uuid.as_str()),
-            Author::User => None,
-        })
-        .collect();
-    let mut found = Vec::new();
-    if !requested.is_empty() {
-        for (pane, uuid, generation) in candidates(scope, state) {
-            if requested.remove(uuid) {
-                found.push((pane, generation));
-                if requested.is_empty() {
-                    break;
-                }
-            }
+    allow_missing: bool,
+) -> Option<std::collections::BTreeMap<String, (PaneId, u64)>> {
+    let requested = recipients.iter().filter_map(|author| match author {
+        Author::Agent { assignment_uuid } => Some(assignment_uuid.as_str()),
+        Author::User => None,
+    });
+    let mut members = std::collections::BTreeMap::new();
+    for (id, pane) in state.assignment_panes(requested) {
+        let member = pane.and_then(|pane| Some((pane, candidate_generation(scope, state, pane)?)));
+        if let Some(member) = member {
+            members.insert(id.to_owned(), member);
+        } else if !allow_missing {
+            return None;
         }
     }
-    requested.is_empty().then_some(found)
+    Some(members)
 }
 
 fn recipients(scope: &ReviewAccess, state: &State) -> Vec<Recipient> {
@@ -121,6 +129,9 @@ pub(super) fn run(
     query: Query,
     deadline: Instant,
 ) -> Result<Answer, Failure> {
+    if query.selection.is_some() && query.action.is_notification() {
+        return Err(Failure::Invalid);
+    }
     let checkout = scope.checkout().ok_or(Failure::Denied)?;
     let Some(selection) = query.selection else {
         if query.snapshot.is_some() {
@@ -183,17 +194,30 @@ pub(crate) async fn review_git<R: tauri::Runtime>(
         .review_access(owner.clone(), key.clone())
         .await
         .map_err(|_| Failure::Denied)?;
+    let include_candidates = !query.action.is_notification();
     let db = service.inner().clone();
     let result =
         tauri::async_runtime::spawn_blocking(move || run(&db, scope, page, query, deadline))
             .await
             .map_err(|_| Failure::Unavailable)?;
-    on_page(&git, &service, owner, key, page, deadline, |scope, state| {
-        Ok(Response {
-            answer: result?,
-            recipients: recipients(scope, state),
-        })
-    })
+    on_page(
+        &git,
+        &service,
+        owner,
+        key,
+        page,
+        deadline,
+        |scope, state| {
+            Ok(Response {
+                answer: result?,
+                recipients: if include_candidates {
+                    recipients(scope, state)
+                } else {
+                    Vec::new()
+                },
+            })
+        },
+    )
     .await
 }
 

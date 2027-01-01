@@ -101,9 +101,23 @@ pub enum Action {
         selected: Vec<Revision>,
         recipients: Vec<Author>,
         key: String,
+        notification_message: Option<String>,
     },
     Deliveries {
         publication_id: String,
+    },
+    Notify {
+        current: ReviewRound,
+        recipients: Vec<Author>,
+        key: String,
+        notification_message: Option<String>,
+    },
+    NotificationDeliveries {
+        notification_id: String,
+    },
+    RetryNotification {
+        notification_id: String,
+        recipient: Author,
     },
 }
 
@@ -144,12 +158,24 @@ impl ReviewRequest {
 }
 
 impl Action {
+    pub fn is_notification(&self) -> bool {
+        matches!(
+            self,
+            Self::Notify { .. }
+                | Self::NotificationDeliveries { .. }
+                | Self::RetryNotification { .. }
+        )
+    }
+
     /// The checkout route exposes the catalog, revocation and stored drafts.
     pub fn for_checkout(self) -> Result<Request, Failure> {
         match self.prepare().request {
             request @ (Request::Reviews { .. }
             | Request::PastDrafts { .. }
             | Request::DiscardDraft { .. }
+            | Request::Notify { .. }
+            | Request::NotificationDeliveries { .. }
+            | Request::RetryNotification { .. }
             | Request::Review {
                 page: ReviewPage::Rounds { after: 0 },
                 ..
@@ -265,14 +291,37 @@ impl Action {
                 selected,
                 recipients,
                 key,
+                notification_message,
             } => Request::Publish {
                 review_uid,
                 round,
                 selected,
                 recipients,
                 key,
+                message: notification_message,
             },
             Self::Deliveries { publication_id } => Request::Deliveries { publication_id },
+            Self::Notify {
+                current,
+                recipients,
+                key,
+                notification_message,
+            } => Request::Notify {
+                current,
+                recipients,
+                key,
+                message: notification_message,
+            },
+            Self::NotificationDeliveries { notification_id } => {
+                Request::NotificationDeliveries { notification_id }
+            }
+            Self::RetryNotification {
+                notification_id,
+                recipient,
+            } => Request::RetryNotification {
+                notification_id,
+                recipient,
+            },
         };
         ReviewRequest { request, span }
     }
@@ -311,6 +360,9 @@ enum Output {
     },
     Publication {
         publication: Publication,
+    },
+    Notification {
+        id: String,
     },
     Decision {
         decision: Decision,
@@ -403,6 +455,8 @@ impl Answer {
             Reply::Reviews { .. }
                 | Reply::Drafts { .. }
                 | Reply::DraftDiscarded
+                | Reply::Notification { .. }
+                | Reply::Deliveries(_)
                 | Reply::Review(Review {
                     items: ReviewItems::Rounds(_),
                     ..
@@ -515,6 +569,7 @@ impl Answer {
                 },
             },
             Reply::Publication(publication) => Output::Publication { publication },
+            Reply::Notification { id } => Output::Notification { id },
             Reply::Decision(decision) => Output::Decision { decision },
             Reply::Round(current) => Output::Round { current },
             Reply::RoundPreview(preview) => Output::RoundPreview { preview },

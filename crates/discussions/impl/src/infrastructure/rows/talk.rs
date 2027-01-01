@@ -135,27 +135,71 @@ pub(super) fn read(
     let Some((number, assignment, now)) = header else {
         return Ok(Facts::Missing);
     };
+    let mut linked_round = None;
     let (messages, filter, name, mark) = match ask.slice {
         Slice::Publication { publication_id } => {
-            // Another reader of this checkout learns nothing from the ID.
-            let last: Option<i64> = tx.query_row(
-                "SELECT max(m.visible_at) FROM notices n
-                   JOIN publications p ON p.id=n.publication
-                   JOIN published_versions v ON v.publication=p.id
-                   JOIN messages m ON m.id=v.message
-                  WHERE n.recipient=?1 AND p.id=?2 AND p.review=?3",
-                params![scope.author, publication_id, uid],
-                |row| row.get(0),
-            )?;
-            let Some(message) = last else {
+            // Possessing a link does not grant access. Match the exact recipient
+            // and review on every page. Only the server's cursor supplies an
+            // end mark, and its visible position must belong to this link.
+            if ask.until.is_some_and(|mark| {
+                mark.round > now.round
+                    || mark.message < ask.after.message
+                    || mark.message < 0
+                    || mark.message > now.message
+            }) {
+                return Ok(Facts::Missing);
+            }
+            let batch = tx
+                .query_row(
+                    "SELECT b.round,b.publication,
+                    CASE WHEN ?4 IS NOT NULL THEN ?4
+                    WHEN b.publication IS NULL THEN coalesce((
+                        SELECT max(m.visible_at) FROM messages m
+                         WHERE m.review=b.review AND m.visible_at IS NOT NULL AND m.round<=b.round
+                    ),0) ELSE (
+                        SELECT max(m.visible_at) FROM published_versions v
+                         JOIN messages m ON m.id=v.message WHERE v.publication=b.publication
+                    ) END
+                   FROM notices n JOIN notice_batches b ON b.id=n.publication
+                  WHERE n.recipient=?1 AND b.id=?2 AND b.review=?3
+                    AND (?5 IS NULL OR ?5>=b.round)
+                    AND (?4 IS NULL OR (?4=0 AND b.publication IS NULL) OR EXISTS (
+                        SELECT 1 FROM messages m WHERE m.review=b.review AND m.visible_at=?4
+                          AND (b.publication IS NULL AND m.round<=b.round OR EXISTS (
+                              SELECT 1 FROM published_versions v
+                               WHERE v.message=m.id AND v.publication=b.publication
+                          ))
+                    ))",
+                    params![
+                        scope.author,
+                        publication_id,
+                        uid,
+                        ask.until.map(|mark| mark.message),
+                        ask.until.map(|mark| mark.round),
+                    ],
+                    |row| {
+                        Ok((
+                            row.get::<_, u32>(0)?,
+                            row.get::<_, Option<String>>(1)?,
+                            row.get::<_, Option<i64>>(2)?,
+                        ))
+                    },
+                )
+                .optional()?;
+            let Some((round, publication, Some(message))) = batch else {
                 return Ok(Facts::Missing);
             };
-            (
-                "messages m",
-                "v.publication=?4",
-                publication_id.as_str(),
-                Mark { message, ..now },
-            )
+            let filter = if publication.is_some() {
+                "v.publication=?4"
+            } else {
+                linked_round = Some(round);
+                "m.round=CAST(?4 AS INTEGER)"
+            };
+            let name = match linked_round {
+                Some(round) => rusqlite::types::Value::Integer(i64::from(round)),
+                None => rusqlite::types::Value::Text(publication_id.clone()),
+            };
+            ("messages m", filter, name, Mark { message, ..now })
         }
         Slice::Thread { thread_id } => {
             let known = tx.query_row(
@@ -170,11 +214,16 @@ pub(super) fn read(
             (
                 "messages m INDEXED BY thread_positions",
                 "m.thread=?4",
-                thread_id.as_str(),
+                thread_id.clone().into(),
                 now,
             )
         }
-        Slice::Since(_) => ("messages m", "d.author<>?4", scope.author, now),
+        Slice::Since(_) => (
+            "messages m",
+            "d.author<>?4",
+            scope.author.to_owned().into(),
+            now,
+        ),
     };
     let until = ask.until.unwrap_or(match ask.slice {
         Slice::Publication { .. } => mark,
@@ -187,6 +236,7 @@ pub(super) fn read(
     let mut talk = Talk {
         number,
         round: now.round,
+        linked_round,
         assignment_epoch: presenter
             .filter(|who| who.is_implementer(assignment.as_ref()))
             .and(assignment)
@@ -221,7 +271,7 @@ pub(super) fn read(
         ask.after.message,
         until.message,
         name,
-        matches!(ask.slice, Slice::Publication { .. })
+        matches!(ask.slice, Slice::Publication { .. }) && linked_round.is_none(),
     ])?;
     let mut visible = Vec::new();
     while let Some(row) = rows.next()? {

@@ -7,8 +7,16 @@ export function reviewTitle(number: number | undefined): string {
 export const reviewUnavailable = "Open the original working directory in Git to view this review.";
 export const reviewPublished = "New comments are available in KeepDeck.";
 
-export function reviewMailBody(number: number): string {
-  return reviewTitle(number) + " was published in KeepDeck.";
+export function reviewMailBody(number: number, round?: number, message?: string): string {
+  const title = reviewTitle(number);
+  const intro = round === undefined
+    ? `${title} was published in KeepDeck.`
+    : `Open ${title}, round ${round}, in KeepDeck.`;
+  return message === undefined ? intro : `${intro}
+
+Message from the sender
+
+${message}`;
 }
 
 export function reviewLocation(path: GitName, side: string, lines: { start: number; end: number }) {

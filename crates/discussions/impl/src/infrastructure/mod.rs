@@ -1,5 +1,5 @@
 use crate::domain::{update, Authority, Effect, Event, State, Subject};
-use keepdeck_discussions_api::{Failure, Operation, Reply};
+use keepdeck_discussions_api::{Failure, Operation, Reply, Request};
 use keepdeck_fsm_runtime::step;
 use rusqlite::{Connection, TransactionBehavior};
 use std::path::Path;
@@ -62,7 +62,7 @@ impl<A: Authority> Store<A> {
                 tx.execute("INSERT INTO profile VALUES (1, ?1)", [uuid()])
                     .map_err(unavailable)?;
             }
-            1..=16 => {}
+            1..=17 => {}
             _ => return Err(Failure::Unavailable),
         }
         if version < 2 {
@@ -120,10 +120,14 @@ impl<A: Authority> Store<A> {
             tx.execute_batch(include_str!("reply_numbers.sql"))
                 .map_err(unavailable)?;
         }
+        if version < 17 {
+            tx.execute_batch(include_str!("notice_batches.sql"))
+                .map_err(unavailable)?;
+        }
         input::install(&tx).map_err(unavailable)?;
         storage::install(&tx, version < 5).map_err(unavailable)?;
-        if version < 16 {
-            tx.pragma_update(None, "user_version", 16)
+        if version < 17 {
+            tx.pragma_update(None, "user_version", 17)
                 .map_err(unavailable)?;
         }
         let profile: String = tx
@@ -289,25 +293,27 @@ impl<A: Authority> Store<A> {
                             tx.rollback().map_err(unavailable)?;
                             return reply;
                         }
-                        let publishing = matches!(plan, Some(Effect::Publish));
-                        let result = if let Some(Effect::Notify(item)) = plan {
-                            drop(guard);
-                            let (now, send_guard) = lock(&tx)?;
-                            if now != subject {
-                                return Err(Failure::Denied);
+                        let (result, retry) = match plan {
+                            Some(Effect::Notify(item)) => {
+                                drop(guard);
+                                let (now, send_guard) = lock(&tx)?;
+                                if now != subject {
+                                    return Err(Failure::Denied);
+                                }
+                                let ack = self.authority.notify(grant, &send_guard, &item.notice)
+                                    .ok_or(Failure::Denied)?;
+                                let plan = step(&mut state, Event::Acknowledged(item, ack), update).pop();
+                                (Some(rows::apply(&tx, operation, &author, plan, provenance.as_ref())?), None)
                             }
-                            let ack = self
-                                .authority
-                                .notify(grant, &send_guard, &item.notice)
-                                .ok_or(Failure::Denied)?;
-                            let plan =
-                                step(&mut state, Event::Acknowledged(item, ack), update).pop();
-                            rows::apply(&tx, operation, &author, plan, provenance.as_ref())?
-                        } else {
-                            let reply =
-                                rows::apply(&tx, operation, &author, plan, provenance.as_ref())?;
-                            drop(guard);
-                            reply
+                            Some(Effect::RetryNotification(item)) => {
+                                drop(guard);
+                                (None, Some(item))
+                            }
+                            plan => {
+                                let reply = rows::apply(&tx, operation, &author, plan, provenance.as_ref())?;
+                                drop(guard);
+                                (Some(reply), None)
+                            }
                         };
                         let (now, commit_guard) = lock(&tx)?;
                         if now != subject
@@ -315,16 +321,40 @@ impl<A: Authority> Store<A> {
                         {
                             return Err(Failure::Denied);
                         }
-                        if publishing {
-                            notices::enqueue(
-                                &tx,
-                                operation,
-                                &result,
-                                &self.profile,
-                                |target, recipient| {
+                        let result = if let (Some(item), Operation::Draft { target, .. }) = (retry, operation) {
+                            let presence = self.authority.presence(&commit_guard, target, &item.recipient)
+                                .ok_or(Failure::Denied)?;
+                            notices::retry(&tx, &item, presence)?
+                        } else {
+                            result.ok_or(Failure::Unavailable)?
+                        };
+                        if let Operation::Draft { target, request } = operation {
+                            let batch = match (request, &result) {
+                                (
+                                    Request::Publish { recipients, message, .. },
+                                    Reply::Publication(batch),
+                                ) if !recipients.is_empty() => {
+                                    tx.execute(
+                                        "INSERT INTO notice_batches(id,review,round,author,publication,message)
+                                         VALUES(?1,?2,?3,?4,?1,?5)",
+                                        rusqlite::params![
+                                            batch.id,
+                                            batch.review_uid,
+                                            batch.round,
+                                            author,
+                                            message,
+                                        ],
+                                    ).map_err(unavailable)?;
+                                    Some((&batch.id, recipients))
+                                }
+                                (Request::Notify { recipients, .. }, Reply::Notification { id }) => Some((id, recipients)),
+                                _ => None,
+                            };
+                            if let Some((id, recipients)) = batch {
+                                notices::enqueue(&tx, id, recipients, &self.profile, |recipient| {
                                     self.authority.presence(&commit_guard, target, recipient)
-                                },
-                            )?;
+                                })?;
+                            }
                         }
                         let growth = storage::measure(&tx, operation).map_err(unavailable)?;
                         match step(&mut state, Event::Commit(now, operation, growth), update).pop()

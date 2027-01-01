@@ -223,7 +223,26 @@ fn draft(reply: Result<Reply, Failure>) -> Draft {
     found
 }
 
+fn restore_v16(db: &Connection) {
+    db.execute_batch(
+        "ALTER TABLE notices RENAME TO new_notices;
+         DROP INDEX notices_by_recipient;",
+    )
+    .unwrap();
+    db.execute_batch(include_str!("../src/infrastructure/notices.sql"))
+        .unwrap();
+    db.execute_batch(
+        "INSERT INTO notices(id,publication,recipient,status)
+         SELECT id,publication,recipient,status FROM new_notices ORDER BY rowid;
+         DROP TABLE new_notices;
+         DROP TABLE notice_batches;
+         PRAGMA user_version=16;",
+    )
+    .unwrap();
+}
+
 fn restore_v15(db: &Connection) {
+    restore_v16(db);
     db.execute_batch(
         "DROP INDEX thread_positions;
          ALTER TABLE messages DROP COLUMN reply_number;

@@ -76,6 +76,7 @@ async fn a_clean_checkout_can_revoke_but_cannot_grant_review_access() {
             review_uid: current.review_uid.clone(),
             round: 1,
             key: "public".into(),
+            message: None,
             selected: vec![Selected {
                 message_id: note.message.message_id,
                 version: note.version,
@@ -238,6 +239,7 @@ async fn the_pinned_user_can_delegate_ready_and_present_only_to_the_live_checkou
         review_uid: uid.clone(),
         round: 1,
         key: "publish".into(),
+        message: None,
         selected: vec![Selected {
             message_id: draft["message"]["messageId"].as_str().unwrap().into(),
             version: 1,
@@ -290,6 +292,68 @@ async fn the_pinned_user_can_delegate_ready_and_present_only_to_the_live_checkou
         .execute_git(held, checkout, selection, |answer| result = Some(answer));
     assert_eq!(refused.and_then(|_| result.unwrap()), Err(Failure::Denied));
     run(Some(scope().await.unwrap()), notify()).unwrap();
+
+    let send = |key: &str| Request::Notify {
+        current: ReviewRound {
+            review_uid: uid.clone(),
+            number: 1,
+        },
+        recipients: vec![Author::Agent {
+            assignment_uuid: FIRST.into(),
+        }],
+        key: key.into(),
+        message: Some("Please look at this review.".into()),
+    };
+    let approve_notice = |scope: ReviewAccess, request| {
+        let checkout = scope.checkout().unwrap();
+        let work = review::stored_target(&scope, &checkout)?;
+        let ticket = host.db.approve(
+            Caller::User {
+                page: host.page(),
+                scope: Some(Box::new(scope)),
+            },
+            work,
+            request,
+            deadline(),
+        )?;
+        Ok::<_, Failure>((checkout, ticket))
+    };
+    let execute_notice = |(checkout, (ticket, _held))| {
+        let mut answer = None;
+        host.db
+            .execute_stored(ticket, checkout, None, |reply| answer = Some(reply))?;
+        answer.unwrap()
+    };
+    let notice = execute_notice(approve_notice(scope().await.unwrap(), send("notice")).unwrap());
+    let Ok(Reply::Notification { id }) = &notice else {
+        panic!()
+    };
+    let report = || Request::NotificationDeliveries {
+        notification_id: id.clone(),
+    };
+    let before = execute_notice(approve_notice(scope().await.unwrap(), report()).unwrap()).unwrap();
+    let pending = approve_notice(scope().await.unwrap(), send("pending")).unwrap();
+    move_team(dir.path());
+    let run_notice = |scope, request| approve_notice(scope, request).and_then(execute_notice);
+    assert_eq!(run_notice(scope().await.unwrap(), send("notice")), notice);
+    assert_eq!(
+        run_notice(scope().await.unwrap(), send("new")),
+        Err(Failure::Denied)
+    );
+    assert_eq!(execute_notice(pending), Err(Failure::Denied));
+    assert_eq!(run_notice(scope().await.unwrap(), report()), Ok(before));
+    let retry = Request::RetryNotification {
+        notification_id: id.clone(),
+        recipient: Author::Agent {
+            assignment_uuid: FIRST.into(),
+        },
+    };
+    assert_eq!(
+        run_notice(scope().await.unwrap(), retry),
+        Err(Failure::Denied)
+    );
+    move_team(&repo);
+
     let assign = |uuid: &str| Request::Assign {
         current: ReviewRound {
             review_uid: uid.clone(),

@@ -1,6 +1,6 @@
 use super::super::notices;
 use super::{damaged, draft, uuid, Facts, LATEST, OWNED, PRIVATE};
-use crate::domain::Candidate;
+use crate::domain::{Candidate, PublicationReplay};
 use keepdeck_discussions_api::{Presentation, Publication, PublishedMessage, Revision, Target};
 use rusqlite::{params, OptionalExtension, Result, Transaction};
 
@@ -27,10 +27,11 @@ impl Scope<'_> {
         let prior = tx
             .query_row(
                 "SELECT p.id, n.number, p.review=?3 AND p.round=?4 AND r.workspace=?5
-                AND r.source=?6 AND s.presentation=?7
+                AND r.source=?6 AND s.presentation=?7, b.message
              FROM publications p JOIN public_reviews n ON n.review=p.review
              JOIN reviews r ON r.uid=p.review
              JOIN rounds s ON s.review=p.review AND s.number=p.round
+             LEFT JOIN notice_batches b ON b.publication=p.id
              WHERE p.author=?1 AND p.request_key=?2",
                 params![
                     self.author,
@@ -46,11 +47,12 @@ impl Scope<'_> {
                         row.get::<_, String>(0)?,
                         row.get(1)?,
                         row.get::<_, bool>(2)?,
+                        row.get::<_, Option<String>>(3)?,
                     ))
                 },
             )
             .optional()?;
-        if let Some((id, number, same)) = prior {
+        if let Some((id, number, same, message)) = prior {
             if !same {
                 return Ok(Facts::Replay(None));
             }
@@ -65,16 +67,17 @@ impl Scope<'_> {
                 })?
                 .collect::<Result<Vec<_>>>()?;
             let recipients = notices::recipients(tx, &id)?;
-            return Ok(Facts::Replay(Some((
-                Publication {
+            return Ok(Facts::Replay(Some(PublicationReplay {
+                publication: Publication {
                     id,
                     review_uid: review.into(),
                     round,
                     number,
                 },
-                saved,
+                selected: saved,
                 recipients,
-            ))));
+                message,
+            })));
         }
 
         if !bounded {

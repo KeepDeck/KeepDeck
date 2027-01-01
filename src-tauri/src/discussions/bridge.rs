@@ -50,6 +50,10 @@ pub(crate) struct Item {
     publication: String,
     review: String,
     number: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    round: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
 }
 
 impl From<Notice> for Item {
@@ -59,6 +63,8 @@ impl From<Notice> for Item {
             publication: notice.link.publication_id,
             review: notice.link.review_uid,
             number: notice.number,
+            round: notice.review_link_only.then_some(notice.round),
+            message: notice.message,
         }
     }
 }
@@ -121,7 +127,10 @@ pub(crate) fn answer(reply: Reply) -> Result<Answer, ()> {
     match reply {
         Reply::Deliveries(rows) => Ok(Answer::Inbox(
             rows.into_iter()
-                .filter(|row| row.status != DeliveryStatus::Delivered)
+                .filter(|row| {
+                    row.status != DeliveryStatus::Delivered
+                        && !(row.notice.review_link_only && row.status == DeliveryStatus::Refused)
+                })
                 .map(|row| Item::from(row.notice))
                 .collect(),
         )),

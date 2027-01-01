@@ -103,6 +103,7 @@ impl Publish {
                     selected,
                     recipients,
                     key,
+                    notification_message: None,
                 }
                 .prepare(),
             },
@@ -112,6 +113,7 @@ impl Publish {
                 selected,
                 recipients,
                 key,
+                message: None,
             }),
         })
     }

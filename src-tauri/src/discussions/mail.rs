@@ -8,9 +8,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::time::Duration;
 
-// The receiving mailbox retains at most 50 entries, including ordinary mail.
-const RECENT_LINK_LIMIT: usize = 50;
-
 #[derive(Clone, Default)]
 pub(super) struct Registry(Arc<Mutex<HashMap<String, Arc<Route>>>>);
 
@@ -152,7 +149,8 @@ pub(super) fn collect(
                     .collect(),
             ));
         }
-        Action::Check { route } | Action::Inbox { route } => (route, Request::Inbox, None),
+        Action::Check { route } => (route, Request::DeliveredNoticeIds, None),
+        Action::Inbox { route } => (route, Request::MailInbox, None),
         Action::Receipt {
             route,
             id,
@@ -217,13 +215,8 @@ pub(super) fn collect(
     service
         .execute_stored(ticket, route.checkout.clone(), receiver, |reply| {
             if checking {
-                if let Ok(Reply::Deliveries(rows)) = reply {
-                    result = Ok(Response::Delivered(
-                        rows.into_iter()
-                            .filter(|row| row.status == DeliveryStatus::Delivered)
-                            .map(|row| row.notice.id)
-                            .collect(),
-                    ));
+                if let Ok(Reply::DeliveredNoticeIds(ids)) = reply {
+                    result = Ok(Response::Delivered(ids));
                 }
                 return;
             }
@@ -235,7 +228,6 @@ pub(super) fn collect(
                     .iter()
                     .rev()
                     .filter(|row| row.status == DeliveryStatus::Delivered)
-                    .take(RECENT_LINK_LIMIT)
                     .map(|row| Item::from(row.notice.clone()))
                     .collect(),
                 _ => Vec::new(),

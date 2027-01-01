@@ -165,6 +165,13 @@ pub(crate) struct Candidate {
     pub editing: bool,
 }
 
+pub(crate) struct PublicationReplay {
+    pub publication: Publication,
+    pub selected: Vec<Revision>,
+    pub recipients: Vec<Author>,
+    pub message: Option<String>,
+}
+
 pub(crate) enum Facts {
     Input(input::Observed),
     Assignment {
@@ -222,8 +229,12 @@ pub(crate) enum Facts {
         current: Option<u32>,
         found: Vec<Candidate>,
     },
-    Replay(Option<(Publication, Vec<Revision>, Vec<Author>)>),
+    Replay(Option<PublicationReplay>),
+    NotificationReplay(Option<(String, Vec<Author>, Option<String>)>),
+    NotificationRound,
+    RetryNotice(Delivery),
     Deliveries(Vec<Delivery>),
+    DeliveredNoticeIds(Vec<String>),
     Linked {
         changed: bool,
         messages: Vec<PublishedMessage>,
@@ -264,6 +275,8 @@ pub(crate) enum Effect {
     LinkTask,
     Present(ReviewRound),
     Publish,
+    EnqueueNotification,
+    RetryNotification(Box<Delivery>),
     Notify(Box<Delivery>),
     Record(Box<Delivery>),
     Delete,
@@ -286,6 +299,9 @@ pub(crate) fn update(state: &State, event: Event<'_>) -> Next<State, Effect> {
                             confirmed: true,
                             ..
                         }
+                        | Request::Notify { .. }
+                        | Request::NotificationDeliveries { .. }
+                        | Request::RetryNotification { .. }
                         | Request::NoticeThread { .. }
                         | Request::LinkTask { .. }
                 ),
@@ -359,6 +375,10 @@ fn valid_round(review: &ReviewRound) -> bool {
     !review.review_uid.is_empty() && review.number > 0
 }
 
+fn valid_notice_text(message: Option<&str>, recipients: &[Author]) -> bool {
+    message.is_none_or(|text| !recipients.is_empty() && !text.trim().is_empty())
+}
+
 /// Operations that need the original checkout but no reproducible file. A
 /// write among them is about what its round has recorded.
 pub fn supports_stored_review(request: &Request) -> bool {
@@ -368,7 +388,12 @@ pub fn supports_stored_review(request: &Request) -> bool {
             | Request::PastDrafts { .. }
             | Request::DiscardDraft { .. }
             | Request::Deliveries { .. }
+            | Request::Notify { .. }
+            | Request::NotificationDeliveries { .. }
+            | Request::RetryNotification { .. }
             | Request::Inbox
+            | Request::MailInbox
+            | Request::DeliveredNoticeIds
             | Request::Deliver { .. }
             | Request::Open { .. }
             | Request::NoticeThread { .. }
@@ -485,7 +510,35 @@ fn valid(operation: &Operation) -> bool {
                     && !message.message_id.is_empty()
                     && *expected_version > 0
             }
-            Request::Inbox => true,
+            Request::Notify {
+                current,
+                recipients,
+                key,
+                message,
+            } => {
+                matches!(target.presentation, Presentation::Unavailable)
+                    && valid_round(current)
+                    && !key.is_empty()
+                    && !recipients.is_empty()
+                    && storage::bounded(request)
+                    && recipients
+                        .iter()
+                        .all(|who| matches!(who, Author::Agent { .. }))
+                    && valid_notice_text(message.as_deref(), recipients)
+            }
+            Request::NotificationDeliveries { notification_id } => {
+                matches!(target.presentation, Presentation::Unavailable)
+                    && !notification_id.is_empty()
+            }
+            Request::RetryNotification {
+                notification_id,
+                recipient,
+            } => {
+                matches!(target.presentation, Presentation::Unavailable)
+                    && !notification_id.is_empty()
+                    && matches!(recipient, Author::Agent { .. })
+            }
+            Request::Inbox | Request::MailInbox | Request::DeliveredNoticeIds => true,
             Request::Deliveries { publication_id } => !publication_id.is_empty(),
             Request::Deliver {
                 publication_id,
@@ -533,6 +586,8 @@ fn valid(operation: &Operation) -> bool {
                 round,
                 selected,
                 key,
+                recipients,
+                message,
                 ..
             } => {
                 let mut ids = std::collections::BTreeSet::new();
@@ -540,6 +595,7 @@ fn valid(operation: &Operation) -> bool {
                     && *round > 0
                     && !key.is_empty()
                     && !selected.is_empty()
+                    && valid_notice_text(message.as_deref(), recipients)
                     // Oversized legacy batches are compared to an existing
                     // receipt only. Never allocate a second unbounded set.
                     && (!storage::bounded(request) || selected.iter().all(|v| {
@@ -841,14 +897,56 @@ fn decide(request: &Request, facts: Facts) -> Effect {
                 Effect::DiscardDraft
             }
         }
-        (Request::Inbox | Request::Deliveries { .. }, Facts::Deliveries(rows)) => {
-            Answer(Ok(Reply::Deliveries(rows)))
+        (
+            Request::Notify {
+                recipients,
+                message,
+                ..
+            },
+            Facts::NotificationReplay(replay),
+        ) => {
+            let Some((id, original, saved_message)) = replay else {
+                return Answer(Err(Failure::Conflict));
+            };
+            if message == &saved_message && same_members(recipients, &original) {
+                Answer(Ok(Reply::Notification { id }))
+            } else {
+                Answer(Err(Failure::Conflict))
+            }
+        }
+        (Request::Notify { .. }, Facts::NotificationRound) => Effect::EnqueueNotification,
+        (
+            Request::RetryNotification {
+                notification_id, ..
+            },
+            Facts::RetryNotice(item),
+        ) => match item.status {
+            DeliveryStatus::Pending | DeliveryStatus::Delivered => {
+                Answer(Ok(Reply::Notification {
+                    id: notification_id.clone(),
+                }))
+            }
+            DeliveryStatus::Stopped | DeliveryStatus::Refused => {
+                Effect::RetryNotification(Box::new(item))
+            }
+        },
+        (
+            Request::Inbox
+            | Request::MailInbox
+            | Request::Deliveries { .. }
+            | Request::NotificationDeliveries { .. },
+            Facts::Deliveries(rows),
+        ) => Answer(Ok(Reply::Deliveries(rows))),
+        (Request::DeliveredNoticeIds, Facts::DeliveredNoticeIds(ids)) => {
+            Answer(Ok(Reply::DeliveredNoticeIds(ids)))
         }
         (Request::Deliver { notice_id, .. }, Facts::Deliveries(mut rows))
             if rows.len() == 1 && rows[0].notice.id == *notice_id =>
         {
             let item = rows.remove(0);
-            if item.status == DeliveryStatus::Delivered {
+            if item.status == DeliveryStatus::Delivered
+                || (item.notice.review_link_only && item.status == DeliveryStatus::Refused)
+            {
                 Answer(Ok(Reply::Delivery(item)))
             } else {
                 Effect::Notify(Box::new(item))
@@ -862,19 +960,21 @@ fn decide(request: &Request, facts: Facts) -> Effect {
             Request::Publish {
                 selected,
                 recipients,
+                message,
                 ..
             },
             Facts::Replay(replay),
         ) => {
-            let Some((receipt, saved, original)) = replay else {
+            let Some(saved) = replay else {
                 return Answer(Err(Failure::Conflict));
             };
             // Revisions are unique. Repeating an addressee is harmless.
-            if selected.len() == saved.len()
-                && same_members(selected, &saved)
-                && same_members(recipients, &original)
+            if selected.len() == saved.selected.len()
+                && same_members(selected, &saved.selected)
+                && same_members(recipients, &saved.recipients)
+                && message == &saved.message
             {
-                Answer(Ok(Reply::Publication(receipt)))
+                Answer(Ok(Reply::Publication(saved.publication)))
             } else {
                 Answer(Err(Failure::Conflict))
             }

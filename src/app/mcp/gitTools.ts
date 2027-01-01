@@ -96,7 +96,7 @@ export const gitTools = [
     text("action", "ready, accept, return or reopen."), text("explanation", "Required for return.", false),
     text("assignmentEpoch", "Required only for ready. " + epoch, false), key),
   tool("deliveries", "Check delivery of your publication.", ...change, text("publication", "Publication ID.")),
-  tool("open", "Read the comments linked in your review mail, each with its thread ID, place, status and quote. That is enough to answer with keepdeck_git_reply."
+  tool("open", "Read the comments linked in your review mail, each with its thread ID, place, status and quote. That is enough to answer with keepdeck_git_reply. For a review link, linkedRound identifies the round it opens."
     + talk + " Keep since for keepdeck_git_updates. If you already had one for this review, keep the older.",
     review, text("publication", "Publication ID.")),
   tool("thread", "Read one published thread: its first comment with the quote, then replies and decisions." + talk, review, thread),

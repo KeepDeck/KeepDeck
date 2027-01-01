@@ -228,6 +228,9 @@ impl Work<'_> {
         };
         let mark = part.mark;
         let mut head = json!({"number":part.number,"round":part.round});
+        if let Some(round) = part.linked_round {
+            head["linkedRound"] = json!(round);
+        }
         if let Some(epoch) = &part.assignment_epoch {
             head["assignmentEpoch"] = json!(epoch);
         }

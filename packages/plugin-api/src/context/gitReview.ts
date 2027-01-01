@@ -86,8 +86,12 @@ export type GitReviewAction =
   | { kind: "previewRound"; current: ReviewRound }
   | { kind: "confirmRound"; key: string; current: ReviewRound }
   | { kind: "transition"; key: string; current: ReviewRound; threadId: string; expectedVersion: number; action: ReviewTransition }
-  | { kind: "publish"; key: string; reviewUid: string; round: number; selected: { messageId: string; version: number }[]; recipients: ReviewAuthor[] }
-  | { kind: "deliveries"; publicationId: string };
+  | { kind: "publish"; key: string; reviewUid: string; round: number; selected: { messageId: string; version: number }[];
+    recipients: ReviewAuthor[]; notificationMessage?: string }
+  | { kind: "deliveries"; publicationId: string }
+  | { kind: "notify"; current: ReviewRound; key: string; recipients: ReviewAuthor[]; notificationMessage?: string }
+  | { kind: "notificationDeliveries"; notificationId: string }
+  | { kind: "retryNotification"; notificationId: string; recipient: ReviewAuthor };
 
 export type GitReviewResult =
   | { kind: "drafts"; items: ReviewDraft[]; before: number | null }
@@ -97,6 +101,7 @@ export type GitReviewResult =
   | { kind: "assignment"; assignment: ReviewAssignment }
   | { kind: "review"; review: ReviewSummary; assignment: ReviewAssignment | null; items: ReviewItems; next: ReviewPage | null }
   | { kind: "publication"; publication: { id: string; reviewUid: string; number: number; round: number } }
+  | { kind: "notification"; id: string }
   | { kind: "decision"; decision: ReviewDecision }
   | { kind: "round"; current: ReviewRound }
   | { kind: "roundPreview"; preview: ReviewRoundPreview }
@@ -110,12 +115,14 @@ export type GitReviewAnswer =
 
 /** Checkout-scoped operations that need no file comparison. */
 export type GitReviewAccessAction =
-  | Extract<GitReviewAction, { kind: "reviews" | "pastDrafts" | "discardDraft" }>
+  | Extract<GitReviewAction, {
+    kind: "reviews" | "pastDrafts" | "discardDraft" | "notify" | "notificationDeliveries" | "retryNotification";
+  }>
   | { kind: "review"; reviewUid: string; page: { kind: "rounds"; after: 0 } }
   | { kind: "assign"; current: ReviewRound; expectedEpoch: string; assignmentUuid: null };
 
 export type GitReviewAccessAnswer =
   | { ok: true; result: Extract<GitReviewResult, {
-    kind: "reviews" | "review" | "assignment" | "drafts" | "draftDiscarded";
+    kind: "reviews" | "review" | "assignment" | "drafts" | "draftDiscarded" | "notification" | "deliveries";
   }>; recipients: ReviewRecipient[] }
   | Extract<GitReviewAnswer, { ok: false }>;

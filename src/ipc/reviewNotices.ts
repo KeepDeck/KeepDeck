@@ -15,6 +15,8 @@ export interface ReviewLink {
 export interface ReviewNotice extends ReviewLink {
   id: string;
   number: number;
+  round?: number;
+  message?: string;
 }
 
 export interface ReviewChoice {

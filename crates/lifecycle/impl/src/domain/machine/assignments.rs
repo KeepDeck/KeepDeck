@@ -143,8 +143,54 @@ impl Assignments {
 }
 
 impl State {
+    /// Check only the requested identities in one pass, including duplicate facts
+    /// elsewhere in the deck. A missing or ambiguous identity has no holder.
+    pub fn assignment_panes<'a>(
+        &self,
+        identities: impl IntoIterator<Item = &'a str>,
+    ) -> BTreeMap<&'a str, Option<PaneId>> {
+        let mut requested: BTreeMap<_, _> = identities.into_iter().map(|id| (id, None)).collect();
+        let Some(facts) = self.starts.facts.as_ref() else {
+            return requested;
+        };
+        if requested.is_empty() {
+            return requested;
+        }
+        let mut repeated = std::collections::BTreeSet::new();
+        for (&pane, fact) in &facts.panes {
+            let Some(uuid) = fact.assignment_uuid.as_deref() else {
+                continue;
+            };
+            let Some((&id, slot)) = requested.get_key_value(uuid) else {
+                continue;
+            };
+            if slot.is_some() {
+                repeated.insert(id);
+            }
+            requested.insert(id, Some(pane));
+        }
+        for (&uuid, pane) in &mut requested {
+            if repeated.contains(uuid)
+                || pane.is_some_and(|id| self.assignment_identity(id) != Some(uuid))
+            {
+                *pane = None;
+            }
+        }
+        requested
+    }
+
     /// Identity only. Live session and resource permissions remain separate.
     pub fn assignment_uuid(&self, pane: PaneId) -> Option<&str> {
+        let uuid = self.assignment_identity(pane)?;
+        let facts = self.starts.facts.as_ref()?;
+        (!facts
+            .panes
+            .iter()
+            .any(|(&id, other)| id != pane && other.assignment_uuid.as_deref() == Some(uuid)))
+        .then_some(uuid)
+    }
+
+    fn assignment_identity(&self, pane: PaneId) -> Option<&str> {
         if self.page != self.facts_page || self.forgotten.pane(&self.world, &pane) {
             return None;
         }
@@ -161,10 +207,6 @@ impl State {
             || expected
                 .revision
                 .is_some_and(|rev| self.saved < Some(rev) || facts.deck_rev < rev)
-            || facts
-                .panes
-                .iter()
-                .any(|(&id, other)| id != pane && other.assignment_uuid.as_deref() == Some(uuid))
         {
             return None;
         }

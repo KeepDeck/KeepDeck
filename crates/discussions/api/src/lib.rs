@@ -251,6 +251,22 @@ pub enum Request {
         /// A set of identities, never transient addresses or session IDs.
         recipients: Vec<Author>,
         key: String,
+        /// Private text for the recipients of this publication.
+        message: Option<String>,
+    },
+    /// Notify exact recipients about an existing public round.
+    Notify {
+        current: ReviewRound,
+        recipients: Vec<Author>,
+        key: String,
+        message: Option<String>,
+    },
+    NotificationDeliveries {
+        notification_id: String,
+    },
+    RetryNotification {
+        notification_id: String,
+        recipient: Author,
     },
     /// Public messages on the authorized presentation only.
     Published {
@@ -262,6 +278,10 @@ pub enum Request {
     },
     /// This recipient's links for the authorized work, across snapshots.
     Inbox,
+    /// Links awaiting mail delivery and the recent delivered links.
+    MailInbox,
+    /// IDs of this recipient's delivered notices on the authorized work.
+    DeliveredNoticeIds,
     /// A receipt applies only to this recipient's notice in this publication.
     Deliver {
         publication_id: String,
@@ -327,6 +347,8 @@ pub struct Notice {
     pub link: ReviewLink,
     pub number: u32,
     pub round: u32,
+    pub review_link_only: bool,
+    pub message: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -400,11 +422,15 @@ pub enum Reply {
     },
     DraftDiscarded,
     Publication(Publication),
+    Notification {
+        id: String,
+    },
     Published {
         number: u32,
         messages: Vec<PublishedMessage>,
     },
     Deliveries(Vec<Delivery>),
+    DeliveredNoticeIds(Vec<String>),
     Delivery(Delivery),
     Linked {
         changed: bool,

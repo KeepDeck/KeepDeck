@@ -7,7 +7,9 @@
  * meeting it finds out why.
  *
  * Revision history:
- *   110 — Pane snapshots may include the member’s team role.
+ *   110 — Pane snapshots may include the member’s team role. Git can notify
+ *        exact recipients about a published round, check or retry delivery,
+ *        and include an optional private message when publishing or notifying.
  *   109 — Built-in Git can use a branch comparison for review actions that
  *        require no file, including replies when the current diff is empty.
  *   108 — Status decoders may checkpoint observed reports at receipt and

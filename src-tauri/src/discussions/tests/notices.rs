@@ -70,6 +70,7 @@ fn a_restarted_agent_collects_the_original_link_without_a_diff_and_only_a_receiv
         review_uid: saved.message.review_uid,
         round: 1,
         key: "publish".into(),
+        message: None,
         selected: vec![Selected {
             message_id: saved.message.message_id,
             version: 1,
@@ -256,7 +257,8 @@ fn a_restarted_agent_collects_the_original_link_without_a_diff_and_only_a_receiv
             Checkout::open(&repo).unwrap(),
             move |_, target, request| {
                 target == &expected
-                    && (matches!(request, Request::Inbox) || accept.load(Ordering::Acquire))
+                    && (matches!(request, Request::MailInbox | Request::DeliveredNoticeIds)
+                        || accept.load(Ordering::Acquire))
             },
         )
         .unwrap();
@@ -332,7 +334,9 @@ fn a_restarted_agent_collects_the_original_link_without_a_diff_and_only_a_receiv
                 grant.clone(),
                 Arc::new(Mutex::new(Some(grant))),
                 Checkout::open(&repo).unwrap(),
-                move |_, target, request| target == &expected && matches!(request, Request::Inbox),
+                move |_, target, request| {
+                    target == &expected && matches!(request, Request::MailInbox)
+                },
             )
             .unwrap();
         let read = |action| mail::collect(&fresh.db, action, deadline());

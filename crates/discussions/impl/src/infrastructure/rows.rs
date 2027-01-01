@@ -362,7 +362,15 @@ pub(super) fn inspect(
             tx, &publication::Scope { target, source: &source, presentation: &presentation, author },
             link, thread_id, *after,
         ).map_err(unavailable),
+        Request::Notify { current, key, .. } => {
+            super::notices::notify_request(tx, &resource.workspace, &source, author, current, key)
+                .map_err(unavailable)
+        }
         Request::Inbox
+        | Request::MailInbox
+        | Request::DeliveredNoticeIds
+        | Request::NotificationDeliveries { .. }
+        | Request::RetryNotification { .. }
         | Request::Deliveries { .. }
         | Request::Deliver { .. }
         | Request::Open { .. } => {
@@ -527,6 +535,19 @@ pub(super) fn apply(
             Ok(Reply::Round(round))
         }
         (_, Some(Effect::Record(item))) => super::notices::record(tx, *item, author),
+        (
+            Operation::Draft {
+                request:
+                    Request::Notify {
+                        current,
+                        key,
+                        message,
+                        ..
+                    },
+                ..
+            },
+            Some(Effect::EnqueueNotification),
+        ) => super::notices::create_notification(tx, author, current, key, message.as_deref()),
         (
             Operation::Draft {
                 target,

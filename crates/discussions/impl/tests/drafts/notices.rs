@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 #[derive(Default)]
 pub(super) struct Receiver {
     refuse: bool,
+    second: Option<Presence>,
     attempts: Mutex<Vec<String>>,
     accepted: Mutex<BTreeSet<String>>,
 }
@@ -17,6 +18,7 @@ impl Receiver {
             Author::Agent { assignment_uuid } if assignment_uuid == FIRST => {
                 Some(Presence::Stopped)
             }
+            Author::Agent { assignment_uuid } if assignment_uuid == SECOND => self.second,
             _ => None,
         }
     }
@@ -48,6 +50,7 @@ pub(super) fn send(draft: &Draft, to: Vec<Author>) -> Request {
             version: draft.version,
         }],
         key: "batch".into(),
+        message: None,
         recipients: to,
     }
 }
@@ -86,20 +89,35 @@ fn the_recipient_set_commits_with_the_publication_and_reopens_only_its_original_
         ),
         Err(Failure::Missing)
     );
+    let message = "  Please check the café migration.\n";
+    let with_message = |recipients, text: &str| {
+        let mut request = send(&first, recipients);
+        let Request::Publish { message, .. } = &mut request else {
+            unreachable!()
+        };
+        *message = Some(text.into());
+        request
+    };
+    assert_eq!(
+        run(Subject::User, with_message(vec![], message)),
+        Err(Failure::Invalid)
+    );
     let batch = run(
         Subject::User,
-        send(&first, vec![member(FIRST), Author::User, member(FIRST)]),
+        with_message(vec![member(FIRST), Author::User, member(FIRST)], message),
     )
     .unwrap();
+    let replay = with_message(vec![Author::User, member(FIRST)], message);
+    assert_eq!(run(Subject::User, replay.clone()).unwrap(), batch);
+    assert_eq!(
+        run(Subject::User, with_message(vec![Author::User], message)),
+        Err(Failure::Conflict)
+    );
     assert_eq!(
         run(
             Subject::User,
-            send(&first, vec![Author::User, member(FIRST)])
+            with_message(vec![Author::User, member(FIRST)], message.trim()),
         ),
-        Ok(batch)
-    );
-    assert_eq!(
-        run(Subject::User, send(&first, vec![Author::User])),
         Err(Failure::Conflict)
     );
     let user = inbox(run(Subject::User, Request::Inbox));
@@ -111,6 +129,7 @@ fn the_recipient_set_commits_with_the_publication_and_reopens_only_its_original_
     let items = inbox(run(Subject::User, status.clone()));
     assert_eq!(items.len(), 2);
     assert_ne!(items[0].notice.id, items[1].notice.id);
+    assert!(items.iter().all(|row| row.notice.message.is_none()));
     assert_eq!(run(agent(FIRST), status), Err(Failure::Missing));
     assert!(owner
         .0
@@ -123,6 +142,11 @@ fn the_recipient_set_commits_with_the_publication_and_reopens_only_its_original_
         .is_empty());
     drop(store);
     let mut store = Store::open(&path, owner.clone()).unwrap();
+    assert_eq!(
+        owner.run(&mut store, Subject::User, on(&target(), replay)),
+        Ok(batch)
+    );
+    super::storage::checked(&Connection::open(&path).unwrap());
     let mut new = target();
     new.resource.instance = "reloaded".into();
     new.presentation = Presentation::Git {
@@ -133,6 +157,7 @@ fn the_recipient_set_commits_with_the_publication_and_reopens_only_its_original_
     assert!(items[0].changed);
     assert_eq!(items[0].status, DeliveryStatus::Stopped);
     assert_eq!(items[0].notice.number, 1);
+    assert_eq!(items[0].notice.message.as_deref(), Some(message));
     let link = items[0].notice.link.clone();
     assert_eq!(link.review_uid, *uid);
     let open = Request::Open { link };
@@ -309,4 +334,251 @@ fn refusal_is_retryable_and_lost_acknowledgement_reuses_the_receiving_channels_k
         vec![done.notice.id; 3]
     );
     assert_eq!(guard.receiver.accepted.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn notify_reopens_its_round_and_retries_only_the_addressed_failed_delivery() {
+    use keepdeck_discussions_api::{Given, ReviewRound, Slice};
+
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("db");
+    let owner = Owner::working_rounds();
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    let open = super::anchors::git();
+    let stored = Target {
+        presentation: Presentation::Unavailable,
+        ..open.clone()
+    };
+    let root = draft(owner.run(
+        &mut store,
+        Subject::User,
+        on(&open, create(None, "draft", "published")),
+    ));
+    let current = ReviewRound {
+        review_uid: root.message.review_uid.clone(),
+        number: 1,
+    };
+    let mut request = Request::Notify {
+        current: current.clone(),
+        key: "send-link".into(),
+        recipients: vec![member(FIRST), member(SECOND)],
+        message: Some("Please look at this change.".into()),
+    };
+    let user =
+        |store: &mut Store<Owner>, request| owner.run(store, Subject::User, on(&stored, request));
+    assert_eq!(user(&mut store, request.clone()), Err(Failure::Missing));
+
+    let another = draft(owner.run(
+        &mut store,
+        Subject::User,
+        on(
+            &open,
+            create(Some(&current.review_uid), "another", "also published"),
+        ),
+    ));
+    let mut publish = send(&root, vec![]);
+    let Request::Publish { selected, .. } = &mut publish else {
+        panic!()
+    };
+    selected.push(Revision {
+        message_id: another.message.message_id.clone(),
+        version: another.version,
+    });
+    let publication = owner
+        .run(&mut store, Subject::User, on(&open, publish))
+        .unwrap();
+    assert_eq!(user(&mut store, request.clone()), Err(Failure::Denied));
+
+    owner.0.lock().unwrap().receiver.second = Some(Presence::Ready);
+    owner.change(2, None);
+    assert_eq!(user(&mut store, request.clone()), Err(Failure::Denied));
+    let Reply::Notification { id } = user(&mut store, request.clone()).unwrap() else {
+        panic!()
+    };
+    let recorded = Reply::Notification { id: id.clone() };
+    drop(store);
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    assert_eq!(
+        user(&mut store, request.clone()),
+        Ok(Reply::Notification { id: id.clone() })
+    );
+    let Request::Notify { message, .. } = &mut request else {
+        panic!()
+    };
+    *message = Some("Different text".into());
+    assert_eq!(user(&mut store, request), Err(Failure::Conflict));
+
+    let report = || Request::NotificationDeliveries {
+        notification_id: id.clone(),
+    };
+    let rows = inbox(user(&mut store, report()));
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].status, DeliveryStatus::Stopped);
+    assert_eq!(rows[1].status, DeliveryStatus::Pending);
+    assert!(rows.iter().all(|row| row.notice.message.is_none()));
+    let first_id = rows[0].notice.id.clone();
+    let second_id = rows[1].notice.id.clone();
+    assert_ne!(first_id, second_id);
+
+    let deliver = |store: &mut Store<Owner>, recipient, notice_id: &str| {
+        owner.run(
+            store,
+            agent(recipient),
+            on(
+                &stored,
+                Request::Deliver {
+                    publication_id: id.clone(),
+                    notice_id: notice_id.into(),
+                },
+            ),
+        )
+    };
+    let waiting = inbox(owner.run(&mut store, agent(FIRST), on(&stored, Request::MailInbox)));
+    let first = &waiting[0].notice;
+    assert_eq!(first.id, first_id);
+    assert!(first.review_link_only);
+    assert_eq!(first.round, 1);
+    assert_eq!(
+        first.message.as_deref(),
+        Some("Please look at this change.")
+    );
+    assert_eq!(
+        deliver(&mut store, SECOND, &first_id),
+        Err(Failure::Missing)
+    );
+    deliver(&mut store, SECOND, &second_id).unwrap();
+    assert_eq!(
+        owner.run(
+            &mut store,
+            agent(SECOND),
+            on(&stored, Request::DeliveredNoticeIds)
+        ),
+        Ok(Reply::DeliveredNoticeIds(vec![second_id.clone()]))
+    );
+
+    owner.0.lock().unwrap().receiver.refuse = true;
+    deliver(&mut store, FIRST, &first_id).unwrap();
+    owner.0.lock().unwrap().receiver.refuse = false;
+    assert!(matches!(deliver(&mut store, FIRST, &first_id),
+        Ok(Reply::Delivery(row)) if row.status == DeliveryStatus::Refused));
+    let retry = |recipient| Request::RetryNotification {
+        notification_id: id.clone(),
+        recipient: member(recipient),
+    };
+    assert_eq!(user(&mut store, retry(SECOND)), Ok(recorded));
+    assert_eq!(
+        user(&mut store, retry(FIRST)),
+        Ok(Reply::Notification { id: id.clone() })
+    );
+    assert_eq!(
+        inbox(user(&mut store, report()))[1].status,
+        DeliveryStatus::Delivered
+    );
+    let delivered = deliver(&mut store, FIRST, &first_id).unwrap();
+    assert_eq!(deliver(&mut store, FIRST, &first_id), Ok(delivered));
+    {
+        let state = owner.0.lock().unwrap();
+        let receiver = &state.receiver;
+        assert_eq!(
+            *receiver.attempts.lock().unwrap(),
+            vec![second_id, first_id.clone(), first_id]
+        );
+        assert_eq!(receiver.accepted.lock().unwrap().len(), 2);
+    }
+
+    let Reply::Assignment(assignment) = owner
+        .run(
+            &mut store,
+            Subject::User,
+            on(
+                &open,
+                Request::Assign {
+                    current: current.clone(),
+                    expected_epoch: None,
+                    assignment_uuid: Some(SECOND.into()),
+                },
+            ),
+        )
+        .unwrap()
+    else {
+        panic!()
+    };
+    let revised = Target {
+        presentation: Presentation::Git {
+            snapshot: "cd".repeat(32),
+        },
+        ..open.clone()
+    };
+    owner
+        .run(
+            &mut store,
+            agent(SECOND),
+            on(
+                &revised,
+                Request::Present {
+                    current: current.clone(),
+                    assignment_epoch: Some(assignment.epoch),
+                    confirmed: false,
+                    key: "next".into(),
+                },
+            ),
+        )
+        .unwrap();
+    let open_link = |after, until| Request::Talk {
+        review_uid: current.review_uid.clone(),
+        slice: Slice::Publication {
+            publication_id: id.clone(),
+        },
+        after,
+        until,
+        room: 1,
+    };
+    let Reply::Talk(talk) = owner
+        .run(
+            &mut store,
+            agent(FIRST),
+            on(&stored, open_link(Given::default(), None)),
+        )
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(talk.round, 2);
+    assert_eq!(talk.linked_round, Some(1));
+    assert_eq!(talk.messages.len(), 1);
+    assert_eq!(talk.messages[0].message.revision, root);
+    assert!(talk.more);
+    let next = open_link(talk.messages[0].at, Some(talk.mark));
+    let Reply::Talk(rest) = owner
+        .run(&mut store, agent(FIRST), on(&stored, next.clone()))
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(rest.mark, talk.mark);
+    assert_eq!(rest.linked_round, Some(1));
+    assert!(!rest.more);
+    assert_eq!(rest.messages[0].message.revision, another);
+    assert_eq!(
+        owner.run(&mut store, Subject::User, on(&stored, next)),
+        Err(Failure::Missing)
+    );
+    let Reply::Publication(publication) = publication else {
+        panic!()
+    };
+    let receipts = inbox(user(
+        &mut store,
+        Request::Deliveries {
+            publication_id: publication.id,
+        },
+    ));
+    assert!(receipts.is_empty());
+    let db = Connection::open(path).unwrap();
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM publications", [], |row| row
+            .get::<_, u32>(0))
+            .unwrap(),
+        1
+    );
+    super::storage::checked(&db);
 }
