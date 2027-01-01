@@ -118,15 +118,16 @@ describe("workspacesWindowView — the page", () => {
 });
 
 describe("projectFolderGroups", () => {
-  it("keeps teams under their main folder or registered worktree source", () => {
+  it("groups teams by main folder ID, attached path, or registered worktree source", () => {
     const kernel = { id: "kernel", path: "/projects/kernel" };
     const k0 = { id: "k0", path: "/projects/k0" };
     const notes = { id: "notes", path: "/projects/notes" };
     const checkoutPath = "/worktrees/kernel-k0";
-    const project = ws("ws-kernel", "Kernel project", kernel.path, undefined, {
-      folders: [kernel, k0, notes],
+    const project = ws("ws-kernel", "Kernel project", k0.path, undefined, {
+      folders: [k0, kernel, notes],
       teams: [
         { id: "main-team", name: "Research", target: { kind: "main", folderId: kernel.id }, location: { kind: "attached", cwd: kernel.path } },
+        { id: "legacy-team", name: "Kernel maintenance", location: { kind: "attached", cwd: kernel.path } },
         { id: "linked-team", name: "k0", location: { kind: "attached", cwd: checkoutPath } },
       ],
     });
@@ -140,8 +141,11 @@ describe("projectFolderGroups", () => {
       id, { path, checkouts: Object.fromEntries(teams.map((team) => [team.id, team.path])) },
     ]));
     expect(memberships).toEqual({
-      kernel: { path: kernel.path, checkouts: { "main-team": kernel.path, "linked-team": checkoutPath } },
       k0: { path: k0.path, checkouts: {} },
+      kernel: {
+        path: kernel.path,
+        checkouts: { "main-team": kernel.path, "legacy-team": kernel.path, "linked-team": checkoutPath },
+      },
       notes: { path: notes.path, checkouts: {} },
     });
     expect(other).toEqual([]);

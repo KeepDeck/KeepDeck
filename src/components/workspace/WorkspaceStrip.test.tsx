@@ -177,6 +177,8 @@ describe("WorkspaceStrip", () => {
 
     await act(async () => settings().click());
     expect(selectedProject()).toBe(active.name);
+    await act(async () => alphaRow().click());
+    expect(selectedProject()).toBe(project.name);
     act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })));
     expect(dialog()).toBeNull();
     expect(document.activeElement).toBe(settings());
