@@ -85,8 +85,10 @@ export interface RowWindow {
   /** Take the height of every row drawn as it is now. One whose content
    * changed in this commit is told of only after it, by its observer.
    * Reset when even the unmounted rows changed (a new wrapping width).
-   * Hold the first visible row across the invalidation. */
-  measureDrawn(reset?: "reset"): void;
+   * Hold the first visible row across the invalidation.
+   * Moved to another window: hold that row too, with no height dropped —
+   * its own new height may be less than what was scrolled past of it. */
+  measureDrawn(how?: "reset" | "moved"): void;
   /** The row standing at `offset`, and row `index`, by the heights measured
    * so far — rows that mounted in this very commit included. */
   rowAt(offset: number): VirtualItem | undefined;
@@ -226,7 +228,7 @@ export function useRowWindow<Row>({
     },
   });
   const latest = useRef<RowWindow>(null);
-  const movedTo = useFollowedWindow(virtualizer, () => latest.current?.measureDrawn());
+  const movedTo = useFollowedWindow(virtualizer, () => latest.current?.measureDrawn("moved"));
   // At the bottom the old spacer can clamp an upward row's growth.
   // Complete that one write after the new spacer commits, unless the
   // reader has already scrolled elsewhere.
@@ -331,15 +333,15 @@ export function useRowWindow<Row>({
     measure,
     reveal,
     revealEnd,
-    measureDrawn: (reset) => {
+    measureDrawn: (how) => {
       const list = scrollRef.current;
       if (!list) return;
       // Read the old geometry once. Calling getTotalSize between writes
       // would rebuild every following row for each height change.
       const top = list.scrollTop;
-      const anchor = reset && virtualizer.getVirtualItemForOffset(top);
+      const anchor = how && virtualizer.getVirtualItemForOffset(top);
       const within = anchor ? top - anchor.start : 0;
-      if (reset) virtualizer.measure();
+      if (how === "reset") virtualizer.measure();
       virtualizer.getTotalSize();
       const changes: [number, number][] = [];
       let shift = 0;
@@ -351,7 +353,7 @@ export function useRowWindow<Row>({
         changes.push([index, size]);
         if (old.end <= top) shift += size - old.size;
       }
-      if (!changes.length && !reset) return;
+      if (!changes.length && how !== "reset") return;
       // A fold owns the scroll while it runs. Otherwise keep the first
       // visible row in place with one correction for the entire batch.
       const held = virtualizer.shouldAdjustScrollPositionOnItemSizeChange;
