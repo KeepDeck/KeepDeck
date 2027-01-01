@@ -110,6 +110,8 @@ fn row(contents: &Contents, session: &Session, line: &Line) -> Row {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
     use crate::domain::bucket::BUCKET_MS;
     use crate::domain::catalogue::{aliases, makers};
