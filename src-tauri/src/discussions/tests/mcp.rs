@@ -471,7 +471,7 @@ async fn revoking_the_implementer_while_encoding_a_conflict_withholds_the_error(
         let (checkout, selection) = working(&repo);
         let mut out = None;
         host.db
-            .execute_git(ticket, checkout, selection, |answer| out = Some(answer))
+            .execute_git(ticket, checkout, selection, None, |answer| out = Some(answer))
             .unwrap();
         let Reply::Assignment(assignment) = out.unwrap().unwrap() else {
             panic!()

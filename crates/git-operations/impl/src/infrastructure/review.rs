@@ -5,7 +5,7 @@ mod pair;
 mod tests;
 
 use super::{content, graph::Place, journal, revision, snapshot, Pin};
-pub use pair::{branch, Pair, Unopened};
+pub use pair::{branch, Files, Listed, Pair, Unopened};
 use crate::domain::{anchor, wire::*, ChangeSource, Observed, Revision};
 pub use crate::domain::{
     anchor::Position,
@@ -48,7 +48,7 @@ pub enum Selection {
     Recorded {
         source: Arc<GitProvenance>,
         /// None selects the comparison as a whole, without the text of a file.
-        index: Option<u32>,
+        file: Option<Arc<Listed>>,
         /// A new round shows the code of today, not only code that existed.
         latest: bool,
     },
@@ -281,11 +281,11 @@ impl ReviewFile {
         }
         if let Selection::Recorded {
             source,
-            index,
+            file,
             latest,
         } = selection
         {
-            return Pair::reopen(&checkout, source, index, latest, cancel);
+            return pair::reopen(&checkout, source, file.as_deref(), latest, cancel);
         }
         let source = identify(&checkout)?;
         let (pin, state) = pinned(checkout)?;
@@ -621,10 +621,14 @@ impl ReviewFile {
         selection: &Selection,
         cancel: &AtomicBool,
     ) -> Result<Rc<Self>, GitFailure> {
-        if self.fixed.is_none() {
-            return Self::reopen(checkout, selection, cancel);
-        }
-        if self.stands(checkout, cancel)? {
+        let stands = match selection {
+            Selection::Recorded { source, latest, .. } => {
+                pair::renews(checkout, &self, source, *latest, cancel)?
+            }
+            _ if self.fixed.is_none() => return Self::reopen(checkout, selection, cancel),
+            _ => self.stands(checkout, cancel)?,
+        };
+        if stands {
             Ok(self)
         } else {
             Err(GitFailure::Stale)

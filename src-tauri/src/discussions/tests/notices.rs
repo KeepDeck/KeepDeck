@@ -53,7 +53,7 @@ fn a_restarted_agent_collects_the_original_link_without_a_diff_and_only_a_receiv
         let (checkout, selection) = working(&repo);
         let mut reply = None;
         host.db
-            .execute_git(ticket, checkout, selection, |answer| reply = Some(answer))
+            .execute_git(ticket, checkout, selection, None, |answer| reply = Some(answer))
             .unwrap();
         reply.unwrap().unwrap()
     };

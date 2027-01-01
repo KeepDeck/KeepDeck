@@ -6,7 +6,13 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(unix)]
+pub mod list;
+#[cfg(unix)]
 pub mod range;
+#[cfg(unix)]
+mod room;
+#[cfg(unix)]
+pub mod shelf;
 
 pub(crate) const MAX_BYTES: usize = 8 * 1024 * 1024;
 pub(crate) const MAX_CHANGES: usize = 8192;
@@ -122,6 +128,16 @@ fn parent_diff(
     parent: Option<&str>,
     cancelled: &AtomicBool,
 ) -> Result<(String, &'static str, Vec<Change>), ReadError> {
+    let (base, detection, bytes) = parent_raw(dir, commit, parent, cancelled)?;
+    Ok((base, detection, parse(&bytes, commit.len(), cancelled)?))
+}
+
+fn parent_raw(
+    dir: &Path,
+    commit: &str,
+    parent: Option<&str>,
+    cancelled: &AtomicBool,
+) -> Result<(String, &'static str, Vec<u8>), ReadError> {
     if !is_commit_sha(commit)
         || parent.is_some_and(|p| p.len() != commit.len() || !is_commit_sha(p))
     {
@@ -156,11 +172,7 @@ fn parent_diff(
         })) => ("--no-renames", diff("--no-renames")?),
         result => (COPIES, result?),
     };
-    Ok((
-        base.into(),
-        detection,
-        parse(&bytes, commit.len(), cancelled)?,
-    ))
+    Ok((base.into(), detection, bytes))
 }
 
 // Exact path changes for resolve-undo. With no explicit base, Git compares
@@ -266,54 +278,74 @@ fn status(code: &str) -> Result<(Kind, Option<u8>), GitError> {
     })
 }
 
-fn parse(bytes: &[u8], width: usize, cancelled: &AtomicBool) -> Result<Vec<Change>, ReadError> {
-    let mut changes = Vec::new();
-    if bytes.is_empty() {
-        return Ok(changes);
+/// The first change in the output of `diff-tree -z`, and where it ends.
+fn record(bytes: &[u8], width: usize) -> Result<(Change, usize), GitError> {
+    let mut end = 0;
+    let mut field = || {
+        let rest = &bytes[end..];
+        let len = rest.iter().position(|b| *b == 0).ok_or_else(invalid)?;
+        end += len + 1;
+        Ok::<_, GitError>(&rest[..len])
+    };
+    let header = field()?.strip_prefix(b":").ok_or_else(invalid)?;
+    let mut parts = std::str::from_utf8(header)
+        .map_err(|_| invalid())?
+        .split(' ');
+    let mut part = || parts.next().ok_or_else(invalid);
+    let (old_mode, new_mode, old_id, new_id) = (part()?, part()?, part()?, part()?);
+    let (kind, score) = status(part()?)?;
+    if parts.next().is_some() {
+        return Err(invalid());
     }
-    let mut fields = bytes
-        .strip_suffix(&[0])
-        .ok_or_else(invalid)?
-        .split(|b| *b == 0);
-    while let Some(header) = fields.next() {
+    let mut path = || {
+        let name = field()?;
+        let mut parts = name.split(|b| *b == b'/');
+        if parts.any(|part| matches!(part, b"" | b"." | b"..")) {
+            return Err(invalid());
+        }
+        Ok(name)
+    };
+    let old = path()?;
+    let new = if score.is_some() { path()? } else { old };
+    let before = side(old, old_mode, old_id, width)?;
+    let after = side(new, new_mode, new_id, width)?;
+    if before.is_none() != (kind == Kind::Added) || after.is_none() != (kind == Kind::Deleted) {
+        return Err(invalid());
+    }
+    let change = Change {
+        kind,
+        score,
+        before,
+        after,
+    };
+    Ok((change, end))
+}
+
+/// Go through all changes in order, each with the place where it starts.
+fn each(
+    bytes: &[u8],
+    width: usize,
+    cancelled: &AtomicBool,
+    mut visit: impl FnMut(usize, Change),
+) -> Result<(), ReadError> {
+    let (mut at, mut count) = (0, 0);
+    while at < bytes.len() {
         if cancelled.load(Ordering::Acquire) {
             return Err(GitError::Spawn(std::io::ErrorKind::Interrupted.into()).into());
         }
-        if changes.len() == MAX_CHANGES {
+        if count == MAX_CHANGES {
             return Err(ReadError::TooLarge);
         }
-        let header = header.strip_prefix(b":").ok_or_else(invalid)?;
-        let mut parts = std::str::from_utf8(header)
-            .map_err(|_| invalid())?
-            .split(' ');
-        let mut field = || parts.next().ok_or_else(invalid);
-        let (old_mode, new_mode, old_id, new_id) = (field()?, field()?, field()?, field()?);
-        let (kind, score) = status(field()?)?;
-        if parts.next().is_some() {
-            return Err(invalid().into());
-        }
-        let mut path = || {
-            fields
-                .next()
-                .filter(|name| {
-                    name.split(|b| *b == b'/')
-                        .all(|part| !matches!(part, b"" | b"." | b".."))
-                })
-                .ok_or_else(invalid)
-        };
-        let old = path()?;
-        let new = if score.is_some() { path()? } else { old };
-        let before = side(old, old_mode, old_id, width)?;
-        let after = side(new, new_mode, new_id, width)?;
-        if before.is_none() != (kind == Kind::Added) || after.is_none() != (kind == Kind::Deleted) {
-            return Err(invalid().into());
-        }
-        changes.push(Change {
-            kind,
-            score,
-            before,
-            after,
-        });
+        let (change, len) = record(&bytes[at..], width)?;
+        visit(at, change);
+        at += len;
+        count += 1;
     }
+    Ok(())
+}
+
+fn parse(bytes: &[u8], width: usize, cancelled: &AtomicBool) -> Result<Vec<Change>, ReadError> {
+    let mut changes = Vec::new();
+    each(bytes, width, cancelled, |_, change| changes.push(change))?;
     Ok(changes)
 }

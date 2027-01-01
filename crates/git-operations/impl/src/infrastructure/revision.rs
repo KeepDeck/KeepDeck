@@ -110,7 +110,7 @@ impl From<compare::Kind> for GitCommitKind {
     }
 }
 
-fn load(
+pub(super) fn load(
     checkout: &Checkout,
     side: GitCommitSide,
     cancelled: &AtomicBool,
@@ -371,7 +371,7 @@ fn path_bytes(path: &GitName) -> &[u8] {
     }
 }
 
-fn side(entry: &compare::Side) -> GitCommitSide {
+pub(super) fn side(entry: &compare::Side) -> GitCommitSide {
     GitCommitSide {
         path: entry.path.clone().into(),
         mode: entry.mode,

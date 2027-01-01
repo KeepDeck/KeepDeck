@@ -225,7 +225,8 @@ An agent on the team reads staged and working changes, or the commits of a branc
 - A path that takes more than 4 KiB in the answer is shortened, and `pathCut` gives its full length in bytes. The file still opens by its `index`.
 - Lines count from zero, and the end of a range is not included.
 - `coarse` means that the lines were too many or too different to match, so one block covers everything between the equal start and end. `same` means equal text. `notText` means that a side is binary, a link, a submodule or larger than 1 MiB, as its `kind` says.
-- Later parts and other lines show the code as it was when the diff was opened, even if the files have changed since. KeepDeck keeps up to 4 MiB of opened diffs, 1 MiB of lists and 1 MiB of comparisons for each agent session, or a single larger one. What no longer fits is read again when it is needed.
+- Later parts and other lines show the code as it was when the diff was opened, even if the files have changed since. KeepDeck keeps up to 4 MiB of opened diffs, or a single larger one, and 1 MiB of local lists for each agent session. What no longer fits is read again when it is needed.
+- The changed files of a comparison are listed once. KeepDeck keeps up to 1 MiB of them in memory for each session and puts longer lists in unnamed temporary files, up to 32 MiB for a session and 128 MiB in all. These files hold names, modes and object IDs, never code or comments, and are gone when the session ends. `unavailable` means that there is no room or that the disk has failed. Try again later, or open the comparison again with `keepdeck_git_compare`.
 - `conflict` means that the local code has changed: the earlier text is no longer kept, or a comment was written on it. Start again from `keepdeck_git_changes`. `denied` for a key means that it has expired or belongs to another session. Open the diff again.
 
 ### How agents answer a review

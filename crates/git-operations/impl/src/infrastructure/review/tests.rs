@@ -815,3 +815,56 @@ fn an_opened_comparison_stands_only_while_head_its_base_and_history_do() {
         assert!(holds());
     }
 }
+
+#[test]
+fn a_listed_file_opens_without_its_list_and_only_in_its_own_pair() {
+    use keepdeck_git::compare::shelf::Shelf;
+
+    let temp = repo();
+    let dir = temp.path();
+    let first = git(dir, &["rev-parse", "HEAD"], b"");
+    git(dir, &["commit", "-qam", "edit"], b"");
+    let second = git(dir, &["rev-parse", "HEAD"], b"");
+    fs::write(dir.join("a"), "later\n").unwrap();
+    git(dir, &["commit", "-qam", "later"], b"");
+    let third = git(dir, &["rev-parse", "HEAD"], b"");
+
+    let active = AtomicBool::new(false);
+    let checkout = Checkout::open(dir).unwrap();
+    let source = |before: &str, after: &str| {
+        Arc::new(GitProvenance {
+            kind: GitComparisonKind::Direct,
+            before: Some(before.to_owned()),
+            after: Some(after.to_owned()),
+            base: None,
+            branch: None,
+        })
+    };
+    let own = source(&first, &second);
+    let pair = Pair::new(own.clone()).unwrap();
+    let shelf = Shelf::new(Arc::default());
+    let open = || Ok(Checkout::open(dir).unwrap());
+    let files = pair.files(&shelf, &|| false, &active, open).unwrap();
+    let file = Arc::new(files.get(0).unwrap().unwrap());
+    assert!(files.get(1).unwrap().is_none());
+    shelf.close();
+
+    let select = |source| Selection::Recorded {
+        source,
+        file: Some(file.clone()),
+        latest: false,
+    };
+    let opened = Rc::new(read(dir, select(own.clone())));
+    let lines = opened.capture(&pair.presentation(), Side::After, 0..1);
+    let Anchor::GitV1(anchor) = lines.unwrap() else {
+        panic!("not of Git")
+    };
+    assert_eq!(anchor.excerpt.quote, "🦀\r\n");
+    let renewed = opened.clone().renew(&checkout, &select(own), &active);
+    assert!(Rc::ptr_eq(&renewed.ok().unwrap(), &opened));
+
+    let other = select(source(&second, &third));
+    assert!(opened.renew(&checkout, &other, &active).is_err());
+    let wrong = ReviewFile::open(checkout, other, &active);
+    assert_eq!(wrong.err(), Some(GitFailure::Stale));
+}

@@ -742,20 +742,10 @@ impl Discussions {
     }
 
     /// On the database worker. Keep the authorized checkout pinned while
-    /// checking its selection at each gate. Deliver must not block, reenter
+    /// checking its selection at each gate. `file` is that selection, if the
+    /// caller has opened it already. Deliver must not block, reenter
     /// the authority or drop the revocation handle inside the sink.
     pub fn execute_git(
-        &self,
-        ticket: Ticket,
-        checkout: Checkout,
-        selection: Selection,
-        deliver: impl FnOnce(Result<Reply, Failure>),
-    ) -> Result<(), Failure> {
-        self.execute_file(ticket, checkout, selection, None, deliver)
-    }
-
-    /// The same for a caller that may have opened the selection already.
-    fn execute_file(
         &self,
         ticket: Ticket,
         checkout: Checkout,

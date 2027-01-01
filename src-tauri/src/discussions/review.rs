@@ -171,7 +171,7 @@ pub(super) fn run(
     };
     let (ticket, _held) = service.approve(caller, target, request, deadline)?;
     let mut out = Err(Failure::Unavailable);
-    service.execute_file(ticket, checkout, selection, Some(file.clone()), |reply| out = reply)?;
+    service.execute_git(ticket, checkout, selection, Some(file.clone()), |reply| out = reply)?;
     // Locate quotations outside the Store transaction and lifecycle guard.
     file.answer(out?, &Author::User)
 }

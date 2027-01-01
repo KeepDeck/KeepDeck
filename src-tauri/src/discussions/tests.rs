@@ -518,14 +518,15 @@ fn git_rechecks_the_file_and_selection_before_writing() {
     let (bad, _held) = approve(false_anchor);
     let (checkout, selection) = working(&repo);
     assert_eq!(
-        host.db.execute_git(bad, checkout, selection, |_| panic!()),
+        host.db
+            .execute_git(bad, checkout, selection, None, |_| panic!()),
         Err(Failure::Denied)
     );
     let (valid, _held) = approve(anchor.clone());
     let (checkout, selection) = working(&repo);
     let mut delivered = false;
     host.db
-        .execute_git(valid, checkout, selection, |answer| {
+        .execute_git(valid, checkout, selection, None, |answer| {
             delivered = matches!(answer, Ok(Reply::Draft(_)))
         })
         .unwrap();
@@ -535,9 +536,71 @@ fn git_rechecks_the_file_and_selection_before_writing() {
     let (checkout, selection) = working(&repo);
     assert_eq!(
         host.db
-            .execute_git(stale, checkout, selection, |_| panic!()),
+            .execute_git(stale, checkout, selection, None, |_| panic!()),
         Err(Failure::Denied)
     );
+}
+
+#[test]
+fn an_open_file_does_not_let_a_revoked_agent_save() {
+    use keepdeck_git::compare::shelf::Shelf;
+    use keepdeck_git_operations::infrastructure::review::{branch, Pair};
+
+    let dir = tempfile::tempdir().unwrap();
+    let repo = compare::Repo::new(dir.path(), 0);
+    let host = Host::open(dir.path(), FIRST, Forget::default().gate());
+    // A file of two exact commits, which each gate renews without its list.
+    let active = AtomicBool::new(false);
+    let checkout = || Checkout::open(&repo.dir).unwrap();
+    let source = branch(checkout(), "refs/heads/base", &active).unwrap();
+    let pair = Pair::new(Arc::new(source)).unwrap();
+    let shelf = Shelf::new(Arc::default());
+    let files = pair.files(&shelf, &|| false, &active, || Ok(checkout()));
+    let listed = Arc::new(files.unwrap().get(0).unwrap().unwrap());
+    let file = Rc::new(pair.file(&checkout(), &listed, &active).unwrap());
+    shelf.close();
+    let mut target = target();
+    target.resource.source = file.source().clone();
+    target.presentation = file.presentation();
+    let anchor = file
+        .capture(&target.presentation, Side::After, 0..1)
+        .unwrap();
+    let save = |key: &str, revoke: bool| {
+        let current = current();
+        let request = Request::Create {
+            review: None,
+            anchor: Some(anchor.clone()),
+            key: key.into(),
+            body: "comment".into(),
+        };
+        let agent = host.db.agent(
+            grant(),
+            current.clone(),
+            target.clone(),
+            request,
+            deadline(),
+        );
+        let (ticket, _held) = agent.unwrap();
+        if revoke {
+            current.lock().unwrap().take();
+        }
+        let selection = Selection::Recorded {
+            source: pair.source().clone(),
+            file: Some(listed.clone()),
+            latest: false,
+        };
+        let mut reply = None;
+        host.db.execute_git(
+            ticket,
+            checkout(),
+            selection,
+            Some(file.clone()),
+            |answer| reply = Some(answer),
+        )?;
+        reply.unwrap()
+    };
+    assert!(matches!(save("live", false), Ok(Reply::Draft(_))));
+    assert_eq!(save("revoked", true), Err(Failure::Denied));
 }
 
 #[test]
@@ -601,7 +664,7 @@ fn a_git_change_before_commit_rejects_the_batch_and_after_commit_only_blocks_del
         after.store(before_read, Ordering::SeqCst);
         assert_eq!(
             host.db
-                .execute_git(ticket, checkout, selection, |_| panic!()),
+                .execute_git(ticket, checkout, selection, None, |_| panic!()),
             Err(Failure::Denied)
         );
 
@@ -627,7 +690,7 @@ fn a_git_change_before_commit_rejects_the_batch_and_after_commit_only_blocks_del
         let (checkout, selection) = working(&repo);
         let mut receipt = None;
         host.db
-            .execute_git(ticket, checkout, selection, |reply| {
+            .execute_git(ticket, checkout, selection, None, |reply| {
                 receipt = Some(reply.unwrap())
             })
             .unwrap();
@@ -638,7 +701,7 @@ fn a_git_change_before_commit_rejects_the_batch_and_after_commit_only_blocks_del
         let (checkout, selection) = working(&repo);
         let mut reply = None;
         host.db
-            .execute_git(ticket, checkout, selection, |answer| {
+            .execute_git(ticket, checkout, selection, None, |answer| {
                 reply = Some(answer.unwrap())
             })
             .unwrap();

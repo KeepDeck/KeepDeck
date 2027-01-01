@@ -57,12 +57,6 @@ pub enum Choice<'a> {
         left: &'a str,
         right: &'a str,
     },
-    /// Two commits recorded earlier. No branch has to lead to them any more,
-    /// so the caller answers for where the IDs came from.
-    Recorded {
-        base: &'a str,
-        target: &'a str,
-    },
     Working {
         left: &'a str,
         version: &'a str,
@@ -263,11 +257,6 @@ pub fn prepare(
                 COPIES,
                 parse(&bytes, right.len(), cancel)?,
             )
-        }
-        Choice::Recorded { base, target } => {
-            let bytes = super::raw(dir, base, target, COPIES, cancel)?;
-            let entries = parse(&bytes, target.len(), cancel)?;
-            (base.into(), target.into(), COPIES, entries)
         }
         Choice::Working {
             left,

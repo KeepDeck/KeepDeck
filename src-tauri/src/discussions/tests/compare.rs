@@ -2,6 +2,7 @@
 //! in a real repository that goes on changing under it.
 use super::mcp::{call, line, setup};
 use super::*;
+use crate::discussions::mcp::fixture::Session;
 use crate::mcp::bridge::McpBridge;
 use serde_json::{json, Value};
 
@@ -118,7 +119,8 @@ fn two_commits_stay_the_same_when_the_branch_and_the_files_move_on() {
     // Other comparisons take the place of this one. Its list still reads on,
     // and what it gives opens the files of the same two commits.
     let key = first["comparison"].as_str().unwrap();
-    crate::discussions::mcp::fixture::crowd_out(&bridge.native.owner, key);
+    let session = Session::of(&bridge.native.owner);
+    session.crowd_out(key);
     assert_eq!(code(&bridge, "diff", open.clone()), "denied");
     let rest = call(&bridge, "more", json!({"cursor":first["next"]}));
     let same = call(&bridge, "diff", json!({"comparison":rest["comparison"],"index":0}));
@@ -157,8 +159,12 @@ fn two_commits_stay_the_same_when_the_branch_and_the_files_move_on() {
 
     let note = json!({"side":"after","first":0,"end":1,"body":"why?","key":"note"});
     assert_eq!(code(&bridge, "create", with(&first, note.clone())), "invalid");
-    let draft = call(&bridge, "create", with(&again, note))["result"]["draft"].clone();
+    // A shown file needs its list no more, for the comment or for a retry.
+    session.list_no_more();
+    let draft = call(&bridge, "create", with(&again, note.clone()))["result"]["draft"].clone();
     assert_eq!(draft["anchor"]["quote"], "after\n");
+    let retry = call(&bridge, "create", with(&again, note));
+    assert_eq!(retry["result"]["draft"]["message"], draft["message"]);
     let uid = &draft["message"]["reviewUid"];
     let listed = call(&bridge, "drafts", json!({"file":first["comparison"]}));
     assert_eq!(listed["result"]["items"][0]["message"], draft["message"]);
@@ -215,6 +221,19 @@ fn two_commits_stay_the_same_when_the_branch_and_the_files_move_on() {
     let threads = call(&bridge, "review", threads);
     let root = &threads["result"]["items"]["rows"][0]["root"]["revision"];
     assert_eq!(root["anchor"]["quote"], "after\n", "{threads}");
+}
+
+#[test]
+fn a_session_without_its_seat_can_list_nothing_more() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repo::new(temp.path(), 0);
+    let (host, bridge) = setup(temp.path(), &repo.dir, FIRST);
+    let first = call(&bridge, "compare", json!({"base":"refs/heads/base"}));
+    assert_eq!(first["total"], 1);
+    // As a call that still runs would hold it.
+    let session = Session::of(&bridge.native.owner);
+    assert!(bridge.native.owner.replace(host.page(), 2, vec![]));
+    assert!(session.lists_no_more());
 }
 
 #[test]

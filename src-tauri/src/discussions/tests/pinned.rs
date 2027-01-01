@@ -231,7 +231,7 @@ async fn the_pinned_user_can_delegate_ready_and_present_only_to_the_live_checkou
         let (checkout, selection) = working(&repo);
         let mut out = None;
         host.db
-            .execute_git(ticket, checkout, selection, |answer| out = Some(answer))?;
+            .execute_git(ticket, checkout, selection, None, |answer| out = Some(answer))?;
         out.unwrap()
     };
     let uid = draft["message"]["reviewUid"].as_str().unwrap().to_owned();
@@ -289,7 +289,7 @@ async fn the_pinned_user_can_delegate_ready_and_present_only_to_the_live_checkou
     let mut result = None;
     let refused = host
         .db
-        .execute_git(held, checkout, selection, |answer| result = Some(answer));
+        .execute_git(held, checkout, selection, None, |answer| result = Some(answer));
     assert_eq!(refused.and_then(|_| result.unwrap()), Err(Failure::Denied));
     run(Some(scope().await.unwrap()), notify()).unwrap();
 
@@ -374,7 +374,7 @@ async fn the_pinned_user_can_delegate_ready_and_present_only_to_the_live_checkou
         let mut out = None;
         session
             .db
-            .execute_git(ticket, checkout, selection, |answer| out = Some(answer))?;
+            .execute_git(ticket, checkout, selection, None, |answer| out = Some(answer))?;
         out.unwrap()
     };
     assert_eq!(run_agent(&host, assign(FIRST)), Err(Failure::Denied));
@@ -468,7 +468,7 @@ async fn the_pinned_user_can_delegate_ready_and_present_only_to_the_live_checkou
     git.revoke(owner);
     assert_eq!(
         host.db
-            .execute_git(ticket, checkout, selection, |_| panic!("late delivery")),
+            .execute_git(ticket, checkout, selection, None, |_| panic!("late delivery")),
         Err(Failure::Denied)
     );
     assert_eq!(run(Some(stale), ready), Err(Failure::Denied));
