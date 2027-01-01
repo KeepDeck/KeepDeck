@@ -1020,9 +1020,17 @@ describe("the agents' lifecycle commands, on the host", () => {
     expect(refused(await ask("workspace.update", { workspace: ws.id }))).toContain("nothing to change");
     expect(refused(await ask("workspace.update", { workspace: "", name: "x" }))).not.toBe("");
     expect(d.workspace().name).toBe("renamed");
-    // With none named it is the caller's own.
-    expect(answered(await ask("workspace.update", { mark: "D" }))).toMatchObject({ name: "driver", mark: "D" });
-    expect(d.workspace()).toMatchObject({ name: "renamed", mark: "R" });
+    // With none named it is the active workspace, not the caller's own.
+    const others = () => d.runtime.deckStore.getSnapshot().workspaces
+      .filter((other) => other.id !== ws.id)
+      .map(({ id, name, mark, worktreeBaseDir }) => ({ id, name, mark, worktreeBaseDir }));
+    const untouched = others();
+    expect(untouched).toMatchObject([{ name: "driver" }]);
+    expect(d.runtime.deckStore.getSnapshot().activeId).toBe(ws.id);
+    expect(answered(await ask("workspace.update", { mark: "" }))).toMatchObject({ workspaceId: ws.id, name: "renamed", mark: null, worktreeBaseDir: base });
+    expect(d.workspace()).toMatchObject({ name: "renamed", worktreeBaseDir: base });
+    expect(d.workspace().mark ?? null).toBeNull();
+    expect(others()).toEqual(untouched);
   });
 
   it("team.retry retries a failed worktree create through the machine, and refuses a team with nothing to retry", async () => {
