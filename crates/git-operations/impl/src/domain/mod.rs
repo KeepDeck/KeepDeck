@@ -50,13 +50,8 @@ impl Roots {
         if ws.instance != target.instance || ws.directory.assigned_at != target.assigned_at {
             return None;
         }
-        match &target.team {
-            None => Some(&ws.directory),
-            Some(team) => ws
-                .teams
-                .get(&team.id)
-                .filter(|at| at.assigned_at == team.assigned_at),
-        }
+        let at = ws.git_directory(target.team.as_ref().map(|t| &t.id), target.folder_id.as_deref())?;
+        target.team.as_ref().is_none_or(|team| team.assigned_at == at.assigned_at).then_some(at)
     }
 }
 
@@ -228,7 +223,10 @@ pub(crate) enum Observed {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Read {
-    Open(String),
+    Open {
+        path: String,
+        folder: Option<Box<keepdeck_lifecycle_api::LiveGitFolder>>,
+    },
     Snapshot { include_shared: bool, preload: bool },
 }
 
@@ -655,6 +653,10 @@ impl State {
         }
     }
 
+    pub(crate) fn admits_write(&self, key: &str) -> bool {
+        self.selected.as_ref().is_some_and(|s| s.key == key)
+    }
+
     fn reader(
         &mut self,
         roots: Roots,
@@ -1052,6 +1054,9 @@ impl State {
                     effects.push(Effect::Answer(ask, Err(GitFailure::Revoked)));
                     return;
                 };
+                let folder = target.folder_id.as_ref().map(|id| {
+                    Box::new(self.roots.live.0[&target.workspace].git_folders[id].clone())
+                });
                 self.selected = Some(Selection {
                     key: key.clone(),
                     target,
@@ -1073,7 +1078,7 @@ impl State {
                 effects.push(Effect::Probe {
                     ask,
                     key,
-                    read: Read::Open(at.cwd.clone()),
+                    read: Read::Open { path: at.cwd.clone(), folder },
                 });
             }
             Event::Invalidate { key, lost } => {
@@ -1471,7 +1476,7 @@ mod tests {
             workspace: WorkspaceId("ws-1".into()),
             instance: "first".into(),
             assigned_at: 4,
-            team: None,
+            team: None, folder_id: None,
         }
     }
 
@@ -1479,6 +1484,7 @@ mod tests {
         let ws = LiveWorkspace {
             instance: target().instance,
             teams: BTreeMap::new(),
+            git_folders: BTreeMap::new(),
             directory: LiveDirectory {
                 cwd: "/selected".into(),
                 assigned_at: 4,
@@ -1653,6 +1659,8 @@ mod tests {
             .effects
             .contains(&Effect::Answer(1, Err(GitFailure::Revoked))));
         let state = moved.state.unwrap();
+        // The old pin may still be alive until the Release effect runs.
+        assert!(!state.admits_write("1"));
         let late = update(&state, discover(2));
         assert!(late.state.is_none());
         assert_eq!(late.effects, [Effect::Answer(2, Err(GitFailure::Revoked))]);

@@ -40,7 +40,7 @@ fn target() -> GitTarget {
         workspace: WorkspaceId("ws-1".into()),
         instance: "first".into(),
         assigned_at: 4,
-        team: None,
+        team: None, folder_id: None,
     }
 }
 
@@ -53,6 +53,7 @@ fn roots(dir: &Path) -> Roots {
             generation: 1,
         },
         teams: BTreeMap::new(),
+        git_folders: BTreeMap::new(),
     };
     Roots {
         version: 1,
@@ -78,6 +79,7 @@ async fn review_access_expires_with_the_original_worktree_and_activation() {
     row.teams.insert(team.clone(), row.directory.clone());
     let latest = state.clone();
     let service = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         dir.join("index-journal"),
         |_, _, _, publish| publish(),
@@ -119,6 +121,7 @@ async fn checkout_identity_survives_reopening_but_not_replacement_of_a_linked_wo
     let copy = dir.join("copy");
     let state = roots(&copy);
     let ops = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         dir.join("git-index.json"),
         |_, _, _, publish| publish(),
@@ -149,6 +152,7 @@ async fn an_existing_scope_observes_commits_but_never_follows_a_replacement_inde
     let state = roots(dir);
     let home = tempfile::tempdir().unwrap();
     let git_ops = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("git-index.json"),
         |_, _, _, publish| publish(),
@@ -196,6 +200,7 @@ async fn commit_requirements_can_retry_without_reopening_but_cannot_follow_a_rep
     let state = roots(dir);
     let home = tempfile::tempdir().unwrap();
     let service = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("git-index.json"),
         |_, _, _, _| panic!("reading requirements must not request publication"),
@@ -248,6 +253,7 @@ async fn amend_confirmation_is_bound_to_the_index_and_cannot_authorize_other_ope
     let state = roots(dir);
     let home = tempfile::tempdir().unwrap();
     let service = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("git-index.json"),
         |_, _, _, publish| publish(),
@@ -337,6 +343,7 @@ async fn local_commit_rechecks_the_branch_and_index_and_keeps_unstaged_edits() {
     let state = roots(dir);
     let home = tempfile::tempdir().unwrap();
     let service = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("git-index.json"),
         |selected, generation, write, publish| {
@@ -426,6 +433,7 @@ async fn discovery_reports_an_unreadable_local_head_and_can_retry_after_repair()
     let state = roots(dir);
     let home = tempfile::tempdir().unwrap();
     let service = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("git-index.json"),
         |_, _, _, publish| publish(),
@@ -477,6 +485,7 @@ async fn a_team_has_its_own_detached_checkout_and_never_uses_a_workspace_fallbac
     let current = shared.clone();
     let home = tempfile::tempdir().unwrap();
     let service = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("git-index.json"),
         |_, _, _, publish| publish(),
@@ -613,6 +622,7 @@ async fn delayed_revocation_cannot_displace_a_new_owner() {
     let state = roots(tmp.path());
     let home = tempfile::tempdir().unwrap();
     let service = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("git-index.json"),
         |_, _, _, publish| publish(),
@@ -649,6 +659,7 @@ async fn distinct_non_utf8_head_names_survive_discovery_and_refresh() {
     let state = roots(dir);
     let home = tempfile::tempdir().unwrap();
     let service = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("git-index.json"),
         |_, _, _, publish| publish(),
@@ -692,6 +703,7 @@ async fn refresh_preserves_both_sides_of_a_staged_rename_with_worktree_edits() {
     let state = roots(dir);
     let home = tempfile::tempdir().unwrap();
     let git_ops = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("git-index.json"),
         |_, _, _, publish| publish(),
@@ -778,6 +790,7 @@ async fn notices_survive_a_gap_between_waiters_and_stop_when_the_owner_leaves() 
     let watch = saved.clone();
     let home = tempfile::tempdir().unwrap();
     let service = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("git-index.json"),
         |_, _, _, publish| publish(),
@@ -847,6 +860,7 @@ async fn one_shot_pages_survive_wip_but_not_new_tips_or_a_replaced_checkout() {
     let state = roots(dir);
     let home = tempfile::tempdir().unwrap();
     let ops = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("git-index.json"),
         |_, _, _, publish| publish(),
@@ -931,6 +945,7 @@ async fn linked_checkout_checks_common_shallow_before_open_and_between_pages() {
     let state = roots(&dir.join("linked"));
     let home = tempfile::tempdir().unwrap();
     let ops = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("git-index.json"),
         |_, _, _, publish| publish(),
@@ -979,6 +994,7 @@ async fn open_history(dir: &Path) -> (GitOperations, String, GitGraphPage) {
     let state = roots(dir);
     let home = tempfile::tempdir().unwrap();
     let ops = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("git-index.json"),
         |_, _, _, publish| publish(),
@@ -1278,6 +1294,7 @@ async fn separate_rows_for_the_same_path_distinguish_deletion_from_empty_text() 
     let state = roots(dir);
     let home = tempfile::tempdir().unwrap();
     let ops = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("git-index.json"),
         |_, _, _, publish| publish(),
@@ -1398,6 +1415,7 @@ async fn rebase_snapshot_keeps_resolved_paths_outside_status_and_inside_checkout
     let open = |path: &Path| {
         let state = roots(path);
         GitOperations::start(
+            |_| None,
             |_, _, _| unreachable!(),
             home.path().join("git-index.json"),
             |_, _, _, _| panic!("snapshot must not write"),
@@ -1464,6 +1482,7 @@ async fn worktrees_share_the_preview_grant_but_only_lifecycle_can_publish() {
     let destination = parent.join("child");
     let expected = destination.clone();
     let ops = GitOperations::start(
+        |_| None,
         move |at, generation, plan| {
             assert_eq!(at, &target());
             assert_eq!(generation, 1);
@@ -1591,6 +1610,7 @@ async fn opening_a_locked_worktree_checks_the_selected_registration_on_disk() {
     git(&dir, &["worktree", "add", "--lock", "--detach", path]);
     let state = roots(&dir);
     let ops = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("git-index.json"),
         |_, _, _, _| unreachable!(),
@@ -1635,6 +1655,7 @@ async fn remote_inspection_requires_the_live_grant_and_unchanged_destination() {
     let state = roots(dir);
     let home = tempfile::tempdir().unwrap();
     let ops = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("git-index.json"),
         |_, _, _, _| unreachable!(),
@@ -1700,6 +1721,7 @@ async fn local_remote_settings_do_not_require_refs_or_leave_addresses_in_the_jou
     let home = tempfile::tempdir().unwrap();
     let ledger = home.path().join("git-index.json");
     let ops = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         ledger.clone(),
         move |_, _, write, publish| {
@@ -1804,6 +1826,7 @@ async fn submodule_contacts_and_writes_are_distinct_single_use_grants() {
     let state = roots(dir);
     let home = tempfile::tempdir().unwrap();
     let ops = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("git-index.json"),
         move |_, _, write, publish| {
@@ -1865,6 +1888,7 @@ async fn stash_conflict_has_no_grant_and_does_not_replace_the_save_receipt() {
     let home = tempfile::tempdir().unwrap();
     let journal = home.path().join("git-index.json");
     let ops = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         journal.clone(),
         move |_, _, write, publish| {
@@ -1958,6 +1982,7 @@ async fn annotated_tag_details_and_removal_use_the_tag_object_not_the_peeled_com
     let home = tempfile::tempdir().unwrap();
     let journal = home.path().join("git-index.json");
     let ops = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         journal.clone(),
         move |_, _, write, publish| {
@@ -2019,6 +2044,7 @@ async fn tracking_settings_and_local_ref_removal_use_separate_one_shot_approvals
     let state = roots(dir);
     let home = tempfile::tempdir().unwrap();
     let ops = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("git-index.json"),
         move |_, _, write, publish| {
@@ -2099,6 +2125,7 @@ async fn a_branch_claim_requires_the_latest_preview_and_reopens_as_a_receipt() {
     let state = roots(dir);
     let home = tempfile::tempdir().unwrap();
     let ops = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("git-index.json"),
         move |_, _, write, publish| {
@@ -2202,6 +2229,7 @@ async fn saving_a_reflog_position_reserves_only_the_new_branch_and_records_its_t
     let state = roots(dir);
     let home = tempfile::tempdir().unwrap();
     let ops = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("git-index.json"),
         move |_, _, write, publish| {
@@ -2284,6 +2312,7 @@ async fn reopening_distinguishes_a_stopped_rebase_from_the_completed_skip() {
     let state = roots(dir);
     let home = tempfile::tempdir().unwrap();
     let ops = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("git-index.json"),
         |_, _, _, publish| publish(),
@@ -2345,6 +2374,7 @@ async fn resolving_a_file_and_finishing_its_merge_are_separate_one_shot_writes()
     let published = Arc::new(Mutex::new(Vec::new()));
     let writes = published.clone();
     let ops = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("git-index.json"),
         move |_, _, write, publish| {
@@ -2508,6 +2538,7 @@ async fn conflict_resolution_requires_a_fresh_read_and_preserves_every_index_sta
     let state = roots(dir);
     let home = tempfile::tempdir().unwrap();
     let ops = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("git-index.json"),
         |selected, generation, write, publish| {
@@ -2593,6 +2624,7 @@ async fn conflict_compares_selected_stages_and_distinguishes_a_missing_base() {
     let state = roots(dir);
     let home = tempfile::tempdir().unwrap();
     let ops = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("git-index.json"),
         |_, _, _, publish| publish(),
@@ -2653,6 +2685,7 @@ async fn index_actions_use_the_selected_axis_and_preserve_unselected_changes() {
     let state = roots(dir);
     let home = tempfile::tempdir().unwrap();
     let service = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("git-index.json"),
         |target_ref, generation, _, publish| {
@@ -2752,6 +2785,7 @@ async fn index_actions_use_the_selected_axis_and_preserve_unselected_changes() {
     drop(service);
     let state = roots(dir);
     let reopened = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("git-index.json"),
         |_, _, _, _| panic!("discovery must never publish an index"),
@@ -2784,6 +2818,7 @@ async fn damaged_journal_allows_reading_but_blocks_index_and_ref_publication() {
     std::fs::write(&path, b"{").unwrap();
     let state = roots(dir);
     let service = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         path.clone(),
         |_, _, _, publish| publish(),
@@ -2865,6 +2900,7 @@ async fn lines_belong_to_one_comparison_and_update_only_the_index() {
     let state = roots(dir);
     let home = tempfile::tempdir().unwrap();
     let service = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("git-index.json"),
         |_, _, _, publish| publish(),
@@ -2989,6 +3025,7 @@ async fn index_refusals_distinguish_limits_and_unsupported_files_without_staging
     let state = roots(dir);
     let home = tempfile::tempdir().unwrap();
     let service = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("git-index.json"),
         |_, _, _, _| panic!("refused selection reached publication"),
@@ -3090,6 +3127,7 @@ async fn confirmed_writes_do_not_follow_a_replacement_at_the_same_path() {
             fs::write(dir.join("f"), "working").unwrap();
             let roots = roots(&dir);
             let ops = GitOperations::start(
+                |_| None,
                 |_, _, _| unreachable!(),
                 tmp.path().join("journal"),
                 |_, _, _, publish| publish(),
@@ -3225,6 +3263,7 @@ async fn setup_only_writes_the_selected_live_root_and_consumes_approval_once() {
     let expected = selected.clone();
     let path = other.canonicalize().unwrap();
     let service = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("journal"),
         move |at, generation, kind, publish| {
@@ -3269,6 +3308,7 @@ async fn setup_revocation_while_waiting_for_the_lease_never_installs_the_checkou
     let (result, observed) = tokio::sync::oneshot::channel();
     let result = Mutex::new(Some(result));
     let service = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("journal"),
         move |_, _, _, publish| {
@@ -3292,7 +3332,7 @@ async fn setup_revocation_while_waiting_for_the_lease_never_installs_the_checkou
     // installer's reply, which now waits for the publication result.
     assert_eq!(service.discover(owner, target(), 2).await, Err(GitFailure::Revoked));
     release.send(()).unwrap();
-    assert_eq!(observed.await.unwrap(), Err(GitFailure::RemoteCancelled));
+    assert_eq!(observed.await.unwrap(), Err(GitFailure::Revoked));
     assert_eq!(task.await.unwrap(), Err(GitFailure::Revoked));
     assert!(!home.path().join(".git").exists());
 }
@@ -3307,6 +3347,7 @@ async fn setup_reports_publication_after_reselection_without_closing_the_new_sco
     let (release, wait) = std::sync::mpsc::channel();
     let wait = Mutex::new(wait);
     let service = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("journal"),
         move |_, _, _, publish| {
@@ -3351,6 +3392,7 @@ async fn rewrite_reads_the_exact_ancestor_range_and_warns_about_published_commit
     git(root, &["update-ref", "refs/remotes/origin/main", &a]);
     let state = roots(root);
     let ops = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.path().join("journal"),
         |_, _, _, _| unreachable!(),

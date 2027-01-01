@@ -80,6 +80,30 @@ pub struct LiveWorkspace {
     pub instance: String,
     pub directory: LiveDirectory,
     pub teams: std::collections::BTreeMap<TeamId, LiveDirectory>,
+    /// Separate from first-folder and team access. Only explicit Git
+    /// selections may use these verified project bindings.
+    #[serde(default)]
+    pub git_folders: std::collections::BTreeMap<String, LiveGitFolder>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveGitFolder {
+    pub directory: LiveDirectory,
+    pub identity: String,
+    pub root: String,
+    pub common: String,
+    pub common_identity: String,
+}
+
+impl LiveWorkspace {
+    pub fn git_directory(&self, team: Option<&TeamId>, folder_id: Option<&str>) -> Option<&LiveDirectory> {
+        match (team, folder_id) {
+            (None, None) => Some(&self.directory),
+            (Some(team), None) => self.teams.get(team),
+            (None, Some(id)) => self.git_folders.get(id).map(|folder| &folder.directory),
+            (Some(_), Some(_)) => None,
+        }
+    }
 }
 
 /// Confirmed first folders for the existing plugin contract, including

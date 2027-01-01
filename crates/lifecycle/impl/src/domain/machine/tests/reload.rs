@@ -773,7 +773,7 @@ fn relinking_an_additional_folder_withdraws_only_its_main_teams_until_saved() {
     let before = sim.state.live_roots().0[&elsewhere()].clone();
     let generation = before.teams[&team("main")].generation;
     let write = sim.next_ask();
-    sim.send(Event::BeginRootWrite { ask: write, workspace: elsewhere(), team: Some(team("main")), generation, claim: Default::default() });
+    sim.send(Event::BeginRootWrite { ask: write, workspace: elsewhere(), team: Some(team("main")), folder_id: None, generation, claim: Default::default() });
     let Some(Answer::Leased { permit }) = sim.answer(write) else { panic!("writer") };
     let busy = sim.intent(intent.clone());
     assert_eq!(sim.refusal(busy), Some(Refusal::Busy));

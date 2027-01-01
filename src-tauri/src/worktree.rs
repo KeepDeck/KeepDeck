@@ -125,7 +125,7 @@ impl RepoLocks {
                 }
                 let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| Event::BeginNestedWrite {
                     ask, workspace: target.workspace.clone(), team: target.team.as_ref().map(|t| t.id.clone()),
-                    generation, relative: relative.into(), resolved: Some(resolved),
+                    folder_id: target.folder_id.clone(), generation, relative: relative.into(), resolved: Some(resolved),
                 }));
                 let (permit, protected) = match reply {
                     Response::Replied(Answer::NestedLease { permit, protected }) => (permit, protected),
@@ -159,6 +159,7 @@ impl RepoLocks {
             ask,
             workspace: target.workspace.clone(),
             team: target.team.as_ref().map(|team| team.id.clone()),
+            folder_id: target.folder_id.clone(),
             generation,
             claim: match kind {
                 GitWrite::Shared(_, claim) => claim,
@@ -723,7 +724,7 @@ mod tests {
             workspaces: roots, panes: Default::default(),
         };
         let target = |index: usize| GitTarget {
-            workspace: deck.workspaces[index].id.clone(), instance: "test".into(), assigned_at: 0, team: None,
+            workspace: deck.workspaces[index].id.clone(), instance: "test".into(), assigned_at: 0, team: None, folder_id: None,
         };
         let (main, other) = (target(0), target(1));
         let reply = machine.request(|ask| Event::Handshake { ask, deck, load: Load::Loaded, starts: Some(starts) }).await;

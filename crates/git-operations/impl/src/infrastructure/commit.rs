@@ -240,7 +240,7 @@ impl Handler {
                 })
             }
         };
-        let with_write = self.with_write.clone();
+        let with_write = self.writer(&key);
         let journal = self.journal.clone();
         events.spawn(async move {
             let result = supervised(move || {

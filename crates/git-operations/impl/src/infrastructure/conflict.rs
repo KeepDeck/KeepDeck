@@ -114,7 +114,7 @@ impl Handler {
         request: GitResolutionRequest,
     ) {
         let pin = self.checkout_pin(&key);
-        let with_write = self.with_write.clone();
+        let with_write = self.writer(&key);
         events.spawn(async move {
             let result = supervised(move || {
                 let Some(checkout) = pin.as_ref().and_then(|pin| pin.checkout.get()) else {

@@ -322,6 +322,12 @@ pub fn begin_arm(state: &mut State, ask: AskId, permit: PermitId, command: Comma
     fx.answer(ask, Answer::Leased { permit });
 }
 
+pub(super) struct Assignment {
+    pub team: Option<TeamId>,
+    pub folder_id: Option<String>,
+    pub generation: u64,
+}
+
 pub(super) enum WriteTarget {
     Root(keepdeck_lifecycle_api::BranchClaim),
     Nested { relative: String, resolved: Option<Dir> },
@@ -329,11 +335,10 @@ pub(super) enum WriteTarget {
 
 /// Admission and the hold are one step. The lifecycle's own directory is
 /// the one teardown must wait for, even after it stops publishing the root.
-pub(super) fn begin_root_write(state: &mut State, ask: AskId, workspace: WorkspaceId, team: Option<TeamId>, generation: u64, target: WriteTarget, fx: &mut Fx) {
-    let root = state.live_roots().0.get(&workspace).and_then(|ws| match &team {
-        Some(id) => ws.teams.get(id),
-        None => Some(&ws.directory),
-    });
+pub(super) fn begin_root_write(state: &mut State, ask: AskId, workspace: WorkspaceId, assignment: Assignment, target: WriteTarget, fx: &mut Fx) {
+    let Assignment { team, folder_id, generation } = assignment;
+    let root = state.live_roots().0.get(&workspace)
+        .and_then(|ws| ws.git_directory(team.as_ref(), folder_id.as_deref()));
     let Some(root) = root else { return refused(fx, ask, Refusal::Busy) };
     if root.generation != generation {
         return refused(fx, ask, Refusal::TargetLeaving);

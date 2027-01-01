@@ -366,7 +366,7 @@ impl Handler {
             None
         };
         let pin = self.checkout_pin(&key);
-        let with_write = self.with_write.clone();
+        let with_write = self.writer(&key);
         let manage_worktree = self.manage_worktree.clone();
         let journal = self.journal.clone();
         events.spawn(async move {

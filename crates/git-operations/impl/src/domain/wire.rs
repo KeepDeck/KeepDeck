@@ -51,6 +51,9 @@ pub struct GitTarget {
     #[ts(type = "number")]
     pub assigned_at: u64,
     pub team: Option<GitTeam>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub folder_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]

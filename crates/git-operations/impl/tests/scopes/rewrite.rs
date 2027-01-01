@@ -56,6 +56,7 @@ impl Session {
     async fn with_attachment_change(root: &Path, changes_attachment: bool) -> Self {
         let state = roots(root);
         let ops = GitOperations::start(
+            |_| None,
             |_, _, _| unreachable!(),
             root.parent().unwrap().join("journal"),
             move |_, _, write, publish| {

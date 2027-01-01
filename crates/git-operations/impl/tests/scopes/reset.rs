@@ -14,6 +14,7 @@ async fn open(
 ) -> (GitOperations, String, String, Option<GitIndexRecovery>) {
     let state = roots(dir);
     let ops = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         home.join("journal.json"),
         move |_, _, write, publish| {
@@ -224,6 +225,7 @@ async fn discard_recovers_a_partial_index_after_restart_and_exports_while_locked
     let service = || {
         let state = roots(dir);
         GitOperations::start(
+            |_| None,
             |_, _, _| unreachable!(),
             home.path().join("journal.json"),
             |_, _, write, publish| {

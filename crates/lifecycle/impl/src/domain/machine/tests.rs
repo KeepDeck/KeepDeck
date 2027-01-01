@@ -2866,7 +2866,7 @@ fn all_project_roots_protect_creation_and_cleanup_without_sharing_branch_names()
     let generation = sim.state.live_roots().0[&ws()].teams[&team("second")].generation;
     let ask = sim.next_ask();
     let claim = keepdeck_lifecycle_api::BranchClaim { names: vec!["topic".into()], ..Default::default() };
-    sim.send(Event::BeginRootWrite { ask, workspace: ws(), team: Some(team("second")), generation, claim });
+    sim.send(Event::BeginRootWrite { ask, workspace: ws(), team: Some(team("second")), folder_id: None, generation, claim });
     assert_eq!(sim.refusal(ask), Some(Refusal::LocationHeld));
     let preview = queries::preview_owner(&sim.state, &consent_for_team_1().folders[0]).unwrap().1;
     assert!(preview.repositories.contains(&Dir::new("/second")));
@@ -10481,7 +10481,7 @@ fn plugin_roots_survive_archive_and_restore_but_end_on_close() {
     assert_eq!(sim.state.live_roots().0[&elsewhere()].directory.cwd, "/b");
     assert_eq!(sim.state.plugin_roots().0[&elsewhere()], plugin);
     let ask = sim.next_ask();
-    sim.send(Event::BeginRootWrite { ask, workspace: elsewhere(), team: None, generation, claim: Default::default() });
+    sim.send(Event::BeginRootWrite { ask, workspace: elsewhere(), team: None, folder_id: None, generation, claim: Default::default() });
     assert_eq!(sim.refusal(ask), Some(Refusal::TargetLeaving));
     sim.close(Intent::CloseWorkspace { workspace: elsewhere(), consent: Consent::default() });
     assert!(!sim.state.plugin_roots().0.contains_key(&elsewhere()));
@@ -10827,15 +10827,40 @@ fn detaching_the_first_folder_excludes_writers_and_transfers_access_only_after_s
     };
     let write = |sim: &mut Sim, generation| {
         let ask = sim.next_ask();
-        sim.send(Event::BeginRootWrite { ask, workspace: elsewhere(), team: None, generation, claim: Default::default() });
+        sim.send(Event::BeginRootWrite { ask, workspace: elsewhere(), team: None, folder_id: None, generation, claim: Default::default() });
         sim.answer(ask).unwrap()
     };
     let old = sim.state.live_roots().0[&elsewhere()].directory.generation;
     let plugin = sim.state.plugin_roots().0[&elsewhere()].directory.generation;
     sim.intent(Intent::AddFolder { workspace: elsewhere(), page: 0, instance: "ws-b#1".into(), path: "/next".into() });
-    sim.inspect(|_| {});
+    sim.inspect(|result| {
+        let row = &mut result.as_mut().unwrap().selected[0];
+        row.identity = Some("checkout".into());
+        row.git = Some(crate::domain::world::GitIdentity {
+            root: row.path.clone(), common: Dir::new("/next/.git"), identity: Some("common".into()),
+        });
+    });
     sim.apply(|cmd| matches!(cmd, Cmd::AddFolder { .. }));
+    assert!(sim.state.live_roots().0[&elsewhere()].git_folders.is_empty());
     sim.save();
+    let generation = sim.state.live_roots().0[&elsewhere()].git_folders["folder-0"].directory.generation;
+    assert_eq!(write(&mut sim, generation), Answer::refused(Refusal::TargetLeaving));
+    let selected = |sim: &mut Sim| {
+        let ask = sim.next_ask();
+        sim.send(Event::BeginRootWrite {
+            ask, workspace: elsewhere(), team: None, folder_id: Some("folder-0".into()), generation,
+            claim: Default::default(),
+        });
+        sim.answer(ask).unwrap()
+    };
+    let Answer::Leased { permit } = selected(&mut sim) else { panic!("saved second folder") };
+    assert_eq!(sim.state.writers[&permit].dir, Some(Dir::new("/next")));
+    assert_eq!(sim.state.writers[&permit].space, Some(Dir::new("/next/.git")));
+    let busy = sim.intent(Intent::DetachFolder {
+        workspace: elsewhere(), page: 0, instance: "ws-b#1".into(), folder_id: "folder-0".into(),
+    });
+    assert_eq!(sim.refusal(busy), Some(Refusal::Busy));
+    sim.send(Event::WriteEnded { permit });
     let next = sim.state.world.workspaces[&elsewhere()].additional[0].clone();
     let Answer::Leased { permit } = write(&mut sim, old) else { panic!("unchanged first folder") };
     let busy = sim.intent(detach());
@@ -10850,6 +10875,7 @@ fn detaching_the_first_folder_excludes_writers_and_transfers_access_only_after_s
     sim.reply(|cmd| matches!(cmd, Cmd::DetachFolder { .. }), Outcome::Rejected { why: why("failed") });
     assert!(matches!(sim.refusal(refused), Some(Refusal::Rejected { .. })));
     assert_ne!(sim.state.plugin_roots().0[&elsewhere()].directory.generation, plugin);
+    assert_eq!(selected(&mut sim), Answer::refused(Refusal::TargetLeaving));
     assert_eq!(write(&mut sim, old), Answer::refused(Refusal::TargetLeaving));
 
     let removing = sim.intent(detach());
@@ -10955,7 +10981,7 @@ fn plugin_roots_and_native_writes_revoke_on_disagreement_even_if_the_first_folde
     let mut sim = Sim::starting(facts);
     let begin = |sim: &mut Sim, generation| {
         let ask = sim.next_ask();
-        sim.send(Event::BeginRootWrite { ask, workspace: elsewhere(), team: None, generation, claim: Default::default() });
+        sim.send(Event::BeginRootWrite { ask, workspace: elsewhere(), team: None, folder_id: None, generation, claim: Default::default() });
         sim.answer(ask).unwrap()
     };
     let live = sim.state.live_roots().0[&elsewhere()].directory.generation;
@@ -11071,7 +11097,7 @@ fn standalone_holds_the_requesting_team_until_the_result_is_durable() {
 fn standalone_writer(sim: &mut Sim) -> Answer {
     let ask = sim.next_ask();
     let generation = sim.state.live_roots().0[&ws()].directory.generation;
-    sim.send(Event::BeginRootWrite { ask, workspace: ws(), team: None, generation, claim: Default::default() });
+    sim.send(Event::BeginRootWrite { ask, workspace: ws(), team: None, folder_id: None, generation, claim: Default::default() });
     sim.answer(ask).unwrap()
 }
 
@@ -11214,7 +11240,7 @@ fn nested_write_excludes_other_placements_until_release_and_rechecks_occupancy()
     let begin = |sim: &mut Sim, relative: &str| {
         let ask = sim.next_ask();
         sim.send(Event::BeginNestedWrite {
-            ask, workspace: ws(), team: None, generation, relative: relative.into(),
+            ask, workspace: ws(), team: None, folder_id: None, generation, relative: relative.into(),
             resolved: Some(Dir::new("/physical/vendor/lib")),
         });
         sim.answer(ask).unwrap()
@@ -11266,7 +11292,7 @@ fn root_write_reserves_branch_names_until_release_without_rebinding_a_team() {
             changes_attachment,
             ..Default::default()
         };
-        sim.send(Event::BeginRootWrite { ask, workspace: ws(), team: location, generation, claim });
+        sim.send(Event::BeginRootWrite { ask, workspace: ws(), team: location, folder_id: None, generation, claim });
         sim.answer(ask).unwrap()
     };
     let denied = Answer::refused(Refusal::LocationHeld);
@@ -11296,7 +11322,7 @@ fn moving_a_tip_exempts_only_the_requesting_teams_exact_attachment() {
             updates_tip,
             ..Default::default()
         };
-        sim.send(Event::BeginRootWrite { ask, workspace: ws(), team: location, generation, claim });
+        sim.send(Event::BeginRootWrite { ask, workspace: ws(), team: location, folder_id: None, generation, claim });
         sim.answer(ask).unwrap()
     };
     let denied = Answer::refused(Refusal::LocationHeld);
@@ -11324,7 +11350,7 @@ fn a_delayed_branch_read_blocks_new_names_until_its_plan_holds_only_the_owned_br
             let ask = sim.next_ask();
             let generation = sim.state.live_roots().0[&elsewhere()].directory.generation;
             let claim = keepdeck_lifecycle_api::BranchClaim { names: vec![name.into()], ..Default::default() };
-            sim.send(Event::BeginRootWrite { ask, workspace: elsewhere(), team: None, generation, claim });
+            sim.send(Event::BeginRootWrite { ask, workspace: elsewhere(), team: None, folder_id: None, generation, claim });
             sim.answer(ask).unwrap()
         };
         let Answer::Leased { permit } = begin(&mut sim, "feature") else { panic!("before close") };
@@ -11369,7 +11395,7 @@ fn a_root_write_holds_the_original_repository_when_its_workspace_moves() {
         let generation = sim.state.live_roots().0[&elsewhere()].directory.generation;
         let ask = sim.next_ask();
         let claim = keepdeck_lifecycle_api::BranchClaim { names: vec!["topic".into()], ..Default::default() };
-        sim.send(Event::BeginRootWrite { ask, workspace: elsewhere(), team: None, generation, claim });
+        sim.send(Event::BeginRootWrite { ask, workspace: elsewhere(), team: None, folder_id: None, generation, claim });
         let Some(Answer::Leased { permit }) = sim.answer(ask) else { panic!("writer") };
         moved_workspace(&mut sim, "/other", Some(Dir::new("/other/.git")));
         assert_eq!(sim.state.world.workspaces[&elsewhere()].primary.path, Dir::new("/other"));
@@ -11386,7 +11412,7 @@ fn root_write_follows_one_attachment_and_holds_it_past_teardown_timeouts() {
     let mut sim = Sim::starting(root_facts());
     let begin = |sim: &mut Sim, generation| {
         let ask = sim.next_ask();
-        sim.send(Event::BeginRootWrite { ask, workspace: ws(), team: Some(team("1")), generation, claim: Default::default() });
+        sim.send(Event::BeginRootWrite { ask, workspace: ws(), team: Some(team("1")), folder_id: None, generation, claim: Default::default() });
         sim.answer(ask).unwrap()
     };
     let generation = |sim: &Sim| sim.state.live_roots().0[&ws()].teams[&team("1")].generation;

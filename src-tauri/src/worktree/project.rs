@@ -56,6 +56,10 @@ impl Pin {
     }
 }
 
+pub(crate) fn folder_stamp(path: &Path) -> Option<String> {
+    Pin::open(path)?.stamp().ok().flatten()
+}
+
 struct Folder<'a> {
     path: &'a Dir,
     selected: Pin,

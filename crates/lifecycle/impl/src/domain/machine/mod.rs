@@ -395,12 +395,17 @@ pub enum Event {
     /// The native worker already holds the repository locks.
     BeginRootWrite {
         ask: AskId, workspace: WorkspaceId, team: Option<TeamId>, generation: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder_id: Option<String>,
         #[serde(default)]
         claim: keepdeck_lifecycle_api::BranchClaim,
     },
     /// One relative gitlink in the leased checkout, never an arbitrary root.
     BeginNestedWrite {
-        ask: AskId, workspace: WorkspaceId, team: Option<TeamId>, generation: u64, relative: String,
+        ask: AskId, workspace: WorkspaceId, team: Option<TeamId>, generation: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder_id: Option<String>,
+        relative: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resolved: Option<Dir>,
     },
@@ -641,9 +646,11 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
         Event::Lease { ask, lease } => launch::lease(state, ask, lease, fx),
         Event::Release { permit } => launch::release(state, permit),
         Event::BeginArm { ask, permit, command, workspace, dir } => launch::begin_arm(state, ask, permit, command, workspace, dir, fx),
-        Event::BeginRootWrite { ask, workspace, team, generation, claim } => launch::begin_root_write(state, ask, workspace, team, generation, launch::WriteTarget::Root(claim), fx),
-        Event::BeginNestedWrite { ask, workspace, team, generation, relative, resolved } => launch::begin_root_write(
-            state, ask, workspace, team, generation, launch::WriteTarget::Nested { relative, resolved }, fx,
+        Event::BeginRootWrite { ask, workspace, team, folder_id, generation, claim } => launch::begin_root_write(
+            state, ask, workspace, launch::Assignment { team, folder_id, generation }, launch::WriteTarget::Root(claim), fx,
+        ),
+        Event::BeginNestedWrite { ask, workspace, team, folder_id, generation, relative, resolved } => launch::begin_root_write(
+            state, ask, workspace, launch::Assignment { team, folder_id, generation }, launch::WriteTarget::Nested { relative, resolved }, fx,
         ),
         Event::WriteEnded { permit } => {
             state.writers.remove(&permit);

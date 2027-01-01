@@ -66,7 +66,7 @@ impl Handler {
             .as_ref()
             .filter(|(k, _)| k == &key)
             .map(|(_, p)| p.clone());
-        let write = self.with_write.clone();
+        let write = self.writer(&key);
         events.spawn(async move {
             let install = move || {
                 let pin = pin.ok_or(GitFailure::Revoked)?;

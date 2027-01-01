@@ -32,6 +32,7 @@ fn image_render_reads_the_pixels_past_the_text_prefix() {
             assigned_at: 1,
         },
         teams: BTreeMap::new(),
+        git_folders: BTreeMap::new(),
     };
     let roots = LiveRoots(Arc::new(BTreeMap::from([(
         WorkspaceId("workspace".into()),

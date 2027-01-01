@@ -5,4 +5,4 @@ import type { GitTeam } from "./GitTeam";
 /**
  * The host stamps the selection before its first await. No path is accepted.
  */
-export type GitTarget = { workspace: WorkspaceId, instance: string, assignedAt: number, team: GitTeam | null, };
+export type GitTarget = { workspace: WorkspaceId, instance: string, assignedAt: number, team: GitTeam | null, folderId?: string, };

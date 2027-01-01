@@ -7,7 +7,7 @@ use super::{project, Kind, State};
 use crate::domain::dir::Dir;
 use crate::domain::ids::{Counter, WorkspaceId};
 use crate::domain::world::{ProjectFolder, TeamAt};
-use keepdeck_lifecycle_api::{LiveDirectory, LiveRoots, LiveWorkspace, PluginRoots, PluginWorkspace};
+use keepdeck_lifecycle_api::{LiveDirectory, LiveGitFolder, LiveRoots, LiveWorkspace, PluginRoots, PluginWorkspace};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -76,6 +76,45 @@ pub(super) fn live_binding(state: &State, id: &WorkspaceId, instance: &str) -> b
     })
 }
 
+fn git_folders(read: &Reading, id: &WorkspaceId, workspace: &mut Arc<LiveWorkspace>, next: &mut Counter) {
+    let state = read.state;
+    let project = &state.world.workspaces[id];
+    // World reserves an addition before Saved. A folder edit may also
+    // reserve a second copy of the same ID while retiring the old one.
+    let editing = project::detaching(state, id);
+    let adding = state.ops.values().any(|op| &op.workspace == id && matches!(op.kind, Kind::AddFolder));
+    let live = |folder: &ProjectFolder| {
+        !(editing || adding && project.additional.last() == Some(folder))
+            && folder.identity.is_some()
+            && folder.git_identity.as_ref().is_some_and(|git| {
+                git.identity.is_some() && folder.common.as_ref() == Some(&git.common)
+            })
+            && !read.folder_leaving(&folder.path)
+    };
+    let mut count = 0;
+    for folder in project.folders().filter(|folder| live(folder)) {
+        let identity = folder.identity.as_ref().expect("verified directory");
+        let git = folder.git_identity.as_ref().expect("verified checkout");
+        let common_identity = git.identity.as_ref().expect("verified repository");
+        count += 1;
+        if workspace.git_folders.get(&folder.id).is_some_and(|old| {
+            old.directory.cwd == folder.path.as_str() && old.identity == *identity
+                && old.root == git.root.as_str() && old.common == git.common.as_str()
+                && old.common_identity == *common_identity
+        }) {
+            continue;
+        }
+        let directory = directory(folder.path.as_str(), workspace.directory.assigned_at, next);
+        Arc::make_mut(workspace).git_folders.insert(folder.id.clone(), LiveGitFolder {
+            directory, identity: identity.clone(), root: git.root.as_str().into(),
+            common: git.common.as_str().into(), common_identity: common_identity.clone(),
+        });
+    }
+    if workspace.git_folders.len() != count {
+        Arc::make_mut(workspace).git_folders.retain(|id, _| project.folder(Some(id)).is_some_and(live));
+    }
+}
+
 pub(super) fn refresh(state: &mut State) {
     let mut assignments = std::mem::take(&mut state.roots);
     let Assignments { live: LiveRoots(roots), plugins: PluginRoots(plugins), next } = &mut assignments;
@@ -120,7 +159,9 @@ pub(super) fn refresh(state: &mut State) {
                     instance: fact.instance.clone(),
                     directory: directory(&fact.cwd, fact.assigned_at.0, next),
                     teams: BTreeMap::new(),
+                    git_folders: BTreeMap::new(),
                 }));
+            git_folders(&read, id, &mut workspace, next);
             if workspace.teams.keys().any(|team| !fact.teams.contains_key(team)) {
                 Arc::make_mut(&mut workspace).teams.retain(|team, _| fact.teams.contains_key(team));
             }
