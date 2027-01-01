@@ -1,7 +1,9 @@
 import type { TeamSnapshot, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import {
-  paneWorktree,
   paneBranch,
+  paneExecutionCwd,
+  sameDirectory,
+  teamOfPane,
   teamsOf,
   type Pane,
   type Team,
@@ -26,17 +28,21 @@ export function toWorkspaceSnapshot(ws: Workspace): WorkspaceSnapshot {
 }
 
 function toPaneSnapshot(ws: Workspace, pane: Pane) {
-  // Sparse, as the snapshot contract promises: `cwd` is "absent while
-  // provisioning", and `branch` names the pane's work whether it owns a
-  // worktree for it or recorded it from the root.
-  const worktree = paneWorktree(ws, pane);
+  const cwd = paneExecutionCwd(ws, pane);
+  const target = teamOfPane(ws, pane).location;
+  // Keep the first folder implicit for its own team. A pane that stayed
+  // there after its team moved needs an explicit start.
+  const showCwd = cwd !== null && (
+    !sameDirectory(cwd, ws.cwd) ||
+    (target.kind === "attached" && !sameDirectory(cwd, target.cwd))
+  );
   const branch = paneBranch(ws, pane);
   return {
     id: pane.id,
     // The same precedence the pane header renders: manual name, auto title,
     // then the bare id — a plugin should never see a nameless pane.
     name: pane.name ?? pane.autoTitle ?? pane.id,
-    ...(worktree !== null && { cwd: worktree.cwd }),
+    ...(showCwd && { cwd }),
     ...(branch !== undefined && { branch }),
     agentType: pane.agentType,
     team: pane.team.teamId,

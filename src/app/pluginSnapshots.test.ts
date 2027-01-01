@@ -50,6 +50,47 @@ describe("toWorkspaceSnapshot", () => {
     });
   });
 
+  it("keeps each saved pane start distinct from the team's current target", () => {
+    const snapshot = toWorkspaceSnapshot({
+      ...ws,
+      folders: [{ id: "kernel", path: "/repo" }, { id: "k0", path: "/k0" }],
+      teams: [
+        { id: "team-1", name: "k0", location: { kind: "attached", cwd: "/k0/wt", branch: "kd/k0" } },
+        { id: "team-r", name: "deck", location: { kind: "attached", cwd: "/repo" } },
+      ],
+      panes: [
+        { ...ws.panes[0], start: { kind: "fixed", cwd: "/repo", branch: "main" } },
+        {
+          ...ws.panes[2], id: "new",
+          team: { ...ws.panes[2].team, teamId: "team-1" },
+          start: { kind: "fixed", cwd: "/k0/wt", branch: "kd/k0" },
+        },
+        { ...ws.panes[1], start: { kind: "fixed", cwd: "/k0/old", branch: "kd/old" } },
+        { ...ws.panes[0], id: "pending", team: { ...ws.panes[0].team, role: "impl-2" }, start: { kind: "pending" } },
+        {
+          ...ws.panes[1], id: "unresolved",
+          team: { ...ws.panes[1].team, role: "impl-2" },
+          start: { kind: "unresolved", original: { agent: "codex", sessionId: "old-session", cwd: "/unverified" } },
+        },
+        { ...ws.panes[2], start: { kind: "fixed", cwd: "/repo" } },
+      ],
+    });
+
+    expect(snapshot.cwd).toBe("/repo");
+    expect(snapshot.teams).toEqual([
+      { id: "team-1", name: "k0", cwd: "/k0/wt", branch: "kd/k0" },
+      { id: "team-r", name: "deck", cwd: "/repo" },
+    ]);
+    expect(snapshot.panes.map(({ name: _name, agentType: _agentType, ...location }) => location)).toStrictEqual([
+      { id: "p1", team: "team-1", cwd: "/repo", branch: "main" },
+      { id: "new", team: "team-1", cwd: "/k0/wt", branch: "kd/k0" },
+      { id: "p2", team: "team-r", cwd: "/k0/old", branch: "kd/old" },
+      { id: "pending", team: "team-1" },
+      { id: "unresolved", team: "team-r" },
+      { id: "p3", team: "team-r" },
+    ]);
+  });
+
   it("pane name precedence is manual name, then auto title, then id", () => {
     const [p1, p2, p3] = toWorkspaceSnapshot(ws).panes;
     expect(p1.name).toBe("p1");
