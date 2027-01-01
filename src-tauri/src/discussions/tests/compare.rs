@@ -115,6 +115,21 @@ fn two_commits_stay_the_same_when_the_branch_and_the_files_move_on() {
     assert_ne!(repo.commit("rewritten"), after);
     repo.write("local again\n");
 
+    // Other comparisons take the place of this one. Its list still reads on,
+    // and what it gives opens the files of the same two commits.
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    for _ in 0..64 {
+        let other = call(&bridge, "compare", json!({"base":head}));
+        assert_eq!((&other["total"], &other["next"]), (&json!(0), &Value::Null));
+    }
+    assert_eq!(code(&bridge, "diff", open.clone()), "denied");
+    let rest = call(&bridge, "more", json!({"cursor":first["next"]}));
+    let same = call(&bridge, "diff", json!({"comparison":rest["comparison"],"index":0}));
+    assert_eq!(
+        (&same["blocks"], &same["snapshot"]),
+        (&shown["blocks"], &shown["snapshot"])
+    );
+
     let (mut part, mut files) = (first.clone(), vec![]);
     loop {
         assert!(part.to_string().len() <= 16 * 1024);

@@ -492,13 +492,11 @@ impl Work<'_> {
             Err(Unopened::Closed(why)) => return closed(Some(ends), why),
             Err(Unopened::Git(why)) => return Err(failure(why)),
         };
-        let presentation = pair.presentation();
-        self.lease
-            .comparisons
-            .keep(key.clone(), 0, (source.clone(), presentation))?;
         self.files(key, source, &pair, Some(ends), 0)
     }
 
+    /// One part of the list. Its key opens these files even when others have
+    /// taken its place since the part before.
     fn files(
         &self,
         key: String,
@@ -507,13 +505,17 @@ impl Work<'_> {
         ends: Option<Ends>,
         from: usize,
     ) -> Result<Value, Failure> {
-        let Presentation::Git { snapshot } = pair.presentation() else {
+        let presentation = pair.presentation();
+        let Presentation::Git { snapshot } = &presentation else {
             return Err(Failure::Invalid);
         };
         let mut head = json!({"comparison":key,"snapshot":snapshot,"total":pair.len()});
         if let Some(ends) = ends {
             head["source"] = json!(ends);
         }
+        self.lease
+            .comparisons
+            .keep(key.clone(), 0, (source.clone(), presentation))?;
         self.answer(head, |head, room| {
             let rows = fill(room, pair.entries(from).map(|entry| json!(entry)));
             let end = from + rows.len();
