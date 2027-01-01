@@ -68,11 +68,18 @@ export function createBranchReviewFiles(
   const { reviewAccess, reviewInputs } = git;
   let active: Read | undefined;
   let wanted: readonly ReviewFile[] = [];
+  let visibleFiles = new Map<string, ReviewFile>();
   const listeners = new Set<() => void>();
+  const inventoryListeners = new Set<() => void>();
 
   function set(patch: Partial<State>) {
+    if (patch.files && patch.files !== state.files) visibleFiles = new Map(patch.files.map(file => [file.key, file]));
     state = { ...state, ...patch };
     for (const listener of listeners) listener();
+  }
+
+  function inventoryChanged() {
+    for (const listener of inventoryListeners) listener();
   }
 
   function sequential<T>(read: Read, work: () => Promise<T>) {
@@ -94,6 +101,7 @@ export function createBranchReviewFiles(
       wanted = [];
     }
     set(lost ? { ...empty, failure } : { failure });
+    inventoryChanged();
     failed(failure);
   }
 
@@ -119,18 +127,18 @@ export function createBranchReviewFiles(
     });
     if (read.retaining) {
       if (value.next === null) {
-        const previous = new Map(state.files.map(file => [file.key, file]));
         const kept = new Set(read.files.filter(file => {
-          const old = previous.get(file.key);
+          const old = visibleFiles.get(file.key);
           return old && sameFile(old, file);
         }).map(file => file.key));
         const sameList = read.files.length === state.files.length &&
           read.files.every((file, index) => file.key === state.files[index].key && kept.has(file.key));
         const data = new Map([...state.data].filter(([key, item]) => kept.has(key) && item.comparison));
         const counts = new Map([...state.counts].filter(([key]) => kept.has(key)));
+        if (sameList) read.files = state.files;
         read.retaining = false;
         if (!sameList || !state.complete || state.failure || data.size !== state.data.size || counts.size !== state.counts.size) {
-          set({ files: sameList ? state.files : read.files, data, counts, complete: true, failure: undefined });
+          set({ files: read.files, data, counts, complete: true, failure: undefined });
         }
       }
     } else if (value.next === null || cursor === undefined) {
@@ -143,11 +151,22 @@ export function createBranchReviewFiles(
       void sequential(read, () => page(read, next));
     }
     prefetch();
+    inventoryChanged();
+  }
+
+  function confirms(read: Read, file: ReviewFile) {
+    const selected = read.files[file.change.index];
+    return active === read && !!read.selection && !!selected && sameFile(selected, file);
+  }
+
+  function confirmedFile(key: string) {
+    const file = visibleFiles.get(key);
+    if (active && file && confirms(active, file)) return file;
   }
 
   async function compare(read: Read, file: ReviewFile) {
-    const selected = read.files[file.change.index];
-    if (active !== read || !read.selection || !selected || !sameFile(selected, file)) return;
+    const selection = read.selection;
+    if (!selection || !confirms(read, file)) return;
     if (read.bound?.file.key === file.key) {
       remember(file, read.bound.comparison);
       return read.bound.comparison;
@@ -155,7 +174,7 @@ export function createBranchReviewFiles(
     const controller = new AbortController();
     read.reading = controller;
     read.bound = undefined;
-    const result = await git.compareCommit(scope, read.version, read.selection, file.change.index, controller.signal).catch(() => unavailable);
+    const result = await git.compareCommit(scope, read.version, selection, file.change.index, controller.signal).catch(() => unavailable);
     read.reading = undefined;
     if (active !== read) return;
     const failure = !result.ok ? result.error : result.value.scope !== scope || result.value.version !== read.version ||
@@ -221,6 +240,7 @@ export function createBranchReviewFiles(
       queue: Promise.resolve(), listed: Promise.resolve() };
     active = read;
     read.listed = sequential(read, () => page(read));
+    inventoryChanged();
     return read.listed;
   }
 
@@ -235,6 +255,18 @@ export function createBranchReviewFiles(
     reviewInputs: reviewInputs ? (action: GitReviewInputAction) => reviewInputs(scope, action) : undefined,
     reviewAccess: reviewAccess ? (action: GitReviewAccessAction) => reviewAccess(scope, action) : undefined,
     hasComparison: () => !!active?.selection && (!!git.reviewBranch || active.files.length > 0),
+    confirmedFile,
+    subscribeFile(key: string, listener: () => void) {
+      let confirmed = confirmedFile(key);
+      const update = () => {
+        const file = confirmedFile(key);
+        if (confirmed === file) return;
+        confirmed = file;
+        listener();
+      };
+      inventoryListeners.add(update);
+      return () => { inventoryListeners.delete(update); };
+    },
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
@@ -247,6 +279,7 @@ export function createBranchReviewFiles(
         active = undefined;
         wanted = [];
         set(empty);
+        inventoryChanged();
       };
     },
     readVersion,
@@ -265,12 +298,14 @@ export function createBranchReviewFiles(
       set({ data });
       prefetch();
     },
-    review(file: ReviewFile | undefined, snapshot: string | null, action: GitReviewAction): Promise<GitReviewAnswer> {
+    review(file: ReviewFile | undefined, snapshot: string | null, action: GitReviewAction,
+      dispatch?: () => boolean): Promise<GitReviewAnswer> {
       const read = active;
       if (!read) return Promise.resolve(denied);
       return sequential(read, async () => {
         if (active !== read) return denied;
         if (!file && read.selection && git.reviewBranch) {
+          if (dispatch && !dispatch()) return denied;
           const answer = await git.reviewBranch(scope, read.version, read.selection, snapshot, action).catch(() => unavailable);
           return active === read ? answer : denied;
         }
@@ -278,6 +313,7 @@ export function createBranchReviewFiles(
         if (!target) return unavailable;
         const comparison = await compare(read, target);
         if (!comparison || active !== read) return unavailable;
+        if (dispatch && !dispatch()) return denied;
         const answer = await git.review(comparison, snapshot, action).catch(() => unavailable);
         if (!answer.ok && read.bound?.comparison === comparison) read.bound = undefined;
         return active === read ? answer : denied;

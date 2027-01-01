@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ReviewDraft, ReviewPost, ReviewRecipient, ReviewThread, PaneSnapshot } from "@keepdeck/plugin-api";
 import { Button } from "@keepdeck/ui-kit";
 import { Markdown } from "@keepdeck/ui-kit/Markdown";
@@ -109,8 +109,9 @@ export function BranchEditor({ input, model, copy, done }: {
   const state = model.getSnapshot();
   const pending = model.pendingDraft(input.id);
   const discarding = input.storage === "discarding";
-  const canWrite = model.canWrite() && model.inputHere(input) && !input.discardRequested &&
-    (!input.repositioned || input.storage === "stored");
+  const file = input.location?.file;
+  const subscribeFile = useCallback((listener: () => void) => file ? model.subscribeFile(file, listener) : () => {}, [file, model]);
+  const canSave = useSyncExternalStore(subscribeFile, () => model.canSave(input));
   const error = state.draftFailure?.input.id === input.id ? state.draftFailure.error : undefined;
 
   useLayoutEffect(() => {
@@ -129,7 +130,7 @@ export function BranchEditor({ input, model, copy, done }: {
     <InputStorageStatus input={input} model={model} />
     {error && <div role="alert">{reviewErrors[error]}</div>}
     {tooLong && <div role="alert">Input is limited to 64 KiB.</div>}
-    <fieldset disabled={pending || input.discardRequested}><MarkdownEditor field={field} label={input.edit ? "Edit draft" : input.threadId ? "Reply" : "Comment"}
+    <fieldset disabled={pending || state.savingInput === input.id || input.discardRequested}><MarkdownEditor field={field} label={input.edit ? "Edit draft" : input.threadId ? "Reply" : "Comment"}
       value={body} placeholder="Write a private draft…" preview={<ReviewText text={body} copy={copy} />}
       onChange={value => {
         if (field.current) rememberCaret(input, field.current);
@@ -137,7 +138,7 @@ export function BranchEditor({ input, model, copy, done }: {
         setBody(value);
       }} /></fieldset>
     <div className="kdg-review-row">
-      <Button size="sm" variant="primary" disabled={!canWrite || !body.trim() || tooLong} onClick={() => {
+      <Button size="sm" variant="primary" disabled={!canSave || !body.trim() || tooLong} onClick={() => {
         void model.save(input)?.then(draft => { if (draft) done(draft); });
       }}>{pending ? "Retry save" : input.edit ? "Save edit" : "Save draft"}</Button>
       <Button size="sm" variant="ghost" onClick={() => void copy(body)} disabled={!body}>Copy text</Button>

@@ -107,8 +107,12 @@ export class BranchReviewInputs {
 
   restore(items: readonly GitReviewInput[], checkout: string, snapshot: string | undefined, comparison: string) {
     const disk = new Map(items.map(item => [item.id, item]));
-    const retained = this.entries.filter(input => input.checkout !== checkout ||
-      (input.storage !== "stored" && !input.discardRequested) || disk.has(input.id));
+    const retired: string[] = [];
+    const retained = this.entries.filter(input => {
+      if (input.checkout !== checkout || (input.storage !== "stored" && !input.discardRequested) || disk.has(input.id)) return true;
+      retired.push(input.id);
+      return false;
+    });
     const byId = new Map(retained.map(item => [item.id, item]));
     for (const item of items) {
       const { id, round, placement, edit, ...fields } = item;
@@ -129,6 +133,7 @@ export class BranchReviewInputs {
       }
     }
     this.set([...byId.values()]);
+    return retired;
   }
 
   join(comparison: string, snapshot: string, round: ReviewRound) {
@@ -155,6 +160,7 @@ type ReviewState = {
   inputsReadable: boolean;
   failure?: Failure;
   draftFailure?: { input: BranchInput; error: GitReviewFailure };
+  savingInput?: string;
   inputFailure?: GitReviewFailure;
   notice?: "saved" | "published";
   catalog: ReviewSummary[];
@@ -212,6 +218,7 @@ export function createBranchReview(
   let active: object | undefined;
   let lifetime: object | undefined;
   let lastPick: string | undefined;
+  let firstDraftPage: { items: ReviewDraft[]; before: number | null } | undefined;
   const threadPages = new Map<string, number>();
   let transition: Extract<GitReviewAction, { kind: "transition" }> | undefined;
   const listeners = new Set<() => void>();
@@ -229,7 +236,7 @@ export function createBranchReview(
   function run<T>(work: (epoch: object) => Promise<T>, revalidating = false) {
     const epoch = active;
     if (!epoch || (state.loading && !revalidating)) return;
-    set(revalidating ? { loading: true, ready: false, failure: undefined, draftFailure: undefined } :
+    set(revalidating ? { loading: true, ready: false, failure: undefined, draftFailure: undefined, savingInput: undefined } :
       { loading: true, failure: undefined, draftFailure: undefined, notice: undefined });
     if (active !== epoch) return;
     return work(epoch).finally(() => {
@@ -237,14 +244,14 @@ export function createBranchReview(
     });
   }
 
-  function accessLost(): Partial<ReviewState> {
-    return { ready: false, inputsReadable: false, past: [], drafts: [], earlierDrafts: undefined, older: undefined, selected: new Map() };
-  }
-
-  function reviewAccessLost(): Partial<ReviewState> {
+  function loseReviewAccess(failure?: Failure) {
+    if (active) active = {};
+    firstDraftPage = undefined;
     threadPages.clear();
-    return { ...accessLost(), snapshot: undefined, catalog: [], earlier: undefined, threads: [], next: undefined,
-      openThread: undefined, seats: [], recipients: [], receiptId: undefined, receipts: undefined, inputFailure: "denied" };
+    set({ ready: false, loading: false, inputsReadable: false, snapshot: undefined, savingInput: undefined, failure,
+      past: [], drafts: [], earlierDrafts: undefined, older: undefined, selected: new Map(), draftFailure: undefined,
+      catalog: [], earlier: undefined, threads: [], next: undefined, openThread: undefined, notice: undefined,
+      seats: [], recipients: [], receiptId: undefined, receipts: undefined, inputFailure: "denied" });
   }
 
   function accessDenied() {
@@ -255,19 +262,26 @@ export function createBranchReview(
     binding?: "rebind" | "continue") {
     if (active !== epoch) return;
     const snapshot = binding === "rebind" ? null : state.snapshot ?? null;
-    const answer = await files.review(file, snapshot, action);
+    const dispatch = input && (action.kind === "create" || action.kind === "edit" || action.kind === "replyDraft") ? () => {
+      if (active !== epoch) return false;
+      attempts.drafts.set(input.id, action);
+      return true;
+    } : undefined;
+    const answer = await files.review(file, snapshot, action, dispatch);
     if (active !== epoch) return;
     if (!answer.ok || (snapshot && snapshot !== answer.snapshot)) {
       const error = answer.ok ? "conflict" : answer.error;
-      const patch: Partial<ReviewState> = input ? { draftFailure: { input, error } } : { failure: error };
-      if (error === "denied") Object.assign(patch, reviewAccessLost());
-      set(patch);
+      if (error === "denied") loseReviewAccess(error);
+      else set(input ? { draftFailure: { input, error } } : { failure: error });
       return;
     }
     if (binding === "continue") return answer.result;
     const available = new Set(answer.recipients.map(item => item.assignmentUuid));
     const changed = state.snapshot && state.snapshot !== answer.snapshot;
-    if (changed) threadPages.clear();
+    if (changed) {
+      firstDraftPage = undefined;
+      threadPages.clear();
+    }
     set({
       ...(changed && { drafts: [], older: undefined, selected: new Map(), threads: [], next: undefined,
         openThread: undefined, receiptId: undefined, receipts: undefined }),
@@ -281,7 +295,8 @@ export function createBranchReview(
     const answer = await files.reviewAccess?.(action).catch(() => ({ ok: false, error: "unavailable" }) as const);
     if (active !== epoch || !answer) return;
     if (answer.ok) return answer.result;
-    set(answer.error === "denied" ? { ...reviewAccessLost(), failure: answer.error } : { failure: answer.error });
+    if (answer.error === "denied") loseReviewAccess(answer.error);
+    else set({ failure: answer.error });
   }
 
   async function drafts(epoch: object, append = false, rebind = false) {
@@ -296,6 +311,15 @@ export function createBranchReview(
       if (result.kind !== "drafts") {
         set({ failure: "unavailable" });
         return;
+      }
+      if (before === undefined) {
+        const previous = firstDraftPage;
+        firstDraftPage = result;
+        if (rebind && state.snapshot === snapshot && state.older !== undefined && previous && previous.before === result.before &&
+          previous.items.length === result.items.length && result.items.every((item, index) => {
+            const old = previous.items[index];
+            return item.message.messageId === old.message.messageId && item.version === old.version && item.round === old.round;
+          })) return true;
       }
       const size = items.size;
       for (const item of result.items) {
@@ -339,7 +363,7 @@ export function createBranchReview(
     set({ past, earlierDrafts: result.before });
   }
 
-  async function threads(epoch: object, page: ReviewPage = { kind: "threads", after: 0 }, update = false, retain = false) {
+  async function threads(epoch: object, page: ReviewPage = { kind: "threads", after: 0 }, update = false) {
     const current = state.current;
     if (!current) return;
     const result = await request(epoch, { kind: "review", reviewUid: current.reviewUid, page });
@@ -360,50 +384,21 @@ export function createBranchReview(
       patch.earlierDrafts = undefined;
     }
     if (items.kind === "threads") {
-      const byThread = new Map<string, ReviewThread>();
-      const pages = new Map<string, number>();
-      function collect(rows: ReviewThread[], after: number) {
-        for (const row of rows) {
-          const id = row.root.revision.threadId;
-          byThread.set(id, row);
-          pages.set(id, after);
-        }
-      }
-      collect(items.rows, page.after);
-      let next = result.next;
-      let after = page.after;
-      while (retain && !changed && byThread.size < state.threads.length && next?.kind === "threads" && next.after > after) {
-        after = next.after;
-        const more = await request(epoch, { kind: "review", reviewUid: current.reviewUid, page: next }, undefined, undefined, "continue");
-        if (active !== epoch || more?.kind !== "review" || !sameRound(current, more.review.current) || more.items.kind !== "threads") return;
-        collect(more.items.rows, after);
-        next = more.next;
-      }
-      for (const [id, after] of pages) threadPages.set(id, after);
+      const byThread = new Map(items.rows.map(row => [row.root.revision.threadId, row]));
+      for (const id of byThread.keys()) threadPages.set(id, page.after);
       if (update && !changed) {
         patch.threads = state.threads.map(row => byThread.get(row.root.revision.threadId) ?? row);
       } else {
-        const rows = [...byThread.values()];
-        patch.threads = !changed && page.after ? [...state.threads, ...rows] : rows;
-        patch.next = next;
+        patch.threads = !changed && page.after ? [...state.threads, ...items.rows] : items.rows;
+        patch.next = result.next;
       }
       if (!changed && state.openThread) {
         const row = byThread.get(state.openThread.thread.root.revision.threadId);
         if (row) patch.openThread = { ...state.openThread, thread: row };
       }
     } else if (items.kind === "replies" && !changed && state.openThread) {
-      const replies = page.after ? [...state.openThread.replies, ...items.rows] : [...items.rows];
-      let next = result.next;
-      let after = page.after;
-      while (retain && next?.kind === "replies" && next.after > after && replies.length < state.openThread.replies.length) {
-        after = next.after;
-        const more = await request(epoch, { kind: "review", reviewUid: current.reviewUid, page: next }, undefined, undefined, "continue");
-        if (active !== epoch || more?.kind !== "review" || !sameRound(current, more.review.current) || more.items.kind !== "replies") return;
-        replies.push(...more.items.rows);
-        next = more.next;
-      }
       patch.openThread = {
-        ...state.openThread, replies, next,
+        ...state.openThread, replies: page.after ? [...state.openThread.replies, ...items.rows] : items.rows, next: result.next,
       };
     }
     set(patch);
@@ -460,7 +455,7 @@ export function createBranchReview(
     const epoch = active;
     void store.remember(port, id, () => ({ id, snapshot, round: input.round ?? null, body, path,
       edit: edit ?? null, quote: quote ?? "", placement }), retry).then(error => {
-      if (error === "denied" && epoch === active) set({ inputFailure: error, inputsReadable: false });
+      if (error === "denied" && epoch === active) loseReviewAccess();
       finish(error ?? "stored");
     });
   }
@@ -614,37 +609,44 @@ export function createBranchReview(
     });
   }
 
+  function saveTarget(input: BranchInput) {
+    if (!inputHere(input) || !hasInput(input) || !canWrite() || input.discardRequested ||
+        (input.repositioned && input.storage !== "stored")) return;
+    const file = input.location && files.confirmedFile(input.location.file);
+    if (input.location && !file) return;
+    return { file };
+  }
+
   function save(input: BranchInput) {
-    if (!inputHere(input) || !hasInput(input) || !canWrite() || !input.body.trim() || input.discardRequested ||
-        (input.repositioned && input.storage !== "stored") ||
-        new TextEncoder().encode(input.body).length > 64 * 1024) return;
+    const target = saveTarget(input);
+    if (!target || !input.body.trim() || new TextEncoder().encode(input.body).length > 64 * 1024) return;
     const where = input.location;
-    const file = where && files.getSnapshot().files.find(item => item.key === where.file);
-    if (where && !file) return;
     const edit = input.edit;
     const content = edit ? { kind: "edit", body: input.body, message: edit.message, expectedVersion: edit.version } as const
       : where ? { kind: "create", side: where.side, first: where.first, end: where.end,
         review: input.round, body: input.body } as const
       : { kind: "replyDraft", current: input.round, threadId: input.threadId, body: input.body } as const;
     const action = attempts.drafts.get(input.id) ?? { ...content, key: "branch-input/" + input.id };
-    attempts.drafts.set(input.id, action);
-    return run(epoch => store.save(async () => {
-      const result = await request(epoch, action, file, input);
-      if (active !== epoch) return;
-      if (result?.kind !== "draft") {
-        const error = state.draftFailure?.error;
-        if (error && error !== "unavailable" && error !== "denied") attempts.drafts.delete(input.id);
-        return;
-      }
-      const draft = result.draft;
-      const current = { reviewUid: draft.message.reviewUid, number: draft.round };
-      if (where) attempts.locations.set(draft.message.messageId, where);
-      attempts.drafts.delete(input.id);
-      inputs.forget(input.id);
-      if (!input.round) inputs.join(comparison, input.snapshot, current);
-      addDraft(draft);
-      return draft;
-    }));
+    return run(epoch => {
+      set({ savingInput: input.id });
+      return store.save(async () => {
+        const result = await request(epoch, action, target.file, input);
+        if (active !== epoch) return;
+        if (result?.kind !== "draft") {
+          const error = state.draftFailure?.error;
+          if (error && error !== "unavailable" && error !== "denied") attempts.drafts.delete(input.id);
+          return;
+        }
+        const draft = result.draft;
+        const current = { reviewUid: draft.message.reviewUid, number: draft.round };
+        if (where) attempts.locations.set(draft.message.messageId, where);
+        attempts.drafts.delete(input.id);
+        inputs.forget(input.id);
+        if (!input.round) inputs.join(comparison, input.snapshot, current);
+        addDraft(draft);
+        return draft;
+      }).finally(() => { if (active === epoch) set({ savingInput: undefined }); });
+    });
   }
 
   function publish() {
@@ -695,13 +697,14 @@ export function createBranchReview(
     const answer = await store.read(port);
     if (active !== epoch) return;
     if (!answer.ok) {
-      set(answer.error === "denied" ? { ...accessLost(), inputFailure: answer.error } : {
+      if (answer.error === "denied") loseReviewAccess();
+      else set({
         inputFailure: answer.error,
         inputsReadable: state.inputsReadable || !!state.snapshot,
       });
       return;
     }
-    inputs.restore(answer.items, checkout, state.snapshot, comparison);
+    for (const id of inputs.restore(answer.items, checkout, state.snapshot, comparison)) attempts.drafts.delete(id);
     set({ inputFailure: undefined, inputsReadable: true });
   }
 
@@ -710,7 +713,10 @@ export function createBranchReview(
     return run(async epoch => {
       if (listed) await listed;
       if (active !== epoch) return;
-      const first = !state.snapshot;
+      const snapshot = state.snapshot;
+      const current = state.current;
+      const previousReview = published();
+      const first = !snapshot;
       const loaded = state.drafts.length;
       const compared = files.hasComparison() && await drafts(epoch, false, !!listed);
       while (!listed && active === epoch && !state.failure && state.older && state.drafts.length < loaded) await drafts(epoch, true);
@@ -734,18 +740,26 @@ export function createBranchReview(
           : restore ?? (!starting && rounds.size === 1 ? [...rounds.values()][0] : recoverRound);
         if (current) set({ current: state.catalog.find(item => item.current.reviewUid === current.reviewUid)?.current ?? current });
       }
-      if (published() && compared) {
+      const review = published();
+      const unchanged = !!listed && !!snapshot && snapshot === state.snapshot && sameRound(current, state.current) &&
+        sameRound(previousReview?.current, review?.current) && previousReview?.snapshot === review?.snapshot;
+      if (review && compared) {
         const selected = state.openThread?.thread.root.revision.threadId;
         const after = selected ? threadPages.get(selected) : undefined;
-        await threads(epoch, undefined, false, !!listed);
-        if (!listed && after && state.openThread) await threads(epoch, { kind: "threads", after }, true);
-        if (state.openThread) await threads(epoch, {
+        if (!unchanged || state.next === undefined) {
+          await threads(epoch);
+          if (!listed && after && state.openThread) await threads(epoch, { kind: "threads", after }, true);
+        } else if (selected) {
+          // Recheck the open thread's action permissions without walking the history.
+          await threads(epoch, { kind: "threads", after: after ?? 0 }, true);
+        }
+        if (state.openThread && (!unchanged || state.openThread.next === undefined)) await threads(epoch, {
           kind: "replies", after: 0, threadId: state.openThread.thread.root.revision.threadId,
-        }, false, !!listed);
+        });
       }
       if (active !== epoch || accessDenied()) return;
       set({ ready: !!compared && (!listed || !state.failure) });
-      await pastDrafts(epoch);
+      if (!unchanged || state.earlierDrafts === undefined) await pastDrafts(epoch);
     }, !!listed);
   }
 
@@ -810,7 +824,7 @@ export function createBranchReview(
       const epoch = active;
       const finish = inputs.writing(input, "discarding");
       const error = await store.discard(port, input.id);
-      if (error === "denied" && epoch === active) set({ inputFailure: error, inputsReadable: false });
+      if (error === "denied" && epoch === active) loseReviewAccess();
       finish(error);
       if (error) return false;
     }
@@ -864,18 +878,18 @@ export function createBranchReview(
         if (lifetime !== epoch) return;
         active = lifetime = undefined;
         lastPick = undefined;
+        firstDraftPage = undefined;
         threadPages.clear();
         transition = undefined;
         replace({ ...starting, publication: attempts.publication });
       };
     },
-    comparisonLost() {
-      if (active) active = {};
-      set({ ...reviewAccessLost(), loading: false });
-    },
+    comparisonLost: () => loseReviewAccess(),
+    subscribeFile: files.subscribeFile,
+    canSave: (input: BranchInput) => !!saveTarget(input),
     canWrite, canRetryPublication, inputHere, location, createInput, replyInput, save, publish, refresh, select, submit, canOpen, openInputThread,
     change(input: BranchInput, body: string) {
-      if (!inputHere(input) || !hasInput(input) || input.discardRequested || attempts.drafts.has(input.id)) return;
+      if (!inputHere(input) || !hasInput(input) || input.discardRequested || state.savingInput === input.id || attempts.drafts.has(input.id)) return;
       input.body = body;
       remember(input);
     },
