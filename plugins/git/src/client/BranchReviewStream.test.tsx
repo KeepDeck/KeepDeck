@@ -518,3 +518,54 @@ it("keeps historical branch discussions and replies accessible after confirming 
     stopFiles();
   }
 });
+
+// At the list's end nothing scrolls a file further up, so one the list does
+// not ask for there would read "Reading file…" for good.
+it("reads every file in view, however many short ones fit", async () => {
+  const files = Array.from({ length: 40 }, (_, index) => {
+    const side = { path: `image-${index}.png`, mode: 0o100644 };
+    return { index, kind: "modified" as const, score: null, before: { ...side, oid: "before" }, after: { ...side, oid: "after" } };
+  });
+  const asked = new Set<number>();
+  const git = {
+    async range(scope, version, choice) {
+      if (choice.kind !== "branch") return { ok: false, error: "stale" };
+      return { ok: true, value: { scope, version, range: { parent: choice.left, commit: choice.right },
+        selection: "selection", changes: files, next: null } };
+    },
+    async compareCommit(scope, version, _, index) {
+      asked.add(index);
+      const { before, after } = files[index];
+      return { ok: true, value: { scope, version, before: { ...before, content: { kind: "binary", size: 1 } },
+        after: { ...after, content: { kind: "binary", size: 2 } }, edits: null } };
+    },
+    async review() { return { ok: false, error: "unavailable" }; },
+  } satisfies Pick<GitOperations, "range" | "compareCommit" | "review">;
+  const source = createBranchReviewFiles(git, "scope", "version",
+    { kind: "branch", left: "base", right: "tip", base: { kind: "commit", oid: "base" } }, () => {});
+  const inputs = new BranchReviewInputs();
+  const model = createBranchReview(source, "comparison", inputs, undefined, { drafts: new Map(), locations: new Map() }, "checkout");
+  const view = { filter: "", hideViewed: false, mode: "inline" as const, viewed: new Set<string>(),
+    closed: new Set<string>(), collapseAll: false };
+  installResizeObserver();
+  // A header and an info row of 28px each: seventeen files show in 900px.
+  const restore = pinListViewport("kdg-stream-scroll", 900, 800, 28);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const stopFiles = source.start();
+  try {
+    await act(async () => {
+      root.render(<BranchReviewStream comparison="comparison" files={source} model={model} inputs={inputs} view={view}
+        panes={[]} related={() => true} copy={async () => {}} restart={() => {}} back={() => {}} header={null} />);
+    });
+    await vi.waitFor(() => expect(asked).toContain(16));
+    expect([...asked].filter(index => index < 17)).toHaveLength(17);
+    // Still only what the view shows, not the whole list.
+    expect(asked.size).toBeLessThan(24);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    restore();
+    stopFiles();
+  }
+});

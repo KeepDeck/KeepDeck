@@ -38,6 +38,7 @@ export type ReviewView = {
 const editorKey = (id: string) => "editor/" + id;
 const draftKey = (id: string) => "draft/" + id;
 const threadKey = (id: string) => "thread/" + id;
+const scrollKeys = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
 
 type Props = {
   comparison: string;
@@ -85,13 +86,14 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
   const modePlace = useRef<Location | undefined>(undefined);
   const drawerPlace = useRef<Location | undefined>(undefined);
   const [focusLater, setFocusLater] = useState<Location>();
+  // The file asked for that the list's end kept short of the top.
+  const landed = useRef<string>(undefined);
   const [transfer, setTransfer] = useState<{
     source: TransferSource;
     current: ReviewRound;
     key: string;
     destination?: TransferDestination;
   }>();
-  const [scrollHeight, setScrollHeight] = useState(0);
   const round = review.current;
   const currentReview = review.catalog.find(item => item.current.reviewUid === round?.reviewUid);
   const continueReview = !review.current && review.catalog.find(item => item.snapshot === review.snapshot);
@@ -190,10 +192,14 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
   }
 
   function recordPlace() {
-    if (destination) return;
+    const node = scroll.current;
+    if (destination || !node) return;
     const place = readingPlace();
     if (place) view.place = place;
-    if (active !== place?.file) setActive(place?.file);
+    // It stays the chosen one while the list stands at its end.
+    if (node.scrollHeight - node.clientHeight - node.scrollTop > 1) landed.current = undefined;
+    const file = landed.current ?? place?.file;
+    if (active !== file) setActive(file);
   }
 
   useLayoutEffect(() => {
@@ -202,12 +208,18 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
     if (!node) return;
     const position = window.rowAt(node.scrollTop + 1);
     const next = new Map<string, ReviewFile>();
+    const want = (index: number) => {
+      const { file } = rows[index];
+      if (allClosed === closed.has(file.key)) next.set(file.key, file);
+    };
     if (position) {
+      // Every open file in view, however many: at the list's end nothing
+      // scrolls further to bring one up. Then a few of the nearest drawn.
+      const bottom = window.rowAt(node.scrollTop + node.clientHeight - 1) ?? position;
+      for (let index = position.index; index <= bottom.index; index++) want(index);
       for (const item of [...window.items].sort((a, b) => Math.abs(a.index - position.index) - Math.abs(b.index - position.index))) {
-        const row = rows[item.index];
-        if (allClosed !== closed.has(row.file.key)) continue;
-        next.set(row.file.key, row.file);
-        if (next.size === 8) break;
+        if (next.size >= 8) break;
+        want(item.index);
       }
     }
     if (destination && !next.has(destination.file)) {
@@ -241,10 +253,8 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
     const node = scroll.current;
     const owner = node?.ownerDocument.defaultView;
     if (!node || !owner) return;
-    setScrollHeight(node.clientHeight);
     listWidth.current ??= node.clientWidth;
     const observer = new owner.ResizeObserver(() => {
-      setScrollHeight(node.clientHeight);
       if (node.clientWidth === listWidth.current) return;
       listWidth.current = node.clientWidth;
       measures.current.clear();
@@ -256,6 +266,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
 
   // A file or note jump has two stages. Its header exists immediately,
   // then the line becomes addressable when the immutable diff arrives.
+  // Near the list's end it also waits for the end to stop moving.
   useLayoutEffect(() => {
     const node = scroll.current;
     if (!destination || !node) return;
@@ -271,12 +282,28 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
     if (!positioned) return;
     const waiting = !!destination.line && index === headerAt && !listing.data.get(destination.file);
     const top = Math.max(0, positioned.start - (destination.offset ?? 0));
+    const from = node.scrollTop;
     if (Math.abs(node.scrollTop - top) > 1) {
       node.scrollTop = top;
       window.movedItself();
     }
     setActive(destination.file);
+    const short = node.scrollTop < top - 1;
+    if (destination.offset === undefined) landed.current = short ? destination.file : undefined;
     if (waiting) return;
+    if (short) {
+      // Files not yet listed or read, and rows not yet drawn or measured,
+      // can still move the end. After a move, its scroll draws the list again.
+      if (node.scrollTop !== from || (!listing.complete && !listing.failure)) return;
+      window.measureDrawn();
+      const first = window.rowAt(node.scrollTop + 1);
+      if (!first || !window.atEnd || window.items[0].index > first.index || window.readTotal() !== window.totalSize) return;
+      // A failed list reads no more files.
+      if (!listing.failure && window.items.some(({ index }) => {
+        const row = rows[index];
+        return index >= first.index && row.kind === "placeholder" && !row.failure;
+      })) return;
+    }
     if (destination.focus) {
       const row = node.querySelector<HTMLElement>('[data-index="' + index + '"]');
       if (!row) return;
@@ -287,7 +314,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
     }
     view.place = destination;
     jump(undefined);
-  }, [destination, fileAt, noteAt, lineAt, window, listing.data, listing.complete, view]);
+  }, [destination, rows, fileAt, noteAt, lineAt, window, listing.data, listing.complete, listing.failure, view]);
 
   useLayoutEffect(() => {
     if (focusLater && !review.loading) {
@@ -527,10 +554,11 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
       <div className="kdg-stream-scroll" ref={scroll} role="region" aria-label="Branch changes" tabIndex={0}
         inert={showDiscussions}
         onScroll={recordPlace} onWheel={() => { if (destination) jump(undefined); }}
-        onTouchStart={() => { if (destination) jump(undefined); }}>
+        onTouchStart={() => { if (destination) jump(undefined); }}
+        onKeyDown={event => { if (destination && scrollKeys.has(event.key)) jump(undefined); }}>
         {!rows.length && <p className="kdg-stream-empty" role="status">{listing.failure ? "Comparison unavailable."
           : !listing.complete ? "Reading branch changes…" : listing.files.length ? "No matching files." : "No file changes."}</p>}
-        <div className="kdg-stream-content" style={{ height: window.totalSize + (rows.length ? Math.max(0, scrollHeight - 36) : 0) }}>
+        <div className="kdg-stream-content" style={{ height: window.totalSize }}>
           {[...groups].map(([key, items]) => {
             const file = rows[items[0].index].file;
             const source = items.map(item => rows[item.index]).find(row => row.kind === "line");
