@@ -280,6 +280,8 @@ describe("team target", () => {
       await d.upAndBound(pane);
       await d.type(pane, "pwd");
       await h.until(`the stub runs in ${cwd}`, () => d.output(pane).includes(`stub: cwd ${cwd}`));
+      // Journal lines leaving the deck move its facts, which refuses a preview read across the move.
+      await flushed(h, d);
     };
     const born = await first.runtime.orchestrator.createTeam({
       workspace: first.workspace(), name: "k0", site: await existing(first, "kernel", { kind: "main" }),
