@@ -56,7 +56,6 @@ import { createStageMeasure, type StageMeasures } from "./stageMeasure";
 import { startTerminalSurface, type Hole, type HoleCalls, type PersonHeard, type StageMeasuring, type TerminalSurface } from "./terminalSurface";
 import { createTerminalRetention } from "./terminalRetention";
 import { NO_CALLS } from "./terminalSurface.test-support";
-import type { TerminalWindow } from "./terminalWindow";
 import { createWindowPhase, SHELL_HEIGHT, SHELL_WIDTH, type WindowPhaseOnPage } from "./windowPhase";
 
 /** A page life's terminals as the surface reads them, their facts told by
@@ -65,15 +64,13 @@ import { createWindowPhase, SHELL_HEIGHT, SHELL_WIDTH, type WindowPhaseOnPage } 
 function windowTold(answer: Promise<Claim | null> = new Promise(() => {})) {
   let facts = NO_FACTS;
   const listeners = new Set<(fact: TerminalFact) => void>();
-  const terminals: TerminalWindow = {
-    claim: () => answer,
+  const terminals: Parameters<typeof startTerminalSurface>[0] = {
     claimed: () => answer,
     facts: () => facts,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    dispose() {},
   };
   return {
     terminals,

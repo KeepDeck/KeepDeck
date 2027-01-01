@@ -47,15 +47,31 @@ const REFUSAL_WORDS = {
   "older-than-held-end": "older than the ending already held",
 } as const;
 
-/** Whether two projections say the same thing. Per-pane `PaneActivity` is
- * already identity-stable — the fold returns its input untouched when an
- * edge moves nothing — so reference equality per key is the whole test. */
-function samePanes<T>(next: ReadonlyMap<string, T>, published: ReadonlyMap<string, T>): boolean {
-  if (next.size !== published.size) return false;
-  for (const [id, value] of next) {
-    if (published.get(id) !== value) return false;
-  }
-  return true;
+function projectMap<T, V>(source: ReadonlyMap<string, T>, read: (value: T) => V): ReadonlyMap<string, V> {
+  const result = new Map<string, V>();
+  for (const [id, value] of source) result.set(id, read(value));
+  return result;
+}
+
+/** Each published set keeps its own insertion order, even across a clear
+ * and re-add between reads. Never hand out the live set. */
+function paneMembership() {
+  const members = new Set<string>();
+  let snapshot: ReadonlySet<string> | undefined;
+  return {
+    has: (id: string) => members.has(id),
+    set(id: string, present: boolean): boolean {
+      if (members.has(id) === present) return false;
+      if (present) members.add(id);
+      else members.delete(id);
+      snapshot = undefined;
+      return true;
+    },
+    snapshot() {
+      if (members.size === 0) return undefined;
+      return snapshot ??= new Set(members);
+    },
+  };
 }
 
 /**
@@ -89,6 +105,15 @@ export interface StatusSnapshot {
   /** The mode each pane's agent last said it runs in — absent until it says. */
   modes: ReadonlyMap<string, AgentPermissionMode>;
 }
+
+interface ActivityState {
+  readonly activity: PaneActivity | undefined;
+  readonly serviceApproval: boolean;
+  readonly programPrompt: boolean;
+}
+
+type ActivityListener = (paneId: string, before: ActivityState, after: ActivityState) => void;
+type Listener = (() => void) | { activity: ActivityListener };
 
 interface TerminalReportScope {
   /** The binding can arrive while a hook's reply is in flight. */
@@ -141,11 +166,20 @@ export interface AgentStatusTracker {
    * a report held across the change ([`survivesSessionChange`]). The mode
    * goes, as with [`clear`]. */
   sessionChanged(paneId: string, at?: number): void;
+  activityOf(paneId: string): PaneActivity | undefined;
+  modeOf(paneId: string): AgentPermissionMode | undefined;
+  /** Changes exactly when the map returned by getActivities changes. */
+  activityRevision(): number;
+  getActivities(): ReadonlyMap<string, PaneActivity>;
   /** The live snapshot (stable between changes — the `useSyncExternalStore`
    * snapshot contract). */
   getSnapshot(): StatusSnapshot;
   /** Notify on every snapshot change (the `useSyncExternalStore` contract). */
   subscribe(listener: () => void): () => void;
+  /** One pane's activity or service approval changed, including removal. */
+  onActivityChange(listener: ActivityListener): () => void;
+  /** Notify only when this pane's selected value changes, including removal. */
+  subscribePane(paneId: string, field: "activity" | "mode", listener: () => void): () => void;
   /** Tell me when a pane's CONTEXT was rebuilt — a compaction. Whatever the
    * deck told that agent may no longer be in front of it.
    *
@@ -161,7 +195,7 @@ export function createAgentStatusTracker(): AgentStatusTracker {
   // how the fold knows a closing turn is not an ending, not something to
   // render. Decoder checkpoints may exist before the first activity, so
   // lifecycle cleanup must not use the published map as a process roster.
-  let statuses: ReadonlyMap<string, PaneStatus> = new Map();
+  const statuses = new Map<string, PaneStatus>();
   // The mode each pane's agent last said, with when — the time stays here,
   // only the mode reaches the snapshot.
   const modes = new Map<string, PaneMode>();
@@ -173,17 +207,49 @@ export function createAgentStatusTracker(): AgentStatusTracker {
   type ProgramEffect = { record: ProgramStatus; before: PaneStatus | null; after: PaneStatus };
   const programEffects = new Map<string, ProgramEffect>();
 
-  let serviceApprovals: ReadonlySet<string> | undefined;
-  function setApproval(paneId: string, waiting: boolean): boolean {
-    if ((serviceApprovals?.has(paneId) ?? false) === waiting) return false;
-    const next = new Set(serviceApprovals);
-    if (waiting) next.add(paneId);
-    else next.delete(paneId);
-    serviceApprovals = next.size ? next : undefined;
-    return true;
+  const approvals = paneMembership();
+  const prompts = paneMembership();
+  const activityOf = (id: string) => statuses.get(id)?.activity;
+  const modeOf = (id: string) => modes.get(id)?.mode;
+
+  // A render may still hold any published collection. Invalidate only the
+  // changed fields and project the private records on the next full read.
+  let revision = 0;
+  let activities: StatusSnapshot["panes"] | undefined;
+  let modeSnapshot: StatusSnapshot["modes"] | undefined;
+  let snapshot: StatusSnapshot | undefined;
+
+  function getActivities() {
+    return activities ??= projectMap(statuses, (status) => status.activity);
   }
-  let snapshot: StatusSnapshot = { panes: new Map(), modes: new Map() };
-  const listeners = new Set<() => void>();
+
+  function getSnapshot(): StatusSnapshot {
+    if (snapshot) return snapshot;
+    const serviceApprovals = approvals.snapshot();
+    const programPrompts = prompts.snapshot();
+    modeSnapshot ??= projectMap(modes, (mode) => mode.mode);
+    snapshot = {
+      panes: getActivities(),
+      modes: modeSnapshot,
+      ...(serviceApprovals && { serviceApprovals }),
+      ...(programPrompts && { programPrompts }),
+    };
+    return snapshot;
+  }
+
+  function paneActivity(id: string): ActivityState {
+    return {
+      activity: activityOf(id),
+      serviceApproval: approvals.has(id),
+      programPrompt: prompts.has(id),
+    };
+  }
+
+  const listeners = new Set<Listener>();
+  const paneListeners = {
+    activity: new Map<string, Set<() => void>>(),
+    mode: new Map<string, Set<() => void>>(),
+  };
   const rebuilt = new Set<(paneId: string) => void>();
   const normalizers = new Map<string, StatusNormalizer>();
   const eventNamers = new Map<string, (payload: unknown) => string | null>();
@@ -199,6 +265,13 @@ export function createAgentStatusTracker(): AgentStatusTracker {
   const generations = new Map<string, number>();
   const decoderStates = new Map<string, { normalize: StatusNormalizer; state: unknown }>();
   let lastReceived = -Infinity;
+
+  function subscribe(listener: Listener) {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  }
 
   /**
    * The time this tracker stamps on what it receives itself — a hook's
@@ -216,32 +289,36 @@ export function createAgentStatusTracker(): AgentStatusTracker {
     return lastReceived;
   }
 
-  /**
-   * The ONE way this store moves: adopt the next state, project it, and
-   * notify — but only when the projection actually differs. Every visible change
-   * goes through here, because the visibility test is the step that is easy
-   * to forget at a call site, and forgetting it either wakes every
-   * subscriber for a change nobody can see (a bracket opening) or, worse,
-   * hides one they can.
-   */
-  function commit(next: ReadonlyMap<string, PaneStatus>): void {
-    statuses = next;
-    const panes = new Map<string, PaneActivity>();
-    for (const [id, status] of statuses) panes.set(id, status.activity);
-    const said = new Map<string, AgentPermissionMode>();
-    for (const [id, { mode }] of modes) said.set(id, mode);
-    if (serviceApprovals === snapshot.serviceApprovals &&
-      samePanes(panes, snapshot.panes) && samePanes(said, snapshot.modes)) return;
-    const programPrompts = new Set<string>();
-    for (const [id, activity] of panes) {
-      if (programWaits.has(activity)) programPrompts.add(id);
+  /** Each batch owns one pane. Brackets and mode timestamps are private,
+   * so advancing them alone keeps every published reference intact. */
+  function commit(paneId: string, status: PaneStatus | null, mode: PaneMode | null, approval?: boolean): void {
+    const before = paneActivity(paneId);
+    const activityChanged = before.activity !== status?.activity;
+    const modeChanged = modeOf(paneId) !== mode?.mode;
+    const approvalChanged = approval !== undefined && approvals.set(paneId, approval);
+    if (status) statuses.set(paneId, status);
+    else statuses.delete(paneId);
+    if (mode) modes.set(paneId, mode);
+    else modes.delete(paneId);
+
+    if (!activityChanged && !modeChanged && !approvalChanged) return;
+    if (activityChanged) {
+      prompts.set(paneId, status !== null && programWaits.has(status.activity));
+      activities = undefined;
+      revision++;
     }
-    snapshot = {
-      panes, modes: said,
-      ...(serviceApprovals && { serviceApprovals }),
-      ...(programPrompts.size && { programPrompts }),
-    };
-    for (const listener of [...listeners]) listener();
+    if (modeChanged) modeSnapshot = undefined;
+    snapshot = undefined;
+    // Capture both sides before a listener can publish another change,
+    // even for this same pane.
+    const after = (activityChanged || approvalChanged) && paneActivity(paneId);
+    const notify = [...listeners];
+    if (activityChanged) notify.push(...(paneListeners.activity.get(paneId) ?? []));
+    if (modeChanged) notify.push(...(paneListeners.mode.get(paneId) ?? []));
+    for (const listener of notify) {
+      if (typeof listener === "function") listener();
+      else if (after) listener.activity(paneId, before, after);
+    }
   }
 
   /**
@@ -254,7 +331,7 @@ export function createAgentStatusTracker(): AgentStatusTracker {
    */
   function apply(
     paneId: string, edges: readonly AgentStatusEvent[], cause: string,
-    report?: { prompt: boolean; terminal?: TerminalReportScope; replace?: ProgramEffect; received?: Received },
+    report?: { prompt: boolean; approval?: boolean; terminal?: TerminalReportScope; replace?: ProgramEffect; received?: Received },
   ): PaneActivity | undefined {
     const previous = statuses.get(paneId) ?? null;
     const modeBefore = modes.get(paneId) ?? null;
@@ -285,25 +362,14 @@ export function createAgentStatusTracker(): AgentStatusTracker {
     if (report?.prompt && next?.activity.state === "waiting" && next.activity !== previous?.activity) {
       programWaits.add(next.activity);
     }
-    if (next === previous && mode === modeBefore) return next?.activity;
-    // Only the private watermark moves on a repeat. Keep it so an
-    // older report cannot roll the mode back, without copying the fleet.
-    if (mode && mode !== modeBefore) modes.set(paneId, mode);
-    if (next === previous && mode?.mode === modeBefore?.mode) return next?.activity;
+    if (next === previous && mode === modeBefore && report?.approval === undefined) return next?.activity;
     if (mode && mode.mode !== modeBefore?.mode) {
       log.info(
         "web:status",
         `${paneId}: mode ${modeBefore?.mode ?? "as launched"} → ${mode.mode} by permission-mode@${clock(mode.at)} (${cause})`,
       );
     }
-    let panes = statuses;
-    if (next !== previous) {
-      const changed = new Map(statuses);
-      if (next) changed.set(paneId, next);
-      else changed.delete(paneId);
-      panes = changed;
-    }
-    commit(panes);
+    commit(paneId, next, mode, report?.approval);
     return next?.activity;
   }
 
@@ -502,13 +568,11 @@ export function createAgentStatusTracker(): AgentStatusTracker {
         const guarded = settled.events.map((edge): AgentStatusEvent =>
           current !== previous && edge.kind === "turn-start"
             ? { kind: "turn-observed", at: edge.at } : edge);
-        if (approval !== undefined) setApproval(paneId, approval);
         const prompt = payload.kind === "program.status" && isJsonRecord(payload.record) && payload.record.state === "blocked";
         fold(guarded, checkpointChanged ? "checkpoint-only" : installed ? "receipt-only" : "no-edge",
-          { prompt, terminal, replace: settled.retract ? origin : undefined,
+          { prompt, approval, terminal, replace: settled.retract ? origin : undefined,
           received: settled.receipt && { normalize, receipt: settled.receipt },
         });
-        if (serviceApprovals !== snapshot.serviceApprovals) commit(statuses);
       },
     };
   }
@@ -551,11 +615,7 @@ export function createAgentStatusTracker(): AgentStatusTracker {
       decoderStates.delete(paneId);
       // The mode goes with the activity: what the old process said of itself
       // is no fact about the next one, which starts from its own launch.
-      if (!setApproval(paneId, false) && !statuses.has(paneId) && !modes.has(paneId)) return;
-      const next = new Map(statuses);
-      next.delete(paneId);
-      modes.delete(paneId);
-      commit(next);
+      commit(paneId, null, null, false);
     },
 
     started(paneId, at = receivedNow()) {
@@ -563,7 +623,7 @@ export function createAgentStatusTracker(): AgentStatusTracker {
       const next = processStarted(previous, at);
       if (next === previous) return;
       log.info("web:status", `${paneId}: ${activityWord(previous?.activity)} → ${activityWord(next.activity)} — the process is up`);
-      commit(new Map(statuses).set(paneId, next));
+      commit(paneId, next, modes.get(paneId) ?? null);
     },
 
     sessionChanged(paneId, at = receivedNow()) {
@@ -576,27 +636,29 @@ export function createAgentStatusTracker(): AgentStatusTracker {
       decoderStates.delete(paneId);
       const previous = statuses.get(paneId) ?? null;
       const next = acrossSessionChange(previous, at);
-      if (!setApproval(paneId, false) && next === previous && !modes.has(paneId)) return;
       if (next?.activity !== previous?.activity) {
         log.info("web:status", `${paneId}: ${activityWord(previous?.activity)} → ${activityWord(next?.activity)} — a new conversation`);
       }
-      const panes = new Map(statuses);
-      if (next) panes.set(paneId, next);
-      else panes.delete(paneId);
       // The mode, as at a retire: what the old conversation's agent said of
       // itself is restated by the new one.
-      modes.delete(paneId);
-      commit(panes);
+      commit(paneId, next, null, false);
     },
 
-    getSnapshot() {
-      return snapshot;
-    },
+    activityOf,
+    modeOf,
+    activityRevision: () => revision,
+    getActivities,
+    getSnapshot,
+    subscribe,
+    onActivityChange: (activity) => subscribe({ activity }),
 
-    subscribe(listener) {
-      listeners.add(listener);
+    subscribePane(paneId, field, listener) {
+      const byPane = paneListeners[field];
+      const group = byPane.get(paneId) ?? new Set<() => void>();
+      if (group.size === 0) byPane.set(paneId, group);
+      group.add(listener);
       return () => {
-        listeners.delete(listener);
+        if (group.delete(listener) && group.size === 0) byPane.delete(paneId);
       };
     },
 

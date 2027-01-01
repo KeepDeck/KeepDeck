@@ -174,6 +174,8 @@ function paneContextById(
   return null;
 }
 
+type ReadActivityContext = () => { workspaces: Workspace[]; agents: AgentInfo[] };
+
 /**
  * Watch the activity tracker and announce the transitions worth leaving the
  * app for: the agent needs the user (approval or a question), finished a
@@ -192,46 +194,34 @@ function paneContextById(
  */
 export function initActivityNotifications(
   tracker: AgentStatusTracker,
-  read: () => { workspaces: Workspace[]; agents: AgentInfo[] },
+  read: ReadActivityContext,
 ): () => void {
-  let prev = tracker.getSnapshot();
-  return tracker.subscribe(() => {
-    const next = tracker.getSnapshot();
-    const { workspaces, agents } = read();
+  return tracker.onActivityChange((paneId, before, after) => {
     // The service and the terminal can report the same approval in
     // either order. The first announces it. Returning to the main chat
     // can repeat the terminal prompt while the service still holds it.
-    for (const paneId of next.serviceApprovals ?? []) {
-      if (prev.serviceApprovals?.has(paneId)) continue;
-      const before = prev.panes.get(paneId);
-      // A server can group a form under approvals while the terminal
-      // calls it a question. An asynchronous question is independent.
-      if (prev.programPrompts?.has(paneId)) continue;
-      announceActivity(workspaces, paneId, before, {
+    // A server can group a form under approvals while the terminal
+    // calls it a question. An asynchronous question is independent.
+    if (after.serviceApproval && !before.serviceApproval && !before.programPrompt) {
+      announceActivity(read, paneId, before.activity, {
         state: "waiting", reason: "permission", since: Date.now(),
-      }, agents);
+      });
     }
-    for (const [paneId, activity] of next.panes) {
-      const before = prev.panes.get(paneId);
-      if (before === activity) continue;
-      if (next.programPrompts?.has(paneId) && next.serviceApprovals?.has(paneId)) continue;
-      announceActivity(workspaces, paneId, before, activity, agents);
-    }
-    // A pane LEAVING the store is not an announcement either: its entries
-    // are dated history and history stands.
-    prev = next;
+    if (!after.activity || before.activity === after.activity) return;
+    if (after.programPrompt && after.serviceApproval) return;
+    announceActivity(read, paneId, before.activity, after.activity);
   });
 }
 
 function announceActivity(
-  workspaces: Workspace[],
+  read: ReadActivityContext,
   paneId: string,
   before: PaneActivity | undefined,
   activity: PaneActivity,
-  agents: AgentInfo[],
 ): void {
   const verdict = activityTransition(before, activity);
   if (verdict === "none") return;
+  const { workspaces, agents } = read();
   const c = paneContextById(workspaces, paneId, agents);
   if (!c) return;
   const badge = activityBadge(activity, c.agent?.failureLabels);

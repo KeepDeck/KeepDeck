@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { gitWatchPaths, type GitPosition } from "../domain/deck";
 import { onWorktreeHead, unwatchWorktree, watchWorktree } from "../ipc/worktree";
 import type { WorktreeHead } from "../ipc/worktree";
@@ -14,6 +14,50 @@ function samePosition(a: GitPosition | undefined, b: GitPosition | null): boolea
   return (a?.branch ?? null) === (b?.branch ?? null) && (a?.head ?? null) === (b?.head ?? null);
 }
 
+// Keep the path claimed even while registration is refused. Otherwise every
+// pane title change can launch another git process for a non-repository.
+interface Watch {
+  registered: boolean;
+  retry?: ReturnType<typeof setTimeout>;
+}
+
+// One app controller per webview. Native watchers are keyed only by path, so
+// even a reply to the previous mount must see a new owner's claim.
+const watches = new Map<string, Watch>();
+
+function stopWatch(path: string, watch: Watch) {
+  watches.delete(path);
+  clearTimeout(watch.retry);
+  if (watch.registered) void unwatchWorktree(path).catch(() => {});
+}
+
+function startWatch(path: string, clearHead: () => void) {
+  const watch: Watch = { registered: false };
+  watches.set(path, watch);
+
+  async function register(delayMs: number) {
+    watch.retry = undefined;
+    try {
+      await watchWorktree(path);
+    } catch {
+      if (watches.get(path) !== watch) return;
+      clearHead();
+      // Spread retries after a bulk restore. A folder may become a repository
+      // much later, so keep trying at most once per two minutes after backoff.
+      watch.retry = setTimeout(() => {
+        void register(Math.min(delayMs * 2, 120_000));
+      }, delayMs * (1 + Math.random()));
+      return;
+    }
+    // Rust installs the watcher before replying. A close while awaiting it
+    // still owes an unwatch, unless another pane now owns the same path.
+    const current = watches.get(path);
+    if (current && current.retry === undefined) current.registered = true;
+    else void unwatchWorktree(path).catch(() => {});
+  }
+  void register(5_000);
+}
+
 /**
  * Runtime git HEAD observations, keyed by the pane execution path that
  * `gitWatchPaths` derives from deck domain state. The deck remains durable model state;
@@ -25,24 +69,25 @@ export function useGitHead(deck: Deck): ReadonlyMap<string, GitPosition> {
     () => new Map(),
   );
   const [ready, setReady] = useState(false);
-  // Paths whose watch registration succeeded (or is in flight). A failed
-  // registration is dropped so the next deck change retries it; non-git paths
-  // simply never receive a head entry and therefore render no badge.
-  const watched = useRef(new Set<string>());
+
+  const record = useCallback((path: string, next: GitPosition | null) => {
+    setHeads((prev) => {
+      if (samePosition(prev.get(path), next)) return prev;
+      const copy = new Map(prev);
+      if (next) copy.set(path, next);
+      else copy.delete(path);
+      return copy;
+    });
+  }, []);
 
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | null = null;
     void onWorktreeHead((head) => {
-      if (!watched.current.has(head.path)) return;
-      const next = positionFromEvent(head);
-      setHeads((prev) => {
-        if (samePosition(prev.get(head.path), next)) return prev;
-        const copy = new Map(prev);
-        if (next) copy.set(head.path, next);
-        else copy.delete(head.path);
-        return copy;
-      });
+      // The first HEAD can arrive before registration resolves.
+      const watch = watches.get(head.path);
+      if (disposed || !watch || watch.retry !== undefined) return;
+      record(head.path, positionFromEvent(head));
     }).then((u) => {
       if (disposed) {
         u();
@@ -54,37 +99,24 @@ export function useGitHead(deck: Deck): ReadonlyMap<string, GitPosition> {
     return () => {
       disposed = true;
       unlisten?.();
+      for (const [path, watch] of watches) stopWatch(path, watch);
     };
-  }, []);
+  }, [record]);
 
   useEffect(() => {
     if (!ready) return;
     const current = gitWatchPaths(deck.workspaces);
     for (const path of current) {
-      if (watched.current.has(path)) continue;
-      watched.current.add(path);
-      watchWorktree(path).catch(() => {
-        watched.current.delete(path);
-        setHeads((prev) => {
-          if (!prev.has(path)) return prev;
-          const copy = new Map(prev);
-          copy.delete(path);
-          return copy;
-        });
-      });
+      if (!watches.has(path)) startWatch(path, () => record(path, null));
     }
-    for (const path of [...watched.current]) {
+    // All current paths are accounted for. Only a larger map can have removals.
+    if (watches.size === current.size) return;
+    for (const [path, watch] of watches) {
       if (current.has(path)) continue;
-      watched.current.delete(path);
-      setHeads((prev) => {
-        if (!prev.has(path)) return prev;
-        const copy = new Map(prev);
-        copy.delete(path);
-        return copy;
-      });
-      void unwatchWorktree(path).catch(() => {});
+      stopWatch(path, watch);
+      record(path, null);
     }
-  }, [ready, deck.workspaces]);
+  }, [ready, deck.workspaces, record]);
 
   return heads;
 }

@@ -37,6 +37,8 @@ export interface TerminalWindow {
   facts(): SurfaceFacts;
   /** Hear every fact the terminals tell from now on, after it is kept. */
   subscribe(listener: (fact: TerminalFact) => void): () => void;
+  /** Hear when this session's title changes, including when it is freed. */
+  subscribeTitle(session: SessionId, listener: () => void): () => void;
   dispose(): void;
 }
 
@@ -55,6 +57,7 @@ export function createTerminalWindow(deps: TerminalWindowDeps): TerminalWindow {
   let answered: (claim: Claim | null) => void = () => {};
   const answer = new Promise<Claim | null>((resolve) => (answered = resolve));
   const listeners = new Set<(fact: TerminalFact) => void>();
+  const titleListeners = new Map<SessionId, Set<() => void>>();
   let sentHistory: number | null = null;
   let sendingHistory = false;
   let historyChanged = false;
@@ -62,13 +65,19 @@ export function createTerminalWindow(deps: TerminalWindowDeps): TerminalWindow {
 
   function hear(fact: TerminalFact): void {
     if (disposed) return;
+    const previous = facts;
     facts = heard(facts, fact);
+    const titleChanged = previous.titles !== facts.titles;
     if (fact.kind === "launched") deps.sessions.launched(fact.session);
     if (fact.kind === "entered") {
       const paneId = deps.sessions.paneOf(fact.session);
       if (paneId !== null) deps.entered(paneId, fact.entry);
     }
     for (const listener of [...listeners]) listener(fact);
+    if (titleChanged && (fact.kind === "title" || fact.kind === "freed")) {
+      const group = titleListeners.get(fact.session);
+      if (group) for (const listener of [...group]) listener();
+    }
   }
 
   function sendHistory(): void {
@@ -127,10 +136,19 @@ export function createTerminalWindow(deps: TerminalWindowDeps): TerminalWindow {
         listeners.delete(listener);
       };
     },
+    subscribeTitle(session, listener) {
+      const group = titleListeners.get(session) ?? new Set<() => void>();
+      if (group.size === 0) titleListeners.set(session, group);
+      group.add(listener);
+      return () => {
+        if (group.delete(listener) && group.size === 0) titleListeners.delete(session);
+      };
+    },
     dispose() {
       disposed = true;
       stopHistory();
       listeners.clear();
+      titleListeners.clear();
     },
   };
 }

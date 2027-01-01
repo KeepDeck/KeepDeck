@@ -4,7 +4,10 @@ import { claudePresentation } from "../plugins/claude/src/presentation";
 import { codexPresentation } from "../plugins/codex/src/presentation";
 import { kimiPresentation } from "../plugins/kimi/src/presentation";
 import { opencodePresentations } from "../plugins/opencode-common/src/presentation";
-import { cleanAutoTitle } from "../src/domain/deck";
+import { createDeckActions } from "../src/app/deckActions";
+import { createDeckStore } from "../src/app/deckStore";
+import { cleanAutoTitle, paneDisplayTitle } from "../src/domain/deck";
+import { deckState, teamedWorkspace } from "../src/domain/deck/reducer.testSupport";
 import { activityBadge } from "../src/presentation/activityBadge";
 import { SPARE_SLOTS } from "../src/presentation/usagePalette";
 
@@ -45,10 +48,28 @@ describe("the bundled agents' presentation", () => {
   it.each([
     ["claude", "✳ ✻ ◐ ◑ ⠂ ⠐"],
     ["codex", "⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏"],
-  ])("%s has its title read without the frames of its own spinner", (agent, frames) => {
-    for (const frame of frames.split(" ")) {
+  ])("%s spinner frames leave the title and deck revision unchanged", (agent, spinner) => {
+    const frames = spinner.split(" ");
+    const agents = Object.entries(PRESENTATIONS).map(([id, presentation]) => ({ id, label: id, titleGlyphs: presentation.oscLeadingGlyphs }));
+    const ws = teamedWorkspace("ws", ["pane"]);
+    ws.panes[0] = { ...ws.panes[0], agentType: agent, autoTitle: `${frames[0]} Fix the feed` };
+    const store = createDeckStore(deckState({ workspaces: [ws] }), () => agents);
+    const deck = createDeckActions(store);
+    const title = (text: string) => deck.setPaneAutoTitle("ws", "pane", text);
+    for (const frame of frames) {
       expect(cleanAutoTitle(`${frame} Fix the feed`, PRESENTATIONS[agent]?.oscLeadingGlyphs), frame).toBe("Fix the feed");
+      title(`${frame} Fix the feed`);
     }
+    expect(store.revision()).toBe(0);
+
+    deck.renamePane("ws", "pane", "Custom");
+    title(`${frames[0]} Review the feed`);
+    const displayed = () => paneDisplayTitle(store.getSnapshot().workspaces[0].panes[0], 0, agents);
+    expect(displayed()).toBe("Custom");
+    deck.renamePane("ws", "pane", "");
+    expect(displayed()).toBe("Review the feed");
+    title(`${frames[0]}  `);
+    expect(displayed()).toBe(`${agent} 1`);
   });
 
   it("gives each agent its own chart colour, none of them a spare slot", () => {

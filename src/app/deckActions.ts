@@ -19,6 +19,7 @@ import {
 } from "../domain/deck";
 import type { WorkspaceRef } from "../domain/workspaceInstance";
 import type { JournalRecords } from "../domain/journal";
+import { nextAutoTitle } from "../presentation/paneAutoTitle";
 import type { DeckStore } from "./deckStore";
 import { mintWorkspaceId } from "./ids";
 
@@ -70,6 +71,43 @@ export type FrameKeyAction = keyof Pick<
 const nowIso = () => new Date().toISOString();
 
 const byStore = new WeakMap<DeckStore, DeckActions>();
+
+// As more panes report titles, continue each list's search where it
+// stopped. Remember the first match for each id, as Array.find does.
+function titleLookup<T extends { id: string }>() {
+  const lists = new WeakMap<readonly T[], { next: number; found: Map<string, T> }>();
+  return (list: readonly T[], id: string): T | undefined => {
+    let index = lists.get(list);
+    if (!index) {
+      index = { next: 0, found: new Map() };
+      lists.set(list, index);
+    }
+    const known = index.found.get(id);
+    if (known) return known;
+    while (index.next < list.length) {
+      const item = list[index.next++];
+      const key = item.id;
+      if (!index.found.has(key)) index.found.set(key, item);
+      if (key === id) return item;
+    }
+    return undefined;
+  };
+}
+
+const titleWorkspace = titleLookup<Workspace>();
+const titlePane = titleLookup<Pane>();
+
+// A real title change replaces the list. Keep the ordinary findPane
+// for a fresh list and save its result only if the title stayed put.
+const firstTitlePane = new WeakMap<Workspace[], { wsId: string; paneId: string; pane: Pane }>();
+
+function findTitlePane(workspaces: Workspace[], wsId: string, paneId: string): Pane | undefined {
+  const first = firstTitlePane.get(workspaces);
+  if (!first) return findPane(workspaces, wsId, paneId);
+  if (first.wsId === wsId && first.paneId === paneId) return first.pane;
+  const ws = titleWorkspace(workspaces, wsId);
+  return ws && titlePane(ws.panes, paneId);
+}
 
 export function createDeckActions(store: DeckStore): DeckActions {
   const existing = byStore.get(store);
@@ -166,8 +204,17 @@ function buildDeckActions(store: DeckStore) {
       dispatch({ type: "setFoldedGroups", wsId, list, groups }),
     renamePane: (wsId: string, paneId: string, name: string) =>
       dispatch({ type: "renamePane", wsId, paneId, name }),
-    setPaneAutoTitle: (wsId: string, paneId: string, title: string) =>
-      dispatch({ type: "setPaneAutoTitle", wsId, paneId, title }),
+    setPaneAutoTitle: (wsId: string, paneId: string, title: string) => {
+      const state = store.getSnapshot();
+      const pane = findTitlePane(state.workspaces, wsId, paneId);
+      if (!pane) return state;
+      const next = nextAutoTitle(pane, title, store.titleAgents());
+      if (next === pane.autoTitle) {
+        if (!firstTitlePane.has(state.workspaces)) firstTitlePane.set(state.workspaces, { wsId, paneId, pane });
+        return state;
+      }
+      return dispatch({ type: "setPaneAutoTitle", wsId, paneId, title: next ?? "" });
+    },
     /** Settle a team's roster — name and every member's role — as one
      * change: the one write the roster surfaces make. */
     settleRoster: (

@@ -16,12 +16,12 @@ export function usePaneRunsYolo(paneId: string, start: PaneYoloStart): boolean {
 /** The badge's answer for any pane, at the moment of asking — for a fork,
  * which starts from how its source runs now. */
 export function paneYoloReader(
-  statusTracker: Pick<AgentStatusTracker, "getSnapshot">,
+  statusTracker: Pick<AgentStatusTracker, "modeOf">,
   orchestrator: Pick<AgentOrchestrator, "getView">,
 ): (pane: Pane) => boolean {
   return (pane) =>
     paneRunsYolo({
-      said: statusTracker.getSnapshot().modes.get(pane.id) ?? null,
+      said: statusTracker.modeOf(pane.id) ?? null,
       ...paneYoloStart(pane.yolo, orchestrator.getView().specs[pane.id]),
     });
 }

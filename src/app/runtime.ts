@@ -590,7 +590,7 @@ export function createAppRuntime(
   // early.
   const assignments = createAssignmentPort({
     state: paneSessionState,
-    activity: (pane) => mail.answering(pane) ? undefined : statusTracker.getSnapshot().panes.get(pane),
+    activity: (pane) => mail.answering(pane) ? undefined : statusTracker.activityOf(pane),
     view: (pane) => lifecycleSnapshot.current()?.starts?.panes[pane],
     onBound,
     subscribe: (listener) => lifecycleSnapshot.subscribe(listener),
@@ -661,7 +661,7 @@ export function createAppRuntime(
         },
       },
       status: {
-        activityOf: (paneId) => statusTracker.getSnapshot().panes.get(paneId),
+        activityOf: statusTracker.activityOf,
         reports: paneReports,
         subscribe: statusTracker.subscribe,
         onContextRebuilt: statusTracker.onContextRebuilt,
@@ -827,7 +827,7 @@ export function createAppRuntime(
     stage: stageActions,
     skills,
     mcpLibrary: mcp.library,
-    activityOf: (paneId) => statusTracker.getSnapshot().panes.get(paneId),
+    activityOf: statusTracker.activityOf,
     reportedModelOf: (paneId, sessionId) => {
       const process = paneSessionState(paneId);
       return process.kind === "live" ? paneModels.last(paneId, process.session, sessionId) : undefined;

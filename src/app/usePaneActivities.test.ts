@@ -63,12 +63,16 @@ describe("usePaneActivities", () => {
     expect(latest.get("pane-1")?.state).toBe("working");
     reportEdge("pane-1", { kind: "turn-end", at: 2 });
     expect(latest.get("pane-1")?.state).toBe("done");
+    act(() => statusTracker.clear("pane-1"));
+    expect(latest.has("pane-1")).toBe(false);
   });
 
-  it("keeps the snapshot's identity while nothing lands", () => {
+  it("keeps the activity snapshot across mode changes and unrelated renders", () => {
     reportEdge("pane-1", { kind: "turn-start", at: 1 });
     const before = latest;
     const rendersBefore = renders;
+    reportEdge("pane-1", { kind: "permission-mode", mode: "auto", at: 2 });
+    expect(renders).toBe(rendersBefore);
     render();
     expect(renders).toBeGreaterThan(rendersBefore);
     expect(latest).toBe(before);

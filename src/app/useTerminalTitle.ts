@@ -7,6 +7,10 @@ import { useRuntimePart } from "./runtimeContext";
  * terminal is freed. */
 export function useTerminalTitle(session: SessionId | null): string | null {
   const terminals = useRuntimePart("terminals");
+  const subscribe = useCallback((listener: () => void) => {
+    if (session === null) return () => {};
+    return terminals.subscribeTitle(session, listener);
+  }, [terminals, session]);
   const read = useCallback(() => (session === null ? null : (terminals.facts().titles.get(session) ?? null)), [terminals, session]);
-  return useSyncExternalStore(terminals.subscribe, read, read);
+  return useSyncExternalStore(subscribe, read, read);
 }

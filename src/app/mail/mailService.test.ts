@@ -35,14 +35,8 @@ function setup(
   // move onto team-1.
   let panes: Pane[] = [
     { id: "pane-1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } },
-    { id: "pane-2", agentType: "claude", team: { roleId: null, teamId: "team-r", role: "lead" } },
+    { id: "pane-2", agentType: "codex", team: { roleId: null, teamId: "team-r", role: "lead" } },
   ];
-  const agentTypes: Record<string, string> = {
-    "pane-1": "claude",
-    "pane-2": "codex",
-    "pane-3": "claude",
-    "pane-9": "kimi",
-  };
   const activity = new Map<string, PaneActivity>([
     ["pane-1", READY],
     ["pane-2", READY],
@@ -90,7 +84,7 @@ function setup(
         // Who an address names is the roles domain's, tested there; the one
         // address these cases send to, `lead@team-r`, names pane-2.
         resolve: async () => ({ kind: "found", pane: "pane-2" }),
-        agentTypeOf: (paneId: string) => agentTypes[paneId] ?? "claude",
+        agentTypeOf: (paneId) => panes.find((pane) => pane.id === paneId)?.agentType ?? null,
         reachOf: () => ({ kind: "running" }),
       },
       roleCatalog: () => shipped,
@@ -317,8 +311,6 @@ describe("createMailService", () => {
     // for about two seconds, for every user, mostly to learn a fact nothing
     // would read. So the question belongs here, with its only consumer.
     const h = setup();
-    // One per agent TYPE — the two panes run different CLIs, and a third
-    // repeating one of them adds nothing.
     expect(h.learned).toEqual(["claude", "codex"]);
   });
 
@@ -337,12 +329,20 @@ describe("createMailService", () => {
     h.learned.length = 0;
 
     const seat = (role: string) => ({ teamId: "team-1", role, roleId: null });
-    h.closePanes([{ id: "pane-1", agentType: "claude", team: seat("lead") }, { id: "pane-2", agentType: "claude", team: seat("impl-1") }]);
+    h.rosterBecomes([
+      { id: "pane-1", agentType: "claude", team: seat("lead") },
+      { id: "pane-2", agentType: "codex", team: seat("impl-1") },
+    ]);
     expect(h.learned).toEqual(["claude", "codex"]);
 
-    // And a pane running something new is asked about along with the rest.
+    // A restart can change the agent on pane-2. The new pane-9 runs
+    // the same agent as pane-1 and needs no second request.
     h.learned.length = 0;
-    h.closePanes([{ id: "pane-1", agentType: "claude", team: seat("lead") }, { id: "pane-9", agentType: "claude", team: seat("impl-2") }]);
+    h.rosterBecomes([
+      { id: "pane-1", agentType: "claude", team: seat("lead") },
+      { id: "pane-2", agentType: "kimi", team: seat("impl-1") },
+      { id: "pane-9", agentType: "claude", team: seat("impl-2") },
+    ]);
     expect(h.learned).toEqual(["claude", "kimi"]);
   });
 
@@ -479,6 +479,9 @@ describe("createMailService", () => {
     await h.send("hi");
     expect(h.rung).toEqual(["pane-2"]);
     h.touches("pane-2");
+    // Closing a different pane must leave this composer's protection intact.
+    h.touches("pane-1");
+    h.closePanes([{ id: "pane-2", agentType: "codex", team: { roleId: null, teamId: "team-r", role: "lead" } }]);
     h.service.wakeDeclined("pane-2", { reason: "stopped", draft: false });
     expect(h.woken).toEqual([]);
     // A touch in ANOTHER pane says nothing about this one.

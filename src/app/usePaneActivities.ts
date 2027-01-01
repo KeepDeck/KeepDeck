@@ -2,8 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { PaneActivity } from "../domain/status";
 import type { AgentStatusTracker } from "./agentStatusTracker";
 
-/** The tracker as this hook reads it: its snapshot, and when that changes. */
-export type PaneActivitySource = Pick<AgentStatusTracker, "subscribe" | "getSnapshot">;
+export type PaneActivitySource = Pick<AgentStatusTracker, "subscribe" | "activityRevision" | "getActivities">;
 
 /**
  * Every pane's live activity, as ONE subscription for whatever surface asks
@@ -19,6 +18,8 @@ export type PaneActivitySource = Pick<AgentStatusTracker, "subscribe" | "getSnap
 export function usePaneActivities(
   statusTracker: PaneActivitySource,
 ): ReadonlyMap<string, PaneActivity> {
-  return useSyncExternalStore(statusTracker.subscribe, statusTracker.getSnapshot)
-    .panes;
+  // React checks the store on every signal, even when it batches renders.
+  // Read the immutable map synchronously in the same render as its revision.
+  useSyncExternalStore(statusTracker.subscribe, statusTracker.activityRevision);
+  return statusTracker.getActivities();
 }

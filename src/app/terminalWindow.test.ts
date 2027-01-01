@@ -95,6 +95,28 @@ describe("the page life's terminal window", () => {
     expect(leaving).not.toHaveBeenCalled();
   });
 
+  it("tells only the readers of the title that changed, including its removal", () => {
+    const r = rig();
+    void r.terminals.claim();
+    const seen: (string | undefined)[] = [];
+    const read = () => seen.push(r.terminals.facts().titles.get(3));
+    const stop = r.terminals.subscribeTitle(3, read);
+    const all: string[] = [];
+    r.terminals.subscribe((fact) => all.push(fact.kind));
+    r.tell({ kind: "title", session: 3, title: "first" });
+    r.tell({ kind: "title", session: 3, title: "first" });
+    r.tell({ kind: "title", session: 4, title: "other" });
+    r.tell({ kind: "caret", view: 3, col: 1, row: 0 });
+    const remaining: (string | undefined)[] = [];
+    r.terminals.subscribeTitle(3, () => remaining.push(r.terminals.facts().titles.get(3)));
+    r.tell({ kind: "title", session: 3, title: "" });
+    stop();
+    r.tell({ kind: "freed", session: 3 });
+    expect(seen).toEqual(["first", ""]);
+    expect(remaining).toEqual(["", undefined]);
+    expect(all).toEqual(["title", "title", "title", "caret", "title", "freed"]);
+  });
+
   it("tells the session registry when a session's program first spoke", () => {
     const r = rig();
     void r.terminals.claim();

@@ -194,17 +194,6 @@ export function createMailService(deps: MailServiceDeps): MailService {
     return agentType ? deps.agents.statusOf(agentType) : undefined;
   };
 
-  /** The panes that exist right now. A closed pane's queue, inbox and the
-   * debts drawn on it are swept, or they would sit for the rest of the run
-   * with nobody to deliver to. (Pane ids are not reissued within a run;
-   * across a restart they can be, and mail does not outlive one.) */
-  const livePaneIds = () =>
-    new Set(
-      deps.deck
-        .workspaces()
-        .flatMap((workspace) => workspace.panes.map((pane) => pane.id)),
-    );
-
   /**
    * Make sure we know the CLI version of every agent currently on the deck.
    *
@@ -224,16 +213,24 @@ export function createMailService(deps: MailServiceDeps): MailService {
    * The cost of not memoising is two array `find`s and a capability check
    * per distinct agent type per notification, against a correctness hole.
    */
-  const learnLiveVersions = () => {
-    const seen = new Set<string>();
+  const syncPanes = (source: "deck" | "agents") => {
+    // Only a deck change can close a pane. Find stale touches during the
+    // same walk, keeping an id only if its composer was touched.
+    const closed = source === "deck" && touchedSinceRing.size > 0
+      ? new Set(touchedSinceRing)
+      : null;
+    const agentTypes = new Set<string>();
     for (const workspace of deps.deck.workspaces()) {
       for (const pane of workspace.panes) {
-        const agentType = deps.deck.agentTypeOf(pane.id);
-        if (!agentType || seen.has(agentType)) continue;
-        seen.add(agentType);
-        deps.agents.learnVersion(agentType);
+        closed?.delete(pane.id);
+        const { agentType } = pane;
+        if (agentType) agentTypes.add(agentType);
       }
     }
+    if (closed) {
+      for (const paneId of closed) touchedSinceRing.delete(paneId);
+    }
+    for (const agentType of agentTypes) deps.agents.learnVersion(agentType);
   };
 
   /** Where a pane stands, read off the live deck: its workspace, itself and
@@ -342,18 +339,11 @@ export function createMailService(deps: MailServiceDeps): MailService {
     mail: manager,
   });
   const presence = startPresence();
-  learnLiveVersions();
+  syncPanes("deck");
 
   // What a closed pane's mail was is the lifecycle's to forget, by command
   // to the mail's owner. Only this service's own view follows the deck.
-  const unsubscribePanes = deps.deck.subscribe(() => {
-    const live = livePaneIds();
-    for (const paneId of [...touchedSinceRing]) {
-      if (!live.has(paneId)) touchedSinceRing.delete(paneId);
-    }
-    // A pane that just appeared may run an agent nobody has asked about.
-    learnLiveVersions();
-  });
+  const unsubscribePanes = deps.deck.subscribe(() => syncPanes("deck"));
   const unsubscribeComposer = deps.composer.subscribe((paneId) => touchedSinceRing.add(paneId));
   // The registry is EMPTY while the deck hydrates, so the walk above finds
   // nothing to ask about — and without this the answer was only ever learned
@@ -362,7 +352,7 @@ export function createMailService(deps: MailServiceDeps): MailService {
   // active, which adds no contribution and notifies nobody. What covers a
   // Rescan is the port forgetting what it cached, so the next deck change
   // asks again.
-  const unsubscribeAgents = deps.agents.onAgentsChanged(learnLiveVersions);
+  const unsubscribeAgents = deps.agents.onAgentsChanged(() => syncPanes("agents"));
 
   return {
     current: () => (disposed ? null : manager),
