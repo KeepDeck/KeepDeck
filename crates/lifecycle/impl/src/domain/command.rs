@@ -225,6 +225,9 @@ pub enum Cmd {
         workspace: WorkspaceId, team: TeamId, place: TeamPlace,
         previous: Box<super::machine::queries::PreviousTeamTarget>,
     },
+    /// The team's next target becomes the worktree made for it, if the deck
+    /// still holds `from`. Members retain their starts.
+    MoveTeam { workspace: WorkspaceId, team: TeamId, from: Box<TeamDestination>, to: Box<TeamDestination> },
     /// A failed creation is tried again: the card shows it creating.
     RetryTeam { workspace: WorkspaceId, team: TeamId },
     /// The team's worktree is there: it runs from now on.
@@ -448,6 +451,7 @@ impl Cmd {
             | Cmd::ApplyWorkspaceEdit { .. }
             | Cmd::AddTeam { .. }
             | Cmd::ChangeTeamTarget { .. }
+            | Cmd::MoveTeam { .. }
             | Cmd::RetryTeam { .. }
             | Cmd::SettleTeam { .. }
             | Cmd::FailTeam { .. }

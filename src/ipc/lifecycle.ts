@@ -134,7 +134,10 @@ export function checkTeamShare(site: Site, shared: boolean, confirmation: string
 }
 
 /** The place hint for a new worktree of a project folder, or the verdict on
- * one typed by hand. A project with one folder needs no `folderId`. */
-export function locationFor(workspace: WorkspaceId, candidate: Place | null, folderId?: string): Promise<Location> {
-  return invoke<Location>("lifecycle_location", { workspace, candidate, ...(folderId !== undefined && { folderId }) });
+ * one typed by hand. A project with one folder needs no `folderId`. With
+ * `team`, the answer also names the target that team would leave. */
+export function locationFor(workspace: WorkspaceId, candidate: Place | null, folderId?: string, team?: TeamId): Promise<Location> {
+  return invoke<Location>("lifecycle_location", {
+    workspace, candidate, ...(folderId !== undefined && { folderId }), ...(team !== undefined && { team }),
+  });
 }

@@ -9,6 +9,8 @@
 
 use super::boundary::Boundary;
 mod target;
+mod team_move;
+pub(super) use team_move::{advance_move, moving_team, work_move, TeamMove};
 pub(super) use target::{advance_target, begin_target, TargetChange};
 pub use target::{check_team_share, TeamShareCheck};
 use super::{answer_op, durable, finish, Clean, Effect, Event, Fx, Kind, Op, State, StepResult, Timer, Warning, HOOK_DEADLINE};
@@ -423,7 +425,16 @@ pub(super) fn reserved(state: &State, path: &Dir) -> bool {
     dispatched(state).any(|dir| dir.overlaps(path))
 }
 
+/// The worktree an operation makes, for its own team or for a standing one.
 pub(super) fn create_of(op: &Op) -> Option<&Create> {
+    match &op.kind {
+        Kind::MoveTeam(change) => change.making(),
+        _ => team_made_by(op),
+    }
+}
+
+/// The team an operation brings into being. It has nowhere else to run.
+pub(super) fn team_made_by(op: &Op) -> Option<&Create> {
     match &op.kind {
         Kind::Create(create) => Some(&**create),
         Kind::Fork(fork) => fork.create.as_ref(),
@@ -574,6 +585,7 @@ pub(super) fn spaces_overlap(a: Option<&Dir>, b: Option<&Dir>) -> bool {
 fn create_mut(op: &mut Op) -> Option<&mut Create> {
     match &mut op.kind {
         Kind::Create(create) => Some(&mut **create),
+        Kind::MoveTeam(change) => Some(&mut change.create),
         Kind::Fork(fork) => fork.create.as_mut(),
         _ => None,
     }
@@ -723,12 +735,15 @@ pub(super) fn release_creations(state: &mut State, close: OpId, fx: &mut Fx) {
 
 pub fn verified(state: &mut State, id: OpId, result: Result<(), String>, fx: &mut Fx) {
     let Some(op) = state.ops.get_mut(&id) else { return };
-    let Kind::Create(create) = &mut op.kind else { return };
-    if op.owed || create.stage != CreateStage::Verifying { return }
+    if op.owed { return }
+    let Some(create) = create_mut(op).filter(|create| create.stage == CreateStage::Verifying) else { return };
     let ticket = create.ticket.as_ref().expect("recovering a receipt");
     if let Err(reason) = result {
         fx.warn(Warning::CreationUncertain { op: id, path: ticket.path.clone(), reason });
-        op.owed = true;
+        match &mut op.kind {
+            Kind::MoveTeam(change) => team_move::unproven(change),
+            _ => op.owed = true,
+        }
         return;
     }
     let birth = ticket.birth.clone().expect("recovering a receipt");
@@ -757,6 +772,9 @@ pub fn created(state: &mut State, id: OpId, result: Created, fx: &mut Fx) {
 
 fn apply_created(state: &mut State, id: OpId, result: Created, fx: &mut Fx) {
     let Some(op) = state.ops.get_mut(&id) else { return };
+    if matches!(op.kind, Kind::MoveTeam(_)) {
+        return team_move::made(state, id, result, fx);
+    }
     let workspace = op.workspace.clone();
     let Some(create) = create_mut(op) else { return };
     let ticket = create.ticket.clone().expect("a ticket");

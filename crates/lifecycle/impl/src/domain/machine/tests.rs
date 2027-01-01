@@ -2488,7 +2488,7 @@ fn change_to_other_project_root(sim: &mut Sim) -> Intent {
     let (read, disk) = sim.team_facts(&ws(), "other", &target);
     let preview = read.target_preview(&sim.state, Some(team("1")), target, &disk);
     let queries::TeamTargetPreview::Ready { checked, users, .. } = preview else { panic!("{preview:?}") };
-    Intent::ChangeTeamTarget { workspace: ws(), team: team("1"), site: Site::Checked { checked, users, share: false } }
+    Intent::ChangeTeamTarget { workspace: ws(), team: team("1"), site: Site::Checked { checked, users, share: false }, previous: None }
 }
 
 #[test]
@@ -3048,7 +3048,7 @@ fn all_project_roots_protect_creation_and_cleanup_without_sharing_branch_names()
     sim.state.receipts.push(owned(1));
     let mut starts = root_facts();
     starts.workspaces.get_mut(&ws()).unwrap().teams.insert(
-        team("second"), start::StartDirectory { folder_id: Some("second".into()), cwd: "/second".into(), assigned_at: Revision(0) },
+        team("second"), start::StartDirectory { folder_id: Some("second".into()), cwd: "/second".into(), assigned_at: Revision(0), target: None },
     );
     let ask = sim.next_ask();
     sim.send(Event::Handshake { ask, deck: facts, load: Load::Loaded, starts: Some(starts) });
@@ -5970,6 +5970,7 @@ fn a_creation_git_refused_is_failed_with_retry_and_the_retry_makes_it() {
 mod planting;
 mod team_controls;
 mod tree_source;
+mod team_move;
 mod reload;
 mod roster;
 mod restart;
@@ -6166,6 +6167,8 @@ fn every_refusal() -> Vec<Refusal> {
         Refusal::RelativeCwd,
         Refusal::CwdNotEmpty { teams: 1, panes: 2 },
         Refusal::MarkTooLong,
+        Refusal::WorktreeNotCreated { path: "/wt/review".into(), reason: "no space".into() },
+        Refusal::TeamNotMoved { path: "/wt/review".into() },
         Refusal::AlreadyUp,
         Refusal::CannotStop,
         Refusal::CannotSuspend,
@@ -6198,6 +6201,8 @@ fn every_refusal() -> Vec<Refusal> {
             | Refusal::RelativeCwd
             | Refusal::CwdNotEmpty { .. }
             | Refusal::MarkTooLong
+            | Refusal::WorktreeNotCreated { .. }
+            | Refusal::TeamNotMoved { .. }
             | Refusal::AlreadyUp
             | Refusal::CannotStop
             | Refusal::CannotSuspend
@@ -6336,6 +6341,19 @@ fn every_due() -> Vec<Due> {
             place: crate::domain::command::TeamPlace::Checking { folder_id: "root".into(), instance: "i".into(), replay: None },
             previous: Box::new(queries::PreviousTeamTarget { cwd: Dir::new("/wt/kd-app-1"), branch: Some("kd/app/1".into()), generation: 1 }),
         },
+        Cmd::MoveTeam {
+            workspace: w(), team: team("1"),
+            from: Box::new(crate::domain::command::TeamDestination {
+                cwd: Dir::new("/repo"), branch: None, target: crate::domain::command::TeamBinding::Main { folder_id: "root".into() },
+            }),
+            to: Box::new(crate::domain::command::TeamDestination {
+                cwd: Dir::new("/wt/review"), branch: Some("review".into()),
+                target: crate::domain::command::TeamBinding::Linked {
+                    folder_id: "k0".into(), path: Dir::new("/wt/review"),
+                    registration: crate::domain::doors::LinkedKey { checkout: "1:3".into(), admin: "1:4".into() },
+                },
+            }),
+        },
     ];
     for cmd in &every {
         match cmd {
@@ -6346,6 +6364,7 @@ fn every_due() -> Vec<Due> {
             | Cmd::ApplyWorkspaceEdit { .. }
             | Cmd::AddTeam { .. }
             | Cmd::ChangeTeamTarget { .. }
+            | Cmd::MoveTeam { .. }
             | Cmd::RetryTeam { .. }
             | Cmd::SettleTeam { .. }
             | Cmd::FailTeam { .. }
@@ -10640,7 +10659,7 @@ fn root_facts() -> StartFacts {
         assigned_at: Revision(0),
         teams: BTreeMap::new(),
     };
-    workspace.teams.insert(team("1"), start::StartDirectory { folder_id: None, cwd: "/wt/kd-app-1".into(), assigned_at: Revision(0) });
+    workspace.teams.insert(team("1"), start::StartDirectory { folder_id: None, cwd: "/wt/kd-app-1".into(), assigned_at: Revision(0), target: None });
     facts.workspaces.insert(ws(), workspace);
     facts.workspaces.insert(elsewhere(), start::StartWorkspace {
         folder_id: None, archived: None, folder_assigned_at: None,

@@ -85,6 +85,7 @@ impl Host {
                             folder_id: None,
                             cwd: root.into(),
                             assigned_at: Revision(1),
+                            target: None,
                         },
                     )]
                     .into(),

@@ -76,7 +76,7 @@ import { logFrameFault } from "../stageFrames";
 import { ownerRefused, type CommandOwner } from "../lifecycleSnapshot";
 import { currentBindings } from "./recordedStart";
 import { landingOf } from "./landingOf";
-import { conversationOf, sameFact, staleStep, startIdleOf, workspaceSettingsOf, type StartFactsOwner } from "./startFacts";
+import { conversationOf, sameFact, staleStep, startIdleOf, teamBindingOf, workspaceSettingsOf, type StartFactsOwner } from "./startFacts";
 
 /** A member being seated: its pane, its draft — whose role is the ask until
  * the catalog answers, then the address it gave — the role the catalog
@@ -282,6 +282,26 @@ export function createDeckCommands(
   function matchesDestination(team: Team, destination: TeamDestination): boolean {
     return team.location.kind === "attached" && team.location.cwd === destination.cwd
       && (team.location.branch ?? null) === destination.branch && sameFact(team.target, destination.target);
+  }
+
+  /** The team's next target only: members keep their starts. A page opened
+   * after this was written finds it done, and a team sent elsewhere since
+   * stays there. */
+  function moveTeam(cmd: Extract<Cmd, { kind: "moveTeam" }>): Promise<Outcome> {
+    return written((deck) => {
+      const ws = workspace(cmd.workspace, deck);
+      const team = ws && findTeam(ws, cmd.team);
+      if (!ws || !team) return { kind: "gone", what: "team" };
+      const at = (destination: TeamDestination) => team.location.kind === "attached"
+        && sameDirectory(team.location.cwd, destination.cwd) && (team.location.branch ?? null) === destination.branch
+        && sameFact(teamBindingOf(ws, team), destination.target);
+      const { cwd, branch, target } = cmd.to;
+      if (at(cmd.to)) return null;
+      if (!at(cmd.from)) return { kind: "failed" };
+      const location = locationOf(ws, { kind: "attached", cwd, branch });
+      deck.applyWorkspaceEdit({ ...ws, teams: ws.teams?.map((row) => row === team ? { ...row, location, target } : row) });
+      return null;
+    });
   }
 
   async function changeTeamTarget(id: CommandId, cmd: Extract<Cmd, { kind: "changeTeamTarget" }>): Promise<Outcome> {
@@ -658,6 +678,8 @@ export function createDeckCommands(
         });
       case "changeTeamTarget":
         return changeTeamTarget(id, cmd);
+      case "moveTeam":
+        return moveTeam(cmd);
       case "addTeam":
         return addTeam(id, cmd);
       case "retryTeam":

@@ -2,7 +2,7 @@
 //! the reconciliation that does what the deck's watcher used to do after a
 //! load.
 
-use super::create::{Create, CreateStage, Fork, ForkStage};
+use super::create::{Create, CreateStage, Fork, ForkStage, TeamMove};
 use super::start::StartFacts;
 use super::teardown::{TearPhase, Teardown, Unheld};
 use super::{Book, Clean, Effect, Event, Forgotten, Fx, Kind, Op, Sent, State};
@@ -125,7 +125,7 @@ fn entry_panes(entry: &Entry) -> Vec<PaneId> {
     let mut panes = match &entry.work {
         Work::Close { panes, .. } | Work::Archive { panes } => panes.clone(),
         Work::Fork { pane, .. } => vec![*pane],
-        Work::Create { .. } | Work::RemoveUnheld { .. } | Work::ManageWorktree { .. } => Vec::new(),
+        Work::Create { .. } | Work::MoveTeam { .. } | Work::RemoveUnheld { .. } | Work::ManageWorktree { .. } => Vec::new(),
     };
     for sent in &entry.commands {
         match &sent.command.cmd {
@@ -188,7 +188,7 @@ fn creation_saved(state: &mut State, entry: &Entry, team: &TeamId, ticket: &Tick
 
 /// A successful worker may have persisted the receipt just before the
 /// operation received its answer. Only this exact attempt may use it.
-fn recovered(state: &State, entry: &Entry, team: &TeamId, ticket: &Ticket) -> Option<Ticket> {
+pub(super) fn receipt_of(state: &State, entry: &Entry, team: &TeamId, ticket: &Ticket) -> Option<Ticket> {
     let plan = ticket.plan.as_ref()?;
     if plan.attempt.is_empty() || ticket.issue.is_some() || !state.boot.cleans() || state.usage.unknown() {
         return None;
@@ -201,6 +201,11 @@ fn recovered(state: &State, entry: &Entry, team: &TeamId, ticket: &Ticket) -> Op
     {
         return None;
     }
+    Some(receipt.ticket.clone())
+}
+
+fn recovered(state: &State, entry: &Entry, team: &TeamId, ticket: &Ticket) -> Option<Ticket> {
+    let receipt = receipt_of(state, entry, team, ticket)?;
     if let Some(row) = state.world.teams.get(team) {
         if row.workspace != entry.workspace || !match &row.at {
             TeamAt::Failed { ticket: saved } => saved.same_request(ticket),
@@ -210,7 +215,7 @@ fn recovered(state: &State, entry: &Entry, team: &TeamId, ticket: &Ticket) -> Op
             return None;
         }
     }
-    Some(receipt.ticket.clone())
+    Some(receipt)
 }
 
 fn pending_creation(state: &State, entry: &Entry, team: &TeamId, ticket: &Ticket) -> Option<Ticket> {
@@ -348,6 +353,11 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], deck: &DeckFacts
             }
             Kind::Create(Box::new(create))
         }
+        Work::MoveTeam { team, ticket, from, stop } => {
+            let (change, waits) = TeamMove::restore(state, entry, team, ticket, from, *stop);
+            owed = waits;
+            Kind::MoveTeam(Box::new(change))
+        }
         Work::Fork { pane, source, team, ticket, discard } => {
             // A restored fork only rolls back what made it onto disk.
             // Replaying its unconfirmed additions would create new rows
@@ -427,8 +437,8 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], deck: &DeckFacts
         }
     };
     owed |= state.usage.holds(entry);
-    if owed || matches!(&kind, Kind::Create(c) if c.stage == CreateStage::Settling) {
-        // A saved creation needs no replay. An unresolved operation
+    if owed || matches!(&kind, Kind::MoveTeam(_)) || matches!(&kind, Kind::Create(c) if c.stage == CreateStage::Settling) {
+        // A saved creation needs no replay, and a move asks the deck anew. An unresolved operation
         // keeps its original commands in the book only.
         sent.clear();
     }

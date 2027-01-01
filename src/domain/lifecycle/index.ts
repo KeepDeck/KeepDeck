@@ -36,6 +36,10 @@ export type Refusal =
   | { kind: "relativeCwd" }
   | { kind: "cwdNotEmpty"; teams: number; panes: number }
   | { kind: "markTooLong" }
+  /** Git made no worktree. The team keeps its directory. */
+  | { kind: "worktreeNotCreated"; path: string; reason: string }
+  /** The team keeps its directory, and a new worktree may be at `path`. */
+  | { kind: "teamNotMoved"; path: string }
   /** The pane is not down: there is nothing to bring back. */
   | { kind: "alreadyUp" }
   | { kind: "cannotStop" }

@@ -163,30 +163,39 @@ impl TeamTargetRequest {
     }
 
     fn previous(&self, state: &State) -> Result<Option<PreviousTeamTarget>, Refusal> {
-        let Some(team) = &self.team else {
-            return Ok(None);
-        };
-        let row = state
-            .world
-            .teams
-            .get(team)
-            .filter(|row| row.workspace == self.workspace)
-            .ok_or(Refusal::NotFound)?;
-        let TeamAt::Attached { cwd, branch } = &row.at else {
-            return Err(Refusal::Provisioning);
-        };
-        let bound = state
-            .live_roots()
-            .0
-            .get(&self.workspace)
-            .and_then(|workspace| workspace.teams.get(team))
-            .ok_or(Refusal::WorkspaceChanged)?;
-        Ok(Some(PreviousTeamTarget {
-            cwd: cwd.clone(),
-            branch: branch.clone(),
-            generation: bound.generation,
-        }))
+        self.team
+            .as_ref()
+            .map(|team| previous_target(state, &self.workspace, team))
+            .transpose()
     }
+}
+
+/// Where the team runs now, for a choice made over it to be compared with.
+pub fn previous_target(
+    state: &State,
+    workspace: &WorkspaceId,
+    team: &TeamId,
+) -> Result<PreviousTeamTarget, Refusal> {
+    let row = state
+        .world
+        .teams
+        .get(team)
+        .filter(|row| &row.workspace == workspace)
+        .ok_or(Refusal::NotFound)?;
+    let TeamAt::Attached { cwd, branch } = &row.at else {
+        return Err(Refusal::Provisioning);
+    };
+    let bound = state
+        .live_roots()
+        .0
+        .get(workspace)
+        .and_then(|workspace| workspace.teams.get(team))
+        .ok_or(Refusal::WorkspaceChanged)?;
+    Ok(PreviousTeamTarget {
+        cwd: cwd.clone(),
+        branch: branch.clone(),
+        generation: bound.generation,
+    })
 }
 
 impl CheckedTeamTarget {
@@ -739,6 +748,7 @@ mod tests {
                             folder_id: None,
                             cwd: "/k0".into(),
                             assigned_at: Revision(0),
+                            target: None,
                         },
                     )]),
                 },

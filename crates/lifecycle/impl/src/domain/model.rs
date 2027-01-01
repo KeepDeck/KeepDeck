@@ -296,7 +296,16 @@ pub enum Intent {
         patch: Box<WorkspacePatch>,
     },
     CreateTeam { workspace: WorkspaceId, team: TeamId, site: Site, draft: Draft, members: Vec<Draft> },
-    ChangeTeamTarget { workspace: WorkspaceId, team: TeamId, site: Site },
+    ChangeTeamTarget {
+        workspace: WorkspaceId,
+        team: TeamId,
+        site: Site,
+        /// The target shown to the person. A new worktree requires it. A
+        /// checked place carries its own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        previous: Option<Box<super::machine::queries::PreviousTeamTarget>>,
+    },
     Retry { workspace: WorkspaceId, team: TeamId },
     Seat { workspace: WorkspaceId, team: TeamId, member: Draft },
     Continue {
@@ -482,7 +491,7 @@ impl Intent {
     /// on disk before that step, and «accepted» waits for it.
     pub fn journaled(&self) -> bool {
         match self {
-            Intent::CreateTeam { site, .. } => matches!(site, Site::New { .. }),
+            Intent::CreateTeam { site, .. } | Intent::ChangeTeamTarget { site, .. } => matches!(site, Site::New { .. }),
             Intent::Continue { how, landing, .. } => {
                 *how == Continuation::Fork || matches!(landing, Landing::NewTeam { site: Site::New { .. }, .. })
             }
@@ -497,7 +506,6 @@ impl Intent {
             | Intent::ChangeFolder { .. }
             | Intent::DetachFolder { .. }
             | Intent::EditWorkspace { .. }
-            | Intent::ChangeTeamTarget { .. }
             | Intent::StartFresh { .. }
             | Intent::Seat { .. }
             | Intent::Relocate { .. }
@@ -551,6 +559,10 @@ pub enum Refusal {
     RelativeCwd,
     CwdNotEmpty { teams: usize, panes: usize },
     MarkTooLong,
+    /// Git made no worktree. The team keeps its directory.
+    WorktreeNotCreated { path: String, reason: String },
+    /// The team keeps its directory, and a new worktree may be at `path`.
+    TeamNotMoved { path: String },
     /// The pane is not down: there is nothing to bring back.
     AlreadyUp,
     /// The pane cannot be suspended in its current state.

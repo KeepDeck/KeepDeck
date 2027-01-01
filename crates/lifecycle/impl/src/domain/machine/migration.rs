@@ -212,7 +212,8 @@ impl Usage {
             | Intent::RetryPlan { pane, .. } | Intent::DismissOccupied { pane, .. } => self.holds_pane(pane),
             Intent::Disband { consent, .. } | Intent::CloseWorkspace { consent, .. } =>
                 !consent.folders.is_empty() || !consent.tickets.is_empty(),
-            Intent::RemoveUnheld { .. } | Intent::CreateTeam { site: Site::New { .. }, .. } => true,
+            Intent::RemoveUnheld { .. } | Intent::CreateTeam { site: Site::New { .. }, .. }
+            | Intent::ChangeTeamTarget { site: Site::New { .. }, .. } => true,
             _ => false,
         }
     }
@@ -224,7 +225,8 @@ impl Usage {
                 || !consent.folders.is_empty() || !consent.tickets.is_empty()
                 || self.workspace_unknown(&entry.workspace),
             Work::Fork { .. } | Work::RemoveUnheld { .. } | Work::ManageWorktree { .. } => true,
-            Work::Create { .. } | Work::Archive { .. } => false,
+            // A move decides for itself: a saved one needs no history.
+            Work::Create { .. } | Work::MoveTeam { .. } | Work::Archive { .. } => false,
         }
     }
 }

@@ -20,6 +20,7 @@ import type { SessionKey } from "./SessionKey";
 import type { StartIdle } from "./StartIdle";
 import type { StartTarget } from "./StartTarget";
 import type { TeamBinding } from "./TeamBinding";
+import type { TeamDestination } from "./TeamDestination";
 import type { TeamId } from "./TeamId";
 import type { TeamPlace } from "./TeamPlace";
 import type { WakeEdit } from "./WakeEdit";
@@ -38,7 +39,7 @@ mainTeams?: Array<TeamId>, } | { "kind": "detachFolder", workspace: WorkspaceId,
 /**
  * Only a replay on a replacement page has no instance.
  */
-instance: string | null, expected: WorkspaceSettings, target: WorkspaceSettings, } | { "kind": "addTeam", workspace: WorkspaceId, team: TeamId, draft: Draft, place: TeamPlace, members: Array<Member>, } | { "kind": "changeTeamTarget", workspace: WorkspaceId, team: TeamId, place: TeamPlace, previous: PreviousTeamTarget, } | { "kind": "retryTeam", workspace: WorkspaceId, team: TeamId, } | { "kind": "settleTeam", workspace: WorkspaceId, team: TeamId, cwd: Dir, branch: string | null, 
+instance: string | null, expected: WorkspaceSettings, target: WorkspaceSettings, } | { "kind": "addTeam", workspace: WorkspaceId, team: TeamId, draft: Draft, place: TeamPlace, members: Array<Member>, } | { "kind": "changeTeamTarget", workspace: WorkspaceId, team: TeamId, place: TeamPlace, previous: PreviousTeamTarget, } | { "kind": "moveTeam", workspace: WorkspaceId, team: TeamId, from: TeamDestination, to: TeamDestination, } | { "kind": "retryTeam", workspace: WorkspaceId, team: TeamId, } | { "kind": "settleTeam", workspace: WorkspaceId, team: TeamId, cwd: Dir, branch: string | null, 
 /**
  * The project folder the new worktree belongs to, once proven.
  */

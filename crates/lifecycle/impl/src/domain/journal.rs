@@ -158,6 +158,17 @@ pub struct Discard {
     pub if_never_started: Vec<String>,
 }
 
+/// Why a team's move to a new worktree was given up. Kept on disk: a team
+/// that later returns to its old target must not resume it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MoveStop {
+    /// Nothing proves that this attempt made the worktree.
+    Unproven,
+    /// The deck holds neither the old target nor the new one.
+    TargetChanged,
+}
+
 /// The operation an entry keeps, with its frozen inputs.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -166,6 +177,15 @@ pub enum Work {
     ManageWorktree { request: Box<keepdeck_lifecycle_api::worktree::Request>, space: Dir },
     /// A team whose worktree a ticket creates — a creation, its Retry.
     Create { team: TeamId, ticket: Ticket },
+    /// A standing team's next target, in a worktree a ticket creates. `from`
+    /// is what the deck held when the move began.
+    MoveTeam {
+        team: TeamId,
+        ticket: Ticket,
+        from: super::command::TeamDestination,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stop: Option<MoveStop>,
+    },
     /// A Close, with its membership as final as the ops before it left it.
     Close {
         target: Target,

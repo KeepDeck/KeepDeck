@@ -8,6 +8,7 @@ import type { Draft } from "./Draft";
 import type { FolderChangePlan } from "./FolderChangePlan";
 import type { Landing } from "./Landing";
 import type { PaneId } from "./PaneId";
+import type { PreviousTeamTarget } from "./PreviousTeamTarget";
 import type { RestartMode } from "./RestartMode";
 import type { RestartTarget } from "./RestartTarget";
 import type { RunId } from "./RunId";
@@ -27,7 +28,12 @@ export type Intent = { "kind": "createWorkspace", workspace: WorkspaceId, name: 
 /**
  * The original single-folder request. A list always takes precedence.
  */
-cwd?: string, folders?: Array<string>, worktreeBase: Dir | null, } | { "kind": "addFolder", workspace: WorkspaceId, page: number, instance: string, path: string, } | { "kind": "changeFolder", plan: FolderChangePlan, } | { "kind": "detachFolder", workspace: WorkspaceId, page: number, instance: string, folderId: string, } | { "kind": "editWorkspace", workspace: WorkspaceId, page: number, instance: string, expected: WorkspaceSettings, patch: WorkspacePatch, } | { "kind": "createTeam", workspace: WorkspaceId, team: TeamId, site: Site, draft: Draft, members: Array<Draft>, } | { "kind": "changeTeamTarget", workspace: WorkspaceId, team: TeamId, site: Site, } | { "kind": "retry", workspace: WorkspaceId, team: TeamId, } | { "kind": "seat", workspace: WorkspaceId, team: TeamId, member: Draft, } | { "kind": "continue", workspace: WorkspaceId, landing: Landing, source: SessionKey, how: Continuation, member: Draft, } | { "kind": "relocate", workspace: WorkspaceId, pane: PaneId, root: TeamId, role: string | null, } | { "kind": "closeAgent", workspace: WorkspaceId, pane: PaneId, consent: Consent, } | { "kind": "disband", workspace: WorkspaceId, team: TeamId, consent: Consent, } | { "kind": "closeWorkspace", workspace: WorkspaceId, consent: Consent, } | { "kind": "archive", workspace: WorkspaceId, } | { "kind": "restore", workspace: WorkspaceId, } | { "kind": "reassign", workspace: WorkspaceId, pane: PaneId, assignment: Assignment, } | { "kind": "restart", workspace: WorkspaceId, pane: PaneId, target: RestartTarget, mode: RestartMode, } | { "kind": "removeUnheld", 
+cwd?: string, folders?: Array<string>, worktreeBase: Dir | null, } | { "kind": "addFolder", workspace: WorkspaceId, page: number, instance: string, path: string, } | { "kind": "changeFolder", plan: FolderChangePlan, } | { "kind": "detachFolder", workspace: WorkspaceId, page: number, instance: string, folderId: string, } | { "kind": "editWorkspace", workspace: WorkspaceId, page: number, instance: string, expected: WorkspaceSettings, patch: WorkspacePatch, } | { "kind": "createTeam", workspace: WorkspaceId, team: TeamId, site: Site, draft: Draft, members: Array<Draft>, } | { "kind": "changeTeamTarget", workspace: WorkspaceId, team: TeamId, site: Site, 
+/**
+ * The target shown to the person. A new worktree requires it. A
+ * checked place carries its own.
+ */
+previous?: PreviousTeamTarget, } | { "kind": "retry", workspace: WorkspaceId, team: TeamId, } | { "kind": "seat", workspace: WorkspaceId, team: TeamId, member: Draft, } | { "kind": "continue", workspace: WorkspaceId, landing: Landing, source: SessionKey, how: Continuation, member: Draft, } | { "kind": "relocate", workspace: WorkspaceId, pane: PaneId, root: TeamId, role: string | null, } | { "kind": "closeAgent", workspace: WorkspaceId, pane: PaneId, consent: Consent, } | { "kind": "disband", workspace: WorkspaceId, team: TeamId, consent: Consent, } | { "kind": "closeWorkspace", workspace: WorkspaceId, consent: Consent, } | { "kind": "archive", workspace: WorkspaceId, } | { "kind": "restore", workspace: WorkspaceId, } | { "kind": "reassign", workspace: WorkspaceId, pane: PaneId, assignment: Assignment, } | { "kind": "restart", workspace: WorkspaceId, pane: PaneId, target: RestartTarget, mode: RestartMode, } | { "kind": "removeUnheld", 
 /**
  * Older callers may omit this only for a single folder.
  */

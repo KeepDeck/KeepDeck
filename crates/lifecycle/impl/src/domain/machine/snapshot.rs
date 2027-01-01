@@ -287,7 +287,7 @@ impl<'a> Reading<'a> {
             Some((false, TearPhase::Reading | TearPhase::Cleaning)) => TeamPhase::TearingDown,
             Some(_) => TeamPhase::Leaving,
             None if state.forgotten.teams.contains(id) => TeamPhase::Leaving,
-            None if state.ops.values().any(|op| super::create::create_of(op).is_some_and(|create| &create.team == id && (op.owed || create.uncertain()))) => TeamPhase::Owed,
+            None if state.ops.values().any(|op| super::create::team_made_by(op).is_some_and(|create| &create.team == id && (op.owed || create.uncertain()))) => TeamPhase::Owed,
             None => TeamPhase::of_folder(&team.at),
         })
     }

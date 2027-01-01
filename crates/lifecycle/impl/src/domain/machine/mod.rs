@@ -202,6 +202,7 @@ pub enum Kind {
     EditWorkspace,
     Create(Box<Create>),
     ChangeTeamTarget(Box<create::TargetChange>),
+    MoveTeam(Box<create::TeamMove>),
     /// A pane added to a team: a seat, or a resume.
     Seat(create::Seat),
     Fork(Box<Fork>),
@@ -247,6 +248,7 @@ impl Op {
     pub fn entry(&self, id: OpId, saved: Option<Revision>) -> Option<Entry> {
         let work = match &self.kind {
             Kind::Create(create) => create.journaled()?,
+            Kind::MoveTeam(change) => change.journaled()?,
             // The probe can still refuse and drop the operation. Never
             // dispatch a write which could outlive that refusal.
             Kind::Fork(fork) if fork.stage == ForkStage::Placing => return None,
@@ -727,7 +729,7 @@ fn answered(state: &mut State, id: CommandId, outcome: Outcome, from_page: bool,
     let receipt = matches!(outcome,
         Outcome::Applied { revision: Some(_) } | Outcome::Unchanged { revision: Some(_) } | Outcome::Rejected { .. }
     );
-    if matches!(sent.cmd, Cmd::AddWorkspace { .. } | Cmd::AddFolder { .. } | Cmd::DetachFolder { .. } | Cmd::ChangeFolder { .. }) && !receipt {
+    if matches!(sent.cmd, Cmd::AddWorkspace { .. } | Cmd::AddFolder { .. } | Cmd::DetachFolder { .. } | Cmd::ChangeFolder { .. } | Cmd::MoveTeam { .. }) && !receipt {
         return;
     }
     if sent.needs_receipt {
@@ -801,6 +803,7 @@ fn rollback(op: &mut Op) {
     match &mut op.kind {
         Kind::Teardown(teardown) => teardown.phase = TearPhase::RollingBack,
         Kind::Create(create) => create.stage = CreateStage::RollingBack,
+        Kind::MoveTeam(change) => change.roll_back(),
         Kind::Fork(fork) => fork.stage = ForkStage::RollingBack,
         Kind::RemoveUnheld(unheld) => unheld.rolling_back = true,
         Kind::ManageWorktree(job) => job.rolling_back = true,
@@ -812,6 +815,7 @@ fn rolling_back(op: &Op) -> bool {
     match &op.kind {
         Kind::Teardown(teardown) => teardown.phase == TearPhase::RollingBack,
         Kind::Create(create) => create.stage == CreateStage::RollingBack,
+        Kind::MoveTeam(change) => change.rolling_back(),
         Kind::Fork(fork) => fork.stage == ForkStage::RollingBack,
         Kind::RemoveUnheld(unheld) => unheld.rolling_back,
         Kind::ManageWorktree(job) => job.rolling_back,
@@ -890,6 +894,7 @@ fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
         Kind::CreateWorkspace | Kind::AddFolder | Kind::EditFolders { .. } => project::advance(state, id, fx),
         Kind::EditWorkspace => edit::advance(state, id, fx),
         Kind::ChangeTeamTarget(_) => create::advance_target(state, id, fx),
+        Kind::MoveTeam(_) => create::advance_move(state, id, fx),
         Kind::Create(_) => create::advance_create(state, id, fx),
         Kind::Seat(_) => create::advance_seat(state, id, fx),
         Kind::Fork(_) => create::advance_fork(state, id, fx),
@@ -918,7 +923,7 @@ fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
 /// is on disk and no write is on its way.
 fn sync_journal(id: OpId, op: &mut Op, saved: Option<Revision>) {
     // Keep the original command list until the receipt is checked.
-    if matches!(&op.kind, Kind::Create(c) if c.stage == CreateStage::Verifying) {
+    if create::create_of(op).is_some_and(|create| create.stage == CreateStage::Verifying) {
         return;
     }
     let wanted = op.entry(id, saved);
@@ -976,6 +981,7 @@ pub fn work(state: &State) -> Owed<Effect, Event> {
         owed = rows::work(id, op, owed);
         owed = match &op.kind {
             Kind::Create(create) => create::work(state, id, op, create, owed),
+            Kind::MoveTeam(change) => create::work_move(state, id, op, change, owed),
             Kind::Fork(fork) => create::work_fork(state, id, op, fork, owed),
             Kind::Teardown(teardown) => teardown::work(state, id, op, teardown, owed),
             Kind::ManageWorktree(job) => managed::work(id, job, owed),

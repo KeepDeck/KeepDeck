@@ -285,6 +285,20 @@ describe("the deck's owner of lifecycle commands", () => {
     const mismatch = { ...destination, target: { ...destination.target, folderId: last.id } };
     expect((await carry({ ...retarget, place: { ...place, replay: mismatch } })).kind).toBe("rejected");
     expect(store.revision()).toBe(hydrated);
+
+    // The same team goes on to a worktree made for it, once.
+    const review = {
+      cwd: "/wt/review", branch: "review",
+      target: { kind: "linked", folderId: last.id, path: "/wt/review", registration: { checkout: "1:3", admin: "1:4" } },
+    } as const;
+    const move: Cmd = { kind: "moveTeam", workspace: "ws-a", team: "team-c", from: destination, to: review };
+    expect((await carry({ ...move, from: mismatch })).kind).toBe("rejected");
+    expect(store.revision()).toBe(hydrated);
+    expect(await carry(move)).toEqual({ kind: "applied", revision: hydrated + 1 });
+    expect(await carry(move)).toEqual({ kind: "unchanged", revision: hydrated + 1 });
+    expect(ws()?.teams?.find((row) => row.id === "team-c")).toMatchObject({ location: { cwd: review.cwd, branch: review.branch }, target: review.target });
+    expect(ws()?.panes.find((pane) => pane.id === "pane-2")?.start).toEqual({ kind: "fixed", cwd: "/second" });
+    expect(store.lifecycleRoots().get("ws-a")?.teams["team-c"]).toMatchObject({ cwd: review.cwd, target: review.target });
   });
 
   it("suspends local agents and parks remote clients in one archive write, even on redelivery", async () => {

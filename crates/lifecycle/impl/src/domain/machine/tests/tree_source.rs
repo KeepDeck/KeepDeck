@@ -6,12 +6,12 @@ use crate::domain::command::{TeamBinding, TeamPlace};
 use crate::domain::model::TreeSource;
 use crate::domain::world::{ProjectFolder, Team};
 
-fn folder(id: &str, path: &str) -> ProjectFolder {
+pub(super) fn folder(id: &str, path: &str) -> ProjectFolder {
     ProjectFolder { id: id.into(), ..ProjectFolder::legacy(Dir::new(path), Some(Dir::new(&format!("{path}/.git")))) }
 }
 
 /// The fixture's project, opened on /repo, with /src/k0 beside it.
-fn project() -> DeckFacts {
+pub(super) fn project() -> DeckFacts {
     let mut facts = start_deck();
     facts.workspaces[0].worktree_base = None;
     facts.workspaces[0].folders = Some(vec![folder("root", "/repo"), folder("k0", "/src/k0")]);
@@ -29,19 +29,19 @@ fn opened() -> Sim {
 }
 
 /// What the disk says of `path` for a repository at `at`.
-fn plan(op: OpId, at: &str, path: Dir) -> Box<CreationPlan> {
+pub(super) fn plan(op: OpId, at: &str, path: Dir) -> Box<CreationPlan> {
     Box::new(CreationPlan {
         attempt: op.0.to_string(), common: Dir::new(&format!("{at}/.git")), common_id: (1, 20), root_id: (1, 10),
         destination: path, commit: "b".repeat(40), base_ref: None,
     })
 }
 
-fn shown(sim: &Sim) -> TreeSource {
+pub(super) fn shown(sim: &Sim) -> TreeSource {
     let k0 = sim.state.world.workspaces[&ws()].folder(Some("k0")).unwrap();
     queries::tree_source(&sim.state, &ws(), k0, &plan(OpId(0), "/src/k0", Dir::new("/any"))).expect("the folders are confirmed")
 }
 
-fn review() -> Place {
+pub(super) fn review() -> Place {
     Place { path: Dir::new("/src/review"), branch: "review".into() }
 }
 
@@ -49,7 +49,7 @@ fn create(source: Option<TreeSource>, place: Option<Place>) -> Intent {
     Intent::CreateTeam { workspace: ws(), team: team("n"), site: Site::New { place, base: None, source }, draft: draft(), members: vec![] }
 }
 
-fn probing(sim: &Sim) -> (OpId, Dir, Dir) {
+pub(super) fn probing(sim: &Sim) -> (OpId, Dir, Dir) {
     sim.owed().into_iter().find_map(|effect| match effect {
         Effect::Probe { op, repo, path, .. } => Some((op, repo, path)),
         _ => None,

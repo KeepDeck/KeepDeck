@@ -250,6 +250,84 @@ describe("team target", () => {
     expect([refs(kernel), trees(kernel)]).toEqual(before);
   });
 
+  it("sends a standing team to a new worktree of another repository across a crash and back to Main, leaving its lead and the old tree", async () => {
+    const h = host();
+    const kernel = join(h.work, "kernel");
+    const k0 = join(h.work, "k0");
+    const uart = join(h.trees, "uart");
+    const made = join(h.trees, "k0-review");
+    init(kernel, "kernel-main");
+    git(kernel, "worktree", "add", "-q", "-b", "uart", uart);
+    init(k0, "k0-main");
+    const trees = (cwd: string) => git(cwd, "worktree", "list", "--porcelain").toString();
+    const before = trees(kernel);
+    const deckFile = join(h.home, "deck.json");
+    writeFileSync(deckFile, JSON.stringify({
+      version: 19, minVersion: 19, activeId: "ws-1",
+      workspaces: [{
+        id: "ws-1", name: "Mi Pad", cwd: kernel, worktreeBaseDir: null,
+        folders: [{ id: "kernel", path: kernel }, { id: "k0", path: k0 }], teams: [], panes: [],
+      }],
+    }));
+    const first = deck = await startDeck(h);
+    await h.until("both folders are published", () => first.decided());
+    const existing = async (d: Deck, folder: string, target: { kind: "main" } | { kind: "linked"; path: string }, team?: string) => {
+      const shown = await d.runtime.previewTeamTarget(d.workspace(), folder, target, team);
+      if (shown.kind !== "ready") throw new Error(JSON.stringify(shown));
+      return { kind: "checked", checked: shown.checked, users: shown.users, share: false } as const;
+    };
+    const ran = async (d: Deck, pane: string, cwd: string) => {
+      await d.upAndBound(pane);
+      await d.type(pane, "pwd");
+      await h.until(`the stub runs in ${cwd}`, () => d.output(pane).includes(`stub: cwd ${cwd}`));
+    };
+    const born = await first.runtime.orchestrator.createTeam({
+      workspace: first.workspace(), name: "k0", site: await existing(first, "kernel", { kind: "main" }),
+      member: { pane: { agentType: STUB_AGENT }, role: "lead", asker: "agent" },
+    });
+    if (born.kind !== "accepted" || !born.minted.team) throw new Error(JSON.stringify(born));
+    const team = born.minted.team;
+    const lead = born.minted.panes[0];
+    await ran(first, lead, kernel);
+    const change = first.runtime.orchestrator.changeTeamTarget;
+    expect((await change(first.workspace(), team, await existing(first, "kernel", { kind: "linked", path: uart }, team))).kind).toBe("accepted");
+
+    await h.until("the team's present target is published", () => first.decided());
+    const review = { path: made, branch: "review" };
+    const { source, previous } = await locationFor("ws-1", review, "k0", team);
+    if (!source) throw new Error("no place in k0");
+    expect(previous).toMatchObject({ cwd: uart, branch: "uart" });
+    const site = { kind: "new", place: review, base: null, source } as const;
+    const moving = h.hold({ heard: '"kind":"moveTeam"' });
+    let answered = false;
+    const end = () => { answered = true; };
+    void change(first.workspace(), team, site, previous).then(end, end);
+    await moving.caught;
+    expect(answered).toBe(false);
+    await first.deckSaved();
+    const row = () => JSON.parse(readFileSync(deckFile, "utf8")).workspaces[0].teams[0];
+    expect(row()).toMatchObject({ cwd: uart });
+    const checkouts = trees(k0);
+    expect(checkouts.match(/^worktree .*/gm)).toEqual([`worktree ${k0}`, `worktree ${made}`]);
+    first.dispose();
+    deck = undefined;
+    await h.relaunch("crash");
+
+    const again = deck = await startDeck(h);
+    await h.until("the team's new target is saved", () => again.decided() && row().cwd === made);
+    expect(row()).toMatchObject({ branch: "review", target: { kind: "linked", folderId: "k0", path: made } });
+    await again.resumeParked(lead);
+    await ran(again, lead, kernel);
+    await ran(again, await again.addAgent({ role: "impl", team }), made);
+    expect([trees(kernel), trees(k0)]).toEqual([before, checkouts]);
+
+    const back = await existing(again, "k0", { kind: "main" }, team);
+    expect((await again.runtime.orchestrator.changeTeamTarget(again.workspace(), team, back)).kind).toBe("accepted");
+    await again.deckSaved();
+    expect(row()).toMatchObject({ cwd: k0, target: { kind: "main", folderId: "k0" } });
+    expect([trees(kernel), trees(k0)]).toEqual([before, checkouts]);
+  });
+
   it("keeps both disputed checkouts uncertain after Close until a new bound", async () => {
     const h = host();
     const kernel = join(h.work, "kernel");

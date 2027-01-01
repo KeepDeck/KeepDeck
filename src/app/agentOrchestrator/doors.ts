@@ -300,8 +300,8 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
   return {
     createPane,
     createTeam,
-    changeTeamTarget(workspace, team, site) {
-      return edit(workspace, () => ({ kind: "changeTeamTarget", workspace: workspace.id, team, site }));
+    changeTeamTarget(workspace, team, site, previous) {
+      return edit(workspace, () => ({ kind: "changeTeamTarget", workspace: workspace.id, team, site, ...(previous && { previous }) }));
     },
     async createWorkspace(config, observer) {
       const workspace = mintWorkspaceId(new Set([...creatingWorkspaces, ...workspaces().map((ws) => ws.id)]));

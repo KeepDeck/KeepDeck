@@ -51,6 +51,12 @@ impl Op {
                 scope.teams.insert(change.team.clone());
                 scope.destination = change.granted().map(|target| target.resolved.clone());
             }
+            Kind::MoveTeam(change) => {
+                if !self.left_team() {
+                    scope.teams.insert(change.team().clone());
+                }
+                scope.leaving.extend(change.places().cloned());
+            }
             Kind::Fresh(change) => {
                 scope.panes.insert(change.target.pane);
                 scope.teams.insert(change.team.clone());
@@ -79,7 +85,7 @@ impl Op {
             Kind::AddFolder | Kind::EditFolders { .. } | Kind::EditWorkspace | Kind::Relocate(_) | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
         }
         if self.owed {
-            if let Some(create) = create::create_of(self) {
+            if let Some(create) = create::team_made_by(self) {
                 scope.teams.insert(create.team.clone());
                 scope.leaving.extend(create.ticket.iter().map(|ticket| ticket.path.clone()));
             }
@@ -134,6 +140,7 @@ impl State {
     // A failed journal write or an unresolved add also sets owed.
     fn holders_of_workspace(&self, workspace: &WorkspaceId) -> Vec<OpId> {
         self.workspace_claims(workspace).filter_map(|(id, op)| {
+            if op.left_team() { return None }
             let git_only = op.owed && !self.usage.unknown() && match &op.kind {
                 Kind::Fork(fork) => fork.only_git_failed(),
                 Kind::Teardown(t) => t.only_git_failed(),
@@ -252,7 +259,8 @@ pub(super) fn landing_blocked(read: &Reading, workspace: &WorkspaceId, team: &Te
     if let Some(refusal) = workspace_refusal(read, workspace) {
         return Some(refusal);
     }
-    if state.ops.values().any(|op| matches!(&op.kind, Kind::ChangeTeamTarget(change) if &change.team == team)) {
+    if state.ops.values().any(|op| matches!(&op.kind, Kind::ChangeTeamTarget(change) if &change.team == team))
+        || create::moving_team(state, team) {
         return Some(Refusal::Busy);
     }
     match read.team_phase(team) {
@@ -453,7 +461,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
                 }
             }
         }
-        Intent::ChangeTeamTarget { workspace, team, site } => {
+        Intent::ChangeTeamTarget { workspace, team, site, previous } => {
             let read = Reading::live(state);
             if let Some(reason) = landing_blocked(&read, &workspace, &team)
                 .or_else(|| conflict(state, &read.holders_of_team(&team))) {
@@ -465,7 +473,12 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
                 && create::touched_teams(op).contains(&team)) {
                 return refuse(fx, ask, Refusal::Busy);
             }
-            match create::TargetChange::plan(state, ask, workspace, team, site) {
+            let planned = if matches!(site, Site::New { .. }) {
+                create::TeamMove::plan(state, ask, workspace, team, site, previous)
+            } else {
+                create::TargetChange::plan(state, ask, workspace, team, site)
+            };
+            match planned {
                 Ok(op) => {
                     let id = state.mint_op();
                     state.ops.insert(id, op);
@@ -746,7 +759,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
             resume(state, Some(ask), workspace, pane, fx);
         }
         Intent::StartFresh { workspace, pane, run } => {
-            if let Some(reason) = PaneCheck::new(&Reading::live(state), &workspace, pane).wake_refusal() {
+            if let Some(reason) = PaneCheck::new(&Reading::live(state), &workspace, pane).fresh_refusal() {
                 return refuse(fx, ask, reason);
             }
             if let Err(reason) = start::begin_fresh(state, ask, pane, run) {
@@ -810,6 +823,9 @@ struct PaneCheck<'a> {
     target: Option<Refusal>,
     process: Option<Refusal>,
     conflict: Option<Refusal>,
+    /// The moves of its team, when nothing else holds the pane. Git can take
+    /// long, and the pane's own directory does not depend on it.
+    moves: Vec<OpId>,
 }
 
 impl<'a> PaneCheck<'a> {
@@ -819,8 +835,19 @@ impl<'a> PaneCheck<'a> {
             Some(row) if &row.workspace == workspace => put_away(read, workspace).then_some(Refusal::Archived),
             _ => Some(Refusal::NotFound),
         };
-        let conflict = if target.is_none() { conflict(state, &read.holders_of_pane(&pane)) } else { None };
-        Self { read, pane, target, process: process_block(state, pane), conflict }
+        let holders = if target.is_none() { read.holders_of_pane(&pane) } else { Vec::new() };
+        let conflict = conflict(state, &holders);
+        let only_moves = holders.iter().all(|id| matches!(state.ops[id].kind, Kind::MoveTeam(_)));
+        Self { read, pane, target, process: process_block(state, pane), conflict, moves: if only_moves { holders } else { Vec::new() } }
+    }
+
+    /// The start recorded for the pane is the one it would take, and the
+    /// worktree being made does not touch it.
+    fn keeps_directory(&self) -> bool {
+        let state = self.read.state;
+        let Some(start) = state.world.panes.get(&self.pane).and_then(|row| row.start.as_ref()) else { return false };
+        state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&self.pane)).is_some_and(|fact| fact.cwd.as_ref() == Some(start))
+            && !self.moves.iter().any(|id| matches!(&state.ops[id].kind, Kind::MoveTeam(change) if change.meets(start)))
     }
 
     fn pane_refusal(&self) -> Option<Refusal> {
@@ -832,7 +859,13 @@ impl<'a> PaneCheck<'a> {
         if self.read.state.usage.holds_pane(&self.pane) {
             return Some(Refusal::LocationHeld);
         }
-        self.pane_refusal().or_else(|| self.process.clone())
+        let conflict = self.conflict.clone().filter(|_| self.moves.is_empty() || !self.keeps_directory());
+        self.target.clone().or(conflict).or_else(|| self.process.clone())
+    }
+
+    /// A fresh start goes where the team runs, so a move holds it.
+    fn fresh_refusal(&self) -> Option<Refusal> {
+        self.wake_refusal().or_else(|| self.conflict.clone())
     }
 
     fn pause_refusal(&self, kind: model::Teardown) -> Option<Refusal> {
@@ -843,7 +876,8 @@ impl<'a> PaneCheck<'a> {
         if kind == model::Teardown::Suspend && suspended(state, self.pane) {
             return Some(if resume_of(state, self.pane).is_some() { Refusal::Busy } else { Refusal::NotFound });
         }
-        self.conflict.clone()
+        let stays_down = matches!(kind, model::Teardown::Stop | model::Teardown::Suspend);
+        self.conflict.clone().filter(|_| self.moves.is_empty() || !stays_down)
     }
 }
 

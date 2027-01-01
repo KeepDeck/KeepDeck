@@ -62,6 +62,10 @@ export function refusalText(refusal: Refusal): string {
       return "The working directory is set by the project’s first folder and cannot be edited directly.";
     case "markTooLong":
       return "A mark holds at most two characters.";
+    case "worktreeNotCreated":
+      return `The worktree at ${refusal.path} was not created, and the team stays where it was. ${provisioningFailureText(refusal.reason)}`;
+    case "teamNotMoved":
+      return `KeepDeck could not finish the change, and the team stays where it was. A new worktree may be at ${refusal.path}. Check it before you use that path again.`;
     case "alreadyUp":
       return "It is already running.";
     case "cannotStop":

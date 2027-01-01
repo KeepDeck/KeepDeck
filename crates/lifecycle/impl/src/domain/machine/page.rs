@@ -72,9 +72,9 @@ pub(super) fn activate(state: &mut State, ask: AskId, page: u64, fx: &mut Fx) {
             sent.outcome = None;
             sent.needs_receipt = false;
         }
-        // No dependent operation starts before a creation is saved. The
-        // replacement page can therefore compare the entire project again.
-        if matches!(sent.cmd, crate::domain::command::Cmd::AddWorkspace { .. }) {
+        // No dependent operation starts before a creation or a move is
+        // saved. The replacement page can therefore compare again.
+        if matches!(sent.cmd, crate::domain::command::Cmd::AddWorkspace { .. } | crate::domain::command::Cmd::MoveTeam { .. }) {
             sent.outcome = None;
             sent.needs_receipt = false;
         }

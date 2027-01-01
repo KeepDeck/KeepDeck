@@ -772,7 +772,7 @@ fn relinking_an_additional_folder_withdraws_only_its_main_teams_until_saved() {
             id: id.clone(), at: TeamAtFacts::Attached { cwd: from.path.clone(), branch: None },
         });
         facts.workspaces.get_mut(&elsewhere()).unwrap().teams.insert(id, start::StartDirectory {
-            cwd: "/old".into(), folder_id, assigned_at: Revision(0),
+            cwd: "/old".into(), folder_id, assigned_at: Revision(0), target: None,
         });
     }
     let mut sim = Sim::new(Vec::new());

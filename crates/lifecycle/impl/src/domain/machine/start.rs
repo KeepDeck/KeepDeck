@@ -12,7 +12,7 @@ mod fresh;
 pub(super) use fresh::{advance_fresh, begin_fresh};
 
 use super::snapshot::{PanePhase, Reading, TeamPhase, WorkspacePhase};
-use super::create::ForkStage;
+use super::create::{self, ForkStage};
 use super::{launch, Fx, Kind, LaunchOwner, LeaseAsk, Op, Permit, Sent, State};
 use crate::domain::command::{Cmd, MeasureResult, Outcome, Pass, PlanMode, PlanResult, ProbeResult, RegistryResult, Revision, StartResult, StartTarget, WakeEdit};
 use crate::domain::dir::Dir;
@@ -81,6 +81,10 @@ pub struct StartDirectory {
     pub folder_id: Option<String>,
     pub cwd: String,
     pub assigned_at: Revision,
+    /// The saved binding as a whole. Older pages reported Main alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub target: Option<crate::domain::command::TeamBinding>,
 }
 
 /// One pane, as the page has it.
@@ -1334,6 +1338,10 @@ fn prepare(read: &Reading, pane: PaneId, row: Option<&StartRow>, fact: &StartPan
             // server, which only ever starts anew, of a binding it was left
             // with.
             let fresh = matches!(debt, Some(Debt::Restart { mode: RestartMode::Fresh, .. }));
+            // It begins where the team runs, which a move has yet to settle.
+            if fresh && create::moving_team(state, &fact.team) {
+                return wait(Cause::Busy);
+            }
             let away = state.world.team_cwd(&fact.team).as_ref() != Some(cwd);
             if away && matches!(debt, Some(Debt::Restart { mode: RestartMode::Fresh, pinned: true, .. })) {
                 // Check the new directory before releasing the old conversation.

@@ -1,12 +1,12 @@
 import {
   initialDeckState,
   teamsOf,
-  teamTarget,
   type DeckAction,
   type DeckState,
   type TitleAgent,
 } from "../domain/deck";
 import { deckTransition } from "../presentation/stage/selection";
+import { sameFact, teamBindingOf } from "./lifecycle/startFacts";
 import type { StartWorkspace } from "../ipc/generated/lifecycle/StartWorkspace";
 
 export interface DeckStore {
@@ -85,10 +85,10 @@ export function createDeckStore(
         const { id, location } = team;
         if (location.kind !== "attached") continue;
         const prior = same ? old.teams[id] : undefined;
-        const target = teamTarget(ws, team);
-        const main = target.kind === "main" ? target.folderId : undefined;
-        attached.set(id, prior?.cwd === location.cwd && prior.folderId === main ? prior : {
-          cwd: location.cwd, assignedAt: revision, ...(main !== undefined && { folderId: main }),
+        const target = teamBindingOf(ws, team) ?? undefined;
+        const main = target?.kind === "main" ? target.folderId : undefined;
+        attached.set(id, prior?.cwd === location.cwd && prior.folderId === main && sameFact(prior.target, target) ? prior : {
+          cwd: location.cwd, assignedAt: revision, ...(main !== undefined && { folderId: main }), ...(target && { target }),
         });
       }
       next.set(ws.id, {

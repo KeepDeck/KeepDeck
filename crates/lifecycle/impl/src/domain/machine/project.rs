@@ -160,7 +160,7 @@ fn hold_bindings(
     if writing
         || state.ops.values().any(|op| {
             &op.workspace == workspace
-                && !matches!(op.kind, Kind::Start { .. } | Kind::Resume { .. })
+                && !matches!(op.kind, Kind::Start { .. } | Kind::Resume { .. }) && !op.left_team()
         })
     {
         return Err(Refusal::Busy);

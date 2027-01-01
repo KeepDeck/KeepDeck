@@ -132,6 +132,15 @@ export const refusals: Refusal[] = [
     "kind": "markTooLong"
   },
   {
+    "kind": "worktreeNotCreated",
+    "path": "/wt/review",
+    "reason": "no space"
+  },
+  {
+    "kind": "teamNotMoved",
+    "path": "/wt/review"
+  },
+  {
     "kind": "alreadyUp"
   },
   {
@@ -394,6 +403,27 @@ export const replies: Reply[] = [
       "kind": "refused",
       "refusal": {
         "kind": "markTooLong"
+      }
+    },
+    "kind": "answered"
+  },
+  {
+    "answer": {
+      "kind": "refused",
+      "refusal": {
+        "kind": "worktreeNotCreated",
+        "path": "/wt/review",
+        "reason": "no space"
+      }
+    },
+    "kind": "answered"
+  },
+  {
+    "answer": {
+      "kind": "refused",
+      "refusal": {
+        "kind": "teamNotMoved",
+        "path": "/wt/review"
       }
     },
     "kind": "answered"
@@ -1459,6 +1489,39 @@ export const dues: Due[] = [
     },
     "id": {
       "index": 47,
+      "op": 1
+    },
+    "owner": "deck"
+  },
+  {
+    "cmd": {
+      "from": {
+        "branch": null,
+        "cwd": "/repo",
+        "target": {
+          "folderId": "root",
+          "kind": "main"
+        }
+      },
+      "kind": "moveTeam",
+      "team": "team-1",
+      "to": {
+        "branch": "review",
+        "cwd": "/wt/review",
+        "target": {
+          "folderId": "k0",
+          "kind": "linked",
+          "path": "/wt/review",
+          "registration": {
+            "admin": "1:4",
+            "checkout": "1:3"
+          }
+        }
+      },
+      "workspace": "ws-a"
+    },
+    "id": {
+      "index": 48,
       "op": 1
     },
     "owner": "deck"

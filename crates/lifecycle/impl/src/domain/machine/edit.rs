@@ -79,7 +79,7 @@ pub(super) fn plan(
         target.worktree_base_dir = (!base.is_empty()).then(|| base.to_owned());
     }
     if state.ops.values().any(|op| &op.workspace == workspace && (
-        create::create_of(op).is_some() || matches!(op.kind, Kind::ChangeTeamTarget(_) | Kind::RemoveUnheld(_) | Kind::ManageWorktree(_))
+        create::create_of(op).is_some() && !op.left_team() || matches!(op.kind, Kind::ChangeTeamTarget(_) | Kind::RemoveUnheld(_) | Kind::ManageWorktree(_))
         || (matches!(op.kind, Kind::CreateWorkspace) && op.ask.is_some())
     )) {
         return Err(Refusal::Busy);

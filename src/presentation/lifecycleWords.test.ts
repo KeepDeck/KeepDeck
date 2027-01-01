@@ -14,6 +14,8 @@ const refusals: Refusal[] = [
   { kind: "locationHeld" },
   { kind: "targetLeaving" },
   { kind: "archived" },
+  { kind: "worktreeNotCreated", path: "/wt/review", reason: "no space" },
+  { kind: "teamNotMoved", path: "/wt/review" },
   { kind: "alreadyUp" },
   { kind: "cannotStop" },
   { kind: "cannotSuspend" },

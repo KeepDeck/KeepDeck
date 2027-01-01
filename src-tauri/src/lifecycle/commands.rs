@@ -259,19 +259,22 @@ pub async fn lifecycle_begin_detach(lifecycle: tauri::State<'_, Lifecycle>, id: 
 
 /// The place hint for a folder's new worktree, or the verdict on a place
 /// typed by hand — the machine's rule first, then the disk's word. Without
-/// a folder it speaks for the project's only one.
+/// a folder it speaks for the project's only one. A team asking for its own
+/// next worktree also gets the target it would leave.
 #[tauri::command(async)]
 pub fn lifecycle_location(
     lifecycle: tauri::State<'_, Lifecycle>,
     workspace: WorkspaceId,
     candidate: Option<Place>,
     folder_id: Option<String>,
+    team: Option<TeamId>,
 ) -> Location {
     let state = state_now(&lifecycle);
+    let previous = team.and_then(|team| queries::previous_target(&state, &workspace, &team).ok());
     let doors = lifecycle.doors();
     let chosen = folder_id.as_deref();
     let Some(folder) = state.world.workspaces.get(&workspace).and_then(|ws| ws.tree_source(chosen)) else {
-        return Location { place: candidate, held: None, source: None };
+        return Location { place: candidate, held: None, source: None, previous };
     };
     let probe = |place: &Place| doors.probe(&folder.path, &place.path, &place.branch, None)
         .map(|plan| queries::tree_source(&state, &workspace, folder, &plan));
@@ -280,16 +283,16 @@ pub fn lifecycle_location(
             Some(held) => (Some(held), None),
             None => probe(&place).map_or((Some(PlaceHeld::Disk), None), |source| (None, source)),
         };
-        return Location { place: Some(place), held, source };
+        return Location { place: Some(place), held, source, previous };
     }
     let mut from = 1;
     for _ in 0..SUGGEST_TRIES {
         let Some((n, place)) = queries::suggest(&state, &workspace, chosen, from) else { break };
         match probe(&place) {
-            Ok(source) => return Location { place: Some(place), held: None, source },
+            Ok(source) => return Location { place: Some(place), held: None, source, previous },
             Err(keepdeck_lifecycle::domain::doors::ProbeFailure::Unavailable) => break,
             Err(keepdeck_lifecycle::domain::doors::ProbeFailure::Taken) => from = n.saturating_add(1),
         }
     }
-    Location { place: None, held: None, source: None }
+    Location { place: None, held: None, source: None, previous }
 }

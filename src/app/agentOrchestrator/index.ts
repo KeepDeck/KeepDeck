@@ -12,6 +12,7 @@ import type { FolderChangePlan } from "../../ipc/generated/lifecycle/FolderChang
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
 import type { PaneActions } from "../../ipc/generated/lifecycle/PaneActions";
+import type { PreviousTeamTarget } from "../../ipc/generated/lifecycle/PreviousTeamTarget";
 import type { RestartTarget } from "../../ipc/generated/lifecycle/RestartTarget";
 import type { RunId } from "../../ipc/generated/lifecycle/RunId";
 import type { Snapshot } from "../../ipc/generated/lifecycle/Snapshot";
@@ -56,8 +57,13 @@ export interface AgentOrchestrator {
   /** Make a team that holds a place — with its first member, or nobody yet
    * for the "+ Team" door. */
   createTeam(request: CreateTeamRequest): Promise<IntentOutcome>;
-  /** Commit the preview for this team, leaving existing pane starts intact. */
-  changeTeamTarget(workspace: WorkspaceRef, team: string, site: Extract<Site, { kind: "checked" }>): Promise<IntentOutcome>;
+  /** Send this team's next starts to the checked place, or to a worktree to
+   * be made. Existing panes keep theirs. A new worktree needs `previous`,
+   * the target shown beside the choice. The answer comes once the deck has
+   * saved the change, and the work does not depend on who waits for it. */
+  changeTeamTarget(
+    workspace: WorkspaceRef, team: string, site: Extract<Site, { kind: "checked" | "new" }>, previous?: PreviousTeamTarget,
+  ): Promise<IntentOutcome>;
   /** Make a workspace, born empty. The observer can hear application
    * before the intent's final answer. */
   createWorkspace(

@@ -20,7 +20,7 @@ mod folder_usage;
 pub(super) use folder_usage::{folder_usage, FolderUsageFacts};
 pub use folder_usage::{FolderUsage, FolderUser, LocationUser};
 mod team_target;
-pub use team_target::{CheckedTeamTarget, ExistingTeamTarget, McpTeamSite, PreviousTeamTarget, TeamTargetPreview, TeamTargetRequest};
+pub use team_target::{previous_target, CheckedTeamTarget, ExistingTeamTarget, McpTeamSite, PreviousTeamTarget, TeamTargetPreview, TeamTargetRequest};
 
 /// A missing final entry and the volume its physical parent is on now.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -361,6 +361,10 @@ pub struct Location {
     pub held: Option<PlaceHeld>,
     /// What to create a free place from, for [`Site::New`](crate::domain::model::Site::New).
     pub source: Option<TreeSource>,
+    /// Where the asking team runs now, for a change of its target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub previous: Option<PreviousTeamTarget>,
 }
 
 /// The choice of `folder` as its plan found it on disk. None until the page
