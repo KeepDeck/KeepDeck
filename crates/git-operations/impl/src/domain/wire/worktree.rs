@@ -12,6 +12,10 @@ pub struct GitWorktree {
     pub bare: bool,
     pub locked: bool,
     pub prunable: bool,
+    /// Identifies a verified linked checkout whatever its HEAD. Grants nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub registration: Option<String>,
 }
 
 /// A project inventory is display data. Its rows carry no local action ID.
@@ -45,6 +49,10 @@ pub struct GitProjectWorktree {
     pub available: bool,
     pub workspace: bool,
     pub teams: Vec<keepdeck_lifecycle_api::TeamId>,
+    /// Identifies a verified linked checkout whatever its HEAD. Grants nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub registration: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, TS)]

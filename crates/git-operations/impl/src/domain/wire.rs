@@ -41,7 +41,8 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use ts_rs::TS;
 
-/// The host stamps the selection before its first await. No path is accepted.
+/// The host stamps the selection before its first await. No path is accepted
+/// on its own word.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(export, export_to = "gitOperations/")]
@@ -54,6 +55,20 @@ pub struct GitTarget {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub folder_id: Option<String>,
+    /// A linked checkout of that folder's repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub linked: Option<GitLinked>,
+}
+
+/// A row the user picked. The path alone opens nothing: the registration is
+/// read again on disk and must still be the same.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitLinked {
+    pub path: String,
+    pub registration: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]

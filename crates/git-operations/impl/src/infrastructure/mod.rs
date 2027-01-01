@@ -79,6 +79,7 @@ struct Writer {
     with_write: WithWrite,
     selected: Arc<OnceLock<Selected>>,
     key: String,
+    pin: Option<Arc<Pin>>,
 }
 
 fn guarded<T>(
@@ -99,6 +100,9 @@ fn guarded<T>(
             // effect can run. Never hold the state borrow during the write.
             if !writer.selected.get().is_some_and(|current| current(&writer.key)) {
                 return Err(GitFailure::Revoked);
+            }
+            if let Some(pin) = &writer.pin {
+                pin.registered()?;
             }
             value = Some(publish()?);
             Ok(())
@@ -124,6 +128,7 @@ struct Pin {
     destination: OnceLock<keepdeck_git::checkout::setup::Destination>,
     cancel_setup: AtomicBool,
     checkout: OnceLock<Checkout>,
+    linked: OnceLock<worktree::Picked>,
     commit: Mutex<Option<commit::Prepared>>,
     contact: Mutex<Option<contact::Prepared>>,
     sync: Mutex<Option<sync::Prepared>>,
@@ -137,6 +142,15 @@ struct Pin {
     listed: Mutex<Weak<revision::Table>>,
     subscription: Mutex<Option<Subscription>>,
     gate: Arc<Gate>,
+}
+
+impl Pin {
+    /// A checkout picked by its registration is usable only while that holds
+    /// and the project folder is still the one it was reached through. The
+    /// checkout's own verification can see neither change.
+    fn registered(&self) -> Result<(), GitFailure> {
+        self.linked.get().map_or(Ok(()), worktree::Picked::verify)
+    }
 }
 
 #[derive(Default)]
@@ -692,6 +706,7 @@ impl Handler {
             with_write: self.with_write.clone(),
             selected: self.selected.clone(),
             key: key.to_owned(),
+            pin: self.checkout_pin(key),
         }
     }
 
@@ -1191,16 +1206,17 @@ fn probe(
     journal: &journal::Journal,
     preload: Option<&graph::Shared>,
 ) -> Reply {
-    let (path, folder) = match read {
-        Read::Open { path, folder } => (path, folder),
+    let (path, folder, linked) = match read {
+        Read::Open { path, folder, linked } => (path, folder, linked),
         Read::Snapshot { include_shared, .. } => {
-            return snapshot::read(pin, Some(journal), scope, include_shared, preload)
-                .map(|value| Observed::Snapshot(Box::new(value)));
+            let value = snapshot::read(pin, Some(journal), scope, include_shared, preload)?;
+            pin.registered()?;
+            return Ok(Observed::Snapshot(Box::new(value)));
         }
     };
     let checkout = match Checkout::open(Path::new(&path)) {
         Ok(checkout) => checkout,
-        Err(_) if folder.is_some() => return Err(GitFailure::Changed),
+        Err(_) if folder.is_some() || linked.is_some() => return Err(GitFailure::Changed),
         Err(keepdeck_git::GitError::Command { status: Some(128), .. }) => {
             let at = keepdeck_git::checkout::setup::Destination::inspect(Path::new(&path))
                 .ok_or(GitFailure::Unavailable)?;
@@ -1210,13 +1226,18 @@ fn probe(
         Err(_) => return Err(GitFailure::Unavailable),
     };
     if let Some(folder) = folder {
-        if checkout.selected() != checkout.layout().root
+        // Only the folder's own checkout has to be opened at its root.
+        if linked.is_none() && checkout.selected() != checkout.layout().root
             || !matches_folder(&checkout, &folder, access.stamp)
         {
             return Err(GitFailure::Changed);
         }
         checkout.verify().map_err(|_| GitFailure::Changed)?;
     }
+    let checkout = match linked {
+        Some(picked) => worktree::open_linked(pin, checkout, &picked)?,
+        None => checkout,
+    };
     pin.checkout
         .set(checkout)
         .map_err(|_| GitFailure::Changed)?;
@@ -1282,6 +1303,7 @@ fn probe(
         return Err(GitFailure::Changed);
     }
     checkout.verify().map_err(|_| GitFailure::Changed)?;
+    pin.registered()?;
     let head = git_head(branch, oid.map_err(|_| GitFailure::HeadUnavailable)?)?;
     let layout = checkout.layout();
     Ok(Observed::Selected(GitScope {

@@ -86,6 +86,7 @@ pub struct LiveWorkspace {
     pub git_folders: std::collections::BTreeMap<String, LiveGitFolder>,
     /// A confirmed old first folder may be probed for display before it has
     /// a saved physical identity. This generation grants no checkout access.
+    /// Its presence lets that folder name the repository of a linked checkout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub legacy_git_first: Option<u64>,
 }
@@ -106,6 +107,15 @@ impl LiveWorkspace {
             (Some(team), None) => self.teams.get(team),
             (None, Some(id)) => self.git_folders.get(id).map(|folder| &folder.directory),
             (Some(_), Some(_)) => None,
+        }
+    }
+
+    /// The project folder a linked checkout is reached through. Says nothing
+    /// of the checkout itself: its registration is proved on disk.
+    pub fn linked_source(&self, folder_id: Option<&str>) -> Option<&LiveDirectory> {
+        match folder_id {
+            Some(id) => self.git_directory(None, Some(id)),
+            None => self.legacy_git_first.map(|_| &self.directory),
         }
     }
 }

@@ -16,7 +16,7 @@ pub(super) async fn select(host: &Host, dir: &Path) -> (GitOperations, String, S
         workspace: ws(),
         instance: "ws-a#1".into(),
         assigned_at: 1,
-        team: None, folder_id: None,
+        team: None, folder_id: None, linked: None,
     };
     let git = GitOperations::start(
         |_| None,

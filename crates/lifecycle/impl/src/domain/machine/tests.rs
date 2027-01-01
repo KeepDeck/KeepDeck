@@ -8688,7 +8688,7 @@ fn a_built_pane_is_let_in_by_its_first_size_and_opens_at_its_second() {
         sim.send(Event::Answered { id: first.id, outcome: grid(80, 24, 1) });
         let Some(Stage::Leased { plan: leased, mode: PlanMode::Fresh { choice: None }, permit }) = sim.stage(1).cloned() else { panic!("remote: {remote}: {:?}", sim.stage(1)) };
         assert_eq!(leased, plan);
-        assert_eq!(sim.state.permits.get(&permit), Some(&Permit { workspace: ws(), owner: Some(owner.clone()), dir: dir.clone(), branches: vec![], space: None, nested: None, nested_resolved: None }), "remote: {remote}: let in as the launch it is");
+        assert_eq!(sim.state.permits.get(&permit), Some(&Permit { workspace: ws(), owner: Some(owner.clone()), dir: dir.clone(), branches: vec![], space: None, nested: None, nested_resolved: None, through: None }), "remote: {remote}: let in as the launch it is");
         assert_eq!(permit_timers(&sim), vec![permit], "remote: {remote}: one lapse owed for it");
         let second = sim.steps(1);
         assert!(
@@ -8846,7 +8846,7 @@ fn a_launch_whose_plan_or_owner_changed_under_its_permit_gives_the_permit_back()
                 sim.facts(|_| {});
                 assert!(matches!(&sim.steps(1)[..], [due] if matches!(due.cmd, Cmd::Measure { pass: Pass::Before, .. })));
                 sim.apply(|cmd| is_measure(cmd) && for_pane(cmd, 1));
-                let remote = Permit { workspace: ws(), owner: Some(LaunchOwner::Remote { pane: PaneId(1) }), dir: None, branches: vec![], space: None, nested: None, nested_resolved: None };
+                let remote = Permit { workspace: ws(), owner: Some(LaunchOwner::Remote { pane: PaneId(1) }), dir: None, branches: vec![], space: None, nested: None, nested_resolved: None, through: None };
                 assert_eq!(sim.state.permits.values().collect::<Vec<_>>(), vec![&remote], "{case}: let in anew as the launch it is now");
             }
             _ => assert!(next.is_empty(), "{case}: not placed where its team is: {next:?}"),
@@ -11055,6 +11055,20 @@ fn detaching_the_first_folder_excludes_writers_and_transfers_access_only_after_s
     };
     let Answer::Leased { permit } = selected(&mut sim) else { panic!("saved second folder") };
     assert_eq!(sim.state.writers[&permit].dir, Some(Dir::new("/next")));
+    assert_eq!(sim.state.writers[&permit].space, Some(Dir::new("/next/.git")));
+    let busy = sim.intent(Intent::DetachFolder {
+        workspace: elsewhere(), page: 0, instance: "ws-b#1".into(), folder_id: "folder-0".into(),
+    });
+    assert_eq!(sim.refusal(busy), Some(Refusal::Busy));
+    sim.send(Event::WriteEnded { permit });
+    // A linked checkout is held itself, with the folder it is written through.
+    let ask = sim.next_ask();
+    sim.send(Event::BeginLinkedWrite {
+        ask, workspace: elsewhere(), folder_id: Some("folder-0".into()), generation, dir: Dir::new("/uart"),
+        target: WriteTarget::Root(Default::default()),
+    });
+    let Some(Answer::Leased { permit }) = sim.answer(ask) else { panic!("linked checkout of the second folder") };
+    assert_eq!(sim.state.writers[&permit].dir, Some(Dir::new("/uart")));
     assert_eq!(sim.state.writers[&permit].space, Some(Dir::new("/next/.git")));
     let busy = sim.intent(Intent::DetachFolder {
         workspace: elsewhere(), page: 0, instance: "ws-b#1".into(), folder_id: "folder-0".into(),

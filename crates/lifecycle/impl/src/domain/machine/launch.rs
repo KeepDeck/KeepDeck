@@ -13,6 +13,7 @@ use crate::domain::command::{Cmd, Pass};
 use crate::domain::dir::Dir;
 use crate::domain::ids::{AskId, AttemptId, CommandId, OpId, PaneId, PermitId, TeamId, WorkspaceId};
 use crate::domain::model::{Answer, Refusal};
+use crate::domain::world::ProjectFolder;
 use keepdeck_fsm::Owed;
 use keepdeck_lifecycle_api::SessionId;
 use serde::{Deserialize, Serialize};
@@ -69,6 +70,10 @@ pub struct Permit {
     /// The checkout itself may have been opened through an alias.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nested_resolved: Option<Dir>,
+    /// The project folder a linked checkout is written through. The project
+    /// keeps it until the writer is done, as it keeps a written folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub through: Option<String>,
 }
 
 impl Permit {
@@ -253,7 +258,7 @@ pub(super) fn try_lease(state: &mut State, lease: LeaseAsk) -> Result<PermitId, 
         return Err(refusal);
     }
     let permit = mint_permit(state);
-    state.permits.insert(permit, Permit { workspace, owner, dir, branches: vec![], space: None, nested: None, nested_resolved: None });
+    state.permits.insert(permit, Permit { workspace, owner, dir, branches: vec![], space: None, nested: None, nested_resolved: None, through: None });
     Ok(permit)
 }
 
@@ -326,9 +331,12 @@ pub(super) struct Assignment {
     pub team: Option<TeamId>,
     pub folder_id: Option<String>,
     pub generation: u64,
+    /// A linked checkout reached through the folder, and what is written.
+    pub linked: Option<Dir>,
 }
 
-pub(super) enum WriteTarget {
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WriteTarget {
     Root(keepdeck_lifecycle_api::BranchClaim),
     Nested { relative: String, resolved: Option<Dir> },
 }
@@ -336,15 +344,26 @@ pub(super) enum WriteTarget {
 /// Admission and the hold are one step. The lifecycle's own directory is
 /// the one teardown must wait for, even after it stops publishing the root.
 pub(super) fn begin_root_write(state: &mut State, ask: AskId, workspace: WorkspaceId, assignment: Assignment, target: WriteTarget, fx: &mut Fx) {
-    let Assignment { team, folder_id, generation } = assignment;
-    let root = state.live_roots().0.get(&workspace)
-        .and_then(|ws| ws.git_directory(team.as_ref(), folder_id.as_deref()));
+    let Assignment { team, folder_id, generation, linked } = assignment;
+    let root = state.live_roots().0.get(&workspace).and_then(|ws| match &linked {
+        Some(_) => ws.linked_source(folder_id.as_deref()),
+        None => ws.git_directory(team.as_ref(), folder_id.as_deref()),
+    });
     let Some(root) = root else { return refused(fx, ask, Refusal::Busy) };
     if root.generation != generation {
         return refused(fx, ask, Refusal::TargetLeaving);
     }
-    let dir = Dir::new(&root.cwd);
-    let source = create::write_source(state, &workspace, team.as_ref(), &dir);
+    let root = Dir::new(&root.cwd);
+    let source = create::write_source(state, &workspace, team.as_ref(), &root);
+    let through = linked.is_some().then(|| folder_id.unwrap_or_else(|| ProjectFolder::LEGACY_ID.into()));
+    let dir = match linked {
+        // No live root answers for this directory: ask who is taking it.
+        Some(dir) if Reading::live(state).folder_leaving(&dir) || create::reserved(state, &dir) => {
+            return refused(fx, ask, Refusal::Busy);
+        }
+        Some(dir) => dir,
+        None => root,
+    };
     if super::managed::reserved(state, &dir) || super::managed::writing(state, source)
         || state.ops.values().any(|op| matches!(&op.kind, Kind::ChangeTeamTarget(change)
             if change.granted().is_some_and(|target| target.holds_write(&dir))))
@@ -400,7 +419,7 @@ pub(super) fn begin_root_write(state: &mut State, ask: AskId, workspace: Workspa
     } else {
         Answer::Leased { permit }
     };
-    state.writers.insert(permit, Permit { workspace, owner: None, dir: Some(dir), branches: claim.names, space, nested, nested_resolved });
+    state.writers.insert(permit, Permit { workspace, owner: None, dir: Some(dir), branches: claim.names, space, nested, nested_resolved, through });
     fx.answer(ask, answer);
 }
 

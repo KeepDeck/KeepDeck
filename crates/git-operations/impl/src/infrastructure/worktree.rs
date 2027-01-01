@@ -1,7 +1,7 @@
 use super::{content, matches_folder, GitOperations, Pin, Reply};
 use crate::domain::wire::{GitConflictOutcome, GitTarget};
 use crate::domain::{
-    wire::{GitFailure, GitProjectRepository, GitProjectWorktree, GitProjectWorktrees, GitWorktree,
+    wire::{GitFailure, GitLinked, GitProjectRepository, GitProjectWorktree, GitProjectWorktrees, GitWorktree,
         GitWorktreeAction, GitWorktreePlan, GitWorktreeRequest},
     Approval, Event, Observed, Preview,
 };
@@ -148,6 +148,7 @@ pub(super) fn list(pin: &Pin, opening: Option<&str>, cancelled: &AtomicBool) -> 
         .into_iter()
         .map(|r| {
             Ok(GitWorktree {
+                registration: r.linked_id(checkout),
                 id: r.id,
                 path: path(&r.path)?,
                 head: r.head,
@@ -227,6 +228,7 @@ pub(super) fn project(
                         }
                         let available = row.verify_registration(checkout).is_ok();
                         worktrees.push(GitProjectWorktree {
+                            registration: if available { row.linked_id(checkout) } else { None },
                             path: path(&row.path)?, head: row.head, branch: row.branch,
                             main: row.main, locked: row.locked, available,
                             workspace: available && first.as_ref() == Some(&row.path),
@@ -253,6 +255,46 @@ pub(super) fn project(
         GitFailure::Changed => GitFailure::Stale,
         error => error,
     })
+}
+
+/// A linked checkout's proof: the project folder it was reached through, held
+/// open, and the registration in that folder's repository.
+pub(super) struct Picked {
+    source: Checkout,
+    registration: worktree::Linked,
+}
+
+impl Picked {
+    pub(super) fn verify(&self) -> Result<(), GitFailure> {
+        self.source.verify().map_err(|_| GitFailure::Changed)?;
+        self.registration.verify().map_err(|_| GitFailure::Changed)
+    }
+}
+
+/// Open the row the user picked, or nothing. `source` is the project folder's
+/// verified checkout, the only proof of whose registration this may be.
+pub(super) fn open_linked(
+    pin: &Pin,
+    source: Checkout,
+    picked: &GitLinked,
+) -> Result<Checkout, GitFailure> {
+    let common = &source.layout().common;
+    let root = Path::new(&picked.path);
+    let registration = worktree::Linked::read(common, root).map_err(|_| GitFailure::Changed)?;
+    if registration.id() != picked.registration {
+        return Err(GitFailure::Changed);
+    }
+    let checkout = Checkout::open(root).map_err(|_| GitFailure::Changed)?;
+    if checkout.selected() != root
+        || checkout.layout().root != root
+        || checkout.layout().common != *common
+    {
+        return Err(GitFailure::Changed);
+    }
+    let linked = Picked { source, registration };
+    linked.verify()?;
+    pin.linked.set(linked).map_err(|_| GitFailure::Changed)?;
+    Ok(checkout)
 }
 
 fn prepare(

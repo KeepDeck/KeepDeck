@@ -50,7 +50,13 @@ impl Roots {
         if ws.instance != target.instance || ws.directory.assigned_at != target.assigned_at {
             return None;
         }
-        let at = ws.git_directory(target.team.as_ref().map(|t| &t.id), target.folder_id.as_deref())?;
+        let folder = target.folder_id.as_deref();
+        let at = match (&target.linked, &target.team) {
+            (Some(_), Some(_)) => return None,
+            // Its own grant is the source folder's. Losing that loses this.
+            (Some(_), None) => ws.linked_source(folder)?,
+            (None, team) => ws.git_directory(team.as_ref().map(|t| &t.id), folder)?,
+        };
         target.team.as_ref().is_none_or(|team| team.assigned_at == at.assigned_at).then_some(at)
     }
 }
@@ -240,6 +246,7 @@ pub(crate) enum Read {
     Open {
         path: String,
         folder: Option<Box<keepdeck_lifecycle_api::LiveGitFolder>>,
+        linked: Option<wire::GitLinked>,
     },
     Snapshot { include_shared: bool, preload: bool },
 }
@@ -1085,6 +1092,7 @@ impl State {
                 let folder = target.folder_id.as_ref().map(|id| {
                     Box::new(self.roots.live.0[&target.workspace].git_folders[id].clone())
                 });
+                let linked = target.linked.clone();
                 self.selected = Some(Selection {
                     key: key.clone(),
                     target,
@@ -1107,7 +1115,7 @@ impl State {
                 effects.push(Effect::Probe {
                     ask,
                     key,
-                    read: Read::Open { path: at.cwd.clone(), folder },
+                    read: Read::Open { path: at.cwd.clone(), folder, linked },
                 });
             }
             Event::Invalidate { key, lost } => {
@@ -1507,7 +1515,7 @@ mod tests {
             workspace: WorkspaceId("ws-1".into()),
             instance: "first".into(),
             assigned_at: 4,
-            team: None, folder_id: None,
+            team: None, folder_id: None, linked: None,
         }
     }
 

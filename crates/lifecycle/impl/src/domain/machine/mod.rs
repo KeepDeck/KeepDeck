@@ -47,7 +47,7 @@ pub use boot::Load;
 pub use page::PageEvent;
 pub use create::{check_team_share, Create, CreateStage, Fork, ForkStage, TeamShareCheck};
 pub use sessions::Sessions;
-pub use launch::{Attempt, LaunchOwner, LeaseAsk, Permit, Session, SessionOwner, SessionState};
+pub use launch::{Attempt, LaunchOwner, LeaseAsk, Permit, Session, SessionOwner, SessionState, WriteTarget};
 pub use teardown::{TearPhase, Teardown};
 
 /// How long a Close waits for the launch state to answer «retire».
@@ -411,6 +411,14 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resolved: Option<Dir>,
     },
+    /// A registered linked checkout of a project folder's repository. The
+    /// native worker holds the repository locks and proves the registration
+    /// before it publishes anything.
+    BeginLinkedWrite {
+        ask: AskId, workspace: WorkspaceId, folder_id: Option<String>, generation: u64,
+        dir: Dir,
+        target: WriteTarget,
+    },
     #[serde(alias = "armEnded")]
     WriteEnded { permit: PermitId },
     /// The spawn door spends a permit, just before the launch.
@@ -649,10 +657,13 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
         Event::Release { permit } => launch::release(state, permit),
         Event::BeginArm { ask, permit, command, workspace, dir } => launch::begin_arm(state, ask, permit, command, workspace, dir, fx),
         Event::BeginRootWrite { ask, workspace, team, folder_id, generation, claim } => launch::begin_root_write(
-            state, ask, workspace, launch::Assignment { team, folder_id, generation }, launch::WriteTarget::Root(claim), fx,
+            state, ask, workspace, launch::Assignment { team, folder_id, generation, linked: None }, launch::WriteTarget::Root(claim), fx,
         ),
         Event::BeginNestedWrite { ask, workspace, team, folder_id, generation, relative, resolved } => launch::begin_root_write(
-            state, ask, workspace, launch::Assignment { team, folder_id, generation }, launch::WriteTarget::Nested { relative, resolved }, fx,
+            state, ask, workspace, launch::Assignment { team, folder_id, generation, linked: None }, launch::WriteTarget::Nested { relative, resolved }, fx,
+        ),
+        Event::BeginLinkedWrite { ask, workspace, folder_id, generation, dir, target } => launch::begin_root_write(
+            state, ask, workspace, launch::Assignment { team: None, folder_id, generation, linked: Some(dir) }, target, fx,
         ),
         Event::WriteEnded { permit } => {
             state.writers.remove(&permit);

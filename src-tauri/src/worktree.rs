@@ -26,7 +26,8 @@ use keepdeck_git_operations::domain::wire::{GitFailure, GitTarget};
 use keepdeck_git_operations::infrastructure::Write as GitWrite;
 use keepdeck_lifecycle::domain::doors::{CreateError, Protection};
 use keepdeck_lifecycle::domain::journal::CreationIssue;
-use keepdeck_lifecycle::domain::machine::Event;
+use keepdeck_lifecycle::domain::dir::Dir;
+use keepdeck_lifecycle::domain::machine::{Event, WriteTarget};
 use keepdeck_lifecycle::domain::model::{Answer, Refusal};
 use keepdeck_lifecycle::infrastructure::requester::{Requester, Writing};
 use serde::Serialize;
@@ -97,9 +98,9 @@ impl RepoLocks {
         kind: GitWrite<'_>,
         write: impl FnOnce() -> Result<T, GitFailure>,
     ) -> Result<T, GitFailure> {
+        let linked = target.linked.as_ref().map(|picked| linked_dir(&picked.path, &kind)).transpose()?;
         let (shared_dir, private_dir) = match kind {
             GitWrite::Submodule { parent, relative, child } => {
-                use keepdeck_lifecycle::domain::dir::Dir;
                 let path = parent.root.join(relative);
                 let nested = Dir::new(path.to_str().ok_or(GitFailure::OperationUnsupported)?);
                 if child.is_some_and(|layout| layout.root != path) {
@@ -123,9 +124,17 @@ impl RepoLocks {
                 if resolved != nested {
                     return Err(GitFailure::Stale);
                 }
-                let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| Event::BeginNestedWrite {
-                    ask, workspace: target.workspace.clone(), team: target.team.as_ref().map(|t| t.id.clone()),
-                    folder_id: target.folder_id.clone(), generation, relative: relative.into(), resolved: Some(resolved),
+                let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| {
+                    let (workspace, folder_id) = (target.workspace.clone(), target.folder_id.clone());
+                    let (relative, resolved) = (relative.into(), Some(resolved));
+                    match linked {
+                        Some(dir) => Event::BeginLinkedWrite {
+                            ask, workspace, folder_id, generation, dir, target: WriteTarget::Nested { relative, resolved },
+                        },
+                        None => Event::BeginNestedWrite {
+                            ask, workspace, team: target.team.as_ref().map(|t| t.id.clone()), folder_id, generation, relative, resolved,
+                        },
+                    }
                 }));
                 let (permit, protected) = match reply {
                     Response::Replied(Answer::NestedLease { permit, protected }) => (permit, protected),
@@ -155,20 +164,22 @@ impl RepoLocks {
             GitWrite::Setup(_) | GitWrite::Shared(_, _) | GitWrite::Submodule { .. } => (None, Some(common.try_write().map_err(lock_failure)?)),
         };
         let _index = private.try_lock().map_err(lock_failure)?;
-        let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| Event::BeginRootWrite {
-            ask,
-            workspace: target.workspace.clone(),
-            team: target.team.as_ref().map(|team| team.id.clone()),
-            folder_id: target.folder_id.clone(),
-            generation,
-            claim: match kind {
+        let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| {
+            let (workspace, folder_id) = (target.workspace.clone(), target.folder_id.clone());
+            let claim = match kind {
                 GitWrite::Shared(_, claim) => claim,
                 GitWrite::Setup(_) => keepdeck_lifecycle_api::BranchClaim {
                     changes_attachment: true,
                     ..Default::default()
                 },
                 _ => Default::default(),
-            },
+            };
+            match linked {
+                Some(dir) => Event::BeginLinkedWrite { ask, workspace, folder_id, generation, dir, target: WriteTarget::Root(claim) },
+                None => Event::BeginRootWrite {
+                    ask, workspace, team: target.team.as_ref().map(|team| team.id.clone()), folder_id, generation, claim,
+                },
+            }
         }));
         let permit = match reply {
             Response::Replied(Answer::Leased { permit }) => permit,
@@ -180,6 +191,21 @@ impl RepoLocks {
         let _writing = Writing { machine, permit };
         write()
     }
+}
+
+/// The directory the lifecycle holds must be the checkout being written.
+fn linked_dir(picked: &str, kind: &GitWrite<'_>) -> Result<Dir, GitFailure> {
+    let root = match kind {
+        GitWrite::Index(layout) | GitWrite::Resolution(layout) | GitWrite::Shared(layout, _) => &layout.root,
+        GitWrite::Submodule { parent, .. } => &parent.root,
+        GitWrite::Setup(_) => return Err(GitFailure::Revoked),
+    };
+    let dir = Dir::new(picked);
+    if root != Path::new(picked) {
+        return Err(GitFailure::Stale);
+    }
+    // Dir trims. Holding a neighbour would leave this checkout unprotected.
+    (dir.as_str() == picked).then_some(dir).ok_or(GitFailure::WorktreeUnsupported)
 }
 
 fn lock_failure<T>(error: TryLockError<T>) -> GitFailure {
@@ -724,7 +750,7 @@ mod tests {
             workspaces: roots, panes: Default::default(),
         };
         let target = |index: usize| GitTarget {
-            workspace: deck.workspaces[index].id.clone(), instance: "test".into(), assigned_at: 0, team: None, folder_id: None,
+            workspace: deck.workspaces[index].id.clone(), instance: "test".into(), assigned_at: 0, team: None, folder_id: None, linked: None,
         };
         let (main, other) = (target(0), target(1));
         let reply = machine.request(|ask| Event::Handshake { ask, deck, load: Load::Loaded, starts: Some(starts) }).await;

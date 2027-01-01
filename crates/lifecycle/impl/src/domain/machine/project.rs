@@ -153,7 +153,8 @@ fn hold_bindings(
         .and_then(|id| ws.folder(Some(id)))
         .is_some_and(|folder| {
             state.writers.values().any(|writer| {
-                &writer.workspace == workspace && writer.dir.as_ref() == Some(&folder.path)
+                &writer.workspace == workspace
+                    && (writer.dir.as_ref() == Some(&folder.path) || writer.through.as_ref() == Some(&folder.id))
             })
         });
     if writing

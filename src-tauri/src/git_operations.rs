@@ -1327,7 +1327,7 @@ async fn setup_uses_the_lifecycle_root_before_any_git_layout_exists() {
     row.teams.clear();
     row.panes.clear();
     let target = GitTarget {
-        workspace: row.id.clone(), instance: "test".into(), assigned_at: 0, team: None, folder_id: None,
+        workspace: row.id.clone(), instance: "test".into(), assigned_at: 0, team: None, folder_id: None, linked: None,
     };
     let starts = StartFacts {
         seq: 1, deck_rev: Revision(0), active: None, catalog_ready: true, context_ready: true,
@@ -1356,65 +1356,68 @@ async fn setup_uses_the_lifecycle_root_before_any_git_layout_exists() {
     service.revoke(owner);
 }
 
-#[tokio::test]
-async fn returning_to_the_same_checkout_retires_only_writes_still_waiting_for_admission() {
+#[cfg(test)]
+type Gate = (tokio::sync::oneshot::Receiver<()>, std::sync::mpsc::Sender<()>);
+
+/// Hold the first call, once, until the test lets it go.
+#[cfg(test)]
+fn pause_once() -> (impl Fn() -> bool + Send + Sync, Gate) {
+    let (arrive, reached) = tokio::sync::oneshot::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let gate = std::sync::Mutex::new(Some((arrive, wait)));
+    (move || {
+        let first = gate.lock().unwrap().take();
+        if let Some((arrive, wait)) = first {
+            arrive.send(()).unwrap();
+            wait.recv().unwrap();
+            return true;
+        }
+        false
+    }, (reached, release))
+}
+
+#[cfg(test)]
+async fn reached<T: std::fmt::Debug>(
+    gate: tokio::sync::oneshot::Receiver<()>,
+    operation: &mut tokio::task::JoinHandle<T>,
+) {
+    tokio::select! {
+        arrival = gate => arrival.unwrap(),
+        result = operation => panic!("operation ended before reaching the gate: {result:?}"),
+    }
+}
+
+#[cfg(test)]
+fn run_git(home: &std::path::Path, dir: &std::path::Path, args: &[&str]) -> Vec<u8> {
+    let output = std::process::Command::new("git").current_dir(dir)
+        .env_clear().env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", home).env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_TEMPLATE_DIR", "")
+        .args(["-c", "user.name=test", "-c", "user.email=test@invalid"])
+        .args(args).output().unwrap();
+    assert!(output.status.success(), "{args:?} {:?}", output.stderr);
+    output.stdout
+}
+
+/// A project on an older first folder, saved without an identity, and a
+/// verified folder `second`. The target names the first.
+#[cfg(test)]
+async fn project(
+    home: &std::path::Path, a: &std::path::Path, b: &std::path::Path,
+) -> (crate::lifecycle::Lifecycle, GitTarget) {
     use crate::lifecycle::{testing::{claimed, deck, FakeDoors}, Lifecycle};
-    use crate::worktree::{project::folder_stamp, RepoLocks};
+    use crate::worktree::project::folder_stamp;
     use keepdeck_fsm_runtime::request::Response;
-    use keepdeck_git_operations::domain::wire::{
-        GitIndexAction, GitIndexOutcome, GitIndexSelection, GitTeam,
-    };
     use keepdeck_lifecycle::domain::{
         command::Revision, dir::Dir,
         machine::{start::{StartFacts, StartWorkspace}, Event, Load},
         model::Answer, world::{GitIdentity, ProjectFolder},
     };
-    use std::{fs, path::Path, sync::{mpsc, Arc, Mutex}};
-    use tokio::sync::oneshot;
 
-    fn pause_once() -> (impl Fn() -> bool + Send + Sync, oneshot::Receiver<()>, mpsc::Sender<()>) {
-        let (arrive, reached) = oneshot::channel();
-        let (release, wait) = mpsc::channel();
-        let gate = Mutex::new(Some((arrive, wait)));
-        (move || {
-            let first = gate.lock().unwrap().take();
-            if let Some((arrive, wait)) = first {
-                arrive.send(()).unwrap();
-                wait.recv().unwrap();
-                return true;
-            }
-            false
-        }, reached, release)
-    }
-    async fn reached<T: std::fmt::Debug>(gate: oneshot::Receiver<()>, operation: &mut tokio::task::JoinHandle<T>) {
-        tokio::select! {
-            arrival = gate => arrival.unwrap(),
-            result = operation => panic!("operation ended before reaching the gate: {result:?}"),
-        }
-    }
-
-    let home = tempfile::tempdir().unwrap();
-    let root = home.path().canonicalize().unwrap();
-    let git = |dir: &Path, args: &[&str]| {
-        let output = std::process::Command::new("git").current_dir(dir)
-            .env_clear().env("PATH", std::env::var_os("PATH").unwrap())
-            .env("HOME", &root).env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_TEMPLATE_DIR", "")
-            .args(args).output().unwrap();
-        assert!(output.status.success(), "{args:?} {:?}", output.stderr);
-        output.stdout
-    };
-    let (a, b) = (root.join("a"), root.join("b"));
-    for (path, text) in [(&a, "left"), (&b, "right")] {
-        fs::create_dir(path).unwrap();
-        git(path, &["init", "-q", "-b", "main"]);
-        fs::write(path.join("file"), text).unwrap();
-    }
-    let lifecycle = Lifecycle::start(Arc::new(FakeDoors), claimed(home.path()));
-    let machine = lifecycle.requester();
+    let lifecycle = Lifecycle::start(std::sync::Arc::new(FakeDoors), claimed(home));
     let mut deck = deck();
     let row = &mut deck.workspaces[0];
-    let dir = |path: &Path| Dir::new(path.to_str().unwrap());
-    row.cwd = dir(&a);
+    let dir = |path: &std::path::Path| Dir::new(path.to_str().unwrap());
+    row.cwd = dir(a);
     row.repo = Some(dir(&a.join(".git")));
     row.teams.clear();
     row.panes.clear();
@@ -1422,17 +1425,16 @@ async fn returning_to_the_same_checkout_retires_only_writes_still_waiting_for_ad
     row.folders = Some(vec![
         ProjectFolder::legacy(row.cwd.clone(), row.repo.clone()),
         ProjectFolder {
-            id: "second".into(), path: dir(&b), identity: folder_stamp(&b),
+            id: "second".into(), path: dir(b), identity: folder_stamp(b),
             session_origins: None,
             common: Some(dir(&common)), git_identity: Some(GitIdentity {
-                root: dir(&b), common: dir(&common), identity: folder_stamp(&common),
+                root: dir(b), common: dir(&common), identity: folder_stamp(&common),
             }),
         },
     ]);
     let first = GitTarget {
-        workspace: row.id.clone(), instance: "test".into(), assigned_at: 0, team: None, folder_id: None,
+        workspace: row.id.clone(), instance: "test".into(), assigned_at: 0, team: None, folder_id: None, linked: None,
     };
-    let second = GitTarget { folder_id: Some("second".into()), ..first.clone() };
     let starts = StartFacts {
         seq: 1, deck_rev: Revision(0), active: None, catalog_ready: true, context_ready: true,
         workspaces: [(row.id.clone(), StartWorkspace {
@@ -1442,15 +1444,37 @@ async fn returning_to_the_same_checkout_retires_only_writes_still_waiting_for_ad
         })].into(),
         panes: Default::default(),
     };
-    let boot = machine.request(|ask| Event::Handshake {
+    let boot = lifecycle.requester().request(|ask| Event::Handshake {
         ask, deck, load: Load::Loaded, starts: Some(starts),
     }).await;
     assert!(matches!(boot, Response::Replied(Answer::Booted { .. })));
+    (lifecycle, first)
+}
+
+#[tokio::test]
+async fn returning_to_the_same_checkout_retires_only_writes_still_waiting_for_admission() {
+    use crate::worktree::{project::folder_stamp, RepoLocks};
+    use keepdeck_git_operations::domain::wire::{
+        GitIndexAction, GitIndexOutcome, GitIndexSelection, GitTeam,
+    };
+    use std::fs;
+
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().canonicalize().unwrap();
+    let (a, b) = (root.join("a"), root.join("b"));
+    for (path, text) in [(&a, "left"), (&b, "right")] {
+        fs::create_dir(path).unwrap();
+        run_git(&root, path, &["init", "-q", "-b", "main"]);
+        fs::write(path.join("file"), text).unwrap();
+    }
+    let (lifecycle, first) = project(home.path(), &a, &b).await;
+    let machine = lifecycle.requester();
+    let second = GitTarget { folder_id: Some("second".into()), ..first.clone() };
     let states = machine.machine().state();
     let locks = RepoLocks::default();
-    let (reading, opened, finish_read) = pause_once();
-    let (before, waiting, admit) = pause_once();
-    let (after, published, finish_write) = pause_once();
+    let (reading, (opened, finish_read)) = pause_once();
+    let (before, (waiting, admit)) = pause_once();
+    let (after, (published, finish_write)) = pause_once();
     let service = GitOperations::start(
         folder_stamp,
         |_, _, _| unreachable!(),
@@ -1508,14 +1532,14 @@ async fn returning_to_the_same_checkout_retires_only_writes_still_waiting_for_ad
     let pending = plan(other.clone()).await;
     finish_write.send(()).unwrap();
     assert_eq!(writing.await.unwrap(), Ok(GitIndexOutcome::Applied));
-    assert_eq!(git(&a, &["show", ":file"]), b"left");
+    assert_eq!(run_git(&root, &a, &["show", ":file"]), b"left");
     assert!(!b.join(".git/index").exists());
     assert_eq!(apply(other, pending).await.unwrap(), Ok(GitIndexOutcome::Applied));
-    assert_eq!(git(&b, &["show", ":file"]), b"right");
+    assert_eq!(run_git(&root, &b, &["show", ":file"]), b"right");
 
     // Reinitializing the same path and branch cannot confer the old grant.
-    fs::rename(&common, root.join("previous")).unwrap();
-    git(&b, &["init", "-q", "-b", "main"]);
+    fs::rename(b.join(".git"), root.join("previous")).unwrap();
+    run_git(&root, &b, &["init", "-q", "-b", "main"]);
     assert_eq!(discover(second.clone(), 7).await, Err(GitFailure::Changed));
     let mixed = GitTarget { team: Some(GitTeam { id: keepdeck_lifecycle_api::TeamId("other".into()), assigned_at: 0 }), ..second };
     assert_eq!(discover(mixed, 8).await, Err(GitFailure::Revoked));
@@ -1524,6 +1548,138 @@ async fn returning_to_the_same_checkout_retires_only_writes_still_waiting_for_ad
     discover(first, 10).await.unwrap();
     assert_eq!(fs::read(a.join("file")).unwrap(), b"left");
     assert_eq!(fs::read(b.join("file")).unwrap(), b"right");
-    assert_eq!(git(&a, &["show", ":file"]), b"left");
+    assert_eq!(run_git(&root, &a, &["show", ":file"]), b"left");
     assert!(!b.join(".git/index").exists());
+}
+
+#[tokio::test]
+async fn a_linked_checkout_is_read_and_written_only_while_its_picked_registration_stands() {
+    use crate::worktree::{project::folder_stamp, RepoLocks};
+    use keepdeck_fsm_runtime::request::Response;
+    use keepdeck_git_operations::domain::wire::{
+        GitHead, GitIndexAction, GitIndexOutcome, GitIndexSelection, GitLinked,
+    };
+    use keepdeck_lifecycle::domain::{dir::Dir, machine::Event, model::{Answer, Intent, Refusal}};
+    use std::{fs, path::Path};
+
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().canonicalize().unwrap();
+    let git = |dir: &Path, args: &[&str]| run_git(&root, dir, args);
+    let [core, k0, uart, spare, copy] = ["core", "k0", "uart", "spare", "copy"].map(|name| root.join(name));
+    for (repo, tree) in [(&core, &spare), (&k0, &uart)] {
+        fs::create_dir(repo).unwrap();
+        git(repo, &["init", "-q", "-b", "main"]);
+        fs::write(repo.join("file"), "base").unwrap();
+        git(repo, &["add", "file"]);
+        git(repo, &["commit", "-qm", "base"]);
+        git(repo, &["worktree", "add", "-qb", "side", tree.to_str().unwrap()]);
+    }
+    for (dir, text) in [(&core, "core"), (&k0, "k0"), (&uart, "uart")] {
+        fs::write(dir.join("file"), text).unwrap();
+    }
+    let staged = || [&core, &k0, &uart].map(|dir| String::from_utf8(git(dir, &["show", ":file"])).unwrap());
+
+    let (lifecycle, first) = project(home.path(), &core, &k0).await;
+    let machine = lifecycle.requester();
+    let states = machine.machine().state();
+    let (after, (published, finish)) = pause_once();
+    let (locks, writer) = (RepoLocks::default(), machine.clone());
+    let service = GitOperations::start(
+        folder_stamp,
+        |_, _, _| unreachable!(),
+        root.join("journal"),
+        move |target, generation, write, publish| {
+            locks.with_write(&writer, target, generation, write, || {
+                publish()?;
+                after();
+                Ok(())
+            })
+        },
+        move || latest(&states),
+        |_, _| None,
+    );
+    let owner = service.bind().unwrap();
+    let count = std::cell::Cell::new(0);
+    let discover = |target: &GitTarget| {
+        count.set(count.get() + 1);
+        service.discover(owner.clone(), target.clone(), count.get())
+    };
+    // What the page holds: a row it was shown, never a path of its own.
+    let pick = || async {
+        let scope = discover(&first).await.unwrap().scope;
+        let list = service.project_worktrees(owner.clone(), scope).await.unwrap();
+        let repository = list.repositories.into_iter().find(|row| !row.current).unwrap();
+        let row = |path: &Path| repository.worktrees.iter().find(|row| row.path == path.to_str().unwrap()).unwrap();
+        assert_eq!(row(&k0).registration, None);
+        let registration = row(&uart).registration.clone().unwrap();
+        let linked = Some(GitLinked { path: row(&uart).path.clone(), registration });
+        GitTarget { folder_id: repository.folder_id.clone(), linked, ..first.clone() }
+    };
+    let plan = |key: String, attempt| {
+        let (ops, owner) = (service.clone(), owner.clone());
+        async move {
+            let version = ops.snapshot(owner.clone(), key.clone()).await.unwrap().version;
+            ops.prepare_index(owner, key, GitIndexRequest {
+                version, attempt, action: GitIndexAction::Stage,
+                selection: GitIndexSelection::Files { indices: vec![0] },
+            }).await.unwrap().id
+        }
+    };
+    let apply = |key, id| {
+        let (ops, owner) = (service.clone(), owner.clone());
+        tokio::spawn(async move { ops.decide_index(owner, key, id, GitIndexDecision::Apply).await })
+    };
+    let remove = || machine.request(|ask| Event::Intent { ask, intent: Intent::RemoveUnheld {
+        workspace: first.workspace.clone(), path: Dir::new(uart.to_str().unwrap()), folder_id: Some("second".into()),
+        selection: Some("shown".into()), tag: None, discard: false,
+    } });
+
+    let picked = pick().await;
+    let scope = discover(&picked).await.unwrap();
+    assert!(scope.linked && matches!(scope.head, GitHead::Branch { .. }));
+    // The registration is the same one, whatever it has checked out.
+    git(&uart, &["switch", "-q", "--detach"]);
+    service.snapshot(owner.clone(), scope.scope).await.unwrap();
+    let scope = discover(&picked).await.unwrap();
+    assert!(matches!(scope.head, GitHead::Detached { .. }));
+    let id = plan(scope.scope.clone(), 1).await;
+    assert_eq!(staged(), ["base", "base", "base"]);
+    let mut writing = apply(scope.scope.clone(), id);
+    reached(published, &mut writing).await;
+    let refused = remove().await;
+    assert!(matches!(refused, Response::Replied(Answer::Refused { refusal: Refusal::Busy })), "{refused:?}");
+    finish.send(()).unwrap();
+    assert_eq!(writing.await.unwrap(), Ok(GitIndexOutcome::Applied));
+    assert_eq!(staged(), ["base", "base", "uart"]);
+
+    // A repaired copy takes the registration, and the old path still routes.
+    fs::write(uart.join("file"), "late").unwrap();
+    let id = plan(scope.scope.clone(), 2).await;
+    assert!(std::process::Command::new("cp").arg("-R").args([&uart, &copy]).status().unwrap().success());
+    git(&copy, &["worktree", "repair"]);
+    assert_eq!(apply(scope.scope.clone(), id).await.unwrap(), Err(GitFailure::Changed));
+    assert_eq!(staged(), ["base", "base", "uart"]);
+    assert_eq!(service.snapshot(owner.clone(), scope.scope).await.err(), Some(GitFailure::Changed));
+    assert_eq!(discover(&picked).await, Err(GitFailure::Changed));
+
+    // Another registration at the same path needs another pick.
+    git(&k0, &["worktree", "remove", "--force", copy.to_str().unwrap()]);
+    fs::remove_dir_all(&uart).unwrap();
+    git(&k0, &["worktree", "add", "-q", uart.to_str().unwrap(), "side"]);
+    fs::write(uart.join("file"), "fresh").unwrap();
+    assert_eq!(discover(&picked).await, Err(GitFailure::Changed));
+    let fresh = pick().await;
+    let scope = discover(&fresh).await.unwrap().scope;
+    let id = plan(scope.clone(), 1).await;
+    assert_eq!(apply(scope, id).await.unwrap(), Ok(GitIndexOutcome::Applied));
+    assert_eq!(staged(), ["base", "base", "fresh"]);
+
+    // The first folder vouches for its own checkouts and for no others.
+    let scope = discover(&first).await.unwrap().scope;
+    let rows = service.worktrees(owner.clone(), scope, None).await.unwrap();
+    let row = rows.into_iter().find(|row| row.path == spare.to_str().unwrap()).unwrap();
+    let own = GitLinked { path: row.path, registration: row.registration.unwrap() };
+    assert!(discover(&GitTarget { linked: Some(own), ..first.clone() }).await.unwrap().linked);
+    assert_eq!(discover(&GitTarget { folder_id: None, ..fresh }).await, Err(GitFailure::Changed));
+    assert!(matches!(remove().await, Response::Replied(Answer::Accepted { .. })));
 }

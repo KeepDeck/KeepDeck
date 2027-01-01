@@ -279,6 +279,32 @@ enum Verification {
     Registration,
 }
 
+/// One linked registration, whatever it has checked out. Git can hand the
+/// same private directory to a copy of the checkout, and routing from the
+/// old path still works then. Only the link back tells them apart.
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub struct Linked {
+    common: PathBuf,
+    path: PathBuf,
+    source: Stamp,
+    admin: Stamp,
+}
+
+impl Linked {
+    pub fn read(common: &Path, path: &Path) -> Result<Self, Error> {
+        let (source, admin, _) = registration(common, path)?;
+        Ok(Self { common: common.to_owned(), path: path.to_owned(), source, admin })
+    }
+
+    pub fn id(&self) -> String {
+        format!("{:016x}", fingerprint(self))
+    }
+
+    pub fn verify(&self) -> Result<(), Error> {
+        (Self::read(&self.common, &self.path)? == *self).then_some(()).ok_or(Changed)
+    }
+}
+
 impl Row {
     fn registered_link(&self, common: &Path) -> Result<(Identity, Identity, File), Error> {
         let (source, admin, dir) = registration(common, &self.path)?;
@@ -296,6 +322,16 @@ impl Row {
             }
         }
         Ok((source, admin))
+    }
+
+    /// Names a linked row apart from its HEAD and lock, if both sides of its
+    /// registration still agree. Reads only the markers: a list has many rows.
+    pub fn linked_id(&self, checkout: &Checkout) -> Option<String> {
+        if self.main || self.bare {
+            return None;
+        }
+        let linked = Linked::read(&checkout.layout().common, &self.path).ok()?;
+        (self.source == Some(linked.source) && self.admin == Some(linked.admin)).then(|| linked.id())
     }
 
     /// A locked registration can outlive its volume, or name a directory

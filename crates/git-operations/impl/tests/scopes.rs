@@ -40,7 +40,7 @@ fn target() -> GitTarget {
         workspace: WorkspaceId("ws-1".into()),
         instance: "first".into(),
         assigned_at: 4,
-        team: None, folder_id: None,
+        team: None, folder_id: None, linked: None,
     }
 }
 

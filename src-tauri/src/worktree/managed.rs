@@ -134,6 +134,11 @@ pub(crate) fn manage_worktree(
     generation: u64,
     plan: &Plan,
 ) -> Result<Outcome, GitFailure> {
+    // The ticket names no source folder, and the first one's generation alone
+    // would admit a checkout that was opened through it.
+    if target.linked.is_some() {
+        return Err(GitFailure::Revoked);
+    }
     let request = Box::new(Request {
         workspace: target.workspace.clone(),
         team: target.team.as_ref().map(|team| team.id.clone()),
