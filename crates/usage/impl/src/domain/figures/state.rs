@@ -1,5 +1,6 @@
 //! The ledger's rows as the figures count them.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use super::index::Change;
@@ -10,7 +11,7 @@ use crate::domain::bucket::{Bucket, Slot};
 use crate::domain::ledger::Session;
 use crate::domain::model::Classes;
 use crate::domain::models;
-use crate::domain::places::Workspaces;
+use crate::domain::places::{Identity, Workspaces};
 use crate::domain::pricing::{Journal, Usage};
 use crate::domain::snapshot::Snapshot;
 
@@ -28,14 +29,27 @@ impl Figures {
         let places = || snapshot.buckets().map(|(_, _, bucket)| (&bucket.place, bucket.last_at));
         let workspaces = Workspaces::of(places, contents.totals_since, snapshot.now);
         let mut figures = Figures { rows: Rows::default(), workspaces, held_back: contents.held_back };
+        let mut identities = BTreeSet::<Arc<Identity>>::new();
+        let mut entries = Vec::new();
         for (session, spent) in &contents.sessions {
             let session = Arc::new(session.clone());
             let mut pane = None;
             for (slot, bucket) in &spent.buckets {
                 let source = Arc::new(Source { session: session.clone(), slot: slot.clone() });
-                figures.insert(source, bucket, &contents.journal, &mut pane);
+                let identity = figures.workspaces.identity(&bucket.place, bucket.last_at);
+                let workspace = match identities.get(&identity) {
+                    Some(shared) => shared.clone(),
+                    None => {
+                        let shared = Arc::new(identity);
+                        identities.insert(shared.clone());
+                        shared
+                    }
+                };
+                let row = figures.entry(&source, bucket, &contents.journal, &mut pane, workspace);
+                entries.push((source, bucket.first_at, row));
             }
         }
+        figures.rows.build(entries);
         figures
     }
 
@@ -78,7 +92,9 @@ impl Figures {
                     // A late first source can re-key other rows of the model.
                     let model = &source.slot.model;
                     let previous = self.rows.models.get(model);
-                    figures.insert(source.clone(), bucket, &new.journal, &mut pane);
+                    let workspace = figures.rows.shared(figures.workspaces.identity(&bucket.place, bucket.last_at));
+                    let row = figures.entry(&source, bucket, &new.journal, &mut pane, workspace);
+                    figures.rows.insert(source.clone(), bucket.first_at, row);
                     if let Some((_, key)) = previous {
                         if figures.rows.models.get(model)?.1 != *key {
                             return None;
@@ -90,11 +106,18 @@ impl Figures {
         Some(figures)
     }
 
-    fn insert(&mut self, source: Arc<Source>, bucket: &Bucket, journal: &Journal, previous: &mut Option<Arc<Pane>>) {
+    fn entry(
+        &mut self,
+        source: &Arc<Source>,
+        bucket: &Bucket,
+        journal: &Journal,
+        previous: &mut Option<Arc<Pane>>,
+        workspace: Arc<Identity>,
+    ) -> Arc<Entry> {
         let slot = &source.slot;
         // The first (session, slot) in ledger order chooses the model key.
         let key = match self.rows.models.get(&slot.model) {
-            Some((first, key)) if first <= &source => key.clone(),
+            Some((first, key)) if first <= source => key.clone(),
             _ => {
                 let key = models::key(&slot.model, slot.start(), journal).map(Arc::new);
                 self.rows.models.insert_mut(slot.model.clone(), (source.clone(), key.clone()));
@@ -104,14 +127,13 @@ impl Figures {
         let usage = Usage { model: &slot.model, mode: &slot.mode, tier: slot.tier, at: slot.start(), tokens: &bucket.tokens };
         let priced = journal.price(usage);
         let place = &bucket.place;
-        let workspace = self.rows.shared(self.workspaces.identity(place, bucket.last_at));
         let team = Team::of(place.team.as_ref());
         let pane = match previous {
             Some(pane) if pane.team == team && pane.name == place.pane_name => pane.clone(),
             _ => Arc::new(Pane { name: place.pane_name.clone(), team }),
         };
         *previous = Some(pane.clone());
-        let row = Entry {
+        Arc::new(Entry {
             at: bucket.last_at as i64,
             session: source.session.clone(),
             model: key.map(|key| Model { key, name: models::name(&slot.model, priced.name, journal) }),
@@ -119,8 +141,7 @@ impl Figures {
             pane,
             tokens: Classes::from(&bucket.tokens),
             cost: priced.costs.map(|classes| Cost { classes, saved: priced.saved_usd.unwrap_or(0.0) }),
-        };
-        self.rows.insert(source, bucket.first_at, Arc::new(row));
+        })
     }
 }
 
@@ -128,7 +149,6 @@ impl Figures {
 pub mod fixtures {
     use super::*;
     use crate::domain::model::Place;
-    use crate::domain::places::Identity;
 
     /// Of a ledger that has two entries set aside; its workspaces are called
     /// by their ids.
@@ -158,7 +178,6 @@ mod tests {
     use crate::domain::ledger::disk::{call, place, session, Disk, MADE, MINUTE};
     use crate::domain::ledger::Contents;
     use crate::domain::model::{CallTokens, Place, TeamPlace, UsageCall};
-    use crate::domain::places::Identity;
     use crate::domain::pricing::{Price, PriceRow, Rates};
     use std::collections::BTreeMap;
 
@@ -273,7 +292,13 @@ mod tests {
         for id in ["s", "t"] {
             disk.book(id, AT, vec![call(id, AT, 1.0)]);
         }
-        let before = Snapshot::of(disk.contents(), AT);
+        // The replacement moves past a block boundary in report order.
+        let intervening = (1..=80).map(|i| UsageCall {
+            model: format!("model-{i}"),
+            ..call(&format!("other-{i}"), AT + f64::from(i), 1.0)
+        });
+        disk.book("t", AT + 80.0, intervening.collect());
+        let before = Snapshot::of(disk.contents(), AT + 80.0);
         let figures = Figures::of(&before);
         let now = AT + MINUTE;
         disk.book("s", now, vec![call("next", now, 3.0)]);
@@ -288,8 +313,8 @@ mod tests {
         let groups = |by| Question::Groups {
             by, within: None, span: Period::All, scope: None, measure: Measure::Tokens, list: List::Every, compare: false,
         };
-        let window = Question::Window(Window { agent: "claude".into(), from: AT as i64 + 1, to: now as i64 });
-        let questions = [window, groups(By::Team), groups(By::Session), groups(By::Workspace)];
+        let window = |offset| Question::Window(Window { agent: "claude".into(), from: AT as i64 + offset, to: now as i64 });
+        let questions = [window(1), window(75), groups(By::Team), groups(By::Session), groups(By::Workspace)];
         let cuts = |figures| cuts(figures, &questions, now as i64);
         let report = |figures| answer(figures, &questions, &Beside::default(), now as i64, &Zone::named("UTC").unwrap()).unwrap();
         assert_eq!(cuts(&updated), cuts(&rebuilt));

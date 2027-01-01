@@ -23,12 +23,13 @@
 pub mod teams;
 
 use std::cmp::Ordering;
+use std::sync::Arc;
 
 use rpds::RedBlackTreeMapSync as Map;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::figures::index::{Candidates, Change};
+use super::figures::index::{candidates, Blocks, Candidates, Change};
 use super::model::Place;
 
 /// 16 November 2026, 00:00 UTC, unix ms: the day 0.33.0 came out. No build
@@ -84,30 +85,29 @@ impl PartialEq for At {
 impl Eq for At {}
 
 type Number = (String, String);
+type Use = (At, Arc<(String, String)>);
 
 /// Every workspace the ledger knows, worked out once for all its rows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Workspaces {
     since: f64,
     holders: Candidates<Number, (At, String)>,
-    uses: Candidates<Identity, (At, String, String)>,
+    uses: Candidates<Identity, Use>,
     known: Map<Identity, Workspace>,
 }
 
 impl Workspaces {
     pub fn of<'a, I: Iterator<Item = (&'a Place, f64)>>(rows: impl Fn() -> I, totals_since: f64, now: f64) -> Workspaces {
-        let mut workspaces = Workspaces {
-            since: since(totals_since, now),
-            holders: Map::default(),
-            uses: Map::default(),
-            known: Map::default(),
-        };
-        for (place, at) in rows() {
-            workspaces.holder_changed(Change::Add, place, at);
-        }
-        for (place, at) in rows() {
-            workspaces.usage_changed(Change::Add, place, at);
-        }
+        let since = since(totals_since, now);
+        let holders = candidates(rows().filter_map(|(place, at)| holder_candidate(place, at, since)));
+        let mut workspaces = Workspaces { since, holders, uses: Map::default(), known: Map::default() };
+        let mut previous = None;
+        workspaces.uses = candidates(rows().map(|(place, at)| {
+            let value = usage(place, at, previous.as_ref());
+            previous = Some(value.1.clone());
+            (workspaces.identity(place, at), value)
+        }));
+        workspaces.known = workspaces.uses.iter().map(|(key, uses)| (key.clone(), workspace(uses))).collect();
         workspaces
     }
 
@@ -136,13 +136,9 @@ impl Workspaces {
     }
 
     fn holder_changed(&mut self, change: Change, place: &Place, at: f64) -> Option<Number> {
-        if at < self.since && is_number(&place.workspace_id) {
-            let key = (place.workspace_id.clone(), place.workspace_cwd.clone());
-            change.apply(&mut self.holders, key.clone(), (At(at), place.workspace_name.clone()));
-            Some(key)
-        } else {
-            None
-        }
+        let (key, value) = holder_candidate(place, at, self.since)?;
+        change.apply(&mut self.holders, key.clone(), value);
+        Some(key)
     }
 
     fn holder(&self, number: &Number) -> Option<&str> {
@@ -152,20 +148,12 @@ impl Workspaces {
 
     fn usage_changed(&mut self, change: Change, place: &Place, at: f64) {
         let identity = self.identity(place, at);
-        let value = (At(at), place.workspace_cwd.clone(), place.workspace_name.clone());
-        change.apply(&mut self.uses, identity.clone(), value);
-        let Some(uses) = self.uses.get(&identity) else {
+        change.apply(&mut self.uses, identity.clone(), usage(place, at, None));
+        if let Some(uses) = self.uses.get(&identity) {
+            self.known.insert_mut(identity, workspace(uses));
+        } else {
             self.known.remove_mut(&identity);
-            return;
-        };
-        let ((first, _, _), _) = uses.first().expect("non-empty uses");
-        let ((last, folder, name), _) = uses.last().expect("non-empty uses");
-        self.known.insert_mut(identity, Workspace {
-            name: name.clone(),
-            folder: folder.clone(),
-            first_used: first.0,
-            last_used: last.0,
-        });
+        }
     }
 
     /// Whose the row is that happened at `place` at `at`.
@@ -186,6 +174,28 @@ impl Workspaces {
     pub fn known(&self) -> &Map<Identity, Workspace> {
         &self.known
     }
+}
+
+fn holder_candidate(place: &Place, at: f64, since: f64) -> Option<(Number, (At, String))> {
+    (at < since && is_number(&place.workspace_id)).then(|| {
+        let number = (place.workspace_id.clone(), place.workspace_cwd.clone());
+        (number, (At(at), place.workspace_name.clone()))
+    })
+}
+
+fn usage(place: &Place, at: f64, previous: Option<&Arc<(String, String)>>) -> Use {
+    let details = match previous {
+        Some(held) if held.0 == place.workspace_cwd && held.1 == place.workspace_name => held.clone(),
+        _ => Arc::new((place.workspace_cwd.clone(), place.workspace_name.clone())),
+    };
+    (At(at), details)
+}
+
+fn workspace(uses: &Blocks<Use, usize>) -> Workspace {
+    let ((first, _), _) = uses.first().expect("non-empty uses");
+    let ((last, details), _) = uses.last().expect("non-empty uses");
+    let (folder, name) = details.as_ref();
+    Workspace { name: name.clone(), folder: folder.clone(), first_used: first.0, last_used: last.0 }
 }
 
 /// From when on a number is no longer used again: the day tokens came, or

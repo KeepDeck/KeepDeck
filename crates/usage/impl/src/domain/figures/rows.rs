@@ -1,11 +1,12 @@
 //! Rows in report order. Each index points to the same entry. Equal times
 //! keep the ledger's original traversal order, including for floating sums.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use rpds::RedBlackTreeMapSync as Map;
 
-use super::index::Change;
+use super::index::{Blocks, Change};
 use super::known::Sessions;
 use super::sums::Entry;
 use super::teams::Teams;
@@ -21,17 +22,17 @@ pub(super) struct Source {
 }
 
 type Address = Arc<Source>;
-/// None sorts just before every entry at the given millisecond.
+/// None sorts just before every entry at the given millisecond or quarter.
 type Moment = (i64, Option<Address>);
-pub(super) type Ordered = Map<Moment, Arc<Entry>>;
-type Quarter = Map<Address, (f64, Arc<Entry>)>;
+pub(super) type Ordered = Blocks<Moment, Arc<Entry>>;
+type Quarters = Blocks<Moment, (f64, Arc<Entry>)>;
 
 #[derive(Clone, Debug, Default)]
 pub(in crate::domain) struct Rows {
     pub(super) all: Ordered,
     workspaces: Map<Arc<Identity>, Ordered>,
     agents: Map<String, Ordered>,
-    quarters: Map<(String, i64), Quarter>,
+    quarters: Map<String, Quarters>,
     pub(super) teams: Teams,
     pub(super) sessions: Sessions,
     /// The first source in ledger order chooses the key of a booked model.
@@ -39,6 +40,36 @@ pub(in crate::domain) struct Rows {
 }
 
 impl Rows {
+    /// Input is in (agent, session id, slot) order. Stable sorting only
+    /// the leading integer preserves the tie breaker in both indexes.
+    pub(super) fn build(&mut self, entries: Vec<(Address, f64, Arc<Entry>)>) {
+        let rows = entries.iter().map(|(_, _, row)| row.as_ref());
+        self.sessions = Sessions::of(rows.clone());
+        self.teams = Teams::of(rows);
+        for agent in entries.chunk_by(|a, b| a.0.session.agent == b.0.session.agent) {
+            let mut quarters: Vec<_> = agent
+                .iter()
+                .map(|(source, first, row)| {
+                    (
+                        (source.slot.quarter, Some(source.clone())),
+                        (*first, row.clone()),
+                    )
+                })
+                .collect();
+            quarters.sort_by_key(|((quarter, _), _)| *quarter);
+            self.quarters
+                .insert_mut(agent[0].0.session.agent.clone(), Blocks::sorted(quarters));
+        }
+        let mut ordered: Vec<_> = entries
+            .into_iter()
+            .map(|(source, _, row)| ((row.at, Some(source)), row))
+            .collect();
+        ordered.sort_by_key(|((at, _), _)| *at);
+        self.all = Blocks::sorted(ordered);
+        self.workspaces = grouped(&self.all, |row| &row.workspace);
+        self.agents = grouped(&self.all, |row| &row.session.agent);
+    }
+
     pub(super) fn first(&self) -> Option<&Entry> {
         self.all.first().map(|(_, row)| row.as_ref())
     }
@@ -70,10 +101,17 @@ impl Rows {
         quarter: i64,
     ) -> impl Iterator<Item = (&Source, f64, &Entry)> {
         self.quarters
-            .get(&(agent.to_owned(), quarter))
+            .get(agent)
             .into_iter()
-            .flat_map(|rows| rows.iter())
-            .map(|(key, (first, row))| (key.as_ref(), *first, row.as_ref()))
+            .flat_map(move |rows| rows.since((quarter, None)))
+            .take_while(move |((at, _), _)| *at == quarter)
+            .map(|((_, source), (first, row))| {
+                (
+                    source.as_deref().expect("a ledger source"),
+                    *first,
+                    row.as_ref(),
+                )
+            })
     }
 
     pub(super) fn insert(&mut self, source: Address, first: f64, row: Arc<Entry>) {
@@ -81,7 +119,7 @@ impl Rows {
         let agent = &row.session.agent;
         self.teams.change(Change::Add, &row);
         self.sessions.change(Change::Add, &row);
-        self.all.insert_mut(at.clone(), row.clone());
+        self.all.set(at.clone(), Some(row.clone()));
         insert(
             &mut self.workspaces,
             row.workspace.clone(),
@@ -91,8 +129,8 @@ impl Rows {
         insert(&mut self.agents, agent.clone(), at, row.clone());
         insert(
             &mut self.quarters,
-            (agent.clone(), source.slot.quarter),
-            source,
+            agent.clone(),
+            (source.slot.quarter, Some(source)),
             (first, row),
         );
     }
@@ -103,39 +141,61 @@ impl Rows {
         let agent = &row.session.agent;
         self.teams.change(Change::Remove, row);
         self.sessions.change(Change::Remove, row);
-        remove(&mut self.workspaces, &row.workspace, &moment);
-        remove(&mut self.agents, agent, &moment);
+        remove(&mut self.workspaces, &row.workspace, moment.clone());
+        remove(&mut self.agents, agent, moment.clone());
         remove(
             &mut self.quarters,
-            &(agent.clone(), source.slot.quarter),
-            &source,
+            agent,
+            (source.slot.quarter, Some(source)),
         );
-        self.all.remove_mut(&moment);
+        self.all.set(moment, None);
         Some(())
     }
 }
 
-fn insert<K: Ord + Clone, I: Ord + Clone, V: Clone>(
-    groups: &mut Map<K, Map<I, V>>,
+/// A sole agent or workspace can initially share the entire time index.
+fn grouped<K: Ord + Clone>(all: &Ordered, key: impl Fn(&Entry) -> &K) -> Map<K, Ordered> {
+    let Some((_, first)) = all.first() else {
+        return Map::default();
+    };
+    let first = key(first);
+    if all.values().all(|row| key(row) == first) {
+        return Map::default().insert(first.clone(), all.clone());
+    }
+    let mut groups = BTreeMap::<&K, Vec<_>>::new();
+    for (moment, row) in all.since((i64::MIN, None)) {
+        groups
+            .entry(key(row))
+            .or_default()
+            .push((moment.clone(), row.clone()));
+    }
+    groups
+        .into_iter()
+        .map(|(key, rows)| (key.clone(), Blocks::sorted(rows)))
+        .collect()
+}
+
+fn insert<K: Ord + Clone, V: Clone>(
+    groups: &mut Map<K, Blocks<Moment, V>>,
     group: K,
-    key: I,
+    key: Moment,
     value: V,
 ) {
     if let Some(rows) = groups.get_mut(&group) {
-        rows.insert_mut(key, value);
+        rows.set(key, Some(value));
     } else {
-        groups.insert_mut(group, Map::default().insert(key, value));
+        groups.insert_mut(group, Blocks::sorted(vec![(key, value)]));
     }
 }
 
-fn remove<K: Ord + Clone, I: Ord + Clone, V: Clone>(
-    groups: &mut Map<K, Map<I, V>>,
+fn remove<K: Ord + Clone, V: Clone>(
+    groups: &mut Map<K, Blocks<Moment, V>>,
     group: &K,
-    key: &I,
+    key: Moment,
 ) {
     let rows = groups.get_mut(group).expect("group of a booked row");
-    rows.remove_mut(key);
-    if rows.is_empty() {
+    rows.set(key, None);
+    if rows.size() == 0 {
         groups.remove_mut(group);
     }
 }

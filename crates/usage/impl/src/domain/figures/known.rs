@@ -6,7 +6,7 @@ use std::sync::Arc;
 use keepdeck_calendar::{Day, Zone};
 
 use super::ask::UsedWorkspace;
-use super::index::{Candidates, Change};
+use super::index::{candidates, Candidates, Change};
 use super::spans::Date;
 use super::state::Figures;
 use super::sums::Entry;
@@ -71,6 +71,13 @@ pub(super) struct Sessions {
 }
 
 impl Sessions {
+    pub(super) fn of<'a>(rows: impl Iterator<Item = &'a Entry> + Clone) -> Self {
+        Self {
+            places: candidates(rows.clone().map(|row| (row.session.clone(), (row.at, row.workspace.clone())))),
+            names: candidates(rows.filter(|row| !row.pane.name.is_empty()).map(|row| (row.session.clone(), (row.at, row.pane.name.clone())))),
+        }
+    }
+
     pub(super) fn change(&mut self, change: Change, row: &Entry) {
         change.apply(&mut self.places, row.session.clone(), (row.at, row.workspace.clone()));
         if !row.pane.name.is_empty() {

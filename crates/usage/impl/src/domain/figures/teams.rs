@@ -16,7 +16,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::index::{Candidates, Change};
+use super::index::{candidates, Candidates, Change};
 use super::sums::Entry;
 use crate::domain::model::TeamPlace;
 use crate::domain::places::Identity;
@@ -96,6 +96,19 @@ pub struct Teams {
 }
 
 impl Teams {
+    pub(super) fn of<'a>(rows: impl Iterator<Item = &'a Entry>) -> Self {
+        let uses = candidates(rows.map(|row| {
+            let team = &row.pane.team;
+            ((row.workspace.clone(), team.key()), (row.at, team.clone()))
+        }));
+        let named = candidates(uses.iter().filter_map(|((workspace, _), values)| {
+            let ((_, team), _) = values.last()?;
+            let Team::Recorded { name, .. } = team else { return None };
+            Some(((workspace.clone(), name.clone()), team.clone()))
+        }));
+        Self { uses, named }
+    }
+
     pub(super) fn change(&mut self, change: Change, row: &Entry) {
         let team = &row.pane.team;
         let key = (row.workspace.clone(), team.key());

@@ -216,7 +216,7 @@ struct Whose<'a> {
 impl<'a> Whose<'a> {
     fn since(self, rows: &'a Rows, from: i64) -> impl Iterator<Item = &'a Entry> + use<'a> {
         rows.scoped(self.scope, self.agent).into_iter()
-            .flat_map(move |rows| rows.range((from, None)..))
+            .flat_map(move |rows| rows.since((from, None)))
             .map(|(_, row)| row.as_ref())
     }
 }

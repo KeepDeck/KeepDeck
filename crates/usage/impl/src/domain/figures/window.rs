@@ -89,23 +89,32 @@ fn cuts_of(figures: &Figures, window: &Window, now: i64) -> Vec<Cut> {
     let add = |held: f64, more: f64| held + more;
     // With agent and quarter fixed the index is in session, model,
     // mode and tier order. Combine adjacent rows in that same order.
-    let mut cuts: Vec<(Cut, bool)> = Vec::new();
-    for (source, first, row) in figures.rows.quarter(&window.agent, quarter) {
-        let model = &source.slot.model;
-        if cuts.last().is_none_or(|(cut, _)| cut.session != *source.session || cut.model != *model) {
-            let (whole, counted) = (Classes::default(), Classes::default());
-            let quarter = quarter * BUCKET_MS as i64;
-            let cut = Cut { window: window.clone(), session: (*source.session).clone(), model: model.clone(), quarter, whole, counted };
-            cuts.push((cut, false));
+    let mut cuts = Vec::new();
+    let mut rows = figures.rows.quarter(&window.agent, quarter).peekable();
+    while let Some(&(source, _, _)) = rows.peek() {
+        let (mut whole, mut counted) = (Classes::default(), Classes::default());
+        let mut is_cut = false;
+        while let Some((_, first, row)) = rows.next_if(|(next, _, _)| {
+            next.session == source.session && next.slot.model == source.slot.model
+        }) {
+            whole = whole.with(row.tokens, add);
+            if so_far.holds(row.at) {
+                counted = counted.with(row.tokens, add);
+                is_cut |= first < window.from as f64;
+            }
         }
-        let (cut, is_cut) = cuts.last_mut().expect("a cut for this session and model");
-        cut.whole = cut.whole.with(row.tokens, add);
-        if so_far.holds(row.at) {
-            cut.counted = cut.counted.with(row.tokens, add);
-            *is_cut |= first < window.from as f64;
+        if is_cut {
+            cuts.push(Cut {
+                window: window.clone(),
+                session: (*source.session).clone(),
+                model: source.slot.model.clone(),
+                quarter: quarter * BUCKET_MS as i64,
+                whole,
+                counted,
+            });
         }
     }
-    cuts.into_iter().filter(|(_, is_cut)| *is_cut).map(|(cut, _)| cut).collect()
+    cuts
 }
 
 /// What the rows count for each window and was used before it. Of a window
