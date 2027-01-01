@@ -120,11 +120,16 @@ pub(super) fn inspect(
     let resource = &target.resource;
     let source = serde_json::to_string(&resource.source).map_err(unavailable)?;
     let mut presentation = serde_json::to_string(&target.presentation).map_err(unavailable)?;
-    // With no comparison open, a reply is about what its round has recorded.
+    // With no comparison open, a reply or a step that judges no code is about
+    // what its round has recorded.
     // Everything below then checks that round, as if its code were open.
     if let (
         Presentation::Unavailable,
         Request::ReplyDraft {
+            current: ReviewRound { review_uid, number: round },
+            ..
+        }
+        | Request::Transition {
             current: ReviewRound { review_uid, number: round },
             ..
         }

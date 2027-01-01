@@ -319,6 +319,7 @@ impl Args {
                 action: match self.take::<String>("action")?.as_str() {
                     "ready" => ThreadAction::Ready,
                     "accept" => ThreadAction::Accept,
+                    "resolve" => ThreadAction::Resolve,
                     "reopen" => ThreadAction::Reopen,
                     "return" => ThreadAction::Return {
                         explanation: self.take("explanation")?,
@@ -416,8 +417,13 @@ impl Args {
                 },
                 expected_version: self.take("version")?,
             }),
-            "reply" if !self.0.contains_key("file") => {
-                Intent::Stored(self.action(tool)?.prepare().operation().clone())
+            "reply" | "transition" if !self.0.contains_key("file") => {
+                let supplied = self.0.contains_key("assignmentEpoch");
+                let request = self.action(tool)?.prepare().operation().clone();
+                if supplied || !keepdeck_discussions::supports_stored_review(&request) {
+                    return None;
+                }
+                Intent::Stored(request)
             }
             _ => Intent::Review {
                 file: self.take("file")?,
@@ -480,6 +486,40 @@ mod tests {
         args.as_object_mut().unwrap().remove("assignmentEpoch");
         assert!(decode("keepdeck_git_transition", &args).is_some());
         args["action"] = json!("ready");
+        assert!(decode("keepdeck_git_transition", &args).is_none());
+
+        // Only the steps that judge no code go without it. Given code is
+        // still checked, and a snapshot alone is not passed over.
+        for action in ["resolve", "reopen"] {
+            args["action"] = json!(action);
+            assert!(matches!(
+                decode("keepdeck_git_transition", &args),
+                Some(Ask::Ready(Intent::Review {
+                    snapshot: Some(_),
+                    ..
+                }))
+            ));
+        }
+        args.as_object_mut().unwrap().remove("file");
+        assert!(decode("keepdeck_git_transition", &args).is_none());
+        args.as_object_mut().unwrap().remove("snapshot");
+        for (action, stored) in [
+            ("resolve", true),
+            ("reopen", true),
+            ("accept", false),
+            ("ready", false),
+        ] {
+            args["action"] = json!(action);
+            let call = decode("keepdeck_git_transition", &args);
+            assert_eq!(
+                matches!(call, Some(Ask::Ready(Intent::Stored(_)))),
+                stored,
+                "{action}"
+            );
+            assert_eq!(call.is_some(), stored, "{action}");
+        }
+        args["action"] = json!("resolve");
+        args["assignmentEpoch"] = json!("one");
         assert!(decode("keepdeck_git_transition", &args).is_none());
     }
 

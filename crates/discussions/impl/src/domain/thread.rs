@@ -15,10 +15,27 @@ pub(crate) fn valid_page(page: &ReviewPage) -> bool {
 
 pub(crate) fn status(previous: Option<&Decision>, current: &ReviewRound) -> ThreadStatus {
     match previous {
-        Some(d) if d.action == ThreadAction::Accept => ThreadStatus::Closed,
+        Some(d) if matches!(d.action, ThreadAction::Accept | ThreadAction::Resolve) => {
+            ThreadStatus::Closed
+        }
         Some(d) if d.action == ThreadAction::Ready && d.current == *current => ThreadStatus::Ready,
         _ => ThreadStatus::Open,
     }
+}
+
+/// Where a step starts from. What a reader is offered and what is accepted
+/// both ask here.
+fn starts_from(action: &ThreadAction) -> ThreadStatus {
+    match action {
+        ThreadAction::Ready | ThreadAction::Resolve => ThreadStatus::Open,
+        ThreadAction::Accept | ThreadAction::Return { .. } => ThreadStatus::Ready,
+        ThreadAction::Reopen => ThreadStatus::Closed,
+    }
+}
+
+/// These steps say nothing about the code, so none has to be open for them.
+pub(super) fn needs_no_code(action: &ThreadAction) -> bool {
+    matches!(action, ThreadAction::Resolve | ThreadAction::Reopen)
 }
 
 pub(crate) fn describe(
@@ -29,13 +46,15 @@ pub(crate) fn describe(
     presenter: bool,
 ) -> Thread {
     let status = status(last.as_ref(), current);
+    let fits = |action| starts_from(&action) == status;
     Thread {
         root,
         status,
         version: last.map_or(0, |d| d.version),
-        can_mark_ready: presenter && status == ThreadStatus::Open,
-        can_decide: owns && status == ThreadStatus::Ready,
-        can_reopen: owns && status == ThreadStatus::Closed,
+        can_mark_ready: presenter && fits(ThreadAction::Ready),
+        can_decide: owns && fits(ThreadAction::Accept),
+        can_resolve: owns && fits(ThreadAction::Resolve),
+        can_reopen: owns && fits(ThreadAction::Reopen),
     }
 }
 
@@ -58,7 +77,6 @@ pub(super) fn decide(
     facts: Facts,
 ) -> Effect {
     use Effect::Answer;
-    use ThreadAction::*;
     let thread = match facts {
         Facts::Recorded(saved) => {
             return Answer(match saved {
@@ -77,7 +95,7 @@ pub(super) fn decide(
         Facts::Missing => return Answer(Err(Failure::Missing)),
         _ => return Answer(Err(Failure::Unavailable)),
     };
-    if !matches!(action, Ready) && !thread.owns_root {
+    if *action != ThreadAction::Ready && !thread.owns_root {
         return Answer(Err(Failure::Denied));
     }
     let previous = thread.last.as_ref();
@@ -87,13 +105,7 @@ pub(super) fn decide(
     {
         return Answer(Err(Failure::Conflict));
     }
-    let allowed = status(previous, current)
-        == match action {
-            Ready => ThreadStatus::Open,
-            Accept | Return { .. } => ThreadStatus::Ready,
-            Reopen => ThreadStatus::Closed,
-        };
-    if !allowed {
+    if status(previous, current) != starts_from(action) {
         return Answer(Err(Failure::Conflict));
     }
     Effect::RecordDecision(Decision {

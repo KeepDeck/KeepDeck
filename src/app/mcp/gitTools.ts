@@ -94,9 +94,13 @@ export const gitTools = [
   tool("present", "Present this snapshot as a new round if assigned to implement this review."
     + " After a commit, open keepdeck_git_compare with the base of the previous round and present that."
     + " conflict: the round or the branch has moved on, or the user has to confirm a changed base or history.", ...current, text("assignmentEpoch", epoch), key),
-  tool("transition", "Change a thread status within your permissions.", ...current, thread, version,
-    text("action", "ready, accept, return or reopen."), text("explanation", "Required for return.", false),
-    text("assignmentEpoch", "Required only for ready. " + epoch, false), key),
+  tool("transition", "Change a thread status within your permissions. ready is for the implementer, the rest for the author of the first comment."
+    + " accept and return judge a fix marked ready. resolve closes an open thread without judging any fix. reopen opens a closed one."
+    + " resolve and reopen need no open code. conflict: the thread or the round has changed, read the thread again.",
+    review, round, thread, version,
+    text("action", "ready, accept, return, resolve or reopen."), text("explanation", "Required for return.", false),
+    text("assignmentEpoch", "Required only for ready. " + epoch, false), key,
+    text("file", "Required for ready, accept and return: key of the open code.", false), text("snapshot", "Required with file.", false)),
   tool("deliveries", "Check delivery of your publication.", ...change, text("publication", "Publication ID.")),
   tool("open", "Read the comments linked in your review mail, each with its thread ID, place, status and quote. That is enough to answer with keepdeck_git_reply. For a review link, linkedRound identifies the round it opens."
     + talk + " Keep since for keepdeck_git_updates. If you already had one for this review, keep the older.",

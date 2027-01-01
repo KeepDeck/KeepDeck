@@ -227,7 +227,16 @@ fn draft(reply: Result<Reply, Failure>) -> Draft {
     found
 }
 
+fn restore_v17(db: &Connection) {
+    db.execute_batch(
+        "ALTER TABLE decisions DROP COLUMN unchecked;
+         PRAGMA user_version=17;",
+    )
+    .unwrap();
+}
+
 fn restore_v16(db: &Connection) {
+    restore_v17(db);
     db.execute_batch(
         "ALTER TABLE notices RENAME TO new_notices;
          DROP INDEX notices_by_recipient;",

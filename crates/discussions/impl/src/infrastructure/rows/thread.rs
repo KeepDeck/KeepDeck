@@ -1,12 +1,13 @@
 use super::super::notices::author;
 use super::{publication::Scope, Facts};
 use crate::domain::thread::Current;
-use keepdeck_discussions_api::{Decision, ReviewRound, ThreadAction};
+use keepdeck_discussions_api::{Decision, Presentation, ReviewRound, ThreadAction};
 use rusqlite::{params, Error, OptionalExtension, Result, Row, Transaction};
 
 pub(super) fn decision(row: &Row<'_>) -> Result<Decision> {
     let action = match row.get::<_, String>("action")?.as_str() {
         "ready" => ThreadAction::Ready,
+        "accept" if row.get("unchecked")? => ThreadAction::Resolve,
         "accept" => ThreadAction::Accept,
         "reopen" => ThreadAction::Reopen,
         "return" => ThreadAction::Return {
@@ -45,13 +46,15 @@ pub(super) fn inspect(
         return Ok(Facts::Recorded(replay));
     }
 
+    // With no code open there is none to match, only the round's number.
+    let no_code = scope.target.presentation == Presentation::Unavailable;
     let root=tx.query_row(
         "SELECT t.number, m.author=?6
            FROM messages m JOIN reviews r ON r.uid=m.review
            JOIN published_versions v ON v.message=m.id
            JOIN rounds t ON t.review=r.uid AND t.number=(SELECT max(number) FROM rounds WHERE review=r.uid)
-          WHERE r.workspace=?1 AND r.source=?2 AND t.presentation=?3 AND m.review=?4 AND m.thread=?5 AND m.is_reply=0",
-        params![workspace,scope.source,scope.presentation,review,thread,scope.author],
+          WHERE r.workspace=?1 AND r.source=?2 AND (?7 OR t.presentation=?3) AND m.review=?4 AND m.thread=?5 AND m.is_reply=0",
+        params![workspace,scope.source,scope.presentation,review,thread,scope.author,no_code],
         |row|Ok((row.get(0)?,row.get(1)?))
     ).optional()?;
     let Some((round, owns_root)) = root else {
@@ -77,11 +80,12 @@ pub(super) fn record(tx: &Transaction<'_>, d: &Decision, actor: &str, key: &str)
         ThreadAction::Ready => ("ready", None),
         ThreadAction::Return { explanation } => ("return", Some(explanation)),
         ThreadAction::Accept => ("accept", None),
+        ThreadAction::Resolve => ("accept", None),
         ThreadAction::Reopen => ("reopen", None),
     };
     tx.execute(
-        "INSERT INTO decisions(review,thread,round,version,author,request_key,action,explanation)
-                VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+        "INSERT INTO decisions(review,thread,round,version,author,request_key,action,explanation,unchecked)
+                VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
         params![
             d.current.review_uid,
             d.thread_id,
@@ -90,7 +94,8 @@ pub(super) fn record(tx: &Transaction<'_>, d: &Decision, actor: &str, key: &str)
             actor,
             key,
             action,
-            why
+            why,
+            d.action == ThreadAction::Resolve
         ],
     )?;
     Ok(())

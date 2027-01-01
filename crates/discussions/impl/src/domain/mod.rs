@@ -411,7 +411,7 @@ pub fn supports_stored_review(request: &Request) -> bool {
                 assignment_uuid: None,
                 ..
             }
-    )
+    ) || matches!(request, Request::Transition { action, .. } if thread::needs_no_code(action))
 }
 
 fn valid(operation: &Operation) -> bool {

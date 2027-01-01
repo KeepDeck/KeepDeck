@@ -235,6 +235,7 @@ fn decided(decided: Decided, reader: &Author) -> Row {
     let (action, why) = match made.action {
         ThreadAction::Ready => ("ready", None),
         ThreadAction::Accept => ("accept", None),
+        ThreadAction::Resolve => ("resolve", None),
         ThreadAction::Reopen => ("reopen", None),
         ThreadAction::Return { explanation } => ("return", Some(explanation)),
     };

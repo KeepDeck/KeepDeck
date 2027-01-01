@@ -410,6 +410,7 @@ struct Discussion {
     version: u32,
     can_mark_ready: bool,
     can_decide: bool,
+    can_resolve: bool,
     can_reopen: bool,
 }
 
@@ -555,6 +556,7 @@ impl Answer {
                                     version: t.version,
                                     can_mark_ready: t.can_mark_ready,
                                     can_decide: t.can_decide,
+                                    can_resolve: t.can_resolve,
                                     can_reopen: t.can_reopen,
                                 })
                             })

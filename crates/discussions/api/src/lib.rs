@@ -76,6 +76,8 @@ pub enum ThreadAction {
     Ready,
     Accept,
     Return { explanation: String },
+    /// Close an open thread without judging any fix.
+    Resolve,
     Reopen,
 }
 
@@ -118,6 +120,7 @@ pub struct Thread {
     pub version: u32,
     pub can_mark_ready: bool,
     pub can_decide: bool,
+    pub can_resolve: bool,
     pub can_reopen: bool,
 }
 

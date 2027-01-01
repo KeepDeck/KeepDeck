@@ -761,6 +761,7 @@ impl Work<'_> {
                     Ok(json!({"publication":sent.id,"number":sent.number,"round":sent.round}))
                 }
                 Reply::DraftDiscarded => Ok(json!({"discarded":true})),
+                Reply::Decision(decision) => Ok(json!({"decision":decision})),
                 _ => Err(Failure::Unavailable),
             },
             Intent::Review {
