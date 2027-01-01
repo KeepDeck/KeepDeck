@@ -53,6 +53,7 @@ describe("TeamSessions — an empty team's sessions list", () => {
             panes: [],
           },
           cwd: "/repo/wt",
+          teamId: "team-1",
           journal: {},
           browserShared: sharedOf(),
           agents: [],
@@ -90,7 +91,7 @@ describe("TeamSessions — an empty team's sessions list", () => {
 
   it("scopes the list to the team's directory and asks the rows about THIS team", () => {
     expect([...present(browser.props, "the browser props").dirs]).toEqual(["/repo/wt"]);
-    expect(present(browser.props, "the browser props").team).toEqual({ cwd: "/repo/wt" });
+    expect(present(browser.props, "the browser props").team).toMatchObject({ teamId: "team-1", cwd: "/repo/wt" });
     expect(document.body.textContent).toContain(TEAM_SESSIONS_WORDS.title);
   });
 

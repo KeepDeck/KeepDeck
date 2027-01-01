@@ -1,9 +1,9 @@
-import type { ResumeBlock, SessionPickRow } from "../domain/agents";
+import type { SessionPickRow } from "../domain/agents";
 import { baseName, sessionClaimant, type Pane, type Workspace } from "../domain/deck";
 import type { JournalRecords, SessionHandle } from "../domain/journal";
 import { rowKeyOf } from "../domain/journal/sessionRow";
 import { formatAge } from "./format";
-import { resumeBlockReason } from "./sessionResumeView";
+import { resumeBlockReason, type ResumeBlock } from "./sessionResumeView";
 
 /** How sessions ran, for the YOLO toggle to start from: a lookup over the
  * journals of every workspace, built once for as many sessions as are asked.

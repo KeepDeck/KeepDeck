@@ -4,6 +4,9 @@ import type { ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentTranscriptEntry } from "@keepdeck/plugin-api";
+import { createWorkspaceInstance } from "../../domain/workspaceInstance";
+import type { ResumeCandidate } from "../../ipc/generated/lifecycle/ResumeCandidate";
+import type { ResumeIssue } from "../../ipc/generated/lifecycle/ResumeIssue";
 import type { SearchHit } from "../../ipc/history";
 import type { AgentInfo } from "../../domain/agents";
 import type { JoinEntry, SessionRecord } from "../../domain/journal";
@@ -47,6 +50,17 @@ vi.mock("./SessionRowView", async (importOriginal) => {
       return createElement(actual.SessionRowView, props);
     });
   return { ...actual, SessionRowView: CountingRow };
+});
+
+const TEAM = { workspace: { id: "ws-1", instance: createWorkspaceInstance() }, teamId: "team-1", cwd: "/repo/wt" };
+const offers = vi.hoisted(() => vi.fn<typeof import("../../ipc/lifecycle").resumeOffers>());
+vi.mock("../../ipc/lifecycle", () => ({ resumeOffers: offers }));
+beforeEach(() => {
+  offers.mockImplementation(async (_workspace, _team, candidates) => candidates.map(({ read, claimed }) => {
+    if (claimed) return "claimed";
+    if (!read.cwd) return "no-cwd";
+    return read.dirPresent ? null : "dir-gone";
+  }));
 });
 
 const CAPABLE_AGENT: AgentInfo = {
@@ -219,7 +233,7 @@ describe("SessionsBrowser", () => {
     act(async () =>
       root.render(
         createElement(SessionsBrowser, {
-          team: null,
+          team: TEAM,
           otherRecords: NO_RECORDS,
           api: a,
           agents: [CAPABLE_AGENT],
@@ -237,7 +251,7 @@ describe("SessionsBrowser", () => {
     const shared = api([hit({ agent: "base" })]);
     shared.storeId = (id) => id === "second" ? "base" : id;
     await act(async () => root.render(createElement(SessionsBrowser, {
-      team: null, api: shared, ready: true, rows: [], otherRecords: NO_RECORDS,
+      team: TEAM, api: shared, ready: true, rows: [], otherRecords: NO_RECORDS,
       agents: [{ ...CAPABLE_AGENT, id: "second" }], onResume, onFork,
     })));
     for (const [action, callback] of [["resume", onResume], ["fork", onFork]] as const) {
@@ -255,7 +269,7 @@ describe("SessionsBrowser", () => {
     await act(async () =>
       root.render(
         createElement(SessionsBrowser, {
-          team: null,
+          team: TEAM,
           otherRecords: NO_RECORDS,
           api: a,
           agents: [CAPABLE_AGENT],
@@ -294,7 +308,7 @@ describe("SessionsBrowser", () => {
       api: a,
       agents: [CAPABLE_AGENT],
       rows: [],
-      team: null,
+      team: TEAM,
       otherRecords: NO_RECORDS,
       onResume: vi.fn(),
       onFork: vi.fn(),
@@ -381,7 +395,7 @@ describe("SessionsBrowser", () => {
     await act(async () =>
       root.render(
         createElement(SessionsBrowser, {
-          team: null,
+          team: TEAM,
           otherRecords: NO_RECORDS,
           api: a,
           agents: [CAPABLE_AGENT],
@@ -762,7 +776,7 @@ describe("SessionsBrowser journal section", () => {
     const result = act(async () =>
       root.render(
         createElement(SessionsBrowser, {
-          team: null,
+          team: TEAM,
           otherRecords: NO_RECORDS,
           api: a,
           agents: [CAPABLE_AGENT],
@@ -881,32 +895,40 @@ describe("SessionsBrowser journal section", () => {
     );
   });
 
-  it("in a team, draws every journal session — Resume only for one recorded in the team's directory, any other Fork only, saying why", async () => {
-    worktreeIpc.probeWorktree.mockResolvedValue({ exists: true, isWorktree: false, branch: null });
-    await act(async () =>
-      root.render(
-        createElement(SessionsBrowser, {
-          team: { cwd: "/repo/wt" },
-          api: api([]),
-          agents: [CAPABLE_AGENT],
-          ready: true,
-          rows: [closed({ title: "here", cwd: "/repo/wt/" })],
-          // The workspace's other journal record: the index knows nothing
-          // of it (api([])), and the list still draws it.
-          otherRecords: [closed({ sessionId: "s-2", title: "there", cwd: "/repo" })],
-          onResume: vi.fn(),
-          onFork: vi.fn(),
-        }),
-      ),
-    );
-    await act(async () => {});
-    const byText = (frag: string) =>
-      present([...document.querySelectorAll(".history__row")].find((r) => r.textContent?.includes(frag)), "history row containing frag");
-    const resumeOf = (row: Element) => present(row.querySelector<HTMLButtonElement>(".history__resume"), "element \".history__resume\"");
-    expect(resumeOf(byText("here")).disabled).toBe(false);
-    expect(resumeOf(byText("there")).disabled).toBe(true);
-    expect(resumeOf(byText("there")).title).toBe("recorded in another directory — fork a copy into this team");
-    expect(byText("there").querySelector(".history__fork")).not.toBeNull();
+  it("keeps a late offer for the previous team out of the list and the open session", async () => {
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const batch = async (_workspace: string, team: string, candidates: ResumeCandidate[]): Promise<(ResumeIssue | null)[]> => {
+      if (team === TEAM.teamId) await pending;
+      if (team === "team-3") throw new Error("host unavailable");
+      return candidates.map(({ source }) => source.session === "s-2" && team !== TEAM.teamId ? "elsewhere" : null);
+    };
+    offers.mockImplementation(batch);
+    const props = {
+      api: api([]), agents: [CAPABLE_AGENT], ready: true,
+      rows: [closed({ title: "here", cwd: "/repo/wt/" })],
+      otherRecords: [closed({ sessionId: "s-2", title: "there", cwd: "/repo", transcriptPath: "/j/s-2" })],
+      onResume: vi.fn(), onFork: vi.fn(),
+    };
+    const show = (teamId: string) => act(async () => root.render(createElement(SessionsBrowser, {
+      ...props, team: { ...TEAM, teamId },
+    })));
+    await show(TEAM.teamId);
+    const there = present(listRows().find((row) => row.textContent?.includes("there")), "other session");
+    const resume = (el: Element) => present(el.querySelector<HTMLButtonElement>(".history__resume"), "resume");
+    expect(resume(there).disabled).toBe(true);
+    await act(async () => present(there.querySelector<HTMLButtonElement>(".browser__open"), "open").click());
+    await show("team-2");
+    expect(resume(present(listRows().find((row) => row.textContent?.includes("here")), "first session")).disabled).toBe(false);
+    await act(async () => release());
+    for (const surface of [there, present(document.querySelector(".browser__viewerbar"), "viewer")]) {
+      expect(resume(surface).disabled).toBe(true);
+      expect(resume(surface).title).toContain("recorded in another directory");
+      expect(surface.querySelector(".history__fork")).not.toBeNull();
+    }
+    await show("team-3");
+    expect(resume(present(listRows().find((row) => row.textContent?.includes("here")), "first session")).disabled).toBe(true);
+    expect(resume(there).title).toContain("unavailable");
   });
 
   it("a journal row OPENS on its joined read link — the journal path first, the index's reference in its absence", async () => {
@@ -2340,7 +2362,7 @@ describe("unified row guard — both blocks, one markup", () => {
     act(async () =>
       root.render(
         createElement(SessionsBrowser, {
-          team: null,
+          team: TEAM,
           otherRecords: NO_RECORDS,
           api: a,
           agents: [CAPABLE_AGENT],

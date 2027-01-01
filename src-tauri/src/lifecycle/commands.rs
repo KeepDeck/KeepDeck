@@ -6,6 +6,7 @@ use super::Lifecycle;
 use keepdeck_lifecycle::domain::command::{Outcome, Owner, Revision};
 use keepdeck_lifecycle::domain::dir::Dir;
 use keepdeck_lifecycle::domain::ids::{CommandId, OpId, PermitId, TeamId, WorkspaceId};
+use keepdeck_lifecycle::domain::machine::history::{ResumeCandidate, ResumeIssue};
 use keepdeck_lifecycle::domain::machine::queries::{self, Claim, FolderUsage, FolderUsageRead, Location, PlaceHeld, Preview};
 use keepdeck_fsm_runtime::At;
 use keepdeck_lifecycle::domain::machine::snapshot::{snapshot, Heard, Versioned};
@@ -172,6 +173,13 @@ pub fn lifecycle_preview(lifecycle: tauri::State<'_, Lifecycle>, intent: Intent)
             .is_none_or(|(ticket, protected)| doors.verify_created(ticket, &protected).is_err());
     }
     preview
+}
+
+#[tauri::command]
+pub fn lifecycle_resume_offers(
+    lifecycle: tauri::State<'_, Lifecycle>, workspace: WorkspaceId, team: TeamId, rows: Vec<ResumeCandidate>,
+) -> Vec<Option<ResumeIssue>> {
+    state_now(&lifecycle).resume_offers(&workspace, &team, &rows)
 }
 
 #[tauri::command]

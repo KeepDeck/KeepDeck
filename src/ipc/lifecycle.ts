@@ -32,6 +32,8 @@ import type { Place } from "./generated/lifecycle/Place";
 import type { Preview } from "./generated/lifecycle/Preview";
 import type { ProjectFolder } from "./generated/lifecycle/ProjectFolder";
 import type { Reply } from "./generated/lifecycle/Reply";
+import type { ResumeCandidate } from "./generated/lifecycle/ResumeCandidate";
+import type { ResumeIssue } from "./generated/lifecycle/ResumeIssue";
 import type { StartFacts } from "./generated/lifecycle/StartFacts";
 import type { TeamId } from "./generated/lifecycle/TeamId";
 import type { TeamTargetPreview } from "./generated/lifecycle/TeamTargetPreview";
@@ -93,6 +95,10 @@ export function reportDeckSaved(page: number, revision: Revision): Promise<void>
 
 export function previewIntent(intent: Intent): Promise<Preview> {
   return invoke<Preview>("lifecycle_preview", { intent });
+}
+
+export function resumeOffers(workspace: WorkspaceId, team: TeamId, rows: ResumeCandidate[]): Promise<(ResumeIssue | null)[]> {
+  return invoke("lifecycle_resume_offers", { workspace, team, rows });
 }
 
 export function beginDetach(id: CommandId, read: FolderUsageRead): Promise<Reply> {

@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { HANDOFF_BOX } from "@keepdeck/ui-kit/useFocusHandoff";
 import { dirPresent, useDirPresence } from "./useDirPresence";
-import type { AgentInfo } from "../../domain/agents";
+import { agentSessionCapabilities, type AgentInfo } from "../../domain/agents";
 import {
   handleFromHit,
   type SessionHandle,
@@ -10,7 +10,8 @@ import {
 } from "../../domain/journal";
 import type { SessionsBrowserApi } from "../../app/useSessionsBrowser";
 import { useSessionsBrowser, type BrowserSharedSeam } from "../../app/useSessionsBrowser";
-import { SessionRowView } from "./SessionRowView";
+import { useSessionOffers, type ResumeTeam } from "../../app/useSessionOffers";
+import { SessionRowView, ResumeOffers } from "./SessionRowView";
 import { SessionViewer } from "./browser/SessionViewer";
 import { useSessionListComposition } from "./browser/useSessionListComposition";
 import { BrowserSearchStatus } from "./browser/BrowserSearchStatus";
@@ -30,8 +31,7 @@ interface SessionsBrowserProps {
   /** The agent plugins finished activating — before that a scan would see
    * an empty registry and "successfully" index zero stores. */
   ready: boolean;
-  /** The team a resume would join — null when no team is asking. */
-  team: { cwd: string | null } | null;
+  team: ResumeTeam | null;
   onResume(record: SessionHandle): void;
   onFork(record: SessionHandle): void;
 }
@@ -79,8 +79,7 @@ export const hitRecord = handleFromHit;
  * agent store. The two search engines provide that order, while the queue
  * renders one row component for every source. Search hits only the Rust
  * index; opening a row reads the transcript live through the owning
- * plugin. Resume runs in the session's ORIGINAL directory, so only a
- * session recorded in the team's resumes; Fork copies any into it.
+ * plugin. Resume keeps the original directory. Fork uses the team's.
  */
 export function SessionsBrowser({
   api,
@@ -107,13 +106,15 @@ export function SessionsBrowser({
   // included) — an unrelated state change must not even walk the
   // inputs.
   const allRows = useMemo(() => [...rows, ...otherRecords], [rows, otherRecords]);
+  const viewedCwd = open?.row.cwd;
   const presenceCwds = useMemo(
     () => [
       ...allRows.map((row) => row.cwd),
+      ...(viewedCwd ? [viewedCwd] : []),
       ...api.workspace.hits.map((hit) => hit.cwd),
       ...api.other.hits.map((hit) => hit.cwd),
     ],
-    [allRows, api.workspace.hits, api.other.hits],
+    [allRows, api.workspace.hits, api.other.hits, viewedCwd],
   );
   const presence = useDirPresence(presenceCwds);
   const now = useBrowserClock();
@@ -150,6 +151,13 @@ export function SessionsBrowser({
     () => [...workspaceRows, ...otherRows],
     [workspaceRows, otherRows],
   );
+  const resumeFacts = useCallback((row: UnifiedSessionRow) => ({
+    claimed: row.kind === "bound" && row.liveness === "live",
+    supportsResume: agentSessionCapabilities(agents, row.agent).resume,
+    busyOutside: false,
+    dirPresent: dirPresent(presence, row.cwd),
+  }), [agents, presence]);
+  const offers = useSessionOffers(team, allRows, queue, open?.row ?? null, resumeFacts);
   const { virtualItems, totalSize, measureRow, onListScroll } =
     useSessionListWindow({
       listRef,
@@ -165,7 +173,7 @@ export function SessionsBrowser({
   // the mount's lifetime in the app's usage.
   const onResumeRow = useMemo(() => resumeByHandle(onResume), [onResume]);
   const onForkRow = useMemo(() => forkByHandle(onFork), [onFork]);
-  return (
+  const browser = (
     <div className="browser">
       <h2 className="history__title">Sessions</h2>
       <div className="browser__bar">
@@ -243,7 +251,6 @@ export function SessionsBrowser({
               agents={agents}
               dirMissing={row.cwd !== "" && !dirPresent(presence, row.cwd)}
               readFailed={row.readLinks.some((link) => readFailed.has(link))}
-              team={team}
               now={now}
               onOpen={openRow}
               onResume={onResumeRow}
@@ -311,11 +318,12 @@ export function SessionsBrowser({
           viewSeq={viewSeq}
           back="Back to the sessions list"
           onClose={closeViewer}
-          continuing={{ agents, presence, team, onResume: onResumeRow, onFork: onForkRow }}
+          continuing={{ agents, onResume: onResumeRow, onFork: onForkRow }}
         />
       )}
     </div>
   );
+  return <ResumeOffers.Provider value={offers}>{browser}</ResumeOffers.Provider>;
 }
 
 /** The row view hands back the whole row; the browser's callbacks take the

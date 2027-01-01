@@ -1,7 +1,7 @@
 //! A history resume keeps the binding's start even when the team moved.
 //! The picker supplies only the requested path. The journal owner reads
 //! the key again at the door, then compares it inside the AddPane write.
-use super::{migration::RecordedStart, State};
+use super::{capture, create, migration::RecordedStart, snapshot::Reading, State};
 use crate::domain::dir::Dir;
 use crate::domain::ids::{TeamId, WorkspaceId};
 use crate::domain::model::{Refusal, SessionKey};
@@ -34,7 +34,57 @@ pub struct ResumeStart {
     pub binding: Option<RecordedStart>,
 }
 
+#[derive(Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct ResumeCandidate {
+    pub source: SessionKey,
+    pub read: ResumeRead,
+    // Includes a live journal binding or a pane sharing the same store.
+    pub claimed: bool,
+}
+
+#[derive(Serialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum ResumeIssue {
+    NoCwd,
+    Claimed,
+    BusyOutside,
+    DirGone,
+    Elsewhere,
+    Unavailable,
+}
+
 impl State {
+    /// One snapshot for the whole list. No seat or permit is reserved here.
+    pub fn resume_offers(&self, workspace: &WorkspaceId, team: &TeamId, rows: &[ResumeCandidate]) -> Vec<Option<ResumeIssue>> {
+        let blocked = self.starts.facts.is_none() || capture::landing_blocked(&Reading::live(self), workspace, team).is_some();
+        rows.iter().map(|ResumeCandidate { source, read, claimed }| {
+            if read.cwd.is_empty() {
+                return Some(ResumeIssue::NoCwd);
+            }
+            if *claimed || self.resume_reserved(source) {
+                return Some(ResumeIssue::Claimed);
+            }
+            if blocked {
+                return Some(ResumeIssue::Unavailable);
+            }
+            match self.resume_start(workspace, team, source, read) {
+                Ok(_) => None,
+                Err(Refusal::Busy) if read.busy_outside => Some(ResumeIssue::BusyOutside),
+                Err(Refusal::Busy) => Some(ResumeIssue::Claimed),
+                Err(Refusal::FolderUnavailable { .. }) => Some(ResumeIssue::DirGone),
+                Err(Refusal::Changed) => Some(ResumeIssue::Elsewhere),
+                Err(_) => Some(ResumeIssue::Unavailable),
+            }
+        }).collect()
+    }
+
+    pub(super) fn resume_reserved(&self, source: &SessionKey) -> bool {
+        self.ops.values().any(|op| create::reserves(op) == Some(source))
+    }
+
     pub(super) fn resume_start(
         &self,
         workspace: &WorkspaceId,

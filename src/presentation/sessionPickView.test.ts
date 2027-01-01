@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { ResumeBlock, SessionPickRow } from "../domain/agents";
+import type { ResumeBlock } from "./sessionResumeView";
+import type { SessionPickRow } from "../domain/agents";
 import type { Pane, Workspace } from "../domain/deck";
 import type { SessionRecord } from "../domain/journal";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";

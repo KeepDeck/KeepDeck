@@ -124,34 +124,19 @@ export type AgentLocation =
  * a new one (fork) ([F8] spawn-time continuation). */
 export type SessionStartMode = "new" | "resume" | "fork";
 
-/** Why a listed session can't be RESUMED (forking stays possible — it is
- * exactly the escape hatch for these): its directory is gone, it never
- * recorded one, a pane already owns the binding — or an OUTSIDE process
- * holds it, which unlike the others is not dead: a copy can be forked
- * right away. */
-export type ResumeBlock =
-  | "dir-gone"
-  | "no-cwd"
-  | "claimed"
-  | "busy-outside"
-  /** Recorded in a directory other than the team's a member is joining —
-   * a resume runs where it was recorded, which would be another team. */
-  | "elsewhere"
-  | null;
-
 /** Whether Create is allowed for the "Start from" choice. New sessions
  * always pass; continuing needs a picked session, and resume additionally a
- * resumable one ([`ResumeBlock`] null). Pure — the location gate
+ * resumable one. Pure — the location gate
  * ([`canCreateAgent`]) composes with this, except for resume, which ignores
  * the location entirely (it runs in the session's recorded cwd). */
 export function canStartFromSession(
   mode: SessionStartMode,
   picked: boolean,
-  block: ResumeBlock,
+  resumable: boolean,
 ): boolean {
   if (mode === "new") return true;
   if (!picked) return false;
-  return mode === "fork" || block === null;
+  return mode === "fork" || resumable;
 }
 
 /** One row of the dialog's session picker: the handle the flows consume

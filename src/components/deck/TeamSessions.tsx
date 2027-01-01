@@ -15,7 +15,8 @@ const NOBODY: readonly TeamSeat[] = [];
 
 interface TeamSessionsProps {
   ws: Workspace;
-  /** The team's directory: its sessions pin first, and only they resume. */
+  teamId: string;
+  /** Sessions in this directory pin first. */
   cwd: string;
   journal: JournalRecords;
   browserShared: BrowserSharedSeam;
@@ -34,6 +35,7 @@ interface TeamSessionsProps {
  */
 export function TeamSessions({
   ws,
+  teamId,
   cwd,
   journal,
   browserShared,
@@ -57,7 +59,7 @@ export function TeamSessions({
   // Identity-stable: the browser's engines key on these.
   const lanes = useMemo(() => teamJournalLanes(journal, ws.id, cwd), [journal, ws.id, cwd]);
   const dirs = useMemo(() => new Set([cwd]), [cwd]);
-  const team = useMemo(() => ({ cwd }), [cwd]);
+  const team = { workspace: ws, teamId, cwd };
   const continueAs = (mode: "resume" | "fork") => (record: SessionHandle) => {
     if (ask === null) {
       setAskedWithout(true);

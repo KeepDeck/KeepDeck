@@ -400,6 +400,9 @@ function App({ runtime }: { runtime: AppRuntime }) {
           )}
           {agentFlow.dialog && (
             <AgentDialogOnTeam
+              key={JSON.stringify([agentFlow.dialog.workspace.instance, agentFlow.dialog.target.kind === "member" ? agentFlow.dialog.target.teamId : null])}
+              workspace={agentFlow.dialog.workspace}
+              journal={deck.journal.records}
               target={agentFlow.dialog.target}
               held={dialogHeld(agentFlow.dialog, deck.workspaces)}
               defaultAgentType={agentFlow.dialog.defaultAgentType}

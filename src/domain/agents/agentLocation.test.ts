@@ -172,23 +172,20 @@ describe("dialogStartingYolo", () => {
 
 describe("canStartFromSession", () => {
   it("a fresh session always passes — the picker doesn't apply", () => {
-    expect(canStartFromSession("new", false, null)).toBe(true);
+    expect(canStartFromSession("new", false, true)).toBe(true);
     // Leftover pick state from a mode the user backed out of is inert.
-    expect(canStartFromSession("new", true, "claimed")).toBe(true);
+    expect(canStartFromSession("new", true, false)).toBe(true);
   });
 
   it("continuing needs a picked session", () => {
-    expect(canStartFromSession("resume", false, null)).toBe(false);
-    expect(canStartFromSession("fork", false, null)).toBe(false);
+    expect(canStartFromSession("resume", false, true)).toBe(false);
+    expect(canStartFromSession("fork", false, true)).toBe(false);
   });
 
   it("resume additionally needs a resumable pick; fork is the escape hatch", () => {
-    expect(canStartFromSession("resume", true, null)).toBe(true);
-    expect(canStartFromSession("resume", true, "dir-gone")).toBe(false);
-    expect(canStartFromSession("resume", true, "no-cwd")).toBe(false);
-    expect(canStartFromSession("resume", true, "claimed")).toBe(false);
+    expect(canStartFromSession("resume", true, true)).toBe(true);
+    expect(canStartFromSession("resume", true, false)).toBe(false);
     // The exact sessions resume refuses are the ones fork exists for.
-    expect(canStartFromSession("fork", true, "dir-gone")).toBe(true);
-    expect(canStartFromSession("fork", true, "claimed")).toBe(true);
+    expect(canStartFromSession("fork", true, false)).toBe(true);
   });
 });

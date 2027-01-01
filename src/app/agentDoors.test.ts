@@ -4,7 +4,6 @@ import { NO_AGENT_MESSAGE, TEAM_FULL_MESSAGE, WORKSPACE_GONE_MESSAGE, type Works
 import type { IntentOutcome, OwnerRefusal } from "../domain/lifecycle";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { intentOutcomeText, ownerRefusalText } from "../presentation/lifecycleWords";
-import { resumeBlockReason } from "../presentation/sessionResumeView";
 import type { CreatePaneRequest, CreateTeamRequest } from "./agentOrchestrator";
 import { createAgentDoors } from "./agentDoors";
 
@@ -208,17 +207,6 @@ describe("agent doors — a member", () => {
     expect(making.forkSession).not.toHaveBeenCalled();
   });
 
-  it("resumes only onto the directory the team works in now — a dialog opened before it moved is only advice", async () => {
-    const h = setup({ ...workspace(), teams: [{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/repo/b" } }] });
-    // The dialog still shows the team where the session was recorded.
-    expect(await h.member({ role: "impl-1", session: { mode: "resume", handle } }, "/repo")).toEqual({
-      kind: "refused",
-      door: "resume",
-      message: resumeBlockReason("elsewhere"),
-    });
-    expect(h.resumeSession).not.toHaveBeenCalled();
-  });
-
   it("reports a continuation the machine refused, by the door it came through", async () => {
     const h = setup();
     h.resumeSession.mockResolvedValueOnce(refusedWith({ kind: "sessionHeld" }));
@@ -269,12 +257,6 @@ describe("agent doors — an empty team's sessions list", () => {
     const here = { ...handle, cwd: "/repo/wt/" };
     expect(await resumed(h, "team-1", here)).toEqual({ kind: "done" });
     expect(h.resumeSession).toHaveBeenCalledWith("ws-1", here, { team: "team-1", role: "lead", asker: "user" });
-  });
-
-  it("refuses to resume onto a team a session was not recorded on, whatever offered it", async () => {
-    const h = setup(empty());
-    expect(await resumed(h, "team-1")).toEqual({ kind: "refused", door: "resume", message: resumeBlockReason("elsewhere") });
-    expect(h.resumeSession).not.toHaveBeenCalled();
   });
 
   it("refuses a team that is gone", async () => {

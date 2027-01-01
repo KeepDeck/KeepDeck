@@ -483,8 +483,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
             state.ops.insert(id, Op::new(workspace, ask, false, Kind::Seat(Seat::new(team, pane, member, None, ids.next()))));
         }
         Intent::Continue { workspace, landing, source, how, member } => {
-            let reserved = state.ops.values().any(|op| create::reserves(op) == Some(&source));
-            if how == Continuation::Resume && reserved {
+            if how == Continuation::Resume && state.resume_reserved(&source) {
                 return refuse(fx, ask, Refusal::Busy);
             }
             let Some(pane) = state.mint_pane(&mut drawn) else {

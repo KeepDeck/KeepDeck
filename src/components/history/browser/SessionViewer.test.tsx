@@ -95,7 +95,7 @@ const renderViewer = async ({
         viewSeq,
         back: "Back to the sessions list",
         onClose,
-        continuing: { agents: [AGENT], presence: new Map(), team: null, onResume: vi.fn(), onFork: vi.fn() },
+        continuing: { agents: [AGENT], onResume: vi.fn(), onFork: vi.fn() },
       }),
     );
     await Promise.resolve();

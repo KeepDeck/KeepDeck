@@ -288,6 +288,10 @@ describe("the agent dialog, on the host", () => {
     const handle = () => ({ agent: "stub", sessionId: "s-old", cwd: host().work, title: "auth" });
     /** The continuations the page asked of the machine since `from`. */
     const continued = (d: Deck, from: number) => d.intents().slice(from).filter((intent) => intent.kind === "continue");
+    const history = (ws: ReturnType<Deck["workspace"]>, team: string) => ({
+      kind: "history", team,
+      read: expect.objectContaining({ workspace: ws.id, instance: ws.instance, cwd: host().work, records: [] }),
+    });
     /** A member dialog confirmed to start from the session, as `mode`. */
     const startFrom = async (d: Deck, flow: () => Flow, mode: "resume" | "fork", over: { name?: string; yolo?: boolean; role: string; location?: Parameters<Flow["confirm"]>[0]["location"] }) => {
       await act(async () => flow().openFor(d.workspace(), { kind: "member", teamId: teamOf(d) }));
@@ -306,7 +310,7 @@ describe("the agent dialog, on the host", () => {
       await startFrom(d, flow, "resume", { name: "  api  ", yolo: true, role: "impl-1", location: { kind: "new", path: "/x", branch: "b" } });
       await until("it is asked for", () => continued(d, from).length === 1);
       expect(continued(d, from)).toEqual([
-        expect.objectContaining({ how: "resume", landing: { kind: "team", team: teamId }, source: { agent: "stub", session: "s-old" }, member: expect.objectContaining({ name: "api", yolo: true, role: "impl-1" }) }),
+        expect.objectContaining({ how: "resume", landing: history(d.workspace(), teamId), source: { agent: "stub", session: "s-old" }, member: expect.objectContaining({ name: "api", yolo: true, role: "impl-1" }) }),
       ]);
       expect(d.intents().slice(from).some((intent) => intent.kind === "seat")).toBe(false);
     });
@@ -398,7 +402,7 @@ describe("the agent dialog, on the host", () => {
       await act(async () => flow().continueSession(dialogWs, there, "resume", { ...resumable.handle, cwd: host().work }, "impl"));
       expect(flow().dialog).toBeNull();
       await until("the resume is asked for", () => continued(d, from).length === 1);
-      expect(continued(d, from)).toEqual([expect.objectContaining({ how: "resume", landing: { kind: "team", team: there }, source: { agent: "stub", session: without } })]);
+      expect(continued(d, from)).toEqual([expect.objectContaining({ how: "resume", landing: history(dialogWs, there), source: { agent: "stub", session: without }, member: expect.objectContaining({ role: "impl" }) })]);
 
       // One that ran in YOLO is shown first, its row not saying so: found in
       // its own workspace or from another, on the session and role picked.
@@ -417,7 +421,7 @@ describe("the agent dialog, on the host", () => {
         flow().confirm({ agentType: "stub", name: "", location: { kind: "main" }, yolo: true, role: "impl", session: { mode: "resume", handle: found } });
       });
       await until("the confirmed resume is asked for", () => continued(d, from).length === 2);
-      expect(continued(d, from)[1]).toMatchObject({ how: "resume", landing: { kind: "team", team: there }, source: { session: inYolo }, member: { yolo: true } });
+      expect(continued(d, from)[1]).toMatchObject({ how: "resume", landing: history(dialogWs, there), source: { agent: STUB_AGENT, session: inYolo }, member: { role: "impl", yolo: true } });
     });
 
     it("forks into the team's own directory, whatever location was left in the form, each with the YOLO picked for it", async () => {

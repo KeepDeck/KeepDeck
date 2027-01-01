@@ -13,11 +13,10 @@
 import type { ModelChoice } from "@keepdeck/plugin-api";
 import type { AgentDialogResult, AgentDialogTarget } from "../domain/agents";
 import type { SessionHandle } from "../domain/journal";
-import { findTeam, findWorkspaceByRef, NO_AGENT_MESSAGE, recordedOnTeam, WORKSPACE_GONE_MESSAGE, type DirectoryHolder, type Workspace } from "../domain/deck";
+import { findTeam, findWorkspaceByRef, NO_AGENT_MESSAGE, WORKSPACE_GONE_MESSAGE, type DirectoryHolder, type Workspace } from "../domain/deck";
 import { agentDraftFromRequest, siteFromAgentRequest, type IntentOutcome, type Site } from "../domain/lifecycle";
 import type { WorkspaceRef } from "../domain/workspaceInstance";
 import { intentOutcomeText } from "../presentation/lifecycleWords";
-import { resumeBlockReason } from "../presentation/sessionResumeView";
 import type { AgentOrchestrator, ContinueOptions } from "./agentOrchestrator";
 import type { StageActions } from "./stageActions";
 import { teamBirthBlock } from "./teamBirth";
@@ -112,16 +111,11 @@ export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
     const ws = findWorkspaceByRef(deck.workspaces(), workspace);
     const live = ws ? findTeam(ws, teamId) : undefined;
     if (!live) return refused(session.mode, WORKSPACE_GONE_MESSAGE);
-    const team = { cwd: live.location.kind === "attached" ? live.location.cwd : null };
     const options: ContinueOptions = { ...opts, team: teamId, asker: "user" };
     if (session.mode === "resume") {
-      // Re-asked at the landing: a surface's offer is only advice, and a
-      // resume runs where it was recorded.
-      const elsewhere = recordedOnTeam(session.handle.cwd, team) ? null : resumeBlockReason("elsewhere");
-      if (elsewhere !== null) return refused("resume", elsewhere);
       return answered("resume", await orchestrator.resumeSession(workspace.id, session.handle, options));
     }
-    if (team.cwd === null) return refused("fork", "the team's directory is not there yet");
+    if (live.location.kind !== "attached") return refused("fork", "the team's directory is not there yet");
     return answered("fork", await orchestrator.forkSession(workspace.id, session.handle, options));
   }
 
@@ -143,9 +137,7 @@ export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
       // An absent role is the role rule's to refuse, in its own words.
       const role = result.role ?? "";
 
-      // A member runs where its team runs: a resume is offered only for a
-      // session recorded in the team's directory, and a fork copies the
-      // session INTO that directory.
+      // Lifecycle rechecks the selected session at the door.
       const { session } = result;
       if (session) {
         return continueOnto(workspace, target.teamId, session, {

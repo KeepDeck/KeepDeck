@@ -62,6 +62,7 @@ describe("a team's sessions, on the host", () => {
       if (content.kind !== "team-sessions") return null;
       return createElement(TeamSessions, {
         ws,
+        teamId: content.teamId,
         cwd: content.cwd,
         journal: shown.journal.records,
         browserShared,
@@ -100,6 +101,7 @@ describe("a team's sessions, on the host", () => {
 
     await sessionsOf(d, here);
     await until("the list draws the three", () => [own, other, held].every((id) => rowOf(id) !== undefined));
+    await until("the list has resume offers", () => resumeOf(own)?.disabled === false);
     expect(resumeOf(own)).toEqual({ disabled: false, title: `Resume in ${host().work}` });
     expect(resumeOf(other)).toEqual({ disabled: true, title: "recorded in another directory — fork a copy into this team" });
     expect(resumeOf(held)).toEqual({ disabled: true, title: "already in a pane" });
@@ -129,6 +131,7 @@ describe("a team's sessions, on the host", () => {
     await until("both folders are answered", () => answered().includes(host().work) && answered().includes(removed));
     // The answer is on the pipe before the list has drawn it.
     await until("the removed folder reads gone", () => rowOf("in-removed")?.querySelector(".history__meta-mark")?.textContent === "dir gone");
+    await until("the offers include the directory probe", () => resumeOf("in-removed")?.title.includes("directory is gone") === true);
     expect(resumeOf("in-team")).toEqual({ disabled: false, title: `Resume in ${host().work}` });
     expect(resumeOf("in-removed")).toEqual({ disabled: true, title: "directory is gone — fork instead" });
     // No folder is absence, not a folder gone: no mark, and its own words.

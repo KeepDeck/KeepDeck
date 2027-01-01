@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { createWorkspaceInstance } from "../../domain/workspaceInstance";
+import type { ResumeCandidate } from "../../ipc/generated/lifecycle/ResumeCandidate";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -35,6 +37,11 @@ const worktreeIpc = vi.hoisted(() => ({
   ),
 }));
 vi.mock("../../ipc/worktree", () => worktreeIpc);
+const WORKSPACE = { id: "ws-1", instance: createWorkspaceInstance() };
+vi.mock("../../ipc/lifecycle", () => ({
+  resumeOffers: async (_ws: string, _team: string, rows: ResumeCandidate[]) =>
+    rows.map(({ read }) => read.dirPresent ? null : "dir-gone"),
+}));
 const sessionIndex = vi.hoisted(() => {
   const snapshot = { scanning: false, revision: 0 };
   return {
@@ -104,6 +111,7 @@ describe("AgentDialog targets", () => {
     act(async () =>
       root.render(
         createElement(AgentDialog, {
+          workspace: WORKSPACE, journal: {},
           target,
           ...(preset && { preset }),
           ...(role !== undefined && { role }),
@@ -262,7 +270,7 @@ describe("AgentDialog targets", () => {
     const resume = present([...document.querySelectorAll<HTMLButtonElement>(".form__type")].find(
       (button) => button.textContent === "Resume",
     ), "agent type button \"Resume\"");
-    act(() => resume.click());
+    await act(async () => resume.click());
     pickRole(present(roleById("impl"), "roleById \"impl\"").label);
     expect(roleAddress()).toBe("impl-1");
   });

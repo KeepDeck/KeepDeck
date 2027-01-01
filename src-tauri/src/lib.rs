@@ -608,6 +608,7 @@ fn compose<R: tauri::Runtime>(
             lifecycle::lifecycle_hook_ended,
             lifecycle::lifecycle_deck_saved,
             lifecycle::lifecycle_preview,
+            lifecycle::lifecycle_resume_offers,
             lifecycle::lifecycle_folder_usage,
             lifecycle::lifecycle_preview_folder_change,
             lifecycle::lifecycle_preview_team_target,

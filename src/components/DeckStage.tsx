@@ -634,6 +634,7 @@ export function DeckStage({
                   // One list per team: a role picked on one empty team is
                   // not a pick on the next one opened.
                   key={content.teamId}
+                  teamId={content.teamId}
                   ws={ws}
                   cwd={content.cwd}
                   journal={journal}

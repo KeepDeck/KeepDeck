@@ -1,10 +1,16 @@
-import type { ResumeBlock } from "../domain/agents";
-import type { SessionOffer } from "../domain/deck";
+import type { ResumeIssue } from "../ipc/generated/lifecycle/ResumeIssue";
+
+/** The lifecycle answer, or a request still pending on the page. */
+export type ResumeBlock = ResumeIssue | "checking" | null;
 
 /** Why a session cannot be resumed here, in the words every surface that
  * offers a resume uses — null when it can. */
 export function resumeBlockReason(block: ResumeBlock): string | null {
   switch (block) {
+    case "checking":
+      return "checking whether this session can resume…";
+    case "unavailable":
+      return "resume is unavailable for this team";
     case "no-cwd":
       return "no recorded directory — fork instead";
     case "claimed":
@@ -46,7 +52,20 @@ export interface SessionRowActionsView {
   fork: { label: string; title: string } | null;
 }
 
-/** The domain's [`SessionOffer`] for a row, in words. */
+interface SessionOffer {
+  resume: { block: ResumeBlock } | null;
+  fork: boolean;
+}
+
+export function sessionOffer(
+  capabilities: { resume: boolean; fork: boolean },
+  wrongOwner: boolean,
+  block: ResumeBlock,
+): SessionOffer {
+  if (wrongOwner) return { resume: null, fork: false };
+  return { resume: capabilities.resume ? { block } : null, fork: capabilities.fork };
+}
+
 export function sessionRowActionsView(offer: SessionOffer, cwd: string): SessionRowActionsView {
   return {
     resume: offer.resume ? { label: "Resume", ...resumeActionView(offer.resume.block, cwd) } : null,

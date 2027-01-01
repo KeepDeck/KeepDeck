@@ -1,3 +1,5 @@
+import type { WorkspaceRef } from "../../domain/workspaceInstance";
+import type { JournalRecords } from "../../domain/journal";
 import type { SessionClaimKey } from "../../domain/deck";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -50,10 +52,8 @@ import { Segmented } from "@keepdeck/ui-kit/Segmented";
 export type { AgentDialogResult } from "../../domain/agents";
 
 export interface AgentDialogProps {
-  /** What the dialog is opened for: a new team, born with this agent (and
-   * named here), or a member joining a team that exists — in that team's
-   * directory, so no location is asked, and fresh only: a continuation
-   * lands where its session was recorded, which is a team of its own. */
+  workspace: WorkspaceRef;
+  journal: JournalRecords;
   target: AgentDialogTarget;
   /** The role picker's data, built against what the target team holds:
    * the roles it is open to and the address each pick takes. Data, so the
@@ -152,6 +152,8 @@ export interface AgentDialogProps {
  * tied to the workspace; the type list is the detected install catalog ([F1]).
  */
 export function AgentDialog({
+  workspace,
+  journal,
   target,
   roles,
   defaultAgentType,
@@ -293,7 +295,9 @@ export function AgentDialog({
     agentType,
     startMode,
     preset: preset ?? null,
-    member,
+    member: member && { ...member, workspace },
+    records: journal[workspace.id],
+    supportsResume,
     searchSessions,
     sessionClaim,
     liveOutside,
@@ -370,7 +374,7 @@ export function AgentDialog({
       }),
     [sessions, loadingMore, startMode, resumeBlockOf, pickedId, now],
   );
-  const sessionOk = canStartFromSession(startMode, validPick !== null, pickedBlock);
+  const sessionOk = canStartFromSession(startMode, validPick !== null, pickedBlock === null);
   // Resume ignores the location entirely (locked to the recorded cwd — the
   // whole worktree block is hidden); everything else gates on both. Remote
   // ignores the local location too (the agent's cwd is on the box) and only

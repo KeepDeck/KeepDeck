@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { createWorkspaceInstance } from "../../domain/workspaceInstance";
+import type { ResumeCandidate } from "../../ipc/generated/lifecycle/ResumeCandidate";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -50,6 +52,16 @@ const worktreeIpc = vi.hoisted(() => ({
   ),
 }));
 vi.mock("../../ipc/worktree", () => worktreeIpc);
+const WORKSPACE = { id: "ws-1", instance: createWorkspaceInstance() };
+vi.mock("../../ipc/lifecycle", () => ({
+  resumeOffers: async (_ws: string, _team: string, rows: ResumeCandidate[]) =>
+    rows.map(({ read, claimed, source }) => {
+      if (source.session === "s-away") return "elsewhere";
+      if (claimed) return "claimed";
+      if (read.busyOutside) return "busy-outside";
+      return read.dirPresent ? null : "dir-gone";
+    }),
+}));
 
 // The dialog declares its index-freshness need through the runtime; pin the
 // manager at the context seam (the real one lives in createAppRuntime and is
@@ -240,6 +252,7 @@ describe("AgentDialog worktree location flow", () => {
     return act(async () =>
       root.render(
         createElement(AgentDialog, {
+          workspace: WORKSPACE, journal: {},
           defaultAgentType: "claude" as const,
           remoteEnabled: false,
           target: { kind: "new-team" as const, suggestedName: "Team 3" },
@@ -529,6 +542,7 @@ describe("AgentDialog agent picker", () => {
     await act(async () =>
       root.render(
         createElement(AgentDialog, {
+          workspace: WORKSPACE, journal: {},
           defaultAgentType: "claude" as const,
           remoteEnabled: false,
           target: MEMBER,
@@ -584,6 +598,7 @@ describe("AgentDialog YOLO toggle", () => {
     await act(async () =>
       root.render(
         createElement(AgentDialog, {
+          workspace: WORKSPACE, journal: {},
           defaultAgentType: "claude" as const,
           remoteEnabled: false,
           target: MEMBER,
@@ -718,6 +733,7 @@ describe("AgentDialog start-from session picker", () => {
     await act(async () =>
       root.render(
         createElement(AgentDialog, {
+          workspace: WORKSPACE, journal: {},
           defaultAgentType: "claude" as const,
           remoteEnabled: false,
           target: MEMBER,
@@ -929,10 +945,7 @@ describe("AgentDialog start-from session picker", () => {
     presenceSpy.mockRestore();
   });
 
-  it("a session recorded in another directory resumes nowhere here — it is forked into the team", async () => {
-    // A member runs where its team runs. A resume runs where the session
-    // was recorded, which for this row is another team; the copy is what
-    // brings its work here.
+  it("a session lifecycle refuses can still be forked into the team", async () => {
     await mount({
       searchSessions: async () => ({
         rows: [
@@ -952,28 +965,6 @@ describe("AgentDialog start-from session picker", () => {
     expect(createBtn().disabled).toBe(true);
 
     act(() => modeBtn("Fork").click());
-    await settleSessions();
-    expect(rows()[0].className).not.toContain("form__session--blocked");
-    act(() => rows()[0].click());
-    expect(createBtn().disabled).toBe(false);
-  });
-
-  it("a session recorded with a trailing slash is still the team's directory — the deck's key, not the raw string", async () => {
-    // The journal spells "/repo/wt/" where the team holds "/repo/wt"; the
-    // landing puts that resume on THIS team, so the gate must not call it
-    // elsewhere.
-    await mount({
-      searchSessions: async () => ({
-        rows: [
-          {
-            handle: { agent: "claude", sessionId: "s-slash", cwd: "/repo/wt/", title: "same dir" },
-            mtime: 1,
-          },
-        ],
-        total: 1,
-      }),
-    });
-    act(() => modeBtn("Resume").click());
     await settleSessions();
     expect(rows()[0].className).not.toContain("form__session--blocked");
     act(() => rows()[0].click());
@@ -1177,6 +1168,7 @@ describe("AgentDialog start-from paging", () => {
     await act(async () =>
       root.render(
         createElement(AgentDialog, {
+          workspace: WORKSPACE, journal: {},
           defaultAgentType: "claude" as const,
           remoteEnabled: false,
           target: MEMBER,
@@ -1243,6 +1235,7 @@ describe("AgentDialog start-from paging", () => {
     await act(async () =>
       root.render(
         createElement(AgentDialog, {
+          workspace: WORKSPACE, journal: {},
           defaultAgentType: "claude" as const,
           remoteEnabled: false,
           target: MEMBER,
@@ -1304,6 +1297,7 @@ describe("AgentDialog start-from paging", () => {
     await act(async () =>
       root.render(
         createElement(AgentDialog, {
+          workspace: WORKSPACE, journal: {},
           defaultAgentType: "claude" as const,
           remoteEnabled: false,
           target: MEMBER,
@@ -1357,6 +1351,7 @@ describe("AgentDialog start-from paging", () => {
     await act(async () =>
       root.render(
         createElement(AgentDialog, {
+          workspace: WORKSPACE, journal: {},
           defaultAgentType: "claude" as const,
           remoteEnabled: false,
           target: MEMBER,
@@ -1455,6 +1450,7 @@ describe("AgentDialog cross-agent pick guard", () => {
     act(async () =>
       root.render(
         createElement(AgentDialog, {
+          workspace: WORKSPACE, journal: {},
           defaultAgentType: "claude" as const,
           remoteEnabled: false,
           target: MEMBER,
@@ -1574,6 +1570,7 @@ describe("remote gating (Experimental setting)", () => {
     await act(async () =>
       root.render(
         createElement(AgentDialog, {
+          workspace: WORKSPACE, journal: {},
           target: MEMBER,
           roles: roleChoiceView(shipped.openToNew, shipped.roles),
           defaultAgentType: agent as AgentDialogResult["agentType"],
@@ -1629,6 +1626,7 @@ describe("remote gating (Experimental setting)", () => {
     await act(async () =>
       root.render(
         createElement(AgentDialog, {
+          workspace: WORKSPACE, journal: {},
           defaultAgentType: "codex" as const,
           remoteEnabled: true,
           target: MEMBER,
@@ -1772,6 +1770,7 @@ describe("AgentDialog picker ↔ sessionIndexManager (integration)", () => {
     act(async () =>
       root.render(
         createElement(AgentDialog, {
+          workspace: WORKSPACE, journal: {},
           defaultAgentType: "claude" as const,
           remoteEnabled: false,
           target: MEMBER,

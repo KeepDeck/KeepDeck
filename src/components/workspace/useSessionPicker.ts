@@ -18,11 +18,12 @@ import {
 } from "react";
 import {
   type AgentType,
-  type ResumeBlock,
   type SessionPickRow,
   type SessionStartMode,
 } from "../../domain/agents";
-import { resumeBlock, type SessionClaimKey } from "../../domain/deck";
+import { useSessionOffers, type ResumeTeam } from "../../app/useSessionOffers";
+import type { SessionRecord } from "../../domain/journal";
+import type { SessionClaimKey } from "../../domain/deck";
 import { presetPick, type SessionPreset } from "../../presentation/sessionPickView";
 import { dirPresent, useDirPresence } from "../history/useDirPresence";
 import { usePagedSessionSearch, type Page } from "../../app/usePagedSessionSearch";
@@ -34,7 +35,9 @@ export function useSessionPicker(deps: {
   agentType: AgentType | null;
   startMode: SessionStartMode;
   /** The team a member would join, when the dialog is for one. */
-  member: { cwd: string | null } | null;
+  member: ResumeTeam | null;
+  records: readonly SessionRecord[] | undefined;
+  supportsResume: boolean;
   /** A session the picker opens on, already picked. */
   preset: SessionPreset | null;
   searchSessions(
@@ -54,6 +57,8 @@ export function useSessionPicker(deps: {
     agentType,
     startMode,
     member,
+    records,
+    supportsResume,
     preset,
     searchSessions,
     sessionClaim,
@@ -172,20 +177,14 @@ export function useSessionPicker(deps: {
     };
   }, [startMode, agentType]);
 
-  // The rule is the domain's; this hook only gathers the facts it reads.
-  // Stable while its facts are: the picker's items are memoized on it.
-  const resumeBlockOf = useCallback(
-    (row: SessionPickRow): ResumeBlock =>
-      resumeBlock(
-        {
-          cwd: row.handle.cwd,
-          claimed: sessionClaim(row.handle) !== null,
-          busyOutside: liveOutsideIds !== "unknown" && liveOutsideIds.has(row.handle.sessionId),
-          dirPresent: dirPresent(presence, row.handle.cwd),
-        },
-        member,
-      ),
-    [sessionClaim, liveOutsideIds, presence, member],
+  const resumeFacts = useCallback((row: SessionPickRow) => ({
+    claimed: sessionClaim(row.handle) !== null,
+    supportsResume,
+    busyOutside: liveOutsideIds !== "unknown" && liveOutsideIds.has(row.handle.sessionId),
+    dirPresent: dirPresent(presence, row.handle.cwd),
+  }), [sessionClaim, supportsResume, liveOutsideIds, presence]);
+  const resumeBlockOf = useSessionOffers(
+    startMode === "resume" ? member : null, records, sessions, picked, resumeFacts,
   );
 
   const pickSession = (row: SessionPickRow) => {

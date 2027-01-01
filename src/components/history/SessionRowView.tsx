@@ -1,4 +1,4 @@
-import { memo, useCallback } from "react";
+import { createContext, memo, useCallback, useContext } from "react";
 import { agentSessionCapabilities, type AgentInfo } from "../../domain/agents";
 import type { RowStatus, UnifiedSessionRow } from "../../domain/journal";
 import { rowKeyOf } from "../../domain/journal/sessionRow";
@@ -6,8 +6,9 @@ import { formatAge } from "../../presentation/format";
 import { AgentGlyph } from "../../ui/AgentGlyph";
 import { Marked } from "../../ui/Marked";
 import { snippetParts } from "../../presentation/history/snippetParts";
-import { baseName, sessionOffer } from "../../domain/deck";
-import { sessionRowActionsView } from "../../presentation/sessionResumeView";
+import { baseName } from "../../domain/deck";
+import type { ResumeLookup } from "../../app/useSessionOffers";
+import { sessionOffer, sessionRowActionsView } from "../../presentation/sessionResumeView";
 import type { CSSProperties } from "react";
 
 /** The journal row's status chip — the visible stand-in for everything
@@ -44,6 +45,8 @@ const STATUS_CHIP: Record<
   // to predict a case that announces itself on the first open.
 };
 
+export const ResumeOffers = createContext<ResumeLookup<UnifiedSessionRow>>(() => "checking");
+
 export interface SessionRowViewProps {
   row: UnifiedSessionRow;
   agents: AgentInfo[];
@@ -54,9 +57,6 @@ export interface SessionRowViewProps {
   dirMissing: boolean;
   /** The row's last read by link fell — named on the row, as itself. */
   readFailed: boolean;
-  /** The team a resume would join — null when no team is asking. One
-   * object for the whole list, or the row's memo falls. */
-  team: { cwd: string | null } | null;
   /** One clock for the whole list — ages don't tick mid-render. */
   now: number;
   /** The virtual window's top offset for this row, in px (the
@@ -88,42 +88,18 @@ export interface SessionRowViewProps {
 export function SessionRowActions({
   row,
   agents,
-  dirMissing,
-  team,
   onResume,
   onFork,
 }: {
   row: UnifiedSessionRow;
   agents: AgentInfo[];
-  dirMissing: boolean;
-  /** The team a resume would join — null when no team is asking. */
-  team: { cwd: string | null } | null;
   onResume(row: UnifiedSessionRow): void;
   onFork(row: UnifiedSessionRow): void;
 }) {
-  const {
-    resume: supportsResume,
-    fork: supportsFork,
-  } = agentSessionCapabilities(agents, row.agent);
-  const bound = row.kind === "bound" ? row : null;
-  // The row's facts; what it offers is the view's. An INDEX row has no
-  // liveness fact at all, so nothing claims it.
-  const actions = sessionRowActionsView(
-    sessionOffer(
-      {
-        cwd: row.cwd,
-        claimed: bound?.liveness === "live",
-        // No outside-process probe here — see `sessionOffer`.
-        busyOutside: false,
-        dirPresent: !dirMissing,
-        supportsResume,
-        supportsFork,
-        wrongOwner: bound?.status === "wrong-owner",
-      },
-      team,
-    ),
-    row.cwd,
-  );
+  const issue = useContext(ResumeOffers)(row);
+  const capabilities = agentSessionCapabilities(agents, row.agent);
+  const wrongOwner = row.kind === "bound" && row.status === "wrong-owner";
+  const actions = sessionRowActionsView(sessionOffer(capabilities, wrongOwner, issue), row.cwd);
   // STABLE per row-object: the row is a memoized composition output,
   // so these closures do not churn across unrelated re-renders.
   const handleResumeClick = useCallback(
@@ -191,7 +167,6 @@ export const SessionRowView = memo(function SessionRowView({
   agents,
   dirMissing,
   readFailed,
-  team,
   now,
   virtualStart,
   virtualIndex,
@@ -294,8 +269,6 @@ export const SessionRowView = memo(function SessionRowView({
       <SessionRowActions
         row={row}
         agents={agents}
-        dirMissing={dirMissing}
-          team={team}
         onResume={onResume}
         onFork={onFork}
       />

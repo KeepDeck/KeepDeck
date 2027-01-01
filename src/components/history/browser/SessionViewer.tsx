@@ -9,7 +9,6 @@ import type { SessionsBrowserApi } from "../../../app/useSessionsBrowser";
 import { useTranscriptReading } from "../../../app/useTranscriptReading";
 import type { UnifiedSessionRow } from "../../../domain/journal";
 import { BackIcon } from "../../../ui/icons";
-import { dirPresent } from "../useDirPresence";
 import { SessionRowActions } from "../SessionRowView";
 import { readingVerdict } from "./verdictText";
 
@@ -54,9 +53,6 @@ export interface SessionViewerProps {
 /** The row's own actions, and the facts they go by. */
 export interface SessionContinuing {
   agents: AgentInfo[];
-  presence: ReadonlyMap<string, boolean>;
-  /** The team a resume would join — null when no team is asking. */
-  team: { cwd: string | null } | null;
   onResume(row: UnifiedSessionRow): void;
   onFork(row: UnifiedSessionRow): void;
 }
@@ -162,10 +158,6 @@ export function SessionViewer({
           <SessionRowActions
             row={target.row}
             agents={continuing.agents}
-            dirMissing={
-              target.row.cwd !== "" && !dirPresent(continuing.presence, target.row.cwd)
-            }
-            team={continuing.team}
             onResume={continuing.onResume}
             onFork={continuing.onFork}
           />
