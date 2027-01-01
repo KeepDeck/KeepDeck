@@ -35,7 +35,7 @@
 .kdg-rewrite-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 .kdg-rewrite-row bdi { flex: 1 1 8em; }
 .kdg-rewrite li { border-block-start: 1px solid var(--kd-seam); }
-.kdg-rewrite textarea, .kdg-rewrite select, .kdg-integration .kdg-mainline {
+.kdg-rewrite textarea, .kdg-integration .kdg-mainline {
   color: inherit;
   background: var(--kd-hover);
   border: 1px solid var(--kd-seam);

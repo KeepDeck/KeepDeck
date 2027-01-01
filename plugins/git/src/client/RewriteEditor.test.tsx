@@ -39,6 +39,33 @@ function fixture(state: GitSnapshot) {
     close() { act(() => root.unmount()); host.remove(); } };
 }
 
+/** Opens a commit's action menu and presses the option, as a pointer does. */
+function pickAction(host: HTMLElement, oid: string, name: string) {
+  const trigger = present([...host.querySelectorAll<HTMLButtonElement>('[aria-haspopup="listbox"]')]
+    .find(button => button.getAttribute("aria-labelledby")?.split(" ")
+      .map(id => document.getElementById(id)?.textContent).join(" ").startsWith("Action for " + oid.slice(0, 10) + ":")), "action");
+  act(() => trigger.click());
+  const option = present([...document.querySelectorAll<HTMLButtonElement>('[role="option"]')]
+    .find(option => option.textContent === name), name);
+  act(() => option.click());
+}
+
+it("keeps a replacement message through pick, edit and a repeated choice, on that commit only", async () => {
+  const { host, button, plan, close } = fixture(snapshot);
+  try {
+    const draft: GitRewriteStep[] = [{ oid: a, action: "pick", message: "Mine" }, { oid: b, action: "pick", message: null }];
+    plan.mockResolvedValue({ ok: true, value: { ...common, token: "draft", rewrite: { steps: draft, groups } } });
+    await act(async () => button("Open").click());
+    pickAction(host, a, "Pick");
+    expect(button("Start interactive rebase").getAttribute("data-git-plan")).toBe("draft");
+    pickAction(host, a, "Edit");
+    pickAction(host, a, "Edit");
+    await act(async () => button("Review plan").click());
+    expect(plan).toHaveBeenLastCalledWith("scope", "version", "rebase", base, null,
+      { kind: "plan", steps: [{ oid: a, action: "edit", message: "Mine" }, draft[1]] });
+  } finally { close(); }
+});
+
 it("requires a fresh review after reordering and dropping a commit", async () => {
   const { host, start, plan, button, close } = fixture(snapshot);
   try {
@@ -48,8 +75,7 @@ it("requires a fresh review after reordering and dropping a commit", async () =>
     const down = present(host.querySelector<HTMLButtonElement>('[aria-label="Move aaaaaaaaaa down"]'), "move");
     act(() => down.click());
     expect(host.querySelector("[data-git-plan]")).toBeNull();
-    const action = present(host.querySelector("select"), "action");
-    act(() => { action.value = "drop"; action.dispatchEvent(new Event("change", { bubbles: true })); });
+    pickAction(host, b, "Drop");
     const revised: GitRewriteStep[] = [{ oid: b, action: "drop", message: null }, { oid: a, action: "pick", message: null }];
     plan.mockResolvedValueOnce({ ok: true, value: { ...common, token: "approved", rewrite: {
       steps: revised, groups: [{ members: [a], message: "One" }],
