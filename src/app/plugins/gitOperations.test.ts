@@ -662,9 +662,10 @@ describe("Git activation and scope", () => {
   });
 
   it("uses a vacant project's inventory to open an attached checkout without giving the plain folder Git access", async () => {
-    const { service, ipc } = fixture();
+    const { service, ipc, root } = fixture();
+    Object.assign(root.folders, { k0: { cwd: "/k0", assignedAt: 4 } });
     ipc.discover.mockRejectedValueOnce("notCheckout");
-    const discovery = await service.discover(workspace);
+    const discovery = await service.discover(workspace, "review");
     const scope = !discovery.ok && discovery.setup?.projectScope;
     if (!scope) throw new Error("Missing vacant project catalog");
     expect(await service.snapshot(scope)).toEqual(revoked);
@@ -685,6 +686,49 @@ describe("Git activation and scope", () => {
     expect(ipc.discover).toHaveBeenLastCalledWith("owner", {
       workspace: workspace.id, instance: workspace.instance, assignedAt: 4, team: null, folderId: "k0",
     }, 2, "/k0");
+  });
+
+  it.each([
+    ["the main tree", "main", "/k0", false], ["the linked tree", "debug", "/k0-debug", false],
+    ["the main tree", "main", "/k0", true], ["the linked tree", "debug", "/k0-debug", true],
+  ] as const)("opens both attached trees of one repository listed through %s (%s %s, current %s)", async (_, folderId, folderPath, current) => {
+    const { service, ipc, root } = fixture();
+    const list = service.projectWorktrees;
+    if (!list) throw new Error("Missing project catalog operation");
+    Object.assign(root, { folders: {
+      main: { cwd: "/k0", assignedAt: 5 }, debug: { cwd: "/k0-debug", assignedAt: 6 },
+    } });
+    const main = { path: "/k0", head: range.commit, branch: "main", main: true, locked: false };
+    const linked = { ...main, path: "/k0-debug", branch: "debug", main: false, registration: "registered" };
+    ipc.projectWorktrees.mockImplementation(async () => ({ unavailable: [], repositories: [{
+      folderId, folderPath, current,
+      worktrees: current ? [] : [main, linked].map(row => ({ ...row, available: true, workspace: true, teams: [] })),
+    }] }));
+    ipc.worktrees.mockResolvedValue([main, linked].map(row => ({ ...row, id: row.path, bare: false, prunable: false })));
+    async function choose(path: string) {
+      const opened = await service.discover(workspace, "review");
+      if (!opened.ok) throw new Error(opened.error);
+      const { scope } = opened.value;
+      await service.worktrees(scope);
+      const catalog = await list?.(scope);
+      const id = current ? path : catalog?.ok && catalog.value.repositories[0].worktrees.find(row => row.path === path)?.openId;
+      if (!id) return undefined;
+      return activate("gitOpen", id, event => service.openWorktree(scope, id, event));
+    }
+
+    expect(await choose("/k0-debug")).toMatchObject({ ok: true, selection: { worktree: { path: "/k0-debug" } } });
+    expect(ipc.discover.mock.lastCall?.[1]).toMatchObject({ folderId, linked: { path: "/k0-debug", registration: "registered" } });
+    expect(await choose("/k0")).toMatchObject({ ok: true, selection: { worktree: { path: "/k0" } } });
+    expect(ipc.discover).toHaveBeenLastCalledWith("owner", {
+      workspace: workspace.id, instance: workspace.instance, assignedAt: 4, team: null, folderId: "main",
+    }, expect.any(Number), "/k0");
+
+    // The neighbour shares the repository, not the right to this folder.
+    Object.assign(root, { folders: { debug: { cwd: "/k0-debug", assignedAt: 6 } } });
+    expect(await service.snapshot("first")).toEqual(revoked);
+    ipc.discover.mockClear();
+    expect(await choose("/k0")).toEqual(current ? stale : undefined);
+    expect(ipc.discover).toHaveBeenCalledOnce();
   });
 
   it("supersedes a pending submodule list and retires it on snapshot replacement", async () => {

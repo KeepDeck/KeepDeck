@@ -262,6 +262,17 @@ function targetOf(roots: Roots, ref: WorkspaceRef, teamId?: string): GitTarget |
   return { ...project, team: { id: teamId, assignedAt: root.teams[teamId].assignedAt } };
 }
 
+/** How a tree of the project is opened. A linked one is reached through the
+ * folder its registration was read from. A main tree has no registration:
+ * only the project folder attached at that very path opens it, whichever
+ * folder of the same repository the list came through. */
+function treeChoice(roots: Roots, project: GitTarget, sourceId: string, { path, registration }: Pick<GitWorktree, "path" | "registration">): WorktreeChoice | null {
+  if (registration) return { path, target: { ...project, folderId: sourceId, linked: { path, registration } } };
+  const folders = Object.entries(roots().get(project.workspace)?.folders ?? {});
+  const own = folders.find(([, folder]) => folder.cwd === path);
+  return own ? { path, expectedFolderPath: path, target: { ...project, folderId: own[0] } } : null;
+}
+
 /** The stay of the directory the target names: its team's, or the folder's. */
 function directoryOf(roots: Roots, { workspace, instance, team, folderId }: GitTarget) {
   const root = roots().get(workspace);
@@ -797,20 +808,12 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       const repositories = result.value.repositories.map(repository => ({
         ...repository,
         worktrees: repository.worktrees.map(tree => {
-          const { path, registration } = tree;
           const { folderId } = repository;
-          if (folderId === null || !tree.available || (tree.workspace && alone) || tree.teams.length ||
-              (!registration && path !== repository.folderPath)) return tree;
+          if (folderId === null || !tree.available || (tree.workspace && alone) || tree.teams.length) return tree;
+          const choice = treeChoice(roots, base, folderId, tree);
+          if (!choice) return tree;
           const openId = crypto.randomUUID();
-          rows.set(openId, {
-            path,
-            expectedFolderPath: registration ? undefined : repository.folderPath,
-            target: {
-              ...base,
-              folderId,
-              ...(registration && { linked: { path, registration } }),
-            },
-          });
+          rows.set(openId, choice);
           return { ...tree, openId };
         }),
       }));
@@ -831,25 +834,13 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       const source = selection.projectSource;
       if (!source) return failure("unavailable");
       const { workspace, instance } = selection.target;
-      const { folderId, folderPath: sourcePath } = source;
-      if (folderId === null) return failure("unavailable");
+      if (source.folderId === null) return failure("unavailable");
       const currentPath = selection.worktree?.path ?? directoryOf(roots, selection.target)?.cwd;
-      const { path, registration } = row;
-      if (path === currentPath || (!registration && path !== sourcePath)) return failure("stale");
+      if (row.path === currentPath) return failure("stale");
       const base = projectOf(roots, { id: workspace, instance });
       if (!base) return failure("revoked");
-      return {
-        ok: true,
-        value: {
-          path,
-          expectedFolderPath: registration ? undefined : sourcePath,
-          target: {
-            ...base,
-            folderId,
-            ...(registration && { linked: { path, registration } }),
-          },
-        },
-      };
+      const choice = treeChoice(roots, base, source.folderId, row);
+      return choice ? { ok: true, value: choice } : failure("stale");
     }
 
     let writeAttempt = 0;
