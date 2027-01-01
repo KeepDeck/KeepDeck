@@ -22,7 +22,7 @@
 //! next total holds it.
 //!
 //! A PROCESS THAT WAS KILLED leaves calls no total ever holds: they are LOST
-//! FOR ITS COUNT, see [`Runs`]. They are booked like any call, but its
+//! FOR ITS COUNT, see [`super::runs::Runs`]. They are booked like any call, but its
 //! account's level goes without them.
 //!
 //! An account without amounts gets them from what is booked and remembered
@@ -42,7 +42,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::amount::{take, Amount};
 use super::index::Time;
-use super::runs::{RunChange, Runs};
+use super::runs::{Edit, RunChange};
 use super::{grown, may_count_from_zero, Batch, Facts, Held, Kept, KnownTotal, HORIZON_MS};
 use crate::domain::bucket::BUCKET_MS;
 use crate::domain::key::Key;
@@ -210,7 +210,7 @@ pub(super) struct Accounts<'a> {
     dated: &'a BTreeSet<Key>,
     accounts: BTreeMap<Key, Cow<'a, Account>>,
     calls: BTreeMap<Key, Call>,
-    runs: Runs,
+    runs: Edit,
     /// What the batch booked so far, by date and model.
     booked: Vec<(f64, String, Amount)>,
     /// Those that changed, and whether their total rose.
@@ -357,7 +357,7 @@ impl<'a> Accounts<'a> {
             dated: &facts.dated,
             accounts: asked(batch, held),
             calls: calls.collect(),
-            runs: held.runs.clone(),
+            runs: held.runs.edit(),
             booked: Vec::new(),
             changed: BTreeMap::new(),
         }
@@ -692,9 +692,9 @@ impl<'a> Accounts<'a> {
 
     /// What the batch changed: the accounts, and the log of their counts.
     pub fn changes(self) -> (Vec<AccountChange>, Vec<RunChange>) {
-        let Accounts { mut accounts, changed, runs, held, .. } = self;
+        let Accounts { mut accounts, changed, runs, .. } = self;
         let change = |(key, rose)| accounts.remove(&key).map(|account| AccountChange { key, account: account.into_owned(), rose });
-        (changed.into_iter().filter_map(change).collect(), runs.changes_since(held.runs))
+        (changed.into_iter().filter_map(change).collect(), runs.changes())
     }
 }
 
