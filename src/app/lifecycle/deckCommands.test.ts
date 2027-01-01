@@ -618,13 +618,14 @@ describe("the deck's owner of lifecycle commands", () => {
 
   it("settles, fails and retries a team whose worktree is being made", async () => {
     const { carry, ws } = rig();
-    await carry(workspace);
+    const repo = { id: "k0", path: "/src/k0" };
+    await carry({ ...workspace, draft: { ...workspace.draft, folders: [...workspace.draft.folders, repo] } });
     await carry({
       kind: "addTeam",
       workspace: "ws-a",
       team: "team-n",
       draft: { name: "api" },
-      place: { kind: "provisioning", op: 4, repo: "/src/k0", path: "/wt/kd-app-1", branch: "kd/app/1", base: null },
+      place: { kind: "provisioning", op: 4, repo: repo.path, path: "/wt/kd-app-1", branch: "kd/app/1", base: null },
       members: [member("pane-1", "lead")],
     });
     const team = () => {
@@ -638,9 +639,9 @@ describe("the deck's owner of lifecycle commands", () => {
     expect(location()).toMatchObject({ error: "no space" });
     await carry({ kind: "retryTeam", workspace: "ws-a", team: "team-n" });
     expect(location()).not.toHaveProperty("error");
-    const target = { kind: "linked", folderId: "k0", path: "/wt/kd-app-1", registration: { checkout: "1:3", admin: "1:4" } } as const;
-    await carry({ kind: "settleTeam", workspace: "ws-a", team: "team-n", cwd: "/wt/kd-app-1", branch: "kd/app/1", target });
-    expect(team()?.target).toEqual(target);
+    const source = { folderId: repo.id, registration: { checkout: "1:3", admin: "1:4" } };
+    await carry({ kind: "settleTeam", workspace: "ws-a", team: "team-n", cwd: "/wt/kd-app-1", branch: "kd/app/1", source });
+    expect(team()?.source).toEqual(source);
     expect(ws()?.panes[0].start).toEqual({ kind: "fixed", cwd: "/wt/kd-app-1", branch: "kd/app/1" });
     expect(location()).toEqual({ kind: "attached", cwd: "/wt/kd-app-1", branch: "kd/app/1" });
   });

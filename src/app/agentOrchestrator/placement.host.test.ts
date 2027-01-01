@@ -28,12 +28,15 @@ describe("where a team runs, on the host", () => {
   const firstCwd = (d: Deck, paneId: string) => d.launches(paneId)[0]?.cwd ?? null;
   const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
+  const workFolder = (d: Deck) => {
+    const folder = d.workspace().folders.find(({ path }) => path === host().work);
+    if (!folder) throw new Error("the project has no folder at work");
+    return folder;
+  };
+
   /** A new worktree of the repository in `work`, its folder picked by path. */
   const treeOfWork = async (d: Deck, place: Place | null = null) => {
-    const { id, folders } = d.workspace();
-    const folder = folders.find(({ path }) => path === host().work);
-    if (!folder) throw new Error("the project has no folder at work");
-    const { source } = await locationFor(id, place, folder.id);
+    const { source } = await locationFor(d.workspace().id, place, workFolder(d).id);
     if (!source) throw new Error("the repository in work offers no place");
     return { kind: "new" as const, place, base: null, source };
   };
@@ -224,10 +227,11 @@ describe("where a team runs, on the host", () => {
     expect(d.runtime.statusTracker.getSnapshot().panes.has(fork)).toBe(false);
   });
 
-  async function selected(path: string) {
-    const row = (await listWorktrees(host().work)).find((tree) => tree.path === path);
-    expect(row?.selection).toBeTruthy();
-    return row?.selection ?? null;
+  async function removalSelection(d: Deck, path: string) {
+    const folder = workFolder(d);
+    const row = (await listWorktrees(folder.path)).find((tree) => tree.path === path);
+    if (!row?.selection) throw new Error(`no removal selection for ${path}`);
+    return { folderId: folder.id, path: row.path, selection: row.selection };
   }
 
   it("refuses to remove a folder no team holds while its workspace is being closed", async () => {
@@ -238,13 +242,13 @@ describe("where a team runs, on the host", () => {
     git(host().work, "worktree", "add", "-q", "-b", "orphan", orphan);
     const file = join(orphan, "note");
     writeFileSync(file, "keep");
-    const selection = await selected(orphan);
+    const selection = await removalSelection(d, orphan);
     // The close is under way: the page has not yet heard its workspace go.
     const removing = host().hold({ heard: '"kind":"removeWorkspace"' });
     const consent = await d.consentFor({ kind: "closeWorkspace", workspace: ws.id, consent: { stops: [], folders: [], tickets: [] } });
     expect((await d.runtime.orchestrator.close({ kind: "workspace", workspace: ws, consent })).kind).toBe("accepted");
     await removing.caught;
-    expect(await d.runtime.orchestrator.removeUnheld(ws, { path: orphan, selection, discardDirty: false })).toMatchObject({ kind: "refused", refusal: { kind: "targetLeaving" } });
+    expect(await d.runtime.orchestrator.removeUnheld(ws, { ...selection, discardDirty: false })).toMatchObject({ kind: "refused", refusal: { kind: "targetLeaving" } });
     removing.release();
     await host().until("the workspace is gone", () => d.runtime.deckStore.getSnapshot().workspaces.length === 0, 15_000);
     // Nothing outlived the workspace to take the folder after it.
@@ -258,12 +262,12 @@ describe("where a team runs, on the host", () => {
     const ws = await d.workspaceUp();
     const orphan = join(host().trees, "orphan");
     git(host().work, "worktree", "add", "-q", "-b", "orphan", orphan);
-    const selection = await selected(orphan);
+    const selection = await removalSelection(d, orphan);
     // Confirmed as clean; an editor writes into it before the removal runs.
     const work = join(orphan, "draft.txt");
     writeFileSync(work, "unsaved elsewhere");
     const kept = host().tape.length;
-    expect(await d.runtime.orchestrator.removeUnheld(ws, { path: orphan, selection, discardDirty: false })).toMatchObject({ kind: "accepted" });
+    expect(await d.runtime.orchestrator.removeUnheld(ws, { ...selection, discardDirty: false })).toMatchObject({ kind: "accepted" });
     await host().until("its removal is said to have failed", () =>
       host().tape.some(({ way, line }) => way === "← host" && line.includes('"kind":"worktreeNotDeleted"') && line.includes(orphan)), 15_000);
     // It ends there: the machine holds the folder against no next ask — its
@@ -275,7 +279,8 @@ describe("where a team runs, on the host", () => {
     expect(readFileSync(work, "utf8")).toBe("unsaved elsewhere");
     // With the person's leave to lose it, it goes.
     const lost = host().tape.length;
-    expect((await d.runtime.orchestrator.removeUnheld(ws, { path: orphan, selection: await selected(orphan), discardDirty: true })).kind).toBe("accepted");
+    const dirty = await removalSelection(d, orphan);
+    expect((await d.runtime.orchestrator.removeUnheld(ws, { ...dirty, discardDirty: true })).kind).toBe("accepted");
     await host().until("it is gone, and its removal is over", () => !existsSync(orphan) && d.over(lost), 15_000);
   });
 

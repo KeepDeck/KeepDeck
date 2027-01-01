@@ -18,6 +18,7 @@ import type { PluginHostDeps } from "./deps";
 import { PluginHost } from "./host";
 import { speechTranscript, speechCapture } from "@keepdeck/plugin-api/testing";
 import { createGitOperations } from "../../app/plugins/gitOperations";
+import type { StartWorkspace } from "../../ipc/generated/lifecycle/StartWorkspace";
 
 const manifest = (
   id: string,
@@ -495,7 +496,12 @@ describe("PluginHost", () => {
   it("binds Git to a committed activation only and revokes before deactivation", async () => {
     const { deps } = fakeDeps();
     const ref = { id: "ws", instance: "current" };
-    const roots = new Map([["ws", { instance: "current", cwd: "/repo", assignedAt: 1, teams: {} }]]);
+    const roots = new Map<string, StartWorkspace>([[ref.id, {
+      instance: ref.instance,
+      assignedAt: 1,
+      folders: { repo: { cwd: "/repo", assignedAt: 1 } },
+      teams: {},
+    }]]);
     const ipc = {
       bind: vi.fn().mockResolvedValueOnce("first").mockResolvedValueOnce("second"),
       revoke: vi.fn(async () => {}),
@@ -548,7 +554,8 @@ describe("PluginHost", () => {
     expect(await ports[1].discover(ref)).toEqual(revoked);
     expect((await ports[2].discover(ref)).ok).toBe(true);
     expect(ipc.revoke).toHaveBeenCalledExactlyOnceWith("first");
-    expect(ipc.discover.mock.calls.map(([owner]) => owner)).toEqual(["first", "second"]);
+    const target = { workspace: ref.id, instance: ref.instance, assignedAt: 1, team: null, folderId: "repo" };
+    expect(ipc.discover.mock.calls.map(([owner, selected]) => [owner, selected])).toEqual([["first", target], ["second", target]]);
     expect(ipc.snapshot).not.toHaveBeenCalled();
   });
 
