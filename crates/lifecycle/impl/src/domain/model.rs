@@ -369,7 +369,7 @@ impl Intent {
             Self::ChangeFolder { plan } => Some(plan.selected.path.clone()),
             Self::AddFolder { path, .. } => Some(Dir::new(path)),
             Self::Continue { landing: Landing::History { read, .. }, .. } => Some(Dir::new(&read.cwd)),
-            Self::CreateWorkspace { cwd, folders, .. } => folders.as_ref().map_or_else(|| cwd.as_deref(), |paths| paths.first().map(String::as_str)).map(Dir::new),
+            Self::CreateWorkspace { cwd, folders, .. } => folders.as_ref().map_or(cwd.as_deref(), |paths| paths.first().map(String::as_str)).map(Dir::new),
             Self::CreateTeam { site, .. } | Self::Continue { landing: Landing::NewTeam { site, .. }, .. } => match site {
                 Site::Existing { cwd } => Some(cwd.clone()),
                 Site::New { place: Some(place), .. } => Some(place.path.clone()),
