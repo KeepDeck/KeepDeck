@@ -869,21 +869,15 @@ describe("hydrateDeck — unusable input", () => {
   /** A document of `version` whose panes sit on its root team, as every
    * build from v11 on wrote them. */
   function deckOf(version: number, panes: Record<string, unknown>[]): string {
-    return JSON.stringify({
-      version,
-      minVersion: 11,
-      activeId: "ws-1",
-      workspaces: [
-        {
-          id: "ws-1",
-          name: "x",
-          folders: [{ id: "root", path: "/x" }],
-          worktreeBaseDir: null,
-          teams: [{ id: "team-r", name: "x", cwd: "/x", source: { folderId: "root" } }],
-          panes: panes.map((pane, i) => ({ start: { kind: "fixed", cwd: "/x" }, team: { teamId: "team-r", role: `r${i}` }, ...pane })),
-        },
-      ],
-    });
+    const ws = {
+      id: "ws-1",
+      name: "x",
+      folders: [{ id: "root", path: "/x" }],
+      worktreeBaseDir: null,
+      teams: [{ id: "team-r", name: "x", cwd: "/x", source: { folderId: "root" } }],
+      panes: panes.map((pane, i) => ({ start: { kind: "fixed", cwd: "/x" }, team: { teamId: "team-r", role: `r${i}` }, ...pane })),
+    };
+    return JSON.stringify({ version, minVersion: 11, activeId: "ws-1", workspaces: [version < 19 ? beforeFolders(ws) : ws] });
   }
 
   it("restores a pane an older build wrote without an agent as the one it meant", () => {
