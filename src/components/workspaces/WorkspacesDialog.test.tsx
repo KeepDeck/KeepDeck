@@ -82,7 +82,12 @@ describe("WorkspacesDialog", () => {
   const removeButtons = () => Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
     .filter((button) => button.textContent === "Remove folder…");
   const removeKernel = () => present(removeButtons().find((button) => button.getAttribute("aria-label")?.includes(kernel.path)), "the kernel folder action");
-  const removalDialog = () => document.querySelector<HTMLElement>("[role='dialog'][aria-labelledby]");
+  const folderDialog = () => document.querySelector<HTMLElement>("[role='dialog'][aria-labelledby]");
+  const savedSessions = (path: string) => present(
+    Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((button) =>
+      button.getAttribute("aria-label") === `Saved sessions (${path})`),
+    `the Saved sessions action for ${path}`,
+  );
   const button = (text: string) =>
     present(
       Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent === text),
@@ -272,7 +277,7 @@ describe("WorkspacesDialog", () => {
     expect(acts.folderUsage).not.toHaveBeenCalled();
     await act(async () => removeKernel().click());
     expect(acts.folderUsage).toHaveBeenCalledExactlyOnceWith({ id: project.id, instance: project.instance }, kernel.id);
-    const dialog = present(removalDialog(), "the folder in use dialog");
+    const dialog = present(folderDialog(), "the folder in use dialog");
     const users = [...dialog.querySelectorAll("li")].map((row) => [row.querySelector("strong")?.textContent, row.textContent?.endsWith(checkout.path)]);
     expect(users).toEqual([["Review · Session start", true], ["Saved session", true]]);
     expect(dialog.textContent).toContain(kernel.path);
@@ -280,6 +285,92 @@ describe("WorkspacesDialog", () => {
     await act(async () => button("Back to folders").click());
     expect(document.activeElement).toBe(removeKernel());
     expect(acts.onDetachFolder).not.toHaveBeenCalled();
+  });
+
+  it("keeps a team's old start under its original folder after the team moves", async () => {
+    const recorded = {
+      kind: "inUse",
+      users: [{ kind: "pane", pane: "pane-1", team: "review", conversation: null, path: kernel.path }],
+    } satisfies FolderUsage;
+    acts.folderUsage.mockResolvedValue(recorded);
+    await render(inspected);
+    const opener = savedSessions(kernel.path);
+    const kernelGroup = present(opener.closest(".workspaces__folder-group"), "the kernel group");
+    const k0Group = present(savedSessions(k0.path).closest(".workspaces__folder-group"), "the k0 group");
+    expect(kernelGroup.querySelector("[aria-label='Open team Review']")).toBeNull();
+    expect(k0Group.querySelector("[aria-label='Open team Review']")).not.toBeNull();
+    expect(acts.folderUsage).not.toHaveBeenCalled();
+    await act(async () => opener.click());
+    expect(acts.folderUsage).toHaveBeenCalledExactlyOnceWith({ id: project.id, instance: project.instance }, kernel.id);
+    expect(folderDialog()?.querySelector("li")?.textContent).toContain("Previous session start");
+    expect(folderDialog()?.querySelector("li")?.textContent).toContain(kernel.path);
+    act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })));
+    expect(folderDialog()).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(document.querySelector(".workspaces__row[aria-current='true']")?.getAttribute("title")).toBe(project.name);
+    expect(acts.onFocus).not.toHaveBeenCalled();
+    expect(acts.onUpdate).not.toHaveBeenCalled();
+    expect(acts.onDetachFolder).not.toHaveBeenCalled();
+    expect(acts.onOpenTeam).not.toHaveBeenCalled();
+
+    await act(async () => opener.click());
+    const link = present(folderDialog()?.querySelector<HTMLButtonElement>("[aria-label='Open team Review']"), "the recorded team link");
+    act(() => link.click());
+    expect(acts.onOpenTeam).toHaveBeenCalledExactlyOnceWith(project.id, "review");
+  });
+
+  it("shows an old checkout and a path with no proven team in the project's only folder", async () => {
+    const debugPath = "/worktrees/kernel-debug";
+    const single: Workspace = {
+      ...project,
+      folders: [kernel],
+      teams: [{ id: "review", name: "Review", location: { kind: "attached", cwd: checkout.path } }],
+    };
+    acts.listWorktrees.mockResolvedValueOnce([checkout, { ...checkout, path: debugPath, branch: "debug" }]);
+    acts.folderUsage.mockResolvedValueOnce({
+      kind: "unknown",
+      users: [
+        { kind: "team", team: "review", path: checkout.path },
+        { kind: "pane", pane: "pane-1", team: "review", conversation: null, path: debugPath },
+        { kind: "session", conversation: { agent: "claude-code", session: "Review" }, path: "/worktrees/closed" },
+      ],
+    });
+    await render({ workspaces: [single], activeId: single.id });
+    expect(removeButtons()).toHaveLength(0);
+    await act(async () => savedSessions(kernel.path).click());
+    const dialog = present(folderDialog(), "the saved sessions dialog");
+    expect(dialog.querySelector("[role='alert']")?.textContent).toContain("could not verify");
+    const rows = [...dialog.querySelectorAll("li")];
+    expect(rows[0].textContent).toContain(checkout.path);
+    expect(rows[0].querySelector("button")).toBeNull();
+    expect(rows[1].textContent).toContain(debugPath);
+    expect(rows[2].textContent).toContain("/worktrees/closed");
+    expect(rows[2].textContent).not.toContain("Review");
+    expect(rows[2].querySelector("button")).toBeNull();
+  });
+
+  it("ignores a delayed Saved sessions result once another project is inspected", async () => {
+    const late = deferred<FolderUsage>();
+    const currentProject: Workspace = {
+      ...DECK[0],
+      teams: [{ id: "current", name: "Current", location: { kind: "attached", cwd: DECK[0].cwd } }],
+    };
+    const workspaces = [currentProject, project];
+    acts.folderUsage.mockReturnValueOnce(late.promise).mockResolvedValueOnce({
+      kind: "inUse",
+      users: [{ kind: "team", team: "current", path: currentProject.cwd }],
+    });
+    await render({ workspaces, focus: project.id });
+    act(() => savedSessions(kernel.path).click());
+    await render({ workspaces, focus: currentProject.id });
+    await act(async () => savedSessions(currentProject.cwd).click());
+    await act(async () => late.resolve({
+      kind: "inUse",
+      users: [{ kind: "session", conversation: { agent: "claude-code", session: "a" }, path: checkout.path }],
+    }));
+    expect(folderDialog()?.textContent).toContain("Current · Working directory");
+    expect(folderDialog()?.textContent).toContain("No previous session starts found.");
+    expect(folderDialog()?.textContent).not.toContain(checkout.path);
   });
 
   it("requires a fresh check when usage is incomplete or the check fails, and Escape returns to the folder", async () => {
@@ -290,14 +381,14 @@ describe("WorkspacesDialog", () => {
     await render(inspected);
     const opener = removeKernel();
     await act(async () => opener.click());
-    expect(removalDialog()?.querySelector("[role='alert']")?.textContent).toContain("could not verify");
-    expect(removalDialog()?.textContent).toContain(checkout.path);
+    expect(folderDialog()?.querySelector("[role='alert']")?.textContent).toContain("could not verify");
+    expect(folderDialog()?.textContent).toContain(checkout.path);
     await act(async () => button("Check again").click());
-    expect(removalDialog()?.querySelector("[role='alert']")?.textContent).toContain("Could not check");
+    expect(folderDialog()?.querySelector("[role='alert']")?.textContent).toContain("Could not check");
     await act(async () => button("Check again").click());
     expect(document.activeElement).toBe(button("Cancel"));
     act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })));
-    expect(removalDialog()).toBeNull();
+    expect(folderDialog()).toBeNull();
     expect(document.activeElement).toBe(opener);
     expect(acts.onClose).not.toHaveBeenCalled();
     expect(acts.onDetachFolder).not.toHaveBeenCalled();
@@ -315,7 +406,7 @@ describe("WorkspacesDialog", () => {
       await render({ ...inspected, workspaces: [DECK[0], { ...project, instance: createWorkspaceInstance() }] });
     }
     await act(async () => late.resolve({ kind: "free" }));
-    expect(removalDialog()).toBeNull();
+    expect(folderDialog()).toBeNull();
     expect(removeButtons()).toHaveLength(2);
     expect(acts.onDetachFolder).not.toHaveBeenCalled();
   });
@@ -327,8 +418,8 @@ describe("WorkspacesDialog", () => {
     await act(async () => removeKernel().click());
     await act(async () => button("Remove folder").click());
     expect(acts.onDetachFolder).toHaveBeenCalledExactlyOnceWith({ id: project.id, instance: project.instance }, kernel.id);
-    expect(removalDialog()?.querySelector("[role='alert']")?.textContent).toContain("That place is taken");
-    expect(removalDialog()?.querySelector("h2")?.textContent).toBe("Folder in use");
+    expect(folderDialog()?.querySelector("[role='alert']")?.textContent).toContain("That place is taken");
+    expect(folderDialog()?.querySelector("h2")?.textContent).toBe("Folder in use");
     await act(async () => button("Back to folders").click());
     expect(removeButtons()).toHaveLength(2);
     expect(document.activeElement).toBe(removeKernel());
@@ -341,7 +432,7 @@ describe("WorkspacesDialog", () => {
     acts.listWorktrees.mockImplementationOnce(async () => [checkout]);
     await render(inspected);
     await act(async () => removeKernel().click());
-    expect(removalDialog()?.querySelector("li")?.textContent).toBe(checkout.path);
+    expect(folderDialog()?.querySelector("li")?.textContent).toBe(checkout.path);
     act(() => {
       const confirm = button("Remove folder");
       confirm.click();
@@ -349,10 +440,10 @@ describe("WorkspacesDialog", () => {
     });
     expect(acts.onDetachFolder).toHaveBeenCalledExactlyOnceWith({ id: project.id, instance: project.instance }, kernel.id);
     await render({ ...inspected, workspaces: [DECK[0], { ...project, cwd: k0.path, folders: [k0] }] });
-    expect(removalDialog()?.querySelector("[role='status']")?.textContent).toContain("Waiting");
+    expect(folderDialog()?.querySelector("[role='status']")?.textContent).toContain("Waiting");
     expect(document.querySelector(".workspaces__folder-feedback")).toBeNull();
     await act(async () => saved.resolve({ kind: "accepted", op: 1, minted: { workspace: null, team: null, panes: [] } }));
-    expect(removalDialog()).toBeNull();
+    expect(folderDialog()).toBeNull();
     expect(removeButtons()).toHaveLength(0);
     expect(document.querySelector(".workspaces__folder-groups")?.textContent).toContain(k0.path);
     expect(document.querySelector(".workspaces__folder-groups")?.textContent).not.toContain(kernel.path);

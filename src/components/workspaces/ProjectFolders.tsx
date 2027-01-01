@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDownIcon, GitBranchIcon, PlusIcon } from "@keepdeck/ui-kit/icons";
+import { ChevronDownIcon, ChevronIcon, GitBranchIcon, PlusIcon } from "@keepdeck/ui-kit/icons";
 import type { IntentOutcome } from "../../domain/lifecycle";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import {
@@ -16,7 +16,7 @@ import { isBehindModalLayer } from "../../ui/inertBackground";
 
 type Groups = ReturnType<typeof projectFolderGroups>;
 export type ProjectFolderRow = Groups["folders"][number];
-type RequestRemoval = (folder: ProjectFolderRow, opener: HTMLButtonElement) => void;
+type OpenFolderDialog = (folder: ProjectFolderRow, opener: HTMLButtonElement) => void;
 type InspectRepo = (path: string) => Promise<FolderGitInfo>;
 
 export function ProjectFolderAdd({
@@ -89,12 +89,14 @@ export function ProjectFolderGroups({
   groups,
   inspectRepo,
   onOpenTeam,
+  onSavedSessions,
   onRemove,
 }: {
   groups: Groups;
   inspectRepo: InspectRepo;
   onOpenTeam: ((teamId: string) => void) | null;
-  onRemove: RequestRemoval | null;
+  onSavedSessions: OpenFolderDialog;
+  onRemove: OpenFolderDialog | null;
 }) {
   return (
     <div className="workspaces__folder-groups">
@@ -104,6 +106,7 @@ export function ProjectFolderGroups({
           folder={folder}
           inspectRepo={inspectRepo}
           onOpenTeam={onOpenTeam}
+          onSavedSessions={onSavedSessions}
           onRemove={onRemove}
         />
       ))}
@@ -121,12 +124,14 @@ function FolderGroup({
   folder,
   inspectRepo,
   onOpenTeam,
+  onSavedSessions,
   onRemove,
 }: {
   folder: ProjectFolderRow;
   inspectRepo: InspectRepo;
   onOpenTeam: ((teamId: string) => void) | null;
-  onRemove: RequestRemoval | null;
+  onSavedSessions: OpenFolderDialog;
+  onRemove: OpenFolderDialog | null;
 }) {
   const [repo, setRepo] = useState<FolderGitInfo | null>(null);
   const [expanded, setExpanded] = useState(true);
@@ -153,17 +158,15 @@ function FolderGroup({
   return (
     <div className="workspaces__folder-group">
       <div className="workspaces__folder-header">
-        {hasTeams ? (
-          <button
-            type="button"
-            className="workspaces__folder-heading"
-            aria-expanded={expanded}
-            onClick={() => setExpanded(!expanded)}
-          >
-            <ChevronDownIcon />
-            {heading}
-          </button>
-        ) : <div className="workspaces__folder-heading">{heading}</div>}
+        <button
+          type="button"
+          className="workspaces__folder-heading"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          <ChevronDownIcon />
+          {heading}
+        </button>
         {onRemove && (
           <Button
             className="workspaces__folder-remove"
@@ -177,6 +180,19 @@ function FolderGroup({
         )}
       </div>
       {hasTeams && expanded && <FolderTeams teams={folder.teams} onOpenTeam={onOpenTeam} />}
+      {expanded && (
+        <div className="workspaces__folder-sessions">
+          <Button
+            variant="ghost"
+            size="sm"
+            label={WORKSPACES_WORDS.savedSessionsLabel(folder.path)}
+            onClick={(event) => onSavedSessions(folder, event.currentTarget)}
+          >
+            {WORKSPACES_WORDS.savedSessions}
+            <ChevronIcon />
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

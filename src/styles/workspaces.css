@@ -323,24 +323,24 @@ button.workspaces__folder-heading {
   white-space: nowrap;
 }
 
-.workspaces__remove-dialog {
+.workspaces__folder-dialog {
   max-width: min(460px, calc(100vw - 32px));
   max-height: calc(100vh - 32px);
   overflow: auto;
   overflow-wrap: anywhere;
 }
 
-.workspaces__remove-dialog h3,
-.workspaces__remove-list {
+.workspaces__folder-dialog h3,
+.workspaces__folder-dialog-list {
   font-size: var(--kd-font-normal);
   color: var(--kd-text-2);
 }
 
-.workspaces__remove-dialog h3 {
+.workspaces__folder-dialog h3 {
   margin: 0 0 8px;
 }
 
-.workspaces__remove-list {
+.workspaces__folder-dialog-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -349,7 +349,15 @@ button.workspaces__folder-heading {
   list-style: none;
 }
 
-.workspaces__remove-path {
+.workspaces__folder-dialog-list .kd-btn {
+  margin-left: -4px;
+  padding: 2px 4px;
+  color: var(--kd-text);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.workspaces__folder-dialog-path {
   color: var(--kd-text-3);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: var(--kd-font-small);
@@ -407,6 +415,11 @@ button.workspaces__folder-heading {
   color: var(--kd-text);
   text-align: left;
   overflow-wrap: anywhere;
+}
+
+.workspaces__folder-sessions {
+  padding: 6px 10px 6px 20px;
+  border-top: 1px solid var(--kd-seam);
 }
 
 /* The Worktrees table, every cell on one line in the page's reading size.

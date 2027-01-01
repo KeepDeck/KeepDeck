@@ -53,6 +53,8 @@ export const WORKSPACES_WORDS = {
   addFolder: "Add folder…",
   removeFolder: "Remove folder…",
   removeFolderLabel: (path: string) => `Remove folder… (${path})`,
+  savedSessions: "Saved sessions",
+  savedSessionsLabel: (path: string) => `Saved sessions (${path})`,
   folderRemoved: (path: string) => `${path} was removed from the project. Its files remain on disk.`,
   chooseFolder: "Choose a project folder",
   noTeams: "No teams assigned",
@@ -80,35 +82,56 @@ export function offersFolderRemoval(workspace: Workspace): boolean {
   return !workspace.archived && worktreeSources(workspace).length > 1;
 }
 
-export function folderUsageRows(workspace: Workspace, users: readonly FolderUser[]) {
+export function folderUsageRows(workspace: Workspace, users: readonly FolderUser[], markPrevious: boolean) {
   return users.map((user) => {
-    const team = user.kind === "session" ? null : findTeam(workspace, user.team)?.name ?? null;
+    const owner = user.kind === "session" ? undefined : findTeam(workspace, user.team);
+    const team = owner?.name ?? null;
+    const path = user.path;
     switch (user.kind) {
       case "team":
-        return { key: JSON.stringify(["team", user.team]), team, label: "Working directory", path: user.path };
-      case "pane":
-        return { key: JSON.stringify(["pane", user.pane]), team, label: "Session start", path: user.path };
+        return { key: JSON.stringify(["team", user.team]), team, teamLink: null, label: "Working directory", path, previous: false };
+      case "pane": {
+        const previous = !owner || !sameDirectory(teamHeldPath(owner), path);
+        return {
+          key: JSON.stringify(["pane", user.pane]),
+          team,
+          teamLink: owner?.id ?? null,
+          label: markPrevious && previous ? "Previous session start" : "Session start",
+          path,
+          previous,
+        };
+      }
       case "session":
         return {
           key: JSON.stringify(["session", user.conversation.agent, user.conversation.session]),
           team,
+          teamLink: null,
           label: "Saved session",
-          path: user.path,
+          path,
+          previous: true,
         };
     }
   });
 }
 
-export type FolderRemovalState =
-  | { kind: "checking" | "checkFailed" | "removing" | "removeFailed" }
-  | { kind: "checked"; usage: FolderUsage }
+export type FolderCheckState =
+  | { kind: "checking" }
+  | { kind: "checkFailed" }
+  | { kind: "checked"; usage: FolderUsage };
+
+type FolderRemovalState =
+  | FolderCheckState
+  | { kind: "removing" | "removeFailed" }
   | { kind: "refused"; outcome: Exclude<IntentOutcome, { kind: "accepted" }> };
 
-export function folderRemovalView(workspace: Workspace, folder: ProjectFolder, state: FolderRemovalState) {
-  const current = offersFolderRemoval(workspace)
-    && worktreeSources(workspace).some(({ id, path }) => id === folder.id && path === folder.path);
+export type FolderDialogState =
+  | { kind: "saved"; state: FolderCheckState }
+  | { kind: "remove"; state: FolderRemovalState };
+
+export function folderDialogView(workspace: Workspace, folder: ProjectFolder, { kind, state }: FolderDialogState) {
+  const saved = kind === "saved";
   const base = {
-    title: "Remove folder from project?",
+    title: saved ? WORKSPACES_WORDS.savedSessions : "Remove folder from project?",
     message: "",
     busy: false,
     confirm: false,
@@ -116,15 +139,21 @@ export function folderRemovalView(workspace: Workspace, folder: ProjectFolder, s
     refusal: false,
     users: [] as ReturnType<typeof folderUsageRows>,
   };
+  const empty = "No previous session starts found.";
   if (state.kind === "removing") {
     return { ...base, title: "Removing folder", message: "Waiting for the project to be saved…", busy: true };
   }
-  if (!current) {
+  const current = worktreeSources(workspace).some(({ id, path }) => id === folder.id && path === folder.path);
+  if (!current || (!saved && !offersFolderRemoval(workspace))) {
     return { ...base, message: "The project’s folders changed. Return to the list and check the folder again.", refusal: true };
   }
   switch (state.kind) {
     case "checking":
-      return { ...base, title: "Checking folder use", message: "Looking for teams and saved sessions that use this folder…" };
+      return {
+        ...base,
+        title: saved ? base.title : "Checking folder use",
+        message: "Looking for teams and saved sessions that use this folder…",
+      };
     case "checkFailed":
       return { ...base, message: "Could not check which teams or sessions use this folder.", retry: true, refusal: true };
     case "removeFailed":
@@ -140,26 +169,30 @@ export function folderRemovalView(workspace: Workspace, folder: ProjectFolder, s
     case "checked":
       switch (state.usage.kind) {
         case "free":
+          if (saved) return { ...base, message: empty };
           return {
             ...base,
             message: `This removes the folder only from ${workspace.name}. All files and worktrees stay on disk. Tasks and history stay in the project.`,
             confirm: true,
           };
-        case "inUse":
+        case "inUse": {
+          const users = folderUsageRows(workspace, state.usage.users, saved);
+          if (saved) return { ...base, message: users.some((user) => user.previous) ? "" : empty, users };
           return {
             ...base,
             title: "Folder in use",
             message: "You can remove this folder once no team or saved session uses it.",
-            users: folderUsageRows(workspace, state.usage.users),
+            users,
           };
+        }
         case "unknown":
           return {
             ...base,
-            title: "Folder use could not be verified",
+            title: saved ? base.title : "Folder use could not be verified",
             message: "KeepDeck could not verify all working directories and saved session paths for this folder.",
             retry: true,
             refusal: true,
-            users: folderUsageRows(workspace, state.usage.users),
+            users: folderUsageRows(workspace, state.usage.users, saved),
           };
         case "missing":
           return { ...base, message: "KeepDeck could not find this folder in the project.", retry: true, refusal: true };

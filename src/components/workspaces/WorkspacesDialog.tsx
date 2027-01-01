@@ -11,12 +11,13 @@ import type { Claim, IntentOutcome } from "../../domain/lifecycle";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import {
   WORKSPACES_WORDS,
-  folderRemovalView,
+  folderDialogView,
   offersFolderRemoval,
   projectFolderGroups,
   workspacesWindowView,
+  type FolderCheckState,
+  type FolderDialogState,
   type FolderGitInfo,
-  type FolderRemovalState,
   type WorkspaceListGroup,
   type WorkspacePageView,
 } from "../../presentation/workspacesWindowView";
@@ -26,7 +27,7 @@ import { ModalOverlay } from "../../ui/ModalOverlay";
 import { isBehindModalLayer } from "../../ui/inertBackground";
 import { useEscape } from "../../ui/useEscape";
 import { ProjectFolderAdd, ProjectFolderGroups, type ProjectFolderRow } from "./ProjectFolders";
-import { ProjectFolderRemoveDialog } from "./ProjectFolderRemoveDialog";
+import { ProjectFolderUsageDialog } from "./ProjectFolderUsageDialog";
 import { WorktreesSection } from "./WorktreesSection";
 
 export interface WorkspacesDialogProps {
@@ -175,12 +176,11 @@ type ProjectDirectoriesProps = Pick<WorkspacesDialogProps,
   | "inspectRepo" | "listWorktrees" | "claimsOn" | "onRemoveWorktree" | "onNewTeam" | "onOpenTeam"
 > & { page: WorkspacePageView };
 
-interface FolderRemoval {
+type FolderInquiry = {
   project: WorkspaceRef;
   folder: ProjectFolderRow;
   opener: HTMLButtonElement;
-  state: FolderRemovalState;
-}
+} & FolderDialogState;
 
 function ProjectDirectories({
   page,
@@ -198,55 +198,57 @@ function ProjectDirectories({
 }: ProjectDirectoriesProps) {
   const { workspace } = page;
   // The dialog survives checkout-list refreshes while its workspace page is open.
-  const [removal, setRemoval] = useState<FolderRemoval | null>(null);
+  const [inquiry, setInquiry] = useState<FolderInquiry | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const foldersHeading = useRef<HTMLHeadingElement>(null);
   const restoreFocus = useRef<HTMLElement | null>(null);
-  const submitted = useRef<FolderRemoval | null>(null);
-  const view = removal && folderRemovalView(workspace, removal.folder, removal.state);
+  const submitted = useRef<FolderInquiry | null>(null);
+  const view = inquiry && folderDialogView(workspace, inquiry.folder, inquiry);
+  const openTeam = page.fields.editable ? (teamId: string) => onOpenTeam(page.id, teamId) : undefined;
 
   useLayoutEffect(() => {
-    if (removal || !restoreFocus.current) return;
+    if (inquiry || !restoreFocus.current) return;
     const opener = restoreFocus.current;
     restoreFocus.current = null;
     const target = opener.isConnected ? opener : foldersHeading.current;
     if (!isBehindModalLayer(target)) target?.focus({ preventScroll: true });
-  }, [removal]);
+  }, [inquiry]);
 
-  async function check(project: WorkspaceRef, folder: ProjectFolderRow, opener: HTMLButtonElement) {
-    const request: FolderRemoval = { project, folder, opener, state: { kind: "checking" } };
-    setRemoval(request);
-    setNotice(null);
-    let state: FolderRemovalState;
+  async function check(kind: FolderInquiry["kind"], folder: ProjectFolderRow, opener: HTMLButtonElement) {
+    const project = { id: workspace.id, instance: workspace.instance };
+    const request: FolderInquiry = { kind, project, folder, opener, state: { kind: "checking" } };
+    setInquiry(request);
+    if (kind === "remove") setNotice(null);
+    let state: FolderCheckState;
     try {
       state = { kind: "checked", usage: await folderUsage(project, folder.id) };
     } catch {
       state = { kind: "checkFailed" };
     }
-    setRemoval((current) => current === request ? { ...request, state } : current);
+    setInquiry((current) => current === request ? { ...request, state } : current);
   }
 
   function close(focusTarget: HTMLElement | null) {
     restoreFocus.current = focusTarget;
     submitted.current = null;
-    setRemoval(null);
+    setInquiry(null);
   }
 
   async function confirm() {
-    if (!removal || !view?.confirm || submitted.current === removal) return;
-    submitted.current = removal;
-    const { project, folder } = removal;
-    setRemoval({ ...removal, state: { kind: "removing" } });
+    if (inquiry?.kind !== "remove" || !view?.confirm || submitted.current === inquiry) return;
+    submitted.current = inquiry;
+    const { project, folder } = inquiry;
+    setInquiry({ ...inquiry, state: { kind: "removing" } });
     try {
       const outcome = await onDetachFolder(project, folder.id);
       if (outcome.kind === "accepted") {
         setNotice(WORKSPACES_WORDS.folderRemoved(folder.path));
         close(foldersHeading.current);
       } else {
-        setRemoval({ ...removal, state: { kind: "refused", outcome } });
+        setInquiry({ ...inquiry, state: { kind: "refused", outcome } });
       }
     } catch {
-      setRemoval({ ...removal, state: { kind: "removeFailed" } });
+      setInquiry({ ...inquiry, state: { kind: "removeFailed" } });
     }
   }
 
@@ -274,21 +276,30 @@ function ProjectDirectories({
           <ProjectFolderGroups
             groups={projectFolderGroups(workspace, linked)}
             inspectRepo={inspectRepo}
-            onOpenTeam={page.fields.editable ? (teamId) => onOpenTeam(page.id, teamId) : null}
+            onOpenTeam={openTeam ?? null}
+            onSavedSessions={(folder, opener) => {
+              if (!inquiry) void check("saved", folder, opener);
+            }}
             onRemove={offersFolderRemoval(workspace) ? (folder, opener) => {
-              if (!removal) void check({ id: workspace.id, instance: workspace.instance }, folder, opener);
+              if (!inquiry) void check("remove", folder, opener);
             } : null}
           />
         )}
       />
-      {removal && view && (
-        <ProjectFolderRemoveDialog
-          path={removal.folder.path}
-          worktrees={removal.folder.worktrees}
+      {inquiry && view && (
+        <ProjectFolderUsageDialog
+          path={inquiry.folder.path}
           view={view}
-          onDismiss={() => { if (!view.busy && submitted.current !== removal) close(removal.opener); }}
-          onRetry={() => void check(removal.project, removal.folder, removal.opener)}
-          onConfirm={() => void confirm()}
+          onDismiss={() => { if (!view.busy && submitted.current !== inquiry) close(inquiry.opener); }}
+          onRetry={() => void check(inquiry.kind, inquiry.folder, inquiry.opener)}
+          removal={inquiry.kind === "remove" ? {
+            worktrees: inquiry.folder.worktrees,
+            onConfirm: () => void confirm(),
+          } : undefined}
+          onOpenTeam={inquiry.kind === "saved" && openTeam ? (teamId) => {
+            close(null);
+            openTeam(teamId);
+          } : undefined}
         />
       )}
     </div>
