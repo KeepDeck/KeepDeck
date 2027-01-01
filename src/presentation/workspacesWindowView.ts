@@ -52,6 +52,8 @@ export const WORKSPACES_WORDS = {
   markHint: "One or two characters for its mark in the strip. Leave it blank for letters from the name.",
   folders: "Folders",
   addFolder: "Add folder…",
+  changeFolder: "Change folder…",
+  changeFolderLabel: (path: string) => `Change folder… (${path})`,
   removeFolder: "Remove folder…",
   removeFolderLabel: (path: string) => `Remove folder… (${path})`,
   savedSessions: "Saved sessions",
@@ -84,35 +86,37 @@ export function offersFolderRemoval(workspace: Workspace): boolean {
 }
 
 export function folderUsageRows(workspace: Workspace, users: readonly FolderUser[], markPrevious: boolean) {
-  return users.map((user) => {
-    const owner = user.kind === "session" ? undefined : findTeam(workspace, user.team);
-    const team = owner?.name ?? null;
-    const path = user.path;
-    switch (user.kind) {
-      case "team":
-        return { key: JSON.stringify(["team", user.team]), team, teamLink: null, label: "Working directory", path, previous: false };
-      case "pane": {
-        const previous = !owner || !sameDirectory(teamHeldPath(owner), path);
-        return {
-          key: JSON.stringify(["pane", user.pane]),
-          team,
-          teamLink: owner?.id ?? null,
-          label: markPrevious && previous ? "Previous session start" : "Session start",
-          path,
-          previous,
-        };
-      }
-      case "session":
-        return {
-          key: JSON.stringify(["session", user.conversation.agent, user.conversation.session]),
-          team,
-          teamLink: null,
-          label: "Saved session",
-          path,
-          previous: true,
-        };
+  return users.map((user) => folderUsageRow(workspace, user, markPrevious));
+}
+
+export function folderUsageRow(workspace: Workspace, user: FolderUser, markPrevious: boolean) {
+  const owner = user.kind === "session" ? undefined : findTeam(workspace, user.team);
+  const team = owner?.name ?? null;
+  const path = user.path;
+  switch (user.kind) {
+    case "team":
+      return { key: JSON.stringify(["team", user.team]), team, teamLink: null, label: "Working directory", path, previous: false };
+    case "pane": {
+      const previous = !owner || !sameDirectory(teamHeldPath(owner), path);
+      return {
+        key: JSON.stringify(["pane", user.pane]),
+        team,
+        teamLink: owner?.id ?? null,
+        label: markPrevious && previous ? "Previous session start" : "Session start",
+        path,
+        previous,
+      };
     }
-  });
+    case "session":
+      return {
+        key: JSON.stringify(["session", user.conversation.agent, user.conversation.session]),
+        team,
+        teamLink: null,
+        label: "Saved session",
+        path,
+        previous: true,
+      };
+  }
 }
 
 export type FolderCheckState =

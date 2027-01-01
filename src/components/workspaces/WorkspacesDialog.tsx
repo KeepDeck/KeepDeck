@@ -27,10 +27,12 @@ import { ModalOverlay } from "../../ui/ModalOverlay";
 import { isBehindModalLayer } from "../../ui/inertBackground";
 import { useEscape } from "../../ui/useEscape";
 import { ProjectFolderAdd, ProjectFolderGroups, type ProjectFolderRow } from "./ProjectFolders";
+import { ProjectFolderChangeDialog } from "./ProjectFolderChangeDialog";
 import { ProjectFolderUsageDialog } from "./ProjectFolderUsageDialog";
 import { WorktreesSection } from "./WorktreesSection";
+import { useProjectFolderChange, type ProjectFolderChangeDoors } from "./useProjectFolderChange";
 
-export interface WorkspacesDialogProps {
+export interface WorkspacesDialogProps extends ProjectFolderChangeDoors {
   workspaces: Workspace[];
   activeId: string;
   /** The workspace whose page is open, when one was picked or named. */
@@ -44,7 +46,6 @@ export interface WorkspacesDialogProps {
   onAddFolder(workspace: WorkspaceRef, path: string): Promise<IntentOutcome>;
   folderUsage(workspace: WorkspaceRef, folderId: string): Promise<FolderUsage>;
   onDetachFolder(workspace: WorkspaceRef, folderId: string): Promise<IntentOutcome>;
-  pickFolder(title: string): Promise<string | null>;
   inspectRepo(path: string): Promise<FolderGitInfo>;
   listWorktrees(repo: string): Promise<RepoCheckout[]>;
   /** What the lifecycle says holds a folder. */
@@ -79,6 +80,8 @@ export function WorkspacesDialog({
   onAddFolder,
   folderUsage,
   onDetachFolder,
+  previewFolderChange,
+  onChangeFolder,
   pickFolder,
   inspectRepo,
   listWorktrees,
@@ -157,6 +160,8 @@ export function WorkspacesDialog({
                   onAddFolder={onAddFolder}
                   folderUsage={folderUsage}
                   onDetachFolder={onDetachFolder}
+                  previewFolderChange={previewFolderChange}
+                  onChangeFolder={onChangeFolder}
                   inspectRepo={inspectRepo}
                   listWorktrees={listWorktrees}
                   claimsOn={claimsOn}
@@ -173,8 +178,8 @@ export function WorkspacesDialog({
   );
 }
 
-type ProjectDirectoriesProps = Pick<WorkspacesDialogProps,
-  "workspaces" | "pickFolder" | "onAddFolder" | "folderUsage" | "onDetachFolder"
+type ProjectDirectoriesProps = ProjectFolderChangeDoors & Pick<WorkspacesDialogProps,
+  "workspaces" | "onAddFolder" | "folderUsage" | "onDetachFolder"
   | "inspectRepo" | "listWorktrees" | "claimsOn" | "onRemoveWorktree" | "onNewTeam" | "onOpenTeam"
 > & { page: WorkspacePageView };
 
@@ -191,6 +196,8 @@ function ProjectDirectories({
   onAddFolder,
   folderUsage,
   onDetachFolder,
+  previewFolderChange,
+  onChangeFolder,
   inspectRepo,
   listWorktrees,
   claimsOn,
@@ -207,6 +214,7 @@ function ProjectDirectories({
   const submitted = useRef<FolderInquiry | null>(null);
   const view = inquiry && folderDialogView(workspace, inquiry.folder, inquiry);
   const openTeam = page.fields.editable ? (teamId: string) => onOpenTeam(page.id, teamId) : undefined;
+  const change = useProjectFolderChange(workspace, foldersHeading, setNotice, { pickFolder, previewFolderChange, onChangeFolder });
 
   useLayoutEffect(() => {
     if (inquiry || !restoreFocus.current) return;
@@ -279,15 +287,26 @@ function ProjectDirectories({
             groups={projectFolderGroups(workspace, linked)}
             inspectRepo={inspectRepo}
             onOpenTeam={openTeam ?? null}
+            onChange={page.fields.editable ? (folder, opener) => {
+              if (!inquiry) change.open(folder, opener);
+            } : null}
             onSavedSessions={(folder, opener) => {
-              if (!inquiry) void check("saved", folder, opener);
+              if (!inquiry && !change.view) void check("saved", folder, opener);
             }}
             onRemove={offersFolderRemoval(workspace) ? (folder, opener) => {
-              if (!inquiry) void check("remove", folder, opener);
+              if (!inquiry && !change.view) void check("remove", folder, opener);
             } : null}
           />
         )}
       />
+      {change.view && (
+        <ProjectFolderChangeDialog
+          view={change.view}
+          onChoose={change.choose}
+          onDismiss={change.dismiss}
+          onConfirm={change.confirm}
+        />
+      )}
       {inquiry && view && (
         <ProjectFolderUsageDialog
           path={inquiry.folder.path}

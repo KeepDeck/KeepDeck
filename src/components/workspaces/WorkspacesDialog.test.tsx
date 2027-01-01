@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RepoCheckout, UnheldRemovalRequest, Workspace } from "../../domain/deck";
 import type { Claim, IntentOutcome } from "../../domain/lifecycle";
 import { createWorkspaceInstance, type WorkspaceRef } from "../../domain/workspaceInstance";
+import type { FolderChange } from "../../ipc/generated/lifecycle/FolderChange";
+import type { FolderChangePlan } from "../../ipc/generated/lifecycle/FolderChangePlan";
 import type { FolderUsage } from "../../ipc/generated/lifecycle/FolderUsage";
 import { WorkspacesDialog, type WorkspacesDialogProps } from "./WorkspacesDialog";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -57,6 +59,8 @@ describe("WorkspacesDialog", () => {
     })),
     folderUsage: vi.fn<WorkspacesDialogProps["folderUsage"]>(),
     onDetachFolder: vi.fn<WorkspacesDialogProps["onDetachFolder"]>(),
+    previewFolderChange: vi.fn<WorkspacesDialogProps["previewFolderChange"]>(),
+    onChangeFolder: vi.fn<WorkspacesDialogProps["onChangeFolder"]>(),
     pickFolder: vi.fn<(title: string) => Promise<string | null>>(() => Promise.resolve("/picked")),
     listWorktrees: vi.fn<(repo: string) => Promise<RepoCheckout[]>>(() => Promise.resolve([])),
     inspectRepo: vi.fn<WorkspacesDialogProps["inspectRepo"]>(async () => ({
@@ -82,15 +86,19 @@ describe("WorkspacesDialog", () => {
   const removeButtons = () => Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
     .filter((button) => button.textContent === "Remove folder…");
   const removeKernel = () => present(removeButtons().find((button) => button.getAttribute("aria-label")?.includes(kernel.path)), "the kernel folder action");
+  const changeKernel = () => present(
+    document.querySelector<HTMLButtonElement>(`[aria-label="Change folder… (${kernel.path})"]`),
+    "the kernel change folder action",
+  );
   const folderDialog = () => document.querySelector<HTMLElement>("[role='dialog'][aria-labelledby]");
   const savedSessions = (path: string) => present(
     Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((button) =>
       button.getAttribute("aria-label") === `Saved sessions (${path})`),
     `the Saved sessions action for ${path}`,
   );
-  const button = (text: string) =>
+  const button = (text: string, scope: ParentNode = document) =>
     present(
-      Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent === text),
+      Array.from(scope.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent === text),
       `the "${text}" button`,
     );
 
@@ -98,6 +106,8 @@ describe("WorkspacesDialog", () => {
     for (const fn of Object.values(acts)) fn.mockClear();
     acts.folderUsage.mockReset();
     acts.onDetachFolder.mockReset();
+    acts.previewFolderChange.mockReset();
+    acts.onChangeFolder.mockReset();
     document.body.innerHTML = "";
     root = createRoot(document.body.appendChild(document.createElement("div")));
   });
@@ -450,4 +460,71 @@ describe("WorkspacesDialog", () => {
     expect(document.activeElement).toBe(document.querySelector(".workspaces__folder-toolbar h4"));
     expect(acts.onClose).not.toHaveBeenCalled();
   });
+
+  it("applies only the latest reviewed selection and refreshes the replaced folder after saving", async () => {
+    const from = { ...kernel, identity: "original" };
+    const single: Workspace = { ...project, folders: [from], teams: [] };
+    const old = deferred<FolderChange>();
+    const saving = deferred<IntentOutcome>();
+    const selected = { id: "replacement", path: "/projects/replacement" };
+    const plan: FolderChangePlan = {
+      page: 1, seq: 1, workspace: single.id, instance: single.instance, from,
+      selected, resolved: selected.path, selectedKey: "replacement", linkedKeys: {},
+      action: "replace", users: [], previousLinked: [checkout.path], linked: [],
+    };
+    acts.pickFolder.mockResolvedValueOnce("/projects/stale").mockResolvedValueOnce(selected.path);
+    acts.previewFolderChange.mockReturnValueOnce(old.promise).mockResolvedValueOnce({ kind: "plan", plan });
+    acts.onChangeFolder.mockReturnValueOnce(saving.promise);
+    await render({ workspaces: [single], activeId: single.id });
+    expect(removeButtons()).toHaveLength(0);
+    await act(async () => changeKernel().click());
+    await act(async () => button("Choose…", present(folderDialog(), "the folder change dialog")).click());
+    await act(async () => old.resolve({
+      kind: "plan",
+      plan: { ...plan, selected: { id: "stale", path: "/projects/stale" }, resolved: "/projects/stale" },
+    }));
+    expect(acts.previewFolderChange).toHaveBeenLastCalledWith({ id: single.id, instance: single.instance }, from, selected.path);
+    expect(acts.onChangeFolder).not.toHaveBeenCalled();
+    act(() => {
+      const confirm = button("Replace folder");
+      confirm.click();
+      confirm.click();
+    });
+    expect(acts.onChangeFolder).toHaveBeenCalledExactlyOnceWith(plan);
+    await render({ workspaces: [{ ...single, cwd: selected.path, folders: [selected] }], activeId: single.id });
+    await act(async () => saving.resolve({ kind: "accepted", op: 1, minted: { workspace: null, team: null, panes: [] } }));
+    expect(folderDialog()).toBeNull();
+    expect(acts.listWorktrees).toHaveBeenLastCalledWith(selected.path);
+    expect(savedSessions(selected.path).isConnected).toBe(true);
+    expect(removeButtons()).toHaveLength(0);
+    expect(document.activeElement).toBe(document.querySelector(".workspaces__folder-toolbar h4"));
+  });
+
+  it.each(["another project", "a new folder ID at the same path", "closing Projects"])(
+    "discards a late folder-change plan after %s",
+    async (destination) => {
+      const pending = deferred<FolderChange>();
+      acts.previewFolderChange.mockReturnValueOnce(pending.promise);
+      await render(inspected);
+      await act(async () => changeKernel().click());
+      if (destination === "another project") {
+        await render({ ...inspected, focus: DECK[0].id });
+      } else if (destination === "a new folder ID at the same path") {
+        await render({ ...inspected, workspaces: [DECK[0], { ...project, folders: [{ ...kernel, id: "new-kernel" }, k0] }] });
+      } else {
+        await act(async () => root.render(null));
+      }
+      const selected = { id: "replacement", path: "/projects/replacement" };
+      await act(async () => pending.resolve({
+        kind: "plan",
+        plan: {
+          page: 1, seq: 1, workspace: project.id, instance: project.instance, from: kernel,
+          selected, resolved: selected.path, selectedKey: "replacement", linkedKeys: {},
+          action: "replace", users: [], previousLinked: [], linked: [],
+        },
+      }));
+      expect(folderDialog()).toBeNull();
+      expect(acts.onChangeFolder).not.toHaveBeenCalled();
+    },
+  );
 });

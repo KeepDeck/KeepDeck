@@ -358,6 +358,8 @@ function App({ runtime }: { runtime: AppRuntime }) {
               onAddFolder={orchestrator.addFolder}
               folderUsage={runtime.folderUsage}
               onDetachFolder={orchestrator.detachFolder}
+              previewFolderChange={runtime.previewFolderChange}
+              onChangeFolder={orchestrator.changeFolder}
               pickFolder={pickFolder}
               inspectRepo={inspectRepo}
               listWorktrees={listLinkedWorktrees}

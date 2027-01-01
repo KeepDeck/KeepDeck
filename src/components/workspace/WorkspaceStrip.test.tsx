@@ -166,6 +166,8 @@ describe("WorkspaceStrip", () => {
               onAddFolder={unused}
               folderUsage={unused}
               onDetachFolder={unused}
+              previewFolderChange={unused}
+              onChangeFolder={unused}
               pickFolder={unused}
               inspectRepo={async () => ({ isRepo: true, branch: "main", head: null })}
               onCloseWorkspace={unused}

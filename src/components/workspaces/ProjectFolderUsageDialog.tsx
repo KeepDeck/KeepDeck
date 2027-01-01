@@ -78,7 +78,7 @@ export function ProjectFolderUsageDialog({
   );
 }
 
-function ProjectFolderUsers({ users, onOpenTeam }: {
+export function ProjectFolderUsers({ users, onOpenTeam }: {
   users: ReturnType<typeof folderUsageRows>;
   onOpenTeam?: (teamId: string) => void;
 }) {

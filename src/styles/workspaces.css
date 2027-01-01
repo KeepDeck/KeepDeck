@@ -329,8 +329,11 @@ button.workspaces__folder-heading {
   max-width: 100%;
 }
 
-.workspaces__folder-remove {
-  flex: none;
+.workspaces__folder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
   white-space: nowrap;
 }
 
@@ -372,6 +375,26 @@ button.workspaces__folder-heading {
   color: var(--kd-text-3);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: var(--kd-font-small);
+}
+
+.workspaces__folder-change-paths {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 16px;
+}
+
+.workspaces__folder-change-paths dt {
+  margin-bottom: 4px;
+  color: var(--kd-text-2);
+  font-size: var(--kd-font-normal);
+}
+
+.workspaces__folder-change-paths dd {
+  margin: 0;
+  padding: 6px 8px;
+  background: var(--kd-tile);
+  border: 1px solid var(--kd-seam);
+  border-radius: var(--kd-radius-pop);
 }
 
 .workspaces__folder-info {

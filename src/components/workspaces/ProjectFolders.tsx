@@ -90,12 +90,14 @@ export function ProjectFolderGroups({
   inspectRepo,
   onOpenTeam,
   onSavedSessions,
+  onChange,
   onRemove,
 }: {
   groups: Groups;
   inspectRepo: InspectRepo;
   onOpenTeam: ((teamId: string) => void) | null;
   onSavedSessions: OpenFolderDialog;
+  onChange: OpenFolderDialog | null;
   onRemove: OpenFolderDialog | null;
 }) {
   return (
@@ -107,6 +109,7 @@ export function ProjectFolderGroups({
           inspectRepo={inspectRepo}
           onOpenTeam={onOpenTeam}
           onSavedSessions={onSavedSessions}
+          onChange={onChange}
           onRemove={onRemove}
         />
       ))}
@@ -125,12 +128,14 @@ function FolderGroup({
   inspectRepo,
   onOpenTeam,
   onSavedSessions,
+  onChange,
   onRemove,
 }: {
   folder: ProjectFolderRow;
   inspectRepo: InspectRepo;
   onOpenTeam: ((teamId: string) => void) | null;
   onSavedSessions: OpenFolderDialog;
+  onChange: OpenFolderDialog | null;
   onRemove: OpenFolderDialog | null;
 }) {
   const [repo, setRepo] = useState<FolderGitInfo | null>(null);
@@ -167,16 +172,29 @@ function FolderGroup({
           <ChevronDownIcon />
           {heading}
         </button>
-        {onRemove && (
-          <Button
-            className="workspaces__folder-remove"
-            variant="ghost"
-            size="sm"
-            label={WORKSPACES_WORDS.removeFolderLabel(folder.path)}
-            onClick={(event) => onRemove(folder, event.currentTarget)}
-          >
-            {WORKSPACES_WORDS.removeFolder}
-          </Button>
+        {(onChange || onRemove) && (
+          <div className="workspaces__folder-actions">
+            {onChange && (
+              <Button
+                variant="ghost"
+                size="sm"
+                label={WORKSPACES_WORDS.changeFolderLabel(folder.path)}
+                onClick={(event) => onChange(folder, event.currentTarget)}
+              >
+                {WORKSPACES_WORDS.changeFolder}
+              </Button>
+            )}
+            {onRemove && (
+              <Button
+                variant="ghost"
+                size="sm"
+                label={WORKSPACES_WORDS.removeFolderLabel(folder.path)}
+                onClick={(event) => onRemove(folder, event.currentTarget)}
+              >
+                {WORKSPACES_WORDS.removeFolder}
+              </Button>
+            )}
+          </div>
         )}
       </div>
       {hasTeams && expanded && <FolderTeams teams={folder.teams} onOpenTeam={onOpenTeam} />}
