@@ -5,7 +5,7 @@ import type { TeamTargetPreview } from "../ipc/generated/lifecycle/TeamTargetPre
 
 /** The lifecycle answer supplied to tests of the two page doors. */
 export function teamPreview(ws: Workspace, folderId: string, target: ExistingTeamTarget, users: LocationUser[]): TeamTargetPreview {
-  const folder = ws.folders.find(({ id }) => id === folderId)?.path;
+  const folder = target.kind === "attach" || target.kind === "projectPath" ? target.path : ws.folders.find(({ id }) => id === folderId)?.path;
   if (folder === undefined) return { kind: "refused", refusal: { kind: "workspaceChanged" } };
   const cwd = target.kind === "main" ? folder : target.path;
   return {

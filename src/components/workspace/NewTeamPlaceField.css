@@ -57,11 +57,47 @@
   border-radius: var(--kd-radius-pop);
 }
 
-.team-place__trees {
-  display: grid;
-  gap: 6px;
-  max-height: 260px;
+.team-place__list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 300px;
   overflow-y: auto;
+}
+
+.team-place__group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Inside the list the gap is the group's. */
+.team-place__group .team-place__note,
+.team-place__group .team-place__error {
+  margin: 0;
+}
+
+.team-place__row--tree {
+  margin-left: 16px;
+}
+
+.team-place__of {
+  color: var(--kd-text-3);
+}
+
+.team-place__acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.team-place__acts + .form__label {
+  margin-top: 20px;
+}
+
+.team-place__acts [aria-pressed="true"] {
+  border-color: var(--kd-ok);
 }
 
 .team-place__row--choice {

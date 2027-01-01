@@ -1,12 +1,12 @@
 /**
- * Where a team starts its sessions, as its form shows it: a project folder,
- * one of that repository's worktrees, or a new worktree made from it. The
- * form is a new team's, or a standing team's that changes its place.
+ * Where a team starts its sessions, as its form shows it: one list of the
+ * project's folders and the worktrees of their repositories, a folder chosen
+ * with the system's dialog, or a new worktree. The form is a new team's, or a
+ * standing team's that changes its place.
  *
  * The draft holds only what the person chose or typed; null means untouched,
- * and the field shows the suggestion. Every answer is tagged with the
- * selection it was asked for. One of an earlier selection is never shown or
- * sent, even when the person is back on the same folder.
+ * and the field shows the suggestion. An answer names what it was asked about,
+ * and one about something else is never shown or sent.
  */
 import { isKnownBaseBranch, type AgentLocation } from "../domain/agents";
 import {
@@ -23,22 +23,34 @@ import {
   type Team,
   type Workspace,
 } from "../domain/deck";
-import { claimingTeams, type Claim, type LinkedKey, type PreviousTeamTarget, type TreeSource } from "../domain/lifecycle";
+import { claimingTeams, type Claim, type IntentOutcome, type LinkedKey, type PreviousTeamTarget, type TreeSource } from "../domain/lifecycle";
 import type { Location } from "../ipc/generated/lifecycle/Location";
 import type { PlaceHeld } from "../ipc/generated/lifecycle/PlaceHeld";
+import type { TeamTargetPreview } from "../ipc/generated/lifecycle/TeamTargetPreview";
 import { counted } from "./countWords";
+import { intentOutcomeText } from "./lifecycleWords";
+import { unavailableTarget } from "./sharedDirectoryMessage";
 import { teamBranchOf, teamHead } from "./teamCardView";
-
-export type PlaceKind = "main" | "existing" | "new";
 
 export const PLACE_WORDS = {
   title: (project?: string) => (project ? `New team in “${project}”` : "New team"),
   changeTitle: (team: string) => `Change working directory · ${team}`,
   current: "Current",
-  folder: "Project folder",
-  selectFolder: "Select a folder…",
-  startIn: "Start in",
-  kinds: { main: "Main folder", existing: "Existing worktree", new: "New worktree" } satisfies Record<PlaceKind, string>,
+  directory: "Working directory",
+  unpicked: "Select a working directory.",
+  noFolders: "This project has no folders yet. Choose the folder this team will work in.",
+  noFoldersToMove: "This project has no folders. Add one in Projects, then choose it here.",
+  chooseFolder: "Choose folder…",
+  chooseFolderTitle: "Choose the working directory",
+  createWorktree: "Create worktree…",
+  attaches: "This folder is not in the project yet. KeepDeck will add it when the team is created.",
+  folderGone: "The selected folder is no longer in this project. Choose another directory.",
+  severalSources: (path: string) => `${path} belongs to more than one project folder. Select its row in the list.`,
+  outsideProject: (path: string) =>
+    `KeepDeck could not verify ${path} in this project. If its folder is not added yet, add it in Projects, then choose it here.`,
+  treeOf: (folder: string) => `worktree of ${folder}`,
+  repository: "Repository",
+  selectRepository: "Select a repository…",
   branch: "New branch",
   base: "Base branch",
   path: "Worktree path",
@@ -52,19 +64,21 @@ export const PLACE_WORDS = {
   treesUnavailable: "Could not list the worktrees of this repository.",
   treeGone: "The selected worktree is no longer in this repository. Choose another place.",
   treeUnknown: "Could not verify this worktree",
-  noTrees: (folder: string) => `No other worktrees found for ${folder}. Choose New worktree to create one.`,
   detached: (head: string | null) => `detached${head ? ` · ${head.slice(0, 7)}` : ""}`,
   branchRequired: "Branch is required",
   baseUnknown: "No such local branch",
   create: "Create team",
   createTree: "Create worktree & team",
   checking: "Checking…",
+  checkingFolder: (path: string) => `Checking ${path}…`,
   save: "Save",
   saveTree: "Create worktree & save",
   saving: "Saving…",
   newSessionsOnly: "Applies to new sessions only.",
   startsKept: "Existing sessions keep their start folders.",
   filesStay: "Files stay in place.",
+  unconfirmed:
+    "KeepDeck has not confirmed which project folder this directory belongs to, so the team may not be able to take branches or change worktrees. To confirm it, select this directory below and save. The team does not have to move.",
 } as const;
 
 const HELD_WORDS: Record<PlaceHeld, string> = {
@@ -74,6 +88,14 @@ const HELD_WORDS: Record<PlaceHeld, string> = {
   cleanup: "A worktree is being removed from this folder. Choose another one.",
   disk: "Choose a new or empty folder outside other checkouts, and a branch that does not exist yet.",
 };
+
+/** Why a standing team did not get the directory picked for it. */
+export function teamPlaceOutcomeText(outcome: IntentOutcome): string | null {
+  if (outcome.kind === "refused" && outcome.refusal.kind === "changed") {
+    return "The team already has this directory, or the worktree there is not the one it was given. The team stays as it was.";
+  }
+  return intentOutcomeText(outcome);
+}
 
 /** Who is in a folder before anything is asked. Sessions saved there are
  * named by the question on sharing, which reads them in full. */
@@ -112,9 +134,10 @@ export function pickable({ path, registration, prunable }: RepoCheckout): Picked
   return registration && !prunable ? { path, registration } : null;
 }
 
+const sameRegistration = (a: LinkedKey, b: LinkedKey | undefined) => b !== undefined && a.checkout === b.checkout && a.admin === b.admin;
+
 const sameTree = (a: PickedTree | null, b: PickedTree | null) =>
-  a !== null && b !== null && a.path === b.path
-  && a.registration.checkout === b.registration.checkout && a.registration.admin === b.registration.admin;
+  a !== null && b !== null && a.path === b.path && sameRegistration(a.registration, b.registration);
 
 /** The place a form opens on: a project folder, or a worktree listed from it. */
 export interface PlaceStart {
@@ -132,6 +155,9 @@ export interface TeamPlace {
   effect: string;
   /** The folders its agents started in, with how many did. */
   starts: readonly string[];
+  /** Why to choose the same directory again. Null once it is tied to a folder
+   * of the project: choosing it then changes nothing. */
+  unconfirmed: string | null;
 }
 
 /** Null while the team's directory is not there. */
@@ -148,6 +174,7 @@ export function teamPlace(ws: Workspace, team: Team, heads: ReadonlyMap<string, 
     branch: teamBranchOf(team, teamHead(team, heads)),
     effect: `${PLACE_WORDS.newSessionsOnly} ${starts.size ? PLACE_WORDS.startsKept : PLACE_WORDS.filesStay}`,
     starts: [...starts].map(([path, n]) => `${counted(n, "session")} · ${path}`),
+    unconfirmed: team.source ? null : PLACE_WORDS.unconfirmed,
   };
 }
 
@@ -173,31 +200,71 @@ export interface NewTeamAsk {
   refusal: string | null;
   /** How many were refused. */
   revision: number;
+  /** The last one may still have made its worktree: it is not asked again. */
+  unsure?: boolean;
 }
 
-export interface PlaceDraft {
-  /** Grows with each choice of a folder. */
+/** What the form holds as the team's directory. */
+export type Picked =
+  | { kind: "folder"; folderId: string }
+  /** With the folder whose row it was picked from: two folders of one
+   * repository list the same worktree. */
+  | { kind: "tree"; folderId: string; tree: PickedTree }
+  /** From the system's dialog. `ask` tells it from an earlier choice. */
+  | { kind: "chosen"; path: string; ask: number }
+  /** The worktree described by [`TreeDraft`]. */
+  | { kind: "new" };
+
+/** A new worktree as it is filled in. It is kept while another directory is
+ * picked. */
+export interface TreeDraft {
+  /** Grows with each choice of a repository. */
   selection: number;
   folderId: string | null;
-  kind: PlaceKind;
-  tree: PickedTree | null;
   path: string | null;
   branch: string | null;
   base: string | null;
 }
 
-/** A sole folder is chosen already. Of several the person picks one, here or
- * before the form opened. */
-export function openPlace(folders: readonly ProjectFolder[], start?: PlaceStart): PlaceDraft {
-  const folderId = start?.folderId ?? (folders.length === 1 ? folders[0].id : null);
-  const tree = start?.tree ?? null;
-  return { selection: 0, folderId, kind: tree === null ? "main" : "existing", tree, path: null, branch: null, base: null };
+export interface PlaceDraft {
+  picked: Picked | null;
+  making: TreeDraft;
 }
 
-/** A branch, a base and a path belong to the folder they were entered for. */
-export function selectFolder(draft: PlaceDraft, folderId: string): PlaceDraft {
-  if (folderId === draft.folderId) return draft;
-  return { selection: draft.selection + 1, folderId, kind: "main", tree: null, path: null, branch: null, base: null };
+const freshTree = (selection: number, folderId: string | null): TreeDraft =>
+  ({ selection, folderId, path: null, branch: null, base: null });
+
+/** A new team opens on a sole folder. Of several the person picks one, here or
+ * before the form opened, and a standing team is given nothing it did not
+ * have. */
+export function openPlace(folders: readonly ProjectFolder[], start: PlaceStart | undefined, moving: boolean): PlaceDraft {
+  const folderId = start?.folderId ?? (folders.length === 1 && !moving ? folders[0].id : null);
+  const picked: Picked | null = folderId === null
+    ? null
+    : start?.tree ? { kind: "tree", folderId, tree: start.tree } : { kind: "folder", folderId };
+  return { picked, making: freshTree(0, null) };
+}
+
+/** A branch, a base and a path belong to the repository they were entered
+ * for. */
+export function selectRepository(draft: PlaceDraft, folderId: string): PlaceDraft {
+  if (folderId === draft.making.folderId) return draft;
+  return { ...draft, making: freshTree(draft.making.selection + 1, folderId) };
+}
+
+/** "Create worktree…": from the repository of the directory picked before it,
+ * or from the only one. Of several the person picks. */
+export function startTree(draft: PlaceDraft, repositories: readonly string[]): PlaceDraft {
+  const opened: PlaceDraft = { ...draft, picked: { kind: "new" } };
+  if (draft.making.folderId !== null) return opened;
+  const from = draft.picked && "folderId" in draft.picked ? draft.picked.folderId : null;
+  const folderId = from !== null && repositories.includes(from) ? from : repositories.length === 1 ? repositories[0] : null;
+  return folderId === null ? opened : selectRepository(opened, folderId);
+}
+
+/** A worktree that may have been made is not asked for again. */
+export function dropTree(draft: PlaceDraft): PlaceDraft {
+  return draft.picked?.kind === "new" ? { picked: null, making: freshTree(draft.making.selection + 1, null) } : draft;
 }
 
 export interface FolderTree {
@@ -205,12 +272,19 @@ export interface FolderTree {
   holders: FolderHolders;
 }
 
+/** What was read of one project folder. */
 export interface FolderFacts {
-  selection: number;
+  /** The path it was read at: a folder can be replaced under its id. */
+  path: string;
   /** Undefined while it is read, null when it could not be. */
   repo?: { isRepo: boolean; branch: string | null } | null;
   holders?: FolderHolders;
   trees?: readonly FolderTree[] | null;
+}
+
+/** What was read for a new worktree of one repository. */
+export interface SourceFacts {
+  selection: number;
   branches?: readonly string[] | null;
   /** The lifecycle's free place and what to create it from. */
   offer?: Location | null;
@@ -222,6 +296,19 @@ export interface PlaceCheck {
   path: string;
   branch: string;
   answer: Location | null;
+}
+
+/** The lifecycle's word on a folder from the system's dialog. */
+export interface ChosenCheck {
+  ask: number;
+  answer: TeamTargetPreview;
+}
+
+export interface PlaceFacts {
+  folders: ReadonlyMap<string, FolderFacts>;
+  source: SourceFacts | null;
+  check: PlaceCheck | null;
+  chosen: ChosenCheck | null;
 }
 
 interface Typed {
@@ -251,14 +338,14 @@ export interface NewTreeView {
   previous?: PreviousTeamTarget;
 }
 
-function newTreeView(draft: PlaceDraft, facts: FolderFacts, check: PlaceCheck | null): NewTreeView {
+function newTreeView(draft: TreeDraft, head: string | null, facts: SourceFacts, check: PlaceCheck | null): NewTreeView {
   const offer = facts.offer?.place && facts.offer.source ? { ...facts.offer.place, source: facts.offer.source } : null;
   const path = draft.path ?? offer?.path ?? "";
   const at = placeOf({ path, branch: "" }).path;
   // A branch follows the folder's name until the person names one.
   const suggestedBranch = offer && at === offer.path ? offer.branch : baseName(at);
   const branch = draft.branch ?? suggestedBranch;
-  const base = draft.base ?? facts.repo?.branch ?? "";
+  const base = draft.base ?? head ?? "";
   const place = placeOf({ path, branch });
   const offered = offer !== null && samePlace(place, offer);
   const verdict = check && check.selection === draft.selection && samePlace(check, place) ? check : null;
@@ -271,7 +358,7 @@ function newTreeView(draft: PlaceDraft, facts: FolderFacts, check: PlaceCheck | 
   else if (verdict && !offered) {
     if (!verdict.answer) placeError = "Could not check this folder. Try again.";
     else if (verdict.answer.held) placeError = HELD_WORDS[verdict.answer.held];
-    else if (!verdict.answer.source) placeError = "The project folder changed. Close this form and try again.";
+    else if (!verdict.answer.source) placeError = "The project folder changed. Choose another directory, or close this form and try again.";
   }
   const from = offered ? facts.offer : typed ? verdict?.answer : null;
   return {
@@ -291,108 +378,198 @@ function newTreeView(draft: PlaceDraft, facts: FolderFacts, check: PlaceCheck | 
   };
 }
 
+/** One directory in the list. */
 export interface PlaceRow {
+  key: string;
+  name: string;
   path: string;
+  /** The folder a worktree is listed from. */
+  of: string | null;
   branch: string | null;
   holders: string | null;
   available: boolean;
+  picked: boolean;
+  /** What a press picks. */
+  pick: Picked | null;
+}
+
+export interface PlaceNote {
+  text: string;
+  alert: boolean;
+}
+
+export interface PlaceGroup {
+  folder: PlaceRow;
+  trees: PlaceRow[];
+  note: PlaceNote | null;
 }
 
 export interface PlaceView {
-  /** Shown only when there is a choice. */
-  folders: { id: string; name: string; path: string }[] | null;
-  folderId: string | null;
-  /** Said in place of the choices. */
-  status: { text: string; alert: boolean } | null;
-  /** The git choices. None for an ordinary folder. */
-  kinds: boolean;
-  kind: PlaceKind;
-  main: PlaceRow | null;
-  trees: { rows: (PlaceRow & { tree: PickedTree | null; picked: boolean })[]; note: string | null } | null;
+  groups: PlaceGroup[];
+  /** A folder from the system's dialog that no row stands for. */
+  chosen: PlaceRow | null;
+  /** About the choice as a whole. */
+  note: PlaceNote | null;
+  /** The folders a worktree can be made from. */
+  repositories: { id: string; name: string; path: string }[];
+  making: boolean;
+  repositoryId: string | null;
   tree: NewTreeView | null;
   submit: string;
-  /** What to send. Null while there is nothing to create from. */
+  /** What to send. Null while there is nothing to send. */
   location: AgentLocation | null;
+}
+
+const said = (text: string, alert = false): PlaceNote => ({ text, alert });
+const nameOf = (path: string) => baseName(path) || path;
+
+/** A standing team's directory, for the form that changes it. */
+export interface MovingFrom {
+  from: string | null;
+  /** It is tied to a folder of the project already. */
+  confirmed: boolean;
+}
+
+function chosenRefusal(path: string, answer: Exclude<TeamTargetPreview, { kind: "ready" }>, moving: boolean): string {
+  if (answer.kind === "refused") {
+    if (answer.refusal.kind === "ambiguousDirectory") return PLACE_WORDS.severalSources(path);
+    if (answer.refusal.kind === "folderUnavailable" && moving) return PLACE_WORDS.outsideProject(path);
+  }
+  return unavailableTarget(answer);
 }
 
 export function placeView(
   folders: readonly ProjectFolder[],
-  draft: PlaceDraft,
-  read: FolderFacts | null,
-  check: PlaceCheck | null,
-  /** For a standing team: the directory it has now, if it has one. */
-  moving: { from: string | null } | null = null,
+  { picked, making }: PlaceDraft,
+  read: PlaceFacts,
+  moving: MovingFrom | null = null,
 ): PlaceView {
-  // The place a team already has is no change to save.
-  const stays = (path: string) => moving !== null && moving.from !== null && sameDirectory(path, moving.from);
-  const base = {
-    folders: folders.length > 1 ? folders.map(({ id, path }) => ({ id, name: baseName(path) || path, path })) : null,
-    folderId: draft.folderId,
-    status: null,
-    kinds: false,
-    kind: draft.kind,
-    main: null,
-    trees: null,
-    tree: null,
-    submit: moving ? PLACE_WORDS.save : PLACE_WORDS.create,
-    location: null,
-  } satisfies PlaceView;
-  const folder = folders.find(({ id }) => id === draft.folderId);
-  if (!folder) return base;
-  const facts = read?.selection === draft.selection ? read : null;
-  if (!facts || facts.repo === undefined) return { ...base, status: { text: PLACE_WORDS.reading, alert: false } };
-  if (facts.repo === null) return { ...base, status: { text: PLACE_WORDS.unreadable, alert: true } };
-  const { repo } = facts;
-  // A worktree was asked for: the folder itself never takes its place.
-  if (!repo.isRepo && draft.kind === "existing") return { ...base, status: { text: PLACE_WORDS.treeGone, alert: true } };
-  const kind = repo.isRepo ? draft.kind : "main";
-  const shown = { ...base, kinds: repo.isRepo, kind };
-  switch (kind) {
-    case "main": {
-      const available = facts.holders?.available ?? true;
-      return {
-        ...shown,
-        main: { path: folder.path, branch: repo.branch, holders: facts.holders?.words ?? null, available },
-        location: available && !stays(folder.path) ? { kind: "main", folderId: folder.id } : null,
-      };
-    }
-    case "existing": {
-      // A record whose folder is gone is nothing to start in.
-      const rows = facts.trees?.filter(({ checkout }) => !checkout.prunable).map(({ checkout, holders }) => {
+  // A directory the team is tied to already is no change to save. One that was
+  // never confirmed is: the lifecycle then says whether it can be.
+  const stays = (path: string) => moving !== null && moving.confirmed && moving.from !== null && sameDirectory(path, moving.from);
+  const answer = picked?.kind === "chosen" && read.chosen?.ask === picked.ask ? read.chosen.answer : null;
+  const ready = answer?.kind === "ready" ? answer : null;
+  // A chosen directory the project has already is picked on its own row.
+  const found = ready && !ready.checked.attach ? ready.checked.source : null;
+  const factsOf = (folder: ProjectFolder) => {
+    const facts = read.folders.get(folder.id);
+    return facts?.path === folder.path ? facts : undefined;
+  };
+  const sameName = (folder: ProjectFolder) => folders.filter(({ path }) => nameOf(path) === nameOf(folder.path)).length > 1;
+
+  const groups = folders.map((folder): PlaceGroup => {
+    const facts = factsOf(folder);
+    const repo = facts?.repo;
+    const row: PlaceRow = {
+      key: folder.id,
+      name: nameOf(folder.path),
+      path: folder.path,
+      of: null,
+      branch: repo?.branch ?? null,
+      holders: facts?.holders?.words ?? null,
+      available: repo !== null && (facts?.holders?.available ?? true),
+      picked: picked?.kind === "folder" ? picked.folderId === folder.id : found?.folderId === folder.id && !found.registration,
+      pick: { kind: "folder", folderId: folder.id },
+    };
+    const wanted = picked?.kind === "tree" && picked.folderId === folder.id ? picked.tree : null;
+    // A record whose folder is gone is nothing to start in, and a worktree
+    // that is a project folder too has that folder's row.
+    const listed = (repo?.isRepo && facts?.trees) || [];
+    const trees = listed
+      .filter(({ checkout }) => !checkout.prunable
+        && (sameTree(pickable(checkout), wanted) || !folders.some(({ path }) => sameDirectory(path, checkout.path))))
+      .map(({ checkout, holders }): PlaceRow => {
         const tree = pickable(checkout);
         return {
-          tree,
+          key: `${folder.id} ${checkout.path}`,
+          name: nameOf(checkout.path),
           path: checkout.path,
+          of: PLACE_WORDS.treeOf(sameName(folder) ? folder.path : nameOf(folder.path)),
           branch: checkout.branch ?? PLACE_WORDS.detached(checkout.head),
           holders: tree ? holders.words : PLACE_WORDS.treeUnknown,
           available: tree !== null && holders.available,
-          picked: holders.available && sameTree(tree, draft.tree),
+          picked: sameTree(tree, wanted)
+            || (tree !== null && found?.folderId === folder.id && sameRegistration(tree.registration, found.registration)),
+          pick: tree && { kind: "tree", folderId: folder.id, tree },
         };
-      }) ?? [];
-      const picked = rows.find((row) => row.picked)?.tree;
-      // One that could not be verified says so on its own row.
-      const gone = draft.tree !== null && !rows.some(({ tree, path }) => tree ? sameTree(tree, draft.tree) : path === draft.tree?.path);
-      const note = facts.trees === undefined
-        ? PLACE_WORDS.readingTrees
-        : facts.trees === null
-          ? PLACE_WORDS.treesUnavailable
-          : gone
-            ? PLACE_WORDS.treeGone
-            : rows.length ? null : PLACE_WORDS.noTrees(baseName(folder.path) || folder.path);
+      });
+    // One that could not be verified says so on its own row.
+    const gone = wanted !== null && !trees.some((row) => row.picked || (row.pick === null && row.path === wanted.path));
+    let note: PlaceNote | null = null;
+    if (repo === undefined) note = said(PLACE_WORDS.reading);
+    else if (repo === null) note = said(PLACE_WORDS.unreadable, true);
+    else if (repo.isRepo && facts?.trees === undefined) note = said(PLACE_WORDS.readingTrees);
+    else if (repo.isRepo && facts?.trees === null) note = said(PLACE_WORDS.treesUnavailable, true);
+    else if (gone) note = said(PLACE_WORDS.treeGone, true);
+    return { folder: row, trees, note };
+  });
+
+  const repositories = folders.filter((folder) => factsOf(folder)?.repo?.isRepo).map(({ id, path }) => ({ id, name: nameOf(path), path }));
+  const view: PlaceView = {
+    groups,
+    chosen: null,
+    note: null,
+    repositories,
+    making: picked?.kind === "new",
+    repositoryId: null,
+    tree: null,
+    submit: moving ? PLACE_WORDS.save : PLACE_WORDS.create,
+    location: null,
+  };
+  if (picked === null) {
+    const empty = moving ? PLACE_WORDS.noFoldersToMove : PLACE_WORDS.noFolders;
+    return { ...view, note: said(folders.length ? PLACE_WORDS.unpicked : empty) };
+  }
+  switch (picked.kind) {
+    case "folder": {
+      const folder = folders.find(({ id }) => id === picked.folderId);
+      if (!folder) return { ...view, note: said(PLACE_WORDS.folderGone, true) };
+      const row = groups.find((group) => group.folder.picked)?.folder;
+      const sendable = factsOf(folder)?.repo && row?.available && !stays(folder.path);
+      return { ...view, location: sendable ? { kind: "main", folderId: folder.id } : null };
+    }
+    case "tree": {
+      if (!folders.some(({ id }) => id === picked.folderId)) return { ...view, note: said(PLACE_WORDS.folderGone, true) };
+      const row = groups.flatMap(({ trees }) => trees).find((tree) => tree.picked);
+      const sendable = row?.available && !stays(picked.tree.path);
+      return { ...view, location: sendable ? { kind: "existing", folderId: picked.folderId, ...picked.tree } : null };
+    }
+    case "chosen": {
+      if (!answer) return { ...view, note: said(PLACE_WORDS.checkingFolder(picked.path)) };
+      if (answer.kind !== "ready") return { ...view, note: said(chosenRefusal(picked.path, answer, moving !== null), true) };
+      const { checked, users } = answer;
+      const head = checked.git?.head;
+      const listed = groups.some(({ folder, trees }) => folder.picked || trees.some((row) => row.picked));
       return {
-        ...shown,
-        trees: { note, rows },
-        location: picked && !stays(picked.path) ? { kind: "existing", folderId: folder.id, ...picked } : null,
+        ...view,
+        chosen: listed ? null : {
+          key: "chosen",
+          name: nameOf(checked.cwd),
+          path: checked.cwd,
+          of: null,
+          branch: head ? (head.kind === "branch" ? head.name : PLACE_WORDS.detached(head.commit)) : null,
+          holders: users.length ? "In use" : null,
+          available: true,
+          picked: true,
+          pick: picked,
+        },
+        note: checked.attach ? said(PLACE_WORDS.attaches) : null,
+        location: stays(checked.cwd) ? null : { kind: "checked", checked, users },
       };
     }
     case "new": {
-      const tree = newTreeView(draft, facts, check);
-      const ready = tree.source && !tree.placeError && !tree.branchError && !tree.baseError;
+      const shown = { ...view, submit: moving ? PLACE_WORDS.saveTree : PLACE_WORDS.createTree };
+      const source = repositories.find(({ id }) => id === making.folderId);
+      if (!source) return { ...shown, note: making.folderId === null ? null : said(PLACE_WORDS.folderGone, true) };
+      const facts = read.source?.selection === making.selection ? read.source : { selection: making.selection };
+      const head = read.folders.get(source.id)?.repo?.branch ?? null;
+      const tree = newTreeView(making, head, facts, read.check);
+      const sendable = tree.source && !tree.placeError && !tree.branchError && !tree.baseError;
       return {
         ...shown,
+        repositoryId: source.id,
         tree,
-        submit: moving ? PLACE_WORDS.saveTree : PLACE_WORDS.createTree,
-        location: ready && tree.source
+        location: sendable && tree.source
           ? { kind: "new", ...placeOf(tree), baseBranch: tree.base.trim() || undefined, source: tree.source, previous: tree.previous }
           : null,
       };

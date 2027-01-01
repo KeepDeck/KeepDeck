@@ -174,7 +174,9 @@ export function AgentDialog({
     start: newTeam?.start,
     reads: placeReads,
     revision: newTeam?.revision ?? 0,
-    moving: target.kind === "team-place" ? { from: teamPlace?.path ?? null } : null,
+    unsure: newTeam?.unsure ?? false,
+    sending: newTeam?.sending ?? false,
+    moving: target.kind === "team-place" ? { from: teamPlace?.path ?? null, confirmed: teamPlace?.unconfirmed === null } : null,
     pickFolder,
   });
   // "Start from" ([F8] spawn-time continuation): fresh conversation, resume,

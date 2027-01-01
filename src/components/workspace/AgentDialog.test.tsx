@@ -158,6 +158,7 @@ const NO_PLACES: PlaceReads = {
   branches: async () => [],
   holders: async () => ({ words: null, available: true }),
   place: async () => ({ place: null, held: null, source: null }),
+  directory: async () => ({ kind: "usageUnknown", users: [] }),
 };
 
 const createBtn = () =>

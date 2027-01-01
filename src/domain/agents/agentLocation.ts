@@ -2,6 +2,8 @@ import type { ModelChoice } from "@keepdeck/plugin-api";
 import { startingYolo, type AgentType } from "./agents";
 import type { SessionHandle } from "../journal";
 import type { LinkedKey, PreviousTeamTarget, TreeSource } from "../lifecycle";
+import type { CheckedTeamTarget } from "../../ipc/generated/lifecycle/CheckedTeamTarget";
+import type { LocationUser } from "../../ipc/generated/lifecycle/LocationUser";
 
 /** Backend probe of a candidate worktree path (mirrors the Rust `PathProbe`). */
 export interface PathProbe {
@@ -31,10 +33,14 @@ export function isKnownBaseBranch(
 }
 
 /** Where a team starts its sessions, chosen in the agent dialog: a project folder,
- * one of its repository's worktrees, or a new worktree made from it. */
+ * one of its repository's worktrees, a folder from the system's dialog, or a
+ * new worktree. */
 export type AgentLocation =
   | { kind: "main"; folderId: string }
   | { kind: "existing"; folderId: string; path: string; registration: LinkedKey }
+  /** As the lifecycle checked it: what was shown is what is sent. It may name
+   * a folder to add to the project with the team. */
+  | { kind: "checked"; checked: CheckedTeamTarget; users: LocationUser[] }
   | {
       kind: "new";
       path: string;

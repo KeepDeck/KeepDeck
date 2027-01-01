@@ -29,10 +29,35 @@ export async function placeSite(ws: WorkspaceRef, location: AgentLocation, previ
     const { path, branch, baseBranch, source } = location;
     return { kind: "ready", site: { kind: "new", place: { path, branch }, base: baseBranch ?? null, source } };
   }
+  if (location.kind === "checked") {
+    return { kind: "ready", site: { kind: "checked", checked: location.checked, users: location.users, share: false } };
+  }
   const target: ExistingTeamTarget = location.kind === "main"
     ? { kind: "main" }
     : { kind: "linked", path: location.path, registration: location.registration };
   const result = await preview(ws, location.folderId, target, team);
   if (result.kind !== "ready") return result;
   return { kind: "ready", site: { kind: "checked", checked: result.checked, users: result.users, share: false } };
+}
+
+/** The lifecycle's word on a folder from the system's dialog. A new team may
+ * bring its folder into the project, and the person is told so before the team
+ * is made. What the project has already is used as it is there. A standing
+ * team (`team`) moves only within the project. */
+export async function chosenDirectory(ws: WorkspaceRef, path: string, preview: PreviewTarget, team?: string): Promise<TeamTargetPreview> {
+  const within = () => preview(ws, "", { kind: "projectPath", path }, team);
+  if (team !== undefined) return within();
+  const added = await preview(ws, "", { kind: "attach", path });
+  if (added.kind !== "refused") return added;
+  switch (added.refusal.kind) {
+    case "duplicateFolder":
+      return within();
+    case "linkedFolder": {
+      const held = await within();
+      // A worktree of a repository the project has no folder of.
+      return held.kind === "refused" && held.refusal.kind === "folderUnavailable" ? added : held;
+    }
+    default:
+      return added;
+  }
 }

@@ -3,8 +3,9 @@ import type { PreviewTarget } from "./teamBirth";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentDialogResult } from "../domain/agents";
 import { NO_AGENT_MESSAGE, TEAM_FULL_MESSAGE, WORKSPACE_GONE_MESSAGE, type Workspace } from "../domain/deck";
-import type { IntentOutcome, OwnerRefusal } from "../domain/lifecycle";
+import type { IntentOutcome, OwnerRefusal, Refusal } from "../domain/lifecycle";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import type { TeamTargetPreview } from "../ipc/generated/lifecycle/TeamTargetPreview";
 import { intentOutcomeText, ownerRefusalText } from "../presentation/lifecycleWords";
 import type { AgentOrchestrator, CreatePaneRequest, CreateTeamRequest } from "./agentOrchestrator";
 import { createAgentDoors } from "./agentDoors";
@@ -200,6 +201,32 @@ describe("agent doors — a new team", () => {
     const h = setup();
     expect(await h.team({ agentType: null, teamName: "docs" })).toEqual({ kind: "done" });
     expect(h.createTeam).toHaveBeenCalledWith(expect.objectContaining({ site: expect.objectContaining({ kind: "checked", share: false }) }));
+  });
+});
+
+describe("agent doors — a folder from the system's dialog", () => {
+  const refusal = (refusal: Refusal): TeamTargetPreview => ({ kind: "refused", refusal });
+  const path = "/trees/uart";
+
+  it("offers to add it with a new team, and takes what the project has already as it is there", async () => {
+    const h = setup();
+    const asks = () => h.previewTeamTarget.mock.calls.map(([, folderId, target, team]) => [folderId, target.kind, team]);
+    expect(await h.doors.directory(h.ref, path)).toMatchObject({ kind: "ready", checked: { request: { target: { kind: "attach", path } } } });
+    expect(asks()).toEqual([["", "attach", undefined]]);
+
+    for (const held of [refusal({ kind: "linkedFolder", path }), refusal({ kind: "duplicateFolder", path })]) {
+      h.previewTeamTarget.mockResolvedValueOnce(held);
+      expect(await h.doors.directory(h.ref, path)).toMatchObject({ checked: { request: { target: { kind: "projectPath", path } } } });
+    }
+    // A worktree of a repository the project does not have.
+    const foreign = refusal({ kind: "linkedFolder", path });
+    h.previewTeamTarget.mockResolvedValueOnce(foreign).mockResolvedValueOnce(refusal({ kind: "folderUnavailable", path }));
+    expect(await h.doors.directory(h.ref, path)).toEqual(foreign);
+
+    // A standing team brings no folder in.
+    h.previewTeamTarget.mockClear();
+    await h.doors.directory(h.ref, path, "team-1");
+    expect(asks()).toEqual([["", "projectPath", "team-1"]]);
   });
 });
 

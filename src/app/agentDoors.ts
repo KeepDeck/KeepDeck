@@ -15,13 +15,15 @@ import type { ModelChoice } from "@keepdeck/plugin-api";
 import type { AgentDialogResult, AgentDialogTarget, AgentLocation } from "../domain/agents";
 import type { SessionHandle } from "../domain/journal";
 import type { TeamTargetHead } from "../ipc/generated/lifecycle/TeamTargetHead";
+import type { TeamTargetPreview } from "../ipc/generated/lifecycle/TeamTargetPreview";
 import { findTeam, findWorkspaceByRef, NO_AGENT_MESSAGE, WORKSPACE_GONE_MESSAGE, type Workspace } from "../domain/deck";
 import { agentDraftFromRequest, type IntentOutcome } from "../domain/lifecycle";
 import type { WorkspaceRef } from "../domain/workspaceInstance";
 import { intentOutcomeText } from "../presentation/lifecycleWords";
+import { teamPlaceOutcomeText } from "../presentation/newTeamPlace";
 import type { AgentOrchestrator, ContinueOptions } from "./agentOrchestrator";
 import type { StageActions } from "./stageActions";
-import { placeSite, teamBirth, type PreviewTarget, type TeamSite } from "./teamBirth";
+import { chosenDirectory, placeSite, teamBirth, type PreviewTarget, type TeamSite } from "./teamBirth";
 import { directoryUsers, unavailableTarget } from "../presentation/sharedDirectoryMessage";
 
 /** A confirmed dialog: what it was opened for, and what the person chose. */
@@ -42,8 +44,9 @@ export type DoorName = "team" | "place" | "member" | "resume" | "fork";
 
 export type DoorOutcome =
   | { kind: "done" }
-  /** Refused, in the words every door uses for that refusal. */
-  | { kind: "refused"; door: DoorName; message: string }
+  /** Refused, in the words every door uses for that refusal. `unsure`: what
+   * was asked for may have been done all the same. */
+  | { kind: "refused"; door: DoorName; message: string; unsure?: boolean }
   /** Not a refusal: the directory is another team's, and the person has
    * not been asked whether a second team may work there. `anyway` is the
    * SAME request, issued once the person says yes. */
@@ -61,6 +64,9 @@ export interface ResumeRequest {
 export interface AgentDoors {
   confirm(request: DoorRequest): Promise<DoorOutcome>;
   resumeSession(request: ResumeRequest): Promise<DoorOutcome>;
+  /** The word on a folder picked for a new team, or for the standing `team`.
+   * Asked while the form stands: nothing is saved by it. */
+  directory(workspace: WorkspaceRef, path: string, team?: string): Promise<TeamTargetPreview>;
 }
 
 export interface AgentDoorsDeps {
@@ -94,8 +100,10 @@ const refused = (door: DoorName, message: string): DoorOutcome => ({ kind: "refu
 
 /** A door's answer to what the machine said: done, or its refusal's words. */
 function answered(door: DoorName, outcome: IntentOutcome): DoorOutcome {
-  const words = intentOutcomeText(outcome);
-  return words === null ? DONE : refused(door, words);
+  const words = door === "place" ? teamPlaceOutcomeText(outcome) : intentOutcomeText(outcome);
+  if (words === null) return DONE;
+  const unsure = outcome.kind === "unanswered" ? outcome.reply.kind === "unknown" : outcome.kind === "refused" && outcome.refusal.kind === "teamNotMoved";
+  return { ...refused(door, words), ...(unsure && { unsure }) };
 }
 
 export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
@@ -157,6 +165,8 @@ export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
   }
 
   return {
+    directory: (workspace, path, team) => chosenDirectory(workspace, path, deps.previewTeamTarget, team),
+
     resumeSession: ({ workspace, teamId, handle, role }) => continueOnto(workspace, teamId, { mode: "resume", handle }, { role }),
 
     async confirm({ workspace, target, result, wanted = () => true }) {

@@ -93,6 +93,7 @@ const REPOS: PlaceReads = {
     held: null,
     source: { instance: "i", folderId, checkout: `${folderId}-checkout` },
   }),
+  directory: async () => ({ kind: "usageUnknown", users: [] }),
 };
 
 const setValue = present(present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value"), "input value property descriptor").set, "input value setter");
@@ -248,8 +249,13 @@ describe("AgentDialog targets", () => {
     const button = (label: string) =>
       present([...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label), label);
     const press = (label: string) => act(async () => button(label).click());
-    const pick = async (folder: string) => {
-      act(() => present(document.querySelector<HTMLButtonElement>(".team-place__folder .dropdown__button"), "folder picker").click());
+    /** The row of the directory at `path`. */
+    const row = (path: string) =>
+      present([...document.querySelectorAll<HTMLButtonElement>(".team-place__row--choice")]
+        .find((b) => b.querySelector(".team-place__where-path")?.textContent === path), path);
+    const pick = (path: string) => act(async () => row(path).click());
+    const pickRepository = async (folder: string) => {
+      act(() => present(document.querySelector<HTMLButtonElement>(".team-place__folder .dropdown__button"), "repository picker").click());
       const option = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((b) => b.textContent?.includes(folder));
       await act(async () => present(option, folder).click());
     };
@@ -272,8 +278,8 @@ describe("AgentDialog targets", () => {
     it("waits for a folder of several, and sends the picked one's place with its own source", async () => {
       await mount(NEW_TEAM, form([KERNEL, K0]));
       expect(createBtn().disabled).toBe(true);
-      await pick("k0");
-      await press(PLACE_WORDS.kinds.new);
+      await pick(K0.path);
+      await press(PLACE_WORDS.createWorktree);
       type(present(byLabel(PLACE_WORDS.base), "base"), "stable");
       submit();
       expect(confirmed[0]?.location).toEqual({
@@ -282,33 +288,23 @@ describe("AgentDialog targets", () => {
       });
     });
 
-    it("drops the kernel's late answers once k0 is picked", async () => {
+    it("drops the kernel's late place once k0 is the repository, and waits for a new one back on the kernel", async () => {
       const kernel = heldKernel();
       reads = kernel.reads;
       await mount(NEW_TEAM, form([KERNEL, K0]));
       type(present(byLabel("Team name"), "name"), "handoff");
-      await pick("kernel");
-      await pick("k0");
-      await act(async () => kernel.rounds.forEach((release) => release()));
-      await press(PLACE_WORDS.kinds.existing);
-      expect(text()).toContain("/work/k0-uart");
-      expect(text()).not.toContain("/work/kernel-uart");
-      await press(PLACE_WORDS.kinds.new);
+      await press(PLACE_WORDS.createWorktree);
+      // Of two repositories none is taken for the person.
+      expect(byLabel(PLACE_WORDS.path)).toBeNull();
+      await pickRepository("kernel");
+      const first = kernel.rounds.splice(0);
+      await pickRepository("k0");
+      await act(async () => first.forEach((release) => release()));
       expect(value(PLACE_WORDS.path)).toBe("/work/kd-k0-1");
       submit();
       expect(confirmed[0]).toMatchObject({ teamName: "handoff", location: { path: "/work/kd-k0-1", source: { folderId: "k0" } } });
-    });
 
-    it("back on the kernel, waits for its new answers and keeps a path typed meanwhile", async () => {
-      const kernel = heldKernel();
-      reads = kernel.reads;
-      await mount(NEW_TEAM, form([KERNEL, K0]));
-      await pick("kernel");
-      const first = kernel.rounds.splice(0);
-      await pick("k0");
-      await pick("kernel");
-      await press(PLACE_WORDS.kinds.new);
-      await act(async () => first.forEach((release) => release()));
+      await pickRepository("kernel");
       expect(value(PLACE_WORDS.path)).toBe("");
       expect(createBtn().disabled).toBe(true);
       type(present(byLabel(PLACE_WORDS.path), "path"), "/work/mine");
@@ -325,7 +321,7 @@ describe("AgentDialog targets", () => {
       } };
       await mount(NEW_TEAM, form([KERNEL]));
       type(present(byLabel("Team name"), "name"), "docs");
-      await press(PLACE_WORDS.kinds.new);
+      await press(PLACE_WORDS.createWorktree);
       type(present(byLabel(PLACE_WORDS.branch), "branch"), "docs/api");
       await mount(NEW_TEAM, form([KERNEL], { sending: true }));
       expect(createBtn().disabled).toBe(true);

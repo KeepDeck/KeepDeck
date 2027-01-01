@@ -351,15 +351,15 @@ export function useAgentDialog(
     const standing = () => sent.current === mine;
     const form = (change: Partial<NewTeamAsk>) =>
       setDialog((open) => open?.newTeam ? { ...open, newTeam: { ...open.newTeam, ...change } } : open);
-    const refused = (message: string) => {
+    const refused = (message: string, unsure = false) => {
       if (!standing()) return notice(doorOf(dlg.target), message);
       sent.current = null;
       setDialog((open) => open?.newTeam
-        ? { ...open, newTeam: { ...open.newTeam, sending: false, refusal: message, revision: open.newTeam.revision + 1 } }
+        ? { ...open, newTeam: { ...open.newTeam, sending: false, refusal: message, unsure, revision: open.newTeam.revision + 1 } }
         : open);
     };
     const answer = (outcome: DoorOutcome): void => {
-      if (outcome.kind === "refused") return refused(outcome.message);
+      if (outcome.kind === "refused") return refused(outcome.message, outcome.unsure);
       const watched = standing();
       if (outcome.kind === "done") {
         if (watched) {
@@ -439,6 +439,10 @@ export function useAgentDialog(
     place: (folderId: string, candidate: Place | null) => {
       if (!dialog) return Promise.reject(new Error("the form is closed"));
       return locationFor(dialog.workspace.id, candidate, folderId, moving);
+    },
+    directory: (path: string) => {
+      if (!dialog) return Promise.reject(new Error("the form is closed"));
+      return agentDoors.directory(dialog.workspace, path, moving);
     },
   };
 
@@ -558,8 +562,13 @@ export function useAgentDialog(
       .then(show, (error: unknown) => notice("resume", errorMessage(error)));
   };
 
+  // A team's form lists the project's folders as they are now.
+  const shown: AgentDialogSpec | null = dialog?.newTeam
+    ? { ...dialog, newTeam: { ...dialog.newTeam, folders: findWorkspaceByRef(deck.workspaces, dialog.workspace)?.folders ?? [] } }
+    : dialog;
+
   return {
-    dialog,
+    dialog: shown,
     sharedAsk,
     placeReads,
     openFor,

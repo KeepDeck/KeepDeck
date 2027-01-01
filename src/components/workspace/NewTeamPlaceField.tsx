@@ -1,31 +1,65 @@
-/** Where a new team starts: what [`placeView`] says to show, and the
- * person's choices handed back. */
+/** Where a team starts: what [`placeView`] says to show, and the person's
+ * choices handed back. */
 import { Combobox } from "@keepdeck/ui-kit/Combobox";
 import { GitBranchIcon } from "@keepdeck/ui-kit/icons";
-import { Segmented } from "@keepdeck/ui-kit/Segmented";
-import { PLACE_WORDS, type PlaceKind, type PlaceRow, type TeamPlace } from "../../presentation/newTeamPlace";
+import { PLACE_WORDS, type PlaceNote, type PlaceRow, type TeamPlace } from "../../presentation/newTeamPlace";
 import { Dropdown } from "../../ui/Dropdown";
 import { SuggestedInput } from "../../ui/SuggestedInput";
 import type { NewTeamPlace } from "./useNewTeamPlace";
 import "./NewTeamPlaceField.css";
 
-const KINDS: readonly PlaceKind[] = ["main", "existing", "new"];
-
-/** A worktree picked before the form opened may be far down its list. */
+/** A directory picked before the form opened may be far down the list. */
 const reveal = (row: HTMLButtonElement | null) => row?.scrollIntoView({ block: "nearest" });
 
 export function NewTeamPlaceField({ place }: { place: NewTeamPlace }) {
   const { view } = place;
   const { tree } = view;
+  const choice = (row: PlaceRow) => (
+    <button
+      type="button"
+      key={row.key}
+      ref={row.picked ? reveal : undefined}
+      className={`team-place__row team-place__row--choice${row.of === null ? "" : " team-place__row--tree"}`}
+      aria-pressed={row.picked}
+      disabled={!row.available}
+      onClick={() => row.pick && place.pick(row.pick)}
+    >
+      <PlaceSummary row={row} />
+    </button>
+  );
   return (
     <div className="team-place">
-      {view.folders && (
+      <span className="form__label">{PLACE_WORDS.directory}</span>
+      {(view.groups.length > 0 || view.chosen) && (
+        <div className="team-place__list" role="group" aria-label={PLACE_WORDS.directory}>
+          {view.groups.map(({ folder, trees, note }) => (
+            <div className="team-place__group" key={folder.key}>
+              {choice(folder)}
+              {trees.map(choice)}
+              {note && <Note note={note} />}
+            </div>
+          ))}
+          {view.chosen && choice(view.chosen)}
+        </div>
+      )}
+      {view.note && <Note note={view.note} />}
+      <div className="team-place__acts">
+        <button type="button" className="form__dir-btn" onClick={() => void place.chooseFolder()}>
+          {PLACE_WORDS.chooseFolder}
+        </button>
+        {view.repositories.length > 0 && (
+          <button type="button" className="form__dir-btn" aria-pressed={view.making} onClick={place.createTree}>
+            {PLACE_WORDS.createWorktree}
+          </button>
+        )}
+      </div>
+      {view.making && (
         <>
-          <span className="form__label">{PLACE_WORDS.folder}</span>
+          <span className="form__label">{PLACE_WORDS.repository}</span>
           <Dropdown
             className="team-place__folder"
-            ariaLabel={PLACE_WORDS.folder}
-            options={view.folders.map(({ id, name, path }) => ({
+            ariaLabel={PLACE_WORDS.repository}
+            options={view.repositories.map(({ id, name, path }) => ({
               value: id,
               current: name,
               label: (
@@ -36,44 +70,11 @@ export function NewTeamPlaceField({ place }: { place: NewTeamPlace }) {
               ),
             }))}
             // With none picked the control shows its value as it is.
-            value={view.folderId ?? PLACE_WORDS.selectFolder}
-            onChange={place.selectFolder}
+            value={view.repositoryId ?? PLACE_WORDS.selectRepository}
+            onChange={place.selectRepository}
           />
         </>
       )}
-      {view.status && (
-        <p className={view.status.alert ? "team-place__error" : "team-place__note"} role={view.status.alert ? "alert" : "status"}>
-          {view.status.text}
-        </p>
-      )}
-      {(view.kinds || view.main) && <span className="form__label">{PLACE_WORDS.startIn}</span>}
-      {view.kinds && (
-        <Segmented
-          ariaLabel={PLACE_WORDS.startIn}
-          options={KINDS.map((kind) => ({ value: kind, label: PLACE_WORDS.kinds[kind] }))}
-          value={view.kind}
-          onChange={place.setKind}
-        />
-      )}
-      {view.main && <div className="team-place__row"><PlaceSummary row={view.main} /></div>}
-      {view.trees && view.trees.rows.length > 0 && (
-        <div className="team-place__trees" role="group" aria-label={PLACE_WORDS.kinds.existing}>
-          {view.trees.rows.map((row) => (
-            <button
-              type="button"
-              key={row.path}
-              ref={row.picked ? reveal : undefined}
-              className="team-place__row team-place__row--choice"
-              aria-pressed={row.picked}
-              disabled={!row.available}
-              onClick={() => row.tree && place.pickTree(row.tree)}
-            >
-              <PlaceSummary row={row} />
-            </button>
-          ))}
-        </div>
-      )}
-      {view.trees?.note && <p className="team-place__note" role="status">{view.trees.note}</p>}
       {tree && (
         <>
           <div className="team-place__pair">
@@ -116,12 +117,21 @@ export function NewTeamPlaceField({ place }: { place: NewTeamPlace }) {
   );
 }
 
+function Note({ note }: { note: PlaceNote }) {
+  return (
+    <p className={note.alert ? "team-place__error" : "team-place__note"} role={note.alert ? "alert" : "status"}>
+      {note.text}
+    </p>
+  );
+}
+
 /** Where the team's new sessions start now, above the choice of another. */
 export function CurrentPlace({ now }: { now: TeamPlace }) {
   return (
     <div className="team-place__current">
       <span className="form__label">{PLACE_WORDS.current}</span>
-      <div className="team-place__row"><PlaceSummary row={{ ...now, holders: null }} /></div>
+      <div className="team-place__row"><PlaceSummary row={{ ...now, name: null, of: null, holders: null }} /></div>
+      {now.unconfirmed && <p className="team-place__note">{now.unconfirmed}</p>}
     </div>
   );
 }
@@ -136,10 +146,16 @@ export function PlaceEffect({ now }: { now: TeamPlace }) {
   );
 }
 
-function PlaceSummary({ row }: { row: Pick<PlaceRow, "path" | "branch" | "holders"> }) {
+function PlaceSummary({ row }: { row: Pick<PlaceRow, "path" | "of" | "branch" | "holders"> & { name: string | null } }) {
   return (
     <>
       <span className="team-place__where">
+        {row.name !== null && (
+          <span>
+            {row.name}
+            {row.of && <span className="team-place__of"> · {row.of}</span>}
+          </span>
+        )}
         <bdi dir="ltr" className="team-place__where-path">{row.path}</bdi>
         {row.holders && <span className="team-place__holders">{row.holders}</span>}
       </span>

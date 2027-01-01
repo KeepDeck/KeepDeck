@@ -25,10 +25,16 @@ const type = (label: string, value: string) => act(async () => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, value);
   field.dispatchEvent(new Event("input", { bubbles: true }));
 });
-const pickFolder = async (name: string) => {
-  await act(async () => document.querySelector<HTMLButtonElement>(".team-place__folder .dropdown__button")?.click());
-  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((row) => row.textContent?.startsWith(name))?.click());
-};
+/** The row of the directory at `path`. */
+const rowOf = (path: string) => [...document.querySelectorAll<HTMLButtonElement>(".team-place__row--choice")]
+  .find((row) => row.querySelector(".team-place__where-path")?.textContent === path);
+const pick = (path: string) => act(async () => {
+  const row = rowOf(path);
+  if (!row) throw new Error(`no row ${path}`);
+  row.click();
+});
+/** What the system's folder dialog answers. */
+let chosen: string | null = null;
 
 describe("the new team form, on the host", () => {
   const host = useHost();
@@ -37,6 +43,7 @@ describe("the new team form, on the host", () => {
   afterEach(() => {
     unmount?.();
     unmount = null;
+    chosen = null;
     deck?.dispose();
     deck = null;
   });
@@ -72,7 +79,7 @@ describe("the new team form, on the host", () => {
       const { dialog, sharedAsk } = flow;
       return createElement(Fragment, null,
         dialog && createElement(AgentDialog, {
-          ...dialog, target: dialogTarget(dialog, shown.workspaces), teamPlace: dialogPlace(dialog, shown.workspaces, new Map()), journal: {}, roles, placeReads: flow.placeReads, pickFolder: async () => null,
+          ...dialog, target: dialogTarget(dialog, shown.workspaces), teamPlace: dialogPlace(dialog, shown.workspaces, new Map()), journal: {}, roles, placeReads: flow.placeReads, pickFolder: async () => chosen,
           searchSessions: flow.searchSessions, sessionClaim: flow.sessionClaim, liveOutside: async (): Promise<{ ok: false }> => ({ ok: false }),
           models: { lastModels: {}, askModels: flow.askModels },
           onConfirm: flow.confirm, onCancel: flow.cancel, onYoloChange: flow.yoloToggled,
@@ -106,24 +113,21 @@ describe("the new team form, on the host", () => {
     const teams = () => (d.workspace().teams ?? []).map(({ name }) => name);
 
     const trees = h.hold({ request: "worktree_list", carrying: kernel });
-    const places = h.hold({ request: "lifecycle_location", carrying: '"folderId":"kernel"' });
     await openForm();
     expect(ready("Create team")()).toBe(false);
     await type("Team name", "handoff");
-    await pickFolder("kernel");
-    await act(async () => { await Promise.all([trees.caught, places.caught]); });
-    await pickFolder("k0");
+    await act(async () => { await trees.caught; });
+    await pick(k0);
     await h.until("k0 is read", ready("Create team"));
-    const answered = h.tape.length;
+    // The kernel's late list adds its row and takes nothing from k0.
+    const uart = join(h.trees, "uart");
     await act(async () => {
       trees.release();
-      places.release();
-      await h.until("the kernel's worktrees arrived", () => h.tape.slice(answered).some(({ line }) => line.includes("refs/heads/uart") || line.includes('"branch":"uart"')));
+      await h.until("the kernel's worktree is listed", () => rowOf(uart) !== undefined);
     });
-    await press("Existing worktree");
-    await h.until("k0 has no worktrees", () => text().includes("No other worktrees found for k0."));
-    expect(text()).not.toContain("uart");
-    await press("Main folder");
+    expect(rowOf(uart)?.textContent).toContain("worktree of kernel");
+    expect(rowOf(uart)?.getAttribute("aria-pressed")).toBe("false");
+    expect(rowOf(k0)?.getAttribute("aria-pressed")).toBe("true");
 
     // Back keeps the form, and makes nothing.
     await press("Create team");
@@ -160,9 +164,9 @@ describe("the new team form, on the host", () => {
     // A worktree of k0, at the lifecycle's own place.
     await openForm();
     await type("Team name", "review");
-    await pickFolder("k0");
-    await h.until("k0 is read", () => buttonOf("New worktree") !== undefined);
-    await press("New worktree");
+    await pick(k0);
+    await h.until("k0 is read", ready("Create team"));
+    await press("Create worktree…");
     await h.until("the place is suggested", ready("Create worktree & team"));
     expect(input("New branch")?.value).toBe("kd/k0/1");
     const made = join(h.work, "kd-k0-1");
@@ -174,16 +178,12 @@ describe("the new team form, on the host", () => {
     // That worktree, picked for one more team.
     await openForm();
     await type("Team name", "pair");
-    await pickFolder("k0");
-    await h.until("k0 is read", () => buttonOf("Existing worktree") !== undefined);
-    await press("Existing worktree");
-    const row = () => [...document.querySelectorAll<HTMLButtonElement>(".team-place__row--choice")].find((tree) => tree.textContent?.startsWith(made));
-    await h.until("its worktree is listed", () => row() !== undefined);
-    await act(async () => row()?.click());
+    await h.until("its worktree is listed", () => rowOf(made) !== undefined);
+    await pick(made);
     await press("Create team");
     await h.until("the worktree's users are shown", () => text().includes("Share this directory?"));
     await press("Back");
-    expect(row()?.getAttribute("aria-pressed")).toBe("true");
+    expect(rowOf(made)?.getAttribute("aria-pressed")).toBe("true");
     expect(teams()).not.toContain("pair");
     await press("Create team");
     await h.until("the worktree's users are shown again", () => text().includes("Share this directory?"));
@@ -201,6 +201,72 @@ describe("the new team form, on the host", () => {
     });
     expect(git(k0, "worktree", "list", "--porcelain").match(/^worktree .*/gm)).toEqual([`worktree ${k0}`, `worktree ${made}`]);
     expect(git(kernel, "worktree", "list", "--porcelain")).toBe(kernelTrees);
+  });
+
+  it("starts a project with no folder in one its first team brings, and adds none for a worktree of it", async () => {
+    const h = host();
+    const kernel = join(h.work, "kernel");
+    const uart = join(h.trees, "uart");
+    init(kernel, "mainline");
+    git(kernel, "worktree", "add", "-q", "-b", "uart", uart);
+    const d = deck = await startDeck(h);
+    const made = await d.runtime.orchestrator.createWorkspace({ name: "Mi Pad", folders: [], worktreeBaseDir: null });
+    expect(made.kind).toBe("accepted");
+    await h.until("the project is published", () => d.decided());
+    // Its last folder gone is the same as none yet.
+    expect(await d.runtime.orchestrator.addFolder(d.workspace(), kernel)).toMatchObject({ kind: "accepted" });
+    expect(await d.runtime.orchestrator.detachFolder(d.workspace(), d.workspace().folders[0].id)).toMatchObject({ kind: "accepted" });
+    await h.until("the project has no folder", () => d.workspace().folders.length === 0 && d.decided());
+    const openForm = await formOn(d);
+    const asked = d.intents().length;
+
+    await openForm();
+    expect(text()).toContain("This project has no folders yet.");
+    expect(ready("Create team")()).toBe(false);
+    // The project has no repository this worktree belongs to.
+    chosen = uart;
+    await press("Choose folder…");
+    await h.until("the worktree is refused", () => document.querySelector('form [role="alert"]')?.textContent?.includes("is a linked worktree") === true);
+    expect(ready("Create team")()).toBe(false);
+
+    // Closed before the word on its folder came: the next form has no part in it.
+    chosen = kernel;
+    const slow = h.hold({ request: "lifecycle_preview_team_target", carrying: kernel });
+    await press("Choose folder…");
+    await act(async () => { await slow.caught; });
+    await press("Cancel");
+    await openForm();
+    await act(async () => { slow.release(); });
+    await flushed(h, d);
+    expect(rowOf(kernel)).toBeUndefined();
+    expect(ready("Create team")()).toBe(false);
+
+    await type("Team name", "k0");
+    await press("Choose folder…");
+    await h.until("the folder is checked", ready("Create team"));
+    expect(text()).toContain("KeepDeck will add it when the team is created.");
+    expect(d.workspace().folders).toEqual([]);
+    expect(d.intents()).toHaveLength(asked);
+    await press("Create team");
+    await h.until("the form closes on the team", () => document.querySelector("form") === null);
+    const [folder] = d.workspace().folders;
+    expect(d.workspace().folders).toMatchObject([{ path: kernel }]);
+    expect(d.workspace().teams).toMatchObject([{ name: "k0", location: { kind: "attached", cwd: kernel }, source: { folderId: folder.id } }]);
+
+    await h.until("the team is published", () => d.decided());
+    await openForm();
+    await type("Team name", "uart");
+    chosen = uart;
+    await press("Choose folder…");
+    await h.until("the worktree is listed as the one chosen", () => rowOf(uart)?.getAttribute("aria-pressed") === "true" && ready("Create team")());
+    await press("Create team");
+    await h.until("the form closes on the second team", () => document.querySelector("form") === null);
+    expect(d.workspace().folders).toMatchObject([{ id: folder.id, path: kernel }]);
+    expect(d.workspace().teams).toMatchObject([
+      { name: "k0" },
+      { name: "uart", location: { kind: "attached", cwd: uart }, source: { folderId: folder.id, registration: expect.any(Object) } },
+    ]);
+    expect(d.workspace().panes).toEqual([]);
   });
 
   it("sends a standing team's next member to a new worktree of k0, and leaves its lead in the kernel", async () => {
@@ -225,13 +291,13 @@ describe("the new team form, on the host", () => {
     const openForm = await formOn(d);
 
     await openForm({ kind: "team-place", teamId: "team-1" });
-    await h.until("the kernel is read", () => buttonOf("New worktree") !== undefined);
+    await h.until("the kernel is read", () => buttonOf("Create worktree…") !== undefined);
     expect(text()).toContain(`1 session · ${kernel}`);
     // It is there already.
     expect(ready("Save")()).toBe(false);
-    await pickFolder("k0");
-    await h.until("k0 is read", () => buttonOf("New worktree") !== undefined);
-    await press("New worktree");
+    await pick(k0);
+    await h.until("k0 is read", ready("Save"));
+    await press("Create worktree…");
     await h.until("the place is suggested", ready("Create worktree & save"));
     await type("New branch", "review");
     await h.until("the branch is free", ready("Create worktree & save"));
