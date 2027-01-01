@@ -240,11 +240,13 @@ fn two_panes_on_one_session_gather_apart_and_each_calls_place_is_its_own() {
     let Some((_, Turn::Gathering(second))) = run.state.queue.timers.last() else { panic!("no gathering") };
     run.hear(Event::Gathered(*second));
     assert!(run.todo.is_empty(), "the second pane waits for the first, even if its timer finishes first");
-    let gathered = run.state.queue.batches.values().map(|waiting| waiting.batch.place.pane_id.as_str());
-    assert_eq!(gathered.collect::<Vec<_>>(), ["pane-1", "pane-2"]);
-    while run.timer() {
-        run.settle(&mut disk);
-    }
+    assert!(run.timer(), "the first pane finishes gathering");
+    let gathered = run.state.queue.batches.values().map(|waiting| {
+        let ids = waiting.batch.calls.iter().map(|call| call.id.as_str()).collect::<Vec<_>>();
+        (waiting.batch.place.pane_id.as_str(), ids)
+    });
+    assert_eq!(gathered.collect::<Vec<_>>(), [("pane-1", vec!["a", "c"]), ("pane-2", vec!["b"])]);
+    run.settle(&mut disk);
     assert_eq!((run.state.status().waiting, disk.output("s")), (0, 15.0));
     assert_eq!(disk.buckets.values().next().unwrap().place.pane_id, "pane-2", "the later batch owns the place at equal times");
 }
