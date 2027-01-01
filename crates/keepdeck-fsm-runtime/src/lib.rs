@@ -5,6 +5,7 @@ use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
+mod reconciliation;
 pub mod request;
 mod timers;
 pub use timers::Timers;
@@ -192,7 +193,38 @@ where
     /// Call it where a tokio runtime is entered: the machine is a tokio task.
     /// A machine whose states need timers also needs that runtime's time
     /// driver; without it, the machine panics when it arms its first timer.
-    pub fn start<F, X>(initial: S, update: fn(&S, E) -> Next<S, F>, work: fn(&S) -> Owed<F, E>, mut effects: X) -> Self
+    pub fn start<F, X>(initial: S, update: fn(&S, E) -> Next<S, F>, work: fn(&S) -> Owed<F, E>, effects: X) -> Self
+    where
+        F: Clone + PartialEq + Send + 'static,
+        X: Effects<F, E>,
+    {
+        Self::start_inner(initial, update, work, effects, None::<fn(&E) -> Option<()>>)
+    }
+
+    /// Start a machine whose timer events have an ordered key. Event keys
+    /// must agree with event equality and distinguish all keyed events.
+    /// Effects and timers without a key still use work equality.
+    pub fn start_with_timer_key<F, X, K: Ord + 'static>(
+        initial: S,
+        update: fn(&S, E) -> Next<S, F>,
+        work: fn(&S) -> Owed<F, E>,
+        effects: X,
+        event_key: fn(&E) -> Option<K>,
+    ) -> Self
+    where
+        F: Clone + PartialEq + Send + 'static,
+        X: Effects<F, E>,
+    {
+        Self::start_inner(initial, update, work, effects, Some(event_key))
+    }
+
+    fn start_inner<F, X, K: Ord + 'static>(
+        initial: S,
+        update: fn(&S, E) -> Next<S, F>,
+        work: fn(&S) -> Owed<F, E>,
+        mut effects: X,
+        event_key: Option<fn(&E) -> Option<K>>,
+    ) -> Self
     where
         F: Clone + PartialEq + Send + 'static,
         X: Effects<F, E>,
@@ -205,7 +237,7 @@ where
             let publish = &ends.publish;
             let mut started = Started::none();
             let owed = work(&publish.borrow().value);
-            started.reconcile(owed, &mut effects, &events);
+            started.reconcile(owed, &mut effects, &events, event_key);
             while let Some(mail) = ends.mail.recv().await {
                 let Some(event) = started.event_of(mail) else {
                     continue;
@@ -222,7 +254,7 @@ where
                 }
                 if moved {
                     let owed = work(&publish.borrow().value);
-                    started.reconcile(owed, &mut effects, &events);
+                    started.reconcile(owed, &mut effects, &events, event_key);
                 }
             }
         });
@@ -307,7 +339,13 @@ where
     /// longer owed is stopped; a firing already on its way is dropped by its
     /// arming (see `event_of`). A timer counts from here, not from when its task
     /// first runs.
-    fn reconcile<X: Effects<F, E>>(&mut self, owed: Owed<F, E>, effects: &mut X, events: &Events<E>) {
+    fn reconcile<X: Effects<F, E>, K: Ord>(
+        &mut self,
+        owed: Owed<F, E>,
+        effects: &mut X,
+        events: &Events<E>,
+        event_key: Option<fn(&E) -> Option<K>>,
+    ) {
         let armings = &mut self.armings;
         let stop = |live: &Live| {
             if let Live::Timer(_, timer) = live {
@@ -334,7 +372,11 @@ where
                 )
             }
         };
-        keep_owed(&mut self.work, owed.into_iter().collect(), stop, start);
+        if let Some(event_key) = event_key {
+            reconciliation::keep_owed_by_timer_key(&mut self.work, owed, event_key, stop, start);
+        } else {
+            keep_owed(&mut self.work, owed.into_iter().collect(), stop, start);
+        }
     }
 }
 
@@ -432,10 +474,62 @@ mod tests {
         let (mailbox, mut mail) = mpsc::unbounded_channel();
         let events = Events(mailbox.downgrade());
         let mut started = Started::none();
-        started.reconcile(work(&Wait::Armed), &mut Nothing, &events);
+        started.reconcile(work(&Wait::Armed), &mut Nothing, &events, None::<fn(&Ev) -> Option<()>>);
         let firing = mail.recv().await.expect("the timer fired");
-        started.reconcile(work(&Wait::Left), &mut Nothing, &events);
+        started.reconcile(work(&Wait::Left), &mut Nothing, &events, None::<fn(&Ev) -> Option<()>>);
         assert_eq!(started.event_of(firing), None);
+    }
+
+    struct Recorded(Vec<f64>);
+
+    impl Effects<f64, u8> for Recorded {
+        fn run(&mut self, effect: f64, _: &Events<u8>) {
+            self.0.push(effect);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reordering_many_timers_keeps_their_deadlines_and_retires_changed_armings() {
+        let (mailbox, mut mail) = mpsc::unbounded_channel();
+        let events = Events(mailbox.downgrade());
+        let mut started = Started::none();
+        let mut recorded = Recorded(Vec::new());
+        let key: fn(&u8) -> Option<u8> = |&event| (event != u8::MAX).then_some(event);
+        let timer = |event| Work::After(SECOND, event);
+        let initial = Owed::nothing().run(1.0).with_work_by_timer_key((0..20).chain([u8::MAX]).map(timer), key);
+        let armed_at = tokio::time::Instant::now();
+        started.reconcile(initial, &mut recorded, &events, Some(key));
+        tokio::time::advance(SECOND / 2).await;
+
+        let changed = (0..20).rev().filter(|&event| !matches!(event, 3 | 8)).map(timer).chain([
+            Work::After(2 * SECOND, 8),
+            Work::Run(2.0),
+            timer(23),
+            timer(u8::MAX),
+            timer(22),
+            Work::Run(1.0),
+            timer(23),
+        ]);
+        let owed = Owed::nothing().with_work_by_timer_key(changed, key);
+        started.reconcile(owed, &mut recorded, &events, Some(key));
+
+        assert_eq!(recorded.0, [1.0, 2.0]);
+        let armings: Vec<_> = started.work.iter().filter_map(|(work, live)| {
+            match (work, live) {
+                (Work::After(_, event), Live::Timer(armed, _)) => Some((*event, *armed)),
+                _ => None,
+            }
+        }).collect();
+        let expected: Vec<_> = (0..20).filter(|&event| !matches!(event, 3 | 8))
+            .map(|event| (event, u64::from(event) + 1))
+            .chain([(u8::MAX, 21), (8, 22), (23, 23), (22, 24)])
+            .collect();
+        assert_eq!(armings, expected);
+        assert_eq!(started.event_of(Mail::Timer(4)), None);
+        assert_eq!(started.event_of(Mail::Timer(9)), None);
+        let firing = mail.recv().await.expect("a kept timer fired");
+        assert!(started.event_of(firing).is_some());
+        assert!(tokio::time::Instant::now() < armed_at + SECOND + SECOND / 2);
     }
 
     /// An event left in the mailbox when the machine ends, which says — as

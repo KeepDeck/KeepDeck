@@ -3,7 +3,7 @@
 
 use super::super::fixtures::*;
 use super::*;
-use crate::domain::ledger::{update, work, State, Write};
+use crate::domain::ledger::{timer_key, update, work, State, Write};
 use crate::infrastructure::publisher::Told;
 use keepdeck_fsm_runtime::Runtime;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -63,7 +63,7 @@ impl Deck {
         let left = Arc::new(AtomicU32::new(times));
         let handler = Handler::new(path_in(dir), Arc::new(Told::default()), PendingReplies::default());
         let ill = Ill { handler, fate, left: Arc::clone(&left) };
-        Deck { machine: Runtime::start(State::default(), update, work, ill), left }
+        Deck { machine: Runtime::start_with_timer_key(State::default(), update, work, ill, timer_key), left }
     }
 
     async fn until(&self, holds: impl Fn(&State) -> bool) {
@@ -134,7 +134,7 @@ async fn a_store_that_cannot_be_read_is_tried_once_per_pause_however_much_comes_
         drop(later);
         let tries = Arc::new(AtomicU32::new(0));
         let handler = Handler::new(path_in(&dir), Arc::new(Told::default()), PendingReplies::default());
-        let machine = Runtime::start(State::default(), update, work, Counted { handler, tries: Arc::clone(&tries) });
+        let machine = Runtime::start_with_timer_key(State::default(), update, work, Counted { handler, tries: Arc::clone(&tries) }, timer_key);
         let over = tokio::time::Instant::now() + Duration::from_secs(60);
         machine.send(Event::Bound { session: session(), at: MADE });
         for number in 0..batches {

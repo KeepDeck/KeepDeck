@@ -52,7 +52,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use keepdeck_fsm::pause::pause;
-use keepdeck_fsm::{to, Next, Owed};
+use keepdeck_fsm::{to, Next, Owed, Work};
 use rpds::{RedBlackTreeMapSync as Map, RedBlackTreeSetSync as Set};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -1107,21 +1107,42 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
     next.go_on()
 }
 
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum TimerKind {
+    Gathered,
+    RestOver,
+    PeaceOver,
+    NoAnswer,
+    RetryDue,
+}
+
+pub(crate) fn timer_key(event: &Event) -> Option<(u64, TimerKind)> {
+    let (ticket, kind) = match *event {
+        Event::Gathered(ticket) => (ticket, TimerKind::Gathered),
+        Event::RestOver(ticket) => (ticket, TimerKind::RestOver),
+        Event::PeaceOver(ticket) => (ticket, TimerKind::PeaceOver),
+        Event::NoAnswer(ticket) => (ticket, TimerKind::NoAnswer),
+        Event::RetryDue(ticket) => (ticket, TimerKind::RetryDue),
+        _ => return None,
+    };
+    Some((ticket, kind))
+}
+
 pub fn work(state: &State) -> Owed<Effect, Event> {
     let turns = state.queue.timers.values().chain(state.turns.values()).chain([&state.repairs.turn]);
     let read = state.readings.out().map(|(attempt, want)| match want {
         Want::Files(session) => Effect::ReadFiles { attempt: *attempt, session: session.clone() },
         Want::End(unread) => Effect::ReadEnd { attempt: *attempt, session: unread.session.clone(), file: unread.end.file.clone(), from: unread.from },
     });
-    let owed = read.into_iter().fold(at_the_store(state), Owed::run);
-    let owed = state.ends.waits().into_iter().fold(owed, |owed, ticket| owed.after(PEACE, Event::PeaceOver(ticket)));
+    let peace = state.ends.waits().into_iter().map(|ticket| Work::After(PEACE, Event::PeaceOver(ticket)));
     // Whatever else goes on, or a reload would begin the wait, or the reading,
     // anew.
-    turns.fold(owed, |owed, turn| match turn {
-        Turn::Gathering(ticket) => owed.after(GATHERING, Event::Gathered(*ticket)),
-        Turn::Rest(ticket) => owed.after(REST, Event::RestOver(*ticket)),
-        Turn::Try(_) | Turn::OnceMore | Turn::LastLook | Turn::Aside => owed,
-    })
+    let timers = turns.filter_map(|turn| match turn {
+        Turn::Gathering(ticket) => Some(Work::After(GATHERING, Event::Gathered(*ticket))),
+        Turn::Rest(ticket) => Some(Work::After(REST, Event::RestOver(*ticket))),
+        Turn::Try(_) | Turn::OnceMore | Turn::LastLook | Turn::Aside => None,
+    });
+    at_the_store(state).with_work_by_timer_key(read.into_iter().map(Work::Run).chain(peace).chain(timers), timer_key)
 }
 
 fn at_the_store(state: &State) -> Owed<Effect, Event> {
