@@ -3,9 +3,11 @@ import type { PaneId } from "./PaneId";
 import type { PaneStart } from "./PaneStart";
 import type { Revision } from "./Revision";
 import type { TeamId } from "./TeamId";
+import type { TeamSource } from "./TeamSource";
 
 export type DeckMigration = { revision: Revision, 
 /**
- * The teams that run in a project folder itself, by that folder's id.
+ * What proves which project folder a team's directory belongs to. A
+ * team with no proof keeps its directory and is not named here.
  */
-folders: { [key in TeamId]: string }, starts: { [key in PaneId]: PaneStart }, };
+sources: { [key in TeamId]: TeamSource }, starts: { [key in PaneId]: PaneStart }, };

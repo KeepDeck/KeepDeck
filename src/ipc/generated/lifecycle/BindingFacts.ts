@@ -2,5 +2,10 @@
 import type { PaneId } from "./PaneId";
 import type { RecordedStart } from "./RecordedStart";
 import type { SessionHistory } from "./SessionHistory";
+import type { TeamId } from "./TeamId";
 
-export type BindingFacts = { unresolved?: { [key in PaneId]: RecordedStart }, sessions: { [key in PaneId]: string }, history: SessionHistory | null, };
+export type BindingFacts = { unresolved?: { [key in PaneId]: RecordedStart }, sessions: { [key in PaneId]: string }, history: SessionHistory | null, 
+/**
+ * The teams whose directory an older format tied to no project folder.
+ */
+unverified: Array<TeamId>, };
