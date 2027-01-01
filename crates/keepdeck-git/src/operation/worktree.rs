@@ -7,8 +7,8 @@ use super::branch::{self, worktrees};
 use super::{control, exists, fingerprint, marker, Operation};
 use crate::{checkout::Checkout, cmd, guard, head, refs, repo, status, worktree_base, GitError};
 pub use apply::{reconcile, run, ResultState};
-pub use remove::check_nested;
 use keepdeck_fs::beneath::{open_dir, Kind};
+pub use remove::check_nested;
 use std::fs::{File, Metadata};
 use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
@@ -154,6 +154,10 @@ pub(super) fn read(checkout: &Checkout) -> Result<(Vec<Row>, u64), Error> {
     if checkout.layout().root != checkout.selected() {
         return Err(Unsupported);
     }
+    read_listing(checkout)
+}
+
+fn read_listing(checkout: &Checkout) -> Result<(Vec<Row>, u64), Error> {
     checkout.verify().map_err(|_| Changed)?;
     let bytes = worktrees::listing(checkout)?;
     let entries = worktrees::parse(&bytes)?;
@@ -164,7 +168,7 @@ pub(super) fn read(checkout: &Checkout) -> Result<(Vec<Row>, u64), Error> {
         if !paths.insert(entry.path) {
             return Err(Unsupported);
         }
-        if entry.path == checkout.selected() && entry.head.is_some() && !entry.gone {
+        if entry.path == checkout.layout().root && entry.head.is_some() && !entry.gone {
             selected = true;
         }
         let branch = entry
@@ -226,6 +230,50 @@ pub fn list(checkout: &Checkout) -> Result<Vec<Row>, Error> {
     Ok(read(checkout)?.0)
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Registration {
+    /// Canonical checkout root, or the common directory for a bare main entry.
+    pub path: PathBuf,
+    /// The checkout's private Git directory.
+    pub private: PathBuf,
+    pub branch: Option<String>,
+    pub head: Option<String>,
+    pub main: bool,
+    pub bare: bool,
+}
+
+pub(crate) fn verified_registrations(checkout: &Checkout) -> Result<Vec<Registration>, Error> {
+    let rows = read_listing(checkout)?.0;
+    let registrations = rows
+        .iter()
+        .map(|row| {
+            let private = row.verify(checkout, Verification::Registration)?;
+            // Git reports a zero object ID for an unborn branch.
+            let head = row
+                .head
+                .as_ref()
+                .filter(|oid| oid.bytes().any(|b| b != b'0'));
+            if !row.bare && head.is_none() && row.branch.is_none() {
+                return Err(Changed);
+            }
+            Ok(Registration {
+                path: row.path.clone(),
+                private,
+                branch: row.branch.clone(),
+                head: head.cloned(),
+                main: row.main,
+                bare: row.bare,
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    // Git can silently omit an administrative directory with a missing gitdir.
+    // Each linked row was verified above, so any extra directory is unaccounted for.
+    if read_listing(checkout)?.0 != rows || worktrees::admin_count(checkout)? != rows.len() {
+        return Err(Changed);
+    }
+    Ok(registrations)
+}
+
 enum Verification {
     Open,
     Registration,
@@ -253,16 +301,16 @@ impl Row {
     /// A locked registration can outlive its volume, or name a directory
     /// now occupied by an unrelated repository.
     pub fn verify_open(&self, checkout: &Checkout) -> Result<(), Error> {
-        self.verify(checkout, Verification::Open)
+        self.verify(checkout, Verification::Open).map(drop)
     }
 
     /// For path reservations only. A busy neighbor still occupies its root.
     /// The bare entry names the common directory, never a checkout to open.
     pub fn verify_registration(&self, checkout: &Checkout) -> Result<(), Error> {
-        self.verify(checkout, Verification::Registration)
+        self.verify(checkout, Verification::Registration).map(drop)
     }
 
-    fn verify(&self, checkout: &Checkout, purpose: Verification) -> Result<(), Error> {
+    fn verify(&self, checkout: &Checkout, purpose: Verification) -> Result<PathBuf, Error> {
         if self.prunable || self.source != Some(directory_stamp(&self.path)?) {
             return Err(Changed);
         }
@@ -271,7 +319,8 @@ impl Row {
             if matches!(purpose, Verification::Open) || !self.main || self.path != *common {
                 return Err(Changed);
             }
-            return checkout.verify().map_err(|_| Changed);
+            checkout.verify().map_err(|_| Changed)?;
+            return Ok(common.clone());
         }
         let admin = if self.main {
             identity(common)?
@@ -290,7 +339,7 @@ impl Row {
         {
             return Err(Changed);
         }
-        Ok(())
+        Ok(layout.private.clone())
     }
 }
 

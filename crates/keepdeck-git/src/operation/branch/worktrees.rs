@@ -89,6 +89,15 @@ fn each_admin(
     Ok(())
 }
 
+pub(in crate::operation) fn admin_count(checkout: &Checkout) -> Result<usize, Error> {
+    let mut count = 0;
+    each_admin(checkout, |_, _| {
+        count += 1;
+        Ok(())
+    })?;
+    Ok(count)
+}
+
 // for-each-ref only sees the selected checkout's private refs. These
 // namespaces live under each admin directory, even for an offline tree.
 pub(in crate::operation) fn check_private_users(

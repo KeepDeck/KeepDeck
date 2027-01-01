@@ -1,7 +1,10 @@
 //! Keep the identity of a selected directory and its Git checkout across
 //! asynchronous reads. An open directory keeps its inode from being reused.
 
+mod facts;
 pub mod setup;
+
+pub use facts::{read_facts, Facts, FactsError, Kind};
 
 use crate::layout::{discover, discover_with_cancel, Layout};
 use crate::GitError;
@@ -34,6 +37,10 @@ impl Directory {
             return false;
         };
         at_path.is_dir() && at_path.dev() == held.dev() && at_path.ino() == held.ino()
+    }
+
+    fn selected_at(&self, requested: &Path) -> bool {
+        self.current() && requested.canonicalize().is_ok_and(|path| path == self.path)
     }
 }
 
@@ -76,6 +83,14 @@ impl Checkout {
     fn capture(requested: &Path) -> Result<Self, GitError> {
         let selected = Directory::open(requested)?;
         let layout = discover(&selected.path)?;
+        Self::with_layout(requested, selected, layout)
+    }
+
+    fn with_layout(
+        requested: &Path,
+        selected: Directory,
+        layout: Layout,
+    ) -> Result<Self, GitError> {
         let mut other_dirs = Vec::new();
         for path in [&layout.root, &layout.private, &layout.common] {
             if path != &selected.path && !other_dirs.iter().any(|d: &Directory| d.path == *path) {
@@ -105,12 +120,7 @@ impl Checkout {
     }
 
     fn current(&self) -> bool {
-        self.selected.current()
-            && self.other_dirs.iter().all(Directory::current)
-            && self
-                .requested
-                .canonicalize()
-                .is_ok_and(|path| path == self.selected.path)
+        self.selected.selected_at(&self.requested) && self.other_dirs.iter().all(Directory::current)
     }
 
     /// Check both directory identity and Git's routing through .git and
