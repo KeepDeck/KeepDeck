@@ -75,7 +75,9 @@ impl Rows {
         ordered.sort_by_key(|((at, _), _)| *at);
         self.all = Blocks::sorted(ordered);
         self.workspaces = grouped(&self.all, single_workspace, |row| &row.workspace);
-        self.agents = grouped(&self.all, self.quarters.size() == 1, |row| &row.session.agent);
+        self.agents = grouped(&self.all, self.quarters.size() == 1, |row| {
+            &row.session.agent
+        });
     }
 
     pub(super) fn first(&self) -> Option<&Entry> {

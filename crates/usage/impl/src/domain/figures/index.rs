@@ -38,7 +38,10 @@ impl<K: Ord + Clone, V: Clone> Blocks<K, V> {
     /// Keys must be unique and in increasing order.
     pub(crate) fn sorted(items: Vec<(K, V)>) -> Self {
         if items.capacity() <= 2 * RUN && items.len() <= RUN {
-            let mut blocks = Self { runs: Map::default(), size: items.len() };
+            let mut blocks = Self {
+                runs: Map::default(),
+                size: items.len(),
+            };
             blocks.put(items);
             blocks
         } else {
@@ -48,7 +51,10 @@ impl<K: Ord + Clone, V: Clone> Blocks<K, V> {
 
     /// Keys must be unique and in increasing order.
     pub(super) fn sorted_iter(mut items: impl ExactSizeIterator<Item = (K, V)>) -> Self {
-        let mut blocks = Self { runs: Map::default(), size: items.len() };
+        let mut blocks = Self {
+            runs: Map::default(),
+            size: items.len(),
+        };
         while items.len() != 0 {
             blocks.put(items.by_ref().take(RUN).collect());
         }

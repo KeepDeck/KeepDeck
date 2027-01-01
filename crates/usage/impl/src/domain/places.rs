@@ -22,6 +22,7 @@
 
 pub mod teams;
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -85,7 +86,8 @@ impl PartialEq for At {
 
 impl Eq for At {}
 
-type Number = (String, String);
+/// The index owns numbers, and a row can look one up using its own strings.
+type Number<'a> = (Cow<'a, str>, Cow<'a, str>);
 type Use = (At, Arc<(String, String)>);
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -120,7 +122,7 @@ impl<'a> Identities<'a> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Workspaces {
     since: f64,
-    holders: Candidates<Number, (At, String)>,
+    holders: Candidates<Number<'static>, (At, String)>,
     uses: Candidates<Identity, Use>,
     known: Map<Identity, Workspace>,
 }
@@ -179,14 +181,15 @@ impl Workspaces {
         Some(next)
     }
 
-    fn holder_changed(&mut self, change: Change, place: &Place, at: f64) -> Option<Number> {
+    fn holder_changed(&mut self, change: Change, place: &Place, at: f64) -> Option<Number<'static>> {
         let (key, value) = holder_candidate(place, at, self.since)?;
         change.apply(&mut self.holders, key.clone(), value);
         Some(key)
     }
 
-    fn holder(&self, number: &Number) -> Option<&str> {
-        let ((_, name), _) = self.holders.get(number)?.last()?;
+    fn holder<'a>(&'a self, number: &Number<'a>) -> Option<&'a str> {
+        let holders: &Candidates<Number<'a>, (At, String)> = &self.holders;
+        let ((_, name), _) = holders.get(number)?.last()?;
         Some(name)
     }
 
@@ -202,18 +205,7 @@ impl Workspaces {
 
     /// Whose the row is that happened at `place` at `at`.
     pub fn identity(&self, place: &Place, at: f64) -> Identity {
-        let id = place.workspace_id.clone();
-        if !is_number(&id) {
-            return Identity::Token { id };
-        }
-        let number = (id, place.workspace_cwd.clone());
-        let earlier = at < self.since && self.was_held_by_another(&number, &place.workspace_name);
-        let (id, folder) = number;
-        if earlier {
-            Identity::Earlier { id, folder, name: place.workspace_name.clone() }
-        } else {
-            Identity::Number { id, folder }
-        }
+        self.identity_key(place, at).owned()
     }
 
     fn identity_key<'a>(&self, place: &'a Place, at: f64) -> IdentityKey<'a> {
@@ -221,13 +213,10 @@ impl Workspaces {
         if !is_number(id) {
             return IdentityKey { id, folder: None, earlier_name: None };
         }
-        let earlier = at < self.since
-            && self.was_held_by_another(&(place.workspace_id.clone(), place.workspace_cwd.clone()), &place.workspace_name);
-        IdentityKey { id, folder: Some(&place.workspace_cwd), earlier_name: earlier.then_some(place.workspace_name.as_str()) }
-    }
-
-    fn was_held_by_another(&self, number: &Number, name: &str) -> bool {
-        self.holder(number).is_some_and(|holder| holder != name)
+        let folder = place.workspace_cwd.as_str();
+        let number = (Cow::Borrowed(id), Cow::Borrowed(folder));
+        let earlier = at < self.since && self.holder(&number).is_some_and(|name| name != place.workspace_name);
+        IdentityKey { id, folder: Some(folder), earlier_name: earlier.then_some(place.workspace_name.as_str()) }
     }
 
     pub fn known(&self) -> &Map<Identity, Workspace> {
@@ -235,9 +224,9 @@ impl Workspaces {
     }
 }
 
-fn holder_candidate(place: &Place, at: f64, since: f64) -> Option<(Number, (At, String))> {
+fn holder_candidate(place: &Place, at: f64, since: f64) -> Option<(Number<'static>, (At, String))> {
     (at < since && is_number(&place.workspace_id)).then(|| {
-        let number = (place.workspace_id.clone(), place.workspace_cwd.clone());
+        let number = (Cow::Owned(place.workspace_id.clone()), Cow::Owned(place.workspace_cwd.clone()));
         (number, (At(at), place.workspace_name.clone()))
     })
 }
