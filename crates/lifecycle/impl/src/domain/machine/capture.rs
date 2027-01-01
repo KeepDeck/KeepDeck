@@ -16,7 +16,7 @@ use super::{answer_op, start, Fx, Kind, Op, Session, State};
 use crate::domain::dir::Dir;
 use crate::domain::ids::{AskId, OpId, PaneId, TeamId, WorkspaceId};
 use crate::domain::model::{self, Answer, Continuation, Intent, Landing, Minted, Refusal, RunId, Site};
-use crate::domain::world::{ProjectFolder, TeamAt, Workspace};
+use crate::domain::world::TeamAt;
 use std::collections::BTreeSet;
 
 /// What an exclusive operation holds.
@@ -49,7 +49,7 @@ impl Op {
                 scope.panes.insert(change.target.pane);
                 scope.teams.insert(change.team.clone());
             }
-            Kind::CreateWorkspace | Kind::Restore => scope.workspace = Some(self.workspace.clone()),
+            Kind::InspectProject(_) | Kind::CreateWorkspace | Kind::Restore => scope.workspace = Some(self.workspace.clone()),
             Kind::RemoveUnheld(unheld) => {
                 scope.folders.insert(unheld.path.clone());
             }
@@ -111,6 +111,10 @@ impl Reading<'_> {
 }
 
 impl State {
+    fn creating_workspace(&self, workspace: &WorkspaceId) -> bool {
+        self.ops.values().any(|op| &op.workspace == workspace && matches!(op.kind, Kind::CreateWorkspace))
+    }
+
     fn workspace_claims<'a>(&'a self, workspace: &'a WorkspaceId) -> impl Iterator<Item = (OpId, &'a Op)> {
         self.ops.iter().filter(move |(_, op)| &op.workspace == workspace && !op.scope().is_empty()).map(|(&id, op)| (id, op))
     }
@@ -163,6 +167,9 @@ pub fn archiving(state: &State, workspace: &WorkspaceId) -> bool {
 /// holds is for the exclusive intents it meets; what may start reads where
 /// things stand. A workspace with no row is not found, never live.
 pub(super) fn workspace_refusal(read: &Reading, workspace: &WorkspaceId) -> Option<Refusal> {
+    if read.state.creating_workspace(workspace) {
+        return Some(Refusal::Busy);
+    }
     let Some(phase) = read.workspace_phase(workspace) else { return Some(Refusal::NotFound) };
     match phase {
         WorkspacePhase::Live => None,
@@ -336,6 +343,9 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
     if !known && !matches!(intent, Intent::CreateWorkspace { .. }) {
         return refuse(fx, ask, Refusal::NotFound);
     }
+    if state.creating_workspace(&workspace) {
+        return refuse(fx, ask, Refusal::Busy);
+    }
     if state.usage.blocks(&intent) {
         return refuse(fx, ask, Refusal::LocationHeld);
     }
@@ -358,15 +368,16 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
         }
     }
     match intent {
-        Intent::CreateWorkspace { workspace, name, cwd, worktree_base, draft, repo } => {
+        Intent::CreateWorkspace { workspace, name, cwd, worktree_base, folders } => {
             if known || state.forgotten.workspaces.contains(&workspace) || state.workspace_claims(&workspace).next().is_some() {
                 return refuse(fx, ask, Refusal::Busy);
             }
-            state.world.workspaces.insert(workspace.clone(), Workspace { name, mark: None, primary: ProjectFolder::legacy(cwd, repo), additional: vec![], base: worktree_base, archived: false });
+            let pending = match super::project::plan(state, name, cwd, folders, worktree_base) {
+                Ok(pending) => pending,
+                Err(reason) => return refuse(fx, ask, reason),
+            };
             let id = state.mint_op();
-            let mut op = Op::new(workspace.clone(), ask, false, Kind::CreateWorkspace);
-            op.send(crate::domain::command::Cmd::AddWorkspace { workspace, draft });
-            state.ops.insert(id, op);
+            state.ops.insert(id, Op::new(workspace, ask, false, Kind::InspectProject(pending)));
         }
         Intent::EditWorkspace { workspace, page, instance, expected, patch } => {
             if let Some(reason) = workspace_refusal(&Reading::live(state), &workspace) {

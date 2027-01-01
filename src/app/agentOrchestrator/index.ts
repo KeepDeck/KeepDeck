@@ -52,7 +52,7 @@ export interface AgentOrchestrator {
    * for the "+ Team" door. */
   createTeam(request: CreateTeamRequest): Promise<IntentOutcome>;
   /** Make a workspace, born empty. */
-  createWorkspace(config: SpawnConfig): Promise<IntentOutcome>;
+  createWorkspace(config: SpawnConfig | { name: string; folders: readonly string[]; worktreeBaseDir?: string | null }): Promise<IntentOutcome>;
   /** Ask again for a team's worktree whose creation failed. */
   retryProvisioning(wsId: string, teamId: string): Promise<IntentOutcome>;
   /** Stop an agent while preserving its resumable pane. */

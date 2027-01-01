@@ -101,6 +101,14 @@ impl Effects<Effect, Event> for Handler {
                     Some(Event::JournalRemoved { op, attempt, result })
                 });
             }
+            Effect::InspectProject { op, check } => {
+                let doors = self.doors.clone();
+                events.spawn(async move {
+                    let result = supervised(move || Ok(doors.inspect_project(&check))).await
+                        .unwrap_or(Err(crate::domain::doors::InspectionError::Busy));
+                    Some(Event::ProjectInspected { op, result })
+                });
+            }
             Effect::Probe { op, repo, path, branch, base } => {
                 let doors = self.doors.clone();
                 events.spawn(async move {

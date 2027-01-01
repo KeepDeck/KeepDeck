@@ -221,6 +221,16 @@ impl World {
             }
             Effect::WriteJournal { op, attempt, .. } => self.mail.push_back(Event::JournalWritten { op, attempt, result: result(fail) }),
             Effect::RemoveJournal { op, attempt } => self.mail.push_back(Event::JournalRemoved { op, attempt, result: result(fail) }),
+            Effect::InspectProject { op, check } => {
+                use keepdeck_lifecycle::domain::doors::{InspectionError, Observations, Selected};
+                let selected = check.paths.into_iter().map(|path| Selected {
+                    resolved: path.clone(), path, key: (1, 1), id: "folder".into(),
+                    identity: None, git: None, linked: false,
+                }).collect();
+                let result = if fail { Err(InspectionError::Busy) }
+                    else { Ok(Observations { selected, bases: check.bases, linked: vec![] }) };
+                self.mail.push_back(Event::ProjectInspected { op, result });
+            }
             Effect::Probe { op, path, .. } => {
                 let taken = self.rng.chance(20);
                 self.mail.push_back(planned(op, path, taken));
@@ -338,7 +348,7 @@ impl World {
         };
         let source = SessionKey { agent: "claude".into(), session: format!("s{}", self.rng.below(3)) };
         match self.rng.below(16) {
-            0 => Intent::CreateWorkspace { workspace, name: "w".into(), cwd: dir("/repo"), worktree_base: Some(dir("/repo/wt")), draft: draft(), repo: Some(dir("/repo/.git")) },
+            0 => Intent::CreateWorkspace { workspace, name: "w".into(), cwd: Some("/repo".into()), worktree_base: Some(dir("/repo/wt")), folders: None },
             1 | 2 => Intent::CreateTeam { workspace, team: self.fresh_team(), site, draft: draft(), members: vec![draft(); self.rng.below(3) as usize] },
             3 => Intent::Retry { workspace, team: t },
             4 | 5 => Intent::Seat { workspace, team: t, member: draft() },

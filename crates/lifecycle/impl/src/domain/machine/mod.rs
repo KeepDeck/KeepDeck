@@ -17,6 +17,7 @@ mod launch;
 mod managed;
 pub mod migration;
 mod page;
+mod project;
 mod sessions;
 mod rows;
 mod roots;
@@ -188,6 +189,7 @@ pub struct Op {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Kind {
+    InspectProject(Box<project::Pending>),
     CreateWorkspace,
     EditWorkspace,
     Create(Box<Create>),
@@ -243,7 +245,8 @@ impl Op {
             Kind::Teardown(teardown) => teardown.journaled()?,
             Kind::RemoveUnheld(unheld) => unheld.journaled(),
             Kind::ManageWorktree(job) => crate::domain::journal::Work::ManageWorktree { request: job.request.clone(), space: job.space.clone() },
-            Kind::CreateWorkspace
+            Kind::InspectProject(_)
+            | Kind::CreateWorkspace
             | Kind::EditWorkspace
             | Kind::Seat(_)
             | Kind::Fresh(_)
@@ -361,6 +364,7 @@ pub enum Event {
     /// the one answer.
     ExitObserved { ask: AskId, report: ExitReport },
     Intent { ask: AskId, intent: Intent },
+    ProjectInspected { op: OpId, result: crate::domain::doors::Inspection },
     /// The host supplies fresh ids, draws `numbers` for new panes and resolves
     /// placement aliases outside the pure machine. No fact is taken from the
     /// page.
@@ -423,6 +427,7 @@ pub enum Effect {
     Answer { ask: AskId, answer: Answer },
     WriteJournal { op: OpId, attempt: u32, entry: Box<Entry> },
     RemoveJournal { op: OpId, attempt: u32 },
+    InspectProject { op: OpId, check: Box<crate::domain::doors::FolderCheck> },
     Probe { op: OpId, repo: Dir, path: Dir, branch: String, base: Option<String> },
     VerifyCreated { op: OpId, ticket: Box<Ticket>, protected: crate::domain::doors::Protection },
     CreateWorktree { op: OpId, workspace: WorkspaceId, team: TeamId, ticket: Ticket, protected: crate::domain::doors::Protection },
@@ -597,6 +602,7 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
         Event::Handshake { ask, deck, load, starts } => page::receive(state, 0, PageEvent::Handshake { ask, deck, load, starts, bindings: None, candidates: Vec::new(), roster: None }, fx),
         Event::StartFacts { facts } => page::receive(state, 0, PageEvent::StartFacts { facts }, fx),
         Event::ExitObserved { ask, report } => start::exit_observed(state, ask, report, fx),
+        Event::ProjectInspected { op, result } => project::inspected(state, op, result, fx),
         Event::Intent { ask, intent } => capture::intent(state, ask, intent, Vec::new(), Vec::new(), None, fx),
         Event::Assigning { ask, intent, candidates, numbers, resolved } => {
             let first = OpId(state.next.op.upcoming());
@@ -659,6 +665,14 @@ fn answered(state: &mut State, id: CommandId, outcome: Outcome, from_page: bool,
     if (from_page && native) || (!from_page && !native && state.page != 0) {
         return;
     }
+    // A project may already be visible. An incomplete receipt cannot
+    // release its holds or be treated as a refusal before application.
+    let receipt = matches!(outcome,
+        Outcome::Applied { revision: Some(_) } | Outcome::Unchanged { revision: Some(_) } | Outcome::Rejected { .. }
+    );
+    if matches!(sent.cmd, Cmd::AddWorkspace { .. }) && !receipt {
+        return;
+    }
     if sent.needs_receipt {
         page::confirm(sent, outcome);
         if !sent.needs_receipt { state.assignments.received(sent, &state.world); }
@@ -669,9 +683,7 @@ fn answered(state: &mut State, id: CommandId, outcome: Outcome, from_page: bool,
     }
     // A row write carries its revision even on an idempotent repeat. Only
     // boot may reconstruct a saved answer without a revision.
-    let outcome = if rows::row_write(&sent.cmd) && !matches!(outcome,
-        Outcome::Applied { revision: Some(_) } | Outcome::Unchanged { revision: Some(_) } | Outcome::Rejected { .. }
-    ) {
+    let outcome = if rows::row_write(&sent.cmd) && !receipt {
         Outcome::Rejected { why: Why(serde_json::json!({ "kind": "failed" })) }
     } else {
         outcome
@@ -734,7 +746,7 @@ fn rollback(op: &mut Op) {
         Kind::Fork(fork) => fork.stage = ForkStage::RollingBack,
         Kind::RemoveUnheld(unheld) => unheld.rolling_back = true,
         Kind::ManageWorktree(job) => job.rolling_back = true,
-        Kind::CreateWorkspace | Kind::EditWorkspace | Kind::Seat(_) | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
+        Kind::InspectProject(_) | Kind::CreateWorkspace | Kind::EditWorkspace | Kind::Seat(_) | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
     }
 }
 
@@ -745,7 +757,7 @@ fn rolling_back(op: &Op) -> bool {
         Kind::Fork(fork) => fork.stage == ForkStage::RollingBack,
         Kind::RemoveUnheld(unheld) => unheld.rolling_back,
         Kind::ManageWorktree(job) => job.rolling_back,
-        Kind::CreateWorkspace | Kind::EditWorkspace | Kind::Seat(_) | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => false,
+        Kind::InspectProject(_) | Kind::CreateWorkspace | Kind::EditWorkspace | Kind::Seat(_) | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => false,
     }
 }
 
@@ -816,7 +828,8 @@ fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
         return;
     }
     match &op.kind {
-        Kind::CreateWorkspace => create::advance_workspace(state, id, fx),
+        Kind::InspectProject(_) => {}
+        Kind::CreateWorkspace => project::advance(state, id, fx),
         Kind::EditWorkspace => edit::advance(state, id, fx),
         Kind::Create(_) => create::advance_create(state, id, fx),
         Kind::Seat(_) => create::advance_seat(state, id, fx),
@@ -910,6 +923,7 @@ pub fn work(state: &State) -> Owed<Effect, Event> {
             Kind::RemoveUnheld(unheld) => teardown::work_unheld(id, unheld, owed),
             Kind::Reconcile(reconcile) => boot::work(id, reconcile, owed),
             Kind::Seat(seat) => create::owe_plan_deadline(id, op, seat.plan_expired, owed),
+            Kind::InspectProject(project) => owed.run(Effect::InspectProject { op: id, check: project.check.clone() }),
             Kind::CreateWorkspace | Kind::EditWorkspace | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Start { .. } => owed,
         };
     }

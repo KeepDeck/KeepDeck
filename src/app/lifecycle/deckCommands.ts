@@ -48,7 +48,7 @@ import {
   type TeamLocation,
   type Workspace,
 } from "../../domain/deck";
-import { paneDraftOf, roleRefused, teamDraftOf, workspaceDraftOf, type MemberLanding, type OwnerRefusal, type PaneDraft } from "../../domain/lifecycle";
+import { paneDraftOf, roleRefused, teamDraftOf, type MemberLanding, type OwnerRefusal, type PaneDraft } from "../../domain/lifecycle";
 import { matchesPlannedRole } from "../spawnSpecs/role";
 import { roleOfSeat, seatOf, seatsOnTeam, type ReassignRefusal } from "../../domain/mail";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
@@ -485,12 +485,19 @@ export function createDeckCommands(
 
   function carry(id: CommandId, cmd: Cmd): Outcome | Promise<Outcome> {
     switch (cmd.kind) {
-      case "addWorkspace": {
-        if (workspace(cmd.workspace)) return answer("unchanged");
-        const draft = workspaceDraftOf(cmd.draft);
-        if (!draft) return rejected({ kind: "unreadable", what: "workspace" });
-        return through((deck) => deck.createWorkspace({ id: cmd.workspace, instance: createWorkspaceInstance(), ...draft, panes: [] }));
-      }
+      case "addWorkspace":
+        return written((deck) => {
+          const { name, cwd, worktreeBaseDir, folders } = cmd.draft;
+          const ws = workspace(cmd.workspace, deck);
+          if (ws) {
+            const settings = { name, cwd, worktreeBaseDir, mark: null };
+            if (ws.archived || ws.panes.length || ws.teams?.length ||
+              !sameFact(workspaceSettingsOf(ws), settings) || !sameFact(ws.folders, folders)) return { kind: "failed" };
+            return null;
+          }
+          deck.createWorkspace({ id: cmd.workspace, instance: createWorkspaceInstance(), name, cwd, worktreeBaseDir, folders, panes: [] });
+          return null;
+        });
       case "applyWorkspaceEdit":
         return written((deck) => {
           const ws = workspace(cmd.workspace, deck);

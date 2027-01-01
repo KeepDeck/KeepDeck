@@ -171,13 +171,19 @@ describe("the deck's owner of lifecycle commands", () => {
 
   it("adds a workspace from its draft, answers the revision it landed at, and answers a repeat unchanged", async () => {
     const { store, carry, ws } = rig();
-    expect(await carry(workspace)).toEqual({ kind: "applied", revision: store.revision() });
-    expect(ws()?.name).toBe("app");
-    expect(await carry(workspace)).toEqual({ kind: "unchanged", revision: store.revision() });
-    expect(await carry({ kind: "addWorkspace", workspace: "ws-b", draft: { name: 3 } })).toEqual({
-      kind: "rejected",
-      why: { kind: "unreadable", what: "workspace" },
+    const folders = [{ id: "a", path: "/repo" }, { id: "b", path: "/notes", identity: "original" }];
+    const draft = { name: "app", cwd: "/repo", worktreeBaseDir: null, folders };
+    const add: Cmd = { kind: "addWorkspace", workspace: "ws-a", draft };
+    expect(await carry(add)).toEqual({ kind: "applied", revision: store.revision() });
+    const revision = store.revision();
+    expect(ws()?.folders).toEqual(folders);
+    expect(await carry(add)).toEqual({ kind: "unchanged", revision });
+    const replaced = [folders[0], { ...folders[1], identity: "replacement" }];
+    expect(await carry({ ...add, draft: { ...draft, folders: replaced } })).toEqual({
+      kind: "rejected", why: { kind: "failed" },
     });
+    expect(store.revision()).toBe(revision);
+    expect(ws()?.folders).toEqual(folders);
   });
 
   it("suspends local agents and parks remote clients in one archive write, even on redelivery", async () => {

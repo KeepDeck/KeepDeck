@@ -49,7 +49,43 @@ pub struct UnheldTarget {
     pub protected: Protection,
 }
 
+/// Selection in picker order and the other roots whose registrations and
+/// worktree bases must be compared with the new folders.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FolderCheck {
+    pub paths: Vec<Dir>,
+    pub known: Vec<super::world::ProjectFolder>,
+    pub bases: Vec<Dir>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Selected {
+    pub path: Dir,
+    pub resolved: Dir,
+    pub key: (u64, u64),
+    pub id: String,
+    pub identity: Option<String>,
+    pub git: Option<super::world::GitIdentity>,
+    pub linked: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Observations {
+    pub selected: Vec<Selected>,
+    pub linked: Vec<Dir>,
+    pub bases: Vec<Dir>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum InspectionError {
+    Busy,
+    Unavailable(Dir),
+}
+
+pub type Inspection = Result<Observations, InspectionError>;
+
 pub trait Doors: Send + Sync + 'static {
+    fn inspect_project(&self, check: &FolderCheck) -> Inspection;
     fn manage_worktree(
         &self,
         ticket: &keepdeck_lifecycle_api::worktree::Ticket,

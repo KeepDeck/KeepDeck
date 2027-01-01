@@ -32,6 +32,10 @@ fn path(dir: &Dir) -> &Path {
 }
 
 impl Doors for AppDoors {
+    fn inspect_project(&self, check: &keepdeck_lifecycle::domain::doors::FolderCheck) -> keepdeck_lifecycle::domain::doors::Inspection {
+        worktree::project::inspect(&self.locks, check)
+    }
+
     fn manage_worktree(
         &self,
         ticket: &keepdeck_lifecycle_api::worktree::Ticket,

@@ -1,6 +1,6 @@
 /**
  * What the page drafts for the deck when it asks the lifecycle for a new
- * workspace, team or pane: everything the person chose, and nothing the
+ * team or pane: everything the person chose, and nothing the
  * machine mints — the ids are the machine's. A draft travels through the
  * machine untouched (its journal keeps it opaque) and comes back in the
  * command that writes it, read here, field by field, the way every
@@ -10,12 +10,6 @@ import type { ModelChoice } from "@keepdeck/plugin-api";
 import { modelChoiceOf } from "../agents";
 import { isObjectLike, isOneOf } from "../json";
 import type { PaneLocation } from "../deck";
-
-export interface WorkspaceDraft {
-  name: string;
-  cwd: string;
-  worktreeBaseDir: string | null;
-}
 
 export interface TeamDraft {
   name: string;
@@ -80,13 +74,6 @@ export function memberDraft(agent: AgentDraft, role: string, asker: MemberAsker,
 }
 
 const text = (value: unknown): value is string => typeof value === "string";
-
-export function workspaceDraftOf(value: unknown): WorkspaceDraft | null {
-  if (!isObjectLike(value) || !text(value.name) || !text(value.cwd)) return null;
-  const base = value.worktreeBaseDir;
-  if (base !== null && !text(base)) return null;
-  return { name: value.name, cwd: value.cwd, worktreeBaseDir: base };
-}
 
 export function teamDraftOf(value: unknown): TeamDraft | null {
   return isObjectLike(value) && text(value.name) ? { name: value.name } : null;

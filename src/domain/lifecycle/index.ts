@@ -27,6 +27,10 @@ export type Refusal =
   | { kind: "locationHeld" }
   | { kind: "targetLeaving" }
   | { kind: "archived" }
+  | { kind: "projectNameRequired" }
+  | { kind: "folderUnavailable"; path: string }
+  | { kind: "duplicateFolder"; path: string }
+  | { kind: "linkedFolder"; path: string }
   | { kind: "workspaceChanged" }
   | { kind: "blankCwd" }
   | { kind: "relativeCwd" }

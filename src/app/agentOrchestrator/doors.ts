@@ -17,8 +17,6 @@ import {
   nextAutoTeamName,
   sessionClaimant,
   teamIdsOf,
-  workspaceName,
-  worktreeBaseDirOf,
   type PaneSuspendRefusal,
   type TeamActs,
   type Workspace,
@@ -253,16 +251,12 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
     createPane,
     createTeam,
     async createWorkspace(config) {
-      const cwd = config.cwd.trim();
-      const name = workspaceName(config.name, cwd);
-      const base = worktreeBaseDirOf(config.worktreeBaseDir);
       return ask({
         kind: "createWorkspace",
         workspace: mintWorkspaceId(new Set(workspaces().map((ws) => ws.id))),
-        name,
-        cwd,
-        worktreeBase: base,
-        draft: { name, cwd, worktreeBaseDir: base },
+        name: config.name,
+        ...("folders" in config ? { folders: [...config.folders] } : { cwd: config.cwd }),
+        worktreeBase: config.worktreeBaseDir ?? null,
       });
     },
     retryProvisioning: (wsId, teamId) => ask({ kind: "retry", workspace: wsId, team: teamId }),

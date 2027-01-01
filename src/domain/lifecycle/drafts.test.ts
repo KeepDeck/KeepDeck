@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { memberDraft, paneDraftOf, teamDraftOf, workspaceDraftOf } from "./drafts";
+import { memberDraft, paneDraftOf, teamDraftOf } from "./drafts";
 
 describe("the member a door asks for", () => {
   /** The pane's row of a member's draft, its landing set aside. */
@@ -50,13 +50,6 @@ describe("the member a door asks for", () => {
 });
 
 describe("a draft read back from the machine", () => {
-  it("is the workspace the page drafted, or nothing", () => {
-    expect(workspaceDraftOf({ name: "app", cwd: "/repo", worktreeBaseDir: null })).toEqual({ name: "app", cwd: "/repo", worktreeBaseDir: null });
-    expect(workspaceDraftOf({ name: "app", cwd: "/repo", worktreeBaseDir: "/wt" })?.worktreeBaseDir).toBe("/wt");
-    expect(workspaceDraftOf({ name: "app", cwd: "/repo" })).toBeNull();
-    expect(workspaceDraftOf({ name: 1, cwd: "/repo", worktreeBaseDir: null })).toBeNull();
-  });
-
   it("is the team the page drafted, or nothing", () => {
     expect(teamDraftOf({ name: "api" })).toEqual({ name: "api" });
     expect(teamDraftOf(null)).toBeNull();

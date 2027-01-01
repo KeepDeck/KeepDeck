@@ -79,6 +79,20 @@ const state: DeckState = {
 describe("serializeDeck → hydrateDeck round-trip", () => {
   const restored = okDeck(serializeDeck(state));
 
+  it("keeps the selected folders and their identities when the old cwd projection is stale", () => {
+    const folders = [
+      { id: "kernel", path: "/repo", identity: "one", gitIdentity: { root: "/repo", common: "/repo/.git" } },
+      { id: "ui", path: "/ui/sub", gitIdentity: { root: "/ui", common: "/ui/.git", identity: "two" } },
+      { id: "notes", path: "/notes", extra: true },
+    ];
+    const ws = { ...state.workspaces[0], folders, cwd: "/old" };
+    const saved = serializeDeck({ ...state, workspaces: [ws] });
+    const restarted = okDeck(saved).state.workspaces[0];
+    expect(restarted.folders).toEqual(folders);
+    expect(restarted.cwd).toBe("/repo");
+    expect(restarted.teams?.[1].target).toEqual({ kind: "main", folderId: "kernel" });
+  });
+
   it("retains assignment identities across launches and leaves legacy seats for lifecycle", () => {
     const before = serializeDeck(state);
     const old = okDeck(JSON.stringify({ ...JSON.parse(before), version: 17, minVersion: 17 })).state;

@@ -73,8 +73,10 @@ export function deckFactsOf(workspaces: readonly Workspace[]): DeckFacts {
     workspaces: workspaces.map((ws) => ({
       id: ws.id,
       name: ws.name,
-      cwd: ws.cwd,
-      ...(ws.folders && { folders: ws.folders.map(({ id, path }) => ({ id, path })) }),
+      cwd: ws.folders?.[0]?.path ?? ws.cwd,
+      ...(ws.folders && { folders: ws.folders.map(({ id, path, identity, gitIdentity }) => ({
+        id, path, ...(identity !== undefined && { identity }), ...(gitIdentity && { gitIdentity }),
+      })) }),
       mark: ws.mark ?? null,
       worktreeBase: ws.worktreeBaseDir,
       archived: ws.archived?.phase === "archived",

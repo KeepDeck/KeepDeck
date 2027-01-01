@@ -49,12 +49,30 @@ pub struct WorkspaceFacts {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "lifecycle/")]
+#[serde(rename_all = "camelCase")]
 pub struct ProjectFolder {
     pub id: String,
     pub path: Dir,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub identity: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub git_identity: Option<GitIdentity>,
+    /// Current discovery, independent of the last verified attachment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub common: Option<Dir>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "lifecycle/")]
+pub struct GitIdentity {
+    pub root: Dir,
+    pub common: Dir,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub identity: Option<String>,
 }
 
 impl WorkspaceFacts {
@@ -72,7 +90,7 @@ impl ProjectFolder {
     pub const LEGACY_ID: &'static str = "root";
 
     pub fn legacy(path: Dir, common: Option<Dir>) -> Self {
-        Self { id: Self::LEGACY_ID.into(), path, common }
+        Self { id: Self::LEGACY_ID.into(), path, common, identity: None, git_identity: None }
     }
 
     pub fn branch_space(&self) -> &Dir {

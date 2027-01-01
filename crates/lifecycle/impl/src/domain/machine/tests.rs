@@ -174,6 +174,21 @@ impl Sim {
         (next..next + 20).collect()
     }
 
+    fn inspect(&mut self, change: impl FnOnce(&mut crate::domain::doors::Inspection)) {
+        use crate::domain::doors::{Selected, Observations};
+        let (op, check) = self.owed().into_iter().find_map(|effect| match effect {
+            Effect::InspectProject { op, check } => Some((op, check)),
+            _ => None,
+        }).expect("one folder check");
+        let selected = check.paths.into_iter().enumerate().map(|(i, path)| Selected {
+            resolved: path.clone(), path, key: (1, i as u64), id: format!("folder-{i}"),
+            identity: None, git: None, linked: false,
+        }).collect();
+        let mut result = Ok(Observations { selected, bases: check.bases, linked: vec![] });
+        change(&mut result);
+        self.send(Event::ProjectInspected { op, result });
+    }
+
     fn intent(&mut self, intent: Intent) -> AskId {
         let ask = self.next_ask();
         let numbers = self.numbers();
@@ -2408,7 +2423,7 @@ fn a_launch_is_refused_exactly_when_the_snapshot_shows_its_pane_its_team_or_its_
         member: draft(),
     };
     let other = WorkspaceId("ws-b".into());
-    let new_workspace = Intent::CreateWorkspace { workspace: other.clone(), name: "b".into(), cwd: Dir::new("/b"), worktree_base: None, draft: draft(), repo: None };
+    let new_workspace = Intent::CreateWorkspace { workspace: other.clone(), name: "b".into(), cwd: Some("/b".into()), worktree_base: None, folders: None };
     let first_team = Intent::CreateTeam { workspace: other.clone(), team: team("b"), site: Site::Root, draft: draft(), members: vec![draft()] };
 
     use PanePhase as P;
@@ -2511,9 +2526,11 @@ fn a_launch_is_refused_exactly_when_the_snapshot_shows_its_pane_its_team_or_its_
             applied_unsaved(sim);
             sim.state.world.members(&team("n"))[0]
         })),
-        ("the member of the first team of a workspace not saved yet", (W::Live, T::Live, P::Live), Box::new(move |sim| {
+        ("the member of the first team of a newly saved workspace", (W::Live, T::Live, P::Live), Box::new(move |sim| {
             sim.intent(new_workspace.clone());
+            sim.inspect(|_| {});
             sim.apply(|cmd| matches!(cmd, Cmd::AddWorkspace { .. }));
+            sim.save();
             sim.intent(first_team.clone());
             applied_unsaved(sim);
             sim.state.world.members(&team("b"))[0]
@@ -2726,7 +2743,7 @@ fn two_roots() -> DeckFacts {
     row.repo = Some(Dir::new("/repo/.git"));
     row.folders = Some(vec![
         ProjectFolder::legacy(row.cwd.clone(), row.repo.clone()),
-        ProjectFolder { id: "second".into(), path: Dir::new("/second"), common: Some(Dir::new("/second/.git")) },
+        ProjectFolder { id: "second".into(), path: Dir::new("/second"), identity: None, git_identity: None, common: Some(Dir::new("/second/.git")) },
     ]);
     facts
 }
@@ -3173,7 +3190,7 @@ fn a_new_team_or_workspace_id_already_taken_is_refused() {
     let mut sim = Sim::booted();
     let ask = sim.intent(Intent::CreateTeam { workspace: ws(), team: team("1"), site: Site::Root, draft: draft(), members: vec![] });
     assert_eq!(sim.refusal(ask), Some(Refusal::Busy));
-    let ask = sim.intent(Intent::CreateWorkspace { workspace: ws(), name: "x".into(), cwd: Dir::new("/x"), worktree_base: None, draft: draft(), repo: None });
+    let ask = sim.intent(Intent::CreateWorkspace { workspace: ws(), name: "x".into(), cwd: Some("/x".into()), worktree_base: None, folders: None });
     assert_eq!(sim.refusal(ask), Some(Refusal::Busy));
 }
 
@@ -5846,6 +5863,10 @@ fn every_refusal() -> Vec<Refusal> {
         Refusal::LocationHeld,
         Refusal::TargetLeaving,
         Refusal::Archived,
+        Refusal::ProjectNameRequired,
+        Refusal::FolderUnavailable { path: "/missing".into() },
+        Refusal::DuplicateFolder { path: "/duplicate".into() },
+        Refusal::LinkedFolder { path: "/linked".into() },
         Refusal::WorkspaceChanged,
         Refusal::BlankCwd,
         Refusal::RelativeCwd,
@@ -5874,6 +5895,10 @@ fn every_refusal() -> Vec<Refusal> {
             | Refusal::LocationHeld
             | Refusal::TargetLeaving
             | Refusal::Archived
+            | Refusal::ProjectNameRequired
+            | Refusal::FolderUnavailable { .. }
+            | Refusal::DuplicateFolder { .. }
+            | Refusal::LinkedFolder { .. }
             | Refusal::WorkspaceChanged
             | Refusal::BlankCwd
             | Refusal::RelativeCwd
@@ -5900,7 +5925,10 @@ fn every_due() -> Vec<Due> {
     let w = ws;
     let p = PaneId;
     let every = vec![
-        Cmd::AddWorkspace { workspace: w(), draft: draft() },
+        Cmd::AddWorkspace { workspace: w(), draft: crate::domain::command::WorkspaceDraft {
+            name: "app".into(), cwd: Dir::new("/repo"), worktree_base_dir: None,
+            folders: Some(vec![crate::domain::world::ProjectFolder::legacy(Dir::new("/repo"), None)]),
+        } },
         Cmd::ApplyWorkspaceEdit { workspace: w(), instance: Some("i".into()), expected: Default::default(), target: Default::default() },
         Cmd::AddTeam {
             workspace: w(),
@@ -10258,8 +10286,8 @@ fn plugin_roots_include_a_confirmed_archive_without_panes_or_any_active_workspac
         let row = deck.workspaces.last_mut().unwrap();
         row.archived = true;
         row.folders = Some(vec![
-            crate::domain::world::ProjectFolder { id: "first".into(), path: row.cwd.clone(), common: None },
-            crate::domain::world::ProjectFolder { id: "second".into(), path: Dir::new("/extra"), common: None },
+            crate::domain::world::ProjectFolder { id: "first".into(), path: row.cwd.clone(), identity: None, git_identity: None, common: None },
+            crate::domain::world::ProjectFolder { id: "second".into(), path: Dir::new("/extra"), identity: None, git_identity: None, common: None },
         ]);
         let root = facts.workspaces.get_mut(&elsewhere()).unwrap();
         root.archived = Some(true);
@@ -10313,23 +10341,108 @@ fn plugin_roots_survive_archive_and_restore_but_end_on_close() {
 }
 
 #[test]
+fn project_creation_checks_the_last_folder_before_adding_any_of_them() {
+    use crate::domain::doors::InspectionError;
+    let mut sim = Sim::booted();
+    let id = WorkspaceId("new".into());
+    let make = |name: &str, paths: &[&str]| Intent::CreateWorkspace {
+        workspace: id.clone(), name: name.into(), worktree_base: None, cwd: Some("/stale".into()),
+        folders: Some(paths.iter().map(|p| p.to_string()).collect()),
+    };
+    let empty = sim.intent(make("project", &[]));
+    assert_eq!(sim.refusal(empty), Some(Refusal::BlankCwd));
+    let unnamed = sim.intent(make("  ", &["/ok"]));
+    assert_eq!(sim.refusal(unnamed), Some(Refusal::ProjectNameRequired));
+    let create = || make("project", &["/ok", "/other"]);
+    let failed = sim.intent(create());
+    sim.inspect(|result| *result = Err(InspectionError::Unavailable(Dir::new("/other"))));
+    assert_eq!(sim.refusal(failed), Some(Refusal::FolderUnavailable { path: "/other".into() }));
+    let duplicate = sim.intent(create());
+    sim.inspect(|result| result.as_mut().unwrap().selected[1].key = (1, 0));
+    assert_eq!(sim.refusal(duplicate), Some(Refusal::DuplicateFolder { path: "/other".into() }));
+    let lost = sim.intent(create());
+    sim.inspect(|result| result.as_mut().unwrap().linked.push(Dir::new("/other")));
+    assert_eq!(sim.refusal(lost), Some(Refusal::LinkedFolder { path: "/other".into() }));
+    assert!(!sim.state.world.workspaces.contains_key(&id));
+    assert!(sim.pending().is_empty());
+
+    let missing_git = sim.intent(make("project", &["/ok", "/wt/kd-app-1"]));
+    sim.inspect(|_| {});
+    assert_eq!(sim.refusal(missing_git), Some(Refusal::FolderUnavailable { path: "/wt/kd-app-1".into() }));
+
+    let ask = sim.intent(create());
+    sim.inspect(|_| {});
+    let pending = sim.pending();
+    let [Due { cmd: Cmd::AddWorkspace { draft, .. }, .. }] = pending.as_slice() else { panic!("one deck write") };
+    assert_eq!(draft.cwd, Dir::new("/ok"));
+    let project = &sim.state.world.workspaces[&id];
+    assert_eq!(project.folders().map(|folder| folder.path.as_str()).collect::<Vec<_>>(), ["/ok", "/other"]);
+    assert_eq!(draft.folders.as_ref().unwrap(), &project.folders().cloned().collect::<Vec<_>>());
+    sim.reply(|_| true, Outcome::Rejected { why: why("failed") });
+    assert!(matches!(sim.refusal(ask), Some(Refusal::Rejected { .. })));
+    assert!(!sim.state.world.workspaces.contains_key(&id));
+}
+
+#[test]
+fn project_creation_replays_the_same_folders_until_the_new_page_saves_them() {
+    let mut sim = Sim::booted();
+    let ask = sim.intent(serde_json::from_value(json!({
+        "kind": "createWorkspace", "workspace": "legacy", "name": "  ", "cwd": " /old/ ",
+        "worktreeBase": "   ", "draft": {"name": "other", "cwd": "/wrong", "worktreeBaseDir": null}
+    })).unwrap());
+    sim.inspect(|_| {});
+    let original = sim.pending().pop().unwrap();
+    let Cmd::AddWorkspace { draft, .. } = &original.cmd else { panic!("deck write") };
+    assert_eq!(draft.name, "old");
+    assert_eq!(draft.worktree_base_dir, None);
+    assert_eq!(draft.folders.as_ref().unwrap()[0].id, "root");
+    sim.reply(|_| true, Outcome::Applied { revision: None });
+    assert_eq!(sim.answer(ask), None);
+    sim.apply(|_| true);
+    let next = sim.next_ask();
+    sim.send(Event::ActivatePage { ask: next, page: 1 });
+    assert_eq!(sim.pending(), vec![original.clone()]);
+    sim.save();
+    assert_eq!(sim.answer(ask), None);
+    let revision = Revision(sim.revision + 1);
+    sim.send(Event::Page { page: 1, event: PageEvent::Answered {
+        id: original.id, outcome: Outcome::Unchanged { revision: Some(revision) },
+    } });
+    assert_eq!(sim.answer(ask), None);
+    sim.send(Event::Page { page: 1, event: PageEvent::DeckSaved { revision } });
+    sim.accepted_op(ask);
+}
+
+#[test]
 fn plugin_roots_and_native_writes_wait_for_a_saved_workspace() {
     let mut sim = Sim::starting(root_facts());
     let id = WorkspaceId("new".into());
-    sim.intent(Intent::CreateWorkspace {
-        workspace: id.clone(), name: "new".into(), cwd: Dir::new("/new"),
-        worktree_base: None, draft: draft(), repo: None,
+    let ask = sim.intent(Intent::CreateWorkspace {
+        workspace: id.clone(), name: "new".into(), cwd: None, worktree_base: None,
+        folders: Some(vec!["/new".into(), "/notes".into()]),
     });
+    sim.inspect(|_| {});
     sim.apply(|cmd| matches!(cmd, Cmd::AddWorkspace { .. }));
+    assert_eq!(sim.answer(ask), None);
+    let first = sim.intent(Intent::CreateTeam {
+        workspace: id.clone(), team: team("first"), site: Site::Root, draft: draft(), members: vec![draft()],
+    });
+    assert_eq!(sim.refusal(first), Some(Refusal::Busy));
     sim.facts(|facts| {
         facts.workspaces.insert(id.clone(), start::StartWorkspace {
             instance: "new#1".into(), cwd: "/new".into(), assigned_at: facts.deck_rev,
-            folder_id: None, archived: None, teams: BTreeMap::new(),
+            folder_id: Some("folder-0".into()), archived: None, teams: BTreeMap::new(),
         });
     });
     assert!(!sim.state.live_roots().0.contains_key(&id));
     assert!(!sim.state.plugin_roots().0.contains_key(&id));
+    let launch = sim.next_ask();
+    sim.send(Event::Lease { ask: launch, lease: LeaseAsk::Launch {
+        workspace: id.clone(), owner: LaunchOwner::Plugin { plugin: "run".into(), workspace: id.clone() }, dir: Some(Dir::new("/new")),
+    } });
+    assert_eq!(sim.refusal(launch), Some(Refusal::Busy));
     sim.save();
+    sim.accepted_op(ask);
     assert_eq!(sim.state.live_roots().0[&id].directory.cwd, "/new");
     assert_eq!(sim.state.plugin_roots().0[&id].directory.cwd, "/new");
 }
@@ -10348,7 +10461,7 @@ fn plugin_roots_and_native_writes_revoke_on_disagreement_even_if_the_first_folde
     let live = sim.state.live_roots().0[&elsewhere()].directory.generation;
     let plugins = sim.state.plugin_roots().clone();
     sim.state.world.workspaces.get_mut(&elsewhere()).unwrap().additional.push(crate::domain::world::ProjectFolder {
-        id: "second".into(), path: Dir::new("/second"), common: None,
+        id: "second".into(), path: Dir::new("/second"), identity: None, git_identity: None, common: None,
     });
     sim.facts(|facts| facts.workspaces.get_mut(&elsewhere()).unwrap().folder_id = Some("root".into()));
     sim.facts(|_| {});
@@ -10530,8 +10643,8 @@ fn standalone_rejects_late_placement_aliases_without_changing_the_running_worker
     let add = |sim: &mut Sim, alias: Option<&str>| {
         let ask = sim.next_ask();
         let intent = Intent::CreateWorkspace {
-            workspace: WorkspaceId("alias".into()), name: "alias".into(), cwd: Dir::new("/link"),
-            worktree_base: None, draft: draft(), repo: None,
+            workspace: WorkspaceId("alias".into()), name: "alias".into(), cwd: Some("/link".into()),
+            worktree_base: None, folders: None,
         };
         let numbers = sim.numbers();
         sim.send(Event::Assigning { ask, intent, candidates: Vec::new(), numbers, resolved: alias.map(Dir::new) });
@@ -10541,6 +10654,15 @@ fn standalone_rejects_late_placement_aliases_without_changing_the_running_worker
     assert_eq!(add(&mut sim, Some("/new/sub")), Some(Refusal::LocationHeld));
     assert_eq!(add(&mut sim, None), Some(Refusal::Busy));
     assert_eq!(add(&mut sim, Some("/unrelated")), None);
+    sim.inspect(|result| *result = Err(crate::domain::doors::InspectionError::Busy));
+    let ask = sim.next_ask();
+    let intent = Intent::CreateWorkspace {
+        workspace: WorkspaceId("other".into()), name: "other".into(), cwd: None, worktree_base: None,
+        folders: Some(vec!["/free".into(), "/alias".into()]),
+    };
+    sim.send(Event::Assigning { ask, intent, candidates: vec![], numbers: vec![], resolved: Some(Dir::new("/free")) });
+    sim.inspect(|result| result.as_mut().unwrap().selected[1].resolved = Dir::new("/new/sub"));
+    assert_eq!(sim.refusal(ask), Some(Refusal::LocationHeld));
     assert_eq!(worker(&sim), before);
 }
 
@@ -10592,8 +10714,8 @@ fn nested_write_excludes_other_placements_until_release_and_rechecks_occupancy()
         sim.refusal(ask)
     };
     let alias = Intent::CreateWorkspace {
-        workspace: WorkspaceId("alias".into()), name: "alias".into(), cwd: Dir::new("/alias/lib"),
-        worktree_base: None, draft: draft(), repo: None,
+        workspace: WorkspaceId("alias".into()), name: "alias".into(), cwd: Some("/alias/lib".into()),
+        worktree_base: None, folders: None,
     };
     assert_eq!(placement(&mut sim, alias.clone(), Some("/physical/vendor/lib")), Some(Refusal::LocationHeld));
     assert_eq!(placement(&mut sim, alias, None), Some(Refusal::Busy));

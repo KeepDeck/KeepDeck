@@ -10,6 +10,7 @@
 //! state), since concurrent git writes race on the shared `.git` locks.
 
 pub(crate) mod creation;
+pub(crate) mod project;
 mod managed;
 pub(crate) mod unheld;
 pub(crate) use managed::{execute_worktree, manage_worktree, resolved};
@@ -779,11 +780,10 @@ mod tests {
                 std::os::unix::fs::symlink(&child.root, &late_alias).unwrap();
                 let cwd = Dir::new(late_alias.to_str().unwrap());
                 let resolved = Some(managed::resolved(&cwd).unwrap());
-                use keepdeck_lifecycle::domain::model::{Draft, Intent};
+                use keepdeck_lifecycle::domain::model::Intent;
                 let intent = Intent::CreateWorkspace {
                     workspace: keepdeck_lifecycle::domain::ids::WorkspaceId("late".into()),
-                    name: "late".into(), cwd, worktree_base: None, repo: None,
-                    draft: Draft(serde_json::Value::Null),
+                    name: "late".into(), cwd: Some(cwd.as_str().into()), folders: None, worktree_base: None,
                 };
                 let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| Event::Assigning {
                     ask, intent, candidates: Vec::new(), numbers: Vec::new(), resolved,

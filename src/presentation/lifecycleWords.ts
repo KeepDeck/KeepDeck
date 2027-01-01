@@ -44,6 +44,14 @@ export function refusalText(refusal: Refusal): string {
       return "It is on its way out.";
     case "archived":
       return "Its workspace is archived.";
+    case "projectNameRequired":
+      return "Enter a project name.";
+    case "folderUnavailable":
+      return `KeepDeck could not verify ${refusal.path}. Check the folder and try again.`;
+    case "duplicateFolder":
+      return `${refusal.path} is already in this project.`;
+    case "linkedFolder":
+      return `${refusal.path} is a linked worktree. Choose a folder in the main checkout.`;
     case "workspaceChanged":
       return "The workspace changed while you were editing it. Check its settings and try again.";
     case "blankCwd":

@@ -115,8 +115,8 @@ export function serializeDeck(
       name: ws.name,
       // Sparse: only letters the person chose.
       ...(ws.mark !== undefined && { mark: ws.mark }),
-      cwd: ws.cwd,
-      folders: ws.folders?.map((folder, i) => i === 0 ? { ...folder, path: ws.cwd } : folder) ?? [{ id: "root", path: ws.cwd }],
+      cwd: ws.folders?.[0]?.path ?? ws.cwd,
+      folders: ws.folders ?? [{ id: "root", path: ws.cwd }],
       worktreeBaseDir: ws.worktreeBaseDir,
       ...(ws.lastModels !== undefined && { lastModels: ws.lastModels }),
       // Sparse: only a workspace put away carries the marker, written whole.
@@ -469,7 +469,7 @@ const PANE_KNOWN_KEYS: ReadonlySet<string> = new Set([
 function teamTarget(ws: Workspace, team: Team): Team["target"] {
   if (team.location.kind === "provisioning") return team.target?.kind === "pending" ? team.target : { kind: "pending" };
   if (team.target && team.target.kind !== "pending") return team.target;
-  return sameDirectory(team.location.cwd, ws.cwd) ? { kind: "main", folderId: ws.folders?.[0].id ?? "root" } : { kind: "legacy" };
+  return sameDirectory(team.location.cwd, ws.folders?.[0]?.path ?? ws.cwd) ? { kind: "main", folderId: ws.folders?.[0].id ?? "root" } : { kind: "legacy" };
 }
 
 function readFolders(value: unknown, cwd: string): ProjectFolder[] | null {
@@ -477,7 +477,11 @@ function readFolders(value: unknown, cwd: string): ProjectFolder[] | null {
   const folders: ProjectFolder[] = [];
   for (const folder of value) {
     if (!isJsonRecord(folder)) return null;
-    const { id, path } = folder;
+    const { id, path, identity, gitIdentity } = folder;
+    if (identity !== undefined && typeof identity !== "string") return null;
+    if (gitIdentity !== undefined && (!isJsonRecord(gitIdentity) ||
+      typeof gitIdentity.root !== "string" || typeof gitIdentity.common !== "string" ||
+      (gitIdentity.identity !== undefined && typeof gitIdentity.identity !== "string"))) return null;
     if (typeof id !== "string" || !id.trim() ||
       typeof path !== "string" || !path.trim() ||
       folders.some((prior) => prior.id === id || sameDirectory(prior.path, path))) return null;

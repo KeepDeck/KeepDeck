@@ -1,0 +1,280 @@
+//! Observe a whole selection without changing any checkout. Keep descriptors
+//! open across both reads so a replacement cannot recycle a directory's inode.
+use super::{creation::dir, identity, resolved, DirectoryId, RepoLocks};
+use crate::fs_beneath::{identity_of, open_dir};
+use keepdeck_git::{
+    checkout::{read_facts, Checkout, Facts, Kind},
+    operation::worktree,
+};
+use keepdeck_lifecycle::domain::{
+    dir::Dir,
+    doors::{
+        FolderCheck, Inspection,
+        InspectionError::{self, Busy, Unavailable},
+        Observations, Selected,
+    },
+    world::GitIdentity,
+};
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
+
+struct Pin {
+    path: PathBuf,
+    file: File,
+    key: DirectoryId,
+}
+
+impl Pin {
+    fn open(path: &Path) -> Option<Self> {
+        let path = path.canonicalize().ok()?;
+        let file = open_dir(&path).ok()?;
+        let meta = file.metadata().ok()?;
+        let key = DirectoryId {
+            device: meta.dev(),
+            inode: meta.ino(),
+        };
+        Some(Self { path, file, key })
+    }
+
+    fn current(&self, requested: &Path) -> bool {
+        requested.canonicalize().is_ok_and(|at| at == self.path)
+            && identity(&self.path).is_ok_and(|key| key == self.key)
+    }
+
+    fn stamp(&self) -> Result<Option<String>, InspectionError> {
+        identity_of(&self.file)
+            .map_err(|_| Busy)?
+            .map(|value| serde_json::to_string(&value).map_err(|_| Busy))
+            .transpose()
+    }
+}
+
+struct Folder<'a> {
+    path: &'a Dir,
+    selected: Pin,
+    git: Option<(Facts, Pin)>,
+}
+
+impl<'a> Folder<'a> {
+    fn read(path: &'a Dir) -> Result<Self, InspectionError> {
+        let unavailable = || Unavailable(path.clone());
+        let requested = Path::new(path.as_str());
+        let selected = Pin::open(requested).ok_or_else(unavailable)?;
+        let git = match read_facts(requested).map_err(|_| unavailable())? {
+            None => None,
+            Some(facts) => {
+                let common = Pin::open(&facts.layout.common).ok_or_else(unavailable)?;
+                Some((facts, common))
+            }
+        };
+        Ok(Self {
+            path,
+            selected,
+            git,
+        })
+    }
+
+    fn verify(&self) -> Result<Selected, InspectionError> {
+        let unavailable = || Unavailable(self.path.clone());
+        let requested = Path::new(self.path.as_str());
+        if !self.selected.current(requested) {
+            return Err(unavailable());
+        }
+        let git = if let Some((facts, common)) = &self.git {
+            if facts.selected != self.selected.path || !common.current(&facts.layout.common) {
+                return Err(unavailable());
+            }
+            Some(GitIdentity {
+                root: dir(&facts.layout.root).ok_or_else(unavailable)?,
+                common: dir(&common.path).ok_or_else(unavailable)?,
+                identity: common.stamp()?,
+            })
+        } else {
+            None
+        };
+        Ok(Selected {
+            path: self.path.clone(),
+            resolved: dir(&self.selected.path).ok_or_else(unavailable)?,
+            key: (self.selected.key.device, self.selected.key.inode),
+            id: uuid::Uuid::new_v4().to_string(),
+            identity: self.selected.stamp()?,
+            git,
+            linked: self
+                .git
+                .as_ref()
+                .is_some_and(|(facts, _)| facts.kind == Kind::Linked),
+        })
+    }
+}
+
+pub(crate) fn inspect(locks: &RepoLocks, check: &FolderCheck) -> Inspection {
+    let folders = check
+        .paths
+        .iter()
+        .map(Folder::read)
+        .collect::<Result<Vec<_>, _>>()?;
+    // One lock per physical common directory, in the same order as writers.
+    // The map orders only the locks. The deck keeps the picker's order.
+    let mut repos = BTreeMap::new();
+    let mut linked = Vec::new();
+    for (facts, common) in folders.iter().filter_map(|f| f.git.as_ref()) {
+        repos.insert(common.key, None);
+        for row in facts.registrations.iter().filter(|row| !row.main) {
+            linked.push(dir(&row.path).ok_or(Busy)?);
+        }
+    }
+    // A linked checkout can lose its .git file. Consult reachable known
+    // repositories as well, including registrations Git marks prunable.
+    if folders.iter().any(|folder| folder.git.is_none()) {
+        for known in &check.known {
+            // A plain project folder may have gained a repository since
+            // boot. A saved checkout root also survives a missing subfolder.
+            let open = |path: &Dir| Checkout::open(Path::new(path.as_str())).ok();
+            let Some(repo) = open(&known.path)
+                .or_else(|| known.git_identity.as_ref().and_then(|git| open(&git.root)))
+            else {
+                continue;
+            };
+            let key = identity(&repo.layout().common).map_err(|_| Busy)?;
+            if let std::collections::btree_map::Entry::Vacant(slot) = repos.entry(key) {
+                let root = Checkout::open(&repo.layout().root).map_err(|_| Busy)?;
+                if root.layout() != repo.layout() || repo.verify().is_err() {
+                    return Err(Busy);
+                }
+                slot.insert(Some(root));
+            }
+        }
+    }
+    let common: Vec<_> = repos.keys().map(|key| locks.common.for_key(*key)).collect();
+    let _guards = common
+        .iter()
+        .map(|lock| lock.try_read().map_err(|_| Busy))
+        .collect::<Result<Vec<_>, _>>()?;
+    for repo in repos.values().flatten() {
+        for row in worktree::list(repo)
+            .map_err(|_| Busy)?
+            .into_iter()
+            .filter(|row| !row.main)
+        {
+            let path = dir(&row.path).ok_or(Busy)?;
+            linked.push(resolved(&path).map_err(|_| Busy)?);
+        }
+    }
+    let bases = check
+        .bases
+        .iter()
+        .map(|base| resolved(base).map_err(|_| Unavailable(base.clone())))
+        .collect::<Result<_, _>>()?;
+    for folder in &folders {
+        let current = read_facts(Path::new(folder.path.as_str()))
+            .map_err(|_| Unavailable(folder.path.clone()))?;
+        if current.as_ref() != folder.git.as_ref().map(|(facts, _)| facts) {
+            return Err(Unavailable(folder.path.clone()));
+        }
+    }
+    let selected = folders
+        .iter()
+        .map(Folder::verify)
+        .collect::<Result<_, _>>()?;
+    Ok(Observations {
+        selected,
+        linked,
+        bases,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{git, project_repo};
+    use super::*;
+    use keepdeck_lifecycle::domain::world::ProjectFolder;
+    use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn checks_the_selected_subdirectory_and_both_repositories_without_reordering() {
+        let home = tempfile::tempdir().unwrap();
+        let base = home.path().canonicalize().unwrap();
+        let first = project_repo(&base, "first");
+        let second = project_repo(&base, "second");
+        let sub = second.join("sub");
+        let plain = base.join("notes");
+        let alias = base.join("alias");
+        fs::create_dir(&sub).unwrap();
+        fs::create_dir(&plain).unwrap();
+        symlink(&sub, &alias).unwrap();
+        let paths = [&sub, &first, &second, &plain, &alias]
+            .map(|path| dir(path).unwrap())
+            .to_vec();
+        let mut check = FolderCheck {
+            paths,
+            known: vec![],
+            bases: vec![],
+        };
+        let locks = RepoLocks::default();
+        for _ in 0..2 {
+            let facts = inspect(&locks, &check).unwrap();
+            assert!(facts.selected.iter().map(|row| &row.path).eq(&check.paths));
+            let selected = |at: &Path| {
+                facts
+                    .selected
+                    .iter()
+                    .find(|f| f.path == dir(at).unwrap())
+                    .unwrap()
+            };
+            assert_eq!(selected(&sub).resolved, dir(&sub).unwrap());
+            assert_eq!(selected(&sub).key, selected(&alias).key);
+            assert_eq!(selected(&sub).git, selected(&second).git);
+            assert_eq!(
+                selected(&sub).git.as_ref().unwrap().root,
+                dir(&second).unwrap()
+            );
+            assert_ne!(selected(&first).git, selected(&second).git);
+            assert!(selected(&plain).git.is_none());
+            check.paths.reverse();
+        }
+        let lock = locks.for_repo(&first).unwrap();
+        let guard = lock.write().unwrap();
+        assert_eq!(inspect(&locks, &check), Err(Busy));
+        drop(guard);
+
+        let old = Folder::read(&check.paths[3]).unwrap();
+        fs::rename(&plain, base.join("away")).unwrap();
+        assert_eq!(
+            inspect(&locks, &check),
+            Err(Unavailable(dir(&plain).unwrap()))
+        );
+        fs::create_dir(&plain).unwrap();
+        assert_eq!(old.verify(), Err(Unavailable(dir(&plain).unwrap())));
+    }
+
+    #[test]
+    fn a_lost_git_marker_still_has_a_registration_in_a_known_repository() {
+        let home = tempfile::tempdir().unwrap();
+        let base = home.path().canonicalize().unwrap();
+        let main = project_repo(&base, "main");
+        let linked = base.join("linked");
+        git(
+            &main,
+            &["worktree", "add", "-qb", "other", linked.to_str().unwrap()],
+        );
+        let path = dir(&linked).unwrap();
+        let known = ProjectFolder::legacy(dir(&main).unwrap(), None);
+        let check = FolderCheck {
+            paths: vec![path.clone()],
+            known: vec![known],
+            bases: vec![],
+        };
+        let locks = RepoLocks::default();
+        assert!(inspect(&locks, &check).unwrap().selected[0].linked);
+        fs::rename(linked.join(".git"), base.join("marker")).unwrap();
+        let facts = inspect(&locks, &check).unwrap();
+        assert!(facts.selected[0].git.is_none());
+        assert!(facts.linked.contains(&path));
+        assert!(!linked.join(".git").exists());
+        assert_eq!(fs::read_to_string(linked.join("README.md")).unwrap(), "hi");
+    }
+}

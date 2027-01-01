@@ -19,13 +19,14 @@ import type { StartTarget } from "./StartTarget";
 import type { TeamId } from "./TeamId";
 import type { TeamPlace } from "./TeamPlace";
 import type { WakeEdit } from "./WakeEdit";
+import type { WorkspaceDraft } from "./WorkspaceDraft";
 import type { WorkspaceId } from "./WorkspaceId";
 import type { WorkspaceSettings } from "./WorkspaceSettings";
 
 /**
  * One command, by its owner.
  */
-export type Cmd = { "kind": "addWorkspace", workspace: WorkspaceId, draft: Draft, } | { "kind": "applyWorkspaceEdit", workspace: WorkspaceId, 
+export type Cmd = { "kind": "addWorkspace", workspace: WorkspaceId, draft: WorkspaceDraft, } | { "kind": "applyWorkspaceEdit", workspace: WorkspaceId, 
 /**
  * Only a replay on a replacement page has no instance.
  */

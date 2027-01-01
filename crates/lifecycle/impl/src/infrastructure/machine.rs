@@ -78,6 +78,9 @@ mod tests {
     }
 
     impl Doors for FakeDoors {
+        fn inspect_project(&self, _: &crate::domain::doors::FolderCheck) -> crate::domain::doors::Inspection {
+            unreachable!()
+        }
         fn manage_worktree(
             &self,
             _ticket: &keepdeck_lifecycle_api::worktree::Ticket,

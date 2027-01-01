@@ -65,6 +65,12 @@ pub(super) fn activate(state: &mut State, ask: AskId, page: u64, fx: &mut Fx) {
             sent.outcome = None;
             sent.needs_receipt = false;
         }
+        // No dependent operation starts before a creation is saved. The
+        // replacement page can therefore compare the entire project again.
+        if matches!(sent.cmd, crate::domain::command::Cmd::AddWorkspace { .. }) {
+            sent.outcome = None;
+            sent.needs_receipt = false;
+        }
         if sent.cmd.owner() == Owner::Deck && sent.answered() && !sent.settled(state.saved) {
             // A removal and a conversation clear both hold their next step
             // until saved. The restored pane can now be parked: its stale

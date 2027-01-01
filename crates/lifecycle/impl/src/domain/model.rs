@@ -238,14 +238,14 @@ pub enum Intent {
     CreateWorkspace {
         workspace: WorkspaceId,
         name: String,
-        cwd: Dir,
+        /// The original single-folder request. A list always takes precedence.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        cwd: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        folders: Option<Vec<String>>,
         worktree_base: Option<Dir>,
-        draft: Draft,
-        /// Its repository's git common dir — the host fills it, the page
-        /// does not know it.
-        #[serde(default)]
-        #[ts(skip)]
-        repo: Option<Dir>,
     },
     EditWorkspace {
         workspace: WorkspaceId,
@@ -350,7 +350,7 @@ impl Intent {
     /// A caller-supplied location that can acquire a new workspace or team.
     pub fn placement(&self) -> Option<Dir> {
         match self {
-            Self::CreateWorkspace { cwd, .. } => Some(cwd.clone()),
+            Self::CreateWorkspace { cwd, folders, .. } => folders.as_ref().map_or_else(|| cwd.as_deref(), |paths| paths.first().map(String::as_str)).map(Dir::new),
             Self::CreateTeam { site, .. } | Self::Continue { landing: Landing::NewTeam { site, .. }, .. } => match site {
                 Site::Existing { cwd } => Some(cwd.clone()),
                 Site::New { place: Some(place), .. } => Some(place.path.clone()),
@@ -484,6 +484,10 @@ pub enum Refusal {
     TargetLeaving,
     /// Its workspace is archived, or being archived.
     Archived,
+    ProjectNameRequired,
+    FolderUnavailable { path: String },
+    DuplicateFolder { path: String },
+    LinkedFolder { path: String },
     WorkspaceChanged,
     BlankCwd,
     RelativeCwd,

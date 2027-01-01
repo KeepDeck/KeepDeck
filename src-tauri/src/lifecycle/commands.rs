@@ -91,11 +91,8 @@ pub async fn lifecycle_boot_handshake(
 }
 
 #[tauri::command]
-pub async fn lifecycle_intent(lifecycle: tauri::State<'_, Lifecycle>, mut intent: Intent) -> Result<Reply, String> {
+pub async fn lifecycle_intent(lifecycle: tauri::State<'_, Lifecycle>, intent: Intent) -> Result<Reply, String> {
     let placement = intent.placement();
-    if let Intent::CreateWorkspace { repo, .. } = &mut intent {
-        *repo = placement.as_ref().and_then(repo_of);
-    }
     let candidates: Vec<_> = (0..intent.assignment_count()).map(|_| uuid::Uuid::new_v4().to_string()).collect();
     // A spare for each: the machine passes over a number that has named a pane.
     let numbers = (0..2 * candidates.len()).map(|_| pane_number()).collect();

@@ -100,6 +100,21 @@ export const refusals: Refusal[] = [
     "kind": "archived"
   },
   {
+    "kind": "projectNameRequired"
+  },
+  {
+    "kind": "folderUnavailable",
+    "path": "/missing"
+  },
+  {
+    "kind": "duplicateFolder",
+    "path": "/duplicate"
+  },
+  {
+    "kind": "linkedFolder",
+    "path": "/linked"
+  },
+  {
     "kind": "workspaceChanged"
   },
   {
@@ -293,6 +308,45 @@ export const replies: Reply[] = [
       "kind": "refused",
       "refusal": {
         "kind": "archived"
+      }
+    },
+    "kind": "answered"
+  },
+  {
+    "answer": {
+      "kind": "refused",
+      "refusal": {
+        "kind": "projectNameRequired"
+      }
+    },
+    "kind": "answered"
+  },
+  {
+    "answer": {
+      "kind": "refused",
+      "refusal": {
+        "kind": "folderUnavailable",
+        "path": "/missing"
+      }
+    },
+    "kind": "answered"
+  },
+  {
+    "answer": {
+      "kind": "refused",
+      "refusal": {
+        "kind": "duplicateFolder",
+        "path": "/duplicate"
+      }
+    },
+    "kind": "answered"
+  },
+  {
+    "answer": {
+      "kind": "refused",
+      "refusal": {
+        "kind": "linkedFolder",
+        "path": "/linked"
       }
     },
     "kind": "answered"
@@ -594,7 +648,15 @@ export const dues: Due[] = [
   {
     "cmd": {
       "draft": {
-        "agentType": "cli-a"
+        "cwd": "/repo",
+        "folders": [
+          {
+            "id": "root",
+            "path": "/repo"
+          }
+        ],
+        "name": "app",
+        "worktreeBaseDir": null
       },
       "kind": "addWorkspace",
       "workspace": "ws-a"

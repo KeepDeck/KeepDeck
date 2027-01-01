@@ -14,17 +14,18 @@ import type { Team } from "./teams/model";
  * here — the agent type and its YOLO mode are decided by whoever adds an
  * agent, one agent at a time. */
 export interface SpawnConfig {
-  /** Workspace name as typed; [`workspaceName`] decides what blank means. */
+  /** Workspace name as typed. Lifecycle supplies the legacy default. */
   name: string;
   cwd: string;
-  /** Base folder for per-agent git worktrees as typed; [`worktreeBaseDirOf`]
-   * decides what blank means (`null` = agents run in `cwd`). */
+  /** Optional worktree base as typed. */
   worktreeBaseDir: string | null;
 }
 
 export interface ProjectFolder {
   id: string;
   path: string;
+  identity?: string;
+  gitIdentity?: { root: string; common: string; identity?: string };
 }
 
 /** A workspace owns its own set of agent panes, rooted at one working
@@ -261,17 +262,6 @@ export function setWorkspacePluginSlot(
 /** The folder name suggested by the create form. */
 export function autoWorkspaceName(cwd: string): string {
   return baseName(cwd) || "Workspace";
-}
-
-/** The name supplied at creation or the suggestion for a blank name. */
-export function workspaceName(raw: string, cwd: string): string {
-  return raw.trim() || autoWorkspaceName(cwd);
-}
-
-/** A blank base folder at creation means no base. */
-export function worktreeBaseDirOf(raw: string | null): string | null {
-  const path = raw?.trim() ?? "";
-  return path === "" ? null : path;
 }
 
 /** The longest letters a mark holds — what fits its tile. */

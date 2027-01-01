@@ -786,24 +786,6 @@ fn refused(outcome: &Outcome) -> Option<Refusal> {
     }
 }
 
-pub fn advance_workspace(state: &mut State, id: OpId, fx: &mut Fx) {
-    let saved = state.saved;
-    let op = state.ops.get_mut(&id).expect("the op");
-    let workspace = op.workspace.clone();
-    if let Some(Some(outcome)) = outcome_of(op, |cmd| matches!(cmd, Cmd::AddWorkspace { .. })) {
-        if let Some(refusal) = refused(outcome) {
-            answer_op(op, fx, Answer::refused(refusal));
-            state.world.workspaces.remove(&workspace);
-            state.ops.remove(&id);
-            return;
-        }
-        answer_op(op, fx, Answer::Accepted { op: id, minted: Minted { workspace: Some(workspace), ..Minted::default() } });
-        if op.all_settled(saved) {
-            finish(state, id);
-        }
-    }
-}
-
 pub fn advance_create(state: &mut State, id: OpId, fx: &mut Fx) {
     let stage = match &state.ops[&id].kind {
         Kind::Create(create) => create.stage,

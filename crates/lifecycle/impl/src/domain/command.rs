@@ -134,13 +134,26 @@ fn is_false(value: &bool) -> bool {
     !value
 }
 
+/// One complete project. Older page commands carried only cwd.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct WorkspaceDraft {
+    pub name: String,
+    pub cwd: Dir,
+    pub worktree_base_dir: Option<Dir>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub folders: Option<Vec<crate::domain::world::ProjectFolder>>,
+}
+
 /// One command, by its owner.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub enum Cmd {
     // ------------------------------------------------------------ the deck
-    AddWorkspace { workspace: WorkspaceId, draft: Draft },
+    AddWorkspace { workspace: WorkspaceId, draft: WorkspaceDraft },
     ApplyWorkspaceEdit {
         workspace: WorkspaceId,
         /// Only a replay on a replacement page has no instance.
