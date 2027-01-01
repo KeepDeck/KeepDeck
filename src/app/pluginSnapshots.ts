@@ -39,7 +39,7 @@ function toPaneSnapshot(ws: Workspace, pane: Pane) {
   // When a team returns to the first folder, dock tabs need a path to
   // follow from a member who stayed outside it to a new start inside it.
   const showFirstFolder = !showCwd && pane.start?.kind === "fixed" &&
-    target.kind === "attached" && (ws.folders?.length ?? 0) > 1 &&
+    target.kind === "attached" &&
     membersOf(ws, team.id).some(
       ({ start }) => start?.kind === "fixed" && !sameDirectory(start.cwd, ws.cwd),
     );

@@ -25,7 +25,10 @@ const ws: Workspace = {
   panes: [
     { id: "p1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } },
     { id: "p2", agentType: "codex", team: { roleId: null, teamId: "team-r", role: "lead" }, autoTitle: "vitest --watch" },
-    { id: "p3", agentType: "kimi", team: { roleId: null, teamId: "team-r", role: "impl-1" }, name: "Named", autoTitle: "ignored" },
+    {
+      id: "p3", agentType: "kimi", team: { roleId: null, teamId: "team-r", role: "impl-1" },
+      name: "Named", autoTitle: "ignored", start: { kind: "fixed", cwd: "/repo" },
+    },
   ],
 };
 
@@ -50,19 +53,13 @@ describe("toWorkspaceSnapshot", () => {
     });
   });
 
-  it.each([
-    {
-      layout: "two project folders",
-      folders: [{ id: "kernel", path: "/repo" }, { id: "k0", path: "/k0" }],
-      rootPaneCwd: { cwd: "/repo" },
-    },
-    { layout: "one project folder", folders: [{ id: "kernel", path: "/repo" }], rootPaneCwd: {} },
-  ])("projects saved pane starts in $layout after teams switch targets", ({ folders, rootPaneCwd }) => {
-    const snapshot = toWorkspaceSnapshot({
+  it("keeps saved pane starts distinct after teams switch targets and an unused folder is removed", () => {
+    const firstFolder = { id: "kernel", path: "/repo" };
+    const project: Workspace = {
       ...ws,
-      folders,
+      folders: [firstFolder, { id: "other", path: "/other" }],
       teams: [
-        { id: "team-1", name: "k0", location: { kind: "attached", cwd: "/k0/wt", branch: "kd/k0" } },
+        { id: "team-1", name: "x", location: { kind: "attached", cwd: "/repo/wt", branch: "kd/x" } },
         { id: "team-r", name: "deck", location: { kind: "attached", cwd: "/repo" } },
       ],
       panes: [
@@ -70,33 +67,35 @@ describe("toWorkspaceSnapshot", () => {
         {
           ...ws.panes[2], id: "new",
           team: { ...ws.panes[2].team, teamId: "team-1" },
-          start: { kind: "fixed", cwd: "/k0/wt", branch: "kd/k0" },
+          start: { kind: "fixed", cwd: "/repo/wt", branch: "kd/x" },
         },
-        // team-r returned to /repo. Its old lead kept the prior start.
-        { ...ws.panes[1], start: { kind: "fixed", cwd: "/k0/old", branch: "kd/old" } },
+        // team-r returned to /repo. Its old lead stayed in its linked worktree.
+        { ...ws.panes[1], start: { kind: "fixed", cwd: "/repo/old", branch: "kd/old" } },
         { ...ws.panes[0], id: "pending", team: { ...ws.panes[0].team, role: "impl-2" }, start: { kind: "pending" } },
         {
           ...ws.panes[1], id: "unresolved",
           team: { ...ws.panes[1].team, role: "impl-2" },
           start: { kind: "unresolved", original: { agent: "codex", sessionId: "old-session", cwd: "/unverified" } },
         },
-        { ...ws.panes[2], start: { kind: "fixed", cwd: "/repo" } },
+        ws.panes[2],
       ],
-    });
+    };
+    const snapshot = toWorkspaceSnapshot(project);
 
     expect(snapshot.cwd).toBe("/repo");
     expect(snapshot.teams).toEqual([
-      { id: "team-1", name: "k0", cwd: "/k0/wt", branch: "kd/k0" },
+      { id: "team-1", name: "x", cwd: "/repo/wt", branch: "kd/x" },
       { id: "team-r", name: "deck", cwd: "/repo" },
     ]);
     expect(snapshot.panes.map(({ name: _name, agentType: _agentType, ...location }) => location)).toStrictEqual([
       { id: "p1", team: "team-1", cwd: "/repo", branch: "main" },
-      { id: "new", team: "team-1", cwd: "/k0/wt", branch: "kd/k0" },
-      { id: "p2", team: "team-r", cwd: "/k0/old", branch: "kd/old" },
+      { id: "new", team: "team-1", cwd: "/repo/wt", branch: "kd/x" },
+      { id: "p2", team: "team-r", cwd: "/repo/old", branch: "kd/old" },
       { id: "pending", team: "team-1" },
       { id: "unresolved", team: "team-r" },
-      { id: "p3", team: "team-r", ...rootPaneCwd },
+      { id: "p3", team: "team-r", cwd: "/repo" },
     ]);
+    expect(toWorkspaceSnapshot({ ...project, folders: [firstFolder] })).toStrictEqual(snapshot);
   });
 
   it("pane name precedence is manual name, then auto title, then id", () => {
