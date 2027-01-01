@@ -376,7 +376,15 @@ fn gitdir(line: &[u8]) -> Option<&Path> {
 
 /// The nearest checkout's gitfile can survive the removal of its private
 /// directory. This is a one-way reference, never proof of registration.
-pub fn worktree_link(start: &Path) -> Option<(&Path, PathBuf)> {
+pub fn worktree_link(mut start: &Path) -> Option<(&Path, PathBuf)> {
+    // The recorded start can outlive a subdirectory. Skip only a missing
+    // suffix, stopping at symlinks, inaccessible entries and checkout roots.
+    while let Err(error) = start.symlink_metadata() {
+        if error.kind() != ErrorKind::NotFound {
+            return None;
+        }
+        start = start.parent()?;
+    }
     for root in start.ancestors() {
         let dir = directory(root).ok()?;
         // A .git directory or an unreadable marker stops discovery here.

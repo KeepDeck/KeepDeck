@@ -3,6 +3,7 @@ use std::path::Path;
 use std::process::Command;
 
 use keepdeck_git::checkout::{read_facts, FactsError, Kind};
+use keepdeck_git::operation::worktree::worktree_link;
 use keepdeck_git::{head, layout, repo, worktree};
 
 fn git(dir: &Path, args: &[&str]) {
@@ -166,6 +167,21 @@ fn facts_require_both_worktree_pointers_after_an_external_move() {
     let repaired = read_facts(&moved_linked).unwrap().unwrap();
     assert_eq!(repaired.layout.common, moved_main.join(".git"));
     assert_eq!(repaired.registrations[1].path, moved_linked);
+
+    // The session's directory was renamed and its registration disappeared.
+    // Only the checkout's gitfile still points into the moved repository.
+    let drivers = moved_linked.join("drivers");
+    let start = drivers.join("tcp");
+    fs::create_dir_all(&start).unwrap();
+    fs::rename(&start, drivers.join("tcp-old")).unwrap();
+    fs::rename(&repaired.layout.private, dir.join("held-admin")).unwrap();
+    assert_eq!(
+        worktree_link(&start),
+        Some((moved_linked.as_path(), repaired.layout.common))
+    );
+
+    git(&drivers, &["init", "-q", "-b", "nested"]);
+    assert_eq!(worktree_link(&start), None);
 }
 
 #[test]
