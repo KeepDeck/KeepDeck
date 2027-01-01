@@ -22,6 +22,29 @@ const ROWS: RepoCheckout[] = [
   { path: "/wt/api", branch: "kd/api", head: "b2", detached: false, locked: false, prunable: false, changed: 0 },
   { path: "/wt/orphan", selection: "original", branch: "kd/orphan", head: "c3", detached: false, locked: false, prunable: false, changed: 2 },
 ];
+const OTHER_ROWS: RepoCheckout[] = [
+  { ...ROWS[0], path: "/other" },
+  { ...ROWS[2], path: "/other-wt/orphan", selection: "other", changed: 0 },
+];
+const MULTI: Workspace = {
+  ...WEB,
+  folders: [{ id: "first", path: WEB.cwd }, { id: "second", path: "/other" }],
+};
+const ACCEPTED: IntentOutcome = { kind: "accepted", op: 1, minted: { workspace: null, team: null, panes: [] } };
+
+function deferred<T>() {
+  let resolve: ((value: T) => void) | undefined;
+  let reject: ((reason: Error) => void) | undefined;
+  const pending = new Promise<T>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return {
+    pending,
+    resolve: present<(value: T) => void>(resolve, "promise resolver"),
+    reject: present<(reason: Error) => void>(reject, "promise rejection"),
+  };
+}
 
 describe("WorktreesSection", () => {
   let root: Root;
@@ -36,7 +59,7 @@ describe("WorktreesSection", () => {
       root.render(
         createElement(WorktreesSection, {
           workspace: WEB,
-          workspaces: [WEB],
+          workspaces: [over.workspace ?? WEB],
           listWorktrees,
           claimsOn,
           onRemove,
@@ -48,15 +71,23 @@ describe("WorktreesSection", () => {
     );
   const cells = () =>
     Array.from(document.querySelectorAll("tbody tr")).map((tr) => Array.from(tr.querySelectorAll("td")).map((td) => td.textContent));
-  const button = (text: string) =>
+  const button = (text: string, scope: ParentNode = document) =>
     present(
-      Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent === text),
+      Array.from(scope.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent === text),
       `the "${text}" button`,
     );
+  const row = (path: string) => {
+    const cell = Array.from(document.querySelectorAll<HTMLTableCellElement>(".worktrees__folder"))
+      .find((cell) => cell.title === path || cell.title.endsWith(`\n${path}`));
+    return present(cell?.closest("tr"), `row for ${path}`);
+  };
+  const dialog = () => document.querySelector("[role='dialog']");
+  const remove = (path: string) => act(() => button("Remove", row(path)).click());
+  const confirm = (label = "Remove") => act(async () => button(label, present(dialog(), "removal dialog")).click());
 
   beforeEach(() => {
     listWorktrees.mockReset().mockResolvedValue(ROWS);
-    onRemove.mockReset().mockResolvedValue({ kind: "accepted", op: 1, minted: { workspace: null, team: null, panes: [] } });
+    onRemove.mockReset().mockResolvedValue(ACCEPTED);
     onNewTeam.mockReset();
     document.body.innerHTML = "";
     root = createRoot(document.body.appendChild(document.createElement("div")));
@@ -110,7 +141,7 @@ describe("WorktreesSection", () => {
     listWorktrees.mockResolvedValue(ROWS.slice(0, 2));
     await act(async () => button("Remove and lose the changes").click());
     // The confirm named the changes: confirming it is the leave to lose them.
-    expect(onRemove).toHaveBeenCalledWith({ path: "/wt/orphan", selection: "original", discardDirty: true });
+    expect(onRemove).toHaveBeenCalledWith({ folderId: "root", path: "/wt/orphan", selection: "original", discardDirty: true });
     expect(document.querySelector("[role='status']")?.textContent).toBe("Removing it.");
     expect(listWorktrees).toHaveBeenCalledTimes(3);
     expect(cells()).toHaveLength(2);
@@ -118,8 +149,9 @@ describe("WorktreesSection", () => {
 
   it("cancels without removing anything", async () => {
     await render();
-    act(() => button("Remove").click());
-    act(() => button("Cancel").click());
+    remove("/wt/orphan");
+    act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(dialog()).toBeNull();
     expect(onRemove).not.toHaveBeenCalled();
   });
 
@@ -131,9 +163,105 @@ describe("WorktreesSection", () => {
     expect(Array.from(document.querySelectorAll("button")).some((b) => b.textContent === "New team in a worktree")).toBe(false);
   });
 
-  it("says when the folder is not a repository", async () => {
-    listWorktrees.mockRejectedValue(new Error("not a git repository"));
+  it("keeps ready rows visible when another source is unavailable and requires claims for Remove", async () => {
+    const offline = deferred<RepoCheckout[]>();
+    const healthy = [...OTHER_ROWS, { ...OTHER_ROWS[1], path: "/other-wt/ready" }];
+    listWorktrees.mockImplementation((path) => path === WEB.cwd ? offline.pending : Promise.resolve(healthy));
+    await render({
+      workspace: MULTI,
+      claimsOn: async (path) => {
+        if (path === "/other-wt/orphan") throw new Error("claims unavailable");
+        return [];
+      },
+    });
+    expect(row("/other-wt/orphan").textContent).toContain("unknown");
+    await act(async () => offline.reject(new Error("worktree list unavailable")));
+    expect(document.body.textContent).toContain("Worktree list unavailable for /repo.");
+    expect(row("/other").textContent).toContain("workspace folder");
+    expect(row("/other-wt/orphan").querySelector("button")).toBeNull();
+    remove("/other-wt/ready");
+    await confirm();
+    expect(onRemove).toHaveBeenCalledWith({ folderId: "second", path: "/other-wt/ready", selection: "other", discardDirty: false });
+  });
+
+  it("removes from the row's source when both repositories have the same branch and retries with fresh evidence", async () => {
+    let other = OTHER_ROWS;
+    listWorktrees.mockImplementation(async (path) => path === WEB.cwd ? ROWS : other);
+    onRemove.mockResolvedValueOnce({ kind: "refused", refusal: { kind: "busy" } });
+    await render({ workspace: MULTI });
+    expect(listWorktrees.mock.calls).toEqual([["/repo"], ["/other"]]);
+
+    remove("/other-wt/orphan");
+    expect(dialog()?.textContent).toContain("/other-wt/orphan from the repository at /other");
+    other = [OTHER_ROWS[0], { ...OTHER_ROWS[1], selection: "fresh" }];
+    await confirm();
+    expect(onRemove).toHaveBeenNthCalledWith(1, { folderId: "second", path: "/other-wt/orphan", selection: "other", discardDirty: false });
+    expect(document.querySelector("[role='status']")?.textContent).toContain("Something holds it now");
+
+    remove("/other-wt/orphan");
+    await confirm();
+    expect(onRemove).toHaveBeenNthCalledWith(2, { folderId: "second", path: "/other-wt/orphan", selection: "fresh", discardDirty: false });
+    remove("/wt/orphan");
+    await confirm("Remove and lose the changes");
+    expect(onRemove).toHaveBeenNthCalledWith(3, { folderId: "first", path: "/wt/orphan", selection: "original", discardDirty: true });
+  });
+
+  it.each([
+    { ...WEB, folders: [{ id: "replacement", path: WEB.cwd }] },
+    { ...WEB, cwd: "/moved", folders: [{ id: "root", path: "/moved" }] },
+    { ...WEB, id: "ws-2", instance: createWorkspaceInstance(), folders: [{ id: "root", path: WEB.cwd }] },
+  ])("closes confirmation when the project or binding changes ($id, $cwd, $folders.0.id)", async (replacement) => {
     await render();
-    expect(document.body.textContent).toContain("Not a git repository");
+    remove("/wt/orphan");
+    const oldButton = button("Remove and lose the changes", present(dialog(), "removal dialog"));
+    await render({ workspace: replacement });
+    expect(dialog()).toBeNull();
+    act(() => oldButton.click());
+    expect(onRemove).not.toHaveBeenCalled();
+
+    await render();
+    expect(dialog()).toBeNull();
+    remove("/wt/orphan");
+    await confirm("Remove and lose the changes");
+    expect(onRemove).toHaveBeenCalledWith({ folderId: "root", path: "/wt/orphan", selection: "original", discardDirty: true });
+  });
+
+  it("keeps late listings and claims from an earlier binding out of the replacement", async () => {
+    const oldList = deferred<RepoCheckout[]>();
+    const oldClaims = deferred<Claim[]>();
+    listWorktrees.mockResolvedValueOnce(ROWS).mockReturnValueOnce(oldList.pending);
+    const claims = vi.fn(async (path: string): Promise<Claim[]> => path === "/wt/orphan" ? [{ kind: "session", session: 8 }] : []);
+    claims.mockImplementationOnce(() => oldClaims.pending);
+    await render({ workspace: MULTI, claimsOn: claims });
+    expect(claims).toHaveBeenCalledWith("/repo");
+    listWorktrees.mockResolvedValue([ROWS[2]]);
+    const replacement = { ...WEB, folders: [{ id: "remaining", path: WEB.cwd }] };
+    await render({ workspace: replacement, claimsOn: claims });
+    expect(cells()).toEqual([["/wt/orphan", "kd/orphan", "in use", "2 uncommitted"]]);
+    await act(async () => {
+      oldList.resolve(OTHER_ROWS);
+      oldClaims.resolve([]);
+    });
+    expect(cells()).toEqual([["/wt/orphan", "kd/orphan", "in use", "2 uncommitted"]]);
+  });
+
+  it("ignores an earlier removal result after switching projects and coming back to the same path", async () => {
+    const previous = deferred<IntentOutcome>();
+    onRemove.mockReturnValueOnce(previous.pending);
+    const only = { ...WEB, folders: [{ id: "remaining", path: WEB.cwd }] };
+    await render({ workspace: only });
+    remove("/wt/orphan");
+    await confirm("Remove and lose the changes");
+    expect(onRemove).toHaveBeenCalledWith({ folderId: "remaining", path: "/wt/orphan", selection: "original", discardDirty: true });
+
+    await render({ workspace: { ...WEB, id: "ws-2", instance: createWorkspaceInstance() } });
+    listWorktrees.mockResolvedValue(ROWS.map((checkout) => ({ ...checkout, selection: "after return" })));
+    await render({ workspace: only });
+    remove("/wt/orphan");
+    await act(async () => previous.resolve(ACCEPTED));
+    expect(document.querySelector("[role='status']")).toBeNull();
+    expect(listWorktrees).toHaveBeenCalledTimes(3);
+    await confirm("Remove and lose the changes");
+    expect(onRemove).toHaveBeenNthCalledWith(2, { folderId: "remaining", path: "/wt/orphan", selection: "after return", discardDirty: true });
   });
 });

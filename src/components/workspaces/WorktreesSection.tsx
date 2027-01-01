@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
-import type { RepoCheckout, UnheldRemovalRequest, Workspace } from "../../domain/deck";
+import type { ProjectFolder, RepoCheckout, UnheldRemovalRequest, Workspace } from "../../domain/deck";
 import type { Claim, IntentOutcome } from "../../domain/lifecycle";
 import {
   unheldRemovalWords,
   WORKTREE_WORDS,
   worktreeRemovalConfirm,
+  worktreeSources,
   worktreeTableView,
+  type ListedWorktree,
+  type WorktreeRemovalConfirm,
 } from "../../presentation/worktreeTableView";
 import { GitBranchIcon } from "@keepdeck/ui-kit/icons";
 import { Chip } from "@keepdeck/ui-kit/Chip";
@@ -26,55 +29,63 @@ export interface WorktreesSectionProps {
   onOpenTeam(wsId: string, teamId: string): void;
 }
 
-/**
- * The page's Worktrees: every checkout of the workspace's repository, who
- * holds it, what is in it — and Remove for one nobody holds, behind a
- * confirm that says what goes and what stays. Reads the list when the page
- * opens and again after a removal; decides nothing it can hand to the view.
- */
-export function WorktreesSection({
+export function WorktreesSection(props: WorktreesSectionProps) {
+  const { workspace } = props;
+  const sources = worktreeSources(workspace);
+  // Give the list and its confirmations one lifetime for these bindings.
+  // Switching away and back mounts a fresh list even when the paths match.
+  const key = JSON.stringify([workspace.id, workspace.instance, sources.map(({ id, path }) => [id, path])]);
+  return <WorktreesForSources key={key} {...props} sources={sources} />;
+}
+
+type SourceListing = ListedWorktree[] | "unavailable";
+
+function WorktreesForSources({
   workspace,
   workspaces,
+  sources,
   listWorktrees,
   claimsOn,
   onRemove,
   onNewTeam,
   onOpenTeam,
-}: WorktreesSectionProps) {
-  const [listed, setListed] = useState<RepoCheckout[] | "loading" | "none">("loading");
-  const [claims, setClaims] = useState<ReadonlyMap<string, Claim[] | null>>(new Map());
+}: WorktreesSectionProps & { sources: readonly ProjectFolder[] }) {
+  const [folders] = useState(sources);
+  const [listings, setListings] = useState<ReadonlyMap<string, SourceListing>>(() => new Map());
   const [reads, setReads] = useState(0);
-  /** The row asked about, and when — the moment its kept-commit tag names. */
-  const [asked, setAsked] = useState<{ row: RepoCheckout; at: number } | null>(null);
+  const [confirm, setConfirm] = useState<WorktreeRemovalConfirm | null>(null);
   const [said, setSaid] = useState<string | null>(null);
-  const repo = workspace.cwd;
 
-  // The list, then the machine's claims on each row, read together: a row
-  // never shows as free for want of its claims. Claims that cannot be read
-  // stay unknown, and such a row is not offered for removal.
   useEffect(() => {
     let current = true;
-    listWorktrees(repo)
-      .then(async (rows) => {
-        const held = await Promise.all(rows.map((row) => claimsOn(row.path).catch((): Claim[] | null => null)));
+    setListings(new Map());
+    for (const source of folders) {
+      void (async () => {
+        const checkouts = await listWorktrees(source.path).catch(() => null);
         if (!current) return;
-        setClaims(new Map(rows.map((row, at) => [row.path, held[at]])));
-        setListed(rows);
-      })
-      .catch(() => current && setListed("none"));
+        const listing = checkouts === null ? "unavailable" : await Promise.all(
+          checkouts.map(async (checkout) => ({
+            source,
+            checkout,
+            claims: await claimsOn(checkout.path).catch(() => null),
+          })),
+        );
+        if (current) setListings((previous) => new Map(previous).set(source.id, listing));
+      })();
+    }
     return () => {
       current = false;
     };
-  }, [listWorktrees, claimsOn, repo, reads]);
+  }, [listWorktrees, claimsOn, folders, reads]);
 
-  const table = Array.isArray(listed) ? worktreeTableView(listed, (path) => claims.get(path) ?? null, workspace, workspaces) : null;
-  const confirm = asked ? worktreeRemovalConfirm(asked.row, workspace, asked.at) : null;
+  const ready = folders.map((source) => listings.get(source.id)).filter((listing) => Array.isArray(listing));
+  const table = ready.length > 0 ? worktreeTableView(ready.flat(), workspace, workspaces) : null;
 
   return (
     <section className="workspaces__sec">
       <h4>
         {WORKTREE_WORDS.title}
-        {Array.isArray(listed) && <span className="workspaces__count">{listed.length}</span>}
+        {table && <span className="workspaces__count">{table.rows.length}</span>}
         {onNewTeam && (
           <span className="workspaces__sec-act">
             <Button size="sm" variant="ghost" onClick={onNewTeam}>
@@ -83,8 +94,10 @@ export function WorktreesSection({
           </span>
         )}
       </h4>
-      {listed === "loading" && <span className="settings__hint">{WORKTREE_WORDS.loading}</span>}
-      {listed === "none" && <span className="settings__hint">{WORKTREE_WORDS.notARepo}</span>}
+      {listings.size < folders.length && <span className="settings__hint">{WORKTREE_WORDS.loading}</span>}
+      {folders.filter((source) => listings.get(source.id) === "unavailable").map((source) => (
+        <div className="settings__hint" key={source.id}>{WORKTREE_WORDS.unavailable(source.path)}</div>
+      ))}
       {table && (
         <table className="worktrees">
           <thead>
@@ -97,9 +110,9 @@ export function WorktreesSection({
             </tr>
           </thead>
           <tbody>
-            {table.rows.map((row, at) => (
-              <tr key={row.path} className={row.holderKind === "free" ? "worktrees__row--free" : undefined}>
-                <td className="worktrees__folder" title={row.path}>
+            {table.rows.map((row) => (
+              <tr key={JSON.stringify([row.source.id, row.checkout.path])} className={row.holderKind === "free" ? "worktrees__row--free" : undefined}>
+                <td className="worktrees__folder" title={row.folderTitle}>
                   {row.folder}
                 </td>
                 <td title={row.branch}>
@@ -125,8 +138,8 @@ export function WorktreesSection({
                         {WORKTREE_WORDS.openTeam}
                       </Button>
                     )}
-                    {row.removable && Array.isArray(listed) && (
-                      <Button size="sm" variant="ghost" onClick={() => setAsked({ row: listed[at], at: Date.now() })}>
+                    {row.removable && (
+                      <Button size="sm" variant="ghost" onClick={() => setConfirm(worktreeRemovalConfirm(row, workspace, Date.now()))}>
                         {WORKTREE_WORDS.remove}
                       </Button>
                     )}
@@ -143,20 +156,19 @@ export function WorktreesSection({
           {said}
         </span>
       )}
-      {asked && confirm && (
+      {confirm && (
         <ConfirmDialog
           title={confirm.title}
           message={confirm.message}
           confirmLabel={confirm.confirmLabel}
           cancelLabel="Cancel"
           destructive
-          onCancel={() => setAsked(null)}
+          onCancel={() => setConfirm(null)}
           onConfirm={() => {
-            const { row } = asked;
-            const keepHeadAs = confirm.keepHeadAs;
-            setAsked(null);
-            void onRemove({ path: row.path, selection: row.selection ?? null, discardDirty: confirm.discardDirty, ...(keepHeadAs && { keepHeadAs }) }).then((outcome) => {
-              setSaid(unheldRemovalWords(outcome, keepHeadAs));
+            const { request } = confirm;
+            setConfirm(null);
+            void onRemove(request).then((outcome) => {
+              setSaid(unheldRemovalWords(outcome, request.keepHeadAs));
               setReads((n) => n + 1);
             });
           }}

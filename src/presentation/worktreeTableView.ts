@@ -1,7 +1,6 @@
 /**
- * The Workspaces page's Worktrees table — every checkout of the workspace's
- * repository, from `git worktree list`, and who holds each: decided apart
- * from the markup.
+ * The Workspaces page's Worktrees table — the checkouts listed from each
+ * project folder and who holds them.
  *
  * Who holds a folder is the lifecycle machine's answer (`lifecycle_claims`),
  * over EVERY workspace, archived ones included: an archive keeps its
@@ -9,7 +8,16 @@
  * checkout nobody holds offers Remove — a held one names its holder, and is
  * closed with its team.
  */
-import { baseName, findTeamInDeck, normalizePath, sameDirectory, type RepoCheckout, type Workspace } from "../domain/deck";
+import {
+  baseName,
+  findTeamInDeck,
+  normalizePath,
+  sameDirectory,
+  type ProjectFolder,
+  type RepoCheckout,
+  type UnheldRemovalRequest,
+  type Workspace,
+} from "../domain/deck";
 import { claimingTeams, type Claim, type IntentOutcome } from "../domain/lifecycle";
 import { byCount, counted } from "./countWords";
 import { intentOutcomeText } from "./lifecycleWords";
@@ -19,8 +27,8 @@ export const WORKTREE_WORDS = {
   /** Said only while a row can be removed. */
   hint: "A worktree no team uses can be removed here. Its branch is kept.",
   newTeam: "New team in a worktree",
-  loading: "Reading the repository's worktrees…",
-  notARepo: "Not a git repository — it has no worktrees.",
+  loading: "Reading worktrees…",
+  unavailable: (path: string) => `Worktree list unavailable for ${path}.`,
   columns: { folder: "Folder", branch: "Branch", holder: "Held by", state: "State" },
   remove: "Remove",
   openTeam: "Open team",
@@ -38,12 +46,20 @@ export const WORKTREE_WORDS = {
   unknown: "unknown",
 } as const;
 
-export interface WorktreeRowView {
-  /** The full path — what the folder column shortens. */
-  path: string;
+interface SourcedWorktree {
+  source: ProjectFolder;
+  checkout: RepoCheckout;
+}
+
+export interface ListedWorktree extends SourcedWorktree {
+  claims: readonly Claim[] | null;
+}
+
+export interface WorktreeRowView extends SourcedWorktree {
   /** The folder as the column shows it: the repository by its name, a
    * checkout beside it relative to the folder they share, any other in full. */
   folder: string;
+  folderTitle: string;
   /** The branch, or the detached commit it stands on. */
   branch: string;
   detached: boolean;
@@ -83,13 +99,17 @@ export function worktreeFolder(path: string, repo: string): string {
 
 type Holder = Pick<WorktreeRowView, "holder" | "holderKind" | "team">;
 
+export function worktreeSources(workspace: Workspace): readonly ProjectFolder[] {
+  return workspace.folders ?? [{ id: "root", path: workspace.cwd }];
+}
+
 /** Who holds `path`: a workspace's own folder, the machine's word on it — a
  * worktree being made or removed there, a team (here, or in another
  * workspace — an archived one said so), a session running there or a team
  * this deck does not show — or nobody. Claims that could not be read
  * (`null`) hold it too: «free» is the machine's answer, never a guess. */
 function holderOf(path: string, claims: readonly Claim[] | null, workspace: Workspace, workspaces: readonly Workspace[]): Holder {
-  const roots = workspaces.filter((ws) => sameDirectory(ws.cwd, path));
+  const roots = workspaces.filter((ws) => worktreeSources(ws).some((folder) => sameDirectory(folder.path, path)));
   if (roots.length > 0) {
     const elsewhere = roots.filter((ws) => ws.id !== workspace.id).map((ws) => ws.name);
     return {
@@ -132,26 +152,29 @@ function stateOf(row: RepoCheckout): Pick<WorktreeRowView, "state" | "stateKind"
   return { state: row.locked ? `${state} · ${WORKTREE_WORDS.locked}` : state, stateKind };
 }
 
-/** The table of the listed checkouts, `claimsOf` giving the machine's
- * claims on each — `null` where they could not be read. */
+/** A listed checkout carries its source and the machine's claims together. */
 export function worktreeTableView(
-  listed: readonly RepoCheckout[],
-  claimsOf: (path: string) => readonly Claim[] | null,
+  listed: readonly ListedWorktree[],
   workspace: Workspace,
   workspaces: readonly Workspace[],
 ): WorktreeTableView {
-  const rows = listed.map((row): WorktreeRowView => {
-      const holder = holderOf(row.path, claimsOf(row.path), workspace, workspaces);
-      return {
-        path: row.path,
-        folder: worktreeFolder(row.path, workspace.cwd),
-        branch: row.branch ?? short(row.head),
-        detached: row.branch === null,
-        ...holder,
-        ...stateOf(row),
-        removable: holder.holderKind === "free" && !!row.selection && !row.prunable && !row.locked,
-      };
-    });
+  const multipleSources = worktreeSources(workspace).length > 1;
+  const rows = listed.map(({ source, checkout, claims }): WorktreeRowView => {
+    const holder = holderOf(checkout.path, claims, workspace, workspaces);
+    const folder = worktreeFolder(checkout.path, source.path);
+    const showSource = multipleSources && !sameDirectory(checkout.path, source.path);
+    return {
+      source,
+      checkout,
+      folder: showSource ? `${baseName(source.path) || source.path} · ${folder}` : folder,
+      folderTitle: showSource ? `${source.path}\n${checkout.path}` : checkout.path,
+      branch: checkout.branch ?? short(checkout.head),
+      detached: checkout.branch === null,
+      ...holder,
+      ...stateOf(checkout),
+      removable: holder.holderKind === "free" && !!checkout.selection && !checkout.prunable && !checkout.locked,
+    };
+  });
   return {
     rows,
     acts: rows.some((row) => row.team !== null || row.removable),
@@ -186,21 +209,19 @@ export interface WorktreeRemovalConfirm {
   title: string;
   message: string;
   confirmLabel: string;
-  /** The person agrees to lose uncommitted work by confirming. */
-  discardDirty: boolean;
-  /** Keep the detached commit as this tag first. */
-  keepHeadAs?: string;
+  request: UnheldRemovalRequest;
 }
 
 /** What the person is asked before a checkout nobody holds goes. */
 export function worktreeRemovalConfirm(
-  row: RepoCheckout,
+  { source, checkout: row }: SourcedWorktree,
   workspace: Workspace,
   now: number,
 ): WorktreeRemovalConfirm {
   const changed = row.changed ?? 0;
   const keepHeadAs = row.detached && row.head ? keptHeadName(workspace, row.path, now) : undefined;
   const lines = [
+    `Remove ${row.path} from the repository at ${source.path}.`,
     changed > 0
       ? `Its ${counted(changed, "changed entry", "changed entries")} ${byCount(changed, "is", "are")} lost with the folder, and so are any ignored files in it.`
       : "Its folder is deleted, ignored files in it included.",
@@ -212,7 +233,12 @@ export function worktreeRemovalConfirm(
     title: `Remove the worktree “${baseName(row.path)}”?`,
     message: lines.join("\n\n"),
     confirmLabel: changed > 0 ? "Remove and lose the changes" : "Remove",
-    discardDirty: changed > 0,
-    ...(keepHeadAs && { keepHeadAs }),
+    request: {
+      folderId: source.id,
+      path: row.path,
+      selection: row.selection ?? null,
+      discardDirty: changed > 0,
+      ...(keepHeadAs && { keepHeadAs }),
+    },
   };
 }
