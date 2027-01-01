@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import type { GitSetupAccess, GitPendingPush, GitAdvertisement, GitBranchPlan, GitContact, GitOperations, GitReference, GitRemote, GitResult, GitSnapshot, GitWorktree, VisibleView, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
-import { pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
+import { pickerName, pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -2357,23 +2357,40 @@ it("offers only free local branches from the worktree header and reviews the sel
   const commit = "b".repeat(40);
   const { planWorktree, confirm, worktrees, changed } = await client([
     ref("refs/heads/topic"), ref("refs/heads/taken"), ref("refs/remotes/origin/free"),
-    { ...ref("refs/heads/free"), oid: commit, commit },
+    { ...ref("refs/heads/free/with-a-long-name-for-the-narrow-worktree-form"), oid: commit, commit },
+    { ...ref("refs/heads/other"), oid: commit, commit },
   ], [], [{ ...linked, branch: "taken", locked: true }]);
   act(() => present(host.querySelector<HTMLButtonElement>('[data-create="worktree"]'), "create worktree").click());
   act(() => worktreeButton("Existing").click());
   await act(async () => worktreeButton("Choose parent").click());
   worktreeField("Directory name", "copy");
   expect(worktreeButton("Review").disabled).toBe(true);
-  const select = present(host.querySelector<HTMLSelectElement>(".kdg-worktree-form select"), "existing branch");
-  expect([...select.options].map(option => option.value)).toEqual(["", "free"]);
-  act(() => { select.value = "free"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  const dropdown = present(pickerNamed("Existing branch", host), "existing branch dropdown");
+  expect(pickerName(dropdown)).toBe("Existing branch: Choose a free local branch");
+  act(() => dropdown.click());
+  expect([...document.querySelectorAll('[role="option"]')].map(option => option.textContent)).toEqual([
+    "Choose a free local branch", "free/with-a-long-name-for-the-narrow-worktree-form", "other",
+  ]);
+  key(present(document.activeElement, "initial branch option"), "ArrowDown");
+  expect(document.activeElement?.textContent).toBe("free/with-a-long-name-for-the-narrow-worktree-form");
+  act(() => present(document.activeElement as HTMLElement, "keyboard-selected branch").click());
   expect(host.querySelector(".kdg-worktree-form code")?.textContent).toBe(commit);
   await act(async () => worktreeButton("Review").click());
   expect(planWorktree).toHaveBeenCalledExactlyOnceWith("scope", "status",
-    { kind: "create", branch: "free", newBranch: false, commit, path: "/parent/copy" });
+    { kind: "create", branch: "free/with-a-long-name-for-the-narrow-worktree-form", newBranch: false, commit, path: "/parent/copy" });
   expect(confirm()).not.toBeNull();
+  act(() => dropdown.click());
+  key(present(document.activeElement, "selected branch option"), "ArrowDown");
+  expect(document.activeElement?.textContent).toBe("other");
+  act(() => present(document.activeElement as HTMLElement, "replacement branch").click());
+  expect(confirm()).toBeNull();
+  await act(async () => worktreeButton("Review").click());
+  expect(planWorktree).toHaveBeenLastCalledWith("scope", "status",
+    { kind: "create", branch: "other", newBranch: false, commit, path: "/parent/copy" });
   worktrees.mockResolvedValueOnce({ ok: true, value: [
-    { ...linked, branch: "taken" }, { ...linked, id: "another", path: "/another", branch: "free" },
+    { ...linked, branch: "taken" },
+    { ...linked, id: "another", path: "/another", branch: "free/with-a-long-name-for-the-narrow-worktree-form" },
+    { ...linked, id: "third", path: "/third", branch: "other" },
   ] });
   await act(async () => changed());
   expect(confirm()).toBeNull();

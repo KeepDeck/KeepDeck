@@ -1,7 +1,7 @@
 import type {
   GitFailure, GitOperations, GitResult, GitSnapshot, GitWorktree, GitWorktreeAction, GitWorktreePlan,
 } from "@keepdeck/plugin-api";
-import { Button, noAutoCorrect } from "@keepdeck/ui-kit";
+import { Button, Dropdown, noAutoCorrect } from "@keepdeck/ui-kit";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { worktreeLabels } from "./activity";
@@ -186,12 +186,19 @@ export function WorktreeForm({ git, snapshot, trees, target, busy, leaving, clos
         </label>}
         {mode === "existing" && (!trees ? <p role="status">Checking local branches…</p>
           : !trees.ok ? <p role="alert">{reasons[trees.error]}</p>
-          : choices?.size ? <label>Existing branch
-            <select value={tip ? existing : ""} disabled={disabled} onChange={event => setExisting(event.currentTarget.value)}>
-              <option value="" disabled>Choose a free local branch</option>
-              {[...choices.keys()].map(name => <option key={name} value={name}>{gitName(name)}</option>)}
-            </select>
-          </label> : <p role="status">No free local branches. Create a new branch or use Detached.</p>)}
+          : choices?.size ? <div className="kdg-worktree-branch">
+            <span>Existing branch</span>
+            <Dropdown ariaLabel="Existing branch" className="kdg-worktree-branch-picker" size="sm" disabled={disabled}
+              value={tip ? existing : ""} onChange={value => {
+                if (value === existing) return;
+                reset();
+                setExisting(value);
+              }} options={[
+                { value: "", label: "Choose a free local branch", disabled: true },
+                ...[...choices.keys()].map(name => ({ value: name, label: gitName(name) })),
+              ]} />
+          </div>
+          : <p role="status">No free local branches. Create a new branch or use Detached.</p>)}
       </>}
       {destination && <>
         <button type="button" className="kd-btn kd-btn--sm kd-btn--secondary" data-git-parent=""
