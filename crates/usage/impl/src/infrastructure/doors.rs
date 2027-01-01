@@ -53,7 +53,15 @@ impl Usage {
         tell_beside(&told, &awards, &digest, &activity);
         tokio::spawn(publish(ledger.machine().state(), Arc::clone(&told)));
         let to = Arc::clone(&told);
-        tokio::spawn(follow(ledger.machine().state(), State::repairs, move |repairs| to.tell_repairs(repairs)));
+        let mut previous = None;
+        tokio::spawn(follow(ledger.machine().state(), State::repair_input, move |input| {
+            let Some(input) = input else { return };
+            if previous.as_ref().is_some_and(|version| Arc::ptr_eq(version, &input.version)) {
+                return;
+            }
+            previous = Some(Arc::clone(&input.version));
+            to.tell_repairs(Some(input.listed()));
+        }));
         Usage { store, ledger, awards, digest, activity, told }
     }
 

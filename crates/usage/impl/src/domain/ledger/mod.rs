@@ -850,6 +850,7 @@ impl State {
                     for (slot, bucket) in &booking.buckets {
                         contents.price_index.record(slot, bucket, &contents.journal);
                         contents.recent.record(&booking.session, slot);
+                        self.repairs.bucket_changed(&booking.session, slot);
                         spent.buckets.insert_mut(slot.clone(), bucket.clone());
                     }
                     for change in &booking.changes.accounts {
@@ -873,6 +874,7 @@ impl State {
                 contents.journal = Arc::new(contents.journal.with(rows));
                 if !rows.is_empty() {
                     contents.price_index.reprice(&contents.journal);
+                    self.repairs.changed();
                 }
                 contents.catalogue = looked.clone();
                 self.prices = None;
@@ -882,6 +884,7 @@ impl State {
                     let Some(spent) = session_mut(&mut contents.sessions, session) else { continue };
                     if let Some(bucket) = spent.buckets.get_mut(slot) {
                         contents.recent.record(session, slot);
+                        self.repairs.bucket_changed(session, slot);
                         bucket.place.team.get_or_insert_with(|| team.clone());
                     }
                 }

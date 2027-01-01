@@ -468,8 +468,12 @@ fn what_is_put_back_goes_to_what_is_there_now() {
         (run, disk)
     };
     let (mut run, mut disk) = taken_out();
+    let version = run.state.repair_input().unwrap().version;
     run.send(batch("s", NOW, vec![call("later", at(62.0), 7.0)]));
     run.settle(&mut disk);
+    let current = run.state.repair_input().unwrap();
+    assert!(!Arc::ptr_eq(&version, &current.version), "the page needs the new amount before undo");
+    assert_eq!(current.listed().decided[0].row.booked.as_ref().unwrap().output, Some(47.0));
     let before = disk.output("s");
     asked(&mut run, &mut disk, Job::Undo(vec![1]));
     assert_eq!(disk.output("s"), before + 30.0, "what was booked since stays");
