@@ -790,3 +790,90 @@ it("reads every file in view, however many short ones fit", async () => {
     stopFiles();
   }
 });
+
+it("opens a draft from folded context and keeps the unsent edit focused across layouts", async () => {
+  const round = { reviewUid: "review", number: 1 };
+  const path = "source.txt";
+  const before = { path, mode: 0o100644, oid: "before" };
+  const after = { ...before, oid: "after" };
+  const source = Array.from({ length: 240 }, (_, line) => `source line ${line + 1}\n`);
+  const changed = [45, 178];
+  const lines = { start: 108, end: 111 };
+  const draft: ReviewDraft = {
+    message: { reviewUid: round.reviewUid, messageId: "draft" }, threadId: "draft",
+    round: round.number, version: 1, body: "Saved draft",
+    anchor: { path, side: "after", lines, position: { kind: "exact", lines }, quote: source.slice(lines.start, lines.end).join("") },
+  };
+  const git: Pick<GitOperations, "range" | "compareCommit" | "review"> = {
+    async range() {
+      return { ok: true, value: { scope: "scope", version: "version", range: { parent: "base", commit: "tip" },
+        selection: "selection", next: null, changes: [{ index: 0, kind: "modified", score: null, before, after }] } };
+    },
+    async compareCommit() {
+      return { ok: true, value: {
+        scope: "scope", version: "version",
+        before: { ...before, content: { kind: "text", text: source.join("") } },
+        after: { ...after, content: { kind: "text", text: source.map((text, line) => changed.includes(line) ? "updated\n" : text).join("") } },
+        edits: changed.map(line => ({ before: line, after: line, removed: 1, added: 1 })),
+      } };
+    },
+    async review(_file, _snapshot, action) {
+      if (action.kind === "list") return { ok: true, snapshot: "tip", recipients: [], result: { kind: "drafts", items: [draft], before: null } };
+      if (action.kind === "reviews") return { ok: true, snapshot: "tip", recipients: [], result: { kind: "reviews", items: [], before: null } };
+      return { ok: false, error: "invalid" };
+    },
+  };
+  const files = createBranchReviewFiles(git, "scope", "version",
+    { kind: "branch", left: "base", right: "tip", base: { kind: "commit", oid: "base" } }, () => {});
+  const inputs = new BranchReviewInputs();
+  const model = createBranchReview(files, "comparison", inputs, round, { drafts: new Map(), locations: new Map() }, "checkout");
+  const view = { mode: "inline" as const, filter: "", viewed: new Set<string>(), closed: new Set<string>(),
+    collapseAll: false, hideViewed: false };
+  installResizeObserver();
+  const restore = pinListViewport("kdg-stream-scroll", 300, 800, 28);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const stopFiles = files.start();
+  const stopModel = model.start();
+  function click(text: string, scope: ParentNode = host) {
+    return act(async () => present([...scope.querySelectorAll("button")].find(button => button.textContent === text), text).click());
+  }
+  try {
+    await act(async () => root.render(<BranchReviewStream comparison="comparison" files={files} model={model} inputs={inputs}
+      view={view} panes={[]} related={() => true} copy={async () => {}} restart={() => {}} back={() => {}} header={null} />));
+    await act(async () => { await model.refresh(); });
+    const diff = present(host.querySelector<HTMLElement>('[aria-label="Branch changes"]'), "branch changes");
+    await click("Drafts · 1");
+    await click("source.txt · After 109–111");
+    const note = present(diff.querySelector<HTMLElement>("[data-note-focus]"), "draft in folded context");
+    expect(document.activeElement).toBe(note);
+    for (const line of [109, 110, 111]) {
+      expect(diff.textContent).toContain(`source line ${line}`);
+    }
+    await click("Edit draft", note);
+    const editor = present(diff.querySelector("textarea"), "draft editor");
+    const setValue = present(Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set, "textarea setter");
+    await act(async () => {
+      setValue.call(editor, "Changed privately");
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      editor.setSelectionRange(2, 7);
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    for (const layout of ["Split", "Inline"]) {
+      await click(layout);
+      const current = present(diff.querySelector("textarea"), "draft editor after switching layouts");
+      expect(current.value).toBe("Changed privately");
+      expect(document.activeElement).toBe(current);
+      expect([current.selectionStart, current.selectionEnd]).toEqual([2, 7]);
+    }
+    expect(model.getSnapshot().drafts[0].body).toBe("Saved draft");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    restore();
+    stopModel();
+    stopFiles();
+  }
+});

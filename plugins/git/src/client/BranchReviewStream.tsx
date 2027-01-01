@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useHighlights } from "@keepdeck/code-kit";
 import type { PaneSnapshot, ReviewDraft, ReviewRound, ReviewSummary, ReviewThread, TeamSnapshot } from "@keepdeck/plugin-api";
-import { Button, Checkbox, DisclosureChevron } from "@keepdeck/ui-kit";
+import { Button, Checkbox, ChevronDownIcon, ChevronUpIcon, DisclosureChevron } from "@keepdeck/ui-kit";
 import { DiffLineCells, type ChangeGutter } from "@keepdeck/ui-kit/DiffView";
 import { useRowWindow } from "@keepdeck/ui-kit/useRowWindow";
 import { describeFile } from "./Comparison";
@@ -24,11 +24,13 @@ import {
   type TransferDestination, type TransferSource,
 } from "./branchReviewModel";
 import {
-  estimateStreamRow, fileDiffs, streamRowKey, streamRows, type InlineNote, type ReviewMode, type StreamRow,
+  changeContext, contextStep, estimateStreamRow, fileDiffs, rememberInlineNotes, streamRowKey, streamRows, type ContextAction, type ContextRow,
+  type InlineNote, type ReviewContext, type ReviewMode, type StreamRow,
 } from "./branchReviewRows";
 import "./branchReview.css";
 
-type Location = { file: string; line?: ReviewLocation; note?: string; offset?: number; focus?: boolean };
+type Location = { file: string; line?: ReviewLocation; note?: string; gap?: string; offset?: number; focus?: boolean };
+type Destination = Location & { contextFocus?: { key: string; action: ContextAction } };
 export type ReviewView = {
   place?: Location;
   filter: string;
@@ -44,6 +46,22 @@ const editorKey = (id: string) => "editor/" + id;
 const draftKey = (id: string) => "draft/" + id;
 const threadKey = (id: string) => "thread/" + id;
 const scrollKeys = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
+
+function linePlace(file: string, side: ReviewLocation["side"], first: number): ReviewLocation {
+  return { file, side, first, end: first + 1 };
+}
+
+function rowPlace(row: StreamRow, offset: number): Location {
+  const file = row.file.key;
+  if (row.kind === "note") return { file, line: row.note.location, note: row.note.key, offset };
+  if (row.kind === "gap") return { file, gap: row.key,
+    line: linePlace(file, "after", Math.max(0, row.after - Number(row.count === 0))), offset };
+  if (row.kind === "line") {
+    const first = row.line.after ?? row.line.before;
+    if (first !== undefined) return { file, line: linePlace(file, row.line.after === undefined ? "before" : "after", first), offset };
+  }
+  return { file, offset };
+}
 
 type Props = {
   comparison: string;
@@ -73,8 +91,10 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
   const filesButton = useRef<HTMLButtonElement>(null);
   const discussionsButton = useRef<HTMLButtonElement>(null);
   const [prepare] = useState(fileDiffs);
+  const [rememberNotes] = useState(rememberInlineNotes);
   const measures = useRef(new Map<string, number>());
   const [mode, setMode] = useState(view.mode);
+  const [context, setContext] = useState<ReviewContext>(() => new Map());
   const [filter, setFilter] = useState(view.filter);
   const [hideViewed, setHideViewed] = useState(view.hideViewed);
   const [viewed, setViewed] = useState(view.viewed);
@@ -91,7 +111,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
   const [focusReply, setFocusReply] = useState<string>();
   const [active, setActive] = useState<string>();
   const [revealFile, setRevealFile] = useState(view.place?.file);
-  const [destination, jump] = useState<Location | undefined>(view.place);
+  const [destination, jump] = useState<Destination | undefined>(view.place);
   const [returnPlace, setReturnPlace] = useState<Location>();
   const foldedPlace = useRef<Location | undefined>(undefined);
   const modePlace = useRef<Location | undefined>(undefined);
@@ -127,6 +147,8 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
     ? review.past.includes(transfer.source.draft) : entries.includes(transfer.source.input)) ? transfer : undefined;
   const choosingReply = choosing && transferThread(choosing.source);
   const destinationThread = choosingReply ? model.thread(choosingReply) : undefined;
+  const pickedKey = choosing?.destination?.location.file;
+  const pickedFile = useMemo(() => pickedKey && listing.files.find(file => file.key === pickedKey), [listing.files, pickedKey]);
 
   // Persist names, flags and a logical place only. All Git capabilities and
   // code text remain in this mounted stream and are released when it closes.
@@ -179,9 +201,11 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
       (file.path.toLowerCase().includes(search) && (!hideViewed || !viewed.has(file.key))));
   }, [filter, hideViewed, listing.files, revealFile, viewed]);
 
+  const noteRows = rememberNotes(notes.byFile);
   const rowsView = useMemo(() => streamRows(visible, listing.data, key => allClosed !== closed.has(key),
-    notes.byFile, measures.current, value => prepare(value, mode)), [visible, listing.data, allClosed, closed, notes.byFile, prepare, mode]);
-  const { rows, fileAt, noteAt, lineAt } = rowsView;
+    noteRows, measures.current, (file, value, notes) => prepare(file, value, mode, notes, context.get(file.key))),
+  [visible, listing.data, allClosed, closed, noteRows, prepare, mode, context]);
+  const { rows, fileAt, noteAt, gapAt, lineAt } = rowsView;
   const window = useRowWindow({ rows, keyOf: streamRowKey, scrollRef: scroll, estimate: estimateStreamRow });
   const rowWindow = useRef(window);
   rowWindow.current = window;
@@ -201,14 +225,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
     const position = window.rowAt(node.scrollTop + 1);
     const row = position && rows[position.index];
     if (!position || !row) return;
-    const offset = position.start - node.scrollTop;
-    if (row.kind === "note") return { file: row.file.key, line: row.note.location, note: row.note.key, offset };
-    if (row.kind === "line") {
-      const line = row.line.after ?? row.line.before;
-      if (line !== undefined) return { file: row.file.key, line: { file: row.file.key,
-        side: row.line.after === undefined ? "before" : "after", first: line, end: line + 1 }, offset };
-    }
-    return { file: row.file.key, offset };
+    return rowPlace(row, position.start - node.scrollTop);
   }
 
   function recordPlace() {
@@ -243,7 +260,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
       }
     }
     if (destination && !next.has(destination.file)) {
-      const index = fileAt.get(destination.file);
+      const index = fileAt.get(destination.file)?.first;
       const file = index === undefined ? undefined : rows[index].file;
       if (file && allClosed === closed.has(file.key)) next.set(file.key, file);
     }
@@ -252,17 +269,13 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
     // positions don't shrink back to the unopened placeholder height.
     const last = window.readTotal();
     listing.data.forEach((value, key) => {
-      const first = fileAt.get(key);
-      if (first === undefined || !value.comparison || allClosed !== closed.has(key)) return;
-      const file = rows[first].file;
-      const nextFile = visible[visible.indexOf(file) + 1];
-      const nextIndex = nextFile && fileAt.get(nextFile.key);
-      const header = window.rowOf(first);
-      const end = nextIndex === undefined ? last : window.rowOf(nextIndex)?.start;
+      const range = fileAt.get(key);
+      if (!range || !value.comparison || allClosed !== closed.has(key)) return;
+      const header = window.rowOf(range.first);
+      const end = range.end === rows.length ? last : window.rowOf(range.end)?.start;
       if (header && end !== undefined) measures.current.set(key, end - header.end);
     });
-    const picked = listing.files.find(file => file.key === choosing?.destination?.location.file);
-    if (picked) next.set(picked.key, picked);
+    if (pickedFile) next.set(pickedFile.key, pickedFile);
     files.retain([...next.values()]);
   });
 
@@ -290,14 +303,15 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
   useLayoutEffect(() => {
     const node = scroll.current;
     if (!destination || !node) return;
-    const headerAt = fileAt.get(destination.file);
+    const headerAt = fileAt.get(destination.file)?.first;
     if (headerAt === undefined) {
       if (listing.complete) jump(undefined);
       return;
     }
     const note = destination.note && noteAt.get(destination.note);
+    const gap = destination.gap && gapAt.get(destination.gap);
     const line = destination.line && lineAt(destination.line);
-    const index = typeof note === "number" ? note : line ?? headerAt;
+    const index = typeof note === "number" ? note : typeof gap === "number" ? gap : line ?? headerAt;
     const positioned = window.rowOf(index);
     if (!positioned) return;
     const waiting = !!destination.line && index === headerAt && !listing.data.get(destination.file);
@@ -324,17 +338,24 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
         return index >= first.index && row.kind === "placeholder" && !row.failure;
       })) return;
     }
-    if (destination.focus) {
+    const { contextFocus, ...place } = destination;
+    if (contextFocus) {
+      const gapIndex = gapAt.get(contextFocus.key);
+      const control = gapIndex === undefined ? null : node.querySelector<HTMLElement>('[data-index="' + gapIndex + '"]');
+      const button = control?.querySelector<HTMLElement>(`[data-context-action="${contextFocus.action}"]`) ??
+        control?.querySelector<HTMLElement>("button");
+      (button ?? node).focus({ preventScroll: true });
+    } else if (destination.focus) {
       const row = node.querySelector<HTMLElement>('[data-index="' + index + '"]');
       if (!row) return;
       const control = row.querySelector<HTMLElement>(
-        destination.note ? "textarea, [data-note-focus]" : destination.line ? ".kdg-add-note" : "button",
+        destination.note ? "textarea, [data-note-focus]" : rows[index].kind === "line" ? ".kdg-add-note" : "button",
       );
       (control ?? node).focus({ preventScroll: true });
     }
-    view.place = destination;
+    view.place = place;
     jump(undefined);
-  }, [destination, rows, fileAt, noteAt, lineAt, window, listing.data, listing.complete, listing.failure, view]);
+  }, [destination, rows, fileAt, noteAt, gapAt, lineAt, window, listing.data, listing.complete, listing.failure, view]);
 
   useLayoutEffect(() => {
     if (focusLater && !review.loading) {
@@ -352,6 +373,23 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
       setClosed(next);
     }
     jump(place);
+  }
+
+  function showContext(row: ContextRow, index: number, action: ContextAction) {
+    const node = scroll.current;
+    const position = window.rowOf(index);
+    setContext(value => changeContext(value, row, action));
+    const contextFocus = { key: row.key, action };
+    const following = action === "up" ? window.rowOf(index + 1) : null;
+    // Reveal toward the gap while keeping the adjacent code in place.
+    if (node && following) {
+      jump({ ...rowPlace(rows[index + 1], following.start - node.scrollTop), contextFocus });
+    } else {
+      const { file: { key }, after, gap } = row;
+      jump({ file: key, gap: action === "less" ? row.key : undefined,
+        line: linePlace(key, "after", action === "less" ? gap : after),
+        offset: node && position ? position.start - node.scrollTop : undefined, contextFocus });
+    }
   }
 
   function fold(file: ReviewFile) {
@@ -646,7 +684,9 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
                 </div>;
               } else if (row.kind === "note") {
                 content = noteContent(row);
-              } else if (row.line.kind !== "hidden") {
+              } else if (row.kind === "gap") {
+                content = <ContextControls row={row} change={action => showContext(row, item.index, action)} />;
+              } else {
                 const destination = choosing?.destination?.location;
                 const changeGutter: ChangeGutter = {
                   width: 22,
@@ -700,6 +740,20 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
       </aside>
     </div>
   </section>;
+}
+
+function ContextControls({ row, change }: { row: ContextRow; change(action: ContextAction): void }) {
+  return <div className="kdg-stream-gap">
+    <span>{row.count ? `${row.count} unchanged line${row.count === 1 ? "" : "s"}` : `All ${row.total} lines shown`}</span>
+    {row.down && <Button size="sm" variant="ghost" data-context-action="down"
+      title="Continue from the code above" label={`Show ${contextStep} more lines after the code above`}
+      onClick={() => change("down")}><ChevronDownIcon />{contextStep} more</Button>}
+    {row.up && <Button size="sm" variant="ghost" data-context-action="up"
+      title="Show what comes before the code below" label={`Show ${contextStep} more lines before the code below`}
+      onClick={() => change("up")}><ChevronUpIcon />{contextStep} more</Button>}
+    {row.count > 0 && <Button size="sm" variant="ghost" data-context-action="all" onClick={() => change("all")}>Show all</Button>}
+    {row.reset && <Button size="sm" variant="ghost" data-context-action="less" onClick={() => change("less")}>Show less</Button>}
+  </div>;
 }
 
 function LineColors({ row, render }: {

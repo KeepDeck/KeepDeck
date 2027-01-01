@@ -53,11 +53,12 @@ export function diffHunks(changes: readonly LineChange[]) {
 
 export function diffRows(
   before: SourceFile, after: SourceFile, changes: readonly LineChange[],
-  mode: DiffMode, expanded: ReadonlySet<number>,
+  mode: DiffMode, expanded: ReadonlySet<number>, compact = mode === "hunks",
 ): DiffRow[] | null {
   const rows: DiffRow[] = [];
   const left = lineCount(before);
   const right = lineCount(after);
+  const foldContext = compact && (mode !== "hunks" || changes.length > 0);
   let a = 0;
   let b = 0;
   const context = (length: number, last: boolean) => {
@@ -65,7 +66,7 @@ export function diffRows(
     // Check whole unchanged spans, including omitted context and EOLs.
     if (length && before.text.slice(before.starts[a], before.starts[a + length])
       !== after.text.slice(after.starts[b], after.starts[b + length])) return false;
-    const lead = mode === "hunks" && changes.length ? (a || b ? CONTEXT : 0) : length;
+    const lead = foldContext ? (a || b ? CONTEXT : 0) : length;
     const tail = last ? 0 : CONTEXT;
     const skip = length - lead - tail;
     for (let n = 0; n < length;) {
