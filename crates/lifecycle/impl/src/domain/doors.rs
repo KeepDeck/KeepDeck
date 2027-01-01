@@ -48,6 +48,7 @@ pub trait Doors: Send + Sync + 'static {
     fn probe(&self, repo: &Dir, path: &Dir, branch: &str, base: Option<&str>) -> Probe;
     /// Create a new checkout. Never adopt one already at this path.
     fn create_worktree(&self, ticket: &Ticket, protected: &Protection) -> Created;
+    fn verify_created(&self, ticket: &Ticket, protected: &Protection) -> Result<(), String>;
     /// Whether git may remove each of these folders: a linked worktree of
     /// `repo`, not its main checkout nor an ordinary folder. When git cannot
     /// say, it may.

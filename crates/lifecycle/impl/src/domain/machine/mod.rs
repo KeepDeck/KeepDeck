@@ -397,6 +397,7 @@ pub enum Event {
     JournalRemoved { op: OpId, attempt: u32, result: StepResult },
     /// What is on disk at a candidate place.
     Probed { op: OpId, path: Dir, result: crate::domain::doors::Probe },
+    Verified { op: OpId, result: StepResult },
     Created { op: OpId, result: crate::domain::doors::Created },
     BranchesRead { op: OpId, path: Dir, result: Result<Vec<(String, String)>, String> },
     StepDone { op: OpId, step: Step, result: StepResult },
@@ -423,6 +424,7 @@ pub enum Effect {
     WriteJournal { op: OpId, attempt: u32, entry: Box<Entry> },
     RemoveJournal { op: OpId, attempt: u32 },
     Probe { op: OpId, repo: Dir, path: Dir, branch: String, base: Option<String> },
+    VerifyCreated { op: OpId, ticket: Box<Ticket>, protected: crate::domain::doors::Protection },
     CreateWorktree { op: OpId, workspace: WorkspaceId, team: TeamId, ticket: Ticket, protected: crate::domain::doors::Protection },
     ReadBranches { op: OpId, repo: Dir, path: Dir },
     /// One removal or cleanup step; its result comes back as `StepDone`.
@@ -634,6 +636,7 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
         Event::JournalWritten { op, attempt, result } => journal_written(state, op, attempt, result, fx),
         Event::JournalRemoved { op, attempt, result } => journal_removed(state, op, attempt, result, fx),
         Event::Probed { op, path, result } => create::probed(state, op, path, result, fx),
+        Event::Verified { op, result } => create::verified(state, op, result, fx),
         Event::Created { op, result } => create::created(state, op, result, fx),
         Event::BranchesRead { op, path, result } => teardown::branches_read(state, op, path, result, fx),
         Event::StepDone { op, step, result } => teardown::step_done(state, op, step, result, fx),
@@ -846,6 +849,10 @@ fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
 /// Start the next write when the entry an operation wants differs from what
 /// is on disk and no write is on its way.
 fn sync_journal(id: OpId, op: &mut Op, saved: Option<Revision>) {
+    // Keep the original command list until the receipt is checked.
+    if matches!(&op.kind, Kind::Create(c) if c.stage == CreateStage::Verifying) {
+        return;
+    }
     let wanted = op.entry(id, saved);
     let Some(book) = op.book.as_mut() else { return };
     if book.flying.is_some() || book.removing.is_some() || op.owed {

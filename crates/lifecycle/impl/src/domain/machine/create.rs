@@ -32,6 +32,8 @@ pub enum CreateStage {
     Adding,
     /// `git worktree add` by the ticket.
     Creating,
+    /// A receipt from a previous launch awaits a read-only check.
+    Verifying,
     /// Its last deck commands are settling.
     Settling,
 }
@@ -642,6 +644,21 @@ pub(super) fn release_creations(state: &mut State, close: OpId, fx: &mut Fx) {
     }
 }
 
+pub fn verified(state: &mut State, id: OpId, result: Result<(), String>, fx: &mut Fx) {
+    let Some(op) = state.ops.get_mut(&id) else { return };
+    let Kind::Create(create) = &mut op.kind else { return };
+    if create.stage != CreateStage::Verifying { return }
+    let ticket = create.ticket.as_ref().expect("recovering a receipt");
+    if let Err(reason) = result {
+        fx.warn(Warning::CreationUncertain { op: id, path: ticket.path.clone(), reason });
+        op.owed = true;
+        return;
+    }
+    let birth = ticket.birth.clone().expect("recovering a receipt");
+    create.created = true;
+    apply_created(state, id, Ok(birth), fx);
+}
+
 pub fn created(state: &mut State, id: OpId, result: Created, fx: &mut Fx) {
     let Some(op) = state.ops.get_mut(&id) else { return };
     let workspace = op.workspace.clone();
@@ -783,7 +800,7 @@ pub fn advance_create(state: &mut State, id: OpId, fx: &mut Fx) {
                 create.stage = CreateStage::Adding;
             }
         }
-        CreateStage::RollingBack => {}
+        CreateStage::RollingBack | CreateStage::Verifying => {}
         CreateStage::Adding => add_team(state, id, fx),
         CreateStage::Creating => {
             let op = &state.ops[&id];
@@ -980,6 +997,10 @@ fn work_create(state: &State, id: OpId, op: &Op, create: &Create, mut owed: Owed
             };
             owed = owed.run(Effect::Probe { op: id, repo, path: path.clone(), branch: branch.clone(), base });
         }
+    }
+    if create.stage == CreateStage::Verifying {
+        let ticket = Box::new(create.ticket.clone().expect("recovering a receipt"));
+        return owed.run(Effect::VerifyCreated { op: id, ticket, protected: create.protection(state, id) });
     }
     if create.dispatched() {
         if let Some(ticket) = &create.ticket {

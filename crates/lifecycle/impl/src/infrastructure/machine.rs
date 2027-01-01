@@ -95,6 +95,7 @@ mod tests {
         fn create_worktree(&self, _: &Ticket, _: &crate::domain::doors::Protection) -> crate::domain::doors::Created {
             unreachable!()
         }
+        fn verify_created(&self, _: &Ticket, _: &crate::domain::doors::Protection) -> Result<(), String> { unreachable!() }
         fn removable(&self, _repo: &Dir, paths: &[Dir]) -> Vec<bool> {
             vec![true; paths.len()]
         }

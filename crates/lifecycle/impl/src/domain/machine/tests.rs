@@ -3512,6 +3512,49 @@ fn a_restored_creation_accepts_only_its_saved_result_without_recreating_it() {
 }
 
 #[test]
+fn an_interrupted_creation_verifies_its_receipt_before_settling_without_another_add() {
+    let mut sim = Sim::booted();
+    sim.intent(Intent::CreateTeam { workspace: ws(), team: team("n"), site: Site::New { place: None, base: None }, draft: draft(), members: vec![] });
+    applied_unsaved(&mut sim);
+    sim.save();
+    sim.flush_journals();
+    let TeamAt::Creating { op, ticket } = sim.state.world.teams[&team("n")].at.clone() else { panic!("creating") };
+    let mut facts = deck();
+    facts.workspaces[0].teams.push(TeamFacts { id: team("n"), at: TeamAtFacts::Provisioning {
+        repo: Some(ticket.repo.clone()), path: ticket.path.clone(), branch: Some(ticket.branch.clone()), base: ticket.base.clone(),
+    }});
+    let before = sim.disk[&op].clone();
+    sim.send(Event::Created { op, result: Ok(birth()) });
+    sim.flush_journals();
+    let receipt = sim.state.receipts.last().unwrap().clone();
+    let reboot = |entry: Entry, proof| {
+        let mut next = Sim::new(vec![entry]);
+        next.state.receipts.push(proof);
+        next.send(Event::Handshake { ask: AskId(1), deck: facts.clone(), load: Load::Loaded, starts: None });
+        assert!(next.pending().iter().all(|c| !matches!(c.cmd, Cmd::SettleTeam { .. } | Cmd::AddTeam { .. })));
+        assert!(!next.owed().iter().any(|e| matches!(e, Effect::CreateWorktree { .. })));
+        next
+    };
+    let mut other = receipt.clone();
+    other.ticket.plan.as_mut().unwrap().attempt.push('x');
+    let mut held = reboot(before.clone(), other);
+    held.drive();
+    assert_eq!(snapshot(&held.state).teams[&team("n")], TeamPhase::Owed);
+    let mut changed = reboot(before.clone(), receipt.clone());
+    changed.send(Event::Verified { op, result: Err("changed".into()) });
+    changed.drive();
+    assert_eq!(snapshot(&changed.state).teams[&team("n")], TeamPhase::Owed);
+    for entry in [before, sim.disk[&op].clone()] {
+        let mut next = reboot(entry, receipt.clone());
+        assert!(next.owed().iter().any(|e| matches!(e, Effect::VerifyCreated { ticket, .. } if **ticket == receipt.ticket)));
+        next.send(Event::Verified { op, result: Ok(()) });
+        next.drive();
+        assert_eq!(next.carried.iter().filter(|cmd| matches!(cmd, Cmd::SettleTeam { .. })).count(), 1);
+        assert!(next.disk.is_empty());
+    }
+}
+
+#[test]
 fn a_saved_pre_git_refusal_releases_retry_only_for_the_same_request() {
     let path = Dir::new("/wt/new");
     let op = OpId(5);

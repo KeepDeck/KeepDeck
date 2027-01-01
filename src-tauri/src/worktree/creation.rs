@@ -138,15 +138,13 @@ fn intersecting(source: &Checkout, at: &Dir, protected: &Protection) -> Option<V
     Some(found)
 }
 
-fn confirm(
+fn registration(
     ticket: &Ticket,
     plan: &CreationPlan,
-    before: Directory,
-    made_directory: bool,
+    before: &Directory,
     protected: &Protection,
-) -> Option<Box<Birth>> {
+) -> Option<(Checkout, worktree::Row, Directory)> {
     let checkout = source(ticket, plan)?;
-    let root = checkout.selected();
     let path = Path::new(plan.destination.as_str());
     let rows = intersecting(&checkout, &plan.destination, protected)?;
     let [row] = rows.as_slice() else { return None };
@@ -159,6 +157,25 @@ fn confirm(
     }
     let linked = Checkout::open(path).ok()?;
     let admin = stamp(&linked.layout().private)?;
+    row.verify_open(&checkout).ok()?;
+    linked.verify().ok()?;
+    checkout.verify().ok()?;
+    if *before != stamp(path)? {
+        return None;
+    }
+    Some((checkout, row.clone(), admin))
+}
+
+fn confirm(
+    ticket: &Ticket,
+    plan: &CreationPlan,
+    before: Directory,
+    made_directory: bool,
+    protected: &Protection,
+) -> Option<Box<Birth>> {
+    let (checkout, _, admin) = registration(ticket, plan, &before, protected)?;
+    let root = checkout.selected();
+    let path = Path::new(plan.destination.as_str());
     let branch_observation = provenance::created_branch_observations(root, path)
         .ok()
         .and_then(|found| found.into_iter().find(|(name, _)| name == &ticket.branch))
@@ -166,18 +183,44 @@ fn confirm(
         .filter(|token| {
             provenance::observation(&checkout, &ticket.branch, &plan.commit).as_ref() == Some(token)
         });
-    row.verify_open(&checkout).ok()?;
-    linked.verify().ok()?;
-    checkout.verify().ok()?;
-    if before != stamp(path)? {
-        return None;
-    }
     Some(Box::new(Birth {
         checkout: before,
         admin,
         made_directory,
         branch_observation,
     }))
+}
+
+fn changed() -> String {
+    "git_worktree_changed".into()
+}
+
+fn verified(
+    ticket: &Ticket,
+    plan: &CreationPlan,
+    birth: &Birth,
+    protected: &Protection,
+) -> Result<(Checkout, worktree::Row), String> {
+    if birth.checkout.created.is_none() || birth.admin.created.is_none() {
+        return Err(changed());
+    }
+    let (checkout, row, admin) =
+        registration(ticket, plan, &birth.checkout, protected).ok_or_else(changed)?;
+    if admin != birth.admin {
+        return Err(changed());
+    }
+    Ok((checkout, row))
+}
+
+pub(crate) fn verify(locks: &RepoLocks, ticket: &Ticket, protected: &Protection) -> Result<(), String> {
+    let plan = ticket.plan.as_deref().ok_or_else(changed)?;
+    let birth = ticket.birth.as_deref().ok_or_else(changed)?;
+    let lock = locks.common.for_key(DirectoryId {
+        device: plan.common_id.0,
+        inode: plan.common_id.1,
+    });
+    let _guard = lock.read().expect("repository lock poisoned");
+    verified(ticket, plan, birth, protected).map(drop)
 }
 
 pub(crate) fn create(locks: &RepoLocks, ticket: &Ticket, protected: &Protection) -> Created {
@@ -244,6 +287,22 @@ pub(crate) fn create(locks: &RepoLocks, ticket: &Ticket, protected: &Protection)
 mod tests {
     use super::*;
     use crate::worktree::tests::{git, git_at, plan, project_repo};
+
+    #[test]
+    fn a_reused_path_and_branch_do_not_recover_a_replaced_checkout() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = project_repo(home.path(), "repo");
+        let path = home.path().join("linked");
+        let protected = Protection::default();
+        let mut ticket = plan(&repo, &path, "review", None).unwrap();
+        ticket.birth = Some(create(&RepoLocks::default(), &ticket, &protected).unwrap());
+        let restored: Ticket = serde_json::from_slice(&serde_json::to_vec(&ticket).unwrap()).unwrap();
+        let locks = RepoLocks::default();
+        verify(&locks, &restored, &protected).unwrap();
+        git(&repo, &["worktree", "remove", path.to_str().unwrap()]);
+        git(&repo, &["worktree", "add", path.to_str().unwrap(), "review"]);
+        assert!(verify(&locks, &restored, &protected).is_err());
+    }
 
     #[test]
     fn confirmation_needs_matching_reflogs_only_for_the_branch_observation() {

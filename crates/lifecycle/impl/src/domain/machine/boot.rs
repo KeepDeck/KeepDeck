@@ -186,6 +186,55 @@ fn creation_saved(state: &mut State, entry: &Entry, team: &TeamId, ticket: &Tick
     }
 }
 
+/// A successful worker may have persisted the receipt just before the
+/// operation received its answer. Only this exact attempt may use it.
+fn recovered(state: &State, entry: &Entry, team: &TeamId, ticket: &Ticket) -> Option<Ticket> {
+    let plan = ticket.plan.as_ref()?;
+    if plan.attempt.is_empty() || ticket.issue.is_some() || !state.boot.cleans() || state.usage.unknown() {
+        return None;
+    }
+    let mut matches = state.receipts.iter().filter(|r| r.ticket.plan.as_ref().is_some_and(|p| p.attempt == plan.attempt));
+    let receipt = matches.next()?;
+    if matches.next().is_some() || receipt.op != entry.op || receipt.workspace != entry.workspace || &receipt.team != team
+        || receipt.ticket.birth.is_none() || receipt.ticket.issue.is_some() || receipt.ticket.plan != ticket.plan
+        || !receipt.ticket.same_request(ticket) || (ticket.birth.is_some() && ticket.birth != receipt.ticket.birth)
+    {
+        return None;
+    }
+    if let Some(row) = state.world.teams.get(team) {
+        if row.workspace != entry.workspace || !match &row.at {
+            TeamAt::Failed { ticket: saved } => saved.same_request(ticket),
+            TeamAt::Attached { cwd, branch } => cwd == &ticket.path && branch.as_ref() == Some(&ticket.branch),
+            _ => false,
+        } {
+            return None;
+        }
+    }
+    Some(receipt.ticket.clone())
+}
+
+fn pending_creation(state: &State, entry: &Entry, team: &TeamId, ticket: &Ticket) -> Option<Ticket> {
+    let row = state.world.teams.get(team)?;
+    if !matches!(row.at, TeamAt::Failed { .. }) { return None }
+    let ticket = recovered(state, entry, team, ticket)?;
+    let mut requested = false;
+    for (index, sent) in entry.commands.iter().enumerate() {
+        if sent.command.id.op != entry.op || sent.command.id.index as usize != index || sent.rejected.is_some() {
+            return None;
+        }
+        match &sent.command.cmd {
+            Cmd::AddTeam { workspace, team: target, place: crate::domain::command::TeamPlace::Provisioning { op, path, branch, base }, .. }
+                if workspace == &entry.workspace && target == team && *op == entry.op && path == &ticket.path && branch == &ticket.branch && base == &ticket.base => requested = true,
+            Cmd::RetryTeam { workspace, team: target } if workspace == &entry.workspace && target == team => requested = true,
+            Cmd::SettleTeam { workspace, team: target, cwd, branch } if !sent.settled && index + 1 == entry.commands.len()
+                && workspace == &entry.workspace && target == team && cwd == &ticket.path && branch.as_ref() == Some(&ticket.branch) => {}
+            Cmd::FailTeam { .. } | Cmd::SettleTeam { .. } | Cmd::RetryTeam { .. } | Cmd::AddTeam { .. } => return None,
+            _ => {}
+        }
+    }
+    requested.then_some(ticket)
+}
+
 /// An operation from its entry. Its restored phase asks for its work again;
 /// its commands not settled are asked again under the same ids — but a
 /// plan's build, which only the launch that asked for it could hold, lapsed
@@ -274,6 +323,16 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], deck: &DeckFacts
             create.ticket = Some(ticket.clone());
             create.stage = CreateStage::Settling;
             owed = create.uncertain() || !creation_saved(state, entry, team, ticket);
+            if owed && !journal.iter().any(|e| matches!(&e.work, Work::Close { teams, .. } if teams.contains(team))) {
+                if let Some(verified) = pending_creation(state, entry, team, ticket) {
+                    // Preserve command ids, without replaying the additions.
+                    if sent.last().is_some_and(|s| matches!(s.cmd, Cmd::SettleTeam { .. })) { sent.pop(); }
+                    for s in &mut sent { s.lapsed = true; }
+                    create.ticket = Some(verified);
+                    create.stage = CreateStage::Verifying;
+                    owed = false;
+                }
+            }
             Kind::Create(Box::new(create))
         }
         Work::Fork { pane, source, team, ticket, discard } => {
@@ -341,7 +400,7 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], deck: &DeckFacts
         }
     };
     owed |= state.usage.holds(entry);
-    if owed || matches!(kind, Kind::Create(_)) {
+    if owed || matches!(&kind, Kind::Create(c) if c.stage == CreateStage::Settling) {
         // A saved creation needs no replay. An unresolved operation
         // keeps its original commands in the book only.
         sent.clear();

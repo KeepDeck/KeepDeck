@@ -49,6 +49,10 @@ impl Doors for AppDoors {
         worktree::creation::create(&self.locks, ticket, protected)
     }
 
+    fn verify_created(&self, ticket: &Ticket, protected: &Protection) -> Result<(), String> {
+        worktree::creation::verify(&self.locks, ticket, protected)
+    }
+
     fn removable(&self, repo: &Dir, paths: &[Dir]) -> Vec<bool> {
         worktree::removable(path(repo), paths.iter().map(path))
     }

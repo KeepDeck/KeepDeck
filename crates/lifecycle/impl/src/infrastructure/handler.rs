@@ -128,6 +128,13 @@ impl Effects<Effect, Event> for Handler {
                     Some(Event::Created { op, result })
                 });
             }
+            Effect::VerifyCreated { op, ticket, protected } => {
+                let doors = self.doors.clone();
+                events.spawn(async move {
+                    let result = supervised(move || doors.verify_created(&ticket, &protected)).await;
+                    Some(Event::Verified { op, result })
+                });
+            }
             Effect::ReadBranches { op, repo, path } => {
                 let doors = self.doors.clone();
                 events.spawn(async move {

@@ -35,6 +35,7 @@ impl Doors for FakeDoors {
     fn create_worktree(&self, _: &Ticket, _: &keepdeck_lifecycle::domain::doors::Protection) -> keepdeck_lifecycle::domain::doors::Created {
         unreachable!()
     }
+    fn verify_created(&self, _: &Ticket, _: &keepdeck_lifecycle::domain::doors::Protection) -> Result<(), String> { unreachable!() }
     fn removable(&self, _repo: &Dir, paths: &[Dir]) -> Vec<bool> {
         vec![true; paths.len()]
     }
