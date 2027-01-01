@@ -8,8 +8,9 @@ use super::{
     contents, control, exists, fingerprint, publish, root, tracking, Checkout, Error, Operation,
     Outcome, Reference, Settings,
 };
-use crate::{operation::git, refs, snapshot::Snapshot};
+use crate::{guard, operation::git, refs, snapshot::Snapshot, GitError};
 use keepdeck_fs::beneath::{open_dir, Kind};
+use std::sync::atomic::AtomicBool;
 use Error::*;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -29,6 +30,42 @@ pub struct Target {
     pub oid: Option<String>,
     /// Same evidence as a Fetch contact, without consulting credentials.
     pub destination: String,
+}
+
+impl Target {
+    /// Compare just the displayed tracking tip. Network and writes still
+    /// validate the full tracking namespace against a fresh snapshot.
+    pub fn verify_tip(&self, checkout: &Checkout, cancelled: &AtomicBool) -> Result<(), Error> {
+        let read = |args: &[&str]| {
+            // macOS Git can recompose a ref passed in argv.
+            let mut exact = vec!["-c", "core.precomposeunicode=false"];
+            exact.extend_from_slice(args);
+            guard::read_with_cancel(checkout.selected(), &exact, 65, Some(cancelled))
+        };
+        match read(&["symbolic-ref", "-q", "--no-recurse", &self.reference]) {
+            Err(GitError::Command {
+                status: Some(1), ..
+            }) => (),
+            Ok(_) => return Err(Changed),
+            Err(error) => return Err(error.into()),
+        }
+        if let Some(oid) = &self.oid {
+            let current = read(&["show-ref", "--verify", "--hash", &self.reference])?;
+            if !current.truncated && current.bytes.strip_suffix(b"\n") == Some(oid.as_bytes()) {
+                Ok(())
+            } else {
+                Err(Changed)
+            }
+        } else {
+            match read(&["show-ref", "--verify", "--quiet", &self.reference]) {
+                Err(GitError::Command {
+                    status: Some(1), ..
+                }) => Ok(()),
+                Ok(_) => Err(Changed),
+                Err(error) => Err(error.into()),
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -66,12 +103,12 @@ enum Purpose {
 struct State<'a> {
     checkout: &'a Checkout,
     settings: Settings,
-    refs: Vec<Reference>,
+    refs: &'a [Reference],
     bytes: Vec<u8>,
 }
 
 impl<'a> State<'a> {
-    fn new(checkout: &'a Checkout, refs: Vec<Reference>) -> Result<Self, Error> {
+    fn new(checkout: &'a Checkout, refs: &'a [Reference]) -> Result<Self, Error> {
         root(checkout)?;
         let bytes = contents(checkout)?;
         let settings = Settings::read(checkout)?;
@@ -114,8 +151,8 @@ impl<'a> State<'a> {
         let reference = format!("refs/remotes/{remote}/{short}");
         // Editing branch config neither inherits nor moves a dangling remote HEAD.
         let entries = match purpose {
-            Purpose::ConfigOnly => super::tracking_entries(&self.refs, remote)?,
-            Purpose::References => tracking(self.checkout, &self.refs, remote)?,
+            Purpose::ConfigOnly => super::tracking_entries(self.refs, remote)?,
+            Purpose::References => tracking(self.checkout, self.refs, remote)?,
         };
         let mut oid = None;
         let mut nested = false;
@@ -205,7 +242,7 @@ pub(super) fn check_tracking(
     expected: &str,
 ) -> Result<(), Error> {
     let snap = current(checkout, version)?;
-    let state = State::new(checkout, snap.refs.ok_or(Unsupported)?)?;
+    let state = State::new(checkout, snap.refs.as_deref().ok_or(Unsupported)?)?;
     let target = state.target(remote, merge)?;
     if target.oid.as_deref() != Some(expected) {
         return Err(Changed);
@@ -217,18 +254,18 @@ pub(super) fn check_tracking(
 /// tracking tip still has a configured target and can be fetched.
 pub fn read(checkout: &Checkout, version: &str) -> Result<Option<Current>, Error> {
     let snap = current(checkout, version)?;
-    from_snapshot(checkout, snap)
+    from_snapshot(checkout, &snap)
 }
 
 /// Reuse an already verified full observation when listing contact targets.
-pub fn from_snapshot(checkout: &Checkout, snap: Snapshot) -> Result<Option<Current>, Error> {
+pub fn from_snapshot(checkout: &Checkout, snap: &Snapshot) -> Result<Option<Current>, Error> {
     if snap.operation != Some(Operation::None) {
         return Err(Busy);
     }
-    let branch = String::from_utf8(snap.status.branch.ok_or(Unsupported)?.into_vec())
+    let branch = std::str::from_utf8(snap.status.branch.as_deref().ok_or(Unsupported)?)
         .map_err(|_| Unsupported)?;
-    let state = State::new(checkout, snap.refs.ok_or(Unsupported)?)?;
-    let (head, target) = state.local(&branch, Purpose::References)?;
+    let state = State::new(checkout, snap.refs.as_deref().ok_or(Unsupported)?)?;
+    let (head, target) = state.local(branch, Purpose::References)?;
     if Some(&head) != snap.status.oid.as_ref()
         || git(
             checkout.selected(),
@@ -239,7 +276,7 @@ pub fn from_snapshot(checkout: &Checkout, snap: Snapshot) -> Result<Option<Curre
     }
     state.verify()?;
     Ok(target.map(|target| Current {
-        branch,
+        branch: branch.to_owned(),
         head,
         target,
     }))
@@ -247,7 +284,7 @@ pub fn from_snapshot(checkout: &Checkout, snap: Snapshot) -> Result<Option<Curre
 
 fn inspect(checkout: &Checkout, version: &str, action: &Action) -> Result<(Plan, Vec<u8>), Error> {
     let snap = current(checkout, version)?;
-    let state = State::new(checkout, snap.refs.ok_or(Unsupported)?)?;
+    let state = State::new(checkout, snap.refs.as_deref().ok_or(Unsupported)?)?;
     let (branch, after) = match action {
         Action::Set {
             branch,
@@ -310,7 +347,8 @@ pub fn run(
     }
     let publish = || -> Result<(), Error> {
         config.publish()?;
-        let state = State::new(checkout, refs::read(checkout.selected())?)?;
+        let refs = refs::read(checkout.selected())?;
+        let state = State::new(checkout, &refs)?;
         let (oid, target) = state.local(branch, Purpose::ConfigOnly)?;
         if target != plan.after || oid != plan.local_oid {
             return Err(Changed);

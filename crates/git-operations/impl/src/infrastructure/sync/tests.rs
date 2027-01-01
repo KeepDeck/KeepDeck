@@ -22,8 +22,17 @@ fn prefs() -> GitSyncPreferences {
     }
 }
 
+fn observed(pin: &Pin) -> GitSnapshot {
+    let storage = tempfile::tempdir().unwrap();
+    let journal = journal::Journal::with_roots(
+        storage.path().join("journal"),
+        Arc::new(crate::domain::Roots::default),
+    );
+    crate::infrastructure::snapshot::read(pin, Some(&journal), "scope".into(), true, None).unwrap()
+}
+
 fn catalog(pin: &Pin, preferences: GitSyncPreferences) -> GitSyncOptions {
-    let version = read(pin.checkout.get().unwrap()).unwrap().version;
+    let version = observed(pin).version;
     let Observed::SyncOptions(offers) =
         options(pin, "scope".into(), version, preferences, &ACTIVE).unwrap()
     else {
@@ -581,44 +590,146 @@ fn pull_checks_the_downloaded_tip_configuration_and_worktree_before_integration(
 }
 
 #[test]
-fn reconfigured_contacts_are_retired_before_transport() {
+fn old_catalog_source_cannot_replace_the_contacts_for_a_running_command() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let pin = init(dir);
     git(dir, &["remote", "add", "one", A], b"");
-    let options = catalog(&pin, prefs());
-    let contact = options.fetch.iter().find(|o| o.primary).unwrap();
-    let plan = GitContact {
-        purpose: GitContactPurpose::Fetch,
-        scope: options.scope,
-        version: options.version,
-        token: contact.intent_id.clone(),
-        name: contact.remote.clone(),
-        direction: GitDirection::Fetch,
-        access: contact.access,
-        address: contact.address.clone(),
+    let old_snapshot = observed(&pin);
+    let old_source = pin.sync_source.lock().unwrap().clone().unwrap();
+    assert_eq!(observed(&pin).version, old_snapshot.version);
+    let new_source = pin.sync_source.lock().unwrap().clone().unwrap();
+    let prepared = || Prepared {
+        configuration: 0,
+        contacts: BTreeMap::new(),
+        previous: None,
     };
-    git(
-        dir,
-        &["remote", "set-url", "one", "file:///unsupported"],
-        b"",
-    );
-    let journal =
-        journal::Journal::with_roots(dir.join("journal"), Arc::new(crate::domain::Roots::default));
-    let slot = contact::Slot::default();
+    let head = git(dir, &["rev-parse", "HEAD"], b"");
+    let running = downloaded(&pin, &head, vec![]);
+    assert_eq!(install_options(&pin, &old_source, prepared(), &ACTIVE), Err(Stale));
     assert_eq!(
-        inspect(
-            &pin,
-            &plan,
-            &ACTIVE,
-            slot.clone(),
-            &journal,
-            Direct::Fetch { more: false }
-        ),
-        Err(Stale)
+        install_options(&pin, &new_source, prepared(), &AtomicBool::new(true)),
+        Err(RemoteCancelled)
     );
-    assert!(slot.lock().unwrap().is_none());
-    assert!(!dir.join("journal").exists());
+    let held = pin.sync.lock().unwrap();
+    assert_eq!(held.as_ref().unwrap().previous.as_ref().unwrap().1.contact, running.token);
+}
+
+#[test]
+fn options_reject_a_changed_branch_tracking_tip_or_operation_until_the_next_snapshot() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let pin = init(dir);
+    let run = |args: &[&str]| git(dir, args, b"");
+    run(&["remote", "add", "one", A]);
+    run(&["config", "branch.main.remote", "one"]);
+    run(&["config", "branch.main.merge", "refs/heads/main"]);
+    let snapshot = observed(&pin);
+    let request = |version: &str| options(&pin, "scope".into(), version.to_owned(), prefs(), &ACTIVE);
+    assert!(matches!(request(&snapshot.version), Ok(Observed::SyncOptions(offers))
+        if !offers.options.pull.is_empty()));
+    run(&["update-ref", "refs/remotes/one/main", "HEAD"]);
+    assert_eq!(request(&snapshot.version), Err(Stale));
+    let tracked = observed(&pin);
+    assert_eq!(request(&snapshot.version), Err(Stale));
+    assert!(request(&tracked.version).is_ok());
+    run(&["switch", "-c", "other"]);
+    assert_eq!(request(&tracked.version), Err(Stale));
+    let other = observed(&pin);
+    assert!(matches!(request(&other.version), Ok(Observed::SyncOptions(offers))
+        if offers.options.pull.is_empty()));
+    let head = run(&["rev-parse", "HEAD"]);
+    std::fs::write(dir.join(".git/MERGE_HEAD"), format!("{head}\n")).unwrap();
+    assert_eq!(request(&other.version), Err(Stale));
+    assert_eq!(request(&observed(&pin).version), Err(GitFailure::Busy));
+}
+
+#[test]
+fn options_check_the_exact_name_of_a_packed_upstream() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let pin = init(dir);
+    let run = |args: &[&str]| git(dir, args, b"");
+    let merge = "refs/heads/cafe\u{301}";
+    let tracking = "refs/remotes/one/cafe\u{301}";
+    run(&["remote", "add", "one", A]);
+    run(&["config", "branch.main.remote", "one"]);
+    run(&[
+        "-c",
+        "core.precomposeunicode=false",
+        "config",
+        "branch.main.merge",
+        merge,
+    ]);
+    run(&["config", "core.precomposeunicode", "true"]);
+    let head = run(&["rev-parse", "HEAD"]);
+    let pack = |reference: &str| {
+        std::fs::write(dir.join(".git/packed-refs"), format!("{head} {reference}\n")).unwrap();
+    };
+    pack(tracking);
+    let snapshot = observed(&pin);
+    let request = || {
+        options(&pin, "scope".into(), snapshot.version.clone(), prefs(), &ACTIVE)
+    };
+    let Observed::SyncOptions(offers) = request().unwrap() else {
+        panic!()
+    };
+    assert!(offers.options.fetch.iter().any(|offer| offer.primary));
+    assert!(offers
+        .options
+        .pull
+        .iter()
+        .any(|offer| offer.primary && offer.reference.as_deref() == Some(merge)));
+
+    pack("refs/remotes/one/caf\u{e9}");
+    assert_eq!(request(), Err(Stale));
+}
+
+#[test]
+fn reconfigured_contacts_are_retired_before_transport() {
+    for settings in [
+        ["config", "branch.main.merge", "refs/heads/another"].as_slice(),
+        ["remote", "set-url", "one", "file:///unsupported"].as_slice(),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let pin = init(dir);
+        git(dir, &["remote", "add", "one", A], b"");
+        git(dir, &["config", "branch.main.remote", "one"], b"");
+        git(dir, &["config", "branch.main.merge", "refs/heads/main"], b"");
+        let offers = catalog(&pin, prefs());
+        let contact = offers.fetch.iter().find(|o| o.primary).unwrap();
+        let plan = GitContact {
+            purpose: GitContactPurpose::Fetch,
+            scope: offers.scope,
+            version: offers.version,
+            token: contact.intent_id.clone(),
+            name: contact.remote.clone(),
+            direction: GitDirection::Fetch,
+            access: contact.access,
+            address: contact.address.clone(),
+        };
+        git(dir, settings, b"");
+        assert_eq!(
+            options(&pin, plan.scope.clone(), plan.version.clone(), prefs(), &ACTIVE),
+            Err(Stale)
+        );
+        let journal = journal::Journal::with_roots(dir.join("journal"), Arc::new(crate::domain::Roots::default));
+        let slot = contact::Slot::default();
+        assert_eq!(
+            inspect(
+                &pin,
+                &plan,
+                &ACTIVE,
+                slot.clone(),
+                &journal,
+                Direct::Fetch { more: false }
+            ),
+            Err(Stale)
+        );
+        assert!(slot.lock().unwrap().is_none());
+        assert!(!dir.join("journal").exists());
+    }
 }
 
 #[test]

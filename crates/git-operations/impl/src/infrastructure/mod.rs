@@ -106,6 +106,7 @@ struct Pin {
     commit: Mutex<Option<commit::Prepared>>,
     contact: Mutex<Option<contact::Prepared>>,
     sync: Mutex<Option<sync::Prepared>>,
+    sync_source: Mutex<Option<Arc<sync::Source>>>,
     submodule: Mutex<Option<(String, submodule::Held)>>,
     prepared: Mutex<Option<Arc<graph::Tips>>>,
     local: Mutex<Option<Arc<comparison::Local>>>,
