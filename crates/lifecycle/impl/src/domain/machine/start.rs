@@ -416,6 +416,8 @@ pub enum NextStart {
     SetWake(WakeEdit),
     /// Suspended again, as it was before the wake that failed.
     PutBack,
+    /// A named Fresh restart after the team changed directories.
+    BeginFresh,
     ProbeDir,
     Prepare(PlanMode),
     /// Its first size: before its permit, or under it.
@@ -1332,12 +1334,17 @@ fn prepare(read: &Reading, pane: PaneId, row: Option<&StartRow>, fact: &StartPan
             // server, which only ever starts anew, of a binding it was left
             // with.
             let fresh = matches!(debt, Some(Debt::Restart { mode: RestartMode::Fresh, .. }));
+            let away = state.world.team_cwd(&fact.team).as_ref() != Some(cwd);
+            if away && matches!(debt, Some(Debt::Restart { mode: RestartMode::Fresh, pinned: true, .. })) {
+                // Check the new directory before releasing the old conversation.
+                return then(Cause::Ready, NextStart::BeginFresh);
+            }
             if fresh && bound(fact) || fact.remote && fact.bound {
                 return then(Cause::Ready, NextStart::SetWake(WakeEdit::ClearConversation));
             }
             // A saved start away from the team must still exist, even
             // for a local client connecting to a remote agent.
-            if (waking && !fact.remote) || state.world.team_cwd(&fact.team).as_ref() != Some(cwd) {
+            if (waking && !fact.remote) || away {
                 return then(Cause::Ready, NextStart::ProbeDir);
             }
             then(Cause::Ready, NextStart::Prepare(mode_for(debt, fact)))
@@ -1716,6 +1723,7 @@ pub fn reconcile(state: &mut State) {
             NextStart::Drop => forsake(state, pane),
             NextStart::Move(stage) => moved(state, pane, stage),
             NextStart::PutBack => put_back(state, pane),
+            NextStart::BeginFresh => fresh::restart(state, pane),
             next => {
                 let id = state.mint_op();
                 issue(state, pane, id, &next);
@@ -1935,7 +1943,7 @@ fn issue(state: &mut State, pane: PaneId, id: OpId, next: &NextStart) {
                 _ => Cmd::Release { workspace, pane, in_place: true, expected_open },
             }
         }
-        NextStart::Wait | NextStart::Cancel | NextStart::Drop | NextStart::PutBack | NextStart::Lease | NextStart::Move(_) => unreachable!("not a command: {next:?}"),
+        NextStart::Wait | NextStart::Cancel | NextStart::Drop | NextStart::PutBack | NextStart::BeginFresh | NextStart::Lease | NextStart::Move(_) => unreachable!("not a command: {next:?}"),
     };
     let op = Op { workspace: fact.workspace.clone(), ask: None, book: None, sent: vec![Sent::new(cmd)], kind: Kind::Start { pane, run: row.run }, owed: false };
     state.ops.insert(id, op);

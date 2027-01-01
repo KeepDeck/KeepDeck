@@ -8509,6 +8509,45 @@ fn a_parked_pane_takes_a_wake_and_refuses_a_restart() {
 }
 
 #[test]
+fn a_fresh_restart_after_a_team_change_checks_and_saves_the_new_start_before_planning() {
+    for available in [false, true] {
+        let (mut sim, _, _) = resumed_and_running(WakeOrigin::Manual);
+        sim.facts(|facts| facts.workspaces = root_facts().workspaces);
+        let change = change_to_other_project_root(&mut sim);
+        let saved = sim.intent(change);
+        sim.apply(|cmd| matches!(cmd, Cmd::ChangeTeamTarget { .. }));
+        sim.save();
+        sim.accepted_op(saved);
+
+        let ask = sim.intent(sim.restart_request(PaneId(1), RestartMode::Fresh));
+        sim.drive_leaving(&|cmd| !matches!(cmd, Cmd::Retire { .. } | Cmd::Release { .. }));
+        sim.accepted_op(ask);
+        sim.pane_facts(1, |pane| {
+            pane.slot = Slot::Empty;
+            pane.plan = None;
+        });
+        let steps = sim.steps(1);
+        assert!(matches!(&steps[..], [due] if matches!(&due.cmd, Cmd::ProbeDir { dir, .. } if *dir == Dir::new("/b"))), "{steps:?}");
+        if !available {
+            sim.reply(|cmd| is_probe(cmd) && for_pane(cmd, 1), probed(ProbeResult::Missing));
+            assert!(sim.steps(1).is_empty(), "neither clear the old binding nor fall back");
+            assert_eq!(sim.state.world.pane_cwd(&PaneId(1)), Some(Dir::new("/wt/kd-app-1")));
+            continue;
+        }
+        sim.apply(|cmd| is_probe(cmd) && for_pane(cmd, 1));
+        sim.apply(|cmd| matches!(cmd, Cmd::BeginFresh { .. }));
+        sim.pane_facts(1, |pane| {
+            pane.input += 1;
+            pane.cwd = Some(Dir::new("/b"));
+            pane.conversation = None;
+        });
+        assert!(matches!(&sim.steps(1)[..], [due] if matches!(due.cmd, Cmd::BeginFresh { .. })));
+        sim.save();
+        assert!(matches!(&sim.steps(1)[0].cmd, Cmd::PreparePlan { mode: PlanMode::Fresh { .. }, cwd, .. } if *cwd == Dir::new("/b")));
+    }
+}
+
+#[test]
 fn a_fresh_restart_clears_the_conversation_first_and_its_write_stays_out_until_the_deck_is_saved() {
     for saved_first in [true, false] {
         let (mut sim, _) = restarting_bound(RestartMode::Fresh);

@@ -16,6 +16,7 @@ import {
   findWorkspaceByRef,
   nextAutoTeamName,
   sessionClaimant,
+  startFromTeam,
   teamIdsOf,
   type PaneSuspendRefusal,
   type TeamActs,
@@ -236,7 +237,16 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
     if (resume && (!target.canResume || !pane.supportsResume)) {
       return { kind: "refused", refusal: { kind: "agentUnavailable" } };
     }
-    return pane.cwd ?? { kind: "refused", refusal: { kind: "provisioning" } };
+    const unavailable = { kind: "refused", refusal: { kind: "provisioning" } } as const;
+    if (resume) return pane.cwd ?? unavailable;
+    // Before stopping the current process, probe the same team destination
+    // that BeginFresh will validate again after the slot is released.
+    const ws = findWorkspace(workspaces(), wsId);
+    if (!ws || ws.instance !== pane.instance) return GONE;
+    const member = ws.panes.find((row) => row.id === paneId);
+    if (!member || member.team.teamId !== pane.team) return GONE;
+    const start = startFromTeam(ws, member);
+    return start?.kind === "fixed" ? start.cwd : unavailable;
   }
 
   /** Ask a pane back up — the one way every door does it: the machine's

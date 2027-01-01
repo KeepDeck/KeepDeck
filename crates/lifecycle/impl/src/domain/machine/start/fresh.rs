@@ -1,5 +1,5 @@
-//! A missing folder blocks the old conversation. An explicit fresh start
-//! takes only the current location of the same team, keeping the seat.
+//! A fresh start after a missing folder or a change of team directory
+//! keeps the seat and records the new start with the old binding cleared.
 use super::{bound, fresh, launch_owner, moving, owns_target, target_of, Debt, Hold, Slot, Stage, StartRow};
 use crate::domain::command::{Cmd, FreshStart, Outcome, ProbeResult, StartResult};
 use crate::domain::ids::{AskId, OpId, PaneId};
@@ -7,15 +7,17 @@ use crate::domain::machine::{answer_op, finish, launch, Fx, Kind, Op, State};
 use crate::domain::model::{Answer, Minted, Refusal, RunId, StartIdle, WakeOrigin};
 use crate::domain::world::TeamAt;
 
-fn change_for(state: &State, pane: PaneId, run: Option<RunId>) -> Result<FreshStart, Refusal> {
+fn change_for(state: &State, pane: PaneId, run: RunId, ask: Option<AskId>) -> Result<FreshStart, Refusal> {
     let facts = state.starts.facts.as_ref().ok_or(Refusal::Busy)?;
     let fact = facts.panes.get(&pane).ok_or(Refusal::NotFound)?;
     let row = state.starts.rows.get(&pane).ok_or(Refusal::Changed)?;
-    let Stage::Held { cause: Hold::MissingDir { dir } } = &row.stage else {
-        return Err(Refusal::Changed);
+    let dir = match (&row.stage, ask) {
+        (Stage::Held { cause: Hold::MissingDir { dir } }, Some(_)) => dir,
+        (Stage::Check, None) => fact.cwd.as_ref().ok_or(Refusal::Changed)?,
+        _ => return Err(Refusal::Changed),
     };
     let target = row.target.as_ref().ok_or(Refusal::Changed)?;
-    if Some(row.run) != run || !owns_target(state, target, row, fact) || fact.cwd.as_ref() != Some(dir) {
+    if row.run != run || !owns_target(state, target, row, fact) || fact.cwd.as_ref() != Some(dir) {
         return Err(Refusal::Changed);
     }
     if state.facts_page != state.page
@@ -58,13 +60,27 @@ pub(in crate::domain::machine) fn begin_fresh(
     pane: PaneId,
     run: Option<RunId>,
 ) -> Result<(), Refusal> {
-    let change = change_for(state, pane, run)?;
-    let probe = Cmd::ProbeDir { target: change.target.clone(), dir: change.cwd.clone() };
-    let mut op = Op::new(change.target.workspace.clone(), ask, false, Kind::Fresh(Box::new(change)));
-    op.send(probe);
-    let id = state.mint_op();
-    state.ops.insert(id, op);
+    let change = change_for(state, pane, run.ok_or(Refusal::Changed)?, Some(ask))?;
+    probe(state, Some(ask), change);
     Ok(())
+}
+
+/// Restart was already accepted before retirement. Once the slot is free
+/// it owes the same conditional write as a fresh start from Missing.
+pub(super) fn restart(state: &mut State, pane: PaneId) {
+    match change_for(state, pane, state.starts.rows[&pane].run, None) {
+        Ok(change) => probe(state, None, change),
+        Err(_) => super::restart_failed(state, pane),
+    }
+}
+
+fn probe(state: &mut State, ask: Option<AskId>, change: FreshStart) {
+    let cmd = Cmd::ProbeDir { target: change.target.clone(), dir: change.cwd.clone() };
+    let id = state.mint_op();
+    state.ops.insert(id, Op {
+        workspace: change.target.workspace.clone(), ask, book: None, owed: false,
+        kind: Kind::Fresh(Box::new(change)), sent: vec![super::Sent::new(cmd)],
+    });
 }
 
 pub(in crate::domain::machine) fn advance_fresh(state: &mut State, id: OpId, fx: &mut Fx) {
@@ -79,7 +95,7 @@ pub(in crate::domain::machine) fn advance_fresh(state: &mut State, id: OpId, fx:
         (Cmd::ProbeDir { .. }, Outcome::Start { result: StartResult::Probed { result } }) => {
             if *result != ProbeResult::Present {
                 Answer::refused(Refusal::Provisioning)
-            } else if change_for(state, pane, Some(change.target.run)).as_ref() != Ok(change) {
+            } else if change_for(state, pane, change.target.run, op.ask).as_ref() != Ok(change) {
                 Answer::refused(Refusal::Changed)
             } else {
                 let cmd = Cmd::BeginFresh { change: change.clone() };
@@ -122,6 +138,11 @@ pub(in crate::domain::machine) fn advance_fresh(state: &mut State, id: OpId, fx:
         (_, Outcome::Rejected { why }) => Answer::refused(Refusal::Rejected { why: why.clone() }),
         _ => Answer::refused(Refusal::Changed),
     };
+    if op.ask.is_none() && matches!(answer, Answer::Refused { .. })
+        && state.starts.rows.get(&pane).is_some_and(|row| row.run == change.target.run)
+    {
+        super::restart_failed(state, pane);
+    }
     answer_op(state.ops.get_mut(&id).expect("fresh"), fx, answer);
     finish(state, id);
 }

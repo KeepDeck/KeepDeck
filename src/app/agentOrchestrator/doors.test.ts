@@ -218,9 +218,9 @@ describe("the observed restart target", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it.each(["open", "session", "input", "instance", "conversation", "target"])(
+  it.each(["open", "session", "input", "instance", "conversation", "target", "team folder"])(
     "refuses before stopping when the %s changed inside the directory probe", async (change) => {
-      const { lifecycle, pane, projected, target, probe, send } = doors();
+      const { lifecycle, pane, projected, target, probe, send, store } = doors();
       probe.mockImplementationOnce(async () => {
         switch (change) {
           case "open": pane.slot = { kind: "live", session: 11, open: { op: 5, index: 0 } }; break;
@@ -229,6 +229,13 @@ describe("the observed restart target", () => {
           case "instance": pane.instance = "replacement"; break;
           case "conversation": pane.conversation = { agent: "claude", session: "s-2" }; break;
           case "target": projected.mockReturnValue(null); break;
+          case "team folder": {
+            const ws = store.getSnapshot().workspaces[0];
+            const teams = ws.teams?.map((row) => row.id === pane.team
+              ? { ...row, location: { kind: "attached" as const, cwd: "/next" } } : row);
+            store.dispatch({ type: "applyWorkspaceEdit", workspace: { ...ws, teams } });
+            break;
+          }
         }
         return { exists: true };
       });
@@ -240,12 +247,14 @@ describe("the observed restart target", () => {
   );
 
   it("refuses a missing or unreadable folder without asking to stop", async () => {
-    const { lifecycle, probe, send } = doors();
+    const { lifecycle, pane, probe, send } = doors();
+    pane.cwd = "/previous";
     probe.mockResolvedValueOnce({ exists: false }).mockRejectedValueOnce(new Error("offline"));
     for (const mode of ["resume", "fresh"] as const) {
       expect(await lifecycle.restart("ws-1", "pane-1", mode))
         .toEqual({ kind: "refused", refusal: { kind: "provisioning" } });
     }
+    expect(probe.mock.calls).toEqual([["/previous"], ["/tmp"]]);
     expect(send).not.toHaveBeenCalled();
   });
 
