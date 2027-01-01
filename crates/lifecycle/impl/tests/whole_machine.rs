@@ -537,9 +537,9 @@ fn root_folder() -> ProjectFolder {
 }
 
 /// The folder a new worktree is made from, as the disk shows it to a person.
-fn from_root() -> Option<TreeSource> {
+fn from_root() -> TreeSource {
     let checkout = checkout_key(&dir("/repo"), &dir("/repo/.git"), (1, 2), (1, 1));
-    Some(TreeSource { instance: "w#1".into(), folder_id: "root".into(), checkout })
+    TreeSource { instance: "w#1".into(), folder_id: "root".into(), checkout }
 }
 
 fn facts(rng: &mut Rng) -> DeckFacts {

@@ -121,11 +121,13 @@ impl Selection {
 
 impl Create {
     pub(crate) fn select_target(&mut self, state: &State, workspace: &WorkspaceId) -> Result<(), Refusal> {
-        if matches!(self.site, Site::New { .. }) {
-            return self.check_source(state, workspace);
+        match &self.site {
+            Some(site @ (Site::Existing { .. } | Site::Checked { .. })) => {
+                self.selection = Some(Box::new(Selection::new(state, workspace, None, site)?));
+                Ok(())
+            }
+            Some(Site::New { .. }) | None => self.check_source(state, workspace),
         }
-        self.selection = Some(Box::new(Selection::new(state, workspace, None, &self.site)?));
-        Ok(())
     }
 
     /// The project folder behind a place no disk check has confirmed: the one
@@ -134,14 +136,13 @@ impl Create {
     pub(crate) fn check_source(&self, state: &State, workspace: &WorkspaceId) -> Result<(), Refusal> {
         let ws = &state.world.workspaces[workspace];
         let folder = match &self.site {
-            Site::New { source: None, .. } => return Err(Refusal::DirectoryRequired),
-            Site::New { source: Some(chosen), .. } => {
+            Some(Site::New { source, .. }) => {
                 // A page that sends no start facts names no instance to compare.
-                let bound = state.starts.facts.is_none() || roots::live_binding(state, workspace, &chosen.instance);
-                ws.folder(&chosen.folder_id).filter(|_| bound)
+                let bound = state.starts.facts.is_none() || roots::live_binding(state, workspace, &source.instance);
+                ws.folder(&source.folder_id).filter(|_| bound)
             }
-            Site::Existing { cwd } => ws.folder_at(cwd),
-            Site::Checked { .. } => None,
+            Some(Site::Existing { cwd }) => ws.folder_at(cwd),
+            Some(Site::Checked { .. }) | None => None,
         };
         folder.map(|_| ()).ok_or(Refusal::WorkspaceChanged)
     }
@@ -195,7 +196,7 @@ impl TargetChange {
 impl Kind {
     pub(crate) fn target_selection(&self) -> Option<(&Selection, &Site)> {
         match self {
-            Kind::Create(create) => Some((create.selection.as_deref()?, &create.site)),
+            Kind::Create(create) => Some((create.selection.as_deref()?, create.site.as_ref()?)),
             Kind::ChangeTeamTarget(change) => Some((&change.selection, &change.site)),
             _ => None,
         }

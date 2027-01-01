@@ -10,6 +10,7 @@ import {
   settingsState,
   setup,
   workspace,
+  treeSource,
 } from "./testSupport";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -82,7 +83,7 @@ describe("a new agent, as a door starts it", () => {
     const result = await registry.execute("team.create", { role: "lead", workspace: "web", agentType: "claude" }, PERSON);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(createTeam.mock.calls[0][0].site).toEqual({ kind: "new", place: null, base: null });
+    expect(createTeam.mock.calls[0][0].site).toEqual({ kind: "new", place: null, base: null, source: treeSource(deck.workspaces[0]) });
     const pane = deck.workspaces[0].panes[1];
     const card = paneProvisioning(deck.workspaces[0], pane);
     // The answer names the pane the machine made and the worktree ahead —

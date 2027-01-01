@@ -112,11 +112,11 @@ pub(super) fn holding(state: &State, except: Option<OpId>, leaving: &BTreeSet<Te
         }
         dirs.extend(op.scope().held_folders());
         if let Some(creation) = create::create_of(op).filter(|c| except.is_none() || c.taken_by != except) {
-            if let Site::Checked { checked, .. } = &creation.site {
+            if let Some(Site::Checked { checked, .. }) = &creation.site {
                 dirs.insert(checked.cwd.clone());
                 dirs.insert(checked.resolved.clone());
             }
-            if let Site::Existing { cwd } = &creation.site {
+            if let Some(Site::Existing { cwd }) = &creation.site {
                 dirs.insert(cwd.clone());
             }
             if let Some((path, _)) = &creation.probing {

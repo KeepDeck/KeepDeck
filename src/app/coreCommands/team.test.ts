@@ -7,6 +7,7 @@ import {
   resetCoreCommandTestState,
   setup,
   workspace,
+  treeSource,
 } from "./testSupport";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { CommandSource } from "../../domain/commands";
@@ -103,7 +104,7 @@ describe("team.create", () => {
     expect(createTeam).toHaveBeenCalledExactlyOnceWith({
       workspace: { id: "ws-1", instance: ws.instance },
       name: "api",
-      site: { kind: "new", place: null, base: null },
+      site: { kind: "new", place: null, base: null, source: treeSource(ws) },
       member: { pane: expect.objectContaining({ name: "planner" }), role: "lead", asker: "user" },
     });
     expect(ws.panes).toHaveLength(1);

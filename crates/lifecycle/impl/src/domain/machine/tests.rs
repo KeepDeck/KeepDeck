@@ -64,9 +64,9 @@ fn plain(id: &str, path: &str, common: Option<&str>) -> crate::domain::world::Pr
 }
 
 /// The fixture's folder chosen for a new worktree, as `planned` finds it.
-fn from_root() -> Option<model::TreeSource> {
+fn from_root() -> model::TreeSource {
     let checkout = crate::domain::journal::checkout_key(&Dir::new("/repo"), &Dir::new("/repo/.git"), (1, 2), (1, 1));
-    Some(model::TreeSource { instance: "ws-a#1".into(), folder_id: "root".into(), checkout })
+    model::TreeSource { instance: "ws-a#1".into(), folder_id: "root".into(), checkout }
 }
 
 /// The fixture's folder as a team's place, by its path.
@@ -4188,6 +4188,8 @@ fn a_creation_entry_without_a_matching_result_keeps_its_place_without_replaying(
 #[test]
 fn a_creation_the_deck_says_was_going_on_with_no_entry_becomes_failed_with_retry() {
     let mut facts = deck();
+    // Retry keeps to its ticket's repository, wherever that folder stands.
+    facts.workspaces[0].folders.push(plain("original", "/original", None));
     facts.workspaces[0].teams.push(TeamFacts { common: None, id: team("p"), at: TeamAtFacts::Provisioning { repo: Some(Dir::new("/original")), base: Some("main".into()), path: Dir::new("/wt/kd-app-5"), branch: Some("kd/app/5".into()) } });
     let mut sim = Sim::booted_with(facts, Vec::new());
     sim.drive();

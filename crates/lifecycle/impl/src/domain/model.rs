@@ -58,16 +58,8 @@ pub enum Site {
     },
     /// A new worktree. The machine gives the place; a place typed by hand is
     /// checked by the same rule. `base` absent: the repository's HEAD.
-    /// `source` names the folder it is made from, and a request without one
-    /// is refused. Only a creation taken up from the journal has none: its
-    /// ticket names the repository.
-    New {
-        place: Option<Place>,
-        base: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        source: Option<TreeSource>,
-    },
+    /// `source` names the folder it is made from: no other is taken for it.
+    New { place: Option<Place>, base: Option<String>, source: TreeSource },
 }
 
 /// The project folder whose repository a new worktree is made from, as the
@@ -730,6 +722,10 @@ mod tests {
         WorkspaceId("ws-a1".into())
     }
 
+    fn picked() -> TreeSource {
+        TreeSource { instance: "ws#1".into(), folder_id: "root".into(), checkout: "shown".into() }
+    }
+
     fn team() -> TeamId {
         TeamId("team-b2".into())
     }
@@ -764,7 +760,7 @@ mod tests {
     #[test]
     fn a_journal_entry_is_kept_only_by_operations_with_a_step_that_cannot_be_taken_back() {
         let team_at = |site| Intent::CreateTeam { workspace: ws(), team: team(), site, draft: draft(), members: vec![] };
-        assert!(team_at(Site::New { place: None, base: None, source: None }).journaled(), "git worktree add");
+        assert!(team_at(Site::New { place: None, base: None, source: picked() }).journaled(), "git worktree add");
         assert!(!team_at(Site::Existing { cwd: Dir::new("/repo/wt") }).journaled(), "no folder is made");
 
         let continued = |how, landing| Intent::Continue {
@@ -776,7 +772,7 @@ mod tests {
         };
         assert!(continued(Continuation::Fork, Landing::Team { team: team() }).journaled(), "carrying a conversation cannot be undone");
         assert!(!continued(Continuation::Resume, Landing::Team { team: team() }).journaled());
-        let new_worktree = Landing::NewTeam { team: team(), site: Site::New { place: None, base: None, source: None }, draft: draft() };
+        let new_worktree = Landing::NewTeam { team: team(), site: Site::New { place: None, base: None, source: picked() }, draft: draft() };
         assert!(continued(Continuation::Resume, new_worktree).journaled(), "a resume into a new worktree creates one");
 
         assert!(Intent::CloseAgent { workspace: ws(), pane: PaneId(1), consent: Consent::default() }.journaled());

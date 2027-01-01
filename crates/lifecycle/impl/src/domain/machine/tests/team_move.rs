@@ -50,7 +50,7 @@ fn opened(at: &TeamDestination, reported: bool, journal: Vec<Entry>, receipts: V
 fn to(sim: &Sim, place: Place) -> Intent {
     Intent::ChangeTeamTarget {
         workspace: ws(), team: team("1"),
-        site: Site::New { place: Some(place), base: None, source: Some(shown(sim)) },
+        site: Site::New { place: Some(place), base: None, source: shown(sim) },
         previous: Some(Box::new(queries::previous_target(&sim.state, &ws(), &team("1")).unwrap())),
     }
 }
@@ -96,7 +96,7 @@ fn a_team_keeps_its_directory_until_its_new_worktree_is_saved_and_its_panes_keep
     sim.drive();
     let stale = Intent::ChangeTeamTarget {
         workspace: ws(), team: team("1"), previous: None,
-        site: Site::New { place: Some(review()), base: None, source: Some(shown(&sim)) },
+        site: Site::New { place: Some(review()), base: None, source: shown(&sim) },
     };
     let ask = sim.intent(stale);
     assert_eq!(sim.refusal(ask), Some(Refusal::WorkspaceChanged), "the caller saw no present target");

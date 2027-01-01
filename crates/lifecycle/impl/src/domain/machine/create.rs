@@ -48,7 +48,9 @@ pub enum CreateStage {
 pub struct Create {
     pub team: TeamId,
     pub draft: Draft,
-    pub site: Site,
+    /// The place it was asked for. None for a creation taken up by its
+    /// ticket, which already names the repository, the place and the branch.
+    pub site: Option<Site>,
     #[serde(default)]
     pub(super) selection: Option<Box<target::Selection>>,
     pub members: Vec<Member>,
@@ -85,17 +87,27 @@ pub struct Create {
 
 impl Create {
     pub fn new(team: TeamId, draft: Draft, site: Site, members: Vec<Member>, resume: Option<SessionKey>, for_fork: bool) -> Create {
+        Create { site: Some(site), members, resume, ..Create::taken_up(team, draft, None, for_fork) }
+    }
+
+    /// A creation its ticket describes: a Retry, or one left in the journal.
+    /// No source is chosen for it again.
+    pub fn of_ticket(team: TeamId, ticket: Option<Ticket>, for_fork: bool) -> Create {
+        Create::taken_up(team, Draft(serde_json::Value::Null), ticket, for_fork)
+    }
+
+    fn taken_up(team: TeamId, draft: Draft, ticket: Option<Ticket>, for_fork: bool) -> Create {
         Create {
             team,
             draft,
-            site,
+            site: None,
             selection: None,
-            members,
-            resume,
+            members: Vec::new(),
+            resume: None,
             plan_expired: false,
             retry: false,
             for_fork,
-            ticket: None,
+            ticket,
             from: 1,
             probing: None,
             stage: CreateStage::Placing,
@@ -115,12 +127,8 @@ impl Create {
     }
 
     pub fn retry(team: TeamId, ticket: Ticket) -> Create {
-        let site = Site::New { place: None, base: ticket.base.clone(), source: None };
-        let mut create = Create::new(team, Draft(serde_json::Value::Null), site, Vec::new(), None, false);
-        create.retry = true;
-        create.probing = Some((ticket.path.clone(), ticket.branch.clone()));
-        create.ticket = Some(ticket);
-        create
+        let probing = Some((ticket.path.clone(), ticket.branch.clone()));
+        Create { retry: true, probing, ..Create::of_ticket(team, Some(ticket), false) }
     }
 
     /// The folder whose repository its worktree is made from: its ticket's,
@@ -128,7 +136,16 @@ impl Create {
     fn source<'a>(&self, ws: &'a Workspace) -> Option<&'a ProjectFolder> {
         match (&self.ticket, &self.site) {
             (Some(ticket), _) => ws.folder_at(&ticket.repo),
-            (None, Site::New { source: Some(chosen), .. }) => ws.folder(&chosen.folder_id),
+            (None, Some(Site::New { source, .. })) => ws.folder(&source.folder_id),
+            (None, _) => None,
+        }
+    }
+
+    /// What its branch starts from. None: the repository's HEAD.
+    fn base(&self) -> Option<String> {
+        match (&self.ticket, &self.site) {
+            (Some(ticket), _) => ticket.base.clone(),
+            (None, Some(Site::New { base, .. })) => base.clone(),
             (None, _) => None,
         }
     }
@@ -158,7 +175,7 @@ impl Create {
     }
 
     pub fn worktree(&self) -> bool {
-        self.retry || matches!(self.site, Site::New { .. })
+        matches!(self.site, None | Some(Site::New { .. }))
     }
 
     pub fn journaled(&self) -> Option<Work> {
@@ -634,14 +651,12 @@ fn place(state: &mut State, id: OpId) -> Option<Refusal> {
     if create.probing.is_some() || create.ticket.is_some() {
         return None;
     }
-    if !matches!(create.site, Site::New { .. }) {
-        return None;
-    }
+    let Some(Site::New { place: chosen, .. }) = &create.site else { return None };
     let ws = state.world.workspaces.get(&workspace)?;
     let Some(source) = create.source(ws) else { return Some(Refusal::WorkspaceChanged) };
     let held = held_except(state, Some(source), None);
-    let candidate = match &create.site {
-        Site::New { place: Some(manual), .. } => {
+    let candidate = match chosen {
+        Some(manual) => {
             // A place typed by hand meets the same rule — held by anyone,
             // and it is refused, never moved aside.
             if held.holds(&manual.path, &manual.branch) {
@@ -649,13 +664,12 @@ fn place(state: &mut State, id: OpId) -> Option<Refusal> {
             }
             (manual.path.clone(), manual.branch.clone())
         }
-        Site::New { place: None, .. } => {
+        None => {
             let name = ws.tree_name(source);
             let Some(base) = &ws.tree_base(source) else { return Some(Refusal::LocationHeld) };
             let Some(n) = places::first_free(&held, base, name, create.from) else { return Some(Refusal::LocationHeld) };
             (places::path(base, name, n), places::branch(name, n))
         }
-        Site::Existing { .. } | Site::Checked { .. } => return None,
     };
     if super::managed::reserved(state, &candidate.0)
         || state.world.workspaces.values().filter_map(|row| row.base.as_ref()).any(|base| candidate.0.contains(base))
@@ -677,7 +691,7 @@ pub fn probed(state: &mut State, id: OpId, path: Dir, result: Probe, fx: &mut Fx
         return;
     }
     let (path, branch) = create.probing.take().expect("probing");
-    let manual = create.retry || matches!(create.site, Site::New { place: Some(_), .. });
+    let manual = create.retry || matches!(create.site, Some(Site::New { place: Some(_), .. }));
     let Ok(plan) = result else {
         if manual || result == Err(ProbeFailure::Unavailable) || create.from >= 100 {
             answer_op(op, fx, Answer::refused(Refusal::LocationHeld));
@@ -692,7 +706,7 @@ pub fn probed(state: &mut State, id: OpId, path: Dir, result: Probe, fx: &mut Fx
     let source = create.source(&ws);
     // The folder now holds another repository than the one shown.
     let moved = create.ticket.is_none() && source.is_none_or(|folder| {
-        matches!(&create.site, Site::New { source: Some(shown), .. } if shown.checkout != plan.checkout_key(&folder.path))
+        matches!(&create.site, Some(Site::New { source: shown, .. }) if shown.checkout != plan.checkout_key(&folder.path))
     });
     let (Some(folder), false) = (source, moved) else {
         let refusal = if create.retry { Refusal::LocationHeld } else { Refusal::WorkspaceChanged };
@@ -700,9 +714,9 @@ pub fn probed(state: &mut State, id: OpId, path: Dir, result: Probe, fx: &mut Fx
         state.ops.remove(&id);
         return;
     };
+    let base = create.base();
     let mut ticket = create.ticket.take().unwrap_or_else(|| Ticket {
-        plan: None, birth: None, issue: None, repo: folder.path.clone(), path, branch,
-        base: match &create.site { Site::New { base, .. } => base.clone(), _ => None },
+        plan: None, birth: None, issue: None, repo: folder.path.clone(), path, branch, base,
     });
     if held || folder.common.as_ref().is_some_and(|common| common != &plan.common)
         || ticket.plan.as_ref().is_some_and(|old| old.common_id != plan.common_id || old.root_id != plan.root_id || old.destination != plan.destination)
@@ -1036,9 +1050,9 @@ fn add_team(state: &mut State, id: OpId, fx: &mut Fx) {
 fn team_place(state: &State, workspace: &WorkspaceId, create: &Create, id: OpId) -> Option<TeamPlace> {
     Some(match &create.ticket {
         Some(ticket) => TeamPlace::Provisioning { op: id, repo: Some(ticket.repo.clone()), path: ticket.path.clone(), branch: ticket.branch.clone(), base: ticket.base.clone() },
-        None if create.selection.is_some() => create.selection.as_ref()?.place(&create.site),
+        None if create.selection.is_some() => create.selection.as_ref()?.place(create.site.as_ref()?),
         None => {
-            let (cwd, source) = attached_folder(state, workspace, &create.site)?;
+            let (cwd, source) = attached_folder(state, workspace, create.site.as_ref()?)?;
             TeamPlace::Attached { cwd, branch: None, source: Some(source) }
         }
     })
@@ -1055,7 +1069,7 @@ fn made_team_at(state: &State, workspace: &WorkspaceId, create: &Create, id: OpI
             let destination = create.selection.as_ref()?.granted.as_ref()?.destination();
             TeamAt::Attached { cwd: destination.cwd, branch: destination.branch }
         }
-        None => TeamAt::Attached { cwd: attached_folder(state, workspace, &create.site)?.0, branch: None },
+        None => TeamAt::Attached { cwd: attached_folder(state, workspace, create.site.as_ref()?)?.0, branch: None },
     })
 }
 
@@ -1150,14 +1164,12 @@ fn plan_expired(state: &mut State, id: OpId, fx: &mut Fx) {
 
 fn work_create(state: &State, id: OpId, op: &Op, create: &Create, mut owed: Owed<Effect, Event>) -> Owed<Effect, Event> {
     if let Some((path, branch)) = &create.probing {
-        let asked = match &create.ticket {
-            Some(ticket) => Some((ticket.repo.clone(), ticket.base.clone())),
-            None => state.world.workspaces.get(&op.workspace).and_then(|ws| create.source(ws)).map(|folder| {
-                (folder.path.clone(), match &create.site { Site::New { base, .. } => base.clone(), _ => None })
-            }),
+        let repo = match &create.ticket {
+            Some(ticket) => Some(ticket.repo.clone()),
+            None => state.world.workspaces.get(&op.workspace).and_then(|ws| create.source(ws)).map(|folder| folder.path.clone()),
         };
-        if let Some((repo, base)) = asked {
-            owed = owed.run(Effect::Probe { op: id, repo, path: path.clone(), branch: branch.clone(), base });
+        if let Some(repo) = repo {
+            owed = owed.run(Effect::Probe { op: id, repo, path: path.clone(), branch: branch.clone(), base: create.base() });
         }
     }
     if create.stage == CreateStage::Verifying {
@@ -1595,7 +1607,7 @@ fn add_fork_pane(state: &mut State, id: OpId, fx: &mut Fx) {
                         let source = state.world.workspaces.get(&workspace).and_then(|ws| made_source(ws, &ticket));
                         (ticket.path, Some(ticket.branch), source)
                     }
-                    None => match attached_folder(state, &workspace, &create.site) {
+                    None => match create.site.as_ref().and_then(|site| attached_folder(state, &workspace, site)) {
                         Some((cwd, source)) => (cwd, None, Some(source)),
                         None => return workspace_gone(state, id, fx),
                     },

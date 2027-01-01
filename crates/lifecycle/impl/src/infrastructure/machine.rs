@@ -266,7 +266,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let requester = booted(dir.path(), Arc::new(FakeDoors { panic_on_probe: true, ..FakeDoors::default() })).await;
         let source = TreeSource { instance: "app#1".into(), folder_id: "root".into(), checkout: "shown".into() };
-        let site = Site::New { place: Some(Place { path: Dir::new("/wt/mine"), branch: "mine".into() }), base: None, source: Some(source) };
+        let site = Site::New { place: Some(Place { path: Dir::new("/wt/mine"), branch: "mine".into() }), base: None, source };
         let intent = Intent::CreateTeam { workspace: ws(), team: TeamId("team-n".into()), site, draft: Draft::default(), members: vec![] };
         // A place taken as free would wait on its creation, which no owner
         // here carries out: the refusal is the prompt answer.

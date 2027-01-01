@@ -4,7 +4,8 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { listWorktrees } from "../../ipc/worktree";
-import { claimsOn } from "../../ipc/lifecycle";
+import type { Place } from "../../domain/lifecycle";
+import { claimsOn, locationFor } from "../../ipc/lifecycle";
 import { callsOf, commandsHeard, useHost } from "../../testing/host/host";
 import { deckOnDisk, quitAfter, startDeck, type Deck } from "../../testing/host/deck";
 import { STUB_AGENT } from "../../testing/host/stubPlugin";
@@ -27,6 +28,16 @@ describe("where a team runs, on the host", () => {
   const firstCwd = (d: Deck, paneId: string) => d.launches(paneId)[0]?.cwd ?? null;
   const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
+  /** A new worktree of the repository in `work`, its folder picked by path. */
+  const treeOfWork = async (d: Deck, place: Place | null = null) => {
+    const { id, folders } = d.workspace();
+    const folder = folders.find(({ path }) => path === host().work);
+    if (!folder) throw new Error("the project has no folder at work");
+    const { source } = await locationFor(id, place, folder.id);
+    if (!source) throw new Error("the repository in work offers no place");
+    return { kind: "new" as const, place, base: null, source };
+  };
+
   it("runs a team in the workspace's root", async () => {
     const d = await open();
     const { paneId } = await d.agentUp();
@@ -46,7 +57,7 @@ describe("where a team runs, on the host", () => {
     const d = await open();
     d.gitRepo();
     const ws = await d.workspaceUp();
-    const paneId = await d.addAgent({ role: "lead", site: { kind: "new", place: null, base: null } });
+    const paneId = await d.addAgent({ role: "lead", site: await treeOfWork(d) });
     await d.upAndBound(paneId);
     const cwd = firstCwd(d, paneId);
     if (!cwd) throw new Error("the agent started in no folder");
@@ -75,7 +86,7 @@ describe("where a team runs, on the host", () => {
       async (d) => {
         d.gitRepo();
         const ws = await d.workspaceUp();
-        const paneId = await d.addAgent({ role: "lead", site: { kind: "new", place: null, base: null } });
+        const paneId = await d.addAgent({ role: "lead", site: await treeOfWork(d) });
         return { wsId: ws.id, paneId, session: await d.upAndBound(paneId), teamId: d.pane(paneId).team.teamId, cwd: firstCwd(d, paneId) };
       },
       (onDisk, { session }) => onDisk.includes(session),
@@ -153,7 +164,7 @@ describe("where a team runs, on the host", () => {
       d.gitRepo();
       const { ws, paneId, session } = await d.agentUp();
       const path = join(host().trees, "fork-1");
-      const team = await d.teamUp("fork", { kind: "new", place: { path, branch: "kd/ws/fork-1" }, base: null });
+      const team = await d.teamUp("fork", await treeOfWork(d, { path, branch: "kd/ws/fork-1" }));
       // The fork's launch plan is asked of the page.
       const planning = host().hold({ heard: '"kind":"fork"' });
       const mark = host().tape.length;
@@ -177,7 +188,7 @@ describe("where a team runs, on the host", () => {
     d.gitRepo();
     const { ws, session } = await d.agentUp();
     const path = join(host().trees, "fork-1");
-    const team = await d.teamUp("fork", { kind: "new", place: { path, branch: "kd/ws/fork-1" }, base: null });
+    const team = await d.teamUp("fork", await treeOfWork(d, { path, branch: "kd/ws/fork-1" }));
     // The fork's process is not opened yet: it is never bound.
     const starting = host().hold({ request: "pty_open" });
     const mark = host().tape.length;
@@ -283,11 +294,12 @@ describe("where a team runs, on the host", () => {
     const d = await open();
     d.gitRepo();
     const ws = await d.workspaceUp();
+    const site = await treeOfWork(d);
     // The page has not yet said the team's row landed: no worktree is made
     // before the deck holds its place.
     const mark = host().tape.length;
     const landing = host().hold({ request: "lifecycle_applied" });
-    const asked = d.addAgent({ role: "lead", site: { kind: "new", place: null, base: null } }).catch((error: unknown) => error);
+    const asked = d.addAgent({ role: "lead", site }).catch((error: unknown) => error);
     await landing.caught;
     const consent = await d.consentFor({ kind: "closeWorkspace", workspace: ws.id, consent: { stops: [], folders: [], tickets: [] } }, true);
     expect(consent).toEqual({ stops: [], folders: [], tickets: [] });
@@ -307,10 +319,11 @@ describe("where a team runs, on the host", () => {
     const d = await open();
     d.gitRepo();
     const ws = await d.workspaceUp();
+    const site = await treeOfWork(d);
     // The worktree is made; the page has not heard the team settle into it.
     const settling = host().hold({ heard: '"kind":"settleTeam"' });
     const mark = host().tape.length;
-    const asked = d.addAgent({ role: "lead", site: { kind: "new", place: null, base: null } }).catch((error: unknown) => error);
+    const asked = d.addAgent({ role: "lead", site }).catch((error: unknown) => error);
     await settling.caught;
     const made = worktrees();
     expect(made).toHaveLength(2);

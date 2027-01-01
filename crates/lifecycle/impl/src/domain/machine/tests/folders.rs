@@ -57,9 +57,9 @@ fn a_project_without_folders_keeps_its_teams_and_chooses_no_directory() {
     assert_eq!(live.teams[&team("1")].cwd, "/wt/kd-app-1");
     assert!(sim.state.plugin_roots().0[&ws()].folders.is_empty());
     let new = sim.intent(Intent::CreateTeam {
-        workspace: ws(), team: team("n"), site: Site::New { place: None, base: None, source: None }, draft: draft(), members: vec![],
+        workspace: ws(), team: team("n"), site: Site::New { place: None, base: None, source: from_root() }, draft: draft(), members: vec![],
     });
-    assert_eq!(sim.refusal(new), Some(Refusal::DirectoryRequired));
+    assert_eq!(sim.refusal(new), Some(Refusal::WorkspaceChanged));
     let seated = sim.intent(seat("1"));
     assert_eq!(sim.refusal(seated), None, "its team takes members all the same");
     let whole = Intent::CloseWorkspace { workspace: ws(), consent: Consent::default() };

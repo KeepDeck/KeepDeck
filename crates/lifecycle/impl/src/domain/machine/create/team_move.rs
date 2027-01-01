@@ -61,7 +61,7 @@ impl TeamMove {
     ) -> Result<Op, Refusal> {
         let current = queries::previous_target(state, &workspace, &team)?;
         let Saved::At(from) = saved_target(state, &workspace, &team) else { return Err(Refusal::WorkspaceChanged) };
-        if shown.as_deref() != Some(&current) || !matches!(&site, Site::New { source: Some(_), .. }) {
+        if shown.as_deref() != Some(&current) || !matches!(site, Site::New { .. }) {
             return Err(Refusal::WorkspaceChanged);
         }
         let create = Create::new(team, Draft(serde_json::Value::Null), site, Vec::new(), None, false);
@@ -74,10 +74,8 @@ impl TeamMove {
     pub(in crate::domain::machine) fn restore(
         state: &State, entry: &Entry, team: &TeamId, ticket: &Ticket, from: &TeamDestination, stop: Option<MoveStop>,
     ) -> (Self, bool) {
-        let site = Site::New { place: None, base: ticket.base.clone(), source: None };
-        let mut create = Create::new(team.clone(), Draft(serde_json::Value::Null), site, Vec::new(), None, false);
+        let mut create = Create::of_ticket(team.clone(), Some(ticket.clone()), false);
         create.stage = CreateStage::Settling;
-        create.ticket = Some(ticket.clone());
         let mut change = Self { create, from: from.clone(), stop, done: false };
         if change.stopped() || !state.boot.cleans() {
             return (change, true);

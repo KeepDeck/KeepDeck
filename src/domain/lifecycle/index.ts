@@ -137,7 +137,7 @@ export interface Place {
  * place typed by hand, or the machine's next free one. */
 export type Site =
   | { kind: "existing"; cwd: string }
-  | { kind: "new"; place: Place | null; base: string | null; source?: TreeSource };
+  | { kind: "new"; place: Place | null; base: string | null; source: TreeSource };
 
 /** The project folder a new worktree is made from, as the place hint gave
  * it: handed back unchanged. */

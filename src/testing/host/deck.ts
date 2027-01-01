@@ -51,9 +51,12 @@ export interface Launch {
  * site of the new team it is the first of — or the agent server it runs on,
  * for one that runs on another machine — in the deck's first workspace
  * unless another is named. */
+type NewTree = Extract<Site, { kind: "new" }>;
+
 /** Where a scenario puts a team. `root` is its workspace's first folder, and
- * a directory the workspace does not hold yet is added to it as a folder. */
-export type ScenarioSite = Site | { kind: "root" };
+ * a directory the workspace does not hold yet is added to it as a folder. A
+ * new worktree that names no source is made from the workspace's only one. */
+export type ScenarioSite = Exclude<Site, NewTree> | (Omit<NewTree, "source"> & Partial<Pick<NewTree, "source">>) | { kind: "root" };
 
 export interface AgentAsk {
   agentType?: string;
@@ -984,10 +987,13 @@ export async function startDeck(
     if (site.kind === "checked") return site;
     if (site.kind === "new") {
       if (share) throw new Error("a new worktree has nobody to share with");
-      if (site.source) return site;
-      const { source } = await locationFor(ref.id, site.place, row().folders[0].id);
+      const { place, base } = site;
+      if (site.source) return { kind: "new", place, base, source: site.source };
+      const { folders } = row();
+      if (folders.length !== 1) throw new Error("name the folder the new worktree is made from");
+      const { source } = await locationFor(ref.id, place, folders[0].id);
       if (!source) throw new Error("the folder has no repository to make a worktree from");
-      return { ...site, source };
+      return { kind: "new", place, base, source };
     }
     const path = site.kind === "root" ? row().folders[0].path : site.cwd;
     const held = () => row().folders.find((folder) => folder.path === path);

@@ -9,7 +9,7 @@ use super::{Book, Clean, Effect, Event, Forgotten, Fx, Kind, Op, Sent, State};
 use crate::domain::command::{Cmd, Outcome, TeamPlace};
 use crate::domain::ids::{AskId, OpId, PaneId, TeamId};
 use crate::domain::journal::{Entry, Step, Target, Ticket, Work};
-use crate::domain::model::{self, Answer, Draft, Refusal, Site};
+use crate::domain::model::{self, Answer, Draft, Refusal};
 use crate::domain::world::{DeckFacts, TeamAt, World};
 use keepdeck_fsm::Owed;
 use serde::{Deserialize, Serialize};
@@ -342,8 +342,7 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], deck: &DeckFacts
             Kind::Teardown(Box::new(teardown))
         }
         Work::Create { team, ticket } => {
-            let mut create = Create::new(team.clone(), Draft(serde_json::Value::Null), Site::New { place: None, base: ticket.base.clone(), source: None }, Vec::new(), None, false);
-            create.ticket = Some(ticket.clone());
+            let mut create = Create::of_ticket(team.clone(), Some(ticket.clone()), false);
             create.stage = CreateStage::Settling;
             owed = create.uncertain() || !creation_saved(state, entry, team, ticket);
             if owed && !journal.iter().any(|e| matches!(&e.work, Work::Close { teams, .. } if teams.contains(team))) {
@@ -390,9 +389,7 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], deck: &DeckFacts
                 }
             }
             let made = team.as_ref().filter(|_| !shared).map(|team| {
-                let base = ticket.as_ref().and_then(|ticket| ticket.base.clone());
-                let mut create = Create::new(team.clone(), Draft(serde_json::Value::Null), Site::New { place: None, base, source: None }, Vec::new(), None, true);
-                create.ticket = ticket.clone();
+                let mut create = Create::of_ticket(team.clone(), ticket.clone(), true);
                 create.created = true;
                 create.stage = CreateStage::Creating;
                 if create.uncertain() {

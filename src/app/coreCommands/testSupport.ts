@@ -24,7 +24,7 @@ import {
   type Workspace,
 } from "../../domain/deck";
 import { seatOnRoot, testTeamId, type SeatedPane } from "../../domain/deck/teams/testSupport";
-import { memberDraft, roleRefused, type AgentDraft, type IntentOutcome, type MemberAsker, type Minted, type OwnerRefusal, type ResumeOutcome, type SuspendResult } from "../../domain/lifecycle";
+import { memberDraft, roleRefused, type AgentDraft, type IntentOutcome, type MemberAsker, type Minted, type OwnerRefusal, type ResumeOutcome, type SuspendResult, type TreeSource } from "../../domain/lifecycle";
 import { seatsOnTeam, type TeamSeat } from "../../domain/mail";
 import type { PaneActivity } from "../../domain/status";
 import { shipped } from "../../ipc/generated/roles/catalogExamples";
@@ -44,6 +44,11 @@ import { registerCoreCommands, type CommandDeck, type CoreCommandDeps } from "."
 
 const GONE: IntentOutcome = { kind: "refused", refusal: { kind: "notFound" } };
 const rejected = (why: OwnerRefusal): IntentOutcome => ({ kind: "refused", refusal: { kind: "rejected", why } });
+
+/** The workspace's folder as the place hint names it for a new worktree. */
+export function treeSource(ws: Workspace): TreeSource {
+  return { instance: ws.instance, folderId: ws.folders[0].id, checkout: "shown" };
+}
 
 /** Where the deck draws a team the machine made at `site`: attached to the
  * folder that exists, or a worktree card heading for its place —
@@ -284,7 +289,7 @@ export function setup(workspaces: Workspace[]) {
    * draws attached there. */
   const previewMcpTeam = vi.fn<CoreCommandDeps["previewMcpTeam"]>(async (ws, directory) => {
     if (directory === undefined && ws.worktreeBaseDir && (await repoMode.inspect?.() ?? repoMode).isRepo) {
-      return { kind: "ready", cwd: ws.folders[0].path, site: { kind: "new", place: null, base: null } };
+      return { kind: "ready", cwd: ws.folders[0].path, site: { kind: "new", place: null, base: null, source: treeSource(ws) } };
     }
     const [folder] = ws.folders;
     const target = directory === undefined || directory === "root"

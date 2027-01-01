@@ -45,7 +45,7 @@ pub(super) fn review() -> Place {
     Place { path: Dir::new("/src/review"), branch: "review".into() }
 }
 
-fn create(source: Option<TreeSource>, place: Option<Place>) -> Intent {
+fn create(source: TreeSource, place: Option<Place>) -> Intent {
     Intent::CreateTeam { workspace: ws(), team: team("n"), site: Site::New { place, base: None, source }, draft: draft(), members: vec![] }
 }
 
@@ -76,12 +76,11 @@ fn a_new_worktree_is_placed_in_the_chosen_repository_or_refused() {
         assert_eq!(sim.refusal(ask), Some(why));
         assert!(sim.state.ops.is_empty());
     };
-    // No folder is chosen for the person.
-    refused(&mut sim, create(None, None), Refusal::DirectoryRequired);
-    refused(&mut sim, create(Some(TreeSource { instance: "ws-a#0".into(), ..source.clone() }), None), Refusal::WorkspaceChanged);
-    refused(&mut sim, create(Some(TreeSource { folder_id: "gone".into(), ..source.clone() }), None), Refusal::WorkspaceChanged);
+    // No other folder is taken for the one that is gone.
+    refused(&mut sim, create(TreeSource { instance: "ws-a#0".into(), ..source.clone() }, None), Refusal::WorkspaceChanged);
+    refused(&mut sim, create(TreeSource { folder_id: "gone".into(), ..source.clone() }, None), Refusal::WorkspaceChanged);
 
-    let ask = sim.intent(create(Some(source.clone()), Some(review())));
+    let ask = sim.intent(create(source.clone(), Some(review())));
     let (op, repo, path) = probing(&sim);
     assert_eq!(repo, Dir::new("/src/k0"));
     let mut replaced = plan(op, "/src/k0", path.clone());
@@ -94,7 +93,7 @@ fn a_new_worktree_is_placed_in_the_chosen_repository_or_refused() {
     let twin = TeamAt::Attached { cwd: Dir::new("/wt/k0-review"), branch: Some("review".into()) };
     sim.state.world.teams.insert(team("twin"), Team { workspace: ws(), at: twin, common: Some(Dir::new("/src/k0/.git")) });
     assert_eq!(queries::check(&sim.state, &ws(), "k0", &review()), Some(queries::PlaceHeld::Team));
-    let ask = sim.intent(create(Some(source), Some(review())));
+    let ask = sim.intent(create(source, Some(review())));
     assert_eq!(sim.refusal(ask), Some(Refusal::LocationHeld), "another checkout of the same repository");
 }
 
@@ -102,7 +101,7 @@ fn a_new_worktree_is_placed_in_the_chosen_repository_or_refused() {
 fn a_worktree_of_a_second_folder_settles_on_it_even_after_a_crash() {
     let mut sim = opened();
     let source = shown(&sim);
-    sim.intent(create(Some(source), Some(review())));
+    sim.intent(create(source, Some(review())));
     let (op, _, path) = probing(&sim);
     sim.send(Event::Probed { op, path: path.clone(), result: Ok(plan(op, "/src/k0", path)) });
     applied_unsaved(&mut sim);
