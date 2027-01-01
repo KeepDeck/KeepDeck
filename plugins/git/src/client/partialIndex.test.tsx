@@ -578,7 +578,7 @@ it("keeps a past reply and its round visible with the delivery report after Refr
   await click("Unstaged, Modified, notes");
   await click("Code review");
   await choose(host, "Review", "Review #7 ");
-  await click("Open thread · open");
+  await click("Open thread · Open");
   await click("Check delivery");
   expect(host.querySelector(".kdg-post [role=status]")?.textContent).toContain("Delivered");
   const refresh = present([...host.querySelectorAll<HTMLButtonElement>(".kdg-review-bar button")]
