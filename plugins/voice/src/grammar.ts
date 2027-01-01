@@ -13,7 +13,14 @@ export type SpokenRole = "lead" | "peer";
 
 export type Intent =
   /** An incomplete request is still heard so the controller can explain it. */
-  | { kind: "spawn"; role?: SpokenRole; agentType?: string; workspace?: string; task?: string }
+  | {
+      kind: "spawn";
+      role?: SpokenRole;
+      agentType?: string;
+      workspace?: string;
+      folder?: string;
+      task?: string;
+    }
   | { kind: "switch"; workspace: string }
   | { kind: "focus"; agent: string }
   | { kind: "close"; agent?: string };
@@ -59,6 +66,7 @@ const spawn = (g: Record<string, string | undefined>): Intent => {
     ...(role ? { role } : {}),
     ...(g.agentType ? { agentType: g.agentType } : {}),
     ...(g.ws ? { workspace: g.ws } : {}),
+    ...(g.folder ? { folder: g.folder } : {}),
     ...(g.task ? { task: g.task } : {}),
   };
 };
@@ -66,13 +74,13 @@ const spawn = (g: Record<string, string | undefined>): Intent => {
 export const EN: LocalePack = {
   locale: "en",
   vocabulary: [
-    "create", "spawn", "start", "launch", "add", "lead", "peer", "agent", "using", "task",
+    "create", "spawn", "start", "launch", "add", "lead", "peer", "agent", "using", "from folder", "task",
     "switch", "go", "jump", "open workspace", "focus", "select", "close", "latest",
   ],
   rules: [
     {
       pattern:
-        /^(?:create|spawn|start|launch|add)(?: an?| a new| new)? (?:(?<role>lead|peer)(?: agent)?|agent)(?: using (?<agentType>\S+))?(?: (?:in|at|on) (?<ws>.+?))?(?: (?:with(?: the)? task|and (?:tell|ask) (?:it|him|her|them) to) (?<task>.+))?$/,
+        /^(?:create|spawn|start|launch|add)(?: an?| a new| new)? (?:(?<role>lead|peer)(?: agent)?|agent)(?: using (?<agentType>\S+))?(?: (?:in|at|on) (?!(?:the )?folder )(?<ws>.+?))?(?: (?:from|in) (?:the )?folder (?<folder>.+?))?(?: (?:with(?: the)? task|and (?:tell|ask) (?:it|him|her|them) to) (?<task>.+))?$/,
       map: spawn,
     },
     {
@@ -98,14 +106,14 @@ export const RU: LocalePack = {
   locale: "ru",
   vocabulary: [
     "создай", "создать", "запусти", "запустить", "добавь", "добавить", "подними",
-    "агента", "лида", "пира", "через", "с задачей", "перейди", "перейти", "переключись",
+    "агента", "лида", "пира", "через", "из папки", "с задачей", "перейди", "перейти", "переключись",
     "переключиться", "открой", "открыть", "воркспейс", "фокус", "выбери", "выдели",
     "сфокусируйся", "закрой", "закрыть", "последнего",
   ],
   rules: [
     {
       pattern:
-        /^(?:создай|создать|запусти|запустить|добавь|добавить|подними)(?: нового| новых)? (?:агента(?:[- ](?<role>лида|пира))?|(?<role2>лида|пира))(?: через (?<agentType>\S+))?(?: (?:в|на) (?<ws>.+?))?(?: (?:с задачей|и скажи (?:ему|ей)|и попроси (?:его|её)|и пусть) (?<task>.+))?$/u,
+        /^(?:создай|создать|запусти|запустить|добавь|добавить|подними)(?: нового| новых)? (?:агента(?:[- ](?<role>лида|пира))?|(?<role2>лида|пира))(?: через (?<agentType>\S+))?(?: (?:в|на) (?!папк[еу] )(?<ws>.+?))?(?: (?:из папки|в папк[еу]) (?<folder>.+?))?(?: (?:с задачей|и скажи (?:ему|ей)|и попроси (?:его|её)|и пусть) (?<task>.+))?$/u,
       map: spawn,
     },
     {

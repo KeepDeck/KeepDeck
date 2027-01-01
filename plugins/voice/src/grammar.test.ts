@@ -37,6 +37,17 @@ describe("parseCommand — english", () => {
     });
   });
 
+  it("hears the folder apart from the workspace and the task", () => {
+    expect(
+      parseCommand("create a lead using codex in keep deck from folder k0-debug with task copy from folder a")?.intent,
+    ).toMatchObject({ workspace: "keep deck", folder: "k0-debug", task: "copy from folder a" });
+    const here = parseCommand("create a peer in the folder app")?.intent;
+    expect(here).toEqual({ kind: "spawn", role: "peer", folder: "app" });
+    const ru = parseCommand("создай лида в кипдек из папки app с задачей прогнать тесты")?.intent;
+    expect(ru).toMatchObject({ workspace: "кипдек", folder: "app", task: "прогнать тесты" });
+    expect(parseCommand("запусти пира в папке app")?.intent).toEqual({ kind: "spawn", role: "peer", folder: "app" });
+  });
+
   it("hears a spawn that names no role — for the controller to refuse", () => {
     expect(parseCommand("Create an agent in KeepDeck.")).toEqual({
       locale: "en",

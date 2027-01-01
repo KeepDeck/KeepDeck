@@ -62,12 +62,14 @@ function setup(transcript: SpeechTranscript, now: () => number = () => 42) {
         id: "ws-1",
         name: "KeepDeck",
         active: true,
+        folders: [{ id: "f1", path: "/work/app" }],
         panes: [{ id: "p1", title: "Claude 1" }],
       },
       {
         id: "ws-2",
         name: "Website",
         active: false,
+        folders: [],
         panes: [],
       },
     ],
@@ -93,7 +95,7 @@ const texts = (c: ReturnType<typeof createVoiceController>) =>
 
 describe("createVoiceController", () => {
   it("runs a spoken command end to end: heard → resolved → executed", async () => {
-    const { host, controller } = setup(speechTranscript({ text: "Create a lead using Codex in keep deck with task fix the header." }));
+    const { host, controller } = setup(speechTranscript({ text: "Create a lead using Codex in keep deck from folder app with task fix the header." }));
     await controller.start("command");
     expect(controller.snapshot().phase).toBe("listening");
     await controller.stop();
@@ -103,12 +105,12 @@ describe("createVoiceController", () => {
       { id: "workspace.list", args: {} },
       {
         id: "team.create",
-        args: { workspace: "ws-1", role: "lead", agentType: "codex", task: "fix the header" },
+        args: { workspace: "ws-1", directory: "/work/app", role: "lead", agentType: "codex", task: "fix the header" },
       },
     ]);
     expect(texts(controller)).toEqual([
       ["done", "agent spawned, task queued"],
-      ["heard", "Create a lead using Codex in keep deck with task fix the header."],
+      ["heard", "Create a lead using Codex in keep deck from folder app with task fix the header."],
     ]);
     expect(controller.snapshot().phase).toBe("idle");
   });
@@ -431,7 +433,7 @@ describe("createVoiceController", () => {
   });
 
   it("Escape while the deck is being read for a command stops the command from running", async () => {
-    const { host, controller } = setup(speechTranscript({ text: "create a lead using Codex in keep deck" }));
+    const { host, controller } = setup(speechTranscript({ text: "create a lead using Codex in keep deck from folder app" }));
     let releaseList!: (value: unknown) => void;
     const realExecute = host.ctx.commands.execute;
     let lists = 0;
@@ -508,13 +510,54 @@ describe("createVoiceController", () => {
   });
 
   it("spawns in the active workspace when none was spoken — a peer as the new team's first", async () => {
-    const { host, controller } = setup(speechTranscript({ text: "запусти нового пира через Kimi" }));
+    const { host, controller } = setup(speechTranscript({ text: "запусти нового пира через Kimi из папки app" }));
     await controller.start("command");
     await controller.stop();
     expect(host.executedCommands).toContainEqual({
       id: "team.create",
-      args: { workspace: "ws-1", role: "peer", agentType: "kimi" },
+      args: { workspace: "ws-1", directory: "/work/app", role: "peer", agentType: "kimi" },
     });
+  });
+
+  const projectOf = (paths: string[]) => ({
+    ok: true as const,
+    value: [
+      {
+        id: "ws-1",
+        name: "KeepDeck",
+        active: true,
+        folders: paths.map((path, i) => ({ id: `f${i}`, path })),
+        panes: [],
+      },
+    ],
+  });
+
+  it.each([
+    [["/work/a", "/work/b"]],
+    [["/work/b", "/work/a"]],
+  ])("starts the team in the folder named, whatever the order of %j", async (paths) => {
+    const { host, controller } = setup(speechTranscript({ text: "create a lead using codex from folder B" }));
+    host.commandResults.set("workspace.list", projectOf(paths));
+    await controller.start("command");
+    await controller.stop();
+    expect(host.executedCommands).toContainEqual({
+      id: "team.create",
+      args: { workspace: "ws-1", directory: "/work/b", role: "lead", agentType: "codex" },
+    });
+  });
+
+  it.each([
+    ["create a lead using codex", ["/work/app"]],
+    ["create a lead using codex from folder ap", ["/work/app"]],
+    ["create a lead using codex from folder app", ["/work/app", "/other/app"]],
+    ["create a lead using codex from folder app", []],
+  ])("starts nothing for “%s” with the folders %j", async (text, paths) => {
+    const { host, controller } = setup(speechTranscript({ text }));
+    host.commandResults.set("workspace.list", projectOf(paths));
+    await controller.start("command");
+    await controller.stop();
+    expect(host.executedCommands.map((command) => command.id)).not.toContain("team.create");
+    expect(texts(controller)[0][0]).toBe("error");
   });
 
   it.each(["create an agent using codex in keep deck", "create a lead in keep deck", "запусти пира"])(

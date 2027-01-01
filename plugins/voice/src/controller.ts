@@ -72,6 +72,7 @@ interface WorkspaceRow {
   id: string;
   name: string;
   active: boolean;
+  folders: { path: string }[];
   panes: { id: string; title: string }[];
 }
 
@@ -81,9 +82,23 @@ function isWorkspaceRow(value: unknown): value is WorkspaceRow {
     typeof value.id === "string" &&
     typeof value.name === "string" &&
     typeof value.active === "boolean" &&
+    Array.isArray(value.folders) &&
+    value.folders.every((folder) => isJsonRecord(folder) && typeof folder.path === "string") &&
     Array.isArray(value.panes) &&
     value.panes.every((pane) => isJsonRecord(pane) && typeof pane.id === "string" && typeof pane.title === "string")
   );
+}
+
+/** What a folder is called aloud: the last part of its path. */
+function folderName(path: string): string {
+  return path.split("/").filter(Boolean).pop() ?? path;
+}
+
+/** The project's folders called exactly what was heard. Never a near match:
+ * the folder decides where the agent works. */
+function foldersCalled(ws: WorkspaceRow, spoken: string): WorkspaceRow["folders"] {
+  const heard = normalize(spoken).normalize("NFC");
+  return ws.folders.filter((f) => normalize(folderName(f.path)).normalize("NFC") === heard);
 }
 
 interface PaneTarget {
@@ -239,7 +254,11 @@ export function createVoiceController(
    * the command words of every grammar pack (read from the packs, never
    * copied). */
   function buildPrompt(rows: WorkspaceRow[]): string {
-    const names = rows.flatMap((w) => [w.name, ...w.panes.map((p) => p.title)]);
+    const names = rows.flatMap((w) => [
+      w.name,
+      ...w.folders.map((f) => folderName(f.path)),
+      ...w.panes.map((p) => p.title),
+    ]);
     return [...new Set([...names, ...commandVocabulary()])].join(", ");
   }
 
@@ -291,7 +310,7 @@ export function createVoiceController(
         return execute("workspace.switch", { workspace: ws.id });
       }
       case "spawn": {
-        if (!intent.role || !intent.agentType) return push("error", SPAWN_HINT);
+        if (!intent.role || !intent.agentType || !intent.folder) return push("error", SPAWN_HINT);
         const ws = intent.workspace ? resolveWs(intent.workspace) : activeWs();
         if (!ws)
           return push(
@@ -300,11 +319,20 @@ export function createVoiceController(
               ? `no workspace sounds like "${intent.workspace}"`
               : "no active workspace",
           );
-        // A new team with the agent as its first: where it runs, when none
-        // is named, is the host's rule — a new worktree where one can be
-        // made, else the workspace root.
+        const [folder, ...namesakes] = foldersCalled(ws, intent.folder);
+        if (!folder) {
+          return push("error", `no folder in ${ws.name} is called "${intent.folder}"`);
+        }
+        if (namesakes.length > 0) {
+          return push(
+            "error",
+            `several folders in ${ws.name} are called "${intent.folder}" — use + Team to pick one`,
+          );
+        }
+        // A new team with the agent as its first, in the folder named.
         return execute("team.create", {
           workspace: ws.id,
+          directory: folder.path,
           // The ROLE, not an address: which address it takes, and whether
           // the team it lands on can take it at all, are the host's.
           role: intent.role,
@@ -461,7 +489,7 @@ export function createVoiceController(
         } else {
           const parsed = parseCommand(transcript.text);
           if (!parsed) {
-            push("info", "not a known command — try “create agent in <workspace>”");
+            push("info", "not a known command — try “create a lead using <agent id> from folder <folder>”");
           } else {
             await runIntent(parsed.intent, () => operation === operationVersion);
           }
