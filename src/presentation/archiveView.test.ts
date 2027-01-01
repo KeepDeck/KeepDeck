@@ -40,9 +40,9 @@ describe("archiveConfirmView", () => {
 
   it("promises what is true: nothing deleted, nobody woken by Restore, where to find it", () => {
     const { message } = archiveConfirmView(ws([{ id: "running", agentType: "claude" }]), 1);
-    expect(message).toContain("Restore brings the project back with its agents still stopped");
+    expect(message).toContain("Restore brings the workspace back with its agents still stopped");
     expect(message).toContain("resumes where it stopped when you resume it, if its agent can");
-    expect(message).toContain("nothing of the project is deleted");
+    expect(message).toContain("nothing of the workspace is deleted");
     expect(message).toContain("Find it under Archived");
   });
 });

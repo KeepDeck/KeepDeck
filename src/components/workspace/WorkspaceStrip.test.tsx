@@ -267,7 +267,7 @@ describe("WorkspaceStrip", () => {
     const items = () => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")];
 
     open();
-    expect(document.querySelector("[role='menu']")?.getAttribute("aria-label")).toBe("Workspace Beta");
+    expect(document.querySelector("[role='menu']")?.getAttribute("aria-label")).toBe("Project Beta");
     expect(items().map((item) => item.textContent)).toEqual([
       "Project settings",
       "Archive",

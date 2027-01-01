@@ -7,6 +7,7 @@ import { artifactsRegistryReads } from "./app/artifacts/registryRead";
 import { restartToUpdate } from "./app/updateManager";
 import { updateActionView } from "./app/updateAction";
 import { useAppController } from "./app/useAppController";
+import { closeTitleFor } from "./presentation/closeWords";
 import { useDockNavigation } from "./app/useDockNavigation";
 import { useStageFrame } from "./app/useStageFrame";
 import type { AppRuntime } from "./app/runtime";
@@ -567,21 +568,13 @@ function App({ runtime }: { runtime: AppRuntime }) {
           )}
           {closeFlow.closing && (
             <ConfirmDialog
-              title={
-                closeFlow.closing.kind === "agent"
-                  ? `Close agent "${closeFlow.closing.label}"?`
-                  : closeFlow.closing.kind === "team"
-                    ? `Disband team "${closeFlow.closing.name}"?`
-                    : `Close project "${closeFlow.closing.name}"?`
-              }
+              title={closeTitleFor(closeFlow.closing)}
               message={closeFlow.closeMessage}
               // The last member's primary verb is the team's: disbanding.
               confirmLabel={
                 closeFlow.closing.kind === "team" || closeFlow.canCloseAgentOnly
                   ? "Disband team"
-                  : closeFlow.closing.kind === "workspace"
-                    ? "Close project"
-                    : "Close"
+                  : "Close"
               }
               cancelLabel="Cancel"
               destructive

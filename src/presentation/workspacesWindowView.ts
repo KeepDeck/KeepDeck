@@ -41,10 +41,10 @@ export const WORKSPACES_WORDS = {
   archive: "Archive",
   closeWorkspace: "Close project",
   archivedBanner: (when: string) =>
-    `Project archived ${when}. Its agents are suspended; teams, worktrees, board and artifacts are kept.`,
-  archivingBanner: "Project is being archived — its agents are stopping.",
-  restoreNote: "Restore brings the project back into the strip with every agent as it is — nobody is woken.",
-  closeWhileArchiving: "The project can be closed once archiving has stopped its agents.",
+    `Archived ${when}. Its agents are suspended; teams, worktrees, board and artifacts are kept.`,
+  archivingBanner: "Being archived — its agents are stopping.",
+  restoreNote: "Restore brings it back into the strip with every agent as it is — nobody is woken.",
+  closeWhileArchiving: "It can be closed once the archive has stopped its agents.",
   identity: "Identity",
   name: "Name",
   mark: "Mark letters",
@@ -66,7 +66,7 @@ export const WORKSPACES_WORDS = {
   chooseWorktreeFolder: "Choose where new teams' worktrees go",
   noWorktreeFolder: "Next to the repo (suggested per team)",
   worktreeFolderHint: "Where new teams' worktrees go. Existing worktrees stay where they are.",
-  readOnly: "An archived project is kept as it was — restore it to change it.",
+  readOnly: "An archived workspace is kept as it was — restore it to change it.",
   done: "Done",
 } as const;
 

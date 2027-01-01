@@ -538,7 +538,7 @@ describe("DeckBar", () => {
       },
     });
     const items = () => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")];
-    act(() => present(byLabel("Workspace Personal project actions"), "the element labelled \"Workspace Personal project actions\"").click());
+    act(() => present(byLabel("Project Personal project actions"), "the element labelled \"Project Personal project actions\"").click());
     expect(items().map((i) => i.textContent)).toEqual([
       "Rename",
       "Move up",
@@ -548,15 +548,15 @@ describe("DeckBar", () => {
       "Close project",
     ]);
     act(() => items()[2].click());
-    act(() => present(byLabel("Workspace Personal project actions"), "the element labelled \"Workspace Personal project actions\"").click());
+    act(() => present(byLabel("Project Personal project actions"), "the element labelled \"Project Personal project actions\"").click());
     act(() => items()[3].click());
-    act(() => present(byLabel("Workspace Personal project actions"), "the element labelled \"Workspace Personal project actions\"").click());
+    act(() => present(byLabel("Project Personal project actions"), "the element labelled \"Project Personal project actions\"").click());
     act(() => items()[4].click());
-    act(() => present(byLabel("Workspace Personal project actions"), "the element labelled \"Workspace Personal project actions\"").click());
+    act(() => present(byLabel("Project Personal project actions"), "the element labelled \"Project Personal project actions\"").click());
     act(() => items()[5].click());
-    act(() => present(byLabel("Workspace Personal project actions"), "the element labelled \"Workspace Personal project actions\"").click());
+    act(() => present(byLabel("Project Personal project actions"), "the element labelled \"Project Personal project actions\"").click());
     act(() => items()[0].click());
-    const input = present(host.querySelector<HTMLInputElement>("input[aria-label='Workspace name']"), "the input[aria-label='Workspace name'] element");
+    const input = present(host.querySelector<HTMLInputElement>("input[aria-label='Project name']"), "the input[aria-label='Project name'] element");
     expect(input.value).toBe("Personal project");
     act(() => {
       present(present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value"), "the value setter").set, "the value setter").call(input, " Work ");
@@ -569,7 +569,7 @@ describe("DeckBar", () => {
   it("opens the rename field when a mark's menu asked for it, and takes the ask back", () => {
     const onRenameAsked = vi.fn();
     render({ workspace: { ...WORKSPACE, renameAsked: true, onRenameAsked } });
-    const input = present(host.querySelector<HTMLInputElement>("input[aria-label='Workspace name']"), "the rename field");
+    const input = present(host.querySelector<HTMLInputElement>("input[aria-label='Project name']"), "the rename field");
     expect(input.value).toBe("Personal project");
     expect(onRenameAsked).toHaveBeenCalledOnce();
   });
@@ -577,7 +577,7 @@ describe("DeckBar", () => {
   it("renames the workspace on a double-click at the cards, never inside a team", () => {
     // Inside a team the name is the way back, and a double-click would first
     // fire the click that leaves the team.
-    const renameField = () => host.querySelector("input[aria-label='Workspace name']");
+    const renameField = () => host.querySelector("input[aria-label='Project name']");
     const dblclick = () =>
       act(() => {
         present(host.querySelector(".deck__ws-name"), "the .deck__ws-name element").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));

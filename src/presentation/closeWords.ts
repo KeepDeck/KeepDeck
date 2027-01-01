@@ -28,6 +28,23 @@ export type CloseWordsTarget =
   | { kind: "team"; count: number }
   | { kind: "workspace"; count: number };
 
+/** The heading for the target whose close the person is confirming. */
+export type CloseTitleTarget =
+  | { kind: "agent"; label: string }
+  | { kind: "team"; name: string }
+  | { kind: "workspace"; name: string };
+
+export function closeTitleFor(closing: CloseTitleTarget): string {
+  switch (closing.kind) {
+    case "agent":
+      return `Close agent "${closing.label}"?`;
+    case "team":
+      return `Disband team "${closing.name}"?`;
+    case "workspace":
+      return `Close project "${closing.name}"?`;
+  }
+}
+
 /** The sentence about the sessions a close of `count` agents ends, of
  * which `running` still hold one. Only the agents that actually HOLD a
  * session are counted as losing one. "Stopped" is not the word for all of

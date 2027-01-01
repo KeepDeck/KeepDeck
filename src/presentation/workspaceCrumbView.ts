@@ -43,17 +43,17 @@ export interface WorkspaceCrumbView {
 
 /** The bar's crumb for the active workspace, and its menu. */
 export const WORKSPACE_WORDS = {
-  menu: (name: string) => `Workspace ${name} actions`,
+  menu: (name: string) => `Project ${name} actions`,
   rename: "Rename",
-  renameFailed: "Could not rename the workspace",
+  renameFailed: "Could not rename the project",
   moveUp: "Move up",
   moveDown: "Move down",
   archive: "Archive",
   settings: "Project settings",
   close: "Close project",
   /** A mark's right-click menu, named for its workspace. */
-  markMenu: (name: string) => `Workspace ${name}`,
-  renameField: "Workspace name",
+  markMenu: (name: string) => `Project ${name}`,
+  renameField: "Project name",
   /** The name as a way back from a team to the workspace's team cards. */
   up: (name: string) => `Back to the teams of ${name}`,
 } as const;
