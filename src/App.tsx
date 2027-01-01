@@ -572,14 +572,16 @@ function App({ runtime }: { runtime: AppRuntime }) {
                   ? `Close agent "${closeFlow.closing.label}"?`
                   : closeFlow.closing.kind === "team"
                     ? `Disband team "${closeFlow.closing.name}"?`
-                    : `Close workspace "${closeFlow.closing.name}"?`
+                    : `Close project "${closeFlow.closing.name}"?`
               }
               message={closeFlow.closeMessage}
               // The last member's primary verb is the team's: disbanding.
               confirmLabel={
                 closeFlow.closing.kind === "team" || closeFlow.canCloseAgentOnly
                   ? "Disband team"
-                  : "Close"
+                  : closeFlow.closing.kind === "workspace"
+                    ? "Close project"
+                    : "Close"
               }
               cancelLabel="Cancel"
               destructive

@@ -145,7 +145,7 @@ describe("WorkspacesDialog", () => {
     expect(document.querySelector(".workspaces__pane .workspaces__foot")).toBeNull();
     act(() => button("Archive").click());
     expect(acts.onArchive).toHaveBeenCalledWith("ws-1");
-    act(() => button("Close workspace").click());
+    act(() => button("Close project").click());
     expect(acts.onCloseWorkspace).toHaveBeenCalledWith("ws-1");
   });
 
@@ -207,7 +207,7 @@ describe("WorkspacesDialog", () => {
 
   it("closes on its ✕", async () => {
     await render();
-    act(() => present(document.querySelector<HTMLButtonElement>("[aria-label='Close Projects']"), "the close button").click());
+    act(() => present(document.querySelector<HTMLButtonElement>("[aria-label='Close Projects window']"), "the close window button").click());
     expect(acts.onClose).toHaveBeenCalledOnce();
   });
 

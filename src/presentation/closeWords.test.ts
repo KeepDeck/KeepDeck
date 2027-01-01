@@ -86,7 +86,7 @@ describe("closeMessageFor", () => {
   });
 
   it("counts only a workspace's agents that still hold a session", () => {
-    expect(closeMessageFor(whole(0), 0)).toBe("This workspace has no agents.");
+    expect(closeMessageFor(whole(0), 0)).toBe("This project has no agents.");
     expect(closeMessageFor(whole(3), 3)).toBe(
       "This ends 3 agents and their sessions.",
     );

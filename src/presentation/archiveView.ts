@@ -47,10 +47,10 @@ export function archiveConfirmView(ws: Workspace, stopping: number): ArchiveConf
   const suspended = ws.panes.filter((pane) => pane.idle?.reason === "suspended").length;
   const detached = ws.panes.filter((pane) => remoteEndpointOf(pane) !== null).length;
   return {
-    title: `Archive “${ws.name}”?`,
+    title: `Archive project “${ws.name}”?`,
     message: [
-      `${agentsSentence(stopping, suspended, detached)} Restore brings the workspace back with its agents still stopped; each conversation resumes where it stopped when you resume it, if its agent can.`,
-      "Teams, worktrees and branches, the board, artifacts, MCP servers and session history are kept — nothing of the workspace is deleted.",
+      `${agentsSentence(stopping, suspended, detached)} Restore brings the project back with its agents still stopped; each conversation resumes where it stopped when you resume it, if its agent can.`,
+      "Teams, worktrees and branches, the board, artifacts, MCP servers and session history are kept — nothing of the project is deleted.",
       "It leaves the strip. Find it under Archived, and restore it any time.",
     ].join("\n\n"),
     confirmLabel: "Archive",
@@ -69,9 +69,9 @@ export function archiveRefusalText(outcome: IntentOutcome, name: string): string
       return null;
     case "alreadyClosing":
     case "targetLeaving":
-      return `“${name}” is being closed, so it cannot be archived.`;
+      return `Project “${name}” is being closed, so it cannot be archived.`;
     case "notFound":
-      return `“${name}” is no longer open.`;
+      return `Project “${name}” is no longer open.`;
     default:
       return intentOutcomeText(outcome);
   }

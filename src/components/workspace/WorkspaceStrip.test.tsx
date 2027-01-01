@@ -236,8 +236,8 @@ describe("WorkspaceStrip", () => {
     const alpha = present(host.querySelector<HTMLButtonElement>('[data-ws-id="Alpha"] .strip__mark'), "Alpha mark");
     act(() => void alpha.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
     const settingsItem = present(
-      [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((item) => item.textContent === "Workspace settings"),
-      "Workspace settings menu item",
+      [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((item) => item.textContent === "Project settings"),
+      "Project settings menu item",
     );
     await act(async () => settingsItem.click());
     expect(selectedProject()).toBe(project.name);
@@ -269,12 +269,12 @@ describe("WorkspaceStrip", () => {
     open();
     expect(document.querySelector("[role='menu']")?.getAttribute("aria-label")).toBe("Workspace Beta");
     expect(items().map((item) => item.textContent)).toEqual([
-      "Workspace settings",
+      "Project settings",
       "Archive",
       "Rename",
       "Move up",
       "Move down",
-      "Close workspace",
+      "Close project",
     ]);
     act(() => items()[1].click());
     expect(callbacks.markActs.archive).toHaveBeenCalledWith("b");

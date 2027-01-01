@@ -81,7 +81,7 @@ export function closeMessageFor(
           ? "\nIts conversation may still be carried by a background agent (the live registry could not be reached) — closing removes the pane, not any work in progress."
           : "\nAt least one conversation may still be carried by a background agent (the live registry could not be reached) — closing removes the panes, not any work in progress.";
   if (closing.kind === "workspace") {
-    if (closing.count === 0) return "This workspace has no agents." + note;
+    if (closing.count === 0) return "This project has no agents." + note;
     return sessionsEnded(closing.count, runningAgents, "closing") + note;
   }
   if (closing.kind === "team") {

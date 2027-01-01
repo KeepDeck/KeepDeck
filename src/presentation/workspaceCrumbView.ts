@@ -49,8 +49,8 @@ export const WORKSPACE_WORDS = {
   moveUp: "Move up",
   moveDown: "Move down",
   archive: "Archive",
-  settings: "Workspace settings",
-  close: "Close workspace",
+  settings: "Project settings",
+  close: "Close project",
   /** A mark's right-click menu, named for its workspace. */
   markMenu: (name: string) => `Workspace ${name}`,
   renameField: "Workspace name",

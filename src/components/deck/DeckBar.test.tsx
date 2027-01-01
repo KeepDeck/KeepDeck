@@ -543,9 +543,9 @@ describe("DeckBar", () => {
       "Rename",
       "Move up",
       "Move down",
-      "Workspace settings",
+      "Project settings",
       "Archive",
-      "Close workspace",
+      "Close project",
     ]);
     act(() => items()[2].click());
     act(() => present(byLabel("Workspace Personal project actions"), "the element labelled \"Workspace Personal project actions\"").click());
