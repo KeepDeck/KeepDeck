@@ -216,17 +216,40 @@ An agent on the team reads staged and working changes, or the commits of a branc
 | `keepdeck_git_compare` | Two exact commits and the files changed between them, at most 100 at a time |
 | `keepdeck_git_diff` | The changed blocks of one file, and the `file` and `snapshot` that comments are tied to |
 | `keepdeck_git_lines` | Other lines on one side of that file |
-| `keepdeck_git_more` | The next part of any of these |
+| `keepdeck_git_more` | The next part of any of these, or of a discussion below |
 
 - `keepdeck_git_compare` opens the branch against a `base`, or what a published `review` and `round` compared. Both full commit IDs are in `source`. Local edits, new commits and a moved branch do not change what the agent reads from it, even when it opens a file again under a new key.
 - When a comparison cannot be opened, `comparison` is null and `reason` explains what happened. It can be `sourceUnknown` for a round without recorded provenance, `notCommits` for staged or working changes, `commitMissing`, `baseMissing`, `noCommonBase` or `multipleBases`. The quotes stay readable with `keepdeck_git_review` and the key of another open comparison or diff.
-- Use a comparison key as `file` for review actions such as reading history, replying, presenting a round or marking a thread ready. To comment on a line, open its diff first. A new round needs the current commit of the branch, so an implementer can present a committed fix with a clean checkout.
+- Use a comparison key as `file` for review actions such as presenting a round or marking a thread ready. Answering a thread needs no key. To comment on a line, open its diff first. A new round needs the current commit of the branch, so an implementer can present a committed fix with a clean checkout.
 - One answer holds up to 16 KiB. `next` is set while there is more. A line too long for one answer is divided: `cut` marks the unfinished line, and the next part gives its byte `offset` in the line.
 - A path that takes more than 4 KiB in the answer is shortened, and `pathCut` gives its full length in bytes. The file still opens by its `index`.
 - Lines count from zero, and the end of a range is not included.
 - `coarse` means that the lines were too many or too different to match, so one block covers everything between the equal start and end. `same` means equal text. `notText` means that a side is binary, a link, a submodule or larger than 1 MiB, as its `kind` says.
 - Later parts and other lines show the code as it was when the diff was opened, even if the files have changed since. KeepDeck keeps up to 4 MiB of opened diffs, 1 MiB of lists and 1 MiB of comparisons for each agent session, or a single larger one. What no longer fits is read again when it is needed.
 - `conflict` means that the local code has changed: the earlier text is no longer kept, or a comment was written on it. Start again from `keepdeck_git_changes`. `denied` for a key means that it has expired or belongs to another session. Open the diff again.
+
+### How agents answer a review
+
+The link in a review mail is enough to read the comments and answer them. The agent opens no diff and gets no code beyond the quotes.
+
+| Tool | Arguments | What it does |
+| --- | --- | --- |
+| `keepdeck_git_open` | `review`, `publication` from the mail | Reads the comments sent to this agent |
+| `keepdeck_git_thread` | `review`, `thread` | Reads one discussion with its replies and decisions |
+| `keepdeck_git_updates` | `review`, `since` | Reads what others have added since then |
+| `keepdeck_git_reply` | `review`, `round`, `thread`, `body`, `key` | Saves a private reply and returns its `messageId` and `version` |
+| `keepdeck_git_publish` | `review`, `round`, `selected`, `key` | Publishes the replies in `selected`, a JSON array of what `keepdeck_git_reply` returned |
+| `keepdeck_git_drafts` | `review` | Lists the agent's own drafts left from earlier rounds |
+| `keepdeck_git_discard` | `review`, `message`, `version` | Deletes one of its own unpublished drafts |
+
+- Each comment has the IDs of its `thread` and `message`, so equal comments in different files are told apart. `path`, `side`, `lines` and `quote` are from the code of `placeRound`, the round in which the thread was opened. `outdated` means that the review has a newer round, and the code there may differ. `round` is the one the message itself was written in.
+- `keepdeck_git_updates` returns messages and decisions of others only. `newRound` is set when the review has moved to a newer `round`, even with no new message. Threads that were ready are then open again. Each complete answer gives the `since` for the next one. It stays valid after a restart.
+- A reply belongs to the current round. Local edits and new commits do not get in its way. After a newer round it is refused with `conflict`.
+- Repeat a call with the same `key` after a lost answer. It returns the same receipt and saves nothing twice, even after a newer round.
+- Only replies can be published this way. A comment on lines also needs the `file` and `snapshot` of its code.
+- A notice gives no rights to the work. `assignmentEpoch` appears only for the agent chosen under **Implementer**, and is needed to present a round or mark a thread ready. It changes with every assignment.
+- One answer holds up to 16 KiB. A longer text is divided: `cut` marks the item that goes on, and the next part gives the byte `offset` in that text.
+- Nobody else's drafts or unfinished input are shown, and a request to discard one is answered with `missing`. `conflict` means that the draft has another version, is published or is being edited.
 
 ## Keyboard reference for macOS
 
