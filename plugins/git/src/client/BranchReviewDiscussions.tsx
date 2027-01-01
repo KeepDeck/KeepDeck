@@ -39,12 +39,14 @@ export function BranchReviewDiscussions({ model, inputs, panes, copy, focusInput
       <Button size="sm" disabled={state.loading} onClick={() => void model.openThread()}>All discussions</Button>
       <Discussion key={threadId} model={model} inputs={inputs} focusInput={focusInput} panes={panes} copy={copy} assign={assign} />
     </> : <>
-      {!state.loading && !state.threads.length && <p>No published discussions.</p>}
-      {state.threads.map(thread => {
-        const { threadId, round, message } = thread.root.revision;
+      {!state.loading && !state.roots.length && <p>No published discussions.</p>}
+      {state.roots.map(root => {
+        const { threadId, round, message } = root.revision;
+        const thread = model.thread(threadId);
+        if (!thread) return;
         return <article className="kdg-stream-discussion" key={threadId}>
           <div className="kdg-review-row">
-            <strong>Round {round} · {threadStatus[thread.status]}</strong>
+            <strong>Round {round} · {threadStatus(thread)}</strong>
             <span>{originalLocation(thread)}</span>
           </div>
           <BranchPost post={thread.root} seats={state.seats} panes={panes} copy={copy} />
@@ -84,7 +86,7 @@ function Discussion({ model, inputs, panes, copy, focusInput, assign }: Props) {
 
   return <article className="kdg-stream-discussion">
     <div className="kdg-review-row">
-      <strong>Round {round} · {threadStatus[thread.status]}</strong>
+      <strong>Round {round} · {threadStatus(thread)}</strong>
       {assign(message.reviewUid, "discussion/" + threadId)}
     </div>
     {anchor && <div className="kdg-quote">

@@ -59,7 +59,7 @@ export function BranchDraftTransfer({ source, destination, thread, round, enable
     aria-label="Transfer to the current round">
     <div><strong>Original · Round {draft?.round ?? input?.round?.number}</strong> · <bdi dir="ltr">{label}</bdi></div>
     {quote && <div className="kdg-quote"><pre className="kd-selectable">{quote}</pre></div>}
-    <div><strong>Destination · Round {round}</strong> · {reply ? thread ? `Same discussion · ${threadStatus[thread.status]}`
+    <div><strong>Destination · Round {round}</strong> · {reply ? thread ? `Same discussion · ${threadStatus(thread)}`
       : busy ? "Loading discussion…" : "Discussion unavailable" : destination
       ? <bdi dir="ltr">{destination.path} · {reviewLineLabel(destination.location)}</bdi>
       : "Choose lines with the comment buttons. Shift-click to extend the selection."}</div>

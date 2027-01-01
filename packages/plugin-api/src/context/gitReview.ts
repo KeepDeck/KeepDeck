@@ -44,16 +44,21 @@ export type ReviewPost = {
 export type ReviewThread = {
   root: ReviewPost;
   status: "open" | "ready" | "closed";
+  /** What closed the thread: its author without checking a fix, or an accepted
+   * fix. Absent while it is open, and from a host that does not tell them apart. */
+  closure?: "resolved" | "accepted";
   version: number;
   canMarkReady: boolean;
   canDecide: boolean;
+  /** The author can close an open thread without judging a fix. */
+  canResolve: boolean;
   canReopen: boolean;
 };
 export type ReviewPage =
   | { kind: "threads" | "rounds"; after: number }
   | { kind: "replies" | "decisions"; threadId: string; after: number };
 export type ReviewTransition =
-  | { kind: "ready" | "accept" | "reopen" }
+  | { kind: "ready" | "accept" | "resolve" | "reopen" }
   | { kind: "return"; explanation: string };
 export type ReviewDecision = {
   current: ReviewRound;

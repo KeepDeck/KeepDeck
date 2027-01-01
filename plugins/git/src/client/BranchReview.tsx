@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { GitSnapshot, PaneSnapshot, TeamSnapshot } from "@keepdeck/plugin-api";
 import { BackIcon, Button } from "@keepdeck/ui-kit";
 import { BaseButton } from "./BranchRange";
@@ -6,7 +6,7 @@ import { BranchReviewStream, type ReviewView } from "./BranchReviewStream";
 import type { CopyReviewText } from "./BranchReviewNotes";
 import type { BranchHistoryState } from "./branchHistory";
 import { createBranchReviewFiles, type BranchComparison } from "./branchReviewFiles";
-import { BranchReviewInputs, createBranchReview, type ReviewAttempts } from "./branchReviewModel";
+import { BranchReviewInputs, createBranchReview, type BranchInput, type ReviewAttempts } from "./branchReviewModel";
 import { ReviewNotificationMemory } from "./branchReviewNotifications";
 import type { GraphModel } from "./graphModel";
 import { gitName } from "./names";
@@ -165,11 +165,13 @@ function ReviewPair({ reading, notifications, checkout, comparison, choice, scop
   }, [files, model]);
   useLayoutEffect(() => { void model.refresh(files.readVersion(version)); }, [files, model, version]);
   const failure = fileList.failure;
+  // The stream groups its notes again when this changes.
+  const related = useCallback((input: BranchInput) => input.checkout === checkout, [checkout]);
   useLayoutEffect(() => {
     if (failure === "revoked" || failure === "changed" || failure === "notCheckout") model.comparisonLost();
   }, [failure, model]);
   return <BranchReviewStream comparison={comparison} files={files} model={model} inputs={reading.inputs}
-    related={input => input.checkout === checkout}
+    related={related}
     view={reading.view} panes={panes} teams={teams} changes={assignmentChanges} comparisonLabel={comparisonLabel} copy={copy} restart={restart}
     nextRound={review.snapshot && review.current && <NextReviewRound snapshot={review.snapshot} current={review.current} requestVersion={version}
       request={(snapshot, action) => files.review(undefined, snapshot, action)}

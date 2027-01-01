@@ -206,6 +206,16 @@ To remove one of your saved drafts, choose **Discard saved draft** and **Confirm
 
 To let an agent present new rounds and mark fixes ready for review, use **Choose agent…** and **Assign** under **Implementer** in the published review. A notification alone grants no role. Use **Reassign** or **Revoke** to change access. **Review access** in the toolbar also lets you revoke an assignment without reopening the diff.
 
+### Close a discussion
+
+- **Resolve thread** closes an open discussion you started. Use it when the question is answered or needs no change. It needs no implementer, and it does not say that a fix was checked.
+- When an implementer marks a fix **Ready for review**, check it in the current round and choose **Accept**, or give a reason and choose **Request changes**.
+- **Reopen** brings back a closed discussion. The replies and earlier decisions stay.
+
+A closed discussion shows **Closed without checking a fix** or **Closed, fix accepted**.
+
+Only the person or agent who started a discussion can close or reopen it. Closing one discussion leaves the others and the review as they are. If the discussion changed in another window, your action is not applied. Choose **Refresh** and check its status before you try again.
+
 ### How agents read changes
 
 An agent on the team reads staged and working changes, or the commits of a branch, with the Git tools of KeepDeck. It gets the changed lines with up to three lines around them, not whole files, and asks for more when it needs them.

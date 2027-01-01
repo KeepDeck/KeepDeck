@@ -83,6 +83,7 @@ fn only_the_author_gets_a_delivery_handle_from_thread_or_reply_history() {
         let root = Thread {
             root: post.clone(),
             status: ThreadStatus::Open,
+            closure: None,
             version: 1,
             can_mark_ready: false,
             can_decide: false,

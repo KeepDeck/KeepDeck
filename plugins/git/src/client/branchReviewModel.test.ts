@@ -4,6 +4,7 @@ import type {
   GitCommitChange, GitCommitPage, GitComparison, GitOperations, GitReviewAction,
   GitReviewAnswer, GitReviewInput, GitReviewResult, ReviewDraft, ReviewThread, VisibleView,
 } from "@keepdeck/plugin-api";
+import { present } from "@keepdeck/plugin-api/testing";
 import { createBranchReviewFiles, type BranchComparison } from "./branchReviewFiles";
 import { BranchReviewInputs, createBranchReview, reviewInputCheckout, type ReviewAttempts } from "./branchReviewModel";
 import { createBranchReviewNotifications, ReviewNotificationMemory } from "./branchReviewNotifications";
@@ -576,7 +577,7 @@ it("refreshes permissions throughout the loaded discussion list and drops it on 
   let olderDiscarded = false;
   const thread = (i: number): ReviewThread => ({
     root: { author: { kind: "user" }, revision: draft(i) },
-    status: ready ? "ready" : "open", version: ready ? 2 : 1, canMarkReady: false, canDecide: ready, canReopen: false,
+    status: ready ? "ready" : "open", version: ready ? 2 : 1, canMarkReady: false, canDecide: ready, canResolve: !ready, canReopen: false,
   });
   const oldRequested = deferred<void>();
   const oldAnswer = deferred<GitReviewAnswer>();
@@ -588,6 +589,7 @@ it("refreshes permissions throughout the loaded discussion list and drops it on 
       return oldAnswer.promise;
     }
     if (action.kind === "list") return answer({ kind: "drafts", items: [draft(action.before ? 1 : 0)], before: action.before ? null : 1 });
+    if (action.kind === "transition") return { ok: false, error: "conflict" };
     assert(action.kind === "review");
     const { page } = action;
     return answer({ kind: "review", review: summary, assignment: null, next: page.after ? null : { ...page, after: 1 },
@@ -621,6 +623,7 @@ it("refreshes permissions throughout the loaded discussion list and drops it on 
   const inputs = new BranchReviewInputs();
   const model = createBranchReview(files, "comparison", inputs, current,
     { drafts: new Map(), locations: new Map() }, "checkout");
+  const loaded = (i: number) => present(model.thread("thread-" + i), "thread " + i);
   const stop = model.start();
   const stopFiles = files.start();
   try {
@@ -631,14 +634,21 @@ it("refreshes permissions throughout the loaded discussion list and drops it on 
     await model.morePastDrafts();
     expect(model.getSnapshot().past).toEqual([draft(5), draft(6)]);
     ready = true;
+    // The fix was marked ready elsewhere while this window still offered Resolve.
+    const listed = model.getSnapshot();
+    await model.submit(loaded(1), { kind: "resolve" });
+    expect(model.getSnapshot().failure).toBe("conflict");
+    expect(loaded(0)).toMatchObject({ status: "open", version: 1 });
+    expect(loaded(1)).toMatchObject({ status: "ready", version: 2, canDecide: true, canResolve: false });
+    // The stream lays its notes out again when either of these is replaced.
+    expect(model.getSnapshot().roots).toBe(listed.roots);
+    expect(model.getSnapshot().current).toBe(listed.current);
     olderDiscarded = true;
     await model.refresh(files.readVersion("ready"));
-    expect(model.getSnapshot().threads).toMatchObject([
-      { status: "ready", version: 2, canDecide: true }, { status: "ready", version: 2, canDecide: true },
-    ]);
+    for (const i of [0, 1]) expect(loaded(i)).toMatchObject({ status: "ready", version: 2, canDecide: true });
     expect(model.getSnapshot().past).toEqual([draft(5)]);
     const beforeOpen = reviewBranch.mock.calls.length;
-    await model.openThread(model.getSnapshot().threads[1]);
+    await model.openThread(loaded(1));
     expect(model.getSnapshot().openThread?.thread).toMatchObject({ status: "ready", version: 2, canDecide: true });
     expect(reviewBranch.mock.calls.slice(beforeOpen).map(([, , , , action]) => action)).toEqual([
       { kind: "review", reviewUid: round.reviewUid, page: { kind: "threads", after: 1 } },
@@ -646,14 +656,14 @@ it("refreshes permissions throughout the loaded discussion list and drops it on 
     ]);
     await model.moreReplies();
     expect(model.getSnapshot().openThread?.replies).toHaveLength(2);
-    const reply = model.replyInput(model.getSnapshot().threads[1]);
+    const reply = model.replyInput(loaded(1));
     assert(reply);
     model.change(reply, "An unsent reply");
 
     extraReply = true;
     await model.refresh(files.readVersion("refresh"));
     expect(model.getSnapshot().drafts).toHaveLength(2);
-    expect(model.getSnapshot().threads).toHaveLength(2);
+    expect(model.getSnapshot().roots).toHaveLength(2);
     expect(model.getSnapshot().openThread?.replies).toHaveLength(3);
     expect(inputs.getSnapshot()[0]).toBe(reply);
     expect(reply.body).toBe("An unsent reply");
@@ -675,7 +685,7 @@ it("refreshes permissions throughout the loaded discussion list and drops it on 
     allowed = false;
     await model.refresh(files.readVersion("denied"));
     const denied = model.getSnapshot();
-    expect(denied).toMatchObject({ catalog: [], drafts: [], threads: [], inputsReadable: false, inputFailure: "denied", ready: false });
+    expect(denied).toMatchObject({ catalog: [], drafts: [], roots: [], inputsReadable: false, inputFailure: "denied", ready: false });
     expect(denied.openThread).toBeUndefined();
     oldAnswer.resolve(answer({ kind: "drafts", items: [draft(10)], before: null }));
     await late;
@@ -691,7 +701,7 @@ it("copies saved replies and moves unfinished replies into a round with an empty
   const summary = { current, number: 1, snapshot: "empty-snapshot" };
   const root = draft(1);
   const thread: ReviewThread = { root: { author: { kind: "user" }, revision: root }, status: "open", version: 1,
-    canMarkReady: false, canDecide: false, canReopen: false };
+    canMarkReady: false, canDecide: false, canResolve: false, canReopen: false };
   const saved: ReviewDraft = { ...draft(2), isReply: true, threadId: root.threadId, anchor: root.anchor };
   const pending: GitReviewInput = { ...privateInput, round, placement: { kind: "reply", threadId: root.threadId } };
   const reply = (result: GitReviewResult) => answer(result, summary.snapshot);
@@ -729,7 +739,7 @@ it("copies saved replies and moves unfinished replies into a round with an empty
   try {
     await whenListed(files);
     await model.refresh();
-    expect(model.getSnapshot()).toMatchObject({ ready: true, snapshot: summary.snapshot, current, threads: [thread] });
+    expect(model.getSnapshot()).toMatchObject({ ready: true, snapshot: summary.snapshot, current, roots: [thread.root] });
     const source = { kind: "saved", draft: saved } as const;
     expect(model.canTransfer(source)).toBe(true);
     expect(await model.confirmTransfer(source, current, "copy-reply")).toHaveProperty("draft");

@@ -58,7 +58,7 @@ export function BranchReviewSidebar({
   ];
   const editingIds = new Set(inputs.map(input => input.edit?.message.messageId));
   const byKey = new Map(drafts ? listing.files.map(item => [item.key, item.path]) : []);
-  const threadIds = new Set(drafts ? state.threads.map(item => item.root.revision.threadId) : []);
+  const threadIds = new Set(drafts ? state.roots.map(item => item.revision.threadId) : []);
   const title = (draft: ReviewDraft) => {
     if (draft.isReply) return threadIds.has(draft.threadId) ? "Open reply discussion" : undefined;
     const location = model.location(draft);

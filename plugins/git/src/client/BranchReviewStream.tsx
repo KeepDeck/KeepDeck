@@ -15,7 +15,7 @@ import { ReviewLineButton } from "./ReviewLineButton";
 import { rangeProblem } from "./Range";
 import { reviewErrors } from "./ReviewPanel";
 import { reviewRecipientDirectory, reviewRecipientLabel } from "./ReviewRecipients";
-import { threadStatus } from "./ReviewThreadActions";
+import { ReviewThreadClosing, threadStatus } from "./ReviewThreadActions";
 import { createBranchReviewAssignment } from "./branchReviewAssignment";
 import type { AssignmentChanges } from "./reviewModel";
 import type { BranchReviewFiles, ReviewFile } from "./branchReviewFiles";
@@ -126,7 +126,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
   const choosing = transfer && sameRound(transfer.current, round) && (transfer.source.kind === "saved"
     ? review.past.includes(transfer.source.draft) : entries.includes(transfer.source.input)) ? transfer : undefined;
   const choosingReply = choosing && transferThread(choosing.source);
-  const destinationThread = choosingReply ? review.threads.find(item => item.root.revision.threadId === choosingReply) : undefined;
+  const destinationThread = choosingReply ? model.thread(choosingReply) : undefined;
 
   // Persist names, flags and a logical place only. All Git capabilities and
   // code text remain in this mounted stream and are released when it closes.
@@ -142,7 +142,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
     const editors = new Map(openInputs.map(input => [editorKey(input.id), input]));
     const edited = new Set(openInputs.map(input => input.edit?.message.messageId));
     const saved = new Map<string, ReviewDraft>();
-    const threads = new Map<string, ReviewThread>();
+    const threads = new Map<string, string>();
     function add(key: string, location: ReviewLocation) {
       const row = { key, location };
       const list = byFile.get(location.file);
@@ -159,20 +159,19 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
           saved.set(key, draft);
         }
       }
-      for (const thread of review.threads) {
-        const draft = thread.root.revision;
+      for (const { revision: draft } of review.roots) {
         if (draft.round !== round?.number) continue;
         const location = model.location(draft, listing);
         const key = threadKey(draft.threadId);
         if (location) {
           add(key, location);
-          threads.set(key, thread);
+          threads.set(key, draft.threadId);
         }
       }
       for (const [key, input] of editors) add(key, input.location);
     }
     return { byFile, editors, saved, threads };
-  }, [anotherSnapshot, model, openInputs, round, review.drafts, review.threads, listing]);
+  }, [anotherSnapshot, model, openInputs, round, review.drafts, review.roots, listing]);
 
   const visible = useMemo(() => {
     const search = filter.trim().toLowerCase();
@@ -427,7 +426,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
 
   function openDraft(draft: ReviewDraft) {
     if (draft.isReply) {
-      const thread = review.threads.find(item => item.root.revision.threadId === draft.threadId);
+      const thread = model.thread(draft.threadId);
       if (thread) openDiscussion(thread);
       return;
     }
@@ -484,15 +483,17 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
       const created = model.createInput(location, draft);
       if (created) jump({ file: location.file, note: editorKey(created.id), line: location, focus: true });
     }} />;
-    const thread = notes.threads.get(key);
+    const threadId = notes.threads.get(key);
+    const thread = threadId && model.thread(threadId);
     if (!thread) return;
     return <article className="kdg-stream-note" tabIndex={-1} data-note-focus>
       <BranchPost post={thread.root} seats={review.seats} panes={panes} copy={copy} />
       <div className="kdg-review-row">
         <Button size="sm" disabled={review.loading} onClick={() => openDiscussion(thread)}>
-          Open discussion · {threadStatus[thread.status]}
+          Open discussion · {threadStatus(thread)}
         </Button>
         {assignButton(thread.root.revision.message.reviewUid, "inline/" + thread.root.revision.threadId)}
+        <ReviewThreadClosing thread={thread} locked={!model.canWrite()} submit={action => void model.submit(thread, action)} />
       </div>
     </article>;
   }

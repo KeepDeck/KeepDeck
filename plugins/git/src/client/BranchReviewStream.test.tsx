@@ -54,7 +54,7 @@ it("keeps the open comparison and reply while the Git graph changes", async () =
       message: { reviewUid: round.reviewUid, messageId: "question" }, threadId: "question", anchor: null,
       version: 1, round: 1, body: "A question about the branch",
     } },
-    status: "open", version: 1, canDecide: false, canMarkReady: false, canReopen: false,
+    status: "open", version: 1, canDecide: false, canResolve: false, canMarkReady: false, canReopen: false,
   };
   const replies = ["Earlier reply", "Later reply"].map((body, index) => ({
     ...thread.root,
@@ -416,7 +416,7 @@ it("keeps historical branch discussions and replies accessible after confirming 
     root: { author: { kind: "user" }, revision: {
       message: { reviewUid: first.reviewUid, messageId: id }, threadId: id, round: 1, version: 1, body: id, anchor,
     } },
-    status, version: 1, canMarkReady: false, canDecide: false, canReopen: status === "closed",
+    status, version: 1, canMarkReady: false, canDecide: false, canResolve: false, canReopen: status === "closed",
   });
   const discussion = makeThread("Check this calculation", openAnchor, "open");
   let closed = makeThread("Remove the old helper", closedAnchor, "closed");

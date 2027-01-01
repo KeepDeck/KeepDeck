@@ -2,8 +2,8 @@ use super::anchors::{anchored, git, selection};
 use super::publication::{publish, published, receipt};
 use super::*;
 use keepdeck_discussions_api::{
-    GitComparisonKind, GitReviewBase, Review, ReviewItems, ReviewPage, ReviewRound, RoundChange,
-    RoundPreview, ThreadAction, ThreadStatus,
+    Closure, GitComparisonKind, GitReviewBase, Review, ReviewItems, ReviewPage, ReviewRound,
+    RoundChange, RoundPreview, ThreadAction, ThreadStatus,
 };
 
 #[test]
@@ -399,11 +399,23 @@ fn the_author_closes_an_open_thread_without_a_fix_check_and_reopens_it() {
     };
     assert_eq!(
         rows.iter()
-            .map(|t| (t.status, t.can_resolve, t.can_decide, t.can_reopen))
+            .map(|t| (
+                t.status,
+                t.closure,
+                t.can_resolve,
+                t.can_decide,
+                t.can_reopen
+            ))
             .collect::<Vec<_>>(),
         [
-            (ThreadStatus::Closed, false, false, true),
-            (ThreadStatus::Open, true, false, false)
+            (
+                ThreadStatus::Closed,
+                Some(Closure::Resolved),
+                false,
+                false,
+                true
+            ),
+            (ThreadStatus::Open, None, true, false, false)
         ]
     );
 

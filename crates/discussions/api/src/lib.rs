@@ -75,7 +75,9 @@ pub struct ReviewRound {
 pub enum ThreadAction {
     Ready,
     Accept,
-    Return { explanation: String },
+    Return {
+        explanation: String,
+    },
     /// Close an open thread without judging any fix.
     Resolve,
     Reopen,
@@ -113,10 +115,20 @@ pub enum ThreadStatus {
     Closed,
 }
 
+/// What closed a thread: its author alone, or a fix the author accepted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Closure {
+    Resolved,
+    Accepted,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Thread {
     pub root: PublishedMessage,
     pub status: ThreadStatus,
+    /// Present exactly while the thread is closed.
+    pub closure: Option<Closure>,
     pub version: u32,
     pub can_mark_ready: bool,
     pub can_decide: bool,

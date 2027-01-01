@@ -407,6 +407,8 @@ enum Page {
 struct Discussion {
     root: Post,
     status: ThreadStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    closure: Option<Closure>,
     version: u32,
     can_mark_ready: bool,
     can_decide: bool,
@@ -553,6 +555,7 @@ impl Answer {
                                 Ok(Discussion {
                                     root: post(t.root)?,
                                     status: t.status,
+                                    closure: t.closure,
                                     version: t.version,
                                     can_mark_ready: t.can_mark_ready,
                                     can_decide: t.can_decide,

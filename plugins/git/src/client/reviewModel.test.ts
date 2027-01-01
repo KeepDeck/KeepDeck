@@ -19,7 +19,7 @@ const draft: ReviewDraft = {
 };
 const root: ReviewThread = {
   root: { author: { kind: "user" }, revision: draft }, status: "open", version: 0,
-  canMarkReady: true, canDecide: false, canReopen: false,
+  canMarkReady: true, canDecide: false, canResolve: false, canReopen: false,
 };
 function reply(result: GitReviewResult) {
   return { ok: true as const, snapshot: "s", result, recipients: [{ pane: "p", assignmentUuid: "seat" }] };

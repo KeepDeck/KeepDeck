@@ -1,6 +1,6 @@
 use super::{Effect, Facts};
 use keepdeck_discussions_api::{
-    Author, Decision, Failure, PublishedMessage, Reply, ReviewPage, ReviewRound, Thread,
+    Author, Closure, Decision, Failure, PublishedMessage, Reply, ReviewPage, ReviewRound, Thread,
     ThreadAction, ThreadStatus,
 };
 
@@ -13,11 +13,17 @@ pub(crate) fn valid_page(page: &ReviewPage) -> bool {
     }
 }
 
+fn closure(last: &Decision) -> Option<Closure> {
+    match last.action {
+        ThreadAction::Accept => Some(Closure::Accepted),
+        ThreadAction::Resolve => Some(Closure::Resolved),
+        ThreadAction::Ready | ThreadAction::Return { .. } | ThreadAction::Reopen => None,
+    }
+}
+
 pub(crate) fn status(previous: Option<&Decision>, current: &ReviewRound) -> ThreadStatus {
     match previous {
-        Some(d) if matches!(d.action, ThreadAction::Accept | ThreadAction::Resolve) => {
-            ThreadStatus::Closed
-        }
+        Some(d) if closure(d).is_some() => ThreadStatus::Closed,
         Some(d) if d.action == ThreadAction::Ready && d.current == *current => ThreadStatus::Ready,
         _ => ThreadStatus::Open,
     }
@@ -50,6 +56,7 @@ pub(crate) fn describe(
     Thread {
         root,
         status,
+        closure: last.as_ref().and_then(closure),
         version: last.map_or(0, |d| d.version),
         can_mark_ready: presenter && fits(ThreadAction::Ready),
         can_decide: owns && fits(ThreadAction::Accept),
