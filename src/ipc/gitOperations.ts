@@ -181,8 +181,8 @@ export const gitOperations = {
     invoke<GitConflictFile>("git_operations_conflict", { owner, scope, request }),
   planIntegration: (owner: string, scope: string, request: GitPlanRequest) =>
     invoke<GitIntegrationPlan>("git_operations_plan_integration", { owner, scope, request }),
-  worktrees: (owner: string, scope: string, opening?: string) =>
-    invoke<GitWorktree[]>("git_operations_worktrees", { owner, scope, opening }),
+  worktrees: (owner: string, scope: string) =>
+    invoke<GitWorktree[]>("git_operations_worktrees", { owner, scope }),
   projectWorktrees: (owner: string, scope: string, vacantSelection?: number) =>
     invoke<GitProjectWorktrees>("git_operations_project_worktrees", { owner, scope, vacantSelection }),
   planWorktree: (owner: string, scope: string, request: GitWorktreeRequest) =>

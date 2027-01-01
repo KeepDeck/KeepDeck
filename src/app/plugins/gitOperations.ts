@@ -2,7 +2,7 @@ import type {
   GitAccess, GitSyncOptions, GitSyncResult,
   GitBranchSummary, GitLocalView, GitTracePage, GitWorktreePlan, GitContact, GitCommitPlan, GitCommitResult,
   GitIndexAction, GitCommitPage, GitComparison, GitFile, GitGraphPage, GitTreePage, GitNotice, GitOperations, GitSetupAccess, GitResult,
-  GitSubmodulePlan, GitDiscardPlan, GitRecoveryKind, GitResetPlan, GitStashPlan, GitTagPlan, GitRemotePlan, GitBranchPlan, GitIntegrationPlan, GitConflictOutcome, GitConflictAction, GitConflictFile, GitOpenedWorktree, GitScope, GitSnapshot, GitWorktree, WorkspaceRef,
+  GitSubmodulePlan, GitDiscardPlan, GitRecoveryKind, GitResetPlan, GitStashPlan, GitTagPlan, GitRemotePlan, GitBranchPlan, GitIntegrationPlan, GitConflictOutcome, GitConflictAction, GitConflictFile, GitOpenedWorktree, GitProjectWorktrees, GitScope, GitSnapshot, GitWorktree, WorkspaceRef,
 } from "@keepdeck/plugin-api";
 import type { GitFailure } from "../../ipc/generated/gitOperations/GitFailure";
 import type { GitBranchRefusal } from "../../ipc/generated/gitOperations/GitBranchRefusal";
@@ -85,6 +85,7 @@ type Selection = {
   pickingParent?: boolean;
   parent?: string;
   worktrees?: Map<string, GitWorktree>;
+  projectCatalog?: { scope: string; pending: Promise<GitResult<GitProjectWorktrees>> };
   projectRows?: Map<string, WorktreeChoice>;
   projectSource?: GitProjectRepository;
   worktree?: WorktreeChoice;
@@ -752,13 +753,25 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       };
     }
 
-    async function projectWorktrees(scope: string) {
+    async function projectWorktrees(scope: string): Promise<GitResult<GitProjectWorktrees>> {
       const selection = selected;
-      const vacant = selection?.vacant;
+      if (!selection || !current(selection) || (selection.scope !== scope && selection.vacant?.scope !== scope)) {
+        return failure("revoked");
+      }
+      if (selection.projectCatalog?.scope === scope) return selection.projectCatalog.pending;
+      const pending = readProjectWorktrees(selection, scope).finally(() => {
+        if (selection.projectCatalog?.pending === pending) selection.projectCatalog = undefined;
+      });
+      selection.projectCatalog = { scope, pending };
+      return pending;
+    }
+
+    async function readProjectWorktrees(selection: Selection, scope: string): Promise<GitResult<GitProjectWorktrees>> {
+      const vacant = selection.vacant;
       const result = await inspect(scope, "checkingProjectWorktrees", (key, selectedScope) =>
         vacant?.scope === scope ? ipc.projectWorktrees(key, "", vacant.order) : ipc.projectWorktrees(key, selectedScope));
       if (!result.ok) return result;
-      if (!selection || !current(selection)) return failure("revoked");
+      if (!current(selection)) return failure("revoked");
       const rows = new Map<string, WorktreeChoice>();
       const base = targetOf(roots, { id: selection.target.workspace, instance: selection.target.instance });
       if (!base) return failure("revoked");
@@ -791,18 +804,18 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       if (project) return { ok: true, value: project };
       const row = selection.worktrees?.get(id);
       if (!row) return failure("stale");
-      const { workspace, instance, team, folderId } = selection.target;
-      if ((team || folderId !== undefined) && !selection.projectSource) {
+      if (!selection.projectSource) {
         const catalog = await projectWorktrees(scope);
         if (!catalog.ok) return catalog;
       }
       const source = selection.projectSource;
-      const sourceId = source ? source.folderId : folderId;
+      if (!source) return failure("unavailable");
+      const { workspace, instance, team } = selection.target;
       const root = roots().get(workspace);
-      const sourcePath = source?.folderPath ?? root?.cwd;
+      const sourcePath = source.folderPath;
       const currentPath = selection.worktree?.path ?? (team ? root?.teams[team.id]?.cwd : root?.cwd);
       const { path, registration } = row;
-      if (path === currentPath || (team && !source) || (!registration && path !== sourcePath)) return failure("stale");
+      if (path === currentPath || (!registration && path !== sourcePath)) return failure("stale");
       const base = targetOf(roots, { id: workspace, instance });
       if (!base) return failure("revoked");
       return {
@@ -812,7 +825,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
           expectedFolderPath: registration ? undefined : sourcePath,
           target: {
             ...base,
-            ...(sourceId != null && { folderId: sourceId }),
+            ...(source.folderId !== null && { folderId: source.folderId }),
             ...(registration && { linked: { path, registration } }),
           },
         },

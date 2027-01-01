@@ -371,10 +371,9 @@ pub async fn git_operations_worktrees<R: Runtime>(
     git: tauri::State<'_, GitOperations>,
     owner: String,
     scope: String,
-    opening: Option<String>,
 ) -> Result<Vec<GitWorktree>, GitFailure> {
     main_page(&webview)?;
-    git.worktrees(owner, scope, opening).await
+    git.worktrees(owner, scope).await
 }
 
 #[tauri::command]
@@ -1696,7 +1695,7 @@ async fn a_linked_checkout_is_read_and_written_only_while_its_picked_registratio
 
     // The first folder vouches for its own checkouts and for no others.
     let scope = discover(&first).await.unwrap().scope;
-    let rows = service.worktrees(owner.clone(), scope, None).await.unwrap();
+    let rows = service.worktrees(owner.clone(), scope).await.unwrap();
     let row = rows.into_iter().find(|row| row.path == spare.to_str().unwrap()).unwrap();
     let own = GitLinked { path: row.path, registration: row.registration.unwrap() };
     assert!(discover(&GitTarget { linked: Some(own), ..first.clone() }).await.unwrap().linked);

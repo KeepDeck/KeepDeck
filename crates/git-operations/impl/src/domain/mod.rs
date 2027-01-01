@@ -69,7 +69,7 @@ pub(crate) enum Catalog {
         preferences: wire::GitSyncPreferences,
     },
     Remotes,
-    Worktrees { opening: Option<String> },
+    Worktrees,
     ProjectWorktrees,
     Reflog(Option<String>),
     DiscardPoints { version: String },
@@ -99,7 +99,7 @@ impl Catalog {
         match self {
             Self::Sync { .. } => CatalogSlot::Sync,
             Self::Remotes => CatalogSlot::Remotes,
-            Self::Worktrees { .. } => CatalogSlot::Worktrees,
+            Self::Worktrees => CatalogSlot::Worktrees,
             Self::ProjectWorktrees => CatalogSlot::ProjectWorktrees,
             Self::Reflog(_) => CatalogSlot::Reflog,
             Self::DiscardPoints { .. } => CatalogSlot::DiscardPoints,

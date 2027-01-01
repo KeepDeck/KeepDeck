@@ -931,9 +931,7 @@ impl Effects<Effect, Event> for Handler {
                                 tag::read(pin, &version, &name, cancelled)
                             }
                             Catalog::Remotes => remote::list(pin, scope, cancelled),
-                            Catalog::Worktrees { opening } => {
-                                worktree::list(pin, opening.as_deref(), cancelled)
-                            }
+                            Catalog::Worktrees => worktree::list(pin, cancelled),
                             Catalog::ProjectWorktrees => {
                                 let project = project.ok_or(GitFailure::Stale)?;
                                 worktree::project(pin, &project, stamp, cancelled)

@@ -8,6 +8,7 @@ use keepdeck_git_operations::domain::Roots;
 use keepdeck_git_operations::infrastructure::GitOperations;
 use keepdeck_lifecycle_api::{LiveDirectory, LiveRoots, LiveWorkspace, TeamId, WorkspaceId};
 use std::collections::BTreeMap;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -33,6 +34,11 @@ fn command(dir: &Path) -> Command {
 fn git(dir: &Path, args: &[&str]) {
     let output = command(dir).args(args).output().unwrap();
     assert!(output.status.success(), "{args:?}: {:?}", output.stderr);
+}
+
+fn stamp(path: &Path) -> Option<String> {
+    let info = path.metadata().ok()?;
+    Some(format!("{}:{}", info.dev(), info.ino()))
 }
 
 fn target() -> GitTarget {
@@ -68,15 +74,10 @@ fn roots(dir: &Path) -> Roots {
 #[tokio::test]
 async fn project_worktrees_reads_verified_repositories_without_changing_the_local_scope() {
     use keepdeck_git_operations::domain::wire::{
-        GitIndexAction, GitIndexDecision, GitIndexRequest, GitNotice,
+        GitIndexAction, GitIndexDecision, GitIndexRequest, GitLinked, GitNotice,
     };
     use keepdeck_lifecycle_api::LiveGitFolder;
-    use std::{fs, os::unix::fs::MetadataExt};
-
-    fn stamp(path: &Path) -> Option<String> {
-        let info = path.metadata().ok()?;
-        Some(format!("{}:{}", info.dev(), info.ino()))
-    }
+    use std::fs;
 
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
@@ -113,7 +114,7 @@ async fn project_worktrees_reads_verified_repositories_without_changing_the_loca
     );
     let owner = service.bind().unwrap();
     let scope = service.discover(owner.clone(), target(), 1).await.unwrap().scope;
-    let local = service.worktrees(owner.clone(), scope.clone(), None).await.unwrap();
+    let local = service.worktrees(owner.clone(), scope.clone()).await.unwrap();
     let catalog = || service.project_worktrees(owner.clone(), scope.clone());
     let snapshot = || service.snapshot(owner.clone(), scope.clone());
     let before = snapshot().await.unwrap();
@@ -134,13 +135,17 @@ async fn project_worktrees_reads_verified_repositories_without_changing_the_loca
     assert_eq!(row(&occupied).teams, [team]);
     assert!(row(&occupied).available);
     assert!(row(&free).available && row(&free).teams.is_empty() && row(&free).branch.is_none());
-    assert_eq!(service.worktrees(owner.clone(), scope.clone(), None).await.unwrap(), local);
+    assert_eq!(service.worktrees(owner.clone(), scope.clone()).await.unwrap(), local);
     assert_eq!(snapshot().await.unwrap().version, before.version);
-    let foreign_id = service.discover(owner.clone(), GitTarget { folder_id: Some("k0".into()), ..target() }, 2).await.unwrap().scope;
-    let trees = service.worktrees(owner.clone(), foreign_id, None).await.unwrap();
-    let foreign_id = trees.iter().find(|tree| tree.path == free.to_str().unwrap()).unwrap().id.clone();
-    let scope = service.discover(owner.clone(), target(), 3).await.unwrap().scope;
-    assert_eq!(service.worktrees(owner.clone(), scope.clone(), Some(foreign_id)).await, Err(GitFailure::Stale));
+    let neighbor_scope = service.discover(owner.clone(), GitTarget { folder_id: Some("k0".into()), ..target() }, 2).await.unwrap().scope;
+    let foreign = service.worktrees(owner.clone(), neighbor_scope).await.unwrap()
+        .into_iter().find(|tree| tree.path == free.to_str().unwrap()).unwrap();
+    let foreign = GitLinked { path: foreign.path, registration: foreign.registration.unwrap() };
+    assert_eq!(
+        service.discover(owner.clone(), GitTarget { linked: Some(foreign), ..target() }, 3).await,
+        Err(GitFailure::Changed)
+    );
+    let scope = service.discover(owner.clone(), target(), 4).await.unwrap().scope;
     assert_eq!(service.snapshot(owner.clone(), scope.clone()).await.unwrap().version, before.version);
     let index = service.prepare_index(owner.clone(), scope.clone(), GitIndexRequest {
         version: before.version, attempt: 1, action: GitIndexAction::Stage,
@@ -1613,7 +1618,7 @@ async fn worktrees_share_the_preview_grant_but_only_lifecycle_can_publish() {
         .unwrap()
         .version;
     let (trees, remotes) = tokio::join!(
-        ops.worktrees(owner.clone(), scope.clone(), None),
+        ops.worktrees(owner.clone(), scope.clone()),
         ops.remotes(owner.clone(), scope.clone()),
     );
     assert!(remotes.unwrap().is_empty());
@@ -1679,7 +1684,7 @@ async fn worktrees_share_the_preview_grant_but_only_lifecycle_can_publish() {
         &["worktree", "add", "--detach", destination.to_str().unwrap()],
     );
     let rows = ops
-        .worktrees(owner.clone(), scope.clone(), None)
+        .worktrees(owner.clone(), scope.clone())
         .await
         .unwrap();
     let linked = rows.into_iter().find(|row| !row.main).unwrap();
@@ -1707,6 +1712,9 @@ async fn worktrees_share_the_preview_grant_but_only_lifecycle_can_publish() {
 
 #[tokio::test]
 async fn opening_a_locked_worktree_checks_the_selected_registration_on_disk() {
+    use keepdeck_git_operations::domain::wire::GitLinked;
+    use keepdeck_lifecycle_api::LiveGitFolder;
+
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().canonicalize().unwrap();
     let home = tempfile::tempdir().unwrap();
@@ -1715,9 +1723,19 @@ async fn opening_a_locked_worktree_checks_the_selected_registration_on_disk() {
     git(&dir, &["commit", "--allow-empty", "-qm", "base"]);
     let path = linked.to_str().unwrap();
     git(&dir, &["worktree", "add", "--lock", "--detach", path]);
-    let state = roots(&dir);
+    let mut state = roots(&dir);
+    let workspace = Arc::make_mut(&mut state.live.0).get_mut(&target().workspace).unwrap();
+    let workspace = Arc::make_mut(workspace);
+    let common = dir.join(".git");
+    workspace.git_folders.insert("root".into(), LiveGitFolder {
+        directory: workspace.directory.clone(),
+        identity: stamp(&dir).unwrap(),
+        root: dir.to_str().unwrap().into(),
+        common: common.to_str().unwrap().into(),
+        common_identity: stamp(&common).unwrap(),
+    });
     let ops = GitOperations::start(
-        |_| None,
+        stamp,
         |_, _, _| unreachable!(),
         home.path().join("git-index.json"),
         |_, _, _, _| unreachable!(),
@@ -1730,23 +1748,29 @@ async fn opening_a_locked_worktree_checks_the_selected_registration_on_disk() {
         .await
         .unwrap()
         .scope;
-    let list = |opening| ops.worktrees(owner.clone(), scope.clone(), opening);
-    let selected = || async {
-        let rows = list(None).await.unwrap();
-        let row = rows.into_iter().find(|r| r.locked).unwrap();
-        assert!(!row.prunable);
-        row.id
+    let rows = ops.worktrees(owner.clone(), scope.clone()).await.unwrap();
+    let row = rows.into_iter().find(|r| r.locked).unwrap();
+    assert!(!row.prunable);
+    let catalog = ops.project_worktrees(owner.clone(), scope).await.unwrap();
+    let source = catalog.repositories.into_iter().find(|row| row.current).unwrap();
+    assert_eq!(source.folder_id.as_deref(), Some("root"));
+    let selection = GitTarget {
+        folder_id: source.folder_id,
+        linked: Some(GitLinked { path: row.path, registration: row.registration.unwrap() }),
+        ..target()
     };
-    let id = selected().await;
-    list(Some(id.clone())).await.unwrap();
+    let open = |attempt| ops.discover(owner.clone(), selection.clone(), attempt);
+    assert!(open(2).await.unwrap().linked);
     let saved = linked.with_file_name("offline");
     std::fs::rename(&linked, &saved).unwrap();
-    assert_eq!(list(Some(id)).await.unwrap_err(), GitFailure::Stale);
-    let offline = selected().await;
-    assert_eq!(list(Some(offline)).await.unwrap_err(), GitFailure::Stale);
+    assert_eq!(open(3).await.unwrap_err(), GitFailure::Changed);
+    let scope = ops.discover(owner.clone(), target(), 4).await.unwrap().scope;
+    let row = ops.worktrees(owner.clone(), scope).await.unwrap().into_iter()
+        .find(|row| row.locked).unwrap();
+    assert!(row.registration.is_none());
     std::fs::create_dir(&linked).unwrap();
     git(&linked, &["init", "-q"]);
-    assert!(list(Some(selected().await)).await.is_err());
+    assert_eq!(open(5).await.unwrap_err(), GitFailure::Changed);
 }
 
 #[tokio::test]

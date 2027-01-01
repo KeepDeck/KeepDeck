@@ -80,6 +80,10 @@ function checkout(scope: string, graphVersion = "refs"): GitSnapshot {
   };
 }
 
+function firstFolderCatalog(folderId: string | null, folderPath = "/private") {
+  return { unavailable: [], repositories: [{ folderId, folderPath, current: true, worktrees: [] }] };
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (error: unknown) => void;
@@ -167,7 +171,7 @@ function fixture(doors?: Parameters<typeof createGitOperations>[3]) {
     conflict: vi.fn<typeof gitOperations.conflict>(),
     planIntegration: vi.fn<typeof gitOperations.planIntegration>(),
     worktrees: vi.fn<typeof gitOperations.worktrees>(),
-    projectWorktrees: vi.fn<typeof gitOperations.projectWorktrees>(),
+    projectWorktrees: vi.fn<typeof gitOperations.projectWorktrees>().mockResolvedValue(firstFolderCatalog(null, root.cwd)),
     planWorktree: vi.fn<typeof gitOperations.planWorktree>(),
     remotes: vi.fn<typeof gitOperations.remotes>(),
     planRemote: vi.fn<typeof gitOperations.planRemote>(),
@@ -517,7 +521,11 @@ describe("Git activation and scope", () => {
     expect(ipc.startPlan).not.toHaveBeenCalled();
   });
 
-  it("opens the registered linked worktree in the same project and confines review to the original scope", async () => {
+  it.each([
+    { folderId: "root", loading: false },
+    { folderId: "root", loading: true },
+    { folderId: null, loading: false },
+  ])("opens a registered worktree from first folder $folderId with catalog loading=$loading", async ({ folderId, loading }) => {
     const onReviewScope = vi.fn(() => vi.fn());
     const { service, ipc } = fixture({ pickParent: vi.fn(), onReviewScope });
     await service.discover(workspace);
@@ -530,13 +538,30 @@ describe("Git activation and scope", () => {
     rows.value[0].registration = "replacement";
     const run = (event: MouseEvent) => service.openWorktree("first", row.id, event);
     expect(await activate("gitOpen", "other", run)).toEqual(revoked);
+    expect(ipc.projectWorktrees).not.toHaveBeenCalled();
+    const catalog = firstFolderCatalog(folderId);
+    const read = deferred<typeof catalog>();
+    ipc.projectWorktrees.mockResolvedValue(catalog);
+    if (loading) ipc.projectWorktrees.mockReturnValueOnce(read.promise);
+    const loadCatalog = service.projectWorktrees;
+    if (!loadCatalog) throw new Error("Missing project catalog operation");
+    const visibleCatalog = loading ? loadCatalog("first") : undefined;
     const linked = { ...result("linked"), linked: true, checkoutId: "linked" };
-    ipc.discover.mockResolvedValueOnce(linked);
-    expect(await activate("gitOpen", row.id, run)).toMatchObject({
+    ipc.discover.mockImplementationOnce((_owner, target) =>
+      target.folderId === (folderId ?? undefined) ? Promise.resolve(linked) : Promise.reject("revoked"));
+    const opening = activate("gitOpen", row.id, run);
+    if (visibleCatalog) {
+      expect(await loadCatalog("other")).toEqual(revoked);
+      read.resolve(catalog);
+      expect(await visibleCatalog).toEqual({ ok: true, value: catalog });
+    }
+    expect(await opening).toMatchObject({
       ok: true, selection: { scope: linked, worktree: { path: "/external" } },
     });
+    expect(ipc.projectWorktrees).toHaveBeenCalledExactlyOnceWith("owner", "first");
     expect(ipc.discover).toHaveBeenLastCalledWith("owner", {
       workspace: workspace.id, instance: workspace.instance, assignedAt: 4, team: null,
+      ...(folderId !== null && { folderId }),
       linked: { path: "/external", registration: "registered" },
     }, 2);
     expect(await service.snapshot("first")).toEqual(revoked);
@@ -544,6 +569,28 @@ describe("Git activation and scope", () => {
     expect(await service.snapshot("linked")).toEqual({ ok: true, value: checkout("linked") });
     expect(onReviewScope).toHaveBeenCalledOnce();
     expect(onReviewScope.mock.results[0].value).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the active checkout if a local worktree's project source is missing or the click is cancelled", async () => {
+    const { service, ipc } = fixture();
+    await service.discover(workspace);
+    ipc.worktrees.mockResolvedValue([{ path: "/linked", id: "linked", registration: "registered", branch: null,
+      head: range.commit, main: false, bare: false, prunable: false, locked: false }]);
+    await service.worktrees("first");
+    ipc.projectWorktrees.mockResolvedValueOnce({ unavailable: ["/private"], repositories: [] });
+    const open = (signal?: AbortSignal) =>
+      activate("gitOpen", "linked", event => service.openWorktree("first", "linked", event, signal));
+    expect(await open()).toEqual({ ok: false, error: "unavailable" });
+    const read = deferred<Awaited<ReturnType<typeof ipc.projectWorktrees>>>();
+    ipc.projectWorktrees.mockReturnValueOnce(read.promise);
+    const controller = new AbortController();
+    const opening = open(controller.signal);
+    expect(ipc.projectWorktrees).toHaveBeenCalledTimes(2);
+    controller.abort();
+    read.resolve(firstFolderCatalog("root"));
+    expect(await opening).toEqual(revoked);
+    expect(ipc.discover).toHaveBeenCalledOnce();
+    expect(await service.snapshot("first")).toEqual({ ok: true, value: snapshot("first") });
   });
 
   it("restores only the identical checkout under a fresh scope when a linked selection is refused", async () => {
@@ -568,7 +615,7 @@ describe("Git activation and scope", () => {
     expect(await service.snapshot("replacement")).toEqual(revoked);
   });
 
-  it("never restores the old checkout after another directory takes over a pending selection", async () => {
+  it.each(["catalog", "discovery"] as const)("keeps the newer checkout when a pending %s finishes late", async stage => {
     const { service, ipc } = fixture();
     ipc.discover.mockResolvedValueOnce({ ...result("first"), checkoutId: "A" });
     await service.discover(workspace);
@@ -577,16 +624,31 @@ describe("Git activation and scope", () => {
     await service.worktrees("first");
     const attempted = deferred<void>();
     const opening = deferred<GitScope>();
-    ipc.discover.mockImplementationOnce(() => {
-      attempted.resolve();
-      return opening.promise;
-    }).mockResolvedValueOnce({ ...result("review"), checkoutId: "C" });
+    const catalog = deferred<Awaited<ReturnType<typeof ipc.projectWorktrees>>>();
+    if (stage === "catalog") {
+      ipc.projectWorktrees.mockImplementationOnce(() => {
+        attempted.resolve();
+        return catalog.promise;
+      });
+    } else {
+      ipc.discover.mockImplementationOnce(() => {
+        attempted.resolve();
+        return opening.promise;
+      });
+    }
+    ipc.discover.mockResolvedValueOnce({ ...result("review"), checkoutId: "C" });
     const pending = activate("gitOpen", "linked", event => service.openWorktree("first", "linked", event));
     await attempted.promise;
     await service.discover(workspace, "review");
-    opening.reject("changed");
-    expect(await pending).toEqual({ ...revoked, selection: null });
-    expect(ipc.discover).toHaveBeenCalledTimes(3);
+    if (stage === "catalog") {
+      catalog.resolve(firstFolderCatalog("root"));
+      expect(await pending).toEqual(revoked);
+      expect(ipc.discover).toHaveBeenCalledTimes(2);
+    } else {
+      opening.reject("changed");
+      expect(await pending).toEqual({ ...revoked, selection: null });
+      expect(ipc.discover).toHaveBeenCalledTimes(3);
+    }
     ipc.snapshot.mockResolvedValueOnce(checkout("review"));
     expect(await service.snapshot("review")).toEqual({ ok: true, value: checkout("review") });
   });
