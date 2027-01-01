@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import type { GitOperations, GitSnapshot, GitRewriteStep } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
+import { pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
@@ -39,15 +40,16 @@ function fixture(state: GitSnapshot) {
     close() { act(() => root.unmount()); host.remove(); } };
 }
 
+const actionPicker = (host: HTMLElement, oid: string) =>
+  present(pickerNamed("Action for " + oid.slice(0, 10), host), "action");
+const mouse = (target: Element) =>
+  act(() => { target.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })); });
+
 /** Opens a commit's action menu and presses the option, as a pointer does. */
 function pickAction(host: HTMLElement, oid: string, name: string) {
-  const trigger = present([...host.querySelectorAll<HTMLButtonElement>('[aria-haspopup="listbox"]')]
-    .find(button => button.getAttribute("aria-labelledby")?.split(" ")
-      .map(id => document.getElementById(id)?.textContent).join(" ").startsWith("Action for " + oid.slice(0, 10) + ":")), "action");
-  act(() => trigger.click());
-  const option = present([...document.querySelectorAll<HTMLButtonElement>('[role="option"]')]
-    .find(option => option.textContent === name), name);
-  act(() => option.click());
+  mouse(actionPicker(host, oid));
+  mouse(present([...document.querySelectorAll('[role="option"]')]
+    .find(option => option.textContent === name), name));
 }
 
 it("keeps a replacement message through pick, edit and a repeated choice, on that commit only", async () => {
@@ -58,7 +60,13 @@ it("keeps a replacement message through pick, edit and a repeated choice, on tha
     await act(async () => button("Open").click());
     pickAction(host, a, "Pick");
     expect(button("Start interactive rebase").getAttribute("data-git-plan")).toBe("draft");
-    pickAction(host, a, "Edit");
+    // By keyboard: Enter or Space on a button is a click of no mouse presses, and the arrows walk the focused list.
+    const trigger = actionPicker(host, a);
+    act(() => trigger.click());
+    act(() => { document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); });
+    act(() => present(document.activeElement as HTMLElement | null, "focused option").click());
+    expect(document.activeElement).toBe(trigger);
+    expect(trigger.textContent).toBe("Edit");
     pickAction(host, a, "Edit");
     await act(async () => button("Review plan").click());
     expect(plan).toHaveBeenLastCalledWith("scope", "version", "rebase", base, null,
