@@ -2530,6 +2530,56 @@ fn a_missing_worktree_start_only_releases_independent_team_targets() {
 }
 
 #[test]
+fn the_first_folder_is_only_attached_with_the_saved_team_even_if_its_reply_is_late() {
+    use queries::{ExistingTeamTarget, TeamTargetPreview};
+
+    let mut sim = Sim::starting(root_facts());
+    let (mut read, mut disk) = sim.team_facts(&elsewhere(), "root", &ExistingTeamTarget::Main);
+    sim.state.world.workspaces.get_mut(&elsewhere()).unwrap().folders.clear();
+    sim.facts(|facts| facts.workspaces.get_mut(&elsewhere()).unwrap().folders.clear());
+    read.seq = sim.state.starts.facts.as_ref().unwrap().seq;
+    read.folder_id.clear();
+    assert!(matches!(read.mcp_team_request(&sim.state, &[], Some("/b")), Err(Refusal::FolderUnavailable { .. })));
+    let target = ExistingTeamTarget::Attach { path: "/b".into() };
+    let check = read.target_request(None, target.clone()).inspection(&sim.state).unwrap();
+    disk.inspection.as_mut().unwrap().bases = check.bases;
+    let preview = read.target_preview(&sim.state, None, target, &disk);
+    let TeamTargetPreview::Ready { checked, users, .. } = preview else { panic!("{preview:?}") };
+    let folder = checked.attach.clone().unwrap();
+    assert_eq!(checked.source.folder_id, folder.id);
+    // Cancelling here sends no intent. No other write is pending.
+    let empty = |sim: &Sim| sim.state.world.workspaces[&elsewhere()].folders.is_empty()
+        && !sim.state.world.teams.contains_key(&team("first"));
+    assert!(empty(&sim) && sim.pending().is_empty());
+    read.folder_id.clone_from(&folder.id);
+    disk.inspection.as_mut().unwrap().selected[0].id = "new-inspection".into();
+    let create = Intent::CreateTeam {
+        workspace: elsewhere(), team: team("first"), draft: draft(), members: vec![],
+        site: Site::Checked { checked, users, share: false },
+    };
+    for rejected in [true, false] {
+        let ask = sim.intent(create.clone());
+        let due = sim.pending_matching(|cmd| matches!(cmd, Cmd::AddTeam { .. })).pop().unwrap();
+        let begin = sim.next_ask();
+        sim.send(Event::BeginTeam { ask: begin, id: due.id, read: Box::new(read.clone()), disk: Box::new(disk.clone()) });
+        assert!(matches!(sim.answer(begin), Some(Answer::TeamTarget { .. })));
+        if rejected {
+            sim.send(Event::Answered { id: due.id, outcome: Outcome::Rejected { why: why("failed") } });
+            assert!(sim.refusal(ask).is_some() && empty(&sim));
+            continue;
+        }
+        let outcome = sim.outcome_for(due.id, &due.cmd);
+        sim.save();
+        assert!(empty(&sim) && sim.answer(ask).is_none());
+        sim.send(Event::Answered { id: due.id, outcome: outcome.clone() });
+        sim.send(Event::Answered { id: due.id, outcome });
+        sim.accepted_op(ask);
+        assert_eq!(sim.state.world.workspaces[&elsewhere()].folders, vec![*folder.clone()]);
+        assert_eq!(sim.state.world.team_cwd(&team("first")), Some(Dir::new("/b")));
+    }
+}
+
+#[test]
 fn a_new_user_between_preview_and_begin_invalidates_even_explicit_share() {
     let mut sim = Sim::starting(root_facts());
     let create = |site| Intent::CreateTeam { workspace: ws(), team: team("n"), site, draft: draft(), members: vec![] };
@@ -6380,7 +6430,7 @@ fn every_due() -> Vec<Due> {
         },
         Cmd::ChangeTeamTarget {
             workspace: w(), team: team("1"),
-            place: crate::domain::command::TeamPlace::Checking { folder_id: "root".into(), instance: "i".into(), replay: None },
+            place: crate::domain::command::TeamPlace::Checking { folder_id: "root".into(), instance: "i".into(), attach: None, replay: None },
             previous: Box::new(queries::PreviousTeamTarget { cwd: Dir::new("/wt/kd-app-1"), branch: Some("kd/app/1".into()), generation: 1 }),
         },
         Cmd::MoveTeam {

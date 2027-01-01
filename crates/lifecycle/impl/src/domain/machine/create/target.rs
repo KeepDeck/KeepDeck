@@ -37,6 +37,9 @@ pub fn check_team_share(
     match site {
         site @ Site::New { .. } if presented.is_none() => TeamShareCheck::Allowed { site },
         Site::Checked { checked, users, .. } => {
+            if checked.request.attaching() || checked.attach.is_some() {
+                return TeamShareCheck::TargetChanged;
+            }
             if !users.is_empty() || presented.is_some() {
                 let Some(snapshot) = share_snapshot(&checked, &users) else {
                     return TeamShareCheck::TargetChanged;
@@ -82,7 +85,8 @@ impl Selection {
         let request = match site {
             Site::Checked { checked, users, share } => {
                 if &checked.request.workspace != workspace || checked.request.team.as_ref() != team
-                    || checked.previous.is_some() != team.is_some() {
+                    || checked.previous.is_some() != team.is_some()
+                    || checked.request.attaching() != checked.attach.is_some() {
                     return Err(Refusal::WorkspaceChanged);
                 }
                 if !users.is_empty() && !share {
@@ -104,8 +108,12 @@ impl Selection {
         Ok(Self { request, page: state.page, granted: None })
     }
 
-    pub(super) fn place(&self) -> TeamPlace {
+    pub(super) fn place(&self, site: &Site) -> TeamPlace {
         TeamPlace::Checking {
+            attach: match site {
+                Site::Checked { checked, .. } => checked.attach.clone(),
+                _ => None,
+            },
             folder_id: self.request.folder_id.clone(), instance: self.request.instance.clone(), replay: None,
         }
     }
@@ -150,7 +158,7 @@ impl TargetChange {
             return Err(Refusal::Changed);
         }
         let cmd = Cmd::ChangeTeamTarget {
-            workspace: workspace.clone(), team: team.clone(), place: selection.place(), previous: Box::new(previous.clone()),
+            workspace: workspace.clone(), team: team.clone(), place: selection.place(&site), previous: Box::new(previous.clone()),
         };
         let mut op = Op::new(workspace, ask, false, Kind::ChangeTeamTarget(Box::new(Self { team, site, selection })));
         op.send(cmd);
@@ -307,7 +315,7 @@ mod tests {
                 workspace: workspace.clone(), instance: "web#1".into(), team: None, folder_id: "root".into(),
                 target: ExistingTeamTarget::Main,
             },
-            previous: None, folder: cwd.clone(), resolved_folder: cwd.clone(),
+            previous: None, attach: None, folder: cwd.clone(), resolved_folder: cwd.clone(),
             directory_key: None, directory_identity: None, source: TeamSource { folder_id: "root".into(), registration: None },
             folder_key: "1:2".into(), folder_identity: None, cwd: cwd.clone(), resolved: cwd.clone(), git: None,
         });

@@ -127,6 +127,10 @@ export const refusals: Refusal[] = [
     "kind": "directoryRequired"
   },
   {
+    "kind": "ambiguousDirectory",
+    "path": "/wt"
+  },
+  {
     "kind": "markTooLong"
   },
   {
@@ -390,6 +394,16 @@ export const replies: Reply[] = [
       "kind": "refused",
       "refusal": {
         "kind": "directoryRequired"
+      }
+    },
+    "kind": "answered"
+  },
+  {
+    "answer": {
+      "kind": "refused",
+      "refusal": {
+        "kind": "ambiguousDirectory",
+        "path": "/wt"
       }
     },
     "kind": "answered"

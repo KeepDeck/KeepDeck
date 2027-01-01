@@ -9,7 +9,7 @@ use crate::domain::{
     dir::Dir,
     doors::{FolderCheck, LinkedKey, Observations, Selected},
     ids::{TeamId, WorkspaceId},
-    machine::{capture, create, managed, roots, snapshot::Reading, State},
+    machine::{capture, create, managed, project, roots, snapshot::Reading, State},
     model::{Refusal, SessionKey, Site},
     world::{GitIdentity, ProjectFolder, TeamAt, Workspace},
 };
@@ -32,6 +32,8 @@ pub enum ExistingTeamTarget {
     },
     /// A directory chosen by path, without guessing a source folder.
     ProjectPath { path: Dir },
+    /// The person consented to add this folder with the new team.
+    Attach { path: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -80,6 +82,9 @@ pub struct TeamTargetCheckout {
 pub struct CheckedTeamTarget {
     pub request: TeamTargetRequest,
     pub previous: Option<PreviousTeamTarget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub attach: Option<Box<ProjectFolder>>,
     pub folder: Dir,
     pub resolved_folder: Dir,
     pub folder_key: String,
@@ -146,23 +151,42 @@ fn bound<'a>(state: &'a State, workspace: &WorkspaceId, instance: &str) -> Resul
 impl TeamTargetRequest {
     // Older pickers name a folder or supply a registration. Resolve their
     // path here. The proof of membership is the same for every caller.
-    pub(crate) fn path<'a>(&'a self, state: &'a State) -> Result<&'a Dir, Refusal> {
+    pub(crate) fn path(&self, state: &State) -> Result<Dir, Refusal> {
         let project = bound(state, &self.workspace, &self.instance)?;
         let path = match &self.target {
-            ExistingTeamTarget::Main => &project.folder(&self.folder_id).ok_or(Refusal::WorkspaceChanged)?.path,
-            ExistingTeamTarget::Linked { path, .. } | ExistingTeamTarget::ProjectPath { path } => path,
+            ExistingTeamTarget::Main => project.folder(&self.folder_id).ok_or(Refusal::WorkspaceChanged)?.path.clone(),
+            ExistingTeamTarget::Linked { path, .. } | ExistingTeamTarget::ProjectPath { path } => path.clone(),
+            ExistingTeamTarget::Attach { path } => {
+                if self.team.is_some() {
+                    return Err(Refusal::WorkspaceChanged);
+                }
+                Dir::new(path)
+            },
         };
         match path.as_str() {
             "" | "root" => Err(Refusal::DirectoryRequired),
             s if !s.starts_with('/') => Err(Refusal::RelativeCwd),
-            _ if project.folders.is_empty() => Err(unavailable(path)),
+            _ if project.folders.is_empty() && !self.attaching() => Err(unavailable(&path)),
             _ => Ok(path),
         }
     }
 
+    pub(crate) fn attaching(&self) -> bool {
+        matches!(self.target, ExistingTeamTarget::Attach { .. })
+    }
+
+    fn addition(&self, state: &State) -> Result<Option<Box<project::Pending>>, Refusal> {
+        let ExistingTeamTarget::Attach { path } = &self.target else { return Ok(None) };
+        project::add(state, &self.workspace, state.page, self.instance.clone(), path.clone(), None).map(Some)
+    }
+
     pub fn inspection(&self, state: &State) -> Result<FolderCheck, Refusal> {
+        let path = self.path(state)?;
+        if let Some(pending) = self.addition(state)? {
+            return Ok(*pending.check);
+        }
         Ok(FolderCheck {
-            paths: vec![self.path(state)?.clone()],
+            paths: vec![path],
             known: state.world.folders().cloned().collect(),
             bases: Vec::new(),
         })
@@ -352,7 +376,7 @@ impl FolderUsageRead {
         }
         let Some(inspection) = &disk.inspection else {
             let refusal = match request.path(state) {
-                Ok(path) => unavailable(path),
+                Ok(path) => unavailable(&path),
                 Err(refusal) => refusal,
             };
             return TeamTargetPreview::Refused { refusal };
@@ -492,11 +516,33 @@ fn checked_target(
     mut request: TeamTargetRequest,
     disk: &Observations,
 ) -> Result<CheckedTeamTarget, Refusal> {
-    let path = request.path(state)?;
+    let path = &request.path(state)?;
     let previous = request.previous(state)?;
     let at = disk.selected.last().filter(|row| row.path == *path && row.resolved.as_str().starts_with('/'))
         .ok_or_else(|| unavailable(path))?;
-    let (folder, row) = project_path(&state.world.workspaces[&request.workspace], at, disk)?;
+    let workspace = &state.world.workspaces[&request.workspace];
+    let attach = if let Some(pending) = request.addition(state)? {
+        if at.linked {
+            return Err(Refusal::LinkedFolder { path: path.as_str().to_owned() });
+        }
+        let mut folder = project::validate(state, &request.workspace, &pending, disk, None)?
+            .pop().ok_or(Refusal::WorkspaceChanged)?;
+        // Inspections mint fresh ids. Keep the one offered by the preview,
+        // after checking the new observation against the current project.
+        if !request.folder_id.is_empty() {
+            if workspace.folder(&request.folder_id).is_some() {
+                return Err(Refusal::WorkspaceChanged);
+            }
+            folder.id.clone_from(&request.folder_id);
+        }
+        Some(Box::new(folder))
+    } else {
+        None
+    };
+    let (folder, row) = match attach.as_deref() {
+        Some(folder) => (folder, at),
+        None => project_path(workspace, at, disk)?,
+    };
     let git = if let Some(git) = &at.git {
         if at.linked && at.resolved == git.root && !disk.linked_ids.get(&git.root)
             .is_some_and(|id| (id.checkout.device, id.checkout.inode) == at.key)
@@ -541,6 +587,7 @@ fn checked_target(
         source: TeamSource { folder_id: folder.id.clone(), registration },
         folder_key: row.directory_key(),
         folder_identity: row.identity.clone(),
+        attach,
         cwd,
         resolved,
         git,

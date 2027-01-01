@@ -339,9 +339,11 @@ export function createDeckCommands(
     }
     const place = cmd.place;
     const existing = findTeam(ws, cmd.team);
+    const attach = place.kind === "checking" ? place.attach : undefined;
     if (place.kind === "checking" && place.replay) {
       const { cwd, branch } = place.replay;
       const complete = existing && existing.name === teamDraftOf(cmd.draft)?.name && matchesDestination(existing, place.replay)
+        && (!attach || sameFact(folderFactsOf(ws.folders.filter((folder) => folder.id === attach.id)), [attach]))
         && ws.panes.filter((pane) => pane.team.teamId === cmd.team).length === members.length
         && members.every(({ pane, assignmentUuid, draft }) => {
           const row = ws.panes.find((candidate) => candidate.id === pane);
@@ -377,6 +379,12 @@ export function createDeckCommands(
       if (!created || !findTeam(created, cmd.team) || !seat(deck, cmd.workspace, cmd.team, members)) {
         deck.dissolveTeam(cmd.workspace, cmd.team);
         return { kind: "notTaken", what: created && findTeam(created, cmd.team) ? "agent" : "team" };
+      }
+      // Publish the attachment in the same draft, only after all seats succeeded.
+      if (attach) {
+        const ready = workspace(cmd.workspace, deck);
+        if (!ready) return { kind: "gone", what: "workspace" };
+        deck.applyWorkspaceEdit({ ...ready, folders: [...ready.folders, attach] });
       }
       return null;
     }, stands);

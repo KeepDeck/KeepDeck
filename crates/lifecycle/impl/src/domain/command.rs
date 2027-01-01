@@ -94,6 +94,9 @@ pub enum TeamPlace {
         #[serde(rename = "folderId")]
         folder_id: String,
         instance: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        attach: Option<Box<super::world::ProjectFolder>>,
         replay: Option<Box<TeamDestination>>,
     },
     Attached {

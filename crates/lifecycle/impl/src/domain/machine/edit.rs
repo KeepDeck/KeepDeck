@@ -17,7 +17,8 @@ pub(super) fn blocks(state: &State, intent: &Intent) -> bool {
     let bindings = matches!(intent, Intent::Continue { .. } | Intent::Retry { .. } | Intent::Seat { .. }
         | Intent::Relocate { .. } | Intent::StartFresh { .. } | Intent::CloseAgent { .. } | Intent::Disband { .. });
     settings && state.ops.values().any(|op| &op.workspace == intent.workspace()
-        && matches!(op.kind, Kind::EditWorkspace | Kind::InspectProject(_) | Kind::AddFolder))
+        && (matches!(op.kind, Kind::EditWorkspace | Kind::InspectProject(_) | Kind::AddFolder)
+            || op.kind.target_selection().is_some_and(|(choice, _)| choice.request.attaching())))
         || (settings || bindings) && super::project::detaching(state, intent.workspace())
 }
 

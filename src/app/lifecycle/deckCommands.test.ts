@@ -55,8 +55,9 @@ function rig(toTray = false) {
   const asked = { due: true };
   const planned = new Map<string, string>();
   const process = { failed: false, terminal: null as number | null | undefined };
+  const confirmTeam = vi.fn<Parameters<typeof createDeckCommands>[3]["confirmTeam"]>();
   const owner = createDeckCommands(store, queue.writes, roster, {
-    confirmTeam: vi.fn(),
+    confirmTeam,
     confirmDetach: async (_id, _ws, _folder, write) => write(() => true),
     assignments: {
       observe: () => process.terminal === undefined ? undefined : {
@@ -72,7 +73,7 @@ function rig(toTray = false) {
   });
   const carry = (cmd: Cmd): Promise<Outcome> => owner.carry({ id: { op: 1, index: 0 }, owner: "deck", cmd });
   const ws = () => findWorkspace(store.getSnapshot().workspaces, "ws-a");
-  return { store, actions, roster, owner, carry, ws, door, queue, facts, asked, planned, process };
+  return { store, actions, roster, owner, carry, ws, door, queue, facts, asked, planned, process, confirmTeam };
 }
 
 /** A workspace, its team holding `pane-1`, and the team open on the stage —
@@ -112,6 +113,26 @@ const rootTeam: Cmd = {
   place: { kind: "attached", cwd: "/repo", branch: null, source: { folderId: "root" } },
 };
 const seat = (pane: string, role: string, extra: object = {}): Cmd => ({ kind: "addPane", workspace: "ws-a", team: "team-n", pane, draft: member(pane, role, extra).draft });
+
+it("publishes the first folder and its team in one revision and checks both on replay", async () => {
+  const { ws, carry, store, confirmTeam } = rig();
+  await carry({ kind: "addWorkspace", workspace: "ws-a", draft: { name: "app", worktreeBaseDir: null, folders: [] } });
+  const attach = { id: "notes", path: "/notes", identity: "1:2" };
+  const destination = { cwd: attach.path, branch: null, source: { folderId: attach.id } };
+  confirmTeam.mockImplementation(async (_id, _ws, _folder, write) => write(() => true, destination));
+  const place = { kind: "checking", instance: store.getSnapshot().workspaces[0].instance, folderId: attach.id, attach, replay: null } as const;
+  const create: Cmd = { kind: "addTeam", workspace: "ws-a", team: "notes", draft: { name: "Notes" }, place, members: [] };
+  const before = store.revision();
+  expect((await carry({ ...create, draft: { name: " " } })).kind).toBe("rejected");
+  expect(ws()?.folders).toEqual([]);
+  expect((await carry(create)).kind).toBe("seated");
+  expect(ws()?.folders).toEqual([attach]);
+  expect(ws()?.teams).toMatchObject([{ source: destination.source, location: { cwd: attach.path } }]);
+  const replay = { ...place, replay: destination };
+  expect((await carry({ ...create, place: replay })).kind).toBe("unchanged");
+  expect((await carry({ ...create, place: { ...replay, attach: { ...attach, identity: "1:3" } } })).kind).toBe("rejected");
+  expect(store.revision()).toBe(before + 1);
+});
 
 describe("assignment identity", () => {
   const first = "1b7ac324-a0a5-4bdd-8780-68dd358f8e3f";

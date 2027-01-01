@@ -624,7 +624,7 @@ pub(super) fn inspection_refusal(error: InspectionError) -> Refusal {
     }
 }
 
-fn observed(mut folder: ProjectFolder) -> ProjectFolder {
+pub(super) fn observed(mut folder: ProjectFolder) -> ProjectFolder {
     folder.common = folder.git_identity.as_ref().map(|git| git.common.clone());
     folder
 }

@@ -1007,6 +1007,13 @@ fn add_team(state: &mut State, id: OpId, fx: &mut Fx) {
                 ..Minted::default()
             };
             let protected = create.protection(state, id);
+            if let Some(folder) = create.selection.as_ref().and_then(|s| s.granted.as_ref()?.attach.as_deref()) {
+                let project = state.world.workspaces.get_mut(&workspace).expect("held project");
+                // A reloaded deck may already contain the whole write.
+                if project.folder(&folder.id).is_none() {
+                    project.folders.push(super::project::observed(folder.clone()));
+                }
+            }
             state.world.teams.insert(create.team.clone(), Team { workspace: workspace.clone(), at, common: create.common() });
             for member in &create.members {
                 seat_pane(&mut state.world, workspace.clone(), create.team.clone(), member.pane, outcome, None);
@@ -1029,7 +1036,7 @@ fn add_team(state: &mut State, id: OpId, fx: &mut Fx) {
 fn team_place(state: &State, workspace: &WorkspaceId, create: &Create, id: OpId) -> Option<TeamPlace> {
     Some(match &create.ticket {
         Some(ticket) => TeamPlace::Provisioning { op: id, repo: Some(ticket.repo.clone()), path: ticket.path.clone(), branch: ticket.branch.clone(), base: ticket.base.clone() },
-        None if create.selection.is_some() => create.selection.as_ref()?.place(),
+        None if create.selection.is_some() => create.selection.as_ref()?.place(&create.site),
         None => {
             let (cwd, source) = attached_folder(state, workspace, &create.site)?;
             TeamPlace::Attached { cwd, branch: None, source: Some(source) }

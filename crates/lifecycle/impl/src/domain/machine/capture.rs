@@ -45,6 +45,8 @@ impl Op {
             }
             Kind::Create(create) => {
                 scope.teams.insert(create.team.clone());
+                scope.destination = create.selection.as_ref().and_then(|s| s.granted.as_ref())
+                    .map(|target| target.resolved.clone());
                 scope.panes.extend(create.members.iter().map(|member| member.pane));
             }
             Kind::ChangeTeamTarget(change) => {
