@@ -44,7 +44,7 @@ function RunTab({ model, snapshot }: { model: RunModel; snapshot: RunSnapshot })
         <Dropdown className="run__target" options={targets} value={target ?? ""} onChange={model.setTarget} ariaLabel="Run in" />
         {target === undefined ? (
           <div className="run__empty">
-            <span className="run__empty-title">Choose a folder to run commands in</span>
+            <span className="run__empty-title">{targets.length ? "Choose a folder to run commands in" : "Start a team to run commands in its folder"}</span>
           </div>
         ) : (
           <>

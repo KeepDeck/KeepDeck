@@ -37,6 +37,23 @@ describe("rootSelection", () => {
     expect(initialRootSelection(input).target).toBe("/wt/one");
   });
 
+  it("shows a pane's own folder or none when no single folder stands for the project", () => {
+    const old = { id: "old", cwd: "/a" };
+    const at = (cwd: string | undefined, selectedPaneId: string | null, open = [old]) =>
+      workspaceRoots({ workspace: { cwd, panes: open }, selectedPaneId }).input;
+    expect(initialRootSelection(at(undefined, null, []))).toEqual({ target: undefined, seenSelected: null });
+    // Another folder joins /a: nothing falls back on either of them.
+    const alone = initialRootSelection(at("/a", null, []));
+    expect(alone.target).toBe("/a");
+    expect(followRootSelection(alone, at(undefined, null, [])).target).toBeUndefined();
+    // The team moved to /b. Its earlier pane still shows where it runs.
+    const moved = [old, { id: "new", cwd: "/b" }];
+    const shown = initialRootSelection(at(undefined, "old", moved));
+    expect(shown.target).toBe("/a");
+    expect(followRootSelection(shown, at(undefined, "new", moved)).target).toBe("/b");
+    expect(followRootSelection(shown, at(undefined, "old", [...moved].reverse())).target).toBe("/a");
+  });
+
   it("starts on the highlight's directory, or the workspace folder", () => {
     expect(initialRootSelection(input({ selectedPaneId: "p1" }))).toEqual({
       target: "/wt/one",
