@@ -28,7 +28,11 @@ import type { WorkspaceSettings } from "./WorkspaceSettings";
 /**
  * One command, by its owner.
  */
-export type Cmd = { "kind": "addWorkspace", workspace: WorkspaceId, draft: WorkspaceDraft, } | { "kind": "addFolder", workspace: WorkspaceId, instance: string | null, expected: Array<ProjectFolder>, folder: ProjectFolder, } | { "kind": "changeFolder", workspace: WorkspaceId, instance: string | null, expected: Array<ProjectFolder>, folderId: string, target: Array<ProjectFolder>, } | { "kind": "detachFolder", workspace: WorkspaceId, instance: string | null, expected: Array<ProjectFolder>, folderId: string, } | { "kind": "applyWorkspaceEdit", workspace: WorkspaceId, 
+export type Cmd = { "kind": "addWorkspace", workspace: WorkspaceId, draft: WorkspaceDraft, } | { "kind": "addFolder", workspace: WorkspaceId, instance: string | null, expected: Array<ProjectFolder>, folder: ProjectFolder, } | { "kind": "changeFolder", workspace: WorkspaceId, instance: string | null, expected: Array<ProjectFolder>, folderId: string, target: Array<ProjectFolder>, 
+/**
+ * The complete set of Main targets to update with a moved folder.
+ */
+mainTeams?: Array<TeamId>, } | { "kind": "detachFolder", workspace: WorkspaceId, instance: string | null, expected: Array<ProjectFolder>, folderId: string, } | { "kind": "applyWorkspaceEdit", workspace: WorkspaceId, 
 /**
  * Only a replay on a replacement page has no instance.
  */

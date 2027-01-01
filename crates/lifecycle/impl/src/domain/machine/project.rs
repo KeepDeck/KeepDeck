@@ -8,9 +8,9 @@ use super::{answer_op, create, finish, managed, Fx, Kind, State};
 use crate::domain::command::{Cmd, Outcome, WorkspaceDraft};
 use crate::domain::dir::Dir;
 use crate::domain::doors::{FolderCheck, Inspection, InspectionError, Observations, Selected};
-use crate::domain::ids::{AskId, CommandId, OpId, WorkspaceId};
+use crate::domain::ids::{AskId, CommandId, OpId, TeamId, WorkspaceId};
 use crate::domain::model::{Answer, Minted, Refusal};
-use crate::domain::world::{ProjectFolder, Workspace};
+use crate::domain::world::{ProjectFolder, TeamAt, Workspace};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -149,11 +149,14 @@ fn hold_bindings(
     let ws = &state.world.workspaces[workspace];
     // A seat can already be in the deck before Applied puts it in World.
     // Take the project before asking its owner for a fresh journal index.
-    let writing_primary = removing == Some(ws.primary.id.as_str())
-        && state.writers.values().any(|writer| {
-            &writer.workspace == workspace && writer.dir.as_ref() == Some(&ws.primary.path)
+    let writing = removing
+        .and_then(|id| ws.folder(Some(id)))
+        .is_some_and(|folder| {
+            state.writers.values().any(|writer| {
+                &writer.workspace == workspace && writer.dir.as_ref() == Some(&folder.path)
+            })
         });
-    if writing_primary
+    if writing
         || state.ops.values().any(|op| {
             &op.workspace == workspace
                 && !matches!(op.kind, Kind::Start { .. } | Kind::Resume { .. })
@@ -193,6 +196,58 @@ pub struct Change {
     pending: Box<Pending>,
 }
 
+// World owns the attached paths. Only this page's matching assignment
+// distinguishes Main from a legacy team at the very same path.
+fn main_teams(state: &State, plan: &FolderChangePlan) -> Result<Vec<TeamId>, Refusal> {
+    let facts = state
+        .starts
+        .facts
+        .as_ref()
+        .filter(|facts| facts.seq == plan.seq)
+        .and_then(|facts| facts.workspaces.get(&plan.workspace))
+        .ok_or(Refusal::WorkspaceChanged)?;
+    let live = &state.live_roots().0[&plan.workspace];
+    let workspace = &state.world.workspaces[&plan.workspace];
+    if facts.teams.len() != live.teams.len() {
+        return Err(Refusal::WorkspaceChanged);
+    }
+    let mut main = Vec::new();
+    for (id, team) in &state.world.teams {
+        if team.workspace != plan.workspace {
+            continue;
+        }
+        let TeamAt::Attached { cwd, .. } = &team.at else {
+            continue;
+        };
+        if !live.teams.contains_key(id) {
+            return Err(Refusal::WorkspaceChanged);
+        }
+        let Some(folder) = &facts.teams[id].folder_id else {
+            continue;
+        };
+        if workspace
+            .folder(Some(folder))
+            .is_none_or(|row| row.path != *cwd)
+        {
+            return Err(Refusal::WorkspaceChanged);
+        }
+        if folder == &plan.from.id {
+            main.push(id.clone());
+        }
+    }
+    Ok(main)
+}
+
+pub(super) fn relinking_team(state: &State, workspace: &WorkspaceId, team: &TeamId) -> bool {
+    state.ops.values().any(|op| {
+        &op.workspace == workspace
+            && matches!(
+                op.sent.first().map(|sent| &sent.cmd),
+                Some(Cmd::ChangeFolder { main_teams: Some(teams), .. }) if teams.contains(team)
+            )
+    })
+}
+
 pub(super) fn change(
     state: &State,
     mut plan: Box<FolderChangePlan>,
@@ -212,18 +267,28 @@ pub(super) fn change(
         .iter()
         .position(|row| row == &plan.from)
         .ok_or(Refusal::WorkspaceChanged)?;
-    // An inspection's id is provisional. Allocate once at capture, even
-    // when the page later has to acknowledge this exact write again.
-    plan.selected.id = id
-        .filter(|value| !value.is_empty() && expected.iter().all(|row| row.id != *value))
-        .ok_or(Refusal::Busy)?;
+    // Inspection ids are provisional. A move keeps the original binding,
+    // a different object gets one fresh id for the whole operation.
+    let main_teams = match plan.action {
+        FolderChangeAction::Relink => {
+            plan.selected.id.clone_from(&expected[index].id);
+            Some(main_teams(state, &plan)?)
+        }
+        FolderChangeAction::Add | FolderChangeAction::Replace => {
+            plan.selected.id = id
+                .filter(|value| !value.is_empty() && expected.iter().all(|row| row.id != *value))
+                .ok_or(Refusal::Busy)?;
+            None
+        }
+    };
     let mut target = expected.clone();
-    match plan.action {
-        FolderChangeAction::Relink => return Err(Refusal::WorkspaceChanged),
-        FolderChangeAction::Add => target.push(plan.selected.clone()),
-        FolderChangeAction::Replace => target[index] = plan.selected.clone(),
-    }
-    let removing = (plan.action == FolderChangeAction::Replace).then_some(plan.from.id.as_str());
+    let removing = if plan.action == FolderChangeAction::Add {
+        target.push(plan.selected.clone());
+        None
+    } else {
+        target[index] = plan.selected.clone();
+        Some(plan.from.id.as_str())
+    };
     hold_bindings(state, &plan.workspace, removing)?;
     let cmd = Cmd::ChangeFolder {
         workspace: plan.workspace.clone(),
@@ -231,6 +296,7 @@ pub(super) fn change(
         folder_id: plan.from.id.clone(),
         expected,
         target,
+        main_teams,
     };
     Ok((Box::new(Change { plan, pending }), cmd))
 }
@@ -276,6 +342,14 @@ impl Change {
         disk: FolderChangeDisk,
     ) -> Result<ProjectFolder, Refusal> {
         let check = ChangeCheck::held(read, self.plan.from.clone(), self.pending.clone());
+        // Keep the inspection's unique id only for the temporary reservation.
+        // The saved binding retains its own id while both paths are protected.
+        let reservation = disk
+            .candidate
+            .as_ref()
+            .ok()
+            .and_then(|facts| facts.selected.first())
+            .map(|row| row.id.clone());
         let FolderChange::Plan { mut plan } =
             check.answer(state, &disk.usage, disk.candidate, &disk.worktree_links)?
         else {
@@ -284,6 +358,9 @@ impl Change {
         plan.selected.id.clone_from(&self.plan.selected.id);
         if plan != self.plan {
             return Err(Refusal::WorkspaceChanged);
+        }
+        if plan.action == FolderChangeAction::Relink {
+            plan.selected.id = reservation.ok_or(Refusal::WorkspaceChanged)?;
         }
         Ok(plan.selected)
     }
@@ -675,13 +752,26 @@ pub(super) fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
                 ..
             } = &op.kind
             {
-                if change.plan.action == FolderChangeAction::Replace {
+                if change.plan.action != FolderChangeAction::Add {
                     let ws = state
                         .world
                         .workspaces
                         .get_mut(&workspace)
                         .expect("held project");
-                    let selected = ws.additional.pop().expect("reserved candidate");
+                    let mut selected = ws.additional.pop().expect("reserved candidate");
+                    if let Cmd::ChangeFolder {
+                        main_teams: Some(teams),
+                        ..
+                    } = &op.sent[0].cmd
+                    {
+                        selected.id.clone_from(&change.plan.from.id);
+                        for id in teams {
+                            let team = state.world.teams.get_mut(id).expect("held team");
+                            if let TeamAt::Attached { cwd, .. } = &mut team.at {
+                                cwd.clone_from(&selected.path);
+                            }
+                        }
+                    }
                     let old = std::iter::once(&mut ws.primary)
                         .chain(&mut ws.additional)
                         .find(|row| row.id == change.plan.from.id)

@@ -1,6 +1,7 @@
 import {
   initialDeckState,
   teamsOf,
+  teamTarget,
   type DeckAction,
   type DeckState,
   type TitleAgent,
@@ -80,10 +81,15 @@ export function createDeckStore(
         continue;
       }
       const attached = new Map<string, StartWorkspace["teams"][string]>();
-      for (const { id, location } of teamsOf(ws)) {
+      for (const team of teamsOf(ws)) {
+        const { id, location } = team;
         if (location.kind !== "attached") continue;
         const prior = same ? old.teams[id] : undefined;
-        attached.set(id, prior?.cwd === location.cwd ? prior : { cwd: location.cwd, assignedAt: revision });
+        const target = teamTarget(ws, team);
+        const main = target.kind === "main" ? target.folderId : undefined;
+        attached.set(id, prior?.cwd === location.cwd && prior.folderId === main ? prior : {
+          cwd: location.cwd, assignedAt: revision, ...(main !== undefined && { folderId: main }),
+        });
       }
       next.set(ws.id, {
         instance: ws.instance, cwd: ws.cwd, folderId, folderAssignedAt,

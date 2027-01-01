@@ -2758,7 +2758,7 @@ fn all_project_roots_protect_creation_and_cleanup_without_sharing_branch_names()
     sim.state.receipts.push(owned(1));
     let mut starts = root_facts();
     starts.workspaces.get_mut(&ws()).unwrap().teams.insert(
-        team("second"), start::StartDirectory { cwd: "/second".into(), assigned_at: Revision(0) },
+        team("second"), start::StartDirectory { folder_id: Some("second".into()), cwd: "/second".into(), assigned_at: Revision(0) },
     );
     let ask = sim.next_ask();
     sim.send(Event::Handshake { ask, deck: facts, load: Load::Loaded, starts: Some(starts) });
@@ -6018,6 +6018,7 @@ fn every_due() -> Vec<Due> {
             from: Dir::new("/old"), cwd: Dir::new("/repo"), branch: None,
         }) },
         Cmd::ChangeFolder {
+            main_teams: None,
             workspace: w(), instance: Some("i".into()), folder_id: "root".into(),
             expected: vec![crate::domain::world::ProjectFolder::legacy(Dir::new("/repo"), None)],
             target: vec![crate::domain::world::ProjectFolder {
@@ -10292,7 +10293,7 @@ fn root_facts() -> StartFacts {
         assigned_at: Revision(0),
         teams: BTreeMap::new(),
     };
-    workspace.teams.insert(team("1"), start::StartDirectory { cwd: "/wt/kd-app-1".into(), assigned_at: Revision(0) });
+    workspace.teams.insert(team("1"), start::StartDirectory { folder_id: None, cwd: "/wt/kd-app-1".into(), assigned_at: Revision(0) });
     facts.workspaces.insert(ws(), workspace);
     facts.workspaces.insert(elsewhere(), start::StartWorkspace {
         folder_id: None, archived: None, folder_assigned_at: None,

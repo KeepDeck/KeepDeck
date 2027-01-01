@@ -150,6 +150,18 @@ describe("the page's start facts", () => {
     const after = facts.current().workspaces[ws.id];
     expect(after.assignedAt).toBe(before.assignedAt);
     expect(after.teams[team.id].assignedAt).toBeGreaterThan(before.teams[team.id].assignedAt);
+
+    // A Main binding can replace an independent placement at the same path.
+    actions.hydrate({
+      ...store.getSnapshot(),
+      workspaces: [{
+        ...ws, folders: [{ id: "root", path: ws.cwd }, { id: "second", path: "/wt" }],
+        teams: [{ ...team, target: { kind: "main", folderId: "second" }, location: { kind: "attached", cwd: "/wt" } }],
+      }],
+    });
+    const main = facts.current().workspaces[ws.id].teams[team.id];
+    expect(main.folderId).toBe("second");
+    expect(main.assignedAt).toBeGreaterThan(after.teams[team.id].assignedAt);
   });
 
   it("tracks the first folder across archive and restore independently of the live root", () => {

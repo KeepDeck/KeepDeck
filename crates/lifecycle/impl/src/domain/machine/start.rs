@@ -75,6 +75,10 @@ pub struct StartWorkspace {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub struct StartDirectory {
+    /// Only a Main target follows a verified move of this folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub folder_id: Option<String>,
     pub cwd: String,
     pub assigned_at: Revision,
 }

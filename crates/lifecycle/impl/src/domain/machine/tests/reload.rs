@@ -723,3 +723,81 @@ fn change_folder_preserves_closed_starts_and_refuses_a_lost_or_replaced_checkout
         Err(Refusal::WorkspaceChanged),
     );
 }
+
+#[test]
+fn relinking_an_additional_folder_withdraws_only_its_main_teams_until_saved() {
+    use crate::domain::doors::{Observations, Selected};
+    use crate::domain::world::ProjectFolder;
+    use queries::{FolderChange, FolderChangeDisk, FolderUsageDisk, FolderUsageRead};
+
+    let mut deck = start_deck();
+    let mut from = ProjectFolder::legacy(Dir::new("/old"), None);
+    from.id = "second".into();
+    from.identity = Some("same".into());
+    deck.workspaces[1].folders = Some(vec![ProjectFolder::legacy(Dir::new("/b"), None), from.clone()]);
+    let mut facts = root_facts();
+    for (id, folder_id) in [(team("main"), Some(from.id.clone())), (team("legacy"), None)] {
+        deck.workspaces[1].teams.push(TeamFacts {
+            id: id.clone(), at: TeamAtFacts::Attached { cwd: from.path.clone(), branch: None },
+        });
+        facts.workspaces.get_mut(&elsewhere()).unwrap().teams.insert(id, start::StartDirectory {
+            cwd: "/old".into(), folder_id, assigned_at: Revision(0),
+        });
+    }
+    let mut sim = Sim::new(Vec::new());
+    let ask = sim.next_ask();
+    sim.send(Event::Handshake { ask, deck, load: Load::Loaded, starts: Some(facts) });
+    sim.drive();
+    let read = FolderUsageRead {
+        page: 0, seq: sim.state.starts.facts.as_ref().unwrap().seq, workspace: elsewhere(),
+        instance: "ws-b#1".into(), folder_id: from.id.clone(), journal_lines: Some(0),
+        history: SessionHistory { records: BTreeMap::new(), garbage: 0, foreign: 0, ambiguous: vec![] },
+        supports_resume: BTreeMap::new(),
+    };
+    let disk = FolderChangeDisk {
+        usage: FolderUsageDisk { inspection: None, resolved: BTreeMap::new(), journal_confirmed: true },
+        candidate: Ok(Observations {
+            selected: vec![Selected {
+                path: Dir::new("/new"), resolved: Dir::new("/new"), key: (2, 1),
+                id: "inspection".into(), identity: from.identity.clone(), git: None, linked: false,
+            }],
+            bases: vec![Dir::new("/wt")], ..Default::default()
+        }),
+        worktree_links: BTreeMap::new(),
+    };
+    let check = read.change_check(&sim.state, from.clone(), "/new".into()).unwrap();
+    let FolderChange::Plan { mut plan } = check.answer(&sim.state, &disk.usage, disk.candidate.clone(), &disk.worktree_links).unwrap()
+        else { panic!("verified move") };
+    plan.selected.id = "from-page".into();
+    let intent = Intent::ChangeFolder { plan };
+    let before = sim.state.live_roots().0[&elsewhere()].clone();
+    let generation = before.teams[&team("main")].generation;
+    let write = sim.next_ask();
+    sim.send(Event::BeginRootWrite { ask: write, workspace: elsewhere(), team: Some(team("main")), generation, claim: Default::default() });
+    let Some(Answer::Leased { permit }) = sim.answer(write) else { panic!("writer") };
+    let busy = sim.intent(intent.clone());
+    assert_eq!(sim.refusal(busy), Some(Refusal::Busy));
+    sim.send(Event::WriteEnded { permit });
+
+    let change = sim.intent(intent);
+    let held = &sim.state.live_roots().0[&elsewhere()];
+    assert_eq!(held.directory, before.directory);
+    assert_eq!(held.teams[&team("legacy")], before.teams[&team("legacy")]);
+    assert!(!held.teams.contains_key(&team("main")));
+    let id = sim.pending().pop().unwrap().id;
+    let grant = sim.next_ask();
+    sim.send(Event::BeginChange { ask: grant, id, read: Box::new(read), disk: Box::new(disk) });
+    sim.apply(|_| true);
+    sim.facts(|facts| facts.workspaces.get_mut(&elsewhere()).unwrap().teams.get_mut(&team("main")).unwrap().cwd = "/new".into());
+    assert!(!sim.state.live_roots().0[&elsewhere()].teams.contains_key(&team("main")));
+    assert_eq!(sim.state.world.team_cwd(&team("main")), Some(from.path.clone()));
+    sim.save();
+    sim.accepted_op(change);
+    let folder = &sim.state.world.workspaces[&elsewhere()].additional[0];
+    assert_eq!(folder.id, from.id);
+    assert_eq!(folder.path, Dir::new("/new"));
+    assert_eq!(sim.state.world.team_cwd(&team("legacy")), Some(from.path));
+    let live = &sim.state.live_roots().0[&elsewhere()].teams[&team("main")];
+    assert_eq!(live.cwd, "/new");
+    assert_ne!(live.generation, generation);
+}

@@ -168,6 +168,10 @@ pub enum Cmd {
         expected: Vec<crate::domain::world::ProjectFolder>,
         folder_id: String,
         target: Vec<crate::domain::world::ProjectFolder>,
+        /// The complete set of Main targets to update with a moved folder.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        main_teams: Option<Vec<TeamId>>,
     },
     DetachFolder {
         workspace: WorkspaceId,

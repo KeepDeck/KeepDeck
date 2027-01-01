@@ -245,6 +245,27 @@ describe("the deck's owner of lifecycle commands", () => {
       ...prior, cwd: second.path, folders: [extra, last],
     });
     expect(await carry({ ...first, instance: null })).toEqual({ kind: "unchanged", revision: store.revision() });
+
+    // B kept its independent target. Only C was created on Main(second).
+    expect((await carry({
+      kind: "addTeam", workspace: "ws-a", team: "team-c", draft: { name: "C" }, members: [member("pane-2", "lead")],
+      place: { kind: "attached", cwd: second.path, branch: null },
+    })).kind).toBe("seated");
+    const moved = { ...second, path: "/new", gitIdentity: { ...gitIdentity, root: "/new", common: "/new/.git" } };
+    const change: Cmd = {
+      kind: "changeFolder", workspace: "ws-a", instance: store.getSnapshot().workspaces[0].instance,
+      folderId: second.id, expected: [second, last], target: [moved, last], mainTeams: ["team-c"],
+    };
+    expect((await carry(change)).kind).toBe("applied");
+    const reload = hydrateDeck(serializeDeck(store.getSnapshot()));
+    if (reload.kind !== "ok") throw new Error(reload.kind);
+    actions.hydrate(reload.deck.state);
+    expect(ws()?.cwd).toBe(moved.path);
+    expect(ws()?.folders).toEqual([{ ...moved, future: true, gitIdentity: { ...moved.gitIdentity, extra: 1 } }, last]);
+    expect(ws()?.teams?.map((t) => t.location)).toMatchObject([{ cwd: "/wt/kd-app-1" }, { cwd: "/second" }, { cwd: "/new" }]);
+    expect(ws()?.panes.find((pane) => pane.id === "pane-2")?.start).toEqual({ kind: "fixed", cwd: "/second" });
+    expect((await carry({ ...change, instance: null })).kind).toBe("unchanged");
+    expect((await carry({ ...change, instance: null, mainTeams: ["team-b"] })).kind).toBe("rejected");
   });
 
   it("suspends local agents and parks remote clients in one archive write, even on redelivery", async () => {

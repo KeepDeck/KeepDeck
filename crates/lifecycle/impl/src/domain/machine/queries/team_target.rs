@@ -476,6 +476,7 @@ mod tests {
                     teams: BTreeMap::from([(
                         previous.clone(),
                         StartDirectory {
+                            folder_id: None,
                             cwd: "/k0".into(),
                             assigned_at: Revision(0),
                         },

@@ -82,6 +82,7 @@ impl Host {
                     teams: [(
                         team.clone(),
                         StartDirectory {
+                            folder_id: None,
                             cwd: root.into(),
                             assigned_at: Revision(1),
                         },

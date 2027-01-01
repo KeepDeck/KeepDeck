@@ -39,6 +39,7 @@ import {
   membersOf,
   nextAutoTeamName,
   remoteEndpointOf,
+  sameDirectory,
   sessionClaimant,
   startFromTeam,
   teamFull,
@@ -505,10 +506,35 @@ export function createDeckCommands(
     const original = ws.folders ?? [{ id: "root", path: ws.cwd }];
     const current = folderFactsOf(original);
     const target = cmd.kind === "changeFolder" ? cmd.target : cmd.expected.filter((folder) => folder.id !== cmd.folderId);
+    const main = cmd.kind === "changeFolder" && cmd.mainTeams ? new Set(cmd.mainTeams) : null;
+    const moved = main && target.find((folder) => folder.id === cmd.folderId);
+    if (main) {
+      // A replay must find the complete write, including the teams. A
+      // legacy team can name exactly the same directory without following it.
+      const source = current.find((folder) => folder.id === cmd.folderId);
+      const pending = new Set(main);
+      if (!source || !moved) return rejected({ kind: "failed" });
+      for (const team of ws.teams ?? []) {
+        const at = teamTarget(ws, team);
+        const follows = at.kind === "main" && at.folderId === cmd.folderId;
+        if (pending.delete(team.id) !== follows ||
+            (follows && (team.location.kind !== "attached" || !sameDirectory(team.location.cwd, source.path)))) {
+          return rejected({ kind: "failed" });
+        }
+      }
+      if (pending.size) return rejected({ kind: "failed" });
+    }
     if (cmd.instance === null && sameFact(current, target)) return answer("unchanged");
     if (!target.length || !sameFact(current, cmd.expected)) return rejected({ kind: "failed" });
-    // Preserve unchanged records, including fields from newer versions.
-    const folders = target.map((folder) => original.find((row) => row.id === folder.id) ?? folder);
+    // Preserve fields from newer versions, also inside the Git stamp.
+    const folders = target.map((folder) => {
+      const row = original.find((row) => row.id === folder.id);
+      if (!row || folder !== moved) return row ?? folder;
+      return {
+        ...row, ...folder,
+        ...(folder.gitIdentity && { gitIdentity: { ...row.gitIdentity, ...folder.gitIdentity } }),
+      };
+    });
 
     return ports.confirmDetach(id, ws, cmd.folderId, (fresh) => {
       const stands = () => ports.due(id) && fresh();
@@ -517,8 +543,11 @@ export function createDeckCommands(
         if (!stands() || original !== ws) return { kind: "historyUnavailable" };
         const cwd = folders[0].path;
         // A newly created team's saved target can still depend on the old first folder.
-        const teams = cwd === ws.cwd ? ws.teams : ws.teams?.map((team) => {
+        const teams = cwd === ws.cwd && !main?.size ? ws.teams : ws.teams?.map((team) => {
           const target = teamTarget(ws, team);
+          if (moved && main?.has(team.id) && team.location.kind === "attached") {
+            return { ...team, target, location: { ...team.location, cwd: moved.path } };
+          }
           return target === team.target ? team : { ...team, target };
         });
         deck.applyWorkspaceEdit({ ...ws, cwd, folders, teams });

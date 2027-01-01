@@ -129,7 +129,9 @@ pub(super) fn refresh(state: &mut State) {
                     row.workspace == *id && matches!(&row.at, TeamAt::Attached { cwd, .. }
                         if matches_directory(&at.cwd, cwd) && !read.folder_leaving(cwd))
                 });
-                if !attached || at.assigned_at.0 > facts.deck_rev.0 || read.team_phase(team) != Some(TeamPhase::Live) {
+                if !attached || at.assigned_at.0 > facts.deck_rev.0 || read.team_phase(team) != Some(TeamPhase::Live)
+                    || project::relinking_team(state, id, team)
+                {
                     if workspace.teams.contains_key(team) {
                         Arc::make_mut(&mut workspace).teams.remove(team);
                     }
