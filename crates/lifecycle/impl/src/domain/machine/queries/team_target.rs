@@ -361,7 +361,12 @@ fn checked_target(
                         },
                     _ => TeamBinding::Legacy,
                 };
-                (at.path.clone(), at.resolved.clone(), git)
+                // Recheck the requested alias, but start and save a linked team at its registered path.
+                let cwd = match &binding {
+                    TeamBinding::Linked { path, .. } => path,
+                    _ => &at.path,
+                };
+                (cwd.clone(), at.resolved.clone(), git)
             }
         }
         ExistingTeamTarget::Main | ExistingTeamTarget::Directory { .. } => {

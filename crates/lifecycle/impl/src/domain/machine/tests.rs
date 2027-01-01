@@ -2339,6 +2339,35 @@ fn the_first_member_of_a_checked_team_waits_for_the_save_even_if_facts_arrive_fi
 }
 
 #[test]
+fn a_linked_team_keeps_the_alias_for_rechecking_and_starts_at_the_registered_path() {
+    use crate::domain::{command::TeamBinding, doors::{CheckoutHead, LinkedIdentity}, world::GitIdentity};
+
+    let sim = Sim::starting(root_facts());
+    let target = queries::ExistingTeamTarget::Directory { path: Dir::new("/choice") };
+    let (read, mut disk) = sim.team_facts(&ws(), "root", &target);
+    let inspection = disk.inspection.as_mut().unwrap();
+    let uart = Dir::new("/wt/uart");
+    let git = |root| GitIdentity { root, common: Dir::new("/repo/.git"), identity: None };
+    let [main, alias] = inspection.selected.as_mut_slice() else { unreachable!() };
+    main.git = Some(git(main.resolved.clone()));
+    alias.resolved = uart.clone();
+    alias.linked = true;
+    alias.git = Some(git(uart.clone()));
+    let checkout = Directory { device: alias.key.0, inode: alias.key.1, created: None };
+    let admin = Directory { inode: 4, ..checkout };
+    inspection.linked.push(uart.clone());
+    inspection.linked_ids.insert(uart.clone(), LinkedIdentity { checkout, admin });
+    inspection.checkout_heads.insert(uart.clone(), CheckoutHead { branch: Some("uart".into()), head: Some("abc".into()) });
+
+    let preview = read.target_preview(&sim.state, None, target.clone(), &disk);
+    let queries::TeamTargetPreview::Ready { checked, .. } = preview else { panic!("{preview:?}") };
+    assert_eq!(checked.request.target, target);
+    let destination = checked.destination();
+    assert!(matches!(destination.target, TeamBinding::Linked { path, .. } if path == uart));
+    assert_eq!(destination.cwd, uart);
+}
+
+#[test]
 fn a_new_user_between_preview_and_begin_invalidates_even_explicit_share() {
     let mut sim = Sim::starting(root_facts());
     let create = |site| Intent::CreateTeam { workspace: ws(), team: team("n"), site, draft: draft(), members: vec![] };
