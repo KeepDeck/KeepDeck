@@ -131,7 +131,7 @@ describe("FilesTab", () => {
   let fs: ReturnType<typeof makeFs>;
   let host: HTMLElement;
   let root: Root;
-  const facts: VisibleView = { place: "panel", interactive: true, workspace, selectedPaneId: null };
+  const facts: VisibleView = { place: "panel", interactive: true, workspace, selectedPaneId: null, places: [{ id: "repo#1", cwd: "/repo" }] };
   let view: ViewInstance | undefined;
 
   function instance() {

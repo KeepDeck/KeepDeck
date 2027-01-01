@@ -1,5 +1,5 @@
 import type { ViewFacts, VisibleView } from "@keepdeck/plugin-api";
-import { followRootSelection, initialRootSelection, projectRoots } from "@keepdeck/ui-kit/rootSelection";
+import { followRootSelection, initialRootSelection, pickRoot, projectRoots } from "@keepdeck/ui-kit/rootSelection";
 
 interface Draft {
   presetId: string | null;
@@ -66,7 +66,7 @@ export function createRunModel(initial: VisibleView) {
     },
     setTarget(target: string) {
       if (!visible?.interactive || !targets.some((option) => option.value === target)) return;
-      selection = { ...selection, target };
+      selection = pickRoot(selection, target);
       publish();
     },
     setDraft(next: Draft | null) {

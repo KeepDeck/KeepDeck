@@ -109,7 +109,7 @@ function FilesTab({ model, snapshot, open }: {
         <Dropdown
           className="files__root"
           options={targets}
-          value={target}
+          value={snapshot.target ?? ""}
           onChange={setTarget}
           ariaLabel="File tree root"
         />

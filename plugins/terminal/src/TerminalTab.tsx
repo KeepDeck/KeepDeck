@@ -4,7 +4,7 @@ import { Button } from "@keepdeck/ui-kit/Button";
 import { Dropdown } from "@keepdeck/ui-kit/Dropdown";
 import { CloseIcon, PlusIcon } from "@keepdeck/ui-kit/icons";
 import { TerminalAction, TerminalCaption } from "@keepdeck/ui-kit/TerminalCaption";
-import { followRootSelection, initialRootSelection, projectRoots } from "@keepdeck/ui-kit/rootSelection";
+import { followRootSelection, initialRootSelection, pickRoot, projectRoots } from "@keepdeck/ui-kit/rootSelection";
 import type { Shell, ShellManager } from "./manager";
 
 interface Panel {
@@ -45,7 +45,7 @@ export function createTerminalView(
   }
   function setTarget(target: string) {
     if (!current?.facts.interactive || !roots.input.roots.includes(target)) return;
-    selection = { ...selection, target };
+    selection = pickRoot(selection, target);
     publish(panel(current.facts));
   }
   function setExpanded(value: boolean) {

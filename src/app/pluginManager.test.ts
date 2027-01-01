@@ -272,6 +272,7 @@ it("gives a plugin a project's only folder and its panes' present starts, and no
 
   const prefs = structuredClone(DEFAULT_SETTINGS);
   prefs.plugins.enabled["dev.reader"] = true;
+  prefs.plugins.enabled["keepdeck.files"] = true;
   vi.spyOn(settings, "getSettings").mockReturnValue(prefs);
   const manager = createPluginManager(
     new DownloadManager(tauriDownloadBackend),
@@ -324,6 +325,21 @@ it("gives a plugin a project's only folder and its panes' present starts, and no
       return create.mock.calls[0][0].places?.map(({ cwd }) => cwd);
     });
   expect(offered).toEqual([["/trees/debug", "/kernel", "/k0", "/notes"], undefined, undefined]);
+
+  // The app's own file browser asks for each folder, in either tier's turn.
+  const browser = vi.fn<(ctx: PluginContext) => void>();
+  manager.pluginHost.install({
+    manifest: {
+      id: "keepdeck.files", name: "Files", version: "1.0.0", minApiVersion: API_VERSION,
+      category: "deck", contributes: {}, capabilities: [{ kind: "fs", scope: "workspace" }],
+    },
+    load: async () => ({ activate: browser }),
+  }, "builtin");
+  await manager.pluginHost.activate("keepdeck.files");
+  await expect(browser.mock.calls[0][0].services.fs.readDir("/notes")).rejects.toBe("denied");
+  expect(access.mock.calls[0][1].map(({ folders }) => folders)).toEqual([["/kernel", "/k0", "/notes"]]);
+  access.mockClear();
+  await expectRoots("/notes", ["/trees/debug", "/k0"]);
 
   const closed = deck.dispatch({ type: "closeAgent", wsId: "ws", paneId: "old", at: "2026-12-31T10:00:00Z" });
   expect(closed.journal.records.ws).toMatchObject([{ state: "closed", cwd: "/trees/debug" }]);

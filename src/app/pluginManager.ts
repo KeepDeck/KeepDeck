@@ -7,7 +7,7 @@ import { projectPreviewOpen, projectPreviewRender } from "../ipc/filePreview";
 import { execRead, execRunOnce } from "../ipc/exec";
 import { pluginRpcRequest, pluginRpcStop } from "../ipc/rpc";
 import { pluginsSqliteQuery } from "../ipc/history";
-import { findWorkspaceByRef, paneExecutionCwd } from "../domain/deck";
+import { findWorkspaceByRef, paneExecutionCwd, type Workspace } from "../domain/deck";
 import { projectAccess } from "../ipc/projectAccess";
 import {
   pluginsFsWriteAppend,
@@ -148,6 +148,11 @@ type BuiltinCandidate = PluginInstall & {
 };
 export type BuiltinPlugins = () => Promise<BuiltinCandidate[]>;
 
+/** It starts the user's shell in the project, or reads its files. */
+function usesPlaces({ capabilities }: PluginManifest): boolean {
+  return execCovers(capabilities, "$SHELL") || capabilities.some((has) => has.kind === "fs" && has.scope === "workspace");
+}
+
 /** The plugin side's view of the deck: the storage port, and what is attached
  * to each project now. */
 interface PluginDeckAccess extends DeckAccess {
@@ -184,7 +189,7 @@ export function createPluginManager(
     (id, message) => loggerFor(id).error(message),
     (pluginId, instance) => {
       const plugin = pluginHost.getInstalled().find(({ manifest }) => manifest.id === pluginId);
-      if (plugin?.source !== "builtin" || !execCovers(plugin.manifest.capabilities, "$SHELL")) return undefined;
+      if (plugin?.source !== "builtin" || !usesPlaces(plugin.manifest)) return undefined;
       const ws = deckAccess.workspaces().find((ws) => ws.instance === instance);
       return ws && toProjectPlaces(ws, deckAccess.roots().get(ws.id));
     },
@@ -300,23 +305,28 @@ export function createPluginManager(
 
   // Send facts only. Rust intersects the folders with live assignments
   // and binds a reply or subscription to the owners present at admission.
-  // A plugin knows a project by one folder: one more in the project gives it
-  // no right to read that one too.
+  // An external plugin knows a project by one folder: one more in the project
+  // gives it no right to read that one too. The built-in file browser reads
+  // each of them.
   function projectWorkspaces() {
-    return liveDeckAccess.workspaces().map((ws) => {
-      const home = homeOf(ws);
-      return {
-        id: ws.id, instance: ws.instance, folders: home === undefined ? [] : [home],
-        panes: Object.fromEntries(ws.panes.map((pane) => [pane.id, paneExecutionCwd(ws, pane)])),
-      };
-    });
+    const facts = (folders: (ws: Workspace) => string[]) => liveDeckAccess.workspaces().map((ws) => ({
+      id: ws.id, instance: ws.instance, folders: folders(ws),
+      panes: Object.fromEntries(ws.panes.map((pane) => [pane.id, paneExecutionCwd(ws, pane)])),
+    }));
+    return {
+      workspace: facts((ws) => {
+        const home = homeOf(ws);
+        return home === undefined ? [] : [home];
+      }),
+      folders: facts((ws) => ws.folders.map(({ path }) => path)),
+    };
   }
 
   let projects = projectWorkspaces();
 
   async function captureProject(path: string, scope: FsScope, document = false) {
     if (scope === "everywhere") return { roots: [] };
-    const original = await projectAccess(path, projects, document);
+    const original = await projectAccess(path, projects[scope], document);
     return {
       roots: Object.keys(original.grants),
       async check() {
@@ -324,7 +334,7 @@ export function createPluginManager(
         let sent;
         do {
           sent = projects;
-          await projectAccess(path, sent, document, original);
+          await projectAccess(path, sent[scope], document, original);
         } while (sent !== projects);
       },
     };
@@ -457,7 +467,7 @@ export function createPluginManager(
         };
       },
       readImage: (documentPath, source) =>
-        readProject(documentPath, "workspace", (roots) => projectFsReadImage(documentPath, source, roots), true),
+        readProject(documentPath, "folders", (roots) => projectFsReadImage(documentPath, source, roots), true),
       readDir: (path, scope) =>
         readProject(path, scope, (roots, everywhere) => projectFsReadDir(path, roots, everywhere)),
       readFile: (path, scope, opts) =>

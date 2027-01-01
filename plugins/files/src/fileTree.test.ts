@@ -10,6 +10,7 @@ const facts: VisibleView = {
     id: "ws", instance: "one", name: "work", cwd: "/a", teams: [],
     panes: [{ id: "other", name: "worktree", cwd: "/b", agentType: "stub" }],
   },
+  places: [{ id: "b#1", cwd: "/b" }, { id: "a#1", cwd: "/a" }],
 };
 const hidden = { place: "hidden" } as const;
 const file: FsEntry = { name: "a.ts", path: "/a/src/a.ts", kind: "file" };
@@ -57,14 +58,37 @@ describe("Files view lifetime", () => {
     await Promise.resolve();
     expect(current().state.nodes[dir.path]).toBeUndefined();
     expect(fs.live.size).toBe(1);
-    tree.pick("/a");
+    tree.pick("a#1");
     tree.update(hidden);
     tree.update(selected);
     expect(fs.readDir).toHaveBeenLastCalledWith("/a");
-    tree.pick("/b");
+    tree.pick("b#1");
     tree.update(hidden);
-    tree.update({ ...facts, workspace: { ...facts.workspace, panes: [] } });
+    tree.update({ ...facts, workspace: { ...facts.workspace, panes: [] }, places: [{ id: "a#1", cwd: "/a" }] });
     expect(fs.readDir).toHaveBeenLastCalledWith("/a");
+  });
+
+  it("reads none of several folders until one is picked, and nothing through an attachment that ended", () => {
+    const a = { id: "a#1", cwd: "/a" }, b = { id: "b#1", cwd: "/b" };
+    const several = (...places: NonNullable<VisibleView["places"]>): VisibleView =>
+      ({ ...facts, workspace: { ...facts.workspace, cwd: undefined, panes: [] }, places });
+    fs.readDir.mockClear();
+    tree.update(several(a, b));
+    expect(current()).toMatchObject({ target: undefined, targets: [{ value: "a#1" }, { value: "b#1" }] });
+    expect(fs.readDir).not.toHaveBeenCalled();
+    tree.pick("b#1");
+    tree.update(hidden);
+    tree.update(several(b, a));
+    expect(fs.readDir.mock.calls).toEqual([["/b"], ["/b"]]);
+    tree.update(several(a));
+    expect(current().target).toBeUndefined();
+    tree.update(several(a, { ...b, id: "b#2" }));
+    expect(current().target).toBeUndefined();
+    expect(fs.readDir).toHaveBeenCalledTimes(2);
+    // The only folder, attached again at its path, is read anew.
+    tree.update({ ...facts, places: [a] });
+    tree.update({ ...facts, places: [{ ...a, id: "a#2" }] });
+    expect(fs.readDir.mock.calls.slice(2)).toEqual([["/a"], ["/a"]]);
   });
 
   it("drops queued changes, late successes and failures through repeated hides and disposal", async () => {

@@ -731,6 +731,15 @@ describe("createCapabilityGate — fs", () => {
       { maxBytes: 100 },
     );
     expect(log.warn).not.toHaveBeenCalled();
+    // Each of the project's folders, for the app's own file browser alone.
+    const own = createCapabilityGate(
+      manifest([{ kind: "fs", scope: "workspace" }, { kind: "git", scope: "workspace" }]), backend,
+      { diagnostics: "silent", log, permissions: NO_PERMISSIONS, builtin: true },
+    );
+    await own.fs.readDir("/other");
+    expect(backend.fs.readDir).toHaveBeenLastCalledWith("/other", "folders");
+    await own.git.status("/other");
+    expect(backend.git.status).toHaveBeenLastCalledWith("/other", "workspace");
   });
 
   it("passes the everywhere scope through when the manifest declares it", async () => {

@@ -84,9 +84,9 @@ export interface VisibleView {
   /** The team open on the stage, or null at the team cards. Older hosts
    * omit this fact. Service access is determined by the host. */
   openTeamId?: string | null;
-  /** Where this plugin can start a terminal in the project. Given to
-   * built-in plugins that run the user's shell. None stands in for another:
-   * with several, the person chooses. */
+  /** The directories this plugin can offer in the project. Given to built-in
+   * plugins that run the user's shell or read project files. None stands in
+   * for another: with several, the person chooses. */
   places?: readonly ProjectPlace[];
 }
 
