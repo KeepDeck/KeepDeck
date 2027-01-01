@@ -452,8 +452,6 @@ const TEAM_KNOWN_KEYS: ReadonlySet<string> = new Set([
   "branch",
   "source",
   "provisioning",
-  // Retired at v20, when it became `source`.
-  "target",
 ]);
 
 const PANE_KNOWN_KEYS: ReadonlySet<string> = new Set([

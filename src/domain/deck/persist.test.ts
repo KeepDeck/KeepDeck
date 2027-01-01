@@ -139,6 +139,35 @@ describe("serializeDeck → hydrateDeck round-trip", () => {
     }
   });
 
+  it("keeps what a v19 target held beside its own fields, as data that ties no team to a folder", () => {
+    const registration = { checkout: "1:3", admin: "1:4" };
+    const later = { note: { by: "later" }, path: "/k0", source: { folderId: "k0" } };
+    const creating = { provisioning: { repo: "/k0", path: "/wt/new", branch: "new", index: 1 } };
+    const v19 = (teams: object[]) => JSON.stringify({
+      version: 19, minVersion: 19, activeId: "ws-1",
+      workspaces: [{
+        id: "ws-1", name: "k0", cwd: "/k0", worktreeBaseDir: null, folders: [{ id: "k0", path: "/k0" }], panes: [],
+        teams: teams.map((team, at) => ({ id: `team-${at}`, name: `t${at}`, ...team })),
+      }],
+    });
+    const read = okDeck(v19([
+      { cwd: "/wt/a", target: { kind: "legacy", ...later, folderId: "k0", registration } },
+      { ...creating, target: { kind: "pending", ...later } },
+      { cwd: "/k0", target: { kind: "main", folderId: "k0", ...later, registration } },
+      { cwd: "/wt/b", target: { kind: "linked", folderId: "k0", registration, note: later.note, path: "/wt/b" } },
+      { cwd: "/wt/c", target: { kind: "legacy" } },
+    ])).state;
+    const teams = read.workspaces[0].teams;
+    expect(teams?.map(({ source }) => source)).toEqual([null, undefined, { folderId: "k0" }, { folderId: "k0", registration }, null]);
+    expect(teams?.map(({ extras }) => extras?.target)).toEqual([
+      { ...later, folderId: "k0", registration }, later, { ...later, registration }, { note: later.note }, undefined,
+    ]);
+    expect(okDeck(serializeDeck(read)).state.workspaces[0].teams).toEqual(teams);
+
+    // A way this build does not know stops the reading: the file is kept.
+    expect(hydrateDeck(v19([{ ...creating, target: { kind: "later", ...later } }]))).toEqual({ kind: "corrupt", preserve: true });
+  });
+
   it("retains assignment identities across launches and leaves legacy seats for lifecycle", () => {
     const before = JSON.parse(serializeDeck(state));
     const old = okDeck(JSON.stringify({ ...before, workspaces: before.workspaces.map(beforeFolders), version: 17, minVersion: 17 })).state;

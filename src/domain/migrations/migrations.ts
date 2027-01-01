@@ -266,21 +266,34 @@ function migrateDeckFromV19toV20(doc: RawDoc): RawDoc {
   });
 }
 
+/** What a later build kept inside `target` stays under that name, as data
+ * nobody reads: none of it may become part of the `source`. A target that
+ * cannot be read gives a source the reader refuses, and the file is kept. */
 function teamFromV19({ target, ...team }: RawDoc): RawDoc {
-  if (!isJsonRecord(target)) return team;
-  const { kind, path, ...source } = target;
+  if (target === undefined) return team;
+  const unreadable = { ...team, source: false };
+  if (!isJsonRecord(target)) return unreadable;
+  const { kind, ...fields } = target;
+  const settled = (source: RawDoc, unread: RawDoc): RawDoc =>
+    ({ ...team, ...source, ...(Object.keys(unread).length > 0 && { target: unread }) });
   switch (kind) {
+    case "pending":
+      return settled({}, fields);
     case "legacy":
-      return { ...team, source: null };
-    case "main":
-      return { ...team, source };
-    case "linked":
+      return settled({ source: null }, fields);
+    case "main": {
+      const { folderId, ...unread } = fields;
+      return settled({ source: { folderId } }, unread);
+    }
+    case "linked": {
+      const { folderId, registration, path, ...unread } = fields;
       // Without its registration it would read as the folder itself.
-      return isJsonRecord(source.registration) && typeof path === "string" && typeof team.cwd === "string" && sameDirectory(path, team.cwd)
-        ? { ...team, source }
-        : team;
+      return isJsonRecord(registration) && typeof path === "string" && typeof team.cwd === "string" && sameDirectory(path, team.cwd)
+        ? settled({ source: { folderId, registration } }, unread)
+        : unreadable;
+    }
     default:
-      return team;
+      return unreadable;
   }
 }
 
