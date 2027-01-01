@@ -68,15 +68,17 @@ pub(super) fn refresh(state: &mut State) {
             // Create reserves a place in World before the deck has saved it.
             // Neither view may publish that reservation or a page-only move.
             let phase = read.workspace_phase(id);
-            let confirmed = !fact.instance.is_empty() && fact.assigned_at <= facts.deck_rev
+            let folder_assigned_at = fact.folder_assigned_at.unwrap_or(fact.assigned_at);
+            let confirmed = !fact.instance.is_empty()
+                && folder_assigned_at <= fact.assigned_at && fact.assigned_at <= facts.deck_rev
                 && phase != Some(WorkspacePhase::Closing)
                 && state.world.workspaces.get(id).is_some_and(|ws| {
                     fact.folder_id.as_deref().unwrap_or(ProjectFolder::LEGACY_ID) == ws.primary.id
                         && matches_directory(&fact.cwd, &ws.primary.path) && !read.folder_leaving(&ws.primary.path)
                 })
                 && !state.ops.values().any(|op| &op.workspace == id && matches!(op.kind, Kind::CreateWorkspace));
-            let same = |instance: &str, dir: &LiveDirectory| {
-                instance == fact.instance && dir.cwd == fact.cwd && dir.assigned_at == fact.assigned_at.0
+            let same = |instance: &str, dir: &LiveDirectory, assigned_at: u64| {
+                instance == fact.instance && dir.cwd == fact.cwd && dir.assigned_at == assigned_at
             };
             // Only the plugin contract covers the archive. Keep independent
             // generations so restoring Live never revives a native writer.
@@ -84,10 +86,10 @@ pub(super) fn refresh(state: &mut State) {
                 if plugins.contains_key(id) {
                     Arc::make_mut(plugins).remove(id);
                 }
-            } else if !plugins.get(id).is_some_and(|old| same(&old.instance, &old.directory)) {
+            } else if !plugins.get(id).is_some_and(|old| same(&old.instance, &old.directory, folder_assigned_at.0)) {
                 Arc::make_mut(plugins).insert(id.clone(), PluginWorkspace {
                     instance: fact.instance.clone(),
-                    directory: directory(&fact.cwd, fact.assigned_at.0, next),
+                    directory: directory(&fact.cwd, folder_assigned_at.0, next),
                 });
             }
             if !confirmed || fact.archived == Some(true) || phase != Some(WorkspacePhase::Live) {
@@ -96,7 +98,7 @@ pub(super) fn refresh(state: &mut State) {
                 }
                 continue;
             }
-            let mut workspace = roots.get(id).filter(|old| same(&old.instance, &old.directory))
+            let mut workspace = roots.get(id).filter(|old| same(&old.instance, &old.directory, fact.assigned_at.0))
                 .cloned().unwrap_or_else(|| Arc::new(LiveWorkspace {
                     instance: fact.instance.clone(),
                     directory: directory(&fact.cwd, fact.assigned_at.0, next),

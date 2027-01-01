@@ -64,10 +64,13 @@ export function createDeckStore(
     for (const [index, ws] of deck.workspaces.entries()) {
       const old = allRoots.get(ws.id);
       const folderId = ws.folders?.[0]?.id ?? "root";
-      const same = old?.instance === ws.instance && old.cwd === ws.cwd && old.folderId === folderId
-        && Boolean(old.archived) === Boolean(ws.archived);
+      const sameFolder = old?.instance === ws.instance && old.cwd === ws.cwd && old.folderId === folderId;
+      const same = sameFolder && Boolean(old.archived) === Boolean(ws.archived);
+      const folderAssignedAt = sameFolder ? old.folderAssignedAt : revision;
       if (ws.archived) {
-        archived.set(ws.id, same ? old : { instance: ws.instance, cwd: ws.cwd, folderId, archived: true, assignedAt: revision, teams: {} });
+        archived.set(ws.id, same ? old : {
+          instance: ws.instance, cwd: ws.cwd, folderId, folderAssignedAt, archived: true, assignedAt: revision, teams: {},
+        });
         continue;
       }
       const previous = state.workspaces[index];
@@ -81,7 +84,10 @@ export function createDeckStore(
         const prior = same ? old.teams[id] : undefined;
         attached.set(id, prior?.cwd === location.cwd ? prior : { cwd: location.cwd, assignedAt: revision });
       }
-      next.set(ws.id, { instance: ws.instance, cwd: ws.cwd, folderId, assignedAt: same ? old.assignedAt : revision, teams: Object.fromEntries(attached) });
+      next.set(ws.id, {
+        instance: ws.instance, cwd: ws.cwd, folderId, folderAssignedAt,
+        assignedAt: same ? old.assignedAt : revision, teams: Object.fromEntries(attached),
+      });
     }
     roots = next;
     allRoots = archived.size ? new Map([...next, ...archived]) : next;

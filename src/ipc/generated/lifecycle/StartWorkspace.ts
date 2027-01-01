@@ -7,4 +7,4 @@ import type { TeamId } from "./TeamId";
  * Identity of one assignment of a workspace to its root. Kept only for
  * this page lifetime, including when two moves are sent as one update.
  */
-export type StartWorkspace = { folderId?: string, archived?: boolean, instance: string, cwd: string, assignedAt: Revision, teams: { [key in TeamId]: StartDirectory }, };
+export type StartWorkspace = { folderId?: string, archived?: boolean, instance: string, cwd: string, folderAssignedAt?: Revision, assignedAt: Revision, teams: { [key in TeamId]: StartDirectory }, };

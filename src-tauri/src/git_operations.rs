@@ -1320,7 +1320,7 @@ async fn setup_uses_the_lifecycle_root_before_any_git_layout_exists() {
     let starts = StartFacts {
         seq: 1, deck_rev: Revision(0), active: None, catalog_ready: true, context_ready: true,
         workspaces: [(row.id.clone(), StartWorkspace {
-            folder_id: None, archived: None,
+            folder_id: None, archived: None, folder_assigned_at: None,
             instance: target.instance.clone(), cwd: row.cwd.as_str().into(),
             assigned_at: Revision(0), teams: Default::default(),
         })].into(),

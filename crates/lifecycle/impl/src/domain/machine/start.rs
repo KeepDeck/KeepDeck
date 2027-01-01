@@ -61,6 +61,11 @@ pub struct StartWorkspace {
     pub archived: Option<bool>,
     pub instance: String,
     pub cwd: String,
+    // First folder assignment across archive and restore. Older pages
+    // only reported assigned_at, which also changes with visibility.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub folder_assigned_at: Option<Revision>,
     pub assigned_at: Revision,
     #[serde(default)]
     pub teams: BTreeMap<TeamId, StartDirectory>,

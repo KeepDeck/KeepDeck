@@ -696,7 +696,7 @@ mod tests {
             row.teams.clear();
             row.panes.clear();
             roots.insert(row.id.clone(), StartWorkspace {
-                folder_id: None, archived: None,
+                folder_id: None, archived: None, folder_assigned_at: None,
                 instance: "test".into(), cwd: row.cwd.as_str().into(), assigned_at: Revision(0), teams: Default::default(),
             });
             deck.workspaces.push(row);

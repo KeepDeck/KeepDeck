@@ -75,7 +75,7 @@ impl Host {
             workspaces: [(
                 ws(),
                 StartWorkspace {
-                    folder_id: None, archived: None,
+                    folder_id: None, archived: None, folder_assigned_at: None,
                     instance: instance.clone(),
                     cwd: root.into(),
                     assigned_at: Revision(1),
