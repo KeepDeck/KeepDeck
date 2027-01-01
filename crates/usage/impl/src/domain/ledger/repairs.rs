@@ -201,7 +201,6 @@ impl Repairs {
             looks.remove_mut(session);
             self.pending.insert_mut(session.clone());
         }
-        self.changed();
     }
 
     /// The next session that needs a look: one the user just decided in goes
@@ -322,7 +321,9 @@ impl State {
         self.repairs.looks = Some(Map::default());
         self.repairs.pending = named.into_iter().collect();
         self.repairs.once_more = Set::default();
-        self.repairs.changed();
+        if !self.repairs.checking() {
+            self.repairs.changed();
+        }
         self.repairs.turn = Turn::Try(0);
         self.repairs.it_is(now);
     }
@@ -376,8 +377,15 @@ impl State {
 
     /// Of a session that was named, or of one a line was chosen in.
     fn looked_through(&mut self, session: &Session, checked: Checked) {
+        let Some(looks) = &self.repairs.looks else { return };
+        let visible = |look: &Checked| !look.lines.is_empty() || !look.refused.is_empty();
+        let rows = visible(&checked) || looks.get(session).is_some_and(|old| visible(old));
+        let checking = self.repairs.checking();
         self.repairs.replace(session, Some(checked));
         self.repairs.once_more.remove_mut(session);
+        if rows || checking != self.repairs.checking() {
+            self.repairs.changed();
+        }
     }
 
     /// The write of the job under way.
@@ -462,16 +470,23 @@ impl State {
     fn repaired(&mut self, Asking { ask, written, copy, now, .. }: Asking) {
         let Some((written, outcome)) = written else { return };
         self.repairs.changed();
+        // A look proves at most one line per model and quarter. Several
+        // decisions can use its bucket, so still compare the entire line.
+        let mut decided: BTreeMap<&Session, BTreeMap<Slot, Vec<&Line>>> = BTreeMap::new();
         for correction in written.corrections.values() {
-            let session = &correction.session;
-            self.repairs.decided.insert_mut((session.clone(), correction.line.slot()));
-            let look = self.repairs.looks.as_ref().and_then(|looks| looks.get(session));
-            if let Some(checked) = look.filter(|checked| checked.lines.contains(&correction.line)) {
-                let mut checked = (**checked).clone();
-                checked.lines.retain(|line| *line != correction.line);
+            decided.entry(&correction.session).or_default().entry(correction.line.slot()).or_default().push(&correction.line);
+        }
+        for (session, slots) in decided {
+            self.repairs.once_more.insert_mut(session.clone());
+            for slot in slots.keys() {
+                self.repairs.decided.insert_mut((session.clone(), slot.clone()));
+            }
+            let Some(look) = self.repairs.looks.as_ref().and_then(|looks| looks.get(session)) else { continue };
+            let mut checked = (**look).clone();
+            checked.lines.retain(|line| slots.get(&line.slot()).is_none_or(|lines| !lines.contains(&line)));
+            if checked.lines.len() != look.lines.len() {
                 self.repairs.replace(session, Some(checked));
             }
-            self.repairs.once_more.insert_mut(session.clone());
         }
         self.repairs.it_is(now);
         self.replies.push((ask, Answer::Decided(Outcome { copy, ..outcome })));
