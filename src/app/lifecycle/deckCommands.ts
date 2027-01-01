@@ -59,6 +59,7 @@ import type { Assignment } from "../../ipc/generated/lifecycle/Assignment";
 import type { Cmd } from "../../ipc/generated/lifecycle/Cmd";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { Outcome } from "../../ipc/generated/lifecycle/Outcome";
+import type { TeamDestination } from "../../ipc/generated/lifecycle/TeamDestination";
 import type { TeamPlace } from "../../ipc/generated/lifecycle/TeamPlace";
 import type { Admission } from "../../ipc/generated/roles/Admission";
 import type { PowerRefusal } from "../../ipc/generated/roles/PowerRefusal";
@@ -121,6 +122,8 @@ export function createDeckCommands(
   ports: {
     storeId?(agent: string): string;
     assignments: AssignmentPort;
+    confirmTeam(id: CommandId, ws: Workspace, folderId: string,
+      write: (current: () => boolean, destination: TeamDestination) => Promise<Outcome>): Promise<Outcome>;
     confirmDetach(id: CommandId, ws: Workspace, folderId: string, write: (current: () => boolean) => Promise<Outcome>): Promise<Outcome>;
     plannedRoleId(pane: string): string | null | undefined;
     /** Whether a pane the person suspends goes to the tray: where they keep
@@ -268,14 +271,14 @@ export function createDeckCommands(
    * seated with them once it has landed — after the write, never in its
    * plan, which may be judged again on a deck written past the queue: the
    * machine owes each a first start from that answer. */
-  async function seatWritten(members: readonly Member[], plan: (deck: DeckDraft) => OwnerRefusal | null): Promise<Outcome> {
-    const outcome = await written(plan);
+  async function seatWritten(members: readonly Member[], plan: (deck: DeckDraft) => OwnerRefusal | null, basis?: () => boolean): Promise<Outcome> {
+    const outcome = await written(plan, basis);
     if (outcome.kind !== "applied") return outcome;
     const remote = members.filter(({ draft }) => remoteEndpointOf(draft) !== null).map(({ pane }) => pane);
     return { kind: "seated", revision: outcome.revision, panes: members.map(({ pane }) => pane), remote };
   }
 
-  async function addTeam(cmd: Extract<Cmd, { kind: "addTeam" }>): Promise<Outcome> {
+  async function addTeam(id: CommandId, cmd: Extract<Cmd, { kind: "addTeam" }>): Promise<Outcome> {
     const ws = workspace(cmd.workspace);
     if (!ws) return rejected({ kind: "gone", what: "workspace" });
     const members: Member[] = [];
@@ -284,7 +287,23 @@ export function createDeckCommands(
       if (!draft) return rejected({ kind: "unreadable", what: "agent" });
       members.push({ pane: member.pane, assignmentUuid: member.assignmentUuid, draft, roleId: null, landing: landingOf(member.draft) });
     }
-    if (findTeam(ws, cmd.team)) {
+    const place = cmd.place;
+    const existing = findTeam(ws, cmd.team);
+    if (place.kind === "checking" && place.replay) {
+      const { target, cwd, branch } = place.replay;
+      const complete = existing?.name === teamDraftOf(cmd.draft)?.name && existing?.location.kind === "attached"
+        && sameFact(existing.target, target) && existing.location.cwd === cwd && (existing.location.branch ?? null) === branch
+        && ws.panes.filter((pane) => pane.team.teamId === cmd.team).length === members.length
+        && members.every(({ pane, assignmentUuid, draft }) => {
+          const row = ws.panes.find((candidate) => candidate.id === pane);
+          return row?.team.teamId === cmd.team && row.team.assignmentUuid === assignmentUuid
+            && row.team.role === draft.role && row.agentType === draft.agentType
+            && row.start?.kind === "fixed" && row.start.cwd === cwd && (row.start.branch ?? null) === branch;
+        });
+      return complete ? answer("unchanged") : rejected({ kind: "failed" });
+    }
+    if (existing) {
+      if (place.kind === "checking") return rejected({ kind: "failed" });
       // Asked again: the team is there. Unchanged only if its first members
       // are too — a deck that kept the team without some of them gets them
       // now, or the command would be settled with its members never seated.
@@ -299,18 +318,25 @@ export function createDeckCommands(
     // Judged before the team is drawn: it holds nobody yet.
     if (!teamTakes({ panes: [] }, cmd.team, members.length)) return rejected({ kind: "teamFull" });
     const seated = await seating([], members);
-    return seatWritten(members, (deck) => {
+    const apply = (at: Exclude<TeamPlace, { kind: "checking" }>, destination?: TeamDestination, stands?: () => boolean) => seatWritten(members, (deck) => {
+      if (stands && (!stands() || workspace(cmd.workspace, deck) !== ws)) return { kind: "historyUnavailable" };
       const refusal = settled(deck, cmd.workspace, cmd.team, members, seated);
       if (refusal !== null) return refusal;
       const now = workspace(cmd.workspace, deck);
       if (!now) return { kind: "gone", what: "workspace" };
-      deck.createTeam(cmd.workspace, { id: cmd.team, name: team.name, location: locationOf(now, cmd.place) });
+      deck.createTeam(cmd.workspace, { id: cmd.team, name: team.name, location: locationOf(now, at), ...(destination && { target: destination.target }) });
       const created = workspace(cmd.workspace, deck);
       if (!created || !findTeam(created, cmd.team) || !seat(deck, cmd.workspace, cmd.team, members)) {
         deck.dissolveTeam(cmd.workspace, cmd.team);
         return { kind: "notTaken", what: created && findTeam(created, cmd.team) ? "agent" : "team" };
       }
       return null;
+    }, stands);
+    if (place.kind !== "checking") return apply(place);
+    if (ws.instance !== place.instance) return rejected({ kind: "historyUnavailable" });
+    return ports.confirmTeam(id, ws, place.folderId, (fresh, destination) => {
+      const { cwd, branch } = destination;
+      return apply({ kind: "attached", cwd, branch }, destination, () => ports.due(id) && fresh());
     });
   }
 
@@ -600,7 +626,7 @@ export function createDeckCommands(
           return null;
         });
       case "addTeam":
-        return addTeam(cmd);
+        return addTeam(id, cmd);
       case "retryTeam":
         return through((deck) => deck.setTeamProvisioningError(cmd.workspace, cmd.team, null));
       case "settleTeam": {
@@ -778,7 +804,7 @@ function admission(seating: Seating): Admission {
  * carries the machine's own ticket, its branch named by the machine — the
  * intent's `index` fed only the page's own branch naming, which a named
  * branch never reaches. */
-function locationOf(ws: Workspace, place: TeamPlace): TeamLocation {
+function locationOf(ws: Workspace, place: Exclude<TeamPlace, { kind: "checking" }>): TeamLocation {
   if (place.kind === "attached") return { kind: "attached", cwd: place.cwd, ...(place.branch !== null && { branch: place.branch }) };
   return {
     kind: "provisioning",

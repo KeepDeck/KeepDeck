@@ -186,7 +186,7 @@ describe("team.create", () => {
   });
 
   it("refuses a directory a team here works in unasked — naming the team, and the way to mean it", async () => {
-    const { registry, createTeam, teamsIn } = setup([teamed()]);
+    const { registry, createTeam, previewTeamTarget } = setup([teamed()]);
     const result = await registry.execute(
       "team.create",
       { workspace: "web", agentType: "claude", name: "second", directory: "/wt/api/", role: "lead" },
@@ -194,7 +194,7 @@ describe("team.create", () => {
     );
     expect(result.ok).toBe(false);
     // The machine is asked about the folder as one spelling names it.
-    expect(teamsIn).toHaveBeenCalledWith("/wt/api");
+    expect(previewTeamTarget).toHaveBeenCalledWith(expect.anything(), "root", { kind: "directory", path: "/wt/api" });
     // The refusal names whose the directory is, and the flag for when the
     // agent means a second team there.
     expect(message(result)).toContain("team-1");
@@ -250,7 +250,7 @@ describe("team.create", () => {
     ).toBe(true);
   });
 
-  it("refuses a directory another workspace's team holds, naming whose — except the root, which every workspace holds for itself", async () => {
+  it("refuses a directory another workspace's team holds, naming whose including the root", async () => {
     // team.add cannot reach a team in another workspace, so the refusal
     // says which workspace to go to instead of a bare "held".
     const { registry, deck } = setup([
@@ -271,8 +271,7 @@ describe("team.create", () => {
     expect(message(abroad)).toContain("site");
     expect(deck.workspaces[0].teams ?? []).toEqual([]);
 
-    // Both workspaces sit on /repo: a team on the root here is not a
-    // team on the root there.
+    // The same checkout is occupied across project boundaries.
     const rootThere = await registry.execute(
       "team.create",
       { workspace: "site", agentType: "claude", name: "root", directory: "root", role: "lead" },
@@ -284,8 +283,9 @@ describe("team.create", () => {
       { workspace: "web", agentType: "claude", name: "root", directory: "root", role: "lead" },
       PERSON,
     );
-    expect(rootHere.ok).toBe(true);
-    expect(deck.workspaces[0].teams?.[0].location).toEqual({ kind: "attached", cwd: "/repo" });
+    expect(rootHere.ok).toBe(false);
+    expect(message(rootHere)).toContain("site");
+    expect(deck.workspaces[0].teams ?? []).toEqual([]);
   });
 
   it("says so when the workspace is gone by the time the team would be made", async () => {

@@ -2,6 +2,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { flushed } from "../../testing/host/stage";
 import { useHost } from "../../testing/host/host";
 import { startDeck, type Deck } from "../../testing/host/deck";
 import { alive } from "../../testing/host/serviceProcess";
@@ -105,7 +106,9 @@ describe("shared services through the host", () => {
     const file = (name: string) => join(host().work, name);
     const read = (name: string) => existsSync(file(name)) ? readFileSync(file(name), "utf8") : "";
     await host().until("the first client connects", () => d.slot(a) === "live" && !!d.pane(a).session?.id);
-    const b = await d.addAgent({ role: "lead", asker: "user" });
+    await flushed(host(), d);
+    await d.deckSaved();
+    const b = await d.addAgent({ role: "lead", asker: "user", share: true });
     expect(d.pane(a).team.teamId).not.toBe(d.pane(b).team.teamId);
     await host().until("the second client connects", () => d.slot(b) === "live" && !!d.pane(b).session?.id);
     // One process, named once: its start is written before it is connected to.

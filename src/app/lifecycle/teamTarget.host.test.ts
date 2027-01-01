@@ -8,7 +8,7 @@ import { useHost } from "../../testing/host/host";
 import { flushed } from "../../testing/host/stage";
 import { STUB_AGENT } from "../../testing/host/stubPlugin";
 
-describe("team target preview", () => {
+describe("team target", () => {
   const host = useHost();
   const git = (cwd: string, ...args: string[]) => execFileSync("git", args, {
     cwd, stdio: "pipe", env: { PATH: process.env.PATH, HOME: host().home, GIT_CONFIG_NOSYSTEM: "1" },
@@ -101,6 +101,17 @@ describe("team target preview", () => {
     });
     expect([readFileSync(deckFile), readFileSync(journal), git(kernel, "worktree", "list", "--porcelain")]).toEqual(before);
 
+    const shown = await first.runtime.previewTeamTarget(workspace, "kernel", main);
+    if (shown.kind !== "ready") throw new Error("no choice to confirm");
+    const create = (share: boolean) => first.runtime.orchestrator.createTeam({
+      workspace, name: "shared", site: { kind: "checked", checked: shown.checked, users: shown.users, share },
+    });
+    expect(await create(false)).toMatchObject({ kind: "refused" });
+    expect(first.workspace().teams).toHaveLength(1);
+    const shared = await create(true);
+    if (shared.kind !== "accepted") throw new Error(JSON.stringify(shared));
+    const occupant = { workspace: "ws-1", team: shared.minted.team, user: { kind: "team", path: sources, team: shared.minted.team } };
+
     first.dispose();
     deck = undefined;
     await h.relaunch("quit", () => appendFileSync(journal, "{torn"));
@@ -110,8 +121,75 @@ describe("team target preview", () => {
       kind: "usageUnknown", users: [],
     });
     expect(await partial.runtime.previewTeamTarget(partial.workspace(), "kernel", main, team)).toMatchObject({
-      kind: "usageUnknown", users: [session("ws-1", "lead", null, alias), legacy, session("ws-2", "lead", null)],
+      kind: "usageUnknown", users: [occupant, session("ws-1", "lead", null, alias), legacy, session("ws-2", "lead", null)],
     });
+  });
+
+  it("checks Git at write time and runs the lead in k0 before and after restart", async () => {
+    const h = host();
+    const kernel = join(h.work, "kernel");
+    const k0 = join(h.work, "k0");
+    const uart = join(h.trees, "uart");
+    init(kernel, "kernel-main");
+    init(k0, "review");
+    git(kernel, "worktree", "add", "-q", "--detach", uart);
+    const commit = (cwd: string) => git(cwd, "-c", "user.name=kd", "-c", "user.email=kd@localhost", "commit", "-q", "--allow-empty", "-m", "next");
+    const old = { id: "team-1", name: "kernel", cwd: kernel, target: { kind: "main", folderId: "kernel" } };
+    const deckFile = join(h.home, "deck.json");
+    writeFileSync(deckFile, JSON.stringify({
+      version: 19, minVersion: 19, activeId: "ws-1",
+      workspaces: [{
+        id: "ws-1", name: "Mi Pad", cwd: kernel, worktreeBaseDir: null,
+        folders: [{ id: "kernel", path: kernel }, { id: "k0", path: k0 }], teams: [old], panes: [],
+      }],
+    }));
+    const first = deck = await startDeck(h);
+    await h.until("both folders are published", () => first.decided());
+    const workspace = first.workspace();
+    const member = { pane: { agentType: STUB_AGENT }, role: "lead", asker: "agent" } as const;
+    const linked = { kind: "linked", path: uart } as const;
+    const select = async (folder: string, target: typeof linked | { kind: "main" }) => {
+      const shown = await first.runtime.previewTeamTarget(workspace, folder, target);
+      if (shown.kind !== "ready") throw new Error(JSON.stringify(shown));
+      return { kind: "checked", checked: shown.checked, users: shown.users, share: false } as const;
+    };
+    const site = await select("kernel", linked);
+    const begin = h.hold({ request: "lifecycle_begin_detach" });
+    const stale = first.runtime.orchestrator.createTeam({ workspace, name: "uart", site, member });
+    await begin.caught;
+    commit(uart);
+    begin.release();
+    expect(await stale).toMatchObject({ kind: "refused" });
+    expect(first.workspace().teams).toHaveLength(1);
+    expect(first.workspace().panes).toEqual([]);
+
+    const uartTeam = await first.runtime.orchestrator.createTeam({ workspace, name: "uart", site: await select("kernel", linked) });
+    expect(uartTeam.kind).toBe("accepted");
+    const main = await select("k0", { kind: "main" });
+    commit(k0);
+    const made = await first.runtime.orchestrator.createTeam({ workspace, name: "review", site: main, member });
+    if (made.kind !== "accepted") throw new Error(JSON.stringify(made));
+    const pane = made.minted.panes[0];
+    const checkCwd = async (d: Deck) => {
+      await d.upAndBound(pane);
+      await d.type(pane, "pwd");
+      await h.until("the stub runs in k0", () => d.output(pane).includes(`stub: cwd ${k0}`));
+    };
+    await checkCwd(first);
+    await flushed(h, first);
+    await first.deckSaved();
+    const target = { kind: "linked", folderId: "kernel", path: uart, registration: site.checked.git?.registration };
+    const teams = [old, { name: "uart", cwd: uart, target }, { name: "review", cwd: k0, branch: "review", target: { kind: "main", folderId: "k0" } }];
+    expect(JSON.parse(readFileSync(deckFile, "utf8"))).toMatchObject({
+      version: 19, workspaces: [{ teams, panes: [{ id: pane, start: { kind: "fixed", cwd: k0 } }] }],
+    });
+    first.dispose();
+    deck = undefined;
+    await h.relaunch("quit");
+    const again = deck = await startDeck(h);
+    await again.resumeParked(pane);
+    await checkCwd(again);
+    expect(again.workspace().teams?.find((row) => row.name === "uart")?.target).toMatchObject(target);
   });
 
   it("keeps both disputed checkouts uncertain after Close until a new bound", async () => {
@@ -186,6 +264,7 @@ describe("team target preview", () => {
     expect(await restored.report(fresh, { type: "session.bound", payload: { sessionId } })).toBe(204);
     expect(await restored.upAndBound(fresh)).toBe(sessionId);
     await flushed(h, restored);
+    await restored.deckSaved();
     await h.until("the new binding facts are published", () => restored.decided());
     const stored = readFileSync(journal, "utf8").trimEnd().split("\n").map(line => JSON.parse(line));
     expect(stored).toContainEqual(expect.objectContaining({

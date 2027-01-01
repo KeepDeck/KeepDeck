@@ -120,7 +120,7 @@ pub(super) fn read_usage(lifecycle: &Lifecycle, read: &FolderUsageRead) -> Folde
     }
     let answer = read.answer(
         state,
-        &usage_disk(lifecycle, read, state, Some(&read.workspace)),
+        &usage_disk(lifecycle, read, state, Some(&read.workspace), None),
     );
     if states.has_changed().is_err() || states.borrow().version != at.version {
         return FolderUsage::Unknown { users: Vec::new() };
@@ -170,7 +170,7 @@ fn change_disk(
     state: &State,
     check: &FolderCheck,
 ) -> FolderChangeDisk {
-    let usage = usage_disk(lifecycle, read, state, Some(&read.workspace));
+    let usage = usage_disk(lifecycle, read, state, Some(&read.workspace), None);
     FolderChangeDisk {
         candidate: lifecycle.doors().inspect_project(check),
         worktree_links: worktree_links(&usage),
@@ -189,6 +189,25 @@ fn worktree_links(disk: &FolderUsageDisk) -> BTreeMap<Dir, Dir> {
             Some((Dir::new(root.to_str()?), Dir::new(common.to_str()?)))
         })
         .collect()
+}
+
+pub(super) fn inspect_target(
+    lifecycle: &Lifecycle,
+    id: CommandId,
+    read: &FolderUsageRead,
+) -> Option<FolderUsageDisk> {
+    let states = lifecycle.requester().machine().state();
+    let at = states.borrow().clone();
+    let request = at.value.pending_target(id, read)?;
+    let mut disk = usage_disk(lifecycle, read, &at.value, None, Some(&request.target));
+    let current = states.borrow().clone();
+    if states.has_changed().is_err()
+        || !read.same_target_inputs(&at.value, &current.value)
+        || current.value.pending_target(id, read) != Some(request)
+    {
+        disk.inspection = None;
+    }
+    Some(disk)
 }
 
 pub(super) fn preview_target(
@@ -210,12 +229,15 @@ pub(super) fn preview_target(
     if !read.current(state) {
         return stale;
     }
-    let disk = usage_disk(lifecycle, read, state, None);
-    let answer = read.target_preview(state, team, target, &disk);
-    if states.has_changed().is_err() || states.borrow().version != at.version {
+    let disk = usage_disk(lifecycle, read, state, None, Some(&target));
+    let current = states.borrow().clone();
+    if states.has_changed().is_err()
+        || (team.is_some() && current.version != at.version)
+        || !read.same_target_inputs(state, &current.value)
+    {
         return stale;
     }
-    answer
+    read.target_preview(&current.value, team, target, &disk)
 }
 
 fn usage_disk(
@@ -223,6 +245,7 @@ fn usage_disk(
     read: &FolderUsageRead,
     state: &State,
     project: Option<&WorkspaceId>,
+    target: Option<&ExistingTeamTarget>,
 ) -> FolderUsageDisk {
     let world = &state.world;
     let folder = world
@@ -270,10 +293,16 @@ fn usage_disk(
         })
         .collect();
     let inspection = folder.and_then(|folder| {
+        let mut paths = vec![folder.path.clone()];
+        if let Some(ExistingTeamTarget::Directory { path }) = target {
+            if path != &folder.path {
+                paths.push(path.clone());
+            }
+        }
         lifecycle
             .doors()
             .inspect_project(&FolderCheck {
-                paths: vec![folder.path.clone()],
+                paths,
                 known: world.folders().cloned().collect(),
                 bases: Vec::new(),
             })

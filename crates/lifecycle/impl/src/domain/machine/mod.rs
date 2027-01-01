@@ -373,6 +373,10 @@ pub enum Event {
     /// the one answer.
     ExitObserved { ask: AskId, report: ExitReport },
     Intent { ask: AskId, intent: Intent },
+    BeginTeam {
+        ask: AskId, id: CommandId, read: Box<queries::FolderUsageRead>,
+        disk: Box<queries::FolderUsageDisk>,
+    },
     BeginChange {
         ask: AskId, id: CommandId, read: Box<queries::FolderUsageRead>,
         disk: Box<queries::FolderChangeDisk>,
@@ -618,6 +622,8 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
         Event::ExitObserved { ask, report } => start::exit_observed(state, ask, report, fx),
         Event::BeginDetach { ask, id, read, usage } =>
             project::begin_edit(state, ask, id, &read, project::Check::Detach(usage), fx),
+        Event::BeginTeam { ask, id, read, disk } =>
+            create::begin_target(state, ask, id, &read, &disk, fx),
         Event::BeginChange { ask, id, read, disk } =>
             project::begin_edit(state, ask, id, &read, project::Check::Change(disk), fx),
         Event::ProjectInspected { op, result } => project::inspected(state, op, result, fx),
@@ -680,6 +686,10 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
 fn answered(state: &mut State, id: CommandId, outcome: Outcome, from_page: bool, fx: &mut Fx) {
     let Some(op) = state.ops.get_mut(&id.op) else { return };
     let Some(sent) = op.sent.get_mut(id.index as usize) else { return };
+    let guarded = matches!(&op.kind, Kind::Create(create) if create.selection.is_some());
+    if let Kind::Create(create) = &op.kind {
+        if !create.accepts_receipt(state.page, &sent.cmd, &outcome) { return; }
+    }
     if let Kind::EditFolders { checked_page, .. } = op.kind {
         // A replacement may acknowledge an already durable write. A new
         // write always needs a check on the page about to perform it.
@@ -729,6 +739,7 @@ fn answered(state: &mut State, id: CommandId, outcome: Outcome, from_page: bool,
     state.assignments.received(sent, &state.world);
     start::step_answered(state, id.op);
     match seat {
+        Some(Ok(_)) if guarded => {} // A new team owes its starts only once saved.
         Some(Ok(panes)) => start::seated(state, id.op, panes, revision),
         Some(Err(panes)) => fx.warn(Warning::SeatStrayed { command: id, panes }),
         None => {}

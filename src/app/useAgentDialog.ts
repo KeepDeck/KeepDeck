@@ -20,7 +20,6 @@ import {
   paneSessionHandle,
   sessionClaimant,
   teamFolder,
-  type DirectoryHolder,
   type Pane,
   type SessionClaimKey,
   type Workspace,
@@ -75,7 +74,7 @@ export interface AgentDialogNotices {
  * already closed by then, exactly as it is for any other outcome.
  */
 export interface SharedDirectoryAsk {
-  holder: DirectoryHolder;
+  users: string[];
   /** The directory both teams would work in, as the request spelled it. */
   path: string;
   confirm(): void;
@@ -313,7 +312,7 @@ export function useAgentDialog(
         return;
       case "ask-shared":
         setSharedAsk({
-          holder: outcome.holder,
+          users: outcome.users,
           path: outcome.path,
           confirm: () => {
             setSharedAsk(null);

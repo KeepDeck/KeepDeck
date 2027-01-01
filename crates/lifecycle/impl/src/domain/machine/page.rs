@@ -57,6 +57,11 @@ pub(super) fn activate(state: &mut State, ask: AskId, page: u64, fx: &mut Fx) {
     state.page = page;
     state.revision_floor = floor;
     state.assignments.page_changed(state.saved);
+    for op in state.ops.values_mut() {
+        if let super::Kind::Create(create) = &op.kind {
+            create.replay_target(&mut op.sent);
+        }
+    }
     for sent in state.ops.values_mut().flat_map(|op| &mut op.sent) {
         // An edit has no dependent steps until durable. A replacement
         // must compare its hydrated copy and may explicitly reject it.

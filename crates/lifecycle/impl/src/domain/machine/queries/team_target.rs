@@ -21,6 +21,8 @@ use ts_rs::TS;
 pub enum ExistingTeamTarget {
     Main,
     Linked { path: Dir },
+    /// A path supplied by a single-folder client.
+    Directory { path: Dir },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -75,7 +77,17 @@ pub struct CheckedTeamTarget {
     pub folder_identity: Option<String>,
     pub cwd: Dir,
     pub resolved: Dir,
+    #[serde(default)]
+    pub directory_key: Option<String>,
+    #[serde(default)]
+    pub directory_identity: Option<String>,
+    #[serde(default = "legacy_binding")]
+    pub binding: crate::domain::command::TeamBinding,
     pub git: Option<TeamTargetCheckout>,
+}
+
+fn legacy_binding() -> crate::domain::command::TeamBinding {
+    crate::domain::command::TeamBinding::Legacy
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -114,11 +126,13 @@ impl TeamTargetRequest {
         if !roots::live_binding(state, &self.workspace, &self.instance) {
             return Err(Refusal::WorkspaceChanged);
         }
-        state
-            .world
-            .workspaces
-            .get(&self.workspace)
-            .and_then(|workspace| workspace.folder(Some(&self.folder_id)))
+        let workspace = &state.world.workspaces[&self.workspace];
+        if let ExistingTeamTarget::Directory { path } = &self.target {
+            if !workspace.additional.is_empty() || self.team.is_some() || !path.as_str().starts_with('/') {
+                return Err(Refusal::WorkspaceChanged);
+            }
+        }
+        workspace.folder(Some(&self.folder_id))
             .ok_or(Refusal::WorkspaceChanged)
     }
 
@@ -149,6 +163,24 @@ impl TeamTargetRequest {
     }
 }
 
+impl CheckedTeamTarget {
+    pub(crate) fn overlaps(&self, other: &Self) -> bool {
+        let root = |target: &Self| target.git.as_ref().map(|git| git.root.clone()).unwrap_or_else(|| target.resolved.clone());
+        let (a, b) = (root(self), root(other));
+        if self.git.is_some() && other.git.is_some() { a == b } else { a.overlaps(&b) }
+    }
+
+    pub fn destination(&self) -> crate::domain::command::TeamDestination {
+        let branch = match self.git.as_ref().map(|git| &git.head) {
+            Some(TeamTargetHead::Branch { name }) => Some(name.clone()),
+            _ => None,
+        };
+        crate::domain::command::TeamDestination {
+            cwd: self.cwd.clone(), branch, target: self.binding.clone(),
+        }
+    }
+}
+
 impl FolderUsageRead {
     /// Saved pane starts that still disagree with the journal's current binding.
     pub fn share_disputed_paths<'a>(&'a self, state: &'a State) -> impl Iterator<Item = &'a Dir> {
@@ -171,6 +203,16 @@ impl FolderUsageRead {
                             .flatten()
                     })
             })
+    }
+
+    /// Saving an already observed revision need not invalidate a disk read.
+    /// The folder inspection uses World and the journal's disputed starts.
+    /// Re-evaluate reservations and usage on the latest state.
+    pub fn same_target_inputs(&self, before: &State, after: &State) -> bool {
+        self.current(before)
+            && self.current(after)
+            && before.world == after.world
+            && self.share_disputed_paths(before).eq(self.share_disputed_paths(after))
     }
 
     pub fn target_request(
@@ -280,9 +322,7 @@ fn checked_git(
 }
 
 fn selected_folder<'a>(folder: &ProjectFolder, disk: &'a Observations) -> Option<&'a Selected> {
-    let [row] = disk.selected.as_slice() else {
-        return None;
-    };
+    let row = disk.selected.first()?;
     (same_folder(folder, row) && row.resolved.as_str().starts_with('/')).then_some(row)
 }
 
@@ -294,8 +334,38 @@ fn checked_target(
     let folder = request.source(state)?;
     let previous = request.previous(state)?;
     let row = selected_folder(folder, disk).ok_or_else(|| unavailable(&folder.path))?;
+    use crate::domain::command::TeamBinding;
+    let folder_id = folder.id.clone();
+    let mut binding = TeamBinding::Main { folder_id: folder_id.clone() };
+    let mut directory = None;
     let (cwd, resolved, git) = match &request.target {
-        ExistingTeamTarget::Main => {
+        ExistingTeamTarget::Directory { path } if path != &row.path => {
+            let [_, at] = disk.selected.as_slice() else { return Err(unavailable(path)) };
+            if at.path != *path || !at.resolved.as_str().starts_with('/') {
+                return Err(unavailable(path));
+            }
+            directory = Some(at);
+            let git = at.git.as_ref().map(|git| {
+                checked_git(disk, git, &git.root, at.linked).ok_or_else(|| unavailable(path))
+            }).transpose()?;
+            if row.resolved == at.resolved {
+                (row.path.clone(), row.resolved.clone(), git)
+            } else {
+                binding = match (&row.git, &git) {
+                    (Some(source), Some(checkout)) if source.common == checkout.common
+                        && checkout.registration.is_some() && checkout.root == at.resolved =>
+                        TeamBinding::Linked {
+                            folder_id,
+                            path: at.resolved.clone(),
+                            registration: checkout.registration.clone().ok_or_else(|| unavailable(path))?,
+                        },
+                    _ => TeamBinding::Legacy,
+                };
+                (at.path.clone(), at.resolved.clone(), git)
+            }
+        }
+        ExistingTeamTarget::Main | ExistingTeamTarget::Directory { .. } => {
+            if disk.selected.len() != 1 { return Err(unavailable(&row.path)); }
             let git = if let Some(git) = &row.git {
                 Some(
                     checked_git(disk, git, &git.root, row.linked)
@@ -315,6 +385,11 @@ fn checked_target(
                 .as_ref()
                 .and_then(|git| checked_git(disk, git, path, true))
                 .ok_or_else(|| unavailable(path))?;
+            if disk.selected.len() != 1 { return Err(unavailable(path)); }
+            binding = TeamBinding::Linked {
+                folder_id, path: path.clone(),
+                registration: git.registration.clone().ok_or_else(|| unavailable(path))?,
+            };
             (path.clone(), path.clone(), Some(git))
         }
     };
@@ -331,6 +406,9 @@ fn checked_target(
         previous,
         folder: row.path.clone(),
         resolved_folder: row.resolved.clone(),
+        directory_key: directory.map(Selected::directory_key),
+        directory_identity: directory.and_then(|at| at.identity.clone()),
+        binding,
         folder_key: row.directory_key(),
         folder_identity: row.identity.clone(),
         cwd,

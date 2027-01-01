@@ -13,13 +13,14 @@
 import type { ModelChoice } from "@keepdeck/plugin-api";
 import type { AgentDialogResult, AgentDialogTarget } from "../domain/agents";
 import type { SessionHandle } from "../domain/journal";
-import { findTeam, findWorkspaceByRef, NO_AGENT_MESSAGE, WORKSPACE_GONE_MESSAGE, type DirectoryHolder, type Workspace } from "../domain/deck";
+import { findTeam, findWorkspaceByRef, NO_AGENT_MESSAGE, WORKSPACE_GONE_MESSAGE, type Workspace } from "../domain/deck";
 import { agentDraftFromRequest, siteFromAgentRequest, type IntentOutcome, type Site } from "../domain/lifecycle";
 import type { WorkspaceRef } from "../domain/workspaceInstance";
 import { intentOutcomeText } from "../presentation/lifecycleWords";
 import type { AgentOrchestrator, ContinueOptions } from "./agentOrchestrator";
 import type { StageActions } from "./stageActions";
-import { teamBirthBlock } from "./teamBirth";
+import { teamBirth, type PreviewTarget } from "./teamBirth";
+import { directoryUsers, unavailableTarget } from "../presentation/sharedDirectoryMessage";
 
 /** A confirmed dialog: what it was opened for, and what the person chose. */
 export interface DoorRequest {
@@ -40,7 +41,7 @@ export type DoorOutcome =
   /** Not a refusal: the directory is another team's, and the person has
    * not been asked whether a second team may work there. `anyway` is the
    * SAME create, issued once the person says yes. */
-  | { kind: "ask-shared"; holder: DirectoryHolder; path: string; anyway(): Promise<DoorOutcome> };
+  | { kind: "ask-shared"; users: string[]; path: string; anyway(): Promise<DoorOutcome> };
 
 /** A recorded session resumed onto a team without the dialog — the empty
  * team's sessions list, where the role is the one thing asked. */
@@ -66,8 +67,8 @@ export interface AgentDoorsDeps {
   /** The stage's writer: the team just made is entered — where the
    * person's attention is. */
   stage: Pick<StageActions, "enterTeam">;
-  /** The teams the lifecycle machine says work in a folder. */
-  teamsIn(path: string): Promise<string[]>;
+  /** The checked directory and its teams, panes and sessions. */
+  previewTeamTarget: PreviewTarget;
 }
 
 const DONE: DoorOutcome = { kind: "done" };
@@ -84,16 +85,18 @@ export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
 
   /** The "+ Team" door: a team and nothing else — no agent lands here. */
   async function makeTeam(ws: Workspace, workspace: WorkspaceRef, name: string, site: Site): Promise<DoorOutcome> {
-    const make = async (): Promise<DoorOutcome> => {
-      const made = await orchestrator.createTeam({ workspace, name, site });
+    const birth = await teamBirth(ws, name, site, deps.previewTeamTarget);
+    if (birth.kind === "taken") return refused("team", `A team called “${birth.name}” already exists here.`);
+    if (birth.kind !== "ready") return refused("team", unavailableTarget(birth));
+    const selected = birth.site;
+    const make = async (share = false): Promise<DoorOutcome> => {
+      const made = await orchestrator.createTeam({ workspace, name, site: selected.kind === "checked" ? { ...selected, share } : selected });
       if (made.kind === "accepted" && made.minted.team !== null) void stage.enterTeam(workspace.id, made.minted.team);
       return answered("team", made);
     };
-    const block = await teamBirthBlock({ ws, workspaces: deck.workspaces(), name, site, teamsIn: deps.teamsIn });
-    if (block?.kind === "taken") return refused("team", `A team called “${block.name}” already exists here.`);
-    // Only the machine knows WHOSE the directory is, and the answer is a
-    // decision, not a correction to make in a field.
-    if (block?.kind === "shared") return { kind: "ask-shared", holder: block.holder, path: block.path, anyway: make };
+    if (selected.kind === "checked" && selected.users.length) {
+      return { kind: "ask-shared", users: directoryUsers(deck.workspaces(), selected.users), path: selected.checked.cwd, anyway: () => make(true) };
+    }
     return make();
   }
 

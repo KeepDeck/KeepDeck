@@ -52,6 +52,11 @@ pub enum Site {
     Root,
     /// A folder that is there: a worktree, or a plain directory to attach to.
     Existing { cwd: Dir },
+    Checked {
+        checked: Box<super::machine::queries::CheckedTeamTarget>,
+        users: Vec<super::machine::queries::LocationUser>,
+        share: bool,
+    },
     /// A new worktree. The machine gives the place; a place typed by hand is
     /// checked by the same rule. `base` absent: the repository's HEAD.
     New { place: Option<Place>, base: Option<String> },
@@ -372,6 +377,7 @@ impl Intent {
             Self::CreateWorkspace { cwd, folders, .. } => folders.as_ref().map_or(cwd.as_deref(), |paths| paths.first().map(String::as_str)).map(Dir::new),
             Self::CreateTeam { site, .. } | Self::Continue { landing: Landing::NewTeam { site, .. }, .. } => match site {
                 Site::Existing { cwd } => Some(cwd.clone()),
+                Site::Checked { checked, .. } => Some(checked.cwd.clone()),
                 Site::New { place: Some(place), .. } => Some(place.path.clone()),
                 _ => None,
             },
@@ -588,6 +594,7 @@ pub enum Answer {
     PageActivated { #[ts(type = "number")] page: u64, revision: Revision },
     Members { decisions: Vec<MemberDecision> },
     Accepted { op: OpId, minted: Minted },
+    TeamTarget { op: OpId, destination: Box<super::command::TeamDestination> },
     Leased { permit: PermitId },
     /// Native writers resolve aliases of every protected path before publication.
     #[ts(skip)]

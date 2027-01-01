@@ -1,35 +1,26 @@
-/**
- * What stands in the way of a team about to be born, asked before the
- * lifecycle machine is: a name a team here already answers to, or a folder
- * another team already works in. The second is no refusal of the machine's —
- * two teams may share a folder — but each door asks its asker first: the
- * "+ Team" dialog asks the person, and `team.create` tells the agent the flag
- * that means it. One owner, so the two doors cannot ask it differently.
- */
-import { directoryHolder, normalizePath, teamNameTaken, type DirectoryHolder, type Workspace } from "../domain/deck";
+import { normalizePath, teamNameTaken, type Workspace } from "../domain/deck";
 import type { Site } from "../domain/lifecycle";
+import type { WorkspaceRef } from "../domain/workspaceInstance";
+import type { ExistingTeamTarget } from "../ipc/generated/lifecycle/ExistingTeamTarget";
+import type { Site as CreationSite } from "../ipc/generated/lifecycle/Site";
+import type { TeamTargetPreview } from "../ipc/generated/lifecycle/TeamTargetPreview";
 
-export type TeamBirthBlock =
+export type PreviewTarget = (ws: WorkspaceRef, folderId: string, target: ExistingTeamTarget) => Promise<TeamTargetPreview>;
+
+type Birth =
   | { kind: "taken"; name: string }
-  /** `path` is the folder as one spelling names it. */
-  | { kind: "shared"; holder: DirectoryHolder; path: string };
+  | Exclude<TeamTargetPreview, { kind: "ready" }>
+  | { kind: "ready"; site: Extract<CreationSite, { kind: "new" | "checked" }> };
 
-export interface TeamBirthAsk {
-  ws: Workspace;
-  workspaces: readonly Workspace[];
-  name: string;
-  site: Site;
-  /** The teams the machine says work in a folder. */
-  teamsIn(path: string): Promise<string[]>;
-}
-
-export async function teamBirthBlock({ ws, workspaces, name, site, teamsIn }: TeamBirthAsk): Promise<TeamBirthBlock | null> {
+/** The original doors have no folder picker. Only a sole project folder
+ * supplies a selection. Keep the actual preview through the answer. */
+export async function teamBirth(ws: Workspace, name: string, site: Site, preview: PreviewTarget): Promise<Birth> {
   const asked = name.trim();
   if (asked && teamNameTaken(ws, asked)) return { kind: "taken", name: asked };
-  // A new worktree's place is the machine's to refuse when held.
-  if (site.kind === "new") return null;
-  const path = normalizePath(site.kind === "root" ? ws.cwd : site.cwd);
-  // The root is every workspace's own: only a team here holds it.
-  const holder = directoryHolder(workspaces, await teamsIn(path), ws.id, site.kind === "root" ? "here" : "anywhere");
-  return holder ? { kind: "shared", holder, path } : null;
+  if (site.kind === "new") return { kind: "ready", site };
+  const folders = ws.folders ?? [{ id: "root", path: ws.cwd }];
+  if (folders.length !== 1) return { kind: "refused", refusal: { kind: "workspaceChanged" } };
+  const result = await preview(ws, folders[0].id, site.kind === "root" ? { kind: "main" } : { kind: "directory", path: normalizePath(site.cwd) });
+  if (result.kind !== "ready") return result;
+  return { kind: "ready", site: { kind: "checked", checked: result.checked, users: result.users, share: false } };
 }

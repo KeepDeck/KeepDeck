@@ -97,7 +97,7 @@ describe("a new agent, as a door starts it", () => {
     repoMode.isRepo = true;
     const { registry, createTeam } = setup([workspace({ worktreeBaseDir: null })]);
     await registry.execute("team.create", { role: "lead", workspace: "web", agentType: "claude" }, PERSON);
-    expect(createTeam.mock.calls[0][0].site).toEqual({ kind: "root" });
+    expect(createTeam.mock.calls[0][0].site).toMatchObject({ kind: "checked", checked: { request: { target: { kind: "main" } } }, share: false });
   });
 
   it("says the catalog's refusal of a role it does not know, even for a team of its own", async () => {

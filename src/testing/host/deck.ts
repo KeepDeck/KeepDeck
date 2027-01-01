@@ -58,6 +58,7 @@ export interface AgentAsk {
   /** Where a new team runs, for an agent that joins none. Absent: the
    * workspace root. */
   site?: Site;
+  share?: true;
   endpoint?: string;
   workspace?: WorkspaceRef;
   /** It runs with its permission prompts off. */
@@ -280,7 +281,7 @@ export interface Deck {
   addAgent(ask: AgentAsk): Promise<string>;
   /** A team with nobody on it, made at `site` in the first workspace, or
    * in the one named. */
-  teamUp(name: string, site: Site, workspace?: WorkspaceRef): Promise<string>;
+  teamUp(name: string, site: Site, workspace?: WorkspaceRef, options?: { share: true }): Promise<string>;
   /** The intents the page asked of the machine, in order, as they went. */
   intents(): Intent[];
   /** Wait for the pane to be up, its process live and its conversation
@@ -968,7 +969,16 @@ export async function startDeck(
     if (!isJsonRecord(reply) || reply.id !== call) throw new Error(`${what} answered another call: ${JSON.stringify(reply)}`);
     return reply;
   }
-  async function addAgent({ agentType = STUB_AGENT, endpoint, workspace: into, yolo, role, team, site, asker = "agent" }: AgentAsk): Promise<string> {
+  async function placement(ref: WorkspaceRef, site: Site, share?: true) {
+    if (!share) return site;
+    const ws = runtime.deckStore.getSnapshot().workspaces.find((row) => row.id === ref.id && row.instance === ref.instance);
+    if (!ws) throw new Error("workspace gone before Share");
+    const { teamBirth } = await import("../../app/teamBirth");
+    const birth = await teamBirth(ws, "", site, runtime.previewTeamTarget);
+    if (birth.kind !== "ready" || birth.site.kind !== "checked") throw new Error(`cannot share: ${JSON.stringify(birth)}`);
+    return { ...birth.site, share };
+  }
+  async function addAgent({ agentType = STUB_AGENT, endpoint, workspace: into, yolo, role, team, site, share, asker = "agent" }: AgentAsk): Promise<string> {
     const draft = { agentType, ...(endpoint !== undefined && { location: { kind: "remote" as const, endpoint } }), yolo };
     const ref = into ?? (await workspaceUp());
     // As the app does it: onto the team named, or as a new team's first
@@ -976,7 +986,7 @@ export async function startDeck(
     const added =
       team !== undefined
         ? await runtime.orchestrator.createPane({ workspace: ref, pane: draft, team, role, asker })
-        : await runtime.orchestrator.createTeam({ workspace: ref, name: "", site: site ?? { kind: "root" }, member: { pane: draft, role, asker } });
+        : await runtime.orchestrator.createTeam({ workspace: ref, name: "", site: await placement(ref, site ?? { kind: "root" }, share), member: { pane: draft, role, asker } });
     if (added.kind !== "accepted") throw new Error(`no agent: ${JSON.stringify(added)}`);
     const paneId = added.minted.panes[0];
     if (!paneId) throw new Error("the machine minted no pane");
@@ -1048,8 +1058,9 @@ export async function startDeck(
     workspaceUp,
     anotherWorkspace: (name, cwd) => makeWorkspace(name, cwd, null),
     addAgent,
-    async teamUp(name, site, into) {
-      const made = await runtime.orchestrator.createTeam({ workspace: into ?? (await workspaceUp()), name, site });
+    async teamUp(name, site, into, options) {
+      const workspace = into ?? (await workspaceUp());
+      const made = await runtime.orchestrator.createTeam({ workspace, name, site: await placement(workspace, site, options?.share) });
       if (made.kind !== "accepted" || !made.minted.team) throw new Error(`no team: ${JSON.stringify(made)}`);
       const team = made.minted.team;
       const teams = () => runtime.deckStore.getSnapshot().workspaces.flatMap((ws) => ws.teams ?? []);

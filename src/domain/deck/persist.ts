@@ -495,6 +495,14 @@ function readTarget(value: unknown, team: Team, folders: ProjectFolder[]): Team[
   const at = team.location;
   if (at.kind === "provisioning") return value.kind === "pending" ? { ...value, kind: "pending" } : undefined;
   if (value.kind === "legacy" && at.cwd.trim()) return { ...value, kind: "legacy" };
+  if (value.kind === "linked" && typeof value.folderId === "string" && folders.some((folder) => folder.id === value.folderId)
+    && typeof value.path === "string" && value.path.startsWith("/") && sameDirectory(value.path, at.cwd)
+    && isJsonRecord(value.registration)) {
+    const { checkout, admin } = value.registration;
+    if (typeof checkout === "string" && checkout.trim() && typeof admin === "string" && admin.trim()) {
+      return { ...value, kind: "linked", folderId: value.folderId, path: value.path, registration: { ...value.registration, checkout, admin } };
+    }
+  }
   if (value.kind === "main" && typeof value.folderId === "string" &&
     folders.some((folder) => folder.id === value.folderId && sameDirectory(folder.path, at.cwd))) {
     return { ...value, kind: "main", folderId: value.folderId };

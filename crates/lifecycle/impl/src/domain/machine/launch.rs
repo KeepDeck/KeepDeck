@@ -193,9 +193,8 @@ fn team_blocked(read: &Reading, team: &TeamId) -> Option<Refusal> {
 /// applies the pane's addition, before it reports it — a continued pane has
 /// its plan by then — so the lease comes before the row and the admission
 /// after. Judged by the team the operation bringing it in lands it on, the
-/// two read the same. A team that same operation makes, not added yet,
-/// stands at once when it has no checkout to make, and is being made when
-/// it has one. A pane nothing brings in is forgotten, or not known.
+/// two read the same. A team attaching to a verified directory must save
+/// the entire seat before any of its panes can launch.
 fn unseen_blocked(read: &Reading, pane: &PaneId) -> Option<Refusal> {
     let state = read.state;
     if state.forgotten.panes.contains(pane) {
@@ -212,7 +211,7 @@ fn unseen_blocked(read: &Reading, pane: &PaneId) -> Option<Refusal> {
         // workspace can take a creation over before its team is added, and
         // the workspace's own reading refuses first; this says it too.
         Some(create) if create.abandoned => Some(Refusal::TargetLeaving),
-        Some(create) if !create.worktree() => None,
+        Some(create) if !create.worktree() && create.selection.is_none() => None,
         Some(_) => Some(Refusal::Busy),
         None => Some(Refusal::NotFound),
     }

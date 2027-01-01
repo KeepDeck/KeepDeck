@@ -1,3 +1,5 @@
+import { teamPreview } from "../testing/teamPreview";
+import type { PreviewTarget } from "./teamBirth";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentDialogResult } from "../domain/agents";
 import { NO_AGENT_MESSAGE, TEAM_FULL_MESSAGE, WORKSPACE_GONE_MESSAGE, type Workspace } from "../domain/deck";
@@ -37,14 +39,19 @@ function setup(ws: Workspace = workspace(), teamsAt: Record<string, string[]> = 
   const createTeam = vi.fn(async (_request: CreateTeamRequest) => accepted("team-2"));
   const resumeSession = vi.fn(async () => accepted());
   const forkSession = vi.fn(async () => accepted());
-  const teamsIn = vi.fn(async (path: string) => teamsAt[path] ?? []);
+  const previewTeamTarget = vi.fn<PreviewTarget>(async (_, folderId, target) => {
+    const path = target.kind === "main" ? ws.cwd : target.path;
+    return teamPreview(ws, folderId, target, (teamsAt[path] ?? []).map((team) => ({
+      workspace: ws.id, team, user: { kind: "team", team, path },
+    })));
+  });
   const enterTeam = vi.fn(async () => ({ kind: "done" as const }));
   const rememberModel = vi.fn();
   const doors = createAgentDoors({
     orchestrator: { createPane, createTeam, resumeSession, forkSession },
     deck: { workspaces: () => [ws], rememberModel },
     stage: { enterTeam },
-    teamsIn,
+    previewTeamTarget,
   });
   const ref = { id: ws.id, instance: ws.instance };
   const team = (result: Partial<AgentDialogResult> = {}) =>
@@ -55,7 +62,7 @@ function setup(ws: Workspace = workspace(), teamsAt: Record<string, string[]> = 
       target: { kind: "member", teamId: "team-1", teamName: "api", cwd },
       result: { ...fresh(), ...result },
     });
-  return { doors, ref, createPane, createTeam, resumeSession, forkSession, teamsIn, enterTeam, rememberModel, team, member };
+  return { doors, ref, createPane, createTeam, resumeSession, forkSession, previewTeamTarget, enterTeam, rememberModel, team, member };
 }
 
 describe("agent doors — a new team", () => {
@@ -73,7 +80,7 @@ describe("agent doors — a new team", () => {
     });
     // A new worktree's place is the machine's to refuse: nothing asks who
     // works there.
-    expect(h.teamsIn).not.toHaveBeenCalled();
+    expect(h.previewTeamTarget).not.toHaveBeenCalled();
     expect(h.enterTeam).toHaveBeenCalledWith("ws-1", "team-2");
     expect(h.createPane).not.toHaveBeenCalled();
   });
@@ -105,12 +112,12 @@ describe("agent doors — a new team", () => {
   it("asks instead of refusing when the directory is another team's, and issues the SAME create on the answer", async () => {
     const h = setup(workspace(), { "/repo": ["team-1"] });
     const asked = await h.team({ teamName: "docs" });
-    expect(asked).toMatchObject({ kind: "ask-shared", path: "/repo", holder: { teamId: "team-1", teamName: "api" } });
+    expect(asked).toMatchObject({ kind: "ask-shared", path: "/repo", users: [expect.stringContaining("team-1")] });
     expect(h.createTeam).not.toHaveBeenCalled();
     if (asked.kind !== "ask-shared") throw new Error("expected a question");
 
     expect(await asked.anyway()).toEqual({ kind: "done" });
-    expect(h.createTeam).toHaveBeenCalledExactlyOnceWith({ workspace: h.ref, name: "docs", site: { kind: "root" } });
+    expect(h.createTeam).toHaveBeenCalledExactlyOnceWith({ workspace: h.ref, name: "docs", site: expect.objectContaining({ kind: "checked", share: true, users: [expect.objectContaining({ team: "team-1" })] }) });
     expect(h.enterTeam).toHaveBeenCalledWith("ws-1", "team-2");
   });
 
@@ -139,7 +146,7 @@ describe("agent doors — a new team", () => {
   it("makes a team that names no agent — a team needs none", async () => {
     const h = setup();
     expect(await h.team({ agentType: null, teamName: "docs" })).toEqual({ kind: "done" });
-    expect(h.createTeam).toHaveBeenCalledWith(expect.objectContaining({ site: { kind: "root" } }));
+    expect(h.createTeam).toHaveBeenCalledWith(expect.objectContaining({ site: expect.objectContaining({ kind: "checked", share: false }) }));
   });
 });
 

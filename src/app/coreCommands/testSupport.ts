@@ -1,3 +1,4 @@
+import { teamPreview } from "../../testing/teamPreview";
 import { createCommandRegistry } from "../commands/registry";
 /**
  * The host the core commands are registered against: the mocked IPC they
@@ -22,7 +23,7 @@ import {
   type Workspace,
 } from "../../domain/deck";
 import { seatOnRoot, testTeamId, type SeatedPane } from "../../domain/deck/teams/testSupport";
-import { memberDraft, roleRefused, type AgentDraft, type IntentOutcome, type MemberAsker, type Minted, type OwnerRefusal, type ResumeOutcome, type Site, type SuspendResult } from "../../domain/lifecycle";
+import { memberDraft, roleRefused, type AgentDraft, type IntentOutcome, type MemberAsker, type Minted, type OwnerRefusal, type ResumeOutcome, type SuspendResult } from "../../domain/lifecycle";
 import { seatsOnTeam, type TeamSeat } from "../../domain/mail";
 import type { PaneActivity } from "../../domain/status";
 import { shipped } from "../../ipc/generated/roles/catalogExamples";
@@ -46,8 +47,10 @@ const rejected = (why: OwnerRefusal): IntentOutcome => ({ kind: "refused", refus
 /** Where the deck draws a team the machine made at `site`: attached to the
  * root or a folder that exists, or a worktree card heading for its place —
  * the one typed, else the workspace's first. */
-function locationAt(ws: Workspace, site: Site): TeamLocation {
+function locationAt(ws: Workspace, site: CreateTeamRequest["site"]): TeamLocation {
   switch (site.kind) {
+    case "checked":
+      return { kind: "attached", cwd: site.checked.cwd };
     case "root":
       return { kind: "attached", cwd: ws.cwd };
     case "existing":
@@ -276,13 +279,15 @@ export function setup(workspaces: Workspace[]) {
   };
   /** The machine's word on who works in a folder: here, the teams the deck
    * draws attached there. */
-  const teamsIn = vi.fn(async (path: string) =>
-    workspaces.flatMap((ws) =>
-      (ws.teams ?? [])
-        .filter((candidate) => candidate.location.kind === "attached" && sameDirectory(candidate.location.cwd, path))
-        .map((candidate) => candidate.id),
-    ),
-  );
+  const previewTeamTarget = vi.fn<CoreCommandDeps["previewTeamTarget"]>(async (ref, folderId, target) => {
+    const ws = lifetime(ref);
+    if (!ws) return { kind: "refused", refusal: { kind: "notFound" } };
+    const path = target.kind === "main" ? ws.cwd : target.path;
+    return teamPreview(ws, folderId, target, workspaces.flatMap((row) =>
+      (row.teams ?? []).filter((team) => team.location.kind === "attached" && sameDirectory(team.location.cwd, path))
+        .map(({ id }) => ({ workspace: row.id, team: id, user: { kind: "team" as const, team: id, path } })),
+    ));
+  });
   const openSettings = vi.fn(() => true);
   const openUsage = vi.fn(() => true);
   // A fake library, not the real one over a mocked IPC: the library's own rules
@@ -330,7 +335,7 @@ export function setup(workspaces: Workspace[]) {
     judgeSpawn,
     judgeControl,
     models,
-    teamsIn,
+    previewTeamTarget,
     activateTeam,
     requestDisbandTeam,
     requestSuspendTeam,
@@ -369,7 +374,7 @@ export function setup(workspaces: Workspace[]) {
     judgeSpawn,
     judgeControl,
     models,
-    teamsIn,
+    previewTeamTarget,
     activateTeam,
     requestDisbandTeam,
     requestSuspendTeam,

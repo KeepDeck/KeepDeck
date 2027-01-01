@@ -44,7 +44,7 @@ import {
 } from "./app/notificationProducers";
 import { liveOutsideSessions } from "./app/liveSessions";
 import { useCallback } from "react";
-import { sharedDirectoryAsk } from "./app/sharedDirectoryMessage";
+import { sharedDirectoryAsk } from "./presentation/sharedDirectoryMessage";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { ModalOverlay } from "./ui/ModalOverlay";
 // The UI font (tokens.css --kd-font-ui) — its @font-face rules, before the
@@ -431,7 +431,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
           {agentFlow.sharedAsk && (
             <ConfirmDialog
               {...sharedDirectoryAsk(
-                agentFlow.sharedAsk.holder,
+                agentFlow.sharedAsk.users,
                 agentFlow.sharedAsk.path,
               )}
               confirmLabel="Create anyway"

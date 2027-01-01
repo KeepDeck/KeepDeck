@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { act } from "react";
+import { flushed } from "../testing/host/stage";
 import { afterEach, describe, expect, it } from "vitest";
 import { dialogHeld, type useAgentDialog as UseAgentDialog } from "./useAgentDialog";
 import { rosterDoors } from "../ipc/roles";
@@ -342,7 +343,9 @@ describe("the agent dialog, on the host", () => {
       const ran = async (yolo: boolean) => {
         const paneId = await d.addAgent({ role: "lead", team, yolo });
         const session = await d.upAndBound(paneId);
+        const mark = host().tape.length;
         await d.closeAgent(paneId);
+        await until("Close has released the session", () => d.over(mark));
         return session;
       };
       const inYolo = await ran(true);
@@ -352,11 +355,17 @@ describe("the agent dialog, on the host", () => {
       const elsewhere = join(host().home, "two");
       mkdirSync(elsewhere);
       const two = await d.anotherWorkspace("two", elsewhere);
-      const there = await d.teamUp("there", { kind: "existing", cwd: host().work }, two);
+      await flushed(host(), d);
+      await d.deckSaved();
+      await until("the previous operation has settled", () => d.decided());
+      const there = await d.teamUp("there", { kind: "existing", cwd: host().work }, two, { share: true });
       const resumed = await d.runtime.orchestrator.resumeSession(two.id, { agent: STUB_AGENT, sessionId: twice, cwd: host().work }, { team: there, role: "lead", yolo: true, asker: "agent" });
       expect(resumed.kind).toBe("accepted");
       await until("it ran there in YOLO", () => (d.runtime.deckStore.getSnapshot().journal.records[two.id] ?? []).some((record) => record.sessionId === twice && record.yolo === true));
       // A team with nobody on it, in a folder none of them ran in.
+      await flushed(host(), d);
+      await d.deckSaved();
+      await until("the previous operation has settled", () => d.decided());
       const empty = await d.teamUp("empty", { kind: "root" }, two);
       // One the agent's store holds that never ran on this deck.
       writeFileSync(join(d.stub.storeDir, "never-here.jsonl"), `${JSON.stringify({ type: "turn", role: "user", text: "never on a deck" })}\n`);
@@ -744,6 +753,9 @@ describe("the agent dialog, on the host", () => {
     it("asks instead of failing when the folder is another team's, and makes the team on the answer", async () => {
       const d = await open();
       await d.agentUp();
+      await flushed(host(), d);
+      await d.deckSaved();
+      await until("the previous bindings are published", () => d.decided());
       const holder = d.workspace().teams?.[0];
       if (!holder) throw new Error("no team");
       const { flow, failures } = await dialogOn(d);
@@ -752,12 +764,12 @@ describe("the agent dialog, on the host", () => {
       await until("the question is asked", () => flow().sharedAsk !== null);
       // Not a failure: nobody has been asked yet, and nothing was made.
       expect(failures).toEqual([]);
-      expect(flow().sharedAsk).toMatchObject({ path: host().work, holder: { teamId: holder.id, teamName: holder.name } });
+      expect(flow().sharedAsk).toMatchObject({ path: host().work, users: expect.arrayContaining([expect.stringContaining(holder.id)]) });
       expect(flow().dialog).toBeNull();
       expect(d.intents().slice(asked).some((intent) => intent.kind === "createTeam")).toBe(false);
       await act(async () => flow().sharedAsk?.confirm());
       await until("the team stands", () => (d.workspace().teams ?? []).some((made) => made.name === "docs"));
-      expect(d.intents().slice(asked)).toEqual([expect.objectContaining({ kind: "createTeam", draft: { name: "docs" }, site: { kind: "existing", cwd: host().work } })]);
+      expect(d.intents().slice(asked)).toEqual([expect.objectContaining({ kind: "createTeam", draft: { name: "docs" }, site: expect.objectContaining({ kind: "checked", share: true, checked: expect.objectContaining({ cwd: host().work }) }) })]);
       expect(flow().sharedAsk).toBeNull();
       await until("it is entered", () => teamOpen(d) === d.workspace().teams?.find((made) => made.name === "docs")?.id);
     });

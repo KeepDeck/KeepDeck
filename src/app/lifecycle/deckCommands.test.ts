@@ -56,6 +56,7 @@ function rig(toTray = false) {
   const planned = new Map<string, string>();
   const process = { failed: false, terminal: null as number | null | undefined };
   const owner = createDeckCommands(store, queue.writes, roster, {
+    confirmTeam: vi.fn(),
     confirmDetach: async (_id, _ws, _folder, write) => write(() => true),
     assignments: {
       observe: () => process.terminal === undefined ? undefined : {

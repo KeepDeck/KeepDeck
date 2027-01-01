@@ -457,7 +457,10 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
             let Some(members) = seated.collect::<Option<Vec<_>>>() else {
                 return refuse(fx, ask, Refusal::Busy);
             };
-            let create = create::Create::new(team, draft, site, members, None, false);
+            let mut create = create::Create::new(team, draft, site, members, None, false);
+            if let Err(reason) = create.select_target(state, &workspace) {
+                return refuse(fx, ask, reason);
+            }
             let id = state.mint_op();
             state.ops.insert(id, Op::new(workspace, ask, journaled, Kind::Create(Box::new(create))));
         }
@@ -483,6 +486,9 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
             state.ops.insert(id, Op::new(workspace, ask, false, Kind::Seat(Seat::new(team, pane, member, None, ids.next()))));
         }
         Intent::Continue { workspace, landing, source, how, member } => {
+            if matches!(landing, Landing::NewTeam { site: Site::Checked { .. }, .. }) {
+                return refuse(fx, ask, Refusal::Changed);
+            }
             if how == Continuation::Resume && state.resume_reserved(&source) {
                 return refuse(fx, ask, Refusal::Busy);
             }

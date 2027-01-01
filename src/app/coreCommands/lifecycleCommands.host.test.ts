@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { act } from "react";
+import { flushed } from "../../testing/host/stage";
 import { afterEach, describe, expect, it } from "vitest";
 import type { CommandArgs, RawArgs } from "../../domain/commands";
 import { createFailed, type Workspace } from "../../domain/deck";
@@ -61,14 +62,21 @@ describe("the agents' lifecycle commands, on the host", () => {
     expect(journal[journal.length - 1]).toMatchObject({ commandId: id, source: { kind: "external", client: "mcp", pane: { id: paneId } } });
     return answer;
   };
+  async function savedBindings(d: Deck) {
+    await flushed(host(), d);
+    await d.deckSaved();
+    await until("the previous bindings are published", () => d.decided());
+  }
+
   /** The agent a scenario's calls come from when the scenario has none of
    * its own: a lead on a team in a folder of its own, so the workspace's
    * root stays the scenario's, up and bound. */
   async function driver(d: Deck): Promise<Ask> {
-    const folder = join(host().work, "driver");
+    const folder = join(host().home, "driver");
     mkdirSync(folder, { recursive: true });
     const paneId = await d.addAgent({ role: "lead", site: { kind: "existing", cwd: folder } });
     await d.upAndBound(paneId);
+    await savedBindings(d);
     return asAgent(d, paneId);
   }
 
@@ -200,6 +208,8 @@ describe("the agents' lifecycle commands, on the host", () => {
     const [member] = panesOf(d.workspace(), text(one, "teamId"));
     expect(member?.id).toBe(text(one, "paneId"));
     expect(member?.team.role).toBe("lead");
+    await d.upAndBound(member.id);
+    await savedBindings(d);
 
     expect(refused(await ask("team.create", { workspace: ws.id, directory: "root", name: "two", agentType: STUB_AGENT, model: "cli-default", role: "lead" }))).toContain("one");
     expect(teamNamed(d.workspace(), "two")).toBeUndefined();
@@ -324,6 +334,7 @@ describe("the agents' lifecycle commands, on the host", () => {
       const { ws, paneId: lead } = await d.agentUp();
       const folder = join(host().work, "other");
       mkdirSync(folder, { recursive: true });
+      await savedBindings(d);
       const other = await d.teamUp("other", { kind: "existing", cwd: folder });
       await uiOn(d);
       const before = untouched(d);
@@ -537,6 +548,7 @@ describe("the agents' lifecycle commands, on the host", () => {
       const { paneId: sender } = await d.agentUp();
       const folder = join(host().work, "temporary");
       mkdirSync(folder);
+      await savedBindings(d);
       const team = await d.teamUp("temporary", { kind: "existing", cwd: folder });
       const reader = await d.memberUp(team, "lead");
       const session = d.session(reader);
@@ -568,6 +580,7 @@ describe("the agents' lifecycle commands, on the host", () => {
       const mate = await d.memberUp(mine, "impl-1");
       const folder = join(host().work, "other");
       mkdirSync(folder, { recursive: true });
+      await savedBindings(d);
       const other = await d.teamUp("other", { kind: "existing", cwd: folder });
       const otherLead = await d.memberUp(other, "lead");
       const asLead = asAgent(d, lead);
@@ -606,6 +619,7 @@ describe("the agents' lifecycle commands, on the host", () => {
       // with a lead of its own.
       const folder = join(host().work, "impostor");
       mkdirSync(folder, { recursive: true });
+      await savedBindings(d);
       const impostor = await d.teamUp(far, { kind: "existing", cwd: folder }, one);
       const impostorLead = await d.memberUp(impostor, "lead");
       const asLead = asAgent(d, lead);
@@ -843,6 +857,7 @@ describe("the agents' lifecycle commands, on the host", () => {
     for (const folder of [flat, other]) mkdirSync(folder, { recursive: true });
     const peer = await d.addAgent({ role: "peer", site: { kind: "existing", cwd: flat } });
     await d.upAndBound(peer);
+    await savedBindings(d);
     const stranger = await d.addAgent({ role: "lead", site: { kind: "existing", cwd: other } });
     await d.upAndBound(stranger);
     // One of each kind: every command that controls is asked in control.test.
@@ -865,23 +880,10 @@ describe("the agents' lifecycle commands, on the host", () => {
     for (const paneId of [lead, member, peer, stranger]) expect(d.slot(paneId)).toBe("live");
   });
 
-  it("team.disband from its lead takes the team at once, its worktree and branch only with deleteWorktree, and a folder that is no worktree never", async () => {
-    const d = await open();
-    d.gitRepo();
+  async function disbandScenario(d: Deck) {
     const ws = await d.workspaceUp();
     const { flow } = await uiOn(d);
     const ask = await driver(d);
-    const teamUp = async (name: string) => {
-      // Born with its lead, which rises once the worktree is made.
-      const made = answered(await ask("team.create", { workspace: ws.id, name, agentType: STUB_AGENT, model: "cli-default", role: "lead" }));
-      const team = text(made, "teamId");
-      const worktree = worktreeIn(made);
-      await until(`${name} is made`, () => attachedAt(d, team) === worktree.path);
-      const lead = text(made, "paneId");
-      await d.upAndBound(lead);
-      writeFileSync(join(worktree.path, "unsaved.txt"), "not committed");
-      return { team, lead, worktree };
-    };
     const disband = async ({ team, lead }: { team: string; lead: string }, args: RawArgs) => {
       const mark = host().tape.length;
       lastWord(d, lead, "team.disband", { workspace: ws.id, team, ...args });
@@ -893,9 +895,27 @@ describe("the agents' lifecycle commands, on the host", () => {
       expect(flow().closing).toBeNull();
     };
 
+    return { ws, ask, disband };
+  }
+
+  it("team.disband from its lead removes the clean worktree and branch only with deleteWorktree", async () => {
+    const d = await open();
+    d.gitRepo();
+    const { ws, ask, disband } = await disbandScenario(d);
+    const teamUp = async (name: string) => {
+      // Born with its lead, which rises once the worktree is made.
+      const made = answered(await ask("team.create", { workspace: ws.id, name, agentType: STUB_AGENT, model: "cli-default", role: "lead" }));
+      const team = text(made, "teamId");
+      const worktree = worktreeIn(made);
+      await until(`${name} is made`, () => attachedAt(d, team) === worktree.path);
+      const lead = text(made, "paneId");
+      await d.upAndBound(lead);
+      // Both checkouts are clean so only deleteWorktree decides their fate.
+      return { team, lead, worktree };
+    };
     const kept = await teamUp("kept");
     await disband(kept, {});
-    expect(existsSync(join(kept.worktree.path, "unsaved.txt"))).toBe(true);
+    expect(existsSync(kept.worktree.path)).toBe(true);
     expect(branches()).toContain(kept.worktree.branch);
 
     const gone = await teamUp("gone");
@@ -903,19 +923,28 @@ describe("the agents' lifecycle commands, on the host", () => {
     expect(existsSync(gone.worktree.path)).toBe(false);
     expect(branches()).not.toContain(gone.worktree.branch);
     expect(existsSync(kept.worktree.path)).toBe(true);
+  });
 
-    // A folder git holds no worktree in stays, and is free for the next team.
+  it("team.disband leaves a plain directory intact and its closed session still requires Share", async () => {
+    const d = await open();
+    const { ws, ask, disband } = await disbandScenario(d);
+    // A plain directory stays. The first team's closed session still uses it.
     const plain = join(host().work, "plain");
     mkdirSync(plain);
     writeFileSync(join(plain, "unsaved.txt"), "not in git");
-    const settle = async () => {
-      const made = answered(await ask("team.create", { workspace: ws.id, directory: plain, agentType: STUB_AGENT, model: "cli-default", role: "lead" }));
+    const createPlain = (shared?: true) => ask("team.create", {
+      workspace: ws.id, directory: plain, agentType: STUB_AGENT, model: "cli-default", role: "lead", ...(shared && { shared }),
+    });
+    const settle = async (shared?: true) => {
+      const made = answered(await createPlain(shared));
       const lead = text(made, "paneId");
       await d.upAndBound(lead);
       return { team: text(made, "teamId"), lead };
     };
     await disband(await settle(), { deleteWorktree: true });
     expect(existsSync(join(plain, "unsaved.txt"))).toBe(true);
-    await settle();
+    await savedBindings(d);
+    expect(refused(await createPlain())).toContain("shared");
+    await settle(true);
   });
 });

@@ -68,7 +68,6 @@ import {
   askLease,
   beginDetach,
   bootHandshake,
-  claimsOn,
   previewFolderChange,
   previewIntent,
   previewTeamTarget,
@@ -86,7 +85,7 @@ import { pickFolder } from "../ipc/dialogs";
 import { createGitOperations } from "./plugins/gitOperations";
 import { createSizeMoves } from "./sizeMoves";
 import { createPlanInputs } from "./planInputs";
-import { claimingTeams, type DeckLoad } from "../domain/lifecycle";
+import type { DeckLoad } from "../domain/lifecycle";
 import { createLifecycleSnapshot } from "./lifecycleSnapshot";
 import { connectLifecycle, sessionHistory } from "./lifecycle/connection";
 import type { WorkspaceRef } from "../domain/workspaceInstance";
@@ -633,6 +632,14 @@ export function createAppRuntime(
 
   const deckOwner = createDeckCommands(deckStore, deckWrites, rosterDoors, {
     assignments,
+    confirmTeam(id, ws, folderId, write) {
+      const failed: Outcome = { kind: "rejected", why: { kind: "historyUnavailable" } };
+      return withFolderFacts<Outcome>(ws, folderId, failed, async (read, current) => {
+        const reply = await beginDetach(id, read);
+        if (reply.kind !== "answered" || reply.answer.kind !== "teamTarget" || reply.answer.op !== id.op) return failed;
+        return write(current, reply.answer.destination);
+      }, "all");
+    },
     confirmDetach(id, ws, folderId, write) {
       const failed: Outcome = { kind: "rejected", why: { kind: "historyUnavailable" } };
       return withFolderFacts<Outcome>(ws, folderId, failed, async (read, current) => {
@@ -863,9 +870,15 @@ export function createAppRuntime(
     armRefusals.retain(paneFolders(workspaces));
     stagingTrims.keep(workspaces.map((ws) => ws.instance));
   });
-  /** The teams the lifecycle machine says work in a folder — what the
-   * "+ Team" question and `team.create`'s refusal name. */
-  const teamsIn = async (path: string) => claimingTeams(await claimsOn(path));
+  /** The checked directory and everyone who uses it, across projects. */
+  async function previewTarget(workspace: WorkspaceRef, folderId: string, target: ExistingTeamTarget, team: TeamId | null = null): Promise<TeamTargetPreview> {
+    const stale: TeamTargetPreview = { kind: "refused", refusal: { kind: "workspaceChanged" } };
+    return withFolderFacts<TeamTargetPreview>(workspace, folderId, stale, async (read, current) => {
+      const answer = await previewTeamTarget(read, team, target);
+      return current() ? answer : stale;
+    }, "all").catch(() => ({ kind: "usageUnknown", users: [] }));
+  }
+
   const application = createApplicationController({
     openReview: reviews.open,
     registry,
@@ -886,7 +899,7 @@ export function createAppRuntime(
     previewClose: previewIntent,
     models: modelCatalogs,
     roles: { catalog: getRoleCatalog, create: createRole },
-    teamsIn,
+    previewTeamTarget: previewTarget,
   });
   const openReference = createReferenceOpener({ deck: deckStore, feed: tasks.access.feed, application });
   const pluginDeckBridge = createPluginDeckBridge(deckStore, plugins);
@@ -948,13 +961,7 @@ export function createAppRuntime(
     shell,
     notificationPermission,
     directoryProbe,
-    async previewTeamTarget(workspace: WorkspaceRef, folderId: string, target: ExistingTeamTarget, team: TeamId | null = null): Promise<TeamTargetPreview> {
-      const stale: TeamTargetPreview = { kind: "refused", refusal: { kind: "workspaceChanged" } };
-      return withFolderFacts<TeamTargetPreview>(workspace, folderId, stale, async (read, current) => {
-        const answer = await previewTeamTarget(read, team, target);
-        return current() ? answer : stale;
-      }, "all").catch(() => ({ kind: "usageUnknown", users: [] }));
-    },
+    previewTeamTarget: previewTarget,
     async previewFolderChange(workspace: WorkspaceRef, from: ProjectFolder, path: string): Promise<FolderChange> {
       const stale: FolderChange = { kind: "refused", refusal: { kind: "workspaceChanged" } };
       return withFolderFacts<FolderChange>(workspace, from.id, stale, async (read, current) => {
@@ -1142,7 +1149,7 @@ export function createAppRuntime(
         rememberModel: createDeckActions(deckStore).rememberModel,
       },
       stage: stageActions,
-      teamsIn,
+      previewTeamTarget: previewTarget,
     }),
     fileOpen,
   };

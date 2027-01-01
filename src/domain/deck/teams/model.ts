@@ -61,7 +61,11 @@ export type TeamProvisioning = Extract<TeamLocation, { kind: "provisioning" }>;
 export interface Team {
   /** A main checkout references a folder. Legacy placements and open
    * tickets keep their own path in location. */
-  target?: { kind: "main"; folderId: string } | { kind: "legacy" } | { kind: "pending" };
+  target?:
+    | { kind: "main"; folderId: string }
+    | { kind: "linked"; folderId: string; path: string; registration: { checkout: string; admin: string } }
+    | { kind: "legacy" }
+    | { kind: "pending" };
   /** The join key every member holds, and what a mail address names —
    * `team-` and a random token, minted once by [`mintTeamId`] and kept
    * for the team's life. Never handed to another team: a disbanded team's

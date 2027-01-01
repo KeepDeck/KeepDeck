@@ -176,7 +176,7 @@ export interface ApplicationControllerDeps {
   /** The role catalog, for the roles commands. */
   roles: CoreCommandDeps["roles"];
   /** The teams the lifecycle machine says work in a folder. */
-  teamsIn(path: string): Promise<string[]>;
+  previewTeamTarget: CoreCommandDeps["previewTeamTarget"];
 }
 
 export function createApplicationController({
@@ -196,7 +196,7 @@ export function createApplicationController({
   previewClose,
   models,
   roles,
-  teamsIn,
+  previewTeamTarget,
 }: ApplicationControllerDeps): ApplicationController {
   const actions = createDeckActions(deck);
   let ui: ApplicationUi | null = null;
@@ -371,7 +371,7 @@ export function createApplicationController({
         teamActs: orchestrator.teamActs,
         suspendTeam: orchestrator.suspendTeam,
         models,
-        teamsIn,
+        previewTeamTarget,
         activateTeam,
         requestSuspendTeam: (wsId, teamId) => requireUi().requestSuspendTeam(wsId, teamId),
         resumeTeam: orchestrator.resumeTeam,

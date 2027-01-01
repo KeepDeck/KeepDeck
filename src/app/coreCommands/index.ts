@@ -111,7 +111,7 @@ export interface CoreCommandDeps {
   models: ModelsPort;
   /** The teams the lifecycle machine says work in a folder — what an
    * occupied directory is refused by, naming its team. */
-  teamsIn(path: string): Promise<string[]>;
+  previewTeamTarget: import("../teamBirth").PreviewTarget;
   /** Put the person inside a team — its workspace on screen, the team open
    * on the stage — the operation a team card performs. */
   activateTeam(wsId: string, teamId: string): void;

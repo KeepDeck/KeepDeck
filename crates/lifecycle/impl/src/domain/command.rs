@@ -35,11 +35,34 @@ pub enum Owner {
 /// Native command owners. All other owners answer from the active page.
 pub const CARRIED: &[Owner] = &[Owner::Boards];
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum TeamBinding {
+    Main { folder_id: String },
+    Linked { folder_id: String, path: Dir, registration: super::doors::LinkedKey },
+    Legacy,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "lifecycle/")]
+pub struct TeamDestination {
+    pub cwd: Dir,
+    pub branch: Option<String>,
+    pub target: TeamBinding,
+}
+
 /// Where a team row says it runs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub enum TeamPlace {
+    Checking {
+        #[serde(rename = "folderId")]
+        folder_id: String,
+        instance: String,
+        replay: Option<Box<TeamDestination>>,
+    },
     Attached { cwd: Dir, branch: Option<String> },
     /// Its worktree is being created by the ticket of `op`.
     Provisioning { op: OpId, path: Dir, branch: String, base: Option<String> },

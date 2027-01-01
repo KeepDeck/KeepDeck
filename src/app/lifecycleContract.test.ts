@@ -47,7 +47,7 @@ describe("the lifecycle's wire, as the page takes it", () => {
     expectTypeOf<DeckFacts>().toEqualTypeOf<WireDeckFacts>();
     expectTypeOf<Minted>().toEqualTypeOf<WireMinted>();
     expectTypeOf<Consent>().toEqualTypeOf<WireConsent>();
-    expectTypeOf<Site>().toEqualTypeOf<WireSite>();
+    expectTypeOf<Site>().toEqualTypeOf<Exclude<WireSite, { kind: "checked" }>>();
     expectTypeOf<PanePhase>().toEqualTypeOf<WirePanePhase>();
     expectTypeOf<TeamControls>().toEqualTypeOf<Omit<TeamActs, "gates">>();
     expectTypeOf<AgentLifecycle>().toEqualTypeOf<WireAgentLifecycle>();

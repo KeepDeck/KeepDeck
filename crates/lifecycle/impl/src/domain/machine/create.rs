@@ -8,6 +8,8 @@
 //! back everything the fork made.
 
 use super::boundary::Boundary;
+mod target;
+pub(super) use target::begin_target;
 use super::{answer_op, durable, finish, Clean, Effect, Event, Fx, Kind, Op, State, StepResult, Timer, Warning, HOOK_DEADLINE};
 use crate::domain::command::{Cmd, Member, Outcome, Revision, TeamPlace};
 use crate::domain::dir::Dir;
@@ -44,6 +46,8 @@ pub struct Create {
     pub team: TeamId,
     pub draft: Draft,
     pub site: Site,
+    #[serde(default)]
+    pub(super) selection: Option<Box<target::Selection>>,
     pub members: Vec<Member>,
     /// The first member resumes this conversation.
     pub resume: Option<SessionKey>,
@@ -82,6 +86,7 @@ impl Create {
             team,
             draft,
             site,
+            selection: None,
             members,
             resume,
             plan_expired: false,
@@ -583,7 +588,7 @@ fn place(state: &mut State, id: OpId) -> Option<Refusal> {
             let Some(n) = places::first_free(&held, base, &ws.name, create.from) else { return Some(Refusal::LocationHeld) };
             (places::path(base, &ws.name, n), places::branch(&ws.name, n))
         }
-        Site::Root | Site::Existing { .. } => return None,
+        Site::Root | Site::Existing { .. } | Site::Checked { .. } => return None,
     };
     if super::managed::reserved(state, &candidate.0)
         || state.world.workspaces.values().filter_map(|row| row.base.as_ref()).any(|base| candidate.0.contains(base))
@@ -908,6 +913,9 @@ fn add_team(state: &mut State, id: OpId, fx: &mut Fx) {
                 finish(state, id);
                 return;
             }
+            if create.selection.is_some() && !state.ops[&id].all_settled(state.saved) {
+                return;
+            }
             let Some(at) = made_team_at(state, &workspace, &create, id) else { return workspace_gone(state, id, fx) };
             let minted = Minted {
                 team: Some(create.team.clone()),
@@ -919,11 +927,15 @@ fn add_team(state: &mut State, id: OpId, fx: &mut Fx) {
             for member in &create.members {
                 seat_pane(&mut state.world, workspace.clone(), create.team.clone(), member.pane, outcome, None);
             }
+            let saved_seat = create.selection.is_some().then(|| (minted.panes.clone(), outcome.revision()));
             let op = state.ops.get_mut(&id).expect("the op");
             answer_op(op, fx, Answer::Accepted { op: id, minted });
             let Kind::Create(create) = &mut op.kind else { return };
             create.protected = Some(protected);
             create.stage = if create.worktree() { CreateStage::Creating } else { CreateStage::Settling };
+            if let Some((panes, revision)) = saved_seat {
+                super::start::seated(state, id, panes, revision);
+            }
         }
     }
 }
@@ -933,6 +945,10 @@ fn add_team(state: &mut State, id: OpId, fx: &mut Fx) {
 fn team_place(state: &State, workspace: &WorkspaceId, create: &Create, id: OpId) -> Option<TeamPlace> {
     Some(match &create.ticket {
         Some(ticket) => TeamPlace::Provisioning { op: id, path: ticket.path.clone(), branch: ticket.branch.clone(), base: ticket.base.clone() },
+        None if create.selection.is_some() => {
+            let request = &create.selection.as_ref()?.request;
+            TeamPlace::Checking { folder_id: request.folder_id.clone(), instance: request.instance.clone(), replay: None }
+        }
         None => TeamPlace::Attached { cwd: attached_cwd(state, workspace, &create.site)?, branch: None },
     })
 }
@@ -943,6 +959,11 @@ fn team_place(state: &State, workspace: &WorkspaceId, create: &Create, id: OpId)
 fn made_team_at(state: &State, workspace: &WorkspaceId, create: &Create, id: OpId) -> Option<TeamAt> {
     Some(match &create.ticket {
         Some(ticket) => TeamAt::Creating { op: id, ticket: ticket.clone() },
+        None if create.selection.is_some() => {
+            state.world.workspaces.get(workspace)?;
+            let destination = create.selection.as_ref()?.granted.as_ref()?.destination();
+            TeamAt::Attached { cwd: destination.cwd, branch: destination.branch }
+        }
         None => TeamAt::Attached { cwd: attached_cwd(state, workspace, &create.site)?, branch: None },
     })
 }
@@ -952,6 +973,7 @@ fn made_team_at(state: &State, workspace: &WorkspaceId, create: &Create, id: OpI
 fn attached_cwd(state: &State, workspace: &WorkspaceId, site: &Site) -> Option<Dir> {
     match site {
         Site::Existing { cwd } => Some(cwd.clone()),
+        Site::Checked { checked, .. } => Some(checked.cwd.clone()),
         Site::Root | Site::New { .. } => state.world.workspaces.get(workspace).map(|row| row.primary.path.clone()),
     }
 }
