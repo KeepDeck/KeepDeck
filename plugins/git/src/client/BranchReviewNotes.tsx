@@ -112,7 +112,6 @@ export function BranchEditor({ input, model, copy, done }: {
   const file = input.location?.file;
   const subscribeFile = useCallback((listener: () => void) => file ? model.subscribeFile(file, listener) : () => {}, [file, model]);
   const canSave = useSyncExternalStore(subscribeFile, () => model.canSave(input));
-  const error = state.draftFailure?.input.id === input.id ? state.draftFailure.error : undefined;
 
   useLayoutEffect(() => {
     const node = field.current;
@@ -128,7 +127,6 @@ export function BranchEditor({ input, model, copy, done }: {
     <legend>{reviewInputLabel(input)} · {input.restored ? "Recovered unsaved input" : "Unsaved"}</legend>
     {input.storage === "stored" && <span>Stored privately</span>}
     <InputStorageStatus input={input} model={model} />
-    {error && <div role="alert">{reviewErrors[error]}</div>}
     {tooLong && <div role="alert">Input is limited to 64 KiB.</div>}
     <fieldset disabled={pending || state.savingInput === input.id || input.discardRequested}><MarkdownEditor field={field} label={input.edit ? "Edit draft" : input.threadId ? "Reply" : "Comment"}
       value={body} placeholder="Write a private draft…" preview={<ReviewText text={body} copy={copy} />}

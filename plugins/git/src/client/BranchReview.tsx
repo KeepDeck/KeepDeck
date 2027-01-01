@@ -7,8 +7,10 @@ import type { CopyReviewText } from "./BranchReviewNotes";
 import type { BranchHistoryState } from "./branchHistory";
 import { createBranchReviewFiles, type BranchComparison } from "./branchReviewFiles";
 import { BranchReviewInputs, createBranchReview, type ReviewAttempts } from "./branchReviewModel";
+import { ReviewNotificationMemory } from "./branchReviewNotifications";
 import type { GraphModel } from "./graphModel";
 import { gitName } from "./names";
+import { AssignmentChanges } from "./reviewModel";
 import { NextReviewRound } from "./NextReviewRound";
 
 type Pair = { choice: BranchComparison; label: string; branch: string };
@@ -20,6 +22,7 @@ export class BranchReviewMemory {
   readonly pairs = new Map<string, Pair>();
   private readonly comparisons = new Map<string, Reading>();
   private readonly pendingDrafts: ReviewAttempts["drafts"] = new Map();
+  readonly notifications = new ReviewNotificationMemory();
   private readonly pendingPublications = new Map<string, NonNullable<ReviewAttempts["publication"]>>();
 
   reading(key: string) {
@@ -80,12 +83,13 @@ type Props = {
   branch: BranchHistoryState;
   panes: PaneSnapshot[];
   teams?: TeamSnapshot[];
+  changes?: AssignmentChanges;
   copy: CopyReviewText;
   invalidate: Parameters<typeof createBranchReviewFiles>[4];
   back(): void;
 };
 
-export function BranchReview({ identity, checkout, memory, git, graph, snapshot, branch, panes, teams, copy, invalidate, back }: Props) {
+export function BranchReview({ identity, checkout, memory, git, graph, snapshot, branch, panes, teams, changes, copy, invalidate, back }: Props) {
   const live = pairFor(branch, snapshot);
   const [pinned, setPinned] = useState(() => memory.pairs.get(identity));
   const [reload, setReload] = useState(0);
@@ -137,17 +141,21 @@ export function BranchReview({ identity, checkout, memory, git, graph, snapshot,
     {branch.failure && <div className="kdg-stream-empty"><Button size="sm" onClick={graph.branch.retry}>Retry</Button></div>}
   </section>;
   return <ReviewPair key={JSON.stringify([key, checkout, snapshot.scope, reload])} reading={memory.reading(key)}
-    checkout={checkout} comparison={key} choice={pair.choice} scope={snapshot.scope} version={version} git={git}
-    invalidate={invalidate} panes={panes} teams={teams} comparisonLabel={pair.label + " → " + pair.branch} copy={copy} back={back} header={header} restart={() => setReload(value => value + 1)} />;
+    notifications={memory.notifications} checkout={checkout} comparison={key} choice={pair.choice}
+    scope={snapshot.scope} version={version} git={git} invalidate={invalidate} panes={panes} teams={teams} changes={changes}
+    comparisonLabel={pair.label + " → " + pair.branch} copy={copy} back={back} header={header} restart={() => setReload(value => value + 1)} />;
 }
 
-function ReviewPair({ reading, checkout, comparison, choice, scope, version, git, invalidate, panes, teams, comparisonLabel, copy, back, header, restart }: {
-  reading: Reading; checkout: string; comparison: string; choice: BranchComparison;
+function ReviewPair({ reading, notifications, checkout, comparison, choice, scope, version, git, invalidate, panes, teams, changes, comparisonLabel, copy, back, header, restart }: {
+  reading: Reading; notifications: ReviewNotificationMemory; checkout: string; comparison: string; choice: BranchComparison;
   scope: string; version: string; git: Props["git"]; invalidate: Props["invalidate"];
-  panes: PaneSnapshot[]; teams?: TeamSnapshot[]; comparisonLabel: string; copy: CopyReviewText; back(): void; header: ReactNode; restart(): void;
+  panes: PaneSnapshot[]; teams?: TeamSnapshot[]; changes?: AssignmentChanges; comparisonLabel: string; copy: CopyReviewText; back(): void; header: ReactNode; restart(): void;
 }) {
   const [files] = useState(() => createBranchReviewFiles(git, scope, version, choice, invalidate));
-  const [model] = useState(() => createBranchReview(files, comparison, reading.inputs, reading.view.current, reading.attempts, checkout));
+  const [assignmentChanges] = useState(() => changes ?? new AssignmentChanges());
+  const [model] = useState(() => createBranchReview(
+    files, comparison, reading.inputs, reading.view.current, reading.attempts, checkout, assignmentChanges, notifications,
+  ));
   const fileList = useSyncExternalStore(files.subscribe, files.getSnapshot);
   const review = useSyncExternalStore(model.subscribe, model.getSnapshot);
   useLayoutEffect(() => {
@@ -162,7 +170,7 @@ function ReviewPair({ reading, checkout, comparison, choice, scope, version, git
   }, [failure, model]);
   return <BranchReviewStream comparison={comparison} files={files} model={model} inputs={reading.inputs}
     related={input => input.checkout === checkout}
-    view={reading.view} panes={panes} teams={teams} comparisonLabel={comparisonLabel} copy={copy} restart={restart}
+    view={reading.view} panes={panes} teams={teams} changes={assignmentChanges} comparisonLabel={comparisonLabel} copy={copy} restart={restart}
     nextRound={review.snapshot && review.current && <NextReviewRound snapshot={review.snapshot} current={review.current} requestVersion={version}
       request={(snapshot, action) => files.review(undefined, snapshot, action)}
       disabled={!review.ready || review.loading || !!review.publication || !!failure}

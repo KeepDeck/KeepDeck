@@ -1,4 +1,4 @@
-import type { GitReviewFailure } from "@keepdeck/plugin-api";
+import type { GitReviewFailure, ReviewReceipt } from "@keepdeck/plugin-api";
 
 export const reviewErrors: Record<GitReviewFailure, string> = {
   quotaExceeded: "Review storage is full. Check storage limits in Settings.",
@@ -7,4 +7,11 @@ export const reviewErrors: Record<GitReviewFailure, string> = {
   missing: "This review is no longer available.",
   invalid: "Check the selected lines and message.",
   unavailable: "Couldn’t confirm the result. Refresh to check the review.",
+};
+
+export const reviewDeliveryStatus: Record<ReviewReceipt["status"], string> = {
+  pending: "Pending",
+  stopped: "Agent stopped",
+  refused: "Declined",
+  delivered: "Delivered to inbox",
 };

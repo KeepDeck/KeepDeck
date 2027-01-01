@@ -64,7 +64,8 @@ export function mergeCatalog(existing: ReviewSummary[], incoming: ReviewSummary[
   return [...existing, ...incoming.filter(item => !seen.has(item.current.reviewUid))];
 }
 
-type AssignmentChange = (current: ReviewRound, assignment?: ReviewAssignment | null) => void;
+export type AssignmentChange = (current: ReviewRound, assignment?: ReviewAssignment | null) => void;
+type AssignAction = Extract<GitReviewAction, { kind: "assign" }>;
 type Assigned = { latest?: ReviewAssignment | null; epochs: Set<string | null>; pending: number };
 
 /** The latest confirmed assignment of each review, shared by the panels of
@@ -81,18 +82,30 @@ export class AssignmentChanges {
     return review;
   }
 
-  /** Run one read or write of a review, including taking its answer. Only
-   * these can bring back a replaced epoch, so with none left forget them. */
-  async track(reviewUid: string, work: () => Promise<void>) {
+  /** A replaced epoch can only return from an overlapping request. Each
+   * open panel keeps its own displayed assignment between requests. */
+  async track<T>(reviewUid: string, work: () => Promise<T>, observed?: ReviewAssignment | null) {
     const review = this.review(reviewUid);
+    if (observed !== undefined) {
+      review.epochs.add(observed?.epoch ?? null);
+      if (review.latest === undefined) review.latest = observed;
+    }
     review.pending++;
     try {
-      await work();
+      return await work();
     } finally {
-      if (!--review.pending) {
-        review.epochs = new Set(review.latest === undefined ? [] : [review.latest?.epoch ?? null]);
-      }
+      if (!--review.pending) this.reviews.delete(reviewUid);
     }
+  }
+
+  assign(current: ReviewRound, assignment: ReviewAssignment | null, assignmentUuid: string | null, from: AssignmentChange,
+    send: (action: AssignAction) => Promise<ReviewAssignment | undefined>) {
+    return this.track(current.reviewUid, async () => {
+      const expectedEpoch = assignment?.epoch ?? null;
+      const updated = await send({ kind: "assign", current, assignmentUuid, expectedEpoch });
+      // A lost response can mean a successful change. Reload before another grant.
+      return this.settle(current, expectedEpoch, updated, from);
+    }, assignment);
   }
 
   /** Take an assignment the host reported. Returns the one to show. */
@@ -158,7 +171,8 @@ export function createReviewAccess(
   function request(action: AssignmentAccessAction) {
     if (!active || pending) return;
     if (action.kind === "reviews") return perform(action);
-    return changes.track(action.kind === "review" ? action.reviewUid : action.current.reviewUid, () => perform(action));
+    return changes.track(action.kind === "review" ? action.reviewUid : action.current.reviewUid,
+      () => perform(action), action.kind === "assign" ? state.assignment : undefined);
   }
 
   async function perform(action: AssignmentAccessAction) {
@@ -549,13 +563,13 @@ export function createReview(
     const { current, assignment, seats } = state;
     if (!current || !currentSummary(state) || assignment === undefined) return;
     if (assignmentUuid && !seats.some(seat => seat.assignmentUuid === assignmentUuid)) return;
-    return run(id => changes.track(current.reviewUid, async () => {
-      const expectedEpoch = assignment?.epoch ?? null;
-      const result = await request(id, { kind: "assign", current, assignmentUuid, expectedEpoch });
-      // A lost response can mean a successful change. Reload before another grant.
-      const updated = result?.kind === "assignment" ? result.assignment : undefined;
-      set({ assignment: changes.settle(current, expectedEpoch, updated, assignmentChanged) });
-    }));
+    return run(async id => {
+      const updated = await changes.assign(current, assignment, assignmentUuid, assignmentChanged, async action => {
+        const result = await request(id, action);
+        return result?.kind === "assignment" ? result.assignment : undefined;
+      });
+      if (id === attempt) set({ assignment: updated });
+    });
   }
 
   function submit(action: ReviewTransition) {

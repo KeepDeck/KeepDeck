@@ -1,13 +1,14 @@
-import { memo, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import type { PaneSnapshot, ReviewAuthor, TeamSnapshot } from "@keepdeck/plugin-api";
+import { Fragment, memo, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Button, Checkbox, CloseIcon } from "@keepdeck/ui-kit";
 import { FloatingPanel } from "@keepdeck/ui-kit/FloatingListbox";
 import { useAwayClose } from "@keepdeck/ui-kit/useAwayClose";
 import { originalDraftLabel, ReviewText, type CopyReviewText } from "./BranchReviewNotes";
 import { publicationDrafts, sameRound, type BranchInput, type BranchReviewModel } from "./branchReviewModel";
+import { noticeRecipientKey } from "./branchReviewNotifications";
 import { FinishReviewSelection } from "./finishReviewSelection";
-import { reviewErrors } from "./reviewMessages";
-import { ReviewRecipients, reviewRecipientChoices, reviewRecipientLabel } from "./ReviewRecipients";
+import { reviewDeliveryStatus, reviewErrors } from "./reviewMessages";
+import { emptyNotificationText, type NotificationText } from "./reviewNotificationMessage";
+import { ReviewNoticeText, ReviewRecipients, reviewRecipientLabel, type RecipientChoices } from "./ReviewRecipients";
 
 type Review = ReturnType<BranchReviewModel["getSnapshot"]>;
 type Props = {
@@ -16,29 +17,30 @@ type Props = {
   inputs: readonly BranchInput[];
   comparison: string;
   comparisonLabel?: string;
-  panes: readonly PaneSnapshot[];
-  teams?: readonly TeamSnapshot[];
+  people: RecipientChoices;
   copy: CopyReviewText;
   openDrafts(): void;
   actions: ReactNode;
+  problems: readonly ReviewProblem[];
 };
+export type ReviewProblem = { key: string; text: string; where?: string; action?: ReactNode };
 type Choices = {
   snapshot: Review["snapshot"];
   current: Review["current"];
   receiptId: Review["receiptId"];
   selection: FinishReviewSelection;
   recipients: Set<string>;
+  message: NotificationText;
 };
 
 const emptySelection = new FinishReviewSelection([]);
 const CommentText = memo(ReviewText);
 const commentsPerPage = 8;
 
-const deliveryStatus = { pending: "Pending", stopped: "Agent stopped", refused: "Declined", delivered: "Delivered" };
 const commentCount = (count: number) => count === 1 ? "1 comment" : count + " comments";
-const recipientKey = (recipient: ReviewAuthor) => recipient.kind === "user" ? "user" : recipient.assignmentUuid;
+const problemText = ({ text, where }: ReviewProblem) => where ? `${text} · ${where}` : text;
 
-export function BranchReviewFinish({ model, review, inputs, comparison, comparisonLabel, panes, teams, copy, openDrafts, actions }: Props) {
+export function BranchReviewFinish({ model, review, inputs, comparison, comparisonLabel, people, copy, openDrafts, actions, problems }: Props) {
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -49,7 +51,6 @@ export function BranchReviewFinish({ model, review, inputs, comparison, comparis
   const { current, drafts: saved, inputFailure } = review;
   const drafts = useMemo(() => publicationDrafts({ current, drafts: saved, inputFailure }, inputs),
     [current, saved, inputFailure, inputs]);
-  const people = useMemo(() => reviewRecipientChoices(review.seats, panes, teams), [panes, teams, review.seats]);
 
   const pending = review.publication;
   const publishing = !!pending && review.loading;
@@ -64,6 +65,8 @@ export function BranchReviewFinish({ model, review, inputs, comparison, comparis
     item.round !== current.number), [current, saved, review.past.length]);
   const unsaved = useMemo(() => inputs.some(input => input.comparison === comparison && input.snapshot === review.snapshot &&
     sameRound(input.round, current)), [comparison, current, inputs, review.snapshot]);
+  const reviewName = [summary ? `Review #${summary.number}` : "Private review",
+    current && `Round ${current.number}`, comparisonLabel].filter(Boolean).join(" · ");
   const selection = active?.selection ?? emptySelection;
   const selectedCount = useSyncExternalStore(selection.subscribe, selection.count);
   useLayoutEffect(() => {
@@ -80,13 +83,16 @@ export function BranchReviewFinish({ model, review, inputs, comparison, comparis
   const visiblePage = Math.min(page, Math.max(0, pageCount - 1));
   const shown = preview.slice(visiblePage * commentsPerPage, (visiblePage + 1) * commentsPerPage);
   const count = pending ? visibleAttempt?.action.selected.length ?? 0 : selectedCount;
-  const recipientKeys = useMemo(() => pending ? visibleAttempt?.action.recipients.map(recipientKey) ?? [] :
+  const recipientKeys = useMemo(() => pending ? visibleAttempt?.action.recipients.map(noticeRecipientKey) ?? [] :
     [...active?.recipients ?? []], [active?.recipients, pending, visibleAttempt]);
   const unavailableRecipient = useMemo(() => !pending && recipientKeys.some(key => !people.has(key)), [pending, people, recipientKeys]);
+  const message = pending ? { text: visibleAttempt?.action.notificationMessage ?? "", tooLong: false }
+    : active?.message ?? emptyNotificationText;
   const displayName = (key: string) => key === "user" ? "User" : reviewRecipientLabel(people, key);
   const writable = model.canWrite();
   const canPublish = pending ? model.canRetryPublication() : !!active && !!count && writable &&
-    !review.inputFailure && review.failure !== "conflict" && !unavailableRecipient;
+    !review.inputFailure && review.failure !== "conflict" && !unavailableRecipient &&
+    (!recipientKeys.length || !message.tooLong);
   const blocked = pending ? pending.snapshot !== review.snapshot ? "Reopen the original snapshot to retry this publication."
     : retrying ? "Publication unconfirmed. Retry safely with the same comments and recipients." : undefined
     : review.loading ? "Updating review…"
@@ -129,7 +135,8 @@ export function BranchReviewFinish({ model, review, inputs, comparison, comparis
   function publish() {
     if (pending) void model.publish();
     else if (active && current && review.snapshot) {
-      void model.publish({ current, snapshot: review.snapshot, selected: selection.versions(), recipients: active.recipients });
+      void model.publish({ current, snapshot: review.snapshot, selected: selection.versions(), recipients: active.recipients,
+        message: active.message.text });
     }
   }
 
@@ -141,18 +148,19 @@ export function BranchReviewFinish({ model, review, inputs, comparison, comparis
     event.stopPropagation();
     backToTrigger();
   }}>
-    <span role="status" className="kdg-finish-status">
+    <span role="status" className={"kdg-finish-status" + (review.notice === "saved" ? " kdg-finish-saved" : "")}>
       {publishing ? "Publishing in KeepDeck…" : retrying ? "Publication unconfirmed"
-        : review.notice === "saved" ? "Draft saved · Only visible to you" : receipt ? "Published in KeepDeck" : ""}
+        : review.notice === "saved" ? "Draft saved" + (problems.length ? "" : " · Only visible to you")
+        : receipt ? "Published in KeepDeck" : ""}
     </span>
     {receipt && (receipt.length ? <details className="kdg-finish-delivery" key={review.receiptId}>
       <summary>{review.deliveryUpdate === "checking" ? "Checking delivery…"
         : review.deliveryUpdate === "unavailable" || deliveryCount === undefined ? "Delivery status unavailable"
-          : `Delivered to ${deliveryCount} of ${receipt.length}`}</summary>
+          : `${reviewDeliveryStatus.delivered} · ${deliveryCount} of ${receipt.length}`}</summary>
       <div>
         {review.receipts?.map(row => {
-          const key = recipientKey(row.recipient);
-          return <div key={key}>{displayName(key)} · {deliveryStatus[row.status]}</div>;
+          const key = noticeRecipientKey(row.recipient);
+          return <div key={key}>{displayName(key)} · {reviewDeliveryStatus[row.status]}</div>;
         })}
         <Button size="sm" disabled={review.deliveryUpdate === "checking"}
           onClick={() => void model.checkDelivery()}>Check delivery</Button>
@@ -160,6 +168,17 @@ export function BranchReviewFinish({ model, review, inputs, comparison, comparis
     </details> : <span className="kdg-finish-status">No one notified</span>)}
     {review.discussionUpdate === "unavailable" && <Button size="sm" className="kdg-finish-update"
       disabled={review.loading} onClick={() => void model.checkDiscussions()}>Refresh discussions</Button>}
+    <span className="kdg-finish-context">{reviewName}</span>
+    {/* Errors come and go with every operation, so they take this line, which
+        is always here, and no room from the diff. */}
+    {problems.length > 0 && <div className="kdg-finish-problem">
+      <span role="alert" title={problemText(problems[0])}>{problemText(problems[0])}</span>
+      {problems.map(problem => <Fragment key={problem.key}>{problem.action}</Fragment>)}
+      {problems.length > 1 && <details className="kdg-finish-problems">
+        <summary>{problems.length} errors</summary>
+        <div>{problems.map(problem => <p key={problem.key}>{problemText(problem)}</p>)}</div>
+      </details>}
+    </div>}
     <div className="kdg-finish-actions">
       {actions}
       <Button size="sm" variant="primary" className="kdg-finish-trigger" ref={trigger} expanded={open}
@@ -169,7 +188,8 @@ export function BranchReviewFinish({ model, review, inputs, comparison, comparis
             return;
           }
           setChoices({ current, snapshot: review.snapshot, receiptId: review.receiptId,
-            selection: new FinishReviewSelection(drafts, active?.selection), recipients: active?.recipients ?? new Set() });
+            selection: new FinishReviewSelection(drafts, active?.selection), recipients: active?.recipients ?? new Set(),
+            message: active?.message ?? emptyNotificationText });
           setPage(0);
           setOpen(true);
         }}>
@@ -182,8 +202,7 @@ export function BranchReviewFinish({ model, review, inputs, comparison, comparis
       <header>
         <div>
           <h2 id={id + "-heading"} ref={heading} tabIndex={-1}>Finish review</h2>
-          <small>{summary ? `Review #${summary.number}` : "Private review"}
-            {current && ` · Round ${current.number}`}{comparisonLabel && ` · ${comparisonLabel}`}</small>
+          <small>{reviewName}</small>
         </div>
         <Button size="sm" variant="ghost" title="Close" onClick={backToTrigger}><CloseIcon /></Button>
       </header>
@@ -220,6 +239,8 @@ export function BranchReviewFinish({ model, review, inputs, comparison, comparis
           <strong>Notify</strong> <small>Optional</small>
           {pending ? <div className="kdg-review-row">{recipientKeys.map(key => <span key={key}>{displayName(key)}</span>)}</div>
             : active && <ReviewRecipients people={people} selected={active.recipients} onToggle={toggleRecipient} disabled={review.loading} />}
+          {recipientKeys.length > 0 && <ReviewNoticeText message={message} readOnly={!!pending || review.loading}
+            onChange={message => { if (active) setChoices({ ...active, message }); }} />}
           <p>{recipientKeys.length ? "Recipients get a review link. No work is assigned."
             : people.size ? "No one will be notified." : "No recipients available. You can still publish."}</p>
         </section>}

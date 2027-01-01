@@ -2,7 +2,7 @@
 import { act, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import type { GitOperations, GitReviewAction, GitReviewAnswer, GitReviewInput, GitReviewResult, GitSnapshot, ReviewDraft, ReviewThread } from "@keepdeck/plugin-api";
+import type { GitOperations, GitReviewAccessAction, GitReviewAction, GitReviewAnswer, GitReviewInput, GitReviewResult, GitSnapshot, ReviewAssignment, ReviewDraft, ReviewThread } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { BranchReviewStream } from "./BranchReviewStream";
@@ -39,8 +39,16 @@ it("evicts old Review view state while keeping input and unresolved operations",
 });
 
 it("keeps the open comparison and reply while the Git graph changes", async () => {
-  const round = { reviewUid: "review", number: 1 };
-  const summary = { current: round, number: 1, snapshot: "tip" };
+  const round = { reviewUid: "second-review", number: 1 };
+  const summary = { current: round, number: 2, snapshot: "tip" };
+  const earlier = { ...summary, number: 1, current: { ...round, reviewUid: "first-review" } };
+  const seats = [{ assignmentUuid: "seat", pane: "pane-1" }, { assignmentUuid: "peer", pane: "pane-2" }];
+  const panes = [
+    { id: "pane-1", name: "Artem", agentType: "codex", team: "git", role: "lead" },
+    { id: "pane-2", name: "Mira", agentType: "codex", team: "git", role: "reviewer" },
+  ];
+  const teams = [{ id: "git", name: "Git plugin" }];
+  let assignment: ReviewAssignment | null = null;
   const thread: ReviewThread = {
     root: { author: { kind: "user" }, revision: {
       message: { reviewUid: round.reviewUid, messageId: "question" }, threadId: "question", anchor: null,
@@ -80,16 +88,24 @@ it("keeps the open comparison and reply while the Git graph changes", async () =
       } };
     },
     async review() { return { ok: false, error: "unavailable" }; },
-    async reviewAccess() { return { ok: true, result: { kind: "reviews", items: [summary], before: null }, recipients: [] }; },
+    async reviewAccess() {
+      return { ok: true, result: { kind: "reviews", items: [summary, earlier], before: null }, recipients: seats };
+    },
     reviewBranch: vi.fn<NonNullable<GitOperations["reviewBranch"]>>(async (_scope, _version, selection, _, action) => {
       if (!selection.endsWith("/" + live)) return { ok: false, error: "conflict" };
-      const response = (result: GitReviewResult): GitReviewAnswer => ({ ok: true, snapshot: live, recipients: [], result });
+      const response = (result: GitReviewResult): GitReviewAnswer => ({ ok: true, snapshot: live, recipients: seats, result });
       if (action.kind === "list") return response({ kind: "drafts", items: [], before: null });
-      if (action.kind === "review") {
+      if (action.kind === "review" && action.reviewUid === round.reviewUid) {
         const { page } = action;
-        return response({ kind: "review", review: summary, assignment: null,
+        return response({ kind: "review", review: summary, assignment,
           next: page.kind === "replies" && page.after === 0 ? { ...page, after: 1 } : null,
-          items: page.kind === "threads" ? { kind: "threads", rows: [thread] } : { kind: "replies", rows: [replies[page.after]] } });
+          items: page.kind === "threads" ? { kind: "threads", rows: [thread] }
+            : page.kind === "rounds" ? { kind: "rounds", rows: [] } : { kind: "replies", rows: [replies[page.after]] } });
+      }
+      if (action.kind === "assign" && action.current.reviewUid === round.reviewUid &&
+          action.current.number === round.number && action.expectedEpoch === (assignment?.epoch ?? null)) {
+        assignment = { assignmentUuid: action.assignmentUuid, epoch: action.assignmentUuid ? "first-grant" : "removed" };
+        return response({ kind: "assignment", assignment });
       }
       return { ok: false, error: "invalid" };
     }),
@@ -101,8 +117,9 @@ it("keeps the open comparison and reply while the Git graph changes", async () =
   const root = createRoot(host);
   installResizeObserver();
   const restore = pinListViewport("kdg-stream-scroll", 300);
-  const button = (label: string) => present([...host.querySelectorAll("button")].find(node => node.textContent === label), label);
-  const click = (label: string) => act(async () => button(label).click());
+  const button = (label: string, scope: ParentNode = host) => present([...scope.querySelectorAll("button")]
+    .find(node => node.textContent === label || node.getAttribute("aria-label") === label), label);
+  const click = (label: string, scope?: ParentNode) => act(async () => button(label, scope).click());
   const regions = (label: string) => present(host.querySelector<HTMLElement>(`[aria-label="${label}"]`), label);
   function render(version: string, worktree = "clean") {
     const base = { kind: "commit", oid: "base" } as const;
@@ -113,7 +130,7 @@ it("keeps the open comparison and reply while the Git graph changes", async () =
       changes: [], submodulesUnchecked: false, repository: { graphVersion: version, upstream: null, ahead: null, behind: null,
         refs: [], resolved: [], operation: { kind: "none" } } };
     return act(async () => root.render(<BranchReview identity="topic" checkout="checkout" memory={memory} git={git} graph={graph}
-      snapshot={snapshot} branch={branch} panes={[]} copy={async () => {}} invalidate={invalidate} back={() => {}} />));
+      snapshot={snapshot} branch={branch} panes={panes} teams={teams} copy={async () => {}} invalidate={invalidate} back={() => {}} />));
   }
   try {
     await render("initial");
@@ -126,13 +143,13 @@ it("keeps the open comparison and reply while the Git graph changes", async () =
     expect(scrolled).toBeGreaterThan(0);
     expect(diff.textContent).toContain("changed line");
     expect(diff.textContent).toContain("+1");
-    await click("Continue review #1");
+    await click("Continue review #2");
+    const setValue = present(Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set, "textarea setter");
     await click("Discussions");
     await click("Open discussion");
     await click("More replies");
     await click("Reply");
     const editor = present(regions("Published discussions").querySelector("textarea"), "reply editor");
-    const setValue = present(Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set, "textarea setter");
     await act(async () => {
       setValue.call(editor, "Type here");
       editor.dispatchEvent(new Event("input", { bubbles: true }));
@@ -150,6 +167,27 @@ it("keeps the open comparison and reply while the Git graph changes", async () =
       expect(document.activeElement).toBe(editor);
       expect([editor.value, editor.selectionStart, editor.selectionEnd]).toEqual(["Type here", 2, 5]);
     }
+
+    await click("Assign #2");
+    const implementer = () => present(document.querySelector<HTMLElement>(".kdg-implementer-panel"), "implementer panel");
+    const panelButton = (label: string) => present(
+      [...implementer().querySelectorAll("button")].find(node => node.textContent === label || node.getAttribute("aria-label") === label), label);
+    expect(implementer().textContent).toContain("Implementer · Review #2");
+    expect(panelButton("Assign").disabled).toBe(true);
+    await act(async () => present(implementer().querySelector<HTMLInputElement>("input[type=radio]"), "candidate").click());
+    expect(assignment).toBeNull();
+    await act(async () => panelButton("Assign").click());
+    expect(implementer().textContent).toContain("Assigned to lead · Artem · Git plugin");
+    expect(button("Implementer #2 · lead · Artem · Git plugin").getAttribute("aria-label")).toContain("Change implementer for Review #2");
+    await act(async () => panelButton("Close implementer").click());
+    await click("Assign…");
+    expect(implementer().textContent).toContain("Assigned to lead · Artem · Git plugin");
+    await act(async () => panelButton("Remove").click());
+    expect(implementer().textContent).toContain("Implementer removed.");
+    expect(button("Assign #2")).toBeTruthy();
+    await act(async () => panelButton("Close implementer").click());
+    await act(async () => editor.focus());
+    expectOpenReply();
 
     await render("initial", "edited");
     expect(git.range).toHaveBeenCalledOnce();
@@ -191,6 +229,181 @@ it("keeps the open comparison and reply while the Git graph changes", async () =
   }
 });
 
+it("notifies after publishing without recipients and preserves an uncertain attempt across review changes", async () => {
+  const a = { current: { reviewUid: "a", number: 1 }, number: 1, snapshot: "tip" };
+  const b = { current: { reviewUid: "b", number: 1 }, number: 2, snapshot: "tip" };
+  const draft: ReviewDraft = {
+    message: { reviewUid: a.current.reviewUid, messageId: "draft" }, threadId: "draft",
+    version: 1, round: 1, body: "Private until published", anchor: null,
+  };
+  const oldLead = { kind: "agent", assignmentUuid: "lead-before" } as const;
+  const newLead = { kind: "agent", assignmentUuid: "lead-after" } as const;
+  const peer = { kind: "agent", assignmentUuid: "peer" } as const;
+  let lead: string = oldLead.assignmentUuid;
+  const seats = () => [{ assignmentUuid: lead, pane: "lead-pane" }, { assignmentUuid: peer.assignmentUuid, pane: "peer-pane" }];
+  const panes = [
+    { id: "lead-pane", name: "Artem", agentType: "codex", team: "git", role: "lead" },
+    { id: "peer-pane", name: "Mira", agentType: "codex", team: "git", role: "reviewer" },
+  ];
+  const teams = [{ id: "git", name: "Git plugin" }];
+  const attempts: Extract<GitReviewAccessAction, { kind: "notify" }>[] = [];
+  const publications: Extract<GitReviewAction, { kind: "publish" }>[] = [];
+  const reports: string[] = [];
+  const retries: Extract<GitReviewAccessAction, { kind: "retryNotification" }>[] = [];
+  const catalog = () => publications.length ? [b, a] : [b];
+  let allowRetry = false;
+  let finishDeniedRetry!: () => void;
+  const deniedRetry = new Promise<void>(resolve => { finishDeniedRetry = resolve; });
+  const git: Pick<GitOperations, "range" | "compareCommit" | "review" | "reviewAccess" | "reviewBranch"> = {
+    async range() {
+      return { ok: true, value: {
+        scope: "scope", version: "version", range: { parent: "base", commit: "tip" },
+        selection: "selection", changes: [], next: null,
+      } };
+    },
+    async compareCommit() { return { ok: false, error: "unavailable" }; },
+    async review() { return { ok: false, error: "unavailable" }; },
+    async reviewBranch(_scope, _version, _selection, _snapshot, action) {
+      let result: GitReviewResult;
+      switch (action.kind) {
+        case "list":
+          result = { kind: "drafts", items: publications.length ? [] : [draft], before: null };
+          break;
+        case "publish":
+          publications.push(action);
+          result = { kind: "publication", publication: { id: "publication-a", reviewUid: "a", number: 1, round: 1 } };
+          break;
+        case "review":
+          result = { kind: "review", review: action.reviewUid === "a" ? a : b, assignment: null,
+            items: { kind: "threads", rows: [] }, next: null };
+          break;
+        default: return { ok: false, error: "invalid" };
+      }
+      return { ok: true, snapshot: "tip", recipients: seats(), result };
+    },
+    async reviewAccess(_scope, action) {
+      switch (action.kind) {
+        case "reviews":
+          return { ok: true, recipients: seats(), result: { kind: "reviews", items: catalog(), before: null } };
+        case "pastDrafts":
+          return { ok: true, recipients: [], result: { kind: "drafts", items: [], before: null } };
+        case "notify":
+          attempts.push(action);
+          if (attempts.length === 1) return { ok: false, error: "unavailable" };
+          return { ok: true, recipients: [], result: { kind: "notification", id: action.current.reviewUid } };
+        case "notificationDeliveries":
+          reports.push(action.notificationId);
+          return { ok: true, recipients: [], result: { kind: "deliveries", items: action.notificationId === "a"
+            ? [{ recipient: oldLead, status: "stopped" }, { recipient: peer, status: "delivered" }]
+            : [{ recipient: newLead, status: "delivered" }] } };
+        case "retryNotification":
+          retries.push(action);
+          if (!allowRetry) {
+            await deniedRetry;
+            return { ok: false, error: "denied" };
+          }
+          return { ok: true, recipients: [], result: { kind: "notification", id: action.notificationId,
+            delivery: { recipient: action.recipient, status: "pending" } } };
+        default: return { ok: false, error: "invalid" };
+      }
+    },
+  };
+  const files = createBranchReviewFiles(git, "scope", "version",
+    { kind: "branch", left: "base", right: "tip", base: { kind: "commit", oid: "base" } }, () => {});
+  const memory = new BranchReviewMemory();
+  const { inputs, attempts: draftAttempts, view } = memory.reading("comparison");
+  const model = createBranchReview(files, "comparison", inputs, a.current, draftAttempts, "checkout", undefined, memory.notifications);
+  const stopFiles = files.start();
+  const stopModel = model.start();
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  installResizeObserver();
+  const panel = () => present(document.querySelector<HTMLElement>(".kdg-finish-panel"), "notification panel");
+  const button = (label: string, scope: ParentNode = host) => present([...scope.querySelectorAll("button")]
+    .find(node => node.textContent === label || node.getAttribute("aria-label") === label), label);
+  const click = (label: string, scope?: ParentNode) => act(async () => button(label, scope).click());
+  const setValue = present(Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set, "textarea setter");
+  const typeMessage = (message: string) => act(async () => {
+    const field = present(panel().querySelector("textarea"), "notification message");
+    setValue.call(field, message);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const selectLead = async () => {
+    await click("Find people", panel());
+    await click("lead · Artem · Git plugin", panel());
+  };
+  try {
+    await act(async () => {
+      root.render(<BranchReviewStream comparison="comparison" files={files} model={model} inputs={inputs}
+        view={view} panes={panes} teams={teams} related={() => true} copy={async () => {}} restart={() => {}} back={() => {}} header={null} />);
+      await model.refresh(files.readVersion("version"));
+    });
+    await click("Finish review · 1");
+    await click("Publish 1 comment", panel());
+    expect(document.querySelector(".kdg-finish-panel")).toBeNull();
+    expect(publications[0]).toMatchObject({ recipients: [], selected: [{ messageId: "draft", version: 1 }] });
+    expect(publications[0].notificationMessage).toBeUndefined();
+    expect(button("Finish review · 0")).toBeTruthy();
+
+    await click("Notify people");
+    await typeMessage("Discard this text");
+    await click("Cancel", panel());
+    await click("Notify people");
+    expect(panel().querySelector("textarea")?.value).toBe("");
+    await selectLead();
+    await click("Find people", panel());
+    await click("reviewer · Mira · Git plugin", panel());
+    await typeMessage("é".repeat(2049));
+    expect(button("Send notification", panel()).disabled).toBe(true);
+    const message = "  Please review the café change.\n";
+    await typeMessage(message);
+    await click("Send notification", panel());
+    await click("Close notification", panel());
+
+    await act(async () => { await model.select(b.current); });
+    lead = newLead.assignmentUuid;
+    await click("Notify people");
+    expect(panel().textContent).toContain("Published review #2 · Round 1");
+    await selectLead();
+    await click("Send notification", panel());
+    expect(attempts[1]).toMatchObject({ current: b.current, recipients: [newLead] });
+    await click("Close notification", panel());
+
+    await act(async () => { await model.select(a.current); });
+    await click("Notify people");
+    expect(panel().querySelector("textarea")?.value).toBe(message);
+    expect(panel().querySelector("textarea")?.readOnly).toBe(true);
+    await click("Retry notification", panel());
+    expect(attempts[0]).toMatchObject({ current: a.current, recipients: [oldLead, peer], notificationMessage: message });
+    expect(attempts[2]).toEqual(attempts[0]);
+    expect(panel().textContent).toContain("reviewer · Mira · Git plugin · Delivered to inbox");
+    const retry = "Retry delivery to Agent · lead-bef";
+    expect(panel().querySelectorAll('[aria-label^="Retry delivery to"]')).toHaveLength(1);
+    await click(retry, panel());
+    expect(button("Done", panel()).disabled).toBe(true);
+    await click("Done", panel());
+    expect(panel().textContent).toContain("Retrying…");
+    await act(async () => finishDeniedRetry());
+    expect(button("Done", panel()).disabled).toBe(false);
+    expect(panel().querySelector('[role="alert"]')).toBeTruthy();
+    allowRetry = true;
+    await click(retry, panel());
+    expect(retries).toEqual([
+      { kind: "retryNotification", notificationId: "a", recipient: oldLead },
+      { kind: "retryNotification", notificationId: "a", recipient: oldLead },
+    ]);
+    expect(panel().textContent).toContain("Agent · lead-bef · Pending");
+    expect(reports).toEqual(["b", "a"]);
+    await click("Done", panel());
+    expect(publications).toHaveLength(1);
+  } finally {
+    await act(async () => root.unmount());
+    stopModel();
+    stopFiles();
+    host.remove();
+  }
+});
+
 it("keeps historical branch discussions and replies accessible after confirming the next round", async () => {
   const first = { reviewUid: "review", number: 1 };
   const second = { ...first, number: 2 };
@@ -211,6 +424,7 @@ it("keeps historical branch discussions and replies accessible after confirming 
   let saved: ReviewDraft | undefined;
   let published: ReviewDraft | undefined;
   let publications = 0;
+  const deliveryMessage = "  Please review the revised café note.\n";
   let holdDiscussions = false;
   let releaseDiscussions!: () => void;
   const delayedDiscussions = new Promise<void>(resolve => { releaseDiscussions = resolve; });
@@ -323,6 +537,7 @@ it("keeps historical branch discussions and replies accessible after confirming 
       action.selected.some(item => item.messageId === saved?.message.messageId && item.version === saved.version)) {
       expect(action.selected).toEqual([{ messageId: saved.message.messageId, version: saved.version }]);
       expect(action.recipients).toEqual([lead]);
+      expect(action.notificationMessage).toBe(deliveryMessage);
       publications++;
       holdDiscussions = true;
       published = saved;
@@ -480,11 +695,17 @@ it("keeps historical branch discussions and replies accessible after confirming 
     });
     expect(reopenedFinish.textContent).not.toContain("Other team");
     await click("lead · Artem · Git plugin", reopenedFinish);
+    const noticeText = present(reopenedFinish.querySelector("textarea"), "publish notification message");
+    expect(noticeText.value).toBe("");
+    await act(async () => {
+      setValue.call(noticeText, deliveryMessage);
+      noticeText.dispatchEvent(new Event("input", { bubbles: true }));
+    });
     expect(publications).toBe(0);
     await click("Publish & notify", reopenedFinish);
     expect(model.getSnapshot()).toMatchObject({ receiptId: "batch", loading: false, discussionUpdate: "checking" });
     expect(model.getSnapshot().drafts.map(item => item.message.messageId)).toEqual(["copy"]);
-    expect(host.textContent).toContain("Delivered to 1 of 1");
+    expect(host.textContent).toContain("Delivered to inbox · 1 of 1");
     expect(region().textContent).not.toContain("Private reply draft");
     expect(region().textContent).toContain("Check this calculation");
 

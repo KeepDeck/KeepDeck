@@ -6,6 +6,7 @@ import type {
 } from "@keepdeck/plugin-api";
 import { createBranchReviewFiles, type BranchComparison } from "./branchReviewFiles";
 import { BranchReviewInputs, createBranchReview, reviewInputCheckout, type ReviewAttempts } from "./branchReviewModel";
+import { createBranchReviewNotifications, ReviewNotificationMemory } from "./branchReviewNotifications";
 import { targetOf } from "./session";
 
 const choice: BranchComparison = { kind: "branch", left: "base", right: "tip", base: { kind: "commit", oid: "base" } };
@@ -258,6 +259,45 @@ it("stops a paged refresh on close and rejects a continuation that makes no prog
       expect(model.getSnapshot().drafts).toHaveLength(32);
     } finally { stopAgain(); }
   } finally { stop(); stopFiles(); }
+});
+
+it("reclaims notification space from a closed checkout while preserving an active retry", async () => {
+  const memory = new ReviewNotificationMemory();
+  const recipient = { kind: "agent", assignmentUuid: "lead" } as const;
+  const summary = { current: round, number: 1, snapshot: "snapshot" };
+  const composition = {
+    seats: [{ assignmentUuid: "lead", pane: "pane" }], selected: new Set(["lead"]), message: "Private request",
+  };
+  const retryResult = deferred<void>();
+  const live = createBranchReviewNotifications(async action => {
+    if (action.kind === "notify") return { ok: true, recipients: [], result: { kind: "notification", id: "batch" } };
+    if (action.kind === "notificationDeliveries") {
+      return { ok: true, recipients: [], result: { kind: "deliveries", items: [{ recipient, status: "stopped" }] } };
+    }
+    await retryResult.promise;
+    return { ok: false, error: "unavailable" };
+  }, "live", memory, () => true, () => true);
+  await live.send(summary, composition);
+  const inFlight = live.retry(round, recipient);
+
+  const lost = vi.fn(async () => ({ ok: false, error: "unavailable" }) as const);
+  for (let index = 0; index < 31; index++) {
+    const former = createBranchReviewNotifications(lost, "former-" + index, memory, () => true, () => true);
+    await former.send(summary, composition);
+  }
+  const next = createBranchReviewNotifications(lost, "new", memory, () => true, () => true);
+  expect(await next.send(summary, composition)).toBe("attemptLimit");
+  expect(lost).toHaveBeenCalledTimes(31);
+  const [active, lostAttempt] = next.listStored();
+  expect(next.discardStored(active.id, "receipt")).toBe(false);
+  expect(live.dismiss(round)).toBe(false);
+  expect(next.discardStored(lostAttempt.id, "uncertain")).toBe(true);
+  await next.send(summary, composition);
+  expect(lost).toHaveBeenCalledTimes(32);
+
+  retryResult.resolve();
+  await inFlight;
+  expect(live.get(round)).toMatchObject({ receipt: { id: "batch" } });
 });
 
 const privateInput: GitReviewInput = {

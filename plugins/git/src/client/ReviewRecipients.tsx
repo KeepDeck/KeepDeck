@@ -1,26 +1,33 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { PaneSnapshot, ReviewRecipient, TeamSnapshot } from "@keepdeck/plugin-api";
 import { Button, CloseIcon, noAutoCorrect } from "@keepdeck/ui-kit";
+import { editNotificationText, notificationTextError, type NotificationText } from "./reviewNotificationMessage";
 
-type RecipientChoices = ReadonlyMap<string, { label: string; search: string }>;
+export type RecipientChoices = ReadonlyMap<string, { label: string; search: string }>;
 
 export function reviewRecipientChoices(seats: readonly ReviewRecipient[], panes: readonly PaneSnapshot[],
   teams?: readonly TeamSnapshot[]): RecipientChoices {
+  return reviewRecipientDirectory(panes, teams)(seats);
+}
+
+export function reviewRecipientDirectory(panes: readonly PaneSnapshot[], teams?: readonly TeamSnapshot[]) {
   const teamNames = new Map(teams?.map(team => [team.id, team.name]));
   const paneById = new Map(panes.map(pane => [pane.id, pane]));
-  const labels = new Map<string, number>();
-  const entries = seats.map(({ assignmentUuid, pane: paneId }) => {
-    const pane = paneById.get(paneId);
-    const team = pane?.team && teamNames.get(pane.team);
-    const parts = pane ? [pane.role || pane.name, pane.role && pane.role !== pane.name && pane.name, team || pane.id] : ["Agent", paneId];
-    const label = parts.filter(Boolean).join(" · ");
-    labels.set(label, (labels.get(label) ?? 0) + 1);
-    return { assignmentUuid, label, paneId };
-  });
-  return new Map(entries.map(({ assignmentUuid, label, paneId }) => {
-    const display = (labels.get(label) ?? 0) > 1 ? label + " · " + paneId : label;
-    return [assignmentUuid, { label: display, search: display.toLowerCase() }];
-  }));
+  return (seats: readonly ReviewRecipient[]): RecipientChoices => {
+    const labels = new Map<string, number>();
+    const entries = seats.map(({ assignmentUuid, pane: paneId }) => {
+      const pane = paneById.get(paneId);
+      const team = pane?.team && teamNames.get(pane.team);
+      const parts = pane ? [pane.role || pane.name, pane.role && pane.role !== pane.name && pane.name, team || pane.id] : ["Agent", paneId];
+      const label = parts.filter(Boolean).join(" · ");
+      labels.set(label, (labels.get(label) ?? 0) + 1);
+      return { assignmentUuid, label, paneId };
+    });
+    return new Map(entries.map(({ assignmentUuid, label, paneId }) => {
+      const display = (labels.get(label) ?? 0) > 1 ? label + " · " + paneId : label;
+      return [assignmentUuid, { label: display, search: display.toLowerCase() }];
+    }));
+  };
 }
 
 export function reviewRecipientLabel(people: RecipientChoices, id: string) {
@@ -87,4 +94,22 @@ export function ReviewRecipients({ people, selected, onToggle, disabled }: {
       {!matches.length && <p>{!lookup && selected.size === people.size ? "Everyone available is selected." : "No matching people."}</p>}
     </div>}
   </>;
+}
+
+export function ReviewNoticeText({ message, onChange, readOnly }: {
+  message: NotificationText;
+  onChange?(message: NotificationText): void;
+  readOnly?: boolean;
+}) {
+  const hint = useId();
+  const invalid = message.tooLong;
+  return <div className="kdg-notice-text">
+    <label>
+      Add a message (optional)
+      <textarea {...noAutoCorrect} rows={3} value={message.text} readOnly={readOnly}
+        aria-invalid={invalid || undefined} aria-describedby={invalid ? hint : undefined}
+        onChange={event => onChange?.(editNotificationText(message, event.currentTarget.value))} />
+    </label>
+    {invalid && <p id={hint} role="alert">{notificationTextError}</p>}
+  </div>;
 }

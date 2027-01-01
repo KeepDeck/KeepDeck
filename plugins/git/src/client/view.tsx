@@ -747,7 +747,8 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
         {snapshot ? reviewingBranch && reviewIdentity ? (
           <BranchReview key={reviewIdentity} identity={reviewIdentity} memory={reviewMemory} git={git} graph={graph}
             checkout={reviewInputCheckout(workspace.id, scope?.checkoutId, reviewIdentity)}
-            snapshot={snapshot} branch={branch} panes={workspace.panes} teams={workspace.teams} copy={copy} invalidate={session.invalidate}
+            snapshot={snapshot} branch={branch} panes={workspace.panes} teams={workspace.teams} changes={assignmentChanges}
+            copy={copy} invalidate={session.invalidate}
             back={closeBranchReview} />
         ) : (
           <div key={targetOf(facts, teamId)} className="kdg-body" onPointerDownCapture={enterBody}

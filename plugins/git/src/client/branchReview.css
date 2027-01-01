@@ -221,9 +221,9 @@
   min-width: 0;
   color: var(--kd-text-2);
 }
-.kdg-finish-delivery { position: relative; flex: none; color: var(--kd-text-2); }
-.kdg-finish-delivery summary { cursor: pointer; }
-.kdg-finish-delivery > div {
+.kdg-finish-delivery, .kdg-finish-problems { position: relative; flex: none; color: var(--kd-text-2); }
+.kdg-finish-delivery summary, .kdg-finish-problems summary { cursor: pointer; }
+.kdg-finish-delivery > div, .kdg-finish-problems > div {
   position: absolute;
   z-index: 4;
   inset-inline-end: 0;
@@ -238,14 +238,57 @@
   background: var(--kd-float);
 }
 .kdg-finish-delivery .kd-btn { margin-block-start: 4px; }
+/* The reason leads and may take two lines, which the line has room for. While
+   it is there, older good news gives way to it; that the last save was made
+   stays, and the buttons never give way. */
+.kdg-finish-problem { display: flex; flex: 1 1 0; align-items: center; gap: 8px; min-width: 0; }
+.kdg-finish-problem > [role="alert"] {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  min-width: 0;
+  line-height: 14px;
+  overflow-wrap: anywhere;
+}
+.kdg-finish-problem > .kd-btn { flex: none; white-space: nowrap; }
+.kdg-finish-bar:has(.kdg-finish-problem) > :is(.kdg-finish-status:not(.kdg-finish-saved), .kdg-finish-delivery) { display: none; }
+.kdg-finish-bar:has(.kdg-finish-problem) > .kdg-finish-saved { flex: none; }
+.kdg-finish-context { display: none; }
+.kdg-finish-problems > div { width: max-content; max-width: min(24em, 65cqw); }
+.kdg-finish-problems p { margin: 0; }
+.kdg-finish-problems p + p { margin-block-start: 6px; }
 .kdg-finish-update { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.kdg-finish-actions { margin-inline-start: auto; flex: none; }
+.kdg-finish-actions {
+  margin-inline-start: auto;
+  min-width: 0;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
 .kdg-finish-actions .kd-btn { white-space: nowrap; }
 .kdg-finish-trigger { min-width: 9.5em; font-variant-numeric: tabular-nums; }
-@container branch-review (width < 620px) {
-  .kdg-finish-bar { flex-wrap: wrap; gap: 0 8px; padding-block: 4px; }
-  .kdg-finish-status:first-child { flex: 1 1 0; min-height: 1.3em; }
-  .kdg-finish-actions { flex: 1 1 100%; justify-content: flex-end; flex-wrap: wrap; }
+/* Too narrow to share one line: the news above, the buttons below, both of
+   one height whatever they hold. */
+@container branch-review (width < 900px) {
+  .kdg-finish-bar { flex-wrap: wrap; gap: 0 8px; padding-block: 0 4px; }
+  .kdg-finish-status:first-child { min-height: 28px; line-height: 28px; }
+  .kdg-finish-context {
+    display: block;
+    flex: 1 1 0;
+    min-width: 0;
+    line-height: 28px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--kd-text-2);
+  }
+  .kdg-finish-status:first-child:empty { margin-inline-end: -8px; }
+  .kdg-finish-status:not(:empty) ~ .kdg-finish-context,
+  .kdg-finish-bar:has(.kdg-finish-problem) > .kdg-finish-context { display: none; }
+  .kdg-finish-status:first-child:not(:empty) { flex: 1 1 0; }
+  .kdg-finish-bar:has(.kdg-finish-problem) > .kdg-finish-saved:first-child { flex: none; }
+  .kdg-finish-problem { min-height: 28px; }
+  .kdg-finish-actions { flex: 1 1 100%; }
   .kdg-finish-delivery > div { inset-inline: auto 0; max-width: 65cqw; }
 }
 .kdg-finish-panel.kdg-review {
@@ -286,6 +329,13 @@
   margin-block-start: 6px;
 }
 .kdg-review-people input[type="search"] { width: 100%; box-sizing: border-box; }
+.kdg-notice-text { margin-block-start: 8px; }
+.kdg-notice-text label { display: grid; gap: 4px; }
+.kdg-notice-text textarea { box-sizing: border-box; width: 100%; resize: vertical; }
+.kdg-notice-text p { margin: 4px 0 0; }
+.kdg-notice-receipts { display: grid; gap: 6px; margin-block: 0 6px; padding: 0; list-style: none; }
+.kdg-notice-receipts li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
 .kdg-finish-comment {
   padding: 6px 9px;
   margin-block-start: 7px;
@@ -298,3 +348,23 @@
 .kdg-finish-comment bdi { color: var(--kd-text-2); }
 .kdg-finish-comment small { display: block; }
 .kdg-finish-panel footer { justify-content: flex-end; flex-wrap: wrap; }
+
+.kdg-implementer-panel {
+  box-sizing: border-box;
+  min-width: min(320px, calc(100vw - 16px));
+  padding: 10px 12px;
+  overflow-wrap: anywhere;
+  color: var(--kd-text);
+  background: var(--kd-tile);
+  border: 1px solid var(--kd-seam-strong);
+  border-radius: 6px;
+  box-shadow: var(--kd-shadow);
+}
+.kdg-implementer-panel header { justify-content: space-between; }
+.kdg-discussion-implementer.kd-btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.kdg-discussion-implementer bdi { min-width: 0; }
+.kdg-implementer-panel h2 { margin: 0; font-size: 1rem; }
+.kdg-implementer-panel p { margin-block: 8px; }
+.kdg-implementer-panel fieldset { margin: 0 0 8px; padding: 4px 8px; min-width: 0; border: 1px solid var(--kd-seam); }
+.kdg-implementer-panel label { display: flex; align-items: baseline; gap: 6px; padding-block: 3px; }
+.kdg-implementer-panel footer { justify-content: flex-end; }

@@ -1,18 +1,23 @@
-import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useHighlights } from "@keepdeck/code-kit";
-import type { PaneSnapshot, ReviewDraft, ReviewRound, ReviewThread, TeamSnapshot } from "@keepdeck/plugin-api";
+import type { PaneSnapshot, ReviewDraft, ReviewRound, ReviewSummary, ReviewThread, TeamSnapshot } from "@keepdeck/plugin-api";
 import { Button, Checkbox, DisclosureChevron } from "@keepdeck/ui-kit";
 import { DiffLineCells, type ChangeGutter } from "@keepdeck/ui-kit/DiffView";
 import { useRowWindow } from "@keepdeck/ui-kit/useRowWindow";
 import { describeFile } from "./Comparison";
-import { BranchDraftTransfer, BranchEditor, BranchPost, SavedBranchDraft, type CopyReviewText } from "./BranchReviewNotes";
-import { BranchReviewFinish } from "./BranchReviewFinish";
+import { BranchDraftTransfer, BranchEditor, BranchPost, SavedBranchDraft, reviewInputLabel, type CopyReviewText } from "./BranchReviewNotes";
+import { BranchReviewFinish, type ReviewProblem } from "./BranchReviewFinish";
+import { BranchReviewNotify } from "./BranchReviewNotify";
+import { BranchReviewImplementer } from "./BranchReviewImplementer";
 import { BranchReviewDiscussions } from "./BranchReviewDiscussions";
 import { BranchReviewSidebar, FileStats } from "./BranchReviewSidebar";
 import { ReviewLineButton } from "./ReviewLineButton";
 import { rangeProblem } from "./Range";
 import { reviewErrors } from "./ReviewPanel";
+import { reviewRecipientDirectory, reviewRecipientLabel } from "./ReviewRecipients";
 import { threadStatus } from "./ReviewThreadActions";
+import { createBranchReviewAssignment } from "./branchReviewAssignment";
+import type { AssignmentChanges } from "./reviewModel";
 import type { BranchReviewFiles, ReviewFile } from "./branchReviewFiles";
 import {
   sameRound, transferThread, type BranchInput, type BranchLineInput, type BranchReviewInputs, type BranchReviewModel, type ReviewLocation,
@@ -53,11 +58,12 @@ type Props = {
   copy: CopyReviewText;
   restart(): void;
   nextRound?: ReactNode;
+  changes?: AssignmentChanges;
   back(): void;
   header: ReactNode;
 };
 
-export function BranchReviewStream({ comparison, files, model, inputs, related, view, panes, teams, comparisonLabel, copy, restart, nextRound, back, header }: Props) {
+export function BranchReviewStream({ comparison, files, model, inputs, related, view, panes, teams, comparisonLabel, copy, restart, nextRound, changes, back, header }: Props) {
   const listing = useSyncExternalStore(files.subscribe, files.getSnapshot);
   const review = useSyncExternalStore(model.subscribe, model.getSnapshot);
   const storedEntries = useSyncExternalStore(inputs.subscribe, inputs.getSnapshot);
@@ -77,6 +83,11 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
   const [drafts, setDrafts] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [discussions, setDiscussions] = useState(false);
+  const [assignment] = useState(() => createBranchReviewAssignment(files, changes));
+  const assignId = useId();
+  const [assigning, setAssigning] = useState<{
+    reviewUid: string; summary?: ReviewSummary; snapshot: string; selected?: ReviewRound; anchor: HTMLButtonElement; origin: string;
+  }>();
   const [focusReply, setFocusReply] = useState<string>();
   const [active, setActive] = useState<string>();
   const [revealFile, setRevealFile] = useState(view.place?.file);
@@ -95,7 +106,17 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
     destination?: TransferDestination;
   }>();
   const round = review.current;
-  const currentReview = review.catalog.find(item => item.current.reviewUid === round?.reviewUid);
+  const currentReview = useMemo(() => review.catalog.find(item => item.current.reviewUid === round?.reviewUid),
+    [review.catalog, round?.reviewUid]);
+  const recipientDirectory = useMemo(() => reviewRecipientDirectory(panes, teams), [panes, teams]);
+  const people = useMemo(() => recipientDirectory(review.seats), [recipientDirectory, review.seats]);
+  const implementerId = review.assignment?.assignmentUuid;
+  const implementerName = implementerId && reviewRecipientLabel(people, implementerId);
+  const assignmentOpen = assigning && review.ready && review.snapshot === assigning.snapshot &&
+    sameRound(round, assigning.selected) ? assigning : undefined;
+  useLayoutEffect(() => {
+    if (assigning && !assignmentOpen) setAssigning(undefined);
+  }, [assigning, assignmentOpen]);
   const continueReview = !review.current && review.catalog.find(item => item.snapshot === review.snapshot);
   const otherInputs = entries.filter(input => input.comparison !== comparison ||
     (!!review.snapshot && input.snapshot !== review.snapshot) ||
@@ -433,6 +454,24 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
     discussionsButton.current?.focus();
   }
 
+  function assignButton(reviewUid: string, origin: string) {
+    const snapshot = review.snapshot;
+    if (!snapshot || !review.ready) return;
+    const toolbar = origin === "toolbar";
+    const summary = currentReview?.current.reviewUid === reviewUid ? currentReview : undefined;
+    const name = !toolbar && round?.reviewUid === reviewUid ? implementerName : undefined;
+    const target = summary ? `Review #${summary.number}` : "this discussion";
+    const label = name ? `Change implementer for ${target}. Current implementer: ${name}` : `Assign implementer for ${target}`;
+    const open = assignmentOpen?.origin === origin;
+    return <Button size="sm" label={label} title={label} expanded={open} controls={open ? assignId : undefined}
+      className={toolbar ? undefined : "kdg-discussion-implementer"}
+      variant={toolbar ? "secondary" : "ghost"} onClick={event => {
+        if (open) return setAssigning(undefined);
+        setAssigning({ reviewUid, summary, snapshot, selected: round, anchor: event.currentTarget, origin });
+      }}>{name ? <>Implementer{summary && ` #${summary.number}`} · <bdi>{name}</bdi></>
+        : toolbar || !summary ? "Assign…" : `Assign #${summary.number}`}</Button>;
+  }
+
   function noteContent(row: Extract<StreamRow, { kind: "note" }>) {
     const { note: { key, location } } = row;
     const input = notes.editors.get(key);
@@ -453,9 +492,24 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
         <Button size="sm" disabled={review.loading} onClick={() => openDiscussion(thread)}>
           Open discussion · {threadStatus[thread.status]}
         </Button>
+        {assignButton(thread.root.revision.message.reviewUid, "inline/" + thread.root.revision.threadId)}
       </div>
     </article>;
   }
+
+  // The first one is said in full: what the last operation came to, ahead of a
+  // recovery that has been failing since before it.
+  const problems: ReviewProblem[] = [];
+  if (listing.failure) problems.push({ key: "listing", text: rangeProblem(listing.failure) ?? "Couldn’t read this comparison.",
+    action: <Button size="sm" onClick={restart}>Reload comparison</Button> });
+  if (review.draftFailure) {
+    const { input, error } = review.draftFailure;
+    problems.push({ key: "draft", text: reviewErrors[error], where: `${input.path} · ${reviewInputLabel(input)}` });
+  }
+  if (review.failure) problems.push({ key: "review", text: review.failure === "inputLimit"
+    ? "Finish or discard an unsaved input before opening another editor." : reviewErrors[review.failure] });
+  if (review.inputFailure) problems.push({ key: "recovery", text: "Private recovery: " + reviewErrors[review.inputFailure],
+    action: <Button size="sm" disabled={review.loading} onClick={() => { void model.refresh(); }}>Retry recovery</Button> });
 
   const groups = new Map<string, typeof window.items[number][]>();
   for (const item of window.items) {
@@ -474,7 +528,10 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
   }} onKeyDown={event => {
     if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
     event.stopPropagation();
-    if (choosing) {
+    if (assignmentOpen) {
+      assignmentOpen.anchor.focus({ preventScroll: true });
+      setAssigning(undefined);
+    } else if (choosing) {
       if (!review.loading) setTransfer(undefined);
     } else if (drawer) closeDrawer(true);
     else if (showDiscussions) closeDiscussions();
@@ -496,7 +553,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
       <span role="status" className="kdg-review-busy">{review.loading && "Updating review…"}</span>
     </header>
     <BranchReviewFinish review={review} model={model} inputs={entries} comparison={comparison} comparisonLabel={comparisonLabel}
-      panes={panes} teams={teams} copy={copy} openDrafts={() => {
+      people={people} copy={copy} problems={problems} openDrafts={() => {
         setDrafts(true);
         if (filesButton.current?.offsetParent) setDrawer(true);
       }} actions={<>
@@ -511,6 +568,10 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
         disabled={!showDiscussions && review.loading} onClick={() => showDiscussions ? closeDiscussions() : openDiscussion()}>
         {showDiscussions ? "Back to changes" : "Discussions"}
       </Button>}
+      {currentReview && assignButton(currentReview.current.reviewUid, "toolbar")}
+      <BranchReviewNotify key={round && JSON.stringify([round.reviewUid, round.number])} round={round}
+        current={currentReview && sameRound(currentReview.current, round) ? currentReview : undefined}
+        notifications={model.notifications} directory={recipientDirectory} knownPeople={people} />
       <Button size="sm" className="kdg-stream-files-toggle" ref={filesButton} expanded={drawer}
         onClick={() => {
           if (drawer) closeDrawer(true);
@@ -520,8 +581,10 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
           }
         }}>{drawer ? "Hide files" : "Files & drafts"}</Button>
       </>} />
-    {(anotherSnapshot || continueReview || otherInputs > 0 || listing.failure || review.failure ||
-      review.draftFailure || review.inputFailure) &&
+    {assignmentOpen && <BranchReviewImplementer key={assignmentOpen.origin} id={assignId}
+      model={assignment} reviewUid={assignmentOpen.reviewUid} summary={assignmentOpen.summary} snapshot={assignmentOpen.snapshot}
+      anchor={assignmentOpen.anchor} panes={panes} teams={teams} close={() => setAssigning(undefined)} />}
+    {(anotherSnapshot || continueReview || otherInputs > 0) &&
       <div className="kdg-stream-status">
         {continueReview && <Button size="sm" disabled={review.loading} onClick={() => void model.select(continueReview.current)}>
           Continue review #{continueReview.number}
@@ -534,18 +597,6 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
           }}>Show drafts</Button>
         </div>}
         {anotherSnapshot && (nextRound ?? <span role="status">This round covers another snapshot. Choose a review for this comparison.</span>)}
-        {listing.failure && <div role="alert">{rangeProblem(listing.failure) ?? "Couldn’t read this comparison."}
-          <Button size="sm" onClick={restart}>Reload comparison</Button>
-        </div>}
-        {review.failure && <div role="alert">{review.failure === "inputLimit"
-          ? "Finish or discard an unsaved input before opening another editor." : reviewErrors[review.failure]}</div>}
-        {review.draftFailure && <div role="alert">
-          <bdi dir="ltr">{review.draftFailure.input.path}</bdi>
-          {" · "}{reviewErrors[review.draftFailure.error]}
-        </div>}
-        {review.inputFailure && <div role="alert">Couldn’t read private recovery. {reviewErrors[review.inputFailure]}
-          <Button size="sm" disabled={review.loading} onClick={() => { void model.refresh(); }}>Retry recovery</Button>
-        </div>}
       </div>}
     {choosing && <BranchDraftTransfer source={choosing.source} destination={choosing.destination}
       thread={destinationThread} round={choosing.current.number} enabled={model.canTransfer(choosing.source)} busy={review.loading}
@@ -633,7 +684,8 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
           })}
         </div>
       </div>
-      {showDiscussions && <BranchReviewDiscussions model={model} inputs={entries} focusInput={focusReply} panes={panes} copy={copy} />}
+      {showDiscussions && <BranchReviewDiscussions model={model} inputs={entries} focusInput={focusReply} panes={panes} copy={copy}
+        assign={assignButton} />}
       <aside className="kdg-stream-sidebar" data-drawer={drawer || undefined} aria-label="Review navigation">
         <BranchReviewSidebar files={visible} listing={listing} viewed={viewed} active={active} filter={filter}
           setFilter={value => { setRevealFile(undefined); setFilter(value); }} hideViewed={hideViewed}

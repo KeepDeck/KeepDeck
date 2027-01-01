@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { PaneSnapshot, ReviewDraft, ReviewThread } from "@keepdeck/plugin-api";
 import { Button } from "@keepdeck/ui-kit";
 import {
@@ -14,6 +14,7 @@ type Props = {
   focusInput?: string;
   panes: PaneSnapshot[];
   copy: CopyReviewText;
+  assign(reviewUid: string, origin: string): ReactNode;
 };
 
 function originalLocation(thread: ReviewThread) {
@@ -23,7 +24,7 @@ function originalLocation(thread: ReviewThread) {
   return <><bdi dir="ltr">{gitName(anchor.path)}</bdi> · {range}</>;
 }
 
-export function BranchReviewDiscussions({ model, inputs, panes, copy, focusInput }: Props) {
+export function BranchReviewDiscussions({ model, inputs, panes, copy, focusInput, assign }: Props) {
   const state = model.getSnapshot();
   const opened = state.openThread;
   const heading = useRef<HTMLHeadingElement>(null);
@@ -36,18 +37,21 @@ export function BranchReviewDiscussions({ model, inputs, panes, copy, focusInput
     <h2 ref={heading} tabIndex={-1}>{opened ? "Discussion" : "Published discussions"}</h2>
     {opened ? <>
       <Button size="sm" disabled={state.loading} onClick={() => void model.openThread()}>All discussions</Button>
-      <Discussion key={threadId} model={model} inputs={inputs} focusInput={focusInput} panes={panes} copy={copy} />
+      <Discussion key={threadId} model={model} inputs={inputs} focusInput={focusInput} panes={panes} copy={copy} assign={assign} />
     </> : <>
       {!state.loading && !state.threads.length && <p>No published discussions.</p>}
       {state.threads.map(thread => {
-        const { threadId, round } = thread.root.revision;
+        const { threadId, round, message } = thread.root.revision;
         return <article className="kdg-stream-discussion" key={threadId}>
           <div className="kdg-review-row">
             <strong>Round {round} · {threadStatus[thread.status]}</strong>
             <span>{originalLocation(thread)}</span>
           </div>
           <BranchPost post={thread.root} seats={state.seats} panes={panes} copy={copy} />
-          <Button size="sm" disabled={state.loading} onClick={() => void model.openThread(thread)}>Open discussion</Button>
+          <div className="kdg-review-row">
+            <Button size="sm" disabled={state.loading} onClick={() => void model.openThread(thread)}>Open discussion</Button>
+            {assign(message.reviewUid, "list/" + threadId)}
+          </div>
         </article>;
       })}
       {state.next && <Button size="sm" disabled={state.loading} onClick={() => void model.moreThreads()}>More discussions</Button>}
@@ -55,7 +59,7 @@ export function BranchReviewDiscussions({ model, inputs, panes, copy, focusInput
   </section>;
 }
 
-function Discussion({ model, inputs, panes, copy, focusInput }: Props) {
+function Discussion({ model, inputs, panes, copy, focusInput, assign }: Props) {
   const editor = useRef<HTMLDivElement>(null);
   const [focus, setFocus] = useState(focusInput);
   const state = model.getSnapshot();
@@ -66,7 +70,7 @@ function Discussion({ model, inputs, panes, copy, focusInput }: Props) {
   }, [focus]);
   if (!opened) return null;
   const { thread, replies, next } = opened;
-  const { threadId, anchor, round } = thread.root.revision;
+  const { threadId, anchor, round, message } = thread.root.revision;
   const editing = inputs.filter(input => input.threadId === threadId && model.inputHere(input));
   const edited = new Set(editing.map(input => input.edit?.message.messageId));
   const saved = state.drafts.filter(draft => draft.isReply && draft.threadId === threadId &&
@@ -79,7 +83,10 @@ function Discussion({ model, inputs, panes, copy, focusInput }: Props) {
   }
 
   return <article className="kdg-stream-discussion">
-    <strong>Round {round} · {threadStatus[thread.status]}</strong>
+    <div className="kdg-review-row">
+      <strong>Round {round} · {threadStatus[thread.status]}</strong>
+      {assign(message.reviewUid, "discussion/" + threadId)}
+    </div>
     {anchor && <div className="kdg-quote">
       <div>Original selection · {originalLocation(thread)}</div>
       <pre className="kd-selectable">{anchor.quote}</pre>
