@@ -96,7 +96,7 @@ pub(super) fn protected(state: &State, except: Option<OpId>) -> BTreeSet<Dir> {
 
 pub(super) fn holding(state: &State, except: Option<OpId>, leaving: &BTreeSet<TeamId>, panes: &BTreeSet<PaneId>) -> BTreeSet<Dir> {
     let mut dirs: BTreeSet<_> = state.world.folders().map(|folder| folder.path.clone()).collect();
-    dirs.extend(state.usage.history.iter().cloned());
+    dirs.extend(super::teardown::recorded_starts(state, except).cloned());
     dirs.extend(state.world.panes.iter().filter(|(id, _)| !panes.contains(id)).filter_map(|(_, row)| row.start.clone()));
     dirs.extend(state.world.teams.iter().filter(|(id, _)| !leaving.contains(id)).filter_map(|(_, row)| row.at.folder()).cloned());
     dirs.extend(state.writers.values().flat_map(|w| w.nested_dirs()).cloned());

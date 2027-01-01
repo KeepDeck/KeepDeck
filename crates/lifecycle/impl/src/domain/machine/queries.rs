@@ -173,7 +173,7 @@ pub fn preview_owner<'a>(state: &'a State, folder: &Folder) -> Option<(&'a Ticke
     }).map(|(id, _)| id.clone()).collect();
     let receipt = owner(state, &teams, &folder.path, folder.branch.as_deref())?;
     if receipt.ticket.repo != folder.repo { return None }
-    let mut paths = state.usage.history.iter().cloned().collect::<Vec<_>>();
+    let mut paths = state.usage.starts(None).cloned().collect::<Vec<_>>();
     paths.extend(state.world.folders().map(|folder| folder.path.clone()));
     paths.extend(state.world.teams.iter().filter(|(id, _)| !teams.contains(id)).filter_map(|(_, row)| row.at.folder().cloned()));
     Some((&receipt.ticket, super::managed::projects(state, paths)))

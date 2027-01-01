@@ -3580,7 +3580,7 @@ fn a_workspace_edit_validates_the_whole_patch_before_asking_for_a_write() {
     });
     let empty = sim.intent(change.clone());
     assert_eq!(sim.refusal(empty), Some(Refusal::CwdNotEmpty { teams: 0, panes: 0 }));
-    sim.state.usage.history.insert(Dir::new("/b"));
+    sim.state.usage.history.insert(migration::HistoryStart::Of { workspace: elsewhere(), cwd: Dir::new("/b") });
     let with_history = sim.intent(change);
     assert_eq!(sim.refusal(with_history), Some(Refusal::CwdNotEmpty { teams: 0, panes: 0 }));
     for (workspace, path, why) in [

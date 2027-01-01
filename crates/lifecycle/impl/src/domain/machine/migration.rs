@@ -140,13 +140,22 @@ impl DisputedBinding {
     }
 }
 
+/// Where a recorded session started, with the project that keeps the record.
+/// One saved before its project was kept may be any project's.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(super) enum HistoryStart {
+    Of { workspace: WorkspaceId, cwd: Dir },
+    Unowned(Dir),
+}
+
 /// Missing lines may refer to any key. An old agentless event, on the
 /// other hand, names one project and id, but may belong to either agent.
 /// Neither proves a path free across projects (including filesystem aliases).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct Usage {
     #[serde(default)]
-    pub history: BTreeSet<Dir>,
+    pub history: BTreeSet<HistoryStart>,
     // A cold pane contradicted this exact binding. Sealing the session
     // does not repair it. Keep the saved pane's start after it closes.
     #[serde(default)]
@@ -183,6 +192,15 @@ impl Usage {
             .peekable();
         matches.peek()?;
         Some(matches.filter_map(DisputedBinding::start).collect())
+    }
+
+    /// The folders recorded sessions started in, without the records of the
+    /// project that has `ended`: a folder another project recorded too stays.
+    pub(super) fn starts<'a>(&'a self, ended: Option<&'a WorkspaceId>) -> impl Iterator<Item = &'a Dir> {
+        self.history.iter().filter_map(move |start| match start {
+            HistoryStart::Of { workspace, .. } if Some(workspace) == ended => None,
+            HistoryStart::Of { cwd, .. } | HistoryStart::Unowned(cwd) => Some(cwd),
+        })
     }
 
     pub fn unknown(&self) -> bool {
@@ -245,8 +263,9 @@ impl BindingFacts {
 
     pub(super) fn plan(&self, state: &State, deck: &DeckFacts, starts: &StartFacts) -> Result<(Option<DeckMigration>, Usage), ()> {
         let mut usage = Usage {
-            history: self.history.iter().flat_map(|h| h.records.values().flatten())
-                .map(|r| Dir::new(&r.cwd)).collect(),
+            history: self.history.iter().flat_map(|h| &h.records)
+                .flat_map(|(id, rows)| rows.iter().map(move |r| HistoryStart::Of { workspace: id.clone(), cwd: Dir::new(&r.cwd) }))
+                .collect(),
             incomplete: self.history.as_ref().is_none_or(|h| h.garbage != 0 || h.foreign != 0),
             ambiguous: self.history.as_ref().map(|h| h.ambiguous.clone()).unwrap_or_default(),
             ..Usage::default()
@@ -401,12 +420,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_disputes_saved_before_the_pane_start_was_kept() {
+    fn reads_usage_saved_before_the_pane_start_and_the_project_were_kept() {
         let usage: Usage = serde_json::from_str(
-            r#"{"disputed":[["ws",{"agent":"cli","session":"lead"},"1"]],"incomplete":false,"ambiguous":[],"panes":[]}"#,
+            r#"{"history":["/old"],"disputed":[["ws",{"agent":"cli","session":"lead"},"1"]],"incomplete":false,"ambiguous":[],"panes":[]}"#,
         )
         .unwrap();
         let workspace = WorkspaceId("ws".into());
+        assert!(usage.starts(Some(&workspace)).eq([&Dir::new("/old")]), "no known project, so it holds");
         let source = SessionKey {
             agent: "cli".into(),
             session: "lead".into(),

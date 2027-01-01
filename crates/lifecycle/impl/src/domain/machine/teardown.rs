@@ -288,8 +288,20 @@ pub fn folder_held(state: &State, dir: &Dir, except: Option<OpId>) -> bool {
 /// counts: the removal takes that folder too.
 pub fn checkout_held(state: &State, dir: &Dir, except: Option<OpId>) -> bool {
     state.world.folders().any(|folder| dir.overlaps(&folder.path))
-        || state.usage.history.iter().any(|start| dir.overlaps(start))
+        || recorded_starts(state, except).any(|start| dir.overlaps(start))
         || super::managed::reserved(state, dir) || held(state, except, |at| dir.contains(at))
+}
+
+/// The folders the session history holds against a removal by `op`. A
+/// workspace's close deletes that workspace's history with it, so once the
+/// deck is saved without the workspace its own records hold nothing.
+pub(super) fn recorded_starts(state: &State, op: Option<OpId>) -> impl Iterator<Item = &Dir> {
+    let ended = op.and_then(|id| state.ops.get(&id)).filter(|op| {
+        op.teardown().is_some_and(|t| t.kind == model::Teardown::CloseWorkspace && t.phase == TearPhase::Cleaning)
+            && op.sent.iter().any(|sent| matches!(&sent.cmd, Cmd::RemoveWorkspace { workspace } if workspace == &op.workspace))
+            && super::rows::saved(op, state.saved)
+    });
+    state.usage.starts(ended.map(|op| &op.workspace))
 }
 
 fn held(state: &State, except: Option<OpId>, meets: impl Fn(&Dir) -> bool) -> bool {

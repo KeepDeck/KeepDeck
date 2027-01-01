@@ -539,6 +539,68 @@ fn an_incomplete_read_keeps_the_only_copy_of_a_fixed_session_on_its_pane() {
     }
 }
 
+/// The agreed checkout goes in the launch after a crash, whether or not the
+/// deck was already saved without the project: the project's own sessions
+/// there do not hold it, and another project's do.
+#[test]
+fn a_restored_project_close_is_held_by_another_projects_history_but_not_by_its_own() {
+    let tree = Dir::new("/wt/kd-app-1");
+    let record = || RecordedStart {
+        agent: "cli-a".into(), session_id: "s-1".into(), cwd: tree.as_str().into(), branch: None, team_id: Some(team("1")), bound_at: None,
+    };
+    for (gone, shared) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut deck = start_deck();
+        let mut starts = root_facts();
+        let mut removals = vec![];
+        let mut commands = vec![];
+        if gone {
+            deck.workspaces.remove(0);
+            starts.workspaces.remove(&ws());
+            starts.panes.clear();
+            removals.push(crate::domain::journal::Removal {
+                repo: Dir::new("/repo"), path: tree.clone(), branches: vec!["kd/app/1".into()], owner: Some(Box::new(owned(1))),
+                observations: BTreeMap::from([("kd/app/1".into(), BRANCH_OBSERVATION.into())]),
+            });
+            commands.push(crate::domain::journal::Sent {
+                command: crate::domain::command::Command { id: CommandId { op: OpId(7), index: 0 }, cmd: Cmd::RemoveWorkspace { workspace: ws() } },
+                settled: true, rejected: None,
+            });
+        }
+        let close = Entry {
+            op: OpId(7), workspace: ws(), joined: vec![], commands, done: vec![],
+            work: Work::Close {
+                target: Target::Workspace, teams: vec![team("1"), team("r")], panes: vec![PaneId(1), PaneId(2), PaneId(3)],
+                consent: consent_for_team_1(), removals, space: Some(Dir::new("/repo/.git")),
+            },
+        };
+        let mut records = BTreeMap::from([(ws(), vec![record()])]);
+        if shared {
+            records.insert(elsewhere(), vec![record()]);
+        }
+        let mut sim = Sim::new(vec![close]);
+        sim.state.receipts.push(owned(1));
+        let bindings = BindingFacts {
+            sessions: BTreeMap::new(), unresolved: Some(BTreeMap::new()),
+            history: Some(SessionHistory { records, garbage: 0, foreign: 0, ambiguous: vec![] }),
+        };
+        let event = PageEvent::Handshake {
+            ask: sim.next_ask(), deck, load: Load::Loaded, starts: Some(starts),
+            bindings: Some(Box::new(bindings)), candidates: vec![], roster: None,
+        };
+        sim.send(Event::Page { page: 0, event });
+        sim.drive();
+        assert!(!sim.state.world.workspaces.contains_key(&ws()), "gone {gone}, shared {shared}");
+        let removed = sim.cleaned.iter().find_map(|how| match how {
+            Clean::Checkout { ticket, protected } if ticket.path == tree => Some(protected),
+            _ => None,
+        });
+        let branch = sim.cleaned.iter().any(|how| matches!(how, Clean::BranchAt { .. }));
+        assert_eq!((removed.is_some(), branch), (!shared, !shared), "gone {gone}, shared {shared}: {:?}", sim.cleaned);
+        assert!(removed.is_none_or(|protected| !protected.paths.contains(&tree)), "Git's own check would refuse it");
+        assert_eq!(sim.disk.contains_key(&OpId(7)), shared, "gone {gone}, shared {shared}");
+    }
+}
+
 #[test]
 fn folder_usage_keeps_the_leads_original_start_after_close_and_reload() {
     use crate::domain::doors::{Observations, Selected};
