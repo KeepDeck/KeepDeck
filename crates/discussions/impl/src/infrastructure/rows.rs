@@ -3,13 +3,14 @@ use crate::domain::{storage, valid_anchor, Effect, Facts, Write};
 use keepdeck_discussions_api::anchor::{Anchor, Comparison};
 use keepdeck_discussions_api::{
     Assignment, Draft, Failure, GitProvenance, Message, Operation, Presentation, Reply, Request,
-    Resource,
+    Resource, ReviewRound,
 };
 use rusqlite::{params, OptionalExtension, Row, Transaction};
 
 mod history;
 pub(super) use history::index_drafts;
 pub(super) mod publication;
+mod talk;
 mod thread;
 
 // The workspace instance lives in the grant. A null presentation is reserved
@@ -115,7 +116,36 @@ pub(super) fn inspect(
     };
     let resource = &target.resource;
     let source = serde_json::to_string(&resource.source).map_err(unavailable)?;
-    let presentation = serde_json::to_string(&target.presentation).map_err(unavailable)?;
+    let mut presentation = serde_json::to_string(&target.presentation).map_err(unavailable)?;
+    // With no comparison open, a reply is about what its round has recorded.
+    // Everything below then checks that round, as if its code were open.
+    if let (
+        Presentation::Unavailable,
+        Request::ReplyDraft {
+            current: ReviewRound { review_uid, number: round },
+            ..
+        }
+        | Request::Publish {
+            review_uid, round, ..
+        },
+    ) = (&target.presentation, request)
+    {
+        let recorded = tx
+            .query_row(
+                "SELECT t.presentation FROM public_reviews n
+                 JOIN reviews r ON r.uid=n.review JOIN rounds t ON t.review=n.review
+                 WHERE n.workspace=?1 AND r.workspace=n.workspace AND r.source=?2
+                   AND r.uid=?3 AND t.number=?4",
+                params![resource.workspace, source, review_uid, round],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(unavailable)?;
+        let Some(recorded) = recorded else {
+            return Ok(Facts::Missing);
+        };
+        presentation = recorded;
+    }
     if let Request::Create { key, .. }
     | Request::Edit { key, .. }
     | Request::ReplyDraft { key, .. } = request
@@ -149,6 +179,12 @@ pub(super) fn inspect(
         Request::Review{review_uid,page}=> history::read(tx,&publication::Scope {
             target, source:&source, presentation:&presentation, author
         },review_uid,page,presenter).map_err(unavailable),
+        Request::Talk { review_uid, slice, after, until, room } => talk::read(
+            tx,
+            &publication::Scope { target, source: &source, presentation: &presentation, author },
+            &talk::Ask { review: review_uid, slice, after: *after, until: *until, room: *room },
+            presenter,
+        ).map_err(unavailable),
         Request::Transition {current,thread_id,key,..} => thread::inspect(tx, &publication::Scope {
             target, source:&source, presentation:&presentation, author
         },&current.review_uid,thread_id,key).map_err(unavailable),
@@ -237,12 +273,12 @@ pub(super) fn inspect(
         }
         Request::ReplyDraft {current,thread_id,..} => {
             tx.query_row("SELECT d.review,d.message,d.thread,d.round,d.version,d.body,d.opened_review,
-                d.git_source,d.payload,d.original_presentation,t.number,d.is_reply
+                d.git_source,d.payload,d.original_presentation,t.number,d.is_reply,t.presentation=?3
                 FROM anchored_drafts d JOIN published_versions v ON v.message=d.message AND v.version=d.version
                 JOIN rounds t ON t.review=d.review AND t.number=(SELECT max(number) FROM rounds WHERE review=d.review)
-                WHERE d.workspace=?1 AND d.source=?2 AND t.presentation=?3 AND d.review=?4 AND d.thread=?5 AND d.is_reply=0",
+                WHERE d.workspace=?1 AND d.source=?2 AND d.review=?4 AND d.thread=?5 AND d.is_reply=0",
                 params![resource.workspace,source,presentation,current.review_uid,thread_id],
-                |row| Ok(Facts::Root {round:row.get(10)?, anchor:draft(row)?.anchor})
+                |row| Ok(Facts::Root {round:row.get(10)?, same:row.get(12)?, anchor:draft(row)?.anchor})
             ).optional().map(|f| f.unwrap_or(Facts::Missing)).map_err(unavailable)
         }
         Request::Read { message, .. } | Request::Edit { message, .. } => {
@@ -551,10 +587,17 @@ pub(super) fn apply(
                     version,
                 } => {
                     let source = serialized(serde_json::to_string(&target.resource.source))?;
-                    let presentation = serialized(serde_json::to_string(&target.presentation))?;
-                    let scope =
-                        history::draft_scope(&target.resource.workspace, &source, &presentation);
+                    let mut presentation =
+                        serialized(serde_json::to_string(&target.presentation))?;
                     let review_uid = if let Some(existing) = review_uid {
+                        // The checks above have matched this round already.
+                        presentation = tx
+                            .query_row(
+                                "SELECT presentation FROM rounds WHERE review=?1 AND number=?2",
+                                params![existing, round],
+                                |row| row.get(0),
+                            )
+                            .map_err(unavailable)?;
                         existing
                     } else {
                         let uid = uuid();
@@ -570,6 +613,8 @@ pub(super) fn apply(
                         .map_err(unavailable)?;
                         uid
                     };
+                    let scope =
+                        history::draft_scope(&target.resource.workspace, &source, &presentation);
                     let message = Message {
                         review_uid,
                         message_id: uuid(),

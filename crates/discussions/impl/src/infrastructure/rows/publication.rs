@@ -1,7 +1,7 @@
 use super::super::notices;
 use super::{damaged, draft, uuid, Facts, LATEST, OWNED, PRIVATE};
 use crate::domain::Candidate;
-use keepdeck_discussions_api::{Publication, PublishedMessage, Revision, Target};
+use keepdeck_discussions_api::{Presentation, Publication, PublishedMessage, Revision, Target};
 use rusqlite::{params, OptionalExtension, Result, Transaction};
 
 pub(super) struct Scope<'a> {
@@ -110,6 +110,7 @@ impl Scope<'_> {
                                 message_id: saved.message.message_id,
                                 version: saved.version,
                             },
+                            is_reply: saved.is_reply,
                             published: row.get(9)?,
                             editing: inputs.holds(tx, &item.message_id)?,
                         })
@@ -126,7 +127,11 @@ impl Scope<'_> {
             params![review, workspace, self.source],
             |row| row.get(0),
         )?;
-        Ok(Facts::Selection { current, found })
+        Ok(Facts::Selection {
+            opened: self.target.presentation != Presentation::Unavailable,
+            current,
+            found,
+        })
     }
 }
 

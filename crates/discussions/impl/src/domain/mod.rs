@@ -8,7 +8,7 @@ use keepdeck_discussions_api::anchor::{Anchor, Comparison};
 use keepdeck_discussions_api::{
     Assignment, Author, Delivery, DeliveryStatus, Draft, Failure, GitProvenance, Message, Notice,
     Operation, Presentation, Publication, PublishedMessage, Reply, Request, ReviewRound, Revision,
-    RoundChange, Source, Target,
+    RoundChange, Slice, Source, Target,
 };
 use keepdeck_fsm::{stay, to, Next};
 
@@ -159,6 +159,7 @@ pub(crate) enum Event<'a> {
 /// Private lookups select only the caller's rows at the target.
 pub(crate) struct Candidate {
     pub revision: Revision,
+    pub is_reply: bool,
     pub published: bool,
     pub editing: bool,
 }
@@ -172,6 +173,7 @@ pub(crate) enum Facts {
     Storage(storage::Usage),
     Catalog(Vec<keepdeck_discussions_api::ReviewSummary>, Option<u32>),
     History(keepdeck_discussions_api::Review),
+    Talk(keepdeck_discussions_api::Talk),
     LinkedRoot,
     NoticeThread {
         task_uids: Vec<String>,
@@ -186,6 +188,8 @@ pub(crate) enum Facts {
     Presented(Option<u32>),
     Root {
         round: u32,
+        /// The latest round shows what this operation is about.
+        same: bool,
         anchor: Option<Anchor>,
     },
     Missing,
@@ -212,6 +216,8 @@ pub(crate) enum Facts {
     Discarded,
     Published(Vec<PublishedMessage>, Option<u32>),
     Selection {
+        /// The caller has the code of this round open.
+        opened: bool,
         current: Option<u32>,
         found: Vec<Candidate>,
     },
@@ -352,7 +358,8 @@ fn valid_round(review: &ReviewRound) -> bool {
     !review.review_uid.is_empty() && review.number > 0
 }
 
-/// Operations that need the original checkout but no reproducible file.
+/// Operations that need the original checkout but no reproducible file. A
+/// write among them is about what its round has recorded.
 pub fn supports_stored_review(request: &Request) -> bool {
     matches!(
         request,
@@ -368,6 +375,9 @@ pub fn supports_stored_review(request: &Request) -> bool {
             | Request::Reviews { .. }
             | Request::RoundSource { .. }
             | Request::Review { .. }
+            | Request::Talk { .. }
+            | Request::ReplyDraft { .. }
+            | Request::Publish { .. }
             | Request::Assign {
                 expected_epoch: Some(_),
                 assignment_uuid: None,
@@ -506,6 +516,16 @@ fn valid(operation: &Operation) -> bool {
             Request::Review { review_uid, page } => {
                 !review_uid.is_empty() && thread::valid_page(page)
             }
+            Request::Talk {
+                review_uid, slice, ..
+            } => {
+                !review_uid.is_empty()
+                    && match slice {
+                        Slice::Publication { publication_id } => !publication_id.is_empty(),
+                        Slice::Thread { thread_id } => !thread_id.is_empty(),
+                        Slice::Since(_) => true,
+                    }
+            }
             Request::Published { review_uid } => !review_uid.is_empty(),
             Request::Publish {
                 review_uid,
@@ -567,6 +587,7 @@ fn decide(request: &Request, facts: Facts) -> Effect {
             Answer(Ok(Reply::Reviews { items, before }))
         }
         (Request::Review { .. }, Facts::History(review)) => Answer(Ok(Reply::Review(review))),
+        (Request::Talk { .. }, Facts::Talk(talk)) => Answer(Ok(Reply::Talk(talk))),
         (
             Request::Assign {
                 current,
@@ -648,9 +669,13 @@ fn decide(request: &Request, facts: Facts) -> Effect {
                 thread_id,
                 body,
             },
-            Facts::Root { round, anchor },
+            Facts::Root {
+                round,
+                same,
+                anchor,
+            },
         ) => {
-            if round != current.number {
+            if round != current.number || !same {
                 return Answer(Err(Failure::Conflict));
             }
             Effect::Append {
@@ -857,10 +882,19 @@ fn decide(request: &Request, facts: Facts) -> Effect {
             Request::Publish {
                 round, selected, ..
             },
-            Facts::Selection { current, found },
+            Facts::Selection {
+                opened,
+                current,
+                found,
+            },
         ) => {
             if found.len() != selected.len() {
                 return Answer(Err(Failure::Missing));
+            }
+            // A comment on lines goes out only from the code it is about. A
+            // reply adds no lines of its own.
+            if !opened && found.iter().any(|row| !row.is_reply) {
+                return Answer(Err(Failure::Invalid));
             }
             if current != Some(*round)
                 || found.iter().zip(selected).any(|(row, expected)| {

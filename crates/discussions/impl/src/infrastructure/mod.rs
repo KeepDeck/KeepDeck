@@ -252,7 +252,8 @@ impl<A: Authority> Store<A> {
                             Operation::Draft {
                                 target,
                                 request:
-                                    keepdeck_discussions_api::Request::Review { review_uid, .. },
+                                    keepdeck_discussions_api::Request::Review { review_uid, .. }
+                                    | keepdeck_discussions_api::Request::Talk { review_uid, .. },
                             } => self
                                 .authority
                                 .can_present(grant, &guard, target, review_uid),

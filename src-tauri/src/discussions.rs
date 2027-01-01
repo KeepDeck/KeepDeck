@@ -679,14 +679,7 @@ impl Discussions {
         selection: Selection,
         deliver: impl FnOnce(Result<Reply, Failure>),
     ) -> Result<(), Failure> {
-        let publishing = matches!(
-            &ticket.operation,
-            Operation::Draft {
-                request: Request::Publish { .. },
-                ..
-            }
-        );
-        let result = self.execute(
+        self.execute(
             Grant::Git(
                 Box::new(ticket),
                 GitAccess {
@@ -695,13 +688,7 @@ impl Discussions {
                 },
             ),
             deliver,
-        );
-        // A committed batch may have lost its response. Wake outside every
-        // guard, without carrying data or treating the event as a receipt.
-        if publishing {
-            (self.wake)();
-        }
-        result
+        )
     }
 
     /// Revalidate the checkout for stored discussions even when the file
@@ -740,10 +727,21 @@ impl Discussions {
             Grant::Approved(ticket, _, _) | Grant::Git(ticket, _) => &ticket.operation,
             Grant::Cleanup(op) | Grant::Storage { operation: op, .. } => op,
         };
-        self.store
+        let result = self
+            .store
             .as_ref()
             .map_err(|e| *e)?
-            .execute(&grant, op, deliver)
+            .execute(&grant, op, deliver);
+        // A committed batch may have lost its response. Wake outside every
+        // guard, without carrying data or treating the event as a receipt.
+        if let Operation::Draft {
+            request: Request::Publish { .. },
+            ..
+        } = op
+        {
+            (self.wake)();
+        }
+        result
     }
 
     fn with_current_assignment(

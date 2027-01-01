@@ -3,9 +3,11 @@
 pub mod anchor;
 mod input;
 mod round;
+mod talk;
 use anchor::Anchor;
 pub use input::*;
 pub use round::*;
+pub use talk::*;
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -199,6 +201,16 @@ pub enum Request {
         key: String,
         body: String,
     },
+    /// Published text and decisions, without an open comparison.
+    Talk {
+        review_uid: String,
+        slice: Slice,
+        after: Given,
+        /// The mark of the first part, so that later parts end where it did.
+        until: Option<Mark>,
+        /// Stop after the row that fills so many bytes of text.
+        room: usize,
+    },
     /// None opens a parallel review. Some adds a separate private thread.
     Create {
         review: Option<ReviewRound>,
@@ -375,6 +387,7 @@ pub enum Reply {
         before: Option<u32>,
     },
     Review(Review),
+    Talk(Talk),
     Storage(StorageReport),
     Decision(Decision),
     Round(ReviewRound),
