@@ -493,3 +493,95 @@ fn an_incomplete_read_keeps_the_only_copy_of_a_fixed_session_on_its_pane() {
         sim.accepted_op(ask);
     }
 }
+
+#[test]
+fn folder_usage_keeps_the_leads_original_start_after_close_and_reload() {
+    use crate::domain::doors::{Observations, Selected};
+    use crate::domain::world::{GitIdentity, ProjectFolder};
+    use queries::{folder_usage, FolderUsage, FolderUsageFacts, FolderUser};
+
+    let mut deck = start_deck();
+    let project = &mut deck.workspaces[0];
+    project.cwd = Dir::new("/kernel");
+    project.folders = Some(["kernel", "k0", "notes"].map(|id| ProjectFolder {
+        id: id.into(), path: Dir::new(&format!("/{id}")), identity: None, git_identity: None, common: None,
+    }).to_vec());
+    project.teams.truncate(1);
+    project.teams[0].at = TeamAtFacts::Attached { cwd: Dir::new("/k0"), branch: None };
+    project.panes.truncate(2);
+    project.panes[0].start = Some(Dir::new("/kernel"));
+    project.panes[1].start = Some(Dir::new("/k0"));
+    let mut starts = start_facts();
+    starts.panes = BTreeMap::from([
+        (PaneId(1), StartPane { bound: true, conversation: Some(conversation()), ..start_pane("1", "/kernel") }),
+        (PaneId(2), start_pane("1", "/k0")),
+    ]);
+    let record = |agent: &str, cwd: &str| RecordedStart {
+        agent: agent.into(), session_id: "s-1".into(), cwd: cwd.into(), branch: Some("review".into()),
+    };
+    let mut history = SessionHistory {
+        records: BTreeMap::from([
+            (ws(), vec![record("cli-a", "/kernel"), record("audit", "/notes")]),
+            (elsewhere(), vec![record("cli-a", "/notes")]),
+        ]),
+        garbage: 0, foreign: 0, ambiguous: vec![],
+    };
+    let open = |deck: &DeckFacts, starts: &StartFacts, history: &SessionHistory| {
+        let mut sim = Sim::new(Vec::new());
+        let bindings = BindingFacts {
+            sessions: starts.panes.iter().filter_map(|(&id, p)| Some((id, p.conversation.as_ref()?.session.clone()))).collect(),
+            unresolved: Some(BTreeMap::new()), history: Some(history.clone()),
+        };
+        let event = PageEvent::Handshake {
+            ask: sim.next_ask(), deck: deck.clone(), load: Load::Loaded, starts: Some(starts.clone()),
+            bindings: Some(Box::new(bindings)), candidates: vec![], roster: None,
+        };
+        sim.send(Event::Page { page: 0, event });
+        sim.drive();
+        sim
+    };
+    let read = |sim: &Sim, id: &str, history: &SessionHistory, linked: &str| {
+        let path = Dir::new(&format!("/{id}"));
+        let selected = Selected {
+            path: path.clone(), resolved: path.clone(), key: (1, 2), id: "unused".into(), identity: None, linked: false,
+            git: (id != "notes").then(|| GitIdentity { root: path, common: Dir::new(&format!("/{id}/.git")), identity: None }),
+        };
+        folder_usage(&sim.state, &ws(), id, FolderUsageFacts {
+            inspection: Some(&Observations { selected: vec![selected], linked: vec![Dir::new(linked)], bases: vec![] }),
+            history: Some(history), supports_resume: &BTreeMap::from([("audit".into(), false)]),
+            resolved: &BTreeMap::from([
+                (Dir::new("/kernel"), Dir::new("/kernel")), (Dir::new("/k0"), Dir::new("/k0")),
+                (Dir::new("/alias"), Dir::new("/trees/review")),
+            ]),
+        })
+    };
+    let mut sim = open(&deck, &starts, &history);
+    let kernel = |sim: &Sim, history: &SessionHistory| read(sim, "kernel", history, "/trees/review");
+    assert_eq!(kernel(&sim, &history), FolderUsage::InUse { users: vec![FolderUser::Pane {
+        pane: PaneId(1), team: team("1"), path: Dir::new("/kernel"), conversation: Some(conversation()),
+    }] });
+    let close = sim.close(close_agent(1));
+    sim.drive();
+    sim.accepted_op(close);
+    let lead = FolderUser::Session { conversation: conversation(), path: Dir::new("/kernel") };
+    assert_eq!(kernel(&sim, &history), FolderUsage::InUse { users: vec![lead.clone()] });
+
+    // Same session id in another agent's store, bound after the first read.
+    history.records.get_mut(&ws()).unwrap().push(record("cli-b", "/alias"));
+    let users = vec![lead, FolderUser::Session {
+        conversation: SessionKey { agent: "cli-b".into(), session: "s-1".into() }, path: Dir::new("/alias"),
+    }];
+    assert_eq!(kernel(&sim, &history), FolderUsage::InUse { users: users.clone() });
+    deck.workspaces[0].panes.remove(0);
+    starts.panes.remove(&PaneId(1));
+    deck.workspaces[0].archived = true;
+    let sim = open(&deck, &starts, &history);
+    assert_eq!(kernel(&sim, &history), FolderUsage::InUse { users: users.clone() });
+    assert!(matches!(read(&sim, "k0", &history, "/other/review"), FolderUsage::InUse { users }
+        if matches!(users.as_slice(), [FolderUser::Team { .. }, FolderUser::Pane { pane: PaneId(2), .. }])));
+    assert_eq!(read(&sim, "notes", &history, "/trees/review"), FolderUsage::Free);
+    assert_eq!(read(&sim, "notes", &history, "/notes"), FolderUsage::Unknown { users: vec![] });
+    history.ambiguous.push(AmbiguousSession { ws_id: ws(), session_id: "s-1".into() });
+    assert_eq!(kernel(&sim, &history), FolderUsage::Unknown { users });
+    assert_eq!(read(&sim, "notes", &history, "/trees/review"), FolderUsage::Unknown { users: vec![] });
+}

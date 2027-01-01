@@ -13,6 +13,9 @@ use keepdeck_lifecycle_api::SessionId;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+mod folder_usage;
+pub use folder_usage::{folder_usage, FolderUsage, FolderUsageFacts, FolderUser};
+
 /// The whole offer of a Close or archive dialog. The dialog shows it and
 /// freezes it as the consent; at the confirm the machine checks it again
 /// under its capture — what is gone narrows it, a change of what the
