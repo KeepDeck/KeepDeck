@@ -300,7 +300,7 @@ describe("how an agent comes up, on the host", () => {
     expect(d.pane(lead).team.assignmentUuid).toBe(leadId);
     expect(d.pane(impl).team.assignmentUuid).toBe(implId);
     const relocate = (pane: string, role: string | null = null) =>
-      sendIntent({ kind: "relocate", workspace: ws.id, pane, root, role });
+      sendIntent({ kind: "relocate", workspace: ws.id, pane, to: root, role });
     const expectMove = (pane: string, requestedRole: string | null, landedRole: string, mark: number) => {
       const assignmentUuid = expectAssignment(d, pane, root, landedRole);
       expect([leadId, implId]).not.toContain(assignmentUuid);
