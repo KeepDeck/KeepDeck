@@ -23,7 +23,9 @@ pub struct Figures {
 
 impl Figures {
     pub fn of(snapshot: &Snapshot) -> Figures {
-        let Snapshot { contents, workspaces } = snapshot;
+        let contents = &snapshot.contents;
+        let rows = || snapshot.buckets().map(|(_, _, bucket)| (&bucket.place, bucket.last_at));
+        let workspaces = Workspaces::of(rows, contents.totals_since, snapshot.now);
         // A workspace has thousands of rows, and one identity.
         let shared: Vec<Arc<Identity>> = workspaces.known().keys().cloned().map(Arc::new).collect();
         // Which model a key means is looked up in all the makers' lists, so
@@ -68,7 +70,7 @@ impl Figures {
         rows.sort_by_key(|row| row.at);
         Figures {
             rows,
-            workspaces: workspaces.clone(),
+            workspaces,
             held_back: contents.held_back,
         }
     }
@@ -88,7 +90,7 @@ pub mod fixtures {
             Place { workspace_id: id.clone(), workspace_name, workspace_cwd, pane_id: "p".into(), pane_name: "claude".into(), worktree: None, team: None }
         };
         let places: Vec<(Place, f64)> = rows.iter().map(|row| (place(row), row.at as f64)).collect();
-        let workspaces = Workspaces::of(places.iter().map(|(place, at)| (place, *at)), 0.0, f64::MAX);
+        let workspaces = Workspaces::of(|| places.iter().map(|(place, at)| (place, *at)), 0.0, f64::MAX);
         Figures { rows, workspaces, held_back: 2 }
     }
 }

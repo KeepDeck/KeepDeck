@@ -69,10 +69,10 @@ pub struct Workspaces {
 impl Workspaces {
     /// Of `rows`, each where it happened and when. `totals_since` is when
     /// the store first kept running totals.
-    pub fn of<'a>(rows: impl Iterator<Item = (&'a Place, f64)> + Clone, totals_since: f64, now: f64) -> Workspaces {
+    pub fn of<'a, I: Iterator<Item = (&'a Place, f64)>>(rows: impl Fn() -> I, totals_since: f64, now: f64) -> Workspaces {
         let since = since(totals_since, now);
         let mut last: BTreeMap<(&str, &str), (f64, &str)> = BTreeMap::new();
-        for (place, at) in rows.clone().filter(|(place, at)| *at < since && is_number(&place.workspace_id)) {
+        for (place, at) in rows().filter(|(place, at)| *at < since && is_number(&place.workspace_id)) {
             let row = (at, place.workspace_name.as_str());
             let held = last.entry((&place.workspace_id, &place.workspace_cwd)).or_insert(row);
             // Of two at one instant the name that sorts later, so that the
@@ -83,7 +83,7 @@ impl Workspaces {
         }
         let holders = last.into_iter().map(|((id, folder), (_, name))| ((id.to_owned(), folder.to_owned()), name.to_owned())).collect();
         let mut workspaces = Workspaces { since, holders, known: BTreeMap::new() };
-        for (place, at) in rows {
+        for (place, at) in rows() {
             let identity = workspaces.identity(place, at);
             workspaces.known.entry(identity).and_modify(|held| held.add(place, at)).or_insert_with(|| Workspace::new(place, at));
         }
@@ -174,7 +174,7 @@ mod tests {
 
     fn told(rows: &[Used], totals_since: f64) -> Workspaces {
         let places: Vec<(Place, f64)> = rows.iter().map(|row| (place(*row), row.3)).collect();
-        Workspaces::of(places.iter().map(|(place, at)| (place, *at)), totals_since, NOW)
+        Workspaces::of(|| places.iter().map(|(place, at)| (place, *at)), totals_since, NOW)
     }
 
     fn count(rows: &[Used]) -> usize {

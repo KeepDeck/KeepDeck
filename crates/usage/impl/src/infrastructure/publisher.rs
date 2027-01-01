@@ -50,9 +50,9 @@ struct Held {
     rev: u64,
     published: Option<Arc<Published>>,
     /// None while they are not read.
-    days: Option<Days>,
+    days: Option<Arc<Days>>,
     /// None while it is not read.
-    won: Option<BTreeSet<String>>,
+    won: Option<Arc<BTreeSet<String>>>,
     /// The last measuring for the awards: up to some seconds older than the
     /// figures, for it takes a pass over every row.
     measured: Option<Arc<Measured>>,
@@ -90,8 +90,8 @@ pub(super) struct Published {
 struct State {
     rev: u64,
     published: Arc<Published>,
-    days: Option<Days>,
-    won: Option<BTreeSet<String>>,
+    days: Option<Arc<Days>>,
+    won: Option<Arc<BTreeSet<String>>>,
     measured: Option<Arc<Measured>>,
 }
 
@@ -144,8 +144,9 @@ impl Told {
         let (state, over) = self.state_for(questions, now, read)?;
         let State { rev, published, days, won, measured } = state;
         let figures = published.figures.get_or_init(|| Figures::of(&published.snapshot));
-        let awards = measured.zip(won).map(|(measured, won)| standing(&measured, &won));
-        let beside = Beside { rev, over, reports: days.as_ref().map(instants), awards };
+        let awards = measured.zip(won).filter(|_| questions.contains(&Question::Awards)).map(|(measured, won)| standing(&measured, &won));
+        let reports = days.as_deref().filter(|_| questions.contains(&Question::Streak)).map(instants);
+        let beside = Beside { rev, over, reports, awards };
         let reply = answer(figures, questions, &beside, now, zone);
         if reply.is_none() {
             log::warn!(target: LOG, "no answer to {} questions asked at {now}: a day of theirs is past the calendar", questions.len());
@@ -192,17 +193,22 @@ impl Told {
 
     /// `contents` are none only until the ledger is loaded; `revision` is that
     /// of the store they are in, none while it cannot be used.
-    pub(super) fn tell(&self, mut status: StatusForm, contents: Option<Contents>, revision: Option<i64>) {
+    pub(super) fn tell(&self, mut status: StatusForm, mut contents: Option<Contents>, revision: Option<i64>) {
+        // Keep both references until after unlocking. The last reader of a
+        // snapshot can be here, in the watch, or answering a question.
+        let mut previous = None;
+        let mut watched = None;
         let mut held = self.lock();
         let delayed = status.delayed > 0;
         let late = contents.is_some().then_some(delayed);
         status.files = held.files.clone();
         held.revision = revision;
-        let new = contents.filter(|contents| !held.published.as_ref().is_some_and(|before| before.snapshot.tells(contents)));
+        let new = contents.take_if(|contents| !held.published.as_ref().is_some_and(|before| before.snapshot.tells(contents)));
         let is_new = new.is_some();
         if let Some(contents) = new {
             // In its place before the page is told: who asks then has it.
-            held.published = Some(Arc::new(Published { snapshot: Snapshot::of(contents, now()), figures: OnceLock::new() }));
+            let snapshot = Snapshot::of(contents, now());
+            previous = held.published.replace(Arc::new(Published { snapshot, figures: OnceLock::new() }));
             held.rev += 1;
         }
         if is_new || held.status.as_ref() != Some(&status) {
@@ -213,10 +219,14 @@ impl Told {
         if let Some(ledger) = held.published.clone() {
             held.measurable.send_if_modified(|held| {
                 let same = held.as_ref().is_some_and(|held| Arc::ptr_eq(&held.ledger, &ledger) && held.delayed == delayed);
-                *held = Some(Measurable { ledger, delayed });
+                if !same {
+                    watched = held.replace(Measurable { ledger, delayed });
+                }
                 !same
             });
         }
+        drop(held);
+        drop((previous, watched, contents));
     }
 
     /// A look finds what it finds without a change of any figure, so the page
@@ -231,8 +241,8 @@ impl Told {
 
     pub(super) fn tell_won(&self, won: Option<BTreeSet<String>>) {
         let mut held = self.lock();
-        if held.won != won {
-            held.won = won;
+        if held.won.as_deref() != won.as_ref() {
+            held.won = won.map(Arc::new);
             held.figures_changed();
         }
     }
@@ -249,12 +259,16 @@ impl Told {
     /// the reader's zone changes: it is held for that, and not told.
     pub(super) fn tell_days(&self, days: Option<Days>) {
         let mut held = self.lock();
-        let names = |days: &Option<Days>| days.as_ref().map(|days| days.keys().copied().collect::<Vec<_>>());
-        let is_new = names(&held.days) != names(&days);
-        held.days = days;
+        let is_new = match (held.days.as_deref(), days.as_ref()) {
+            (Some(before), Some(after)) => before.keys().ne(after.keys()),
+            _ => held.days.is_some() != days.is_some(),
+        };
+        let previous = std::mem::replace(&mut held.days, days.map(Arc::new));
         if is_new {
             held.figures_changed();
         }
+        drop(held);
+        drop(previous);
     }
 
     pub(super) fn tell_files(&self, change: impl FnOnce(&mut FilesForm)) {
