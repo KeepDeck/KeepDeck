@@ -19,6 +19,7 @@ import {
   pluginsFsWriteMove,
 } from "../ipc/pluginsFsWrite";
 import { pluginWorkspaceDir } from "../ipc/pluginWorkspaces";
+import type { StartWorkspace } from "../ipc/generated/lifecycle/StartWorkspace";
 import { homeOf, toProjectPlaces } from "./pluginSnapshots";
 import type { DeckStore } from "./deckStore";
 import { createPluginWorkspaceDirs } from "./pluginWorkspaceDirs";
@@ -37,6 +38,7 @@ import {
   type KeepDeckPlugin,
   type PluginCategory,
   type PluginManifest,
+  type ProjectPlace,
   type WorkspaceRef as PluginWorkspaceRef,
   errorMessage,
   isJsonRecord,
@@ -148,9 +150,14 @@ type BuiltinCandidate = PluginInstall & {
 };
 export type BuiltinPlugins = () => Promise<BuiltinCandidate[]>;
 
-/** It starts the user's shell in the project, or reads its files. */
-function usesPlaces({ capabilities }: PluginManifest): boolean {
-  return execCovers(capabilities, "$SHELL") || capabilities.some((has) => has.kind === "fs" && has.scope === "workspace");
+/** What a built-in plugin's views offer of the project: every directory to
+ * start the user's shell in, or only those its file reads are let into. A
+ * team's worktree with nobody in it is not one of these. */
+function placesOf({ capabilities }: PluginManifest, ws: Workspace, attached: StartWorkspace | undefined): ProjectPlace[] | undefined {
+  if (execCovers(capabilities, "$SHELL")) return toProjectPlaces(ws, attached);
+  if (!capabilities.some((has) => has.kind === "fs" && has.scope === "workspace")) return undefined;
+  const readable = new Set([...ws.folders.map(({ path }) => path), ...ws.panes.map((pane) => paneExecutionCwd(ws, pane))]);
+  return toProjectPlaces(ws, attached).filter(({ cwd }) => readable.has(cwd));
 }
 
 /** The plugin side's view of the deck: the storage port, and what is attached
@@ -189,9 +196,9 @@ export function createPluginManager(
     (id, message) => loggerFor(id).error(message),
     (pluginId, instance) => {
       const plugin = pluginHost.getInstalled().find(({ manifest }) => manifest.id === pluginId);
-      if (plugin?.source !== "builtin" || !usesPlaces(plugin.manifest)) return undefined;
+      if (plugin?.source !== "builtin") return undefined;
       const ws = deckAccess.workspaces().find((ws) => ws.instance === instance);
-      return ws && toProjectPlaces(ws, deckAccess.roots().get(ws.id));
+      return ws && placesOf(plugin.manifest, ws, deckAccess.roots().get(ws.id));
     },
   );
 

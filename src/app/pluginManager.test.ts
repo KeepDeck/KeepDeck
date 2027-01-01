@@ -4,7 +4,7 @@ import { API_VERSION, MIN_COMPATIBLE_API_VERSION, type PluginContext, type Plugi
 import { present } from "@keepdeck/plugin-api/testing";
 import { connectPluginGuest } from "../../packages/plugin-guest/src/connect";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
-import { hydrateDeck, initialDeckState, type Workspace } from "../domain/deck";
+import { hydrateDeck, initialDeckState, type Team, type Workspace } from "../domain/deck";
 import { createDeckStore } from "./deckStore";
 import { createPluginDeckBridge } from "./pluginDeckBridge";
 import { createFileAccess, createFileOpenManager } from "./fileOpenManager";
@@ -267,7 +267,11 @@ it("gives a plugin a project's only folder and its panes' present starts, and no
     }],
   }));
   if (restored.kind !== "ok") throw new Error(restored.kind);
-  const deck = createDeckStore(restored.deck.state);
+  const idle: Team = { id: "idle", name: "Review", location: { kind: "attached", cwd: "/trees/review", branch: "review" } };
+  const deck = createDeckStore({
+    ...restored.deck.state,
+    workspaces: restored.deck.state.workspaces.map((ws) => ({ ...ws, teams: [...ws.teams ?? [], idle] })),
+  });
   deck.dispatch({ type: "setPaneSession", wsId: "ws", paneId: "old", session, at: session.boundAt });
 
   const prefs = structuredClone(DEFAULT_SETTINGS);
@@ -309,7 +313,13 @@ it("gives a plugin a project's only folder and its panes' present starts, and no
   // Every folder is offered to a built-in that runs the shell, to start a
   // terminal in. An external plugin with the same capability learns of none.
   const shell = [{ kind: "exec" as const, commands: ["$SHELL"] }];
-  const offered = ([["keepdeck.run", "builtin", shell], ["keepdeck.notes", "builtin", []], ["dev.shell", "external", shell]] as const)
+  // The app's file browser offers what it may read: not a team's worktree
+  // that nobody works in.
+  const reads = [{ kind: "fs" as const, scope: "workspace" as const }];
+  const offered = ([
+    ["keepdeck.run", "builtin", shell], ["keepdeck.tree", "builtin", reads], ["keepdeck.notes", "builtin", []],
+    ["dev.shell", "external", shell], ["dev.tree", "external", reads],
+  ] as const)
     .map(([id, source, capabilities]) => {
       manager.pluginHost.install({
         manifest: { id, name: id, version: "1.0.0", minApiVersion: API_VERSION, category: "deck", contributes: {}, capabilities: [...capabilities] },
@@ -324,7 +334,8 @@ it("gives a plugin a project's only folder and its panes' present starts, and no
       });
       return create.mock.calls[0][0].places?.map(({ cwd }) => cwd);
     });
-  expect(offered).toEqual([["/trees/debug", "/kernel", "/k0", "/notes"], undefined, undefined]);
+  const readable = ["/trees/debug", "/kernel", "/k0", "/notes"];
+  expect(offered).toEqual([["/trees/review", ...readable], readable, undefined, undefined, undefined]);
 
   // The app's own file browser asks for each folder, in either tier's turn.
   const browser = vi.fn<(ctx: PluginContext) => void>();
