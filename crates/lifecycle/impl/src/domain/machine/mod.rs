@@ -191,6 +191,7 @@ pub struct Op {
 pub enum Kind {
     InspectProject(Box<project::Pending>),
     CreateWorkspace,
+    AddFolder,
     EditWorkspace,
     Create(Box<Create>),
     /// A pane added to a team: a seat, or a resume.
@@ -247,6 +248,7 @@ impl Op {
             Kind::ManageWorktree(job) => crate::domain::journal::Work::ManageWorktree { request: job.request.clone(), space: job.space.clone() },
             Kind::InspectProject(_)
             | Kind::CreateWorkspace
+            | Kind::AddFolder
             | Kind::EditWorkspace
             | Kind::Seat(_)
             | Kind::Fresh(_)
@@ -670,7 +672,7 @@ fn answered(state: &mut State, id: CommandId, outcome: Outcome, from_page: bool,
     let receipt = matches!(outcome,
         Outcome::Applied { revision: Some(_) } | Outcome::Unchanged { revision: Some(_) } | Outcome::Rejected { .. }
     );
-    if matches!(sent.cmd, Cmd::AddWorkspace { .. }) && !receipt {
+    if matches!(sent.cmd, Cmd::AddWorkspace { .. } | Cmd::AddFolder { .. }) && !receipt {
         return;
     }
     if sent.needs_receipt {
@@ -746,7 +748,7 @@ fn rollback(op: &mut Op) {
         Kind::Fork(fork) => fork.stage = ForkStage::RollingBack,
         Kind::RemoveUnheld(unheld) => unheld.rolling_back = true,
         Kind::ManageWorktree(job) => job.rolling_back = true,
-        Kind::InspectProject(_) | Kind::CreateWorkspace | Kind::EditWorkspace | Kind::Seat(_) | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
+        Kind::InspectProject(_) | Kind::CreateWorkspace | Kind::AddFolder | Kind::EditWorkspace | Kind::Seat(_) | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
     }
 }
 
@@ -757,7 +759,7 @@ fn rolling_back(op: &Op) -> bool {
         Kind::Fork(fork) => fork.stage == ForkStage::RollingBack,
         Kind::RemoveUnheld(unheld) => unheld.rolling_back,
         Kind::ManageWorktree(job) => job.rolling_back,
-        Kind::InspectProject(_) | Kind::CreateWorkspace | Kind::EditWorkspace | Kind::Seat(_) | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => false,
+        Kind::InspectProject(_) | Kind::CreateWorkspace | Kind::AddFolder | Kind::EditWorkspace | Kind::Seat(_) | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => false,
     }
 }
 
@@ -829,7 +831,7 @@ fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
     }
     match &op.kind {
         Kind::InspectProject(_) => {}
-        Kind::CreateWorkspace => project::advance(state, id, fx),
+        Kind::CreateWorkspace | Kind::AddFolder => project::advance(state, id, fx),
         Kind::EditWorkspace => edit::advance(state, id, fx),
         Kind::Create(_) => create::advance_create(state, id, fx),
         Kind::Seat(_) => create::advance_seat(state, id, fx),
@@ -924,7 +926,7 @@ pub fn work(state: &State) -> Owed<Effect, Event> {
             Kind::Reconcile(reconcile) => boot::work(id, reconcile, owed),
             Kind::Seat(seat) => create::owe_plan_deadline(id, op, seat.plan_expired, owed),
             Kind::InspectProject(project) => owed.run(Effect::InspectProject { op: id, check: project.check.clone() }),
-            Kind::CreateWorkspace | Kind::EditWorkspace | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Start { .. } => owed,
+            Kind::CreateWorkspace | Kind::AddFolder | Kind::EditWorkspace | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Start { .. } => owed,
         };
     }
     removals_only_once_loaded(state, launch::work(state, owed))

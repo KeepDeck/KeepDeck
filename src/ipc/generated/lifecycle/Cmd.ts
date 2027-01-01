@@ -11,6 +11,7 @@ import type { PaneId } from "./PaneId";
 import type { Pass } from "./Pass";
 import type { PermitId } from "./PermitId";
 import type { PlanMode } from "./PlanMode";
+import type { ProjectFolder } from "./ProjectFolder";
 import type { SeatActivity } from "./SeatActivity";
 import type { SessionId } from "./SessionId";
 import type { SessionKey } from "./SessionKey";
@@ -26,7 +27,7 @@ import type { WorkspaceSettings } from "./WorkspaceSettings";
 /**
  * One command, by its owner.
  */
-export type Cmd = { "kind": "addWorkspace", workspace: WorkspaceId, draft: WorkspaceDraft, } | { "kind": "applyWorkspaceEdit", workspace: WorkspaceId, 
+export type Cmd = { "kind": "addWorkspace", workspace: WorkspaceId, draft: WorkspaceDraft, } | { "kind": "addFolder", workspace: WorkspaceId, instance: string | null, expected: Array<ProjectFolder>, folder: ProjectFolder, } | { "kind": "applyWorkspaceEdit", workspace: WorkspaceId, 
 /**
  * Only a replay on a replacement page has no instance.
  */

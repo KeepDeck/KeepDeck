@@ -7,6 +7,7 @@
  */
 import type { Pane } from "../deck/panes/model";
 import { remoteEndpointOf } from "../deck/panes/model";
+import { normalizePath } from "../deck/teams/claims";
 import type { Team } from "../deck/teams/model";
 import type { ProjectFolder, Workspace } from "../deck/workspaces";
 
@@ -67,6 +68,19 @@ function paneFacts(pane: Pane): PaneFacts {
   };
 }
 
+/** Only the fields the host reads. The deck keeps the original records,
+ * including fields written by newer versions. */
+export function folderFactsOf(folders: readonly ProjectFolder[]): ProjectFolder[] {
+  return folders.map(({ id, path, identity, gitIdentity }) => ({
+    id, path: normalizePath(path),
+    ...(identity !== undefined && { identity }),
+    ...(gitIdentity && { gitIdentity: {
+      root: normalizePath(gitIdentity.root), common: normalizePath(gitIdentity.common),
+      ...(gitIdentity.identity !== undefined && { identity: gitIdentity.identity }),
+    } }),
+  }));
+}
+
 /** The deck as the handshake hands it over. */
 export function deckFactsOf(workspaces: readonly Workspace[]): DeckFacts {
   return {
@@ -74,9 +88,7 @@ export function deckFactsOf(workspaces: readonly Workspace[]): DeckFacts {
       id: ws.id,
       name: ws.name,
       cwd: ws.folders?.[0]?.path ?? ws.cwd,
-      ...(ws.folders && { folders: ws.folders.map(({ id, path, identity, gitIdentity }) => ({
-        id, path, ...(identity !== undefined && { identity }), ...(gitIdentity && { gitIdentity }),
-      })) }),
+      ...(ws.folders && { folders: folderFactsOf(ws.folders) }),
       mark: ws.mark ?? null,
       worktreeBase: ws.worktreeBaseDir,
       archived: ws.archived?.phase === "archived",

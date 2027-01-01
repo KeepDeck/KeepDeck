@@ -60,6 +60,7 @@ export interface AgentOrchestrator {
     config: SpawnConfig | { name: string; folders: readonly string[]; worktreeBaseDir?: string | null },
     observer?: WorkspaceCreationObserver,
   ): Promise<IntentOutcome>;
+  addFolder(workspace: WorkspaceRef, path: string): Promise<IntentOutcome>;
   /** Ask again for a team's worktree whose creation failed. */
   retryProvisioning(wsId: string, teamId: string): Promise<IntentOutcome>;
   /** Stop an agent while preserving its resumable pane. */

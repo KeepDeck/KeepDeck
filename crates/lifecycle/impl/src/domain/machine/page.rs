@@ -60,7 +60,9 @@ pub(super) fn activate(state: &mut State, ask: AskId, page: u64, fx: &mut Fx) {
     for sent in state.ops.values_mut().flat_map(|op| &mut op.sent) {
         // An edit has no dependent steps until durable. A replacement
         // must compare its hydrated copy and may explicitly reject it.
-        if let crate::domain::command::Cmd::ApplyWorkspaceEdit { instance, .. } = &mut sent.cmd {
+        if let crate::domain::command::Cmd::ApplyWorkspaceEdit { instance, .. }
+            | crate::domain::command::Cmd::AddFolder { instance, .. } = &mut sent.cmd
+        {
             *instance = None;
             sent.outcome = None;
             sent.needs_receipt = false;

@@ -4,7 +4,7 @@ use super::{answer_op, create, finish, managed, Fx, Kind, State};
 use crate::domain::command::{Cmd, Outcome, WorkspaceDraft};
 use crate::domain::dir::Dir;
 use crate::domain::doors::{FolderCheck, Inspection, InspectionError, Observations, Selected};
-use crate::domain::ids::OpId;
+use crate::domain::ids::{OpId, WorkspaceId};
 use crate::domain::model::{Answer, Minted, Refusal};
 use crate::domain::world::{ProjectFolder, Workspace};
 use serde::{Deserialize, Serialize};
@@ -12,11 +12,28 @@ use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Pending {
-    name: String,
-    legacy: bool,
-    base: Option<Dir>,
+    action: Action,
     page: u64,
     pub(super) check: Box<FolderCheck>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+enum Action {
+    Create {
+        name: String,
+        legacy: bool,
+        base: Option<Dir>,
+    },
+    Add {
+        instance: String,
+        resolved: Option<Dir>,
+    },
+}
+
+impl Pending {
+    pub(super) fn adding(&self) -> bool {
+        matches!(self.action, Action::Add { .. })
+    }
 }
 
 fn bases(state: &State, base: Option<Dir>, legacy: bool) -> Vec<Dir> {
@@ -33,15 +50,7 @@ fn bases(state: &State, base: Option<Dir>, legacy: bool) -> Vec<Dir> {
         .collect()
 }
 
-pub(super) fn plan(
-    state: &State,
-    name: String,
-    cwd: Option<String>,
-    folders: Option<Vec<String>>,
-    base: Option<Dir>,
-) -> Result<Box<Pending>, Refusal> {
-    let legacy = folders.is_none();
-    let paths = folders.unwrap_or_else(|| cwd.into_iter().collect());
+fn selection(paths: Vec<String>, legacy: bool) -> Result<Vec<Dir>, Refusal> {
     if paths.is_empty() || paths.iter().any(|path| path.trim().is_empty()) {
         return Err(Refusal::BlankCwd);
     }
@@ -57,6 +66,52 @@ pub(super) fn plan(
         }
         selected.push(dir);
     }
+    Ok(selected)
+}
+
+fn current(state: &State, workspace: &WorkspaceId, page: u64, instance: &str) -> bool {
+    // Live roots already confirm this page's first folder, assignment and path.
+    page == state.page
+        && state
+            .live_roots()
+            .0
+            .get(workspace)
+            .is_some_and(|root| root.instance == instance)
+}
+
+pub(super) fn add(
+    state: &State,
+    workspace: &WorkspaceId,
+    page: u64,
+    instance: String,
+    path: String,
+    resolved: Option<Dir>,
+) -> Result<Box<Pending>, Refusal> {
+    if !current(state, workspace, page, &instance) {
+        return Err(Refusal::WorkspaceChanged);
+    }
+    let check = Box::new(FolderCheck {
+        paths: selection(vec![path], false)?,
+        known: state.world.folders().cloned().collect(),
+        bases: bases(state, None, false),
+    });
+    Ok(Box::new(Pending {
+        action: Action::Add { instance, resolved },
+        page,
+        check,
+    }))
+}
+
+pub(super) fn plan(
+    state: &State,
+    name: String,
+    cwd: Option<String>,
+    folders: Option<Vec<String>>,
+    base: Option<Dir>,
+) -> Result<Box<Pending>, Refusal> {
+    let legacy = folders.is_none();
+    let paths = folders.unwrap_or_else(|| cwd.into_iter().collect());
+    let selected = selection(paths, legacy)?;
     let name = match name.trim() {
         "" if legacy => selected[0]
             .as_str()
@@ -75,9 +130,7 @@ pub(super) fn plan(
         bases: bases(state, base.clone(), legacy),
     });
     Ok(Box::new(Pending {
-        name,
-        legacy,
-        base,
+        action: Action::Create { name, legacy, base },
         check,
         page: state.page,
     }))
@@ -106,13 +159,23 @@ fn known_checkout(state: &State, row: &Selected) -> bool {
 
 fn validate(
     state: &State,
+    workspace: &WorkspaceId,
     pending: &Pending,
     facts: Observations,
 ) -> Result<Vec<ProjectFolder>, Refusal> {
     let check = &pending.check;
+    let (base, legacy, existing) = match &pending.action {
+        Action::Create { base, legacy, .. } => (base.clone(), *legacy, None),
+        Action::Add { instance, .. } => {
+            if !current(state, workspace, pending.page, instance) {
+                return Err(Refusal::WorkspaceChanged);
+            }
+            (None, false, state.world.workspaces.get(workspace))
+        }
+    };
     if pending.page != state.page
         || state.world.folders().ne(&check.known)
-        || bases(state, pending.base.clone(), pending.legacy) != check.bases
+        || bases(state, base, legacy) != check.bases
         || facts.bases.len() != check.bases.len()
         || facts.selected.iter().map(|row| &row.path).ne(&check.paths)
     {
@@ -120,15 +183,29 @@ fn validate(
     }
     let mut keys = BTreeSet::new();
     let mut ids = BTreeSet::new();
+    if let Some(ws) = existing {
+        for folder in ws.folders() {
+            ids.insert(folder.id.clone());
+            keys.extend(facts.known_keys.get(&folder.path).copied());
+        }
+    }
     let mut folders = Vec::new();
     for row in facts.selected {
         let path = row.path.as_str().to_owned();
-        if !keys.insert(row.key) {
+        if !keys.insert(row.key)
+            || existing.is_some_and(|ws| {
+                ws.folders().any(|folder| {
+                    folder.path == row.path
+                        || folder.path == row.resolved
+                        || row.identity.is_some() && folder.identity == row.identity
+                })
+            })
+        {
             return Err(Refusal::DuplicateFolder { path });
         }
         // Git's registration can outlive a linked checkout's .git file.
         let registered = facts.linked.iter().any(|tree| tree.contains(&row.resolved));
-        if !pending.legacy && (row.linked || registered) {
+        if !legacy && (row.linked || registered) {
             return Err(Refusal::LinkedFolder { path });
         }
         if row.git.is_none() && (registered || known_checkout(state, &row)) {
@@ -146,7 +223,15 @@ fn validate(
                 return Err(Refusal::LocationHeld);
             }
         }
-        let id = if pending.legacy {
+        if let Action::Add {
+            resolved: Some(at), ..
+        } = &pending.action
+        {
+            if at != &row.resolved {
+                return Err(Refusal::FolderUnavailable { path });
+            }
+        }
+        let id = if legacy {
             ProjectFolder::LEGACY_ID.to_owned()
         } else {
             row.id
@@ -177,7 +262,7 @@ pub(super) fn inspected(state: &mut State, id: OpId, result: Inspection, fx: &mu
                 path: dir.as_str().to_owned(),
             },
         })
-        .and_then(|facts| validate(state, pending, facts));
+        .and_then(|facts| validate(state, &op.workspace, pending, facts));
     let op = state.ops.get_mut(&id).expect("checking project");
     let Kind::InspectProject(pending) = &op.kind else {
         return;
@@ -193,22 +278,53 @@ pub(super) fn inspected(state: &mut State, id: OpId, result: Inspection, fx: &mu
         folder.common = folder.git_identity.as_ref().map(|git| git.common.clone());
         folder
     });
+    let (name, base) = match &pending.action {
+        Action::Create { name, base, .. } => (name, base),
+        Action::Add { instance, .. } => {
+            let ws = state
+                .world
+                .workspaces
+                .get_mut(&op.workspace)
+                .expect("held project");
+            let expected = ws
+                .folders()
+                .cloned()
+                .map(|mut row| {
+                    // Current Git discovery is host-only, independent of the saved binding.
+                    row.common = None;
+                    row
+                })
+                .collect();
+            let cmd = Cmd::AddFolder {
+                workspace: op.workspace.clone(),
+                instance: Some(instance.clone()),
+                expected,
+                folder: Box::new(folders[0].clone()),
+            };
+            // Reserve the new path for the same cleanup checks as a creation.
+            // Neither the primary folder nor the teams change.
+            ws.additional.push(rows.next().expect("single selection"));
+            op.kind = Kind::AddFolder;
+            op.send(cmd);
+            return;
+        }
+    };
     let primary = rows.next().expect("nonempty selection");
     let additional = rows.collect();
     let draft = WorkspaceDraft {
-        name: pending.name.clone(),
+        name: name.clone(),
         cwd: primary.path.clone(),
-        worktree_base_dir: pending.base.clone(),
+        worktree_base_dir: base.clone(),
         folders: Some(folders),
     };
     state.world.workspaces.insert(
         op.workspace.clone(),
         Workspace {
-            name: pending.name.clone(),
+            name: name.clone(),
             mark: None,
             primary,
             additional,
-            base: pending.base.clone(),
+            base: base.clone(),
             archived: false,
         },
     );
@@ -225,7 +341,17 @@ pub(super) fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
     let answer = match &op.sent[0].outcome {
         None => return,
         Some(Outcome::Rejected { why }) => {
-            state.world.workspaces.remove(&workspace);
+            if matches!(op.kind, Kind::AddFolder) {
+                state
+                    .world
+                    .workspaces
+                    .get_mut(&workspace)
+                    .expect("held project")
+                    .additional
+                    .pop();
+            } else {
+                state.world.workspaces.remove(&workspace);
+            }
             Answer::refused(Refusal::Rejected { why: why.clone() })
         }
         Some(Outcome::Applied { revision: Some(r) } | Outcome::Unchanged { revision: Some(r) }) => {
@@ -235,7 +361,7 @@ pub(super) fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
             Answer::Accepted {
                 op: id,
                 minted: Minted {
-                    workspace: Some(workspace),
+                    workspace: matches!(op.kind, Kind::CreateWorkspace).then_some(workspace),
                     ..Minted::default()
                 },
             }

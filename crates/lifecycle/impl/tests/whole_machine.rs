@@ -228,7 +228,7 @@ impl World {
                     identity: None, git: None, linked: false,
                 }).collect();
                 let result = if fail { Err(InspectionError::Busy) }
-                    else { Ok(Observations { selected, bases: check.bases, linked: vec![] }) };
+                    else { Ok(Observations { known_keys: Default::default(), selected, bases: check.bases, linked: vec![] }) };
                 self.mail.push_back(Event::ProjectInspected { op, result });
             }
             Effect::Probe { op, path, .. } => {

@@ -176,11 +176,22 @@ pub(crate) fn inspect(locks: &RepoLocks, check: &FolderCheck) -> Inspection {
             return Err(Unavailable(folder.path.clone()));
         }
     }
+    // Keep the new picks pinned until after resolving old attachments.
+    // Unavailable old folders can still be compared by saved identity.
+    let known_keys = check
+        .known
+        .iter()
+        .filter_map(|known| {
+            let key = identity(Path::new(known.path.as_str())).ok()?;
+            Some((known.path.clone(), (key.device, key.inode)))
+        })
+        .collect();
     let selected = folders
         .iter()
         .map(Folder::verify)
         .collect::<Result<_, _>>()?;
     Ok(Observations {
+        known_keys,
         selected,
         linked,
         bases,
@@ -211,7 +222,7 @@ mod tests {
             .to_vec();
         let mut check = FolderCheck {
             paths,
-            known: vec![],
+            known: vec![ProjectFolder::legacy(dir(&alias).unwrap(), None)],
             bases: vec![],
         };
         let locks = RepoLocks::default();
@@ -227,6 +238,11 @@ mod tests {
             };
             assert_eq!(selected(&sub).resolved, dir(&sub).unwrap());
             assert_eq!(selected(&sub).key, selected(&alias).key);
+            assert_eq!(facts.known_keys[&dir(&alias).unwrap()], selected(&sub).key);
+            assert_ne!(
+                facts.known_keys[&dir(&alias).unwrap()],
+                selected(&plain).key
+            );
             assert_eq!(selected(&sub).git, selected(&second).git);
             assert_eq!(
                 selected(&sub).git.as_ref().unwrap().root,

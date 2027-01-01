@@ -71,6 +71,9 @@ pub struct Selected {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Observations {
+    /// Physical matches for older attachments without saved identities.
+    #[serde(default)]
+    pub known_keys: std::collections::BTreeMap<Dir, (u64, u64)>,
     pub selected: Vec<Selected>,
     pub linked: Vec<Dir>,
     pub bases: Vec<Dir>,

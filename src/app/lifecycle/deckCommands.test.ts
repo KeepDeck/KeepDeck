@@ -186,6 +186,41 @@ describe("the deck's owner of lifecycle commands", () => {
     expect(ws()?.folders).toEqual(folders);
   });
 
+  it("appends to the original project and recognizes a replay after hydration without replacing older records", async () => {
+    const { carry, ws, actions, store } = rig();
+    await carry(workspace);
+    await carry(team([member("pane-1", "lead", { session: { id: "history" } })]));
+    const before = store.getSnapshot();
+    const root = { id: "root", path: "/repo" };
+    const notes = { id: "notes", path: "/notes" };
+    const add: Cmd = { kind: "addFolder", workspace: "ws-a", instance: before.workspaces[0].instance, expected: [root], folder: notes };
+    expect(await carry(add)).toEqual({ kind: "applied", revision: store.revision() });
+    expect(ws()).toEqual({ ...before.workspaces[0], folders: [root, notes] });
+    expect(store.getSnapshot().journal).toEqual(before.journal);
+
+    const gitIdentity = { root: "/second", common: "/second/.git", identity: "git" };
+    const second = { id: "second", path: "/second", identity: "dir", gitIdentity };
+    const next: Cmd = { ...add, expected: [root, notes], folder: second };
+    expect(await carry(next)).toEqual({ kind: "applied", revision: store.revision() });
+    const extra = { ...second, future: true, gitIdentity: { identity: "git", extra: 1, common: "/second/.git", root: "/second" } };
+    const stored = JSON.parse(serializeDeck(store.getSnapshot()));
+    const restored = hydrateDeck(JSON.stringify({ ...stored, workspaces: [{ ...stored.workspaces[0], folders: [root, notes, extra] }] }));
+    if (restored.kind !== "ok") throw new Error(restored.kind);
+    actions.hydrate(restored.deck.state);
+    const revision = store.revision();
+    expect((await carry(next)).kind).toBe("rejected");
+    const replay = { ...next, instance: null };
+    expect(await carry(replay)).toEqual({ kind: "unchanged", revision });
+    expect((await carry({ ...replay, expected: [notes, root] })).kind).toBe("rejected");
+    expect((await carry({ ...replay, folder: { ...second, gitIdentity: { ...gitIdentity, identity: "new" } } })).kind).toBe("rejected");
+    expect(store.revision()).toBe(revision);
+    const last = { id: "last", path: "/last" };
+    expect((await carry({ ...replay, expected: [root, notes, second], folder: last })).kind).toBe("applied");
+    expect(JSON.parse(serializeDeck(store.getSnapshot())).workspaces[0]).toEqual({
+      ...stored.workspaces[0], folders: [root, notes, extra, last],
+    });
+  });
+
   it("suspends local agents and parks remote clients in one archive write, even on redelivery", async () => {
     const { store, carry, ws } = rig();
     await carry(workspace);

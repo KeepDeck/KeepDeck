@@ -72,6 +72,7 @@ export type LifecycleDoors = Pick<
   | "createPane"
   | "createTeam"
   | "createWorkspace"
+  | "addFolder"
   | "retryProvisioning"
   | "stop"
   | "suspend"
@@ -123,6 +124,22 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
     return send(intent);
   };
   const newTeamId = () => mintTeamId(teamIdsOf(workspaces()));
+
+  function edit(ws: WorkspaceRef, intent: (page: number) => Intent): Promise<IntentOutcome> {
+    const run = async (): Promise<IntentOutcome> => {
+      const page = await deps.published();
+      if (page === null) return { kind: "unanswered", reply: { kind: "unavailable" } };
+      if (!lifetime(ws)) return GONE;
+      return send(intent(page));
+    };
+    const pending = Promise.resolve(edits.get(ws.id)).then(run)
+      .catch((): IntentOutcome => ({ kind: "unanswered", reply: { kind: "unknown" } }));
+    edits.set(ws.id, pending);
+    void pending.then(() => {
+      if (edits.get(ws.id) === pending) edits.delete(ws.id);
+    });
+    return pending;
+  }
 
   async function createPane(request: CreatePaneRequest): Promise<IntentOutcome> {
     await edits.get(request.workspace.id);
@@ -304,21 +321,12 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
       const ws = lifetime(ref);
       return ws ? ask({ kind: "archive", workspace: ws.id }) : GONE;
     },
+    addFolder(ws, path) {
+      return edit(ws, (page) => ({ kind: "addFolder", workspace: ws.id, instance: ws.instance, page, path }));
+    },
     updateWorkspace(ws, patch) {
       const expected = workspaceSettingsOf(ws);
-      const run = async (): Promise<IntentOutcome> => {
-        const page = await deps.published();
-        if (page === null) return { kind: "unanswered", reply: { kind: "unavailable" } };
-        if (!lifetime(ws)) return GONE;
-        return send({ kind: "editWorkspace", workspace: ws.id, instance: ws.instance, page, expected, patch });
-      };
-      const pending = Promise.resolve(edits.get(ws.id)).then(run)
-        .catch((): IntentOutcome => ({ kind: "unanswered", reply: { kind: "unknown" } }));
-      edits.set(ws.id, pending);
-      void pending.then(() => {
-        if (edits.get(ws.id) === pending) edits.delete(ws.id);
-      });
-      return pending;
+      return edit(ws, (page) => ({ kind: "editWorkspace", workspace: ws.id, instance: ws.instance, page, expected, patch }));
     },
     async restore(ref) {
       const ws = lifetime(ref);

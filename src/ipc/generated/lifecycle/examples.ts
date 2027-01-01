@@ -1369,6 +1369,28 @@ export const dues: Due[] = [
       "op": 1
     },
     "owner": "deck"
+  },
+  {
+    "cmd": {
+      "expected": [
+        {
+          "id": "root",
+          "path": "/repo"
+        }
+      ],
+      "folder": {
+        "id": "notes",
+        "path": "/notes"
+      },
+      "instance": "i",
+      "kind": "addFolder",
+      "workspace": "ws-a"
+    },
+    "id": {
+      "index": 44,
+      "op": 1
+    },
+    "owner": "deck"
   }
 ];
 

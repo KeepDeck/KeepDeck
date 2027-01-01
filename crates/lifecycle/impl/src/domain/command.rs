@@ -154,6 +154,12 @@ pub struct WorkspaceDraft {
 pub enum Cmd {
     // ------------------------------------------------------------ the deck
     AddWorkspace { workspace: WorkspaceId, draft: WorkspaceDraft },
+    AddFolder {
+        workspace: WorkspaceId,
+        instance: Option<String>,
+        expected: Vec<crate::domain::world::ProjectFolder>,
+        folder: Box<crate::domain::world::ProjectFolder>,
+    },
     ApplyWorkspaceEdit {
         workspace: WorkspaceId,
         /// Only a replay on a replacement page has no instance.
@@ -365,6 +371,7 @@ impl Cmd {
     pub fn owner(&self) -> Owner {
         match self {
             Cmd::AddWorkspace { .. }
+            | Cmd::AddFolder { .. }
             | Cmd::ApplyWorkspaceEdit { .. }
             | Cmd::AddTeam { .. }
             | Cmd::RetryTeam { .. }

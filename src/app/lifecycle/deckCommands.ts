@@ -48,7 +48,7 @@ import {
   type TeamLocation,
   type Workspace,
 } from "../../domain/deck";
-import { paneDraftOf, roleRefused, teamDraftOf, type MemberLanding, type OwnerRefusal, type PaneDraft } from "../../domain/lifecycle";
+import { folderFactsOf, paneDraftOf, roleRefused, teamDraftOf, type MemberLanding, type OwnerRefusal, type PaneDraft } from "../../domain/lifecycle";
 import { matchesPlannedRole } from "../spawnSpecs/role";
 import { roleOfSeat, seatOf, seatsOnTeam, type ReassignRefusal } from "../../domain/mail";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
@@ -496,6 +496,17 @@ export function createDeckCommands(
             return null;
           }
           deck.createWorkspace({ id: cmd.workspace, instance: createWorkspaceInstance(), name, cwd, worktreeBaseDir, folders, panes: [] });
+          return null;
+        });
+      case "addFolder":
+        return written((deck) => {
+          const ws = workspace(cmd.workspace, deck);
+          if (!ws || ws.archived || (cmd.instance !== null && ws.instance !== cmd.instance)) return { kind: "gone", what: "workspace" };
+          const folders = ws.folders ?? [{ id: "root", path: ws.cwd }];
+          const current = folderFactsOf(folders);
+          if (sameFact(current, [...cmd.expected, cmd.folder])) return null;
+          if (!sameFact(current, cmd.expected)) return { kind: "failed" };
+          deck.applyWorkspaceEdit({ ...ws, folders: [...folders, cmd.folder] });
           return null;
         });
       case "applyWorkspaceEdit":

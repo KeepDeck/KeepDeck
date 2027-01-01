@@ -184,7 +184,7 @@ impl Sim {
             resolved: path.clone(), path, key: (1, i as u64), id: format!("folder-{i}"),
             identity: None, git: None, linked: false,
         }).collect();
-        let mut result = Ok(Observations { selected, bases: check.bases, linked: vec![] });
+        let mut result = Ok(Observations { known_keys: Default::default(), selected, bases: check.bases, linked: vec![] });
         change(&mut result);
         self.send(Event::ProjectInspected { op, result });
     }
@@ -6015,10 +6015,18 @@ fn every_due() -> Vec<Due> {
             conversation: Some(SessionKey { agent: "cli-a".into(), session: "s-1".into() }),
             from: Dir::new("/old"), cwd: Dir::new("/repo"), branch: None,
         }) },
+        Cmd::AddFolder {
+            workspace: w(), instance: Some("i".into()),
+            expected: vec![crate::domain::world::ProjectFolder::legacy(Dir::new("/repo"), None)],
+            folder: Box::new(crate::domain::world::ProjectFolder {
+                id: "notes".into(), path: Dir::new("/notes"), common: None, identity: None, git_identity: None,
+            }),
+        },
     ];
     for cmd in &every {
         match cmd {
             Cmd::AddWorkspace { .. }
+            | Cmd::AddFolder { .. }
             | Cmd::ApplyWorkspaceEdit { .. }
             | Cmd::AddTeam { .. }
             | Cmd::RetryTeam { .. }
@@ -10394,6 +10402,103 @@ fn project_creation_checks_the_last_folder_before_adding_any_of_them() {
     assert!(!sim.state.world.workspaces.contains_key(&id));
 }
 
+fn add_folder(path: &str) -> Intent {
+    Intent::AddFolder { workspace: ws(), page: 0, instance: "ws-a#1".into(), path: path.into() }
+}
+
+#[test]
+fn adding_a_folder_keeps_the_legacy_project_and_rolls_back_only_the_new_claim() {
+    let mut sim = Sim::starting(root_facts());
+    let original = sim.state.world.clone();
+    let roots = sim.state.live_roots().clone();
+    let plugins = sim.state.plugin_roots().clone();
+    let duplicate = sim.intent(add_folder("/repo/"));
+    sim.inspect(|_| {});
+    assert_eq!(sim.refusal(duplicate), Some(Refusal::DuplicateFolder { path: "/repo".into() }));
+    let alias = sim.intent(add_folder("/link"));
+    sim.inspect(|result| {
+        let facts = result.as_mut().unwrap();
+        facts.known_keys.insert(Dir::new("/repo"), facts.selected[0].key);
+    });
+    assert_eq!(sim.refusal(alias), Some(Refusal::DuplicateFolder { path: "/link".into() }));
+    let moved = sim.next_ask();
+    sim.send(Event::Assigning { ask: moved, intent: add_folder("/link"), candidates: vec![], numbers: vec![], resolved: Some(Dir::new("/first")) });
+    sim.inspect(|result| result.as_mut().unwrap().selected[0].resolved = Dir::new("/elsewhere"));
+    assert_eq!(sim.refusal(moved), Some(Refusal::FolderUnavailable { path: "/link".into() }));
+    let stale = sim.intent(add_folder("/notes"));
+    sim.facts(|facts| facts.workspaces.get_mut(&ws()).unwrap().instance = "new".into());
+    sim.inspect(|_| {});
+    assert_eq!(sim.refusal(stale), Some(Refusal::WorkspaceChanged));
+    sim.facts(|facts| facts.workspaces.get_mut(&ws()).unwrap().instance = "ws-a#1".into());
+    assert_eq!(sim.state.world, original);
+    assert!(sim.pending().is_empty());
+
+    let ask = sim.intent(add_folder("/notes"));
+    sim.inspect(|_| {});
+    assert!(managed::protected(&sim.state, None).contains(&Dir::new("/notes")));
+    let parallel = sim.intent(add_folder("/other"));
+    assert_eq!(sim.refusal(parallel), Some(Refusal::Busy));
+    sim.reply(|cmd| matches!(cmd, Cmd::AddFolder { .. }), Outcome::Rejected { why: why("failed") });
+    assert!(matches!(sim.refusal(ask), Some(Refusal::Rejected { .. })));
+    assert_eq!(sim.state.world, original);
+    assert!(!managed::protected(&sim.state, None).contains(&Dir::new("/notes")));
+    assert_eq!(sim.state.live_roots().0[&ws()].directory.cwd, roots.0[&ws()].directory.cwd);
+    assert_eq!(sim.state.plugin_roots().0[&ws()].directory.cwd, plugins.0[&ws()].directory.cwd);
+}
+
+#[test]
+fn a_new_folder_is_protected_until_saved_without_granting_new_plugin_or_native_roots() {
+    let mut sim = Sim::starting(root_facts());
+    let roots = sim.state.live_roots().clone();
+    let plugins = sim.state.plugin_roots().clone();
+    let before = sim.state.world.clone();
+    let board = super::queries::board_facts(&sim.state, &ws());
+    let ask = sim.intent(add_folder("/notes"));
+    sim.inspect(|_| {});
+    sim.apply(|cmd| matches!(cmd, Cmd::AddFolder { .. }));
+    let archive = sim.intent(Intent::Archive { workspace: ws() });
+    assert_eq!(sim.refusal(archive), Some(Refusal::Busy));
+    assert_eq!(sim.answer(ask), None);
+    assert_eq!(sim.state.live_roots(), &roots);
+    assert_eq!(sim.state.plugin_roots(), &plugins);
+    sim.save();
+    sim.accepted_op(ask);
+    assert_eq!(super::queries::board_facts(&sim.state, &ws()), board);
+    assert_eq!(sim.state.live_roots(), &roots);
+    assert_eq!(sim.state.plugin_roots(), &plugins);
+
+    let second = sim.intent(add_folder("/second"));
+    sim.inspect(|result| {
+        let row = &mut result.as_mut().unwrap().selected[0];
+        row.id = "second".into();
+        row.git = Some(crate::domain::world::GitIdentity {
+            root: Dir::new("/second"), common: Dir::new("/second/.git"), identity: Some("git".into()),
+        });
+    });
+    let due = sim.pending().pop().unwrap();
+    let Cmd::AddFolder { expected, folder, .. } = &due.cmd else { panic!("append") };
+    assert_eq!(expected.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["root", "folder-0"]);
+    sim.apply(|_| true);
+    let next = sim.next_ask();
+    sim.send(Event::ActivatePage { ask: next, page: 1 });
+    let replay = sim.pending().pop().unwrap();
+    assert!(matches!(&replay.cmd, Cmd::AddFolder { instance: None, folder: f, expected: e, .. } if f == folder && e == expected));
+    sim.save();
+    assert_eq!(sim.answer(second), None);
+    let revision = Revision(sim.revision + 1);
+    sim.send(Event::Page { page: 1, event: PageEvent::Answered {
+        id: replay.id, outcome: Outcome::Unchanged { revision: Some(revision) },
+    } });
+    assert_eq!(sim.answer(second), None);
+    sim.send(Event::Page { page: 1, event: PageEvent::DeckSaved { revision } });
+    sim.accepted_op(second);
+    let ws = &sim.state.world.workspaces[&ws()];
+    assert_eq!(ws.folders().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["/repo", "/notes", "/second"]);
+    assert_eq!(ws.additional[1].common, Some(Dir::new("/second/.git")));
+    assert_eq!(sim.state.world.teams, before.teams);
+    assert_eq!(sim.state.world.panes, before.panes);
+}
+
 #[test]
 fn project_creation_replays_the_same_folders_until_the_new_page_saves_them() {
     let mut sim = Sim::booted();
@@ -10686,6 +10791,10 @@ fn standalone_rejects_late_placement_aliases_without_changing_the_running_worker
     };
     sim.send(Event::Assigning { ask, intent, candidates: vec![], numbers: vec![], resolved: Some(Dir::new("/free")) });
     sim.inspect(|result| result.as_mut().unwrap().selected[1].resolved = Dir::new("/new/sub"));
+    assert_eq!(sim.refusal(ask), Some(Refusal::LocationHeld));
+    let ask = sim.next_ask();
+    sim.send(Event::Assigning { ask, intent: add_folder("/alias"), candidates: vec![], numbers: vec![], resolved: Some(Dir::new("/free")) });
+    sim.inspect(|result| result.as_mut().unwrap().selected[0].resolved = Dir::new("/new/sub"));
     assert_eq!(sim.refusal(ask), Some(Refusal::LocationHeld));
     assert_eq!(worker(&sim), before);
 }

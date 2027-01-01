@@ -49,6 +49,7 @@ impl Op {
                 scope.panes.insert(change.target.pane);
                 scope.teams.insert(change.team.clone());
             }
+            Kind::InspectProject(pending) if pending.adding() => {}
             Kind::InspectProject(_) | Kind::CreateWorkspace | Kind::Restore => scope.workspace = Some(self.workspace.clone()),
             Kind::RemoveUnheld(unheld) => {
                 scope.folders.insert(unheld.path.clone());
@@ -66,7 +67,7 @@ impl Op {
                     scope.folders.extend(own.and_then(|create| create.ticket.as_ref()).map(|ticket| ticket.path.clone()));
                 }
             }
-            Kind::EditWorkspace | Kind::Seat(_) | Kind::Relocate(_) | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
+            Kind::AddFolder | Kind::EditWorkspace | Kind::Seat(_) | Kind::Relocate(_) | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
         }
         if self.owed {
             if let Some(create) = create::create_of(self) {
@@ -373,6 +374,17 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
                 return refuse(fx, ask, Refusal::Busy);
             }
             let pending = match super::project::plan(state, name, cwd, folders, worktree_base) {
+                Ok(pending) => pending,
+                Err(reason) => return refuse(fx, ask, reason),
+            };
+            let id = state.mint_op();
+            state.ops.insert(id, Op::new(workspace, ask, false, Kind::InspectProject(pending)));
+        }
+        Intent::AddFolder { workspace, page, instance, path } => {
+            if let Some(reason) = workspace_refusal(&Reading::live(state), &workspace) {
+                return refuse(fx, ask, reason);
+            }
+            let pending = match super::project::add(state, &workspace, page, instance, path, resolved) {
                 Ok(pending) => pending,
                 Err(reason) => return refuse(fx, ask, reason),
             };

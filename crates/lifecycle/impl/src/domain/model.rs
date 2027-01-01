@@ -247,6 +247,13 @@ pub enum Intent {
         folders: Option<Vec<String>>,
         worktree_base: Option<Dir>,
     },
+    AddFolder {
+        workspace: WorkspaceId,
+        #[ts(type = "number")]
+        page: u64,
+        instance: String,
+        path: String,
+    },
     EditWorkspace {
         workspace: WorkspaceId,
         #[ts(type = "number")]
@@ -350,6 +357,7 @@ impl Intent {
     /// A caller-supplied location that can acquire a new workspace or team.
     pub fn placement(&self) -> Option<Dir> {
         match self {
+            Self::AddFolder { path, .. } => Some(Dir::new(path)),
             Self::CreateWorkspace { cwd, folders, .. } => folders.as_ref().map_or_else(|| cwd.as_deref(), |paths| paths.first().map(String::as_str)).map(Dir::new),
             Self::CreateTeam { site, .. } | Self::Continue { landing: Landing::NewTeam { site, .. }, .. } => match site {
                 Site::Existing { cwd } => Some(cwd.clone()),
@@ -372,6 +380,7 @@ impl Intent {
     pub fn workspace(&self) -> &WorkspaceId {
         match self {
             Intent::CreateWorkspace { workspace, .. }
+            | Intent::AddFolder { workspace, .. }
             | Intent::EditWorkspace { workspace, .. }
             | Intent::CreateTeam { workspace, .. }
             | Intent::Retry { workspace, .. }
@@ -407,7 +416,8 @@ impl Intent {
             | Intent::ControlTeam { .. }
             | Intent::RetryPlan { .. }
             | Intent::DismissOccupied { .. } => Class::Gated,
-            Intent::EditWorkspace { .. }
+            Intent::AddFolder { .. }
+            | Intent::EditWorkspace { .. }
             | Intent::StartFresh { .. }
             | Intent::CreateWorkspace { .. }
             | Intent::CreateTeam { .. }
@@ -439,6 +449,7 @@ impl Intent {
             | Intent::Archive { .. }
             | Intent::RemoveUnheld { .. } => true,
             Intent::CreateWorkspace { .. }
+            | Intent::AddFolder { .. }
             | Intent::EditWorkspace { .. }
             | Intent::StartFresh { .. }
             | Intent::Seat { .. }

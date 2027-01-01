@@ -547,7 +547,7 @@ fn folder_usage_keeps_the_leads_original_start_after_close_and_reload() {
             git: (id != "notes").then(|| GitIdentity { root: path, common: Dir::new(&format!("/{id}/.git")), identity: None }),
         };
         folder_usage(&sim.state, &ws(), id, FolderUsageFacts {
-            inspection: Some(&Observations { selected: vec![selected], linked: vec![Dir::new(linked)], bases: vec![] }),
+            inspection: Some(&Observations { known_keys: Default::default(), selected: vec![selected], linked: vec![Dir::new(linked)], bases: vec![] }),
             history: Some(history), supports_resume: &BTreeMap::from([("audit".into(), false)]),
             resolved: &BTreeMap::from([
                 (Dir::new("/kernel"), Dir::new("/kernel")), (Dir::new("/k0"), Dir::new("/k0")),
