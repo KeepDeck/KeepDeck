@@ -751,10 +751,33 @@ mod tests {
         assert_eq!(std::fs::read(linked.join("untracked")).unwrap(), b"keep");
     }
 
+    /// The answer to a new project on `folder`. None once the machine commands
+    /// the page to add it: the answer then waits for a page to save it.
+    async fn create_project(machine: &Requester, folder: &Path) -> Option<Response<Answer>> {
+        use keepdeck_lifecycle::domain::{command::Cmd, ids::WorkspaceId, machine::snapshot::snapshot, model::Intent};
+        let workspace = WorkspaceId("late".into());
+        let intent = Intent::CreateWorkspace {
+            workspace: workspace.clone(), name: "late".into(),
+            folders: vec![folder.to_str().unwrap().into()], worktree_base: None,
+        };
+        let mut states = machine.machine().state();
+        tokio::select! {
+            reply = machine.request(|ask| Event::Intent { ask, intent }) => Some(reply),
+            commanded = states.wait_for(|at| snapshot(&at.value).commands.iter().any(|due| {
+                matches!(&due.cmd, Cmd::AddWorkspace { workspace: added, .. } if *added == workspace)
+            })) => {
+                commanded.unwrap();
+                None
+            }
+        }
+    }
+
     #[tokio::test]
     async fn index_writes_exclude_aliases_and_shared_refs_but_not_a_linked_index() {
-        use crate::lifecycle::{testing::{attached, claimed, deck, FakeDoors}, Lifecycle};
+        use crate::lifecycle::{testing::{attached, claimed, deck, NoStores}, AppDoors, Lifecycle};
+        use crate::session_machine::SessionMachine;
         use keepdeck_git::layout::discover;
+        use keepdeck_pty_sessions::domain::sessions::STOP_GRACE;
         use keepdeck_lifecycle::domain::{
             command::Revision, dir::Dir, machine::{start::{StartFacts, StartWorkspace}, Load},
         };
@@ -763,7 +786,10 @@ mod tests {
         let (repo, linked, _) = repo_with_worktree("index-locks");
         let alias = home.path().join("alias");
         std::os::unix::fs::symlink(&repo, &alias).unwrap();
-        let lifecycle = Lifecycle::start(Arc::new(FakeDoors), claimed(home.path()));
+        let locks = RepoLocks::default();
+        // A new project is inspected under the locks the writes hold.
+        let doors = AppDoors::new(SessionMachine::start(STOP_GRACE), locks.clone(), Arc::new(NoStores));
+        let lifecycle = Lifecycle::start(Arc::new(doors), claimed(home.path()));
         let machine = lifecycle.requester();
         let mut deck = deck();
         let mut roots = std::collections::BTreeMap::new();
@@ -794,7 +820,6 @@ mod tests {
         let states = machine.machine().state();
         let generation = |target: &GitTarget| states.borrow().value.live_roots().0[&target.workspace].folders["root"].generation;
         let (first, second) = (generation(&main), generation(&other));
-        let locks = RepoLocks::default();
         let (started, ready) = tokio::sync::oneshot::channel();
         let (finish, wait) = std::sync::mpsc::channel();
         let worker = {
@@ -847,38 +872,45 @@ mod tests {
         let mut states = states;
         states.wait_for(|at| at.value.writers.is_empty()).await.unwrap();
         let lib = repo.join("lib");
-        std::fs::create_dir(&lib).unwrap();
+        let vendor = lib.join("vendor");
+        std::fs::create_dir_all(&vendor).unwrap();
         git(&lib, &["init", "-q"]);
+        // Its own repository: the write of `lib` takes no lock of it, so only
+        // the hold on `lib` covers it.
+        git(&vendor, &["init", "-q"]);
         let parent = discover(&repo).unwrap();
         let child = discover(&lib).unwrap();
-        let late_alias = home.path().join("late-alias");
-        tokio::task::spawn_blocking(move || {
-            let kind = GitWrite::Submodule { parent: &parent, relative: "lib", child: Some(&child) };
-            locks.with_write(&machine, &nested_target, first, kind, || {
-                // The original workspace uses one alias. A different one
-                // appears after the protected set was handed to this writer.
-                std::os::unix::fs::symlink(&child.root, &late_alias).unwrap();
-                let cwd = Dir::new(late_alias.to_str().unwrap());
-                let resolved = Some(managed::resolved(&cwd).unwrap());
-                use keepdeck_lifecycle::domain::model::Intent;
-                let intent = Intent::CreateWorkspace {
-                    workspace: keepdeck_lifecycle::domain::ids::WorkspaceId("late".into()),
-                    name: "late".into(), folders: vec![cwd.as_str().into()], worktree_base: None,
-                };
-                let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| Event::Assigning {
-                    ask, intent, candidates: Vec::new(), numbers: Vec::new(), resolved,
-                }));
-                assert!(matches!(reply, Response::Replied(Answer::Refused { refusal: Refusal::LocationHeld })));
-                for layout in [&parent, &child] {
-                    let common = locks.for_repo(&layout.root).unwrap();
-                    let private = locks.private.for_key(identity(&layout.private).unwrap());
-                    assert!(matches!(common.try_read(), Err(TryLockError::WouldBlock)));
-                    assert!(matches!(private.try_lock(), Err(TryLockError::WouldBlock)));
-                }
-                Ok(())
+        let late_lib = home.path().join("late-lib");
+        let late_vendor = home.path().join("late-vendor");
+        let write = {
+            let (machine, late_vendor) = (machine.clone(), late_vendor.clone());
+            tokio::task::spawn_blocking(move || {
+                let kind = GitWrite::Submodule { parent: &parent, relative: "lib", child: Some(&child) };
+                locks.with_write(&machine, &nested_target, first, kind, || {
+                    // The original workspace uses one alias. Others appear after
+                    // the protected set was handed to this writer.
+                    std::os::unix::fs::symlink(&child.root, &late_lib).unwrap();
+                    std::os::unix::fs::symlink(child.root.join("vendor"), &late_vendor).unwrap();
+                    let runtime = tokio::runtime::Handle::current();
+                    // `lib` itself cannot even be read under this write's lock.
+                    let read = runtime.block_on(create_project(&machine, &late_lib));
+                    assert!(matches!(read, Some(Response::Replied(Answer::Refused { refusal: Refusal::Busy }))), "{read:?}");
+                    let held = runtime.block_on(create_project(&machine, &late_vendor));
+                    assert!(matches!(held, Some(Response::Replied(Answer::Refused { refusal: Refusal::LocationHeld }))), "{held:?}");
+                    for layout in [&parent, &child] {
+                        let common = locks.for_repo(&layout.root).unwrap();
+                        let private = locks.private.for_key(identity(&layout.private).unwrap());
+                        assert!(matches!(common.try_read(), Err(TryLockError::WouldBlock)));
+                        assert!(matches!(private.try_lock(), Err(TryLockError::WouldBlock)));
+                    }
+                    Ok(())
+                })
             })
-        }).await.unwrap().unwrap();
+        };
+        write.await.unwrap().unwrap();
         states.wait_for(|at| at.value.writers.is_empty()).await.unwrap();
+        // Released, the same directory is taken.
+        assert!(create_project(&machine, &late_vendor).await.is_none());
         std::fs::remove_dir_all(linked).unwrap();
         std::fs::remove_dir_all(repo).unwrap();
     }

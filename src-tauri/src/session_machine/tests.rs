@@ -4,7 +4,7 @@
 //! session appearing and ending.
 
 use super::{link, OpenError, SessionMachine, Stopped};
-use crate::lifecycle::{AppDoors, Lifecycle};
+use crate::lifecycle::{testing::NoStores, AppDoors, Lifecycle};
 use crate::rpc_child::managed_tests::AnyScreen;
 use crate::service_client::testing;
 use keepdeck_fsm_runtime::request::Response;
@@ -53,24 +53,6 @@ fn deck(cwd: &str) -> DeckFacts {
                 PaneFacts { start: None, id: PaneId(2), team: TeamId("team-r".into()), remote: false, suspended: false },
             ],
         }],
-    }
-}
-
-/// The stores' doors, with nothing behind them to clean.
-struct NoStores;
-
-impl crate::lifecycle::StoreDoors for NoStores {
-    fn disarm(&self, _dir: &Dir) -> Result<(), String> {
-        Ok(())
-    }
-    fn forget(&self, _workspace: &WorkspaceId) -> Result<(), String> {
-        Ok(())
-    }
-    fn retain(&self, _workspaces: &[WorkspaceId]) -> Result<(), String> {
-        Ok(())
-    }
-    fn discard(&self, _plugin: &str, _paths: &[String]) -> Result<(), String> {
-        Ok(())
     }
 }
 

@@ -55,6 +55,24 @@ impl Doors for FakeDoors {
     }
 }
 
+/// The stores' doors, with nothing behind them to clean.
+pub struct NoStores;
+
+impl super::StoreDoors for NoStores {
+    fn disarm(&self, _dir: &Dir) -> Result<(), String> {
+        Ok(())
+    }
+    fn forget(&self, _workspace: &WorkspaceId) -> Result<(), String> {
+        Ok(())
+    }
+    fn retain(&self, _workspaces: &[WorkspaceId]) -> Result<(), String> {
+        Ok(())
+    }
+    fn discard(&self, _plugin: &str, _paths: &[String]) -> Result<(), String> {
+        Ok(())
+    }
+}
+
 pub fn ws() -> WorkspaceId {
     WorkspaceId("ws-a".into())
 }
