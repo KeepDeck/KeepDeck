@@ -1113,9 +1113,11 @@ impl State {
                     effects.push(Effect::Answer(ask, Err(GitFailure::Changed)));
                     return;
                 }
-                let folder = target.folder_id.as_ref().map(|id| {
-                    Box::new(self.roots.live.0[&target.workspace].git_folders[id].clone())
-                });
+                // A folder resolved as unproven has no recorded repository to
+                // hold the checkout to.
+                let folder = target.folder_id.as_ref()
+                    .and_then(|id| self.roots.live.0[&target.workspace].git_folders.get(id))
+                    .map(|folder| Box::new(folder.clone()));
                 let linked = target.linked.clone();
                 self.selected = Some(Selection {
                     key: key.clone(),
