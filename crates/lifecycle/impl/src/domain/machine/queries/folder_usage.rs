@@ -345,17 +345,24 @@ pub(super) fn collect_users(
             conversation.agent.trim().is_empty() || conversation.session.trim().is_empty();
         let key = (workspace_id.clone(), conversation.clone());
         let included = includes(&path, None);
+        let share = matches!(scope, UserScope::All { .. });
+        let disputed = share && state.usage.disputed(workspace_id, &conversation, record);
+        // Closing the pane leaves its evidence for this binding intact.
+        used.incomplete |= disputed && included != Some(false);
+        let owner = if disputed {
+            None
+        } else {
+            record.team_id.as_ref()
+        };
         if let Some(previous) = starts.get(&key) {
             if previous.path == path {
-                if matches!(scope, UserScope::All { .. })
-                    && (history_incomplete || previous.team != record.team_id)
-                {
+                if share && (history_incomplete || disputed || previous.team.as_ref() != owner) {
                     // A persisted panel and a historical binding can disagree after a failed append.
                     used.incomplete |= included.is_none();
                     if let Some(index) = previous.user_index {
                         used.incomplete |= previous.team.is_some()
-                            && record.team_id.is_some()
-                            && previous.team != record.team_id;
+                            && owner.is_some()
+                            && previous.team.as_ref() != owner;
                         used.users[index] = LocationUser {
                             workspace: workspace_id.clone(),
                             team: None,
@@ -376,7 +383,7 @@ pub(super) fn collect_users(
             included,
             LocationUser {
                 workspace: workspace_id.clone(),
-                team: record.team_id.clone(),
+                team: owner.cloned(),
                 user: FolderUser::Session {
                     conversation,
                     path: path.clone(),
@@ -387,7 +394,7 @@ pub(super) fn collect_users(
             key,
             SeenStart {
                 path,
-                team: record.team_id.clone(),
+                team: owner.cloned(),
                 user_index,
             },
         );
