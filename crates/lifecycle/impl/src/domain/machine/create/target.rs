@@ -147,14 +147,36 @@ impl Create {
     }
 }
 
+/// A migrated team may lack its source. Confirming that same directory
+/// can supply the missing evidence, never replace a known checkout.
+fn change_allowed(state: &State, checked: &CheckedTeamTarget) -> bool {
+    let (Some(team), Some(previous)) = (&checked.request.team, &checked.previous) else { return true };
+    if previous.cwd != checked.cwd {
+        return true;
+    }
+    let workspace = &checked.request.workspace;
+    let current = state.starts.facts.as_ref()
+        .and_then(|facts| facts.workspaces.get(workspace)?.teams.get(team));
+    if current.is_none_or(|at| at.source.is_some()) {
+        return false;
+    }
+    let registration = checked.git.as_ref().and_then(|git| git.registration.as_ref());
+    // A branch can be renamed. Even a receipt that no longer authorizes
+    // removal can contradict the identity now found at the old address.
+    !state.receipts.iter().any(|receipt| {
+        &receipt.workspace == workspace && &receipt.team == team
+            && (receipt.ticket.path == previous.cwd || receipt.ticket.path == checked.resolved
+                || receipt.ticket.plan.as_ref().is_some_and(|plan| plan.destination == checked.resolved))
+            && receipt.ticket.birth.as_deref().is_some_and(|birth| Some(&super::birth_key(birth)) != registration)
+    })
+}
+
 impl TargetChange {
     pub(crate) fn plan(state: &State, ask: AskId, workspace: WorkspaceId, team: TeamId, site: Site) -> Result<Op, Refusal> {
         let selection = Selection::new(state, &workspace, Some(&team), &site)?;
         let Site::Checked { checked, .. } = &site else { return Err(Refusal::WorkspaceChanged) };
         let previous = checked.previous.as_ref().ok_or(Refusal::WorkspaceChanged)?;
-        let current = state.starts.facts.as_ref()
-            .and_then(|facts| facts.workspaces.get(&workspace)?.teams.get(&team));
-        if previous.cwd == checked.cwd && current.and_then(|at| at.source.as_ref()) == Some(&checked.source) {
+        if !change_allowed(state, checked) {
             return Err(Refusal::Changed);
         }
         let cmd = Cmd::ChangeTeamTarget {
@@ -253,7 +275,9 @@ pub(crate) fn begin_target(state: &mut State, ask: AskId, id: CommandId, read: &
                 .any(|other| checked.overlaps(other));
             let writing = request.team.is_some() && state.writers.values()
                 .filter_map(|writer| writer.dir.as_ref()).any(|dir| checked.holds_write(dir));
-            if held || writing || !agreed {
+            if !change_allowed(state, &checked) {
+                Err(Refusal::Changed)
+            } else if held || writing || !agreed {
                 Err(Refusal::LocationHeld)
             } else {
                 Ok(checked)

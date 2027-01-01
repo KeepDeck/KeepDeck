@@ -2618,6 +2618,74 @@ fn change_to_other_project_root(sim: &mut Sim) -> Intent {
 }
 
 #[test]
+fn confirming_a_migrated_team_at_its_cwd_only_fills_a_missing_source() {
+    use crate::domain::{doors::{CheckoutHead, LinkedIdentity}, world::GitIdentity};
+    use queries::{ExistingTeamTarget, TeamTargetPreview};
+
+    let mut sim = Sim::starting(root_facts());
+    let cwd = Dir::new("/wt/kd-app-1");
+    let target = ExistingTeamTarget::ProjectPath { path: cwd.clone() };
+    let (mut read, mut disk) = sim.team_facts(&ws(), "root", &target);
+    let inspection = disk.inspection.as_mut().unwrap();
+    let [main, linked] = inspection.selected.as_mut_slice() else { unreachable!() };
+    let git = |root| GitIdentity { root, common: Dir::new("/repo/.git"), identity: None };
+    main.git = Some(git(main.path.clone()));
+    linked.git = Some(git(cwd.clone()));
+    linked.linked = true;
+    linked.key = (1, 3);
+    let checkout = Directory { device: 1, inode: 3, created: None };
+    let admin = Directory { inode: 5, ..checkout };
+    inspection.linked_ids.insert(cwd.clone(), LinkedIdentity { checkout, admin });
+    inspection.checkout_heads.insert(cwd.clone(), CheckoutHead { branch: Some("kd/app/1".into()), head: None });
+    let change = |sim: &Sim, read: &queries::FolderUsageRead| {
+        let preview = read.target_preview(&sim.state, Some(team("1")), target.clone(), &disk);
+        let TeamTargetPreview::Ready { checked, users, .. } = preview else { panic!("{preview:?}") };
+        Intent::ChangeTeamTarget {
+            workspace: ws(), team: team("1"), site: Site::Checked { checked, users, share: false }, previous: None,
+        }
+    };
+    let panes = sim.state.world.panes.clone();
+    let refuse = |sim: &mut Sim, read: &queries::FolderUsageRead| {
+        let intent = change(sim, read);
+        let ask = sim.intent(intent);
+        assert_eq!(sim.refusal(ask), Some(Refusal::Changed));
+        assert!(sim.pending_matching(|cmd| matches!(cmd, Cmd::ChangeTeamTarget { .. })).is_empty());
+    };
+    // Only the old receipt still knows registration 1:4 at this path.
+    refuse(&mut sim, &read);
+    sim.state.receipts.clear();
+    let intent = change(&sim, &read);
+    let ask = sim.intent(intent);
+    let due = sim.pending_matching(|cmd| matches!(cmd, Cmd::ChangeTeamTarget { .. })).pop().unwrap();
+    let begin = sim.next_ask();
+    sim.send(Event::BeginTeam { ask: begin, id: due.id, read: Box::new(read.clone()), disk: Box::new(disk.clone()) });
+    let Some(Answer::TeamTarget { destination, .. }) = sim.answer(begin) else { panic!("missing grant") };
+    assert_eq!(destination.cwd, cwd);
+    let mut source = destination.source.unwrap();
+    assert_eq!(source.registration.as_ref().unwrap().admin, "1:5");
+    let outcome = sim.outcome_for(due.id, &due.cmd);
+    sim.send(Event::Answered { id: due.id, outcome });
+    assert!(sim.answer(ask).is_none());
+    sim.facts(|facts| {
+        let at = facts.workspaces.get_mut(&ws()).unwrap().teams.get_mut(&team("1")).unwrap();
+        at.source = Some(source.clone());
+        at.assigned_at = facts.deck_rev;
+    });
+    sim.save();
+    sim.accepted_op(ask);
+    assert_eq!(sim.state.world.panes, panes);
+    assert_eq!(sim.state.world.team_cwd(&team("1")), Some(cwd));
+    assert!(sim.state.receipts.is_empty());
+
+    read.seq = sim.state.starts.facts.as_ref().unwrap().seq;
+    refuse(&mut sim, &read); // Already confirmed.
+    source.registration = Some(registered());
+    sim.facts(|facts| facts.workspaces.get_mut(&ws()).unwrap().teams.get_mut(&team("1")).unwrap().source = Some(source));
+    read.seq = sim.state.starts.facts.as_ref().unwrap().seq;
+    refuse(&mut sim, &read); // A saved source alone also rules out replacement.
+}
+
+#[test]
 fn a_target_change_and_a_creation_in_another_project_hold_the_same_directory_until_saved() {
     for change_first in [true, false] {
         let mut sim = Sim::starting(root_facts());
