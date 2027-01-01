@@ -114,6 +114,6 @@ function RoundChoice({ current, snapshot, request, disabled, onPresented, onNewR
         Compare for next round
       </Button>
     </div>}
-    {pending && <span role="status" className="kdg-review-busy">Updating review…</span>}
+    <span role="status" className="kdg-review-busy">{pending && "Updating review…"}</span>
   </div>;
 }

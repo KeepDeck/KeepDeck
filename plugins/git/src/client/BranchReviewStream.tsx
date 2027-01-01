@@ -89,6 +89,12 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
     destination?: TransferDestination;
   }>();
   const [scrollHeight, setScrollHeight] = useState(0);
+  // A save clears the last notice as it starts. Its line is held, unseen and
+  // unsaid, until the loading ends, so the next notice lands where it was.
+  const [settledNotice, setSettledNotice] = useState(review.notice);
+  if (!review.loading && settledNotice !== review.notice) setSettledNotice(review.notice);
+  const heldNotice = review.loading && !review.notice ? settledNotice : undefined;
+  const notice = review.notice ?? heldNotice;
   const round = review.current;
   const currentReview = review.catalog.find(item => item.current.reviewUid === round?.reviewUid);
   const continueReview = !review.current && review.catalog.find(item => item.snapshot === review.snapshot);
@@ -474,7 +480,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
         onClick={() => drawer ? closeDrawer(true) : setDrawer(true)}>{drawer ? "Hide files" : "Files & drafts"}</Button>
       <span role="status" className="kdg-review-busy">{review.loading && "Updating review…"}</span>
     </header>
-    {(anotherSnapshot || continueReview || otherInputs > 0 || listing.failure || review.failure || review.notice ||
+    {(anotherSnapshot || continueReview || otherInputs > 0 || listing.failure || review.failure || notice ||
       review.draftFailure || review.inputFailure) &&
       <div className="kdg-stream-status">
         {continueReview && <Button size="sm" disabled={review.loading} onClick={() => void model.select(continueReview.current)}>
@@ -500,7 +506,8 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
         {review.inputFailure && <div role="alert">Couldn’t read private recovery. {reviewErrors[review.inputFailure]}
           <Button size="sm" disabled={review.loading} onClick={() => { void model.refresh(); }}>Retry recovery</Button>
         </div>}
-        {review.notice && <span role="status">{review.notice === "saved" ? "Draft saved · Only visible to you" : "Published in KeepDeck"}</span>}
+        {notice && <span role="status" className={heldNotice && "kdg-notice-held"}>
+          {notice === "saved" ? "Draft saved · Only visible to you" : "Published in KeepDeck"}</span>}
       </div>}
     {choosing && <BranchDraftTransfer source={choosing.source} destination={choosing.destination}
       thread={destinationThread} round={choosing.current.number} enabled={model.canTransfer(choosing.source)} busy={review.loading}
