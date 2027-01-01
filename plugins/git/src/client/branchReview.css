@@ -151,7 +151,8 @@
 }
 .kdg-stream-side-bar, .kdg-stream-filter { padding: 5px 8px; border-bottom: 1px solid var(--kd-seam); }
 .kdg-stream-filter { flex-wrap: wrap; }
-.kdg-stream-filter input { flex: 1 1 95px; }
+.kdg-stream-filter > input { flex: 1 1 95px; }
+.kdg-stream-filter label { white-space: nowrap; }
 .kdg-stream-sidebar > p { padding-inline: 8px; }
 .kdg-stream-file-list, .kdg-stream-drafts { flex: 1; min-height: 0; overflow: auto; }
 .kdg-stream-file-link {
