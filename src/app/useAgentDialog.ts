@@ -2,12 +2,12 @@ import { useCallback, useRef, useState } from "react";
 import {
   agentSupportsYolo,
   dialogStartingYolo,
-  type AgentDialogResult,
   type AgentDialogTarget,
   type AgentInfo,
   type AgentType,
   type SessionPickRow,
 } from "../domain/agents";
+import type { AgentDialogResult } from "../presentation/agentDialog";
 import { log } from "../ipc/log";
 import {
   findTeam,

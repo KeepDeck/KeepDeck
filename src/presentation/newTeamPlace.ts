@@ -8,7 +8,8 @@
  * and the field shows the suggestion. An answer names what it was asked about,
  * and one about something else is never shown or sent.
  */
-import { isKnownBaseBranch, type AgentLocation } from "../domain/agents";
+import { isKnownBaseBranch } from "../domain/agents";
+import type { AgentLocation } from "./agentDialog";
 import {
   baseName,
   findTeamInDeck,

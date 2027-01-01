@@ -12,7 +12,8 @@
  * door holds no retry of its own.
  */
 import type { ModelChoice } from "@keepdeck/plugin-api";
-import type { AgentDialogResult, AgentDialogTarget, AgentLocation } from "../domain/agents";
+import type { AgentDialogTarget } from "../domain/agents";
+import type { AgentDialogResult, AgentLocation } from "../presentation/agentDialog";
 import type { SessionHandle } from "../domain/journal";
 import type { TeamTargetHead } from "../ipc/generated/lifecycle/TeamTargetHead";
 import type { TeamTargetPreview } from "../ipc/generated/lifecycle/TeamTargetPreview";

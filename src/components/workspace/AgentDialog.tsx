@@ -13,12 +13,12 @@ import {
   dialogStartingYolo,
   selectableAgents,
   defaultAgentType as pickDefaultAgentType,
-  type AgentDialogResult,
   type AgentDialogTarget,
   type AgentType,
   type SessionPickRow,
   type SessionStartMode,
 } from "../../domain/agents";
+import type { AgentDialogResult } from "../../presentation/agentDialog";
 import { NO_ROLE, ROLE_WORDS, type RoleChoice } from "../../presentation/roleChoiceView";
 import { useAgents } from "../../app/useAgents";
 import { useEscape } from "../../ui/useEscape";
@@ -47,7 +47,7 @@ import {
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
 
-export type { AgentDialogResult } from "../../domain/agents";
+export type { AgentDialogResult } from "../../presentation/agentDialog";
 
 const NO_FOLDERS: readonly ProjectFolder[] = [];
 

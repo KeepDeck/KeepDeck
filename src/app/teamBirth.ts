@@ -1,4 +1,4 @@
-import type { AgentLocation } from "../domain/agents";
+import type { AgentLocation } from "../presentation/agentDialog";
 import { teamNameTaken, type Workspace } from "../domain/deck";
 import type { WorkspaceRef } from "../domain/workspaceInstance";
 import type { ExistingTeamTarget } from "../ipc/generated/lifecycle/ExistingTeamTarget";

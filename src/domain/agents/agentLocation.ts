@@ -1,9 +1,6 @@
 import type { ModelChoice } from "@keepdeck/plugin-api";
 import { startingYolo, type AgentType } from "./agents";
 import type { SessionHandle } from "../journal";
-import type { LinkedKey, PreviousTeamTarget, TreeSource } from "../lifecycle";
-import type { CheckedTeamTarget } from "../../ipc/generated/lifecycle/CheckedTeamTarget";
-import type { LocationUser } from "../../ipc/generated/lifecycle/LocationUser";
 
 /** Backend probe of a candidate worktree path (mirrors the Rust `PathProbe`). */
 export interface PathProbe {
@@ -31,28 +28,6 @@ export function isKnownBaseBranch(
   if (!name || branches === null) return true;
   return branches.includes(name);
 }
-
-/** Where a team starts its sessions, chosen in the agent dialog: a project folder,
- * one of its repository's worktrees, a folder from the system's dialog, or a
- * new worktree. */
-export type AgentLocation =
-  | { kind: "main"; folderId: string }
-  | { kind: "existing"; folderId: string; path: string; registration: LinkedKey }
-  /** As the lifecycle checked it: what was shown is what is sent. It may name
-   * a folder to add to the project with the team. */
-  | { kind: "checked"; checked: CheckedTeamTarget; users: LocationUser[] }
-  | {
-      kind: "new";
-      path: string;
-      branch: string;
-      /** The local branch the new one forks from. Absent = the repository's
-       * HEAD at create time. */
-      baseBranch?: string;
-      /** What the lifecycle gave with this place: the folder it is made from. */
-      source: TreeSource;
-      /** The place a standing team leaves, read with this one. */
-      previous?: PreviousTeamTarget;
-    };
 
 /** The dialog's "Start from" choice: a fresh conversation, or an existing
  * session of the SELECTED agent continued in place (resume) or copied into
@@ -97,16 +72,16 @@ export function dialogStartingYolo(
   return startingYolo(globalDefault, mode === "new" ? undefined : pick?.ranYolo);
 }
 
-/** What the agent dialog returns — for a new team, or for one new member. */
-export interface AgentDialogResult {
+/** The agent the dialog describes — for a new team, or for one new member.
+ * The dialog's whole answer, the team's place included, is presentation's
+ * `AgentDialogResult`. */
+export interface AgentRequest {
   /** The agent picked — null only for a new team opened while no agent is
    * installed: a team is a name and a directory and needs none. A member
    * always has one (its Create waits for the catalog). */
   agentType: AgentType | null;
   /** Optional custom display name; blank falls back to the derived title. */
   name: string;
-  /** Where the team starts. Never set for a member. */
-  location?: AgentLocation;
   /** Run with permission prompts disabled — only ever true for an agent
    * whose plugin declares YOLO support (the dialog gates the toggle). */
   yolo: boolean;

@@ -3,7 +3,7 @@
  * once for every door: the agent the person shaped (an [`AgentDraft`]) and
  * the teams in a folder.
  */
-import type { AgentDialogResult } from "../agents";
+import type { AgentRequest } from "../agents";
 import type { AgentDraft } from "./drafts";
 import type { Claim } from ".";
 
@@ -15,7 +15,7 @@ export function claimingTeams(claims: readonly Claim[]): string[] {
 /** The fresh agent one dialog request describes, as it says it — a remote
  * agent with its endpoint. What is written of it, trimmed and sparse, is
  * `memberDraft`'s, the one every member passes. */
-export function agentDraftFromRequest(agentType: string, request: AgentDialogResult): AgentDraft {
+export function agentDraftFromRequest(agentType: string, request: AgentRequest): AgentDraft {
   return {
     agentType,
     name: request.name,

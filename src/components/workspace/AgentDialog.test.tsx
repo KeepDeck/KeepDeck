@@ -22,10 +22,8 @@ import {
 } from "../../app/testing";
 import type { AgentHistory } from "@keepdeck/plugin-api";
 import type { HistorySource, ScanReport } from "../../app/historyScan";
-import type {
-  AgentDialogResult,
-  SessionPickRow,
-} from "../../domain/agents";
+import type { SessionPickRow } from "../../domain/agents";
+import type { AgentDialogResult } from "../../presentation/agentDialog";
 import { present } from "@keepdeck/plugin-api/testing";
 
 /** An agent that offers no list of models: the dialog shows no field of one. */

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { AgentDialogResult } from "../agents";
+import type { AgentRequest } from "../agents";
 import { agentDraftFromRequest, claimingTeams } from "./requests";
 
-const request = (over: Partial<AgentDialogResult> = {}): AgentDialogResult => ({
+const request = (over: Partial<AgentRequest> = {}): AgentRequest => ({
   agentType: null,
   name: "",
   yolo: false,

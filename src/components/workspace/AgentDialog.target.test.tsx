@@ -21,7 +21,8 @@ const LED: OpenRole[] = [
   { role: "tester", address: "tester-1" },
   { role: "analyst", address: "analyst-1" },
 ];
-import type { AgentDialogResult, AgentDialogTarget } from "../../domain/agents";
+import type { AgentDialogTarget } from "../../domain/agents";
+import type { AgentDialogResult } from "../../presentation/agentDialog";
 import { roleById } from "../../domain/mail";
 import { NO_AGENT_MESSAGE } from "../../domain/deck";
 import { present } from "@keepdeck/plugin-api/testing";

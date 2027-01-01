@@ -1,7 +1,7 @@
 import { teamPreview } from "../testing/teamPreview";
 import type { PreviewTarget } from "./teamBirth";
 import { describe, expect, it, vi } from "vitest";
-import type { AgentDialogResult } from "../domain/agents";
+import type { AgentDialogResult } from "../presentation/agentDialog";
 import { NO_AGENT_MESSAGE, TEAM_FULL_MESSAGE, WORKSPACE_GONE_MESSAGE, type Workspace } from "../domain/deck";
 import type { IntentOutcome, OwnerRefusal, Refusal } from "../domain/lifecycle";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
