@@ -9,7 +9,7 @@ use crate::domain::model::{Answer, Intent, Landing, Minted, Refusal, WorkspacePa
 /// Only operations that consume the settings or replace the workspace
 /// have to wait. In particular a Stop needs no workspace settings.
 pub(super) fn blocks(state: &State, intent: &Intent) -> bool {
-    let settings = matches!(intent, Intent::AddFolder { .. } | Intent::DetachFolder { .. }
+    let settings = matches!(intent, Intent::AddFolder { .. } | Intent::ChangeFolder { .. } | Intent::DetachFolder { .. }
         | Intent::EditWorkspace { .. } | Intent::CreateTeam { .. }
         | Intent::Continue { landing: Landing::NewTeam { .. }, .. }
         | Intent::CloseWorkspace { .. } | Intent::Archive { .. } | Intent::RemoveUnheld { .. });

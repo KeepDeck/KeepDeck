@@ -497,23 +497,24 @@ export function createDeckCommands(
     return judged.stale ?? done;
   }
 
-  async function detachFolder(id: CommandId, cmd: Extract<Cmd, { kind: "detachFolder" }>): Promise<Outcome> {
+  async function editFolders(id: CommandId, cmd: Extract<Cmd, { kind: "detachFolder" | "changeFolder" }>): Promise<Outcome> {
     const ws = workspace(cmd.workspace);
     if (!ws || ws.archived || (cmd.instance !== null && ws.instance !== cmd.instance)) {
       return rejected({ kind: "gone", what: "workspace" });
     }
-    const current = folderFactsOf(ws.folders ?? [{ id: "root", path: ws.cwd }]);
-    const target = cmd.expected.filter((folder) => folder.id !== cmd.folderId);
+    const original = ws.folders ?? [{ id: "root", path: ws.cwd }];
+    const current = folderFactsOf(original);
+    const target = cmd.kind === "changeFolder" ? cmd.target : cmd.expected.filter((folder) => folder.id !== cmd.folderId);
     if (cmd.instance === null && sameFact(current, target)) return answer("unchanged");
-    const folders = ws.folders?.filter((folder) => folder.id !== cmd.folderId);
-    if (!folders?.length || !sameFact(current, cmd.expected)) return rejected({ kind: "failed" });
+    if (!target.length || !sameFact(current, cmd.expected)) return rejected({ kind: "failed" });
+    // Preserve unchanged records, including fields from newer versions.
+    const folders = target.map((folder) => original.find((row) => row.id === folder.id) ?? folder);
 
     return ports.confirmDetach(id, ws, cmd.folderId, (fresh) => {
       const stands = () => ports.due(id) && fresh();
       return written((deck) => {
         const original = workspace(cmd.workspace, deck);
         if (!stands() || original !== ws) return { kind: "historyUnavailable" };
-        // Preserve the original records, including fields from newer versions.
         const cwd = folders[0].path;
         // A newly created team's saved target can still depend on the old first folder.
         const teams = cwd === ws.cwd ? ws.teams : ws.teams?.map((team) => {
@@ -541,8 +542,9 @@ export function createDeckCommands(
           deck.createWorkspace({ id: cmd.workspace, instance: createWorkspaceInstance(), name, cwd, worktreeBaseDir, folders, panes: [] });
           return null;
         });
+      case "changeFolder":
       case "detachFolder":
-        return detachFolder(id, cmd);
+        return editFolders(id, cmd);
       case "addFolder":
         return written((deck) => {
           const ws = workspace(cmd.workspace, deck);

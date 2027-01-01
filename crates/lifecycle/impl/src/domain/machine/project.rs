@@ -1,6 +1,9 @@
 //! A project is one deck write. Check the entire selection before exposing
 //! any folder, then hold every folder until the page confirms its revision.
-use super::queries::{FolderUsage, FolderUsageRead};
+use super::queries::{
+    ChangeCheck, FolderChange, FolderChangeAction, FolderChangeDisk, FolderChangePlan, FolderUsage,
+    FolderUsageRead,
+};
 use super::{answer_op, create, finish, managed, Fx, Kind, State};
 use crate::domain::command::{Cmd, Outcome, WorkspaceDraft};
 use crate::domain::dir::Dir;
@@ -118,15 +121,47 @@ pub(super) fn detaching(state: &State, workspace: &WorkspaceId) -> bool {
     state
         .ops
         .values()
-        .any(|op| &op.workspace == workspace && matches!(op.kind, Kind::DetachFolder { .. }))
+        .any(|op| &op.workspace == workspace && matches!(op.kind, Kind::EditFolders { .. }))
 }
 
 pub(super) fn detaching_primary(state: &State, workspace: &WorkspaceId) -> bool {
     state.ops.values().any(|op| {
         &op.workspace == workspace
-            && matches!(op.sent.first().map(|sent| &sent.cmd), Some(Cmd::DetachFolder { expected, folder_id, .. })
-                if expected.first().is_some_and(|first| &first.id == folder_id))
+            && match op.sent.first().map(|sent| &sent.cmd) {
+                Some(Cmd::DetachFolder {
+                    expected,
+                    folder_id,
+                    ..
+                }) => expected.first().is_some_and(|first| &first.id == folder_id),
+                Some(Cmd::ChangeFolder {
+                    expected, target, ..
+                }) => expected.first() != target.first(),
+                _ => false,
+            }
     })
+}
+
+fn hold_bindings(
+    state: &State,
+    workspace: &WorkspaceId,
+    removing: Option<&str>,
+) -> Result<(), Refusal> {
+    let ws = &state.world.workspaces[workspace];
+    // A seat can already be in the deck before Applied puts it in World.
+    // Take the project before asking its owner for a fresh journal index.
+    let writing_primary = removing == Some(ws.primary.id.as_str())
+        && state.writers.values().any(|writer| {
+            &writer.workspace == workspace && writer.dir.as_ref() == Some(&ws.primary.path)
+        });
+    if writing_primary
+        || state.ops.values().any(|op| {
+            &op.workspace == workspace
+                && !matches!(op.kind, Kind::Start { .. } | Kind::Resume { .. })
+        })
+    {
+        return Err(Refusal::Busy);
+    }
+    Ok(())
 }
 
 pub(super) fn detach(
@@ -143,20 +178,7 @@ pub(super) fn detach(
     {
         return Err(Refusal::WorkspaceChanged);
     }
-    // A seat can already be in the deck before Applied puts it in World.
-    // Take the project before asking its owner for a fresh journal index.
-    let writing_primary = ws.primary.id == folder_id
-        && state.writers.values().any(|writer| {
-            &writer.workspace == workspace && writer.dir.as_ref() == Some(&ws.primary.path)
-        });
-    if writing_primary
-        || state.ops.values().any(|op| {
-            &op.workspace == workspace
-                && !matches!(op.kind, Kind::Start { .. } | Kind::Resume { .. })
-        })
-    {
-        return Err(Refusal::Busy);
-    }
+    hold_bindings(state, workspace, Some(&folder_id))?;
     Ok(Cmd::DetachFolder {
         workspace: workspace.clone(),
         instance: Some(instance),
@@ -165,50 +187,194 @@ pub(super) fn detach(
     })
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Change {
+    plan: Box<FolderChangePlan>,
+    pending: Box<Pending>,
+}
+
+pub(super) fn change(
+    state: &State,
+    mut plan: Box<FolderChangePlan>,
+    id: Option<String>,
+    resolved: Option<Dir>,
+) -> Result<(Box<Change>, Cmd), Refusal> {
+    let pending = add(
+        state,
+        &plan.workspace,
+        plan.page,
+        plan.instance.clone(),
+        plan.selected.path.as_str().to_owned(),
+        resolved,
+    )?;
+    let expected = saved_folders(&state.world.workspaces[&plan.workspace]);
+    let index = expected
+        .iter()
+        .position(|row| row == &plan.from)
+        .ok_or(Refusal::WorkspaceChanged)?;
+    // An inspection's id is provisional. Allocate once at capture, even
+    // when the page later has to acknowledge this exact write again.
+    plan.selected.id = id
+        .filter(|value| !value.is_empty() && expected.iter().all(|row| row.id != *value))
+        .ok_or(Refusal::Busy)?;
+    let mut target = expected.clone();
+    match plan.action {
+        FolderChangeAction::Relink => return Err(Refusal::WorkspaceChanged),
+        FolderChangeAction::Add => target.push(plan.selected.clone()),
+        FolderChangeAction::Replace => target[index] = plan.selected.clone(),
+    }
+    let removing = (plan.action == FolderChangeAction::Replace).then_some(plan.from.id.as_str());
+    hold_bindings(state, &plan.workspace, removing)?;
+    let cmd = Cmd::ChangeFolder {
+        workspace: plan.workspace.clone(),
+        instance: Some(plan.instance.clone()),
+        folder_id: plan.from.id.clone(),
+        expected,
+        target,
+    };
+    Ok((Box::new(Change { plan, pending }), cmd))
+}
+
+impl State {
+    /// The candidate comes only from the operation owning this command.
+    pub fn folder_change_candidate(
+        &self,
+        id: CommandId,
+        read: &FolderUsageRead,
+    ) -> Option<&FolderCheck> {
+        let op = self.ops.get(&id.op)?;
+        let Kind::EditFolders {
+            change: Some(change),
+            ..
+        } = &op.kind
+        else {
+            return None;
+        };
+        let sent = op.sent.get(id.index as usize)?;
+        let plan = &change.plan;
+        (matches!(sent.cmd, Cmd::ChangeFolder { .. })
+            && !sent.answered()
+            && plan.workspace == read.workspace
+            && plan.page == read.page
+            && plan.instance == read.instance
+            && plan.from.id == read.folder_id
+            && read.current_for_detach(self))
+        .then_some(&change.pending.check)
+    }
+}
+
+pub(super) enum Check {
+    Detach(FolderUsage),
+    Change(Box<FolderChangeDisk>),
+}
+
+impl Change {
+    fn verify(
+        &self,
+        state: &State,
+        read: &FolderUsageRead,
+        disk: FolderChangeDisk,
+    ) -> Result<ProjectFolder, Refusal> {
+        let check = ChangeCheck::held(read, self.plan.from.clone(), self.pending.clone());
+        let FolderChange::Plan { mut plan } =
+            check.answer(state, &disk.usage, disk.candidate, &disk.worktree_links)?
+        else {
+            return Err(Refusal::WorkspaceChanged);
+        };
+        plan.selected.id.clone_from(&self.plan.selected.id);
+        if plan != self.plan {
+            return Err(Refusal::WorkspaceChanged);
+        }
+        Ok(plan.selected)
+    }
+}
+
 /// Only the host supplies usage, read for this command while the binding
 /// is held. Page activation invalidates a check even at the same revision.
-pub(super) fn begin_detach(
+pub(super) fn begin_edit(
     state: &mut State,
     ask: AskId,
     id: CommandId,
     read: &FolderUsageRead,
-    usage: FolderUsage,
+    check: Check,
     fx: &mut Fx,
 ) {
     let changed = || Answer::refused(Refusal::WorkspaceChanged);
     if !read.current_for_detach(state) {
         return fx.answer(ask, changed());
     }
-    let Some(op) = state.ops.get_mut(&id.op) else {
+    let Some(op) = state.ops.get(&id.op) else {
         return fx.answer(ask, changed());
     };
-    let Kind::DetachFolder { checked_page } = &mut op.kind else {
+    let Kind::EditFolders {
+        checked_page,
+        change,
+    } = &op.kind
+    else {
         return fx.answer(ask, changed());
     };
     let Some(sent) = op.sent.get(id.index as usize) else {
         return fx.answer(ask, changed());
     };
-    let Cmd::DetachFolder {
-        workspace,
-        instance,
-        folder_id,
-        ..
-    } = &sent.cmd
-    else {
-        return fx.answer(ask, changed());
+    let (workspace, instance, folder_id) = match &sent.cmd {
+        Cmd::DetachFolder {
+            workspace,
+            instance,
+            folder_id,
+            ..
+        }
+        | Cmd::ChangeFolder {
+            workspace,
+            instance,
+            folder_id,
+            ..
+        } => (workspace, instance, folder_id),
+        _ => return fx.answer(ask, changed()),
     };
     if sent.answered()
         || *checked_page == Some(read.page)
+        || change.is_some() && instance.is_none()
         || workspace != &read.workspace
         || folder_id != &read.folder_id
         || instance.as_ref().is_some_and(|i| i != &read.instance)
     {
         return fx.answer(ask, changed());
     }
-    let refusal = match usage {
-        FolderUsage::Free => {
-            *checked_page = Some(read.page);
-            return fx.answer(
+    let result = match (change, check) {
+        (Some(change), Check::Change(disk)) => change.verify(state, read, *disk).map(Some),
+        (None, Check::Detach(usage)) => match usage {
+            FolderUsage::Free => Ok(None),
+            FolderUsage::InUse { .. } => Err(Refusal::LocationHeld),
+            FolderUsage::Unknown { .. } => Err(Refusal::FolderUnavailable {
+                path: state.world.workspaces[workspace]
+                    .folder(Some(folder_id))
+                    .expect("held folder")
+                    .path
+                    .as_str()
+                    .to_owned(),
+            }),
+            FolderUsage::Missing => Err(Refusal::WorkspaceChanged),
+        },
+        _ => return fx.answer(ask, changed()),
+    };
+    let op = state.ops.get_mut(&id.op).expect("held edit");
+    match result {
+        Ok(folder) => {
+            if let Some(folder) = folder {
+                // Both paths must survive cleanup until Saved. Only the
+                // original list can confer rights during this interval.
+                state
+                    .world
+                    .workspaces
+                    .get_mut(&op.workspace)
+                    .expect("held project")
+                    .additional
+                    .push(observed(folder));
+            }
+            if let Kind::EditFolders { checked_page, .. } = &mut op.kind {
+                *checked_page = Some(read.page);
+            }
+            fx.answer(
                 ask,
                 Answer::Accepted {
                     op: id.op,
@@ -216,20 +382,12 @@ pub(super) fn begin_detach(
                 },
             );
         }
-        FolderUsage::InUse { .. } => Refusal::LocationHeld,
-        FolderUsage::Unknown { .. } => Refusal::FolderUnavailable {
-            path: state.world.workspaces[workspace]
-                .folder(Some(folder_id))
-                .expect("held folder")
-                .path
-                .as_str()
-                .to_owned(),
-        },
-        FolderUsage::Missing => Refusal::WorkspaceChanged,
-    };
-    fx.answer(ask, Answer::refused(refusal.clone()));
-    answer_op(op, fx, Answer::refused(refusal));
-    finish(state, id.op);
+        Err(refusal) => {
+            fx.answer(ask, Answer::refused(refusal.clone()));
+            answer_op(op, fx, Answer::refused(refusal));
+            finish(state, id.op);
+        }
+    }
 }
 
 pub(super) fn plan(
@@ -298,7 +456,9 @@ pub(super) fn validate(
     let (base, legacy, existing) = match &pending.action {
         Action::Create { base, legacy, .. } => (base.clone(), *legacy, None),
         Action::Add { instance, .. } => {
-            if !current(state, workspace, pending.page, instance) {
+            if !current(state, workspace, pending.page, instance)
+                && !(changing.is_some() && super::roots::live_binding(state, workspace, instance))
+            {
                 return Err(Refusal::WorkspaceChanged);
             }
             (None, false, state.world.workspaces.get(workspace))
@@ -393,6 +553,11 @@ pub(super) fn inspection_refusal(error: InspectionError) -> Refusal {
     }
 }
 
+fn observed(mut folder: ProjectFolder) -> ProjectFolder {
+    folder.common = folder.git_identity.as_ref().map(|git| git.common.clone());
+    folder
+}
+
 pub(super) fn inspected(state: &mut State, id: OpId, result: Inspection, fx: &mut Fx) {
     let Some(op) = state.ops.get(&id) else { return };
     let Kind::InspectProject(pending) = &op.kind else {
@@ -412,10 +577,7 @@ pub(super) fn inspected(state: &mut State, id: OpId, result: Inspection, fx: &mu
             return finish(state, id);
         }
     };
-    let mut rows = folders.iter().cloned().map(|mut folder| {
-        folder.common = folder.git_identity.as_ref().map(|git| git.common.clone());
-        folder
-    });
+    let mut rows = folders.iter().cloned().map(observed);
     let (name, base) = match &pending.action {
         Action::Create { name, base, .. } => (name, base),
         Action::Add { instance, .. } => {
@@ -471,7 +633,14 @@ pub(super) fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
     let answer = match &op.sent[0].outcome {
         None => return,
         Some(Outcome::Rejected { why }) => {
-            if matches!(op.kind, Kind::AddFolder) {
+            if matches!(
+                op.kind,
+                Kind::AddFolder
+                    | Kind::EditFolders {
+                        change: Some(_),
+                        checked_page: Some(_)
+                    }
+            ) {
                 state
                     .world
                     .workspaces
@@ -487,7 +656,13 @@ pub(super) fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
         // An identical result found on reload before any grant cannot be
         // this operation's write. Refuse it instead of awaiting a receipt.
         Some(Outcome::Unchanged { .. })
-            if matches!(op.kind, Kind::DetachFolder { checked_page: None }) =>
+            if matches!(
+                op.kind,
+                Kind::EditFolders {
+                    checked_page: None,
+                    ..
+                }
+            ) =>
         {
             Answer::refused(Refusal::WorkspaceChanged)
         }
@@ -495,7 +670,25 @@ pub(super) fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
             if state.saved.is_none_or(|saved| saved < *r) {
                 return;
             }
-            if let Cmd::DetachFolder { folder_id, .. } = &op.sent[0].cmd {
+            if let Kind::EditFolders {
+                change: Some(change),
+                ..
+            } = &op.kind
+            {
+                if change.plan.action == FolderChangeAction::Replace {
+                    let ws = state
+                        .world
+                        .workspaces
+                        .get_mut(&workspace)
+                        .expect("held project");
+                    let selected = ws.additional.pop().expect("reserved candidate");
+                    let old = std::iter::once(&mut ws.primary)
+                        .chain(&mut ws.additional)
+                        .find(|row| row.id == change.plan.from.id)
+                        .expect("held binding");
+                    *old = selected;
+                }
+            } else if let Cmd::DetachFolder { folder_id, .. } = &op.sent[0].cmd {
                 // Keep the entire old list protected through save failure,
                 // replacement and replay. No checkout or session is removed.
                 let ws = state

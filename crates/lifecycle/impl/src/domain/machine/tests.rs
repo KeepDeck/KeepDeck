@@ -6017,6 +6017,13 @@ fn every_due() -> Vec<Due> {
             conversation: Some(SessionKey { agent: "cli-a".into(), session: "s-1".into() }),
             from: Dir::new("/old"), cwd: Dir::new("/repo"), branch: None,
         }) },
+        Cmd::ChangeFolder {
+            workspace: w(), instance: Some("i".into()), folder_id: "root".into(),
+            expected: vec![crate::domain::world::ProjectFolder::legacy(Dir::new("/repo"), None)],
+            target: vec![crate::domain::world::ProjectFolder {
+                id: "replacement".into(), path: Dir::new("/replacement"), common: None, identity: None, git_identity: None,
+            }],
+        },
         Cmd::DetachFolder {
             workspace: w(), instance: Some("i".into()), folder_id: "notes".into(),
             expected: vec![crate::domain::world::ProjectFolder::legacy(Dir::new("/repo"), None),
@@ -6037,6 +6044,7 @@ fn every_due() -> Vec<Due> {
             Cmd::AddWorkspace { .. }
             | Cmd::AddFolder { .. }
             | Cmd::DetachFolder { .. }
+            | Cmd::ChangeFolder { .. }
             | Cmd::ApplyWorkspaceEdit { .. }
             | Cmd::AddTeam { .. }
             | Cmd::RetryTeam { .. }
@@ -10507,6 +10515,103 @@ fn a_new_folder_is_protected_until_saved_without_granting_new_plugin_or_native_r
     assert_eq!(ws.additional[1].common, Some(Dir::new("/second/.git")));
     assert_eq!(sim.state.world.teams, before.teams);
     assert_eq!(sim.state.world.panes, before.panes);
+}
+
+#[test]
+fn changing_a_folder_requires_the_same_users_and_candidate_under_the_commands_own_hold() {
+    use crate::domain::doors::{Observations, Selected};
+    use queries::{FolderChange, FolderChangeAction, FolderUsageDisk, FolderUsageRead};
+
+    let mut sim = Sim::starting(root_facts());
+    let original = sim.state.world.clone();
+    let from = original.workspaces[&elsewhere()].primary.clone();
+    let observed = |path: &str, inode, id: &str| Observations {
+        selected: vec![Selected {
+            path: Dir::new(path), resolved: Dir::new(path), key: (1, inode),
+            id: id.into(), identity: None, git: None, linked: false,
+        }],
+        bases: vec![Dir::new("/wt")], ..Default::default()
+    };
+    let disk = FolderUsageDisk {
+        inspection: Some(observed("/b", 1, "old")), resolved: BTreeMap::new(), journal_confirmed: true,
+    };
+    let mut read = FolderUsageRead {
+        page: 0, seq: sim.state.starts.facts.as_ref().unwrap().seq, workspace: elsewhere(),
+        instance: "ws-b#1".into(), folder_id: from.id.clone(), journal_lines: Some(0),
+        history: migration::SessionHistory { records: BTreeMap::new(), garbage: 0, foreign: 0, ambiguous: vec![] },
+        supports_resume: BTreeMap::new(),
+    };
+    let preview = |sim: &Sim, read: &FolderUsageRead| {
+        let check = read.change_check(&sim.state, from.clone(), "/next".into()).unwrap();
+        let FolderChange::Plan { plan } = check.answer(&sim.state, &disk, Ok(observed("/next", 2, "page")), &BTreeMap::new()).unwrap()
+            else { panic!("plan") };
+        plan
+    };
+    let confirm = |sim: &mut Sim, plan, read: &FolderUsageRead, inode| {
+        let ask = sim.next_ask();
+        sim.send(Event::Assigning {
+            ask, intent: Intent::ChangeFolder { plan }, candidates: vec![format!("host-{}", ask.0)],
+            numbers: vec![], resolved: Some(Dir::new("/next")),
+        });
+        let id = sim.pending().pop().unwrap().id;
+        let wrong = sim.next_ask();
+        sim.send(Event::BeginDetach {
+            ask: wrong, id, read: Box::new(read.clone()), usage: queries::FolderUsage::Free,
+        });
+        assert_eq!(sim.refusal(wrong), Some(Refusal::WorkspaceChanged));
+        let grant = sim.next_ask();
+        sim.send(Event::BeginChange {
+            ask: grant, id, read: Box::new(read.clone()),
+            disk: Box::new(queries::FolderChangeDisk {
+                usage: disk.clone(), candidate: Ok(observed("/next", inode, "second-inspection")),
+                worktree_links: BTreeMap::new(),
+            }),
+        });
+        ask
+    };
+    let replace = preview(&sim, &read);
+    assert_eq!(replace.action, FolderChangeAction::Replace);
+    let swapped = confirm(&mut sim, replace.clone(), &read, 3);
+    assert_eq!(sim.refusal(swapped), Some(Refusal::WorkspaceChanged));
+
+    // The closed session changes the action, even with the same page and sequence.
+    read.history.records.insert(elsewhere(), vec![migration::RecordedStart {
+        agent: "cli".into(), session_id: "s".into(), cwd: "/b".into(), branch: None, team_id: None, bound_at: None,
+    }]);
+    let busy = confirm(&mut sim, replace.clone(), &read, 2);
+    assert_eq!(sim.refusal(busy), Some(Refusal::WorkspaceChanged));
+    let add = preview(&sim, &read);
+    assert_eq!(add.action, FolderChangeAction::Add);
+    read.history.records.get_mut(&elsewhere()).unwrap()[0].session_id = "another".into();
+    let changed = confirm(&mut sim, add, &read, 2);
+    assert_eq!(sim.refusal(changed), Some(Refusal::WorkspaceChanged));
+    assert_eq!(sim.state.world, original);
+
+    read.history.records.clear();
+    let ask = confirm(&mut sim, replace, &read, 2);
+    let due = sim.pending().pop().unwrap();
+    let Cmd::ChangeFolder { target, .. } = &due.cmd else { panic!("one write") };
+    assert_eq!(target.len(), 1);
+    assert_eq!(target[0].id, format!("host-{}", ask.0));
+    sim.apply(|_| true);
+    assert!(managed::protected(&sim.state, None).contains(&Dir::new("/next")));
+    assert!(!sim.state.live_roots().0.contains_key(&elsewhere()));
+    assert_eq!(sim.answer(ask), None);
+
+    let next = sim.next_ask();
+    sim.send(Event::ActivatePage { ask: next, page: 1 });
+    let revision = Revision(sim.revision + 1);
+    sim.send(Event::Page { page: 0, event: PageEvent::Answered {
+        id: due.id, outcome: Outcome::Rejected { why: why("failed") },
+    } });
+    sim.send(Event::Page { page: 1, event: PageEvent::Answered {
+        id: due.id, outcome: Outcome::Unchanged { revision: Some(revision) },
+    } });
+    assert_eq!(sim.answer(ask), None);
+    sim.send(Event::Page { page: 1, event: PageEvent::DeckSaved { revision } });
+    sim.accepted_op(ask);
+    assert_eq!(sim.state.world.workspaces[&elsewhere()].primary, target[0]);
+    assert!(sim.state.world.workspaces[&elsewhere()].additional.is_empty());
 }
 
 #[test]

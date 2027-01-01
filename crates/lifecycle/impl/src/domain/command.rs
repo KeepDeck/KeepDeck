@@ -162,6 +162,13 @@ pub enum Cmd {
         folder: Box<crate::domain::world::ProjectFolder>,
     },
     /// The deck must obtain a fresh check for this command before writing.
+    ChangeFolder {
+        workspace: WorkspaceId,
+        instance: Option<String>,
+        expected: Vec<crate::domain::world::ProjectFolder>,
+        folder_id: String,
+        target: Vec<crate::domain::world::ProjectFolder>,
+    },
     DetachFolder {
         workspace: WorkspaceId,
         instance: Option<String>,
@@ -386,6 +393,7 @@ impl Cmd {
         match self {
             Cmd::AddWorkspace { .. }
             | Cmd::AddFolder { .. }
+            | Cmd::ChangeFolder { .. }
             | Cmd::DetachFolder { .. }
             | Cmd::ApplyWorkspaceEdit { .. }
             | Cmd::AddTeam { .. }

@@ -5,13 +5,13 @@ use super::Lifecycle;
 use crate::{journal, worktree};
 use keepdeck_lifecycle::domain::{
     dir::Dir,
-    doors::FolderCheck,
-    ids::{TeamId, WorkspaceId},
+    doors::{FolderCheck, InspectionError},
+    ids::{CommandId, TeamId, WorkspaceId},
     machine::{
         migration::RecordedStart,
         queries::{
-            ExistingTeamTarget, FolderChange, FolderUsage, FolderUsageDisk, FolderUsageRead,
-            TeamTargetPreview,
+            ExistingTeamTarget, FolderChange, FolderChangeDisk, FolderUsage, FolderUsageDisk,
+            FolderUsageRead, TeamTargetPreview,
         },
         State,
     },
@@ -137,9 +137,8 @@ pub(super) fn preview_change(
     let at = states.borrow().clone();
     let state = &at.value;
     let answer = read.change_check(state, from, path).and_then(|check| {
-        let disk = usage_disk(lifecycle, read, state, Some(&read.workspace));
-        let candidate = lifecycle.doors().inspect_project(check.candidate());
-        check.answer(state, &disk, candidate, &worktree_links(&disk))
+        let disk = change_disk(lifecycle, read, state, check.candidate());
+        check.answer(state, &disk.usage, disk.candidate, &disk.worktree_links)
     });
     if states.has_changed().is_err() || states.borrow().version != at.version {
         return FolderChange::Refused {
@@ -147,6 +146,35 @@ pub(super) fn preview_change(
         };
     }
     answer.unwrap_or_else(|refusal| FolderChange::Refused { refusal })
+}
+
+pub(super) fn inspect_change(
+    lifecycle: &Lifecycle,
+    id: CommandId,
+    read: &FolderUsageRead,
+) -> Option<FolderChangeDisk> {
+    let states = lifecycle.requester().machine().state();
+    let at = states.borrow().clone();
+    let check = at.value.folder_change_candidate(id, read)?;
+    let mut disk = change_disk(lifecycle, read, &at.value, check);
+    if states.has_changed().is_err() || states.borrow().version != at.version {
+        disk.candidate = Err(InspectionError::Busy);
+    }
+    Some(disk)
+}
+
+fn change_disk(
+    lifecycle: &Lifecycle,
+    read: &FolderUsageRead,
+    state: &State,
+    check: &FolderCheck,
+) -> FolderChangeDisk {
+    let usage = usage_disk(lifecycle, read, state, Some(&read.workspace));
+    FolderChangeDisk {
+        candidate: lifecycle.doors().inspect_project(check),
+        worktree_links: worktree_links(&usage),
+        usage,
+    }
 }
 
 // Only inspect host-confirmed starts and placements in this project. A

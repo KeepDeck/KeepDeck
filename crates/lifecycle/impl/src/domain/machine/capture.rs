@@ -72,7 +72,7 @@ impl Op {
             Kind::Seat(seat) => {
                 scope.resume_start = seat.start.as_ref().map(|start| Dir::new(&start.cwd));
             }
-            Kind::AddFolder | Kind::DetachFolder { .. } | Kind::EditWorkspace | Kind::Relocate(_) | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
+            Kind::AddFolder | Kind::EditFolders { .. } | Kind::EditWorkspace | Kind::Relocate(_) | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
         }
         if self.owed {
             if let Some(create) = create::create_of(self) {
@@ -400,6 +400,19 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
             let id = state.mint_op();
             state.ops.insert(id, Op::new(workspace, ask, false, Kind::InspectProject(pending)));
         }
+        Intent::ChangeFolder { plan } => {
+            if let Some(reason) = workspace_refusal(&Reading::live(state), &workspace) {
+                return refuse(fx, ask, reason);
+            }
+            let (change, cmd) = match super::project::change(state, plan, ids.next(), resolved) {
+                Ok(pair) => pair,
+                Err(reason) => return refuse(fx, ask, reason),
+            };
+            let mut op = Op::new(workspace, ask, false, Kind::EditFolders { checked_page: None, change: Some(change) });
+            op.send(cmd);
+            let id = state.mint_op();
+            state.ops.insert(id, op);
+        }
         Intent::DetachFolder { workspace, page, instance, folder_id } => {
             if let Some(reason) = workspace_refusal(&Reading::live(state), &workspace) {
                 return refuse(fx, ask, reason);
@@ -408,7 +421,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
                 Ok(cmd) => cmd,
                 Err(reason) => return refuse(fx, ask, reason),
             };
-            let mut op = Op::new(workspace, ask, false, Kind::DetachFolder { checked_page: None });
+            let mut op = Op::new(workspace, ask, false, Kind::EditFolders { checked_page: None, change: None });
             op.send(cmd);
             let id = state.mint_op();
             state.ops.insert(id, op);

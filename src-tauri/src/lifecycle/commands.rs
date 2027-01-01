@@ -203,6 +203,11 @@ pub fn lifecycle_preview_team_target(
 
 #[tauri::command]
 pub async fn lifecycle_begin_detach(lifecycle: tauri::State<'_, Lifecycle>, id: CommandId, read: FolderUsageRead) -> Result<Reply, String> {
+    if let Some(disk) = super::folder_usage::inspect_change(&lifecycle, id, &read) {
+        return Ok(reply(lifecycle.requester().request(|ask| Event::BeginChange {
+            ask, id, read: Box::new(read), disk: Box::new(disk),
+        }).await));
+    }
     let usage = super::folder_usage::read_usage(&lifecycle, &read);
     Ok(reply(lifecycle.requester().request(|ask| Event::BeginDetach {
         ask, id, read: Box::new(read), usage,

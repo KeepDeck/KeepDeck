@@ -6,7 +6,7 @@ use super::{
 use crate::domain::dir::Dir;
 use crate::domain::doors::{FolderCheck, Inspection, LinkedKey, Observations};
 use crate::domain::machine::project;
-use crate::domain::world::ProjectFolder;
+use crate::domain::world::{GitIdentity, ProjectFolder};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use ts_rs::TS;
@@ -33,6 +33,17 @@ pub enum FolderChangeAction {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
+pub struct FolderChangeSource {
+    pub key: String,
+    pub resolved: Dir,
+    pub identity: Option<String>,
+    pub git: Option<GitIdentity>,
+    pub linked_keys: BTreeMap<Dir, LinkedKey>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
 pub struct FolderChangePlan {
     #[ts(type = "number")]
     pub page: u64,
@@ -40,6 +51,10 @@ pub struct FolderChangePlan {
     pub workspace: WorkspaceId,
     pub instance: String,
     pub from: ProjectFolder,
+    /// Legacy bindings may have neither directory nor repository stamps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub previous: Option<FolderChangeSource>,
     pub selected: ProjectFolder,
     pub resolved: Dir,
     pub selected_key: String,
@@ -87,15 +102,23 @@ impl FolderUsageRead {
         if project::detaching(state, &self.workspace) {
             return Err(Refusal::Busy);
         }
-        Ok(ChangeCheck {
-            read: self,
-            from,
-            pending,
-        })
+        Ok(ChangeCheck::held(self, from, pending))
     }
 }
 
-impl ChangeCheck<'_> {
+impl<'a> ChangeCheck<'a> {
+    pub(in crate::domain::machine) fn held(
+        read: &'a FolderUsageRead,
+        from: ProjectFolder,
+        pending: Box<project::Pending>,
+    ) -> Self {
+        Self {
+            read,
+            from,
+            pending,
+        }
+    }
+
     pub fn candidate(&self) -> &FolderCheck {
         &self.pending.check
     }
@@ -166,6 +189,14 @@ impl ChangeCheck<'_> {
                 Vec::new()
             }
         };
+        let keys = |facts: &Observations| {
+            facts
+                .linked_ids
+                .iter()
+                .map(|(path, id)| (path.clone(), id.key()))
+                .collect()
+        };
+        let previous = disk.inspection.as_ref().filter(|_| !moved);
         Ok(FolderChange::Plan {
             plan: Box::new(FolderChangePlan {
                 page: read.page,
@@ -173,25 +204,27 @@ impl ChangeCheck<'_> {
                 workspace: read.workspace.clone(),
                 instance: read.instance.clone(),
                 from: self.from,
+                previous: previous.map(|source| {
+                    let row = &source.selected[0]; // usage verified the source
+                    FolderChangeSource {
+                        key: row.directory_key(),
+                        resolved: row.resolved.clone(),
+                        identity: row.identity.clone(),
+                        git: row.git.clone(),
+                        linked_keys: keys(source),
+                    }
+                }),
                 selected,
                 resolved: row.resolved.clone(),
                 selected_key: row.directory_key(),
-                linked_keys: facts
-                    .linked_ids
-                    .iter()
-                    .map(|(path, id)| (path.clone(), id.key()))
-                    .collect(),
+                linked_keys: keys(&facts),
                 action: if moved {
                     FolderChangeAction::Relink
                 } else {
                     action
                 },
                 users,
-                previous_linked: if moved {
-                    Vec::new()
-                } else {
-                    disk.inspection.as_ref().map(linked).unwrap_or_default()
-                },
+                previous_linked: previous.map(linked).unwrap_or_default(),
                 linked: linked(&facts),
             }),
         })

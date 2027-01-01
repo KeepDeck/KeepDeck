@@ -23,10 +23,19 @@ mod team_target;
 pub use team_target::{CheckedTeamTarget, ExistingTeamTarget, TeamTargetPreview, TeamTargetRequest};
 
 /// Host observations for one reading of the page's journal index.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FolderUsageDisk {
     pub inspection: Option<Observations>,
     pub resolved: BTreeMap<Dir, Dir>,
     pub journal_confirmed: bool,
+}
+
+/// Evidence for the same check during preview and under the write hold.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FolderChangeDisk {
+    pub usage: FolderUsageDisk,
+    pub candidate: crate::domain::doors::Inspection,
+    pub worktree_links: BTreeMap<Dir, Dir>,
 }
 
 /// One reading of the page's journal and agent contributions, at the same

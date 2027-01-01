@@ -193,7 +193,12 @@ pub enum Kind {
     InspectProject(Box<project::Pending>),
     CreateWorkspace,
     AddFolder,
-    DetachFolder { checked_page: Option<u64> },
+    #[serde(alias = "detachFolder")]
+    EditFolders {
+        checked_page: Option<u64>,
+        #[serde(default)]
+        change: Option<Box<project::Change>>,
+    },
     EditWorkspace,
     Create(Box<Create>),
     /// A pane added to a team: a seat, or a resume.
@@ -250,7 +255,7 @@ impl Op {
             Kind::ManageWorktree(job) => crate::domain::journal::Work::ManageWorktree { request: job.request.clone(), space: job.space.clone() },
             Kind::InspectProject(_)
             | Kind::CreateWorkspace
-            | Kind::AddFolder | Kind::DetachFolder { .. }
+            | Kind::AddFolder | Kind::EditFolders { .. }
             | Kind::EditWorkspace
             | Kind::Seat(_)
             | Kind::Fresh(_)
@@ -368,6 +373,10 @@ pub enum Event {
     /// the one answer.
     ExitObserved { ask: AskId, report: ExitReport },
     Intent { ask: AskId, intent: Intent },
+    BeginChange {
+        ask: AskId, id: CommandId, read: Box<queries::FolderUsageRead>,
+        disk: Box<queries::FolderChangeDisk>,
+    },
     BeginDetach { ask: AskId, id: CommandId, read: Box<queries::FolderUsageRead>, usage: queries::FolderUsage },
     ProjectInspected { op: OpId, result: crate::domain::doors::Inspection },
     /// The host supplies fresh ids, draws `numbers` for new panes and resolves
@@ -607,7 +616,10 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
         Event::Handshake { ask, deck, load, starts } => page::receive(state, 0, PageEvent::Handshake { ask, deck, load, starts, bindings: None, candidates: Vec::new(), roster: None }, fx),
         Event::StartFacts { facts } => page::receive(state, 0, PageEvent::StartFacts { facts }, fx),
         Event::ExitObserved { ask, report } => start::exit_observed(state, ask, report, fx),
-        Event::BeginDetach { ask, id, read, usage } => project::begin_detach(state, ask, id, &read, usage, fx),
+        Event::BeginDetach { ask, id, read, usage } =>
+            project::begin_edit(state, ask, id, &read, project::Check::Detach(usage), fx),
+        Event::BeginChange { ask, id, read, disk } =>
+            project::begin_edit(state, ask, id, &read, project::Check::Change(disk), fx),
         Event::ProjectInspected { op, result } => project::inspected(state, op, result, fx),
         Event::Intent { ask, intent } => capture::intent(state, ask, intent, Vec::new(), Vec::new(), None, fx),
         Event::Assigning { ask, intent, candidates, numbers, resolved } => {
@@ -668,12 +680,12 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
 fn answered(state: &mut State, id: CommandId, outcome: Outcome, from_page: bool, fx: &mut Fx) {
     let Some(op) = state.ops.get_mut(&id.op) else { return };
     let Some(sent) = op.sent.get_mut(id.index as usize) else { return };
-    if let Kind::DetachFolder { checked_page } = op.kind {
+    if let Kind::EditFolders { checked_page, .. } = op.kind {
         // A replacement may acknowledge an already durable write. A new
         // write always needs a check on the page about to perform it.
         match outcome {
             Outcome::Rejected { .. } => {}
-            Outcome::Unchanged { .. } if matches!(sent.cmd, Cmd::DetachFolder { instance: None, .. }) => {}
+            Outcome::Unchanged { .. } if matches!(sent.cmd, Cmd::DetachFolder { instance: None, .. } | Cmd::ChangeFolder { instance: None, .. }) => {}
             Outcome::Applied { .. } if checked_page == Some(state.page) => {}
             _ => return,
         }
@@ -687,7 +699,7 @@ fn answered(state: &mut State, id: CommandId, outcome: Outcome, from_page: bool,
     let receipt = matches!(outcome,
         Outcome::Applied { revision: Some(_) } | Outcome::Unchanged { revision: Some(_) } | Outcome::Rejected { .. }
     );
-    if matches!(sent.cmd, Cmd::AddWorkspace { .. } | Cmd::AddFolder { .. } | Cmd::DetachFolder { .. }) && !receipt {
+    if matches!(sent.cmd, Cmd::AddWorkspace { .. } | Cmd::AddFolder { .. } | Cmd::DetachFolder { .. } | Cmd::ChangeFolder { .. }) && !receipt {
         return;
     }
     if sent.needs_receipt {
@@ -763,7 +775,7 @@ fn rollback(op: &mut Op) {
         Kind::Fork(fork) => fork.stage = ForkStage::RollingBack,
         Kind::RemoveUnheld(unheld) => unheld.rolling_back = true,
         Kind::ManageWorktree(job) => job.rolling_back = true,
-        Kind::InspectProject(_) | Kind::CreateWorkspace | Kind::AddFolder | Kind::DetachFolder { .. } | Kind::EditWorkspace | Kind::Seat(_) | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
+        Kind::InspectProject(_) | Kind::CreateWorkspace | Kind::AddFolder | Kind::EditFolders { .. } | Kind::EditWorkspace | Kind::Seat(_) | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
     }
 }
 
@@ -774,7 +786,7 @@ fn rolling_back(op: &Op) -> bool {
         Kind::Fork(fork) => fork.stage == ForkStage::RollingBack,
         Kind::RemoveUnheld(unheld) => unheld.rolling_back,
         Kind::ManageWorktree(job) => job.rolling_back,
-        Kind::InspectProject(_) | Kind::CreateWorkspace | Kind::AddFolder | Kind::DetachFolder { .. } | Kind::EditWorkspace | Kind::Seat(_) | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => false,
+        Kind::InspectProject(_) | Kind::CreateWorkspace | Kind::AddFolder | Kind::EditFolders { .. } | Kind::EditWorkspace | Kind::Seat(_) | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => false,
     }
 }
 
@@ -846,7 +858,7 @@ fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
     }
     match &op.kind {
         Kind::InspectProject(_) => {}
-        Kind::CreateWorkspace | Kind::AddFolder | Kind::DetachFolder { .. } => project::advance(state, id, fx),
+        Kind::CreateWorkspace | Kind::AddFolder | Kind::EditFolders { .. } => project::advance(state, id, fx),
         Kind::EditWorkspace => edit::advance(state, id, fx),
         Kind::Create(_) => create::advance_create(state, id, fx),
         Kind::Seat(_) => create::advance_seat(state, id, fx),
@@ -941,7 +953,7 @@ pub fn work(state: &State) -> Owed<Effect, Event> {
             Kind::Reconcile(reconcile) => boot::work(id, reconcile, owed),
             Kind::Seat(seat) => create::owe_plan_deadline(id, op, seat.plan_expired, owed),
             Kind::InspectProject(project) => owed.run(Effect::InspectProject { op: id, check: project.check.clone() }),
-            Kind::CreateWorkspace | Kind::AddFolder | Kind::DetachFolder { .. } | Kind::EditWorkspace | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Start { .. } => owed,
+            Kind::CreateWorkspace | Kind::AddFolder | Kind::EditFolders { .. } | Kind::EditWorkspace | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Start { .. } => owed,
         };
     }
     removals_only_once_loaded(state, launch::work(state, owed))

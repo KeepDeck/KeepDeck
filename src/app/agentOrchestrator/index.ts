@@ -7,6 +7,7 @@ import type { SessionHandle } from "../../domain/journal";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import type { TileAnswer } from "../../ipc/arrangement";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
+import type { FolderChangePlan } from "../../ipc/generated/lifecycle/FolderChangePlan";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
 import type { PaneActions } from "../../ipc/generated/lifecycle/PaneActions";
@@ -60,6 +61,7 @@ export interface AgentOrchestrator {
     config: SpawnConfig | { name: string; folders: readonly string[]; worktreeBaseDir?: string | null },
     observer?: WorkspaceCreationObserver,
   ): Promise<IntentOutcome>;
+  changeFolder(plan: FolderChangePlan): Promise<IntentOutcome>;
   detachFolder(workspace: WorkspaceRef, folderId: string): Promise<IntentOutcome>;
   addFolder(workspace: WorkspaceRef, path: string): Promise<IntentOutcome>;
   /** Ask again for a team's worktree whose creation failed. */

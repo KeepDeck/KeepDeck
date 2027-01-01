@@ -23,7 +23,7 @@ import {
 } from "../../domain/deck";
 import { memberDraft, type MemberAnswer, type IntentOutcome, type ResumeOutcome, type SuspendResult } from "../../domain/lifecycle";
 import type { SessionHandle } from "../../domain/journal";
-import type { WorkspaceRef } from "../../domain/workspaceInstance";
+import { workspaceInstanceOf, type WorkspaceRef } from "../../domain/workspaceInstance";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
 import type { RestartTarget } from "../../ipc/generated/lifecycle/RestartTarget";
 import type { RunId } from "../../ipc/generated/lifecycle/RunId";
@@ -77,6 +77,7 @@ export type LifecycleDoors = Pick<
   | "createWorkspace"
   | "addFolder"
   | "detachFolder"
+  | "changeFolder"
   | "retryProvisioning"
   | "stop"
   | "suspend"
@@ -338,6 +339,9 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
     async archive(ref) {
       const ws = lifetime(ref);
       return ws ? ask({ kind: "archive", workspace: ws.id }) : GONE;
+    },
+    changeFolder(plan) {
+      return edit({ id: plan.workspace, instance: workspaceInstanceOf(plan.instance) }, () => ({ kind: "changeFolder", plan }));
     },
     detachFolder(ws, folderId) {
       return edit(ws, (page) => ({ kind: "detachFolder", workspace: ws.id, instance: ws.instance, page, folderId }));

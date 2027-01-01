@@ -255,6 +255,7 @@ pub enum Intent {
         instance: String,
         path: String,
     },
+    ChangeFolder { plan: Box<crate::domain::machine::queries::FolderChangePlan> },
     DetachFolder {
         workspace: WorkspaceId,
         #[ts(type = "number")]
@@ -365,6 +366,7 @@ impl Intent {
     /// A caller-supplied location that can acquire a new workspace or team.
     pub fn placement(&self) -> Option<Dir> {
         match self {
+            Self::ChangeFolder { plan } => Some(plan.selected.path.clone()),
             Self::AddFolder { path, .. } => Some(Dir::new(path)),
             Self::Continue { landing: Landing::History { read, .. }, .. } => Some(Dir::new(&read.cwd)),
             Self::CreateWorkspace { cwd, folders, .. } => folders.as_ref().map_or_else(|| cwd.as_deref(), |paths| paths.first().map(String::as_str)).map(Dir::new),
@@ -381,6 +383,7 @@ impl Intent {
     pub fn assignment_count(&self) -> usize {
         match self {
             Self::CreateTeam { members, .. } => members.len(),
+            Self::ChangeFolder { .. } => 1,
             Self::Seat { .. } | Self::Continue { .. } | Self::Relocate { .. } | Self::Reassign { .. } => 1,
             _ => 0,
         }
@@ -388,6 +391,7 @@ impl Intent {
 
     pub fn workspace(&self) -> &WorkspaceId {
         match self {
+            Intent::ChangeFolder { plan } => &plan.workspace,
             Intent::CreateWorkspace { workspace, .. }
             | Intent::AddFolder { workspace, .. }
             | Intent::DetachFolder { workspace, .. }
@@ -427,6 +431,7 @@ impl Intent {
             | Intent::RetryPlan { .. }
             | Intent::DismissOccupied { .. } => Class::Gated,
             Intent::AddFolder { .. }
+            | Intent::ChangeFolder { .. }
             | Intent::DetachFolder { .. }
             | Intent::EditWorkspace { .. }
             | Intent::StartFresh { .. }
@@ -461,6 +466,7 @@ impl Intent {
             | Intent::RemoveUnheld { .. } => true,
             Intent::CreateWorkspace { .. }
             | Intent::AddFolder { .. }
+            | Intent::ChangeFolder { .. }
             | Intent::DetachFolder { .. }
             | Intent::EditWorkspace { .. }
             | Intent::StartFresh { .. }
