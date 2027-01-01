@@ -609,14 +609,16 @@ describe("the agent dialog, on the host", () => {
 
   describe("a new team", () => {
     const teamOpen = (d: Deck) => d.runtime.deckStore.getSnapshot().viewByWs[d.workspace().id]?.teamOpen;
-    /** "+ Team" confirmed with `over` on its form. */
+    /** "+ Team" confirmed with `over` on its form — on a new worktree, returned
+     * as `place`, unless `over` says where. */
     const plusTeam = async (flow: () => Flow, d: Deck, over: Partial<Parameters<Flow["confirm"]>[0]>) => {
       await act(async () => flow().openFor(d.workspace()));
       const team = flow().dialog;
       if (!team) throw new Error("no team dialog");
-      const place = await freePlace(d);
+      // Only a repository has a new worktree to offer.
+      const place = over.location ? null : await freePlace(d);
       await act(async () => {
-        flow().confirm({ agentType: "stub", name: "", location: place, yolo: false, ...over });
+        flow().confirm({ agentType: "stub", name: "", yolo: false, ...over, ...(place && { location: place }) });
       });
       return { target: team.target, place };
     };
@@ -634,11 +636,13 @@ describe("the agent dialog, on the host", () => {
       const { flow } = await dialogOn(d);
       const asked = d.intents().length;
       const team = await plusTeam(flow, d, { teamName: "docs" });
+      const { place } = team;
+      if (!place) throw new Error("no new worktree asked for");
       expect(team.target).toMatchObject({ kind: "new-team", suggestedName: expect.stringMatching(/\S/) });
       if (team.target.kind === "new-team") expect(names).not.toContain(team.target.suggestedName);
       await until("the team is made", () => made(d, "docs"));
       expect(d.intents().slice(asked)).toEqual([
-        expect.objectContaining({ kind: "createTeam", draft: { name: "docs" }, site: { kind: "new", place: { path: team.place.path, branch: team.place.branch }, base: null, source: team.place.source }, members: [] }),
+        expect.objectContaining({ kind: "createTeam", draft: { name: "docs" }, site: { kind: "new", place: { path: place.path, branch: place.branch }, base: null, source: place.source }, members: [] }),
       ]);
       const docs = d.workspace().teams?.find((made) => made.name === "docs")?.id;
       await until("it is entered", () => teamOpen(d) === docs);
@@ -657,10 +661,11 @@ describe("the agent dialog, on the host", () => {
       expect(refusal()).toContain(`“${taken}” already exists`);
       expect(teamOpen(d)).toBe(before);
       // A worktree another team already stands in: its place is held.
-      const docs = await plusTeam(flow, d, { teamName: "docs" });
+      const { place } = await plusTeam(flow, d, { teamName: "docs" });
+      if (!place) throw new Error("no new worktree asked for");
       const docsId = () => d.workspace().teams?.find((made) => made.name === "docs")?.id;
       await until("docs is made, entered", () => made(d, "docs") && teamOpen(d) === docsId());
-      await plusTeam(flow, d, { teamName: "web", location: { ...docs.place, branch: "kd/web" } });
+      await plusTeam(flow, d, { teamName: "web", location: { ...place, branch: "kd/web" } });
       await until("the held place is said in the form", () => refusal() !== null);
       // Its form is there to say it: no notice over it.
       expect(failures).toEqual([]);
