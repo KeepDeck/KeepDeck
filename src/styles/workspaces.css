@@ -74,6 +74,11 @@
   margin: 8px 6px 0;
 }
 
+.workspaces__new-project {
+  align-self: flex-start;
+  margin-top: 8px;
+}
+
 /* A workspace's letters, as its mark in the strip says them. */
 .workspaces__tile {
   display: inline-flex;

@@ -32,6 +32,7 @@ export const WORKSPACES_WORDS = {
   inStrip: "Active",
   archived: "Archived",
   noMatch: "No project matches.",
+  newProject: "+ New project…",
   restore: "Restore",
   archive: "Archive",
   closeWorkspace: "Close workspace",

@@ -47,13 +47,15 @@ export function useModalRouter({
   /** The workspace on screen before a notification brought another one with
    * the dialog: where its Back leads. */
   const [tasksCameFrom, setTasksCameFrom] = useState<string | null>(null);
-  const [workspacesOpen, setWorkspacesOpen] = useState(false);
+  const [workspacesScreen, setWorkspacesScreen] = useState<"closed" | "list" | "create">("closed");
   /** The workspace the window shows, when a door named one. */
   const [workspacesFocus, setWorkspacesFocus] = useState<string | null>(null);
   const [goToOpen, setGoToOpen] = useState(false);
   const [statsOpen, setStatsOpen] = useState(false);
   const [statsTab, setStatsTab] = useState<StatsTab>("overview");
 
+  const workspacesOpen = workspacesScreen !== "closed";
+  const workspaceCreationOpen = workspacesScreen === "create";
   const anyDialogOpen =
     settingsOpen || statsOpen || skillsOpen || mcpOpen || artifactsOpen || review !== null || tasksOpen || workspacesOpen || goToOpen;
   const canOpenDialog = !transactionOpen && !anyDialogOpen;
@@ -160,21 +162,30 @@ export function useModalRouter({
   /** The Workspaces window, the Tasks shape: a door naming a workspace while
    * the window is open refocuses it; closing forgets the focus. */
   const openWorkspaces = (wsId?: string | null): boolean => {
+    if (workspaceCreationOpen) return false;
     if (workspacesOpen) {
       if (wsId) setWorkspacesFocus(wsId);
       return true;
     }
     if (!canOpenDialog) return false;
     setWorkspacesFocus(wsId ?? null);
-    setWorkspacesOpen(true);
+    setWorkspacesScreen("list");
     return true;
   };
-  const closeWorkspaces = () => {
-    if (transactionOpen) return;
-    setWorkspacesOpen(false);
+  const dismissWorkspaces = () => {
+    setWorkspacesScreen("closed");
     setWorkspacesFocus(null);
   };
+  const closeWorkspaces = () => {
+    if (!transactionOpen && workspacesScreen === "list") dismissWorkspaces();
+  };
   const focusWorkspace = (wsId: string | null) => setWorkspacesFocus(wsId);
+  const openWorkspaceCreation = () => {
+    if (!transactionOpen && workspacesScreen === "list") setWorkspacesScreen("create");
+  };
+  const cancelWorkspaceCreation = () => {
+    if (!transactionOpen && workspaceCreationOpen) setWorkspacesScreen("list");
+  };
 
   const openGoTo = (): boolean => {
     if (!canOpenDialog) return false;
@@ -258,6 +269,10 @@ export function useModalRouter({
     openWorkspaces,
     closeWorkspaces,
     focusWorkspace,
+    workspaceCreationOpen,
+    openWorkspaceCreation,
+    cancelWorkspaceCreation,
+    finishWorkspaceCreation: dismissWorkspaces,
     goToOpen,
     openGoTo,
     closeGoTo,

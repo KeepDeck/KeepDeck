@@ -137,7 +137,6 @@ function App({ runtime }: { runtime: AppRuntime }) {
     runView,
     browserShared,
     taskSessions,
-    setCreating,
     setFrozenAck,
     openSettings,
     closeSettings,
@@ -173,7 +172,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
     settingsSection,
     showBell,
     needsYou,
-    showForm,
+    workspaceForm,
     showWelcome,
     allArchived,
     welcome,
@@ -343,13 +342,36 @@ function App({ runtime }: { runtime: AppRuntime }) {
               onRetryPlanBuild={orchestrator.retryPlanBuild}
             />
           )}
-          {showForm && (
+          {workspacesWindow.open && (
+            <WorkspacesDialog
+              workspaces={deck.workspaces}
+              activeId={deck.activeId}
+              focus={workspacesWindow.focus}
+              onFocus={workspacesWindow.onFocus}
+              onRestore={workspacesWindow.onRestore}
+              onArchive={workspacesWindow.onArchive}
+              onCloseWorkspace={workspacesWindow.onCloseWorkspace}
+              onUpdate={workspacesWindow.onUpdate}
+              onAddFolder={orchestrator.addFolder}
+              pickFolder={pickFolder}
+              inspectRepo={inspectRepo}
+              listWorktrees={listLinkedWorktrees}
+              claimsOn={claimsOn}
+              onRemoveWorktree={workspacesWindow.onRemoveWorktree}
+              onNewTeam={workspacesWindow.onNewTeam}
+              onOpenTeam={workspacesWindow.onOpenTeam}
+              creationOpen={workspacesWindow.creationOpen}
+              onNewProject={workspacesWindow.onNewProject}
+              onClose={workspacesWindow.onClose}
+              canClose={canCloseDialog}
+            />
+          )}
+          {workspaceForm && (
             <ModalOverlay>
               <WorkspaceForm
                 onCreate={handleCreateWorkspace}
                 save={runtime.deckPersistence}
-                onCreated={() => setCreating(false)}
-                onCancel={!canOpenDialog ? undefined : () => setCreating(false)}
+                {...workspaceForm}
                 pickFolder={pickFolder}
                 inspectDir={inspectRepo}
               />
@@ -486,28 +508,6 @@ function App({ runtime }: { runtime: AppRuntime }) {
             />
           )}
           {goTo.window && <GoToWindow key={active?.id} {...goTo.window} tasks={tasks} recent={recentTasks.uids} />}
-          {workspacesWindow.open && (
-            <WorkspacesDialog
-              workspaces={deck.workspaces}
-              activeId={deck.activeId}
-              focus={workspacesWindow.focus}
-              onFocus={workspacesWindow.onFocus}
-              onRestore={workspacesWindow.onRestore}
-              onArchive={workspacesWindow.onArchive}
-              onCloseWorkspace={workspacesWindow.onCloseWorkspace}
-              onUpdate={workspacesWindow.onUpdate}
-              onAddFolder={orchestrator.addFolder}
-              pickFolder={pickFolder}
-              inspectRepo={inspectRepo}
-              listWorktrees={listLinkedWorktrees}
-              claimsOn={claimsOn}
-              onRemoveWorktree={workspacesWindow.onRemoveWorktree}
-              onNewTeam={workspacesWindow.onNewTeam}
-              onOpenTeam={workspacesWindow.onOpenTeam}
-              onClose={workspacesWindow.onClose}
-              canClose={canCloseDialog}
-            />
-          )}
           {review && (
             <ReviewDialog review={review} workspace={active} onClose={closeReview} canClose={canCloseDialog}
               tasks={tasks} onOpenTask={openTasksFromReview} pushAlert={pushReviewAlert} />

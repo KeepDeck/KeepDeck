@@ -237,7 +237,15 @@ export function useAppController(runtime: AppRuntime) {
       pushAlert(failure.title, failure.message);
     });
   const dockRequest = useDockRequest(runtime.plugins, dockWindow, active?.instance, runtime.application.selectWorkspace);
-  const showForm = presence.formOpen;
+  const showForm = presence.formOpen || modal.workspaceCreationOpen;
+  const closeWorkspaceForm = () => setCreating(false);
+  const canCancelWorkspaceForm = modal.workspaceCreationOpen ? modal.canCloseDialog : canOpenDialog;
+  const cancelWorkspaceForm = modal.workspaceCreationOpen ? modal.cancelWorkspaceCreation : closeWorkspaceForm;
+  const workspaceForm = showForm ? {
+    focusName: modal.workspaceCreationOpen,
+    onCreated: modal.workspaceCreationOpen ? modal.finishWorkspaceCreation : closeWorkspaceForm,
+    onCancel: canCancelWorkspaceForm ? cancelWorkspaceForm : undefined,
+  } : null;
   // Resolved over the stage's slice: a highlight is only ever on a pane of
   // the open team.
   const selectedPaneId =
@@ -540,6 +548,8 @@ export function useAppController(runtime: AppRuntime) {
       focus: modal.workspacesFocus,
       onFocus: modal.focusWorkspace,
       onClose: modal.closeWorkspaces,
+      creationOpen: modal.workspaceCreationOpen,
+      onNewProject: modal.openWorkspaceCreation,
       /** The strip foot's door: the window, on the archived workspace most
        * recently put away. */
       openArchived: () => {
@@ -606,7 +616,6 @@ export function useAppController(runtime: AppRuntime) {
     addTeamMember,
     runView,
     browserShared,
-    setCreating,
     setFrozenAck,
     canCloseDialog: modal.canCloseDialog,
     openSettings: modal.openSettings,
@@ -668,7 +677,7 @@ export function useAppController(runtime: AppRuntime) {
     settingsOpen: modal.settingsOpen,
     settingsSection: modal.settingsSection,
     showBell,
-    showForm,
+    workspaceForm,
     showWelcome: presence.welcome,
     allArchived: presence.allArchived,
     welcome,

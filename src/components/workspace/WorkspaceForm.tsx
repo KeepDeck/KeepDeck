@@ -11,6 +11,7 @@ interface WorkspaceFormProps {
   save: WorkspaceSave;
   onCreated(): void;
   onCancel?(): void;
+  focusName?: boolean;
   pickFolder(title: string): Promise<string | null>;
   inspectDir(path: string): Promise<{ isRepo: boolean; branch: string | null }>;
   confirm?: { dir: string; onBack(): void };
@@ -21,6 +22,7 @@ export function WorkspaceForm({
   save,
   onCreated,
   onCancel,
+  focusName,
   pickFolder,
   inspectDir,
   confirm,
@@ -55,6 +57,7 @@ export function WorkspaceForm({
           {...noAutoCorrect}
           id={nameId}
           className="form__input"
+          autoFocus={focusName}
           value={name}
           onChange={(e) => setName(e.target.value)}
         />

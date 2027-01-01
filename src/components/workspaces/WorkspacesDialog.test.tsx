@@ -55,11 +55,12 @@ describe("WorkspacesDialog", () => {
     })),
     onNewTeam: vi.fn(),
     onOpenTeam: vi.fn(),
+    onNewProject: vi.fn(),
   };
   const render = (over: Partial<WorkspacesDialogProps> = {}) =>
     act(async () =>
       root.render(
-        createElement(WorkspacesDialog, { workspaces: DECK, activeId: "ws-1", focus: null, canClose: true, ...acts, ...over }),
+        createElement(WorkspacesDialog, { workspaces: DECK, activeId: "ws-1", focus: null, canClose: true, creationOpen: false, ...acts, ...over }),
       ),
     );
   const rows = () => Array.from(document.querySelectorAll<HTMLButtonElement>(".workspaces__row"));

@@ -6,6 +6,8 @@ import { stripView, type StripTeam, type StripView, type WorkspaceMark } from ".
 import { useModalRouter } from "../../app/useModalRouter";
 import { teamedWorkspace } from "../../domain/deck/reducer.testSupport";
 import { WorkspacesDialog } from "../workspaces/WorkspacesDialog";
+import { ModalOverlay } from "../../ui/ModalOverlay";
+import { WorkspaceForm } from "./WorkspaceForm";
 import { WorkspaceStrip } from "./WorkspaceStrip";
 import { moveWorkspace, type WorkspacePlace } from "../../domain/deck";
 import {
@@ -116,7 +118,7 @@ describe("WorkspaceStrip", () => {
   const byLabel = (label: string) =>
     host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 
-  it("returns focus on Escape and can open a team from another project's settings", async () => {
+  it("returns from New project to the selected settings page and can open its team", async () => {
     const project = {
       ...teamedWorkspace("Alpha", []),
       cwd: "/repo",
@@ -130,6 +132,7 @@ describe("WorkspaceStrip", () => {
     };
     function Deck() {
       const modal = useModalRouter({ transactionOpen: false });
+      const [creating, setCreating] = useState(false);
       const view = stripView(workspaces, () => "idle", active.id, {});
       return (
         <>
@@ -139,6 +142,7 @@ describe("WorkspaceStrip", () => {
             version={null}
             workspacesOpen={modal.workspacesOpen}
             markActs={{ ...callbacks.markActs, settings: modal.openWorkspaces }}
+            onAdd={() => setCreating(true)}
           />
           {modal.workspacesOpen && (
             <WorkspacesDialog
@@ -148,6 +152,8 @@ describe("WorkspaceStrip", () => {
               onFocus={modal.focusWorkspace}
               canClose={modal.canCloseDialog}
               onClose={modal.closeWorkspaces}
+              creationOpen={modal.workspaceCreationOpen}
+              onNewProject={modal.openWorkspaceCreation}
               listWorktrees={async () => []}
               claimsOn={async () => []}
               onOpenTeam={(wsId, teamId) => {
@@ -165,6 +171,21 @@ describe("WorkspaceStrip", () => {
               onNewTeam={unused}
             />
           )}
+          {(creating || modal.workspaceCreationOpen) && (
+            <ModalOverlay>
+              <WorkspaceForm
+                onCreate={unused}
+                save={{
+                  getSnapshot: unused, subscribe: unused, savedRevision: unused, subscribeSaved: unused, retrySave: unused,
+                }}
+                onCreated={unused}
+                onCancel={modal.workspaceCreationOpen ? modal.cancelWorkspaceCreation : () => setCreating(false)}
+                focusName={modal.workspaceCreationOpen}
+                pickFolder={unused}
+                inspectDir={unused}
+              />
+            </ModalOverlay>
+          )}
         </>
       );
     }
@@ -174,14 +195,41 @@ describe("WorkspaceStrip", () => {
     const alphaRow = () => present(document.querySelector<HTMLButtonElement>('.workspaces__row[title="Alpha"]'), "Alpha row");
     const selectedProject = () => document.querySelector('.workspaces__row[aria-current="true"]')?.getAttribute("title");
     const activeProject = () => host.querySelector(".strip__mark[aria-current='true']")?.closest("[data-ws-id]")?.getAttribute("data-ws-id");
+    const newProject = () => present(dialog()?.querySelector<HTMLButtonElement>(".workspaces__new-project"), "New project");
+    const cancelProject = () => present(document.querySelector<HTMLButtonElement>(".workspace-form .form__cancel"), "Cancel project creation");
 
     await act(async () => settings().click());
     expect(selectedProject()).toBe(active.name);
     await act(async () => alphaRow().click());
     expect(selectedProject()).toBe(project.name);
+    for (const dismiss of [
+      () => cancelProject().click(),
+      () => {
+        const key = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+        cancelProject().dispatchEvent(key);
+        expect(key.defaultPrevented).toBe(true);
+      },
+    ]) {
+      act(() => newProject().click());
+      const name = present(document.querySelector<HTMLInputElement>(".workspace-form input"), "project name");
+      expect(document.activeElement).toBe(name);
+      expect(dialog()?.closest(".modal-overlay")?.hasAttribute("inert")).toBe(true);
+      act(() => name.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true })));
+      expect(document.activeElement).toBe(cancelProject());
+      act(dismiss);
+      expect(document.querySelector(".workspace-form")).toBeNull();
+      expect(selectedProject()).toBe(project.name);
+      expect(activeProject()).toBe(active.id);
+      expect(callbacks.onSelect).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(newProject());
+    }
     act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })));
     expect(dialog()).toBeNull();
     expect(document.activeElement).toBe(settings());
+
+    act(() => present(host.querySelector<HTMLButtonElement>(".strip__mark--add"), "strip Add").click());
+    act(() => cancelProject().click());
+    expect(dialog()).toBeNull();
 
     const alpha = present(host.querySelector<HTMLButtonElement>('[data-ws-id="Alpha"] .strip__mark'), "Alpha mark");
     act(() => void alpha.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));

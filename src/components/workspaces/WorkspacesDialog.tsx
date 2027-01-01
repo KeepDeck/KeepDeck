@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type {
   RepoCheckout,
   UnheldRemovalRequest,
@@ -45,6 +45,8 @@ export interface WorkspacesDialogProps {
   onNewTeam(wsId: string): void;
   /** Open a team a worktree belongs to — its workspace brought on screen. */
   onOpenTeam(wsId: string, teamId: string): void;
+  creationOpen: boolean;
+  onNewProject(): void;
   onClose(): void;
   /** Whether the window may close itself now (no transaction over it). */
   canClose: boolean;
@@ -73,6 +75,8 @@ export function WorkspacesDialog({
   onRemoveWorktree,
   onNewTeam,
   onOpenTeam,
+  creationOpen,
+  onNewProject,
   onClose,
   canClose,
 }: WorkspacesDialogProps) {
@@ -80,7 +84,13 @@ export function WorkspacesDialog({
   // The page asks its own question before a worktree goes: Esc over it cancels
   // the question, not the window.
   const surface = useRef<HTMLDivElement>(null);
-  useEscape(onClose, canClose, surface);
+  const newProject = useRef<HTMLButtonElement>(null);
+  const wasCreating = useRef(false);
+  useLayoutEffect(() => {
+    if (wasCreating.current && !creationOpen) newProject.current?.focus();
+    wasCreating.current = creationOpen;
+  }, [creationOpen]);
+  useEscape(onClose, canClose && !creationOpen, surface);
   const view = workspacesWindowView({ workspaces, activeId, query, focus, now: Date.now() });
   const page = view.page;
   return (
@@ -109,6 +119,9 @@ export function WorkspacesDialog({
             <ListGroup group={view.inStrip} onPick={onFocus} />
             <ListGroup group={view.archived} onPick={onFocus} />
             {view.noMatch && <span className="settings__hint workspaces__none">{WORKSPACES_WORDS.noMatch}</span>}
+            <Button className="workspaces__new-project" variant="ghost" size="sm" ref={newProject} onClick={onNewProject}>
+              {WORKSPACES_WORDS.newProject}
+            </Button>
           </nav>
           <section className="workspaces__page">
             {page && (
