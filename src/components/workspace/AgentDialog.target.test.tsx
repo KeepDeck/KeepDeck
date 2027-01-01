@@ -313,6 +313,61 @@ describe("AgentDialog targets", () => {
       expect(value(PLACE_WORDS.branch)).toBe("mine");
     });
 
+    it("takes no repository for the person because it was read first", async () => {
+      for (const late of [K0, KERNEL]) {
+        for (const from of ["k0", null]) {
+          let release = () => {};
+          const held = new Promise<void>((resolve) => { release = resolve; });
+          const asked: string[] = [];
+          reads = {
+            ...REPOS,
+            inspect: async (path) => {
+              if (path === late.path) await held;
+              return REPOS.inspect(path);
+            },
+            place: (id, at) => {
+              asked.push(id);
+              return REPOS.place(id, at);
+            },
+          };
+          act(() => root.render(null));
+          await mount(NEW_TEAM, form([KERNEL, K0], from === null ? {} : { start: { folderId: from, tree: null } }));
+          await press(PLACE_WORDS.createWorktree);
+          // Only k0 itself, asked from and read, is offered a place.
+          const shown = () => byLabel(PLACE_WORDS.path)?.value;
+          expect(shown()).toBe(from !== null && late !== K0 ? "/work/kd-k0-1" : undefined);
+          expect(createBtn().disabled).toBe(from === null || late === K0);
+          await act(async () => release());
+          expect(shown()).toBe(from === null ? undefined : "/work/kd-k0-1");
+          if (from === null) {
+            expect(createBtn().disabled).toBe(true);
+            await pickRepository("k0");
+          }
+          expect(asked).toEqual(["k0"]);
+          confirmed = [];
+          submit();
+          expect(confirmed[0]?.location).toMatchObject({ kind: "new", source: { folderId: "k0" } });
+        }
+      }
+    });
+
+    it("keeps the repository the person selected, and its branch, when another is read later", async () => {
+      let release = () => {};
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      reads = { ...REPOS, inspect: async (path) => {
+        if (path === K0.path) await held;
+        return REPOS.inspect(path);
+      } };
+      await mount(NEW_TEAM, form([KERNEL, K0]));
+      await press(PLACE_WORDS.createWorktree);
+      await pickRepository("kernel");
+      type(present(byLabel(PLACE_WORDS.branch), "branch"), "docs/api");
+      await act(async () => release());
+      await vi.waitFor(() => expect(createBtn().disabled).toBe(false));
+      submit();
+      expect(confirmed[0]?.location).toMatchObject({ kind: "new", branch: "docs/api", source: { folderId: "kernel" } });
+    });
+
     it("keeps what was filled in through a refusal, and reads the place again", async () => {
       let asked = 0;
       reads = { ...REPOS, place: async (id, at) => {

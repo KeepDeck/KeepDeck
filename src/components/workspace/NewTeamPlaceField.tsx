@@ -59,9 +59,9 @@ export function NewTeamPlaceField({ place }: { place: NewTeamPlace }) {
           <Dropdown
             className="team-place__folder"
             ariaLabel={PLACE_WORDS.repository}
-            options={view.repositories.map(({ id, name, path }) => ({
+            options={view.repositories.map(({ id, name, path, current }) => ({
               value: id,
-              current: name,
+              current,
               label: (
                 <span className="team-place__option">
                   {name}

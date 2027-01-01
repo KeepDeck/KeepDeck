@@ -51,6 +51,9 @@ export const PLACE_WORDS = {
   treeOf: (folder: string) => `worktree of ${folder}`,
   repository: "Repository",
   selectRepository: "Select a repository…",
+  unpickedRepository: "Select the repository to make the worktree from.",
+  readingRepository: (folder: string) => `Reading ${folder}…`,
+  notRepository: (folder: string) => `KeepDeck could not find a Git repository in ${folder}. Select another repository.`,
   branch: "New branch",
   base: "Base branch",
   path: "Worktree path",
@@ -247,19 +250,17 @@ export function openPlace(folders: readonly ProjectFolder[], start: PlaceStart |
 
 /** A branch, a base and a path belong to the repository they were entered
  * for. */
-export function selectRepository(draft: PlaceDraft, folderId: string): PlaceDraft {
+export function selectRepository(draft: PlaceDraft, folderId: string | null): PlaceDraft {
   if (folderId === draft.making.folderId) return draft;
   return { ...draft, making: freshTree(draft.making.selection + 1, folderId) };
 }
 
-/** "Create worktree…": from the repository of the directory picked before it,
- * or from the only one. Of several the person picks. */
-export function startTree(draft: PlaceDraft, repositories: readonly string[]): PlaceDraft {
-  const opened: PlaceDraft = { ...draft, picked: { kind: "new" } };
-  if (draft.making.folderId !== null) return opened;
-  const from = draft.picked && "folderId" in draft.picked ? draft.picked.folderId : null;
-  const folderId = from !== null && repositories.includes(from) ? from : repositories.length === 1 ? repositories[0] : null;
-  return folderId === null ? opened : selectRepository(opened, folderId);
+/** "Create worktree…": from the folder of the directory picked before it
+ * (`pickedIn`), or from a sole folder. Of several the person picks. Which of
+ * them were read by now decides nothing: the first to answer is not a choice. */
+export function startTree(draft: PlaceDraft, pickedIn: string | null, folders: readonly ProjectFolder[]): PlaceDraft {
+  const from = draft.picked === null || draft.picked.kind === "new" ? draft.making.folderId : pickedIn;
+  return selectRepository({ ...draft, picked: { kind: "new" } }, folders.length === 1 ? folders[0].id : from);
 }
 
 /** A worktree that may have been made is not asked for again. */
@@ -410,8 +411,11 @@ export interface PlaceView {
   chosen: PlaceRow | null;
   /** About the choice as a whole. */
   note: PlaceNote | null;
-  /** The folders a worktree can be made from. */
-  repositories: { id: string; name: string; path: string }[];
+  /** The project folder the picked directory belongs to. */
+  pickedIn: string | null;
+  /** The folders a worktree can be made from. `current` names one by itself,
+   * with no path beside it. */
+  repositories: { id: string; name: string; path: string; current: string }[];
   making: boolean;
   repositoryId: string | null;
   tree: NewTreeView | null;
@@ -455,7 +459,8 @@ export function placeView(
     const facts = read.folders.get(folder.id);
     return facts?.path === folder.path ? facts : undefined;
   };
-  const sameName = (folder: ProjectFolder) => folders.filter(({ path }) => nameOf(path) === nameOf(folder.path)).length > 1;
+  /** A folder named by itself: by its path when another has its name. */
+  const alone = ({ path }: ProjectFolder) => folders.filter((other) => nameOf(other.path) === nameOf(path)).length > 1 ? path : nameOf(path);
 
   const groups = folders.map((folder): PlaceGroup => {
     const facts = factsOf(folder);
@@ -484,7 +489,7 @@ export function placeView(
           key: `${folder.id} ${checkout.path}`,
           name: nameOf(checkout.path),
           path: checkout.path,
-          of: PLACE_WORDS.treeOf(sameName(folder) ? folder.path : nameOf(folder.path)),
+          of: PLACE_WORDS.treeOf(alone(folder)),
           branch: checkout.branch ?? PLACE_WORDS.detached(checkout.head),
           holders: tree ? holders.words : PLACE_WORDS.treeUnknown,
           available: tree !== null && holders.available,
@@ -504,11 +509,13 @@ export function placeView(
     return { folder: row, trees, note };
   });
 
-  const repositories = folders.filter((folder) => factsOf(folder)?.repo?.isRepo).map(({ id, path }) => ({ id, name: nameOf(path), path }));
+  const repositories = folders.filter((folder) => factsOf(folder)?.repo?.isRepo)
+    .map((folder) => ({ id: folder.id, name: nameOf(folder.path), path: folder.path, current: alone(folder) }));
   const view: PlaceView = {
     groups,
     chosen: null,
     note: null,
+    pickedIn: picked && "folderId" in picked ? picked.folderId : found?.folderId ?? null,
     repositories,
     making: picked?.kind === "new",
     repositoryId: null,
@@ -559,11 +566,15 @@ export function placeView(
     }
     case "new": {
       const shown = { ...view, submit: moving ? PLACE_WORDS.saveTree : PLACE_WORDS.createTree };
-      const source = repositories.find(({ id }) => id === making.folderId);
-      if (!source) return { ...shown, note: making.folderId === null ? null : said(PLACE_WORDS.folderGone, true) };
+      if (making.folderId === null) return { ...shown, note: said(PLACE_WORDS.unpickedRepository) };
+      const source = folders.find(({ id }) => id === making.folderId);
+      if (!source) return { ...shown, note: said(PLACE_WORDS.folderGone, true) };
+      const repo = factsOf(source)?.repo;
+      // No other repository takes its place.
+      if (repo === undefined) return { ...shown, note: said(PLACE_WORDS.readingRepository(alone(source))) };
+      if (!repo?.isRepo) return { ...shown, note: said(PLACE_WORDS.notRepository(alone(source)), true) };
       const facts = read.source?.selection === making.selection ? read.source : { selection: making.selection };
-      const head = read.folders.get(source.id)?.repo?.branch ?? null;
-      const tree = newTreeView(making, head, facts, read.check);
+      const tree = newTreeView(making, repo.branch, facts, read.check);
       const sendable = tree.source && !tree.placeError && !tree.branchError && !tree.baseError;
       return {
         ...shown,

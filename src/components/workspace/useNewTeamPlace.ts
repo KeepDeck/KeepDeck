@@ -179,7 +179,7 @@ export function useNewTeamPlace({ folders, start, reads, revision, unsure, sendi
       const picked: Picked = { kind: "chosen", path, ask: ++asks.current };
       setDraft((draft) => ({ ...draft, picked }));
     },
-    createTree: () => setDraft((draft) => startTree(draft, view.repositories.map(({ id }) => id))),
+    createTree: () => setDraft((draft) => startTree(draft, view.pickedIn, folders)),
     selectRepository: (id) => setDraft((draft) => selectRepository(draft, id)),
     // Back on the suggestion, a field follows it again.
     setPath: (path) => edit({ path: view.tree?.suggestedPath && path === view.tree.suggestedPath ? null : path }),

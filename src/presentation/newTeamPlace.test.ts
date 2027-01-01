@@ -69,10 +69,25 @@ it("opens a standing team's form on its own place, which is no change, and sends
   const gpio = { path: "/trees/gpio", registration: KEY };
   expect(view({ picked: { kind: "tree", folderId: "k0", tree: gpio } }).location).toEqual({ kind: "existing", folderId: "k0", ...gpio });
   expect(view({ picked: { kind: "folder", folderId: "k0" } }).location).toEqual({ kind: "main", folderId: "k0" });
-  const making = startTree(draft, ["kernel", "k0"]);
+  const making = startTree(draft, "k0", FOLDERS);
   expect(view(making).location).toMatchObject({ kind: "new", source, previous });
   // It may have been made already: nothing is left to send again.
   expect(view(dropTree(making))).toMatchObject({ location: null, tree: null });
+});
+
+it("makes a worktree from no other repository when the picked folder has none, and tells clones of one name apart", () => {
+  const clone = { id: "clone", path: "/old/kernel" };
+  const folders = [KERNEL, clone];
+  const draft = startTree(openPlace(folders, { folderId: "clone", tree: null }, false), "clone", folders);
+  const view = (repo: FolderFacts["repo"]) => placeView(folders, draft, {
+    ...read({}), folders: new Map([["kernel", { path: KERNEL.path, repo: { isRepo: true, branch: "main" } }], ["clone", { path: clone.path, repo }]]),
+  });
+  for (const repo of [undefined, null, { isRepo: false, branch: null }]) {
+    expect(view(repo)).toMatchObject({ repositoryId: null, tree: null, location: null });
+  }
+  const both = view({ isRepo: true, branch: "main" });
+  expect(both.repositoryId).toBe("clone");
+  expect(both.repositories.map(({ current }) => current)).toEqual([KERNEL.path, clone.path]);
 });
 
 it("lets a team no folder was proved for choose the directory it has, and picks nothing for it", () => {
