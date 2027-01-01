@@ -64,7 +64,9 @@ it("keeps a replacement message through pick, edit and a repeated choice, on tha
     const trigger = actionPicker(host, a);
     act(() => trigger.click());
     act(() => { document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); });
-    act(() => present(document.activeElement as HTMLElement | null, "focused option").click());
+    const focused = document.activeElement;
+    if (!(focused instanceof HTMLElement)) throw new Error("expected a focused option");
+    act(() => focused.click());
     expect(document.activeElement).toBe(trigger);
     expect(trigger.textContent).toBe("Edit");
     pickAction(host, a, "Edit");
