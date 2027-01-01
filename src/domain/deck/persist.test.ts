@@ -24,6 +24,21 @@ function okDeck(json: string): HydratedDeck {
   return result.deck;
 }
 
+/** A workspace as revisions 11 to 18 wrote it: its one directory is `cwd`,
+ * and nothing records how a team's or a pane's place was settled. */
+function beforeFolders({ folders: [{ path: cwd }], teams, panes, ...ws }: {
+  folders: { path: string }[];
+  teams?: { source?: unknown }[];
+  panes: { start?: unknown }[];
+}) {
+  return {
+    ...ws,
+    cwd,
+    ...(teams && { teams: teams.map(({ source: _source, ...team }) => team) }),
+    panes: panes.map(({ start: _start, ...pane }) => pane),
+  };
+}
+
 const state: DeckState = {
   workspaces: [
     {
@@ -122,8 +137,8 @@ describe("serializeDeck → hydrateDeck round-trip", () => {
   });
 
   it("retains assignment identities across launches and leaves legacy seats for lifecycle", () => {
-    const before = serializeDeck(state);
-    const old = okDeck(JSON.stringify({ ...JSON.parse(before), version: 17, minVersion: 17 })).state;
+    const before = JSON.parse(serializeDeck(state));
+    const old = okDeck(JSON.stringify({ ...before, workspaces: before.workspaces.map(beforeFolders), version: 17, minVersion: 17 })).state;
     const pane = old.workspaces[0].panes[0];
     expect(pane.team.assignmentUuid).toBeUndefined();
     const key = deckImmediateKey(old);
@@ -616,7 +631,7 @@ describe("team membership across a restart", () => {
     });
     // A previous writer's lower floor cannot supersede the current floor.
     // Once we understand a revision its saved version pair can go.
-    for (const own of [{ ...base, version: 16, minVersion: 16 }, { ...base, newer: { version: DECK_STATE_VERSION, minVersion: DECK_MIN_READER } }]) {
+    for (const own of [{ ...base, workspaces: base.workspaces.map(beforeFolders), version: 16, minVersion: 16 }, { ...base, newer: { version: DECK_STATE_VERSION, minVersion: DECK_MIN_READER } }]) {
       const read = okDeck(JSON.stringify(own));
       expect(read.newer).toBeNull();
       const written = JSON.parse(serializeDeck(read.state, read.docExtras, read.newer));
@@ -1033,7 +1048,7 @@ describe("a workspace's view, inside it (v12)", () => {
 
   it("takes a v12 file's one focus as that team's spotlight", () => {
     const deck = okDeck(
-      JSON.stringify({ version: 12, minVersion: 11, activeId: "ws-1", workspaces: [ws("ws-1", { focus: "pane-ws-1-b" })] }),
+      JSON.stringify({ version: 12, minVersion: 11, activeId: "ws-1", workspaces: [beforeFolders(ws("ws-1", { focus: "pane-ws-1-b" }))] }),
     );
     expect(deck.state.viewByWs).toEqual({ "ws-1": { focus: ["pane-ws-1-b"] } });
   });
@@ -1103,7 +1118,7 @@ describe("a workspace's view, inside it (v12)", () => {
         focusByWs: { "ws-1": "pane-ws-1-a" },
         selectByWs: { "ws-1": "pane-ws-1-b", "ws-2": "pane-ws-2-a", "ws-gone": "pane-x" },
         teamOpenByWs: { "ws-2": "team-ws-2" },
-        workspaces: [ws("ws-1"), ws("ws-2")],
+        workspaces: [ws("ws-1"), ws("ws-2")].map(beforeFolders),
       }),
     );
     expect(deck.state.viewByWs).toEqual({
