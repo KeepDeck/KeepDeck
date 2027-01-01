@@ -21,10 +21,11 @@ use std::sync::{Arc, RwLock, TryLockError};
 
 use crate::keyed_locks::{KeyedLocks, PoisonPolicy};
 use keepdeck_fsm_runtime::request::Response;
-use keepdeck_git::{branch, head, provenance, repo, worktree, worktree_base};
+use keepdeck_git::{branch, checkout, head, provenance, repo, worktree, worktree_base};
 use keepdeck_git_operations::domain::wire::{GitFailure, GitTarget};
 use keepdeck_git_operations::infrastructure::Write as GitWrite;
-use keepdeck_lifecycle::domain::{doors::CreateError, journal::CreationIssue};
+use keepdeck_lifecycle::domain::doors::{CreateError, Protection};
+use keepdeck_lifecycle::domain::journal::CreationIssue;
 use keepdeck_lifecycle::domain::machine::Event;
 use keepdeck_lifecycle::domain::model::{Answer, Refusal};
 use keepdeck_lifecycle::infrastructure::requester::{Requester, Writing};
@@ -78,7 +79,11 @@ impl Default for RepoLocks {
 impl RepoLocks {
     fn for_repo(&self, repo: &Path) -> Result<Arc<RwLock<()>>, String> {
         let common = head::git_common_dir(repo).map_err(|e| e.to_string())?;
-        Ok(self.common.for_key(identity(&common).map_err(|e| e.to_string())?))
+        self.for_common_dir(&common)
+    }
+
+    fn for_common_dir(&self, common: &Path) -> Result<Arc<RwLock<()>>, String> {
+        Ok(self.common.for_key(identity(common).map_err(|e| e.to_string())?))
     }
 
     /// Called inside the blocking worker after confirmation. The closure
@@ -293,31 +298,39 @@ pub struct ListedWorktree {
     pub changed: Option<usize>,
 }
 
-/// Every checkout of `repo`, from `git worktree list`, with how much
-/// uncommitted work each holds. `(async)`: it shells out to git per row.
+/// Every checkout of `repo` with its uncommitted changes. A reachable
+/// directory outside Git has no rows. `(async)`: it shells out to git per row.
 #[tauri::command(async)]
 pub fn worktree_list(
     repo: String,
     locks: tauri::State<'_, RepoLocks>,
     lifecycle: tauri::State<'_, crate::lifecycle::Lifecycle>,
 ) -> Result<Vec<ListedWorktree>, String> {
-    let path = Path::new(&repo);
-    if !repo::is_git_repo(path) {
-        return Err(format!("not a git repository: {repo}"));
-    }
-    let lock = locks.for_repo(path)?;
-    let _guard = lock.write().expect("repository lock poisoned");
-    let states = lifecycle.requester().machine().state();
-    let protected = keepdeck_lifecycle::domain::machine::queries::unheld_protection(
-        &states.borrow().value, &keepdeck_lifecycle::domain::dir::Dir::new(&repo),
-    );
-    list_worktrees(path, protected.as_ref())
+    list_worktrees(Path::new(&repo), &locks, || {
+        let states = lifecycle.requester().machine().state();
+        let protected = keepdeck_lifecycle::domain::machine::queries::unheld_protection(
+            &states.borrow().value, &keepdeck_lifecycle::domain::dir::Dir::new(&repo),
+        );
+        protected
+    })
 }
 
 /// [`worktree_list`] body.
-fn list_worktrees(repo: &Path, protected: Option<&keepdeck_lifecycle::domain::doors::Protection>) -> Result<Vec<ListedWorktree>, String> {
-    let rows = worktree::list(repo).map_err(|e| e.to_string())?;
-    let listing = protected.and_then(|holds| unheld::Listing::read(keepdeck_git::checkout::Checkout::open(repo).ok()?, holds));
+fn list_worktrees(
+    repo: &Path,
+    locks: &RepoLocks,
+    protection: impl FnOnce() -> Option<Protection>,
+) -> Result<Vec<ListedWorktree>, String> {
+    let Some(checkout) = checkout::open_if_present(repo).map_err(|error| format!("{error:?}"))? else {
+        return Ok(Vec::new());
+    };
+    let lock = locks.for_common_dir(&checkout.layout().common)?;
+    let _guard = lock.write().expect("repository lock poisoned");
+    checkout.verify().map_err(|error| error.to_string())?;
+    let protected = protection();
+    let rows = worktree::list(checkout.selected()).map_err(|error| error.to_string())?;
+    checkout.verify().map_err(|error| error.to_string())?;
+    let listing = protected.as_ref().and_then(|holds| unheld::Listing::read(checkout, holds));
     Ok(rows
         .into_iter()
         .filter(|row| !row.bare)
@@ -836,7 +849,7 @@ mod tests {
 
     fn selected(repo: &Path, path: &Path, discard: bool) -> UnheldTarget {
         let path = path.canonicalize().unwrap();
-        let selection = list_worktrees(repo, Some(&Protection::default())).unwrap().into_iter()
+        let selection = list_worktrees(repo, &RepoLocks::default(), || Some(Protection::default())).unwrap().into_iter()
             .find(|row| Path::new(&row.path) == path).and_then(|row| row.selection).unwrap_or_default();
         UnheldTarget {
             repo: Dir::new(repo.to_str().unwrap()), common: Some(Dir::new(repo.canonicalize().unwrap().join(".git").to_str().unwrap())),
@@ -874,7 +887,7 @@ mod tests {
         current.protected.paths.push(Dir::new(alias.join("subdir").to_str().unwrap()));
         assert!(unheld::apply(&locks, &current, Remove).is_err());
         assert_eq!(std::fs::read(&draft).unwrap(), b"later edits");
-        let list = list_worktrees(&repo, Some(&current.protected)).unwrap();
+        let list = list_worktrees(&repo, &locks, || Some(current.protected.clone())).unwrap();
         assert!(list.iter().all(|row| row.selection.is_none()));
         current.protected.paths.clear();
         let other = init_repo("other-unheld");
@@ -1133,7 +1146,7 @@ mod tests {
         std::fs::create_dir_all(wt.join("new/dir")).unwrap();
         std::fs::write(wt.join("new/dir/a.txt"), "a").unwrap();
 
-        let rows = list_worktrees(&repo, Some(&Protection::default())).expect("listed");
+        let rows = list_worktrees(&repo, &RepoLocks::default(), || Some(Protection::default())).expect("listed");
 
         assert_eq!(rows.len(), 2, "the main checkout and the linked one");
         let linked = rows.iter().find(|row| row.branch.as_deref() == Some(branch.as_str())).expect("the linked row");
@@ -1151,12 +1164,43 @@ mod tests {
         let (repo, wt, branch) = repo_with_worktree("list-gone");
         std::fs::remove_dir_all(&wt).unwrap();
 
-        let rows = list_worktrees(&repo, Some(&Protection::default())).expect("listed");
+        let rows = list_worktrees(&repo, &RepoLocks::default(), || Some(Protection::default())).expect("listed");
 
         let gone = rows.iter().find(|row| row.branch.as_deref() == Some(branch.as_str())).expect("the gone row");
         assert!(gone.prunable);
         assert_eq!(gone.changed, None, "unknown, never a silent 0");
         let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn worktree_list_distinguishes_plain_folders_from_unavailable_sources() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().canonicalize().unwrap();
+        let primary = project_repo(&folder, "primary");
+        let secondary = project_repo(&folder, "secondary");
+        let linked = folder.join("linked");
+        git(&primary, &["worktree", "add", "-qb", "review", linked.to_str().unwrap()]);
+
+        let notes = folder.join("notes");
+        std::fs::create_dir(&notes).unwrap();
+        std::fs::write(notes.join("notes.txt"), "some notes").unwrap();
+        let damaged = folder.join("damaged");
+        std::fs::create_dir(&damaged).unwrap();
+        std::fs::write(damaged.join(".git"), "gitdir: missing").unwrap();
+
+        let locks = RepoLocks::default();
+        let list = |path: &Path| list_worktrees(path, &locks, || Some(Protection::default()));
+        assert!(list(&notes).expect("plain folder").is_empty());
+        assert!(list(&folder.join("missing")).is_err());
+        assert!(list(&damaged).is_err());
+
+        let rows = list(&primary).expect("primary repository");
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().any(|row| row.branch.as_deref() == Some("review") && row.changed == Some(0)));
+        assert_eq!(list(&linked).expect("linked source").len(), 2);
+        let rows = list(&secondary).expect("secondary repository");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(Path::new(&rows[0].path), secondary);
     }
 
     #[test]

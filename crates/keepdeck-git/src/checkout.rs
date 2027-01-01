@@ -4,7 +4,7 @@
 mod facts;
 pub mod setup;
 
-pub use facts::{read_facts, Facts, FactsError, Kind};
+pub use facts::{open_if_present, read_facts, Facts, FactsError, Kind};
 
 use crate::layout::{discover, discover_with_cancel, Layout};
 use crate::GitError;

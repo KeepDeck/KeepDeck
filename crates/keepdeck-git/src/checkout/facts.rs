@@ -31,6 +31,41 @@ pub enum FactsError {
 /// directory outside Git returns `None`. Results describe one observation of
 /// disk state. The caller must recheck before acting on them.
 pub fn read_facts(requested: &Path) -> Result<Option<Facts>, FactsError> {
+    let Some(checkout) = capture_if_present(requested)? else {
+        return Ok(None);
+    };
+    let registrations =
+        worktree::verified_registrations(&checkout).map_err(FactsError::Incomplete)?;
+    let layout = checkout.layout();
+    let selected = registrations
+        .iter()
+        .find(|row| row.path == layout.root && row.private == layout.private && !row.bare)
+        .ok_or(FactsError::Incomplete(worktree::Error::Changed))?;
+    let kind = if selected.main {
+        Kind::Main
+    } else {
+        Kind::Linked
+    };
+    checkout.verify().map_err(FactsError::Git)?;
+    Ok(Some(Facts {
+        selected: checkout.selected().to_owned(),
+        layout: layout.clone(),
+        kind,
+        registrations,
+    }))
+}
+
+/// Open a verified checkout if Git is present, leaving registration reads
+/// to the caller. A reachable directory outside Git returns `None`.
+pub fn open_if_present(requested: &Path) -> Result<Option<Checkout>, FactsError> {
+    let checkout = capture_if_present(requested)?;
+    if let Some(checkout) = &checkout {
+        checkout.verify().map_err(FactsError::Git)?;
+    }
+    Ok(checkout)
+}
+
+fn capture_if_present(requested: &Path) -> Result<Option<Checkout>, FactsError> {
     if !requested.is_absolute() {
         return Err(FactsError::DirectoryUnavailable);
     }
@@ -53,26 +88,9 @@ pub fn read_facts(requested: &Path) -> Result<Option<Facts>, FactsError> {
     {
         return Err(FactsError::Incomplete(worktree::Error::Changed));
     }
-    let checkout = Checkout::with_layout(requested, selected, layout).map_err(FactsError::Git)?;
-    let registrations =
-        worktree::verified_registrations(&checkout).map_err(FactsError::Incomplete)?;
-    let layout = checkout.layout();
-    let selected = registrations
-        .iter()
-        .find(|row| row.path == layout.root && row.private == layout.private && !row.bare)
-        .ok_or(FactsError::Incomplete(worktree::Error::Changed))?;
-    let kind = if selected.main {
-        Kind::Main
-    } else {
-        Kind::Linked
-    };
-    checkout.verify().map_err(FactsError::Git)?;
-    Ok(Some(Facts {
-        selected: checkout.selected().to_owned(),
-        layout: layout.clone(),
-        kind,
-        registrations,
-    }))
+    Checkout::with_layout(requested, selected, layout)
+        .map(Some)
+        .map_err(FactsError::Git)
 }
 
 // Inspect names only. A dangling symlink or an inaccessible marker also
