@@ -99,18 +99,39 @@ pub fn resolve_within_from(
 /// worktree, even when the host also holds a grant for a wider directory.
 pub(crate) fn document_root(canonical: &Path, roots: &[String]) -> Option<PathBuf> {
     containing_roots(canonical, roots)
+        .map(|(_, path)| path)
         .max_by_key(|path| path.components().count())
         .filter(|root| !is_unbounded_root(root))
+}
+
+/// Retain the original spellings so a canonical match can be tied back
+/// to the exact workspace or pane that authorized the request.
+pub(crate) fn project_roots(
+    path: &str,
+    roots: &[String],
+    document: bool,
+) -> Option<(String, Vec<String>)> {
+    let path = resolve_within(path, &[], true).ok()?;
+    let bound = if document {
+        Some(document_root(&path, roots)?)
+    } else {
+        None
+    };
+    let matched = containing_roots(&path, roots)
+        .filter(|(_, dir)| bound.as_ref().is_none_or(|root| root == dir))
+        .map(|(name, _)| name.clone())
+        .collect();
+    Some((path.to_str()?.to_owned(), matched))
 }
 
 fn containing_roots<'a>(
     canonical: &'a Path,
     roots: &'a [String],
-) -> impl Iterator<Item = PathBuf> + 'a {
+) -> impl Iterator<Item = (&'a String, PathBuf)> + 'a {
     roots
         .iter()
-        .filter_map(|root| fs::canonicalize(root).ok())
-        .filter(move |root| canonical.starts_with(root))
+        .filter_map(|root| Some((root, fs::canonicalize(root).ok()?)))
+        .filter(move |(_, root)| canonical.starts_with(root))
 }
 
 /// `path` with its deepest existing ancestor canonicalized and the missing
@@ -306,6 +327,22 @@ mod tests {
         fn drop(&mut self) {
             fs::remove_dir_all(&self.root).ok();
         }
+    }
+
+    #[test]
+    fn project_access_keeps_matching_aliases_and_the_document_boundary() {
+        let stand = Stand::new();
+        let alias = stand.root.join("alias");
+        std::os::unix::fs::symlink(&stand.home, &alias).unwrap();
+        let file = alias.join("readme");
+        fs::write(&file, "").unwrap();
+        let path = file.to_str().unwrap();
+        let roots = [&stand.root, &stand.home, &alias, &stand.elsewhere]
+            .map(|dir| dir.to_str().unwrap().to_owned());
+        let (resolved, allowed) = project_roots(path, &roots, false).unwrap();
+        assert_eq!(Path::new(&resolved), file.canonicalize().unwrap());
+        assert_eq!(allowed, roots[..3]);
+        assert_eq!(project_roots(path, &roots, true).unwrap().1, roots[1..3]);
     }
 
     #[test]

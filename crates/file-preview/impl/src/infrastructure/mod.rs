@@ -1,11 +1,12 @@
 //! Single worker at a time, with admission before entering the blocking pool.
 //! Hold no lifecycle borrow while waiting for the worker or reading files.
+use crate::domain::project_access::{self, ProjectAccess, ProjectWorkspace};
 use crate::domain::{
     self, Binding, Effect, Event, PreviewFailure as Error, PreviewKind, PreviewMode, PreviewOpen,
     PreviewRender, State, IMAGE_LIMIT, TEXT_LIMIT,
 };
 use keepdeck_fs::beneath::{open_beneath, open_dir, stat_beneath, stat_of, Kind, Stat};
-use keepdeck_lifecycle_api::LiveRoots;
+use keepdeck_lifecycle_api::{LiveRoots, PluginRoots};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -33,6 +34,30 @@ pub struct Previews {
     worker: Mutex<()>,
     launch: Uuid,
     unbounded: fn(&Path) -> bool,
+}
+
+/// Resolve outside the lifecycle borrow. A root must survive both the
+/// filesystem lookup and the original operation, even on a late check.
+pub fn project_access(
+    page: &[ProjectWorkspace],
+    original: Option<&ProjectAccess>,
+    current: impl Fn() -> PluginRoots,
+    resolve: impl FnOnce(&[String]) -> Option<(String, Vec<String>)>,
+) -> Result<ProjectAccess> {
+    let check = project_access::Check::begin(page, &current());
+    let (path, roots) = resolve(&check.roots()).ok_or(Error::Denied)?;
+    let event = project_access::Resolved {
+        path,
+        roots,
+        page,
+        live: &current(),
+    };
+    let next = project_access::update(original, check, event);
+    match next.effects.as_slice() {
+        [] => next.state.ok_or(Error::Invalid),
+        [error] => Err(*error),
+        _ => Err(Error::Invalid),
+    }
 }
 
 impl Previews {

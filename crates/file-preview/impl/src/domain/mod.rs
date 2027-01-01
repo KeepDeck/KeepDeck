@@ -3,6 +3,7 @@
 pub(crate) mod page;
 #[cfg(any(target_os = "macos", test))]
 pub(crate) mod pdf;
+pub mod project_access;
 pub mod text;
 
 use keepdeck_fsm::{stay, to, Next};
@@ -151,12 +152,28 @@ impl PreviewTarget {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, Serialize)]
 pub(crate) struct Binding {
     pub workspace: String,
     pub instance: String,
     pub team: Option<String>,
     pub directory: LiveDirectory,
+}
+
+impl Binding {
+    fn new(
+        workspace: &keepdeck_lifecycle_api::WorkspaceId,
+        instance: &str,
+        team: Option<String>,
+        directory: &LiveDirectory,
+    ) -> Self {
+        Self {
+            workspace: workspace.0.clone(),
+            instance: instance.to_owned(),
+            team,
+            directory: directory.clone(),
+        }
+    }
 }
 
 /// Only Darwin's fixed aliases are interchangeable with the names returned
@@ -201,12 +218,7 @@ pub(crate) fn select(roots: &LiveRoots, path: &str) -> Result<Binding, PreviewFa
                 continue;
             }
             depth = root.len();
-            best = Some(Binding {
-                workspace: id.0.clone(),
-                instance: ws.instance.clone(),
-                team,
-                directory: directory.clone(),
-            });
+            best = Some(Binding::new(id, &ws.instance, team, directory));
         }
     }
     best.ok_or(PreviewFailure::Denied)

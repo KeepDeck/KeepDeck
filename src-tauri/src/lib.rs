@@ -740,6 +740,7 @@ fn compose<R: tauri::Runtime>(
             plugins_fs::plugins_scan,
             plugins_fs::plugin_resource_path,
             plugins_fs::plugin_external_resource_path,
+            file_preview::project_access,
             file_preview::project_preview_open,
             file_preview::project_preview_render,
             file_preview::project_preview_cancel,

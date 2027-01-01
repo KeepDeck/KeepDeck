@@ -9,6 +9,7 @@ import { createPluginDeckBridge } from "./pluginDeckBridge";
 import { createFileAccess, createFileOpenManager } from "./fileOpenManager";
 import { DEFAULT_SETTINGS } from "../domain/settings";
 import * as previewIpc from "../ipc/filePreview";
+import * as accessIpc from "../ipc/projectAccess";
 import * as fsIpc from "../ipc/projectFs";
 import * as gitIpc from "../ipc/projectGit";
 import * as agents from "../ipc/agents";
@@ -285,13 +286,13 @@ it("limits a legacy plugin to the first folder and current pane starts across a 
   }, "external");
   await manager.pluginHost.activate("dev.reader");
   const fs = activate.mock.calls[0][0].services.fs;
-  const read = vi.spyOn(fsIpc, "projectFsReadDir").mockResolvedValue([]);
+  const access = vi.spyOn(accessIpc, "projectAccess").mockRejectedValue("denied");
   async function expectRoots(path: string, expected: string[]) {
-    await fs.readDir(path);
-    const [, roots, everywhere] = read.mock.calls[0];
-    expect(everywhere).toBe(false);
+    await expect(fs.readDir(path)).rejects.toBe("denied");
+    const [, projects] = access.mock.calls[0];
+    const roots = projects.flatMap(({ cwd, panes }) => [cwd, ...Object.values(panes).filter(Boolean)]);
     expect(new Set(roots)).toEqual(new Set(expected));
-    read.mockClear();
+    access.mockClear();
   }
 
   // Asking for a free sibling worktree cannot grant it or the base directory.
@@ -370,7 +371,13 @@ it.each(["fs", "git"] as const)("rechecks live %s grants when the deck changes",
   );
   let open = true;
   const access = { workspaces: () => open ? [workspace] : [], setPluginSlot: vi.fn() };
-  const expectedRoots = ["/repo", "/repo/nested"];
+  // Emulate the native owner at the IPC boundary. The intermediate
+  // withdrawal never reaches the deck and the path stays the same.
+  let generation = 1;
+  vi.spyOn(accessIpc, "projectAccess").mockImplementation(async (path, projects, _, original) => {
+    if (!projects.length || (original && original.grants["/repo"] !== generation)) throw "denied";
+    return { path, grants: { "/repo": generation } };
+  });
   manager.wireDeckAccess(access);
   await manager.bootstrapPlugins();
   const always = vi.fn();
@@ -415,35 +422,43 @@ it.each(["fs", "git"] as const)("rechecks live %s grants when the deck changes",
     open = true;
   }
   files.dispose();
-  const limited = narrow.mock.calls[0][0].services[service];
+  const services = narrow.mock.calls[0][0].services;
+  const limited = services[service];
   const owner = wide.mock.calls[0][0].services[service].watch("/repo", always);
   await owner.ready;
   const peer = limited.watch("/repo", scoped);
   await peer.ready;
-  manager.pluginDeckEvents.emitDeckChanged();
-  expect(start.mock.calls).toEqual([["/repo", [], true, false], ["/repo", expectedRoots, false, true]]);
+  expect(start.mock.calls).toEqual([["/repo", [], true, false], ["/repo", ["/repo"], false, true]]);
   emit("/repo");
-  expect(scoped).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(scoped).toHaveBeenCalledOnce());
 
-  open = false;
-  manager.pluginDeckEvents.emitDeckChanged();
-  expect(start).toHaveBeenLastCalledWith("/repo", [], false, true);
+  const read = service === "fs"
+    ? () => services.fs.readFile("/repo/file")
+    : () => services.git.status("/repo");
+  const file = { path: "/repo/file", text: "file", isBinary: false, size: 4, truncated: false, readBytes: 4 };
+  const status = { branch: "main", detached: false, oid: null, upstream: null, ahead: null, behind: null, entries: [] };
+  vi.spyOn(fsIpc, "projectFsReadFile").mockResolvedValue(file)
+    .mockImplementationOnce(async () => { generation++; return file; });
+  vi.spyOn(gitIpc, "projectGitStatus").mockResolvedValue(status)
+    .mockImplementationOnce(async () => { generation++; return status; });
+  await expect(read()).rejects.toBe("denied");
+  await expect(read()).resolves.toEqual(service === "fs" ? file : status);
   emit("/repo");
-  await expect(limited.watch("/repo", scoped).ready).rejects.toThrow("watch_unavailable");
-  expect(start.mock.calls.slice(2)).toEqual([["/repo", [], false, true], ["/repo", [], false, true]]);
+  const fresh = vi.fn();
+  await limited.watch("/repo", fresh).ready;
+  emit("/repo");
+  await vi.waitFor(() => expect(fresh).toHaveBeenCalledOnce());
   expect(scoped).toHaveBeenCalledOnce();
-  expect(always).toHaveBeenCalledTimes(2);
+  expect(always).toHaveBeenCalledTimes(3);
   expect(stop).not.toHaveBeenCalled();
-
-  open = true;
-  manager.wireDeckAccess(access);
-  await limited.watch("/repo", scoped).ready;
-  emit("/repo");
-  expect(scoped).toHaveBeenCalledTimes(2);
   peer.dispose();
+
   open = false;
-  manager.wireDeckAccess(access);
-  expect(start).toHaveBeenLastCalledWith("/repo", [], false, true);
+  manager.pluginDeckEvents.emitDeckChanged();
+  await expect(limited.watch("/repo", scoped).ready).rejects.toBe("denied");
+  emit("/repo");
+  expect(always).toHaveBeenCalledTimes(4);
+  expect(fresh).toHaveBeenCalledOnce();
   owner.dispose();
   await vi.waitFor(() => expect(stop).toHaveBeenCalledExactlyOnceWith("/repo"));
 });

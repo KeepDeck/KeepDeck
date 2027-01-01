@@ -7,7 +7,8 @@ import { projectPreviewOpen, projectPreviewRender } from "../ipc/filePreview";
 import { execRead, execRunOnce } from "../ipc/exec";
 import { pluginRpcRequest, pluginRpcStop } from "../ipc/rpc";
 import { pluginsSqliteQuery } from "../ipc/history";
-import { findWorkspaceByRef, workspaceDirectories } from "../domain/deck";
+import { findWorkspaceByRef, paneExecutionCwd } from "../domain/deck";
+import { projectAccess } from "../ipc/projectAccess";
 import {
   pluginsFsWriteAppend,
   pluginsFsWriteCopy,
@@ -281,44 +282,65 @@ export function createPluginManager(
     };
   }
 
-  /** The folders a `workspace`-scoped `fs` call may reach: every open
-   * workspace's cwd plus the folders its panes RUN in — the live "workspace
-   * folder and its panes' worktrees" the capability's scope names, through
-   * the deck's one directory projection, read fresh per call so a
-   * just-opened workspace is reachable at once. A team with nobody on it
-   * contributes nothing: no pane runs there, so no plugin reaches there.
-   * `everywhere` needs none (the Rust side skips containment). */
-  function fsRoots(scope: FsScope): string[] {
-    if (scope === "everywhere") return [];
-    const roots = new Set<string>();
-    for (const ws of liveDeckAccess.workspaces()) {
-      if (!ws.cwd) continue;
-      for (const dir of workspaceDirectories(ws)) roots.add(dir);
-    }
-    return [...roots];
+  // Send facts only. Rust intersects first folders with live assignments
+  // and binds a reply or subscription to the owners present at admission.
+  function projectWorkspaces() {
+    return liveDeckAccess.workspaces().map((ws) => ({
+      id: ws.id, instance: ws.instance, cwd: ws.cwd,
+      panes: Object.fromEntries(ws.panes.map((pane) => [pane.id, paneExecutionCwd(ws, pane)])),
+    }));
   }
 
-  const watchProjectDir = makeWatchFanout(
-    {
-      label: "fs",
-      subscribe: onProjectFsChange,
-      start: projectFsWatch,
-      stop: projectFsUnwatch,
-    },
-    fsRoots,
-  );
+  let projects = projectWorkspaces();
 
-  const watchProjectGit = makeWatchFanout(
-    {
-      label: "git",
-      subscribe: onProjectGitChange,
-      start: projectGitWatch,
-      stop: projectGitUnwatch,
-    },
-    fsRoots,
-  );
+  async function captureProject(path: string, scope: FsScope, document = false) {
+    if (scope === "everywhere") return { roots: [] };
+    const original = await projectAccess(path, projects, document);
+    return {
+      roots: Object.keys(original.grants),
+      async check() {
+        // A newer page snapshot can arrive while the host is checking.
+        let sent;
+        do {
+          sent = projects;
+          await projectAccess(path, sent, document, original);
+        } while (sent !== projects);
+      },
+    };
+  }
+
+  async function readProject<T>(
+    path: string, scope: FsScope, read: (roots: string[], everywhere: boolean) => Promise<T>,
+    document = false,
+  ): Promise<T> {
+    const access = await captureProject(path, scope, document);
+    try {
+      return await read(access.roots, scope === "everywhere");
+    } finally {
+      await access.check?.();
+    }
+  }
+
+  const watchProjectDir = makeWatchFanout({
+    label: "fs",
+    capture: captureProject,
+    subscribe: onProjectFsChange,
+    start: projectFsWatch,
+    stop: projectFsUnwatch,
+  });
+
+  const watchProjectGit = makeWatchFanout({
+    label: "git",
+    capture: captureProject,
+    subscribe: onProjectGitChange,
+    start: projectGitWatch,
+    stop: projectGitUnwatch,
+  });
 
   function refreshWatchRoots(): void {
+    const next = projectWorkspaces();
+    if (JSON.stringify(projects) === JSON.stringify(next)) return;
+    projects = next;
     watchProjectDir.rootsChanged();
     watchProjectGit.rootsChanged();
   }
@@ -414,52 +436,36 @@ export function createPluginManager(
         };
       },
       readImage: (documentPath, source) =>
-        projectFsReadImage(documentPath, source, fsRoots("workspace")),
+        readProject(documentPath, "workspace", (roots) => projectFsReadImage(documentPath, source, roots), true),
       readDir: (path, scope) =>
-        projectFsReadDir(path, fsRoots(scope), scope === "everywhere"),
+        readProject(path, scope, (roots, everywhere) => projectFsReadDir(path, roots, everywhere)),
       readFile: (path, scope, opts) =>
-        projectFsReadFile(
-          path,
-          fsRoots(scope),
-          scope === "everywhere",
-          opts?.maxBytes,
-          opts?.offset,
-          opts?.inflate,
-        ),
+        readProject(path, scope, (roots, everywhere) =>
+          projectFsReadFile(path, roots, everywhere, opts?.maxBytes, opts?.offset, opts?.inflate)),
       watch: (path, scope, onChange) => watchProjectDir(path, scope, onChange),
     },
     git: {
       status: (repo, scope) =>
-        projectGitStatus(repo, fsRoots(scope), scope === "everywhere"),
+        readProject(repo, scope, (roots, everywhere) => projectGitStatus(repo, roots, everywhere)),
       diffFile: (repo, file, scope, opts) =>
-        projectGitDiffFile(repo, fsRoots(scope), scope === "everywhere", {
-          file,
-          staged: opts?.staged ?? false,
-          from: opts?.from,
-          to: opts?.to,
-          origPath: opts?.origPath,
-        }),
+        readProject(repo, scope, (roots, everywhere) =>
+          projectGitDiffFile(repo, roots, everywhere, {
+            file,
+            staged: opts?.staged ?? false,
+            from: opts?.from,
+            to: opts?.to,
+            origPath: opts?.origPath,
+          })),
       fileAt: (repo, file, rev, scope) =>
-        projectGitFileAt(repo, fsRoots(scope), scope === "everywhere", file, rev),
+        readProject(repo, scope, (roots, everywhere) => projectGitFileAt(repo, roots, everywhere, file, rev)),
       history: (repo, scope, opts) =>
-        projectGitHistory(
-          repo,
-          fsRoots(scope),
-          scope === "everywhere",
-          opts?.base,
-          opts?.limit,
-          opts?.rev,
-        ),
+        readProject(repo, scope, (roots, everywhere) =>
+          projectGitHistory(repo, roots, everywhere, opts?.base, opts?.limit, opts?.rev)),
       branches: (repo, scope) =>
-        projectGitBranches(repo, fsRoots(scope), scope === "everywhere"),
+        readProject(repo, scope, (roots, everywhere) => projectGitBranches(repo, roots, everywhere)),
       changedFiles: (repo, from, to, scope) =>
-        projectGitChangedFiles(
-          repo,
-          fsRoots(scope),
-          scope === "everywhere",
-          from,
-          to,
-        ),
+        readProject(repo, scope, (roots, everywhere) =>
+          projectGitChangedFiles(repo, roots, everywhere, from, to)),
       watch: (repo, scope, onChange) => watchProjectGit(repo, scope, onChange),
     },
   };
