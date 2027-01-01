@@ -458,21 +458,34 @@ pub fn still_creating_for(op: &Op, teams: &[TeamId]) -> bool {
     create_of(op).is_some_and(|create| teams.contains(&create.team) && create.stage == CreateStage::Creating && !create.created)
 }
 
-/// A live writer must use the repository of the directory it actually holds:
-/// the one its team's receipt names, the folder that stands there, or the
-/// one found at the team's directory. Folders of one repository answer
-/// alike, so any of them will do.
+/// The project folder a live writer answers for: the one its team's receipt
+/// names, the one that stands at `dir`, or the one the team's saved source
+/// names. An equal repository only says what conflicts. It can contradict
+/// that evidence and never stands in for it, so no other folder is taken
+/// once the evidence is lost.
 pub(super) fn write_source<'a>(state: &'a State, workspace: &WorkspaceId, team: Option<&TeamId>, dir: &Dir) -> Option<&'a ProjectFolder> {
     let ws = state.world.workspaces.get(workspace)?;
-    let team = team.and_then(|id| Some((id, state.world.teams.get(id)?)));
-    let receipt = team.and_then(|(id, row)| {
-        let TeamAt::Attached { cwd, branch } = &row.at else { return None };
-        super::queries::owner(state, std::slice::from_ref(id), cwd, branch.as_deref())
-    });
-    ws.folder_at(receipt.map_or(dir, |receipt| &receipt.ticket.repo)).or_else(|| {
-        let common = team?.1.common.as_ref()?;
-        ws.folders.iter().find(|folder| folder.common.as_ref() == Some(common))
-    })
+    let Some(id) = team else { return ws.folder_at(dir) };
+    let row = state.world.teams.get(id)?;
+    let receipt = match &row.at {
+        TeamAt::Attached { cwd, branch } => super::queries::owner(state, std::slice::from_ref(id), cwd, branch.as_deref()),
+        _ => None,
+    };
+    if let Some(folder) = ws.folder_at(receipt.map_or(dir, |receipt| &receipt.ticket.repo)) {
+        return Some(folder);
+    }
+    let saved = state.starts.facts.as_ref()
+        .and_then(|facts| facts.workspaces.get(workspace)?.teams.get(id))
+        .filter(|at| Dir::new(&at.cwd) == *dir)
+        .and_then(|at| at.source.as_ref());
+    let agrees = |folder: &&ProjectFolder| row.common.is_some() && folder.common == row.common;
+    match (saved, ws.folders.as_slice()) {
+        (Some(TeamSource { folder_id, registration: Some(_) }), _) => ws.folder(folder_id).filter(agrees),
+        // A project of one folder has no other to mistake it for. Its teams
+        // from before sources were saved write as they did.
+        (None, [only]) if receipt.is_none() => Some(only).filter(agrees),
+        _ => None,
+    }
 }
 
 fn shares_space(asking: &ProjectFolder, other: Option<&ProjectFolder>, strict: bool) -> bool {

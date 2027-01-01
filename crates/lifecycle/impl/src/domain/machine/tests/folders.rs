@@ -63,3 +63,52 @@ fn a_project_without_folders_keeps_its_teams_and_chooses_no_directory() {
     let whole = Intent::CloseWorkspace { workspace: ws(), consent: Consent::default() };
     assert!(shown(&sim, &whole).folders.iter().all(|folder| folder.path != Dir::new("/repo")));
 }
+
+#[test]
+fn a_team_outside_the_folders_writes_branches_only_through_the_folder_its_evidence_names() {
+    let linked = |folder: &str| Some(crate::domain::command::TeamSource {
+        folder_id: folder.into(),
+        registration: Some(crate::domain::doors::LinkedKey { checkout: "1:3".into(), admin: "1:4".into() }),
+    });
+    let found = |sim: &mut Sim, common: &str| {
+        sim.state.world.teams.get_mut(&team("1")).unwrap().common = Some(Dir::new(common));
+    };
+    let bind = |sim: &mut Sim, source| sim.facts(|facts| {
+        facts.workspaces.get_mut(&ws()).unwrap().teams.get_mut(&team("1")).unwrap().source = source;
+    });
+    let admitted = |sim: &mut Sim| {
+        let generation = sim.state.live_roots().0[&ws()].teams[&team("1")].generation;
+        let claim = keepdeck_lifecycle_api::BranchClaim { names: vec!["topic".into()], ..Default::default() };
+        let ask = sim.next_ask();
+        sim.send(Event::BeginRootWrite { ask, workspace: ws(), team: Some(team("1")), folder_id: None, generation, claim });
+        match sim.answer(ask) {
+            Some(Answer::Leased { permit }) => { sim.send(Event::WriteEnded { permit }); true }
+            other => { assert_eq!(other, Some(Answer::refused(Refusal::LocationHeld))); false }
+        }
+    };
+    let managed = |sim: &mut Sim| {
+        let ask = standalone_from(sim, Some(team("1")), "/old", "/new", "moved");
+        sim.answer(ask)
+    };
+
+    for folders in [[("root", "/a"), ("b", "/b2")], [("b", "/b2"), ("root", "/a")]] {
+        let mut sim = opened(&folders);
+        found(&mut sim, "/repo/.git");
+        assert!(!admitted(&mut sim), "its repository alone names neither folder");
+        assert_eq!(managed(&mut sim), Some(Answer::refused(Refusal::TargetLeaving)));
+        bind(&mut sim, linked("gone"));
+        assert!(!admitted(&mut sim), "no folder stands in for a detached one");
+        bind(&mut sim, linked("b"));
+        assert!(admitted(&mut sim));
+        found(&mut sim, "/other/.git");
+        assert!(!admitted(&mut sim), "another repository is there now");
+        found(&mut sim, "/repo/.git");
+        assert_eq!(managed(&mut sim), None, "admitted, and waits for the journal");
+    }
+
+    let mut sim = opened(&[("root", "/a")]);
+    found(&mut sim, "/repo/.git");
+    assert!(admitted(&mut sim), "an older team keeps writing in a project of one folder");
+    bind(&mut sim, linked("gone"));
+    assert!(!admitted(&mut sim));
+}
