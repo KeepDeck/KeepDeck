@@ -318,7 +318,7 @@ pub fn begin_arm(state: &mut State, ask: AskId, permit: PermitId, command: Comma
     if !may_plant(state, command, &workspace, &dir) {
         return refused(fx, ask, Refusal::TargetLeaving);
     }
-    let space = state.world.workspaces.get(&workspace).and_then(|row| row.repo.clone());
+    let space = state.world.workspaces.get(&workspace).and_then(|row| row.branch_source(&dir)).and_then(|folder| folder.common.clone());
     state.writers.insert(permit, Permit { space, ..given });
     fx.answer(ask, Answer::Leased { permit });
 }
@@ -340,7 +340,8 @@ pub(super) fn begin_root_write(state: &mut State, ask: AskId, workspace: Workspa
         return refused(fx, ask, Refusal::TargetLeaving);
     }
     let dir = Dir::new(&root.cwd);
-    if super::managed::reserved(state, &dir) || super::managed::writing(state, &workspace) {
+    let source = create::write_source(state, &workspace, team.as_ref(), &dir);
+    if super::managed::reserved(state, &dir) || super::managed::writing(state, source) {
         return refused(fx, ask, Refusal::Busy);
     }
     let (claim, nested, nested_resolved, protected) = match target {
@@ -376,7 +377,8 @@ pub(super) fn begin_root_write(state: &mut State, ask: AskId, workspace: Workspa
         }
     }
     if !claim.names.is_empty() {
-        let held = create::held_except(state, &workspace, attachment);
+        if source.is_none() { return refused(fx, ask, Refusal::LocationHeld) }
+        let held = create::held_except(state, source, attachment);
         if held.reading {
             return refused(fx, ask, Refusal::Busy);
         }
@@ -384,13 +386,13 @@ pub(super) fn begin_root_write(state: &mut State, ask: AskId, workspace: Workspa
             return refused(fx, ask, Refusal::LocationHeld);
         }
     }
+    let space = source.and_then(|folder| folder.common.clone());
     let permit = mint_permit(state);
     let answer = if nested.is_some() {
         Answer::NestedLease { permit, protected }
     } else {
         Answer::Leased { permit }
     };
-    let space = state.world.workspaces.get(&workspace).and_then(|row| row.repo.clone());
     state.writers.insert(permit, Permit { workspace, owner: None, dir: Some(dir), branches: claim.names, space, nested, nested_resolved });
     fx.answer(ask, answer);
 }

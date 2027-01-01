@@ -7,7 +7,7 @@ import { roundTrip, useHost } from "../../testing/host/host";
 import { quitAfter, startDeck, type Deck } from "../../testing/host/deck";
 
 /**
- * A workspace edited while the app runs — its name, its folder, its worktree
+ * A workspace edited while the app runs — its name, its worktree
  * base — end to end on the app itself: the machine places, names and roots
  * what comes after by the edit, not by the workspace as it was made.
  */
@@ -104,21 +104,22 @@ describe("a workspace's edits, on the host", () => {
     expect(branch).toContain("renamed");
   });
 
-  it("starts the agents of a workspace moved to another folder, while it held nothing, in that folder", async () => {
+  it("keeps the original folder and settings when a direct cwd edit races a new team", async () => {
     const d = await open();
     const ws = await d.workspaceUp();
     const moved = join(host().work, "moved");
     mkdirSync(moved);
-    const pending = edit(d, ws, { cwd: moved, name: "  ", mark: " M " });
+    const pending = d.runtime.orchestrator.updateWorkspace(d.workspace(), { cwd: moved, name: "partial", mark: "M" });
     const paneId = await d.addAgent({ role: "lead", workspace: ws });
-    await pending;
+    expect(await pending).toMatchObject({ kind: "refused", refusal: { kind: "cwdNotEmpty" } });
     await d.upAndBound(paneId);
-    expect(d.launches(paneId)[0]?.cwd).toBe(moved);
-    expect(await d.runtime.orchestrator.updateWorkspace(d.workspace(), { name: "partial", cwd: host().work }))
-      .toMatchObject({ kind: "refused", refusal: { kind: "cwdNotEmpty" } });
+    expect(d.launches(paneId)[0]?.cwd).toBe(host().work);
     d.dispose();
     deck = null;
     await host().relaunch("quit");
-    expect((await open()).workspace()).toMatchObject({ id: ws.id, name: "moved", cwd: moved, mark: "M" });
+    const saved = (await open()).workspace();
+    expect(saved).toMatchObject({ id: ws.id, cwd: host().work });
+    expect(saved.name).not.toBe("partial");
+    expect(saved.mark).toBeUndefined();
   });
 });

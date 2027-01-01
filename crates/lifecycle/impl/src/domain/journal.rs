@@ -171,6 +171,8 @@ pub enum Work {
     /// A legacy path alone can never authorize removal after a restart.
     RemoveUnheld {
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         selection: Option<String>,
         path: Dir,
         tag: Option<String>,

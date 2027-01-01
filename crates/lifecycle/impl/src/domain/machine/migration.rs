@@ -147,7 +147,6 @@ impl Usage {
             | Intent::RetryPlan { pane, .. } | Intent::DismissOccupied { pane, .. } => self.holds_pane(pane),
             Intent::Disband { consent, .. } | Intent::CloseWorkspace { consent, .. } =>
                 !consent.folders.is_empty() || !consent.tickets.is_empty(),
-            Intent::EditWorkspace { expected, patch, .. } => patch.cwd.as_ref().is_some_and(|path| path != &expected.cwd),
             Intent::RemoveUnheld { .. } | Intent::CreateTeam { site: Site::New { .. }, .. } => true,
             _ => false,
         }

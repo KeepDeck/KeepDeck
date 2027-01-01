@@ -207,6 +207,7 @@ export interface RepoCheckout {
 
 /** A checkout no team holds, to remove. */
 export interface UnheldRemovalRequest {
+  folderId?: string;
   selection: string | null;
   path: string;
   /** The person agreed to lose its uncommitted work — what its confirm

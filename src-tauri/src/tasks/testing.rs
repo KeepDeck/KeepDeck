@@ -10,6 +10,7 @@ use keepdeck_tasks::infrastructure::store::{BoardChange, ChangeSet, TaskWrite};
 /// The deck: `ws-a` with team-1 and team-2, `ws-b` with team-x.
 pub fn deck() -> DeckFacts {
     let workspace = |id: &str, teams: &[&str]| WorkspaceFacts {
+        folders: None,
         mark: None,
         id: WorkspaceId(id.into()),
         name: id.into(),

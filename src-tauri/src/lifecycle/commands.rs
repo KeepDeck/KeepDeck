@@ -68,6 +68,9 @@ pub async fn lifecycle_boot_handshake(
 ) -> Result<Reply, String> {
     for workspace in &mut deck.workspaces {
         workspace.repo = repo_of(&workspace.cwd);
+        for folder in workspace.folders.iter_mut().flatten() {
+            folder.common = if folder.path == workspace.cwd { workspace.repo.clone() } else { repo_of(&folder.path) };
+        }
     }
     let mut current = file.acquire(page).await?;
     if !state_now(&lifecycle).accepts_handshake(page, starts.as_ref()) {
@@ -90,7 +93,7 @@ pub async fn lifecycle_boot_handshake(
 #[tauri::command]
 pub async fn lifecycle_intent(lifecycle: tauri::State<'_, Lifecycle>, mut intent: Intent) -> Result<Reply, String> {
     let placement = intent.placement();
-    if let Intent::CreateWorkspace { repo, .. } | Intent::EditWorkspace { repo, .. } = &mut intent {
+    if let Intent::CreateWorkspace { repo, .. } = &mut intent {
         *repo = placement.as_ref().and_then(repo_of);
     }
     let candidates: Vec<_> = (0..intent.assignment_count()).map(|_| uuid::Uuid::new_v4().to_string()).collect();
@@ -185,7 +188,7 @@ pub fn lifecycle_claims(lifecycle: tauri::State<'_, Lifecycle>, path: Dir) -> Ve
 pub fn lifecycle_location(lifecycle: tauri::State<'_, Lifecycle>, workspace: WorkspaceId, candidate: Option<Place>) -> Location {
     let state = state_now(&lifecycle);
     let doors = lifecycle.doors();
-    let Some(repo) = state.world.workspaces.get(&workspace).map(|ws| ws.cwd.clone()) else {
+    let Some(repo) = state.world.workspaces.get(&workspace).map(|ws| ws.primary.path.clone()) else {
         return Location { place: candidate, held: None };
     };
     if let Some(place) = candidate {

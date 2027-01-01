@@ -18,7 +18,7 @@ use crate::domain::dir::Dir;
 use crate::domain::ids::{OpId, PaneId, TeamId, WorkspaceId};
 use crate::domain::journal::{Removal, Step, Target, Work};
 use crate::domain::model::{self, Answer, Consent, Forget, Minted, RestartMode, Rows};
-use crate::domain::world::World;
+use crate::domain::world::{ProjectFolder, Workspace, World};
 use keepdeck_fsm::Owed;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -157,7 +157,7 @@ impl Teardown {
     /// the membership is the one the additive operations before it left.
     pub fn capture(&mut self, world: &World, workspace: &WorkspaceId) {
         if let Some(row) = world.workspaces.get(workspace) {
-            self.space = row.repo.clone();
+            self.space = if row.additional.is_empty() { row.primary.common.clone() } else { None };
         }
         match self.kind {
             model::Teardown::CloseWorkspace | model::Teardown::Archive => {
@@ -287,7 +287,9 @@ pub fn folder_held(state: &State, dir: &Dir, except: Option<OpId>) -> bool {
 /// The same of a checkout to be removed, where a holder anywhere under it
 /// counts: the removal takes that folder too.
 pub fn checkout_held(state: &State, dir: &Dir, except: Option<OpId>) -> bool {
-    super::managed::reserved(state, dir) || held(state, except, |at| dir.contains(at))
+    state.world.folders().any(|folder| dir.overlaps(&folder.path))
+        || state.usage.history.iter().any(|start| dir.overlaps(start))
+        || super::managed::reserved(state, dir) || held(state, except, |at| dir.contains(at))
 }
 
 fn held(state: &State, except: Option<OpId>, meets: impl Fn(&Dir) -> bool) -> bool {
@@ -306,7 +308,7 @@ fn held(state: &State, except: Option<OpId>, meets: impl Fn(&Dir) -> bool) -> bo
     // Admitted, not yet a session: the process may cross into the folder at
     // any moment, unless the asking teardown took the launch to its boundary.
     let launches = state.attempts.values().any(|attempt| attempt.dir.as_ref().is_some_and(&meets) && (attempt.by.is_none() || attempt.by != except));
-    let ops = state.ops.iter().any(|(&id, op)| Some(id) != except && (op.scope().folders.iter().any(&meets) || super::edit::moving_to(op).as_ref().is_some_and(&meets) || super::create::holds_folder(op, &meets)));
+    let ops = state.ops.iter().any(|(&id, op)| Some(id) != except && (op.scope().folders.iter().any(&meets) || super::create::holds_folder(op, &meets)));
     teams || sessions || launches || ops || state.writers.values().any(|write| write.dir.as_ref().is_some_and(&meets))
 }
 
@@ -661,7 +663,7 @@ fn folders_of(state: &State, op: &Op, teardown: &Teardown) -> BTreeSet<Dir> {
     folders.extend(teardown.panes.iter().filter_map(|pane| state.world.pane_cwd(pane)));
     if teardown.whole_workspace() {
         if let Some(ws) = state.world.workspaces.get(&op.workspace) {
-            folders.insert(ws.cwd.clone());
+            folders.insert(ws.primary.path.clone());
         }
     }
     folders.extend(teardown.deleting());
@@ -1114,6 +1116,8 @@ pub fn work(state: &State, id: OpId, op: &Op, teardown: &Teardown, mut owed: Owe
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Unheld {
     #[serde(default)]
+    folder_id: Option<String>,
+    #[serde(default)]
     selection: Option<String>,
     #[serde(default)]
     pub(super) running: Option<(Step, Box<crate::domain::doors::UnheldTarget>)>,
@@ -1132,16 +1136,23 @@ pub struct Unheld {
 }
 
 impl Unheld {
-    pub fn new(path: Dir, tag: Option<String>, repo: Option<Dir>, discard: bool, selection: Option<String>) -> Unheld {
-        Unheld { path, tag, repo, discard, selection, running: None, done: Vec::new(), failed: false, rolling_back: false, answered: false }
+    pub fn new(path: Dir, tag: Option<String>, repo: Option<Dir>, discard: bool, selection: Option<String>, folder_id: Option<String>) -> Unheld {
+        Unheld { folder_id, path, tag, repo, discard, selection, running: None, done: Vec::new(), failed: false, rolling_back: false, answered: false }
     }
 
     pub fn journaled(&self) -> Work {
-        Work::RemoveUnheld { selection: self.selection.clone(), path: self.path.clone(), tag: self.tag.clone(), repo: self.repo.clone(), discard: self.discard }
+        Work::RemoveUnheld { folder_id: self.folder_id.clone(), selection: self.selection.clone(), path: self.path.clone(), tag: self.tag.clone(), repo: self.repo.clone(), discard: self.discard }
     }
 
     pub(super) fn complete(&self) -> bool {
         self.done.contains(&Step::Checkout { path: self.path.clone() })
+    }
+
+    /// Older entries can only have been issued on the original root.
+    /// The native worker must also verify the exact listing observation.
+    pub(super) fn source<'a>(&self, workspace: &'a Workspace) -> Option<&'a ProjectFolder> {
+        let id = self.folder_id.as_deref().unwrap_or(ProjectFolder::LEGACY_ID);
+        workspace.folder(Some(id)).filter(|folder| Some(&folder.path) == self.repo.as_ref())
     }
 
     pub(super) fn can_resume(&self) -> bool {
@@ -1190,13 +1201,12 @@ pub fn advance_unheld(state: &mut State, id: OpId, fx: &mut Fx) {
     }
     let Some(step) = unheld.steps().get(unheld.done.len()).cloned() else { return };
     let (Some(repo), Some(selection)) = (&unheld.repo, &unheld.selection) else { return };
-    let workspace = state.world.workspaces.get(&op.workspace);
-    let stale = !state.boot.cleans() || state.sessions_down
-        || !workspace.is_some_and(|ws| &ws.cwd == repo)
+    let source = state.world.workspaces.get(&op.workspace).and_then(|ws| unheld.source(ws));
+    let stale = !state.boot.cleans() || state.sessions_down || source.is_none()
         || checkout_held(state, &unheld.path, Some(id));
     let target = crate::domain::doors::UnheldTarget {
         repo: repo.clone(),
-        common: workspace.and_then(|ws| ws.repo.clone()),
+        common: source.and_then(|folder| folder.common.clone()),
         path: unheld.path.clone(),
         selection: selection.clone(),
         tag: unheld.tag.clone(),

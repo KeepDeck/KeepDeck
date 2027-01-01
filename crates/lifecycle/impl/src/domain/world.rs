@@ -26,6 +26,10 @@ pub struct WorkspaceFacts {
     #[serde(default)]
     pub mark: Option<String>,
     pub cwd: Dir,
+    /// Absent on the original single-directory handshake.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub folders: Option<Vec<ProjectFolder>>,
     /// Where its new worktrees go; none: a new worktree needs a place typed
     /// by hand.
     pub worktree_base: Option<Dir>,
@@ -41,6 +45,39 @@ pub struct WorkspaceFacts {
     #[serde(default)]
     #[ts(skip)]
     pub repo: Option<Dir>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "lifecycle/")]
+pub struct ProjectFolder {
+    pub id: String,
+    pub path: Dir,
+    #[serde(default)]
+    #[ts(skip)]
+    pub common: Option<Dir>,
+}
+
+impl WorkspaceFacts {
+    pub fn valid_folders(&self) -> bool {
+        let Some(folders) = &self.folders else { return true };
+        folders.first().is_some_and(|first| first.path == self.cwd)
+            && folders.iter().enumerate().all(|(i, folder)| {
+                !folder.id.trim().is_empty() && !folder.path.as_str().is_empty()
+                    && !folders[..i].iter().any(|other| other.id == folder.id || other.path == folder.path)
+            })
+    }
+}
+
+impl ProjectFolder {
+    pub const LEGACY_ID: &'static str = "root";
+
+    pub fn legacy(path: Dir, common: Option<Dir>) -> Self {
+        Self { id: Self::LEGACY_ID.into(), path, common }
+    }
+
+    pub fn branch_space(&self) -> &Dir {
+        self.common.as_ref().unwrap_or(&self.path)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -81,27 +118,37 @@ pub struct Workspace {
     pub name: String,
     #[serde(default)]
     pub mark: Option<String>,
-    pub cwd: Dir,
+    pub primary: ProjectFolder,
+    #[serde(default)]
+    pub additional: Vec<ProjectFolder>,
     pub base: Option<Dir>,
     pub archived: bool,
-    /// Its repository's git common dir, when the host found one.
-    #[serde(default)]
-    pub repo: Option<Dir>,
 }
 
 impl Workspace {
-    pub fn tree_base(&self) -> Option<Dir> {
-        self.base.clone().or_else(|| {
-            self.repo.as_ref()?;
-            let (parent, _) = self.cwd.as_str().rsplit_once('/')?;
-            Some(Dir::new(if parent.is_empty() { "/" } else { parent }))
-        })
+    pub fn folders(&self) -> impl Iterator<Item = &ProjectFolder> {
+        std::iter::once(&self.primary).chain(&self.additional)
     }
 
-    /// What its branch names are unique within: its repository, or — outside
-    /// git, or not yet known — its own folder.
-    pub fn branch_space(&self) -> &Dir {
-        self.repo.as_ref().unwrap_or(&self.cwd)
+    pub fn folder(&self, id: Option<&str>) -> Option<&ProjectFolder> {
+        match id {
+            Some(id) => self.folders().find(|folder| folder.id == id),
+            None => (self.additional.is_empty() && self.primary.id == ProjectFolder::LEGACY_ID).then_some(&self.primary),
+        }
+    }
+
+    /// Older team facts can name a checkout without naming its repository.
+    pub fn branch_source(&self, path: &Dir) -> Option<&ProjectFolder> {
+        self.folders().find(|folder| folder.path == *path)
+            .or_else(|| self.additional.is_empty().then_some(&self.primary))
+    }
+
+    pub fn tree_base(&self) -> Option<Dir> {
+        self.base.clone().or_else(|| {
+            self.primary.common.as_ref()?;
+            let (parent, _) = self.primary.path.as_str().rsplit_once('/')?;
+            Some(Dir::new(if parent.is_empty() { "/" } else { parent }))
+        })
     }
 }
 
@@ -156,16 +203,22 @@ pub struct World {
 }
 
 impl World {
+    pub fn folders(&self) -> impl Iterator<Item = &ProjectFolder> {
+        self.workspaces.values().flat_map(Workspace::folders)
+    }
+
     /// The deck's facts as the machine's model. A team the deck saved as
     /// provisioning becomes a failed creation here — boot decides with the
     /// journal what it really is.
     pub fn from_facts(facts: &DeckFacts) -> World {
         let mut world = World::default();
         for ws in &facts.workspaces {
-            world.workspaces.insert(
-                ws.id.clone(),
-                Workspace { name: ws.name.clone(), mark: ws.mark.clone(), cwd: ws.cwd.clone(), base: ws.worktree_base.clone(), archived: ws.archived, repo: ws.repo.clone() },
-            );
+            let mut folders = ws.folders.iter().flatten().cloned();
+            let primary = folders.next().unwrap_or_else(|| ProjectFolder::legacy(ws.cwd.clone(), ws.repo.clone()));
+            world.workspaces.insert(ws.id.clone(), Workspace {
+                name: ws.name.clone(), mark: ws.mark.clone(), base: ws.worktree_base.clone(), archived: ws.archived,
+                primary, additional: folders.collect(),
+            });
             for team in &ws.teams {
                 let at = match &team.at {
                     TeamAtFacts::Attached { cwd, branch } => TeamAt::Attached { cwd: cwd.clone(), branch: branch.clone() },
@@ -228,6 +281,7 @@ mod tests {
     pub(crate) fn facts() -> DeckFacts {
         DeckFacts {
             workspaces: vec![WorkspaceFacts {
+                folders: None,
                 mark: None,
                 id: WorkspaceId("ws-a".into()),
                 name: "app".into(),

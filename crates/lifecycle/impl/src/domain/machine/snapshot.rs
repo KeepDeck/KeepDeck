@@ -378,7 +378,7 @@ pub fn snapshot(state: &State) -> Snapshot {
         missing_bindings: (state.open() && !state.usage.missing_bindings.is_empty()).then(|| state.usage.missing_bindings.clone()),
         sessions_down: state.sessions_down,
         forgotten: state.forgotten.clone(),
-        locked_roots: super::edit::locked_roots(state),
+        locked_roots: state.world.workspaces.keys().cloned().collect(),
         workspaces,
         teams,
         gates,

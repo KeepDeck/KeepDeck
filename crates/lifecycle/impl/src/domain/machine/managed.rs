@@ -4,8 +4,9 @@ use super::{capture, create, finish, snapshot::Reading, Effect, Event, Fx, Kind,
 use crate::domain::{
     command::Cmd,
     dir::Dir,
-    ids::{AskId, OpId, PaneId, TeamId, WorkspaceId},
+    ids::{AskId, OpId, PaneId, TeamId},
     model::{Answer, Refusal, Site},
+    world::ProjectFolder,
 };
 use keepdeck_fsm::Owed;
 use keepdeck_lifecycle_api::worktree::{Action, Failure, Request, Status, StepResult};
@@ -69,31 +70,22 @@ pub(super) fn reserved(state: &State, path: &Dir) -> bool {
         || state.writers.values().flat_map(|w| w.nested_dirs()).any(|child| child.overlaps(path))
 }
 
-pub(super) fn writing(state: &State, workspace: &WorkspaceId) -> bool {
-    state.ops.values().any(|op| {
-        job(op).is_some_and(|job| {
-            state
-                .world
-                .workspaces
-                .get(workspace)
-                .is_some_and(|ws| ws.branch_space() == &job.space)
-        })
-    })
+pub(super) fn writing(state: &State, source: Option<&ProjectFolder>) -> bool {
+    state.ops.values().filter_map(job).any(|job| source.is_none_or(|folder| folder.branch_space() == &job.space))
 }
 
-fn current(state: &State, request: &Request) -> bool {
-    let Some(ws) = state.live_roots().0.get(&request.workspace) else {
-        return false;
-    };
+fn current<'a>(state: &'a State, request: &Request) -> Option<&'a ProjectFolder> {
+    let ws = state.live_roots().0.get(&request.workspace)?;
     let root = match &request.team {
-        Some(id) => ws.teams.get(id),
-        None => Some(&ws.directory),
+        Some(id) => ws.teams.get(id)?,
+        None => &ws.directory,
     };
-    root.is_some_and(|r| r.generation == request.generation)
-        && state.boot.cleans()
-        && !state.usage.unknown()
-        && !state.sessions_down
-        && capture::workspace_refusal(&Reading::live(state), &request.workspace).is_none()
+    if root.generation != request.generation || !state.boot.cleans() || state.usage.unknown()
+        || state.sessions_down || capture::workspace_refusal(&Reading::live(state), &request.workspace).is_some()
+    {
+        return None;
+    }
+    create::write_source(state, &request.workspace, request.team.as_ref(), &Dir::new(&root.cwd))
 }
 
 // Includes other workspaces and work in flight. The native door checks
@@ -103,12 +95,7 @@ pub(super) fn protected(state: &State, except: Option<OpId>) -> BTreeSet<Dir> {
 }
 
 pub(super) fn holding(state: &State, except: Option<OpId>, leaving: &BTreeSet<TeamId>, panes: &BTreeSet<PaneId>) -> BTreeSet<Dir> {
-    let mut dirs: BTreeSet<_> = state
-        .world
-        .workspaces
-        .values()
-        .map(|w| w.cwd.clone())
-        .collect();
+    let mut dirs: BTreeSet<_> = state.world.folders().map(|folder| folder.path.clone()).collect();
     dirs.extend(state.usage.history.iter().cloned());
     dirs.extend(state.world.panes.iter().filter(|(id, _)| !panes.contains(id)).filter_map(|(_, row)| row.start.clone()));
     dirs.extend(state.world.teams.iter().filter(|(id, _)| !leaving.contains(id)).filter_map(|(_, row)| row.at.folder()).cloned());
@@ -127,9 +114,6 @@ pub(super) fn holding(state: &State, except: Option<OpId>, leaving: &BTreeSet<Te
             continue;
         }
         dirs.extend(op.scope().folders);
-        if let Some(path) = super::edit::moving_to(op) {
-            dirs.insert(path);
-        }
         if let Some(creation) = create::create_of(op).filter(|c| except.is_none() || c.taken_by != except) {
             if let Site::Existing { cwd } = &creation.site {
                 dirs.insert(cwd.clone());
@@ -163,16 +147,16 @@ pub(super) fn projects(state: &State, paths: Vec<Dir>) -> crate::domain::doors::
     crate::domain::doors::Protection {
         paths,
         bases: roots.values().filter_map(|ws| ws.base.clone()).collect(),
-        repositories: roots.values().filter(|ws| ws.repo.is_some()).map(|ws| ws.cwd.clone()).collect(),
+        repositories: state.world.folders().filter(|folder| folder.common.is_some()).map(|folder| folder.path.clone()).collect(),
     }
 }
 
 pub(super) fn capture(state: &mut State, ask: AskId, request: Box<Request>, fx: &mut Fx) {
-    if !current(state, &request) {
+    let Some(source) = current(state, &request) else {
         return fx.answer(ask, Answer::refused(Refusal::TargetLeaving));
-    }
+    };
     let workspace = request.workspace.clone();
-    let held = create::held(state, &workspace);
+    let held = create::held_except(state, Some(source), None);
     if held.reading && request.ticket.branch.is_some() {
         return fx.answer(ask, Answer::refused(Refusal::Busy));
     }
@@ -184,10 +168,10 @@ pub(super) fn capture(state: &mut State, ask: AskId, request: Box<Request>, fx: 
     {
         return fx.answer(ask, Answer::refused(Refusal::LocationHeld));
     }
-    let space = state.world.workspaces[&workspace].branch_space().clone();
+    let space = source.branch_space().clone();
     let managed = Job::new(request, space, false);
-    if writing(state, &workspace)
-        || state.writers.values().any(|w| create::same_repository(state, &workspace, w.space.as_ref()))
+    if writing(state, Some(source))
+        || state.writers.values().any(|w| create::spaces_overlap(source.common.as_ref(), w.space.as_ref()))
         || protected(state, None)
             .iter()
             .any(|path| managed.covers(path))
@@ -217,8 +201,7 @@ pub(super) fn advance(state: &mut State, id: OpId) {
     }
     let paths = protected(state, Some(id));
     let stale = !job.recovering
-        && (!current(state, &job.request)
-            || state.world.workspaces[&op.workspace].branch_space() != &job.space
+        && (current(state, &job.request).is_none_or(|folder| folder.branch_space() != &job.space)
             || paths.iter().any(|d| job.covers(d)));
     let Kind::ManageWorktree(job) = &mut state.ops.get_mut(&id).expect("operation").kind else {
         return;

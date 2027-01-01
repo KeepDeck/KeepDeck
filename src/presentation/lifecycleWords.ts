@@ -51,7 +51,7 @@ export function refusalText(refusal: Refusal): string {
     case "relativeCwd":
       return "The working directory must be a full path.";
     case "cwdNotEmpty":
-      return "The working directory can be changed only while the workspace has no teams and no agents.";
+      return "The working directory is set by the project’s first folder and cannot be edited directly.";
     case "markTooLong":
       return "A mark holds at most two characters.";
     case "alreadyUp":

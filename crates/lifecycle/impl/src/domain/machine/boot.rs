@@ -412,14 +412,14 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], deck: &DeckFacts
         Work::ManageWorktree { request, space } => {
             Kind::ManageWorktree(super::managed::Job::new(request.clone(), space.clone(), true))
         }
-        Work::RemoveUnheld { path, tag, repo, discard, selection } => {
-            let mut unheld = Unheld::new(path.clone(), tag.clone(), repo.clone(), *discard, selection.clone());
+        Work::RemoveUnheld { path, tag, repo, discard, selection, folder_id } => {
+            let mut unheld = Unheld::new(path.clone(), tag.clone(), repo.clone(), *discard, selection.clone(), folder_id.clone());
             unheld.done = entry.done.clone();
             // An existing failure resumes its notice, never the destructive step.
             unheld.failed = !entry.commands.is_empty();
             owed = !unheld.complete() && !unheld.failed && (!state.boot.cleans()
                 || !unheld.can_resume()
-                || !state.world.workspaces.get(&entry.workspace).is_some_and(|ws| Some(&ws.cwd) == repo.as_ref()));
+                || state.world.workspaces.get(&entry.workspace).and_then(|ws| unheld.source(ws)).is_none());
             unheld.answered = true;
             Kind::RemoveUnheld(unheld)
         }

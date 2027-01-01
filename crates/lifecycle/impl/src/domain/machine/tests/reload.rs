@@ -358,7 +358,7 @@ fn legacy_bindings_wait_for_the_native_write_on_the_page_that_received_them() {
 fn incomplete_history_keeps_other_projects_open_without_replaying_removals_or_starting_the_pane() {
     let entry = Entry {
         op: OpId(5), workspace: ws(),
-        work: Work::RemoveUnheld { selection: Some("selected".into()), path: Dir::new("/offline/old"), tag: None, repo: Some(Dir::new("/repo")), discard: true },
+        work: Work::RemoveUnheld { folder_id: None, selection: Some("selected".into()), path: Dir::new("/offline/old"), tag: None, repo: Some(Dir::new("/repo")), discard: true },
         joined: vec![], commands: vec![], done: vec![],
     };
     let mut sim = Sim::new(vec![entry.clone()]);
@@ -379,7 +379,7 @@ fn incomplete_history_keeps_other_projects_open_without_replaying_removals_or_st
     assert_eq!(sim.pending_matching(is_workspace_edit).len(), 1);
     assert!(queries::suggest(&sim.state, &ws(), 1).is_none());
     assert!(!queries::claims(&sim.state, &Dir::new("/other")).is_empty());
-    let removal = sim.intent(Intent::RemoveUnheld { selection: Some("selected".into()), workspace: elsewhere(), path: Dir::new("/other"), tag: None, discard: true });
+    let removal = sim.intent(Intent::RemoveUnheld { folder_id: None, selection: Some("selected".into()), workspace: elsewhere(), path: Dir::new("/other"), tag: None, discard: true });
     assert_eq!(sim.refusal(removal), Some(Refusal::LocationHeld));
     assert!(sim.state.ops[&entry.op].owed);
     assert_eq!(sim.disk[&entry.op], entry);

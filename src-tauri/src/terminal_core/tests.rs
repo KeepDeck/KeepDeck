@@ -974,7 +974,7 @@ async fn an_unclaimed_open_releases_its_screen_on_a_live_page() {
     let (facts, heard) = sink();
     core.claim(theme(), TEXT, facts).unwrap();
     let lifecycle = rig.lifecycle();
-    let cwd = lifecycle.machine().state().borrow().value.world.workspaces[&ws()].cwd.as_str().to_owned();
+    let cwd = lifecycle.machine().state().borrow().value.world.workspaces[&ws()].primary.path.as_str().to_owned();
     let permit = rig.permit(1).await;
     let spec = SpawnSpec {
         service: None,

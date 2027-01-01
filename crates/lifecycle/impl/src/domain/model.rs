@@ -254,9 +254,6 @@ pub enum Intent {
         instance: String,
         expected: Box<WorkspaceSettings>,
         patch: Box<WorkspacePatch>,
-        #[serde(default)]
-        #[ts(skip)]
-        repo: Option<Dir>,
     },
     CreateTeam { workspace: WorkspaceId, team: TeamId, site: Site, draft: Draft, members: Vec<Draft> },
     Retry { workspace: WorkspaceId, team: TeamId },
@@ -295,6 +292,10 @@ pub enum Intent {
     /// A checkout nobody holds goes. `discard`: the person agreed to lose its
     /// uncommitted work — without it, a checkout found dirty is not removed.
     RemoveUnheld {
+        /// Older callers may omit this only for a single folder.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        folder_id: Option<String>,
         #[serde(default)]
         selection: Option<String>,
         workspace: WorkspaceId,
@@ -350,7 +351,6 @@ impl Intent {
     pub fn placement(&self) -> Option<Dir> {
         match self {
             Self::CreateWorkspace { cwd, .. } => Some(cwd.clone()),
-            Self::EditWorkspace { patch, .. } => patch.cwd.as_deref().map(Dir::new),
             Self::CreateTeam { site, .. } | Self::Continue { landing: Landing::NewTeam { site, .. }, .. } => match site {
                 Site::Existing { cwd } => Some(cwd.clone()),
                 Site::New { place: Some(place), .. } => Some(place.path.clone()),
@@ -716,7 +716,7 @@ mod tests {
         assert!(continued(Continuation::Resume, new_worktree).journaled(), "a resume into a new worktree creates one");
 
         assert!(Intent::CloseAgent { workspace: ws(), pane: PaneId(1), consent: Consent::default() }.journaled());
-        assert!(Intent::RemoveUnheld { selection: None, workspace: ws(), path: Dir::new("/repo/wt"), tag: None, discard: false }.journaled());
+        assert!(Intent::RemoveUnheld { folder_id: None, selection: None, workspace: ws(), path: Dir::new("/repo/wt"), tag: None, discard: false }.journaled());
         assert!(!Intent::Restart { workspace: ws(), pane: PaneId(1), target: restart_target(), mode: RestartMode::Fresh }.journaled(), "a restart keeps no entry");
         assert!(!Intent::Seat { workspace: ws(), team: team(), member: draft() }.journaled());
         assert!(!Intent::Wake { workspace: ws(), pane: PaneId(1) }.journaled(), "a wake keeps no entry");

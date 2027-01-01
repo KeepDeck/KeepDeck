@@ -57,7 +57,7 @@ pub(super) fn refresh(state: &mut State) {
         }
         for (id, fact) in &facts.workspaces {
             let present = state.world.workspaces.get(id).is_some_and(|ws| {
-                matches_directory(&fact.cwd, &ws.cwd) && !read.folder_leaving(&ws.cwd)
+                matches_directory(&fact.cwd, &ws.primary.path) && !read.folder_leaving(&ws.primary.path)
             });
             if !present || fact.instance.is_empty() || fact.assigned_at.0 > facts.deck_rev.0
                 || read.workspace_phase(id) != Some(WorkspacePhase::Live)

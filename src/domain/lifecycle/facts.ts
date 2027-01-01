@@ -8,7 +8,7 @@
 import type { Pane } from "../deck/panes/model";
 import { remoteEndpointOf } from "../deck/panes/model";
 import type { Team } from "../deck/teams/model";
-import type { Workspace } from "../deck/workspaces";
+import type { ProjectFolder, Workspace } from "../deck/workspaces";
 
 /** Where the deck says a team runs — every team runs somewhere. */
 export type TeamAtFacts =
@@ -34,6 +34,7 @@ export interface WorkspaceFacts {
   id: string;
   name: string;
   cwd: string;
+  folders?: ProjectFolder[];
   mark: string | null;
   /** Where its new worktrees go; none: a new worktree needs a place typed by
    * hand. */
@@ -73,6 +74,7 @@ export function deckFactsOf(workspaces: readonly Workspace[]): DeckFacts {
       id: ws.id,
       name: ws.name,
       cwd: ws.cwd,
+      ...(ws.folders && { folders: ws.folders.map(({ id, path }) => ({ id, path })) }),
       mark: ws.mark ?? null,
       worktreeBase: ws.worktreeBaseDir,
       archived: ws.archived?.phase === "archived",

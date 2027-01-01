@@ -119,6 +119,7 @@ mod tests {
     fn deck() -> DeckFacts {
         DeckFacts {
             workspaces: vec![WorkspaceFacts {
+                folders: None,
                 mark: None,
                 id: ws(),
                 name: "app".into(),

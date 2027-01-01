@@ -189,7 +189,7 @@ pub struct Op {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Kind {
     CreateWorkspace,
-    EditWorkspace { repo: Option<Dir> },
+    EditWorkspace,
     Create(Box<Create>),
     /// A pane added to a team: a seat, or a resume.
     Seat(create::Seat),
@@ -244,7 +244,7 @@ impl Op {
             Kind::RemoveUnheld(unheld) => unheld.journaled(),
             Kind::ManageWorktree(job) => crate::domain::journal::Work::ManageWorktree { request: job.request.clone(), space: job.space.clone() },
             Kind::CreateWorkspace
-            | Kind::EditWorkspace { .. }
+            | Kind::EditWorkspace
             | Kind::Seat(_)
             | Kind::Fresh(_)
             | Kind::Relocate(_)
@@ -734,7 +734,7 @@ fn rollback(op: &mut Op) {
         Kind::Fork(fork) => fork.stage = ForkStage::RollingBack,
         Kind::RemoveUnheld(unheld) => unheld.rolling_back = true,
         Kind::ManageWorktree(job) => job.rolling_back = true,
-        Kind::CreateWorkspace | Kind::EditWorkspace { .. } | Kind::Seat(_) | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
+        Kind::CreateWorkspace | Kind::EditWorkspace | Kind::Seat(_) | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
     }
 }
 
@@ -745,7 +745,7 @@ fn rolling_back(op: &Op) -> bool {
         Kind::Fork(fork) => fork.stage == ForkStage::RollingBack,
         Kind::RemoveUnheld(unheld) => unheld.rolling_back,
         Kind::ManageWorktree(job) => job.rolling_back,
-        Kind::CreateWorkspace | Kind::EditWorkspace { .. } | Kind::Seat(_) | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => false,
+        Kind::CreateWorkspace | Kind::EditWorkspace | Kind::Seat(_) | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => false,
     }
 }
 
@@ -817,7 +817,7 @@ fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
     }
     match &op.kind {
         Kind::CreateWorkspace => create::advance_workspace(state, id, fx),
-        Kind::EditWorkspace { .. } => edit::advance(state, id, fx),
+        Kind::EditWorkspace => edit::advance(state, id, fx),
         Kind::Create(_) => create::advance_create(state, id, fx),
         Kind::Seat(_) => create::advance_seat(state, id, fx),
         Kind::Fork(_) => create::advance_fork(state, id, fx),
@@ -910,7 +910,7 @@ pub fn work(state: &State) -> Owed<Effect, Event> {
             Kind::RemoveUnheld(unheld) => teardown::work_unheld(id, unheld, owed),
             Kind::Reconcile(reconcile) => boot::work(id, reconcile, owed),
             Kind::Seat(seat) => create::owe_plan_deadline(id, op, seat.plan_expired, owed),
-            Kind::CreateWorkspace | Kind::EditWorkspace { .. } | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Start { .. } => owed,
+            Kind::CreateWorkspace | Kind::EditWorkspace | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Start { .. } => owed,
         };
     }
     removals_only_once_loaded(state, launch::work(state, owed))

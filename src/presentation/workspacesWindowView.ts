@@ -43,7 +43,7 @@ export const WORKSPACES_WORDS = {
   clear: "Clear",
   chooseWorkingDirectory: "Choose the workspace's working directory",
   chooseWorktreeFolder: "Choose where new teams' worktrees go",
-  cwdLocked: "Can be changed only while the workspace has no teams and no agents.",
+  cwdLocked: "The first project folder sets this directory.",
   noWorktreeFolder: "Next to the repo (suggested per team)",
   worktreeFolderHint: "Where new teams' worktrees go. Existing worktrees stay where they are.",
   readOnly: "An archived workspace is kept as it was — restore it to change it.",

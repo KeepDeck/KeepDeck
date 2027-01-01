@@ -117,6 +117,9 @@ pub(super) fn receive(state: &mut State, page: u64, event: PageEvent, fx: &mut F
             if !state.accepts_handshake(page, starts.as_ref()) {
                 return fx.answer(ask, Answer::refused(Refusal::Busy));
             }
+            if deck.workspaces.iter().any(|ws| !ws.valid_folders()) {
+                return fx.answer(ask, Answer::refused(Refusal::Changed));
+            }
             if let Some(bindings) = bindings.filter(|_| load == Load::Loaded) {
                 let Some(starts) = starts else { return fx.answer(ask, Answer::refused(Refusal::Changed)) };
                 let Ok((plan, usage)) = bindings.plan(state, &deck, &starts) else { return fx.answer(ask, Answer::refused(Refusal::Changed)) };

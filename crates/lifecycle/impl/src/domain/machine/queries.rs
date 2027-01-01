@@ -77,7 +77,7 @@ pub fn preview_owner<'a>(state: &'a State, folder: &Folder) -> Option<(&'a Ticke
     let receipt = owner(state, &teams, &folder.path, folder.branch.as_deref())?;
     if receipt.ticket.repo != folder.repo { return None }
     let mut paths = state.usage.history.iter().cloned().collect::<Vec<_>>();
-    paths.extend(state.world.workspaces.values().map(|ws| ws.cwd.clone()));
+    paths.extend(state.world.folders().map(|folder| folder.path.clone()));
     paths.extend(state.world.teams.iter().filter(|(id, _)| !teams.contains(id)).filter_map(|(_, row)| row.at.folder().cloned()));
     Some((&receipt.ticket, super::managed::projects(state, paths)))
 }
@@ -90,7 +90,7 @@ fn deletable(state: &State, workspace: &WorkspaceId, teams: &[TeamId]) -> (Vec<F
     if state.usage.unknown() {
         return (Vec::new(), Vec::new());
     }
-    let Some(ws) = state.world.workspaces.get(workspace) else { return (Vec::new(), Vec::new()) };
+    if !state.world.workspaces.contains_key(workspace) { return (Vec::new(), Vec::new()) }
     let leaving: BTreeSet<&TeamId> = teams.iter().collect();
     let mut folders = Vec::new();
     let mut creations = Vec::new();
@@ -106,7 +106,7 @@ fn deletable(state: &State, workspace: &WorkspaceId, teams: &[TeamId]) -> (Vec<F
             // may have refused because another checkout stands there.
             TeamAt::Failed { .. } | TeamAt::Unplaced { .. } => continue,
         };
-        if path.contains(&ws.cwd) || folders.iter().any(|folder: &Folder| folder.path == path) {
+        if state.world.folders().any(|folder| path.overlaps(&folder.path)) || folders.iter().any(|folder: &Folder| folder.path == path) {
             continue;
         }
         let shared = state.world.teams.iter().any(|(other, row)| !leaving.contains(other) && row.at.folder().is_some_and(|held| path.contains(held)));
@@ -282,8 +282,9 @@ pub fn suggest(state: &State, workspace: &WorkspaceId, from: u32) -> Option<(u32
 /// the rule a creation meets (`create::held`): any workspace's path, and
 /// the branches of its own repository.
 pub fn check(state: &State, workspace: &WorkspaceId, place: &Place) -> Option<PlaceHeld> {
-    for team in state.world.teams.values() {
-        let branches = create::shares_branches(state, workspace, &team.workspace);
+    let source = state.world.workspaces.get(workspace).map(|ws| &ws.primary);
+    for (id, team) in &state.world.teams {
+        let branches = source.is_some_and(|folder| create::shares_branches(state, folder, id, team, false));
         match &team.at {
             TeamAt::Attached { cwd, branch } if *cwd == place.path || (branches && branch.as_ref().is_some_and(|b| places::conflicts(b, &place.branch))) => {
                 return Some(PlaceHeld::Team);
@@ -357,7 +358,7 @@ pub fn claims(state: &State, dir: &Dir) -> Vec<Claim> {
 /// every place in use. The worker takes another snapshot on dispatch.
 pub fn unheld_protection(state: &State, repo: &Dir) -> Option<crate::domain::doors::Protection> {
     if !state.boot.cleans() || state.sessions_down || state.usage.unknown()
-        || !state.world.workspaces.values().any(|ws| &ws.cwd == repo)
+        || !state.world.folders().any(|folder| &folder.path == repo)
     {
         return None;
     }
@@ -385,6 +386,7 @@ mod tests {
         let pane = |n: u64, name: &str| PaneFacts { start: None, id: PaneId(n), team: team(name), remote: false, suspended: false };
         let deck = DeckFacts {
             workspaces: vec![WorkspaceFacts {
+                folders: None,
                 mark: None,
                 id: ws(),
                 name: "app".into(),

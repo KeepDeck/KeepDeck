@@ -16,7 +16,7 @@ use crate::domain::ids::{AttemptId, OpId, PaneId, TeamId, WorkspaceId};
 use crate::domain::journal::{Discard, Step, Ticket, Work};
 use crate::domain::model::{Answer, Draft, Folder, Minted, Refusal, RunId, SessionKey, Site};
 use crate::domain::places::{self, Held};
-use crate::domain::world::{Pane, Team, TeamAt, World};
+use crate::domain::world::{Pane, ProjectFolder, Team, TeamAt, World};
 use keepdeck_fsm::Owed;
 use keepdeck_lifecycle_api::SessionId;
 use serde::{Deserialize, Serialize};
@@ -421,28 +421,40 @@ pub fn still_creating_for(op: &Op, teams: &[TeamId]) -> bool {
     create_of(op).is_some_and(|create| teams.contains(&create.team) && create.stage == CreateStage::Creating && !create.created)
 }
 
-/// The repository a workspace's branch names are unique within, while its
-/// row stands.
-fn space_of<'a>(state: &'a State, workspace: &WorkspaceId) -> Option<&'a Dir> {
-    state.world.workspaces.get(workspace).map(|row| row.branch_space())
+/// A live writer must use the repository of the directory it actually holds.
+pub(super) fn write_source<'a>(state: &'a State, workspace: &WorkspaceId, team: Option<&TeamId>, dir: &Dir) -> Option<&'a ProjectFolder> {
+    let ws = state.world.workspaces.get(workspace)?;
+    let source = team.and_then(|id| {
+        let TeamAt::Attached { cwd, branch } = &state.world.teams.get(id)?.at else { return None };
+        super::queries::owner(state, std::slice::from_ref(id), cwd, branch.as_deref())
+    });
+    ws.branch_source(source.map_or(dir, |receipt| &receipt.ticket.repo))
 }
 
-/// Whether a branch reserved in `theirs` counts against a new one in
-/// `mine`: one repository. A reservation that does not know its repository
-/// (an entry written before it was kept) is held against every one: a name
-/// withheld costs nothing, a branch given twice costs a checkout.
-fn counts(mine: Option<&Dir>, theirs: Option<&Dir>) -> bool {
-    match (mine, theirs) {
-        (Some(mine), Some(theirs)) => mine == theirs,
-        (Some(_), None) => true,
-        (None, _) => false,
+fn shares_space(asking: &ProjectFolder, other: Option<&ProjectFolder>, strict: bool) -> bool {
+    if strict {
+        spaces_overlap(asking.common.as_ref(), other.and_then(|folder| folder.common.as_ref()))
+    } else {
+        other.is_none_or(|folder| asking.branch_space() == folder.branch_space())
     }
 }
 
-/// Whether `owner`'s branches count against `asking`'s: checkouts of one
-/// repository.
-pub(super) fn shares_branches(state: &State, asking: &WorkspaceId, owner: &WorkspaceId) -> bool {
-    counts(space_of(state, asking), space_of(state, owner))
+/// A receipt identifies the repository even when the checkout is elsewhere.
+/// Without one, an attachment in a multi-folder project must match a root.
+pub(super) fn shares_branches(state: &State, asking: &ProjectFolder, id: &TeamId, team: &Team, strict: bool) -> bool {
+    let (path, plan) = match &team.at {
+        TeamAt::Attached { cwd, branch } => {
+            let receipt = super::queries::owner(state, std::slice::from_ref(id), cwd, branch.as_deref());
+            (Some(cwd), receipt.and_then(|r| r.ticket.plan.as_ref()))
+        }
+        TeamAt::Creating { ticket, .. } | TeamAt::Failed { ticket } => (Some(&ticket.repo), ticket.plan.as_ref()),
+        TeamAt::Unplaced { path, .. } => (path.as_ref(), None),
+    };
+    if let Some(plan) = plan {
+        return spaces_overlap(asking.common.as_ref(), Some(&plan.common));
+    }
+    let source = state.world.workspaces.get(&team.workspace).and_then(|ws| ws.branch_source(path?));
+    shares_space(asking, source, strict)
 }
 
 /// Every folder and branch held against a place for `workspace`. A path is
@@ -452,21 +464,13 @@ pub(super) fn shares_branches(state: &State, asking: &WorkspaceId, owner: &Works
 /// unrelated repository's do not. A close's are counted by the repository
 /// it keeps with them, its workspace's row gone or not.
 pub(super) fn held(state: &State, workspace: &WorkspaceId) -> Held {
-    held_except(state, workspace, None)
+    held_except(state, state.world.workspaces.get(workspace).map(|ws| &ws.primary), None)
 }
 
 /// Exempt only the verified attachment. Another owner of the same name,
 /// including a cleanup or concurrent writer, keeps its own reservation.
-pub(super) fn held_except(state: &State, workspace: &WorkspaceId, attachment: Option<&TeamId>) -> Held {
-    let mine = space_of(state, workspace);
-    let shared_with = |owner: &WorkspaceId| {
-        if attachment.is_some() {
-            let repo = state.world.workspaces.get(owner).and_then(|ws| ws.repo.as_ref());
-            same_repository(state, workspace, repo)
-        } else {
-            counts(mine, space_of(state, owner))
-        }
-    };
+pub(super) fn held_except(state: &State, source: Option<&ProjectFolder>, attachment: Option<&TeamId>) -> Held {
+    let same_repository = |origin: Option<&Dir>| spaces_overlap(source.and_then(|folder| folder.common.as_ref()), origin);
     let mut held = Held::default();
     let mut hold = |path: &Dir, branches: &mut dyn Iterator<Item = String>, shared: bool| {
         held.paths.insert(path.clone());
@@ -475,15 +479,12 @@ pub(super) fn held_except(state: &State, workspace: &WorkspaceId, attachment: Op
         }
     };
     for (id, team) in &state.world.teams {
-        let shared = shared_with(&team.workspace);
+        let shared = source.is_some_and(|folder| shares_branches(state, folder, id, team, attachment.is_some()));
         match &team.at {
             TeamAt::Attached { cwd, branch } => {
-                let shared = super::queries::owner(state, std::slice::from_ref(id), cwd, branch.as_deref())
-                    .and_then(|r| r.ticket.plan.as_ref()).map_or(shared, |plan| same_repository(state, workspace, Some(&plan.common)));
                 hold(cwd, &mut branch.clone().into_iter(), shared && Some(id) != attachment);
             }
             TeamAt::Creating { ticket, .. } | TeamAt::Failed { ticket } => {
-                let shared = ticket.plan.as_ref().map_or(shared, |plan| same_repository(state, workspace, Some(&plan.common)));
                 hold(&ticket.path, &mut std::iter::once(ticket.branch.clone()), shared);
             }
             TeamAt::Unplaced { path, branch } => {
@@ -496,14 +497,20 @@ pub(super) fn held_except(state: &State, workspace: &WorkspaceId, attachment: Op
     for op in state.ops.values() {
         if let Some(job) = super::managed::job(op) {
             let ticket = &job.request.ticket;
-            hold(&Dir::new(&ticket.path), &mut ticket.branch.clone().into_iter(), counts(mine, Some(&job.space)));
+            let shared = source.is_some_and(|folder| folder.branch_space() == &job.space);
+            hold(&Dir::new(&ticket.path), &mut ticket.branch.clone().into_iter(), shared);
             if let Some(path) = job.destination() {
-                hold(&path, &mut std::iter::empty(), counts(mine, Some(&job.space)));
+                hold(&path, &mut std::iter::empty(), shared);
             }
         }
         if let Some(create) = create_of(op) {
-            let shared = create.ticket.as_ref().and_then(|ticket| ticket.plan.as_ref())
-                .map_or_else(|| shared_with(&op.workspace), |plan| same_repository(state, workspace, Some(&plan.common)));
+            let shared = match create.ticket.as_ref().and_then(|ticket| ticket.plan.as_ref()) {
+                Some(plan) => same_repository(Some(&plan.common)),
+                None => state.world.workspaces.get(&op.workspace).is_none_or(|ws| {
+                    let origin = create.ticket.as_ref().map_or(Some(&ws.primary), |ticket| ws.branch_source(&ticket.repo));
+                    source.is_some_and(|folder| shares_space(folder, origin, attachment.is_some()))
+                }),
+            };
             if let Some(ticket) = &create.ticket {
                 hold(&ticket.path, &mut std::iter::once(ticket.branch.clone()), shared);
             }
@@ -514,20 +521,20 @@ pub(super) fn held_except(state: &State, workspace: &WorkspaceId, attachment: Op
         if let Some(teardown) = op.teardown() {
             // Until the last answer arrives the worker may already have
             // released the repository lock with another name in flight.
-            let shared = same_repository(state, workspace, teardown.space.as_ref());
+            let shared = same_repository(teardown.space.as_ref());
             for removal in &teardown.removals {
                 let repo = removal.owner.as_ref().and_then(|r| r.ticket.plan.as_ref()).map(|p| &p.common);
-                hold(&removal.path, &mut removal.branches.iter().cloned(), repo.map_or(shared, |dir| same_repository(state, workspace, Some(dir))));
+                hold(&removal.path, &mut removal.branches.iter().cloned(), repo.map_or(shared, |dir| same_repository(Some(dir))));
             }
             for folder in &teardown.consent.folders {
-                let shared = same_repository(state, workspace, teardown.repository(state, folder));
+                let shared = same_repository(teardown.repository(state, folder));
                 held.reading |= teardown.reading.contains(&folder.path) && shared;
                 hold(&folder.path, &mut folder.branch.clone().into_iter(), shared);
             }
         }
     }
     for writer in state.writers.values() {
-        if same_repository(state, workspace, writer.space.as_ref()) {
+        if same_repository(writer.space.as_ref()) {
             held.branches.extend(writer.branches.iter().cloned());
         }
     }
@@ -537,11 +544,6 @@ pub(super) fn held_except(state: &State, workspace: &WorkspaceId, attachment: Op
 
 /// A Git writer or cleanup can outlive both its workspace row and the binding to
 /// the original checkout. Only two known, distinct repositories exclude it.
-pub(super) fn same_repository(state: &State, workspace: &WorkspaceId, origin: Option<&Dir>) -> bool {
-    let repo = state.world.workspaces.get(workspace).and_then(|row| row.repo.as_ref());
-    spaces_overlap(repo, origin)
-}
-
 pub(super) fn spaces_overlap(a: Option<&Dir>, b: Option<&Dir>) -> bool {
     a.zip(b).is_none_or(|(a, b)| a == b)
 }
@@ -614,10 +616,11 @@ pub fn probed(state: &mut State, id: OpId, path: Dir, result: Probe, fx: &mut Fx
     };
     let Some(ws) = ws else { return };
     let mut ticket = create.ticket.take().unwrap_or_else(|| Ticket {
-        plan: None, birth: None, issue: None, repo: ws.cwd.clone(), path, branch,
+        plan: None, birth: None, issue: None, repo: ws.primary.path.clone(), path, branch,
         base: match &create.site { Site::New { base, .. } => base.clone(), _ => None },
     });
-    if held || ws.repo.as_ref().is_some_and(|common| common != &plan.common)
+    let source = ws.branch_source(&ticket.repo);
+    if held || source.is_none_or(|folder| folder.common.as_ref().is_some_and(|common| common != &plan.common))
         || ticket.plan.as_ref().is_some_and(|old| old.common_id != plan.common_id || old.root_id != plan.root_id || old.destination != plan.destination)
     {
         answer_op(op, fx, Answer::refused(Refusal::LocationHeld));
@@ -965,7 +968,7 @@ fn made_team_at(state: &State, workspace: &WorkspaceId, create: &Create, id: OpI
 fn attached_cwd(state: &State, workspace: &WorkspaceId, site: &Site) -> Option<Dir> {
     match site {
         Site::Existing { cwd } => Some(cwd.clone()),
-        Site::Root | Site::New { .. } => state.world.workspaces.get(workspace).map(|row| row.cwd.clone()),
+        Site::Root | Site::New { .. } => state.world.workspaces.get(workspace).map(|row| row.primary.path.clone()),
     }
 }
 
@@ -1037,7 +1040,7 @@ fn work_create(state: &State, id: OpId, op: &Op, create: &Create, mut owed: Owed
         if let Some(ws) = state.world.workspaces.get(&op.workspace) {
             let (repo, base) = match &create.ticket {
                 Some(t) => (t.repo.clone(), t.base.clone()),
-                None => (ws.cwd.clone(), match &create.site { Site::New { base, .. } => base.clone(), _ => None }),
+                None => (ws.primary.path.clone(), match &create.site { Site::New { base, .. } => base.clone(), _ => None }),
             };
             owed = owed.run(Effect::Probe { op: id, repo, path: path.clone(), branch: branch.clone(), base });
         }

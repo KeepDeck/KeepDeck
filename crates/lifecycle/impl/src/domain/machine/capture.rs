@@ -16,7 +16,7 @@ use super::{answer_op, start, Fx, Kind, Op, Session, State};
 use crate::domain::dir::Dir;
 use crate::domain::ids::{AskId, OpId, PaneId, TeamId, WorkspaceId};
 use crate::domain::model::{self, Answer, Continuation, Intent, Landing, Minted, Refusal, RunId, Site};
-use crate::domain::world::{TeamAt, Workspace};
+use crate::domain::world::{ProjectFolder, TeamAt, Workspace};
 use std::collections::BTreeSet;
 
 /// What an exclusive operation holds.
@@ -66,7 +66,7 @@ impl Op {
                     scope.folders.extend(own.and_then(|create| create.ticket.as_ref()).map(|ticket| ticket.path.clone()));
                 }
             }
-            Kind::EditWorkspace { .. } | Kind::Seat(_) | Kind::Relocate(_) | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
+            Kind::EditWorkspace | Kind::Seat(_) | Kind::Relocate(_) | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
         }
         if self.owed {
             if let Some(create) = create::create_of(self) {
@@ -362,13 +362,13 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
             if known || state.forgotten.workspaces.contains(&workspace) || state.workspace_claims(&workspace).next().is_some() {
                 return refuse(fx, ask, Refusal::Busy);
             }
-            state.world.workspaces.insert(workspace.clone(), Workspace { name, mark: None, cwd, base: worktree_base, archived: false, repo });
+            state.world.workspaces.insert(workspace.clone(), Workspace { name, mark: None, primary: ProjectFolder::legacy(cwd, repo), additional: vec![], base: worktree_base, archived: false });
             let id = state.mint_op();
             let mut op = Op::new(workspace.clone(), ask, false, Kind::CreateWorkspace);
             op.send(crate::domain::command::Cmd::AddWorkspace { workspace, draft });
             state.ops.insert(id, op);
         }
-        Intent::EditWorkspace { workspace, page, instance, expected, patch, repo } => {
+        Intent::EditWorkspace { workspace, page, instance, expected, patch } => {
             if let Some(reason) = workspace_refusal(&Reading::live(state), &workspace) {
                 return refuse(fx, ask, reason);
             }
@@ -380,7 +380,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
                 }
                 Ok(target) => {
                     let id = state.mint_op();
-                    let mut op = Op::new(workspace.clone(), ask, false, Kind::EditWorkspace { repo });
+                    let mut op = Op::new(workspace.clone(), ask, false, Kind::EditWorkspace);
                     op.send(crate::domain::command::Cmd::ApplyWorkspaceEdit {
                         workspace, instance: Some(instance), expected, target: Box::new(target),
                     });
@@ -494,7 +494,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
                 return refuse(fx, ask, refusal);
             }
             let from = row.team.clone();
-            let ws_cwd = state.world.workspaces[&workspace].cwd.clone();
+            let ws_cwd = state.world.workspaces[&workspace].primary.path.clone();
             let existing_root = state
                 .world
                 .teams
@@ -669,7 +669,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
             }
             start::dismiss_occupied(state, ask, pane, run, fx);
         }
-        Intent::RemoveUnheld { workspace, path, tag, discard, selection } => {
+        Intent::RemoveUnheld { workspace, path, tag, discard, selection, folder_id } => {
             // A workspace that is leaving takes nothing new — its close
             // removes what it holds; a removal begun now would outlive it.
             if Reading::live(state).workspace_leaving(&workspace) {
@@ -681,9 +681,11 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
             let Some(selection) = selection.filter(|key| !key.is_empty()) else {
                 return refuse(fx, ask, Refusal::NotFound);
             };
-            let repo = state.world.workspaces[&workspace].cwd.clone();
+            let Some(folder) = state.world.workspaces[&workspace].folder(folder_id.as_deref()) else {
+                return refuse(fx, ask, Refusal::NotFound);
+            };
+            let unheld = Unheld::new(path, tag, Some(folder.path.clone()), discard, Some(selection), Some(folder.id.clone()));
             let id = state.mint_op();
-            let unheld = Unheld::new(path, tag, Some(repo), discard, Some(selection));
             state.ops.insert(id, Op::new(workspace, ask, true, Kind::RemoveUnheld(unheld)));
         }
     }
