@@ -244,7 +244,7 @@ mod tests {
 
     /// A seat of a page that started empty: its workspace is a new one, so its
     /// pane number may repeat a seat saved in another workspace. Pane numbers
-    /// are drawn at random now; only panes from earlier builds count from 1.
+    /// are drawn at random now, where earlier builds numbered them in sequence.
     fn seat_elsewhere(n: u64, uuid: &str) -> SavedSeat {
         SavedSeat { workspace: WorkspaceId("ws-b".into()), team: TeamId("team-2".into()), ..seat(n, uuid) }
     }
