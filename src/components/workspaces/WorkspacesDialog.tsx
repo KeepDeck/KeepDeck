@@ -21,6 +21,7 @@ import {
   type WorkspaceListGroup,
   type WorkspacePageView,
 } from "../../presentation/workspacesWindowView";
+import type { PlaceStart } from "../../presentation/newTeamPlace";
 import { Button } from "../../ui/Button";
 import { CloseButton } from "../../ui/CloseButton";
 import { ModalOverlay } from "../../ui/ModalOverlay";
@@ -51,8 +52,10 @@ export interface WorkspacesDialogProps extends ProjectFolderChangeDoors {
   /** What the lifecycle says holds a folder. */
   claimsOn(path: string): Promise<Claim[]>;
   onRemoveWorktree(workspace: WorkspaceRef, request: UnheldRemovalRequest): Promise<IntentOutcome>;
-  /** The "+ Team" door, for the workspace whose page is open. */
-  onNewTeam(wsId: string): void;
+  /** The "+ Team" door of a folder or a worktree on the open page. */
+  onNewTeam(workspace: WorkspaceRef, start: PlaceStart): void;
+  /** Its form stands over this window. */
+  teamFormOpen: boolean;
   /** Open a team a worktree belongs to — its workspace brought on screen. */
   onOpenTeam(wsId: string, teamId: string): void;
   creationOpen: boolean;
@@ -88,6 +91,7 @@ export function WorkspacesDialog({
   claimsOn,
   onRemoveWorktree,
   onNewTeam,
+  teamFormOpen,
   onOpenTeam,
   creationOpen,
   onNewProject,
@@ -167,6 +171,7 @@ export function WorkspacesDialog({
                   claimsOn={claimsOn}
                   onRemoveWorktree={onRemoveWorktree}
                   onNewTeam={onNewTeam}
+                  teamFormOpen={teamFormOpen}
                   onOpenTeam={onOpenTeam}
                 />
               </Page>
@@ -180,7 +185,7 @@ export function WorkspacesDialog({
 
 type ProjectDirectoriesProps = ProjectFolderChangeDoors & Pick<WorkspacesDialogProps,
   "workspaces" | "onAddFolder" | "folderUsage" | "onDetachFolder"
-  | "inspectRepo" | "listWorktrees" | "claimsOn" | "onRemoveWorktree" | "onNewTeam" | "onOpenTeam"
+  | "inspectRepo" | "listWorktrees" | "claimsOn" | "onRemoveWorktree" | "onNewTeam" | "teamFormOpen" | "onOpenTeam"
 > & { page: WorkspacePageView };
 
 type FolderInquiry = {
@@ -203,6 +208,7 @@ function ProjectDirectories({
   claimsOn,
   onRemoveWorktree,
   onNewTeam,
+  teamFormOpen,
   onOpenTeam,
 }: ProjectDirectoriesProps) {
   const { workspace } = page;
@@ -217,12 +223,18 @@ function ProjectDirectories({
   const change = useProjectFolderChange(workspace, foldersHeading, setNotice, { pickFolder, previewFolderChange, onChangeFolder });
 
   useLayoutEffect(() => {
-    if (inquiry || !restoreFocus.current) return;
+    if (inquiry || teamFormOpen || !restoreFocus.current) return;
     const opener = restoreFocus.current;
     restoreFocus.current = null;
     const target = opener.isConnected ? opener : foldersHeading.current;
     if (!isBehindModalLayer(target)) target?.focus({ preventScroll: true });
-  }, [inquiry]);
+  }, [inquiry, teamFormOpen]);
+
+  function newTeam(start: PlaceStart, opener: HTMLButtonElement) {
+    if (inquiry || change.view) return;
+    restoreFocus.current = opener;
+    onNewTeam({ id: workspace.id, instance: workspace.instance }, start);
+  }
 
   async function check(kind: FolderInquiry["kind"], folder: ProjectFolderRow, opener: HTMLButtonElement) {
     const project = { id: workspace.id, instance: workspace.instance };
@@ -280,7 +292,7 @@ function ProjectDirectories({
         listWorktrees={listWorktrees}
         claimsOn={claimsOn}
         onRemove={(request) => onRemoveWorktree(workspace, request)}
-        onNewTeam={workspace.archived ? null : () => onNewTeam(page.id)}
+        onNewTeam={newTeam}
         onOpenTeam={onOpenTeam}
         renderFolders={(linked) => (
           <ProjectFolderGroups
@@ -293,6 +305,7 @@ function ProjectDirectories({
             onSavedSessions={(folder, opener) => {
               if (!inquiry && !change.view) void check("saved", folder, opener);
             }}
+            onNewTeam={page.fields.editable ? (folder, opener) => newTeam({ folderId: folder.id, tree: null }, opener) : null}
             onRemove={offersFolderRemoval(workspace) ? (folder, opener) => {
               if (!inquiry && !change.view) void check("remove", folder, opener);
             } : null}

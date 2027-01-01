@@ -22,7 +22,7 @@ import {
   type Workspace,
 } from "../domain/deck";
 import { handleFromHit, type SessionHandle } from "../domain/journal";
-import { folderHolders, type NewTeamAsk } from "../presentation/newTeamPlace";
+import { folderHolders, type NewTeamAsk, type PlaceStart } from "../presentation/newTeamPlace";
 import { worktreeSources } from "../presentation/worktreeTableView";
 import { presetPick, resumeDropsYolo, sessionYolo, type SessionPreset } from "../presentation/sessionPickView";
 import { seatsOnTeam, type TeamSeat } from "../domain/mail";
@@ -94,7 +94,9 @@ export type AgentDialogDeck = Pick<Deck, "workspaces"> & {
 /** What the dialog is opened FOR, as the caller says it: a new team, or a
  * member of the team `teamId`. */
 export type AgentDialogOpening =
-  | { kind: "new-team" }
+  /** `start`: the folder or the worktree it was asked from. `onMade`: the team
+   * was made while this form stood. */
+  | { kind: "new-team"; start?: PlaceStart; onMade?(): void }
   /** `session`: a recorded session the dialog opens already picked.
    * `role`: a role picked before it opened, where one was. */
   | { kind: "member"; teamId: string; session?: SessionPreset; role?: string };
@@ -133,6 +135,8 @@ export interface AgentDialogSpec {
   remoteEnabled: boolean;
   /** The form of a new team. Null for a member. */
   newTeam: NewTeamAsk | null;
+  /** What follows once this form's team is made. */
+  onMade?(): void;
 }
 
 /** Who a dialog's log lines are about: the team a member joins, or the
@@ -238,6 +242,10 @@ export function useAgentDialog(
     }
     // A question about a directory is standing: the person answers it first.
     if (askRef.current) return;
+    const { start, onMade } = opening;
+    const folders = worktreeSources(ws);
+    // A folder gone from the project by now opens no form on another one.
+    if (start && !folders.some(({ id }) => id === start.folderId)) return;
     sent.current = null;
     setDialog({
       workspace,
@@ -250,7 +258,8 @@ export function useAgentDialog(
       defaultAgentType: defaultType,
       defaultYolo: nextYolo(),
       remoteEnabled: getSettings()?.remoteAgents === true,
-      newTeam: { folders: worktreeSources(ws), sending: false, refusal: null, revision: 0 },
+      newTeam: { folders, ...(start && { start, project: ws.name }), sending: false, refusal: null, revision: 0 },
+      onMade,
     });
   };
 
@@ -316,6 +325,7 @@ export function useAgentDialog(
       if (outcome.kind === "done") {
         sent.current = null;
         setDialog(null);
+        dlg.onMade?.();
         return;
       }
       setSharedAsk({

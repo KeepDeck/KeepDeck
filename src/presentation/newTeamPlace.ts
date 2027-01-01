@@ -16,6 +16,7 @@ import type { PlaceHeld } from "../ipc/generated/lifecycle/PlaceHeld";
 export type PlaceKind = "main" | "existing" | "new";
 
 export const PLACE_WORDS = {
+  title: (project?: string) => (project ? `New team in “${project}”` : "New team"),
   folder: "Project folder",
   selectFolder: "Select a folder…",
   startIn: "Start in",
@@ -31,6 +32,7 @@ export const PLACE_WORDS = {
   unreadable: "Could not read this folder. Check that it is available and try again.",
   readingTrees: "Reading worktrees…",
   treesUnavailable: "Could not list the worktrees of this repository.",
+  treeGone: "The selected worktree is no longer in this repository. Choose another place.",
   noTrees: (folder: string) => `No other worktrees found for ${folder}. Choose New worktree to create one.`,
   detached: (head: string | null) => `detached${head ? ` · ${head.slice(0, 7)}` : ""}`,
   branchRequired: "Branch is required",
@@ -68,10 +70,21 @@ export function folderHolders(claims: readonly Claim[], workspace: string, works
   return { words: claims.length ? "In use" : null, available: true };
 }
 
+/** The place a form opens on: a project folder, or a worktree listed from it. */
+export interface PlaceStart {
+  folderId: string;
+  /** The worktree's path as it was listed. Null for the folder itself. */
+  tree: string | null;
+}
+
 /** A new team's form while it stands: what it picks from, and how its
  * create is going. */
 export interface NewTeamAsk {
   folders: readonly ProjectFolder[];
+  /** Where it opened from, when the person picked that before it. */
+  start?: PlaceStart;
+  /** Its project by name, when that may not be the one on screen. */
+  project?: string;
   /** Its create was asked for and is not answered yet. */
   sending: boolean;
   /** Why the last one was refused, in words. */
@@ -91,10 +104,12 @@ export interface PlaceDraft {
   base: string | null;
 }
 
-/** A sole folder is chosen already. Of several the person picks one. */
-export function openPlace(folders: readonly ProjectFolder[]): PlaceDraft {
-  const sole = folders.length === 1 ? folders[0].id : null;
-  return { selection: 0, folderId: sole, kind: "main", tree: null, path: null, branch: null, base: null };
+/** A sole folder is chosen already. Of several the person picks one, here or
+ * before the form opened. */
+export function openPlace(folders: readonly ProjectFolder[], start?: PlaceStart): PlaceDraft {
+  const folderId = start?.folderId ?? (folders.length === 1 ? folders[0].id : null);
+  const tree = start?.tree ?? null;
+  return { selection: 0, folderId, kind: tree === null ? "main" : "existing", tree, path: null, branch: null, base: null };
 }
 
 /** A branch, a base and a path belong to the folder they were entered for. */
@@ -238,6 +253,8 @@ export function placeView(
   if (!facts || facts.repo === undefined) return { ...base, status: { text: PLACE_WORDS.reading, alert: false } };
   if (facts.repo === null) return { ...base, status: { text: PLACE_WORDS.unreadable, alert: true } };
   const { repo } = facts;
+  // A worktree was asked for: the folder itself never takes its place.
+  if (!repo.isRepo && draft.kind === "existing") return { ...base, status: { text: PLACE_WORDS.treeGone, alert: true } };
   const kind = repo.isRepo ? draft.kind : "main";
   const shown = { ...base, kinds: repo.isRepo, kind };
   switch (kind) {
@@ -257,7 +274,9 @@ export function placeView(
         ? PLACE_WORDS.readingTrees
         : facts.trees === null
           ? PLACE_WORDS.treesUnavailable
-          : trees.length ? null : PLACE_WORDS.noTrees(baseName(folder.path) || folder.path);
+          : draft.tree !== null && !trees.some(({ checkout }) => checkout.path === draft.tree)
+            ? PLACE_WORDS.treeGone
+            : trees.length ? null : PLACE_WORDS.noTrees(baseName(folder.path) || folder.path);
       return {
         ...shown,
         trees: {

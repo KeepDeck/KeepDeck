@@ -366,6 +366,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               claimsOn={claimsOn}
               onRemoveWorktree={workspacesWindow.onRemoveWorktree}
               onNewTeam={workspacesWindow.onNewTeam}
+              teamFormOpen={workspacesWindow.teamFormOpen}
               onOpenTeam={workspacesWindow.onOpenTeam}
               creationOpen={workspacesWindow.creationOpen}
               onNewProject={workspacesWindow.onNewProject}

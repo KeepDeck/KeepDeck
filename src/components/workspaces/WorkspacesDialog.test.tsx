@@ -72,14 +72,14 @@ describe("WorkspacesDialog", () => {
       op: 1,
       minted: { workspace: null, team: null, panes: [] },
     })),
-    onNewTeam: vi.fn(),
+    onNewTeam: vi.fn<WorkspacesDialogProps["onNewTeam"]>(),
     onOpenTeam: vi.fn(),
     onNewProject: vi.fn(),
   };
   const render = (over: Partial<WorkspacesDialogProps> = {}) =>
     act(async () =>
       root.render(
-        createElement(WorkspacesDialog, { workspaces: DECK, activeId: "ws-1", focus: null, canClose: true, creationOpen: false, ...acts, ...over }),
+        createElement(WorkspacesDialog, { workspaces: DECK, activeId: "ws-1", focus: null, canClose: true, creationOpen: false, teamFormOpen: false, ...acts, ...over }),
       ),
     );
   const rows = () => Array.from(document.querySelectorAll<HTMLButtonElement>(".workspaces__row"));
@@ -219,6 +219,21 @@ describe("WorkspacesDialog", () => {
     await render();
     act(() => present(document.querySelector<HTMLButtonElement>("[aria-label='Close Projects window']"), "the close window button").click());
     expect(acts.onClose).toHaveBeenCalledOnce();
+  });
+
+  it("opens a new team's form on the inspected project's row, and comes back to that row", async () => {
+    const shown = { ...inspected, listWorktrees: vi.fn(async (path: string) => path === k0.path ? [checkout] : []) };
+    await render(shown);
+    const ref = { id: project.id, instance: project.instance };
+    const team = (path: string) => present(document.querySelector<HTMLButtonElement>(`[aria-label="+ Team (${path})"]`), `+ Team of ${path}`);
+    act(() => team(k0.path).click());
+    expect(acts.onNewTeam).toHaveBeenLastCalledWith(ref, { folderId: k0.id, tree: null });
+    act(() => team(checkout.path).click());
+    expect(acts.onNewTeam).toHaveBeenLastCalledWith(ref, { folderId: k0.id, tree: checkout.path });
+
+    await render({ ...shown, teamFormOpen: true });
+    await render(shown);
+    expect(document.activeElement).toBe(team(checkout.path));
   });
 
   it("returns focus after cancellation and lets the user retry a refused addition", async () => {

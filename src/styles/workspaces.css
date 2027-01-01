@@ -456,7 +456,8 @@ button.workspaces__folder-heading {
   border-top: 1px solid var(--kd-seam);
 }
 
-/* The Worktrees table, every cell on one line in the page's reading size.
+/* The Worktrees table in the page's reading size, a cell to a line but for
+   the repository over a folder's name.
    Laid out by its content: the state and the act are as wide as their
    widest chip or button — a width guessed for them cut "4 uncommitted"
    mid-word — and the folder takes what the other columns leave. */
@@ -479,11 +480,11 @@ button.workspaces__folder-heading {
 }
 
 .worktrees th:nth-child(2) {
-  width: 25%;
+  width: 20%;
 }
 
 .worktrees th:nth-child(3) {
-  width: 24%;
+  width: 18%;
 }
 
 /* The state, and the act (drawn only when a row has one): as narrow as
@@ -526,6 +527,17 @@ button.workspaces__folder-heading {
 
 .worktrees__folder {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Above the folder, not before it: in one line a long repository name cut
+   off the part that tells its worktrees apart. */
+.worktrees__from {
+  display: block;
+  overflow: hidden;
+  color: var(--kd-text-3);
+  font-family: var(--kd-font-ui);
+  font-size: var(--kd-font-small);
+  text-overflow: ellipsis;
 }
 
 .worktrees__branch {

@@ -272,7 +272,9 @@ export function useModalRouter({
     workspaceCreationOpen,
     openWorkspaceCreation,
     cancelWorkspaceCreation,
-    finishWorkspaceCreation: dismissWorkspaces,
+    /** What was asked over the window is made: it goes, though the form that
+     * made it is still up in this render. */
+    finishInWorkspaces: dismissWorkspaces,
     goToOpen,
     openGoTo,
     closeGoTo,

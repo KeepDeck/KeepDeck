@@ -21,12 +21,14 @@ import {
 import { claimingTeams, type Claim, type IntentOutcome } from "../domain/lifecycle";
 import { byCount, counted } from "./countWords";
 import { intentOutcomeText } from "./lifecycleWords";
+import { folderHolders } from "./newTeamPlace";
 
 export const WORKTREE_WORDS = {
   title: "Worktrees",
   /** Said only while a row can be removed. */
   hint: "A worktree no team uses can be removed here. Its branch is kept.",
-  newTeam: "New team in a worktree",
+  newTeam: "+ Team",
+  newTeamLabel: (path: string) => `+ Team (${path})`,
   loading: "Reading worktrees…",
   unavailable: (path: string) => `Worktree list unavailable for ${path}.`,
   columns: { folder: "Folder", branch: "Branch", holder: "Held by", state: "State" },
@@ -60,6 +62,8 @@ export interface WorktreeRowView extends SourcedWorktree {
    * checkout beside it relative to the folder they share, any other in full. */
   folder: string;
   folderTitle: string;
+  /** The project folder it was listed from, where there are several. */
+  from: string | null;
   /** The branch, or the detached commit it stands on. */
   branch: string;
   detached: boolean;
@@ -72,6 +76,8 @@ export interface WorktreeRowView extends SourcedWorktree {
   /** What is in it, in words, and what kind of state that is. */
   state: string;
   stateKind: "clean" | "changed" | "unknown" | "gone";
+  /** A new team can be started there: asked for its place again by its form. */
+  startable: boolean;
   /** Offered only for a checkout nobody holds, whose folder is there. */
   removable: boolean;
 }
@@ -167,18 +173,20 @@ export function worktreeTableView(
     return {
       source,
       checkout,
-      folder: showSource ? `${baseName(source.path) || source.path} · ${folder}` : folder,
+      folder,
+      from: showSource ? baseName(source.path) || source.path : null,
       folderTitle: showSource ? `${source.path}\n${checkout.path}` : checkout.path,
       branch: checkout.branch ?? short(checkout.head),
       detached: checkout.branch === null,
       ...holder,
       ...stateOf(checkout),
+      startable: !workspace.archived && !checkout.prunable && folderHolders(claims ?? [], workspace.id, workspaces).available,
       removable: holder.holderKind === "free" && !!checkout.selection && !checkout.prunable && !checkout.locked,
     };
   });
   return {
     rows,
-    acts: rows.some((row) => row.team !== null || row.removable),
+    acts: rows.some((row) => row.team !== null || row.startable || row.removable),
     removable: rows.some((row) => row.removable),
   };
 }

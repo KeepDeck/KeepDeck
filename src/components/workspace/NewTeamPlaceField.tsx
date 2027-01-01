@@ -11,6 +11,9 @@ import "./NewTeamPlaceField.css";
 
 const KINDS: readonly PlaceKind[] = ["main", "existing", "new"];
 
+/** A worktree picked before the form opened may be far down its list. */
+const reveal = (row: HTMLButtonElement | null) => row?.scrollIntoView({ block: "nearest" });
+
 export function NewTeamPlaceField({ place }: { place: NewTeamPlace }) {
   const { view } = place;
   const { tree } = view;
@@ -59,6 +62,7 @@ export function NewTeamPlaceField({ place }: { place: NewTeamPlace }) {
             <button
               type="button"
               key={row.path}
+              ref={row.picked ? reveal : undefined}
               className="team-place__row team-place__row--choice"
               aria-pressed={row.picked}
               disabled={!row.available}

@@ -16,6 +16,7 @@ import {
   type PlaceCheck,
   type PlaceDraft,
   type PlaceKind,
+  type PlaceStart,
   type PlaceView,
 } from "../../presentation/newTeamPlace";
 
@@ -31,6 +32,7 @@ export interface PlaceReads {
 
 export interface NewTeamPlaceDeps {
   folders: readonly ProjectFolder[];
+  start?: PlaceStart;
   reads: PlaceReads;
   /** Grows when a create was refused: what was read is read again. */
   revision: number;
@@ -50,8 +52,8 @@ export interface NewTeamPlace {
 
 const UNREAD: FolderHolders = { words: null, available: true };
 
-export function useNewTeamPlace({ folders, reads, revision, pickFolder }: NewTeamPlaceDeps): NewTeamPlace {
-  const [draft, setDraft] = useState<PlaceDraft>(() => openPlace(folders));
+export function useNewTeamPlace({ folders, start, reads, revision, pickFolder }: NewTeamPlaceDeps): NewTeamPlace {
+  const [draft, setDraft] = useState<PlaceDraft>(() => openPlace(folders, start));
   const [facts, setFacts] = useState<FolderFacts | null>(null);
   const [check, setCheck] = useState<PlaceCheck | null>(null);
   const deps = useRef({ folders, reads });

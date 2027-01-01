@@ -48,6 +48,7 @@ import { tasksDoorsOf } from "./tasks/tasksDoors";
 import {
   closeHotkeyTarget,
   findWorkspace,
+  findWorkspaceByRef,
   paneHasProcess,
   openTeamOf,
   stagePanes,
@@ -56,6 +57,7 @@ import {
   type WorkspacePlace,
 } from "../domain/deck";
 import type { SessionRecord } from "../domain/journal";
+import type { WorkspaceRef } from "../domain/workspaceInstance";
 import type { AppInfo } from "../ipc/app";
 import { previewIntent } from "../ipc/lifecycle";
 import { readAppInfo } from "./appInfo";
@@ -68,6 +70,7 @@ import { log } from "../ipc/log";
 import { pluginCrashes, subscribePluginCrashes } from "./pluginHealth";
 import { addTeamDoorOpen, bellDoorOpen, dockDoorOpen, memberDoor } from "./doors";
 import { BAR_WORDS, type BarLevel } from "../presentation/barView";
+import type { PlaceStart } from "../presentation/newTeamPlace";
 import { agentMark, type MarkOf } from "../presentation/agentMark";
 import { layoutMark, WORKSPACE_WORDS, type WorkspaceCrumbView } from "../presentation/workspaceCrumbView";
 import { stripView } from "../presentation/stripView";
@@ -243,7 +246,7 @@ export function useAppController(runtime: AppRuntime) {
   const cancelWorkspaceForm = modal.workspaceCreationOpen ? modal.cancelWorkspaceCreation : closeWorkspaceForm;
   const workspaceForm = showForm ? {
     focusName: modal.workspaceCreationOpen,
-    onCreated: modal.workspaceCreationOpen ? modal.finishWorkspaceCreation : closeWorkspaceForm,
+    onCreated: modal.workspaceCreationOpen ? modal.finishInWorkspaces : closeWorkspaceForm,
     onCancel: canCancelWorkspaceForm ? cancelWorkspaceForm : undefined,
   } : null;
   // Resolved over the stage's slice: a highlight is only ever on a pane of
@@ -565,16 +568,22 @@ export function useAppController(runtime: AppRuntime) {
        * so the page can say why one was refused. */
       /** A checkout nobody holds, removed by one operation of the machine. */
       onRemoveWorktree: orchestrator.removeUnheld,
-      /** "New team in a worktree": the "+ Team" door, on that workspace —
-       * brought on screen first, the window let go so the dialog is not
-       * behind it. */
-      onNewTeam: (wsId: string) => {
-        const ws = findWorkspace(deck.workspaces, wsId);
+      /** The "+ Team" of a folder or a worktree: the form over the window,
+       * which stays on that row until the team is made. Then the window goes
+       * and the team's workspace comes on screen. */
+      onNewTeam: (workspace: WorkspaceRef, start: PlaceStart) => {
+        const ws = findWorkspaceByRef(deck.workspaces, workspace);
         if (!ws || ws.archived) return;
-        modal.closeWorkspaces();
-        deck.selectWorkspace(ws.id);
-        void agentFlow.openFor(ws, { kind: "new-team" });
+        void agentFlow.openFor(ws, {
+          kind: "new-team",
+          start,
+          onMade: () => {
+            modal.finishInWorkspaces();
+            runtime.application.selectWorkspace(ws.id);
+          },
+        });
       },
+      teamFormOpen: agentFlow.dialog !== null,
       /** A worktree's team, from its row: the window let go, the team
        * open, its workspace on screen — as any team is activated. */
       onOpenTeam: (wsId: string, teamId: string) => {

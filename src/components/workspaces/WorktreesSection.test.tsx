@@ -103,8 +103,8 @@ describe("WorktreesSection", () => {
       "",
     ]);
     expect(cells()).toEqual([
-      ["/wt/api", "kd/api", "api", "clean", "Open team"],
-      ["/wt/orphan", "kd/orphan", "no team", "2 uncommitted", "Remove"],
+      ["/wt/api", "kd/api", "api", "clean", "+ TeamOpen team"],
+      ["/wt/orphan", "kd/orphan", "no team", "2 uncommitted", "+ TeamRemove"],
     ]);
     // The full path where the column shortens it; the row nobody holds stands out.
     expect(document.querySelector(".worktrees__folder")?.getAttribute("title")).toBe("/wt/api");
@@ -115,7 +115,10 @@ describe("WorktreesSection", () => {
 
   it("draws no acts column when no row has anything to do — the table keeps its width", async () => {
     listWorktrees.mockResolvedValue(ROWS.slice(0, 1));
-    await render({ claimsOn: async () => [] });
+    await render({
+      workspace: { ...WEB, archived: { at: "2026-11-01T00:00:00.000Z", phase: "archived" } },
+      claimsOn: async () => [],
+    });
     expect(document.querySelectorAll("th")).toHaveLength(4);
     expect(cells()).toEqual([["/wt/api", "kd/api", "no team", "clean"]]);
     // Nothing to remove: nothing said about removing.
@@ -128,7 +131,7 @@ describe("WorktreesSection", () => {
     expect(onOpenTeam).toHaveBeenCalledWith("ws-1", "t1");
   });
 
-  it("keeps the result and the new team action when removing the last linked checkout", async () => {
+  it("keeps the result when removing the last linked checkout", async () => {
     listWorktrees.mockResolvedValue(ROWS.slice(1));
     await render();
     act(() => button("Remove").click());
@@ -145,8 +148,6 @@ describe("WorktreesSection", () => {
     expect(listWorktrees).toHaveBeenCalledTimes(3);
     expect(document.querySelector("table")).toBeNull();
     expect(document.querySelector(".workspaces__count")).toBeNull();
-    act(() => button("New team in a worktree").click());
-    expect(onNewTeam).toHaveBeenCalledOnce();
   });
 
   it("cancels without removing anything", async () => {
@@ -157,12 +158,12 @@ describe("WorktreesSection", () => {
     expect(onRemove).not.toHaveBeenCalled();
   });
 
-  it("opens a new team in a worktree, and offers none for an archive", async () => {
-    await render();
-    act(() => button("New team in a worktree").click());
-    expect(onNewTeam).toHaveBeenCalledOnce();
-    await render({ onNewTeam: null });
-    expect(Array.from(document.querySelectorAll("button")).some((b) => b.textContent === "New team in a worktree")).toBe(false);
+  it("starts a team in the row's own repository when another has a worktree on the same branch", async () => {
+    listWorktrees.mockImplementation(async (path) => path === WEB.cwd ? ROWS : path === "/other" ? OTHER_ROWS : []);
+    await render({ workspace: MULTI });
+    const opener = button("+ Team", row("/other-wt/orphan"));
+    act(() => opener.click());
+    expect(onNewTeam).toHaveBeenCalledExactlyOnceWith({ folderId: "second", tree: "/other-wt/orphan" }, opener);
   });
 
   it("keeps ready rows visible when another source is unavailable and requires claims for Remove", async () => {
@@ -185,7 +186,7 @@ describe("WorktreesSection", () => {
     await act(async () => offline.reject(new Error("worktree list unavailable")));
     expect(document.body.textContent).toContain("Worktree list unavailable for /repo.");
     expect(document.body.textContent).not.toContain("Worktree list unavailable for /notes.");
-    expect(row("/other-wt/orphan").querySelector("button")).toBeNull();
+    expect(row("/other-wt/orphan").textContent).not.toContain("Remove");
     remove("/other-wt/ready");
     await confirm();
     expect(onRemove).toHaveBeenCalledWith({ folderId: "second", path: "/other-wt/ready", selection: "other", discardDirty: false });

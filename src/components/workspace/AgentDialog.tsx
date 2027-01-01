@@ -167,6 +167,7 @@ export function AgentDialog({
   };
   const place = useNewTeamPlace({
     folders: newTeam?.folders ?? NO_FOLDERS,
+    start: newTeam?.start,
     reads: placeReads,
     revision: newTeam?.revision ?? 0,
     pickFolder,
@@ -369,7 +370,7 @@ export function AgentDialog({
         }}
       >
         <h2 className="form__title">
-          {member ? `New member of “${member.teamName}”` : "New team"}
+          {member ? `New member of “${member.teamName}”` : PLACE_WORDS.title(newTeam?.project)}
         </h2>
 
         {target.kind === "new-team" && (

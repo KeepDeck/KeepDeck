@@ -10,6 +10,7 @@ import {
   type ListedWorktree,
   type WorktreeRemovalConfirm,
 } from "../../presentation/worktreeTableView";
+import type { PlaceStart } from "../../presentation/newTeamPlace";
 import { GitBranchIcon } from "@keepdeck/ui-kit/icons";
 import { Chip } from "@keepdeck/ui-kit/Chip";
 import { Button } from "../../ui/Button";
@@ -23,9 +24,8 @@ export interface WorktreesSectionProps {
   /** What the lifecycle says holds a folder. */
   claimsOn(path: string): Promise<Claim[]>;
   onRemove(request: UnheldRemovalRequest): Promise<IntentOutcome>;
-  /** Make a new team in a worktree of its own — the "+ Team" door. Null
-   * while the workspace cannot take one (archived). */
-  onNewTeam: (() => void) | null;
+  /** The form of a new team, opened on a row's worktree. */
+  onNewTeam(start: PlaceStart, opener: HTMLButtonElement): void;
   /** Open the team a checkout belongs to. */
   onOpenTeam(wsId: string, teamId: string): void;
   /** Folder groups use the same sourced checkout listing as the table. */
@@ -91,13 +91,6 @@ function WorktreesForSources({
       <h4>
         {WORKTREE_WORDS.title}
         {table && <span className="workspaces__count">{table.rows.length}</span>}
-        {onNewTeam && (
-          <span className="workspaces__sec-act">
-            <Button size="sm" variant="ghost" onClick={onNewTeam}>
-              {WORKTREE_WORDS.newTeam}
-            </Button>
-          </span>
-        )}
       </h4>
       {listings.size < folders.length && <span className="settings__hint">{WORKTREE_WORDS.loading}</span>}
       {folders.filter((source) => listings.get(source.id) === "unavailable").map((source) => (
@@ -118,6 +111,7 @@ function WorktreesForSources({
             {table.rows.map((row) => (
               <tr key={JSON.stringify([row.source.id, row.checkout.path])} className={row.holderKind === "free" ? "worktrees__row--free" : undefined}>
                 <td className="worktrees__folder" title={row.folderTitle}>
+                  {row.from !== null && <span className="worktrees__from">{row.from}</span>}
                   {row.folder}
                 </td>
                 <td title={row.branch}>
@@ -138,6 +132,16 @@ function WorktreesForSources({
                 </td>
                 {table.acts && (
                   <td className="worktrees__act">
+                    {row.startable && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        label={WORKTREE_WORDS.newTeamLabel(row.checkout.path)}
+                        onClick={(event) => onNewTeam({ folderId: row.source.id, tree: row.checkout.path }, event.currentTarget)}
+                      >
+                        {WORKTREE_WORDS.newTeam}
+                      </Button>
+                    )}
                     {row.team && (
                       <Button size="sm" variant="ghost" onClick={() => row.team && onOpenTeam(row.team.wsId, row.team.teamId)}>
                         {WORKTREE_WORDS.openTeam}

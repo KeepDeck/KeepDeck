@@ -11,6 +11,7 @@ import {
   type FolderTeamView,
   type projectFolderGroups,
 } from "../../presentation/workspacesWindowView";
+import { WORKTREE_WORDS } from "../../presentation/worktreeTableView";
 import { Button } from "../../ui/Button";
 import { isBehindModalLayer } from "../../ui/inertBackground";
 
@@ -90,6 +91,7 @@ export function ProjectFolderGroups({
   inspectRepo,
   onOpenTeam,
   onSavedSessions,
+  onNewTeam,
   onChange,
   onRemove,
 }: {
@@ -97,6 +99,7 @@ export function ProjectFolderGroups({
   inspectRepo: InspectRepo;
   onOpenTeam: ((teamId: string) => void) | null;
   onSavedSessions: OpenFolderDialog;
+  onNewTeam: OpenFolderDialog | null;
   onChange: OpenFolderDialog | null;
   onRemove: OpenFolderDialog | null;
 }) {
@@ -109,6 +112,7 @@ export function ProjectFolderGroups({
           inspectRepo={inspectRepo}
           onOpenTeam={onOpenTeam}
           onSavedSessions={onSavedSessions}
+          onNewTeam={onNewTeam}
           onChange={onChange}
           onRemove={onRemove}
         />
@@ -128,6 +132,7 @@ function FolderGroup({
   inspectRepo,
   onOpenTeam,
   onSavedSessions,
+  onNewTeam,
   onChange,
   onRemove,
 }: {
@@ -135,6 +140,7 @@ function FolderGroup({
   inspectRepo: InspectRepo;
   onOpenTeam: ((teamId: string) => void) | null;
   onSavedSessions: OpenFolderDialog;
+  onNewTeam: OpenFolderDialog | null;
   onChange: OpenFolderDialog | null;
   onRemove: OpenFolderDialog | null;
 }) {
@@ -172,8 +178,18 @@ function FolderGroup({
           <ChevronDownIcon />
           {heading}
         </button>
-        {(onChange || onRemove) && (
+        {(onNewTeam || onChange || onRemove) && (
           <div className="workspaces__folder-actions">
+            {onNewTeam && (
+              <Button
+                variant="ghost"
+                size="sm"
+                label={WORKTREE_WORDS.newTeamLabel(folder.path)}
+                onClick={(event) => onNewTeam(folder, event.currentTarget)}
+              >
+                {WORKTREE_WORDS.newTeam}
+              </Button>
+            )}
             {onChange && (
               <Button
                 variant="ghost"

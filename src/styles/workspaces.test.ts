@@ -51,7 +51,7 @@ async function table() {
         listWorktrees: async () => ROWS,
         claimsOn: async (path: string): Promise<Claim[]> => (path === "/wt/api" ? [{ kind: "team", team: "t1" }] : []),
         onRemove: async (): Promise<IntentOutcome> => ({ kind: "accepted", op: 1, minted: { workspace: null, team: null, panes: [] } }),
-        onNewTeam: null,
+        onNewTeam: () => {},
         onOpenTeam: () => {},
       }),
     ),
@@ -70,7 +70,7 @@ describe("the Worktrees table", () => {
     expect(heads.slice(3).map((th) => getComputedStyle(th).width)).toEqual(["1%", "1%"]);
     const [folder, branch, holder, state, act] = [...present(worktrees.querySelector("tbody tr"), "a row").children];
     expect(state.textContent).toBe("128 uncommitted");
-    expect(act.textContent).toBe("Open team");
+    expect(act.textContent).toBe("+ TeamOpen team");
     // Their cells widen their columns to what they hold; the rest claim
     // none, and are cut.
     expect([state, act].map((cell) => getComputedStyle(cell).maxWidth)).toEqual(["none", "none"]);
