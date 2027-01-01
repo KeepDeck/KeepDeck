@@ -41,7 +41,7 @@ const effects = {
   relink: {
     title: "Change project folder?",
     confirm: "Change folder",
-    message: "KeepDeck found the same folder at a new path. This updates the project link. Existing sessions keep their original start paths.",
+    message: "KeepDeck found the same folder at a new path. This updates the project link. Running sessions stay open. To resume a saved session, its folder must be available at the original path.",
     worktrees: "Worktrees kept at their current paths",
     success: (path: string) => `Updated the project folder to ${path}.`,
   },

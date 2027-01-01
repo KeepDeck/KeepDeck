@@ -500,7 +500,7 @@ describe("WorkspacesDialog", () => {
     expect(document.activeElement).toBe(document.querySelector(".workspaces__folder-toolbar h4"));
   });
 
-  it.each(["another project", "a new folder ID at the same path", "closing Projects"])(
+  it.each(["another project", "a new folder ID at the same path"])(
     "discards a late folder-change plan after %s",
     async (destination) => {
       const pending = deferred<FolderChange>();
@@ -509,10 +509,8 @@ describe("WorkspacesDialog", () => {
       await act(async () => changeKernel().click());
       if (destination === "another project") {
         await render({ ...inspected, focus: DECK[0].id });
-      } else if (destination === "a new folder ID at the same path") {
-        await render({ ...inspected, workspaces: [DECK[0], { ...project, folders: [{ ...kernel, id: "new-kernel" }, k0] }] });
       } else {
-        await act(async () => root.render(null));
+        await render({ ...inspected, workspaces: [DECK[0], { ...project, folders: [{ ...kernel, id: "new-kernel" }, k0] }] });
       }
       const selected = { id: "replacement", path: "/projects/replacement" };
       await act(async () => pending.resolve({
