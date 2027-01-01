@@ -213,9 +213,10 @@ export function createFileTree(initial: VisibleView, { services: { fs }, log }: 
       listeners.clear();
     },
     pick(target: string) {
-      if (!snapshot || selection.target === target || !targets.some((option) => option.value === target)) return;
+      if (!snapshot || !targets.some((option) => option.value === target)) return;
+      // A click on the folder already shown makes it the person's choice.
       selection = pickRoot(selection, target);
-      start();
+      if (target !== started) start();
     },
     select(path: string | null) {
       if (!snapshot || cursor[0] === path) return;

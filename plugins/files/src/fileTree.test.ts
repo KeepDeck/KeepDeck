@@ -70,25 +70,33 @@ describe("Files view lifetime", () => {
 
   it("reads none of several folders until one is picked, and nothing through an attachment that ended", () => {
     const a = { id: "a#1", cwd: "/a" }, b = { id: "b#1", cwd: "/b" };
-    const several = (...places: NonNullable<VisibleView["places"]>): VisibleView =>
-      ({ ...facts, workspace: { ...facts.workspace, cwd: undefined, panes: [] }, places });
+    // As the host tells it: a project's only folder is also its own.
+    const project = (...places: NonNullable<VisibleView["places"]>): VisibleView => ({
+      ...facts, places, workspace: { ...facts.workspace, cwd: places.length === 1 ? places[0].cwd : undefined, panes: [] },
+    });
     fs.readDir.mockClear();
-    tree.update(several(a, b));
+    tree.update(project(a, b));
     expect(current()).toMatchObject({ target: undefined, targets: [{ value: "a#1" }, { value: "b#1" }] });
     expect(fs.readDir).not.toHaveBeenCalled();
     tree.pick("b#1");
     tree.update(hidden);
-    tree.update(several(b, a));
+    tree.update(project(b, a));
     expect(fs.readDir.mock.calls).toEqual([["/b"], ["/b"]]);
-    tree.update(several(a));
+    // Without B the only folder left is shown, until B comes back beside it.
+    tree.update(project(a));
+    expect(current().target).toBe("a#1");
+    tree.update(project(a, { ...b, id: "b#2" }));
     expect(current().target).toBeUndefined();
-    tree.update(several(a, { ...b, id: "b#2" }));
-    expect(current().target).toBeUndefined();
-    expect(fs.readDir).toHaveBeenCalledTimes(2);
     // The only folder, attached again at its path, is read anew.
-    tree.update({ ...facts, places: [a] });
-    tree.update({ ...facts, places: [{ ...a, id: "a#2" }] });
-    expect(fs.readDir.mock.calls.slice(2)).toEqual([["/a"], ["/a"]]);
+    fs.readDir.mockClear();
+    tree.update(project(a));
+    tree.update(project({ ...a, id: "a#2" }));
+    expect(fs.readDir.mock.calls).toEqual([["/a"], ["/a"]]);
+    // A click on it while it is shown is a choice like any other.
+    tree.pick("a#2");
+    tree.update(project(b, { ...a, id: "a#2" }));
+    expect(current().target).toBe("a#2");
+    expect(fs.readDir).toHaveBeenCalledTimes(2);
   });
 
   it("drops queued changes, late successes and failures through repeated hides and disposal", async () => {
