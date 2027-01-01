@@ -7,7 +7,7 @@ import { projectPreviewOpen, projectPreviewRender } from "../ipc/filePreview";
 import { execRead, execRunOnce } from "../ipc/exec";
 import { pluginRpcRequest, pluginRpcStop } from "../ipc/rpc";
 import { pluginsSqliteQuery } from "../ipc/history";
-import { findWorkspaceByRef, paneExecutionCwd, type Workspace } from "../domain/deck";
+import { findWorkspaceByRef, paneExecutionCwd, workspaceDirectories, type Workspace } from "../domain/deck";
 import { projectAccess } from "../ipc/projectAccess";
 import {
   pluginsFsWriteAppend,
@@ -158,7 +158,7 @@ function placesOf({ id, capabilities }: PluginManifest, ws: Workspace, attached:
   if (execCovers(capabilities, "$SHELL")) return toProjectPlaces(ws, attached);
   if (id === "keepdeck.git") return toProjectPlaces(ws, attached).filter((place) => placeOf(place.id)?.at.kind === "folder");
   if (!capabilities.some((has) => has.kind === "fs" && has.scope === "workspace")) return undefined;
-  const readable = new Set([...ws.folders.map(({ path }) => path), ...ws.panes.map((pane) => paneExecutionCwd(ws, pane))]);
+  const readable = workspaceDirectories(ws);
   return toProjectPlaces(ws, attached).filter(({ cwd }) => readable.has(cwd));
 }
 
