@@ -3,5 +3,6 @@
 mod domain;
 mod infrastructure;
 
+pub use domain::recipients;
 pub use domain::{implementer, supports_stored_review, Ack, Authority, Presence, Subject};
 pub use infrastructure::Store;

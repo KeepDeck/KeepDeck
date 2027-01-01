@@ -1,6 +1,7 @@
 //! One synchronous transaction. Its subject is fixed at admission. A new
 //! grant, even one for that same subject, cannot substitute for the original.
 pub(crate) mod input;
+pub mod recipients;
 pub(crate) mod round;
 pub(crate) mod storage;
 pub(crate) mod thread;

@@ -1,14 +1,15 @@
 //! Host projection of the built-in activation. Lifecycle owns placement,
 //! the PTY machine owns the live terminal, Discussions owns attribution.
 use super::*;
-use crate::mcp::git::{Addressee, Ask, Intent};
+use crate::mcp::git::{Ask, Intent};
+use keepdeck_discussions::recipients::{Holder, Place, Team};
 use keepdeck_discussions_api::Resource;
 use keepdeck_git_operations::domain::reading::Reading;
 use keepdeck_git_operations::infrastructure::review::Pair;
 use keepdeck_lifecycle_api::LiveDirectory;
 use keepdeck_mcp_connections::WorkerRequest;
 use serde::Deserialize;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -37,6 +38,33 @@ pub(crate) struct Seat {
     shared: bool,
     panel: Option<PanelProcess>,
     epoch: String,
+}
+
+impl Seat {
+    fn team(&self) -> Team {
+        Team {
+            workspace: self.workspace.clone(),
+            instance: self.instance.clone(),
+            id: self.team.clone(),
+        }
+    }
+}
+
+type Teammates = HashMap<Place, Holder>;
+
+fn teammates<'a>(seats: impl Iterator<Item = &'a Seat>) -> Teammates {
+    let mut found = Teammates::new();
+    for seat in seats {
+        let place = Place {
+            team: seat.team(),
+            role: seat.role.clone(),
+        };
+        found
+            .entry(place)
+            .and_modify(Holder::joined)
+            .or_insert_with(|| Holder::new(seat.assignment.clone()));
+    }
+    found
 }
 
 struct Mount {
@@ -256,6 +284,8 @@ struct Registry {
     sequence: u64,
     generation: u64,
     seats: BTreeMap<String, Seat>,
+    /// Who can be named by role among `seats`. The two change together.
+    teammates: Arc<Teammates>,
     leases: BTreeMap<String, Arc<Lease>>,
 }
 
@@ -287,48 +317,6 @@ impl Registry {
         let lease = Arc::new(Lease::bind(service, seat, self.page, self.generation)?);
         self.leases.insert(pane.to_owned(), lease.clone());
         Some(lease)
-    }
-
-    /// Who the caller means, as the exact assignments of this moment. A role
-    /// names the one running member of the caller's own team who holds it.
-    /// From here on the request keeps that assignment: the commit checks it
-    /// again and never looks for whoever has the role by then.
-    fn recipients(&self, caller: &Seat, to: Vec<Addressee>) -> Option<Vec<Author>> {
-        let mut holders = HashMap::new();
-        {
-            let roles: HashSet<&str> = to
-                .iter()
-                .filter_map(|who| match who {
-                    Addressee::Role(role) => Some(role.as_str()),
-                    Addressee::User | Addressee::Assignment(_) => None,
-                })
-                .collect();
-            if !roles.is_empty() {
-                for seat in self.seats.values() {
-                    if seat.workspace == caller.workspace
-                        && seat.instance == caller.instance
-                        && seat.team == caller.team
-                        && roles.contains(seat.role.as_str())
-                        && holders
-                            .insert(seat.role.as_str(), &seat.assignment)
-                            .is_some()
-                    {
-                        return None;
-                    }
-                }
-            }
-        }
-        to.into_iter()
-            .map(|who| {
-                Some(match who {
-                    Addressee::User => Author::User,
-                    Addressee::Assignment(assignment_uuid) => Author::Agent { assignment_uuid },
-                    Addressee::Role(role) => Author::Agent {
-                        assignment_uuid: (*holders.get(role.as_str())?).clone(),
-                    },
-                })
-            })
-            .collect()
     }
 }
 
@@ -403,6 +391,10 @@ impl Owner {
         let Some(service) = self.service.get() else {
             return false;
         };
+        // Both are made before the lock is taken, and what they replace is
+        // freed after it is released, so no call waits for either.
+        let mut next: BTreeMap<_, _> = seats.into_iter().map(|s| (s.pane.clone(), s)).collect();
+        let mut teammates = Arc::new(teammates(next.values()));
         let Ok(mut registry) = self.registry.lock() else {
             return false;
         };
@@ -411,7 +403,6 @@ impl Owner {
         {
             return false;
         }
-        let next: BTreeMap<_, _> = seats.into_iter().map(|s| (s.pane.clone(), s)).collect();
         let same_page = registry.page == page;
         registry.leases.retain(|pane, lease| {
             if same_page && next.get(pane) == Some(&lease.seat) {
@@ -425,7 +416,8 @@ impl Owner {
                 .map(|(pane, seat)| (pane.clone(), (seat.session, seat.epoch.clone())))
                 .collect(),
         );
-        registry.seats = next;
+        std::mem::swap(&mut registry.seats, &mut next);
+        std::mem::swap(&mut registry.teammates, &mut teammates);
         registry.page = page;
         registry.sequence = sequence;
         true
@@ -474,19 +466,20 @@ impl Owner {
         deadline: Instant,
     ) -> Option<Call> {
         let service = self.service.get()?.clone();
-        let mut registry = self.registry.lock().ok()?;
-        let lease = registry.resolve(&service, pane)?;
+        let (lease, teammates) = {
+            let mut registry = self.registry.lock().ok()?;
+            let lease = registry.resolve(&service, pane)?;
+            (lease, registry.teammates.clone())
+        };
         if lease.seat.shared && !via_service {
             return None;
         }
         let intent = match ask.into() {
             Ask::Ready(intent) => intent,
-            Ask::Publish(mut publish) => {
-                let to = std::mem::take(&mut publish.to);
-                publish.addressed(registry.recipients(&lease.seat, to)?)
+            Ask::Publish(publish) => {
+                publish.addressed(&lease.seat.team(), |place| teammates.get(place))?
             }
         };
-        drop(registry);
         let request = lease.held(&service, None, |held| {
             WorkerRequest::begin(pane, session, deadline, held)
         })??;

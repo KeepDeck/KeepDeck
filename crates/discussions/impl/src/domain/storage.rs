@@ -12,6 +12,7 @@ pub(crate) const DEFAULT_LIMITS: StorageLimits = StorageLimits {
 pub(crate) const MIB: u64 = 1024 * 1024;
 pub(crate) const MAX_SERIALIZED: usize = 256 * 1024;
 pub(crate) const MAX_BODY: usize = 64 * 1024;
+pub(crate) const MAX_RECIPIENTS: usize = 256;
 const RESERVE_PERCENT: u64 = 10;
 const WARNING_PERCENT: u64 = 80;
 
@@ -37,7 +38,7 @@ pub(crate) fn bounded(request: &Request) -> bool {
             selected,
             recipients,
             ..
-        } => key.len() <= KEY && selected.len() <= 1024 && recipients.len() <= 256,
+        } => key.len() <= KEY && selected.len() <= 1024 && recipients.len() <= MAX_RECIPIENTS,
         _ => true,
     }
 }

@@ -1,7 +1,8 @@
 //! Decode only the original scalar MCP arguments. The main page can admit
 //! a pending request, never replace its operation or its arguments.
+use keepdeck_discussions::recipients::{Addressee, Addressees, Holder, Place, Team};
 use keepdeck_discussions_api::{
-    Author, Message, Request, ReviewPage, ReviewRound, Revision, Slice, ThreadAction,
+    Message, Request, ReviewPage, ReviewRound, Revision, Slice, ThreadAction,
 };
 use keepdeck_git_operations::{
     domain::{
@@ -11,7 +12,10 @@ use keepdeck_git_operations::{
     infrastructure::review::{Action, Pane, ReviewRequest},
 };
 use keepdeck_mcp_connections::ProtectedTools;
-use serde::{de::DeserializeOwned, Deserialize};
+use serde::{
+    de::{DeserializeOwned, Error, SeqAccess, Visitor},
+    Deserialize, Deserializer,
+};
 use serde_json::{Map, Value};
 
 /// Where the two commits of a comparison come from.
@@ -72,7 +76,7 @@ impl From<Intent> for Ask {
 
 /// A publication whose recipients are still as the agent wrote them.
 pub(crate) struct Publish {
-    pub(crate) to: Vec<Addressee>,
+    to: Addressees,
     code: Option<(String, String)>,
     review_uid: String,
     round: u32,
@@ -81,33 +85,36 @@ pub(crate) struct Publish {
 }
 
 impl Publish {
-    pub(crate) fn addressed(self, recipients: Vec<Author>) -> Intent {
-        let action = Action::Publish {
-            review_uid: self.review_uid,
-            round: self.round,
-            selected: self.selected,
-            recipients,
-            key: self.key,
-        }
-        .prepare();
-        match self.code {
+    pub(crate) fn addressed<'a>(
+        self,
+        team: &Team,
+        holder: impl Fn(&Place) -> Option<&'a Holder>,
+    ) -> Option<Intent> {
+        let recipients = self.to.resolve(team, holder)?;
+        let (review_uid, round, selected, key) =
+            (self.review_uid, self.round, self.selected, self.key);
+        Some(match self.code {
             Some((file, snapshot)) => Intent::Review {
                 file,
                 snapshot: Some(snapshot),
-                action,
+                action: Action::Publish {
+                    review_uid,
+                    round,
+                    selected,
+                    recipients,
+                    key,
+                }
+                .prepare(),
             },
-            None => Intent::Stored(action.operation().clone()),
-        }
+            None => Intent::Stored(Request::Publish {
+                review_uid,
+                round,
+                selected,
+                recipients,
+                key,
+            }),
+        })
     }
-}
-
-#[derive(Deserialize)]
-#[serde(try_from = "Recipient")]
-pub(crate) enum Addressee {
-    User,
-    Assignment(String),
-    /// A teammate's address, such as impl-1.
-    Role(String),
 }
 
 #[derive(Deserialize)]
@@ -125,22 +132,50 @@ enum Recipient {
     },
 }
 
-impl TryFrom<Recipient> for Addressee {
-    type Error = &'static str;
-
-    fn try_from(wire: Recipient) -> Result<Self, Self::Error> {
-        match wire {
-            Recipient::User => Ok(Self::User),
-            Recipient::Agent {
+impl Recipient {
+    fn addressee(self) -> Option<Addressee> {
+        match self {
+            Self::User => Some(Addressee::User),
+            Self::Agent {
                 assignment_uuid: Some(uuid),
                 role: None,
-            } => Ok(Self::Assignment(uuid)),
-            Recipient::Agent {
+            } => Some(Addressee::Assignment(uuid)),
+            Self::Agent {
                 assignment_uuid: None,
                 role: Some(role),
-            } => Ok(Self::Role(role)),
-            Recipient::Agent { .. } => Err("either role or assignmentUuid"),
+            } => Some(Addressee::Role(role)),
+            Self::Agent { .. } => None,
         }
+    }
+}
+
+/// Read one by one, to stop at the entry with which the list is refused.
+struct Recipients(Addressees);
+
+impl<'de> Deserialize<'de> for Recipients {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        struct List;
+        impl<'de> Visitor<'de> for List {
+            type Value = Recipients;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a list of recipients")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Recipients, A::Error> {
+                let mut to = Addressees::default();
+                while let Some(next) = seq.next_element::<Recipient>()? {
+                    let who = next
+                        .addressee()
+                        .ok_or_else(|| A::Error::custom("either role or assignmentUuid"))?;
+                    if !to.add(who) {
+                        return Err(A::Error::custom("too many recipients"));
+                    }
+                }
+                Ok(Recipients(to))
+            }
+        }
+        from.deserialize_seq(List)
     }
 }
 
@@ -300,9 +335,9 @@ impl Args {
     fn publish(&mut self) -> Option<Publish> {
         Some(Publish {
             to: if self.0.contains_key("recipients") {
-                self.json("recipients")?
+                self.json::<Recipients>("recipients")?.0
             } else {
-                vec![]
+                Addressees::default()
             },
             code: if self.0.contains_key("file") {
                 Some((self.take("file")?, self.take("snapshot")?))

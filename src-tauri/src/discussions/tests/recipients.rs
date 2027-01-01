@@ -112,7 +112,21 @@ fn a_role_notifies_its_holder_of_the_moment_and_never_a_later_one() {
         (&root["threadId"], &json!("Please look"))
     );
 
-    // Nobody, a stranger, two holders or two names are all refused.
+    // It stops, and the page has not said so yet. The seat is still its own,
+    // so the publication is saved and the notice waits for it.
+    let mut stopped = None;
+    (host.sessions).send_modify(|at| stopped = at.value.rows.remove(&8));
+    let waiting = publish(&draft("When you are back"), holder.clone(), "waiting");
+    let waiting = call(&bridge, "publish", waiting);
+    let status = json!({"publication":waiting["publication"]});
+    let status = call(&bridge, "deliveries", with(&file, status));
+    assert!(status.to_string().contains(r#""stopped""#), "{status}");
+    host.sessions.send_modify(|at| {
+        at.value.rows.insert(8, stopped.unwrap());
+    });
+
+    // A role is refused when its holder is withdrawn, is in another team or
+    // is not the only one, and so are two names for one agent.
     let next = draft("And this");
     let again = publish(&next, holder.clone(), "again");
     let owner = &bridge.native.owner;
@@ -130,9 +144,11 @@ fn a_role_notifies_its_holder_of_the_moment_and_never_a_later_one() {
     let second = seat(3, 9, "team-r", "impl-1", LATER);
     refused(vec![reviewer(), implementer(OTHER), second], &holder);
     let both = json!({"kind":"agent","role":"impl-1","assignmentUuid":OTHER});
-    refused(vec![reviewer(), implementer(OTHER)], &both);
+    let twice = vec![reviewer(), implementer(OTHER), implementer(OTHER)];
+    refused(twice, &both);
 
-    // The holder is replaced once the role has been resolved.
+    // One pane listed twice is still one holder. It is replaced once the
+    // role has been resolved.
     let late = bridge.review_test_line(line("publish", again.clone()).to_string(), || {
         host.lifecycle.send_modify(|at| {
             let facts = at.value.starts.facts.as_mut().unwrap();

@@ -88,7 +88,7 @@ export const gitTools = [
   tool("publish", "Publish exact revisions of your drafts together. Replies need no open code. Other comments need file and snapshot.",
     review, round,
     text("selected", 'JSON array of {"messageId":"…","version":1}.'),
-    text("recipients", 'Optional JSON array of whom to notify: {"kind":"user"} or {"kind":"agent","role":"impl-1"}, a running teammate by mail address. denied: nobody running has that role.', false), key, ...opened),
+    text("recipients", 'Optional JSON array of whom to notify: {"kind":"user"} or {"kind":"agent","role":"impl-1"}, a teammate by mail address. denied: no one agent running in your team has that role.', false), key, ...opened),
   tool("present", "Present this snapshot as a new round if assigned to implement this review."
     + " After a commit, open keepdeck_git_compare with the base of the previous round and present that."
     + " conflict: the round or the branch has moved on, or the user has to confirm a changed base or history.", ...current, text("assignmentEpoch", epoch), key),
