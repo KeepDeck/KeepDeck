@@ -66,7 +66,7 @@ export const WORKSPACES_WORDS = {
   chooseWorktreeFolder: "Choose where new teams' worktrees go",
   noWorktreeFolder: "Next to the repo (suggested per team)",
   worktreeFolderHint: "Where new teams' worktrees go. Existing worktrees stay where they are.",
-  readOnly: "An archived workspace is kept as it was — restore it to change it.",
+  readOnly: "An archived project is kept as it was — restore it to change it.",
   done: "Done",
 } as const;
 

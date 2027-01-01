@@ -1,13 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closeMessageFor, closeTitleFor, worktreeNotDeletedNotice, type CloseWordsTarget } from "./closeWords";
-
-describe("closeTitleFor", () => {
-  it("names the project in its close confirmation and keeps the agent and team verbs", () => {
-    expect(closeTitleFor({ kind: "workspace", name: "Web" })).toBe('Close project "Web"?');
-    expect(closeTitleFor({ kind: "agent", label: "API" })).toBe('Close agent "API"?');
-    expect(closeTitleFor({ kind: "team", name: "Core" })).toBe('Disband team "Core"?');
-  });
-});
+import { closeMessageFor, worktreeNotDeletedNotice, type CloseWordsTarget } from "./closeWords";
 
 describe("worktreeNotDeletedNotice", () => {
   it("says the folder and the reason the cleanup was given, under the close's own heading", () => {

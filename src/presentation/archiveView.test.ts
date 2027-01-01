@@ -40,9 +40,9 @@ describe("archiveConfirmView", () => {
 
   it("promises what is true: nothing deleted, nobody woken by Restore, where to find it", () => {
     const { message } = archiveConfirmView(ws([{ id: "running", agentType: "claude" }]), 1);
-    expect(message).toContain("Restore brings the workspace back with its agents still stopped");
+    expect(message).toContain("Restore brings the project back with its agents still stopped");
     expect(message).toContain("resumes where it stopped when you resume it, if its agent can");
-    expect(message).toContain("nothing of the workspace is deleted");
+    expect(message).toContain("nothing of the project is deleted");
     expect(message).toContain("Find it under Archived");
   });
 });
@@ -54,9 +54,9 @@ describe("archiveRefusalText", () => {
   });
 
   it("speaks only of a refusal — the archive's own by the project's name, any other in the machine's words", () => {
-    expect(archiveRefusalText(refused("alreadyClosing"), "Web")).toBe("Project “Web” is being closed, so it cannot be archived.");
-    expect(archiveRefusalText(refused("targetLeaving"), "Web")).toBe("Project “Web” is being closed, so it cannot be archived.");
-    expect(archiveRefusalText(refused("notFound"), "Web")).toBe("Project “Web” is no longer open.");
+    expect(archiveRefusalText(refused("alreadyClosing"), "Web")).toBe("“Web” is being closed, so it cannot be archived.");
+    expect(archiveRefusalText(refused("targetLeaving"), "Web")).toBe("“Web” is being closed, so it cannot be archived.");
+    expect(archiveRefusalText(refused("notFound"), "Web")).toBe("“Web” is no longer open.");
     // Archived already, elsewhere: nothing to say.
     expect(archiveRefusalText(refused("archived"), "Web")).toBeNull();
     expect(archiveRefusalText({ kind: "accepted", op: 1, minted: { workspace: null, team: null, panes: [] } }, "Web")).toBeNull();
