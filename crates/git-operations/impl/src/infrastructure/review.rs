@@ -39,7 +39,7 @@ pub enum Selection {
     Range {
         graph: String,
         choice: GitRangeChoice,
-        index: u32,
+        index: Option<u32>,
     },
     /// Commits that the host has recorded. The page cannot name them: they
     /// are read without asking whether a branch still leads there.
@@ -164,7 +164,7 @@ impl ReviewFile {
                     source,
                     graph,
                     ChangeSource::Parent(range),
-                    index,
+                    Some(index),
                     cancel,
                     None,
                 )?
@@ -174,6 +174,9 @@ impl ReviewFile {
                 choice,
                 index,
             } => {
+                if index.is_none() && !matches!(&choice, GitRangeChoice::Branch { .. }) {
+                    return Err(GitFailure::RangeUnsupported);
+                }
                 let branch = match &choice {
                     GitRangeChoice::Branch { right, base, .. } => {
                         let name = match &state.head {
@@ -361,7 +364,7 @@ impl ReviewFile {
         source: Source,
         graph: String,
         change: ChangeSource,
-        index: u32,
+        index: Option<u32>,
         cancel: &AtomicBool,
         branch: Option<&[u8]>,
     ) -> Result<Self, GitFailure> {
@@ -427,28 +430,39 @@ impl ReviewFile {
             branch: branch.map(<[u8]>::to_vec),
         };
         let snapshot = seal(&comparison, &provenance)?;
-        let Observed::Comparison(pair) = table.read(
-            pin,
-            String::new(),
-            Revision::Change(GitCommitRequest {
+        let pair = if let Some(index) = index {
+            let Observed::Comparison(pair) = table.read(
+                pin,
+                String::new(),
+                Revision::Change(GitCommitRequest {
+                    version: graph,
+                    attempt: 1,
+                    selection: page.selection,
+                    index,
+                }),
+                cancel,
+            )?
+            else {
+                return Err(GitFailure::Unavailable);
+            };
+            *pair
+        } else {
+            GitComparison {
+                scope: String::new(),
                 version: graph,
-                attempt: 1,
-                selection: page.selection,
-                index,
-            }),
-            cancel,
-        )?
-        else {
-            return Err(GitFailure::Unavailable);
+                before: None,
+                after: None,
+                edits: None,
+            }
         };
         Ok(Self {
             source,
             comparison,
             provenance,
             snapshot,
-            pair: *pair,
+            pair,
             contents: Default::default(),
-            renamed: table.renamed(index),
+            renamed: index.is_some_and(|index| table.renamed(index)),
         })
     }
 

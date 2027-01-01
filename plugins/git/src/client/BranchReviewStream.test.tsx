@@ -56,11 +56,12 @@ it("keeps historical branch discussions and replies accessible after confirming 
       return { ok: true, value: {
         scope: "scope", version: "version",
         before: { ...before, content: { kind: "text", text: "moved selection\n" } },
-        after: { ...file, content: { kind: "text", text: "new code\nnew code\nmoved selection\n" } },
-        edits: [{ before: 0, after: 0, removed: 0, added: 2 }],
+        after: { ...file, content: { kind: "text", text: `new code\nnew code\n${"x".repeat(16 * 1024 - 1)}\nmoved selection\n` } },
+        edits: [{ before: 0, after: 0, removed: 0, added: 3 }],
       } };
     },
     async reviewAccess(_scope, action) {
+      if (action.kind === "reviews") return { ok: true, result: { kind: "reviews", items: [summary], before: null }, recipients: [] };
       if (action.kind === "pastDrafts" && action.reviewUid === first.reviewUid) {
         return { ok: true, result: { kind: "drafts", items: original ? [original] : [], before: null }, recipients: [] };
       }
@@ -174,6 +175,9 @@ it("keeps historical branch discussions and replies accessible after confirming 
     expect(past.textContent).toContain("Old private note");
     expect(past.querySelector("pre")?.textContent).toBe("removed selection");
     await click("Choose destination", past);
+    const fileKey = files.getSnapshot().files[0].key;
+    expect(model.transferDestination({ file: fileKey, side: "after", first: 2, end: 3 })?.quote.length).toBe(16 * 1024);
+    expect(model.transferDestination({ file: fileKey, side: "after", first: 2, end: 4 })).toBeUndefined();
     const preview = present(host.querySelector<HTMLElement>('[aria-label="Transfer to the current round"]'), "transfer preview");
     await act(async () => present(host.querySelector<HTMLButtonElement>('[aria-label="Comment on after line 2"]'), "duplicate line").click());
     expect([...preview.querySelectorAll("pre")].map(node => node.textContent)).toEqual(["removed selection", "new code\n"]);
@@ -195,7 +199,8 @@ it("keeps historical branch discussions and replies accessible after confirming 
     await act(async () => present(oldInput.querySelector("summary"), "previous inputs").click());
     await click("Choose destination", oldInput);
     const replyTransfer = present(host.querySelector<HTMLElement>('[aria-label="Transfer to the current round"]'), "reply transfer");
-    expect(replyTransfer.textContent).toContain("Same discussion");
+    expect(replyTransfer.textContent).toContain("Same discussion · Open");
+    expect(replyTransfer.textContent).toContain("Check this calculation");
     await click("Move unsaved input", replyTransfer);
     expect(editorStorage.get(originalInput.id)).toMatchObject({ round: second, snapshot: "second", placement: originalInput.placement });
     expect(saved).toBeUndefined();

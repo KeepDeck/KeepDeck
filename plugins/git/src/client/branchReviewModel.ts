@@ -239,6 +239,10 @@ export function createBranchReview(
     return { ready: false, inputsReadable: false, past: [], drafts: [], earlierDrafts: undefined, older: undefined, selected: new Map() };
   }
 
+  function accessDenied() {
+    return state.failure === "denied" || state.inputFailure === "denied";
+  }
+
   async function request(epoch: object, action: GitReviewAction, file?: ReviewFile, input?: BranchInput) {
     if (active !== epoch) return;
     const answer = await files.review(file, state.snapshot ?? null, action);
@@ -280,11 +284,12 @@ export function createBranchReview(
       return;
     }
     set({ drafts: items, older: result.before });
+    return true;
   }
 
   async function catalog(epoch: object, before?: number) {
     const action = { kind: "reviews", before } as const;
-    const result = state.snapshot ? await request(epoch, action) : await stored(epoch, action);
+    const result = files.reviewAccess ? await stored(epoch, action) : state.snapshot ? await request(epoch, action) : undefined;
     if (active !== epoch || result?.kind !== "reviews") return;
     const previous = before ? state.catalog : state.catalog.filter(item => item.current.reviewUid === state.current?.reviewUid &&
       !result.items.some(row => row.current.reviewUid === item.current.reviewUid));
@@ -412,14 +417,16 @@ export function createBranchReview(
       first = next + 1;
     }
     let end = first;
-    for (let i = location.first; i < location.end && end < first + limit; i++) {
+    let line = location.first;
+    while (line < location.end && end < content.text.length && end < first + limit) {
       const next = content.text.indexOf("\n", end);
       end = next < 0 ? content.text.length : next + 1;
+      line++;
       if (next < 0) break;
     }
     const quote = content.text.slice(first, Math.min(end, first + limit)).replace(/[\uD800-\uDBFF]$/, "");
     const bytes = new TextEncoder().encode(quote);
-    if (exact) return end <= first + limit && bytes.length <= limit ? quote : "";
+    if (exact) return line === location.end && end <= first + limit && bytes.length <= limit ? quote : "";
     return new TextDecoder().decode(bytes.subarray(0, limit), { stream: true });
   }
 
@@ -451,7 +458,7 @@ export function createBranchReview(
     const { snapshot } = state;
     if (!snapshot || !sameRound(state.current, current) || !canTransfer(source)) return;
     const threadId = transferThread(source);
-    if (threadId ? !!destination : !destination || quoteAt(destination.location, true) !== destination.quote) return;
+    if (threadId ? !!destination || !findThread(threadId) : !destination || quoteAt(destination.location, true) !== destination.quote) return;
     if (source.kind === "input") {
       const { input } = source;
       const moved = { ...input, snapshot, comparison, round: current, edit: undefined, repositioned: true } as const;
@@ -643,13 +650,14 @@ export function createBranchReview(
     return run(async epoch => {
       const first = !state.ready;
       const loaded = state.drafts.length;
-      if (files.getSnapshot().files.length) await drafts(epoch);
+      const compared = files.hasComparison() && await drafts(epoch);
       while (active === epoch && !state.failure && state.older && state.drafts.length < loaded) await drafts(epoch, true);
-      if (active !== epoch || state.failure) return;
-      await recover(epoch);
-      if (active !== epoch || state.inputFailure === "denied") return;
+      if (active !== epoch || state.failure === "denied") return;
+      if (port) await recover(epoch);
+      else if (compared && !state.inputsReadable) set({ inputFailure: undefined, inputsReadable: true });
+      if (active !== epoch || accessDenied()) return;
       await catalog(epoch);
-      if (active !== epoch || state.failure) return;
+      if (active !== epoch || accessDenied()) return;
       if (first) {
         const rounds = privateRounds(state);
         const pending = attempts.publication?.action;
@@ -664,7 +672,7 @@ export function createBranchReview(
           : restore ?? (!starting && rounds.size === 1 ? [...rounds.values()][0] : recoverRound);
         if (current) set({ current: state.catalog.find(item => item.current.reviewUid === current.reviewUid)?.current ?? current });
       }
-      if (published() && state.snapshot) {
+      if (published() && compared) {
         const selected = state.openThread?.thread.root.revision.threadId;
         const after = selected ? threadPages.get(selected) : undefined;
         await threads(epoch);
@@ -673,8 +681,8 @@ export function createBranchReview(
           kind: "replies", after: 0, threadId: state.openThread.thread.root.revision.threadId,
         });
       }
-      if (active !== epoch || state.failure) return;
-      set({ ready: true });
+      if (active !== epoch || accessDenied()) return;
+      set({ ready: !!compared });
       await pastDrafts(epoch);
     });
   }
@@ -690,8 +698,8 @@ export function createBranchReview(
     if (state.loading || state.publication) return;
     chooseRound(current);
     if (published()) return run(async epoch => {
-      if (state.snapshot) await threads(epoch);
-      if (active === epoch && !state.failure) await pastDrafts(epoch);
+      if (state.ready && state.snapshot) await threads(epoch);
+      if (active === epoch && !accessDenied()) await pastDrafts(epoch);
     });
   }
 
@@ -701,21 +709,31 @@ export function createBranchReview(
     return !review || (review.snapshot === input.snapshot && sameRound(review.current, input.round));
   }
 
+  function findThread(threadId: string) {
+    return state.threads.find(item => item.root.revision.threadId === threadId);
+  }
+
+  async function loadThread(epoch: object, threadId: string) {
+    if (!state.threads.length) await threads(epoch);
+    while (active === epoch && !state.failure && !findThread(threadId) && state.next?.kind === "threads") {
+      const next = state.next;
+      await threads(epoch, next);
+      if (state.next?.after === next.after) break;
+    }
+    if (active === epoch) return findThread(threadId);
+  }
+
+  function loadTransferThread(source: TransferSource) {
+    const threadId = transferThread(source);
+    if (threadId && !findThread(threadId) && canTransfer(source)) return run(epoch => loadThread(epoch, threadId));
+  }
+
   function openInputThread(input: BranchReplyInput) {
     if (!canOpen(input) || state.loading || state.publication) return;
-    const needsThreads = !sameRound(state.current, input.round) || !state.threads.length;
-    if (needsThreads) chooseRound(input.round);
+    if (!sameRound(state.current, input.round)) chooseRound(input.round);
     return run(async epoch => {
-      if (needsThreads) await threads(epoch);
-      const find = () => state.threads.find(item => item.root.revision.threadId === input.threadId);
-      while (active === epoch && !state.failure && !find() && state.next?.kind === "threads") {
-        const next = state.next;
-        await threads(epoch, next);
-        if (state.next?.after === next.after) break;
-      }
-      if (active !== epoch) return;
-      const thread = find();
-      if (!thread) return;
+      const thread = await loadThread(epoch, input.threadId);
+      if (active !== epoch || !thread) return;
       set({ openThread: { thread, replies: [] } });
       await threads(epoch, { kind: "replies", after: 0, threadId: input.threadId });
     });
@@ -790,9 +808,6 @@ export function createBranchReview(
       };
     },
     canWrite, inputHere, location, createInput, replyInput, save, publish, refresh, select, submit, canOpen, openInputThread,
-    recover() {
-      return run(recover);
-    },
     change(input: BranchInput, body: string) {
       if (!inputHere(input) || !hasInput(input) || input.discardRequested || attempts.drafts.has(input.id)) return;
       input.body = body;
@@ -804,7 +819,7 @@ export function createBranchReview(
       remember(input, true);
     },
     pendingDraft: (id: string) => attempts.drafts.has(id),
-    discard, discardDraft, canTransfer, confirmTransfer, transferDestination,
+    discard, discardDraft, canTransfer, confirmTransfer, transferDestination, loadTransferThread,
     canDiscardDraft: !!files.reviewAccess,
     morePastDrafts() {
       if (state.earlierDrafts) return run(epoch => pastDrafts(epoch, true));

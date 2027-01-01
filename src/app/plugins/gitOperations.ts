@@ -871,6 +871,21 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         const result = await ipc.reviewAccess(owner, scope, action);
         return current(selection) && selection.scope === scope ? result : { ok: false, error: "denied" };
       },
+      async reviewBranch(scope, version, token, snapshot, action) {
+        const selection = selected;
+        if (!owner || !selection?.scope || scope !== selection.scope || selection.reviewScope !== scope || !current(selection)) {
+          return { ok: false, error: "denied" };
+        }
+        const list = selection.changes;
+        const rows = list?.rows;
+        const valid = () => selection.changes === list && selection.graphVersion === version;
+        if (!valid() || !rows || rows.selection !== token || rows.source.kind !== "range" || rows.source.choice.kind !== "branch") {
+          return { ok: false, error: "conflict" };
+        }
+        const result = await ipc.review(owner, scope, { kind: "range", graph: version, choice: rows.source.choice }, snapshot, action);
+        if (!current(selection)) return { ok: false, error: "denied" };
+        return valid() ? result : { ok: false, error: "conflict" };
+      },
       async reviewInputs(scope, action) {
         const selection = selected;
         if (!owner || !selection?.scope || scope !== selection.scope || selection.reviewScope !== scope || !current(selection)) {

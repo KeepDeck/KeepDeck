@@ -99,7 +99,8 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
   const showDiscussions = !!currentReview && discussions;
   const choosing = transfer && sameRound(transfer.current, round) && (transfer.source.kind === "saved"
     ? review.past.includes(transfer.source.draft) : entries.includes(transfer.source.input)) ? transfer : undefined;
-  const choosingReply = choosing && !!transferThread(choosing.source);
+  const choosingReply = choosing && transferThread(choosing.source);
+  const destinationThread = choosingReply ? review.threads.find(item => item.root.revision.threadId === choosingReply) : undefined;
 
   // Persist names, flags and a logical place only. All Git capabilities and
   // code text remain in this mounted stream and are released when it closes.
@@ -355,6 +356,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
     closeDrawer(false);
     setDiscussions(false);
     setTransfer({ source, current: round, key: crypto.randomUUID() });
+    void model.loadTransferThread(source);
   }
 
   function confirmTransfer() {
@@ -495,15 +497,13 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
           {" · "}{reviewErrors[review.draftFailure.error]}
         </div>}
         {review.inputFailure && <div role="alert">Couldn’t read private recovery. {reviewErrors[review.inputFailure]}
-          <Button size="sm" disabled={review.loading} onClick={() => {
-            void (listing.files.length ? model.refresh() : model.recover());
-          }}>Retry recovery</Button>
+          <Button size="sm" disabled={review.loading} onClick={() => { void model.refresh(); }}>Retry recovery</Button>
         </div>}
         {review.notice && <span role="status">{review.notice === "saved" ? "Draft saved · Only visible to you" : "Published in KeepDeck"}</span>}
         {review.loading && <span role="status">Updating review…</span>}
       </div>}
     {choosing && <BranchDraftTransfer source={choosing.source} destination={choosing.destination}
-      round={choosing.current.number} enabled={model.canTransfer(choosing.source)} busy={review.loading}
+      thread={destinationThread} round={choosing.current.number} enabled={model.canTransfer(choosing.source)} busy={review.loading}
       cancel={() => setTransfer(undefined)} confirm={confirmTransfer} />}
     <div className="kdg-stream-layout">
       <div className="kdg-stream-scroll" ref={scroll} role="region" aria-label="Branch changes" tabIndex={0}
@@ -557,7 +557,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
                       ? destination?.file === key && destination.side === side && destination.first <= line && destination.end > line
                       : openInputs.some(input => input.location.file === key && input.location.side === side &&
                         input.location.first <= line && input.location.end > line)}
-                    disabled={choosing && (choosingReply || review.loading)}
+                    disabled={choosing && (!!choosingReply || review.loading)}
                     pick={(side, line, extend) => {
                       const location = { file: key, side, first: line, end: line + 1 };
                       if (choosing) {

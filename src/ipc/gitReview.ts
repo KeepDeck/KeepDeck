@@ -10,7 +10,8 @@ import type { InputRequest } from "./generated/discussionInputs/InputRequest";
 export type ReviewSource = { kind: "commit"; range: GitCommitRange } | { kind: "range"; choice: GitRangeChoice };
 export type ReviewSelection =
   | { kind: "local"; view: GitLocalView; attempt: number; index: number; version: string }
-  | (ReviewSource & { graph: string; index: number });
+  | (ReviewSource & { graph: string; index: number })
+  | { kind: "range"; graph: string; choice: Extract<GitRangeChoice, { kind: "branch" }> };
 
 export function reviewGit(owner: string, key: string, selection: ReviewSelection,
   snapshot: string | null, action: GitReviewAction): Promise<GitReviewAnswer> {

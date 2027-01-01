@@ -1,9 +1,10 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import type { ReviewDraft, ReviewPost, ReviewRecipient, PaneSnapshot } from "@keepdeck/plugin-api";
+import type { ReviewDraft, ReviewPost, ReviewRecipient, ReviewThread, PaneSnapshot } from "@keepdeck/plugin-api";
 import { Button } from "@keepdeck/ui-kit";
 import { Markdown } from "@keepdeck/ui-kit/Markdown";
 import { MarkdownEditor } from "@keepdeck/ui-kit/MarkdownEditor";
 import { authorName, reviewErrors } from "./ReviewPanel";
+import { threadStatus } from "./ReviewThreadActions";
 import { gitName } from "./names";
 import { transferThread, type BranchInput, type BranchReviewModel, type ReviewLocation, type TransferDestination, type TransferSource } from "./branchReviewModel";
 
@@ -36,9 +37,10 @@ export function ConfirmDraftDiscard({ item, model, disabled }: {
   </Button>;
 }
 
-export function BranchDraftTransfer({ source, destination, round, enabled, busy, cancel, confirm }: {
+export function BranchDraftTransfer({ source, destination, thread, round, enabled, busy, cancel, confirm }: {
   source: TransferSource;
   destination?: TransferDestination;
+  thread?: ReviewThread;
   round: number;
   enabled: boolean;
   busy: boolean;
@@ -50,20 +52,23 @@ export function BranchDraftTransfer({ source, destination, round, enabled, busy,
   const reply = !!transferThread(source);
   const label = draft ? originalDraftLabel(draft) : input && `${input.path} · ${reviewInputLabel(input)}`;
   const quote = draft?.anchor?.quote ?? input?.quote;
+  const selectedQuote = reply ? thread?.root.revision.anchor?.quote : destination?.quote;
   const preview = useRef<HTMLElement>(null);
   useLayoutEffect(() => { preview.current?.focus(); }, [source]);
   return <section ref={preview} tabIndex={-1} className="kdg-stream-status kdg-stream-transfer"
     aria-label="Transfer to the current round">
     <div><strong>Original · Round {draft?.round ?? input?.round?.number}</strong> · <bdi dir="ltr">{label}</bdi></div>
     {quote && <div className="kdg-quote"><pre className="kd-selectable">{quote}</pre></div>}
-    <div><strong>Destination · Round {round}</strong> · {reply ? "Same discussion" : destination
+    <div><strong>Destination · Round {round}</strong> · {reply ? thread ? `Same discussion · ${threadStatus[thread.status]}`
+      : busy ? "Loading discussion…" : "Discussion unavailable" : destination
       ? <bdi dir="ltr">{destination.path} · {reviewLineLabel(destination.location)}</bdi>
       : "Choose lines with the comment buttons. Shift-click to extend the selection."}</div>
-    {(reply ? quote : destination?.quote) && <div className="kdg-quote">
-      <pre className="kd-selectable">{reply ? quote : destination?.quote}</pre>
+    {thread && <div className="kd-selectable">{thread.root.revision.body}</div>}
+    {selectedQuote && (!reply || selectedQuote !== quote) && <div className="kdg-quote">
+      <pre className="kd-selectable">{selectedQuote}</pre>
     </div>}
     <div className="kdg-review-row">
-      <Button size="sm" variant="primary" disabled={!enabled || (!reply && !destination)} onClick={confirm}>
+      <Button size="sm" variant="primary" disabled={!enabled || (reply ? !thread : !destination)} onClick={confirm}>
         {draft ? "Copy to current round" : "Move unsaved input"}
       </Button>
       <Button size="sm" variant="ghost" disabled={busy} onClick={cancel}>Cancel transfer</Button>

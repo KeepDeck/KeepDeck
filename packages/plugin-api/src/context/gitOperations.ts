@@ -873,6 +873,8 @@ export interface GitOperations {
   review(file: GitComparison, snapshot: string | null, action: GitReviewAction): Promise<GitReviewAnswer>;
   /** Read public assignments or revoke one observed epoch on the selected checkout. */
   reviewAccess(scope: string, action: GitReviewAccessAction): Promise<GitReviewAccessAnswer>;
+  /** Review the selected branch comparison without opening any changed file. */
+  reviewBranch?(scope: string, version: string, selection: string, snapshot: string | null, action: GitReviewAction): Promise<GitReviewAnswer>;
   /** Private editor recovery for this live checkout, available in newer hosts. */
   reviewInputs?(scope: string, action: GitReviewInputAction): Promise<GitReviewInputAnswer>;
   /** Abort pending discovery to release its selection before a scope is

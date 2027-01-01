@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { expect, it, vi } from "vitest";
 import type {
   GitCommitChange, GitCommitPage, GitComparison, GitOperations, GitReviewAction,
-  GitReviewAnswer, GitReviewInput, GitReviewResult, ReviewDraft, VisibleView,
+  GitReviewAnswer, GitReviewInput, GitReviewResult, ReviewDraft, ReviewThread, VisibleView,
 } from "@keepdeck/plugin-api";
 import { createBranchReviewFiles, type BranchComparison } from "./branchReviewFiles";
 import { BranchReviewInputs, createBranchReview, reviewInputCheckout, type ReviewAttempts } from "./branchReviewModel";
@@ -261,6 +261,118 @@ const privateInput: GitReviewInput = {
   quote: "original selection", placement: { kind: "line", file: JSON.stringify(["a.ts", "a.ts"]),
     side: "before", first: 5, end: 6, origin: 5 },
 };
+
+it("keeps stored private drafts readable and discardable when the comparison list fails", async () => {
+  const saved = draft(1);
+  const current = { ...round, number: 2 };
+  const catalog = [{ number: 4, current, snapshot: "snapshot" }];
+  const missingBlob = vi.fn<GitOperations["compareCommit"]>().mockResolvedValue({ ok: false, error: "unavailable" });
+  const access = vi.fn<GitOperations["reviewAccess"]>(async (_scope, action) => {
+    if (action.kind === "reviews") return { ok: true, result: { kind: "reviews", items: catalog, before: null }, recipients: [] };
+    if (action.kind === "pastDrafts") return { ok: true, result: { kind: "drafts", items: [saved], before: null }, recipients: [] };
+    return { ok: true, result: { kind: "draftDiscarded" }, recipients: [] };
+  });
+  const files = createBranchReviewFiles({
+    range: async () => ({ ok: true, value: {
+      scope: "scope", version: "version", range: { parent: "base", commit: "tip" }, selection: "selection",
+      changes: [file(0, "missing-blob")], next: null,
+    } }),
+    compareCommit: missingBlob,
+    review: async () => ({ ok: false, error: "unavailable" }),
+    reviewInputs: async () => ({ ok: true, kind: "privateInputs", items: [], revision: "1" }),
+    reviewAccess: access,
+  }, "scope", "version", choice, () => {});
+  const model = createBranchReview(files, "comparison", new BranchReviewInputs(), round,
+    { drafts: new Map(), locations: new Map() }, "checkout");
+  const stopFiles = files.start();
+  const stop = model.start();
+  try {
+    await whenListed(files);
+    await model.refresh();
+    expect(missingBlob).toHaveBeenCalledWith("scope", "version", "selection", 0, expect.any(AbortSignal));
+    expect(model.getSnapshot()).toMatchObject({ catalog, past: [saved] });
+    expect(await model.discardDraft(saved)).toBe(true);
+    expect(access).toHaveBeenLastCalledWith("scope", { kind: "discardDraft", message: saved.message, expectedVersion: saved.version });
+    expect(model.getSnapshot().past).toEqual([]);
+  } finally { stop(); stopFiles(); }
+});
+
+function whenListed(files: ReturnType<typeof createBranchReviewFiles>) {
+  if (files.getSnapshot().complete) return Promise.resolve();
+  return new Promise<void>(resolve => {
+    const unsubscribe = files.subscribe(() => {
+      if (!files.getSnapshot().complete) return;
+      unsubscribe();
+      resolve();
+    });
+  });
+}
+
+it("copies saved replies and moves unfinished replies into a round with an empty diff", async () => {
+  const current = { ...round, number: 2 };
+  const summary = { current, number: 1, snapshot: "empty-snapshot" };
+  const root = draft(1);
+  const thread: ReviewThread = { root: { author: { kind: "user" }, revision: root }, status: "open", version: 1,
+    canMarkReady: false, canDecide: false, canReopen: false };
+  const saved: ReviewDraft = { ...draft(2), isReply: true, threadId: root.threadId, anchor: root.anchor };
+  const pending: GitReviewInput = { ...privateInput, round, placement: { kind: "reply", threadId: root.threadId } };
+  const reply = (result: GitReviewResult) => answer(result, summary.snapshot);
+  const inputs = new BranchReviewInputs();
+  const openFile = vi.fn<GitOperations["compareCommit"]>();
+  const replies: Extract<GitReviewAction, { kind: "replyDraft" }>[] = [];
+  const files = createBranchReviewFiles({
+    range: async () => ({ ok: true, value: {
+      scope: "scope", version: "version", range: { parent: "base", commit: "tip" }, selection: "empty",
+      changes: [], next: null,
+    } }),
+    compareCommit: openFile,
+    review: async () => ({ ok: false, error: "unavailable" }),
+    reviewBranch: async (_scope, _version, selection, snapshot, action) => {
+      expect(selection).toBe("empty");
+      if (action.kind === "list") return reply({ kind: "drafts", items: [], before: null });
+      expect(snapshot).toBe(summary.snapshot);
+      if (action.kind === "review") return reply({ kind: "review", review: summary, assignment: null,
+        items: { kind: "threads", rows: [thread] }, next: null });
+      assert(action.kind === "replyDraft");
+      replies.push(action);
+      return reply({ kind: "draft", draft: { ...saved, message: { ...saved.message, messageId: action.key },
+        round: current.number, body: action.body } });
+    },
+    reviewAccess: async (_scope, action) => ({ ok: true, recipients: [], result: action.kind === "reviews"
+      ? { kind: "reviews", items: [summary], before: null }
+      : { kind: "drafts", items: [saved], before: null } }),
+    reviewInputs: async (_scope, action) => action.kind === "privateInputs"
+      ? { ok: true, kind: "privateInputs", items: [pending], revision: "1" }
+      : { ok: true, kind: "inputChanged", revision: "2" },
+  }, "scope", "version", choice, () => {});
+  const model = createBranchReview(files, "comparison", inputs, round, { drafts: new Map(), locations: new Map() }, "checkout");
+  const stopFiles = files.start();
+  const stop = model.start();
+  try {
+    await whenListed(files);
+    await model.refresh();
+    expect(model.getSnapshot()).toMatchObject({ ready: true, snapshot: summary.snapshot, current, threads: [thread] });
+    const source = { kind: "saved", draft: saved } as const;
+    expect(model.canTransfer(source)).toBe(true);
+    expect(await model.confirmTransfer(source, current, "copy-reply")).toHaveProperty("draft");
+    const [input] = inputs.getSnapshot();
+    const moved = await model.confirmTransfer({ kind: "input", input }, current, "move-reply");
+    expect(moved).toMatchObject({ input: { id: pending.id, threadId: root.threadId, snapshot: summary.snapshot, round: current } });
+    expect(replies).toMatchObject([{ threadId: root.threadId, current, body: saved.body }]);
+    if (inputs.getSnapshot()[0]?.storage !== "stored") {
+      await new Promise<void>(resolve => {
+        const unsubscribe = inputs.subscribe(() => {
+          if (inputs.getSnapshot()[0]?.storage !== "stored") return;
+          unsubscribe();
+          resolve();
+        });
+      });
+    }
+    expect(await model.save(inputs.getSnapshot()[0])).toBeDefined();
+    expect(replies).toMatchObject([{ threadId: root.threadId }, { threadId: root.threadId, current, body: pending.body }]);
+    expect(openFile).not.toHaveBeenCalled();
+  } finally { stop(); stopFiles(); }
+});
 
 async function openRecovery(
   inputs: BranchReviewInputs, comparison: string, checkout: string, snapshot: string, reviewInputs: GitOperations["reviewInputs"],

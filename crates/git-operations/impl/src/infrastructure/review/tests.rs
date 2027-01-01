@@ -518,7 +518,7 @@ fn range_identity_uses_the_actual_worktree_and_the_selected_base() {
                     version: snap.version,
                     untracked: false,
                 },
-                index: 0,
+                index: Some(0),
             },
         )
     };
@@ -543,7 +543,7 @@ fn range_identity_uses_the_actual_worktree_and_the_selected_base() {
             Selection::Range {
                 graph: state(dir).graph_version.unwrap(),
                 choice,
-                index,
+                index: Some(index),
             },
         )
     };
@@ -578,7 +578,23 @@ fn range_identity_uses_the_actual_worktree_and_the_selected_base() {
     let name = "refs/heads/review-base";
     let first = range(branch(name), 0);
     let second = range(branch(name), 1);
+    let whole = |choice| {
+        // The page sends the issued branch comparison with no file index.
+        let selection = serde_json::from_value(serde_json::json!({
+            "kind": "range", "choice": choice, "graph": state(dir).graph_version.unwrap(),
+        }))
+        .unwrap();
+        ReviewFile::open(
+            Checkout::open(dir).unwrap(),
+            selection,
+            &AtomicBool::new(false),
+        )
+    };
     assert_eq!(first.presentation(), second.presentation());
+    assert_eq!(
+        first.presentation(),
+        whole(branch(name)).unwrap().presentation()
+    );
     assert_eq!(first.provenance(), second.provenance());
     assert_eq!(first.provenance().before.as_deref(), Some(left.as_str()));
     assert_eq!(first.provenance().after.as_deref(), Some(right.as_str()));
@@ -635,10 +651,58 @@ fn range_identity_uses_the_actual_worktree_and_the_selected_base() {
             Selection::Range {
                 graph: state(dir).graph_version.unwrap(),
                 choice: branch(name),
-                index: 0
+                index: Some(0)
             },
             &AtomicBool::new(false),
         ),
         Err(GitFailure::Stale)
     ));
+    assert!(matches!(whole(branch(name)), Err(GitFailure::Stale)));
+
+    git(dir, &["branch", "--force", "review-base", &left], b"");
+    git(dir, &["restore", "--", "a"], b"");
+    git(dir, &["revert", "--no-edit", "HEAD"], b"");
+    let reverted = git(dir, &["rev-parse", "HEAD"], b"");
+    assert!(git(dir, &["diff", "--name-only", &left, &reverted], b"").is_empty());
+    let empty = whole(GitRangeChoice::Branch {
+        left: left.clone(),
+        right: reverted,
+        base: GitHistoryBase::Ref {
+            name: GitName::Text(name.into()),
+            oid: left,
+        },
+    })
+    .unwrap();
+    let Presentation::Git { snapshot } = empty.presentation() else {
+        panic!()
+    };
+    let reply = || Action::ReplyDraft {
+        current: keepdeck_discussions_api::ReviewRound {
+            review_uid: "r".into(),
+            number: 2,
+        },
+        thread_id: "old-thread".into(),
+        body: "Still relevant".into(),
+        key: "reply".into(),
+    };
+    assert!(matches!(
+        empty.request(Some(&snapshot), reply().prepare()),
+        Ok(Request::ReplyDraft { thread_id, .. }) if thread_id == "old-thread"
+    ));
+    assert_eq!(empty.request(None, reply().prepare()), Err(Failure::Conflict));
+    assert_eq!(
+        empty.request(
+            Some(&snapshot),
+            Action::Create {
+                review: None,
+                side: Pane::After,
+                first: 0,
+                end: 1,
+                body: "note".into(),
+                key: "new".into(),
+            }
+            .prepare()
+        ),
+        Err(Failure::Invalid)
+    );
 }

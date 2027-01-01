@@ -1471,6 +1471,31 @@ describe("Git commit changes and file versions", () => {
     expect(ipc.review).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps a fileless branch review bound to the active change list", async () => {
+    const { ipc, service } = await selectedCommit();
+    const action = { kind: "list" } as const;
+    const branch = { kind: "branch", left: "base", right: "tip", base: { kind: "commit", oid: "base" } } as const;
+    const conflict = { ok: false, error: "conflict" };
+    const read = (token: string) => service.reviewBranch?.("first", "refs", token, null, action);
+    expect(await read("list")).toEqual(conflict);
+    expect(ipc.review).not.toHaveBeenCalled();
+    const show = async (token: string) => {
+      ipc.range.mockResolvedValueOnce({ ...changePage("first", token, 0), changes: [] });
+      expect((await service.range("first", "refs", branch)).ok).toBe(true);
+    };
+    await show("empty");
+    const waiting = deferred<Awaited<ReturnType<typeof gitOperations.review>>>();
+    ipc.review.mockReturnValueOnce(waiting.promise);
+    const pending = read("empty");
+    expect(ipc.review).toHaveBeenCalledExactlyOnceWith("owner", "first",
+      { kind: "range", choice: branch, graph: "refs" }, null, action);
+    await show("replacement");
+    waiting.resolve({ ok: true, snapshot: "s", result: { kind: "drafts", items: [], before: null }, recipients: [] });
+    expect(await pending).toEqual(conflict);
+    expect(await read("empty")).toEqual(conflict);
+    expect(ipc.review).toHaveBeenCalledOnce();
+  });
+
   it("keeps the selected local side and expires it on a second comparison of the same file", async () => {
     const { ipc, service } = await selectedCommit();
     ipc.compareLocal.mockImplementation(async () => comparison("first"));

@@ -36,7 +36,7 @@ export function reviewPathKey(path: GitName | undefined) {
  * so a prefetch cannot invalidate a write or its receipt. */
 export function createBranchReviewFiles(
   git: Pick<GitOperations, "range" | "compareCommit" | "review" | "reviewInputs"> &
-    Partial<Pick<GitOperations, "reviewAccess">>,
+    Partial<Pick<GitOperations, "reviewAccess" | "reviewBranch">>,
   scope: string,
   version: string,
   choice: BranchComparison,
@@ -151,6 +151,7 @@ export function createBranchReviewFiles(
   return {
     reviewInputs: reviewInputs ? (action: GitReviewInputAction) => reviewInputs(scope, action) : undefined,
     reviewAccess: reviewAccess ? (action: GitReviewAccessAction) => reviewAccess(scope, action) : undefined,
+    hasComparison: () => !!selection && (!!git.reviewBranch || state.files.length > 0),
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
@@ -189,6 +190,10 @@ export function createBranchReviewFiles(
       const epoch = active;
       return sequential(async () => {
         if (!epoch || active !== epoch) return { ok: false, error: "denied" };
+        if (!file && selection && git.reviewBranch) {
+          const answer = await git.reviewBranch(scope, version, selection, snapshot, action).catch(() => unavailable);
+          return active === epoch ? answer : { ok: false, error: "denied" };
+        }
         const target = file ?? state.files.find(item => item.key === bound?.key) ?? state.files[0];
         if (!target) return unavailable;
         const comparison = await compare(epoch, target);

@@ -7,6 +7,8 @@
  * meeting it finds out why.
  *
  * Revision history:
+ *   109 — Built-in Git can use a branch comparison for review actions that
+ *        require no file, including replies when the current diff is empty.
  *   108 — Status decoders may checkpoint observed reports at receipt and
  *        retract a verified program record when its replacement is confirmed.
  *        They can dismiss a cached terminal root and observe the loss of
@@ -71,7 +73,7 @@
  * pane.write now require `agent`, a pane id: a title or the selected pane no
  * longer stands in for it.
  */
-export const API_VERSION = 108;
+export const API_VERSION = 109;
 
 /** Oldest contract the current host can execute. Raise only for a breaking change. */
 export const MIN_COMPATIBLE_API_VERSION = 100;
