@@ -1,11 +1,12 @@
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useHighlights } from "@keepdeck/code-kit";
-import type { PaneSnapshot, ReviewDraft, ReviewRound, ReviewThread } from "@keepdeck/plugin-api";
+import type { PaneSnapshot, ReviewDraft, ReviewRound, ReviewThread, TeamSnapshot } from "@keepdeck/plugin-api";
 import { Button, Checkbox, DisclosureChevron } from "@keepdeck/ui-kit";
 import { DiffLineCells, type ChangeGutter } from "@keepdeck/ui-kit/DiffView";
 import { useRowWindow } from "@keepdeck/ui-kit/useRowWindow";
 import { describeFile } from "./Comparison";
 import { BranchDraftTransfer, BranchEditor, BranchPost, SavedBranchDraft, type CopyReviewText } from "./BranchReviewNotes";
+import { BranchReviewFinish } from "./BranchReviewFinish";
 import { BranchReviewDiscussions } from "./BranchReviewDiscussions";
 import { BranchReviewSidebar, FileStats } from "./BranchReviewSidebar";
 import { ReviewLineButton } from "./ReviewLineButton";
@@ -46,6 +47,8 @@ type Props = {
   related(input: BranchInput): boolean;
   view: ReviewView;
   panes: PaneSnapshot[];
+  teams?: TeamSnapshot[];
+  comparisonLabel?: string;
   copy: CopyReviewText;
   restart(): void;
   nextRound?: ReactNode;
@@ -53,7 +56,7 @@ type Props = {
   header: ReactNode;
 };
 
-export function BranchReviewStream({ comparison, files, model, inputs, related, view, panes, copy, restart, nextRound, back, header }: Props) {
+export function BranchReviewStream({ comparison, files, model, inputs, related, view, panes, teams, comparisonLabel, copy, restart, nextRound, back, header }: Props) {
   const listing = useSyncExternalStore(files.subscribe, files.getSnapshot);
   const review = useSyncExternalStore(model.subscribe, model.getSnapshot);
   const storedEntries = useSyncExternalStore(inputs.subscribe, inputs.getSnapshot);
@@ -89,12 +92,6 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
     destination?: TransferDestination;
   }>();
   const [scrollHeight, setScrollHeight] = useState(0);
-  // A save clears the last notice as it starts. Its line is held, unseen and
-  // unsaid, until the loading ends, so the next notice lands where it was.
-  const [settledNotice, setSettledNotice] = useState(review.notice);
-  if (!review.loading && settledNotice !== review.notice) setSettledNotice(review.notice);
-  const heldNotice = review.loading && !review.notice ? settledNotice : undefined;
-  const notice = review.notice ?? heldNotice;
   const round = review.current;
   const currentReview = review.catalog.find(item => item.current.reviewUid === round?.reviewUid);
   const continueReview = !review.current && review.catalog.find(item => item.snapshot === review.snapshot);
@@ -441,7 +438,13 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
     else groups.set(key, [item]);
   }
 
-  return <section className="kdg-branch-review kdg-review" aria-label="Branch review" onKeyDown={event => {
+  return <section className="kdg-branch-review kdg-review" aria-label="Branch review" onPointerDownCapture={event => {
+    const target = event.target;
+    const Element = event.currentTarget.ownerDocument.defaultView?.Element;
+    if (!Element || !(target instanceof Element)) return;
+    if (target.closest("[data-review-mode-switch]")) modePlace.current = readingPlace(true);
+    if (!drawer && filesButton.current?.contains(target)) drawerPlace.current = readingPlace(true);
+  }} onKeyDown={event => {
     if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
     event.stopPropagation();
     if (choosing) {
@@ -450,15 +453,9 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
     else if (showDiscussions) closeDiscussions();
     else back();
   }}>
-    <header className="kdg-stream-bar" onPointerDownCapture={event => {
-      const target = event.target;
-      const Element = event.currentTarget.ownerDocument.defaultView?.Element;
-      if (!Element || !(target instanceof Element)) return;
-      if (target.closest("[data-review-mode-switch]")) modePlace.current = readingPlace(true);
-      if (!drawer && filesButton.current?.contains(target)) drawerPlace.current = readingPlace(true);
-    }}>
-      {header}
-      <div role="group" aria-label="Review diff view" className="kdg-review-row">
+    <header className="kdg-stream-bar">
+      <div className="kdg-stream-comparison">{header}</div>
+      <div role="group" aria-label="Review diff view" className="kdg-stream-views">
         {(["inline", "split"] as const).map(value => <Button key={value} size="sm" pressed={mode === value}
           data-review-mode-switch={mode !== value ? value : undefined}
           onClick={() => {
@@ -467,8 +464,15 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
             modePlace.current = undefined;
             setMode(value);
           }}>{value === "inline" ? "Inline" : "Split"}</Button>)}
+        <Button size="sm" onClick={collapse}>{allClosed ? "Expand all" : "Collapse all"}</Button>
       </div>
-      <Button size="sm" onClick={collapse}>{allClosed ? "Expand all" : "Collapse all"}</Button>
+      <span role="status" className="kdg-review-busy">{review.loading && "Updating review…"}</span>
+    </header>
+    <BranchReviewFinish review={review} model={model} inputs={entries} comparison={comparison} comparisonLabel={comparisonLabel}
+      panes={panes} teams={teams} copy={copy} openDrafts={() => {
+        setDrafts(true);
+        if (filesButton.current?.offsetParent) setDrawer(true);
+      }} actions={<>
       {returnPlace && <Button size="sm" onClick={() => {
         setDiscussions(false);
         go(returnPlace);
@@ -481,10 +485,15 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
         {showDiscussions ? "Back to changes" : "Discussions"}
       </Button>}
       <Button size="sm" className="kdg-stream-files-toggle" ref={filesButton} expanded={drawer}
-        onClick={() => drawer ? closeDrawer(true) : setDrawer(true)}>{drawer ? "Hide files" : "Files & drafts"}</Button>
-      <span role="status" className="kdg-review-busy">{review.loading && "Updating review…"}</span>
-    </header>
-    {(anotherSnapshot || continueReview || otherInputs > 0 || listing.failure || review.failure || notice ||
+        onClick={() => {
+          if (drawer) closeDrawer(true);
+          else {
+            drawerPlace.current ??= readingPlace(true);
+            setDrawer(true);
+          }
+        }}>{drawer ? "Hide files" : "Files & drafts"}</Button>
+      </>} />
+    {(anotherSnapshot || continueReview || otherInputs > 0 || listing.failure || review.failure ||
       review.draftFailure || review.inputFailure) &&
       <div className="kdg-stream-status">
         {continueReview && <Button size="sm" disabled={review.loading} onClick={() => void model.select(continueReview.current)}>
@@ -510,8 +519,6 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
         {review.inputFailure && <div role="alert">Couldn’t read private recovery. {reviewErrors[review.inputFailure]}
           <Button size="sm" disabled={review.loading} onClick={() => { void model.refresh(); }}>Retry recovery</Button>
         </div>}
-        {notice && <span role="status" className={heldNotice && "kdg-notice-held"}>
-          {notice === "saved" ? "Draft saved · Only visible to you" : "Published in KeepDeck"}</span>}
       </div>}
     {choosing && <BranchDraftTransfer source={choosing.source} destination={choosing.destination}
       thread={destinationThread} round={choosing.current.number} enabled={model.canTransfer(choosing.source)} busy={review.loading}
@@ -608,7 +615,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
             closeDrawer(false);
           }} drafts={drafts} setDrafts={setDrafts} model={model} inputs={entries}
           comparison={comparison} copy={copy} openInput={openInput} openDraft={openDraft}
-          beginTransfer={beginTransfer} panes={panes} />
+          beginTransfer={beginTransfer} />
       </aside>
     </div>
   </section>;

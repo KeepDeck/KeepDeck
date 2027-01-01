@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import type { GitSnapshot, PaneSnapshot } from "@keepdeck/plugin-api";
+import type { GitSnapshot, PaneSnapshot, TeamSnapshot } from "@keepdeck/plugin-api";
 import { BackIcon, Button } from "@keepdeck/ui-kit";
 import { BaseButton } from "./BranchRange";
 import { BranchReviewStream, type ReviewView } from "./BranchReviewStream";
@@ -79,12 +79,13 @@ type Props = {
   snapshot: GitSnapshot;
   branch: BranchHistoryState;
   panes: PaneSnapshot[];
+  teams?: TeamSnapshot[];
   copy: CopyReviewText;
   invalidate: Parameters<typeof createBranchReviewFiles>[4];
   back(): void;
 };
 
-export function BranchReview({ identity, checkout, memory, git, graph, snapshot, branch, panes, copy, invalidate, back }: Props) {
+export function BranchReview({ identity, checkout, memory, git, graph, snapshot, branch, panes, teams, copy, invalidate, back }: Props) {
   const live = pairFor(branch, snapshot);
   const [pinned, setPinned] = useState(() => memory.pairs.get(identity));
   const [reload, setReload] = useState(0);
@@ -137,13 +138,13 @@ export function BranchReview({ identity, checkout, memory, git, graph, snapshot,
   </section>;
   return <ReviewPair key={JSON.stringify([key, checkout, snapshot.scope, reload])} reading={memory.reading(key)}
     checkout={checkout} comparison={key} choice={pair.choice} scope={snapshot.scope} version={version} git={git}
-    invalidate={invalidate} panes={panes} copy={copy} back={back} header={header} restart={() => setReload(value => value + 1)} />;
+    invalidate={invalidate} panes={panes} teams={teams} comparisonLabel={pair.label + " → " + pair.branch} copy={copy} back={back} header={header} restart={() => setReload(value => value + 1)} />;
 }
 
-function ReviewPair({ reading, checkout, comparison, choice, scope, version, git, invalidate, panes, copy, back, header, restart }: {
+function ReviewPair({ reading, checkout, comparison, choice, scope, version, git, invalidate, panes, teams, comparisonLabel, copy, back, header, restart }: {
   reading: Reading; checkout: string; comparison: string; choice: BranchComparison;
   scope: string; version: string; git: Props["git"]; invalidate: Props["invalidate"];
-  panes: PaneSnapshot[]; copy: CopyReviewText; back(): void; header: ReactNode; restart(): void;
+  panes: PaneSnapshot[]; teams?: TeamSnapshot[]; comparisonLabel: string; copy: CopyReviewText; back(): void; header: ReactNode; restart(): void;
 }) {
   const [files] = useState(() => createBranchReviewFiles(git, scope, version, choice, invalidate));
   const [model] = useState(() => createBranchReview(files, comparison, reading.inputs, reading.view.current, reading.attempts, checkout));
@@ -161,7 +162,7 @@ function ReviewPair({ reading, checkout, comparison, choice, scope, version, git
   }, [failure, model]);
   return <BranchReviewStream comparison={comparison} files={files} model={model} inputs={reading.inputs}
     related={input => input.checkout === checkout}
-    view={reading.view} panes={panes} copy={copy} restart={restart}
+    view={reading.view} panes={panes} teams={teams} comparisonLabel={comparisonLabel} copy={copy} restart={restart}
     nextRound={review.snapshot && review.current && <NextReviewRound snapshot={review.snapshot} current={review.current} requestVersion={version}
       request={(snapshot, action) => files.review(undefined, snapshot, action)}
       disabled={!review.ready || review.loading || !!review.publication || !!failure}

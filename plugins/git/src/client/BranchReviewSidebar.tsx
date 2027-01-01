@@ -1,13 +1,13 @@
-import type { PaneSnapshot, ReviewDraft } from "@keepdeck/plugin-api";
+import type { ReviewDraft } from "@keepdeck/plugin-api";
 import { Button, Checkbox, Dropdown } from "@keepdeck/ui-kit";
 import { FixedList } from "@keepdeck/ui-kit/VirtualList";
-import { authorName, publicReviewOptions } from "./ReviewPanel";
+import { publicReviewOptions } from "./ReviewPanel";
 import {
   ConfirmDraftDiscard, InputStorageStatus, originalDraftLabel, reviewInputLabel, reviewLineLabel, type CopyReviewText,
 } from "./BranchReviewNotes";
 import type { BranchReviewFiles, ReviewFile } from "./branchReviewFiles";
 import {
-  privateRounds, sameRound, selectedVersions, type BranchInput, type BranchReviewModel, type TransferSource,
+  privateRounds, type BranchInput, type BranchReviewModel, type TransferSource,
 } from "./branchReviewModel";
 
 type Listing = ReturnType<BranchReviewFiles["getSnapshot"]>;
@@ -30,11 +30,9 @@ type Props = {
   openInput(input: BranchInput): void;
   openDraft(draft: ReviewDraft): void;
   beginTransfer(source: TransferSource): void;
-  panes: PaneSnapshot[];
 };
 
 const fileKey = (file: ReviewFile) => file.key;
-const initialStatus = { pending: "Pending", stopped: "Agent stopped", refused: "Declined", delivered: "Delivered" };
 
 export function FileStats({ counts }: { counts?: { added: number; removed: number } }) {
   return counts && <span className="kdg-stream-stats"><span>+{counts.added}</span> <span>−{counts.removed}</span></span>;
@@ -42,15 +40,15 @@ export function FileStats({ counts }: { counts?: { added: number; removed: numbe
 
 export function BranchReviewSidebar({
   files, listing, viewed, active, filter, setFilter, hideViewed, hide, open, drafts, setDrafts, model, inputs,
-  comparison, copy, openInput, openDraft, beginTransfer, panes,
+  comparison, copy, openInput, openDraft, beginTransfer,
 }: Props) {
   const state = model.getSnapshot();
   const here = inputs.filter(input => input.comparison === comparison && model.canOpen(input));
-  const old = inputs.filter(input => !here.includes(input));
+  const hereIds = new Set(here.map(input => input.id));
+  const old = inputs.filter(input => !hereIds.has(input.id));
   const saved = state.drafts.filter(item => item.message.reviewUid !== state.current?.reviewUid ||
     item.round >= state.current.number);
   const rounds = privateRounds(state);
-  const originalSnapshot = !!state.publication && state.publication.snapshot === state.snapshot;
   const options = [
     { value: "", label: "New review" },
     ...[...rounds.values()].map(({ reviewUid, number }, i) => ({
@@ -58,13 +56,14 @@ export function BranchReviewSidebar({
     })),
     ...publicReviewOptions(state.catalog),
   ];
-  const chosen = selectedVersions(state, inputs).length;
+  const editingIds = new Set(inputs.map(input => input.edit?.message.messageId));
+  const byKey = new Map(drafts ? listing.files.map(item => [item.key, item.path]) : []);
+  const threadIds = new Set(drafts ? state.threads.map(item => item.root.revision.threadId) : []);
   const title = (draft: ReviewDraft) => {
-    if (draft.isReply) return state.threads.some(item => item.root.revision.threadId === draft.threadId)
-      ? "Open reply discussion" : undefined;
+    if (draft.isReply) return threadIds.has(draft.threadId) ? "Open reply discussion" : undefined;
     const location = model.location(draft);
-    const file = listing.files.find(item => item.key === location?.file);
-    return file && location ? file.path + " · " + reviewLineLabel(location) : undefined;
+    const path = location && byKey.get(location.file);
+    return path && location ? path + " · " + reviewLineLabel(location) : undefined;
   };
 
   return <>
@@ -106,7 +105,7 @@ export function BranchReviewSidebar({
         <strong>Unsaved</strong>
         <p>Save an input to include it in a publication.</p>
         {here.map(input => {
-          const file = input.location && listing.files.find(item => item.key === input.location?.file);
+          const file = input.location && byKey.has(input.location.file);
           const linked = file || input.threadId;
           return <div key={input.id} className="kdg-stream-draft-item">
             <Button size="sm" variant="ghost" disabled={!linked || state.loading || !!state.publication || input.storage === "discarding"}
@@ -149,7 +148,7 @@ export function BranchReviewSidebar({
           {model.canTransfer({ kind: "saved", draft }) && <Button size="sm" variant="ghost"
             onClick={() => beginTransfer({ kind: "saved", draft })}>Choose destination</Button>}
           <ConfirmDraftDiscard key={draft.version} item={draft} model={model} disabled={state.loading || !!state.publication ||
-            inputs.some(input => input.edit?.message.messageId === draft.message.messageId)} />
+            editingIds.has(draft.message.messageId)} />
         </div>)}
         {state.earlierDrafts && <Button size="sm" disabled={state.loading}
           onClick={() => void model.morePastDrafts()}>Load drafts from earlier rounds</Button>}
@@ -160,14 +159,8 @@ export function BranchReviewSidebar({
         {saved.map(draft => {
           const id = draft.message.messageId;
           const linked = title(draft);
-          const editing = inputs.some(input => input.edit?.message.messageId === id);
-          const selected = state.selected.get(id) === draft.version;
-          const inRound = sameRound(state.current, { reviewUid: draft.message.reviewUid, number: draft.round });
+          const editing = editingIds.has(id);
           return <div key={id} className="kdg-stream-draft-item">
-            <label>
-              <Checkbox checked={!editing && selected} disabled={state.loading || !!state.publication || !!state.inputFailure || editing || !inRound}
-                onChange={() => model.toggle(draft)} /> Include in publication
-            </label>
             <Button size="sm" variant="ghost" disabled={!linked || state.loading || !!state.publication}
               onClick={() => openDraft(draft)} title={linked}>
               <bdi dir="ltr">{linked ?? (draft.isReply ? "Reply draft" : "Location unavailable")}</bdi>
@@ -175,28 +168,10 @@ export function BranchReviewSidebar({
             <span className="kdg-stream-draft-excerpt" title={draft.body}>{draft.body}</span>
             <ConfirmDraftDiscard key={draft.version} item={draft} model={model} disabled={state.loading || !!state.publication || editing} />
             {editing && <span>Unsaved edit · Excluded from publication</span>}
-            {!editing && state.selected.has(id) && !selected && <span>Version changed · Select it again to publish</span>}
           </div>;
         })}
         {state.older && <Button size="sm" disabled={state.loading} onClick={() => void model.older()}>Load older drafts</Button>}
       </section>
-      {!!state.seats.length && <fieldset className="kdg-stream-notify" disabled={state.loading || !!state.publication}>
-        <legend>Notify</legend>
-        {state.seats.map(({ assignmentUuid }) => <label key={assignmentUuid}>
-          <Checkbox checked={state.recipients.includes(assignmentUuid)} onChange={() => model.notify(assignmentUuid)} />
-          {authorName({ kind: "agent", assignmentUuid }, state.seats, panes)}
-        </label>)}
-      </fieldset>}
-      {state.publication && state.snapshot && !originalSnapshot && <p role="status">Reopen the original snapshot to retry this publication.</p>}
-      <div className="kdg-review-row">
-        <Button size="sm" variant="primary" disabled={state.loading ||
-          (state.publication ? !model.canRetryPublication() : !model.canWrite() || !chosen)}
-          onClick={() => void model.publish()}>{state.publication ? "Retry publication" : `Publish selected (${chosen})`}</Button>
-        {state.receiptId && <Button size="sm" disabled={state.loading} onClick={() => void model.checkDelivery()}>Check delivery</Button>}
-      </div>
-      {state.receipts?.map(row => <span key={row.recipient.kind === "user" ? "user" : row.recipient.assignmentUuid}>
-        {authorName(row.recipient, state.seats, panes)} · {initialStatus[row.status]}
-      </span>)}
     </div>}
   </>;
 }

@@ -44,4 +44,6 @@ export interface PaneSnapshot {
   agentType: string;
   /** The id of the team the pane is on, when it is on one. */
   team?: string;
+  /** The member’s address within that team, when the host supplies it. */
+  role?: string;
 }

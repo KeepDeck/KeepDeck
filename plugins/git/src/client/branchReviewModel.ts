@@ -147,6 +147,12 @@ export class BranchReviewInputs {
 type Publication = Extract<GitReviewAction, { kind: "publish" }>;
 type DraftAction = Extract<GitReviewAction, { kind: "create" | "edit" | "replyDraft" }>;
 type PendingPublication = { snapshot: string; action: Publication };
+type PublicationChoice = {
+  snapshot: string;
+  current: ReviewRound;
+  selected: ReadonlyMap<string, number>;
+  recipients: ReadonlySet<string>;
+};
 export type ReviewAttempts = {
   drafts: Map<string, DraftAction>;
   locations: Map<string, ReviewLocation>;
@@ -170,20 +176,19 @@ type ReviewState = {
   older?: number | null;
   past: ReviewDraft[];
   earlierDrafts?: number | null;
-  selected: ReadonlyMap<string, number>;
   seats: ReviewRecipient[];
-  recipients: string[];
   threads: ReviewThread[];
   next?: ReviewPage | null;
   openThread?: { thread: ReviewThread; replies: ReviewPost[]; next?: ReviewPage | null; tail?: { after: number; start: number } };
   publication?: PendingPublication;
   receiptId?: string;
+  receiptRecipients?: Publication["recipients"];
   receipts?: ReviewReceipt[];
 };
 
 const initial: ReviewState = {
-  loading: false, ready: false, inputsReadable: false, catalog: [], drafts: [], past: [], selected: new Map(),
-  seats: [], recipients: [], threads: [],
+  loading: false, ready: false, inputsReadable: false, catalog: [], drafts: [], past: [],
+  seats: [], threads: [],
 };
 
 export function draftLocation(anchor: ReviewAnchor | null, files: readonly ReviewFile[]): ReviewLocation | undefined {
@@ -198,14 +203,12 @@ export function draftLocation(anchor: ReviewAnchor | null, files: readonly Revie
   if (file) return { file: file.key, side: anchor.side, first: anchor.lines.start, end: anchor.lines.end };
 }
 
-export function selectedVersions(state: ReviewState, inputs: readonly BranchInput[]) {
+export function publicationDrafts(state: Pick<ReviewState, "current" | "drafts" | "inputFailure">, inputs: readonly BranchInput[]) {
   const { current } = state;
   if (!current || state.inputFailure) return [];
   const editing = new Set(inputs.map(item => item.edit?.message.messageId));
   return state.drafts.filter(draft => !editing.has(draft.message.messageId) &&
-    draft.message.reviewUid === current.reviewUid && draft.round === current.number &&
-    state.selected.get(draft.message.messageId) === draft.version)
-    .map(draft => ({ messageId: draft.message.messageId, version: draft.version }));
+    draft.message.reviewUid === current.reviewUid && draft.round === current.number);
 }
 
 export function createBranchReview(
@@ -248,9 +251,9 @@ export function createBranchReview(
     if (active) active = {};
     threadPages.clear();
     set({ ready: false, loading: false, inputsReadable: false, snapshot: undefined, savingInput: undefined, failure,
-      past: [], drafts: [], earlierDrafts: undefined, older: undefined, selected: new Map(), draftFailure: undefined,
+      past: [], drafts: [], earlierDrafts: undefined, older: undefined, draftFailure: undefined,
       catalog: [], earlier: undefined, threads: [], next: undefined, openThread: undefined, notice: undefined,
-      seats: [], recipients: [], receiptId: undefined, receipts: undefined, inputFailure: "denied" });
+      seats: [], receiptId: undefined, receiptRecipients: undefined, receipts: undefined, inputFailure: "denied" });
   }
 
   function accessDenied() {
@@ -275,14 +278,12 @@ export function createBranchReview(
       return;
     }
     if (binding === "continue") return answer.result;
-    const available = new Set(answer.recipients.map(item => item.assignmentUuid));
     const changed = state.snapshot && state.snapshot !== answer.snapshot;
     if (changed) threadPages.clear();
     set({
-      ...(changed && { drafts: [], older: undefined, selected: new Map(), threads: [], next: undefined,
-        openThread: undefined, receiptId: undefined, receipts: undefined }),
+      ...(changed && { drafts: [], older: undefined, threads: [], next: undefined,
+        openThread: undefined, receiptId: undefined, receiptRecipients: undefined, receipts: undefined }),
       snapshot: answer.snapshot, seats: answer.recipients,
-      recipients: state.recipients.filter(id => available.has(id)),
     });
     return answer.result;
   }
@@ -400,7 +401,6 @@ export function createBranchReview(
     }
     if (changed) {
       threadPages.clear();
-      patch.selected = new Map();
       patch.openThread = undefined;
       patch.threads = [];
       patch.next = undefined;
@@ -473,13 +473,6 @@ export function createBranchReview(
 
   function hasInput(input: BranchInput) {
     return input.checkout === checkout && inputs.getSnapshot().includes(input);
-  }
-
-  function unselect(id: string) {
-    if (!state.selected.has(id)) return;
-    const selected = new Map(state.selected);
-    selected.delete(id);
-    set({ selected });
   }
 
   function remember(input: BranchInput, retry = false) {
@@ -609,8 +602,7 @@ export function createBranchReview(
       set({ failure: "inputLimit" });
       return;
     }
-    if (edit) unselect(edit.message.messageId);
-    else lastPick = input.id;
+    if (!edit) lastPick = input.id;
     if (input.edit || input.body || input.storage) remember(input);
     return input;
   }
@@ -628,10 +620,7 @@ export function createBranchReview(
       body: edit?.body ?? "", quote: anchor?.quote,
     };
     if (inputs.put(input)) {
-      if (edit) {
-        unselect(edit.message.messageId);
-        remember(input);
-      }
+      if (edit) remember(input);
       return input;
     }
     set({ failure: "inputLimit" });
@@ -647,11 +636,9 @@ export function createBranchReview(
   }
 
   function addDraft(draft: ReviewDraft) {
-    const selected = new Map(state.selected);
-    selected.delete(draft.message.messageId);
     set({
       current: { reviewUid: draft.message.reviewUid, number: draft.round },
-      selected, notice: "saved",
+      notice: "saved",
       drafts: [draft, ...state.drafts.filter(item => item.message.messageId !== draft.message.messageId)],
     });
   }
@@ -702,15 +689,31 @@ export function createBranchReview(
     return pending;
   }
 
-  function publish() {
-    const selected = selectedVersions(state, inputs.getSnapshot());
-    const { current, snapshot } = state;
-    if (!current || !snapshot || (!state.publication && (!canWrite() || !selected.length))) return;
-    if (state.publication && !canRetryPublication()) return;
-    const action = state.publication?.action ?? {
-      kind: "publish", key: crypto.randomUUID(), reviewUid: current.reviewUid, round: current.number, selected,
-      recipients: state.recipients.map(assignmentUuid => ({ kind: "agent", assignmentUuid })),
-    } satisfies Publication;
+  function publish(choice?: PublicationChoice) {
+    const { current, snapshot, publication } = state;
+    if (!current || !snapshot) return;
+    let action: Publication;
+    if (publication) {
+      if (choice || !canRetryPublication()) return;
+      action = publication.action;
+    } else {
+      if (!choice || !canWrite() || !choice.selected.size) return;
+      const selected: Publication["selected"] = [];
+      for (const draft of publicationDrafts(state, inputs.getSnapshot())) {
+        const { messageId } = draft.message;
+        if (choice.selected.get(messageId) === draft.version) selected.push({ messageId, version: draft.version });
+      }
+      const recipients: Publication["recipients"] = [];
+      for (const { assignmentUuid } of state.seats) {
+        if (choice.recipients.has(assignmentUuid)) recipients.push({ kind: "agent", assignmentUuid });
+      }
+      if (snapshot !== choice.snapshot || !sameRound(current, choice.current) ||
+        selected.length !== choice.selected.size || recipients.length !== choice.recipients.size) {
+        set({ failure: "conflict" });
+        return;
+      }
+      action = { kind: "publish", key: crypto.randomUUID(), reviewUid: current.reviewUid, round: current.number, selected, recipients };
+    }
     return run(async epoch => {
       const publication = { action, snapshot };
       attempts.publication = publication;
@@ -730,8 +733,8 @@ export function createBranchReview(
         ...state.catalog.filter(item => item.current.reviewUid !== reviewUid)];
       const sent = new Set(action.selected.map(item => item.messageId));
       attempts.publication = undefined;
-      set({ current, notice: "published", selected: new Map(), drafts: state.drafts.filter(item => !sent.has(item.message.messageId)),
-        publication: undefined, catalog, recipients: [], receiptId: id, receipts: undefined });
+      set({ current, notice: "published", drafts: state.drafts.filter(item => !sent.has(item.message.messageId)),
+        publication: undefined, catalog, receiptId: id, receiptRecipients: action.recipients, receipts: undefined });
       await threads(epoch);
       if (state.openThread) await threads(epoch, {
         kind: "replies", after: 0, threadId: state.openThread.thread.root.revision.threadId,
@@ -806,8 +809,8 @@ export function createBranchReview(
   function chooseRound(current?: ReviewRound) {
     threadPages.clear();
     transition = undefined;
-    set({ current, threads: [], next: undefined, openThread: undefined, selected: new Map(), past: [], earlierDrafts: undefined,
-      receiptId: undefined, receipts: undefined, failure: undefined, draftFailure: undefined });
+    set({ current, threads: [], next: undefined, openThread: undefined, past: [], earlierDrafts: undefined,
+      receiptId: undefined, receiptRecipients: undefined, receipts: undefined, failure: undefined, draftFailure: undefined });
   }
 
   function select(current?: ReviewRound) {
@@ -885,7 +888,6 @@ export function createBranchReview(
       const { message, version } = draft;
       const result = await stored(epoch, { kind: "discardDraft", message, expectedVersion: version });
       if (active !== epoch || result?.kind !== "draftDiscarded") return;
-      unselect(message.messageId);
       attempts.locations.delete(message.messageId);
       set({ drafts: state.drafts.filter(item => item !== draft), past: state.past.filter(item => item !== draft) });
       return true;
@@ -954,18 +956,6 @@ export function createBranchReview(
     },
     earlier() {
       if (state.earlier) return run(epoch => catalog(epoch, state.earlier ?? undefined));
-    },
-    toggle(draft: ReviewDraft) {
-      const selected = new Map(state.selected);
-      const { messageId } = draft.message;
-      if (state.inputFailure || inputs.getSnapshot().some(input => input.edit?.message.messageId === messageId)) return;
-      if (selected.get(messageId) === draft.version) selected.delete(messageId);
-      else selected.set(messageId, draft.version);
-      set({ selected });
-    },
-    notify(id: string) {
-      const recipients = state.recipients.includes(id) ? state.recipients.filter(item => item !== id) : [...state.recipients, id];
-      set({ recipients });
     },
     checkDelivery() {
       const id = state.receiptId;

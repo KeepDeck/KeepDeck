@@ -318,14 +318,14 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
       else graph.openTip(item.commit);
     } else if (!("remote" in item) && !item.standalone) session.select(item.teamId);
   }
-  async function copy(value: string) {
+  const copy = useCallback(async (value: string) => {
     setCopyFailed(false);
     try {
       await clipboard.writeText(value);
     } catch {
       setCopyFailed(true);
     }
-  }
+  }, [clipboard]);
   const source = file?.source;
   const rangeFile = source?.kind === "commit" && source.rangeRevision !== undefined;
   const expiredRangeFile = rangeFile && file?.failure === "stale";
@@ -747,7 +747,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
         {snapshot ? reviewingBranch && reviewIdentity ? (
           <BranchReview key={reviewIdentity} identity={reviewIdentity} memory={reviewMemory} git={git} graph={graph}
             checkout={reviewInputCheckout(workspace.id, scope?.checkoutId, reviewIdentity)}
-            snapshot={snapshot} branch={branch} panes={workspace.panes} copy={copy} invalidate={session.invalidate}
+            snapshot={snapshot} branch={branch} panes={workspace.panes} teams={workspace.teams} copy={copy} invalidate={session.invalidate}
             back={closeBranchReview} />
         ) : (
           <div key={targetOf(facts, teamId)} className="kdg-body" onPointerDownCapture={enterBody}

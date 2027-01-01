@@ -142,10 +142,14 @@ it("reopens the input’s file, keeps another editor intact, and retries exact s
     expect(comparisons).toBeGreaterThan(2);
 
     await model.older();
-    expect(model.getSnapshot().selected.size).toBe(0);
-    model.toggle(saved[0]);
-    model.toggle(saved[16]);
-    await model.publish();
+    const selected = new Map([["draft-0", 1], ["draft-16", 17]]);
+    const choice = { current: round, snapshot: "snapshot", selected, recipients: new Set<string>() };
+    await model.publish(choice);
+    expect(writes).toHaveLength(2);
+    expect(model.getSnapshot().publication).toBeUndefined();
+    await model.refresh();
+    selected.set("draft-0", 2);
+    await model.publish(choice);
     expect(model.getSnapshot().publication?.action.selected).toEqual([
       { messageId: "draft-0", version: 2 }, { messageId: "draft-16", version: 17 },
     ]);
@@ -514,8 +518,8 @@ it.each(["another view", "late Save"] as const)("shows a second-page draft edit 
     assert(nextEdit);
     expect(nextEdit).toMatchObject({ body: "Version two", edit: { version: 2 } });
     expect(await current.model.discard(nextEdit)).toBe(true);
-    current.model.toggle(revised);
-    await current.model.publish();
+    await current.model.publish({ current: round, snapshot: "snapshot",
+      selected: new Map([[revised.message.messageId, revised.version]]), recipients: new Set() });
     expect(reviewBranch.mock.calls.some(([, , , , action]) => action.kind === "publish")).toBe(true);
   } finally {
     allowSave.resolve();

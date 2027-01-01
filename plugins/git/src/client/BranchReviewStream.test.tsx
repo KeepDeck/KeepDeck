@@ -299,6 +299,8 @@ it("keeps historical branch discussions and replies accessible after confirming 
       }
       if (action.kind === "publish" && saved && action.round === second.number &&
         action.selected.some(item => item.messageId === saved?.message.messageId && item.version === saved.version)) {
+        expect(action.selected).toEqual([{ messageId: saved.message.messageId, version: saved.version }]);
+        expect(action.recipients).toEqual([]);
         published = saved;
         saved = undefined;
         return response({ kind: "publication", publication: { id: "batch", number: 12, reviewUid: second.reviewUid, round: 2 } });
@@ -366,7 +368,6 @@ it("keeps historical branch discussions and replies accessible after confirming 
     expect(creates).toHaveLength(0);
     await click("Copy to current round", preview);
     expect(creates).toMatchObject([{ first: 1, end: 2, side: "after", body: "Old private note", review: second }]);
-    expect(model.getSnapshot().selected.size).toBe(0);
     expect(original?.body).toBe("Old private note");
     await click("Discard saved draft", past);
     await click("Cancel", past);
@@ -418,18 +419,39 @@ it("keeps historical branch discussions and replies accessible after confirming 
     expect(recovered.value).toBe("Fixed in this round");
     await click("Inline");
     expect(region().querySelector("textarea")?.value).toBe("Fixed in this round");
+    await click("Finish review · 1");
+    const earlierFinish = present(document.querySelector<HTMLElement>(".kdg-finish-panel"), "one saved draft");
+    expect(earlierFinish.querySelector('input[type="checkbox"]')).toBeNull();
+    await click("Cancel", earlierFinish);
     await click("Save draft", region());
     expect(region().textContent).toContain("Fixed in this round");
     expect(editorStorage.size).toBe(0);
     expect(host.querySelector('[aria-label="Branch changes"]')?.textContent).not.toContain("Fixed in this round");
-    const publish = [...recoveredSidebar.querySelectorAll("button")].find(button => button.textContent === "Publish selected (0)");
-    expect(publish?.disabled).toBe(true);
-    const replyRow = present([...recoveredSidebar.querySelectorAll<HTMLElement>(".kdg-stream-draft-item")]
-      .find(row => row.textContent?.includes("Fixed in this round")), "new reply draft");
-    await act(async () => present(replyRow.querySelector<HTMLInputElement>('input[type="checkbox"]'), "draft selection").click());
-    await click("Publish selected (1)", recoveredSidebar);
+    await click("Finish review · 2");
+    const finish = present(document.querySelector<HTMLElement>(".kdg-finish-panel"), "finish review");
+    function checkbox(body: string) {
+      const row = present([...document.querySelectorAll<HTMLElement>(".kdg-finish-comment")]
+        .find(item => item.textContent?.includes(body)), body);
+      return present(row.querySelector<HTMLInputElement>('input[type="checkbox"]'), "draft selection");
+    }
+    expect(checkbox("Fixed in this round").checked).toBe(true);
+    await act(async () => checkbox("Old private note").click());
+
+    // A different view can save a revision while this confirmation is open.
+    const originalReply = present(saved, "saved reply");
+    saved = { ...originalReply, body: "Revised in another view", version: originalReply.version + 1 };
+    await act(async () => { await model.refresh(); });
+    expect(checkbox("Revised in another view").checked).toBe(false);
+    expect(checkbox("Old private note").checked).toBe(false);
+    await click("Cancel", finish);
+    await click("Finish review · 2");
+    const reopenedFinish = present(document.querySelector<HTMLElement>(".kdg-finish-panel"), "reopened finish review");
+    expect(checkbox("Revised in another view").checked).toBe(true);
+    expect(checkbox("Old private note").checked).toBe(false);
+    await click("Publish 1 comment", reopenedFinish);
+    expect(model.getSnapshot().drafts.map(item => item.message.messageId)).toEqual(["copy"]);
     expect(region().textContent).not.toContain("Private reply draft");
-    expect(region().textContent).toContain("Fixed in this round");
+    expect(region().textContent).toContain("Revised in another view");
   } finally {
     act(() => root.unmount());
     host.remove();
