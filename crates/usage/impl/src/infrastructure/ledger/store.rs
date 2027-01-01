@@ -12,12 +12,13 @@ pub mod earlier;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use keepdeck_sqlite::{Error, Result};
+use rpds::{RedBlackTreeMapSync as Map, RedBlackTreeSetSync as Set};
 use rusqlite::types::ValueRef;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row, Transaction, TransactionBehavior};
 use serde::de::DeserializeOwned;
@@ -27,7 +28,7 @@ use super::prices;
 use super::LOG;
 use crate::domain::booking::account::{Account, AccountChange, Amounts};
 use crate::domain::booking::amount::Amount;
-use crate::domain::booking::runs::{Process, RunChange, Runs};
+use crate::domain::booking::runs::{Process, RunChange};
 use crate::domain::booking::{CallChange, Facts, Kept, KnownCall, KnownTotal, Needs, SessionCall};
 use crate::domain::bucket::{Bucket, Slot, BUCKET_MS};
 use crate::domain::key::Key;
@@ -179,7 +180,7 @@ impl Store {
         let mut rows = tx.prepare("SELECT id, agent, session_id, first_seen FROM session")?;
         let mut rows = rows.query([])?;
         while let Some(row) = rows.next()? {
-            let spent = Spent { first_seen: row.get(3)?, newest_call: None, buckets: BTreeMap::new(), accounts: BTreeMap::new(), runs: Runs::default() };
+            let spent = Spent::seen(row.get(3)?);
             sessions.insert(row.get(0)?, (Session { agent: row.get(1)?, id: row.get(2)? }, spent));
         }
         let mut rows = tx.prepare("SELECT session, MAX(at) FROM call GROUP BY session")?;
@@ -189,7 +190,7 @@ impl Store {
                 spent.newest_call = row.get(1)?;
             }
         }
-        let mut unreadable = BTreeSet::new();
+        let mut unreadable = Set::default();
         let mut rows = tx.prepare("SELECT session, start, model, mode, tier, tokens, count, calls, first_at, last_at, place FROM bucket")?;
         let mut rows = rows.query([])?;
         while let Some(row) = rows.next()? {
@@ -202,17 +203,17 @@ impl Store {
             };
             match bucket(row) {
                 Some(bucket) => {
-                    spent.buckets.insert(slot, bucket);
+                    spent.buckets.insert_mut(slot, bucket);
                 }
                 None => {
                     log::warn!(target: LOG, "a bucket cannot be read: {session:?}, {slot:?}");
-                    unreadable.insert((session.clone(), slot));
+                    unreadable.insert_mut((session.clone(), slot));
                 }
             }
         }
         for (session, key, account) in accounts(&tx)? {
             if let Some((_, spent)) = sessions.get_mut(&session) {
-                spent.accounts.insert(key, account);
+                spent.accounts.insert_mut(key, account);
             }
         }
         for (session, process) in processes(&tx)? {
@@ -223,7 +224,6 @@ impl Store {
         let held_back = tx.query_row("SELECT COUNT(*) FROM set_aside", [], |r| r.get::<_, i64>(0))? as u64;
         let (corrections, unread_decision) = corrections(&tx)?;
         let contents = Contents {
-            sessions: sessions.into_values().map(|(session, spent)| (session, Arc::new(spent))).collect(),
             unreadable,
             journal: Arc::new(prices::journal(&tx)?),
             catalogue: Looked { etag: meta(&tx, CATALOGUE_ETAG)?, at: number(&tx, CATALOGUE_AT)? },
@@ -233,7 +233,8 @@ impl Store {
             corrections,
             unread_decision,
             ends: unread_ends(&tx)?,
-        };
+            ..Contents::default()
+        }.with_sessions(sessions.into_values());
         Ok((mark, contents))
     }
 
@@ -449,15 +450,15 @@ fn processes(tx: &Transaction<'_>) -> Result<Vec<(i64, Process)>> {
 
 /// The sessions whose file's end nobody read. One whose place cannot be read
 /// could not be booked anywhere.
-fn unread_ends(tx: &Transaction<'_>) -> Result<BTreeMap<Session, Arc<UnreadEnd>>> {
-    let mut ends = BTreeMap::new();
+fn unread_ends(tx: &Transaction<'_>) -> Result<Map<Session, Arc<UnreadEnd>>> {
+    let mut ends = Map::default();
     let mut rows = tx.prepare("SELECT s.agent, s.session_id, e.place, e.file FROM unread_end e JOIN session s ON s.id = e.session")?;
     let mut rows = rows.query([])?;
     while let Some(row) = rows.next()? {
         let session = Session { agent: row.get(0)?, id: row.get(1)? };
         match readable(row, 2) {
             Some(place) => {
-                ends.insert(session, Arc::new(UnreadEnd { place, file: row.get(3)? }));
+                ends.insert_mut(session, Arc::new(UnreadEnd { place, file: row.get(3)? }));
             }
             None => log::warn!(target: LOG, "the place of an unread end cannot be read: {session:?}"),
         }
@@ -484,8 +485,8 @@ fn session_call(row: &Row<'_>) -> rusqlite::Result<SessionCall> {
 
 /// The decisions on double counts, and the highest number of one that cannot
 /// be read: it decides nothing.
-fn corrections(tx: &Transaction<'_>) -> Result<(BTreeMap<i64, Correction>, i64)> {
-    let (mut corrections, mut unread) = (BTreeMap::new(), 0);
+fn corrections(tx: &Transaction<'_>) -> Result<(Map<i64, Correction>, i64)> {
+    let (mut corrections, mut unread) = (Map::default(), 0);
     let all = "SELECT c.id, s.agent, s.session_id, c.model, c.start, c.tokens, c.first_at, c.last_at, c.calls, c.decision
                  FROM correction c LEFT JOIN session s ON s.id = c.session";
     let mut rows = tx.prepare(all)?;
@@ -494,7 +495,7 @@ fn corrections(tx: &Transaction<'_>) -> Result<(BTreeMap<i64, Correction>, i64)>
         let id = row.get(0)?;
         match correction(row) {
             Some(correction) => {
-                corrections.insert(id, correction);
+                corrections.insert_mut(id, correction);
             }
             None => {
                 log::warn!(target: LOG, "decision {id} on a double count cannot be read");

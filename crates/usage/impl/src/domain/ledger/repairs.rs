@@ -415,34 +415,39 @@ impl Contents {
     /// As the decisions leave it.
     pub(super) fn correct(&mut self, correcting: &Correcting) {
         for ((session, slot), tokens) in &correcting.buckets {
-            let spent = self.sessions.get_mut(session).map(Arc::make_mut);
+            let spent = session_mut(&mut self.sessions, session);
             if let Some(bucket) = spent.and_then(|spent| spent.buckets.get_mut(slot)) {
                 bucket.tokens = tokens.clone();
+                self.recent.record(session, slot);
             }
         }
         for (session, model) in &correcting.anew {
-            let Some(spent) = self.sessions.get_mut(session).map(Arc::make_mut) else { continue };
-            for account in spent.accounts.values_mut().filter(|account| account.model.as_ref() == Some(model)) {
-                account.amounts = None;
+            let Some(spent) = session_mut(&mut self.sessions, session) else { continue };
+            for (key, account) in &spent.accounts.clone() {
+                if account.model.as_ref() == Some(model) && account.amounts.is_some() {
+                    spent.account(&mut self.starts, *key, Some(Account { amounts: None, ..account.clone() }));
+                }
             }
         }
-        self.corrections.extend(correcting.corrections.iter().map(|(id, correction)| (*id, correction.clone())));
+        for (id, correction) in &correcting.corrections {
+            self.corrections.insert_mut(*id, correction.clone());
+        }
     }
 
     /// Without the calls and totals from before then. An account goes on
     /// without its total, but for one the store has nothing else of.
     pub(super) fn forget(&mut self, before: f64) {
-        for spent in self.sessions.values_mut() {
+        for (session, spent) in &self.sessions.clone() {
             let is_old = |account: &Account| account.last.as_ref().is_some_and(|last| last.at < before);
             let newest_is_old = spent.newest_call.is_some_and(|newest| newest < before);
             if !newest_is_old && !spent.accounts.values().any(is_old) {
                 continue;
             }
-            let spent = Arc::make_mut(spent);
-            spent.newest_call = spent.newest_call.filter(|_| !newest_is_old);
-            spent.accounts.retain(|_, account| !is_old(account) || account.model.is_some());
-            for account in spent.accounts.values_mut().filter(|account| is_old(account)) {
-                account.last = None;
+            let updated = session_mut(&mut self.sessions, session).expect("a session just read");
+            updated.newest_call = spent.newest_call.filter(|_| !newest_is_old);
+            for (key, account) in spent.accounts.iter().filter(|(_, account)| is_old(account)) {
+                let kept = account.model.as_ref().map(|_| Account { last: None, ..account.clone() });
+                updated.account(&mut self.starts, *key, kept);
             }
         }
     }

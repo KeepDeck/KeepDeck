@@ -154,7 +154,7 @@ impl Ends {
 
     /// What the store holds otherwise than memory, as it is to be there; none
     /// for one that goes.
-    pub(super) fn unlike(&self, held: &BTreeMap<Session, Arc<UnreadEnd>>) -> BTreeMap<Session, Option<Arc<UnreadEnd>>> {
+    pub(super) fn unlike(&self, held: &Map<Session, Arc<UnreadEnd>>) -> BTreeMap<Session, Option<Arc<UnreadEnd>>> {
         if !self.loaded {
             return BTreeMap::new();
         }
@@ -167,7 +167,7 @@ impl Ends {
 
 impl State {
     /// The store was loaded: the first time, memory gets what it lacks.
-    pub(super) fn ends_loaded(&mut self, held: &BTreeMap<Session, Arc<UnreadEnd>>) {
+    pub(super) fn ends_loaded(&mut self, held: &Map<Session, Arc<UnreadEnd>>) {
         if std::mem::replace(&mut self.ends.loaded, true) {
             return;
         }

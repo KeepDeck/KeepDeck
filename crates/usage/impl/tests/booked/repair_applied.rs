@@ -56,7 +56,7 @@ async fn suspected(files: &Files) -> App {
     app
 }
 
-fn buckets(app: &App) -> BTreeMap<Slot, Bucket> {
+fn buckets(app: &App) -> rpds::RedBlackTreeMapSync<Slot, Bucket> {
     app.state().contents().unwrap().sessions[&session("s")].buckets.clone()
 }
 

@@ -172,8 +172,11 @@ fn a_line_is_taken_out_put_back_and_never_offered_again() {
     assert_eq!((&row.model[..], row.model_name.as_deref()), ("anthropic/opus", Some("opus")), "no list has it: called as in the figures");
 
     let job = apply_all(&run);
+    let before = run.state.contents().unwrap().clone();
     assert_eq!(asked(&mut run, &mut disk, job), done(&[1], Some("a copy")));
     run.matches(&disk);
+    let changed = run.state.contents().unwrap().changes_since(&before).unwrap();
+    assert_eq!(changed, [(session("s"), disk.corrections[&1].line.slot())], "the amount moved without changing the date");
     assert_eq!((disk.output("s"), run.copies, offers(&run), decisions(&run)), (170.0, 1, vec![], vec![(1, Decision::Applied)]));
     assert_eq!(offers(&looked_through(&mut disk)), []);
 
