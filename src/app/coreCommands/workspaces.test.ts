@@ -7,7 +7,9 @@ import {
   workspace,
 } from "./testSupport";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { recordsOf } from "../../testing/values.test-support";
+import { handleMcpLine } from "../../domain/mcp";
+import { recordOf, recordsOf, stringOf } from "../../testing/values.test-support";
+import { bindCommands } from "../mcp/builtinAccess";
 import { workspaceArchivedMessage } from "./targets";
 
 beforeEach(() => {
@@ -137,12 +139,10 @@ describe("workspace commands", () => {
       { id: "team-1", name: "api", role: "impl-1" },
       { id: "team-2", name: "web", role: "lead" },
     ]);
+    expect(recordsOf(row.panes, "panes")[0]).not.toHaveProperty("cwd");
   });
 
-  it("answers a directory once, on the team — a pane names none of its own", async () => {
-    // A pane runs where its team runs. Saying so again per member answered
-    // twice, and differently while the worktree was being created: the team
-    // named the branch it was heading for, the pane said null.
+  it("omits a pending pane's launch directory while its team provisions a worktree", async () => {
     const { registry } = setup([
       workspace({
         teams: [
@@ -155,7 +155,10 @@ describe("workspace commands", () => {
             },
           },
         ],
-        panes: [{ id: "p1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } }],
+        panes: [{
+          id: "p1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" },
+          start: { kind: "pending" },
+        }],
       }),
     ]);
     const result = await registry.execute("workspace.list", {}, PERSON);
@@ -168,6 +171,59 @@ describe("workspace commands", () => {
       expect(panes[0]).not.toHaveProperty("cwd");
       expect(panes[0]).not.toHaveProperty("branch");
     }
+  });
+
+  it("returns a pane's saved launch directory separately from the team's new target through MCP", async () => {
+    const root = "/mi-pad/kernel";
+    const target = "/trees/k0";
+    const teamId = "team-1";
+    const { registry } = setup([
+      workspace({
+        name: "Mi Pad",
+        cwd: root,
+        folders: [{ id: "kernel", path: root }, { id: "k0", path: "/mi-pad/k0" }],
+        teams: [{
+          id: teamId,
+          name: "Mi Pad team",
+          location: { kind: "attached", cwd: target, branch: "kd/k0" },
+          target: { kind: "legacy" },
+        }],
+        panes: [
+          {
+            id: "lead", agentType: "claude", team: { roleId: null, teamId, role: "lead" },
+            start: { kind: "fixed", cwd: root },
+          },
+          {
+            id: "member", agentType: "claude", team: { roleId: null, teamId, role: "impl-1" },
+            start: { kind: "fixed", cwd: target },
+          },
+          {
+            id: "unresolved", agentType: "claude", team: { roleId: null, teamId, role: "impl-2" },
+            session: { id: "old", boundAt: "2026-12-31T09:00:00.000Z" },
+            start: { kind: "unresolved", original: { agent: "claude", sessionId: "old", cwd: "/old" } },
+          },
+        ],
+      }),
+    ]);
+    const reply = await handleMcpLine(
+      { bind: (caller) => bindCommands(registry, caller, { id: "lead", workspaceId: "ws-1", label: "Lead" }) },
+      () => ({ name: "KeepDeck", version: "0.0.0" }),
+      JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "workspace_list" } }),
+      { pane: "lead" },
+    );
+    const line = typeof reply === "function" ? reply() : reply;
+    const envelope = recordOf(JSON.parse(stringOf(line, "MCP reply")), "MCP envelope");
+    const result = recordOf(envelope.result, "MCP result");
+    const [content] = recordsOf(result.content, "MCP content");
+    const [row] = recordsOf(JSON.parse(stringOf(content.text, "workspace list")), "workspaces");
+    const [lead, member, unresolved] = recordsOf(row.panes, "panes");
+    expect(row.cwd).toBe(root);
+    expect(row.teams).toEqual([
+      { id: teamId, name: "Mi Pad team", status: "ready", cwd: target, branch: "kd/k0", members: ["lead", "member", "unresolved"] },
+    ]);
+    expect(lead).toMatchObject({ id: "lead", cwd: root });
+    expect(member).not.toHaveProperty("cwd");
+    expect(unresolved).not.toHaveProperty("cwd");
   });
 
   it("carries what each agent is DOING, so asking a teammate costs nothing", async () => {

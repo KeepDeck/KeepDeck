@@ -6,6 +6,9 @@ import {
   createIsOut,
   membersOf,
   paneDisplayTitle,
+  paneExecutionCwd,
+  sameDirectory,
+  teamOfPane,
   teamsOf,
   type AgentLifecycle,
   type Team,
@@ -38,6 +41,10 @@ function teamStatus(team: Team): "creating" | "failed" | "ready" {
   return createIsOut(team.location) ? "creating" : "ready";
 }
 
+function teamTargetCwd(team: Team): string | null {
+  return team.location.kind === "attached" ? team.location.cwd : null;
+}
+
 /**
  * The `workspace.*` area of the core set: what the deck holds — workspaces,
  * their teams and panes — and which workspace is on screen.
@@ -53,7 +60,8 @@ export function registerWorkspaceCommands(
       // to correct a stuck teammate had this answer in front of it and was
       // never told the field was there.
       title:
-        "List workspaces, their teams and agents. Each agent's `activity` is what it is doing now: `working` (a turn is running, `since` when), `waiting` (on its user — a permission or a question), `done` (its last turn ended; `interrupted` if cut short), `failed` (its last turn died on an API error), `started` or `ready` (up, no turn yet), `starting`, `restarting`, or why its agent is not running (`suspended`, `exited`, `workspace-archived`, …) — mail to it is then refused. A null activity means the deck has no current report. Each agent's `lastReported` is the model and effort its main conversation last reported in this run, and `observedAt` when KeepDeck received that; they may have changed since. A null `lastReported` means no report, a null `effort` that it is unknown. A model may be reported by its full name where `agent.models` lists a short id with that name as `resolvedId`. `team.role` is its address on its team. `archived`: the workspace is put away — nothing in it runs, and only the user can restore it",
+        "List workspaces, their teams and agents. The workspace's `cwd` is its first folder. `teams[].cwd` is the team's target for new launches and is null until its directory is ready. `panes[].cwd` gives the pane's known launch directory when it differs from the team's target or the target is null. An absent pane `cwd` can mean either a match or an unknown launch directory. " +
+        "Each agent's `activity` is what it is doing now: `working` (a turn is running, `since` when), `waiting` (on its user — a permission or a question), `done` (its last turn ended; `interrupted` if cut short), `failed` (its last turn died on an API error), `started` or `ready` (up, no turn yet), `starting`, `restarting`, or why its agent is not running (`suspended`, `exited`, `workspace-archived`, …) — mail to it is then refused. A null activity means the deck has no current report. Each agent's `lastReported` is the model and effort its main conversation last reported in this run, and `observedAt` when KeepDeck received that; they may have changed since. A null `lastReported` means no report, a null `effort` that it is unknown. A model may be reported by its full name where `agent.models` lists a short id with that name as `resolvedId`. `team.role` is its address on its team. `archived`: the workspace is put away — nothing in it runs, and only the user can restore it",
       args: [],
       run: () => {
         const deck = deps.deck();
@@ -64,37 +72,33 @@ export function registerWorkspaceCommands(
           cwd: ws.cwd,
           active: ws.id === deck.activeId,
           archived: ws.archived !== undefined,
-          // The teams and where each runs — the ONE place a directory is
-          // answered. A pane runs where its team runs, and saying so again
-          // per member answered twice, and differently while a worktree
-          // was being created: the team named the branch it was heading
-          // for, the pane said null. `cwd` is null while the team's
-          // worktree is still being created — never the workspace root,
-          // which is a directory the team will not run in.
           teams: teamsOf(ws).map((team) => ({
             id: team.id,
             name: team.name,
             status: teamStatus(team),
-            cwd: team.location.kind === "attached" ? team.location.cwd : null,
+            cwd: teamTargetCwd(team),
             branch:
               team.location.kind === "attached"
                 ? (team.location.branch ?? null)
                 : (team.location.intent.branch ?? null),
             members: membersOf(ws, team.id).map((pane) => pane.id),
           })),
-          panes: ws.panes.map((p, i) => ({
-            id: p.id,
-            title: paneDisplayTitle(p, i, agents),
-            agentType: p.agentType,
-            activity: rosterActivity(deps.reachOf(p.id), deps.activityOf(p.id)),
-            lastReported: modelReported(
-              deps.reachOf(p.id)?.kind === "running" && p.session ? deps.reportedModelOf(p.id, p.session.id) : undefined,
-            ),
-            // Who this agent is on its team. The roster is where an agent
-            // learns the roles it may write to, so the field is here rather
-            // than behind a command of its own.
-            team: teamOf(ws, p),
-          })),
+          panes: ws.panes.map((p, i) => {
+            const cwd = paneExecutionCwd(ws, p);
+            const target = teamTargetCwd(teamOfPane(ws, p));
+            const hasOwnCwd = cwd !== null && (target === null || !sameDirectory(cwd, target));
+            return {
+              id: p.id,
+              title: paneDisplayTitle(p, i, agents),
+              agentType: p.agentType,
+              activity: rosterActivity(deps.reachOf(p.id), deps.activityOf(p.id)),
+              lastReported: modelReported(
+                deps.reachOf(p.id)?.kind === "running" && p.session ? deps.reportedModelOf(p.id, p.session.id) : undefined,
+              ),
+              team: teamOf(ws, p),
+              ...(hasOwnCwd ? { cwd } : {}),
+            };
+          }),
         }));
       },
     }),
