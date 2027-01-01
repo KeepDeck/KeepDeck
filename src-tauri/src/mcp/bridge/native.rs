@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     discussions::mcp::{Cancellation, Owner, Panel},
-    mcp::git::{self, Intent},
+    mcp::git::{self, Ask},
 };
 use serde_json::{json, Value};
 
@@ -13,7 +13,7 @@ struct Decision {
 }
 
 pub(crate) struct Native {
-    pub(super) routes: ProtectedTools<Intent>,
+    pub(super) routes: ProtectedTools<Ask>,
     pub(crate) owner: Arc<Owner>,
     decisions: Mutex<HashMap<u64, Decision>>,
 }
@@ -100,12 +100,12 @@ impl McpBridge {
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            let intent = resolve(&frame.pane, frame.via_service, &args)?;
+            let ask = resolve(&frame.pane, frame.via_service, &args)?;
             let call = self.native.owner.begin(
                 &frame.pane,
                 frame.session.map(|s| s.0),
                 frame.via_service,
-                intent,
+                ask,
                 deadline,
             )?;
             let call = match panel {

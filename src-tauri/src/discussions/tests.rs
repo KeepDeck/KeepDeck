@@ -37,6 +37,7 @@ mod compare;
 mod mcp;
 mod notices;
 mod pinned;
+mod recipients;
 mod talk;
 
 const FIRST: &str = "11111111-1111-4111-8111-111111111111";
@@ -58,10 +59,13 @@ impl Host {
     }
 
     fn with_root(path: &Path, uuid: &str, gate: Gate, id: u64, root: &str) -> Self {
-        let pane = PaneId(1);
+        Self::with_members(path, gate, root, &[(1, id, uuid)])
+    }
+
+    /// Live members of one team, each a pane, its session and its assignment.
+    fn with_members(path: &Path, gate: Gate, root: &str, members: &[(u64, u64, &str)]) -> Self {
         let team = TeamId("team-r".into());
         let instance = "ws-a#1".to_string();
-        let session = SessionId(id);
         let starts = StartFacts {
             seq: 1,
             deck_rev: Revision(1),
@@ -85,35 +89,37 @@ impl Host {
                 },
             )]
             .into(),
-            panes: [(
-                pane,
-                StartPane {
-                    choice: None,
-                    assignment_uuid: Some(uuid.into()),
-                    workspace: ws(),
-                    instance,
-                    team,
-                    agent: "cli-a".into(),
-                    available: true,
-                    supports_resume: true,
-                    remote: false,
-                    cwd: Some(Dir::new(root)),
-                    idle: StartIdle::Ready,
-                    conversation: None,
-                    bound: false,
-                    input: 1,
-                    size_epoch: 1,
-                    plan: None,
-                    slot: Slot::Live {
-                        open: CommandId {
-                            op: OpId(3),
-                            index: 0,
+            panes: members
+                .iter()
+                .map(|&(pane, session, uuid)| {
+                    let seat = StartPane {
+                        choice: None,
+                        assignment_uuid: Some(uuid.into()),
+                        workspace: ws(),
+                        instance: instance.clone(),
+                        team: team.clone(),
+                        agent: "cli-a".into(),
+                        available: true,
+                        supports_resume: true,
+                        remote: false,
+                        cwd: Some(Dir::new(root)),
+                        idle: StartIdle::Ready,
+                        conversation: None,
+                        bound: false,
+                        input: 1,
+                        size_epoch: 1,
+                        plan: None,
+                        slot: Slot::Live {
+                            open: CommandId {
+                                op: OpId(3),
+                                index: 0,
+                            },
+                            session: SessionId(session),
                         },
-                        session,
-                    },
-                },
-            )]
-            .into(),
+                    };
+                    (PaneId(pane), seat)
+                })
+                .collect(),
         };
         let mut workspace = deck();
         workspace.workspaces[0].cwd = Dir::new(root);
@@ -132,42 +138,44 @@ impl Host {
             },
             update,
         );
-        let attempt = AttemptId(8);
-        let owner = LaunchOwner::Pane { pane };
-        state.attempts.insert(
-            attempt,
-            Attempt {
-                workspace: ws(),
-                owner: owner.clone(),
-                dir: None,
-                by: None,
-            },
-        );
-        let _session_effects = step(
-            &mut state,
-            Event::SessionAppeared {
-                session,
-                attempt: Some(attempt),
-                owner: owner.clone(),
-                dir: None,
-            },
-            update,
-        );
         let mut rows = Sessions::new(Duration::ZERO);
-        rows.rows.insert(
-            session.0,
-            Row {
-                tag: Tag {
-                    owner,
+        for &(pane, session, _) in members {
+            let attempt = AttemptId(session + 1);
+            let owner = LaunchOwner::Pane { pane: PaneId(pane) };
+            state.attempts.insert(
+                attempt,
+                Attempt {
+                    workspace: ws(),
+                    owner: owner.clone(),
                     dir: None,
-                    attempt,
+                    by: None,
                 },
-                phase: Phase::Live,
-                secret: None,
-                mode: SessionMode::Pane,
-                served_on: false,
-            },
-        );
+            );
+            let _session_effects = step(
+                &mut state,
+                Event::SessionAppeared {
+                    session: SessionId(session),
+                    attempt: Some(attempt),
+                    owner: owner.clone(),
+                    dir: None,
+                },
+                update,
+            );
+            rows.rows.insert(
+                session,
+                Row {
+                    tag: Tag {
+                        owner,
+                        dir: None,
+                        attempt,
+                    },
+                    phase: Phase::Live,
+                    secret: None,
+                    mode: SessionMode::Pane,
+                    served_on: false,
+                },
+            );
+        }
         let (lifecycle, states) = watch::channel(At {
             version: 1,
             value: state,

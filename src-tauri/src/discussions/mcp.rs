@@ -1,14 +1,14 @@
 //! Host projection of the built-in activation. Lifecycle owns placement,
 //! the PTY machine owns the live terminal, Discussions owns attribution.
 use super::*;
-use crate::mcp::git::Intent;
+use crate::mcp::git::{Addressee, Ask, Intent};
 use keepdeck_discussions_api::Resource;
 use keepdeck_git_operations::domain::reading::Reading;
 use keepdeck_git_operations::infrastructure::review::Pair;
 use keepdeck_lifecycle_api::LiveDirectory;
 use keepdeck_mcp_connections::WorkerRequest;
 use serde::Deserialize;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -286,6 +286,48 @@ impl Registry {
         self.leases.insert(pane.to_owned(), lease.clone());
         Some(lease)
     }
+
+    /// Who the caller means, as the exact assignments of this moment. A role
+    /// names the one running member of the caller's own team who holds it.
+    /// From here on the request keeps that assignment: the commit checks it
+    /// again and never looks for whoever has the role by then.
+    fn recipients(&self, caller: &Seat, to: Vec<Addressee>) -> Option<Vec<Author>> {
+        let mut holders = HashMap::new();
+        {
+            let roles: HashSet<&str> = to
+                .iter()
+                .filter_map(|who| match who {
+                    Addressee::Role(role) => Some(role.as_str()),
+                    Addressee::User | Addressee::Assignment(_) => None,
+                })
+                .collect();
+            if !roles.is_empty() {
+                for seat in self.seats.values() {
+                    if seat.workspace == caller.workspace
+                        && seat.instance == caller.instance
+                        && seat.team == caller.team
+                        && roles.contains(seat.role.as_str())
+                        && holders
+                            .insert(seat.role.as_str(), &seat.assignment)
+                            .is_some()
+                    {
+                        return None;
+                    }
+                }
+            }
+        }
+        to.into_iter()
+            .map(|who| {
+                Some(match who {
+                    Addressee::User => Author::User,
+                    Addressee::Assignment(assignment_uuid) => Author::Agent { assignment_uuid },
+                    Addressee::Role(role) => Author::Agent {
+                        assignment_uuid: (*holders.get(role.as_str())?).clone(),
+                    },
+                })
+            })
+            .collect()
+    }
 }
 
 #[derive(Default)]
@@ -426,14 +468,23 @@ impl Owner {
         pane: &str,
         session: Option<u64>,
         via_service: bool,
-        intent: Intent,
+        ask: impl Into<Ask>,
         deadline: Instant,
     ) -> Option<Call> {
         let service = self.service.get()?.clone();
-        let lease = self.registry.lock().ok()?.resolve(&service, pane)?;
+        let mut registry = self.registry.lock().ok()?;
+        let lease = registry.resolve(&service, pane)?;
         if lease.seat.shared && !via_service {
             return None;
         }
+        let intent = match ask.into() {
+            Ask::Ready(intent) => intent,
+            Ask::Publish(mut publish) => {
+                let to = std::mem::take(&mut publish.to);
+                publish.addressed(registry.recipients(&lease.seat, to)?)
+            }
+        };
+        drop(registry);
         let request = lease.held(&service, None, |held| {
             WorkerRequest::begin(pane, session, deadline, held)
         })??;

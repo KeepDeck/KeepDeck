@@ -1,6 +1,8 @@
 //! Decode only the original scalar MCP arguments. The main page can admit
 //! a pending request, never replace its operation or its arguments.
-use keepdeck_discussions_api::{Message, Request, ReviewPage, ReviewRound, Slice, ThreadAction};
+use keepdeck_discussions_api::{
+    Author, Message, Request, ReviewPage, ReviewRound, Revision, Slice, ThreadAction,
+};
 use keepdeck_git_operations::{
     domain::{
         talk::marked,
@@ -9,7 +11,7 @@ use keepdeck_git_operations::{
     infrastructure::review::{Action, Pane, ReviewRequest},
 };
 use keepdeck_mcp_connections::ProtectedTools;
-use serde::de::DeserializeOwned;
+use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{Map, Value};
 
 /// Where the two commits of a comparison come from.
@@ -56,8 +58,94 @@ pub(crate) enum Intent {
     },
 }
 
-pub(super) fn routes() -> ProtectedTools<Intent> {
-    let mut routes = ProtectedTools::<Intent>::new();
+/// What a call asks for, before the owner of the seats has said who it names.
+pub(crate) enum Ask {
+    Ready(Intent),
+    Publish(Publish),
+}
+
+impl From<Intent> for Ask {
+    fn from(intent: Intent) -> Self {
+        Self::Ready(intent)
+    }
+}
+
+/// A publication whose recipients are still as the agent wrote them.
+pub(crate) struct Publish {
+    pub(crate) to: Vec<Addressee>,
+    code: Option<(String, String)>,
+    review_uid: String,
+    round: u32,
+    selected: Vec<Revision>,
+    key: String,
+}
+
+impl Publish {
+    pub(crate) fn addressed(self, recipients: Vec<Author>) -> Intent {
+        let action = Action::Publish {
+            review_uid: self.review_uid,
+            round: self.round,
+            selected: self.selected,
+            recipients,
+            key: self.key,
+        }
+        .prepare();
+        match self.code {
+            Some((file, snapshot)) => Intent::Review {
+                file,
+                snapshot: Some(snapshot),
+                action,
+            },
+            None => Intent::Stored(action.operation().clone()),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(try_from = "Recipient")]
+pub(crate) enum Addressee {
+    User,
+    Assignment(String),
+    /// A teammate's address, such as impl-1.
+    Role(String),
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all_fields = "camelCase",
+    rename_all = "camelCase",
+    deny_unknown_fields
+)]
+enum Recipient {
+    User,
+    Agent {
+        assignment_uuid: Option<String>,
+        role: Option<String>,
+    },
+}
+
+impl TryFrom<Recipient> for Addressee {
+    type Error = &'static str;
+
+    fn try_from(wire: Recipient) -> Result<Self, Self::Error> {
+        match wire {
+            Recipient::User => Ok(Self::User),
+            Recipient::Agent {
+                assignment_uuid: Some(uuid),
+                role: None,
+            } => Ok(Self::Assignment(uuid)),
+            Recipient::Agent {
+                assignment_uuid: None,
+                role: Some(role),
+            } => Ok(Self::Role(role)),
+            Recipient::Agent { .. } => Err("either role or assignmentUuid"),
+        }
+    }
+}
+
+pub(super) fn routes() -> ProtectedTools<Ask> {
+    let mut routes = ProtectedTools::<Ask>::new();
     for tool in [
         "changes",
         "compare",
@@ -177,17 +265,6 @@ impl Args {
                 body: self.take("body")?,
                 key: self.take("key")?,
             },
-            "publish" => Action::Publish {
-                review_uid: self.take("review")?,
-                round: self.take("round")?,
-                selected: self.json("selected")?,
-                recipients: if self.0.contains_key("recipients") {
-                    self.json("recipients")?
-                } else {
-                    vec![]
-                },
-                key: self.take("key")?,
-            },
             "present" => Action::Present {
                 current: self.round()?,
                 assignment_epoch: Some(self.take("assignmentEpoch")?),
@@ -220,7 +297,30 @@ impl Args {
         })
     }
 
-    fn decode(mut self, tool: &str) -> Option<Intent> {
+    fn publish(&mut self) -> Option<Publish> {
+        Some(Publish {
+            to: if self.0.contains_key("recipients") {
+                self.json("recipients")?
+            } else {
+                vec![]
+            },
+            code: if self.0.contains_key("file") {
+                Some((self.take("file")?, self.take("snapshot")?))
+            } else {
+                None
+            },
+            review_uid: self.take("review")?,
+            round: self.take("round")?,
+            selected: self.json("selected")?,
+            key: self.take("key")?,
+        })
+    }
+
+    fn decode(mut self, tool: &str) -> Option<Ask> {
+        if tool == "publish" {
+            let publish = self.publish()?;
+            return self.0.is_empty().then_some(Ask::Publish(publish));
+        }
         let call = match tool {
             "changes" => Intent::Changes,
             "compare" => Intent::Compare(if self.0.contains_key("comparison") {
@@ -279,7 +379,7 @@ impl Args {
                 },
                 expected_version: self.take("version")?,
             }),
-            "reply" | "publish" if !self.0.contains_key("file") => {
+            "reply" if !self.0.contains_key("file") => {
                 Intent::Stored(self.action(tool)?.prepare().operation().clone())
             }
             _ => Intent::Review {
@@ -301,7 +401,7 @@ impl Args {
                 },
             },
         };
-        self.0.is_empty().then_some(call)
+        self.0.is_empty().then(|| call.into())
     }
 }
 
@@ -318,7 +418,7 @@ mod tests {
         assert!(decode(json!({"file":"f","before":8})).is_none());
         assert!(
             matches!(decode(json!({"file":"f","snapshot":"s","before":8})),
-            Some(Intent::Review {snapshot: Some(id), action, ..}) if id=="s" &&
+            Some(Ask::Ready(Intent::Review {snapshot: Some(id), action, ..})) if id=="s" &&
                 matches!(action.operation(), Request::List { before: Some(8) }))
         );
     }
@@ -331,7 +431,7 @@ mod tests {
         assert!(decode("keepdeck_git_present", &args).is_none());
         args["assignmentEpoch"] = json!("one");
         assert!(
-            matches!(decode("keepdeck_git_present",&args),Some(Intent::Review{action,..})
+            matches!(decode("keepdeck_git_present",&args),Some(Ask::Ready(Intent::Review{action,..}))
                 if keepdeck_discussions::implementer(action.operation()) == Some(("r", Some("one"))))
         );
         args["thread"] = json!("t");
