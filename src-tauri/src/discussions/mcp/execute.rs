@@ -492,7 +492,7 @@ impl Work<'_> {
                 }
                 let checkout = self.mount.checkout()?;
                 let file = pair
-                    .file(&checkout, Some(index), &self.cancel.cancelled)
+                    .file(&checkout, index, &self.cancel.cancelled)
                     .map_err(failure)?;
                 let selection = Selection::Recorded {
                     source,
@@ -562,8 +562,14 @@ impl Work<'_> {
                 snapshot,
                 action,
             } => {
-                let (file, selection, presentation) = self.subject(&key, action.operation())?;
+                let (file, mut selection, presentation) = self.subject(&key, action.operation())?;
                 let request = file.request(snapshot.as_deref(), action)?;
+                // Only a new comment has a line for the store to check again.
+                if let Selection::Recorded { index, .. } = &mut selection {
+                    if !matches!(request, Request::Create { .. }) {
+                        *index = None;
+                    }
+                }
                 let ticket = self.ticket(presentation, request)?;
                 let checkout = self.mount.checkout()?;
                 self.mount.verify()?;

@@ -156,9 +156,21 @@ fn two_commits_stay_the_same_when_the_branch_and_the_files_move_on() {
     assert_eq!(reply["result"]["draft"]["body"], "so", "{reply}");
     assert_eq!(code(&bridge, "compare", json!({"review":uid,"round":2})), "missing");
 
+    // The discussion goes on without a look through the changed files, which
+    // can no longer be listed here.
+    let lose = |id: &str| {
+        let (dir, name) = id.split_at(2);
+        fs::remove_file(repo.dir.join(".git/objects").join(dir).join(name)).unwrap();
+    };
+    lose(&repo.git(&["rev-parse", &format!("{after}^{{tree}}")]));
+    let threads = with(&found, json!({"review":uid,"page":"threads"}));
+    assert_eq!(call(&bridge, "review", threads)["result"]["kind"], "review");
+    let more = json!({"review":uid,"round":1,"thread":draft["threadId"],"body":"more","key":"more"});
+    let more = call(&bridge, "reply", with(&found, more));
+    assert_eq!(more["result"]["draft"]["body"], "more", "{more}");
+
     // A lost commit is named. Nothing in the checkout takes its place.
-    let (dir, name) = after.split_at(2);
-    fs::remove_file(repo.dir.join(".git/objects").join(dir).join(name)).unwrap();
+    lose(&after);
     let lost = call(&bridge, "compare", round);
     assert_eq!(
         (&lost["comparison"], &lost["reason"], &lost["source"]),

@@ -117,20 +117,33 @@ fn stands(state: &GitSnapshot, source: &GitProvenance) -> bool {
         })
 }
 
+/// What the recorded commits are and which snapshot they make. Both are still
+/// in the object store, but the files they change are not looked for.
+fn recorded(
+    checkout: &Checkout,
+    provenance: &GitProvenance,
+    cancel: &AtomicBool,
+) -> Result<(Comparison, [u8; 32]), Unopened> {
+    let comparison = pair::comparison(provenance).ok_or(Closed::NotCommits)?;
+    let after = provenance.after.as_deref().ok_or(Closed::NotCommits)?;
+    for id in provenance.before.as_deref().into_iter().chain([after]) {
+        if !range::present(checkout, id, cancel)? {
+            return Err(Closed::CommitMissing.into());
+        }
+    }
+    let snapshot = seal(&comparison, provenance)?;
+    Ok((comparison, snapshot))
+}
+
 impl Pair {
     pub fn open(
         checkout: &Checkout,
         provenance: Arc<GitProvenance>,
         cancel: &AtomicBool,
     ) -> Result<Self, Unopened> {
-        let comparison = pair::comparison(&provenance).ok_or(Closed::NotCommits)?;
+        let (comparison, snapshot) = recorded(checkout, &provenance, cancel)?;
         let after = provenance.after.as_deref().ok_or(Closed::NotCommits)?;
         let before = provenance.before.as_deref();
-        for id in before.into_iter().chain([after]) {
-            if !range::present(checkout, id, cancel)? {
-                return Err(Closed::CommitMissing.into());
-            }
-        }
         let choice = match (&comparison, before) {
             (Comparison::Commit { .. }, parent) => Choice::Parent {
                 commit: after,
@@ -148,7 +161,7 @@ impl Pair {
         })?;
         Ok(Self {
             source: identify(checkout)?,
-            snapshot: seal(&comparison, &provenance)?,
+            snapshot,
             comparison,
             provenance,
             prepared,
@@ -168,33 +181,55 @@ impl Pair {
                 return Err(GitFailure::Stale);
             }
         }
-        match Self::open(checkout, source, cancel) {
-            Ok(pair) => pair.file(checkout, index, cancel),
-            Err(Unopened::Closed(_)) => Err(GitFailure::Unavailable),
-            Err(Unopened::Git(why)) => Err(why),
-        }
+        let opened = match index {
+            Some(index) => Self::open(checkout, source, cancel)
+                .and_then(|pair| Ok(pair.file(checkout, index, cancel)?)),
+            None => Self::whole(checkout, &source, cancel),
+        };
+        opened.map_err(|why| match why {
+            Unopened::Closed(_) => GitFailure::Unavailable,
+            Unopened::Git(why) => why,
+        })
     }
 
-    /// One changed file, or the comparison itself without any text.
-    pub fn file(
-        &self,
+    /// The comparison itself, without any text. Reviews ask for it around each
+    /// read and write, so it must not cost a look through all changed files.
+    fn whole(
         checkout: &Checkout,
-        index: Option<u32>,
+        provenance: &GitProvenance,
         cancel: &AtomicBool,
-    ) -> Result<ReviewFile, GitFailure> {
-        let pair = match index {
-            Some(index) => content::checked(checkout, cancel, || {
-                let (scope, version) = Default::default();
-                revision::file(checkout, &self.prepared, index, scope, version, cancel)
-            })?,
-            None => GitComparison {
+    ) -> Result<ReviewFile, Unopened> {
+        let (comparison, snapshot) = content::checked(checkout, cancel, || {
+            Ok(recorded(checkout, provenance, cancel))
+        })??;
+        Ok(ReviewFile {
+            source: identify(checkout)?,
+            comparison,
+            provenance: provenance.clone(),
+            snapshot,
+            pair: GitComparison {
                 scope: String::new(),
                 version: String::new(),
                 before: None,
                 after: None,
                 edits: None,
             },
-        };
+            contents: Default::default(),
+            renamed: false,
+        })
+    }
+
+    pub fn file(
+        &self,
+        checkout: &Checkout,
+        index: u32,
+        cancel: &AtomicBool,
+    ) -> Result<ReviewFile, GitFailure> {
+        let pair = content::checked(checkout, cancel, || {
+            let (scope, version) = Default::default();
+            revision::file(checkout, &self.prepared, index, scope, version, cancel)
+        })?;
+        let change = self.prepared.entries().get(index as usize);
         Ok(ReviewFile {
             source: self.source.clone(),
             comparison: self.comparison.clone(),
@@ -202,9 +237,7 @@ impl Pair {
             snapshot: self.snapshot,
             pair,
             contents: Default::default(),
-            renamed: index
-                .and_then(|index| self.prepared.entries().get(index as usize))
-                .is_some_and(|change| change.kind == Changed::Renamed),
+            renamed: change.is_some_and(|change| change.kind == Changed::Renamed),
         })
     }
 
