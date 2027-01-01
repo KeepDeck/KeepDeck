@@ -10521,8 +10521,8 @@ fn detaching_a_folder_holds_its_bindings_until_refusal_or_a_saved_receipt() {
     sim.inspect(|_| {});
     sim.apply(|cmd| matches!(cmd, Cmd::AddFolder { .. }));
     sim.save();
-    let first = sim.intent(detach("root"));
-    assert_eq!(sim.refusal(first), Some(Refusal::WorkspaceChanged));
+    let missing = sim.intent(detach("missing"));
+    assert_eq!(sim.refusal(missing), Some(Refusal::WorkspaceChanged));
 
     // The deck may have already written this team. It is not in World
     // until the reply arrives, so a usage query alone can still say Free.
@@ -10587,6 +10587,68 @@ fn detaching_a_folder_holds_its_bindings_until_refusal_or_a_saved_receipt() {
     sim.accepted_op(detach);
     assert_eq!(sim.state.world.workspaces[&ws()], original.workspaces[&ws()]);
     assert!(!managed::protected(&sim.state, None).contains(&Dir::new("/notes")));
+}
+
+#[test]
+fn detaching_the_first_folder_excludes_writers_and_transfers_access_only_after_save() {
+    let mut sim = Sim::starting(root_facts());
+    let detach = || Intent::DetachFolder {
+        workspace: elsewhere(), page: 0, instance: "ws-b#1".into(), folder_id: "root".into(),
+    };
+    let write = |sim: &mut Sim, generation| {
+        let ask = sim.next_ask();
+        sim.send(Event::BeginRootWrite { ask, workspace: elsewhere(), team: None, generation, claim: Default::default() });
+        sim.answer(ask).unwrap()
+    };
+    let old = sim.state.live_roots().0[&elsewhere()].directory.generation;
+    let plugin = sim.state.plugin_roots().0[&elsewhere()].directory.generation;
+    sim.intent(Intent::AddFolder { workspace: elsewhere(), page: 0, instance: "ws-b#1".into(), path: "/next".into() });
+    sim.inspect(|_| {});
+    sim.apply(|cmd| matches!(cmd, Cmd::AddFolder { .. }));
+    sim.save();
+    let next = sim.state.world.workspaces[&elsewhere()].additional[0].clone();
+    let Answer::Leased { permit } = write(&mut sim, old) else { panic!("unchanged first folder") };
+    let busy = sim.intent(detach());
+    assert_eq!(sim.refusal(busy), Some(Refusal::Busy));
+    assert_eq!(sim.state.writers[&permit].dir, Some(Dir::new("/b")));
+    assert_eq!(sim.state.plugin_roots().0[&elsewhere()].directory.generation, plugin);
+    sim.send(Event::WriteEnded { permit });
+
+    let refused = sim.intent(detach());
+    assert_eq!(write(&mut sim, old), Answer::refused(Refusal::Busy));
+    assert!(!sim.state.plugin_roots().0.contains_key(&elsewhere()));
+    sim.reply(|cmd| matches!(cmd, Cmd::DetachFolder { .. }), Outcome::Rejected { why: why("failed") });
+    assert!(matches!(sim.refusal(refused), Some(Refusal::Rejected { .. })));
+    assert_ne!(sim.state.plugin_roots().0[&elsewhere()].directory.generation, plugin);
+    assert_eq!(write(&mut sim, old), Answer::refused(Refusal::TargetLeaving));
+
+    let removing = sim.intent(detach());
+    let id = sim.pending().pop().unwrap().id;
+    let ask = sim.next_ask();
+    let read = queries::FolderUsageRead {
+        page: 0, seq: sim.state.starts.facts.as_ref().unwrap().seq, workspace: elsewhere(),
+        instance: "ws-b#1".into(), folder_id: "root".into(),
+        history: migration::SessionHistory { records: BTreeMap::new(), garbage: 0, foreign: 0, ambiguous: vec![] },
+        journal_lines: Some(0), supports_resume: BTreeMap::new(),
+    };
+    sim.send(Event::BeginDetach { ask, id, read: Box::new(read), usage: queries::FolderUsage::Free });
+    assert_eq!(sim.accepted_op(ask), id.op);
+    sim.apply(|cmd| matches!(cmd, Cmd::DetachFolder { .. }));
+    sim.facts(|facts| {
+        let fact = facts.workspaces.get_mut(&elsewhere()).unwrap();
+        fact.folder_id = Some(next.id.clone());
+        fact.cwd = next.path.as_str().into();
+        fact.assigned_at = facts.deck_rev;
+    });
+    assert!(managed::protected(&sim.state, None).contains(&Dir::new("/b")));
+    assert!(!sim.state.live_roots().0.contains_key(&elsewhere()));
+    assert!(!sim.state.plugin_roots().0.contains_key(&elsewhere()));
+    assert_eq!(sim.answer(removing), None);
+    sim.save();
+    sim.accepted_op(removing);
+    assert_eq!(sim.state.world.workspaces[&elsewhere()].primary, next);
+    assert_eq!(sim.state.plugin_roots().0[&elsewhere()].directory.cwd, "/next");
+    assert_eq!(write(&mut sim, old), Answer::refused(Refusal::TargetLeaving));
 }
 
 #[test]

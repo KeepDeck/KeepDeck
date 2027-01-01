@@ -44,6 +44,7 @@ import {
   teamFull,
   teamNameOf,
   teamTakes,
+  teamTarget,
   type Pane,
   type TeamLocation,
   type Workspace,
@@ -492,8 +493,8 @@ export function createDeckCommands(
     const current = folderFactsOf(ws.folders ?? [{ id: "root", path: ws.cwd }]);
     const target = cmd.expected.filter((folder) => folder.id !== cmd.folderId);
     if (cmd.instance === null && sameFact(current, target)) return answer("unchanged");
-    const folders = ws.folders;
-    if (!folders || !sameFact(current, cmd.expected)) return rejected({ kind: "failed" });
+    const folders = ws.folders?.filter((folder) => folder.id !== cmd.folderId);
+    if (!folders?.length || !sameFact(current, cmd.expected)) return rejected({ kind: "failed" });
 
     return ports.confirmDetach(id, ws, cmd.folderId, (fresh) => {
       const stands = () => ports.due(id) && fresh();
@@ -501,7 +502,13 @@ export function createDeckCommands(
         const original = workspace(cmd.workspace, deck);
         if (!stands() || original !== ws) return { kind: "historyUnavailable" };
         // Preserve the original records, including fields from newer versions.
-        deck.applyWorkspaceEdit({ ...ws, folders: folders.filter((folder) => folder.id !== cmd.folderId) });
+        const cwd = folders[0].path;
+        // A newly created team's saved target can still depend on the old first folder.
+        const teams = cwd === ws.cwd ? ws.teams : ws.teams?.map((team) => {
+          const target = teamTarget(ws, team);
+          return target === team.target ? team : { ...team, target };
+        });
+        deck.applyWorkspaceEdit({ ...ws, cwd, folders, teams });
         return null;
       }, stands);
     });

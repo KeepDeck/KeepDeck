@@ -121,6 +121,14 @@ pub(super) fn detaching(state: &State, workspace: &WorkspaceId) -> bool {
         .any(|op| &op.workspace == workspace && matches!(op.kind, Kind::DetachFolder { .. }))
 }
 
+pub(super) fn detaching_primary(state: &State, workspace: &WorkspaceId) -> bool {
+    state.ops.values().any(|op| {
+        &op.workspace == workspace
+            && matches!(op.sent.first().map(|sent| &sent.cmd), Some(Cmd::DetachFolder { expected, folder_id, .. })
+                if expected.first().is_some_and(|first| &first.id == folder_id))
+    })
+}
+
 pub(super) fn detach(
     state: &State,
     workspace: &WorkspaceId,
@@ -130,15 +138,23 @@ pub(super) fn detach(
 ) -> Result<Cmd, Refusal> {
     let ws = &state.world.workspaces[workspace];
     if !current(state, workspace, page, &instance)
-        || !ws.additional.iter().any(|folder| folder.id == folder_id)
+        || ws.additional.is_empty()
+        || ws.folder(Some(&folder_id)).is_none()
     {
         return Err(Refusal::WorkspaceChanged);
     }
     // A seat can already be in the deck before Applied puts it in World.
     // Take the project before asking its owner for a fresh journal index.
-    if state.ops.values().any(|op| {
-        &op.workspace == workspace && !matches!(op.kind, Kind::Start { .. } | Kind::Resume { .. })
-    }) {
+    let writing_primary = ws.primary.id == folder_id
+        && state.writers.values().any(|writer| {
+            &writer.workspace == workspace && writer.dir.as_ref() == Some(&ws.primary.path)
+        });
+    if writing_primary
+        || state.ops.values().any(|op| {
+            &op.workspace == workspace
+                && !matches!(op.kind, Kind::Start { .. } | Kind::Resume { .. })
+        })
+    {
         return Err(Refusal::Busy);
     }
     Ok(Cmd::DetachFolder {
@@ -160,7 +176,7 @@ pub(super) fn begin_detach(
     fx: &mut Fx,
 ) {
     let changed = || Answer::refused(Refusal::WorkspaceChanged);
-    if !read.current(state) || !current(state, &read.workspace, read.page, &read.instance) {
+    if !read.current_for_detach(state) {
         return fx.answer(ask, changed());
     }
     let Some(op) = state.ops.get_mut(&id.op) else {
@@ -462,7 +478,9 @@ pub(super) fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
         }
         // An identical result found on reload before any grant cannot be
         // this operation's write. Refuse it instead of awaiting a receipt.
-        Some(Outcome::Unchanged { .. }) if matches!(op.kind, Kind::DetachFolder { checked_page: None }) => {
+        Some(Outcome::Unchanged { .. })
+            if matches!(op.kind, Kind::DetachFolder { checked_page: None }) =>
+        {
             Answer::refused(Refusal::WorkspaceChanged)
         }
         Some(Outcome::Applied { revision: Some(r) } | Outcome::Unchanged { revision: Some(r) }) => {
@@ -477,7 +495,11 @@ pub(super) fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
                     .workspaces
                     .get_mut(&workspace)
                     .expect("held project");
-                ws.additional.retain(|folder| &folder.id != folder_id);
+                if &ws.primary.id == folder_id {
+                    ws.primary = ws.additional.remove(0);
+                } else {
+                    ws.additional.retain(|folder| &folder.id != folder_id);
+                }
             }
             Answer::Accepted {
                 op: id,

@@ -36,9 +36,20 @@ pub struct FolderUsageRead {
 }
 
 impl FolderUsageRead {
-    pub fn current(&self, state: &State) -> bool {
+    fn same_revision(&self, state: &State) -> bool {
         state.page == self.page
             && state.starts.facts.as_ref().is_some_and(|facts| facts.seq == self.seq)
+    }
+
+    pub(super) fn current_for_detach(&self, state: &State) -> bool {
+        self.same_revision(state) && super::roots::live_binding(state, &self.workspace, &self.instance)
+    }
+
+    pub fn current(&self, state: &State) -> bool {
+        if super::project::detaching_primary(state, &self.workspace) {
+            return self.current_for_detach(state);
+        }
+        self.same_revision(state)
             && state.plugin_roots().0.get(&self.workspace).is_some_and(|root| root.instance == self.instance)
     }
 

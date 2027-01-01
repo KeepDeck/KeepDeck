@@ -232,6 +232,19 @@ describe("the deck's owner of lifecycle commands", () => {
     expect(JSON.parse(serializeDeck(store.getSnapshot())).workspaces[0]).toEqual({
       ...stored.workspaces[0], folders: [root, extra, last],
     });
+    // This team's saved target is still implicit in memory until a reload.
+    expect((await carry({
+      kind: "addTeam", workspace: "ws-a", team: "team-b", draft: { name: "B" }, members: [],
+      place: { kind: "attached", cwd: second.path, branch: null },
+    })).kind).toBe("seated");
+    const prior = JSON.parse(serializeDeck(store.getSnapshot())).workspaces[0];
+    const first = { ...detach, folderId: root.id, expected: [root, second, last] };
+    expect((await carry(first)).kind).toBe("applied");
+    expect(ws()?.cwd).toBe(second.path);
+    expect(JSON.parse(serializeDeck(store.getSnapshot())).workspaces[0]).toEqual({
+      ...prior, cwd: second.path, folders: [extra, last],
+    });
+    expect(await carry({ ...first, instance: null })).toEqual({ kind: "unchanged", revision: store.revision() });
   });
 
   it("suspends local agents and parks remote clients in one archive write, even on redelivery", async () => {

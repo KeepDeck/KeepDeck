@@ -2,9 +2,10 @@
 //! same attachment. Number it here, before a watch can skip a revocation.
 
 use super::snapshot::{Reading, TeamPhase, WorkspacePhase};
-use super::{Kind, State};
+use super::start::{StartFacts, StartWorkspace};
+use super::{project, Kind, State};
 use crate::domain::dir::Dir;
-use crate::domain::ids::Counter;
+use crate::domain::ids::{Counter, WorkspaceId};
 use crate::domain::world::{ProjectFolder, TeamAt};
 use keepdeck_lifecycle_api::{LiveDirectory, LiveRoots, LiveWorkspace, PluginRoots, PluginWorkspace};
 use serde::{Deserialize, Serialize};
@@ -50,11 +51,35 @@ fn directory(cwd: &str, assigned_at: u64, next: &mut Counter) -> LiveDirectory {
     LiveDirectory { cwd: cwd.to_owned(), assigned_at, generation }
 }
 
+fn current_facts(state: &State) -> Option<&StartFacts> {
+    state.starts.facts.as_ref().filter(|_| state.page == state.facts_page && state.open() && !state.sessions_down)
+}
+
+// Creation reserves a place in World before the deck has saved it.
+// Neither that reservation nor a page-only move confirms a binding.
+fn confirmed(read: &Reading, id: &WorkspaceId, facts: &StartFacts, fact: &StartWorkspace) -> bool {
+    let Some(ws) = read.state.world.workspaces.get(id) else { return false };
+    !fact.instance.is_empty()
+        && fact.folder_assigned_at.unwrap_or(fact.assigned_at) <= fact.assigned_at
+        && fact.assigned_at <= facts.deck_rev
+        && fact.folder_id.as_deref().unwrap_or(ProjectFolder::LEGACY_ID) == ws.primary.id
+        && matches_directory(&fact.cwd, &ws.primary.path) && !read.folder_leaving(&ws.primary.path)
+        && !read.state.ops.values().any(|op| &op.workspace == id && matches!(op.kind, Kind::CreateWorkspace))
+}
+
+/// Detach still needs to check the original binding after withdrawing access.
+pub(super) fn live_binding(state: &State, id: &WorkspaceId, instance: &str) -> bool {
+    let Some(facts) = current_facts(state) else { return false };
+    let read = Reading::live(state);
+    read.workspace_phase(id) == Some(WorkspacePhase::Live) && facts.workspaces.get(id).is_some_and(|fact| {
+        fact.archived != Some(true) && fact.instance == instance && confirmed(&read, id, facts, fact)
+    })
+}
+
 pub(super) fn refresh(state: &mut State) {
     let mut assignments = std::mem::take(&mut state.roots);
     let Assignments { live: LiveRoots(roots), plugins: PluginRoots(plugins), next } = &mut assignments;
-    let facts = state.starts.facts.as_ref().filter(|_| state.page == state.facts_page && state.open() && !state.sessions_down);
-    if let Some(facts) = facts {
+    if let Some(facts) = current_facts(state) {
         let read = Reading::batch(state);
         // Readers keep the old tree. Detach the outer map only for a real
         // change, and only copy the team map of a changed workspace.
@@ -65,18 +90,10 @@ pub(super) fn refresh(state: &mut State) {
             Arc::make_mut(plugins).retain(|id, _| facts.workspaces.contains_key(id));
         }
         for (id, fact) in &facts.workspaces {
-            // Create reserves a place in World before the deck has saved it.
-            // Neither view may publish that reservation or a page-only move.
             let phase = read.workspace_phase(id);
             let folder_assigned_at = fact.folder_assigned_at.unwrap_or(fact.assigned_at);
-            let confirmed = !fact.instance.is_empty()
-                && folder_assigned_at <= fact.assigned_at && fact.assigned_at <= facts.deck_rev
-                && phase != Some(WorkspacePhase::Closing)
-                && state.world.workspaces.get(id).is_some_and(|ws| {
-                    fact.folder_id.as_deref().unwrap_or(ProjectFolder::LEGACY_ID) == ws.primary.id
-                        && matches_directory(&fact.cwd, &ws.primary.path) && !read.folder_leaving(&ws.primary.path)
-                })
-                && !state.ops.values().any(|op| &op.workspace == id && matches!(op.kind, Kind::CreateWorkspace));
+            let confirmed = phase != Some(WorkspacePhase::Closing)
+                && confirmed(&read, id, facts, fact) && !project::detaching_primary(state, id);
             let same = |instance: &str, dir: &LiveDirectory, assigned_at: u64| {
                 instance == fact.instance && dir.cwd == fact.cwd && dir.assigned_at == assigned_at
             };

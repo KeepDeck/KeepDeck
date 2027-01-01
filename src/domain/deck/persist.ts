@@ -466,7 +466,7 @@ const PANE_KNOWN_KEYS: ReadonlySet<string> = new Set([
   "idle", // Consume old pause markers so they never ride along in extras.
 ]);
 
-function teamTarget(ws: Workspace, team: Team): Team["target"] {
+export function teamTarget(ws: Workspace, team: Team): NonNullable<Team["target"]> {
   if (team.location.kind === "provisioning") return team.target?.kind === "pending" ? team.target : { kind: "pending" };
   if (team.target && team.target.kind !== "pending") return team.target;
   return sameDirectory(team.location.cwd, ws.folders?.[0]?.path ?? ws.cwd) ? { kind: "main", folderId: ws.folders?.[0].id ?? "root" } : { kind: "legacy" };
