@@ -43,8 +43,7 @@ beforeEach(() => {
 afterEach(() => restoreViewport());
 
 // The picker's resume gate probes directories via useDirPresence → the
-// worktree ipc; pin it at the module seam (the dialog's PATH probe is a
-// prop and stays unaffected).
+// worktree ipc; pin it at the module seam.
 const worktreeIpc = vi.hoisted(() => ({
   probeWorktree: vi.fn((_path: string) =>
     Promise.resolve({ exists: true, isWorktree: false, branch: null }),
@@ -143,8 +142,7 @@ vi.mock("../../app/useAgents", () => ({
   resetAgentsCache: () => {},
 }));
 
-/** The member door, as every describe below but the location flow opens
- * it: a member of "api", whose directory is `/repo/wt` — the directory the
+/** The member door, as every describe below opens it: a member of "api", whose directory is `/repo/wt` — the directory the
  * session fixtures were recorded in, so a resume finds its home. */
 const MEMBER = {
   kind: "member" as const,
@@ -717,10 +715,10 @@ describe("AgentDialog start-from session picker", () => {
     submit();
     expect(confirmed).toMatchObject([
       {
-        location: { kind: "main" },
         session: { mode: "fork", handle: { sessionId: "s-gone" } },
       },
     ]);
+    expect(confirmed[0]).not.toHaveProperty("location");
   });
 
   it("backing out to New session ignores the stale pick", async () => {
