@@ -105,6 +105,7 @@ impl ChangeCheck<'_> {
         state: &State,
         disk: &FolderUsageDisk,
         inspection: Inspection,
+        worktree_links: &BTreeMap<Dir, Dir>,
     ) -> Result<FolderChange, Refusal> {
         let read = self.read;
         if !read.current(state) {
@@ -141,7 +142,7 @@ impl ChangeCheck<'_> {
         let moved = folder.identity.as_ref().is_some_and(|id| !id.is_empty())
             && folder.identity == row.identity;
         if moved {
-            if !verified_move(state, folder, &facts) {
+            if !verified_move(state, folder, &facts, worktree_links) {
                 return Err(unavailable());
             }
             selected.id.clone_from(&folder.id);
@@ -197,7 +198,12 @@ impl ChangeCheck<'_> {
     }
 }
 
-fn verified_move(state: &State, folder: &ProjectFolder, facts: &Observations) -> bool {
+fn verified_move(
+    state: &State,
+    folder: &ProjectFolder,
+    facts: &Observations,
+    worktree_links: &BTreeMap<Dir, Dir>,
+) -> bool {
     let row = &facts.selected[0];
     match (&folder.git_identity, &row.git) {
         (None, None) if folder.common.is_none() => {}
@@ -209,7 +215,13 @@ fn verified_move(state: &State, folder: &ProjectFolder, facts: &Observations) ->
                 && facts
                     .linked
                     .iter()
-                    .all(|tree| facts.linked_ids.contains_key(tree)) => {}
+                    .all(|tree| facts.linked_ids.contains_key(tree))
+                // A saved start can point into an external checkout with
+                // no receipt. Require a verified link back to its exact root.
+                && worktree_links
+                    .iter()
+                    .filter(|(_, common)| *common == &new.common)
+                    .all(|(root, _)| facts.linked.contains(root)) => {}
         _ => return false,
     }
 

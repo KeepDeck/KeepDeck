@@ -369,6 +369,33 @@ fn destination(path: &Path, rows: &[Row], common: &Path) -> Result<Identity, Err
     }
 }
 
+fn gitdir(line: &[u8]) -> Option<&Path> {
+    let path = line.strip_prefix(b"gitdir: ")?;
+    Some(Path::new(std::str::from_utf8(path).ok()?))
+}
+
+/// The nearest checkout's gitfile can survive the removal of its private
+/// directory. This is a one-way reference, never proof of registration.
+pub fn worktree_link(start: &Path) -> Option<(&Path, PathBuf)> {
+    for root in start.ancestors() {
+        let dir = directory(root).ok()?;
+        // A .git directory or an unreadable marker stops discovery here.
+        let Some(pointer) = marker(&dir, ".git", 8192).ok()? else {
+            continue;
+        };
+        let line = pointer.strip_suffix(b"\n").unwrap_or(&pointer);
+        let admin = root.join(gitdir(line.strip_suffix(b"\r").unwrap_or(line))?);
+        let worktrees = admin.parent()?;
+        if admin.file_name().is_none() || worktrees.file_name()? != "worktrees" {
+            return None;
+        }
+        // Resolve relative paths and aliases without requiring the admin
+        // directory (or even worktrees/) to exist.
+        return Some((root, worktrees.parent()?.canonicalize().ok()?));
+    }
+    None
+}
+
 // Read only the routing markers before asking Git anything in a linked
 // directory. Its private directory must be a direct child of our common
 // worktrees directory, pointing back at this exact .git file.
@@ -376,11 +403,9 @@ fn registration(common: &Path, path: &Path) -> Result<(Stamp, Stamp, File), Erro
     let root = directory(path)?;
     let source = stamp(&root.metadata().map_err(|_| Changed)?);
     let pointer = marker(&root, ".git", 8192)?.ok_or(Changed)?;
-    let admin = std::str::from_utf8(&pointer)
-        .ok()
-        .and_then(|s| s.strip_prefix("gitdir: "))
-        .and_then(|s| s.strip_suffix('\n'))
-        .map(Path::new)
+    let admin = pointer
+        .strip_suffix(b"\n")
+        .and_then(gitdir)
         .ok_or(Unsupported)?;
     if admin.parent() != Some(common.join("worktrees").as_path()) {
         return Err(Unsupported);

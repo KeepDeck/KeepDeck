@@ -139,7 +139,7 @@ pub(super) fn preview_change(
     let answer = read.change_check(state, from, path).and_then(|check| {
         let disk = usage_disk(lifecycle, read, state, Some(&read.workspace));
         let candidate = lifecycle.doors().inspect_project(check.candidate());
-        check.answer(state, &disk, candidate)
+        check.answer(state, &disk, candidate, &worktree_links(&disk))
     });
     if states.has_changed().is_err() || states.borrow().version != at.version {
         return FolderChange::Refused {
@@ -147,6 +147,19 @@ pub(super) fn preview_change(
         };
     }
     answer.unwrap_or_else(|refusal| FolderChange::Refused { refusal })
+}
+
+// Only inspect host-confirmed starts and placements in this project. A
+// dangling gitfile won't appear in the candidate's registration inventory.
+fn worktree_links(disk: &FolderUsageDisk) -> BTreeMap<Dir, Dir> {
+    disk.resolved
+        .values()
+        .filter_map(|path| {
+            let (root, common) =
+                keepdeck_git::operation::worktree::worktree_link(Path::new(path.as_str()))?;
+            Some((Dir::new(root.to_str()?), Dir::new(common.to_str()?)))
+        })
+        .collect()
 }
 
 pub(super) fn preview_target(

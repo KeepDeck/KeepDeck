@@ -662,7 +662,7 @@ fn change_folder_preserves_closed_starts_and_refuses_a_lost_or_replaced_checkout
     };
     let preview = |sim: &Sim, read: &FolderUsageRead, disk: &FolderUsageDisk, candidate: Observations| {
         read.change_check(&sim.state, from.clone(), candidate.selected[0].path.as_str().into())?
-            .answer(&sim.state, disk, Ok(candidate))
+            .answer(&sim.state, disk, Ok(candidate), &BTreeMap::new())
     };
     let other = observed("/other", "different");
     assert_eq!(preview(&sim, &read, &disk, observed("/b", "original")), Ok(FolderChange::Same));
@@ -704,7 +704,22 @@ fn change_folder_preserves_closed_starts_and_refuses_a_lost_or_replaced_checkout
     assert!(matches!(plan.users.as_slice(), [FolderUser::Session { path, .. }] if path == &from.path));
     moved.linked_ids.get_mut(&destination).unwrap().admin.inode += 1;
     assert!(preview(&sim, &read, &disk, moved).is_err());
+
+    // An external checkout used only by a closed session has no receipt.
+    // Its gitfile still names this repository after Git loses the admin dir.
+    sim.state.receipts.clear();
+    read.history.records.get_mut(&elsewhere()).unwrap()[0].cwd = destination.as_str().into();
+    disk.resolved.insert(destination.clone(), destination.clone());
+    let links = BTreeMap::from([(destination, git("/moved").common)]);
+    let check = read.change_check(&sim.state, from.clone(), "/moved".into()).unwrap();
+    assert_eq!(
+        check.answer(&sim.state, &disk, Ok(observed("/moved", "original")), &links),
+        Err(Refusal::FolderUnavailable { path: "/moved".into() }),
+    );
     let pending = read.change_check(&sim.state, from, "/other".into()).unwrap();
     sim.facts(|_| {});
-    assert_eq!(pending.answer(&sim.state, &disk, Ok(observed("/other", "different"))), Err(Refusal::WorkspaceChanged));
+    assert_eq!(
+        pending.answer(&sim.state, &disk, Ok(observed("/other", "different")), &links),
+        Err(Refusal::WorkspaceChanged),
+    );
 }
