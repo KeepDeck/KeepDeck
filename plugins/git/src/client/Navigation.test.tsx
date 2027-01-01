@@ -958,34 +958,22 @@ it("withdraws stash approval on a conflicting pop and shows a retained staged ve
   expect(host.textContent).toContain("Stash applied and kept");
 });
 
-it("orders all tag aliases before virtualization and keeps the filter and heading when picking an order", async () => {
+it("orders all tag aliases before virtualization and toggles date order without changing the filter or fold", async () => {
   const tags = Array.from({ length: 118 }, (_, i) => ({ ...ref("refs/tags/v" + i), tagDate: i + 1 }));
   const { git } = await client([...tags, ref("refs/tags/release/a"), { ...ref("refs/tags/release/z"), tagDate: 0 },
     { ...ref("refs/tags/release/c"), tagDate: 120 }, { ...ref("refs/tags/release/b"), tagDate: 120 }]);
   const heading = present(host.querySelector('[data-nav-heading="tags"]'), "Tags");
-  const trigger = present(host.querySelector<HTMLButtonElement>('.kdg-tag-order button'), "Sort tags");
+  const trigger = present(host.querySelector<HTMLButtonElement>('button.kdg-tag-order'), "Sort tags");
   const shown = () => [...host.querySelectorAll('[data-nav-area="tags"] .kdg-nav-item')].map(row => row.getAttribute("aria-label"));
-  const options = () => [...document.querySelectorAll<HTMLButtonElement>('[role="listbox"][aria-label="Sort tags"] [role="option"]')];
   expect(heading.textContent).toContain("122");
   expect(shown().length).toBeLessThan(122);
   expect(shown().slice(0, 3)).toEqual(["release/b", "release/c", "v117"]);
   await act(async () => { filter("release/"); });
   expect(shown()).toEqual(["release/b", "release/c", "release/z", "release/a"]);
   await act(async () => trigger.click());
-  expect(options().map(button => button.textContent)).toEqual(["Newest first", "Oldest first", "Name A–Z", "Name Z–A"]);
-  expect(options()[0].getAttribute("aria-selected")).toBe("true");
-  key(options()[0], "ArrowDown");
-  expect(document.activeElement).toBe(options()[1]);
-  await act(async () => options()[1].click());
-  expect(document.activeElement).toBe(trigger);
   expect(shown()).toEqual(["release/z", "release/b", "release/c", "release/a"]);
-  for (const index of [2, 3]) {
-    await act(async () => trigger.click());
-    expect(options()[index - 1].getAttribute("aria-selected")).toBe("true");
-    await act(async () => options()[index].click());
-    const names = ["release/a", "release/b", "release/c", "release/z"];
-    expect(shown()).toEqual(index === 2 ? names : names.reverse());
-  }
+  await act(async () => trigger.click());
+  expect(shown()).toEqual(["release/b", "release/c", "release/z", "release/a"]);
   expect(heading.getAttribute("aria-expanded")).toBe("true");
   expect(host.querySelector<HTMLInputElement>(".kdg-nav-filter input")?.value).toBe("release/");
   expect(git.search).not.toHaveBeenCalled();

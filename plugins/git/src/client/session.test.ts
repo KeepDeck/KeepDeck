@@ -6,6 +6,7 @@ import { createFilePreview } from "./filePreview";
 import { createHistory } from "./history";
 import { commitHeight } from "./graphWalk";
 import { workingRows } from "./workingRows";
+import { readPreferences } from "./viewPreferences";
 
 const panel: VisibleView = {
   place: "panel", interactive: true, selectedPaneId: null,
@@ -205,6 +206,10 @@ it("saves only display settings in order across a late load, slow write and recr
   second.dispose();
 });
 
+it("restores newest-first sorting from a saved name order", () => {
+  expect(readPreferences({ tagOrder: "nameDesc" }).tagOrder).toBe("newest");
+});
+
 it("isolates late workspace preferences and rejects malformed fields independently", async () => {
   const load = deferred<unknown>();
   const old = slot(() => load.promise);
@@ -216,7 +221,7 @@ it("isolates late workspace preferences and rejects malformed fields independent
   const session = createSession(fixture(), panel, storage);
   session.toggleSidebar();
   session.setDiffMode("file");
-  session.setTagOrder("nameDesc");
+  session.setTagOrder("oldest");
   session.update({ ...panel, workspace: { ...panel.workspace, id: "different" } });
   expect(session.getSnapshot()).toMatchObject({ diffMode: "hunks", sidebarCollapsed: false, tagOrder: "newest" });
   await until(session, s => s.graphWidths?.refs === 160);

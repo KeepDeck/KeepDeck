@@ -1,11 +1,11 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { GitReference, GitRemote, GitResult, GitWorktree, WorkspaceSnapshot } from "@keepdeck/plugin-api";
-import { CheckIcon, DisclosureChevron, Dropdown, GitBranchIcon, noAutoCorrect, PlusIcon } from "@keepdeck/ui-kit";
+import { Button, CheckIcon, ChevronDownIcon, ChevronUpIcon, DisclosureChevron, GitBranchIcon, noAutoCorrect, PlusIcon } from "@keepdeck/ui-kit";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { branchCheckout, type BranchTarget } from "./objectMenu";
 import { rowHeight as height, type GroupHeights } from "./groupHeights";
 import { useGroupResize } from "./useGroupResize";
-import { readTagOrder, sortedTags, tagOrders, type TagOrder } from "./tagOrder";
+import { readTagOrder, sortedTags, type TagOrder } from "./tagOrder";
 import {
   canOpenWorktree, directories, navigationRows, pageGroup, remoteEntry, type Entry, type Group, type NavigationItem, type NavigationRow, type ReferenceGroups,
 } from "./navigationModel";
@@ -106,6 +106,7 @@ export function Navigation({ workspace, scope, teamId, referenceGroups, initialF
   const remoteRows = useDisplayRows(needRemotes ? scope : undefined, list);
   const treeRows = useDisplayRows(showTrees ? scope : undefined, trees);
   const tags = useMemo(() => sortedTags(referenceGroups.tags, tagOrder), [referenceGroups.tags, tagOrder]);
+  const newestFirst = tagOrder === "newest";
   const { rows, headings } = useMemo(() => navigationRows({
     directories: directories(workspace, teamId, treeRows), ...referenceGroups, tags,
     remotes: remoteRows?.map(remoteEntry) ?? [],
@@ -257,8 +258,11 @@ export function Navigation({ workspace, scope, teamId, referenceGroups, initialF
                 <span className="kdg-nav-count">{row.count}</span>
               </button>
               {row.group === "directories" && addWorktree && <Add control={addWorktree} type="worktree" />}
-              {row.group === "tags" && onTagOrder && <Dropdown ariaLabel="Sort tags" className="kdg-tag-order"
-                variant="inline" size="sm" options={[...tagOrders]} value={tagOrder} onChange={value => onTagOrder(readTagOrder(value))} />}
+              {row.group === "tags" && onTagOrder && <Button className="kdg-tag-order" variant="ghost" size="sm"
+                title={newestFirst ? "Tags sorted newest first. Show oldest first" : "Tags sorted oldest first. Show newest first"}
+                onClick={() => onTagOrder(newestFirst ? "oldest" : "newest")}>
+                {newestFirst ? <ChevronDownIcon /> : <ChevronUpIcon />}
+              </Button>}
               {row.group === "tags" && addTag && <Add control={addTag} type="tag" />}
               {row.group === "branches" && addBranch && <Add control={addBranch} type="branch" />}
               {row.group === "remotes" && addRemote && <Add control={addRemote} type="remote" />}
