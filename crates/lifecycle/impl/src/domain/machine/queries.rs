@@ -92,7 +92,7 @@ impl FolderUsageRead {
         &self,
         state: &State,
         disk: &FolderUsageDisk,
-        moved: Option<&ProjectFolder>,
+        moved: Option<&mut ProjectFolder>,
         inspection: Option<&Observations>,
     ) -> FolderUsage {
         let facts = FolderUsageFacts {

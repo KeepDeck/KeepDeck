@@ -699,17 +699,28 @@ fn change_folder_preserves_closed_starts_and_refuses_a_lost_or_replaced_checkout
     assert!(preview(&sim, &read, &disk, moved.clone()).is_err());
     moved.linked.push(destination.clone());
     moved.linked_ids.insert(destination.clone(), id);
+    let mut child = crate::domain::world::ProjectFolder::legacy(Dir::new("/b/kernel"), None);
+    child.id = "kernel".into();
+    sim.state.world.workspaces.get_mut(&elsewhere()).unwrap().additional.push(child.clone());
+    read.history.records.get_mut(&elsewhere()).unwrap()[0].cwd = child.path.as_str().into();
     let Ok(FolderChange::Plan { plan }) = preview(&sim, &read, &disk, moved.clone()) else { panic!("verified move") };
     assert_eq!(plan.action, FolderChangeAction::Relink);
     assert_eq!(plan.selected.id, from.id);
-    assert!(matches!(plan.users.as_slice(), [FolderUser::Session { path, .. }] if path == &from.path));
+    assert!(matches!(plan.users.as_slice(), [FolderUser::Session { path, .. }] if path == &child.path));
     // The old path now resolves to an unrelated checkout. Only the original
     // conversation follows this binding, even if a different team resumes it.
     let mut restarted = Sim::starting(root_facts());
-    restarted.state.world.workspaces.get_mut(&elsewhere()).unwrap().primary = plan.selected;
+    let project = restarted.state.world.workspaces.get_mut(&elsewhere()).unwrap();
+    project.primary = plan.selected;
+    project.additional.push(child.clone());
     let mut current = disk.clone();
+    current.resolved.insert(child.path.clone(), child.path.clone());
+    // The parent's proof cannot cancel a nested repository's own match.
+    let mut nested = read.clone();
+    nested.folder_id = child.id;
+    current.inspection = Some(observed(child.path.as_str(), "kernel"));
+    assert_eq!(nested.answer(&restarted.state, &current), FolderUsage::InUse { users: plan.users.clone() });
     current.inspection = Some(moved.clone());
-    current.resolved.insert(from.path.clone(), from.path.clone());
     let mut resumed = read.clone();
     let record = &mut resumed.history.records.get_mut(&elsewhere()).unwrap()[0];
     record.team_id = Some(team("other"));

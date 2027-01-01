@@ -73,9 +73,15 @@ pub struct ProjectFolder {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "lifecycle/")]
+#[serde(rename_all = "camelCase")]
 pub struct SessionOrigin {
     pub conversation: SessionKey,
     pub cwd: Dir,
+    // Other bindings present at the first move can still prove a claim.
+    // None predates this evidence. An empty list rules out all other ids.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub other_folder_ids: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]

@@ -2,4 +2,4 @@
 import type { Dir } from "./Dir";
 import type { SessionKey } from "./SessionKey";
 
-export type SessionOrigin = { conversation: SessionKey, cwd: Dir, };
+export type SessionOrigin = { conversation: SessionKey, cwd: Dir, otherFolderIds?: Array<string>, };

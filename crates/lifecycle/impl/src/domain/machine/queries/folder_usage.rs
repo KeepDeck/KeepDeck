@@ -4,8 +4,8 @@ use super::{Dir, PaneId, State, TeamAt, TeamId, WorkspaceId};
 use crate::domain::doors::{Observations, Selected};
 use crate::domain::machine::migration::{RecordedStart, SessionHistory};
 use crate::domain::model::SessionKey;
-use crate::domain::world::ProjectFolder;
-use std::collections::BTreeMap;
+use crate::domain::world::{ProjectFolder, SessionOrigin};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub struct FolderUsageFacts<'a> {
     /// Current folded journal, including any gaps in the read. The global
@@ -42,11 +42,21 @@ pub enum FolderUser {
 }
 
 impl FolderUser {
-    pub(super) fn recorded_start(&self) -> Option<(&SessionKey, &Dir)> {
+    fn recorded_start(&self) -> Option<(&SessionKey, &Dir)> {
         match self {
-            Self::Pane { conversation: Some(key), path, .. }
-            | Self::Session { conversation: key, path } => Some((key, path)),
-            Self::Team { .. } | Self::Pane { conversation: None, .. } => None,
+            Self::Pane {
+                conversation: Some(key),
+                path,
+                ..
+            }
+            | Self::Session {
+                conversation: key,
+                path,
+            } => Some((key, path)),
+            Self::Team { .. }
+            | Self::Pane {
+                conversation: None, ..
+            } => None,
         }
     }
 }
@@ -127,6 +137,45 @@ impl<'a> Locations<'a> {
     }
 }
 
+// One start may have held both a parent and a nested checkout when the
+// first one moved. Each binding keeps its own proof. Compare the original
+// sets with the storing folder included, regardless of which moved first.
+#[derive(Default)]
+pub(super) struct Origin<'a> {
+    held: BTreeSet<&'a str>,
+    original: Option<BTreeSet<&'a str>>,
+    conflicting: bool,
+}
+
+impl<'a> Origin<'a> {
+    fn record(&mut self, id: &'a str, other_ids: Option<&'a [String]>) {
+        self.held.insert(id);
+        if let Some(others) = other_ids {
+            let mut ids: BTreeSet<_> = others.iter().map(String::as_str).collect();
+            ids.insert(id);
+            self.conflicting |= self.original.as_ref().is_some_and(|known| *known != ids);
+            self.original = Some(ids);
+        }
+        self.conflicting |= self
+            .original
+            .as_ref()
+            .is_some_and(|ids| !self.held.is_subset(ids));
+    }
+
+    fn includes(&self, id: &str, location: Option<bool>) -> Option<bool> {
+        if self.held.contains(id) {
+            Some(true)
+        } else if self.original.as_ref().is_some_and(|ids| !ids.contains(id)) {
+            // A later attachment cannot inherit a start by reusing its path.
+            Some(false)
+        } else {
+            location
+        }
+    }
+}
+
+type Origins<'a> = BTreeMap<(&'a SessionKey, &'a Dir), Origin<'a>>;
+
 /// A snapshot, not permission to detach. Repeat with current facts before
 /// changing a binding. The last folder can be just as unused as any other.
 /// Only a proven move can supply a different observed binding. Recorded
@@ -135,7 +184,7 @@ pub(in crate::domain::machine) fn folder_usage(
     state: &State,
     workspace: &WorkspaceId,
     folder_id: &str,
-    moved: Option<&ProjectFolder>,
+    moved: Option<&mut ProjectFolder>,
     facts: FolderUsageFacts<'_>,
 ) -> FolderUsage {
     let Some(folder) = state
@@ -150,7 +199,7 @@ pub(in crate::domain::machine) fn folder_usage(
             FolderUsage::Unknown { users: Vec::new() }
         };
     };
-    let mut places = Locations::new(moved.unwrap_or(folder), &facts);
+    let mut places = Locations::new(moved.as_deref().unwrap_or(folder), &facts);
     if moved.is_some() {
         places.roots.push(&folder.path);
     }
@@ -167,18 +216,24 @@ pub(in crate::domain::machine) fn folder_usage(
     // A previous move can leave a different checkout at the original cwd.
     // Resolve only actual starts from this project through the saved binding.
     // The global Share check continues to compare physical paths.
-    let mut origins = BTreeMap::new();
-    for source in state.world.workspaces[workspace].folders() {
+    let project = &state.world.workspaces[workspace];
+    let mut origins = Origins::new();
+    for source in project.folders() {
         for origin in source.session_origins.iter().flatten() {
             let key = (&origin.conversation, &origin.cwd);
-            if origins.insert(key, source.id == folder_id).is_some() {
-                places.incomplete = true;
-            }
+            origins
+                .entry(key)
+                .or_default()
+                .record(&source.id, origin.other_folder_ids.as_deref());
         }
     }
     let used = collect_users(
         state,
-        UserScope::Project { workspace, origins: &origins },
+        UserScope::Project {
+            workspace,
+            folder_id,
+            origins: &origins,
+        },
         &facts,
         |path, source| {
             let requested = matches!(source,
@@ -193,8 +248,45 @@ pub(in crate::domain::machine) fn folder_usage(
     );
     let users: Vec<_> = used.users.into_iter().map(|entry| entry.user).collect();
     if places.incomplete || used.incomplete {
-        FolderUsage::Unknown { users }
-    } else if users.is_empty() {
+        return FolderUsage::Unknown { users };
+    }
+    if let Some(selected) = moved {
+        // A pane can bind after the move. Once closed, its pane id is
+        // gone from the journal, so wait for a stable conversation key.
+        if users.iter().any(|user| {
+            matches!(
+                user,
+                FolderUser::Pane {
+                    conversation: None,
+                    ..
+                }
+            )
+        }) {
+            return FolderUsage::Unknown { users };
+        }
+        let starts: BTreeSet<_> = users
+            .iter()
+            .filter_map(FolderUser::recorded_start)
+            .collect();
+        let current: BTreeSet<_> = project.folders().map(|row| row.id.as_str()).collect();
+        let mut remembered = Vec::new();
+        for (key, cwd) in starts {
+            let original = origins
+                .get(&(key, cwd))
+                .and_then(|row| row.original.as_ref())
+                .unwrap_or(&current);
+            let others = original.iter().copied().filter(|id| *id != folder_id);
+            remembered.push(SessionOrigin {
+                conversation: key.clone(),
+                cwd: cwd.clone(),
+                other_folder_ids: Some(others.map(str::to_owned).collect()),
+            });
+        }
+        if !remembered.is_empty() || folder.session_origins.is_some() {
+            selected.session_origins = Some(remembered);
+        }
+    }
+    if users.is_empty() {
         FolderUsage::Free
     } else {
         FolderUsage::InUse { users }
@@ -210,15 +302,22 @@ impl CollectedUsers {
     fn add(
         &mut self,
         scope: UserScope<'_>,
-        included: Option<bool>,
+        mut included: Option<bool>,
         entry: LocationUser,
     ) -> Option<usize> {
-        let included = match scope {
-            UserScope::Project { origins, .. } => entry.user.recorded_start()
-                .and_then(|key| origins.get(&key).copied())
-                .or(included),
-            UserScope::All { .. } => included,
-        };
+        if let UserScope::Project {
+            folder_id, origins, ..
+        } = scope
+        {
+            if let Some(origin) = entry
+                .user
+                .recorded_start()
+                .and_then(|key| origins.get(&key))
+            {
+                self.incomplete |= origin.conflicting;
+                included = origin.includes(folder_id, included);
+            }
+        }
         self.incomplete |=
             included.is_none() && !scope.excludes(&entry.workspace, entry.team.as_ref());
         if included != Some(true) {
@@ -240,7 +339,8 @@ struct SeenStart {
 pub(super) enum UserScope<'a> {
     Project {
         workspace: &'a WorkspaceId,
-        origins: &'a BTreeMap<(&'a SessionKey, &'a Dir), bool>,
+        folder_id: &'a str,
+        origins: &'a Origins<'a>,
     },
     All {
         journal_confirmed: bool,

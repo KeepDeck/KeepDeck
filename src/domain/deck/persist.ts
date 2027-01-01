@@ -480,6 +480,8 @@ function readFolders(value: unknown, cwd: string): ProjectFolder[] | null {
     const { id, path, identity, gitIdentity, sessionOrigins } = folder;
     if (sessionOrigins !== undefined && (!Array.isArray(sessionOrigins) ||
       sessionOrigins.some((row: unknown) => !isJsonRecord(row) ||
+        (row.otherFolderIds !== undefined && (!Array.isArray(row.otherFolderIds) ||
+          row.otherFolderIds.some((id: unknown) => typeof id !== "string" || !id.trim()))) ||
         typeof row.cwd !== "string" || !row.cwd.startsWith("/") || !isJsonRecord(row.conversation) ||
         typeof row.conversation.agent !== "string" || !row.conversation.agent.trim() ||
         typeof row.conversation.session !== "string" || !row.conversation.session.trim()))) return null;

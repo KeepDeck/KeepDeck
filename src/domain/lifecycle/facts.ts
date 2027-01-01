@@ -74,8 +74,9 @@ export function folderFactsOf(folders: readonly ProjectFolder[]): ProjectFolder[
   return folders.map(({ id, path, identity, gitIdentity, sessionOrigins }) => ({
     id, path: normalizePath(path),
     ...(identity !== undefined && { identity }),
-    ...(sessionOrigins && { sessionOrigins: sessionOrigins.map(({ conversation: { agent, session }, cwd }) => ({
+    ...(sessionOrigins && { sessionOrigins: sessionOrigins.map(({ conversation: { agent, session }, cwd, otherFolderIds }) => ({
       conversation: { agent, session }, cwd: normalizePath(cwd),
+      ...(otherFolderIds !== undefined && { otherFolderIds }),
     })) }),
     ...(gitIdentity && { gitIdentity: {
       root: normalizePath(gitIdentity.root), common: normalizePath(gitIdentity.common),

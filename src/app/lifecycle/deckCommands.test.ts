@@ -254,7 +254,7 @@ describe("the deck's owner of lifecycle commands", () => {
     })).kind).toBe("seated");
     const moved = {
       ...second, path: "/new", gitIdentity: { ...gitIdentity, root: "/new", common: "/new/.git" },
-      sessionOrigins: [{ conversation: { agent: "cli", session: "s" }, cwd: second.path }],
+      sessionOrigins: [{ conversation: { agent: "cli", session: "s" }, cwd: second.path, otherFolderIds: [] }],
     };
     const change: Cmd = {
       kind: "changeFolder", workspace: "ws-a", instance: store.getSnapshot().workspaces[0].instance,
@@ -270,6 +270,8 @@ describe("the deck's owner of lifecycle commands", () => {
     expect(ws()?.panes.find((pane) => pane.id === "pane-2")?.start).toEqual({ kind: "fixed", cwd: "/second" });
     expect((await carry({ ...change, instance: null })).kind).toBe("unchanged");
     expect((await carry({ ...change, instance: null, target: [{ ...moved, sessionOrigins: [] }, last] })).kind).toBe("rejected");
+    const legacy = { ...moved, sessionOrigins: [{ conversation: { agent: "cli", session: "s" }, cwd: second.path }] };
+    expect((await carry({ ...change, instance: null, target: [legacy, last] })).kind).toBe("rejected");
     expect((await carry({ ...change, instance: null, mainTeams: ["team-b"] })).kind).toBe("rejected");
   });
 
