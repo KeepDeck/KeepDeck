@@ -40,13 +40,19 @@ const workspaceProgressText = {
   confirming: "Waiting for confirmation…",
 };
 
-export function workspaceFormView(state: WorkspaceCreationState, name: string, folders: readonly string[]) {
+export const PROJECT_FOLDERS_FIELD_WORDS = {
+  label: "Project folders · Optional",
+  emptyHint: "You can add folders when you create a team.",
+  hint: "Teams can start in these folders or their Git worktrees.",
+} as const;
+
+export function workspaceFormView(state: WorkspaceCreationState, name: string) {
   const waiting = state.kind === "waiting";
   const retrySave = waiting && state.failedRevision !== null;
   return {
     waiting,
     retrySave,
-    canCreate: !waiting && name.trim() !== "" && folders.length > 0,
+    canCreate: !waiting && name.trim() !== "",
     error: retrySave
       ? "Could not save the project. Retry saving."
       : state.outcome ? intentOutcomeText(state.outcome) : null,

@@ -1,15 +1,17 @@
+import { useLayoutEffect, useRef } from "react";
 import type { AgentInfo } from "../../domain/agents";
 import type { WorkspaceCreate, WorkspaceSave } from "../../app/useWorkspaceCreation";
 import type { WelcomeFlow } from "../../app/useWelcomeFlow";
 import { welcomeView } from "../../presentation/welcomeView";
+import { isBehindModalLayer } from "../../ui/inertBackground";
 import { useWallClock } from "../../ui/useWallClock";
 import { WorkspaceForm } from "../workspace/WorkspaceForm";
 import { useRecentProjects } from "../../app/useRecentProjects";
 import { WelcomeScreen } from "./WelcomeScreen";
 
 /**
- * The stage while there is no workspace: the welcome screen, then — a
- * folder chosen — the workspace form confirming it. Wiring only: the steps
+ * The stage while there is no workspace: the welcome screen and the
+ * project form. Wiring only: the steps
  * are `welcomeFlow`'s, the words `welcomeView`'s, the projects the session
  * index's.
  */
@@ -31,12 +33,28 @@ export function WelcomeStage({
   const { home, projects } = useRecentProjects();
   const now = useWallClock(0, true);
   const { step, showAll } = flow.state;
+  const newProject = useRef<HTMLButtonElement>(null);
+  const returnToNewProject = useRef(false);
+  useLayoutEffect(() => {
+    const button = newProject.current;
+    if (step.kind === "choose" && returnToNewProject.current && button) {
+      returnToNewProject.current = false;
+      if (!isBehindModalLayer(button)) button.focus({ preventScroll: true });
+    }
+  }, [step.kind]);
+
+  function cancelNewProject() {
+    returnToNewProject.current = true;
+    flow.back();
+  }
+
   if (step.kind === "confirm") {
     return (
       <WorkspaceForm
-        // A new folder is a new confirm: the form starts over from it.
-        key={step.dir}
-        confirm={{ dir: step.dir, onBack: flow.back }}
+        key={step.dir ?? undefined}
+        confirm={step.dir === null ? undefined : { dir: step.dir, onBack: flow.back }}
+        onCancel={cancelNewProject}
+        focusName
         onCreate={onCreate}
         save={save}
         onCreated={flow.reset}
@@ -48,7 +66,8 @@ export function WelcomeStage({
   return (
     <WelcomeScreen
       view={welcomeView({ projects, home, showAll, agents, now })}
-      onOpenFolder={flow.openFolder}
+      newProject={newProject}
+      onNewProject={flow.startProject}
       onChoose={flow.choose}
       onShowAll={flow.showAll}
     />

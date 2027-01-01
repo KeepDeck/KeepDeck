@@ -41,14 +41,14 @@ const agents: AgentInfo[] = [
 describe("WelcomeStage", () => {
   let host: HTMLDivElement;
   let root: Root;
-  let picked: string | null;
+  const pickFolder = vi.fn(async () => null);
   let unpin: () => void;
   beforeEach(() => {
     installResizeObserver();
     unpin = pinListViewport("welcome__projects", 400, 600, 52);
     host = document.body.appendChild(document.createElement("div"));
     root = createRoot(host);
-    picked = "/Users/me/fresh";
+    pickFolder.mockClear();
     index.needs = 0;
     projects.current = [];
   });
@@ -59,7 +59,7 @@ describe("WelcomeStage", () => {
   });
 
   function Harness() {
-    const flow = useWelcomeFlow(() => Promise.resolve(picked));
+    const flow = useWelcomeFlow();
     const props: Parameters<typeof WelcomeStage>[0] = {
       flow,
       agents,
@@ -71,7 +71,7 @@ describe("WelcomeStage", () => {
         subscribeSaved: () => () => {},
         retrySave: () => {},
       },
-      pickFolder: () => Promise.resolve(null),
+      pickFolder,
       inspectDir: () => Promise.resolve({ isRepo: false, branch: null }),
     };
     return createElement(WelcomeStage, props);
@@ -95,11 +95,17 @@ describe("WelcomeStage", () => {
     expect(host.querySelector<HTMLInputElement>('fieldset > input')?.value).toBe("KeepDeck");
   });
 
-  it("stays on the choice when the picker closes without a folder", async () => {
-    picked = null;
+  it("opens a blank first-run draft directly and returns focus to Welcome on cancel", async () => {
     await mount();
-    await act(async () => present(host.querySelector<HTMLButtonElement>(".welcome__open"), "the .welcome__open element").click());
+    const newProject = () => present(host.querySelector<HTMLButtonElement>(".welcome__open"), "New project");
+    await act(async () => newProject().click());
+    const input = present(host.querySelector<HTMLInputElement>("fieldset > input"), "project name");
+    expect(input.value).toBe("");
+    expect(document.activeElement).toBe(input);
+    expect(pickFolder).not.toHaveBeenCalled();
+    const cancel = present([...host.querySelectorAll("button")].find((button) => button.textContent === "Cancel"), "Cancel");
+    await act(async () => cancel.click());
     expect(host.querySelector(".welcome")).not.toBeNull();
-    expect(host.querySelector("form")).toBeNull();
+    expect(document.activeElement).toBe(newProject());
   });
 });

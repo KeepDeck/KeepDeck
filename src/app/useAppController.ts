@@ -144,9 +144,7 @@ export function useAppController(runtime: AppRuntime) {
   }, [deck.workspaces]);
   const gitHeads = useGitHead(deck);
   const [creating, setCreating] = useState(false);
-  // No workspace: the welcome screen, whose folder picker the New
-  // Workspace command opens too.
-  const welcome = useWelcomeFlow(pickFolder);
+  const welcome = useWelcomeFlow();
   const presence = deckPresence(deck.workspaces, creating, welcome.state.step.kind === "confirm");
   const welcomeEntry = presence.newWorkspace === "welcome";
   useLayoutEffect(() => {
@@ -155,11 +153,10 @@ export function useAppController(runtime: AppRuntime) {
   // The workspaces a person navigates and is called back to — every one
   // not archived. Identity and retention keep reading `deck.workspaces`.
   const shownWorkspaces = useMemo(() => visibleWorkspaces(deck.workspaces), [deck.workspaces]);
-  /** New Workspace (⌘N, the strip's «+»): the form over the deck, or — with
-   * no workspace yet — the welcome screen's folder picker. */
+  /** New Workspace (⌘N, the strip's «+»): the form over the deck or on Welcome. */
   const newWorkspace = () => {
     if (welcomeEntry) {
-      welcome.openFolder();
+      welcome.startProject();
     } else {
       welcome.reset();
       setCreating(true);
@@ -249,7 +246,7 @@ export function useAppController(runtime: AppRuntime) {
   const canCancelWorkspaceForm = modal.workspaceCreationOpen ? modal.canCloseDialog : canOpenDialog;
   const cancelWorkspaceForm = modal.workspaceCreationOpen ? modal.cancelWorkspaceCreation : closeWorkspaceForm;
   const workspaceForm = showForm ? {
-    focusName: modal.workspaceCreationOpen,
+    focusName: true,
     onCreated: modal.workspaceCreationOpen ? modal.finishInWorkspaces : closeWorkspaceForm,
     onCancel: canCancelWorkspaceForm ? cancelWorkspaceForm : undefined,
   } : null;

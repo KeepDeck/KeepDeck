@@ -161,7 +161,6 @@ describe("project creation", () => {
   let host: HTMLDivElement;
   let root: Root;
   let project: ReturnType<typeof projectCreation>;
-  let picked: string | null;
   let foldersToPick: string[];
   beforeEach(() => {
     installResizeObserver();
@@ -169,7 +168,6 @@ describe("project creation", () => {
     root = createRoot(host);
     ipc.save.mockReset().mockResolvedValue(undefined);
     project = projectCreation();
-    picked = "/Users/me/fresh";
     foldersToPick = [];
   });
   afterEach(() => {
@@ -180,7 +178,7 @@ describe("project creation", () => {
   });
 
   function Harness() {
-    const flow = useWelcomeFlow(() => Promise.resolve(picked));
+    const flow = useWelcomeFlow();
     const [creating, setCreating] = useState(false);
     const deck = useSyncExternalStore(project.deck.subscribe, project.deck.getSnapshot);
     const presence = deckPresence(deck.workspaces, creating, flow.state.step.kind === "confirm");
@@ -203,7 +201,7 @@ describe("project creation", () => {
   const nameInput = () => present(host.querySelector<HTMLInputElement>("fieldset > input"), "project name");
   const button = (text: string) => present([...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === text), text);
   const click = (text: string) => act(async () => button(text).click());
-  const open = () => act(async () => present(host.querySelector<HTMLButtonElement>(".welcome__open"), "Open Folder").click());
+  const open = () => act(async () => present(host.querySelector<HTMLButtonElement>(".welcome__open"), "New project").click());
   const alert = () => host.querySelector('[role="alert"]');
   const status = () => host.querySelector('[role="status"]')?.textContent;
   const typeName = (text: string) => act(() => {
@@ -216,12 +214,7 @@ describe("project creation", () => {
     const paths = ["/repo/kernel", "/repo/k0", "/notes"];
     await mount();
     await open();
-    expect(nameInput().value).toBe("fresh");
-    await click("Back");
-    expect(host.querySelector(".welcome")).not.toBeNull();
-    await open();
     typeName("Mi Pad");
-    await act(async () => present(host.querySelector<HTMLButtonElement>('button[aria-label="Remove /Users/me/fresh"]'), "Remove initial folder").click());
     foldersToPick.push(...paths);
     while (foldersToPick.length) await click("Add folder…");
     await click("Create project");
@@ -257,7 +250,6 @@ describe("project creation", () => {
 
   it("uses each same-name attempt's own receipt despite a lost acknowledgement and a late answer", async () => {
     vi.useFakeTimers();
-    picked = "/repo/kernel";
     await mount();
     await open();
     typeName("Mi Pad");
@@ -265,6 +257,7 @@ describe("project creation", () => {
     ipc.save.mockReturnValueOnce(firstWrite.promise);
     project.answer.mockRejectedValueOnce(new Error("lost acknowledgement"));
     await click("Create project");
+    expect(project.attempt(0).intent.folders).toEqual([]);
     await act(async () => project.apply(0));
     const firstRevision = project.deck.revision();
     const firstId = project.attempt(0).intent.workspace;
@@ -273,7 +266,7 @@ describe("project creation", () => {
     expect(project.answer).toHaveBeenCalledTimes(2);
     expect(project.deck.getSnapshot().workspaces.map((ws) => ws.id)).toEqual([firstId]);
 
-    await click("Back");
+    await click("Cancel");
     await click("+");
     typeName("Mi Pad");
     foldersToPick.push("/repo/k0");

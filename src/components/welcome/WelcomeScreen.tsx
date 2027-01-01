@@ -1,22 +1,24 @@
-import { useState } from "react";
+import { useState, type RefObject } from "react";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { AgentGlyph } from "@keepdeck/ui-kit/AgentGlyph";
 import type { WelcomeProjectRow, WelcomeView } from "../../presentation/welcomeView";
 
 /**
  * The screen KeepDeck shows while it has no workspace: the greeting, the
- * one way in (a project folder), the words that name what it does, the
+ * New project button, the words that name what it does, the
  * agents this machine has, and the projects agents have worked in. Dumb:
  * it draws `welcomeView` and emits intent.
  */
 export function WelcomeScreen({
   view,
-  onOpenFolder,
+  newProject,
+  onNewProject,
   onChoose,
   onShowAll,
 }: {
   view: WelcomeView;
-  onOpenFolder(): void;
+  newProject: RefObject<HTMLButtonElement | null>;
+  onNewProject(): void;
   onChoose(dir: string): void;
   onShowAll(): void;
 }) {
@@ -34,7 +36,7 @@ export function WelcomeScreen({
       <section className="welcome__start">
         <h1 className="welcome__title">{view.title}</h1>
         <p className="welcome__pitch">{view.pitch}</p>
-        <button type="button" className="form__create welcome__open" onClick={onOpenFolder}>
+        <button type="button" className="form__create welcome__open" ref={newProject} onClick={onNewProject}>
           {view.open}
         </button>
         <p className="welcome__hint">

@@ -32,7 +32,7 @@ export function WorkspaceForm({
   const [name, setName] = useState(start.name);
   const [folders, setFolders] = useState(start.folders);
   const creation = useWorkspaceCreation(onCreate, save, onCreated);
-  const view = workspaceFormView(creation.state, name, folders);
+  const view = workspaceFormView(creation.state, name);
   const surface = useRef<HTMLFormElement>(null);
   const leave = confirm?.onBack ?? onCancel;
   const close = () => {

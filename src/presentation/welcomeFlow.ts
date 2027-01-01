@@ -1,13 +1,11 @@
 /**
- * The welcome screen's steps, decided: choosing a project (a folder picked,
- * a recent project clicked) leads to confirming it; Back returns to the
- * choice. A picker closed without a folder changes nothing. The list of
- * recent projects shows its first few until the person asks for all.
+ * The welcome screen opens a blank draft for a new project or a draft seeded
+ * by a recent folder. Cancel and Back return to the same recent-project list.
  * Pure — the hook beside the screen holds one state and applies these.
  */
 
 export interface WelcomeState {
-  step: { kind: "choose" } | { kind: "confirm"; dir: string };
+  step: { kind: "choose" } | { kind: "confirm"; dir: string | null };
   /** Every recent project shown, not only the first few. */
   showAll: boolean;
 }
@@ -15,8 +13,8 @@ export interface WelcomeState {
 export const WELCOME_AT_START: WelcomeState = { step: { kind: "choose" }, showAll: false };
 
 export type WelcomeAction =
-  /** A folder came back from the picker — null when it was closed. */
-  | { type: "picked"; dir: string | null }
+  | { type: "newProject" }
+  | { type: "recentProject"; dir: string }
   | { type: "back" }
   | { type: "showAll" }
   /** A workspace was made from it: the next welcome starts over. */
@@ -24,8 +22,10 @@ export type WelcomeAction =
 
 export function welcomeStep(state: WelcomeState, action: WelcomeAction): WelcomeState {
   switch (action.type) {
-    case "picked":
-      return action.dir === null ? state : { ...state, step: { kind: "confirm", dir: action.dir } };
+    case "newProject":
+      return state.step.kind === "choose" ? { ...state, step: { kind: "confirm", dir: null } } : state;
+    case "recentProject":
+      return { ...state, step: { kind: "confirm", dir: action.dir } };
     case "back":
       return state.step.kind === "choose" ? state : { ...state, step: { kind: "choose" } };
     case "showAll":

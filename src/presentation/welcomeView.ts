@@ -1,9 +1,7 @@
 /**
  * What the welcome screen says — the screen KeepDeck shows while it has no
- * workspace: who it greets, the one-line pitch, the steps that name its
- * words (a workspace is a folder, a team works in it, tasks go to the
- * team), the agents this machine has, and the projects agents have worked
- * in, newest first — the first few, or all of them once asked.
+ * workspace: the greeting, the steps, the agents this machine has, and
+ * the projects agents have worked in, newest first.
  */
 import { formatAge } from "./format";
 import { baseName, homeRelative } from "../domain/deck";
@@ -21,8 +19,8 @@ export const WELCOME_WORDS = {
   firstTitle: "Welcome to KeepDeck",
   backTitle: "Welcome back",
   pitch: "Run teams of coding agents on your projects — side by side, with a shared board of tasks.",
-  open: "Open a project folder…",
-  hint: "A workspace is one project folder.",
+  open: "New project…",
+  hint: "Folders are optional.",
   /** The New Workspace command's key, beside the way in it opens. */
   shortcut: "⌘N",
   agentsFound: "Agents found:",
@@ -33,9 +31,9 @@ export const WELCOME_WORDS = {
 } as const;
 
 export const WELCOME_STEPS: readonly { title: string; text: string }[] = [
-  { title: "Open a folder", text: "it becomes a workspace." },
-  { title: "Start a team", text: "agents that work in it together." },
-  { title: "Hand out tasks", text: "on the team's board." },
+  { title: "Create a project", text: "give it a name." },
+  { title: "Start a team", text: "choose where its agents work." },
+  { title: "Hand out tasks", text: "on the project's board." },
 ];
 
 export interface WelcomeProjectRow {

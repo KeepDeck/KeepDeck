@@ -18,8 +18,9 @@ describe("deckPresence", () => {
     expect(deckPresence([ws("ws-1")], false).welcome).toBe(false);
   });
 
-  it("sends New Workspace to the welcome picker with none, to the form over the deck with one", () => {
+  it("keeps New Workspace on the welcome form until the first creation is confirmed", () => {
     expect(deckPresence([], false).newWorkspace).toBe("welcome");
+    expect(deckPresence([ws("ws-1")], false, true).newWorkspace).toBe("welcome");
     expect(deckPresence([ws("ws-1")], false).newWorkspace).toBe("form");
   });
 

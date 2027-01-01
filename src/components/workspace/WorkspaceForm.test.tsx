@@ -81,16 +81,26 @@ describe("WorkspaceForm", () => {
     return event;
   };
 
-  it("submits one named project with the selected paths in order", async () => {
-    const paths = ["/repo/kernel", "/repo/k0", "/notes"];
-    const choices = [...paths];
-    await render({ pickFolder: async () => choices.shift() ?? null, onCancel: vi.fn() });
+  it("submits a name without folders after the folder picker is canceled", async () => {
+    await render({ pickFolder: async () => null });
     expect(nameInput().value).toBe("");
+    type(nameInput(), "   ");
     expect(button("Create project").disabled).toBe(true);
-    type(nameInput(), "Mi Pad");
     submit();
     expect(created).toHaveLength(0);
 
+    type(nameInput(), "Mi Pad");
+    await act(async () => button("Add folder…").click());
+    expect(button("Create project").disabled).toBe(false);
+    await act(async () => button("Create project").click());
+    expect(created).toEqual([{ name: "Mi Pad", folders: [] }]);
+  });
+
+  it("submits one named project with the selected paths in order", async () => {
+    const paths = ["/repo/kernel", "/repo/k0"];
+    const choices = [...paths];
+    await render({ pickFolder: async () => choices.shift() ?? null, onCancel: vi.fn() });
+    type(nameInput(), "Mi Pad");
     while (choices.length) await act(async () => button("Add folder…").click());
     await act(async () => button("Create project").click());
     expect(created).toEqual([{ name: "Mi Pad", folders: paths }]);

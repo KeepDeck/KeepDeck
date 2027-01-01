@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { baseName } from "../../domain/deck";
+import { PROJECT_FOLDERS_FIELD_WORDS } from "../../presentation/workspaceForm";
 import { CloseIcon, GitBranchIcon, PlusIcon } from "../../ui/icons";
 import "./ProjectFoldersField.css";
 
@@ -66,7 +67,7 @@ export function ProjectFoldersField({
       aria-labelledby={labelId}
       aria-describedby={hintId}
     >
-      <span className="form__label" id={labelId}>Project folders</span>
+      <span className="form__label" id={labelId}>{PROJECT_FOLDERS_FIELD_WORDS.label}</span>
       <button
         ref={addButton}
         type="button"
@@ -92,9 +93,7 @@ export function ProjectFoldersField({
         </ul>
       )}
       <p className="project-folders__hint" id={hintId}>
-        {hasFolders
-          ? "Teams can start in these folders or their Git worktrees."
-          : "Add at least one folder. You can connect more later."}
+        {hasFolders ? PROJECT_FOLDERS_FIELD_WORDS.hint : PROJECT_FOLDERS_FIELD_WORDS.emptyHint}
       </p>
       {pickerFailed && (
         <p className="project-folders__error" role="alert">

@@ -3,17 +3,16 @@
  * it ask: the welcome screen, where New Workspace leads, and whether the
  * create form is on screen (which the layering then treats as a modal layer).
  *
- * The welcome screen is the way in when there is no workspace. Its confirm
- * step stays on screen while the first project is being saved.
+ * The welcome screen is the way in when there is no workspace. Its project
+ * form stays on screen while the first creation is being confirmed.
  */
 import type { Workspace } from "../domain/deck";
 
 export interface DeckPresence {
   /** Welcome covers the deck, including an open confirmation. */
   welcome: boolean;
-  /** Where New Workspace (⌘N, the strip's «+») leads: with a workspace, the
-   * form over the deck; with none, the welcome screen's folder picker — the
-   * screen IS the way in, and a form over it would be a second one. */
+  /** Where New Workspace (⌘N, the strip's «+») leads: the form over the
+   * deck or the form on Welcome while Welcome is on screen. */
   newWorkspace: "form" | "welcome";
   /** The create form is on screen: asked for, and over a deck. */
   formOpen: boolean;
@@ -39,7 +38,7 @@ export function deckPresence(
   const welcome = empty || confirmingWelcome;
   return {
     welcome,
-    newWorkspace: empty ? "welcome" : "form",
+    newWorkspace: welcome ? "welcome" : "form",
     formOpen: creating && !welcome,
     allArchived: !welcome && workspaces.every((ws) => ws.archived !== undefined),
   };
