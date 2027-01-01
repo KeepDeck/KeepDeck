@@ -143,9 +143,9 @@ export function createFilePreview(git: GitOperations, session: Session, history:
   const unsubscribe = session.subscribe(() => {
     // A dock hide releases the live grant, not the user's draft. A new
     // selection must read again before offering any write.
-    const { facts, teamId, snapshot, scope, setup, failure } = session.getSnapshot();
+    const { facts, teamId, worktree, snapshot, scope, setup, failure } = session.getSnapshot();
     if (facts.place !== "hidden") {
-      const target = targetOf(facts, teamId);
+      const target = targetOf(facts, teamId, worktree);
       const checkout = scope && (scope.checkoutId ? `checkout:${scope.checkoutId}` : `scope:${scope.scope}`);
       if (editTarget !== target || (scope && editCheckout !== checkout)) {
         edits.clear();

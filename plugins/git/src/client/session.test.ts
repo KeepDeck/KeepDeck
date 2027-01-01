@@ -1347,6 +1347,34 @@ it("retries a revoked initial discovery only when the same directory is explicit
   session.dispose();
 });
 
+it("keeps a picked working tree while the project has several folders, and opens none of them by itself", async () => {
+  const git = fixture();
+  const several = { ...panel.workspace, cwd: undefined };
+  const facts = { ...panel, openTeamId: "review", workspace: several };
+  const session = createSession(git, facts);
+  await until(session, s => !!s.snapshot);
+  const reopen = vi.fn().mockResolvedValue(ok(scope("returned")));
+  git.openWorktree.mockResolvedValue({ ...ok(undefined), selection: { scope: scope("picked"), worktree: { path: "/b", reopen } } });
+  await session.openWorktree("root", "b", new MouseEvent("click"));
+  await until(session, s => s.snapshot?.scope === "picked");
+  expect(session.getSnapshot()).toMatchObject({ worktree: { path: "/b" }, failure: undefined });
+  // Another folder, or the last one left, does not move the choice.
+  session.update({ ...facts, workspace: panel.workspace });
+  session.update(facts);
+  expect(reopen).not.toHaveBeenCalled();
+  session.update({ place: "hidden" });
+  session.update(facts);
+  await until(session, s => s.scope?.scope === "returned");
+  expect(reopen).toHaveBeenCalledOnce();
+  session.dispose();
+
+  git.discover.mockClear();
+  const empty = createSession(git, { ...panel, workspace: { ...several, teams: [] } });
+  expect(empty.getSnapshot()).toMatchObject({ failure: "revoked", loading: false });
+  expect(git.discover).not.toHaveBeenCalled();
+  empty.dispose();
+});
+
 it.each(["replacement", "revoked"] as const)("retires a displayed checkout as soon as discovery reports %s", async reason => {
   const git = fixture();
   const session = createSession(git, panel);

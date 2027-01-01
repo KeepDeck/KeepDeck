@@ -91,10 +91,13 @@ function retryDelay(changes: number) {
   return changes < 2 ? 0 : Math.min(250 * 2 ** (changes - 2), maxRetryDelay);
 }
 
-export function targetOf(facts: ViewFacts, teamId?: string) {
+/** The directory on show, as a key. A picked working tree is its own
+ * directory: the project may have no single folder to stand for it. */
+export function targetOf(facts: ViewFacts, teamId?: string, picked?: Pick<NonNullable<GitOpenedWorktree["worktree"]>, "path">) {
   if (facts.place === "hidden") return undefined;
   const { workspace } = facts;
-  const cwd = teamId === undefined ? workspace.cwd : workspace.teams.find((team) => team.id === teamId)?.cwd;
+  const cwd = picked ? picked.path
+    : teamId === undefined ? workspace.cwd : workspace.teams.find((team) => team.id === teamId)?.cwd;
   return cwd ? JSON.stringify([workspace.id, workspace.instance, teamId, cwd]) : undefined;
 }
 
@@ -225,7 +228,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
 
   function start(facts: ViewFacts, teamId?: string, changes = 0,
     opening?: Partial<GitOpenedWorktree> & { failure?: GitFailure }) {
-    const target = targetOf(facts, teamId);
+    const target = targetOf(facts, teamId, opening?.worktree);
     // Changed retires the native selection even for a racing snapshot.
     // Only the mounted view may survive, never its handles or plans. Keep it
     // through further races until discovery names another checkout.
@@ -845,7 +848,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
         if (state.facts.place !== "hidden") {
           // A manual choice can outlive discovery. Only a known checkout
           // identity can be used to verify that the directory is the same copy.
-          const target = targetOf(state.facts, state.teamId);
+          const target = targetOf(state.facts, state.teamId, state.worktree);
           const checkoutId = state.scope?.extent === "checkout" ? state.scope.checkoutId : state.rechecking;
           if (!state.worktree && target && ((checkoutId && state.teamId !== undefined) || chosenFolder?.target === target)) {
             returningFolder = { target, checkoutId: checkoutId ?? chosenFolder?.checkoutId ?? returningFolder?.checkoutId };
@@ -877,7 +880,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
           returningFolder = undefined;
           start(facts, defaultTeam(facts, previous ? teamId : undefined));
         }
-      } else if (targetOf(state.facts, teamId) !== targetOf(facts, teamId)) {
+      } else if (targetOf(state.facts, teamId, state.worktree) !== targetOf(facts, teamId, state.worktree)) {
         start(facts, teamId, 0, { worktree: state.worktree });
       } else {
         if (!facts.interactive) {
@@ -909,7 +912,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
           activity.operation(installation.checkout ?? selection.target, request.kind === "init" ? "initRepository" : "cloneRepository",
             reply.ok ? reply.value : "unknown");
         }
-        if (targetOf(state.facts, state.teamId) === selection.target) {
+        if (targetOf(state.facts, state.teamId, state.worktree) === selection.target) {
           if (installation.checkout === null || (installation.checkout && installation.checkout !== displayedCheckout)) {
             publish({ setupStatus: undefined });
             return;

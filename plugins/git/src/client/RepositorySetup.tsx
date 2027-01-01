@@ -45,7 +45,7 @@ export function RepositorySetup({ workspace, teamId, cwd, status, session }: {
       <Dropdown ariaLabel="Assigned folder" className="kdg-setup-folder" size="sm" disabled={busy}
         value={path ? picked : "Folder unavailable"}
         options={[
-          { value: "", label: workspace.name },
+          ...(workspace.cwd ? [{ value: "", label: workspace.name }] : []),
           ...workspace.teams.filter(team => team.cwd).map(team => ({ value: team.id, label: team.name })),
         ]}
         onChange={id => {

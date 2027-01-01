@@ -414,7 +414,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
   const opening = !snapshot && loading && !state.switching;
   const waiting = switching || opening;
   const selectedPath = state.worktree?.path;
-  const directoryKey = selectedPath ? JSON.stringify([targetOf(facts, teamId), selectedPath]) : targetOf(facts, teamId);
+  const directoryKey = targetOf(facts, teamId, state.worktree);
   const ready = !waiting && (snapshot || state.setup) ? directoryKey : undefined;
   useLayoutEffect(() => {
     const node = panel.current;
@@ -450,6 +450,8 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
   const name = head && branchLabel(head);
   const directory = selectedPath ? { cwd: selectedPath, name: gitName(selectedPath.split("/").pop() || selectedPath) }
     : teamId === undefined ? workspace : workspace.teams.find(team => team.id === teamId);
+  // Nothing stands for a project with no folder or with several.
+  const unchosen = failure === "revoked" && !selectedPath && teamId === undefined && !workspace.cwd;
   const first = repo && snapshot && workingRows(snapshot.changes)[0];
   const conflicts = first?.kind === "heading" && first.group === "conflict" ? first.count : 0;
   // Opening a form is safe during a read. Its confirmation still needs
@@ -672,7 +674,9 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
       {scope?.extent === "folder" && <p className="kdg-note">
         <bdi className="kd-selectable">{directory?.cwd && gitName(directory.cwd)}</bdi> · Only changes in this folder are shown. Open the working tree root for repository actions.
       </p>}
-      {failure ? <p className="kdg-note" role="status">{problems[failure]}</p>
+      {failure ? <p className="kdg-note" role="status">{!unchosen ? problems[failure]
+        : workspace.teams.some(team => team.cwd) ? "Choose a working directory in Git navigation."
+        : "Git opens a team’s working directory. This project has no team with one yet."}</p>
         : watchLost && <p className="kdg-note" role="status">Automatic updates stopped. Refresh to reconnect.</p>}
       {state.worktreeFailure && state.worktreeFailure !== failure &&
         <p className="kdg-note" role="status">Couldn’t open worktree. {problems[state.worktreeFailure]}</p>}
@@ -956,13 +960,13 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
             </div>
           </div>
         ) : state.setup ? (
-          <RepositorySetup key={targetOf(facts, teamId)} workspace={workspace} teamId={teamId}
+          <RepositorySetup key={directoryKey} workspace={workspace} teamId={teamId}
             cwd={state.setup.cwd} status={state.setupStatus} session={session} />
         ) : null}
         </Hold>
       </div>
       {/* The result still matters if reading the new index fails. */}
-      <GitActivity key={targetOf(facts, teamId)} index={state.index} recent={state.recent} loading={loading}
+      <GitActivity key={directoryKey} index={state.index} recent={state.recent} loading={loading}
         cancel={session.cancelIndex} refresh={session.refreshProject} showCommit={showCommit} previous={previousHeadAction} />
       {interactive && !switching && menu && <ContextMenu owner={menu.owner} at={menu.point} ariaLabel="Git actions"
         actions={actionsFor(menu.item, workspace, inspect, item => activate(item, true), copy,
