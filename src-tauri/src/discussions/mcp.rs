@@ -13,6 +13,8 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 mod execute;
+#[cfg(test)]
+pub(super) mod fixture;
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
