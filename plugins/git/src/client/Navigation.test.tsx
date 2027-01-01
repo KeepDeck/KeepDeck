@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import type { GitSetupAccess, GitPendingPush, GitAdvertisement, GitBranchPlan, GitContact, GitOperations, GitReference, GitRemote, GitResult, GitSnapshot, GitWorktree, VisibleView, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
+import { pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -2472,16 +2473,18 @@ function setupButton(label: string) {
     .find(button => button.textContent === label), label);
 }
 
+function assignedFolders() {
+  act(() => present(pickerNamed("Assigned folder", host), "assigned folders").click());
+  return [...document.querySelectorAll<HTMLElement>('[role="listbox"][aria-label="Assigned folder"] [role="option"]')];
+}
+
 it("opens only an assigned root and never initializes the previous folder", async () => {
   const setup = { cwd: "/root", run: vi.fn(), close: vi.fn() };
   const { discover } = await client([], [], [], undefined, setup);
-  const select = present(host.querySelector<HTMLSelectElement>(".kdg-setup select"), "assigned folders");
-  expect([...select.options].map(option => option.value)).toEqual(["", "one"]);
   expect(host.querySelector(".kdg-setup bdi")?.textContent).toBe("/root");
-  act(() => {
-    select.value = "one";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  const folders = assignedFolders();
+  expect(folders.map(option => option.textContent)).toEqual(["Project", "First"]);
+  act(() => folders[1].click());
   expect(host.querySelector(".kdg-setup bdi")?.textContent).toBe("/team");
   expect(host.querySelector(".kdg-setup")?.textContent).not.toContain("Init");
   await act(async () => setupButton("Open").click());
@@ -2530,18 +2533,18 @@ it("waits for the clone result after cancel and does not repeat a partial instal
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, url);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
+  const choices = assignedFolders();
+  act(() => present(choices.find(folder => folder.textContent === "Project"), "Project").click());
   act(() => setupButton("Clone here").click());
   expect(run.mock.calls[0][0]).toEqual({ kind: "clone", url });
   act(() => setupButton("Cancel").click());
   expect(run.mock.calls[0][2].aborted).toBe(true);
+  expect(pickerNamed("Assigned folder", host)?.disabled).toBe(true);
   expect(setupButton("Open").disabled).toBe(true);
   await act(async () => finish({ ok: true, value: "partial" }));
   expect(host.querySelector(".kdg-setup")?.textContent).toContain("Inspect the folder");
-  const select = present(host.querySelector<HTMLSelectElement>(".kdg-setup select"), "assigned folders");
-  act(() => {
-    select.value = "one";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  const folders = assignedFolders();
+  act(() => present(folders.find(folder => folder.textContent === "First"), "First").click());
   expect(host.querySelector(".kdg-setup > bdi")?.textContent).toBe("/team");
   expect(host.querySelector(".kdg-setup [role=status] bdi")?.textContent).toBe("/root");
   expect(host.querySelector("[data-git-setup]")).toBeNull();

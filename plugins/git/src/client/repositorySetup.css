@@ -22,8 +22,8 @@
 .kdg-setup bdi { font-family: var(--kd-font-mono); overflow-wrap: anywhere; }
 .kdg-setup label { display: grid; gap: 6px; min-width: 0; }
 .kdg-setup > button { justify-self: start; }
-.kdg-setup select, .kdg-setup input {
-  flex: 1;
+.kdg-setup-folder { flex: 1; min-width: 0; }
+.kdg-setup input {
   min-width: 0;
   padding: 6px 8px;
   font: inherit;

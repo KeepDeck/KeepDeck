@@ -1,5 +1,5 @@
 import type { WorkspaceSnapshot } from "@keepdeck/plugin-api";
-import { Button, noAutoCorrect } from "@keepdeck/ui-kit";
+import { Button, Dropdown, noAutoCorrect } from "@keepdeck/ui-kit";
 import { useState } from "react";
 import type { Session, SessionState } from "./session";
 import { gitName } from "./names";
@@ -42,15 +42,18 @@ export function RepositorySetup({ workspace, teamId, cwd, status, session }: {
   return <section className="kdg-setup" aria-label="Repository setup">
     <strong>Open a repository</strong>
     <div className="kdg-setup-row">
-      <select aria-label="Assigned folder" disabled={busy} value={picked} onChange={event => {
-        setPicked(event.currentTarget.value);
-        choose(undefined);
-        setUrl("");
-      }}>
-        <option value="">{workspace.name}</option>
-        {workspace.teams.filter(team => team.cwd).map(team =>
-          <option key={team.id} value={team.id}>{team.name}</option>)}
-      </select>
+      <Dropdown ariaLabel="Assigned folder" className="kdg-setup-folder" size="sm" disabled={busy}
+        value={path ? picked : "Folder unavailable"}
+        options={[
+          { value: "", label: workspace.name },
+          ...workspace.teams.filter(team => team.cwd).map(team => ({ value: team.id, label: team.name })),
+        ]}
+        onChange={id => {
+          if (id === picked) return;
+          setPicked(id);
+          choose(undefined);
+          setUrl("");
+        }} />
       <Button size="sm" disabled={busy || !path} onClick={() => session.select(picked || undefined)}>Open</Button>
     </div>
     <bdi className="kd-selectable">{path ? gitName(path) : "This folder is no longer available."}</bdi>
