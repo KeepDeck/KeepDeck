@@ -15,7 +15,7 @@
 //! that nothing is drawn while the window is hidden or the machine asleep,
 //! and that a lost device means a new painter and every pane dropped.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
@@ -38,6 +38,9 @@ pub(crate) struct Shared {
     /// Frame is forgotten, all under the lock of `latest`: a draw of a
     /// forgotten Frame, still under way, writes where nobody reads any more.
     beside: Mutex<BTreeMap<ViewId, Beside>>,
+    /// One wake per view in the input queue. It stays there even if the
+    /// view is forgotten and submitted again before the loop takes it.
+    queued: Mutex<BTreeSet<ViewId>>,
     /// `painting.generation`, read without the lock by whoever prepares
     /// panes, every turn.
     pub generation: AtomicU64,
@@ -74,6 +77,7 @@ impl Shared {
             }),
             latest: Mutex::default(),
             beside: Mutex::default(),
+            queued: Mutex::default(),
             generation: AtomicU64::new(0),
         }
     }
@@ -95,6 +99,14 @@ impl Shared {
                 drawn: Arc::default(),
             });
         latest.insert(view, frame)
+    }
+
+    /// A queued wake will read the latest Frame, including this submission.
+    pub(crate) fn notify(&self, view: ViewId, input: &Sender<Input>) {
+        let mut queued = lock(&self.queued);
+        if queued.insert(view) && input.send(Input::Submitted(view)).is_err() {
+            queued.remove(&view);
+        }
     }
 
     /// `view`'s Frame is forgotten, with what was drawn of it.
@@ -140,7 +152,7 @@ pub(crate) enum Input {
     /// The display refreshes: what is drawn now shows at the tick's time.
     Tick(FrameTick),
     /// A view's entry in [`Shared::latest`] changed.
-    Submitted,
+    Submitted(ViewId),
     /// A shown pane, from now on drawn here.
     Adopt(Box<Adopted>),
     /// The pane is no longer shown: its surface and its drawables go.
@@ -266,12 +278,19 @@ impl RenderLoop {
     pub(crate) fn handle(&mut self, input: Input) -> Vec<Output> {
         let mut outputs = Vec::new();
         let mut idle_tick = false;
+        let mut submitted = None;
         match input {
             Input::Tick(refresh) => {
                 self.refresh = refresh;
                 idle_tick = !self.tick(&mut outputs);
             }
-            Input::Submitted | Input::Stop => {}
+            Input::Submitted(view) => {
+                // Allow the next wake before reading latest. A concurrent
+                // submission is then either seen here or queued again.
+                lock(&self.shared.queued).remove(&view);
+                submitted = Some(view);
+            }
+            Input::Stop => {}
             Input::Adopt(adopted) => self.adopt(adopted),
             Input::Release(slot) => self.drop_pane(slot),
             Input::Occluded(occluded) => self.occluded = occluded,
@@ -279,14 +298,26 @@ impl RenderLoop {
             Input::Rescale(scale) => self.rescale(scale),
             Input::Fault(fault) => self.fault(fault, &mut outputs),
         }
-        let dirty = self.panes.keys().any(|&slot| self.due(slot).is_some());
-        let gliding = self.panes.keys().any(|&slot| self.gliding(slot));
-        let wanted = self.drawing() && (dirty || gliding || (self.ticking && !idle_tick));
+        // Even while ticking, due tells a hole the source of an equal
+        // Frame. Other views have their own wakes.
+        let pending = match submitted {
+            Some(view) => self.needs_tick(
+                [Slot::Hole(view), Slot::Ghost(view)]
+                    .into_iter()
+                    .filter(|slot| self.panes.contains_key(slot)),
+            ),
+            None => self.needs_tick(self.panes.keys().copied()),
+        };
+        let wanted = self.drawing() && (pending || (self.ticking && !idle_tick));
         if wanted != self.ticking {
             self.ticking = wanted;
             outputs.push(Output::Ticks(wanted));
         }
         outputs
+    }
+
+    fn needs_tick(&self, mut slots: impl Iterator<Item = Slot> + Clone) -> bool {
+        slots.clone().any(|slot| self.due(slot).is_some()) || slots.any(|slot| self.gliding(slot))
     }
 
     /// Whether anything may be drawn: the window shows, the machine is awake

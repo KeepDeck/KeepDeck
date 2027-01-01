@@ -91,7 +91,7 @@ impl TerminalDisplay for Port {
         if before.is_none_or(|before| before.background != background) {
             self.mailbox.note(view);
         }
-        let _ = self.input.send(Input::Submitted);
+        self.shared.notify(view, &self.input);
     }
 
     /// The Frame is forgotten at once, so a Frame shown in the view after
