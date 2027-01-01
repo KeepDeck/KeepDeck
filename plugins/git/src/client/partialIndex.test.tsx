@@ -914,7 +914,10 @@ it("keeps stale choices through a remount and requires review of the new pair an
   expect(button("Added line 1").getAttribute("aria-pressed")).toBe("true");
   expect(host.querySelector(".kdg-line-apply")).toBeNull();
   await click("File");
-  await click("Review");
+  await act(async () => {
+    present([...host.querySelectorAll<HTMLButtonElement>(".kdg-line-tools button")]
+      .find(button => button.textContent === "Review"), "Review previous selection").click();
+  });
   expect(button("Hunks").getAttribute("aria-checked")).toBe("true");
   expect(changeIndex).toHaveBeenCalledOnce();
   const reviewed = pairs[pairs.length - 1];
@@ -925,7 +928,10 @@ it("keeps stale choices through a remount and requires review of the new pair an
   expect(choice.kind === "lines" && choice.comparison).toBe(reviewed);
   expect(choice).toMatchObject({ index: 1 });
   await click("File");
-  await click("Review");
+  await act(async () => {
+    present([...host.querySelectorAll<HTMLButtonElement>(".kdg-line-tools button")]
+      .find(button => button.textContent === "Review"), "Review previous selection").click();
+  });
   expect(host.querySelector(".kdg-comparison-scroll")?.textContent).toContain("different");
   expect(host.querySelector(".kdg-line-apply")).toBeNull();
   expect(button("Added line 1").getAttribute("aria-pressed")).toBe("false");
@@ -947,7 +953,10 @@ it("blocks old coordinates when only the mode changes and drops them on a switch
   await click("Added line 1");
   update("mode", [{ ...row, detail: { ...tracked, worktreeMode: 0o100755 } }]);
   await refresh();
-  await click("Review");
+  await act(async () => {
+    present([...host.querySelectorAll<HTMLButtonElement>(".kdg-line-tools button")]
+      .find(button => button.textContent === "Review"), "Review previous selection").click();
+  });
   expect(host.querySelector(".kdg-line-pick, .kdg-line-apply")).toBeNull();
   await click("Staged, Modified, notes");
   expect(host.querySelector(".kdg-line-tools")).toBeNull();
