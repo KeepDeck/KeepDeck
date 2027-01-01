@@ -112,13 +112,6 @@ pub struct Observations {
     pub bases: Vec<Dir>,
 }
 
-/// Identity of one checkout, independently of other worktree registrations.
-pub struct TreeSourceDisk {
-    pub folder_identity: Option<String>,
-    pub git: super::world::GitIdentity,
-    pub checkout: String,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CheckoutHead {
     pub branch: Option<String>,
@@ -135,6 +128,9 @@ pub type Inspection = Result<Observations, InspectionError>;
 
 pub trait Doors: Send + Sync + 'static {
     fn inspect_project(&self, check: &FolderCheck) -> Inspection;
+    /// Pin the requested directory and report any attached sources of the
+    /// same linked checkout, with the requested directory last.
+    fn inspect_team(&self, check: &FolderCheck, folders: &[super::world::ProjectFolder]) -> Inspection;
     fn manage_worktree(
         &self,
         ticket: &keepdeck_lifecycle_api::worktree::Ticket,

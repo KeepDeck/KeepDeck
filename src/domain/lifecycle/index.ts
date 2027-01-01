@@ -36,8 +36,8 @@ export type Refusal =
   | { kind: "workspaceChanged" }
   | { kind: "blankCwd" }
   | { kind: "relativeCwd" }
-  /** Nothing named a directory, and the project offers no only one. */
   | { kind: "directoryRequired" }
+  | { kind: "ambiguousDirectory"; path: string }
   | { kind: "markTooLong" }
   /** Git made no worktree. The team keeps its directory. */
   | { kind: "worktreeNotCreated"; path: string; reason: string }

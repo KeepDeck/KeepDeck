@@ -100,7 +100,7 @@ impl Selection {
             }
             Site::Existing { .. } | Site::New { .. } => return Err(Refusal::WorkspaceChanged),
         };
-        request.source(state)?;
+        request.path(state)?;
         Ok(Self { request, page: state.page, granted: None })
     }
 
@@ -144,7 +144,9 @@ impl TargetChange {
         let selection = Selection::new(state, &workspace, Some(&team), &site)?;
         let Site::Checked { checked, .. } = &site else { return Err(Refusal::WorkspaceChanged) };
         let previous = checked.previous.as_ref().ok_or(Refusal::WorkspaceChanged)?;
-        if previous.cwd == checked.cwd {
+        let current = state.starts.facts.as_ref()
+            .and_then(|facts| facts.workspaces.get(&workspace)?.teams.get(&team));
+        if previous.cwd == checked.cwd && current.and_then(|at| at.source.as_ref()) == Some(&checked.source) {
             return Err(Refusal::Changed);
         }
         let cmd = Cmd::ChangeTeamTarget {

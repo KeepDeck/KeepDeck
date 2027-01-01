@@ -14,10 +14,9 @@ use keepdeck_lifecycle::domain::{
     doors::{
         CheckoutHead, FolderCheck, Inspection,
         InspectionError::{self, Busy, Unavailable},
-        LinkedIdentity, Observations, Selected, TreeSourceDisk,
+        LinkedIdentity, Observations, Selected,
     },
-    journal::checkout_key,
-    world::GitIdentity,
+    world::{GitIdentity, ProjectFolder},
 };
 use std::{
     collections::BTreeMap,
@@ -59,48 +58,6 @@ impl Pin {
 
 pub(crate) fn folder_stamp(path: &Path) -> Option<String> {
     Pin::open(path)?.stamp().ok().flatten()
-}
-
-/// Prove the source directory without reading sibling registrations that
-/// another creation may be writing. The creation door still checks the
-/// destination and the full inventory when it holds the repository lock.
-pub(crate) fn inspect_tree_source(path: &Dir) -> Result<Option<TreeSourceDisk>, InspectionError> {
-    let unavailable = || Unavailable(path.clone());
-    let requested = Path::new(path.as_str());
-    let selected = Pin::open(requested).ok_or_else(unavailable)?;
-    let Some(checkout) = open_if_present(requested).map_err(|_| unavailable())? else {
-        return selected.current(requested).then_some(None).ok_or_else(unavailable);
-    };
-    let layout = checkout.layout();
-    let common = Pin::open(&layout.common).ok_or_else(unavailable)?;
-    let root = Pin::open(&layout.root).ok_or_else(unavailable)?;
-    let linked = (layout.private != layout.common)
-        .then(|| worktree::Linked::read(&layout.common, &layout.root))
-        .transpose()
-        .map_err(|_| unavailable())?;
-    let git = GitIdentity {
-        root: dir(&root.path).ok_or_else(unavailable)?,
-        common: dir(&common.path).ok_or_else(unavailable)?,
-        identity: common.stamp()?,
-    };
-    let key = |pin: &Pin| (pin.key.device, pin.key.inode);
-    let source = TreeSourceDisk {
-        folder_identity: selected.stamp()?,
-        checkout: checkout_key(path, &git.common, key(&common), key(&root)),
-        git,
-    };
-    checkout.verify().map_err(|_| unavailable())?;
-    if let Some(linked) = linked {
-        linked.verify().map_err(|_| unavailable())?;
-    }
-    if checkout.selected() != selected.path.as_path()
-        || !selected.current(requested)
-        || !common.current(&layout.common)
-        || !root.current(&layout.root)
-    {
-        return Err(unavailable());
-    }
-    Ok(Some(source))
 }
 
 /// Names a registration the same way wherever one is shown or checked.
@@ -175,6 +132,36 @@ pub(crate) fn inspect(locks: &RepoLocks, check: &FolderCheck) -> Inspection {
         .iter()
         .map(Folder::read)
         .collect::<Result<Vec<_>, _>>()?;
+    inspect_folders(locks, check, folders)
+}
+
+/// Read the target first. Exact attachments can be compared by their pinned
+/// keys. Only for a linked checkout do we need Git facts at other paths.
+/// Keep those pins and the target under the same repository lock.
+pub(crate) fn inspect_team(locks: &RepoLocks, check: &FolderCheck, candidates: &[ProjectFolder]) -> Inspection {
+    let [path] = check.paths.as_slice() else { return Err(Busy) };
+    let target = Folder::read(path)?;
+    let mut folders = Vec::new();
+    if let Some((facts, _)) = &target.git {
+        if facts.kind == Kind::Linked {
+            for folder in candidates {
+                if folder.path == *path {
+                    continue;
+                }
+                let Ok(Some(repo)) = open_if_present(Path::new(folder.path.as_str())) else { continue };
+                if repo.layout().common == facts.layout.common {
+                    let source = Folder::read(&folder.path)?;
+                    repo.verify().map_err(|_| Busy)?;
+                    folders.push(source);
+                }
+            }
+        }
+    }
+    folders.push(target);
+    inspect_folders(locks, check, folders)
+}
+
+fn inspect_folders(locks: &RepoLocks, check: &FolderCheck, folders: Vec<Folder<'_>>) -> Inspection {
     // One lock per physical common directory, in the same order as writers.
     // The map orders only the locks. The deck keeps the picker's order.
     let mut repos = BTreeMap::new();
@@ -338,10 +325,9 @@ mod tests {
         let guard = lock.write().unwrap();
         assert_eq!(inspect(&locks, &check), Err(Busy));
         let first = dir(&first).unwrap();
-        let source = inspect_tree_source(&first).unwrap().unwrap();
-        let destination = dir(&base.join("next")).unwrap();
-        let plan = super::super::creation::probe(&first, &destination, "next", None).unwrap();
-        assert_eq!(source.checkout, plan.checkout_key(&first));
+        assert_eq!(inspect_team(&locks, &FolderCheck {
+            paths: vec![first.clone()], known: vec![], bases: vec![],
+        }, &[]), Err(Busy));
         drop(guard);
 
         // A listing in progress admits the check and still keeps writers out.
@@ -381,7 +367,12 @@ mod tests {
             bases: vec![],
         };
         let locks = RepoLocks::default();
-        assert!(inspect(&locks, &check).unwrap().selected[0].linked);
+        let offline = folder("offline", base.join("missing").to_str().unwrap());
+        let project = [offline, check.known[0].clone()];
+        let facts = inspect_team(&locks, &check, &project).unwrap();
+        let [source, target] = facts.selected.as_slice() else { panic!("source and linked target") };
+        assert_eq!(source.path, project[1].path);
+        assert!(target.linked && facts.linked_ids.contains_key(&path));
         fs::rename(linked.join(".git"), base.join("marker")).unwrap();
         let facts = inspect(&locks, &check).unwrap();
         assert!(facts.selected[0].git.is_none());

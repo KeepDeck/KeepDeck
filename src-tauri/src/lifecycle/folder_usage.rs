@@ -200,7 +200,7 @@ pub(super) fn inspect_target(
     let states = lifecycle.requester().machine().state();
     let at = states.borrow().clone();
     let request = at.value.pending_target(id, read)?;
-    let mut disk = usage_disk(lifecycle, read, &at.value, None, request.inspection_paths(&at.value).ok());
+    let mut disk = usage_disk(lifecycle, read, &at.value, None, request.inspection(&at.value).ok());
     let current = states.borrow().clone();
     if states.has_changed().is_err()
         || !read.same_target_inputs(&at.value, &current.value)
@@ -221,16 +221,17 @@ pub(super) fn preview_target(
     let at = states.borrow().clone();
     let state = &at.value;
     let request = read.target_request(team.clone(), target.clone());
-    if let Err(refusal) = request.source(state) {
-        return TeamTargetPreview::Refused { refusal };
-    }
+    let check = match request.inspection(state) {
+        Ok(check) => check,
+        Err(refusal) => return TeamTargetPreview::Refused { refusal },
+    };
     let stale = TeamTargetPreview::Refused {
         refusal: Refusal::WorkspaceChanged,
     };
     if !read.current(state) {
         return stale;
     }
-    let disk = usage_disk(lifecycle, read, state, None, request.inspection_paths(state).ok());
+    let disk = usage_disk(lifecycle, read, state, None, Some(check));
     let current = states.borrow().clone();
     if states.has_changed().is_err()
         || (team.is_some() && current.version != at.version)
@@ -245,39 +246,19 @@ pub(super) fn preview_mcp_team(
     lifecycle: &Lifecycle,
     read: &FolderUsageRead,
     folders: &[ProjectFolder],
-    base: Option<&Dir>,
     directory: Option<&str>,
 ) -> McpTeamSite {
     let states = lifecycle.requester().machine().state();
     let at = states.borrow().clone();
-    let request_at = |state: &State| read.mcp_team_request(state, folders, base, directory);
     let stale = || McpTeamSite::Refused { refusal: Refusal::WorkspaceChanged };
-    let request = match request_at(&at.value) {
+    let request = match read.mcp_team_request(&at.value, folders, directory) {
         Ok(request) => request,
         Err(refusal) => return McpTeamSite::Refused { refusal },
     };
-    if let Some(path) = &request.tree_source {
-        match worktree::project::inspect_tree_source(path) {
-            Ok(Some(disk)) => {
-                let current = states.borrow().clone();
-                if states.has_changed().is_err() {
-                    return stale();
-                }
-                return match request_at(&current.value) {
-                    Ok(request) => request.tree_site(&current.value, disk),
-                    Err(refusal) => McpTeamSite::Refused { refusal },
-                };
-            }
-            Ok(None) => {}
-            Err(_) => return McpTeamSite::Refused {
-                refusal: Refusal::FolderUnavailable { path: path.as_str().to_owned() },
-            },
-        }
-    }
     if !read.current(&at.value) {
         return stale();
     }
-    let disk = usage_disk(lifecycle, read, &at.value, None, request.inspection_paths(&at.value).ok());
+    let disk = usage_disk(lifecycle, read, &at.value, None, request.inspection(&at.value).ok());
     let current = states.borrow().clone();
     if states.has_changed().is_err() || !read.same_target_inputs(&at.value, &current.value) {
         return stale();
@@ -286,9 +267,13 @@ pub(super) fn preview_mcp_team(
 }
 
 /// Where the folder the read names is attached.
-fn folder_paths(state: &State, read: &FolderUsageRead) -> Option<Vec<Dir>> {
+fn folder_paths(state: &State, read: &FolderUsageRead) -> Option<FolderCheck> {
     let folder = state.world.workspaces.get(&read.workspace)?.folder(&read.folder_id)?;
-    Some(vec![folder.path.clone()])
+    Some(FolderCheck {
+        paths: vec![folder.path.clone()],
+        known: state.world.folders().cloned().collect(),
+        bases: Vec::new(),
+    })
 }
 
 fn usage_disk(
@@ -296,7 +281,7 @@ fn usage_disk(
     read: &FolderUsageRead,
     state: &State,
     project: Option<&WorkspaceId>,
-    inspected: Option<Vec<Dir>>,
+    inspected: Option<FolderCheck>,
 ) -> FolderUsageDisk {
     let world = &state.world;
     let mut paths: BTreeSet<_> = world
@@ -346,11 +331,13 @@ fn usage_disk(
             Some((path, real))
         })
         .collect();
-    let inspection = inspected.and_then(|paths| lifecycle.doors().inspect_project(&FolderCheck {
-        paths,
-        known: world.folders().cloned().collect(),
-        bases: Vec::new(),
-    }).ok());
+    let inspection = inspected.and_then(|check| {
+        let doors = lifecycle.doors();
+        match project {
+            Some(_) => doors.inspect_project(&check),
+            None => doors.inspect_team(&check, &world.workspaces.get(&read.workspace)?.folders),
+        }.ok()
+    });
     FolderUsageDisk {
         inspection,
         resolved,

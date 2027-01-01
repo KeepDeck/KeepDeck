@@ -36,6 +36,14 @@ impl Doors for AppDoors {
         worktree::project::inspect(&self.locks, check)
     }
 
+    fn inspect_team(
+        &self,
+        check: &keepdeck_lifecycle::domain::doors::FolderCheck,
+        folders: &[keepdeck_lifecycle::domain::world::ProjectFolder],
+    ) -> keepdeck_lifecycle::domain::doors::Inspection {
+        worktree::project::inspect_team(&self.locks, check, folders)
+    }
+
     fn manage_worktree(
         &self,
         ticket: &keepdeck_lifecycle_api::worktree::Ticket,

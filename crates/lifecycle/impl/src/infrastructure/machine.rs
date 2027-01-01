@@ -81,6 +81,9 @@ mod tests {
         fn inspect_project(&self, _: &crate::domain::doors::FolderCheck) -> crate::domain::doors::Inspection {
             unreachable!()
         }
+        fn inspect_team(&self, _: &crate::domain::doors::FolderCheck, _: &[ProjectFolder]) -> crate::domain::doors::Inspection {
+            unreachable!()
+        }
         fn manage_worktree(
             &self,
             _ticket: &keepdeck_lifecycle_api::worktree::Ticket,

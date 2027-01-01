@@ -2399,12 +2399,14 @@ fn the_first_member_of_a_checked_team_waits_for_the_save_even_if_facts_arrive_fi
 fn a_linked_team_keeps_the_alias_for_rechecking_and_starts_at_the_registered_path() {
     use crate::domain::{doors::{CheckoutHead, LinkedIdentity, LinkedKey}, world::GitIdentity};
 
-    let sim = Sim::starting(root_facts());
+    let mut sim = Sim::starting(root_facts());
+    sim.attach(ws(), "offline", "/unavailable");
     let target = queries::ExistingTeamTarget::ProjectPath { path: Dir::new("/choice") };
     let (read, mut disk) = sim.team_facts(&ws(), "root", &target);
     let inspection = disk.inspection.as_mut().unwrap();
     let uart = Dir::new("/wt/uart");
     let git = |root| GitIdentity { root, common: Dir::new("/repo/.git"), identity: None };
+    inspection.selected.remove(1); // The unrelated repository cannot be read.
     let [main, alias] = inspection.selected.as_mut_slice() else { unreachable!() };
     main.git = Some(git(main.resolved.clone()));
     alias.resolved = uart.clone();
@@ -2419,12 +2421,17 @@ fn a_linked_team_keeps_the_alias_for_rechecking_and_starts_at_the_registered_pat
     let preview = read.target_preview(&sim.state, None, target.clone(), &disk);
     let queries::TeamTargetPreview::Ready { checked, .. } = preview else { panic!("{preview:?}") };
     assert_eq!(checked.request.target, target);
+    let project = &sim.state.world.workspaces[&ws()];
+    let mcp = read.mcp_team_request(&sim.state, &project.folders, Some("/choice")).unwrap();
+    let queries::McpTeamSite::Ready { site: Site::Checked { checked: agent, .. }, .. } =
+        read.mcp_team_site(&sim.state, mcp, &disk) else { panic!("expected a verified checkout") };
+    assert_eq!(agent, checked);
     let destination = checked.destination();
     assert!(destination.source.is_some_and(|source| source.folder_id == "root" && source.registration.is_some()));
     assert_eq!(destination.cwd, uart);
 
     // The form names the registration it showed, and not only its path.
-    disk.inspection.as_mut().unwrap().selected.truncate(1);
+    disk.inspection.as_mut().unwrap().selected.last_mut().unwrap().path = uart.clone();
     let pick = |registration| {
         let target = queries::ExistingTeamTarget::Linked { path: uart.clone(), registration: Some(registration) };
         read.target_preview(&sim.state, None, target, &disk)
@@ -2433,6 +2440,51 @@ fn a_linked_team_keeps_the_alias_for_rechecking_and_starts_at_the_registered_pat
     let replaced = LinkedKey { admin: "1:5".into(), ..key.clone() };
     assert!(matches!(pick(key), queries::TeamTargetPreview::Ready { .. }));
     assert!(matches!(pick(replaced), queries::TeamTargetPreview::Refused { refusal: Refusal::FolderUnavailable { .. } }));
+
+    let target = queries::ExistingTeamTarget::ProjectPath { path: uart.clone() };
+    let mut missing = disk.clone();
+    missing.inspection.as_mut().unwrap().linked_ids.clear();
+    assert!(matches!(read.target_preview(&sim.state, None, target.clone(), &missing),
+        queries::TeamTargetPreview::Refused { refusal: Refusal::FolderUnavailable { .. } }));
+
+    let mut other = disk.inspection.as_ref().unwrap().selected[0].clone();
+    other.path = Dir::new("/another");
+    other.resolved = other.path.clone();
+    other.key = (1, 8);
+    other.git = Some(git(other.path.clone()));
+    disk.inspection.as_mut().unwrap().selected.insert(0, other);
+    sim.state.world.workspaces.get_mut(&ws()).unwrap().folders.push(plain("another", "/another", None));
+    assert!(matches!(read.target_preview(&sim.state, None, target, &disk),
+        queries::TeamTargetPreview::Refused { refusal: Refusal::AmbiguousDirectory { .. } }));
+}
+
+#[test]
+fn an_explicit_team_directory_never_defaults_or_chooses_between_aliases() {
+    let mut sim = Sim::starting(root_facts());
+    let target = queries::ExistingTeamTarget::ProjectPath { path: Dir::new("/alias") };
+    let (read, mut disk) = sim.team_facts(&ws(), "root", &target);
+    let folders = &sim.state.world.workspaces[&ws()].folders;
+    for directory in [None, Some("root"), Some(" ")] {
+        assert_eq!(read.mcp_team_request(&sim.state, folders, directory), Err(Refusal::DirectoryRequired));
+    }
+    let inspection = disk.inspection.as_mut().unwrap();
+    let mut alias = inspection.selected.pop().unwrap();
+    alias.resolved = Dir::new("/repo");
+    inspection.known_keys.insert(alias.resolved.clone(), alias.key);
+    inspection.selected = vec![alias.clone()];
+    let preview = read.target_preview(&sim.state, Some(team("1")), target.clone(), &disk);
+    let queries::TeamTargetPreview::Ready { checked, .. } = preview else { panic!("alias") };
+    assert_eq!(checked.cwd, Dir::new("/repo"));
+    sim.attach(ws(), "second", "/second");
+    let read = queries::FolderUsageRead { seq: sim.state.starts.facts.as_ref().unwrap().seq, ..read };
+    let folders = &sim.state.world.workspaces[&ws()].folders;
+    let request = read.mcp_team_request(&sim.state, folders, Some("/alias")).unwrap();
+    disk.inspection.as_mut().unwrap().known_keys.insert(Dir::new("/second"), alias.key);
+    assert!(matches!(read.mcp_team_site(&sim.state, request, &disk),
+        queries::McpTeamSite::Refused { refusal: Refusal::AmbiguousDirectory { .. } }));
+    disk.inspection.as_mut().unwrap().known_keys.clear();
+    assert!(matches!(read.target_preview(&sim.state, None, target, &disk),
+        queries::TeamTargetPreview::Refused { refusal: Refusal::FolderUnavailable { .. } }));
 }
 
 #[test]
@@ -6152,6 +6204,7 @@ fn every_refusal() -> Vec<Refusal> {
         Refusal::BlankCwd,
         Refusal::RelativeCwd,
         Refusal::DirectoryRequired,
+        Refusal::AmbiguousDirectory { path: "/wt".into() },
         Refusal::MarkTooLong,
         Refusal::WorktreeNotCreated { path: "/wt/review".into(), reason: "no space".into() },
         Refusal::TeamNotMoved { path: "/wt/review".into() },
@@ -6186,6 +6239,7 @@ fn every_refusal() -> Vec<Refusal> {
             | Refusal::BlankCwd
             | Refusal::RelativeCwd
             | Refusal::DirectoryRequired
+            | Refusal::AmbiguousDirectory { .. }
             | Refusal::MarkTooLong
             | Refusal::WorktreeNotCreated { .. }
             | Refusal::TeamNotMoved { .. }

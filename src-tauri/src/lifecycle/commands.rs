@@ -239,10 +239,9 @@ pub fn lifecycle_preview_mcp_team(
     lifecycle: tauri::State<'_, Lifecycle>,
     read: FolderUsageRead,
     folders: Vec<ProjectFolder>,
-    base: Option<Dir>,
     directory: Option<String>,
 ) -> queries::McpTeamSite {
-    super::folder_usage::preview_mcp_team(&lifecycle, &read, &folders, base.as_ref(), directory.as_deref())
+    super::folder_usage::preview_mcp_team(&lifecycle, &read, &folders, directory.as_deref())
 }
 
 #[tauri::command]

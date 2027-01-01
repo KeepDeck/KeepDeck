@@ -546,8 +546,8 @@ pub enum Refusal {
     WorkspaceChanged,
     BlankCwd,
     RelativeCwd,
-    /// The project has no single place to take in the caller's stead.
     DirectoryRequired,
+    AmbiguousDirectory { path: String },
     MarkTooLong,
     /// Git made no worktree. The team keeps its directory.
     WorktreeNotCreated { path: String, reason: String },

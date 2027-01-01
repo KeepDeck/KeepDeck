@@ -24,6 +24,9 @@ impl Doors for FakeDoors {
     fn inspect_project(&self, _: &keepdeck_lifecycle::domain::doors::FolderCheck) -> keepdeck_lifecycle::domain::doors::Inspection {
         unreachable!()
     }
+    fn inspect_team(&self, _: &keepdeck_lifecycle::domain::doors::FolderCheck, _: &[ProjectFolder]) -> keepdeck_lifecycle::domain::doors::Inspection {
+        unreachable!()
+    }
     fn manage_worktree(
         &self,
         _ticket: &keepdeck_lifecycle_api::worktree::Ticket,
