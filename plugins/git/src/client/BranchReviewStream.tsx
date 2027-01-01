@@ -36,7 +36,6 @@ export type ReviewView = {
 const editorKey = (id: string) => "editor/" + id;
 const draftKey = (id: string) => "draft/" + id;
 const threadKey = (id: string) => "thread/" + id;
-const noInputs: readonly BranchInput[] = [];
 
 type Props = {
   comparison: string;
@@ -57,7 +56,8 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
   const listing = useSyncExternalStore(files.subscribe, files.getSnapshot);
   const review = useSyncExternalStore(model.subscribe, model.getSnapshot);
   const storedEntries = useSyncExternalStore(inputs.subscribe, inputs.getSnapshot);
-  const entries = review.inputsReadable ? storedEntries : noInputs;
+  const entries = useMemo(() => review.inputsReadable ? storedEntries.filter(related) : [],
+    [related, review.inputsReadable, storedEntries]);
   const scroll = useRef<HTMLDivElement>(null);
   const filesButton = useRef<HTMLButtonElement>(null);
   const discussionsButton = useRef<HTMLButtonElement>(null);
@@ -85,8 +85,8 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
   const round = review.current;
   const currentReview = review.catalog.find(item => item.current.reviewUid === round?.reviewUid);
   const continueReview = !review.current && review.catalog.find(item => item.snapshot === review.snapshot);
-  const otherInputs = entries.filter(input => related(input) && (input.comparison !== comparison ||
-    !!review.snapshot && input.snapshot !== review.snapshot)).length;
+  const otherInputs = entries.filter(input => input.comparison !== comparison ||
+    !!review.snapshot && input.snapshot !== review.snapshot).length;
   const anotherSnapshot = !!currentReview && !!review.snapshot && currentReview.snapshot !== review.snapshot;
   const showDiscussions = !!currentReview && discussions;
 
@@ -548,7 +548,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
             setDiscussions(false);
             go({ file: file.key, focus: drawer });
             closeDrawer(false);
-          }} drafts={drafts} setDrafts={setDrafts} model={model} inputs={entries.filter(related)}
+          }} drafts={drafts} setDrafts={setDrafts} model={model} inputs={entries}
           comparison={comparison} copy={copy} openInput={openInput} openDraft={openDraft} panes={panes} />
       </aside>
     </div>

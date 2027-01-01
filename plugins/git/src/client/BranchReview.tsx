@@ -57,6 +57,7 @@ function baseStatus(branch: BranchHistoryState) {
 
 type Props = {
   identity: string;
+  checkout: string;
   memory: BranchReviewMemory;
   git: GitOperations;
   graph: GraphModel;
@@ -68,7 +69,7 @@ type Props = {
   back(): void;
 };
 
-export function BranchReview({ identity, memory, git, graph, snapshot, branch, panes, copy, invalidate, back }: Props) {
+export function BranchReview({ identity, checkout, memory, git, graph, snapshot, branch, panes, copy, invalidate, back }: Props) {
   const live = pairFor(branch, snapshot);
   const [pinned, setPinned] = useState(() => memory.pairs.get(identity));
   const [reload, setReload] = useState(0);
@@ -119,20 +120,20 @@ export function BranchReview({ identity, memory, git, graph, snapshot, branch, p
     <p className="kdg-stream-empty" role="status">{baseStatus(branch)}</p>
     {branch.failure && <div className="kdg-stream-empty"><Button size="sm" onClick={graph.branch.retry}>Retry</Button></div>}
   </section>;
-  return <ReviewPair key={JSON.stringify([key, snapshot.scope, version, reload])} reading={memory.reading(key)}
-    identity={identity} comparison={key} choice={pair.choice} scope={snapshot.scope} version={version} git={git}
+  return <ReviewPair key={JSON.stringify([key, checkout, snapshot.scope, version, reload])} reading={memory.reading(key)}
+    checkout={checkout} comparison={key} choice={pair.choice} scope={snapshot.scope} version={version} git={git}
     invalidate={invalidate} panes={panes} copy={copy} back={back} header={header} restart={() => setReload(value => value + 1)} />;
 }
 
-function ReviewPair({ reading, identity, comparison, choice, scope, version, git, invalidate, panes, copy, back, header, restart }: {
-  reading: Reading; identity: string; comparison: string; choice: BranchComparison;
+function ReviewPair({ reading, checkout, comparison, choice, scope, version, git, invalidate, panes, copy, back, header, restart }: {
+  reading: Reading; checkout: string; comparison: string; choice: BranchComparison;
   scope: string; version: string; git: GitOperations; invalidate: Props["invalidate"];
   panes: PaneSnapshot[]; copy: CopyReviewText; back(): void; header: ReactNode; restart(): void;
 }) {
   const files = useMemo(() => createBranchReviewFiles(git, scope, version, choice, invalidate),
     [git, scope, version, choice, invalidate]);
-  const model = useMemo(() => createBranchReview(files, comparison, reading.inputs, reading.view.current, reading.attempts, identity),
-    [files, comparison, reading, identity]);
+  const model = useMemo(() => createBranchReview(files, comparison, reading.inputs, reading.view.current, reading.attempts, checkout),
+    [files, comparison, reading, checkout]);
   const fileList = useSyncExternalStore(files.subscribe, files.getSnapshot);
   const hasFiles = fileList.files.length > 0;
   const empty = !hasFiles && fileList.complete;
@@ -145,7 +146,7 @@ function ReviewPair({ reading, identity, comparison, choice, scope, version, git
   useEffect(() => { if (hasFiles) void model.refresh(); }, [hasFiles, model]);
   useEffect(() => { if (empty) void model.recover(); }, [empty, model]);
   return <BranchReviewStream comparison={comparison} files={files} model={model} inputs={reading.inputs}
-    related={input => input.checkout === identity}
+    related={input => input.checkout === checkout}
     view={reading.view} panes={panes} copy={copy} restart={restart}
     nextRound={review.snapshot && review.current && <NextReviewRound snapshot={review.snapshot} current={review.current}
       request={(snapshot, action) => files.review(undefined, snapshot, action)} disabled={review.loading || !!review.publication}

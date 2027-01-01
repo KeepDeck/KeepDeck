@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { expect, it, vi } from "vitest";
 import type {
   GitCommitChange, GitCommitPage, GitComparison, GitOperations, GitReviewAction,
-  GitReviewAnswer, GitReviewInput, GitReviewResult, ReviewDraft,
+  GitReviewAnswer, GitReviewInput, GitReviewResult, ReviewDraft, VisibleView,
 } from "@keepdeck/plugin-api";
 import { createBranchReviewFiles, type BranchComparison } from "./branchReviewFiles";
-import { BranchReviewInputs, createBranchReview, type ReviewAttempts } from "./branchReviewModel";
+import { BranchReviewInputs, createBranchReview, reviewInputCheckout, type ReviewAttempts } from "./branchReviewModel";
+import { targetOf } from "./session";
 
 const choice: BranchComparison = { kind: "branch", left: "base", right: "tip", base: { kind: "commit", oid: "base" } };
 const round = { reviewUid: "review", number: 1 };
@@ -252,4 +253,139 @@ it("stops a paged refresh on close and rejects a continuation that makes no prog
       expect(model.getSnapshot().drafts).toHaveLength(32);
     } finally { stopAgain(); }
   } finally { stop(); stopFiles(); }
+});
+
+const privateInput: GitReviewInput = {
+  id: "input", snapshot: "snapshot", round: null, edit: null, path: "a.ts", body: "Unfinished comment",
+  quote: "original selection", placement: { kind: "line", file: JSON.stringify(["a.ts", "a.ts"]),
+    side: "before", first: 5, end: 6, origin: 5 },
+};
+
+async function openRecovery(
+  inputs: BranchReviewInputs, comparison: string, checkout: string, snapshot: string, reviewInputs: GitOperations["reviewInputs"],
+) {
+  const git: Pick<GitOperations, "range" | "compareCommit" | "review" | "reviewInputs"> = {
+    reviewInputs,
+    async range() {
+      return { ok: true, value: { scope: comparison, version: "version", range: { parent: "base", commit: "tip" },
+        selection: "selection", changes: [file(0, "a.ts")], next: null } };
+    },
+    async compareCommit() {
+      const side = { path: "a.ts", mode: 0o100644, oid: "blob", content: { kind: "text" as const, text: "example\n" } };
+      return { ok: true, value: { scope: comparison, version: "version", before: side, after: side, edits: [] } };
+    },
+    async review(_comparison, _snapshot, action) {
+      if (action.kind === "list") return answer({ kind: "drafts", items: [], before: null }, snapshot);
+      if (action.kind === "reviews") return answer({ kind: "reviews", items: [], before: null }, snapshot);
+      throw new Error("Unexpected review operation");
+    },
+  };
+  const files = createBranchReviewFiles(git, comparison, "version", choice, () => {});
+  const model = createBranchReview(files, comparison, inputs, undefined, { drafts: new Map(), locations: new Map() }, checkout);
+  const stopFiles = files.start();
+  const stopModel = model.start();
+  const close = () => { stopModel(); stopFiles(); };
+  try {
+    await vi.waitFor(() => expect(files.getSnapshot().complete).toBe(true));
+    await model.refresh();
+    return { model, close };
+  } catch (error) {
+    close();
+    throw error;
+  }
+}
+
+it.each([true, false])("reconciles a revoked Discard response (committed %s) without writing the text again", async committed => {
+  const inputs = new BranchReviewInputs();
+  let stored: GitReviewInput | undefined = privateInput;
+  let firstDiscard = true;
+  const reviewInputs = vi.fn<NonNullable<GitOperations["reviewInputs"]>>(async (_scope, action) => {
+    if (action.kind === "privateInputs") {
+      return { ok: true, kind: "privateInputs", items: stored ? [stored] : [], revision: "revision" };
+    }
+    if (action.kind === "rememberInput") stored = action.input;
+    else if (firstDiscard) {
+      firstDiscard = false;
+      if (committed) stored = undefined;
+      return { ok: false, error: "denied" };
+    } else stored = undefined;
+    return { ok: true, kind: "inputChanged", revision: "next" };
+  });
+  const { model, close } = await openRecovery(inputs, "comparison", "checkout", "snapshot", reviewInputs);
+  try {
+    const [editor] = inputs.getSnapshot();
+    assert(editor);
+    expect(await model.discard(editor)).toBe(false);
+    expect(model.getSnapshot().inputsReadable).toBe(false);
+    await model.refresh();
+    expect(inputs.getSnapshot().map(item => item.id)).toEqual(committed ? [] : [editor.id]);
+    model.change(editor, "A late change");
+    expect(model.save(editor)).toBeUndefined();
+    await model.retryInput(editor);
+    expect(stored).toBeUndefined();
+    expect(inputs.getSnapshot()).toHaveLength(0);
+    const mutations = reviewInputs.mock.calls.map(([, action]) => action.kind).filter(kind => kind !== "privateInputs");
+    expect(mutations).toEqual(committed ? ["discardInput"] : ["discardInput", "discardInput"]);
+  } finally { close(); }
+});
+
+it("keeps recovery visible across team views of one checkout and never attaches it to a new snapshot", async () => {
+  const panel: VisibleView = {
+    place: "panel", interactive: true, selectedPaneId: null,
+    workspace: { id: "workspace", instance: "instance", cwd: "/repo", name: "Reviews", panes: [], teams: [
+      { id: "first", name: "First", cwd: "/repo" },
+      { id: "second", name: "Second", cwd: "/repo" },
+      { id: "other", name: "Other", cwd: "/other" },
+    ] },
+  };
+  const first = targetOf(panel, "first");
+  const second = targetOf(panel, "second");
+  const other = targetOf(panel, "other");
+  assert(first && second && other && first !== second);
+  const checkout = (target: string) => reviewInputCheckout(panel.workspace.id, target === other ? "other" : "shared", target);
+  const inputs = new BranchReviewInputs();
+  let allowed = true;
+  const privateInputs: GitOperations["reviewInputs"] = async (scope, action) => {
+    assert.equal(action.kind, "privateInputs");
+    if (!allowed) return { ok: false, error: "denied" };
+    return { ok: true, kind: "privateInputs", items: scope === other ? [] : [privateInput], revision: "revision" };
+  };
+
+  const original = await openRecovery(inputs, first, checkout(first), "snapshot", privateInputs);
+  const [recovered] = inputs.getSnapshot().filter(input => input.checkout === checkout(first));
+  try {
+    assert(recovered);
+    expect(original.model.canOpen(recovered)).toBe(true);
+  } finally { original.close(); }
+
+  const latest = await openRecovery(inputs, second, checkout(second), "new-snapshot", privateInputs);
+  try {
+    expect(latest.model.getSnapshot().inputsReadable).toBe(true);
+    const visible = inputs.getSnapshot().filter(input => input.checkout === checkout(second));
+    expect(visible).toHaveLength(1);
+    const [editor] = visible;
+    expect(editor).toMatchObject({ id: privateInput.id, body: privateInput.body, quote: privateInput.quote, snapshot: "snapshot" });
+    expect(latest.model.canOpen(editor)).toBe(false);
+    expect(latest.model.inputHere(editor)).toBe(false);
+    allowed = false;
+    await latest.model.refresh();
+    expect(latest.model.getSnapshot()).toMatchObject({ inputsReadable: false, inputFailure: "denied" });
+    allowed = true;
+    await latest.model.refresh();
+    expect(latest.model.getSnapshot().inputsReadable).toBe(true);
+  } finally { latest.close(); }
+
+  const separate = await openRecovery(inputs, other, checkout(other), "snapshot", privateInputs);
+  try {
+    expect(separate.model.getSnapshot().inputsReadable).toBe(true);
+    expect(inputs.getSnapshot().filter(input => input.checkout === checkout(other))).toHaveLength(0);
+    expect(separate.model.canOpen(recovered)).toBe(false);
+    expect(separate.model.inputHere(recovered)).toBe(false);
+    expect(await separate.model.discard(recovered)).toBe(false);
+  } finally { separate.close(); }
+
+  const returned = await openRecovery(inputs, first, checkout(first), "snapshot", privateInputs);
+  try {
+    expect(inputs.getSnapshot().filter(input => returned.model.canOpen(input))).toEqual([recovered]);
+  } finally { returned.close(); }
 });

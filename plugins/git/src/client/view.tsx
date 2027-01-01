@@ -37,6 +37,7 @@ import { CommitFiles } from "./CommitFiles";
 import { HistoryFiles, historyComparison } from "./HistoryFiles";
 import { BranchCounter } from "./BranchRange";
 import { BranchReview, BranchReviewMemory } from "./BranchReview";
+import { reviewInputCheckout } from "./branchReviewModel";
 import type { BranchChoice } from "./branchHistory";
 import { tagRef } from "./tagComparison";
 import { CommitOptions } from "./CommitOptions";
@@ -745,6 +746,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
         <Hold paused={!!state.switching}>
         {snapshot ? reviewingBranch && reviewIdentity ? (
           <BranchReview key={reviewIdentity} identity={reviewIdentity} memory={reviewMemory} git={git} graph={graph}
+            checkout={reviewInputCheckout(workspace.id, scope?.checkoutId, reviewIdentity)}
             snapshot={snapshot} branch={branch} panes={workspace.panes} copy={copy} invalidate={session.invalidate}
             back={closeBranchReview} />
         ) : (

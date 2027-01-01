@@ -20,6 +20,7 @@ type Input = {
   body: string;
   quote?: string;
   restored?: boolean;
+  discardRequested?: true;
   storage?: GitReviewFailure | "writing" | "stored" | "discarding";
   caret?: TextSelection;
 };
@@ -33,6 +34,11 @@ export function sameRound(a?: ReviewRound, b?: ReviewRound) {
 
 export function sameLocation(a: ReviewLocation, b: ReviewLocation) {
   return a.file === b.file && a.side === b.side && a.first === b.first && a.end === b.end;
+}
+
+/** Use the same checkout identity for every team that opens this worktree. */
+export function reviewInputCheckout(workspace: string, checkoutId: string | undefined, target: string) {
+  return checkoutId ? JSON.stringify([workspace, checkoutId]) : target;
 }
 
 export class BranchReviewInputs {
@@ -89,13 +95,13 @@ export class BranchReviewInputs {
   restore(items: readonly GitReviewInput[], checkout: string, snapshot: string | undefined, comparison: string) {
     const disk = new Map(items.map(item => [item.id, item]));
     const retained = this.entries.filter(input => input.checkout !== checkout ||
-      input.storage !== "stored" || disk.has(input.id));
+      (input.storage !== "stored" && !input.discardRequested) || disk.has(input.id));
     const byId = new Map(retained.map(item => [item.id, item]));
     for (const item of items) {
       const { id, round, placement, edit, ...fields } = item;
       const key = item.snapshot === snapshot ? comparison : "";
       const local = byId.get(id);
-      if (local) {
+      if (local?.checkout === checkout) {
         local.comparison = key;
         if (local.storage === "stored" && !local.round && round) local.round = round;
         continue;
@@ -308,7 +314,12 @@ export function createBranchReview(
   }
 
   function inputHere(input: BranchInput) {
-    return input.comparison === comparison && input.snapshot === state.snapshot && sameRound(input.round, state.current);
+    return input.checkout === checkout && input.comparison === comparison && input.snapshot === state.snapshot &&
+      sameRound(input.round, state.current);
+  }
+
+  function hasInput(input: BranchInput) {
+    return input.checkout === checkout && inputs.getSnapshot().includes(input);
   }
 
   function unselect(id: string) {
@@ -319,6 +330,7 @@ export function createBranchReview(
   }
 
   function remember(input: BranchInput, retry = false) {
+    if (input.discardRequested) return;
     if (!port) {
       input.storage = "unavailable";
       return;
@@ -372,7 +384,7 @@ export function createBranchReview(
     const existing = previous ?? all.find(input => inputHere(input) &&
       (edit ? input.edit?.message.messageId === edit.message.messageId
         : !input.edit && sameLocation(input.location, target)));
-    if (existing && (!previous || attempts.drafts.has(existing.id))) return existing;
+    if (existing && (!previous || existing.discardRequested || attempts.drafts.has(existing.id))) return existing;
     const file = files.getSnapshot().files.find(item => item.key === location.file);
     if (!file) return;
     const input: BranchLineInput = existing ? { ...existing, location: target, quote: quoteAt(target) } : {
@@ -422,7 +434,7 @@ export function createBranchReview(
   }
 
   function save(input: BranchInput) {
-    if (!inputHere(input) || !canWrite() || !input.body.trim() || input.storage === "discarding" ||
+    if (!inputHere(input) || !hasInput(input) || !canWrite() || !input.body.trim() || input.discardRequested ||
         new TextEncoder().encode(input.body).length > 64 * 1024) return;
     const where = input.location;
     const file = where && files.getSnapshot().files.find(item => item.key === where.file);
@@ -566,7 +578,7 @@ export function createBranchReview(
   }
 
   function canOpen(input: BranchInput) {
-    if (!state.inputsReadable || input.comparison !== comparison || input.snapshot !== state.snapshot) return false;
+    if (!state.inputsReadable || !hasInput(input) || input.comparison !== comparison || input.snapshot !== state.snapshot) return false;
     const review = published(input.round);
     return !review || (review.snapshot === input.snapshot && sameRound(review.current, input.round));
   }
@@ -589,6 +601,23 @@ export function createBranchReview(
       set({ openThread: { thread, replies: [] } });
       await threads(epoch, { kind: "replies", after: 0, threadId: input.threadId });
     });
+  }
+
+  async function discard(input: BranchInput) {
+    if (!hasInput(input) || attempts.drafts.has(input.id) || input.storage === "discarding" || state.loading) return false;
+    // The host can report a revoked grant after SQLite commits the removal.
+    // Keep the user's intent until a successful read or discard settles it.
+    input.discardRequested = true;
+    if (port) {
+      const epoch = active;
+      const finish = inputs.writing(input, "discarding");
+      const error = await store.discard(port, input.id);
+      if (error === "denied" && epoch === active) set({ inputFailure: error, inputsReadable: false });
+      finish(error);
+      if (error) return false;
+    }
+    inputs.forget(input.id);
+    return true;
   }
 
   function submit(thread: ReviewThread, action: ReviewTransition) {
@@ -633,27 +662,17 @@ export function createBranchReview(
       return run(recover);
     },
     change(input: BranchInput, body: string) {
-      if (input.storage === "discarding" || attempts.drafts.has(input.id)) return;
+      if (!inputHere(input) || !hasInput(input) || input.discardRequested || attempts.drafts.has(input.id)) return;
       input.body = body;
       remember(input);
     },
     retryInput(input: BranchInput) {
-      if (input.storage !== "discarding" && !attempts.drafts.has(input.id)) remember(input, true);
+      if (!hasInput(input) || attempts.drafts.has(input.id)) return;
+      if (input.discardRequested) return discard(input);
+      remember(input, true);
     },
     pendingDraft: (id: string) => attempts.drafts.has(id),
-    async discard(input: BranchInput) {
-      if (attempts.drafts.has(input.id) || input.storage === "discarding" || state.loading) return false;
-      if (port) {
-        const epoch = active;
-        const finish = inputs.writing(input, "discarding");
-        const error = await store.discard(port, input.id);
-        if (error === "denied" && epoch === active) set({ inputFailure: error, inputsReadable: false });
-        finish(error);
-        if (error) return false;
-      }
-      inputs.forget(input.id);
-      return true;
-    },
+    discard,
     older() {
       if (state.older) return run(epoch => drafts(epoch, true));
     },

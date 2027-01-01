@@ -21,9 +21,9 @@ export function InputStorageStatus({ input, model }: { input: BranchInput; model
     return <span role="status">{status === "writing" ? "Saving privately…" : "Discarding input…"}</span>;
   }
   return <div className="kdg-review-row" role="alert">
-    <span>Couldn’t update private recovery. {reviewErrors[status]}</span>
-    <Button size="sm" variant="ghost" disabled={model.pendingDraft(input.id)}
-      onClick={() => model.retryInput(input)}>Retry recovery</Button>
+    <span>{input.discardRequested ? "Couldn’t confirm the discard." : "Couldn’t update private recovery."} {reviewErrors[status]}</span>
+    <Button size="sm" variant="ghost" disabled={model.getSnapshot().loading || model.pendingDraft(input.id)}
+      onClick={() => void model.retryInput(input)}>{input.discardRequested ? "Retry discard" : "Retry recovery"}</Button>
   </div>;
 }
 
@@ -47,7 +47,7 @@ export function BranchEditor({ input, model, copy, done }: {
   const state = model.getSnapshot();
   const pending = model.pendingDraft(input.id);
   const discarding = input.storage === "discarding";
-  const canWrite = model.canWrite() && model.inputHere(input) && !discarding;
+  const canWrite = model.canWrite() && model.inputHere(input) && !input.discardRequested;
   const error = state.draftFailure?.input.id === input.id ? state.draftFailure.error : undefined;
 
   useLayoutEffect(() => {
@@ -66,7 +66,7 @@ export function BranchEditor({ input, model, copy, done }: {
     <InputStorageStatus input={input} model={model} />
     {error && <div role="alert">{reviewErrors[error]}</div>}
     {tooLong && <div role="alert">Input is limited to 64 KiB.</div>}
-    <fieldset disabled={pending || discarding}><MarkdownEditor field={field} label={input.edit ? "Edit draft" : input.threadId ? "Reply" : "Comment"}
+    <fieldset disabled={pending || input.discardRequested}><MarkdownEditor field={field} label={input.edit ? "Edit draft" : input.threadId ? "Reply" : "Comment"}
       value={body} placeholder="Write a private draft…" preview={<ReviewText text={body} copy={copy} />}
       onChange={value => {
         if (field.current) rememberCaret(input, field.current);
