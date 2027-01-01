@@ -6,7 +6,7 @@ import "./graph.css";
 
 type Pair = NonNullable<ReturnType<typeof columnPair>>;
 
-export function ColumnTable({ graph, children }: { graph: GraphModel; children: ReactNode }) {
+export function ColumnTable({ graph, laneWidth, children }: { graph: GraphModel; laneWidth: number; children: ReactNode }) {
   const widths = useSyncExternalStore(graph.subscribeWidths, graph.getWidths);
   const header = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -19,11 +19,13 @@ export function ColumnTable({ graph, children }: { graph: GraphModel; children: 
     return () => observer.disconnect();
   }, []);
   const { drag, bind } = useResizeDrag("x", width, widths, save, () => graph.saveWidths({}));
-  const layout = graphLayout(width, widths);
+  const layout = graphLayout(width, widths, laneWidth);
   const sizes = drag ? drag.pair.resize(drag.delta) : layout.sizes;
   const template = layout.keys.map(key => key === "message" ? "minmax(0, 1fr)" : sizes[key] + "px").join(" ");
 
-  const style: CSSProperties & { "--kdg-columns": string } = { "--kdg-columns": template };
+  const style: CSSProperties & { "--kdg-columns": string; "--kdg-graph-width": string } = {
+    "--kdg-columns": template, "--kdg-graph-width": sizes.graph + "px",
+  };
 
   function save(pair: Pair, dx: number) {
     const next = pair.preferences(dx);

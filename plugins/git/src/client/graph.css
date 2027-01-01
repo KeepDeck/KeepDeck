@@ -54,8 +54,12 @@
   min-width: 0;
 }
 .kdg-column > span, .kdg-commit :is(.kdg-author, .kdg-date, code, .kdg-message) { padding-inline: 8px; }
-.kdg-lines { padding-inline: 5px; overflow: hidden; }
-.kdg-lane { max-width: 100%; }
+.kdg-lines { min-width: 0; padding-inline: 5px; overflow: hidden; }
+.kdg-lane { transform: translateX(calc(-1 * var(--kdg-lane-offset, 0px))); }
+.kdg-lane-scroll { flex: none; width: calc(var(--kdg-graph-width) - 10px); margin-inline: 5px; overflow-x: auto; overflow-y: hidden; }
+.kdg-lane-scroll > div { height: 1px; }
+.kdg-lane-scroll::-webkit-scrollbar { height: 8px; }
+.kdg-lane-scroll::-webkit-scrollbar-thumb { background: var(--kd-seam-strong); border-radius: 4px; }
 .kdg-lines > span {
   display: block;
   width: 8px;

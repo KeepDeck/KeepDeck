@@ -22,10 +22,10 @@ const minimum = { graph: 48, refs: 70, message: 94, author: 66, date: 72, sha: 5
 
 // The message fills the remainder. Shrink the other columns proportionally
 // when a narrow dock can't fit their saved sizes, without rewriting them.
-export function graphLayout(width: number, saved: GraphWidths = {}) {
+export function graphLayout(width: number, saved: GraphWidths = {}, laneWidth = 150) {
   const keys = columns.filter(key => width >= visibleAt[key]);
   const preferred = {
-    graph: width >= 440 ? 70 : 52, refs: 148, message: 0,
+    graph: Math.max(52, Math.min(160, laneWidth + 10)), refs: 148, message: 0,
     author: Math.min(196, Math.round(width * 0.16)), date: 178, sha: 82,
   };
   let required = 0;
@@ -46,7 +46,7 @@ export function graphLayout(width: number, saved: GraphWidths = {}) {
     remaining -= sizes[key];
   }
   sizes.message = Math.max(0, remaining);
-  return { keys, sizes, width, saved, preferred, available, extra, scale };
+  return { keys, sizes, width, saved, preferred, available, extra, scale, laneWidth };
 }
 
 export function columnPair(layout: ReturnType<typeof graphLayout>, index: number) {
@@ -88,7 +88,7 @@ export function columnPair(layout: ReturnType<typeof graphLayout>, index: number
     left, right, min, max, preferences,
     resize(delta: number) {
       const next = preferences(delta);
-      return next ? graphLayout(layout.width, next).sizes : sizes;
+      return next ? graphLayout(layout.width, next, layout.laneWidth).sizes : sizes;
     },
   };
 }

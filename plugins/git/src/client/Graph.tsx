@@ -1,4 +1,4 @@
-import { memo, useRef, useSyncExternalStore, type SyntheticEvent } from "react";
+import { memo, useLayoutEffect, useRef, useSyncExternalStore, type SyntheticEvent } from "react";
 import type { GitGraphRow, GitSnapshot } from "@keepdeck/plugin-api";
 import { Button, CloseIcon, noAutoCorrect } from "@keepdeck/ui-kit";
 import { FixedList } from "@keepdeck/ui-kit/VirtualList";
@@ -11,6 +11,7 @@ import type { GraphModel } from "./graphModel";
 import { commitHeight } from "./graphWalk";
 import { useGraphMotion } from "./useGraphMotion";
 import { submoduleNotice } from "./names";
+import { laneX } from "./lanes";
 
 export { commitDate } from "./Commit";
 
@@ -79,12 +80,53 @@ function Commits({ graph, onMenu }: { graph: GraphModel; onMenu: OpenMenu }) {
   const revision = shown?.revision ?? walk.rowsVersion;
   const list = useGraphMotion(revision, matches, walk.prepend);
   const refs = graph.rowRefs();
+  const resultsBox = useRef<HTMLDivElement>(null);
+  const laneScroll = useRef<HTMLDivElement>(null);
+  const revealed = useRef<string | null>(null);
+  const selectedOid = walk.selected?.oid ?? walk.selectedOid;
+
+  useLayoutEffect(() => {
+    if (!selectedOid) { revealed.current = null; return; }
+    if (revealed.current === selectedOid) return;
+    const index = rows.locate(selectedOid);
+    const row = index === undefined ? undefined : rows.at(index);
+    const line = row && graph.line(row);
+    const scroller = laneScroll.current;
+    if (!line || !scroller) return;
+    const x = laneX(line.column);
+    if (x - 6 < scroller.scrollLeft) scroller.scrollLeft = Math.max(0, x - 6);
+    else if (x + 6 > scroller.scrollLeft + scroller.clientWidth) scroller.scrollLeft = x + 6 - scroller.clientWidth;
+    revealed.current = selectedOid;
+  }, [selectedOid, rows, graph]);
+
+  useLayoutEffect(() => {
+    const box = resultsBox.current;
+    if (!box) return;
+    function wheel(event: WheelEvent) {
+      if (!event.deltaX || !(event.target instanceof Element) || !event.target.closest(".kdg-lines")) return;
+      const scroller = laneScroll.current;
+      if (!scroller) return;
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scroller.clientWidth : 1;
+      const before = scroller.scrollLeft;
+      scroller.scrollLeft += event.deltaX * unit;
+      if (scroller.scrollLeft === before) return;
+      event.preventDefault();
+      const viewport = list.current?.parentElement;
+      if (viewport) viewport.scrollTop += event.deltaY * unit;
+    }
+    box.addEventListener("wheel", wheel, { passive: false });
+    return () => box.removeEventListener("wheel", wheel);
+  }, [list]);
 
   return (
     <>
-      <div className="kdg-results" inert={held} aria-busy={loading}
+      <div ref={resultsBox} className="kdg-results" inert={held} aria-busy={loading}
         onClickCapture={held ? block : undefined} onContextMenuCapture={held ? block : undefined}
         onKeyDownCapture={held ? block : undefined}>
+        <div ref={laneScroll} className="kdg-lane-scroll" role="region" aria-label="Scroll graph lanes" tabIndex={0}
+          onScroll={event => resultsBox.current?.style.setProperty("--kdg-lane-offset", `${event.currentTarget.scrollLeft}px`)}>
+          <div style={{ width: rows.width }} />
+        </div>
         {rows.length > 0 ? (
           <FixedList
             className="kdg-commits"
@@ -125,12 +167,16 @@ function Commits({ graph, onMenu }: { graph: GraphModel; onMenu: OpenMenu }) {
 export const Graph = memo(function Graph({ graph, snapshot, onMenu, onTip }: {
   graph: GraphModel; snapshot: GitSnapshot; onMenu: OpenMenu; onTip(oid: string): void;
 }) {
-  const { selected, selectedOid } = useSyncExternalStore(graph.history.subscribe, graph.history.getSnapshot);
+  const walk = useSyncExternalStore(graph.history.subscribe, graph.history.getSnapshot);
+  const { selected, selectedOid } = walk;
   const results = useSyncExternalStore(graph.subscribe, graph.getSnapshot);
   const query = results?.query;
   const tags = results?.tagComparison;
   const commits = results?.rows.length ?? 0;
   const more = results?.more;
+  const defaultLaneWidth = useRef<number | null>(null);
+  const laneWidth = (graph.displayed()?.rows ?? walk.rows).width;
+  if (defaultLaneWidth.current === null && laneWidth > 0) defaultLaneWidth.current = laneWidth;
   const count = snapshot.changes.length;
   const files = count + (count === 1 ? " file" : " files");
   const summary = !snapshot.submodulesUnchecked ? files : count ? files + " · " + submoduleNotice : submoduleNotice;
@@ -153,7 +199,7 @@ export const Graph = memo(function Graph({ graph, snapshot, onMenu, onTip }: {
           </button>}
         </>
       )}
-      <ColumnTable graph={graph}>
+      <ColumnTable graph={graph} laneWidth={defaultLaneWidth.current ?? 0}>
         <Commits graph={graph} onMenu={onMenu} />
       </ColumnTable>
       {query?.kind === "branchRange" && <BranchBoundary graph={graph} />}
