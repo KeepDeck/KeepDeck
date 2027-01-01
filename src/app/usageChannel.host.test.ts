@@ -210,28 +210,21 @@ describe("the usage channel, on the host", () => {
       expect(tailsOf(paneId, host().launchedAt()).find((tail) => field(tail, "path") === path)).toMatchObject({ agent: "stub", session });
     });
 
-    it("searches again when the deck's panes change", async () => {
-      const pageStarted = Date.now();
-      const d = await open({ keepsStore: false });
-      const { paneId, path } = await unfound(d);
-      const teamId = d.pane(paneId).team.teamId;
-      await d.memberUp(teamId, "reviewer");
-      await until("the found file is followed", () => follows(paneId, path));
-      beforeTheTimer(pageStarted);
-    });
-
-    it("searches again on its slow timer while nothing changes", async () => {
+    it("retries a missed search on the slow timer after another pane joins", async () => {
       // The page's intervals alone are the test's to advance; the app, the
       // host and the disk run in real time.
       vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
       try {
         const d = await open({ keepsStore: false });
         const { paneId, path } = await unfound(d);
-        const revision = d.runtime.deckStore.revision();
         const searches = d.stub.lookups;
+        const reviewer = await d.memberUp(d.pane(paneId).team.teamId, "reviewer");
+        await until("the new pane's search missed and its binding is on disk", () =>
+          tails.foundNothing(host(), reviewer) > 0 && d.decided() && d.runtime.deckStore.getSnapshot().journal.tail.length === 0);
+        const revision = d.runtime.deckStore.revision();
         vi.advanceTimersByTime(TAIL_RETRY_MS - 1);
         await roundTrip();
-        expect(d.stub.lookups).toBe(searches);
+        expect(d.stub.lookups).toBe(searches + 1);
         vi.advanceTimersByTime(1);
         await until("the found file is followed", () => follows(paneId, path));
         // Nothing was written to the deck meanwhile, and its declarations
@@ -243,21 +236,23 @@ describe("the usage channel, on the host", () => {
     });
 
     it("follows nothing a search finds after its pane left", async () => {
-      const d = await open({ keepsStore: false });
-      const { paneId } = await unfound(d);
-      let finish = () => {};
-      d.stub.lookupHeld = new Promise<void>((resolve) => (finish = resolve));
-      const searches = d.stub.lookups;
-      const teamId = d.pane(paneId).team.teamId;
-      const reviewer = await d.memberUp(teamId, "reviewer");
-      await until("its plugin searches again", () => d.stub.lookups > searches);
-      await d.closeAgent(paneId);
-      finish();
-      // The search for the reviewer's, held with it and begun after it, is
-      // over: so is the one for the pane that left.
-      await until("the searches are over", () => tails.foundNothing(host(), reviewer) > 0);
-      expect(callsOf(host(), "usage_since")).toEqual([]);
-      expect(tailsOf(paneId)).toEqual([]);
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      try {
+        const d = await open({ keepsStore: false });
+        const { paneId } = await unfound(d);
+        let finish = () => {};
+        d.stub.lookupHeld = new Promise<void>((resolve) => (finish = resolve));
+        const searches = d.stub.lookups;
+        vi.advanceTimersByTime(TAIL_RETRY_MS);
+        await until("the retry for the pane is out", () => d.stub.lookups > searches);
+        await d.closeAgent(paneId);
+        finish();
+        await roundTrip();
+        expect(callsOf(host(), "usage_since")).toEqual([]);
+        expect(tailsOf(paneId)).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 

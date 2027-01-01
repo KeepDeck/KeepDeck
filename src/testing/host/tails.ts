@@ -43,8 +43,6 @@ export const foundNothing = (host: Host, paneId: string, mark = 0): number => pa
 /** Whether every search of the stub's store so far was for the pane's file
  * and is over, none having found it, and nothing the deck still owes moves
  * it: the machine has decided on it as it stands, and its journal is
- * written — a binding's line, once on disk, leaves the deck, and a deck that
- * moves is searched for again. So is one that stands, on the page's slow
- * timer. */
+ * written. A miss can be retried on the page's slow timer. */
 export const searchedInVain = (host: Host, d: Deck, paneId: string): boolean =>
   d.stub.lookups > 0 && d.decided() && d.runtime.deckStore.getSnapshot().journal.tail.length === 0 && foundNothing(host, paneId) === d.stub.lookups;
