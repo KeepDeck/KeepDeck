@@ -243,6 +243,13 @@ pub struct Fork {
 }
 
 impl Fork {
+    /// Undo runs the plugin discard first, then the checkout and branch.
+    pub(super) fn only_git_failed(&self) -> bool {
+        self.stage == ForkStage::Undoing && self.failed
+            && (self.discard.is_none() || self.done.contains(&Step::Discard))
+            && self.create.as_ref().is_some_and(|c| !c.abandoned && c.ticket.as_ref().is_some_and(|t| t.birth.is_some()))
+    }
+
     pub fn new(team: Option<TeamId>, pane: PaneId, draft: Draft, source: SessionKey, create: Option<Create>, assignment_uuid: Option<String>) -> Fork {
         let stage = if create.is_some() { ForkStage::Placing } else { ForkStage::Journaling };
         Fork {
@@ -1635,7 +1642,9 @@ fn undo_fork(state: &mut State, id: OpId, fx: &mut Fx) {
     if fork.failed {
         if !durable(id, &state.ops[&id], saved) { return }
         state.ops.get_mut(&id).expect("the op").owed = true;
-        return;
+        // A Git failure leaves the ticket in the journal. The deck already
+        // removed the team and its panes, so the world must forget them too.
+        if !fork.only_git_failed() { return }
     }
     for pane in &leaving {
         state.world.panes.remove(pane);
@@ -1644,7 +1653,7 @@ fn undo_fork(state: &mut State, id: OpId, fx: &mut Fx) {
     if let Some(team) = made_team {
         state.world.teams.remove(&team);
     }
-    finish(state, id);
+    if !fork.failed { finish(state, id); }
 }
 
 fn undo_steps(fork: &Fork) -> Vec<Step> {

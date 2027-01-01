@@ -128,6 +128,11 @@ impl Teardown {
         Teardown::new(kind, Target::Agent { pane }, Vec::new(), vec![pane], Consent::default())
     }
 
+    pub(super) fn only_git_failed(&self) -> bool {
+        self.kind == model::Teardown::Disband && !self.failed.is_empty()
+            && self.failed.iter().all(|step| matches!(step, Step::Checkout { .. } | Step::Branch { .. }))
+    }
+
     pub fn whole_workspace(&self) -> bool {
         matches!(self.kind, model::Teardown::CloseWorkspace | model::Teardown::Archive)
     }

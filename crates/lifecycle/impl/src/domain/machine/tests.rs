@@ -1734,6 +1734,9 @@ fn a_close_queued_behind_an_uncertain_fork_gets_an_answer() {
     let expected = Ticket { issue: Some(issue), ..ticket };
     for run in [&sim, &next] {
         assert!(matches!(&run.disk[&op].work, Work::Fork { ticket: Some(kept), .. } if kept == &expected));
+        for intent in [close_workspace(), Intent::Archive { workspace: ws() }] {
+            assert_eq!(super::queries::preview(&run.state, &intent).refusal, Some(Refusal::Busy));
+        }
         assert_eq!(snapshot(&run.state).teams[&team("f")], TeamPhase::Owed);
         assert_eq!(snapshot(&run.state).teams[&team("n")], TeamPhase::Live);
         assert!(run.owed().is_empty() && run.pending().is_empty());
@@ -5236,6 +5239,56 @@ fn pause_checkout(sim: &mut Sim) -> Effect {
         assert!(sim.round(), "checkout not scheduled");
     }
     panic!("checkout not reached");
+}
+
+#[test]
+fn a_settled_git_failure_keeps_its_place_but_releases_the_workspace() {
+    for intent in [Intent::Archive { workspace: ws() }, close_workspace()] {
+        for fork in [true, false] {
+            let (mut sim, leaving) = if fork {
+                let (mut sim, op, _) = fork_waiting_for_git();
+                sim.send(Event::Created { op, result: Ok(birth()) });
+                sim.drive_leaving(&|cmd| matches!(cmd, Cmd::Fork { .. }));
+                sim.reply(|cmd| matches!(cmd, Cmd::Fork { .. }), Outcome::Rejected { why: why("failed") });
+                sim.send(Event::HookEnded { op });
+                (sim, team("f"))
+            } else {
+                let mut sim = Sim::booted();
+                sim.close(disband("1", consent_for_team_1()));
+                (sim, team("1"))
+            };
+            let Effect::Clean { op, how: Clean::Checkout { ticket, .. }, .. } = pause_checkout(&mut sim) else { unreachable!() };
+            if fork {
+                assert_eq!(super::queries::preview(&sim.state, &intent).refusal, Some(Refusal::Busy));
+                let ask = sim.close(intent.clone());
+                assert_eq!(sim.refusal(ask), Some(Refusal::Busy));
+            }
+            sim.drive_with(&failing(|how| match how {
+                Clean::Checkout { .. } => !fork,
+                Clean::BranchAt { .. } => fork,
+                _ => false,
+            }));
+            let debt = sim.disk[&op].clone();
+            assert!(sim.state.ops[&op].owed);
+            assert_eq!(debt.done.contains(&Step::Checkout { path: ticket.path.clone() }), fork);
+            assert!(!sim.state.world.teams.contains_key(&leaving));
+            assert_eq!(super::queries::preview(&sim.state, &intent).refusal, None);
+            let ask = sim.close(intent.clone());
+            sim.drive();
+            assert!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })));
+            assert_eq!(sim.state.world.workspaces.get(&ws()).map(|row| row.archived), matches!(intent, Intent::Archive { .. }).then_some(true));
+            if matches!(intent, Intent::Archive { .. }) {
+                let restore = sim.intent(Intent::Restore { workspace: ws() });
+                sim.drive();
+                assert!(matches!(sim.answer(restore), Some(Answer::Accepted { .. })));
+                assert!(!sim.state.world.workspaces[&ws()].archived);
+            }
+            assert_eq!(sim.disk, [(op, debt)].into());
+            assert_eq!(sim.state.ops.len(), 1);
+            let place = Place { path: ticket.path, branch: ticket.branch };
+            assert_eq!(super::queries::check(&sim.state, &ws(), &place), Some(super::queries::PlaceHeld::Cleanup));
+        }
+    }
 }
 
 #[test]

@@ -111,8 +111,23 @@ impl Reading<'_> {
 }
 
 impl State {
+    fn workspace_claims<'a>(&'a self, workspace: &'a WorkspaceId) -> impl Iterator<Item = (OpId, &'a Op)> {
+        self.ops.iter().filter(move |(_, op)| &op.workspace == workspace && !op.scope().is_empty()).map(|(&id, op)| (id, op))
+    }
+
+    // A settled Git debt still holds its own objects, including after the
+    // workspace is gone. It cannot change the project's membership again.
+    // A failed journal write or an unresolved add also sets owed.
     fn holders_of_workspace(&self, workspace: &WorkspaceId) -> Vec<OpId> {
-        self.ops.iter().filter(|(_, op)| &op.workspace == workspace && !op.scope().is_empty()).map(|(&id, _)| id).collect()
+        self.workspace_claims(workspace).filter_map(|(id, op)| {
+            let git_only = op.owed && !self.usage.unknown() && match &op.kind {
+                Kind::Fork(fork) => fork.only_git_failed(),
+                Kind::Teardown(t) => t.only_git_failed(),
+                _ => false,
+            };
+            if git_only && super::durable(id, op, self.saved) { return None }
+            Some(id)
+        }).collect()
     }
 }
 
@@ -344,7 +359,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
     }
     match intent {
         Intent::CreateWorkspace { workspace, name, cwd, worktree_base, draft, repo } => {
-            if known || state.forgotten.workspaces.contains(&workspace) || !state.holders_of_workspace(&workspace).is_empty() {
+            if known || state.forgotten.workspaces.contains(&workspace) || state.workspace_claims(&workspace).next().is_some() {
                 return refuse(fx, ask, Refusal::Busy);
             }
             state.world.workspaces.insert(workspace.clone(), Workspace { name, mark: None, cwd, base: worktree_base, archived: false, repo });
