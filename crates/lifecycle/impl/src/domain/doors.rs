@@ -113,7 +113,16 @@ pub struct Observations {
     /// path from the inventory.
     #[serde(default)]
     pub linked_ids: std::collections::BTreeMap<Dir, LinkedIdentity>,
+    /// HEAD of each verified checkout, keyed by its canonical root.
+    #[serde(default)]
+    pub checkout_heads: std::collections::BTreeMap<Dir, CheckoutHead>,
     pub bases: Vec<Dir>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CheckoutHead {
+    pub branch: Option<String>,
+    pub head: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

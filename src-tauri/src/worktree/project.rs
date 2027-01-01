@@ -12,7 +12,7 @@ use keepdeck_git::{
 use keepdeck_lifecycle::domain::{
     dir::Dir,
     doors::{
-        FolderCheck, Inspection,
+        CheckoutHead, FolderCheck, Inspection,
         InspectionError::{self, Busy, Unavailable},
         LinkedIdentity, Observations, Selected,
     },
@@ -125,6 +125,7 @@ pub(crate) fn inspect(locks: &RepoLocks, check: &FolderCheck) -> Inspection {
     let mut repos = BTreeMap::new();
     let mut linked = Vec::new();
     let mut linked_ids = BTreeMap::new();
+    let mut checkout_heads = BTreeMap::new();
     for (facts, common) in folders.iter().filter_map(|f| f.git.as_ref()) {
         repos.insert(common.key, None);
         for row in facts.registrations.iter().filter(|row| !row.main) {
@@ -182,14 +183,21 @@ pub(crate) fn inspect(locks: &RepoLocks, check: &FolderCheck) -> Inspection {
         for row in current
             .iter()
             .flat_map(|facts| &facts.registrations)
-            .filter(|row| !row.main)
+            .filter(|row| !row.bare)
         {
-            if let (Some(checkout), Some(admin)) = (stamp(&row.path), stamp(&row.private)) {
-                linked_ids.insert(
-                    dir(&row.path).ok_or(Busy)?,
-                    LinkedIdentity { checkout, admin },
-                );
+            let root = dir(&row.path).ok_or(Busy)?;
+            if !row.main {
+                if let (Some(checkout), Some(admin)) = (stamp(&row.path), stamp(&row.private)) {
+                    linked_ids.insert(root.clone(), LinkedIdentity { checkout, admin });
+                }
             }
+            checkout_heads.insert(
+                root,
+                CheckoutHead {
+                    branch: row.branch.clone(),
+                    head: row.head.clone(),
+                },
+            );
         }
     }
     // Keep the new picks pinned until after resolving old attachments.
@@ -211,6 +219,7 @@ pub(crate) fn inspect(locks: &RepoLocks, check: &FolderCheck) -> Inspection {
         selected,
         linked,
         linked_ids,
+        checkout_heads,
         bases,
     })
 }
