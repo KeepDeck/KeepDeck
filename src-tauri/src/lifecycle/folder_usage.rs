@@ -11,7 +11,7 @@ use keepdeck_lifecycle::domain::{
         migration::RecordedStart,
         queries::{
             ExistingTeamTarget, FolderChange, FolderChangeDisk, FolderUsage, FolderUsageDisk,
-            FolderUsageRead, TeamTargetPreview,
+            FolderUsageRead, MissingDirectory, TeamTargetPreview,
         },
         State,
     },
@@ -20,6 +20,7 @@ use keepdeck_lifecycle::domain::{
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
+    os::unix::fs::MetadataExt,
     path::Path,
 };
 
@@ -269,19 +270,26 @@ fn usage_disk(
     if project.is_none() {
         paths.extend(read.share_disputed_paths(state).cloned());
     }
+    let mut missing = BTreeMap::new();
     let resolved = paths
         .into_iter()
         .filter_map(|path| {
             let real = if project.is_some() {
                 worktree::resolved(&path).ok()?
             } else {
-                // A missing start can be on an offline disk. Share needs a
-                // physical path, including every component of an alias.
                 let at = Path::new(path.as_str());
                 if !at.is_absolute() {
                     return None;
                 }
-                let resolved = at.canonicalize().ok()?;
+                let resolved = match at.canonicalize() {
+                    Ok(real) => real,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        let name = missing_leaf(at)?;
+                        missing.insert(path, name);
+                        return None;
+                    }
+                    Err(_) => return None,
+                };
                 let real = resolved.to_str()?;
                 let directory = Dir::new(real);
                 if directory.as_str() != real || !resolved.is_dir() {
@@ -311,6 +319,29 @@ fn usage_disk(
     FolderUsageDisk {
         inspection,
         resolved,
+        missing,
         journal_confirmed: confirmed,
     }
+}
+
+// An offline ancestor and a dangling symlink can both give ENOENT.
+// Verify the immediate parent and the final entry without following it.
+fn missing_leaf(path: &Path) -> Option<MissingDirectory> {
+    if path.to_str()?.split('/').any(|part| matches!(part, "." | "..")) {
+        return None;
+    }
+    let parent = path.parent()?.canonicalize().ok()?;
+    let candidate = parent.join(path.file_name()?);
+    let metadata = parent.metadata().ok()?;
+    if !metadata.is_dir()
+        || candidate.symlink_metadata().err()?.kind() != std::io::ErrorKind::NotFound
+    {
+        return None;
+    }
+    let name = candidate.to_str()?;
+    let dir = Dir::new(name);
+    (dir.as_str() == name).then_some(MissingDirectory {
+        path: dir,
+        device: metadata.dev(),
+    })
 }

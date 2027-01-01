@@ -22,11 +22,20 @@ pub use folder_usage::{FolderUsage, FolderUser, LocationUser};
 mod team_target;
 pub use team_target::{CheckedTeamTarget, ExistingTeamTarget, TeamTargetPreview, TeamTargetRequest};
 
+/// A missing final entry and the volume its physical parent is on now.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MissingDirectory {
+    pub path: Dir,
+    pub device: u64,
+}
+
 /// Host observations for one reading of the page's journal index.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FolderUsageDisk {
     pub inspection: Option<Observations>,
     pub resolved: BTreeMap<Dir, Dir>,
+    #[serde(default)]
+    pub missing: BTreeMap<Dir, MissingDirectory>,
     pub journal_confirmed: bool,
 }
 

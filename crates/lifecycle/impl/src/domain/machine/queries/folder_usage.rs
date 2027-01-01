@@ -2,7 +2,7 @@
 //! deletion, detaching a folder only concerns users in this project.
 use super::{Dir, PaneId, State, TeamAt, TeamId, WorkspaceId};
 use crate::domain::doors::{Observations, Selected};
-use crate::domain::machine::migration::SessionHistory;
+use crate::domain::machine::migration::{RecordedStart, SessionHistory};
 use crate::domain::model::SessionKey;
 use crate::domain::world::ProjectFolder;
 use std::collections::BTreeMap;
@@ -158,8 +158,10 @@ pub(in crate::domain::machine) fn folder_usage(
         state,
         UserScope::Project(workspace),
         &facts,
-        |path, team| {
-            let requested = matches!(team, Some(TeamAt::Creating { ticket, .. } | TeamAt::Failed { ticket }) if ticket.repo == folder.path);
+        |path, source| {
+            let requested = matches!(source,
+                UserSource::Team(TeamAt::Creating { ticket, .. } | TeamAt::Failed { ticket })
+                    if ticket.repo == folder.path);
             if requested {
                 Some(true)
             } else {
@@ -222,11 +224,21 @@ impl UserScope<'_> {
     }
 }
 
+pub(super) enum UserSource<'a> {
+    Team(&'a TeamAt),
+    Start,
+    /// Only a journal binding, with no pane or conflicting evidence.
+    HistoryOnly {
+        workspace: &'a WorkspaceId,
+        record: &'a RecordedStart,
+    },
+}
+
 pub(super) fn collect_users(
     state: &State,
     scope: UserScope<'_>,
     facts: &FolderUsageFacts<'_>,
-    mut includes: impl FnMut(&Dir, Option<&TeamAt>) -> Option<bool>,
+    mut includes: impl FnMut(&Dir, UserSource<'_>) -> Option<bool>,
 ) -> CollectedUsers {
     let mut used = CollectedUsers {
         users: Vec::new(),
@@ -247,7 +259,7 @@ pub(super) fn collect_users(
         used.incomplete |= matches!(row.at, TeamAt::Unplaced { .. });
         used.add(
             scope,
-            includes(path, Some(&row.at)),
+            includes(path, UserSource::Team(&row.at)),
             LocationUser {
                 workspace: row.workspace.clone(),
                 team: Some(team.clone()),
@@ -280,7 +292,7 @@ pub(super) fn collect_users(
             .and_then(|f| f.conversation.as_ref().filter(|key| key.agent == f.agent));
         let user_index = used.add(
             scope,
-            includes(path, None),
+            includes(path, UserSource::Start),
             LocationUser {
                 workspace: row.workspace.clone(),
                 team: Some(row.team.clone()),
@@ -344,7 +356,6 @@ pub(super) fn collect_users(
         used.incomplete |=
             conversation.agent.trim().is_empty() || conversation.session.trim().is_empty();
         let key = (workspace_id.clone(), conversation.clone());
-        let included = includes(&path, None);
         let share = matches!(scope, UserScope::All { .. });
         let disputes = if share {
             state
@@ -355,6 +366,15 @@ pub(super) fn collect_users(
         };
         let disputed = disputes.is_some();
         let previous = starts.get(&key);
+        let source = if disputed || previous.is_some() {
+            UserSource::Start
+        } else {
+            UserSource::HistoryOnly {
+                workspace: workspace_id,
+                record,
+            }
+        };
+        let included = includes(&path, source);
         // Closing the pane leaves its evidence for this binding intact.
         used.incomplete |= disputed && included != Some(false);
         for start in disputes
@@ -362,7 +382,7 @@ pub(super) fn collect_users(
             .flatten()
             .filter(|start| *start != &path)
         {
-            let included = includes(start, None);
+            let included = includes(start, UserSource::Start);
             used.incomplete |= included != Some(false);
             let entry = LocationUser {
                 workspace: workspace_id.clone(),

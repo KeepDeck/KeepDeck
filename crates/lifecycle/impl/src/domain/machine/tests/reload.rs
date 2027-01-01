@@ -659,6 +659,7 @@ fn change_folder_preserves_closed_starts_and_refuses_a_lost_or_replaced_checkout
     };
     let mut disk = FolderUsageDisk {
         inspection: Some(observed("/b", "original")), resolved: BTreeMap::new(), journal_confirmed: true,
+        missing: BTreeMap::new(),
     };
     let preview = |sim: &Sim, read: &FolderUsageRead, disk: &FolderUsageDisk, candidate: Observations| {
         read.change_check(&sim.state, from.clone(), candidate.selected[0].path.as_str().into())?
@@ -755,7 +756,7 @@ fn relinking_an_additional_folder_withdraws_only_its_main_teams_until_saved() {
         supports_resume: BTreeMap::new(),
     };
     let disk = FolderChangeDisk {
-        usage: FolderUsageDisk { inspection: None, resolved: BTreeMap::new(), journal_confirmed: true },
+        usage: FolderUsageDisk { inspection: None, resolved: BTreeMap::new(), missing: BTreeMap::new(), journal_confirmed: true },
         candidate: Ok(Observations {
             selected: vec![Selected {
                 path: Dir::new("/new"), resolved: Dir::new("/new"), key: (2, 1),

@@ -214,7 +214,7 @@ impl Sim {
             .chain(state.world.panes.values().filter_map(|row| row.start.as_ref()))
             .map(|path| (path.clone(), path.clone())).collect();
         (read, queries::FolderUsageDisk {
-            inspection: Some(Observations { selected, ..Default::default() }), resolved, journal_confirmed: true,
+            inspection: Some(Observations { selected, ..Default::default() }), resolved, missing: BTreeMap::new(), journal_confirmed: true,
         })
     }
 
@@ -2365,6 +2365,45 @@ fn a_linked_team_keeps_the_alias_for_rechecking_and_starts_at_the_registered_pat
     let destination = checked.destination();
     assert!(matches!(destination.target, TeamBinding::Linked { path, .. } if path == uart));
     assert_eq!(destination.cwd, uart);
+}
+
+#[test]
+fn a_missing_worktree_start_only_releases_independent_team_targets() {
+    use queries::{ExistingTeamTarget, TeamTargetPreview};
+
+    let mut sim = Sim::starting(root_facts());
+    let mut gone = owned(2);
+    let destination = queries::MissingDirectory { path: gone.ticket.path.clone(), device: 1 };
+    gone.ticket.path = Dir::new("/alias/kd-app-2");
+    let start = gone.ticket.path.clone();
+    let (mut read, mut disk) = sim.team_facts(&elsewhere(), "root", &ExistingTeamTarget::Main);
+    read.history.records.insert(ws(), vec![migration::RecordedStart {
+        agent: "cli".into(), session_id: "s".into(), cwd: start.as_str().into(),
+        branch: Some(gone.ticket.branch.clone()), team_id: Some(gone.team.clone()), bound_at: None,
+    }]);
+    disk.missing.insert(start.clone(), destination);
+    assert!(matches!(read.target_preview(&sim.state, None, ExistingTeamTarget::Main, &disk), TeamTargetPreview::UsageUnknown { .. }));
+    sim.state.receipts.push(gone);
+    let preview = |disk: &queries::FolderUsageDisk| {
+        read.target_preview(&sim.state, None, ExistingTeamTarget::Main, disk)
+    };
+    assert!(matches!(preview(&disk), TeamTargetPreview::Ready { requires_share: false, .. }));
+    // Neither name is independent, even when only a case-sensitive disk distinguishes the target.
+    for path in ["/wt", "/ALIAS/kd-app-2/src"] {
+        let target = ExistingTeamTarget::Directory { path: Dir::new(path) };
+        let (_, mut overlap) = sim.team_facts(&elsewhere(), "root", &target);
+        overlap.missing = disk.missing.clone();
+        assert!(matches!(
+            read.target_preview(&sim.state, None, target, &overlap),
+            TeamTargetPreview::UsageUnknown { .. }
+        ));
+    }
+    disk.missing.get_mut(&start).unwrap().device = 2;
+    assert!(matches!(preview(&disk), TeamTargetPreview::UsageUnknown { .. }));
+    disk.missing.clear();
+    assert!(matches!(preview(&disk), TeamTargetPreview::UsageUnknown { .. }));
+    disk.resolved.insert(start, Dir::new("/b"));
+    assert!(matches!(preview(&disk), TeamTargetPreview::Ready { requires_share: true, .. }));
 }
 
 #[test]
@@ -10675,6 +10714,7 @@ fn changing_a_folder_requires_the_same_users_and_candidate_under_the_commands_ow
     };
     let disk = FolderUsageDisk {
         inspection: Some(observed("/b", 1, "old")), resolved: BTreeMap::new(), journal_confirmed: true,
+        missing: BTreeMap::new(),
     };
     let mut read = FolderUsageRead {
         page: 0, seq: sim.state.starts.facts.as_ref().unwrap().seq, workspace: elsewhere(),
