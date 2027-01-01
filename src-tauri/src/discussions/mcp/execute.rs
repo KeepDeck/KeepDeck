@@ -126,6 +126,10 @@ fn receipt(draft: Draft) -> Value {
     })
 }
 
+fn encoded(item: &talk::Item) -> usize {
+    json!(item).to_string().len()
+}
+
 /// As many rows as fit into `room` bytes of JSON. The first always does.
 fn fill(mut room: usize, rows: impl Iterator<Item = Value>) -> Vec<Value> {
     let mut taken = Vec::new();
@@ -236,7 +240,7 @@ impl Work<'_> {
             _ => head["since"] = json!(talk::mark(mark)),
         }
         self.answer(head, |head, room| {
-            let (items, next) = talk::talk(part, &self.reader(), from, cut, room)?;
+            let (items, next) = talk::talk(part, &self.reader(), from, cut, room, encoded)?;
             head["items"] = json!(items);
             // Only a reader of every part has come as far as the mark.
             if next.is_some() && head.get("since").is_some() {
@@ -270,7 +274,7 @@ impl Work<'_> {
             return Err(Failure::Unavailable);
         };
         self.answer(json!({}), |head, room| {
-            let (items, rest) = talk::drafts(items, from, room)?;
+            let (items, rest) = talk::drafts(items, from, room, encoded)?;
             head["items"] = json!(items);
             let next = match (rest, older) {
                 (Some(rest), _) => Some((before, Some(rest))),

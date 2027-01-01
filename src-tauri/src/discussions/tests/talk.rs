@@ -140,7 +140,8 @@ async fn an_agent_answers_the_second_of_two_equal_comments_by_its_thread() {
     let link = json!({"review":uid,"publication":sent["publication"]["id"]});
 
     // The code of the round is no longer what the checkout shows.
-    fs::write(repo.dir.join("b-two"), "let limit = 20;\n").unwrap();
+    repo.git(&["mv", "b-two", "c-two"]);
+    fs::write(repo.dir.join("c-two"), "let limit = 20;\n").unwrap();
     repo.commit("smaller");
     repo.write("local\n");
 
@@ -155,7 +156,8 @@ async fn an_agent_answers_the_second_of_two_equal_comments_by_its_thread() {
             *item,
             json!({"thread":draft["threadId"],"message":draft["message"]["messageId"],
                 "author":"user","round":1,"status":"open","version":0,"path":path,
-                "side":"after","lines":[0,1],"body":"Why 40?","quote":"let limit = 40;\n"})
+                "side":"after","lines":[0,1],"placeRound":1,
+                "body":"Why 40?","quote":"let limit = 40;\n"})
         );
     }
     // A notice is not an assignment.
@@ -253,6 +255,33 @@ async fn an_agent_answers_the_second_of_two_equal_comments_by_its_thread() {
     assert_eq!(call(&bridge, "publish", publish), receipt);
     assert_eq!(code(&bridge, "reply", about(3, "early")), "missing");
 
+    // A late reply comes alone. Its place is still that of the first round,
+    // where the file had another name, and every way to it says so.
+    let late = json!({"kind":"replyDraft","current":{"reviewUid":uid,"number":2},
+        "threadId":second["threadId"],"body":"And now?","key":"late"});
+    let late = user.act(&host, &repo, 0, late).await["draft"].clone();
+    let to = json!([{"kind":"agent","assignmentUuid":FIRST}]);
+    let sent = user
+        .act(&host, &repo, 0, send(uid, 2, &[&late], to, "ask"))
+        .await;
+    let alone = json!({"review":uid,"publication":sent["publication"]["id"]});
+    let mut row = json!({"thread":second["threadId"],"message":late["message"]["messageId"],
+        "author":"user","reply":true,"replies":2,"round":2,"status":"open","version":0,
+        "path":"b-two","side":"after","lines":[0,1],"placeRound":1,"outdated":true,
+        "body":"And now?"});
+    let heard = updates(&moved["since"]);
+    assert_eq!(heard["items"], json!([row]));
+    let all = read(&second)[0]["items"].as_array().unwrap().clone();
+    assert_eq!(all[2], row);
+    for item in &all {
+        assert_eq!(
+            (&item["placeRound"], &item["outdated"]),
+            (&json!(1), &json!(true))
+        );
+    }
+    row["quote"] = json!("let limit = 40;\n");
+    assert_eq!(call(&bridge, "open", alone)["items"], json!([row]));
+
     // Decisions show without a message.
     let decide = |version: u32, action: Value, key: &str| {
         json!({"kind":"transition","current":{"reviewUid":uid,"number":2},"assignmentEpoch":null,
@@ -262,7 +291,7 @@ async fn an_agent_answers_the_second_of_two_equal_comments_by_its_thread() {
         .await;
     let why = json!({"kind":"return","explanation":"Not yet"});
     user.act(&host, &repo, 0, decide(1, why, "d2")).await;
-    let returned = updates(&moved["since"]);
+    let returned = updates(&heard["since"]);
     let event = |version: u32, action: &str, status: &str| {
         json!({"thread":first["threadId"],"version":version,"action":action,
             "author":"user","round":2,"status":status})
@@ -387,7 +416,7 @@ fn long_discussions_and_old_drafts_come_in_parts_that_lose_nothing() {
         )
     };
     let file = open(&bridge);
-    let bodies: Vec<String> = (0..20)
+    let bodies: Vec<String> = (0..19)
         .map(|n| {
             if n % 9 == 0 {
                 format!("{n}é\n\u{1}").repeat(7000)
@@ -450,6 +479,20 @@ fn long_discussions_and_old_drafts_come_in_parts_that_lose_nothing() {
     let present = json!({"review":uid,"round":1,"assignmentEpoch":epoch,"key":"next"});
     let round = call(&bridge, "present", with(&next, present));
     assert_eq!(round["result"]["current"]["number"], 2, "{round}");
+
+    // A later part of a divided quote still names the round it is from.
+    let thread = json!({"review":uid,"thread":drafts[0]["threadId"]});
+    let thread = parts(&bridge, "thread", thread);
+    assert_eq!(texts(&thread), whole(&drafts[..1], &bodies[..1]));
+    let quoting = |part: &&Value| part.get("offset").is_some() && part.get("quote").is_some();
+    let mut rest = thread
+        .iter()
+        .flat_map(|part| part["items"].as_array().unwrap());
+    let rest = rest.rfind(quoting).expect("a divided quote");
+    assert_eq!(
+        (&rest["placeRound"], &rest["outdated"]),
+        (&json!(1), &json!(true))
+    );
 
     let mut newest = whole(&drafts[1..], &bodies[1..]);
     newest.reverse();

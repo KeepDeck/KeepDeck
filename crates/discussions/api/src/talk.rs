@@ -39,6 +39,9 @@ pub struct Said {
     pub replies: u32,
     /// The first message of its thread in this slice that owes the quotation.
     pub quoted: bool,
+    /// The round whose code the selection is from, also for a later reply.
+    /// None when the thread has no recorded selection.
+    pub placed: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

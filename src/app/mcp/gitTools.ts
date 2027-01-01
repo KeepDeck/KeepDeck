@@ -30,7 +30,8 @@ const epoch = "Current assignment.epoch from the published review.";
 const parts = " Pass next to keepdeck_git_more until it is null. cut: the last line goes on in the next part, at byte offset.";
 
 // Said by every tool that reads a discussion by its IDs.
-const talk = " Pass next to keepdeck_git_more until it is null. lines is [first, end), zero based. version is for keepdeck_git_transition."
+const talk = " Pass next to keepdeck_git_more until it is null. path, side, lines [first, end), zero based, and quote are from the code of placeRound, not of round."
+  + " outdated: that is an earlier round than the current one, so the code there may differ now. version is for keepdeck_git_transition."
   + " cut: the last text goes on in the next part, where offset is its byte. assignmentEpoch is there only while you implement this review. A notice alone does not assign you.";
 
 function tool(name: string, title: string, ...args: CommandArgSpec[]): BuiltinTool {

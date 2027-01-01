@@ -8,9 +8,9 @@ use super::{
 };
 use keepdeck_discussions_api::{
     anchor::{Anchor, Side},
-    Author, Decided, Draft, Failure, Given, Mark, Said, Talk, ThreadAction,
+    Author, Decided, Draft, Failure, Given, Mark, Said, Talk, ThreadAction, ThreadStatus,
 };
-use serde_json::{json, Value};
+use serde::Serialize;
 
 /// A text of a row that has been given in part: which one, and how far.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,57 +19,133 @@ pub struct Cut {
     byte: usize,
 }
 
+/// One message, decision or draft, or the next part of it.
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Item {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thread: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+    version: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    action: Option<&'static str>,
+    /// The round whose code the place and the quotation are from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    place_round: Option<u32>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    outdated: bool,
+    /// Left out of a later part. The fields above say what goes on.
+    #[serde(flatten)]
+    facts: Option<Facts>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    offset: Option<usize>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    cut: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    body: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quote: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    explanation: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Facts {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    author: Option<String>,
+    round: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status: Option<ThreadStatus>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    reply: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    replies: Option<u32>,
+    #[serde(flatten)]
+    place: Option<Place>,
+}
+
+#[derive(Serialize)]
+struct Place {
+    #[serde(flatten)]
+    name: Name,
+    side: Pane,
+    lines: [u32; 2],
+}
+
+#[derive(Clone, Copy)]
+enum Text {
+    Body,
+    Quote,
+    Explanation,
+}
+
+impl Text {
+    /// The bytes that the key, its quotes, colon and comma take in JSON.
+    fn frame(self) -> usize {
+        6 + match self {
+            Self::Body => "body".len(),
+            Self::Quote => "quote".len(),
+            Self::Explanation => "explanation".len(),
+        }
+    }
+
+    fn put(self, item: &mut Item, text: &str) {
+        *match self {
+            Self::Body => &mut item.body,
+            Self::Quote => &mut item.quote,
+            Self::Explanation => &mut item.explanation,
+        } = Some(text.to_owned());
+    }
+}
+
 struct Row {
-    facts: Value,
-    /// Enough to go on with a row whose facts were in the part before.
-    name: Value,
-    texts: Vec<(&'static str, String)>,
+    item: Item,
+    texts: Vec<(Text, String)>,
 }
 
 /// As many rows as fit into `room` bytes of JSON, and where the rest starts.
-/// Only the first row is ever divided, and it always moves on.
-fn fill(rows: Vec<Row>, mut cut: Option<Cut>, room: usize) -> (Vec<Value>, usize, Option<Cut>) {
-    let mut given: Vec<Value> = Vec::new();
+/// Only the first row is ever divided, and it always moves on. `size` gives
+/// the bytes of an item without its texts.
+fn fill(
+    rows: Vec<Row>,
+    mut cut: Option<Cut>,
+    room: usize,
+    size: impl Fn(&Item) -> usize,
+) -> (Vec<Item>, usize, Option<Cut>) {
+    let mut given = Vec::new();
     let mut left = room;
     for (n, row) in rows.into_iter().enumerate() {
         let from = cut.take();
-        let mut item = if from.is_some() { row.name } else { row.facts };
+        let mut item = row.item;
         if let Some(from) = from {
-            item["offset"] = json!(from.byte);
+            item.facts = None;
+            item.offset = Some(from.byte);
         }
         let skipped = from.map_or(0, |from| from.text);
-        let texts = || {
-            row.texts
-                .iter()
-                .enumerate()
-                .skip(skipped)
-                .map(|(at, (key, text))| {
-                    let byte = from
-                        .filter(|from| from.text == at)
-                        .map_or(0, |from| from.byte);
-                    (at, *key, byte, text.get(byte..).unwrap_or(""))
-                })
-        };
-        // A key, its quotes, colon and comma.
-        let size = |key: &str, text: &str| key.len() + 6 + text.chars().map(cost).sum::<usize>();
-        let frame = item.to_string().len() + 1;
-        let whole = frame
-            + texts()
-                .map(|(_, key, _, text)| size(key, text))
-                .sum::<usize>();
+        let rest: Vec<(usize, Text, usize, &str)> = (row.texts.iter().enumerate())
+            .skip(skipped)
+            .map(|(at, (key, text))| {
+                let byte = from.filter(|_| at == skipped).map_or(0, |from| from.byte);
+                (at, *key, byte, text.get(byte..).unwrap_or(""))
+            })
+            .collect();
+        let full = |key: Text, text: &str| key.frame() + text.chars().map(cost).sum::<usize>();
+        let frame = size(&item) + 1;
+        let texts: usize = rest.iter().map(|&(_, key, _, text)| full(key, text)).sum();
+        let whole = frame + texts;
         if n > 0 && whole > left {
             return (given, n, None);
         }
         // The mark of a divided row takes its place too.
         let mut space = left.saturating_sub(frame + if whole > left { 12 } else { 0 });
-        for (at, key, byte, text) in texts() {
-            let full = size(key, text);
-            if full <= space {
-                item[key] = json!(text);
-                space -= full;
+        for (at, key, byte, text) in rest {
+            if full(key, text) <= space {
+                space -= full(key, text);
+                key.put(&mut item, text);
                 continue;
             }
-            space = space.saturating_sub(size(key, ""));
+            space = space.saturating_sub(key.frame());
             let mut end = 0;
             for c in text.chars() {
                 if cost(c) > space && (end > 0 || at > skipped) {
@@ -79,9 +155,9 @@ fn fill(rows: Vec<Row>, mut cut: Option<Cut>, room: usize) -> (Vec<Value>, usize
                 end += c.len_utf8();
             }
             if end > 0 {
-                item[key] = json!(&text[..end]);
+                key.put(&mut item, &text[..end]);
             }
-            item["cut"] = json!(true);
+            item.cut = true;
             given.push(item);
             let cut = Cut {
                 text: at,
@@ -96,16 +172,17 @@ fn fill(rows: Vec<Row>, mut cut: Option<Cut>, room: usize) -> (Vec<Value>, usize
     (given, all, None)
 }
 
-fn author(author: &Author, reader: &Author) -> Value {
+fn author(author: &Author, reader: &Author) -> String {
     match author {
-        _ if author == reader => json!("you"),
-        Author::User => json!("user"),
-        Author::Agent { assignment_uuid } => json!(assignment_uuid),
+        _ if author == reader => "you".into(),
+        Author::User => "user".into(),
+        Author::Agent { assignment_uuid } => assignment_uuid.clone(),
     }
 }
 
-/// Where the thread stands in the code it was written on, and the quotation.
-fn place(facts: &mut Value, anchor: Option<Anchor>) -> Result<Option<String>, Failure> {
+/// Where the thread stands in the code of the round it was opened on, and the
+/// quotation.
+fn place(anchor: Option<Anchor>) -> Result<Option<(Place, String)>, Failure> {
     let lines = match anchor {
         None => return Ok(None),
         Some(Anchor::GitV1(lines)) => lines,
@@ -116,33 +193,41 @@ fn place(facts: &mut Value, anchor: Option<Anchor>) -> Result<Option<String>, Fa
         Side::After => (Pane::After, lines.after),
     };
     let path: GitName = file.ok_or(Failure::Unavailable)?.path.into();
-    let name = json!(Name::from(&path));
-    for (key, value) in name.as_object().into_iter().flatten() {
-        facts[key] = value.clone();
-    }
-    facts["side"] = json!(side);
-    facts["lines"] = json!([lines.lines.start, lines.lines.end]);
-    Ok(Some(lines.excerpt.quote))
+    let place = Place {
+        name: Name::from(&path),
+        side,
+        lines: [lines.lines.start, lines.lines.end],
+    };
+    Ok(Some((place, lines.excerpt.quote)))
 }
 
-fn said(said: Said, reader: &Author) -> Result<Row, Failure> {
+fn said(said: Said, current: u32, reader: &Author) -> Result<Row, Failure> {
     let draft = said.message.revision;
-    let name = json!({"thread":draft.thread_id,"message":draft.message.message_id});
-    let mut facts = name.clone();
-    facts["author"] = author(&said.message.author, reader);
-    facts["round"] = json!(draft.round);
-    facts["status"] = json!(said.status);
-    facts["version"] = json!(said.version);
-    if draft.is_reply {
-        facts["reply"] = json!(true);
-    }
-    if said.replies > 0 {
-        facts["replies"] = json!(said.replies);
-    }
-    let quote = place(&mut facts, draft.anchor)?.filter(|_| said.quoted);
-    let mut texts = vec![("body", draft.body)];
-    texts.extend(quote.map(|quote| ("quote", quote)));
-    Ok(Row { facts, name, texts })
+    let (place, quote) = place(draft.anchor)?.unzip();
+    let placed = said.placed.filter(|_| place.is_some());
+    let item = Item {
+        thread: Some(draft.thread_id),
+        message: Some(draft.message.message_id),
+        version: said.version,
+        place_round: placed,
+        outdated: placed.is_some_and(|round| round < current),
+        facts: Some(Facts {
+            author: Some(author(&said.message.author, reader)),
+            round: draft.round,
+            status: Some(said.status),
+            reply: draft.is_reply,
+            replies: Some(said.replies).filter(|&count| count > 0),
+            place,
+        }),
+        ..Item::default()
+    };
+    let mut texts = vec![(Text::Body, draft.body)];
+    texts.extend(
+        quote
+            .filter(|_| said.quoted)
+            .map(|quote| (Text::Quote, quote)),
+    );
+    Ok(Row { item, texts })
 }
 
 fn decided(decided: Decided, reader: &Author) -> Row {
@@ -153,30 +238,46 @@ fn decided(decided: Decided, reader: &Author) -> Row {
         ThreadAction::Reopen => ("reopen", None),
         ThreadAction::Return { explanation } => ("return", Some(explanation)),
     };
-    let name = json!({"thread":made.thread_id,"version":made.version,"action":action});
-    let mut facts = name.clone();
-    facts["author"] = author(&made.author, reader);
-    facts["round"] = json!(made.current.number);
-    facts["status"] = json!(decided.status);
-    let texts = why.map(|why| ("explanation", why)).into_iter().collect();
-    Row { facts, name, texts }
+    let item = Item {
+        thread: Some(made.thread_id),
+        version: made.version,
+        action: Some(action),
+        facts: Some(Facts {
+            author: Some(author(&made.author, reader)),
+            round: made.current.number,
+            status: Some(decided.status),
+            reply: false,
+            replies: None,
+            place: None,
+        }),
+        ..Item::default()
+    };
+    let texts = why
+        .map(|why| (Text::Explanation, why))
+        .into_iter()
+        .collect();
+    Row { item, texts }
 }
 
-/// One part of a discussion and, unless it was the last, where to go on.
+/// The items of one part and, unless it was the last, where to go on.
+pub type Part<At> = (Vec<Item>, Option<At>);
+
 pub fn talk(
     talk: Talk,
     reader: &Author,
     from: Given,
     cut: Option<Cut>,
     room: usize,
-) -> Result<(Vec<Value>, Option<(Given, Option<Cut>)>), Failure> {
+    size: impl Fn(&Item) -> usize,
+) -> Result<Part<(Given, Option<Cut>)>, Failure> {
     let places: Vec<Given> = (talk.messages.iter().map(|m| m.at))
         .chain(talk.decisions.iter().map(|d| d.at))
         .collect();
-    let rows = (talk.messages.into_iter().map(|m| said(m, reader)))
+    let current = talk.round;
+    let rows = (talk.messages.into_iter().map(|m| said(m, current, reader)))
         .chain(talk.decisions.into_iter().map(|d| Ok(decided(d, reader))))
         .collect::<Result<Vec<_>, _>>()?;
-    let (items, done, cut) = fill(rows, cut, room);
+    let (items, done, cut) = fill(rows, cut, room, size);
     let given = done.checked_sub(1).map_or(from, |last| places[last]);
     let rest = cut.is_some() || done < places.len() || talk.more;
     Ok((items, rest.then_some((given, cut))))
@@ -189,43 +290,51 @@ pub struct Resume {
     pub cut: Option<Cut>,
 }
 
-/// The caller's own private drafts, with the place and text they had.
+/// The caller's own private drafts from rounds that have passed. A reply has
+/// no place of its own: its thread is public and tells where it stands.
 pub fn drafts(
     drafts: Vec<Draft>,
     from: Option<Resume>,
     room: usize,
-) -> Result<(Vec<Value>, Option<Resume>), Failure> {
+    size: impl Fn(&Item) -> usize,
+) -> Result<Part<Resume>, Failure> {
     let skip = match &from {
         None => 0,
         // A draft discarded since then leaves no place to go on from.
-        Some(from) => (drafts
-            .iter()
-            .position(|d| d.message.message_id == from.message))
-        .ok_or(Failure::Conflict)?,
+        Some(from) => (drafts.iter())
+            .position(|d| d.message.message_id == from.message)
+            .ok_or(Failure::Conflict)?,
     };
-    let (ids, rows): (Vec<_>, Vec<_>) = (drafts.into_iter().skip(skip))
-        .map(|draft| {
-            let id = draft.message.message_id;
-            let name = json!({"message":id,"version":draft.version});
-            let mut facts = name.clone();
-            facts["thread"] = json!(draft.thread_id);
-            facts["round"] = json!(draft.round);
-            if draft.is_reply {
-                facts["reply"] = json!(true);
-            }
-            let quote = place(&mut facts, draft.anchor)?;
-            let mut texts = vec![("body", draft.body)];
-            texts.extend(quote.map(|quote| ("quote", quote)));
-            Ok((id, Row { facts, name, texts }))
-        })
-        .collect::<Result<Vec<_>, Failure>>()?
-        .into_iter()
-        .unzip();
-    let (items, done, cut) = fill(rows, from.and_then(|from| from.cut), room);
-    let next = ids
-        .into_iter()
-        .nth(done)
-        .map(|message| Resume { message, cut });
+    let mut ids = Vec::new();
+    let mut rows = Vec::new();
+    for draft in drafts.into_iter().skip(skip) {
+        let (place, quote) = match draft.is_reply {
+            true => (None, None),
+            false => place(draft.anchor)?.unzip(),
+        };
+        let item = Item {
+            thread: Some(draft.thread_id),
+            message: Some(draft.message.message_id.clone()),
+            version: draft.version,
+            place_round: place.is_some().then_some(draft.round),
+            outdated: place.is_some(),
+            facts: Some(Facts {
+                author: None,
+                round: draft.round,
+                status: None,
+                reply: draft.is_reply,
+                replies: None,
+                place,
+            }),
+            ..Item::default()
+        };
+        let mut texts = vec![(Text::Body, draft.body)];
+        texts.extend(quote.map(|quote| (Text::Quote, quote)));
+        ids.push(draft.message.message_id);
+        rows.push(Row { item, texts });
+    }
+    let (items, done, cut) = fill(rows, from.and_then(|from| from.cut), room, size);
+    let next = (ids.into_iter().nth(done)).map(|message| Resume { message, cut });
     Ok((items, next))
 }
 
@@ -257,9 +366,14 @@ mod tests {
         ];
         let rows = || {
             let row = |n: usize| Row {
-                facts: json!({"message":n,"path":"a"}),
-                name: json!({"message":n}),
-                texts: vec![("body", texts[n].clone()), ("quote", texts[2 - n].clone())],
+                item: Item {
+                    message: Some(n.to_string()),
+                    ..Item::default()
+                },
+                texts: vec![
+                    (Text::Body, texts[n].clone()),
+                    (Text::Quote, texts[2 - n].clone()),
+                ],
             };
             (0..3).map(row).collect::<Vec<_>>()
         };
@@ -268,23 +382,19 @@ mod tests {
             let (mut at, mut cut) = (0, None);
             while at < 3 {
                 let rest = rows().into_iter().skip(at).collect();
-                let (items, done, next) = fill(rest, cut, room);
-                assert!(
-                    json!(items).to_string().len() <= room + 2,
-                    "{room}: {items:?}"
-                );
+                let size = |item: &Item| serde_json::to_string(item).unwrap().len();
+                let (items, done, next) = fill(rest, cut, room, size);
+                let sent = serde_json::to_string(&items).unwrap();
+                assert!(sent.len() <= room + 2, "{room}: {sent}");
                 for item in &items {
-                    let n = item["message"].as_u64().unwrap() as usize;
-                    let goes_on = item.get("offset").and_then(Value::as_u64);
-                    let quote_goes_on = goes_on.is_some() && item.get("body").is_none();
-                    for (key, text) in ["body", "quote"].into_iter().zip(&mut read[n]) {
-                        let Some(part) = item.get(key).and_then(Value::as_str) else {
-                            continue;
-                        };
-                        let first = (key == "quote") == quote_goes_on;
-                        let offset = goes_on.filter(|_| first).unwrap_or(0);
-                        assert_eq!(text.len() as u64, offset);
-                        text.push_str(part);
+                    let n: usize = item.message.as_ref().unwrap().parse().unwrap();
+                    // The offset is that of the first text in the part.
+                    let mut offset = item.offset.unwrap_or(0);
+                    for (part, text) in [&item.body, &item.quote].into_iter().zip(&mut read[n]) {
+                        if let Some(part) = part {
+                            assert_eq!(text.len(), std::mem::take(&mut offset));
+                            text.push_str(part);
+                        }
                     }
                 }
                 assert!(done > 0 || next != cut, "it moves on");

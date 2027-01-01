@@ -139,6 +139,7 @@ pub(super) fn read(
         "SELECT d.review,d.message,d.thread,d.round,d.version,d.body,d.opened_review,
                 d.git_source,d.payload,v.publication,d.author,m.visible_at,d.original_presentation,d.is_reply,
                 length(CAST(d.body AS BLOB)) AS size,
+                (SELECT a.original_round FROM anchors a WHERE a.review=d.review AND a.thread=d.thread) AS placed,
                 (SELECT count(*) FROM messages a WHERE a.review=m.review AND a.thread=m.thread
                     AND a.is_reply=1 AND a.visible_at IS NOT NULL) AS replies,
                 NOT EXISTS(SELECT 1 FROM messages a JOIN published_versions b ON b.message=a.id
@@ -176,6 +177,7 @@ pub(super) fn read(
             version: last.map_or(0, |d| d.version),
             replies: row.get("replies")?,
             quoted,
+            placed: row.get("placed")?,
             message,
         });
     }

@@ -7,8 +7,8 @@ mod talk;
 use anchor::Anchor;
 pub use input::*;
 pub use round::*;
-pub use talk::*;
 use serde::Serialize;
+pub use talk::*;
 use ts_rs::TS;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
