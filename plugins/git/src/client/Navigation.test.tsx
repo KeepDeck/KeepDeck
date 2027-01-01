@@ -2822,14 +2822,20 @@ it("checks a saved point against the current checkout before offering to restore
   expect(startPlan).not.toHaveBeenCalled();
 });
 
+function mainlineParents() {
+  act(() => present(pickerNamed("Mainline parent", host), "mainline").click());
+  return [...document.querySelectorAll<HTMLElement>('[role="listbox"][aria-label="Mainline parent"] [role="option"]')];
+}
+
 it.each(["Cherry-pick", "Revert"])("selects the exact merge parent before previewing %s", async label => {
   const parent = "b".repeat(40);
   const { openCommit, confirm, plan, startPlan } = await commitAction(label, ["a".repeat(40), parent]);
   await openCommit();
   expect(plan).not.toHaveBeenCalled();
   expect(confirm()).toBeNull();
-  const select = present(host.querySelector<HTMLSelectElement>('[aria-label="Mainline parent"]'), "mainline");
-  await act(async () => { select.value = parent; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  const parents = mainlineParents();
+  expect(parents.map(option => option.textContent)).toEqual(["Choose a parent", "1 · aaaaaaaaaaaa", "2 · bbbbbbbbbbbb"]);
+  await act(async () => parents[2].click());
   const kind = label === "Revert" ? "revert" : "cherryPick";
   expect(plan).toHaveBeenCalledExactlyOnceWith("scope", "status", kind, "d".repeat(40), null, undefined, parent);
   expect(host.querySelector(".kdg-integration")?.textContent).toContain("topic cccccccccc");
@@ -2840,12 +2846,13 @@ it.each(["Cherry-pick", "Revert"])("selects the exact merge parent before previe
 
 it("hides the copy action when worktree creation is unavailable for a dirty merge cherry-pick", () => {
   const start = vi.fn();
-  act(() => root.render(<IntegrationPreview busy={false} close={vi.fn()} start={start} edit={vi.fn()} replan={vi.fn()}
+  act(() => root.render(<IntegrationPreview busy close={vi.fn()} start={start} edit={vi.fn()} replan={vi.fn()}
     preview={{ pending: false, result: { ok: false, error: "operationDirty" },
       target: { kind: "cherryPick", oid: "d".repeat(40), reference: null,
         parents: ["a".repeat(40), "b".repeat(40)], mainline: "b".repeat(40) } }} />));
   expect(host.querySelector('[role="alert"]')?.textContent).toContain("Local edits");
   expect(host.textContent).not.toContain("Create separate worktree");
+  expect(pickerNamed("Mainline parent", host)?.disabled).toBe(true);
   expect(host.textContent).not.toContain("Preview only");
   expect(host.querySelector("[data-git-plan]")).toBeNull();
   expect(start).not.toHaveBeenCalled();
@@ -2856,8 +2863,8 @@ it.each(["operationDirty", "operationUnsupported"] as const)("offers a copy for 
   const { openCommit, confirm, plan, startPlan } = await commitAction("Cherry-pick", ["a".repeat(40), parent]);
   plan.mockResolvedValueOnce({ ok: false, error });
   await openCommit();
-  const select = present(host.querySelector<HTMLSelectElement>('[aria-label="Mainline parent"]'), "mainline");
-  await act(async () => { select.value = parent; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  const parents = mainlineParents();
+  await act(async () => parents[2].click());
   expect(confirm()).toBeNull();
   expect(host.textContent).not.toContain("Preview only");
   expect(host.textContent?.includes("Create separate worktree")).toBe(error === "operationDirty");
