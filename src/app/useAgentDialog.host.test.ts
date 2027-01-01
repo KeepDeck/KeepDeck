@@ -702,6 +702,9 @@ describe("the agent dialog, on the host", () => {
       const d = await open();
       d.gitRepo();
       await d.agentUp();
+      await flushed(host(), d);
+      await d.deckSaved();
+      await until("the previous bindings are published", () => d.decided());
       const { flow } = await dialogOn(d);
       const asked = d.intents().length;
       await plusTeam(flow, d, { teamName: "docs", location: mainFolder(d) });
