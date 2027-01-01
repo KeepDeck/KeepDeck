@@ -156,10 +156,6 @@ impl PtySession {
         let path_env = keepdeck_env::augmented_path();
         let mut cmd = CommandBuilder::new(keepdeck_env::resolve_program(&spec.command, path_env));
         cmd.args(&spec.args);
-        cmd.cwd(match spec.cwd {
-            Some(dir) => dir,
-            None => std::env::current_dir()?,
-        });
         cmd.env("PATH", path_env);
         cmd.env("TERM", "xterm-256color");
         // A UTF-8 locale when the inherited environment selects none (GUI
@@ -196,6 +192,18 @@ impl PtySession {
         // can then be reported without leaving a child to account for.
         let reader = pair.master.try_clone_reader().map_err(to_io)?;
         let writer = pair.master.take_writer().map_err(to_io)?;
+        // portable-pty 0.9 substitutes HOME if its own is_dir check fails.
+        // Check an explicit cwd as late as we can. A change between these
+        // two checks is still a race inside spawn_command.
+        cmd.cwd(match spec.cwd {
+            Some(dir) => {
+                if !dir.metadata()?.is_dir() {
+                    return Err(io::ErrorKind::NotADirectory.into());
+                }
+                dir
+            }
+            None => std::env::current_dir()?,
+        });
         let child = pair.slave.spawn_command(cmd).map_err(to_io)?;
         drop(pair.slave);
         let killer = child.clone_killer();

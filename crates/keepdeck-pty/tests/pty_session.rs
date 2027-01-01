@@ -58,6 +58,50 @@ fn streams_command_output_then_exits() {
 }
 
 #[test]
+fn an_unusable_explicit_cwd_fails_instead_of_running_in_home() {
+    use std::{fs, io::ErrorKind, os::unix::fs::symlink};
+
+    let home = std::env::temp_dir().join(format!("keepdeck-pty-home-{}", std::process::id()));
+    fs::create_dir(&home).unwrap();
+    let cwd = home.join("project");
+    let target = home.join("target");
+    let mut child = spec("/bin/pwd", &["-P"]);
+    child
+        .env
+        .push(("HOME".into(), home.to_str().unwrap().into()));
+    child.cwd = Some(cwd.clone());
+    let attempt = || {
+        spawn(child.clone())
+            .map(|(_session, rx)| run_to_exit(&rx, Duration::from_secs(5)))
+            .map_err(|error| error.kind())
+    };
+
+    fs::create_dir(&cwd).unwrap();
+    fs::remove_dir(&cwd).unwrap();
+    let missing = attempt();
+    fs::write(&cwd, b"").unwrap();
+    let file = attempt();
+    fs::rename(&cwd, &target).unwrap();
+    symlink(&target, &cwd).unwrap();
+    let linked_file = attempt();
+    fs::remove_file(&target).unwrap();
+    fs::create_dir(&target).unwrap();
+    let restored = attempt();
+    let expected = target.canonicalize().unwrap();
+    fs::remove_dir_all(&home).unwrap();
+
+    assert_eq!(missing, Err(ErrorKind::NotFound));
+    assert_eq!(file, Err(ErrorKind::NotADirectory));
+    assert_eq!(linked_file, Err(ErrorKind::NotADirectory));
+    let (out, exit) = restored.unwrap();
+    assert!(exit.unwrap().success);
+    assert_eq!(
+        String::from_utf8_lossy(&out).trim_end(),
+        expected.to_str().unwrap()
+    );
+}
+
+#[test]
 fn reports_nonzero_exit_code() {
     let (_session, rx) = spawn(spec("sh", &["-c", "exit 3"])).expect("spawn sh");
     let (_out, exit) = run_to_exit(&rx, Duration::from_secs(5));
