@@ -1054,7 +1054,7 @@ fn made_team_at(state: &State, workspace: &WorkspaceId, create: &Create, id: OpI
 
 /// The folder a made worktree belongs to, by its receipt. None when nothing
 /// proves it: the team then keeps its directory alone.
-fn made_source(ws: &Workspace, ticket: &Ticket) -> Option<TeamSource> {
+pub(super) fn made_source(ws: &Workspace, ticket: &Ticket) -> Option<TeamSource> {
     let (plan, birth) = (ticket.plan.as_ref()?, ticket.birth.as_ref()?);
     let folder = ws.folder_at(&ticket.repo)?;
     if folder.common.as_ref().is_some_and(|common| common != &plan.common) {

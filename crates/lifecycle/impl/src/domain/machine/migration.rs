@@ -1,12 +1,13 @@
 //! Freeze the starting directory of each existing pane before a folder
 //! can move. A session is addressed by project, agent and id together.
-use super::{boot::Boot, start::StartFacts, State};
-use crate::domain::command::Revision;
+use super::{boot::Boot, create, start::StartFacts, State};
+use crate::domain::command::{Revision, TeamSource};
 use crate::domain::dir::Dir;
+use crate::domain::doors::LinkedKey;
 use crate::domain::ids::{AskId, PaneId, TeamId, WorkspaceId};
 use crate::domain::journal::{Entry, Work};
 use crate::domain::model::{Intent, Landing, SessionKey, Site};
-use crate::domain::world::{DeckFacts, TeamAtFacts};
+use crate::domain::world::{DeckFacts, TeamAt, TeamAtFacts, World};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
@@ -23,6 +24,14 @@ pub struct BindingFacts {
     pub sessions: BTreeMap<PaneId, String>,
     // None means the read failed, not an empty history.
     pub history: Option<SessionHistory>,
+    /// The teams whose directory an older format tied to no project folder.
+    #[serde(default)]
+    pub unverified: BTreeSet<TeamId>,
+    /// The linked checkout each of them has in its directory now. The host
+    /// fills it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(skip)]
+    pub registrations: BTreeMap<TeamId, LinkedKey>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -84,8 +93,9 @@ pub enum PaneStart {
 #[ts(export, export_to = "lifecycle/")]
 pub struct DeckMigration {
     pub revision: Revision,
-    /// The teams that run in a project folder itself, by that folder's id.
-    pub folders: BTreeMap<TeamId, String>,
+    /// What proves which project folder a team's directory belongs to. A
+    /// team with no proof keeps its directory and is not named here.
+    pub sources: BTreeMap<TeamId, TeamSource>,
     pub starts: BTreeMap<PaneId, PaneStart>,
 }
 
@@ -324,33 +334,68 @@ impl BindingFacts {
         }).collect()
     }
 
+    /// A team stands in a project folder itself, or in the checkout its
+    /// receipt says was made from one. An equal repository proves neither,
+    /// however many folders there are, and a checkout made again at the same
+    /// path is another one.
+    fn sources(&self, state: &State, journal: &[Entry], deck: &DeckFacts) -> BTreeMap<TeamId, TeamSource> {
+        let world = World::from_facts(deck);
+        let source = |id: &TeamId| {
+            let row = world.teams.get(id)?;
+            let TeamAt::Attached { cwd, .. } = &row.at else { return None };
+            // An unfinished move knows its team by the target saved then.
+            if journal.iter().any(|entry| matches!(&entry.work, Work::MoveTeam { team, .. } if team == id)) {
+                return None;
+            }
+            let ws = world.workspaces.get(&row.workspace)?;
+            if let Some(folder) = ws.folder_at(cwd) {
+                return Some(TeamSource { folder_id: folder.id.clone(), registration: None });
+            }
+            let found = Some(self.registrations.get(id)?);
+            let mut proven = state.receipts.iter()
+                .filter(|receipt| &receipt.team == id && receipt.workspace == row.workspace
+                    && &receipt.ticket.path == cwd && receipt.ticket.issue.is_none())
+                .filter_map(|receipt| create::made_source(ws, &receipt.ticket))
+                .filter(|source| source.registration.as_ref() == found);
+            let source = proven.next()?;
+            let common = ws.folder(&source.folder_id)?.common.as_ref();
+            (common.is_some() && common == row.common.as_ref() && proven.all(|other| other == source)).then_some(source)
+        };
+        self.unverified.iter().filter_map(|id| Some((id.clone(), source(id)?))).collect()
+    }
+
     fn migration(&self, state: &State, deck: &DeckFacts, starts: &StartFacts, usage: &mut Usage) -> Result<Option<DeckMigration>, ()> {
-        if self.unresolved.as_ref().is_some_and(BTreeMap::is_empty) {
+        let Boot::Waiting { journal } = &state.boot else { return Err(()) };
+        let sources = self.sources(state, journal, deck);
+        let started = self.unresolved.as_ref().is_some_and(BTreeMap::is_empty);
+        if started && sources.is_empty() {
             return Ok(None);
         }
-        let Boot::Waiting { journal } = &state.boot else { return Err(()) };
         let revision = Revision(starts.deck_rev.0.checked_add(1).ok_or(())?);
         if !state.accepts_revision(revision) {
             return Err(());
         }
-        let mut plan = DeckMigration { revision, folders: BTreeMap::new(), starts: BTreeMap::new() };
+        let mut plan = DeckMigration { revision, sources, starts: BTreeMap::new() };
+        if started {
+            return Ok(Some(plan));
+        }
         for ws in &deck.workspaces {
             for team in &ws.teams {
                 match &team.at {
                     TeamAtFacts::Attached { cwd, .. } if cwd.as_str().is_empty() => return Err(()),
-                    TeamAtFacts::Attached { cwd, .. } => {
-                        let folder = ws.folders.iter().find(|folder| &folder.path == cwd);
-                        plan.folders.extend(folder.map(|folder| (team.id.clone(), folder.id.clone())));
-                    }
+                    TeamAtFacts::Attached { .. } => {}
                     TeamAtFacts::Provisioning { repo, path, branch, base } => {
                         // A pending row must not inherit another ticket. A
                         // matching request still grants no permission to run Git.
+                        // A row that names no repository contradicts none: it
+                        // stays unplaced, whatever the ticket says.
+                        let repo = repo.as_ref().filter(|repo| !repo.as_str().is_empty());
                         for entry in journal {
                             let (owner, ticket) = match &entry.work {
                                 Work::Create { team, ticket } | Work::Fork { team: Some(team), ticket: Some(ticket), .. } => (team, ticket),
                                 _ => continue,
                             };
-                            if owner == &team.id && (entry.workspace != ws.id || repo.as_ref() != Some(&ticket.repo)
+                            if owner == &team.id && (entry.workspace != ws.id || repo.is_some_and(|repo| repo != &ticket.repo)
                                 || path != &ticket.path || branch.as_ref() != Some(&ticket.branch) || base != &ticket.base)
                             {
                                 return Err(());
@@ -405,7 +450,7 @@ impl BindingFacts {
             if rows.len() != plan.starts.len() + usage.panes.len() {
                 return Err(());
             }
-            if plan.starts.is_empty() {
+            if plan.starts.is_empty() && plan.sources.is_empty() {
                 return Ok(None);
             }
         }

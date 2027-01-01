@@ -5,6 +5,7 @@
 use super::Lifecycle;
 use keepdeck_lifecycle::domain::command::{Outcome, Owner, Revision};
 use keepdeck_lifecycle::domain::dir::Dir;
+use keepdeck_lifecycle::domain::doors::LinkedKey;
 use keepdeck_lifecycle::domain::ids::{CommandId, OpId, PermitId, TeamId, WorkspaceId};
 use keepdeck_lifecycle::domain::machine::history::{ResumeCandidate, ResumeIssue};
 use keepdeck_lifecycle::domain::machine::queries::{self, Claim, FolderUsage, FolderUsageRead, Location, PlaceHeld, Preview};
@@ -13,7 +14,7 @@ use keepdeck_lifecycle::domain::machine::snapshot::{snapshot, Heard, Versioned};
 use keepdeck_lifecycle::domain::machine::start::StartFacts;
 use keepdeck_lifecycle::domain::machine::{check_team_share, Event, LeaseAsk, Load, PageEvent, State, TeamShareCheck};
 use keepdeck_lifecycle::domain::model::{ExitReport, Intent, Place, Reply, Site};
-use keepdeck_lifecycle::domain::world::{DeckFacts, ProjectFolder, TeamAtFacts};
+use keepdeck_lifecycle::domain::world::{DeckFacts, ProjectFolder, TeamAtFacts, TeamFacts};
 use keepdeck_lifecycle::infrastructure::requester::reply;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -67,7 +68,7 @@ pub async fn lifecycle_boot_handshake(
     mut deck: DeckFacts,
     load: Load,
     starts: Option<StartFacts>,
-    bindings: Option<Box<keepdeck_lifecycle::domain::machine::migration::BindingFacts>>,
+    mut bindings: Option<Box<keepdeck_lifecycle::domain::machine::migration::BindingFacts>>,
 ) -> Result<Reply, String> {
     // Read anew at each handshake, once for each directory. What the page
     // says of a repository is never taken.
@@ -83,6 +84,12 @@ pub async fn lifecycle_boot_handshake(
                 TeamAtFacts::Provisioning { .. } => None,
             };
         }
+    }
+    if let Some(bindings) = &mut bindings {
+        bindings.registrations = deck.workspaces.iter().flat_map(|workspace| &workspace.teams)
+            .filter(|team| bindings.unverified.contains(&team.id))
+            .filter_map(|team| Some((team.id.clone(), registration_at(team)?)))
+            .collect();
     }
     let mut current = file.acquire(page).await?;
     if !state_now(&lifecycle).accepts_handshake(page, starts.as_ref()) {
@@ -129,6 +136,13 @@ fn pane_number() -> u64 {
 fn repo_of(cwd: &Dir) -> Option<Dir> {
     let repo = crate::worktree_arm::ExcludeRepo::of(std::path::Path::new(cwd.as_str())).ok()??;
     Some(Dir::new(&repo.common_dir().to_string_lossy()))
+}
+
+/// The linked checkout a team has in its directory now.
+fn registration_at(team: &TeamFacts) -> Option<LinkedKey> {
+    let TeamAtFacts::Attached { cwd, .. } = &team.at else { return None };
+    let root = std::fs::canonicalize(cwd.as_str()).ok()?;
+    crate::worktree::registered(std::path::Path::new(team.common.as_ref()?.as_str()), &root)
 }
 
 #[tauri::command]

@@ -208,7 +208,7 @@ impl RepoLocks {
 
 /// What names the linked checkout that stands at `root` now. None for a main
 /// checkout, and for a link that cannot be proved.
-fn registered(common: &Path, root: &Path) -> Option<LinkedKey> {
+pub(crate) fn registered(common: &Path, root: &Path) -> Option<LinkedKey> {
     let linked = operation::worktree::Linked::read(common, root).ok()?;
     Some(project::linked_identity(linked.stamps()).key())
 }

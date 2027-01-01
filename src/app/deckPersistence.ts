@@ -1,4 +1,4 @@
-import { deckImmediateKey, hydrateDeck, serializeDeck, startFromTeam, type DeckNotice, type Workspace } from "../domain/deck";
+import { DECK_STATE_VERSION, deckImmediateKey, hydrateDeck, serializeDeck, startFromTeam, type DeckNotice, type Workspace } from "../domain/deck";
 import { emptyJournal } from "../domain/journal";
 import type { DeckLoad } from "../domain/lifecycle";
 import type { DeckMigration } from "../ipc/generated/lifecycle/DeckMigration";
@@ -48,6 +48,8 @@ interface DeckPersistenceOwner extends DeckPersistence {
   /** Expedite the current write queue for the indicated failed revision. */
   retrySave(revision: number): void;
   legacy(): boolean;
+  /** The teams an older revision tied to no project folder. */
+  unverified(): readonly string[];
   migrate(plan: DeckMigration): void;
   park(): void;
 }
@@ -83,6 +85,7 @@ export function createDeckPersistence(
   let newer: { version: number; floor: number } | null = null;
   let serialized = serializeSnapshot();
   let legacy = false;
+  let unverified: readonly string[] = [];
   let migration: { revision: number; snapshot: typeof serialized; key: string } | null = null;
   let immediate = deckImmediateKey(deck.getSnapshot());
 
@@ -283,6 +286,10 @@ export function createDeckPersistence(
       docExtras = result.deck.docExtras;
       newer = result.deck.newer;
       legacy = result.deck.version < 19;
+      if (result.deck.version < DECK_STATE_VERSION) {
+        unverified = result.deck.state.workspaces.flatMap((ws) =>
+          (ws.teams ?? []).flatMap((team) => team.location.kind === "attached" && !team.source ? [team.id] : []));
+      }
       actions.hydrate(result.deck.state);
       if (!legacy) {
         // Use the canonical form as the baseline. Cold launch drops transient
@@ -315,6 +322,7 @@ export function createDeckPersistence(
 
   return {
     legacy: () => legacy,
+    unverified: () => unverified,
     park,
     migrate(plan) {
       if (disposed || frozen || connected || migration || !loaded) return;
@@ -340,14 +348,14 @@ export function createDeckPersistence(
             panes.push({ ...pane, start: start.kind === "team" ? startFromTeam(ws, pane) : start });
           }
         }
-        workspaces.push(legacy ? {
+        workspaces.push({
           ...ws, panes,
-          teams: ws.teams?.map(team => {
-            if (team.location.kind !== "attached") return team;
-            const folderId = plan.folders[team.id];
-            return { ...team, source: folderId === undefined ? null : { folderId } };
-          }),
-        } : { ...ws, panes });
+          ...(ws.teams && { teams: ws.teams.map(team => {
+            const source = plan.sources[team.id];
+            if (team.location.kind !== "attached" || (source === undefined && !legacy)) return team;
+            return { ...team, source: source ?? null };
+          }) }),
+        });
       }
       actions.hydrate({ ...state, workspaces });
       if (deck.revision() !== plan.revision) return park();

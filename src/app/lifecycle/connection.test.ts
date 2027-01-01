@@ -281,7 +281,7 @@ describe("connectLifecycle", () => {
     r.ports.handshake.mockImplementationOnce(async () => {
       r.ports.subscribe.mock.calls[0][0]({ kind: "snapshot", versioned: {
         version: 1, snapshot: { ...versioned.snapshot, page: PAGE, open: false, starts: null,
-          migration: { revision: 2, folders: {}, starts: {} } },
+          migration: { revision: 2, sources: {}, starts: {} } },
       } });
       throw new Error("reply lost");
     });

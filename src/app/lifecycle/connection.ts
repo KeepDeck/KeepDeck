@@ -33,6 +33,7 @@ interface LoadedDeck {
   workspaces: readonly Workspace[];
   load: DeckLoad;
   legacy?: boolean;
+  unverified?: readonly string[];
 }
 
 export function sessionHistory(read: Pick<StoredJournal, "records" | "incomplete">): SessionHistory {
@@ -45,13 +46,14 @@ export function sessionHistory(read: Pick<StoredJournal, "records" | "incomplete
   };
 }
 
-function bindingFacts(workspaces: readonly Workspace[], read: StoredJournal | null, legacy: boolean): BindingFacts {
+function bindingFacts({ workspaces, legacy, unverified = [] }: LoadedDeck, read: StoredJournal | null): BindingFacts {
   return {
     unresolved: legacy ? undefined : Object.fromEntries(workspaces.flatMap(ws =>
       ws.panes.flatMap(pane => pane.start?.kind === "unresolved" ? [[pane.id, pane.start.original]] : []))),
     sessions: Object.fromEntries(workspaces.flatMap(ws =>
       ws.panes.flatMap(pane => pane.session ? [[pane.id, pane.session.id]] : []))),
     history: read && sessionHistory(read),
+    unverified: [...unverified],
   };
 }
 
@@ -197,12 +199,13 @@ export function connectLifecycle(deps: LifecycleConnectionDeps): LifecycleConnec
     if (ended) return;
     const history = deps.history ? await deps.history : null;
     if (ended) return;
-    const { workspaces, load, legacy } = await whenLoaded();
+    const deck = await whenLoaded();
+    const { workspaces, load, legacy } = deck;
     if (ended) return;
     let handshakeSeq: number | null = null;
     if (!hasBoot()) {
       const facts = deps.starts.current();
-      const bindings = legacy || deps.history ? bindingFacts(workspaces, history, !!legacy) : undefined;
+      const bindings = legacy || deps.history ? bindingFacts(deck, history) : undefined;
       const reply = await deps.ports.handshake(deckFactsOf(workspaces), load, facts, bindings).catch(async (error: unknown) => {
         if (load !== "loaded" && load !== "quarantined") throw error;
         // A transport failure can precede the snapshot proving the write

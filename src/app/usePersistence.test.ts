@@ -124,7 +124,7 @@ describe("usePersistence", () => {
     const first = await open(1);
     persistence = first.owner;
     const start = { kind: "fixed", cwd: "/unavailable", branch: "old" } as const;
-    const plan = { revision: first.store.revision() + 1, folders: { "team-1": "root" }, starts: { "pane-1": start } };
+    const plan = { revision: first.store.revision() + 1, sources: { "team-1": { folderId: "root" } }, starts: { "pane-1": start } };
     first.owner.migrate(plan);
     first.owner.migrate(plan);
     await vi.advanceTimersByTimeAsync(0);

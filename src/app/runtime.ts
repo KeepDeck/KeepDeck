@@ -839,7 +839,8 @@ export function createAppRuntime(
     snapshot: lifecycleSnapshot,
     loaded: () => {
       const load = deckPersistence.getSnapshot().load;
-      return load === null ? null : { workspaces: deckStore.getSnapshot().workspaces, load, legacy: deckPersistence.legacy() };
+      if (load === null) return null;
+      return { workspaces: deckStore.getSnapshot().workspaces, load, legacy: deckPersistence.legacy(), unverified: deckPersistence.unverified() };
     },
     subscribeLoaded: deckPersistence.subscribe,
     starts: orchestrator.startFacts,
