@@ -121,16 +121,6 @@ describe("agent doors — a new team", () => {
     expect(h.enterTeam).toHaveBeenCalledWith("ws-1", "team-2");
   });
 
-  it("asks about the picked folder alone, and a worktree only as one of its repository", async () => {
-    const h = setup();
-    await h.team({ teamName: "a", location: { kind: "main", folderId: "k0" } });
-    await h.team({ teamName: "b", location: { kind: "existing", folderId: "k0", path: "/wt/k0" } });
-    expect(h.previewTeamTarget.mock.calls.map(([, folder, target]) => [folder, target])).toEqual([
-      ["k0", { kind: "main" }],
-      ["k0", { kind: "linked", path: "/wt/k0" }],
-    ]);
-  });
-
   it("makes nothing for a form closed while its folder was being read", async () => {
     const h = setup();
     const outcome = await h.doors.confirm({

@@ -81,7 +81,6 @@ const pickFolder = async (name: string) => {
 
 it("makes the team in the folder picked last, once its users are agreed to", async () => {
   const h = host();
-  const until = (label: string, ok: () => boolean) => h.until(label, ok, 15_000);
   const kernel = join(h.work, "kernel");
   const k0 = join(h.work, "k0");
   init(kernel, "mainline");
@@ -99,7 +98,7 @@ it("makes the team in the folder picked last, once its users are agreed to", asy
     }],
   }));
   const d = deck = await startDeck(h);
-  await until("the project is published", () => d.decided());
+  await h.until("the project is published", () => d.decided());
   const openForm = await formOn(d);
   const teams = () => (d.workspace().teams ?? []).map(({ name }) => name);
 
@@ -111,7 +110,7 @@ it("makes the team in the folder picked last, once its users are agreed to", asy
   await pickFolder("kernel");
   await act(async () => { await Promise.all([trees.caught, places.caught]); });
   await pickFolder("k0");
-  await until("k0 is read", ready("Create team"));
+  await h.until("k0 is read", ready("Create team"));
   const answered = h.tape.length;
   await act(async () => {
     trees.release();
@@ -119,13 +118,13 @@ it("makes the team in the folder picked last, once its users are agreed to", asy
     await h.until("the kernel's worktrees arrived", () => h.tape.slice(answered).some(({ line }) => line.includes("refs/heads/uart") || line.includes('"branch":"uart"')));
   });
   await press("Existing worktree");
-  await until("k0 has no worktrees", () => text().includes("No other worktrees found for k0."));
+  await h.until("k0 has no worktrees", () => text().includes("No other worktrees found for k0."));
   expect(text()).not.toContain("uart");
   await press("Main folder");
 
   // Back keeps the form, and makes nothing.
   await press("Create team");
-  await until("the users are shown", () => text().includes("Share this folder?"));
+  await h.until("the users are shown", () => text().includes("Share this directory?"));
   expect(text()).toContain(k0);
   expect(text()).toContain("bootloader");
   await press("Back");
@@ -134,24 +133,24 @@ it("makes the team in the folder picked last, once its users are agreed to", asy
 
   // Another team comes to k0 while the question stands.
   await press("Create team");
-  await until("the users are shown again", () => text().includes("Share this folder?"));
+  await h.until("the users are shown again", () => text().includes("Share this directory?"));
   const shown = await d.runtime.previewTeamTarget(d.workspace(), "k0", { kind: "main" });
   if (shown.kind !== "ready") throw new Error(JSON.stringify(shown));
   const late = await d.runtime.orchestrator.createTeam({
     workspace: d.workspace(), name: "late", site: { kind: "checked", checked: shown.checked, users: shown.users, share: true },
   });
   expect(late.kind).toBe("accepted");
-  await until("it stands", () => teams().includes("late") && d.decided());
-  await press("Share folder");
-  await until("the old consent is refused in the form", () => document.querySelector('form [role="alert"]') !== null);
+  await h.until("it stands", () => teams().includes("late") && d.decided());
+  await press("Share directory");
+  await h.until("the old consent is refused in the form", () => document.querySelector('form [role="alert"]') !== null);
   expect(teams()).toEqual(["bootloader", "late"]);
   expect(input("Team name")?.value).toBe("handoff");
 
-  await until("the folder is read again", ready("Create team"));
+  await h.until("the folder is read again", ready("Create team"));
   await press("Create team");
-  await until("the new users are shown", () => text().includes("Share this folder?") && text().includes("late"));
-  await press("Share folder");
-  await until("the form closes on the team", () => document.querySelector("form") === null);
+  await h.until("the new users are shown", () => text().includes("Share this directory?") && text().includes("late"));
+  await press("Share directory");
+  await h.until("the form closes on the team", () => document.querySelector("form") === null);
   expect(teams()).toEqual(["bootloader", "late", "handoff"]);
   expect(d.workspace().panes).toEqual([]);
 
@@ -159,20 +158,40 @@ it("makes the team in the folder picked last, once its users are agreed to", asy
   await openForm();
   await type("Team name", "review");
   await pickFolder("k0");
-  await until("k0 is read", () => buttonOf("New worktree") !== undefined);
+  await h.until("k0 is read", () => buttonOf("New worktree") !== undefined);
   await press("New worktree");
-  await until("the place is suggested", ready("Create worktree & team"));
+  await h.until("the place is suggested", ready("Create worktree & team"));
   expect(input("New branch")?.value).toBe("kd/k0/1");
   const made = join(h.work, "kd-k0-1");
   expect(input("Worktree path")?.value).toBe(made);
   await press("Create worktree & team");
-  await until("the team is in its worktree", () =>
+  await h.until("the team is in its worktree", () =>
     d.workspace().teams?.find(({ name }) => name === "review")?.location.kind === "attached" && h.journalEmpty());
+
+  // That worktree, picked for one more team.
+  await openForm();
+  await type("Team name", "pair");
+  await pickFolder("k0");
+  await h.until("k0 is read", () => buttonOf("Existing worktree") !== undefined);
+  await press("Existing worktree");
+  const row = () => [...document.querySelectorAll<HTMLButtonElement>(".team-place__row--choice")].find((tree) => tree.textContent?.startsWith(made));
+  await h.until("its worktree is listed", () => row() !== undefined);
+  await act(async () => row()?.click());
+  await press("Create team");
+  await h.until("the worktree's users are shown", () => text().includes("Share this directory?"));
+  await press("Back");
+  expect(row()?.getAttribute("aria-pressed")).toBe("true");
+  expect(teams()).not.toContain("pair");
+  await press("Create team");
+  await h.until("the worktree's users are shown again", () => text().includes("Share this directory?"));
+  await press("Share directory");
+  await h.until("the form closes on the second team", () => document.querySelector("form") === null);
   await d.deckSaved();
+  const linked = { cwd: made, branch: "kd/k0/1", target: { kind: "linked", folderId: "k0", path: made } };
   expect(JSON.parse(readFileSync(deckFile, "utf8")).workspaces[0]).toMatchObject({
     teams: [
       { name: "bootloader" }, { name: "late", target: main }, { name: "handoff", cwd: k0, target: main },
-      { name: "review", cwd: made, branch: "kd/k0/1", target: { kind: "linked", folderId: "k0", path: made } },
+      { name: "review", ...linked }, { name: "pair", ...linked },
     ],
     panes: [],
   });

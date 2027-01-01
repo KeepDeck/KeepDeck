@@ -22,18 +22,19 @@ export function directoryUsers(workspaces: readonly Workspace[], users: readonly
   });
 }
 
-/** The question before a team joins a folder in use: the folder as it was
- * checked, and everyone found there. */
+/** The question before a team joins a directory in use, a main folder or a
+ * worktree: the directory as it was checked, and everyone found there. */
 export function sharedDirectoryAsk({ users, path, head }: { users: readonly string[]; path: string; head: TeamTargetHead | null }) {
-  const at = head === null ? [] : [head.kind === "branch" ? `Branch: ${head.name}` : `Commit: ${head.commit}`];
+  const at = head && (head.kind === "branch" ? `Branch: ${head.name}` : `Commit: ${head.commit}`);
+  const shared = head ? `files and the ${head.kind === "branch" ? "branch" : "commit"} checked out here` : "files";
   return {
-    title: "Share this folder?",
+    title: "Share this directory?",
     message: [
-      [path, ...at].join("\n"),
-      `Agents will share files${head ? " and the branch checked out here" : ""}. Already in use by:`,
+      [path, at].filter(Boolean).join("\n"),
+      `Agents will share ${shared}. Already in use by:`,
       users.join("\n"),
     ].join("\n\n"),
-    confirmLabel: "Share folder",
+    confirmLabel: "Share directory",
     cancelLabel: "Back",
   };
 }
