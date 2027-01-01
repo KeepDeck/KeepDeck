@@ -16,9 +16,9 @@ pub use target::{check_team_share, TeamShareCheck};
 use super::{answer_op, durable, finish, Clean, Effect, Event, Fx, Kind, Op, State, StepResult, Timer, Warning, HOOK_DEADLINE};
 use crate::domain::command::{Cmd, Member, Outcome, Revision, TeamPlace, TeamSource};
 use crate::domain::dir::Dir;
-use crate::domain::doors::{Created, CreateError, LinkedIdentity, Probe, ProbeFailure, Protection};
+use crate::domain::doors::{Created, CreateError, LinkedIdentity, LinkedKey, Probe, ProbeFailure, Protection};
 use crate::domain::ids::{AttemptId, OpId, PaneId, TeamId, WorkspaceId};
-use crate::domain::journal::{Discard, Step, Ticket, Work};
+use crate::domain::journal::{Birth, Discard, Step, Ticket, Work};
 use crate::domain::model::{Answer, Draft, Folder, Minted, Refusal, RunId, SessionKey, Site};
 use crate::domain::places::{self, Held};
 use crate::domain::world::{Pane, ProjectFolder, Team, TeamAt, Workspace, World};
@@ -460,32 +460,38 @@ pub fn still_creating_for(op: &Op, teams: &[TeamId]) -> bool {
 
 /// The project folder a live writer answers for: the one its team's receipt
 /// names, the one that stands at `dir`, or the one the team's saved source
-/// names. An equal repository only says what conflicts. It can contradict
-/// that evidence and never stands in for it, so no other folder is taken
-/// once the evidence is lost.
-pub(super) fn write_source<'a>(state: &'a State, workspace: &WorkspaceId, team: Option<&TeamId>, dir: &Dir) -> Option<&'a ProjectFolder> {
-    let ws = state.world.workspaces.get(workspace)?;
-    let Some(id) = team else { return ws.folder_at(dir) };
-    let row = state.world.teams.get(id)?;
+/// names. None when nothing proves one: an equal repository only says what
+/// conflicts, and no other folder is taken once the evidence is lost.
+///
+/// `registration` is the linked checkout found at `dir` now. A worktree made
+/// again at the same path is not the one the team was given, so it is refused.
+pub(super) fn write_source<'a>(
+    state: &'a State, workspace: &WorkspaceId, team: Option<&TeamId>, dir: &Dir, registration: Option<&LinkedKey>,
+) -> Result<Option<&'a ProjectFolder>, Refusal> {
+    let Some(ws) = state.world.workspaces.get(workspace) else { return Ok(None) };
+    let Some(id) = team else { return Ok(ws.folder_at(dir)) };
+    let Some(row) = state.world.teams.get(id) else { return Ok(None) };
     let receipt = match &row.at {
         TeamAt::Attached { cwd, branch } => super::queries::owner(state, std::slice::from_ref(id), cwd, branch.as_deref()),
         _ => None,
     };
-    if let Some(folder) = ws.folder_at(receipt.map_or(dir, |receipt| &receipt.ticket.repo)) {
-        return Some(folder);
-    }
+    let born = receipt.and_then(|receipt| receipt.ticket.birth.as_deref()).map(birth_key);
     let saved = state.starts.facts.as_ref()
         .and_then(|facts| facts.workspaces.get(workspace)?.teams.get(id))
         .filter(|at| Dir::new(&at.cwd) == *dir)
         .and_then(|at| at.source.as_ref());
-    let agrees = |folder: &&ProjectFolder| row.common.is_some() && folder.common == row.common;
-    match (saved, ws.folders.as_slice()) {
-        (Some(TeamSource { folder_id, registration: Some(_) }), _) => ws.folder(folder_id).filter(agrees),
-        // A project of one folder has no other to mistake it for. Its teams
-        // from before sources were saved write as they did.
-        (None, [only]) if receipt.is_none() => Some(only).filter(agrees),
-        _ => None,
+    let bound = saved.and_then(|source| source.registration.as_ref());
+    if bound.or(born.as_ref()).is_some_and(|known| Some(known) != registration) {
+        return Err(Refusal::TargetLeaving);
     }
+    // The person may have chosen a later checkout at the path of a made one.
+    let receipt = receipt.filter(|_| born.as_ref() == registration);
+    if let Some(folder) = ws.folder_at(receipt.map_or(dir, |receipt| &receipt.ticket.repo)) {
+        return Ok(Some(folder));
+    }
+    Ok(saved.filter(|source| source.registration.is_some())
+        .and_then(|source| ws.folder(&source.folder_id))
+        .filter(|folder| row.common.is_some() && folder.common == row.common))
 }
 
 fn shares_space(asking: &ProjectFolder, other: Option<&ProjectFolder>, strict: bool) -> bool {
@@ -1056,8 +1062,12 @@ fn made_source(ws: &Workspace, ticket: &Ticket) -> Option<TeamSource> {
     }
     Some(TeamSource {
         folder_id: folder.id.clone(),
-        registration: Some(LinkedIdentity { checkout: birth.checkout.clone(), admin: birth.admin.clone() }.key()),
+        registration: Some(birth_key(birth)),
     })
+}
+
+fn birth_key(birth: &Birth) -> LinkedKey {
+    LinkedIdentity { checkout: birth.checkout.clone(), admin: birth.admin.clone() }.key()
 }
 
 /// The project folder a team that makes no worktree runs in, when no disk

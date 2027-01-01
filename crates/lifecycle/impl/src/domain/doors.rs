@@ -8,6 +8,7 @@ use super::dir::Dir;
 use super::ids::AttemptId;
 use super::journal::{Birth, CreationPlan, Ticket};
 use super::machine::Clean;
+pub use keepdeck_lifecycle_api::LinkedKey;
 use keepdeck_lifecycle_api::SessionId;
 
 /// A refusal precedes the add. Once Git may have changed the repository,
@@ -73,14 +74,6 @@ pub struct Selected {
 pub struct LinkedIdentity {
     pub checkout: super::journal::Directory,
     pub admin: super::journal::Directory,
-}
-
-/// Lossless on the wire, including on volumes without birth times.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
-#[ts(export, export_to = "lifecycle/")]
-pub struct LinkedKey {
-    pub checkout: String,
-    pub admin: String,
 }
 
 impl Selected {

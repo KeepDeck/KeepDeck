@@ -37,9 +37,11 @@ pub(super) fn ticket(plan: &Plan) -> Result<Ticket, Failure> {
         Action::Unlock { id } => Intent::Unlock { id: id.clone() },
         Action::Remove { id } => Intent::Remove { id: id.clone() },
     };
+    let layout = keepdeck_git::layout::discover(&plan.repo).map_err(|_| Failure::Stale)?;
     let ticket = Ticket {
         action,
         repo: path(&plan.repo)?,
+        repo_link: super::registered(&layout.common, &plan.repo),
         path: path(&plan.path)?,
         branch: plan.branch.clone(),
         head: plan.head.clone(),
@@ -226,6 +228,10 @@ pub(crate) fn execute_worktree(
     let result = if recovering {
         git::reconcile(&checkout, &plan)
     } else {
+        // The plan pins the directory it runs from, not its registration.
+        if super::registered(&checkout.layout().common, &plan.repo) != ticket.repo_link {
+            return Err(Failure::Stale);
+        }
         let source = Dir::new(&ticket.path);
         let destination = match &ticket.action {
             Intent::Move { path, .. } => Some(Dir::new(path)),

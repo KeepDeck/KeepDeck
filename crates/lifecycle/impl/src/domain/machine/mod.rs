@@ -396,11 +396,14 @@ pub enum Event {
     Release { permit: PermitId },
     /// Under the planting lock, immediately before the first write.
     BeginArm { ask: AskId, permit: PermitId, command: CommandId, workspace: WorkspaceId, dir: Dir },
-    /// The native worker already holds the repository locks.
+    /// The native worker already holds the repository locks, and has read
+    /// under them which linked checkout stands in the directory.
     BeginRootWrite {
         ask: AskId, workspace: WorkspaceId, team: Option<TeamId>, generation: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         folder_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        registration: Option<crate::domain::doors::LinkedKey>,
         #[serde(default)]
         claim: keepdeck_lifecycle_api::BranchClaim,
     },
@@ -409,6 +412,8 @@ pub enum Event {
         ask: AskId, workspace: WorkspaceId, team: Option<TeamId>, generation: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         folder_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        registration: Option<crate::domain::doors::LinkedKey>,
         relative: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resolved: Option<Dir>,
@@ -658,14 +663,14 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
         Event::Lease { ask, lease } => launch::lease(state, ask, lease, fx),
         Event::Release { permit } => launch::release(state, permit),
         Event::BeginArm { ask, permit, command, workspace, dir } => launch::begin_arm(state, ask, permit, command, workspace, dir, fx),
-        Event::BeginRootWrite { ask, workspace, team, folder_id, generation, claim } => launch::begin_root_write(
-            state, ask, workspace, launch::Assignment { team, folder_id, generation, linked: None }, launch::WriteTarget::Root(claim), fx,
+        Event::BeginRootWrite { ask, workspace, team, folder_id, generation, registration, claim } => launch::begin_root_write(
+            state, ask, workspace, launch::Assignment { team, folder_id, generation, registration, linked: None }, launch::WriteTarget::Root(claim), fx,
         ),
-        Event::BeginNestedWrite { ask, workspace, team, folder_id, generation, relative, resolved } => launch::begin_root_write(
-            state, ask, workspace, launch::Assignment { team, folder_id, generation, linked: None }, launch::WriteTarget::Nested { relative, resolved }, fx,
+        Event::BeginNestedWrite { ask, workspace, team, folder_id, generation, registration, relative, resolved } => launch::begin_root_write(
+            state, ask, workspace, launch::Assignment { team, folder_id, generation, registration, linked: None }, launch::WriteTarget::Nested { relative, resolved }, fx,
         ),
         Event::BeginLinkedWrite { ask, workspace, folder_id, generation, dir, target } => launch::begin_root_write(
-            state, ask, workspace, launch::Assignment { team: None, folder_id, generation, linked: Some(dir) }, target, fx,
+            state, ask, workspace, launch::Assignment { team: None, folder_id, generation, registration: None, linked: Some(dir) }, target, fx,
         ),
         Event::WriteEnded { permit } => {
             state.writers.remove(&permit);

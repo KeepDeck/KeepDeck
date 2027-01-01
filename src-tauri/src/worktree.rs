@@ -100,7 +100,7 @@ impl RepoLocks {
         write: impl FnOnce() -> Result<T, GitFailure>,
     ) -> Result<T, GitFailure> {
         let linked = target.linked.as_ref().map(|picked| linked_dir(&picked.path, &kind)).transpose()?;
-        let (shared_dir, private_dir) = match kind {
+        let (shared_dir, private_dir, root) = match kind {
             GitWrite::Submodule { parent, relative, child } => {
                 let path = parent.root.join(relative);
                 let nested = Dir::new(path.to_str().ok_or(GitFailure::OperationUnsupported)?);
@@ -125,6 +125,7 @@ impl RepoLocks {
                 if resolved != nested {
                     return Err(GitFailure::Stale);
                 }
+                let registration = registered(&parent.common, &parent.root);
                 let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| {
                     let (workspace, folder_id) = (target.workspace.clone(), target.folder_id.clone());
                     let (relative, resolved) = (relative.into(), Some(resolved));
@@ -133,7 +134,8 @@ impl RepoLocks {
                             ask, workspace, folder_id, generation, dir, target: WriteTarget::Nested { relative, resolved },
                         },
                         None => Event::BeginNestedWrite {
-                            ask, workspace, team: target.team.as_ref().map(|t| t.id.clone()), folder_id, generation, relative, resolved,
+                            ask, workspace, team: target.team.as_ref().map(|t| t.id.clone()), folder_id, generation,
+                            registration: registration.clone(), relative, resolved,
                         },
                     }
                 }));
@@ -144,6 +146,9 @@ impl RepoLocks {
                     _ => return Err(GitFailure::Unavailable),
                 };
                 let _writing = Writing { machine, permit };
+                if registered(&parent.common, &parent.root) != registration {
+                    return Err(GitFailure::Stale);
+                }
                 for dir in protected {
                     if nested.contains(&managed::resolved(&dir).map_err(|_| GitFailure::Busy)?) {
                         return Err(GitFailure::Busy);
@@ -151,9 +156,9 @@ impl RepoLocks {
                 }
                 return write();
             }
-            GitWrite::Setup(dir) => (dir, dir),
+            GitWrite::Setup(dir) => (dir, dir, None),
             GitWrite::Index(layout) | GitWrite::Resolution(layout) | GitWrite::Shared(layout, _) => {
-                (layout.common.as_path(), layout.private.as_path())
+                (layout.common.as_path(), layout.private.as_path(), Some(layout.root.as_path()))
             }
         };
         let common = self.common.for_key(identity(shared_dir).map_err(|_| GitFailure::Unavailable)?);
@@ -165,6 +170,8 @@ impl RepoLocks {
             GitWrite::Setup(_) | GitWrite::Shared(_, _) | GitWrite::Submodule { .. } => (None, Some(common.try_write().map_err(lock_failure)?)),
         };
         let _index = private.try_lock().map_err(lock_failure)?;
+        let found = || root.and_then(|root| registered(shared_dir, root));
+        let registration = found();
         let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| {
             let (workspace, folder_id) = (target.workspace.clone(), target.folder_id.clone());
             let claim = match kind {
@@ -178,7 +185,8 @@ impl RepoLocks {
             match linked {
                 Some(dir) => Event::BeginLinkedWrite { ask, workspace, folder_id, generation, dir, target: WriteTarget::Root(claim) },
                 None => Event::BeginRootWrite {
-                    ask, workspace, team: target.team.as_ref().map(|team| team.id.clone()), folder_id, generation, claim,
+                    ask, workspace, team: target.team.as_ref().map(|team| team.id.clone()), folder_id, generation,
+                    registration: registration.clone(), claim,
                 },
             }
         }));
@@ -190,8 +198,19 @@ impl RepoLocks {
             _ => return Err(GitFailure::Unavailable),
         };
         let _writing = Writing { machine, permit };
+        // Our locks do not stop another Git from making it again meanwhile.
+        if found() != registration {
+            return Err(GitFailure::Stale);
+        }
         write()
     }
+}
+
+/// What names the linked checkout that stands at `root` now. None for a main
+/// checkout, and for a link that cannot be proved.
+fn registered(common: &Path, root: &Path) -> Option<LinkedKey> {
+    let linked = operation::worktree::Linked::read(common, root).ok()?;
+    Some(project::linked_identity(linked.stamps()).key())
 }
 
 /// The directory the lifecycle holds must be the checkout being written.
@@ -699,6 +718,19 @@ mod tests {
         assert!(!linked.exists());
         assert_eq!(execute_worktree(&locks, &ticket, false, &[]), Ok(Status::Completed));
         assert_eq!(execute_worktree(&locks, &ticket, true, &[]), Ok(Status::Completed));
+        // From a linked checkout the ticket holds the registration a listing
+        // shows for it, and runs only while that one stands there.
+        let own = Checkout::open(&linked).unwrap();
+        let row = operation::worktree::listed(&checkout).unwrap().into_iter().find(|r| r.row.path == linked).unwrap();
+        let plan = preview(&own, &Action::Detach { path: root.join("second"), commit: row.row.head.unwrap() }).unwrap();
+        let second = managed::ticket(&plan).unwrap();
+        assert_eq!(second.repo_link, row.linked.map(|stamps| project::linked_identity(stamps).key()));
+        assert!(second.repo_link.is_some());
+        let replaced = keepdeck_lifecycle_api::worktree::Ticket {
+            repo_link: Some(LinkedKey { admin: "0:0".into(), ..second.repo_link.clone().unwrap() }), ..second.clone()
+        };
+        assert_eq!(execute_worktree(&locks, &replaced, false, &[]), Err(Failure::Stale));
+        assert_eq!(execute_worktree(&locks, &second, false, &[]), Ok(Status::Completed));
         let id = list(&checkout).unwrap().into_iter().find(|r| r.path == linked).unwrap().id;
         let dest = root.join("moved");
         let moving = preview(&checkout, &Action::Move { id, path: dest.clone() }).unwrap();

@@ -69,6 +69,14 @@ pub struct TeamId(pub String);
 #[ts(export, export_to = "lifecycle/")]
 pub struct WorkspaceId(pub String);
 
+/// Lossless on the wire, including on volumes without birth times.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "lifecycle/")]
+pub struct LinkedKey {
+    pub checkout: String,
+    pub admin: String,
+}
+
 /// Current local directories. A generation identifies one uninterrupted
 /// attachment within a host launch. A reader can miss intermediate states
 /// without confusing a later attachment to the same path for the first.

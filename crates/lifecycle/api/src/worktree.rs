@@ -1,5 +1,5 @@
 //! Native-only requests. The UI never supplies a ticket or owns a reservation.
-use super::{TeamId, WorkspaceId};
+use super::{LinkedKey, TeamId, WorkspaceId};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -19,6 +19,10 @@ pub struct Request {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Ticket {
     pub repo: String,
+    /// The registration of `repo` when it is a linked checkout itself. An
+    /// entry written before it was kept is only observed, never run again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_link: Option<LinkedKey>,
     pub path: String,
     pub branch: Option<String>,
     pub head: String,

@@ -333,6 +333,10 @@ impl Linked {
         Ok(Self { common: common.to_owned(), path: path.to_owned(), source, admin })
     }
 
+    pub fn stamps(&self) -> LinkedStamps {
+        LinkedStamps { checkout: self.source, admin: self.admin }
+    }
+
     pub fn id(&self) -> String {
         format!("{:016x}", fingerprint(self))
     }

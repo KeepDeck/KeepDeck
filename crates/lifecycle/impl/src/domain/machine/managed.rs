@@ -82,7 +82,7 @@ fn current<'a>(state: &'a State, request: &Request) -> Option<&'a ProjectFolder>
     {
         return None;
     }
-    create::write_source(state, &request.workspace, request.team.as_ref(), &Dir::new(&root.cwd))
+    create::write_source(state, &request.workspace, request.team.as_ref(), &Dir::new(&root.cwd), request.ticket.repo_link.as_ref()).ok()?
 }
 
 // Includes other workspaces and work in flight. The native door checks

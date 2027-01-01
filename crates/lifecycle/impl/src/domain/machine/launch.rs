@@ -332,6 +332,8 @@ pub(super) struct Assignment {
     pub team: Option<TeamId>,
     pub folder_id: Option<String>,
     pub generation: u64,
+    /// The linked checkout found in the directory, under the locks.
+    pub registration: Option<crate::domain::doors::LinkedKey>,
     /// A linked checkout reached through the folder, and what is written.
     pub linked: Option<Dir>,
 }
@@ -345,7 +347,7 @@ pub enum WriteTarget {
 /// Admission and the hold are one step. The lifecycle's own directory is
 /// the one teardown must wait for, even after it stops publishing the root.
 pub(super) fn begin_root_write(state: &mut State, ask: AskId, workspace: WorkspaceId, assignment: Assignment, target: WriteTarget, fx: &mut Fx) {
-    let Assignment { team, folder_id, generation, linked } = assignment;
+    let Assignment { team, folder_id, generation, registration, linked } = assignment;
     let root = state.live_roots().0.get(&workspace).and_then(|ws| match &linked {
         Some(_) => ws.linked_source(folder_id.as_deref()?),
         None => ws.git_directory(team.as_ref(), folder_id.as_deref()),
@@ -355,7 +357,10 @@ pub(super) fn begin_root_write(state: &mut State, ask: AskId, workspace: Workspa
         return refused(fx, ask, Refusal::TargetLeaving);
     }
     let root = Dir::new(&root.cwd);
-    let source = create::write_source(state, &workspace, team.as_ref(), &root);
+    let source = match create::write_source(state, &workspace, team.as_ref(), &root, registration.as_ref()) {
+        Ok(source) => source,
+        Err(refusal) => return refused(fx, ask, refusal),
+    };
     let through = folder_id.filter(|_| linked.is_some());
     let dir = match linked {
         // No live root answers for this directory: ask who is taking it.
