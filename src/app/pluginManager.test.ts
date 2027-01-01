@@ -3,8 +3,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { API_VERSION, MIN_COMPATIBLE_API_VERSION, type PluginContext, type PluginManifest } from "@keepdeck/plugin-api";
 import { connectPluginGuest } from "../../packages/plugin-guest/src/connect";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
-import { initialDeckState, type Workspace } from "../domain/deck";
+import { hydrateDeck, initialDeckState, type Workspace } from "../domain/deck";
 import { createDeckStore } from "./deckStore";
+import { createPluginDeckBridge } from "./pluginDeckBridge";
 import { createFileAccess, createFileOpenManager } from "./fileOpenManager";
 import { DEFAULT_SETTINGS } from "../domain/settings";
 import * as previewIpc from "../ipc/filePreview";
@@ -237,6 +238,74 @@ it("quarantines an incompatible package and rechecks consent when a supported bu
   scan.mockResolvedValueOnce([]);
   await manager.rescanPlugins();
   expect(host.getInstalled().filter((entry) => entry.source === "external")).toEqual([]);
+});
+
+it("limits a legacy plugin to the first folder and current pane starts across a team move", async () => {
+  const session = { id: "uart", boundAt: "2026-12-30T10:00:00Z" };
+  const restored = hydrateDeck(JSON.stringify({
+    version: 19, minVersion: 19, activeId: "ws",
+    workspaces: [{
+      id: "ws", name: "Mi Pad", cwd: "/kernel", worktreeBaseDir: "/trees",
+      folders: [
+        { id: "kernel", path: "/kernel" }, { id: "k0", path: "/k0" }, { id: "notes", path: "/notes" },
+      ],
+      teams: [{ id: "team", name: "k0 team", cwd: "/k0", target: { kind: "main", folderId: "k0" } }],
+      panes: [
+        {
+          id: "old", agentType: "claude", team: { teamId: "team", role: "lead" }, session,
+          start: { kind: "fixed", cwd: "/trees/debug", branch: "debug/uart" },
+        },
+        {
+          id: "unknown", agentType: "claude", team: { teamId: "team", role: "reviewer" },
+          session: { id: "missing", boundAt: session.boundAt },
+          start: { kind: "unresolved", original: { agent: "claude", sessionId: "missing", cwd: "/unverified" } },
+        },
+      ],
+    }],
+  }));
+  if (restored.kind !== "ok") throw new Error(restored.kind);
+  const deck = createDeckStore(restored.deck.state);
+  deck.dispatch({ type: "setPaneSession", wsId: "ws", paneId: "old", session, at: session.boundAt });
+
+  const prefs = structuredClone(DEFAULT_SETTINGS);
+  prefs.plugins.enabled["dev.reader"] = true;
+  vi.spyOn(settings, "getSettings").mockReturnValue(prefs);
+  const manager = createPluginManager(
+    new DownloadManager(tauriDownloadBackend),
+    { lease: vi.fn(), workspace: () => null, claimed: vi.fn() }, commands,
+  );
+  const bridge = createPluginDeckBridge(deck, manager);
+  const activate = vi.fn<(ctx: PluginContext) => void>();
+  manager.pluginHost.install({
+    manifest: {
+      id: "dev.reader", name: "Reader", version: "1.0.0", minApiVersion: MIN_COMPATIBLE_API_VERSION,
+      category: "deck", contributes: {}, capabilities: [{ kind: "fs", scope: "workspace" }],
+    },
+    load: async () => ({ activate }),
+  }, "external");
+  await manager.pluginHost.activate("dev.reader");
+  const fs = activate.mock.calls[0][0].services.fs;
+  const read = vi.spyOn(fsIpc, "projectFsReadDir").mockResolvedValue([]);
+  async function expectRoots(path: string, expected: string[]) {
+    await fs.readDir(path);
+    const [, roots, everywhere] = read.mock.calls[0];
+    expect(everywhere).toBe(false);
+    expect(new Set(roots)).toEqual(new Set(expected));
+    read.mockClear();
+  }
+
+  // Asking for a free sibling worktree cannot grant it or the base directory.
+  await expectRoots("/trees/review", ["/kernel", "/trees/debug"]);
+  deck.dispatch({ type: "addAgentPane", id: "ws", pane: {
+    id: "new", agentType: "claude", team: { teamId: "team", role: "impl", roleId: null },
+    start: { kind: "fixed", cwd: "/k0" },
+  } });
+  await expectRoots("/k0", ["/kernel", "/trees/debug", "/k0"]);
+
+  const closed = deck.dispatch({ type: "closeAgent", wsId: "ws", paneId: "old", at: "2026-12-31T10:00:00Z" });
+  expect(closed.journal.records.ws).toMatchObject([{ state: "closed", cwd: "/trees/debug" }]);
+  await expectRoots("/trees/debug", ["/kernel", "/k0"]);
+  bridge.dispose();
 });
 
 it.each(["fs", "git"] as const)("rechecks live %s grants when the deck changes", async (service) => {
