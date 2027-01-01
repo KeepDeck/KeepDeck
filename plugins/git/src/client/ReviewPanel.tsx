@@ -8,7 +8,7 @@ import { MarkdownEditor } from "@keepdeck/ui-kit/MarkdownEditor";
 import { currentSummary, reviewDrafts, type ReviewModel } from "./reviewModel";
 import { gitName } from "./names";
 import { NextReviewRound } from "./NextReviewRound";
-import { ReviewThreadActions } from "./ReviewThreadActions";
+import { ReviewThreadActions, threadStatus } from "./ReviewThreadActions";
 import { reviewErrors } from "./reviewMessages";
 import "./review.css";
 
@@ -279,7 +279,7 @@ export function ReviewPanel({ model, panes, copy, close }: PanelProps) {
             <Location model={model} anchor={item.root.revision.anchor} />
             {post(item.root)}
             <Button size="sm" disabled={locked} onClick={() => void model.openThread(item)}>
-              Open thread · {item.status}
+              Open thread · {threadStatus[item.status]}
             </Button>
           </article>
         ))}
