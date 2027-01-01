@@ -11,7 +11,7 @@ import type { GraphModel } from "./graphModel";
 import { commitHeight } from "./graphWalk";
 import { useGraphMotion } from "./useGraphMotion";
 import { submoduleNotice } from "./names";
-import { laneX } from "./lanes";
+import { laneX, nodeReach } from "./lanes";
 
 export { commitDate } from "./Commit";
 
@@ -112,9 +112,10 @@ function Commits({ graph, onMenu }: { graph: GraphModel; onMenu: OpenMenu }) {
     const x = laneX(line.column);
     const width = scroller.clientWidth;
     const left = scroller.scrollLeft;
-    // Only preserve a point that was already visible. A reader who has
+    const reach = nodeReach(line);
+    // Only preserve a node that was already wholly visible. A reader who has
     // scrolled away from the selection keeps their chosen lane window.
-    if (width < previous.width && x - 6 >= left && x + 6 <= left + previous.width && x + 6 > left + width) {
+    if (width < previous.width && x - reach >= left && x + reach <= left + previous.width && x + reach > left + width) {
       scroller.scrollLeft = x + 6 - width;
     }
   }, [columnWidth, selectedOid, rows, graph]);
