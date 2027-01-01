@@ -275,6 +275,8 @@ function App({ runtime }: { runtime: AppRuntime }) {
               onEnterTeam={runtime.stageActions.enterFromCard}
               onOpenTeamBoard={openTeamBoard}
               onOpenTask={openTask}
+              onAddTeam={barLevel.kind === "teams" ? barLevel.onAddTeam : null}
+              onOpenProjectSettings={markActs.settings}
               onAddTeamMember={addTeamMember}
               onRenameTeam={deck.renameTeam}
               onDisbandTeam={closeFlow.requestDisbandTeam}

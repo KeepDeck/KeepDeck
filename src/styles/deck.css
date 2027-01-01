@@ -611,3 +611,10 @@ button.deck__ws-name--up:hover {
 .deck__grid-empty-act {
   margin-top: 10px;
 }
+.deck__setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 10px;
+}

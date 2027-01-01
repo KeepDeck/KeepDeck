@@ -129,7 +129,6 @@ import { CORNER_WORDS, DIVIDER_WORDS } from "../presentation/arrangementWords";
 import { cornerPlaces, dividerStyle } from "../presentation/stage/stageCss";
 import { pointerEvent } from "../ui/dragManager.test-support";
 import type { Divider as DividerAt } from "../ipc/generated/arrangement/Divider";
-import { NO_TEAMS_WORD } from "../presentation/stageView";
 import { SHAPE_WORDS } from "../presentation/arrangementWords";
 import type { Snapshot } from "../ipc/generated/arrangement/Snapshot";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -1482,10 +1481,10 @@ describe("DeckStage — the teams level", () => {
     expect(document.querySelector(".deck__setup")).toBeNull();
   });
 
-  it("says there is no team in a workspace with none — no sessions list there", () => {
+  it("shows the project setup for a workspace without teams", () => {
     teamSessions.props = null;
     render({ workspaces: [{ ...workspaces[0], teams: [], panes: [] }], specByPane: {} });
-    expect(present(document.querySelector(".deck__grid-empty-title"), "the .deck__grid-empty-title element").textContent).toBe(NO_TEAMS_WORD.title);
+    expect(document.querySelector(".deck__setup")).not.toBeNull();
     expect(teamSessions.props).toBeNull();
   });
 

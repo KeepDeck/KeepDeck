@@ -44,6 +44,8 @@ export const deckStageCallbacks = () => ({
   onEnterTeam: vi.fn(),
   onOpenTeamBoard: vi.fn(),
   onOpenTask: vi.fn(),
+  onAddTeam: vi.fn(),
+  onOpenProjectSettings: vi.fn(),
   onAddTeamMember: vi.fn(),
   onRenameTeam: vi.fn(),
   onDisbandTeam: vi.fn(),

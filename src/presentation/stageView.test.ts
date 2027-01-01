@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Pane, Workspace } from "../domain/deck";
 import { teamActsIn } from "../domain/deck/reducer.testSupport";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
-import { NO_TEAMS_WORD, TEAM_SESSIONS_WORDS, stageContent, teamSessionsHint } from "./stageView";
+import { TEAM_SESSIONS_WORDS, stageContent, teamSessionsHint } from "./stageView";
 
 const member = (id: string, teamId: string, role: string): Pane => ({ id, agentType: "claude", team: { roleId: null, teamId, role } });
 
@@ -26,7 +26,7 @@ const actsOf = (w: Workspace, facts: Parameters<typeof teamActsIn>[1] = {}) => (
 
 describe("stageContent — what goes over the grid", () => {
   it("says there is no team when the workspace has none", () => {
-    expect(stageContent(ws({ teams: [] }), undefined, 0, actsOf(ws({ teams: [] })))).toEqual({ kind: "no-teams", word: NO_TEAMS_WORD });
+    expect(stageContent(ws({ teams: [] }), undefined, 0, actsOf(ws({ teams: [] })))).toMatchObject({ kind: "no-teams" });
   });
 
   it("shows the cards while no team is open, and the grid while somebody is on it", () => {

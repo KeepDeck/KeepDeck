@@ -34,7 +34,8 @@ import { TRAY_LABELS, trayChips, trayEntryLabel, trayRuns, type TrayRun } from "
 import { teamShapeOf } from "../presentation/teamMenuView";
 import type { JournalRecords, SessionHandle } from "../domain/journal";
 import type { BrowserSharedSeam } from "../app/useSessionsBrowser";
-import { stageContent } from "../presentation/stageView";
+import { PROJECT_SETUP_WORDS, stageContent } from "../presentation/stageView";
+import { BAR_WORDS } from "../presentation/barView";
 import { paneStartView } from "../presentation/sessionStartView";
 import type { ShapeAsk } from "../presentation/stage/afterShape";
 import { aloneOnGrid, type StageFrame } from "../presentation/stage/frameKey";
@@ -132,6 +133,9 @@ interface DeckStageProps {
   onOpenTeamBoard(wsId: string, teamId: string): void;
   /** Open a task of a workspace, from its agent's pane. */
   onOpenTask(wsId: string, taskId: string): void;
+  /** The bar's New team action for the active workspace. */
+  onAddTeam: (() => void) | null;
+  onOpenProjectSettings(wsId: string): void;
   /** Put another agent on a team, from its card's menu. */
   onAddTeamMember(wsId: string, teamId: string): void;
   onRenameTeam(wsId: string, teamId: string, name: string): void;
@@ -268,6 +272,8 @@ export function DeckStage({
   onEnterTeam,
   onOpenTeamBoard,
   onOpenTask,
+  onAddTeam,
+  onOpenProjectSettings,
   onAddTeamMember,
   onRenameTeam,
   onDisbandTeam,
@@ -339,18 +345,26 @@ export function DeckStage({
         // The empty grid's door, when the model offers one.
         const gridResume = content.kind === "word" ? content.resume : null;
 
-        // A workspace with no team: nothing to lay out, and the word for it.
         if (content.kind === "no-teams") {
-          const { word } = content;
           return (
             <div
               key={ws.id}
               className={`deck__setup${isActive ? "" : " deck__workspace--hidden"}`}
               aria-hidden={!isActive}
             >
-              <div className="deck__grid-empty" role="status">
-                <span className="deck__grid-empty-title">{word.title}</span>
-                <span className="deck__grid-empty-sub">{word.sub}</span>
+              <div className="deck__grid-empty">
+                <span className="deck__grid-empty-title">{PROJECT_SETUP_WORDS.title}</span>
+                <span className="deck__grid-empty-sub" role="status">{content.folders}</span>
+                {isActive && (
+                  <div className="deck__setup-actions">
+                    <Button variant="primary" disabled={onAddTeam === null} onClick={() => onAddTeam?.()}>
+                      {BAR_WORDS.addTeam}
+                    </Button>
+                    <Button onClick={() => onOpenProjectSettings(ws.id)}>
+                      {PROJECT_SETUP_WORDS.settings}
+                    </Button>
+                  </div>
+                )}
               </div>
             </div>
           );
