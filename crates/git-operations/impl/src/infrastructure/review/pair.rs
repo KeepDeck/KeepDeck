@@ -96,25 +96,32 @@ pub fn branch(
     })
 }
 
-/// Whether a branch comparison is still what the page would show for it.
-fn stands(state: &GitSnapshot, source: &GitProvenance) -> bool {
+/// Whether a branch comparison is still what the page would show for it. It
+/// asks for the refs it names and no others.
+pub(super) fn stands(
+    checkout: &Checkout,
+    source: &GitProvenance,
+    cancel: &AtomicBool,
+) -> Result<bool, GitFailure> {
+    use keepdeck_git::{refs, repo};
     if source.kind != GitComparisonKind::Branch {
-        return true;
+        return Ok(true);
     }
-    let (tip, branch) = match &state.head {
-        GitHead::Branch { oid, branch } => (oid, Some(branch.bytes())),
-        GitHead::Detached { oid } => (oid, None),
-        GitHead::Unborn { .. } => return false,
+    let (Some(tip), Some(base)) = (&source.after, &source.base) else {
+        return Ok(false);
     };
-    let refs = state.repository.iter().flat_map(|r| &r.refs);
-    source.after.as_ref() == Some(tip)
-        && source.branch.as_deref() == branch
-        && source.base.as_ref().is_some_and(|base| {
-            base.reference.as_ref().is_none_or(|name| {
-                let mut refs = refs;
-                refs.any(|r| r.name.bytes() == name.as_slice() && r.oid == base.oid)
-            })
-        })
+    let mut named = vec![(b"HEAD".as_slice(), tip.as_str())];
+    if let Some(name) = &base.reference {
+        if !(name.starts_with(b"refs/heads/") || name.starts_with(b"refs/remotes/")) {
+            return Ok(false);
+        }
+        named.push((name, &base.oid));
+    }
+    let dir = checkout.selected();
+    let branch = repo::current_branch_with_cancel(dir, Some(cancel))
+        .map_err(|_| GitFailure::Unavailable)?;
+    Ok(branch.as_deref() == source.branch.as_deref()
+        && refs::matches(dir, named, cancel).map_err(|_| GitFailure::Unavailable)?)
 }
 
 /// What the recorded commits are and which snapshot they make. Both are still
@@ -175,11 +182,8 @@ impl Pair {
         latest: bool,
         cancel: &AtomicBool,
     ) -> Result<ReviewFile, GitFailure> {
-        if latest {
-            let again = Checkout::open(checkout.selected()).map_err(|_| GitFailure::Stale)?;
-            if !stands(&changes(again)?, &source) {
-                return Err(GitFailure::Stale);
-            }
+        if latest && !content::checked(checkout, cancel, || stands(checkout, &source, cancel))? {
+            return Err(GitFailure::Stale);
         }
         let opened = match index {
             Some(index) => Self::open(checkout, source, cancel)
@@ -207,15 +211,10 @@ impl Pair {
             comparison,
             provenance: provenance.clone(),
             snapshot,
-            pair: GitComparison {
-                scope: String::new(),
-                version: String::new(),
-                before: None,
-                after: None,
-                edits: None,
-            },
+            pair: no_file(String::new()),
             contents: Default::default(),
             renamed: false,
+            fixed: None,
         })
     }
 
@@ -238,6 +237,7 @@ impl Pair {
             pair,
             contents: Default::default(),
             renamed: change.is_some_and(|change| change.kind == Changed::Renamed),
+            fixed: None,
         })
     }
 

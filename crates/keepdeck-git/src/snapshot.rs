@@ -63,7 +63,7 @@ impl Shallow {
         self.0.is_some()
     }
 
-    fn read(checkout: &Checkout) -> Result<Self, SnapshotError> {
+    pub fn read(checkout: &Checkout) -> Result<Self, SnapshotError> {
         let common = open_dir(&checkout.layout().common).map_err(|_| Unavailable)?;
         match stat_beneath(&common, Path::new("shallow")) {
             Ok(stat) if stat.kind == Kind::File => Ok(Self(Some(stat))),

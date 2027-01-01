@@ -15,7 +15,9 @@ use keepdeck_lifecycle::domain::machine::{start::Slot, LaunchOwner, SessionState
 use keepdeck_lifecycle_api::{PaneId, SessionId, TeamId, WorkspaceId};
 use keepdeck_mcp_connections::ResourceGrant;
 use keepdeck_pty_sessions::domain::sessions::Sessions;
+use std::cell::OnceCell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
@@ -87,19 +89,34 @@ type Verify = Box<dyn Fn(&Target, &Request, &AtomicBool) -> Option<()>>;
 struct GitAccess {
     checkout: Checkout,
     selection: Selection,
+    /// Read once per request when its commits are exact.
+    opened: OnceCell<Rc<ReviewFile>>,
 }
 
 impl GitAccess {
+    /// The selection as it is now. Exact commits keep their text, so only
+    /// what leads to them is checked. Files that can change are read again.
+    fn file(&self, cancel: &AtomicBool) -> Option<Rc<ReviewFile>> {
+        if let Some(file) = self.opened.get().filter(|file| file.is_fixed()) {
+            return file.stands(&self.checkout, cancel).ok()?.then(|| file.clone());
+        }
+        self.checkout.verify().ok()?;
+        let fresh = Checkout::open(self.checkout.selected()).ok()?;
+        let file = Rc::new(ReviewFile::open(fresh, self.selection.clone(), cancel).ok()?);
+        self.checkout.verify().ok()?;
+        if file.is_fixed() {
+            let _ = self.opened.set(file.clone());
+        }
+        Some(file)
+    }
+
     fn verify(
         &self,
         target: &Target,
         request: &Request,
         cancel: &AtomicBool,
     ) -> Option<GitProvenance> {
-        self.checkout.verify().ok()?;
-        let fresh = Checkout::open(self.checkout.selected()).ok()?;
-        let file = ReviewFile::open(fresh, self.selection.clone(), cancel).ok()?;
-        self.checkout.verify().ok()?;
+        let file = self.file(cancel)?;
         if &target.resource.source != file.source() || target.presentation != file.presentation() {
             return None;
         }
@@ -670,7 +687,7 @@ impl Discussions {
     }
 
     /// On the database worker. Keep the authorized checkout pinned while
-    /// reopening its selection at each gate. Deliver must not block, reenter
+    /// checking its selection at each gate. Deliver must not block, reenter
     /// the authority or drop the revocation handle inside the sink.
     pub fn execute_git(
         &self,
@@ -679,12 +696,25 @@ impl Discussions {
         selection: Selection,
         deliver: impl FnOnce(Result<Reply, Failure>),
     ) -> Result<(), Failure> {
+        self.execute_file(ticket, checkout, selection, None, deliver)
+    }
+
+    /// The same for a caller that may have opened the selection already.
+    fn execute_file(
+        &self,
+        ticket: Ticket,
+        checkout: Checkout,
+        selection: Selection,
+        file: Option<Rc<ReviewFile>>,
+        deliver: impl FnOnce(Result<Reply, Failure>),
+    ) -> Result<(), Failure> {
         self.execute(
             Grant::Git(
                 Box::new(ticket),
                 GitAccess {
                     checkout,
                     selection,
+                    opened: file.map_or_else(OnceCell::new, OnceCell::from),
                 },
             ),
             deliver,

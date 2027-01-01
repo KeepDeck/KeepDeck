@@ -706,3 +706,89 @@ fn range_identity_uses_the_actual_worktree_and_the_selected_base() {
         Err(Failure::Invalid)
     );
 }
+
+#[test]
+fn a_listed_branch_file_stands_only_while_its_branch_base_and_history_do() {
+    let temp = repo();
+    let dir = temp.path();
+    let run = |args: &[&str]| git(dir, args, b"");
+    let left = run(&["rev-parse", "HEAD"]);
+    run(&["branch", "review-base"]);
+    run(&["commit", "-qam", "next"]);
+    run(&["branch", "other"]);
+    let right = run(&["rev-parse", "HEAD"]);
+    let branch = run(&["rev-parse", "--abbrev-ref", "HEAD"]);
+    let choice = GitRangeChoice::Branch {
+        left: left.clone(),
+        right: right.clone(),
+        base: GitHistoryBase::Ref {
+            name: GitName::Text("refs/heads/review-base".into()),
+            oid: left.clone(),
+        },
+    };
+    let cancel = AtomicBool::new(false);
+
+    // Three ways for HEAD to be at the same commit.
+    let heads = [
+        vec!["switch", "-q", &branch],
+        vec!["switch", "-q", "--detach", &right],
+        vec!["switch", "-q", "other"],
+    ];
+    for start in &heads[..2] {
+        run(start);
+        let graph = state(dir).graph_version.unwrap();
+        let selection = Selection::Range {
+            graph: graph.clone(),
+            choice: choice.clone(),
+            index: Some(0),
+        };
+        let (pin, _) = pinned(Checkout::open(dir).unwrap()).unwrap();
+        let table = revision::Table::default();
+        let change = ChangeSource::Range(choice.clone());
+        table
+            .page(&pin, String::new(), graph, change, &cancel)
+            .unwrap();
+        let checkout = pin.checkout.get().unwrap();
+        let listed = || ReviewFile::listed(checkout, &table, &selection, &cancel);
+
+        // Drafts saved through either way belong to one comparison.
+        let file = listed().unwrap();
+        let full = read(dir, selection.clone());
+        assert_eq!(file.source(), full.source());
+        assert_eq!(file.provenance(), full.provenance());
+        assert_eq!(
+            file.capture(&full.presentation(), Side::After, 0..2)
+                .unwrap(),
+            full.capture(&file.presentation(), Side::After, 0..2)
+                .unwrap()
+        );
+
+        let holds = || {
+            let stands = file.stands(checkout, &cancel).unwrap();
+            assert_eq!(full.stands(checkout, &cancel), Ok(stands));
+            assert_eq!(listed().is_some(), stands);
+            stands
+        };
+        run(&["branch", "-f", "unrelated", &right]);
+        assert!(holds());
+        for head in heads.iter().filter(|head| *head != start) {
+            run(head);
+            assert!(!holds(), "{start:?} {head:?}");
+            run(start);
+            assert!(holds());
+        }
+        run(&["branch", "-f", "review-base", &right]);
+        assert!(!holds());
+        run(&["branch", "-f", "review-base", &left]);
+        assert!(holds());
+        run(&["commit", "--allow-empty", "-qm", "more"]);
+        assert!(!holds());
+        run(&["reset", "-q", "--hard", &right]);
+        assert!(holds());
+        let shallow = dir.join(".git/shallow");
+        fs::write(&shallow, format!("{left}\n")).unwrap();
+        assert!(!holds());
+        fs::remove_file(shallow).unwrap();
+        assert!(holds());
+    }
+}

@@ -47,7 +47,7 @@ use keepdeck_git::{checkout::Checkout, repo};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use uuid::Uuid;
 
 type Source = Arc<dyn Fn() -> Roots + Send + Sync>;
@@ -109,6 +109,9 @@ struct Pin {
     submodule: Mutex<Option<(String, submodule::Held)>>,
     prepared: Mutex<Option<Arc<graph::Tips>>>,
     local: Mutex<Option<Arc<comparison::Local>>>,
+    /// The comparison the page has listed last. Its handler owns it, so a
+    /// review opens files from it only while the page still can.
+    listed: Mutex<Weak<revision::Table>>,
     subscription: Mutex<Option<Subscription>>,
     gate: Arc<Gate>,
 }
@@ -520,9 +523,11 @@ impl Reader {
             Self::Summary(target, cancelled) => {
                 graph::summary(pin, tips, scope, target, &cancelled).map(Observed::Summary)
             }
-            Self::Changes(table, range, cancelled) => table
-                .page(pin, scope, tips.version.clone(), range, &cancelled)
-                .map(Observed::Changes),
+            Self::Changes(table, range, cancelled) => {
+                let page = table.page(pin, scope, tips.version.clone(), range, &cancelled)?;
+                *pin.listed.lock().unwrap() = Arc::downgrade(&table);
+                Ok(Observed::Changes(page))
+            }
             Self::Tree(reader, directory) => {
                 let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
                 let path = match &directory.path {

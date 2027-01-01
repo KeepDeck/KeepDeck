@@ -1,9 +1,10 @@
 //! Borrow the existing selection, without binding or changing it. The machine
 //! admits the request. Synchronous revocation shares a lock with final use.
+use super::review::{ReviewFile, Selection};
 use super::{Event, GitFailure, GitOperations, GitTarget, Observed, Pin, Roots};
 use keepdeck_git::checkout::Checkout;
 use keepdeck_lifecycle_api::LiveRoots;
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{atomic::AtomicBool, Arc, Mutex, MutexGuard, Weak};
 
 #[derive(Default)]
 struct Current {
@@ -94,6 +95,31 @@ impl ReviewAccess {
         original.verify().ok()?;
         drop(self.current()?);
         Some(checkout)
+    }
+
+    /// Open a selection in the checkout borrowed above. Files that the page
+    /// has listed come from that list, without comparing the commits again.
+    /// Whatever that list cannot vouch for is opened in full.
+    pub fn open(
+        &self,
+        checkout: &Checkout,
+        selection: &Selection,
+        cancel: &AtomicBool,
+    ) -> Result<ReviewFile, GitFailure> {
+        let pin = self
+            .current()
+            .and_then(|held| held.selected.as_ref()?.1.upgrade())
+            .ok_or(GitFailure::Revoked)?;
+        let table = pin.listed.lock().unwrap().upgrade();
+        // A read must not keep a released checkout open.
+        drop(pin);
+        if let Some(table) = table {
+            if let Some(file) = ReviewFile::listed(checkout, &table, selection, cancel) {
+                return Ok(file);
+            }
+        }
+        let fresh = self.checkout().ok_or(GitFailure::Revoked)?;
+        ReviewFile::open(fresh, selection.clone(), cancel)
     }
 }
 

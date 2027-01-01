@@ -1,11 +1,15 @@
 //! Resolve one request from the main page against a pinned Plugin API v2 checkout.
 use super::*;
 use keepdeck_discussions_api::Resource;
-use keepdeck_git_operations::infrastructure::{
-    review::{Action, Answer},
-    GitOperations,
+use keepdeck_git_operations::{
+    domain::wire::GitFailure,
+    infrastructure::{
+        review::{Action, Answer},
+        GitOperations,
+    },
 };
 use serde::{Deserialize, Serialize};
+use std::rc::Rc;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -133,16 +137,14 @@ pub(super) fn run(
         service.execute_stored(ticket, checkout, None, |reply| out = reply)?;
         return Answer::for_checkout(out?);
     };
-    let file = ReviewFile::open(
-        scope.checkout().ok_or(Failure::Denied)?,
-        selection.clone(),
-        &AtomicBool::new(false),
-    )
-    .map_err(|why| match why {
-        keepdeck_git_operations::domain::wire::GitFailure::Stale
-        | keepdeck_git_operations::domain::wire::GitFailure::Changed => Failure::Conflict,
-        _ => Failure::Unavailable,
-    })?;
+    let file = scope
+        .open(&checkout, &selection, &AtomicBool::new(false))
+        .map_err(|why| match why {
+            GitFailure::Revoked => Failure::Denied,
+            GitFailure::Stale | GitFailure::Changed => Failure::Conflict,
+            _ => Failure::Unavailable,
+        })?;
+    let file = Rc::new(file);
     let target = Target {
         resource: Resource {
             workspace: scope.target().workspace.0.clone(),
@@ -158,7 +160,7 @@ pub(super) fn run(
     };
     let (ticket, _held) = service.approve(caller, target, request, deadline)?;
     let mut out = Err(Failure::Unavailable);
-    service.execute_git(ticket, checkout, selection, |reply| out = reply)?;
+    service.execute_file(ticket, checkout, selection, Some(file.clone()), |reply| out = reply)?;
     // Locate quotations outside the Store transaction and lifecycle guard.
     file.answer(out?, &Author::User)
 }

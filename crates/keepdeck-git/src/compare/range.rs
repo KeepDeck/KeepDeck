@@ -79,6 +79,9 @@ struct Working {
 #[derive(Debug)]
 pub struct Prepared {
     graph: String,
+    /// Between two commits of the graph, the branch HEAD was on in that version.
+    /// None when detached, and for the other choices.
+    branch: Option<Box<[u8]>>,
     base: String,
     target: String,
     working: Option<Working>,
@@ -242,13 +245,14 @@ pub fn prepare(
 ) -> Result<Prepared, Error> {
     let dir = checkout.selected();
     let mut working = None;
+    let mut branch = None;
     let (base, target, detection, entries) = match choice {
         Choice::Parent { commit, parent } => {
             let (base, detection, entries) = super::parent_diff(dir, commit, parent, cancel)?;
             (base, commit.into(), detection, entries)
         }
         Choice::Direct { left, right } | Choice::MergeBase { left, right } => {
-            current(checkout, graph, cancel)?;
+            branch = current(checkout, graph, cancel)?.status.branch;
             reachable(checkout, left, cancel)?;
             reachable(checkout, right, cancel)?;
             let base = if matches!(choice, Choice::MergeBase { .. }) {
@@ -291,6 +295,7 @@ pub fn prepare(
     };
     Ok(Prepared {
         graph: graph.into(),
+        branch,
         base,
         target,
         working,
@@ -300,6 +305,9 @@ pub fn prepare(
 }
 
 impl Prepared {
+    pub fn branch(&self) -> Option<&[u8]> {
+        self.branch.as_deref()
+    }
     pub fn base(&self) -> &str {
         &self.base
     }

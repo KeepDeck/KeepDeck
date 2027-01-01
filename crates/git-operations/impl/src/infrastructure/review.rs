@@ -4,7 +4,7 @@ mod pair;
 #[cfg(test)]
 mod tests;
 
-use super::{journal, revision, snapshot, Pin};
+use super::{content, journal, revision, snapshot, Pin};
 pub use pair::{branch, Pair, Unopened};
 use crate::domain::{anchor, wire::*, ChangeSource, Observed, Revision};
 pub use crate::domain::{
@@ -17,7 +17,7 @@ use keepdeck_discussions_api::{
     Source,
 };
 use keepdeck_fs::beneath::Kind;
-use keepdeck_git::checkout::Checkout;
+use keepdeck_git::{checkout::Checkout, compare::range, snapshot::Shallow};
 use sha2::{Digest, Sha256};
 use std::{
     ops::Range,
@@ -62,6 +62,122 @@ pub struct ReviewFile {
     // Each side is immutable for this request, across all drafts and replies.
     contents: [OnceLock<[u8; 32]>; 2],
     renamed: bool,
+    fixed: Option<Fixed>,
+}
+
+/// What a comparison of exact commits still rests on. Their files cannot
+/// change, so only this is asked again while a request is carried out.
+struct Fixed {
+    /// A deepening fetch can move the merge base.
+    shallow: Shallow,
+    /// Commits that a ref or HEAD has to lead to. A branch comparison needs
+    /// none for its own ends: HEAD is one, and the other is its ancestor.
+    reached: Vec<String>,
+}
+
+impl Fixed {
+    fn new(change: &ChangeSource, shallow: Shallow) -> Option<Self> {
+        let reached = match change {
+            ChangeSource::Parent(r) => vec![r.commit.clone()],
+            ChangeSource::Range(
+                GitRangeChoice::Direct { left, right } | GitRangeChoice::MergeBase { left, right },
+            ) => vec![left.clone(), right.clone()],
+            ChangeSource::Range(GitRangeChoice::Branch { left, base, .. }) => match base {
+                GitHistoryBase::Commit { oid } if oid != left => vec![oid.clone()],
+                _ => Vec::new(),
+            },
+            ChangeSource::Range(GitRangeChoice::Working { .. }) => return None,
+        };
+        Some(Self { shallow, reached })
+    }
+
+    fn holds(&self, checkout: &Checkout, cancel: &AtomicBool) -> bool {
+        self.shallow.verify(checkout).is_ok()
+            && self
+                .reached
+                .iter()
+                .all(|id| range::reachable(checkout, id, cancel).is_ok())
+    }
+}
+
+/// The stored identity of a comparison, and where its two sides came from.
+fn describe(
+    change: ChangeSource,
+    before: Option<String>,
+    after: String,
+    branch: Option<&[u8]>,
+) -> Result<(Comparison, GitProvenance), GitFailure> {
+    let (comparison, kind, base) = match change {
+        ChangeSource::Parent(r) => (
+            Comparison::Commit {
+                parent: r.parent,
+                commit: r.commit,
+            },
+            GitComparisonKind::Commit,
+            None,
+        ),
+        ChangeSource::Range(GitRangeChoice::Direct { left, right }) => (
+            Comparison::Direct { left, right },
+            GitComparisonKind::Direct,
+            None,
+        ),
+        ChangeSource::Range(GitRangeChoice::MergeBase { left, right }) => (
+            Comparison::MergeBase {
+                left: left.clone(),
+                right,
+                base: before.clone().ok_or(GitFailure::RangeNoBase)?,
+            },
+            GitComparisonKind::MergeBase,
+            Some(GitReviewBase {
+                oid: left,
+                reference: None,
+            }),
+        ),
+        ChangeSource::Range(GitRangeChoice::Branch { left, right, base }) => (
+            Comparison::Direct { left, right },
+            GitComparisonKind::Branch,
+            Some(match base {
+                GitHistoryBase::Commit { oid } => GitReviewBase {
+                    oid,
+                    reference: None,
+                },
+                GitHistoryBase::Ref { oid, name } => GitReviewBase {
+                    oid,
+                    reference: Some(name.bytes().to_vec()),
+                },
+            }),
+        ),
+        ChangeSource::Range(GitRangeChoice::Working {
+            left, untracked, ..
+        }) => (
+            Comparison::AgainstWorking { left, untracked },
+            if untracked {
+                GitComparisonKind::AgainstWorkingWithUntracked
+            } else {
+                GitComparisonKind::AgainstWorking
+            },
+            None,
+        ),
+    };
+    let provenance = GitProvenance {
+        kind,
+        before,
+        after: Some(after),
+        base,
+        branch: branch.map(<[u8]>::to_vec),
+    };
+    Ok((comparison, provenance))
+}
+
+/// A comparison as a whole, without the text of a file.
+fn no_file(version: String) -> GitComparison {
+    GitComparison {
+        scope: String::new(),
+        version,
+        before: None,
+        after: None,
+        edits: None,
+    }
 }
 
 fn hex(hash: [u8; 32]) -> String {
@@ -150,7 +266,12 @@ impl ReviewFile {
         let source = identify(&checkout)?;
         let (pin, state) = pinned(checkout)?;
         let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
-        let file = match selection {
+        let change = match &selection {
+            Selection::Commit { range, .. } => Some(ChangeSource::Parent(range.clone())),
+            Selection::Range { choice, .. } => Some(ChangeSource::Range(choice.clone())),
+            _ => None,
+        };
+        let mut file = match selection {
             Selection::Local(req) => Self::local(&pin, source, &state, req, cancel)?,
             Selection::Commit {
                 graph,
@@ -237,6 +358,9 @@ impl ReviewFile {
         {
             return Err(GitFailure::Stale);
         }
+        file.fixed = change
+            .zip(latest.shallow)
+            .and_then(|(change, shallow)| Fixed::new(&change, shallow));
         Ok(file)
     }
 
@@ -356,6 +480,7 @@ impl ReviewFile {
             pair,
             contents: Default::default(),
             renamed,
+            fixed: None,
         })
     }
 
@@ -370,65 +495,8 @@ impl ReviewFile {
     ) -> Result<Self, GitFailure> {
         let table = revision::Table::default();
         let page = table.page(pin, String::new(), graph.clone(), change.clone(), cancel)?;
-        let (comparison, kind, base) = match change {
-            ChangeSource::Parent(r) => (
-                Comparison::Commit {
-                    parent: r.parent,
-                    commit: r.commit,
-                },
-                GitComparisonKind::Commit,
-                None,
-            ),
-            ChangeSource::Range(GitRangeChoice::Direct { left, right }) => (
-                Comparison::Direct { left, right },
-                GitComparisonKind::Direct,
-                None,
-            ),
-            ChangeSource::Range(GitRangeChoice::MergeBase { left, right }) => (
-                Comparison::MergeBase {
-                    left: left.clone(),
-                    right,
-                    base: page.range.parent.clone().ok_or(GitFailure::RangeNoBase)?,
-                },
-                GitComparisonKind::MergeBase,
-                Some(GitReviewBase {
-                    oid: left,
-                    reference: None,
-                }),
-            ),
-            ChangeSource::Range(GitRangeChoice::Branch { left, right, base }) => (
-                Comparison::Direct { left, right },
-                GitComparisonKind::Branch,
-                Some(match base {
-                    GitHistoryBase::Commit { oid } => GitReviewBase {
-                        oid,
-                        reference: None,
-                    },
-                    GitHistoryBase::Ref { oid, name } => GitReviewBase {
-                        oid,
-                        reference: Some(name.bytes().to_vec()),
-                    },
-                }),
-            ),
-            ChangeSource::Range(GitRangeChoice::Working {
-                left, untracked, ..
-            }) => (
-                Comparison::AgainstWorking { left, untracked },
-                if untracked {
-                    GitComparisonKind::AgainstWorkingWithUntracked
-                } else {
-                    GitComparisonKind::AgainstWorking
-                },
-                None,
-            ),
-        };
-        let provenance = GitProvenance {
-            kind,
-            before: page.range.parent,
-            after: Some(page.range.commit),
-            base,
-            branch: branch.map(<[u8]>::to_vec),
-        };
+        let (comparison, provenance) =
+            describe(change, page.range.parent, page.range.commit, branch)?;
         let snapshot = seal(&comparison, &provenance)?;
         let pair = if let Some(index) = index {
             let Observed::Comparison(pair) = table.read(
@@ -447,13 +515,7 @@ impl ReviewFile {
             };
             *pair
         } else {
-            GitComparison {
-                scope: String::new(),
-                version: graph,
-                before: None,
-                after: None,
-                edits: None,
-            }
+            no_file(graph)
         };
         Ok(Self {
             source,
@@ -463,6 +525,89 @@ impl ReviewFile {
             pair,
             contents: Default::default(),
             renamed: index.is_some_and(|index| table.renamed(index)),
+            fixed: None,
+        })
+    }
+
+    /// A file of the comparison that the page has listed. None when the table
+    /// holds another one or the repository has moved on: a full read answers
+    /// for those.
+    pub(super) fn listed(
+        checkout: &Checkout,
+        table: &revision::Table,
+        selection: &Selection,
+        cancel: &AtomicBool,
+    ) -> Option<Self> {
+        let (graph, change, index) = match selection {
+            Selection::Commit {
+                graph,
+                range,
+                index,
+            } => (graph, ChangeSource::Parent(range.clone()), Some(*index)),
+            Selection::Range {
+                graph,
+                choice,
+                index,
+            } if index.is_some() || matches!(choice, GitRangeChoice::Branch { .. }) => {
+                (graph, ChangeSource::Range(choice.clone()), *index)
+            }
+            _ => return None,
+        };
+        let (prepared, shallow) = table.listed(graph, &change)?;
+        let fixed = Fixed::new(&change, shallow)?;
+        content::checked(checkout, cancel, || {
+            let source = identify(checkout)?;
+            // The branch of the list, not of today: another one at the same
+            // commit is another comparison.
+            let (before, branch) = match &change {
+                ChangeSource::Parent(r) => (r.parent.clone(), None),
+                ChangeSource::Range(GitRangeChoice::Branch { .. }) => {
+                    (Some(prepared.base().to_owned()), prepared.branch())
+                }
+                ChangeSource::Range(_) => (Some(prepared.base().to_owned()), None),
+            };
+            let after = prepared.target().to_owned();
+            let (comparison, provenance) = describe(change, before, after, branch)?;
+            if !pair::stands(checkout, &provenance, cancel)? || !fixed.holds(checkout, cancel) {
+                return Err(GitFailure::Stale);
+            }
+            let pair = match index {
+                Some(index) => {
+                    let scope = String::new();
+                    revision::file(checkout, prepared, index, scope, graph.clone(), cancel)?
+                }
+                None => no_file(graph.clone()),
+            };
+            Ok(Self {
+                source,
+                snapshot: seal(&comparison, &provenance)?,
+                comparison,
+                provenance,
+                pair,
+                contents: Default::default(),
+                renamed: index.is_some_and(|index| table.renamed(index)),
+                fixed: Some(fixed),
+            })
+        })
+        .ok()
+    }
+
+    /// Whether its files are those of exact commits, so that `stands` is
+    /// enough to go on with it. Anything else has to be opened again.
+    pub fn is_fixed(&self) -> bool {
+        self.fixed.is_some()
+    }
+
+    /// Whether the checkout, HEAD, the base and the way to the commits are
+    /// still those the file was opened with.
+    pub fn stands(&self, checkout: &Checkout, cancel: &AtomicBool) -> Result<bool, GitFailure> {
+        let Some(fixed) = &self.fixed else {
+            return Ok(false);
+        };
+        content::checked(checkout, cancel, || {
+            Ok(identify(checkout)? == self.source
+                && pair::stands(checkout, &self.provenance, cancel)?
+                && fixed.holds(checkout, cancel))
         })
     }
 

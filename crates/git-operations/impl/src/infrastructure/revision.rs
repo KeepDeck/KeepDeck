@@ -8,7 +8,7 @@ use crate::domain::wire::{
 };
 use crate::domain::{ChangeSource, Observed, Reply, Revision, GRAPH_PAGE_SIZE};
 use keepdeck_git::compare::range::{self, Choice};
-use keepdeck_git::{checkout::Checkout, compare, graph::trace, tree};
+use keepdeck_git::{checkout::Checkout, compare, graph::trace, snapshot::Shallow, tree};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use uuid::Uuid;
@@ -25,6 +25,9 @@ pub(super) struct Table {
 struct Data {
     selection: String,
     comparison: ChangeSource,
+    graph: String,
+    /// Read before the comparison: its graph version covers a later change.
+    shallow: Shallow,
     prepared: range::Prepared,
 }
 
@@ -169,6 +172,19 @@ impl Table {
             .is_some_and(|entry| entry.kind == compare::Kind::Renamed)
     }
 
+    /// The listed files and their shallow boundary, if this is exactly the
+    /// comparison that the table was filled with.
+    pub(super) fn listed(
+        &self,
+        graph: &str,
+        comparison: &ChangeSource,
+    ) -> Option<(&range::Prepared, Shallow)> {
+        self.data
+            .get()
+            .filter(|d| d.graph == graph && &d.comparison == comparison)
+            .map(|d| (&d.prepared, d.shallow))
+    }
+
     pub(super) fn page(
         &self,
         pin: &Pin,
@@ -180,6 +196,7 @@ impl Table {
         checked(pin, cancelled, |checkout| {
             let mut offset = self.offset.try_lock().map_err(|_| GitFailure::Stale)?;
             if self.data.get().is_none() {
+                let shallow = Shallow::read(checkout).map_err(|_| GitFailure::Unavailable)?;
                 let prepared = range::prepare(checkout, &version, choice(&comparison), cancelled)
                     .map_err(failure)?;
                 if matches!(&comparison, ChangeSource::Range(GitRangeChoice::Branch { left, .. })
@@ -191,6 +208,8 @@ impl Table {
                     .set(Data {
                         selection: Uuid::new_v4().to_string(),
                         comparison: comparison.clone(),
+                        graph: version.clone(),
+                        shallow,
                         prepared,
                     })
                     .map_err(|_| GitFailure::Stale)?;
