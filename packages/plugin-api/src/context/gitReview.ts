@@ -74,6 +74,8 @@ export type ReviewReceipt = {
 
 export type GitReviewAction =
   | { kind: "list"; before?: number }
+  | { kind: "pastDrafts"; reviewUid: string; before?: number }
+  | { kind: "discardDraft"; message: ReviewMessage; expectedVersion: number }
   | { kind: "reviews"; before?: number }
   | { kind: "review"; reviewUid: string; page: ReviewPage }
   | { kind: "create"; key: string; review?: ReviewRound; side: ReviewAnchor["side"]; first: number; end: number; body: string }
@@ -90,6 +92,7 @@ export type GitReviewAction =
 export type GitReviewResult =
   | { kind: "drafts"; items: ReviewDraft[]; before: number | null }
   | { kind: "draft"; draft: ReviewDraft }
+  | { kind: "draftDiscarded" }
   | { kind: "reviews"; items: ReviewSummary[]; before: number | null }
   | { kind: "assignment"; assignment: ReviewAssignment }
   | { kind: "review"; review: ReviewSummary; assignment: ReviewAssignment | null; items: ReviewItems; next: ReviewPage | null }
@@ -105,13 +108,14 @@ export type GitReviewAnswer =
   | { ok: true; snapshot: string; result: GitReviewResult; recipients: ReviewRecipient[] }
   | { ok: false; error: GitReviewFailure };
 
-/** The public catalog and revocation work without a file comparison. No
- * drafts, discussion pages or grants are available through this route. */
+/** Checkout-scoped operations that need no file comparison. */
 export type GitReviewAccessAction =
-  | Extract<GitReviewAction, { kind: "reviews" }>
+  | Extract<GitReviewAction, { kind: "reviews" | "pastDrafts" | "discardDraft" }>
   | { kind: "review"; reviewUid: string; page: { kind: "rounds"; after: 0 } }
   | { kind: "assign"; current: ReviewRound; expectedEpoch: string; assignmentUuid: null };
 
 export type GitReviewAccessAnswer =
-  | { ok: true; result: Extract<GitReviewResult, { kind: "reviews" | "review" | "assignment" }>; recipients: ReviewRecipient[] }
+  | { ok: true; result: Extract<GitReviewResult, {
+    kind: "reviews" | "review" | "assignment" | "drafts" | "draftDiscarded";
+  }>; recipients: ReviewRecipient[] }
   | Extract<GitReviewAnswer, { ok: false }>;

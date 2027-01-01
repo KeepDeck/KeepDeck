@@ -20,7 +20,7 @@ export function reviewGit(owner: string, key: string, selection: ReviewSelection
 export async function reviewAccessGit(owner: string, key: string, action: GitReviewAccessAction): Promise<GitReviewAccessAnswer> {
   // The built-in plugin runs as JavaScript. Keep the comparison-free wire
   // surface narrow even when a caller bypasses its TypeScript contract.
-  if (!(action?.kind === "reviews" ||
+  if (!(action?.kind === "reviews" || action?.kind === "pastDrafts" || action?.kind === "discardDraft" ||
     (action?.kind === "review" && action.page?.kind === "rounds" && action.page.after === 0) ||
     (action?.kind === "assign" && action.assignmentUuid === null && typeof action.expectedEpoch === "string"))) {
     return { ok: false, error: "denied" };

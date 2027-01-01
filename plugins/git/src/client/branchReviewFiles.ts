@@ -1,5 +1,6 @@
 import type {
-  GitCommitChange, GitComparison, GitFailure, GitName, GitOperations, GitRangeChoice, GitReviewAction, GitReviewAnswer, GitReviewInputAction,
+  GitCommitChange, GitComparison, GitFailure, GitName, GitOperations, GitRangeChoice, GitReviewAccessAction,
+  GitReviewAction, GitReviewAnswer, GitReviewInputAction,
 } from "@keepdeck/plugin-api";
 import { gitName } from "./names";
 
@@ -34,14 +35,15 @@ export function reviewPathKey(path: GitName | undefined) {
  * visible text independently and serialize comparisons with review requests
  * so a prefetch cannot invalidate a write or its receipt. */
 export function createBranchReviewFiles(
-  git: Pick<GitOperations, "range" | "compareCommit" | "review" | "reviewInputs">,
+  git: Pick<GitOperations, "range" | "compareCommit" | "review" | "reviewInputs"> &
+    Partial<Pick<GitOperations, "reviewAccess">>,
   scope: string,
   version: string,
   choice: BranchComparison,
   invalidate: (scope: string, reason: "changed" | "revoked") => void,
 ) {
   let state = empty;
-  const { reviewInputs } = git;
+  const { reviewAccess, reviewInputs } = git;
   let active: object | undefined;
   let selection: string | undefined;
   let reading: AbortController | undefined;
@@ -148,6 +150,7 @@ export function createBranchReviewFiles(
 
   return {
     reviewInputs: reviewInputs ? (action: GitReviewInputAction) => reviewInputs(scope, action) : undefined,
+    reviewAccess: reviewAccess ? (action: GitReviewAccessAction) => reviewAccess(scope, action) : undefined,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };

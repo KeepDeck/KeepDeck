@@ -37,6 +37,8 @@
   border-bottom: 1px solid var(--kd-seam);
 }
 .kdg-stream-status button { margin-inline-start: 6px; }
+.kdg-stream-transfer { max-height: 45%; overflow: auto; }
+.kdg-stream-transfer pre { max-height: 5em; margin-block: 4px; }
 .kdg-stream-layout {
   position: relative;
   flex: 1;

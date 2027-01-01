@@ -1,11 +1,11 @@
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useHighlights } from "@keepdeck/code-kit";
-import type { PaneSnapshot, ReviewDraft, ReviewThread } from "@keepdeck/plugin-api";
+import type { PaneSnapshot, ReviewDraft, ReviewRound, ReviewThread } from "@keepdeck/plugin-api";
 import { Button, Checkbox, DisclosureChevron } from "@keepdeck/ui-kit";
 import { DiffLineCells, type ChangeGutter } from "@keepdeck/ui-kit/DiffView";
 import { useRowWindow } from "@keepdeck/ui-kit/useRowWindow";
 import { describeFile } from "./Comparison";
-import { BranchEditor, BranchPost, SavedBranchDraft, type CopyReviewText } from "./BranchReviewNotes";
+import { BranchDraftTransfer, BranchEditor, BranchPost, SavedBranchDraft, type CopyReviewText } from "./BranchReviewNotes";
 import { BranchReviewDiscussions } from "./BranchReviewDiscussions";
 import { BranchReviewSidebar, FileStats } from "./BranchReviewSidebar";
 import { ReviewLineButton } from "./ReviewLineButton";
@@ -14,7 +14,8 @@ import { reviewErrors } from "./ReviewPanel";
 import { threadStatus } from "./ReviewThreadActions";
 import type { BranchReviewFiles, ReviewFile } from "./branchReviewFiles";
 import {
-  sameRound, type BranchInput, type BranchLineInput, type BranchReviewInputs, type BranchReviewModel, type ReviewLocation,
+  sameRound, transferThread, type BranchInput, type BranchLineInput, type BranchReviewInputs, type BranchReviewModel, type ReviewLocation,
+  type TransferDestination, type TransferSource,
 } from "./branchReviewModel";
 import {
   estimateStreamRow, fileDiffs, streamRowKey, streamRows, type InlineNote, type ReviewMode, type StreamRow,
@@ -81,14 +82,24 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
   const modePlace = useRef<Location | undefined>(undefined);
   const drawerPlace = useRef<Location | undefined>(undefined);
   const [focusLater, setFocusLater] = useState<Location>();
+  const [transfer, setTransfer] = useState<{
+    source: TransferSource;
+    current: ReviewRound;
+    key: string;
+    destination?: TransferDestination;
+  }>();
   const [scrollHeight, setScrollHeight] = useState(0);
   const round = review.current;
   const currentReview = review.catalog.find(item => item.current.reviewUid === round?.reviewUid);
   const continueReview = !review.current && review.catalog.find(item => item.snapshot === review.snapshot);
   const otherInputs = entries.filter(input => input.comparison !== comparison ||
-    !!review.snapshot && input.snapshot !== review.snapshot).length;
+    (!!review.snapshot && input.snapshot !== review.snapshot) ||
+    (input.round && input.round.reviewUid === round?.reviewUid && input.round.number < round.number)).length;
   const anotherSnapshot = !!currentReview && !!review.snapshot && currentReview.snapshot !== review.snapshot;
   const showDiscussions = !!currentReview && discussions;
+  const choosing = transfer && sameRound(transfer.current, round) && (transfer.source.kind === "saved"
+    ? review.past.includes(transfer.source.draft) : entries.includes(transfer.source.input)) ? transfer : undefined;
+  const choosingReply = choosing && !!transferThread(choosing.source);
 
   // Persist names, flags and a logical place only. All Git capabilities and
   // code text remain in this mounted stream and are released when it closes.
@@ -214,6 +225,8 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
       const end = nextIndex === undefined ? last : window.rowOf(nextIndex)?.start;
       if (header && end !== undefined) measures.current.set(key, end - header.end);
     });
+    const picked = listing.files.find(file => file.key === choosing?.destination?.location.file);
+    if (picked) next.set(picked.key, picked);
     files.retain([...next.values()]);
   });
 
@@ -337,6 +350,24 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
     go({ file: input.location.file }, true);
   }
 
+  function beginTransfer(source: TransferSource) {
+    if (!round || !model.canTransfer(source)) return;
+    closeDrawer(false);
+    setDiscussions(false);
+    setTransfer({ source, current: round, key: crypto.randomUUID() });
+  }
+
+  function confirmTransfer() {
+    if (!choosing) return;
+    const { source, current, key, destination } = choosing;
+    void model.confirmTransfer(source, current, key, destination)?.then(result => {
+      if (!result) return;
+      setTransfer(value => value?.key === key ? undefined : value);
+      if ("input" in result) openInput(result.input);
+      else if (result.draft) openDraft(result.draft);
+    });
+  }
+
   function openDraft(draft: ReviewDraft) {
     if (draft.isReply) {
       const thread = review.threads.find(item => item.root.revision.threadId === draft.threadId);
@@ -401,7 +432,9 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
   return <section className="kdg-branch-review kdg-review" aria-label="Branch review" onKeyDown={event => {
     if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
     event.stopPropagation();
-    if (drawer) closeDrawer(true);
+    if (choosing) {
+      if (!review.loading) setTransfer(undefined);
+    } else if (drawer) closeDrawer(true);
     else if (showDiscussions) closeDiscussions();
     else back();
   }}>
@@ -431,7 +464,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
         setDrafts(false);
         setRevealFile(returnPlace.file);
       }}>Back to reading</Button>}
-      {currentReview && <Button size="sm" ref={discussionsButton} expanded={showDiscussions}
+      {currentReview && review.snapshot && <Button size="sm" ref={discussionsButton} expanded={showDiscussions}
         disabled={!showDiscussions && review.loading} onClick={() => showDiscussions ? closeDiscussions() : openDiscussion()}>
         {showDiscussions ? "Back to changes" : "Discussions"}
       </Button>}
@@ -445,7 +478,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
           Continue review #{continueReview.number}
         </Button>}
         {otherInputs > 0 && <div role="status">
-          Unsaved inputs from another comparison or snapshot ({otherInputs})
+          Unsaved inputs from another comparison or round ({otherInputs})
           <Button size="sm" onClick={() => {
             setDrafts(true);
             if (filesButton.current?.offsetParent) setDrawer(true);
@@ -469,6 +502,9 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
         {review.notice && <span role="status">{review.notice === "saved" ? "Draft saved · Only visible to you" : "Published in KeepDeck"}</span>}
         {review.loading && <span role="status">Updating review…</span>}
       </div>}
+    {choosing && <BranchDraftTransfer source={choosing.source} destination={choosing.destination}
+      round={choosing.current.number} enabled={model.canTransfer(choosing.source)} busy={review.loading}
+      cancel={() => setTransfer(undefined)} confirm={confirmTransfer} />}
     <div className="kdg-stream-layout">
       <div className="kdg-stream-scroll" ref={scroll} role="region" aria-label="Branch changes" tabIndex={0}
         inert={showDiscussions}
@@ -513,17 +549,28 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
               } else if (row.kind === "note") {
                 content = noteContent(row);
               } else if (row.line.kind !== "hidden") {
+                const destination = choosing?.destination?.location;
                 const changeGutter: ChangeGutter = {
                   width: 22,
                   render: (side, line) => <ReviewLineButton side={side} line={line}
-                    active={openInputs.some(input => input.location.file === key && input.location.side === side &&
-                      input.location.first <= line && input.location.end > line)}
+                    active={choosing
+                      ? destination?.file === key && destination.side === side && destination.first <= line && destination.end > line
+                      : openInputs.some(input => input.location.file === key && input.location.side === side &&
+                        input.location.first <= line && input.location.end > line)}
+                    disabled={choosing && (choosingReply || review.loading)}
                     pick={(side, line, extend) => {
+                      const location = { file: key, side, first: line, end: line + 1 };
+                      if (choosing) {
+                        if (choosingReply || review.loading) return;
+                        const destination = model.transferDestination(location, choosing.destination, extend);
+                        setTransfer({ ...choosing, key: crypto.randomUUID(), destination });
+                        return;
+                      }
                       if (!review.snapshot) {
                         void model.refresh();
                         return;
                       }
-                      const input = model.createInput({ file: key, side, first: line, end: line + 1 }, undefined, extend);
+                      const input = model.createInput(location, undefined, extend);
                       if (input) jump({ file: key, line: input.location, note: editorKey(input.id), focus: true });
                     }} />,
                 };
@@ -549,7 +596,8 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
             go({ file: file.key, focus: drawer });
             closeDrawer(false);
           }} drafts={drafts} setDrafts={setDrafts} model={model} inputs={entries}
-          comparison={comparison} copy={copy} openInput={openInput} openDraft={openDraft} panes={panes} />
+          comparison={comparison} copy={copy} openInput={openInput} openDraft={openDraft}
+          beginTransfer={beginTransfer} panes={panes} />
       </aside>
     </div>
   </section>;

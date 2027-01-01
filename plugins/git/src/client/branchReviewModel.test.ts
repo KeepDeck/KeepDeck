@@ -242,8 +242,9 @@ it("stops a paged refresh on close and rejects a continuation that makes no prog
       await model.older();
       read.mockResolvedValueOnce(first).mockResolvedValueOnce({ ok: false, error: "denied" });
       await model.refresh();
-      expect(model.getSnapshot()).toMatchObject({ failure: "denied", loading: false, older: 17 });
+      expect(model.getSnapshot()).toMatchObject({ failure: "denied", loading: false, drafts: [], older: undefined });
 
+      await model.refresh();
       await model.older();
       read.mockResolvedValueOnce(first).mockResolvedValueOnce(answer({ kind: "drafts", items: [], before: 16 }));
       await model.refresh();

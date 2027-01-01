@@ -144,7 +144,7 @@ function ReviewPair({ reading, checkout, comparison, choice, scope, version, git
     return () => { stopReview(); stopFiles(); };
   }, [files, model]);
   useEffect(() => { if (hasFiles) void model.refresh(); }, [hasFiles, model]);
-  useEffect(() => { if (empty) void model.recover(); }, [empty, model]);
+  useEffect(() => { if (empty) void model.refresh(); }, [empty, model]);
   return <BranchReviewStream comparison={comparison} files={files} model={model} inputs={reading.inputs}
     related={input => input.checkout === checkout}
     view={reading.view} panes={panes} copy={copy} restart={restart}

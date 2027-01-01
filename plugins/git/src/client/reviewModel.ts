@@ -133,12 +133,14 @@ const empty: Access = { catalog: [], seats: [] };
 
 /** One explicit visit to the public review catalog. No comparison, draft
  * text or grant operation is retained by this controller. */
+type AssignmentAccessAction = Extract<GitReviewAccessAction, { kind: "reviews" | "review" | "assign" }>;
+
 export function createReviewAccess(
   git: Pick<GitOperations, "reviewAccess">, scope: string, changes = new AssignmentChanges(),
 ) {
   let state = empty;
   let active = false;
-  let pending: GitReviewAccessAction | undefined;
+  let pending: AssignmentAccessAction | undefined;
   const listeners = new Set<() => void>();
   function set(value: Access) {
     state = value;
@@ -153,13 +155,13 @@ export function createReviewAccess(
     set({ ...state, revoked: false, assignment: selected?.current.number === current.number ? assignment : undefined });
   };
 
-  function request(action: GitReviewAccessAction) {
+  function request(action: AssignmentAccessAction) {
     if (!active || pending) return;
     if (action.kind === "reviews") return perform(action);
     return changes.track(action.kind === "review" ? action.reviewUid : action.current.reviewUid, () => perform(action));
   }
 
-  async function perform(action: GitReviewAccessAction) {
+  async function perform(action: AssignmentAccessAction) {
     pending = action;
     const earlier = action.kind === "reviews" && action.before !== undefined;
     set({

@@ -191,27 +191,42 @@ Open a file under **Conflicts**. For editable text, use **Take** or edit **Resul
 
 ## Review with your team
 
-In a text diff, choose **+** beside a changed line and **Save draft**. Only you can see the draft. In **Code review**, select the drafts to share, choose recipients under **Notify** if needed, then **Publish selected**. The discussion stays in KeepDeck. Publishing creates no GitHub comment or pull request.
+1. In Git, choose **Review** beside the branch change counter. Choose a review base if prompted. The review compares the branch tip with its merge base. Open **Files & drafts** if the sidebar is hidden.
+2. Choose **+** beside a changed line. Shift-click or press Shift+Return on a second comment button to extend the selection. You can have up to eight unfinished inputs in this checkout. Find recovered text under **Drafts**. Choose **Save draft** to make it eligible for publication. Both unfinished inputs and saved drafts are private to their author.
+3. In **Drafts**, check **Include in publication** for the notes to share, choose recipients under **Notify** if needed, then click **Publish selected**. Open **Discussions** to read or reply. The discussion stays in KeepDeck. Publishing creates no GitHub comment or pull request.
+4. After the branch changes, choose **Review latest**. Select the review under **Drafts** if it is not already open, then choose **Compare for next round**. Check the current and proposed comparisons and choose **Present as next round** to continue the review.
+
+### Reuse or discard private drafts
+
+Select the review under **Drafts**. **Saved drafts from earlier rounds** shows your text and the original file, side and lines. Open **Original selection** for the saved quote, even when the file or the original Git objects are gone. Recovered editors from earlier rounds are under **Unsaved from another snapshot or round**.
+
+To reuse a note, choose **Choose destination** while viewing the current round. Pick the new range in the diff and compare it with the original quote. For a reply, check the same discussion in the current round. Choose **Copy to current round** to make a new private draft. The original stays in its round. Choose **Move unsaved input** to continue editing a recovered input at the new location, then **Save draft** when ready. Select any new drafts for publication and choose recipients when you publish.
+
+To remove one of your saved drafts, choose **Discard saved draft** and **Confirm discard**. To remove an unfinished editor, use **Discard input**. If an unsaved edit is open for a saved draft, cancel that edit before discarding the draft.
 
 To let an agent present new rounds and mark fixes ready for review, use **Choose agent…** and **Assign** under **Implementer** in the published review. A notification alone grants no role. Use **Reassign** or **Revoke** to change access. **Review access** in the toolbar also lets you revoke an assignment without reopening the diff.
 
 ### How agents read changes
 
-An agent on the team reads staged and working changes with the Git tools of KeepDeck. It gets the changed lines with up to three lines around them, not whole files, and asks for more when it needs them.
+An agent on the team reads staged and working changes, or the commits of a branch, with the Git tools of KeepDeck. It gets the changed lines with up to three lines around them, not whole files, and asks for more when it needs them.
 
 | Tool | What it returns |
 | --- | --- |
 | `keepdeck_git_changes` | The changed files, at most 100 at a time |
+| `keepdeck_git_compare` | Two exact commits and the files changed between them, at most 100 at a time |
 | `keepdeck_git_diff` | The changed blocks of one file, and the `file` and `snapshot` that comments are tied to |
 | `keepdeck_git_lines` | Other lines on one side of that file |
 | `keepdeck_git_more` | The next part of any of these |
 
+- `keepdeck_git_compare` opens the branch against a `base`, or what a published `review` and `round` compared. Both full commit IDs are in `source`. Local edits, new commits and a moved branch do not change what the agent reads from it, even when it opens a file again under a new key.
+- When a comparison cannot be opened, `comparison` is null and `reason` explains what happened. It can be `sourceUnknown` for a round without recorded provenance, `notCommits` for staged or working changes, `commitMissing`, `baseMissing`, `noCommonBase` or `multipleBases`. The quotes stay readable with `keepdeck_git_review` and the key of another open comparison or diff.
+- Use a comparison key as `file` for review actions such as reading history, replying, presenting a round or marking a thread ready. To comment on a line, open its diff first. A new round needs the current commit of the branch, so an implementer can present a committed fix with a clean checkout.
 - One answer holds up to 16 KiB. `next` is set while there is more. A line too long for one answer is divided: `cut` marks the unfinished line, and the next part gives its byte `offset` in the line.
 - A path that takes more than 4 KiB in the answer is shortened, and `pathCut` gives its full length in bytes. The file still opens by its `index`.
 - Lines count from zero, and the end of a range is not included.
 - `coarse` means that the lines were too many or too different to match, so one block covers everything between the equal start and end. `same` means equal text. `notText` means that a side is binary, a link, a submodule or larger than 1 MiB, as its `kind` says.
-- Later parts and other lines show the code as it was when the diff was opened, even if the files have changed since. KeepDeck keeps up to 4 MiB of opened diffs and 1 MiB of lists for each agent session. What no longer fits is read again when it is needed.
-- `conflict` means that the code has changed: the earlier text is no longer kept, or a comment was written on it. Start again from `keepdeck_git_changes`. `denied` for a key means that it has expired or belongs to another session. Open the diff again.
+- Later parts and other lines show the code as it was when the diff was opened, even if the files have changed since. KeepDeck keeps up to 4 MiB of opened diffs, 1 MiB of lists and 1 MiB of comparisons for each agent session, or a single larger one. What no longer fits is read again when it is needed.
+- `conflict` means that the local code has changed: the earlier text is no longer kept, or a comment was written on it. Start again from `keepdeck_git_changes`. `denied` for a key means that it has expired or belongs to another session. Open the diff again.
 
 ## Keyboard reference for macOS
 

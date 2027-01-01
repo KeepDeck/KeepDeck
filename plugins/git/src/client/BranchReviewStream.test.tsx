@@ -2,7 +2,7 @@
 import { act, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it } from "vitest";
-import type { GitOperations, GitReviewAnswer, GitReviewInput, GitReviewResult, ReviewDraft, ReviewThread } from "@keepdeck/plugin-api";
+import type { GitOperations, GitReviewAction, GitReviewAnswer, GitReviewInput, GitReviewResult, ReviewDraft, ReviewThread } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { BranchReviewStream } from "./BranchReviewStream";
@@ -29,23 +29,48 @@ it("keeps historical branch discussions and replies accessible after confirming 
   let summary = { current: first, number: 12, snapshot: "first" };
   let saved: ReviewDraft | undefined;
   let published: ReviewDraft | undefined;
-  const editorStorage = new Map<string, GitReviewInput>();
+  let original: ReviewDraft | undefined = {
+    ...closed.root.revision, anchor: closedAnchor, body: "Old private note",
+    message: { reviewUid: first.reviewUid, messageId: "old-private" }, threadId: "old-private",
+  };
+  let copied: ReviewDraft | undefined;
+  const creates: Extract<GitReviewAction, { kind: "create" }>[] = [];
+  const discards: number[] = [];
+  const originalInput: GitReviewInput = {
+    id: "1c559c0f-021c-43d0-aaf0-f24e66573bde", body: "From the earlier round", path: "current.ts",
+    quote: "moved selection", snapshot: "first", round: first,
+    placement: { kind: "reply", threadId: discussion.root.revision.threadId }, edit: null,
+  };
+  const editorStorage = new Map([[originalInput.id, originalInput]]);
   const file = { path: "current.ts", mode: 0o100644, oid: "blob" };
+  const before = { ...file, path: "previous.ts" };
   const response = (result: GitReviewResult): GitReviewAnswer => ({ ok: true, snapshot: "second", result, recipients: [] });
-  const git: Pick<GitOperations, "range" | "compareCommit" | "review" | "reviewInputs"> = {
+  const git: Pick<GitOperations, "range" | "compareCommit" | "review" | "reviewAccess" | "reviewInputs"> = {
     async range() {
       return { ok: true, value: {
         scope: "scope", version: "version", range: { parent: "base", commit: "tip" }, selection: "selection",
-        changes: [{ index: 0, kind: "modified", score: null, before: file, after: file }], next: null,
+        changes: [{ index: 0, kind: "renamed", score: 70, before, after: file }], next: null,
       } };
     },
     async compareCommit() {
       return { ok: true, value: {
         scope: "scope", version: "version",
-        before: { ...file, content: { kind: "text", text: "moved selection\n" } },
-        after: { ...file, content: { kind: "text", text: "new code\nmoved selection\n" } },
-        edits: [{ before: 0, after: 0, removed: 0, added: 1 }],
+        before: { ...before, content: { kind: "text", text: "moved selection\n" } },
+        after: { ...file, content: { kind: "text", text: "new code\nnew code\nmoved selection\n" } },
+        edits: [{ before: 0, after: 0, removed: 0, added: 2 }],
       } };
+    },
+    async reviewAccess(_scope, action) {
+      if (action.kind === "pastDrafts" && action.reviewUid === first.reviewUid) {
+        return { ok: true, result: { kind: "drafts", items: original ? [original] : [], before: null }, recipients: [] };
+      }
+      if (action.kind === "discardDraft" && original && action.message.messageId === original.message.messageId &&
+          action.expectedVersion === original.version) {
+        discards.push(action.expectedVersion);
+        original = undefined;
+        return { ok: true, result: { kind: "draftDiscarded" }, recipients: [] };
+      }
+      return { ok: false, error: "conflict" };
     },
     async reviewInputs(_scope, action) {
       if (action.kind === "privateInputs") {
@@ -56,7 +81,7 @@ it("keeps historical branch discussions and replies accessible after confirming 
       return { ok: true, kind: "inputChanged", revision: "input-revision" };
     },
     async review(_file, snapshot, action) {
-      if (action.kind === "list") return response({ kind: "drafts", items: saved ? [saved] : [], before: null });
+      if (action.kind === "list") return response({ kind: "drafts", items: [saved, copied].filter(item => item !== undefined), before: null });
       if (action.kind === "reviews") return response({ kind: "reviews", items: [summary], before: null });
       if (action.kind === "previewRound") {
         const proposed = { kind: "branch", before: "base", after: "tip", branch: null, base: null } as const;
@@ -74,6 +99,15 @@ it("keeps historical branch discussions and replies accessible after confirming 
             ? [{ revision: published, author: { kind: "user" } }] : [],
         },
       });
+      if (action.kind === "create" && action.review?.number === second.number && snapshot === summary.snapshot) {
+        creates.push(action);
+        copied = { ...closed.root.revision, message: { reviewUid: first.reviewUid, messageId: "copy" },
+          threadId: "copy", round: second.number, body: action.body, anchor: {
+            path: file.path, side: action.side, lines: { start: action.first, end: action.end }, quote: "new code\n",
+            position: { kind: "exact", lines: { start: action.first, end: action.end } },
+          } };
+        return response({ kind: "draft", draft: copied });
+      }
       if (action.kind === "replyDraft" && snapshot === summary.snapshot && action.current.number === second.number &&
         action.threadId === discussion.root.revision.threadId) {
         editorStorage.delete(action.key.slice("branch-input/".length));
@@ -134,6 +168,39 @@ it("keeps historical branch discussions and replies accessible after confirming 
     expect(model.getSnapshot().current).toEqual(second);
     const diff = present(host.querySelector('[aria-label="Branch changes"]'), "branch changes");
     expect(diff.textContent).not.toContain("Check this calculation");
+    const sidebar = present(host.querySelector<HTMLElement>('[aria-label="Review navigation"]'), "review navigation");
+    await click("Drafts · 2", sidebar);
+    const past = present(sidebar.querySelector<HTMLElement>('[aria-label="Saved drafts from earlier rounds"]'), "earlier drafts");
+    expect(past.textContent).toContain("Old private note");
+    expect(past.querySelector("pre")?.textContent).toBe("removed selection");
+    await click("Choose destination", past);
+    const preview = present(host.querySelector<HTMLElement>('[aria-label="Transfer to the current round"]'), "transfer preview");
+    await act(async () => present(host.querySelector<HTMLButtonElement>('[aria-label="Comment on after line 2"]'), "duplicate line").click());
+    expect([...preview.querySelectorAll("pre")].map(node => node.textContent)).toEqual(["removed selection", "new code\n"]);
+    expect(preview.textContent).toContain("Destination · Round 2 · current.ts");
+    expect(creates).toHaveLength(0);
+    await click("Copy to current round", preview);
+    expect(creates).toMatchObject([{ first: 1, end: 2, side: "after", body: "Old private note", review: second }]);
+    expect(model.getSnapshot().selected.size).toBe(0);
+    expect(original?.body).toBe("Old private note");
+    await click("Discard saved draft", past);
+    await click("Cancel", past);
+    expect(discards).toHaveLength(0);
+    await click("Discard saved draft", past);
+    await click("Confirm discard", past);
+    expect(discards).toEqual([1]);
+    expect(model.getSnapshot().past).toEqual([]);
+    const oldInput = present([...sidebar.querySelectorAll<HTMLElement>("details")]
+      .find(node => node.textContent?.includes("From the earlier round")), "previous input");
+    await act(async () => present(oldInput.querySelector("summary"), "previous inputs").click());
+    await click("Choose destination", oldInput);
+    const replyTransfer = present(host.querySelector<HTMLElement>('[aria-label="Transfer to the current round"]'), "reply transfer");
+    expect(replyTransfer.textContent).toContain("Same discussion");
+    await click("Move unsaved input", replyTransfer);
+    expect(editorStorage.get(originalInput.id)).toMatchObject({ round: second, snapshot: "second", placement: originalInput.placement });
+    expect(saved).toBeUndefined();
+    await click("Files · 1", sidebar);
+    await click("Back to changes");
     await click("Discussions");
     await open("Round 1 · Closed");
     expect(region().querySelector("pre")?.textContent).toBe("removed selection");
@@ -142,8 +209,8 @@ it("keeps historical branch discussions and replies accessible after confirming 
     await click("All discussions");
     await open("Check this calculation");
     expect(region().querySelector("pre")?.textContent).toBe("moved selection");
-    await click("Reply", region());
     const input = present(region().querySelector("textarea"), "reply editor");
+    expect(input.value).toBe("From the earlier round");
     const setValue = present(Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set, "textarea setter");
     await act(async () => {
       setValue.call(input, "Fixed in this round");
@@ -158,9 +225,9 @@ it("keeps historical branch discussions and replies accessible after confirming 
     await act(async () => { root.render(<Stream />); });
     await act(async () => { await model.refresh(); });
     await click("Split");
-    const sidebar = present(host.querySelector<HTMLElement>('[aria-label="Review navigation"]'), "review navigation");
-    await click("Drafts · 1", sidebar);
-    await click("current.ts · Reply", sidebar);
+    const recoveredSidebar = present(host.querySelector<HTMLElement>('[aria-label="Review navigation"]'), "review navigation");
+    await click("Drafts · 2", recoveredSidebar);
+    await click("current.ts · Reply", recoveredSidebar);
     const recovered = present(region().querySelector("textarea"), "recovered reply editor");
     expect(recovered.value).toBe("Fixed in this round");
     await click("Inline");
@@ -169,10 +236,12 @@ it("keeps historical branch discussions and replies accessible after confirming 
     expect(region().textContent).toContain("Fixed in this round");
     expect(editorStorage.size).toBe(0);
     expect(host.querySelector('[aria-label="Branch changes"]')?.textContent).not.toContain("Fixed in this round");
-    const publish = [...sidebar.querySelectorAll("button")].find(button => button.textContent === "Publish selected (0)");
+    const publish = [...recoveredSidebar.querySelectorAll("button")].find(button => button.textContent === "Publish selected (0)");
     expect(publish?.disabled).toBe(true);
-    await act(async () => present(sidebar.querySelector<HTMLInputElement>('input[type="checkbox"]'), "draft selection").click());
-    await click("Publish selected (1)", sidebar);
+    const replyRow = present([...recoveredSidebar.querySelectorAll<HTMLElement>(".kdg-stream-draft-item")]
+      .find(row => row.textContent?.includes("Fixed in this round")), "new reply draft");
+    await act(async () => present(replyRow.querySelector<HTMLInputElement>('input[type="checkbox"]'), "draft selection").click());
+    await click("Publish selected (1)", recoveredSidebar);
     expect(region().textContent).not.toContain("Private reply draft");
     expect(region().textContent).toContain("Fixed in this round");
   } finally {

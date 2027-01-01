@@ -2,10 +2,12 @@ import type { PaneSnapshot, ReviewDraft } from "@keepdeck/plugin-api";
 import { Button, Checkbox, Dropdown } from "@keepdeck/ui-kit";
 import { FixedList } from "@keepdeck/ui-kit/VirtualList";
 import { authorName, publicReviewOptions } from "./ReviewPanel";
-import { InputStorageStatus, reviewInputLabel, reviewLineLabel, type CopyReviewText } from "./BranchReviewNotes";
+import {
+  ConfirmDraftDiscard, InputStorageStatus, originalDraftLabel, reviewInputLabel, reviewLineLabel, type CopyReviewText,
+} from "./BranchReviewNotes";
 import type { BranchReviewFiles, ReviewFile } from "./branchReviewFiles";
 import {
-  privateRounds, sameRound, selectedVersions, type BranchInput, type BranchReviewModel,
+  privateRounds, sameRound, selectedVersions, type BranchInput, type BranchReviewModel, type TransferSource,
 } from "./branchReviewModel";
 
 type Listing = ReturnType<BranchReviewFiles["getSnapshot"]>;
@@ -27,6 +29,7 @@ type Props = {
   copy: CopyReviewText;
   openInput(input: BranchInput): void;
   openDraft(draft: ReviewDraft): void;
+  beginTransfer(source: TransferSource): void;
   panes: PaneSnapshot[];
 };
 
@@ -39,11 +42,13 @@ export function FileStats({ counts }: { counts?: { added: number; removed: numbe
 
 export function BranchReviewSidebar({
   files, listing, viewed, active, filter, setFilter, hideViewed, hide, open, drafts, setDrafts, model, inputs,
-  comparison, copy, openInput, openDraft, panes,
+  comparison, copy, openInput, openDraft, beginTransfer, panes,
 }: Props) {
   const state = model.getSnapshot();
   const here = inputs.filter(input => input.comparison === comparison && model.canOpen(input));
   const old = inputs.filter(input => !here.includes(input));
+  const saved = state.drafts.filter(item => item.message.reviewUid !== state.current?.reviewUid ||
+    item.round >= state.current.number);
   const rounds = privateRounds(state);
   const canRetry = !!state.publication && state.publication.snapshot === state.snapshot;
   const options = [
@@ -65,7 +70,9 @@ export function BranchReviewSidebar({
   return <>
     <div className="kdg-stream-side-bar">
       <Button size="sm" pressed={!drafts} onClick={() => setDrafts(false)}>Files · {listing.files.length}</Button>
-      <Button size="sm" pressed={drafts} onClick={() => setDrafts(true)}>Drafts · {state.drafts.length + inputs.length}</Button>
+      <Button size="sm" pressed={drafts} onClick={() => setDrafts(true)}>
+        Drafts · {saved.length + state.past.length + inputs.length}
+      </Button>
     </div>
     {!drafts ? <>
       <div className="kdg-stream-filter">
@@ -117,22 +124,40 @@ export function BranchReviewSidebar({
       {!!old.length && <details>
         <summary>Unsaved from another snapshot or round · {old.length}</summary>
         {old.map(input => <div key={input.id} className="kdg-stream-draft-item">
-          <span><bdi dir="ltr">{input.path}</bdi> · {reviewInputLabel(input)}{input.restored && " · Recovered"}</span>
+          <span>{input.round && `Round ${input.round.number} · `}<bdi dir="ltr">{input.path}</bdi> · {reviewInputLabel(input)}{input.restored && " · Recovered"}</span>
           {input.body && <span className="kdg-stream-draft-excerpt">{input.body}</span>}
-          <span>Open the original comparison, or copy your text and choose a new location.</span>
           {input.quote && <details className="kdg-quote"><summary>Original selection</summary>
             <pre className="kd-selectable">{input.quote}</pre>
           </details>}
           <InputStorageStatus input={input} model={model} />
+          {model.canTransfer({ kind: "input", input }) && <Button size="sm" variant="ghost"
+            onClick={() => beginTransfer({ kind: "input", input })}>Choose destination</Button>}
           <Button size="sm" variant="ghost" disabled={!input.body} onClick={() => void copy(input.body)}>Copy text</Button>
           <Button size="sm" variant="ghost" disabled={state.loading || model.pendingDraft(input.id) || input.storage === "discarding"}
             onClick={() => void model.discard(input)}>Discard input</Button>
         </div>)}
       </details>}
+      {!!state.past.length && <section aria-label="Saved drafts from earlier rounds">
+        <strong>Saved drafts from earlier rounds</strong>
+        {state.past.map(draft => <div key={draft.message.messageId} className="kdg-stream-draft-item">
+          <span>Round {draft.round} · <bdi dir="ltr">{originalDraftLabel(draft)}</bdi></span>
+          <div className="kd-selectable">{draft.body}</div>
+          {draft.anchor && <details className="kdg-quote"><summary>Original selection</summary>
+            <pre className="kd-selectable">{draft.anchor.quote}</pre>
+          </details>}
+          <Button size="sm" variant="ghost" onClick={() => void copy(draft.body)}>Copy text</Button>
+          {model.canTransfer({ kind: "saved", draft }) && <Button size="sm" variant="ghost"
+            onClick={() => beginTransfer({ kind: "saved", draft })}>Choose destination</Button>}
+          <ConfirmDraftDiscard key={draft.version} item={draft} model={model} disabled={state.loading || !!state.publication ||
+            inputs.some(input => input.edit?.message.messageId === draft.message.messageId)} />
+        </div>)}
+        {state.earlierDrafts && <Button size="sm" disabled={state.loading}
+          onClick={() => void model.morePastDrafts()}>Load drafts from earlier rounds</Button>}
+      </section>}
       <section aria-label="Saved drafts">
         <strong>Saved drafts</strong>
-        {!state.drafts.length && <p>No saved drafts for this comparison.</p>}
-        {state.drafts.map(draft => {
+        {!saved.length && <p>No saved drafts for this comparison.</p>}
+        {saved.map(draft => {
           const id = draft.message.messageId;
           const linked = title(draft);
           const editing = inputs.some(input => input.edit?.message.messageId === id);
@@ -148,6 +173,7 @@ export function BranchReviewSidebar({
               <bdi dir="ltr">{linked ?? (draft.isReply ? "Reply draft" : "Location unavailable")}</bdi>
             </Button>
             <span className="kdg-stream-draft-excerpt" title={draft.body}>{draft.body}</span>
+            <ConfirmDraftDiscard key={draft.version} item={draft} model={model} disabled={state.loading || !!state.publication || editing} />
             {editing && <span>Unsaved edit · Excluded from publication</span>}
             {!editing && state.selected.has(id) && !selected && <span>Version changed · Select it again to publish</span>}
           </div>;

@@ -4,7 +4,8 @@ import { Button } from "@keepdeck/ui-kit";
 import { Markdown } from "@keepdeck/ui-kit/Markdown";
 import { MarkdownEditor } from "@keepdeck/ui-kit/MarkdownEditor";
 import { authorName, reviewErrors } from "./ReviewPanel";
-import type { BranchInput, BranchReviewModel, ReviewLocation } from "./branchReviewModel";
+import { gitName } from "./names";
+import { transferThread, type BranchInput, type BranchReviewModel, type ReviewLocation, type TransferDestination, type TransferSource } from "./branchReviewModel";
 
 export function reviewLineLabel({ side, first, end }: Omit<ReviewLocation, "file">) {
   return (side === "before" ? "Before " : "After ") + (first + 1 === end ? end : (first + 1) + "–" + end);
@@ -12,6 +13,62 @@ export function reviewLineLabel({ side, first, end }: Omit<ReviewLocation, "file
 
 export function reviewInputLabel(input: BranchInput) {
   return input.location ? reviewLineLabel(input.location) : "Reply";
+}
+
+export function originalDraftLabel(item: ReviewDraft) {
+  const { anchor } = item;
+  return anchor ? `${gitName(anchor.path)} · ${reviewLineLabel({
+    side: anchor.side, first: anchor.lines.start, end: anchor.lines.end,
+  })}` : "Discussion";
+}
+
+export function ConfirmDraftDiscard({ item, model, disabled }: {
+  item: ReviewDraft; model: BranchReviewModel; disabled: boolean;
+}) {
+  const [confirm, setConfirm] = useState(false);
+  if (!model.canDiscardDraft) return null;
+  return confirm ? <div className="kdg-review-row" role="group" aria-label="Discard saved draft?">
+    <span>Discard this saved draft?</span>
+    <Button size="sm" disabled={disabled} onClick={() => void model.discardDraft(item)}>Confirm discard</Button>
+    <Button size="sm" variant="ghost" disabled={model.getSnapshot().loading} onClick={() => setConfirm(false)}>Cancel</Button>
+  </div> : <Button size="sm" variant="ghost" disabled={disabled} onClick={() => setConfirm(true)}>
+    Discard saved draft
+  </Button>;
+}
+
+export function BranchDraftTransfer({ source, destination, round, enabled, busy, cancel, confirm }: {
+  source: TransferSource;
+  destination?: TransferDestination;
+  round: number;
+  enabled: boolean;
+  busy: boolean;
+  cancel(): void;
+  confirm(): void;
+}) {
+  const draft = source.kind === "saved" ? source.draft : undefined;
+  const input = source.kind === "input" ? source.input : undefined;
+  const reply = !!transferThread(source);
+  const label = draft ? originalDraftLabel(draft) : input && `${input.path} · ${reviewInputLabel(input)}`;
+  const quote = draft?.anchor?.quote ?? input?.quote;
+  const preview = useRef<HTMLElement>(null);
+  useLayoutEffect(() => { preview.current?.focus(); }, [source]);
+  return <section ref={preview} tabIndex={-1} className="kdg-stream-status kdg-stream-transfer"
+    aria-label="Transfer to the current round">
+    <div><strong>Original · Round {draft?.round ?? input?.round?.number}</strong> · <bdi dir="ltr">{label}</bdi></div>
+    {quote && <div className="kdg-quote"><pre className="kd-selectable">{quote}</pre></div>}
+    <div><strong>Destination · Round {round}</strong> · {reply ? "Same discussion" : destination
+      ? <bdi dir="ltr">{destination.path} · {reviewLineLabel(destination.location)}</bdi>
+      : "Choose lines with the comment buttons. Shift-click to extend the selection."}</div>
+    {(reply ? quote : destination?.quote) && <div className="kdg-quote">
+      <pre className="kd-selectable">{reply ? quote : destination?.quote}</pre>
+    </div>}
+    <div className="kdg-review-row">
+      <Button size="sm" variant="primary" disabled={!enabled || (!reply && !destination)} onClick={confirm}>
+        {draft ? "Copy to current round" : "Move unsaved input"}
+      </Button>
+      <Button size="sm" variant="ghost" disabled={busy} onClick={cancel}>Cancel transfer</Button>
+    </div>
+  </section>;
 }
 
 export function InputStorageStatus({ input, model }: { input: BranchInput; model: BranchReviewModel }) {
@@ -47,7 +104,8 @@ export function BranchEditor({ input, model, copy, done }: {
   const state = model.getSnapshot();
   const pending = model.pendingDraft(input.id);
   const discarding = input.storage === "discarding";
-  const canWrite = model.canWrite() && model.inputHere(input) && !input.discardRequested;
+  const canWrite = model.canWrite() && model.inputHere(input) && !input.discardRequested &&
+    (!input.repositioned || input.storage === "stored");
   const error = state.draftFailure?.input.id === input.id ? state.draftFailure.error : undefined;
 
   useLayoutEffect(() => {
