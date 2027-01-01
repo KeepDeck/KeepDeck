@@ -53,19 +53,15 @@ impl Doors for AppDoors {
         worktree::creation::verify(&self.locks, ticket, protected)
     }
 
-    fn removable(&self, repo: &Dir, paths: &[Dir]) -> Vec<bool> {
-        worktree::removable(path(repo), paths.iter().map(path))
-    }
-
     fn read_branches(&self, repo: &Dir, at: &Dir) -> Result<Vec<(String, String)>, String> {
         worktree::born_branches(&self.locks, path(repo), path(at))
     }
 
     fn clean(&self, how: &Clean) -> Result<(), String> {
         match how {
-            Clean::Checkout { repo, path: at, discard } => worktree::remove_planned_checkout(&self.locks, path(repo), path(at), *discard),
-            Clean::Branch { repo, name } => worktree::remove_planned_branch(&self.locks, path(repo), name),
-            Clean::BranchAt { repo, name, observation } => worktree::remove_observed_branch(&self.locks, path(repo), name, observation),
+            Clean::Unheld { repo, path: at, discard } => worktree::remove_planned_checkout(&self.locks, path(repo), path(at), *discard),
+            Clean::Checkout { ticket, protected } => worktree::creation::cleanup(&self.locks, ticket, protected, worktree::creation::Cleanup::Checkout),
+            Clean::BranchAt { ticket, protected } => worktree::creation::cleanup(&self.locks, ticket, protected, worktree::creation::Cleanup::Branch),
             Clean::TagHead { repo, path: at, tag } => worktree::tag_head(&self.locks, path(repo), path(at), tag),
             Clean::Disarm { dir } => self.stores.disarm(dir),
             Clean::Stores { workspace } => self.stores.forget(workspace),

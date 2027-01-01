@@ -409,20 +409,6 @@ pub(crate) fn place_taken(repo: &Path, path: &Path, branch: &str) -> bool {
     folder || repo::branch_exists(repo, branch).unwrap_or(true)
 }
 
-/// Whether `git worktree remove` can take each of `paths`: a linked worktree of
-/// `repo_path`, whose listing leads with the main one. Outside a repository
-/// there is none. A listing git could not give settles nothing: the removal
-/// itself then says why it failed.
-pub(crate) fn removable<'a>(repo_path: &Path, paths: impl Iterator<Item = &'a Path>) -> Vec<bool> {
-    let listed = repo::is_git_repo(repo_path).then(|| worktree::list(repo_path));
-    let linked = |path| match &listed {
-        None => false,
-        Some(Err(_)) => true,
-        Some(Ok(rows)) => rows.iter().skip(1).any(|row| worktree::paths_match(&row.path, path)),
-    };
-    paths.map(linked).collect()
-}
-
 /// The branches born in a checkout, read from its reflog — before it is
 /// removed, which erases that evidence. A checkout that is not there is an
 /// error: the plan then records it absent.
@@ -435,12 +421,8 @@ pub(crate) fn born_branches(locks: &RepoLocks, repo_path: &Path, path: &Path) ->
     provenance::created_branch_observations(repo_path, path).map_err(|e| e.to_string())
 }
 
-/// Remove a checkout by its plan. `discard`: its uncommitted work may go —
-/// a close's consent, or a checkout KeepDeck made and takes back. Without
-/// it, a checkout found dirty is refused and stays, and git itself is asked
-/// without force, so work written after the look is kept too. A checkout
-/// already gone is removed; a leftover git could not finish is a step not
-/// done.
+/// Explicit removal of an unheld checkout. Only this route may carry
+/// consent to discard. Close and rollback use creation receipts.
 pub(crate) fn remove_planned_checkout(locks: &RepoLocks, repo_path: &Path, path: &Path, discard: bool) -> Result<(), String> {
     let lock = locks.for_repo(repo_path)?;
     let _guard = lock.write().expect("repository lock poisoned");
@@ -451,29 +433,6 @@ pub(crate) fn remove_planned_checkout(locks: &RepoLocks, repo_path: &Path, path:
         None => Ok(()),
         Some(leftover) => Err(leftover),
     }
-}
-
-pub(crate) fn remove_observed_branch(locks: &RepoLocks, repo_path: &Path, name: &str, observation: &str) -> Result<(), String> {
-    let lock = locks.for_repo(repo_path)?;
-    let _guard = lock.write().expect("repository lock poisoned");
-    let checkout = keepdeck_git::checkout::Checkout::open(repo_path).map_err(|e| e.to_string())?;
-    let deleted = keepdeck_git::operation::branch::delete_observed(&checkout, name, observation).map_err(|e| format!("{e:?}"))?;
-    if !deleted {
-        log::warn!("worktree: skipped conditional removal of {name:?}");
-    }
-    Ok(())
-}
-
-/// Roll back a branch created by a ticket, under git's own ref lock. A branch
-/// checked out elsewhere is somebody's and is kept; one already gone is done.
-pub(crate) fn remove_planned_branch(locks: &RepoLocks, repo_path: &Path, name: &str) -> Result<(), String> {
-    let lock = locks.for_repo(repo_path)?;
-    let _guard = lock.write().expect("repository lock poisoned");
-    if worktree::branch_checked_out(repo_path, name).map_err(|e| e.to_string())? {
-        log::warn!("worktree: branch '{name}' is checked out in another worktree of {}; keeping it", repo_path.display());
-        return Ok(());
-    }
-    delete_branch_if_present(repo_path, name)
 }
 
 /// Keep a checkout's HEAD as a tag before it goes; a name in use is refused.
@@ -610,30 +569,6 @@ fn clear_husk(path: &Path) -> Result<(), String> {
         Err(e) => Err(format!(
             "leftover directory '{}' could not be removed: {e}",
             path.display()
-        )),
-    }
-}
-
-/// Delete `branch`, its unmerged commits included — the consent covers them —
-/// unless it's already gone: someone beating us to it means already-cleaned,
-/// not failed. `Err` carries the words for what resisted.
-fn delete_branch_if_present(repo_path: &Path, branch: &str) -> Result<(), String> {
-    match repo::branch_exists(repo_path, branch) {
-        Ok(true) => repo::delete_branch(repo_path, branch, true).map_err(|e| {
-            format!(
-                "Couldn’t delete branch '{branch}' after removing the worktree. \
-                 You may need to delete it manually. Reason: {e}"
-            )
-        }),
-        Ok(false) => {
-            log::warn!(
-                "worktree: branch '{branch}' was already gone in {}; skipping branch delete",
-                repo_path.display()
-            );
-            Ok(())
-        }
-        Err(e) => Err(format!(
-            "Couldn’t check whether branch '{branch}' exists: {e}"
         )),
     }
 }
@@ -1013,17 +948,6 @@ mod tests {
         String::from_utf8_lossy(&out.stdout).into_owned()
     }
 
-    /// A removal as the lifecycle plans it: the born branches read first, then
-    /// the checkout, then each branch — the order the machine's steps run in.
-    fn planned_removal(repo: &Path, wt: &Path, branches: &[&str]) -> Result<(), String> {
-        let locks = RepoLocks::default();
-        remove_planned_checkout(&locks, repo, wt, true)?;
-        for branch in branches {
-            remove_planned_branch(&locks, repo, branch)?;
-        }
-        Ok(())
-    }
-
     /// Without leave to discard, a checkout holding uncommitted work —
     /// changed or new files alike — is refused and stays whole; with it, it
     /// goes. A clean one goes either way.
@@ -1055,45 +979,8 @@ mod tests {
     }
 
     #[test]
-    fn a_planned_removal_reaps_registration_and_branch_when_the_dir_was_deleted_externally() {
-        // The dir vanished behind KeepDeck's back (manual rm, cleanup tool).
-        // `git worktree remove` refuses a gone dir — the removal must fall
-        // through to prune instead of aborting, or the .git registration and
-        // the kd/ branch leak forever.
-        let (repo, wt, branch) = repo_with_worktree("reap-forced");
-        std::fs::remove_dir_all(&wt).unwrap();
-
-        planned_removal(&repo, &wt, &[&branch]).expect("a gone dir must not abort the removal");
-
-        let list = git_out(&repo, &["worktree", "list", "--porcelain"]);
-        assert!(!list.contains("-wt"), "registration leaked:\n{list}");
-        let branches = git_out(&repo, &["branch", "--list", &branch]);
-        assert!(branches.trim().is_empty(), "branch leaked: {branches}");
-        let _ = std::fs::remove_dir_all(&repo);
-    }
-
-    #[test]
-    fn a_planned_removal_succeeds_when_the_branch_is_already_gone() {
-        // If the user switched to another branch and deleted ours, the worktree
-        // folder is still removed and the cleanup is considered successful.
-        let (repo, wt, branch) = repo_with_worktree("branch-gone");
-        git(&wt, &["checkout", "-b", "tmp"]); // move the worktree off our branch
-        git(&repo, &["branch", "-D", &branch]); // now the branch can be deleted
-
-        planned_removal(&repo, &wt, &[&branch]).expect("removal must succeed when the branch is already gone");
-
-        assert!(!wt.exists(), "worktree dir must be removed");
-        let list = git_out(&repo, &["worktree", "list", "--porcelain"]);
-        assert!(!list.contains("-wt"), "registration leaked:\n{list}");
-        let _ = std::fs::remove_dir_all(&repo);
-    }
-
-    #[test]
-    fn a_planned_removal_takes_the_branches_born_in_the_worktree_and_leaves_a_visitor() {
-        // The agent made a side branch during its session; the close's consent
-        // covers it along with the tracked branch, while a branch that merely
-        // VISITED the worktree stays.
-        let (repo, wt, branch) = repo_with_worktree("reap-created");
+    fn branch_discovery_excludes_a_visitor() {
+        let (repo, wt, _) = repo_with_worktree("reap-created");
         // The visitor carries a TRUSTED source (explicit HEAD) and sits on the
         // same commit as everything else — so the timestamp separation below
         // is the ONE guard this test isolates.
@@ -1103,16 +990,7 @@ mod tests {
 
         let born = born_branches(&RepoLocks::default(), &repo, &wt).expect("read");
         assert!(born.iter().any(|(b, _)| b == "kd/side-branch") && !born.iter().any(|(b, _)| b == "visitor"), "{born:?}");
-        let mut plan: Vec<&str> = born.iter().map(|(b, _)| b.as_str()).collect();
-        if !plan.contains(&branch.as_str()) {
-            plan.push(&branch);
-        }
-        planned_removal(&repo, &wt, &plan).expect("removed by plan");
-
-        for gone in [branch.as_str(), "kd/side-branch"] {
-            let out = git_out(&repo, &["branch", "--list", gone]);
-            assert!(out.trim().is_empty(), "branch leaked: {gone}");
-        }
+        remove_planned_checkout(&RepoLocks::default(), &repo, &wt, false).unwrap();
         let visitor = git_out(&repo, &["branch", "--list", "visitor"]);
         assert!(!visitor.trim().is_empty(), "the visiting branch was reaped");
         let _ = std::fs::remove_dir_all(&repo);
@@ -1227,7 +1105,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&repo);
     }
 
-    fn install_post_checkout(repo: &Path, script: &str) {
+    pub(super) fn install_post_checkout(repo: &Path, script: &str) {
         use std::os::unix::fs::PermissionsExt;
         let hooks = repo.join(".git/test-hooks");
         std::fs::create_dir(&hooks).unwrap();
@@ -1301,12 +1179,6 @@ mod tests {
 
         let born = born_branches(&RepoLocks::default(), &repo, &wt).expect("read from the admin record");
         assert!(born.iter().any(|(b, _)| b == "kd/side-branch"), "{born:?}");
-        let plan: Vec<&str> = born.iter().map(|(b, _)| b.as_str()).collect();
-        planned_removal(&repo, &wt, &plan).expect("a gone dir must not abort the removal");
-        for gone in [branch.as_str(), "kd/side-branch"] {
-            let out = git_out(&repo, &["branch", "--list", gone]);
-            assert!(out.trim().is_empty(), "branch leaked: {gone}");
-        }
         let _ = std::fs::remove_dir_all(&repo);
     }
 
@@ -1480,11 +1352,10 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_husk_git_abandoned_is_a_step_still_owed_and_its_branch_can_still_go() {
+    fn a_husk_git_abandoned_is_a_step_still_owed_and_its_branch_stays() {
         // Git deletes the administrative record even when the directory delete
         // fails. The leftover stays owed — the step reports it — while the
-        // registration is gone and the branch, no longer checked out anywhere,
-        // goes on its own step. An unwritable subdirectory makes git's
+        // registration is gone and the branch stays. An unwritable subdirectory makes git's
         // recursive delete fail for real, without depending on the timing that
         // produced it in the wild (staged-skills arming re-creating `.agents`
         // mid-delete).
@@ -1498,10 +1369,7 @@ mod tests {
         assert!(message.contains("leftover directory"), "leftover not reported: {message}");
         let list = git_out(&repo, &["worktree", "list", "--porcelain"]);
         assert!(!list.contains("-wt"), "registration leaked:\n{list}");
-
-        remove_planned_branch(&locks, &repo, &branch).expect("the branch is free to go");
-        assert!(!branch_listed(&repo, &branch), "branch leaked");
-
+        assert!(branch_listed(&repo, &branch));
         let _ = std::fs::remove_dir_all(&repo);
     }
 
@@ -1576,15 +1444,6 @@ mod tests {
         std::fs::create_dir_all(&stray).unwrap();
         std::fs::write(stray.join("work.txt"), "mine").unwrap();
 
-        // So a close does not offer it, nor the main checkout; a worktree it does.
-        let wt = repo.with_file_name("keepdeck-not-a-husk-wt");
-        let _ = std::fs::remove_dir_all(&wt);
-        git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
-        git(&repo, &["worktree", "add", "-q", wt.to_str().unwrap()]);
-        assert_eq!(removable(&repo, [&wt, &stray, &repo].into_iter().map(|path| path.as_path())), [true, false, false]);
-        assert_eq!(removable(&stray, [wt.as_path()].into_iter()), [false], "outside a repository there is no worktree");
-        let _ = std::fs::remove_dir_all(&wt);
-
         let result = remove_planned_checkout(&RepoLocks::default(), &repo, &stray, true);
 
         assert!(result.is_err(), "a stray directory must not be removed");
@@ -1605,8 +1464,6 @@ mod tests {
         let locks = RepoLocks::default();
 
         let result = remove_planned_checkout(&locks, &repo, &wt, true);
-        remove_planned_branch(&locks, &repo, &branch).expect("a branch in use is kept, not failed");
-
         assert!(result.is_err(), "a refused removal must surface");
         assert!(wt.join(".git").exists(), "the worktree was destroyed");
         let list = git_out(&repo, &["worktree", "list", "--porcelain"]);
@@ -1985,9 +1842,10 @@ git -C ../other worktree add -qb neighbor "$PWD/nested""#,
         remove_planned_checkout(&locks, &repo, &wt, true).unwrap();
         git(&repo, &["branch", "-D", &branch]);
         git_at(&repo, 1_700_000_000, &["branch", &branch, &oid]);
-        let resumed = RepoLocks::default();
+        let checkout = keepdeck_git::checkout::Checkout::open(&repo).unwrap();
         for (name, observation) in born {
-            remove_observed_branch(&resumed, &repo, &name, &observation).unwrap();
+            let removed = keepdeck_git::operation::branch::delete_observed(&checkout, &name, &observation).unwrap();
+            assert_eq!(removed, name != branch);
         }
         assert_eq!(git_out(&repo, &["rev-parse", &branch]).trim(), oid);
         assert!(!repo::branch_exists(&repo, "kd/born-side").unwrap());
@@ -2007,25 +1865,6 @@ git -C ../other worktree add -qb neighbor "$PWD/nested""#,
         assert!(!wt.exists());
         assert!(is_registered_worktree(&repo, &wt) == Some(false));
         remove_planned_checkout(&locks, &repo, &wt, true).expect("a repeat finds it gone");
-        let _ = std::fs::remove_dir_all(&repo);
-    }
-
-    #[test]
-    fn a_planned_branch_goes_unmerged_but_one_checked_out_elsewhere_is_kept() {
-        let (repo, wt, branch) = repo_with_worktree("door-branch");
-        std::fs::write(wt.join("feature.txt"), "work").unwrap();
-        git(&wt, &["add", "."]);
-        git(&wt, &["commit", "-q", "-m", "unmerged"]);
-        let locks = RepoLocks::default();
-
-        // Still checked out: somebody's, kept — and that is not a failure.
-        remove_planned_branch(&locks, &repo, &branch).expect("kept");
-        assert!(branch_listed(&repo, &branch));
-
-        remove_planned_checkout(&locks, &repo, &wt, true).expect("checkout gone");
-        remove_planned_branch(&locks, &repo, &branch).expect("deleted, unmerged commits and all");
-        assert!(!branch_listed(&repo, &branch));
-        remove_planned_branch(&locks, &repo, &branch).expect("a repeat finds it gone");
         let _ = std::fs::remove_dir_all(&repo);
     }
 }

@@ -53,6 +53,9 @@ pub struct Birth {
     pub checkout: Directory,
     pub admin: Directory,
     pub made_directory: bool,
+    /// Earlier observations could describe a replacement made by a hook.
+    #[serde(default)]
+    pub branch_proven: bool,
     pub branch_observation: Option<String>,
 }
 
@@ -97,15 +100,16 @@ pub enum Target {
     Workspace,
 }
 
-/// The plan for removing one worktree, written before its first step: the
-/// checkout, and the branches born in it — read from its reflog, which git
-/// erases with the checkout. Whether a branch is still somebody's is git's
-/// word at the moment of its deletion, not the plan's.
+/// The plan for removing one worktree, written before its first step.
+/// Only the original branch with a matching creation observation can
+/// follow the checkout. Older lists still reserve all their names.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Removal {
     pub repo: Dir,
     pub path: Dir,
     pub branches: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<Box<Receipt>>,
     /// Git binds the tip to the repository and the branch's own reflog.
     /// Older plans (including OID-only `tips`) reserve names only.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

@@ -125,7 +125,7 @@ fn a_write_holds_the_checkout_until_the_native_writer_finishes() {
     let deleted = |sim: &Sim| {
         sim.cleaned
             .iter()
-            .any(|how| matches!(how, Clean::Checkout { path, .. } if path.as_str() == FOLDER))
+            .any(|how| matches!(how, Clean::Checkout { ticket, .. } if ticket.path.as_str() == FOLDER))
     };
     assert!(sim.state.writers.contains_key(&permit));
     assert!(!deleted(&sim));

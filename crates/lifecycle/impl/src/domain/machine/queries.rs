@@ -5,6 +5,7 @@
 use super::{capture, create, Kind, State};
 use crate::domain::dir::Dir;
 use crate::domain::ids::{AttemptId, OpId, PaneId, TeamId, WorkspaceId};
+use crate::domain::journal::{Receipt, Ticket};
 use crate::domain::model::{Consent, Folder, Intent, Place, Refusal};
 use crate::domain::places;
 use crate::domain::world::TeamAt;
@@ -56,6 +57,31 @@ fn empty(refusal: Option<Refusal>) -> Preview {
     Preview { refusal, stops: Vec::new(), folders: Vec::new(), creations: Vec::new(), last_of: None }
 }
 
+/// A directory borrowed from the user or a registration seen only on
+/// the deck cannot authorize cleanup. A reused location is ambiguous.
+pub(super) fn owner<'a>(state: &'a State, teams: &[TeamId], path: &Dir, branch: Option<&str>) -> Option<&'a Receipt> {
+    let mut matching = state.receipts.iter().filter(|r| teams.contains(&r.team) && r.ticket.path == *path && Some(r.ticket.branch.as_str()) == branch);
+    let r = matching.next()?;
+    let ticket = &r.ticket;
+    (matching.next().is_none() && ticket.issue.is_none()
+        && ticket.plan.as_ref().is_some_and(|p| !p.attempt.is_empty())
+        && ticket.birth.as_ref().is_some_and(|birth| birth.made_directory)).then_some(r)
+}
+
+/// The preview can exclude sessions the close itself will stop. The
+/// cleanup also checks all remaining users once the stops have settled.
+pub fn preview_owner<'a>(state: &'a State, folder: &Folder) -> Option<(&'a Ticket, crate::domain::doors::Protection)> {
+    let teams: Vec<_> = state.world.teams.iter().filter(|(_, row)| {
+        matches!(&row.at, TeamAt::Attached { cwd, branch } if cwd == &folder.path && branch == &folder.branch)
+    }).map(|(id, _)| id.clone()).collect();
+    let receipt = owner(state, &teams, &folder.path, folder.branch.as_deref())?;
+    if receipt.ticket.repo != folder.repo { return None }
+    let mut paths = state.usage.history.iter().cloned().collect::<Vec<_>>();
+    paths.extend(state.world.workspaces.values().map(|ws| ws.cwd.clone()));
+    paths.extend(state.world.teams.iter().filter(|(id, _)| !teams.contains(id)).filter_map(|(_, row)| row.at.folder().cloned()));
+    Some((&receipt.ticket, super::managed::projects(state, paths)))
+}
+
 /// The folders a teardown of `teams` may delete: each team's own folder,
 /// never the workspace's root, and none with another team that stays anywhere
 /// in it, since a removal takes all that is under it — and the creations still out, whose checkout is the close's only once
@@ -84,8 +110,9 @@ fn deletable(state: &State, workspace: &WorkspaceId, teams: &[TeamId]) -> (Vec<F
             continue;
         }
         let shared = state.world.teams.iter().any(|(other, row)| !leaving.contains(other) && row.at.folder().is_some_and(|held| path.contains(held)));
-        if !shared {
-            folders.push(Folder { repo: ws.cwd.clone(), path, branch, stays: false });
+        let Some(receipt) = owner(state, std::slice::from_ref(team), &path, branch.as_deref()) else { continue };
+        if !shared && receipt.workspace == *workspace {
+            folders.push(Folder { repo: receipt.ticket.repo.clone(), path, branch, stays: false });
         }
     }
     (folders, creations)
@@ -112,7 +139,7 @@ impl Offer {
     pub fn outgrows(&self, consent: &Consent) -> bool {
         let unseen_stop = self.stops.iter().any(|pane| !consent.stops.contains(pane));
         let deletes = !consent.folders.is_empty() || !consent.tickets.is_empty();
-        let unseen_folder = self.folders.iter().any(|folder| !consent.folders.iter().any(|agreed| agreed.path == folder.path));
+        let unseen_folder = self.folders.iter().any(|folder| !consent.folders.iter().any(|agreed| agreed.repo == folder.repo && agreed.path == folder.path && agreed.branch == folder.branch));
         let unseen_creation = self.creations.iter().any(|op| !consent.tickets.contains(op));
         unseen_stop || (deletes && (unseen_folder || unseen_creation))
     }
@@ -123,7 +150,7 @@ impl Offer {
     /// stop. An agreed creation's checkout joins the folders only once git
     /// says its ticket made it (`create::hand_over`).
     pub fn agreed(&self, consent: Consent) -> Consent {
-        let folders = consent.folders.into_iter().filter(|agreed| !agreed.stays && self.folders.iter().any(|offered| offered.path == agreed.path)).collect();
+        let folders = consent.folders.into_iter().filter(|agreed| !agreed.stays && self.folders.iter().any(|offered| offered == agreed)).collect();
         let tickets = consent.tickets.into_iter().filter(|op| self.creations.contains(op)).collect();
         Consent { stops: consent.stops, folders, tickets }
     }
@@ -364,16 +391,22 @@ mod tests {
                 panes: vec![pane(1, "1"), pane(2, "2"), pane(3, "3"), pane(4, "r")],
             }],
         };
-        let state = crate::domain::machine::State::start(Vec::new());
+        let mut state = crate::domain::machine::State::start(Vec::new());
+        state.receipts.push(super::super::tests::owned(1));
         let next = update(&state, Event::Handshake { ask: crate::domain::ids::AskId(1), deck, load: Load::Loaded, starts: None });
         next.state.expect("booted")
     }
 
     #[test]
     fn a_disband_offers_its_own_folder_but_never_the_root_or_one_another_team_keeps() {
-        let state = booted();
+        let mut state = booted();
+        let mut previous = state.receipts[0].clone();
+        previous.team = team("old");
+        state.receipts[0].ticket.repo = Dir::new("/second");
+        state.receipts.push(previous);
         let own = preview(&state, &Intent::Disband { workspace: ws(), team: team("1"), consent: Default::default() });
         assert_eq!(own.folders.iter().map(|folder| folder.path.clone()).collect::<Vec<_>>(), [Dir::new("/wt/kd-app-1")]);
+        assert_eq!(own.folders[0].repo, Dir::new("/second"));
         assert_eq!(own.folders[0].branch.as_deref(), Some("kd/app/1"));
         assert_eq!(own.stops, [PaneId(1)]);
         let shared = preview(&state, &Intent::Disband { workspace: ws(), team: team("2"), consent: Default::default() });
@@ -382,7 +415,9 @@ mod tests {
         assert!(root.folders.is_empty(), "the root is never a deletion target");
         let everything = preview(&state, &Intent::CloseWorkspace { workspace: ws(), consent: Default::default() });
         let paths: Vec<_> = everything.folders.iter().map(|folder| folder.path.as_str().to_owned()).collect();
-        assert_eq!(paths, ["/wt/kd-app-1", "/wt/shared"], "the whole workspace leaves: the shared folder too, once");
+        assert_eq!(paths, ["/wt/kd-app-1"], "a shared external checkout is never offered");
+        state.receipts.remove(0);
+        assert!(disband_offer(&state, &ws(), &team("1")).folders.is_empty());
     }
 
     #[test]

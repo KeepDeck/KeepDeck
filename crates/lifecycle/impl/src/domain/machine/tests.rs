@@ -29,7 +29,17 @@ fn planned(op: OpId, path: Dir, taken: bool) -> Event {
 
 fn birth() -> Box<Birth> {
     let checkout = Directory { device: 1, inode: 3, created: None };
-    Box::new(Birth { admin: Directory { inode: 4, ..checkout }, checkout, made_directory: true, branch_observation: Some(BRANCH_OBSERVATION.into()) })
+    Box::new(Birth { admin: Directory { inode: 4, ..checkout }, checkout, made_directory: true, branch_proven: true, branch_observation: Some(BRANCH_OBSERVATION.into()) })
+}
+
+pub(super) fn owned(n: u64) -> crate::domain::journal::Receipt {
+    let path = Dir::new(&format!("/wt/kd-app-{n}"));
+    let op = OpId(1000 + n);
+    let Event::Probed { result: Ok(plan), .. } = planned(op, path.clone(), false) else { unreachable!() };
+    crate::domain::journal::Receipt {
+        op, workspace: ws(), team: team(&n.to_string()),
+        ticket: Ticket { repo: Dir::new("/repo"), path, branch: format!("kd/app/{n}"), plan: Some(plan), birth: Some(birth()), base: None, issue: None },
+    }
 }
 
 fn ws() -> WorkspaceId {
@@ -114,6 +124,7 @@ impl Sim {
 
     fn booted_with(deck: DeckFacts, journal: Vec<Entry>) -> Sim {
         let mut sim = Sim::new(journal);
+        sim.state.receipts.push(owned(1));
         let ask = sim.next_ask();
         sim.send(Event::Handshake { ask, deck, load: Load::Loaded , starts: None });
         sim
@@ -867,8 +878,8 @@ fn a_disband_deletes_its_folder_by_consent_and_forgets_its_tasks_and_mail() {
     assert!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })));
     let (repo, path) = (Dir::new("/repo"), Dir::new("/wt/kd-app-1"));
     assert!(sim.cleaned.contains(&Clean::Disarm { dir: path.clone() }));
-    assert!(sim.cleaned.contains(&Clean::Checkout { repo: repo.clone(), path, discard: true }));
-    assert!(sim.cleaned.contains(&Clean::BranchAt { repo, name: "kd/app/1".into(), observation: BRANCH_OBSERVATION.into() }));
+    assert!(sim.cleaned.iter().any(|c| matches!(c, Clean::Checkout { ticket, .. } if ticket.path == path && ticket.repo == repo)));
+    assert!(sim.cleaned.iter().any(|c| matches!(c, Clean::BranchAt { ticket, .. } if ticket.branch == "kd/app/1" && ticket.repo == repo)));
     assert!(!sim.cleaned.iter().any(|clean| matches!(clean, Clean::Stores { .. })), "a team's close leaves the workspace's stores alone");
     assert!(!sim.carried.contains(&Cmd::DeleteTeamTasks { workspace: ws(), team: team("1") }));
     assert!(sim.carried.contains(&Cmd::ForgetPaneMail { workspace: ws(), pane: PaneId(1) }));
@@ -900,8 +911,8 @@ fn a_close_plans_each_folder_before_its_first_step_and_removes_the_checkout_befo
     assert!(!sim.owed().iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::Checkout { .. }, .. })), "not before the plan is on disk");
     sim.flush_journals();
     let Some(Entry { work: Work::Close { removals, .. }, .. }) = sim.disk.get(&op) else { panic!("an entry") };
-    assert_eq!(removals[0].branches, ["feature", "kd/app/1"]);
-    assert_eq!(removals[0].observations["feature"], "b".repeat(40));
+    assert_eq!(removals[0].branches, ["kd/app/1"]);
+    assert!(removals[0].observations.is_empty());
     assert!(!removals[0].observations.contains_key("kd/app/1"), "consent alone proves no tip");
     // Plantings first, then the checkout, then its branches.
     let owed = sim.owed();
@@ -916,8 +927,33 @@ fn a_close_plans_each_folder_before_its_first_step_and_removes_the_checkout_befo
     assert!(owed.iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::Checkout { .. }, .. })));
     assert!(!owed.iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::BranchAt { .. }, .. })), "branches wait for the checkout");
     sim.drive();
-    assert!(sim.cleaned.iter().any(|step| matches!(step, Clean::BranchAt { name, observation, .. } if name == "feature" && observation == &"b".repeat(40))));
-    assert!(!sim.cleaned.iter().any(|step| matches!(step, Clean::BranchAt { name, .. } if name == "kd/app/1")));
+    assert!(!sim.cleaned.iter().any(|step| matches!(step, Clean::BranchAt { .. })));
+    assert!(sim.state.ops[&op].owed);
+    assert!(sim.warnings().iter().any(|w| matches!(w, Warning::StepFailed { step: Step::Branch { .. }, .. })));
+}
+
+#[test]
+fn a_close_retries_only_the_unsuccessful_branch_step_from_its_recorded_owner() {
+    let mut sim = Sim::booted();
+    sim.close(disband("1", consent_for_team_1()));
+    sim.drive_with(&failing(|how| matches!(how, Clean::BranchAt { .. })));
+    let entry = sim.disk.values().next().unwrap().clone();
+    assert!(entry.done.contains(&Step::Checkout { path: Dir::new("/wt/kd-app-1") }));
+    assert!(sim.state.ops[&entry.op].owed);
+    let mut facts = deck();
+    facts.workspaces[0].teams.remove(0);
+    facts.workspaces[0].panes.retain(|p| p.team != team("1"));
+    let mut next = Sim::booted_with(facts.clone(), vec![entry.clone()]);
+    next.drive();
+    assert!(!next.cleaned.iter().any(|c| matches!(c, Clean::Checkout { .. })));
+    assert!(next.cleaned.iter().any(|c| matches!(c, Clean::BranchAt { ticket, .. } if **ticket == owned(1).ticket)));
+    assert!(next.disk.is_empty());
+
+    let mut missing = Sim::new(vec![entry.clone()]);
+    missing.send(Event::Handshake { ask: AskId(1), deck: facts, load: Load::Loaded, starts: None });
+    missing.drive();
+    assert_eq!(missing.disk[&entry.op], entry);
+    assert!(!missing.cleaned.iter().any(|c| matches!(c, Clean::BranchAt { .. } | Clean::Checkout { .. })));
 }
 
 #[test]
@@ -925,6 +961,7 @@ fn a_branch_waits_for_its_own_checkout_not_the_first_of_its_repository() {
     let mut facts = deck();
     facts.workspaces[0].teams.push(TeamFacts { id: team("2"), at: TeamAtFacts::Attached { cwd: Dir::new("/wt/kd-app-2"), branch: Some("kd/app/2".into()) } });
     let mut sim = Sim::booted_with(facts, Vec::new());
+    sim.state.receipts.push(owned(2));
     sim.drive();
     let whole = Intent::CloseWorkspace { workspace: ws(), consent: Consent::default() };
     let offered = shown(&sim, &whole);
@@ -941,7 +978,7 @@ fn a_branch_waits_for_its_own_checkout_not_the_first_of_its_repository() {
                 Effect::ReadBranches { op, path, .. } => sim.observed_branches(op, path),
                 Effect::Stop { session, .. } => Event::SessionEnded { session },
                 // The first checkout of the repository goes; the second stays.
-                Effect::Clean { op, step, how: Clean::Checkout { path, .. }, .. } if path == Dir::new("/wt/kd-app-1") => Event::StepDone { op, step, result: Ok(()) },
+                Effect::Clean { op, step, how: Clean::Checkout { ticket, .. }, .. } if ticket.path == Dir::new("/wt/kd-app-1") => Event::StepDone { op, step, result: Ok(()) },
                 Effect::Clean { op, step, how: Clean::Disarm { .. } | Clean::Stores { .. } } => Event::StepDone { op, step, result: Ok(()) },
                 Effect::Clean { step, .. } if step == second => panic!("the second branch went before its checkout"),
                 _ => continue,
@@ -951,7 +988,7 @@ fn a_branch_waits_for_its_own_checkout_not_the_first_of_its_repository() {
         sim.apply(|_| true);
         sim.save();
     }
-    assert!(sim.owed().iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::Checkout { path, .. }, .. } if path == &Dir::new("/wt/kd-app-2"))), "its checkout is owed: {:?}", sim.owed());
+    assert!(sim.owed().iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::Checkout { ticket, .. }, .. } if ticket.path == Dir::new("/wt/kd-app-2"))), "its checkout is owed: {:?}", sim.owed());
 }
 
 #[test]
@@ -1180,9 +1217,8 @@ fn a_close_takes_over_a_creation_and_waits_for_its_git_step() {
     assert!(sim.state.ops.is_empty());
     assert!(!sim.state.world.teams.contains_key(&team("n")));
     // The agreed ticket's checkout and branch go once git is done with them.
-    assert!(sim.cleaned.contains(&Clean::Checkout { repo: ticket.repo.clone(), path: ticket.path.clone(), discard: true }), "{:?}", sim.cleaned);
-    assert!(sim.cleaned.contains(&Clean::BranchAt { repo: ticket.repo, name: ticket.branch, observation: BRANCH_OBSERVATION.into() }), "{:?}", sim.cleaned);
-    assert!(!sim.cleaned.iter().any(|clean| matches!(clean, Clean::Branch { .. })), "the creation must not roll back a handed-over branch");
+    assert!(sim.cleaned.iter().any(|c| matches!(c, Clean::Checkout { ticket: t, .. } if t.same_request(&ticket))), "{:?}", sim.cleaned);
+    assert!(sim.cleaned.iter().any(|c| matches!(c, Clean::BranchAt { ticket: t, .. } if t.same_request(&ticket))), "{:?}", sim.cleaned);
 }
 
 /// A creation a Close takes over while it is still choosing its place has
@@ -1229,7 +1265,7 @@ fn a_failed_creation_offers_no_folder_to_delete() {
     let forged = Consent { folders: vec![Folder { repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-5"), branch: Some("kd/app/5".into()), stays: false }], ..Consent::default() };
     sim.close(disband("p", forged));
     sim.drive();
-    assert!(!sim.cleaned.iter().any(|clean| matches!(clean, Clean::Checkout { .. } | Clean::Branch { .. })), "{:?}", sim.cleaned);
+    assert!(!sim.cleaned.iter().any(|clean| matches!(clean, Clean::Checkout { .. } | Clean::BranchAt { .. })), "{:?}", sim.cleaned);
 }
 
 /// A taken-over creation hands its checkout to its close: its own entry —
@@ -1296,7 +1332,7 @@ fn a_restored_close_cannot_claim_a_creation_by_path() {
         let mut sim = Sim::booted_with(deck(), disk);
         sim.drive();
         assert!(sim.state.ops[&OpId(5)].owed && sim.state.ops[&OpId(7)].owed);
-        assert!(!sim.cleaned.iter().any(|how| matches!(how, Clean::Checkout { .. } | Clean::Branch { .. })));
+        assert!(!sim.cleaned.iter().any(|how| matches!(how, Clean::Checkout { .. } | Clean::BranchAt { .. })));
         disk = sim.disk.into_values().collect();
         assert_eq!(disk, entries());
     }
@@ -1330,7 +1366,7 @@ fn a_taken_over_creation_git_refused_hands_its_close_nothing_to_delete() {
     sim.drive();
     assert!(sim.state.ops.is_empty());
     assert!(
-        !sim.cleaned.iter().any(|clean| matches!(clean, Clean::Checkout { .. } | Clean::Branch { .. })),
+        !sim.cleaned.iter().any(|clean| matches!(clean, Clean::Checkout { .. } | Clean::BranchAt { .. })),
         "the folder may be someone else's: {:?}",
         sim.cleaned
     );
@@ -1353,7 +1389,7 @@ fn a_folder_another_team_took_since_the_dialog_asked_is_neither_deleted_nor_empt
     assert_eq!(sim.refusal(close), None, "narrowed, not refused");
     sim.drive();
     assert!(!sim.state.sessions[&theirs].ended(), "team b's agent keeps running");
-    assert!(!sim.cleaned.iter().any(|clean| matches!(clean, Clean::Checkout { .. } | Clean::Branch { .. })), "{:?}", sim.cleaned);
+    assert!(!sim.cleaned.iter().any(|clean| matches!(clean, Clean::Checkout { .. } | Clean::BranchAt { .. })), "{:?}", sim.cleaned);
     assert!(!sim.state.world.teams.contains_key(&team("1")) && sim.state.world.teams.contains_key(&team("b")));
 }
 
@@ -1571,7 +1607,7 @@ fn settle_with_a_hung_hook(sim: &mut Sim) {
             let event = match effect {
                 Effect::Probe { op, path, .. } => planned(op, path, false),
                 Effect::CreateWorktree { op, .. } => Event::Created { op, result: Ok(birth()) },
-                Effect::ReadBranches { op, path, .. } => Event::BranchesRead { op, path, result: Ok(Vec::new()) },
+                Effect::ReadBranches { op, path, .. } => sim.observed_branches(op, path),
                 Effect::Clean { op, step, how } => {
                     if !sim.cleaned.contains(&how) {
                         sim.cleaned.push(how);
@@ -1614,8 +1650,38 @@ fn fork_waiting_for_git() -> (Sim, OpId, Ticket) {
     (sim, op, ticket)
 }
 
-/// A collision on the native create door is also a refusal for a fork.
-/// Roll back only its deck rows. The pre-existing checkout stays intact.
+#[test]
+fn a_restored_fork_only_undoes_its_recorded_attempt_and_never_repeats_a_completed_checkout() {
+    let (mut sim, op, mut ticket) = fork_waiting_for_git();
+    sim.flush_journals();
+    let interrupted = sim.disk[&op].clone();
+    ticket.birth = Some(birth());
+    let receipt = crate::domain::journal::Receipt { op, workspace: ws(), team: team("f"), ticket: ticket.clone() };
+    let restore = |entry, proof| {
+        let mut next = Sim::new(vec![entry]);
+        next.state.receipts.push(proof);
+        next.send(Event::Handshake { ask: AskId(1), deck: deck(), load: Load::Loaded, starts: None });
+        assert!(!next.owed().iter().any(|e| matches!(e, Effect::CreateWorktree { .. })));
+        next
+    };
+    let mut foreign = receipt.clone();
+    foreign.team = team("other");
+    let mut held = restore(interrupted.clone(), foreign);
+    held.drive();
+    assert_eq!(held.disk[&op], interrupted);
+    let mut undo = restore(interrupted, receipt.clone());
+    undo.drive_with(&failing(|how| matches!(how, Clean::BranchAt { .. })));
+    assert!(removed(&undo, &ticket));
+    let entry = undo.disk[&op].clone();
+    assert!(entry.done.contains(&Step::Checkout { path: ticket.path.clone() }));
+    let mut next = restore(entry, receipt);
+    next.drive();
+    assert!(!removed(&next, &ticket));
+    assert!(next.cleaned.iter().any(|c| matches!(c, Clean::BranchAt { ticket: t, .. } if **t == ticket)));
+    assert!(next.disk.is_empty());
+}
+
+/// An existing checkout belongs to neither a refused fork nor its hook.
 #[test]
 fn a_fork_refused_by_git_never_undoes_the_existing_checkout() {
     let (mut sim, op, ticket) = fork_waiting_for_git();
@@ -1623,7 +1689,7 @@ fn a_fork_refused_by_git_never_undoes_the_existing_checkout() {
     sim.send(Event::Created { op, result: Err(CreateError::Refused("already a checkout".into())) });
     assert!(!sim.owed().contains(&Effect::Stop { session: other }));
     sim.drive();
-    assert!(!sim.cleaned.iter().any(|how| matches!(how, Clean::Checkout { .. } | Clean::Branch { .. })));
+    assert!(!sim.cleaned.iter().any(|how| matches!(how, Clean::Checkout { .. } | Clean::BranchAt { .. })));
     assert!(sim.disk.is_empty() && !sim.state.world.teams.contains_key(&team("f")));
 }
 
@@ -1671,7 +1737,7 @@ fn a_close_queued_behind_an_uncertain_fork_gets_an_answer() {
         assert_eq!(snapshot(&run.state).teams[&team("f")], TeamPhase::Owed);
         assert_eq!(snapshot(&run.state).teams[&team("n")], TeamPhase::Live);
         assert!(run.owed().is_empty() && run.pending().is_empty());
-        assert!(!run.cleaned.iter().any(|how| matches!(how, Clean::Checkout { .. } | Clean::Branch { .. } | Clean::BranchAt { .. })));
+        assert!(!run.cleaned.iter().any(|how| matches!(how, Clean::Checkout { .. } | Clean::BranchAt { .. })));
     }
     assert!(matches!(lease(&mut next, 3, "/repo"), Answer::Leased { .. }));
 }
@@ -1689,14 +1755,14 @@ fn an_uncertain_add_stays_owed_after_close_and_restart() {
     sim.send(Event::Created { op, result: Err(CreateError::Uncertain { issue, reason: "metadata".into() }) });
     sim.drive();
     assert!(sim.state.ops[&op].owed);
-    assert!(!sim.cleaned.iter().any(|how| matches!(how, Clean::Checkout { .. } | Clean::Branch { .. })));
+    assert!(!sim.cleaned.iter().any(|how| matches!(how, Clean::Checkout { .. } | Clean::BranchAt { .. })));
     let expected = Ticket { issue: Some(issue), ..ticket };
     assert!(matches!(&sim.disk[&op].work, Work::Create { ticket: kept, .. } if kept == &expected));
     let mut next = Sim::booted_with(deck(), sim.disk.into_values().collect());
     next.drive();
     assert!(next.state.ops[&op].owed);
     assert!(matches!(&next.disk[&op].work, Work::Create { ticket: kept, .. } if kept == &expected));
-    assert!(!next.cleaned.iter().any(|how| matches!(how, Clean::Checkout { .. } | Clean::Branch { .. })));
+    assert!(!next.cleaned.iter().any(|how| matches!(how, Clean::Checkout { .. } | Clean::BranchAt { .. })));
 }
 
 /// A fork onto a team made for it in a new worktree, its hook hung past its
@@ -1724,7 +1790,7 @@ fn a_worktree_fork_with_a_hung_hook() -> (Sim, OpId, crate::domain::journal::Tic
 }
 
 fn removed(sim: &Sim, ticket: &crate::domain::journal::Ticket) -> bool {
-    sim.cleaned.contains(&Clean::Checkout { repo: ticket.repo.clone(), path: ticket.path.clone(), discard: true })
+    sim.cleaned.iter().any(|c| matches!(c, Clean::Checkout { ticket: t, .. } if t.same_request(ticket)))
 }
 
 /// `close` with the consent its dialog sends: everything it offers to
@@ -1831,7 +1897,9 @@ fn a_fork_restored_beside_the_close_that_took_it_over_leaves_the_checkout_to_tha
         assert!(sim.disk.values().any(|entry| matches!(entry.work, Work::Close { .. })), "{whose}: the Close's entry is not on disk");
         sim.disk.insert(fork, naming);
         let journal: Vec<Entry> = sim.disk.values().cloned().collect();
-        let mut again = Sim::booted_with(deck(), journal);
+        let mut again = Sim::new(journal);
+        again.state.receipts = sim.state.receipts.clone();
+        again.send(Event::Handshake { ask: AskId(1), deck: deck(), load: Load::Loaded, starts: None });
         again.drive();
         assert!(!removed(&again, &ticket), "{whose}: the restored fork took back the checkout its Close kept");
     }
@@ -2623,7 +2691,7 @@ fn an_unheld_removal_carries_whether_its_uncommitted_work_may_go() {
         let dir = Dir::new("/wt/kd-app-old");
         sim.intent(Intent::RemoveUnheld { workspace: ws(), path: dir.clone(), tag: None, discard });
         sim.drive();
-        assert!(sim.cleaned.contains(&Clean::Checkout { repo: Dir::new("/repo"), path: dir, discard }), "{:?}", sim.cleaned);
+        assert!(sim.cleaned.contains(&Clean::Unheld { repo: Dir::new("/repo"), path: dir, discard }), "{:?}", sim.cleaned);
     }
     let old: Work = serde_json::from_str(r#"{"kind":"removeUnheld","path":"/wt/x","tag":null}"#).unwrap();
     assert!(matches!(old, Work::RemoveUnheld { discard: false, .. }), "{old:?}");
@@ -2637,13 +2705,13 @@ fn an_unheld_checkout_that_would_not_go_is_said_and_the_removal_ends() {
     let mut sim = Sim::booted();
     let dir = Dir::new("/wt/kd-app-old");
     sim.intent(Intent::RemoveUnheld { workspace: ws(), path: dir.clone(), tag: None, discard: false });
-    sim.drive_with(&failing(|how| matches!(how, Clean::Checkout { .. })));
+    sim.drive_with(&failing(|how| matches!(how, Clean::Unheld { .. })));
     assert!(sim.carried.iter().any(|cmd| matches!(cmd, Cmd::WorktreeNotDeleted { path, .. } if *path == dir)), "no notice: {:?}", sim.carried);
     assert!(sim.state.ops.values().all(|op| !matches!(op.kind, Kind::RemoveUnheld(_))), "ended, not owed: {:?}", sim.state.ops);
     let again = sim.intent(Intent::RemoveUnheld { workspace: ws(), path: dir.clone(), tag: None, discard: true });
     assert_eq!(sim.refusal(again), None);
     sim.drive();
-    assert!(sim.cleaned.contains(&Clean::Checkout { repo: Dir::new("/repo"), path: dir, discard: true }));
+    assert!(sim.cleaned.contains(&Clean::Unheld { repo: Dir::new("/repo"), path: dir, discard: true }));
 }
 
 /// A stored repo and even explicit consent to discard say nothing about
@@ -2930,7 +2998,7 @@ fn a_restored_close_holds_its_branches_by_the_repository_its_entry_keeps() {
     }
     sim.drive();
     assert!(sim.state.ops[&OpId(7)].owed);
-    assert!(!sim.cleaned.iter().any(|step| matches!(step, Clean::Checkout { .. } | Clean::BranchAt { .. } | Clean::Branch { .. })), "a legacy tip cannot identify a checkout or branch");
+    assert!(!sim.cleaned.iter().any(|step| matches!(step, Clean::Checkout { .. } | Clean::BranchAt { .. })), "a legacy tip cannot identify a checkout or branch");
 }
 
 #[test]
@@ -3431,7 +3499,7 @@ fn a_creation_entry_without_a_matching_result_keeps_its_place_without_replaying(
     let mut sim = Sim::booted_with(deck(), vec![entry]);
     sim.drive();
     assert!(sim.state.ops[&OpId(3)].owed);
-    assert!(!sim.cleaned.iter().any(|how| matches!(how, Clean::Checkout { .. } | Clean::Branch { .. })));
+    assert!(!sim.cleaned.iter().any(|how| matches!(how, Clean::Checkout { .. } | Clean::BranchAt { .. })));
     assert!(super::create::held(&sim.state, &ws()).holds_branch("kd/app/7"));
     let owner = LaunchOwner::Plugin { plugin: "run".into(), workspace: ws() };
     let ask = sim.next_ask();
@@ -3915,7 +3983,7 @@ fn a_fork_restored_at_boot_takes_its_team_only_while_the_team_is_the_fork_s() {
         sim.drive();
         sim
     };
-    let kept_its_folder = |sim: &Sim| !sim.cleaned.iter().any(|clean| matches!(clean, Clean::Checkout { .. } | Clean::Branch { .. }));
+    let kept_its_folder = |sim: &Sim| !sim.cleaned.iter().any(|clean| matches!(clean, Clean::Checkout { .. } | Clean::BranchAt { .. }));
     let member = PaneId(2);
 
     let sim = restored(deck(), 1, "1", "/wt/kd-app-1");
@@ -4116,8 +4184,8 @@ fn a_fork_taken_back_removes_its_checkout_and_then_its_branch() {
     sim.send(Event::SessionEnded { session });
     sim.drive_leaving(&|cmd| matches!(cmd, Cmd::ReportBinding { .. }));
     let at = |wanted: &dyn Fn(&Clean) -> bool| sim.cleaned.iter().position(wanted);
-    let removed = at(&|clean| matches!(clean, Clean::Checkout { path, .. } if *path == checkout)).expect("the checkout goes");
-    let branch = at(&|clean| matches!(clean, Clean::Branch { name, .. } if name.starts_with("kd/app/"))).expect("its branch goes");
+    let removed = at(&|clean| matches!(clean, Clean::Checkout { ticket, .. } if ticket.path == checkout)).expect("the checkout goes");
+    let branch = at(&|clean| matches!(clean, Clean::BranchAt { ticket, .. } if ticket.branch.starts_with("kd/app/"))).expect("its branch goes");
     assert!(branch > removed, "the branch once nothing checks it out: {:?}", sim.cleaned);
     assert!(sim.state.ops.is_empty());
     assert_eq!(released(&sim), vec![(pane, false)], "its slot goes with its team");
@@ -4163,18 +4231,16 @@ fn a_close_during_a_forks_binding_deletes_the_forks_checkout_by_its_consent_only
         let folder = offer.folders.iter().find(|folder| folder.path == checkout).expect("the fork's checkout is offered");
         let name = folder.branch.clone().expect("the fork's branch");
         assert!(name.starts_with("kd/app/"));
-        let branch = Clean::BranchAt { repo: folder.repo.clone(), name, observation: BRANCH_OBSERVATION.into() };
         let folders: Vec<Folder> = if ticked { offer.folders } else { Vec::new() };
         let close = sim.close(Intent::CloseWorkspace { workspace: ws(), consent: Consent { folders, ..Consent::default() } });
         // Its launch cancelled at the start boundary, the fork's pane is
         // never bound: nobody answers that report.
         sim.drive_leaving(&|cmd| matches!(cmd, Cmd::ReportBinding { .. }));
         assert!(matches!(sim.answer(close), Some(Answer::Accepted { .. })), "ticked {ticked}: {:?}", sim.answer(close));
-        let removed = sim.cleaned.iter().filter(|clean| matches!(clean, Clean::Checkout { path, .. } if *path == checkout)).count();
-        assert!(!sim.cleaned.iter().any(|clean| matches!(clean, Clean::Branch { .. })), "the fork must not roll back the branch");
+        let removed = sim.cleaned.iter().filter(|clean| matches!(clean, Clean::Checkout { ticket, .. } if ticket.path == checkout)).count();
         assert_eq!(removed, usize::from(ticked), "ticked {ticked}: {:?}", sim.cleaned);
         if ticked {
-            assert!(sim.cleaned.contains(&branch), "{:?}", sim.cleaned);
+            assert!(sim.cleaned.iter().any(|c| matches!(c, Clean::BranchAt { ticket, .. } if ticket.branch == name)), "{:?}", sim.cleaned);
         } else {
             assert!(!sim.cleaned.iter().any(|clean| matches!(clean, Clean::BranchAt { .. })), "{:?}", sim.cleaned);
         }
@@ -4247,6 +4313,7 @@ fn a_fork_rolled_back_stops_what_runs_in_its_checkout_and_removes_one_step_after
     assert_eq!(paths, vec!["/c/scratch".to_string(), "/c/copy".to_string()]);
     assert!(!sim.owed().iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::Checkout { .. }, .. })), "one step after the other");
     sim.send(Event::StepDone { op: op_id, step, result: Ok(()) });
+    sim.flush_journals();
     assert!(sim.owed().iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::Checkout { .. }, .. })), "then the checkout goes");
 }
 
@@ -4307,6 +4374,7 @@ fn a_launch_admitted_into_a_forks_checkout_before_its_undo_goes_to_the_start_bou
     assert!(!sim.owed().iter().any(|e| matches!(e, Effect::Clean { .. })));
     sim.apply(changes_rows);
     sim.save();
+    sim.flush_journals();
     assert!(removes_checkout(&sim), "then the checkout goes");
 }
 
@@ -4759,7 +4827,7 @@ fn an_archive_takes_the_plantings_back_keeps_folders_and_layout_and_restore_brin
     sim.intent(Intent::Archive { workspace: ws() });
     sim.drive();
     assert!(sim.cleaned.contains(&Clean::Disarm { dir: Dir::new("/wt/kd-app-1") }), "the plantings go, as today: {:?}", sim.cleaned);
-    assert!(!sim.cleaned.iter().any(|clean| matches!(clean, Clean::Checkout { .. } | Clean::Branch { .. } | Clean::Stores { .. })));
+    assert!(!sim.cleaned.iter().any(|clean| matches!(clean, Clean::Checkout { .. } | Clean::BranchAt { .. } | Clean::Stores { .. })));
     assert!(sim.carried.contains(&Cmd::MarkArchived { workspace: ws(), panes: vec![PaneId(1), PaneId(2), PaneId(3)], park: vec![] }));
     assert!(!sim.carried.iter().any(|cmd| matches!(cmd, Cmd::RemovePane { .. } | Cmd::RemoveTeam { .. })), "the layout stays");
     assert_eq!(sim.state.world.panes.len(), 3);
@@ -5172,7 +5240,7 @@ fn a_team_that_settles_inside_a_checkout_while_it_is_being_closed_keeps_it() {
     sim.drive();
     assert_eq!(sim.refusal(create), None);
     assert!(sim.state.world.teams.contains_key(&team("b")) && !sim.state.world.teams.contains_key(&team("1")));
-    assert!(!sim.cleaned.iter().any(|clean| matches!(clean, Clean::Checkout { .. } | Clean::Branch { .. } | Clean::BranchAt { .. })), "{:?}", sim.cleaned);
+    assert!(!sim.cleaned.iter().any(|clean| matches!(clean, Clean::Checkout { .. } | Clean::BranchAt { .. })), "{:?}", sim.cleaned);
 }
 
 /// An agent seated on team r with the numbers the host drew: the pane it got.
@@ -5282,7 +5350,7 @@ fn a_checkout_is_removed_even_when_taking_its_plantings_back_failed() {
     sim.close(disband("1", consent_for_team_1()));
     sim.drive_with(&failing(|how| matches!(how, Clean::Disarm { .. })));
     assert!(!sim.cleaned.iter().any(|how| matches!(how, Clean::Disarm { .. })), "the planting stayed");
-    assert!(sim.cleaned.contains(&Clean::Checkout { repo: Dir::new("/repo"), path: Dir::new("/wt/kd-app-1"), discard: true }), "{:?}", sim.cleaned);
+    assert!(sim.cleaned.iter().any(|c| matches!(c, Clean::Checkout { ticket, .. } if ticket.path == Dir::new("/wt/kd-app-1"))), "{:?}", sim.cleaned);
     let op = sim.state.ops.values().next().expect("owed, not done");
     assert!(op.owed, "the failed step is owed to the next launch");
 }
@@ -5309,7 +5377,7 @@ fn a_close_without_consent_deletes_no_folder() {
     sim.drive();
     assert!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })));
     assert!(
-        !sim.cleaned.iter().any(|clean| matches!(clean, Clean::Checkout { .. } | Clean::Branch { .. })),
+        !sim.cleaned.iter().any(|clean| matches!(clean, Clean::Checkout { .. } | Clean::BranchAt { .. })),
         "the folder and its branch stay: {:?}",
         sim.cleaned
     );
@@ -6136,6 +6204,7 @@ impl Sim {
     /// Booted with the page's first facts about its panes: the starts are on.
     fn starting(facts: StartFacts) -> Sim {
         let mut sim = Sim::new(Vec::new());
+        sim.state.receipts.push(owned(1));
         let ask = sim.next_ask();
         sim.send(Event::Handshake { ask, deck: start_deck(), load: Load::Loaded, starts: Some(facts) });
         sim.drive();
@@ -10238,11 +10307,13 @@ fn moving_a_tip_exempts_only_the_requesting_teams_exact_attachment() {
 }
 
 #[test]
-fn a_delayed_branch_read_blocks_new_names_until_its_plan_holds_the_observed_names() {
+fn a_delayed_branch_read_blocks_new_names_until_its_plan_holds_only_the_owned_branch() {
     for (origin, busy) in [(Some("/shared"), true), (Some("/different"), false), (None, true)] {
         let mut sim = Sim::starting(root_facts());
-        sim.state.world.workspaces.get_mut(&ws()).unwrap().repo = origin.map(Dir::new);
-        sim.state.world.workspaces.get_mut(&elsewhere()).unwrap().repo = Some(Dir::new("/shared"));
+        sim.state.world.workspaces.get_mut(&ws()).unwrap().repo = Some(Dir::new("/first"));
+        sim.state.receipts[0].ticket.repo = Dir::new("/second");
+        sim.state.receipts[0].ticket.plan.as_mut().unwrap().common = Dir::new(origin.unwrap_or("/shared"));
+        sim.state.world.workspaces.get_mut(&elsewhere()).unwrap().repo = origin.map(|_| Dir::new("/shared"));
         let begin = |sim: &mut Sim, name: &str| {
             let ask = sim.next_ask();
             let generation = sim.state.live_roots().0[&elsewhere()].directory.generation;
@@ -10251,7 +10322,9 @@ fn a_delayed_branch_read_blocks_new_names_until_its_plan_holds_the_observed_name
             sim.answer(ask).unwrap()
         };
         let Answer::Leased { permit } = begin(&mut sim, "feature") else { panic!("before close") };
-        sim.close(disband("1", consent_for_team_1()));
+        let mut consent = consent_for_team_1();
+        consent.folders[0].repo = Dir::new("/second");
+        sim.close(disband("1", consent));
         for _ in 0..4 {
             sim.write_journals();
             sim.apply(|_| true);
@@ -10275,7 +10348,8 @@ fn a_delayed_branch_read_blocks_new_names_until_its_plan_holds_the_observed_name
         }
         assert_eq!(begin(&mut sim, "feature"), Answer::refused(Refusal::Busy));
         sim.send(Event::BranchesRead { op, path, result: Ok(vec![("feature".into(), "a".repeat(40))]) });
-        assert_eq!(begin(&mut sim, "feature"), Answer::refused(Refusal::LocationHeld));
+        assert_eq!(begin(&mut sim, "kd/app/1"), Answer::refused(Refusal::LocationHeld));
+        assert!(matches!(begin(&mut sim, "feature"), Answer::Leased { .. }));
         assert!(matches!(begin(&mut sim, "free"), Answer::Leased { .. }));
     }
 }
@@ -10322,7 +10396,7 @@ fn root_write_follows_one_attachment_and_holds_it_past_teardown_timeouts() {
     let Some(Answer::Accepted { op, .. }) = sim.answer(ask) else { panic!("close refused") };
     sim.send(Event::Timer(Timer::Leases { op }));
     sim.drive();
-    let removed = |sim: &Sim| sim.cleaned.iter().any(|step| matches!(step, Clean::Checkout { path, .. } if path.as_str() == "/wt/kd-app-1"));
+    let removed = |sim: &Sim| sim.cleaned.iter().any(|step| matches!(step, Clean::Checkout { ticket, .. } if ticket.path.as_str() == "/wt/kd-app-1"));
     assert!(!removed(&sim));
     sim.send(Event::WriteEnded { permit });
     sim.drive();

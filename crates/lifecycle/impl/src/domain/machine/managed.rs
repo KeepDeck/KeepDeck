@@ -130,7 +130,7 @@ pub(super) fn holding(state: &State, except: Option<OpId>, leaving: &BTreeSet<Te
         if let Some(path) = super::edit::moving_to(op) {
             dirs.insert(path);
         }
-        if let Some(creation) = create::create_of(op) {
+        if let Some(creation) = create::create_of(op).filter(|c| except.is_none() || c.taken_by != except) {
             if let Site::Existing { cwd } = &creation.site {
                 dirs.insert(cwd.clone());
             }
@@ -155,9 +155,13 @@ pub(super) fn protection(
     leaving: BTreeSet<TeamId>,
     panes: BTreeSet<PaneId>,
 ) -> crate::domain::doors::Protection {
+    projects(state, holding(state, Some(id), &leaving, &panes).into_iter().collect())
+}
+
+pub(super) fn projects(state: &State, paths: Vec<Dir>) -> crate::domain::doors::Protection {
     let roots = &state.world.workspaces;
     crate::domain::doors::Protection {
-        paths: holding(state, Some(id), &leaving, &panes).into_iter().collect(),
+        paths,
         bases: roots.values().filter_map(|ws| ws.base.clone()).collect(),
         repositories: roots.values().filter(|ws| ws.repo.is_some()).map(|ws| ws.cwd.clone()).collect(),
     }

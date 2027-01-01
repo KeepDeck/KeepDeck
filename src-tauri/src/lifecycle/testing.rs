@@ -36,9 +36,6 @@ impl Doors for FakeDoors {
         unreachable!()
     }
     fn verify_created(&self, _: &Ticket, _: &keepdeck_lifecycle::domain::doors::Protection) -> Result<(), String> { unreachable!() }
-    fn removable(&self, _repo: &Dir, paths: &[Dir]) -> Vec<bool> {
-        vec![true; paths.len()]
-    }
     fn read_branches(&self, _repo: &Dir, _path: &Dir) -> Result<Vec<(String, String)>, String> {
         Ok(Vec::new())
     }

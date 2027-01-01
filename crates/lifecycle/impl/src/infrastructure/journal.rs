@@ -264,6 +264,7 @@ mod tests {
                     tickets: vec![],
                 },
                 removals: vec![Removal {
+                    owner: None,
                     repo: Dir::new("/repo"),
                     path: Dir::new("/repo/wt"),
                     branches: vec!["kd/a1/1".into()],
@@ -316,7 +317,7 @@ mod tests {
                 })),
                 birth: Some(Box::new(Birth {
                     admin: Directory { inode: 6, ..checkout }, checkout,
-                    made_directory: true, branch_observation: Some("born".into()),
+                    made_directory: true, branch_proven: true, branch_observation: Some("born".into()),
                 })),
             },
         };

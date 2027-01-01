@@ -293,8 +293,19 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], deck: &DeckFacts
             owed = consent.tickets.iter().any(|id| journal.iter().any(|e| e.op == *id))
                 || consent.folders.iter().any(|folder| !removals.iter().any(|r| r.path == folder.path && r.repo == folder.repo))
                 || removals.iter().any(|r| {
-                    !entry.done.contains(&Step::Checkout { path: r.path.clone() })
-                        || r.branches.iter().any(|name| !entry.done.contains(&Step::Branch { repo: r.repo.clone(), name: name.clone() }))
+                    let checkout = entry.done.contains(&Step::Checkout { path: r.path.clone() });
+                    let branches = r.branches.iter().all(|name| entry.done.contains(&Step::Branch { repo: r.repo.clone(), name: name.clone() }));
+                    if checkout && branches { return false }
+                    let Some(receipt) = &r.owner else { return true };
+                    let ticket = &receipt.ticket;
+                    !state.boot.cleans() || state.usage.unknown()
+                        || !teams.contains(&receipt.team) || receipt.workspace != entry.workspace || ticket.repo != r.repo || ticket.path != r.path
+                        || r.branches.as_slice() != std::slice::from_ref(&ticket.branch)
+                        || !consent.folders.iter().any(|f| !f.stays && f.repo == ticket.repo && f.path == ticket.path && f.branch.as_ref() == Some(&ticket.branch))
+                        || super::queries::owner(state, teams, &ticket.path, Some(&ticket.branch)) != Some(receipt.as_ref())
+                        || state.world.teams.get(&receipt.team).is_some_and(|row| row.workspace != entry.workspace
+                            || !matches!(&row.at, TeamAt::Attached { cwd, branch } if cwd == &ticket.path && branch.as_ref() == Some(&ticket.branch)))
+                        || (!checkout && branches)
                 });
             teardown.removals = removals.clone();
             // Older closes substituted the checkout path for an unknown
@@ -366,11 +377,21 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], deck: &DeckFacts
                 create.ticket = ticket.clone();
                 create.created = true;
                 create.stage = CreateStage::Creating;
-                // A finished checkout removal no longer holds the path.
-                // A new session there cannot belong to this fork.
-                owed = create.uncertain() || create.undo_steps().iter().any(|step| !entry.done.contains(step));
-                if !owed {
+                if create.uncertain() {
+                    owed = true;
+                } else if create.undo_steps().iter().all(|step| entry.done.contains(step))
+                    || journal.iter().any(|e| e.workspace == entry.workspace && matches!(&e.work,
+                        Work::Close { teams, panes, .. } if teams.contains(team) || panes.contains(pane)))
+                {
+                    // A Close already took this fork. Its saved consent
+                    // remains authoritative even if the fork's write lagged.
                     create.ticket = None;
+                } else if state.world.members(team).iter().any(|member| member != pane) {
+                    owed = true;
+                } else if let Some(verified) = ticket.as_ref().and_then(|t| recovered(state, entry, team, t)) {
+                    create.ticket = Some(verified);
+                } else {
+                    owed = true;
                 }
                 create
             });

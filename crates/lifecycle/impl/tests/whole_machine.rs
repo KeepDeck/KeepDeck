@@ -43,7 +43,7 @@ fn planned(op: OpId, path: Dir, taken: bool) -> Event {
 
 fn birth() -> Box<Birth> {
     let checkout = Directory { device: 1, inode: 3, created: None };
-    Box::new(Birth { admin: Directory { inode: 4, ..checkout }, checkout, made_directory: true, branch_observation: None })
+    Box::new(Birth { admin: Directory { inode: 4, ..checkout }, checkout, made_directory: true, branch_observation: None, branch_proven: false })
 }
 
 thread_local! {
@@ -225,6 +225,7 @@ impl World {
                 let taken = self.rng.chance(20);
                 self.mail.push_back(planned(op, path, taken));
             }
+            Effect::VerifyCreated { op, .. } => self.mail.push_back(Event::Verified { op, result: result(fail) }),
             Effect::CreateWorktree { op, .. } => self.mail.push_back(Event::Created { op, result: result(fail).map(|_| birth()).map_err(CreateError::Refused) }),
             Effect::ManageWorktree { op, .. } => {
                 use keepdeck_lifecycle_api::worktree::{Failure, Status};

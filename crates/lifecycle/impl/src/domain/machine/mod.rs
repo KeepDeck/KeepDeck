@@ -474,14 +474,10 @@ pub enum Warning {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Clean {
-    /// A checkout removed. `discard`: what it holds uncommitted may go with
-    /// it — the consent of a close, or a checkout KeepDeck made and takes
-    /// back. Without it, a checkout found dirty is refused and stays.
-    Checkout { repo: Dir, path: Dir, discard: bool },
-    /// Rollback of a branch created by a provisioning ticket.
-    Branch { repo: Dir, name: String },
-    /// A close can delete only the exact branch observed before removal.
-    BranchAt { repo: Dir, name: String, observation: String },
+    /// Only a separate, explicit removal may request discard.
+    Unheld { repo: Dir, path: Dir, discard: bool },
+    Checkout { ticket: Box<Ticket>, protected: crate::domain::doors::Protection },
+    BranchAt { ticket: Box<Ticket>, protected: crate::domain::doors::Protection },
     Disarm { dir: Dir },
     /// This workspace's data, out of the stores of Rust.
     Stores { workspace: WorkspaceId },

@@ -166,16 +166,30 @@ fn registration(
     Some((checkout, row.clone(), admin))
 }
 
+// A hook can replace the branch with the same name and commit in the
+// very same reflog second. No observation taken after such an add can
+// identify the original ref. Probe both contexts, including custom hooks.
+fn without_hooks(root: &Path) -> bool {
+    let events = [
+        "post-checkout",
+        "reference-transaction",
+        "post-index-change",
+    ];
+    matches!(keepdeck_git::commit::hooks(root, events), Ok(false))
+}
+
 fn confirm(
     ticket: &Ticket,
     plan: &CreationPlan,
     before: Directory,
     made_directory: bool,
+    without_hooks_before: bool,
     protected: &Protection,
 ) -> Option<Box<Birth>> {
-    let (checkout, _, admin) = registration(ticket, plan, &before, protected)?;
+    let checkout = source(ticket, plan)?;
     let root = checkout.selected();
     let path = Path::new(plan.destination.as_str());
+    let branch_proven = without_hooks_before && without_hooks(root) && without_hooks(path);
     let branch_observation = provenance::created_branch_observations(root, path)
         .ok()
         .and_then(|found| found.into_iter().find(|(name, _)| name == &ticket.branch))
@@ -183,11 +197,13 @@ fn confirm(
         .filter(|token| {
             provenance::observation(&checkout, &ticket.branch, &plan.commit).as_ref() == Some(token)
         });
+    let (_, _, admin) = registration(ticket, plan, &before, protected)?;
     Some(Box::new(Birth {
         checkout: before,
         admin,
         made_directory,
-        branch_observation,
+        branch_proven,
+        branch_observation: branch_observation.filter(|_| branch_proven),
     }))
 }
 
@@ -212,7 +228,11 @@ fn verified(
     Ok((checkout, row))
 }
 
-pub(crate) fn verify(locks: &RepoLocks, ticket: &Ticket, protected: &Protection) -> Result<(), String> {
+pub(crate) fn verify(
+    locks: &RepoLocks,
+    ticket: &Ticket,
+    protected: &Protection,
+) -> Result<(), String> {
     let plan = ticket.plan.as_deref().ok_or_else(changed)?;
     let birth = ticket.birth.as_deref().ok_or_else(changed)?;
     let lock = locks.common.for_key(DirectoryId {
@@ -221,6 +241,64 @@ pub(crate) fn verify(locks: &RepoLocks, ticket: &Ticket, protected: &Protection)
     });
     let _guard = lock.read().expect("repository lock poisoned");
     verified(ticket, plan, birth, protected).map(drop)
+}
+
+/// A close or a rollback always uses the creation receipt. No discard,
+/// pruning or reconciliation by path is safe on this route.
+pub(crate) fn cleanup(
+    locks: &RepoLocks,
+    ticket: &Ticket,
+    protected: &Protection,
+    step: Cleanup,
+) -> Result<(), String> {
+    let plan = ticket.plan.as_deref().ok_or_else(changed)?;
+    let birth = ticket.birth.as_deref().ok_or_else(changed)?;
+    if !birth.made_directory || ticket.issue.is_some() || plan.attempt.is_empty() {
+        return Err(changed());
+    }
+    let lock = locks.common.for_key(DirectoryId {
+        device: plan.common_id.0,
+        inode: plan.common_id.1,
+    });
+    let _guard = lock.write().expect("repository lock poisoned");
+    match step {
+        Cleanup::Checkout => {
+            let (checkout, row) = verified(ticket, plan, birth, protected)?;
+            let action = worktree::Action::Remove { id: row.id };
+            let removal = worktree::preview(&checkout, &action).map_err(|e| format!("{e:?}"))?;
+            verified(ticket, plan, birth, protected)?;
+            match worktree::run(&checkout, &removal) {
+                Ok(worktree::ResultState::Completed) => Ok(()),
+                other => Err(format!("{other:?}")),
+            }
+        }
+        Cleanup::Branch => {
+            let checkout = source(ticket, plan).ok_or_else(changed)?;
+            let observation = birth
+                .branch_observation
+                .as_deref()
+                .filter(|_| birth.branch_proven)
+                .ok_or_else(changed)?;
+            let absent = matches!(fs::symlink_metadata(plan.destination.as_str()), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+            if !absent
+                || !intersecting(&checkout, &plan.destination, protected)
+                    .ok_or_else(changed)?
+                    .is_empty()
+            {
+                return Err(changed());
+            }
+            match branch::delete_observed(&checkout, &ticket.branch, observation) {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(changed()),
+                Err(e) => Err(format!("{e:?}")),
+            }
+        }
+    }
+}
+
+pub(crate) enum Cleanup {
+    Checkout,
+    Branch,
 }
 
 pub(crate) fn create(locks: &RepoLocks, ticket: &Ticket, protected: &Protection) -> Created {
@@ -270,6 +348,7 @@ pub(crate) fn create(locks: &RepoLocks, ticket: &Ticket, protected: &Protection)
     {
         return Err(changed());
     }
+    let without_hooks_before = without_hooks(root);
     add_worktree_with_base(
         root,
         path,
@@ -277,7 +356,15 @@ pub(crate) fn create(locks: &RepoLocks, ticket: &Ticket, protected: &Protection)
         &plan.commit,
         plan.base_ref.as_deref(),
     )?;
-    confirm(ticket, plan, before, made_directory, protected).ok_or_else(|| CreateError::Uncertain {
+    confirm(
+        ticket,
+        plan,
+        before,
+        made_directory,
+        without_hooks_before,
+        protected,
+    )
+    .ok_or_else(|| CreateError::Uncertain {
         issue: CreationIssue::Verification,
         reason: "git_worktree_changed".into(),
     })
@@ -296,12 +383,45 @@ mod tests {
         let protected = Protection::default();
         let mut ticket = plan(&repo, &path, "review", None).unwrap();
         ticket.birth = Some(create(&RepoLocks::default(), &ticket, &protected).unwrap());
-        let restored: Ticket = serde_json::from_slice(&serde_json::to_vec(&ticket).unwrap()).unwrap();
+        let restored: Ticket =
+            serde_json::from_slice(&serde_json::to_vec(&ticket).unwrap()).unwrap();
         let locks = RepoLocks::default();
         verify(&locks, &restored, &protected).unwrap();
         git(&repo, &["worktree", "remove", path.to_str().unwrap()]);
-        git(&repo, &["worktree", "add", path.to_str().unwrap(), "review"]);
+        git(
+            &repo,
+            &["worktree", "add", path.to_str().unwrap(), "review"],
+        );
         assert!(verify(&locks, &restored, &protected).is_err());
+        assert!(cleanup(&locks, &restored, &protected, Cleanup::Checkout).is_err());
+        assert!(path.join(".git").exists());
+    }
+
+    #[test]
+    fn a_post_checkout_replacement_is_never_the_branch_to_undo() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = project_repo(home.path(), "repo");
+        let path = home.path().join("linked");
+        crate::worktree::tests::install_post_checkout(
+            &repo,
+            r#"
+            set -e
+            ref=$(git symbolic-ref HEAD)
+            oid=$(git rev-parse HEAD)
+            export GIT_COMMITTER_DATE="$(git reflog show -1 --date=raw --format=%gD "$ref" | sed 's/.*@{//;s/}//')"
+            git update-ref -d "$ref" "$oid"
+            git branch review "$oid"
+        "#,
+        );
+        let protected = Protection::default();
+        let locks = RepoLocks::default();
+        let mut ticket = plan(&repo, &path, "review", None).unwrap();
+        ticket.birth = Some(create(&locks, &ticket, &protected).unwrap());
+        assert!(ticket.birth.as_ref().unwrap().branch_observation.is_none());
+        git(&repo, &["config", "--unset", "core.hooksPath"]);
+        cleanup(&locks, &ticket, &protected, Cleanup::Checkout).unwrap();
+        assert!(cleanup(&locks, &ticket, &protected, Cleanup::Branch).is_err());
+        assert!(keepdeck_git::repo::branch_exists(&repo, "review").unwrap());
     }
 
     #[test]
@@ -314,6 +434,13 @@ mod tests {
         let ticket = plan(&repo, &path, "without", None).unwrap();
         let birth = create(&RepoLocks::default(), &ticket, &protected).unwrap();
         assert!(birth.branch_observation.is_none());
+        let ticket = Ticket {
+            birth: Some(birth),
+            ..ticket
+        };
+        let locks = RepoLocks::default();
+        cleanup(&locks, &ticket, &protected, Cleanup::Checkout).unwrap();
+        assert!(cleanup(&locks, &ticket, &protected, Cleanup::Branch).is_err());
         assert!(keepdeck_git::repo::branch_exists(&repo, "without").unwrap());
 
         // Pin both ref writes to the same second. A normal add can cross a
@@ -338,10 +465,41 @@ mod tests {
                 &pinned.commit,
             ],
         );
-        let birth = confirm(&ticket, pinned, before, true, &protected).unwrap();
+        let birth = confirm(&ticket, pinned, before, true, true, &protected).unwrap();
         let expected =
             provenance::observation(&Checkout::open(&repo).unwrap(), "with", &pinned.commit)
                 .unwrap();
         assert_eq!(birth.branch_observation, Some(expected));
+        let ticket = Ticket {
+            birth: Some(birth),
+            ..ticket
+        };
+        let alias = home.path().join("alias");
+        std::os::unix::fs::symlink(&path, &alias).unwrap();
+        let mut held = protected.clone();
+        held.paths
+            .push(Dir::new(alias.join("nested").to_str().unwrap()));
+        assert!(cleanup(&locks, &ticket, &held, Cleanup::Checkout).is_err());
+        fs::write(path.join("user"), "keep").unwrap();
+        assert!(cleanup(&locks, &ticket, &protected, Cleanup::Checkout).is_err());
+        assert_eq!(fs::read(path.join("user")).unwrap(), b"keep");
+        fs::remove_file(path.join("user")).unwrap();
+        cleanup(&locks, &ticket, &protected, Cleanup::Checkout).unwrap();
+        assert!(!path.exists());
+        // A restart between steps must never touch a new directory at
+        // this path, even if it is empty and absent from the Git listing.
+        fs::create_dir(&path).unwrap();
+        assert!(cleanup(&locks, &ticket, &protected, Cleanup::Branch).is_err());
+        assert!(keepdeck_git::repo::branch_exists(&repo, "with").unwrap());
+        fs::remove_dir(&path).unwrap();
+        cleanup(&locks, &ticket, &protected, Cleanup::Branch).unwrap();
+        assert!(!keepdeck_git::repo::branch_exists(&repo, "with").unwrap());
+
+        // The ref deletion ran but its journal acknowledgement was lost.
+        // A replacement with the same tip and birth second must survive.
+        let commit = &ticket.plan.as_ref().unwrap().commit;
+        git_at(&repo, 1_700_000_000, &["branch", "with", commit]);
+        assert!(cleanup(&locks, &ticket, &protected, Cleanup::Branch).is_err());
+        assert!(keepdeck_git::repo::branch_exists(&repo, "with").unwrap());
     }
 }

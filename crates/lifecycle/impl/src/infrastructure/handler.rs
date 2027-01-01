@@ -55,7 +55,7 @@ const STORE_CLEAN_LIMIT: Duration = Duration::from_secs(30);
 /// the step is left owed for the next launch, never counted as done.
 fn clean_limit(how: &Clean) -> Option<Duration> {
     match how {
-        Clean::Checkout { .. } | Clean::Branch { .. } | Clean::BranchAt { .. } | Clean::TagHead { .. } => None,
+        Clean::Checkout { .. } | Clean::Unheld { .. } | Clean::BranchAt { .. } | Clean::TagHead { .. } => None,
         Clean::Disarm { .. } | Clean::Stores { .. } | Clean::Retain { .. } | Clean::Discard { .. } => Some(STORE_CLEAN_LIMIT),
     }
 }
@@ -203,7 +203,7 @@ mod tests {
         let late = bounded(clean_limit(&stores), stuck()).await;
         assert!(late.unwrap_err().contains("left owed"));
         assert_eq!(bounded(clean_limit(&stores), async { Ok(()) }).await, Ok(()));
-        let checkout = Clean::Checkout { repo: Dir::new("/repo"), path: Dir::new("/wt"), discard: true };
+        let checkout = Clean::Unheld { repo: Dir::new("/repo"), path: Dir::new("/wt"), discard: true };
         assert_eq!(clean_limit(&checkout), None);
         let slow_git = tokio::time::timeout(STORE_CLEAN_LIMIT * 10, bounded(None, stuck())).await;
         assert!(slow_git.is_err(), "still waited on, long past any store's limit");
