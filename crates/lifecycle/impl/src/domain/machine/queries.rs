@@ -421,9 +421,10 @@ pub fn claims(state: &State, dir: &Dir) -> Vec<Claim> {
         }
     }
     for (&op, row) in &state.ops {
-        if create::holds_folder(row, |held| held == dir) {
+        let scope = row.scope();
+        if scope.resume_start.as_ref() == Some(dir) || create::holds_folder(row, |held| held == dir) {
             claims.push(Claim::Creation { op });
-        } else if row.scope().folders.contains(dir) || matches!(&row.kind, Kind::Teardown(t) if t.removals.iter().any(|removal| &removal.path == dir)) {
+        } else if scope.leaving.contains(dir) || matches!(&row.kind, Kind::Teardown(t) if t.removals.iter().any(|removal| &removal.path == dir)) {
             claims.push(Claim::Removal { op });
         }
     }

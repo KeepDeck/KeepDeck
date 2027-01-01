@@ -19,17 +19,19 @@ use crate::domain::model::{self, Answer, Continuation, Intent, Landing, Minted, 
 use crate::domain::world::TeamAt;
 use std::collections::BTreeSet;
 
-/// What an exclusive operation holds.
+/// What an operation holds against competing changes.
 #[derive(Default)]
 pub struct Scope {
     pub workspace: Option<WorkspaceId>,
     pub teams: BTreeSet<TeamId>,
     pub panes: BTreeSet<PaneId>,
-    pub folders: BTreeSet<Dir>,
+    pub leaving: BTreeSet<Dir>,
+    /// A pending resume needs its directory intact and open for launch preparation.
+    pub resume_start: Option<Dir>,
 }
 
 impl Op {
-    /// What this operation holds — nothing for an additive one.
+    /// What this operation holds while it is under way.
     pub fn scope(&self) -> Scope {
         let mut scope = Scope::default();
         match &self.kind {
@@ -39,7 +41,7 @@ impl Op {
                 }
                 scope.teams.extend(teardown.teams.iter().cloned());
                 scope.panes.extend(teardown.panes.iter().copied());
-                scope.folders.extend(teardown.deleting());
+                scope.leaving.extend(teardown.deleting());
             }
             Kind::Create(create) => {
                 scope.teams.insert(create.team.clone());
@@ -52,37 +54,36 @@ impl Op {
             Kind::InspectProject(pending) if pending.adding() => {}
             Kind::InspectProject(_) | Kind::CreateWorkspace | Kind::Restore => scope.workspace = Some(self.workspace.clone()),
             Kind::RemoveUnheld(unheld) => {
-                scope.folders.insert(unheld.path.clone());
+                scope.leaving.insert(unheld.path.clone());
             }
             Kind::ManageWorktree(job) => {
                 scope.teams.extend(job.request.team.iter().cloned());
-                scope.folders.insert(Dir::new(&job.request.ticket.path));
-                scope.folders.extend(job.destination());
+                scope.leaving.insert(Dir::new(&job.request.ticket.path));
+                scope.leaving.extend(job.destination());
             }
             // A fork taken back: its checkout is leaving, and nothing new is
             // let into it — until a Close took that checkout over.
             Kind::Fork(fork) => {
                 if fork.stage == create::ForkStage::Undoing {
                     let own = fork.create.as_ref().filter(|create| !create.abandoned);
-                    scope.folders.extend(own.and_then(|create| create.ticket.as_ref()).map(|ticket| ticket.path.clone()));
+                    scope.leaving.extend(own.and_then(|create| create.ticket.as_ref()).map(|ticket| ticket.path.clone()));
                 }
             }
             Kind::Seat(seat) => {
-                // A history resume may be the only pending user of its path.
-                scope.folders.extend(seat.start.iter().map(|start| Dir::new(&start.cwd)));
+                scope.resume_start = seat.start.as_ref().map(|start| Dir::new(&start.cwd));
             }
             Kind::AddFolder | Kind::DetachFolder { .. } | Kind::EditWorkspace | Kind::Relocate(_) | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
         }
         if self.owed {
             if let Some(create) = create::create_of(self) {
                 scope.teams.insert(create.team.clone());
-                scope.folders.extend(create.ticket.iter().map(|ticket| ticket.path.clone()));
+                scope.leaving.extend(create.ticket.iter().map(|ticket| ticket.path.clone()));
             }
             if let Kind::Fork(fork) = &self.kind {
                 scope.panes.insert(fork.pane);
             }
             if let Some(teardown) = self.teardown() {
-                scope.folders.extend(teardown.removals.iter().map(|r| r.path.clone()));
+                scope.leaving.extend(teardown.removals.iter().map(|r| r.path.clone()));
             }
         }
         scope
@@ -141,8 +142,12 @@ impl State {
 }
 
 impl Scope {
+    pub(super) fn held_folders(self) -> impl Iterator<Item = Dir> {
+        self.leaving.into_iter().chain(self.resume_start)
+    }
+
     fn is_empty(&self) -> bool {
-        self.workspace.is_none() && self.teams.is_empty() && self.panes.is_empty() && self.folders.is_empty()
+        self.workspace.is_none() && self.teams.is_empty() && self.panes.is_empty() && self.leaving.is_empty() && self.resume_start.is_none()
     }
 }
 

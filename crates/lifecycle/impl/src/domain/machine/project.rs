@@ -350,7 +350,7 @@ pub(super) fn validate(
                 || create::reserved(state, at)
                 || state.ops.values().any(|op| {
                     create::holds_folder(op, |dir| dir.overlaps(at))
-                        || op.scope().folders.iter().any(|dir| dir.overlaps(at))
+                        || op.scope().held_folders().any(|dir| dir.overlaps(at))
                 })
                 || facts.bases.iter().any(|base| at.contains(base))
             {

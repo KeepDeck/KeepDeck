@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { SessionHandle } from "../../domain/journal";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
 import { commandsHeard, useHost } from "../../testing/host/host";
 import { startDeck, type Deck } from "../../testing/host/deck";
-import { STUB_AGENT } from "../../testing/host/stubPlugin";
+import { STUB_AGENT, type StubAgentControl } from "../../testing/host/stubPlugin";
 import { assignmentCommand, expectAssignment } from "./assignment.test-support";
 
 /**
@@ -24,7 +24,7 @@ describe("a recorded conversation continued, on the host", () => {
     deck = null;
   });
 
-  const open = async () => (deck = await startDeck(host()));
+  const open = async (told: Partial<StubAgentControl> = {}) => (deck = await startDeck(host(), told));
   const expectReviewer = (d: Deck, pane: string, team: string, mark: number) => {
     const assignmentUuid = expectAssignment(d, pane, team, "reviewer-1");
     expect(assignmentCommand(commandsHeard(host(), "addPane", mark), pane)).toMatchObject({ pane, team, assignmentUuid });
@@ -92,9 +92,22 @@ describe("a recorded conversation continued, on the host", () => {
         v: 1, e: "record", wsId,
         record: { ...source, branch: "review", teamId: team, state: "closed", boundAt: "1", endedAt: "2" },
       }) + "\n");
-      const d = await open();
+      const path = ".stub/config";
+      const d = await open({
+        armPlan(_input, output) {
+          output.cwd.push({ kind: "file", path, content: "ready" });
+        },
+      });
       await host().until("the loaded project is ready", () => d.settled());
+      const opening = host().hold({ request: "pty_open" });
       const pane = minted(await d.runtime.orchestrator.resumeSession(wsId, source, { team, role: "lead", asker: "agent" }));
+      try {
+        await opening.caught;
+        expect(readFileSync(join(original, path), "utf8")).toBe("ready");
+        expect(existsSync(join(shared, path))).toBe(false);
+      } finally {
+        opening.release();
+      }
       expect(d.pane(pane).team.teamId).toBe(team);
       expect(d.pane(pane).start).toEqual({ kind: "fixed", cwd: original, branch: "review" });
       expect(d.stub.plans.find(plan => plan.hook === "resume")?.input).toMatchObject({ cwd: original, branch: "review" });

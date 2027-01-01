@@ -178,7 +178,7 @@ struct ScopedOp<'a> {
 #[derive(Default)]
 struct Batch<'a> {
     rows: Vec<ScopedOp<'a>>,
-    folders: BTreeSet<Dir>,
+    leaving: BTreeSet<Dir>,
     workspace: BTreeMap<WorkspaceId, usize>,
     team: BTreeMap<TeamId, usize>,
 }
@@ -215,7 +215,7 @@ impl<'a> Reading<'a> {
                     batch.team.entry(team.clone()).or_insert(index);
                 }
             }
-            batch.folders.extend(scope.folders.iter().cloned());
+            batch.leaving.extend(scope.leaving.iter().cloned());
             batch.rows.push(ScopedOp { id, op, scope });
         }
         Self { scopes: Some(batch), ..Self::live(state) }
@@ -245,8 +245,8 @@ impl<'a> Reading<'a> {
 
     pub fn folder_leaving(&self, dir: &Dir) -> bool {
         match &self.scopes {
-            Some(batch) => batch.folders.contains(dir),
-            None => self.state.ops.values().any(|op| op.scope().folders.contains(dir)),
+            Some(batch) => batch.leaving.contains(dir),
+            None => self.state.ops.values().any(|op| op.scope().leaving.contains(dir)),
         }
     }
 
