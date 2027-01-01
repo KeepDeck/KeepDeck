@@ -15,7 +15,9 @@ impl Time {
     pub(super) fn of(value: f64) -> Self {
         let bits = if value == 0.0 { 0 } else { value.to_bits() };
         let sign = 1 << 63;
-        Self { bits: if bits & sign == 0 { bits ^ sign } else { !bits } }
+        Self {
+            bits: if bits & sign == 0 { bits ^ sign } else { !bits },
+        }
     }
 }
 
@@ -59,20 +61,44 @@ pub struct AccountIndex {
 
 impl AccountIndex {
     /// Apply the same replacement to both indexes as to the session's accounts.
-    pub fn update(&mut self, starts: &mut Starts, first_seen: f64, key: Key, old: Option<&Account>, new: Option<&Account>) {
-        let eligible = |account: &Account| may_count_from_zero(account.began, first_seen).then(|| Time::of(account.began));
+    pub fn update(
+        &mut self,
+        starts: &mut Starts,
+        first_seen: f64,
+        key: Key,
+        old: Option<&Account>,
+        new: Option<&Account>,
+    ) {
+        let eligible = |account: &Account| {
+            may_count_from_zero(account.began, first_seen).then(|| Time::of(account.began))
+        };
         let (was, now) = (old.and_then(eligible), new.and_then(eligible));
         if was != now {
             starts.replace(was, now);
             self.starts.replace(was, now);
         }
-        let ready = |account: &Account| (account.amounts.is_some() && !account.began.is_nan()).then(|| Time::of(account.began));
-        regroup(&mut self.ready, key, old.and_then(ready).as_ref(), new.and_then(ready).as_ref());
-        regroup(&mut self.models, key, old.and_then(|a| a.model.as_ref()), new.and_then(|a| a.model.as_ref()));
+        let ready = |account: &Account| {
+            (account.amounts.is_some() && !account.began.is_nan()).then(|| Time::of(account.began))
+        };
+        regroup(
+            &mut self.ready,
+            key,
+            old.and_then(ready).as_ref(),
+            new.and_then(ready).as_ref(),
+        );
+        regroup(
+            &mut self.models,
+            key,
+            old.and_then(|a| a.model.as_ref()),
+            new.and_then(|a| a.model.as_ref()),
+        );
     }
 
     pub(crate) fn of_model(&self, model: &str) -> impl Iterator<Item = &Key> {
-        self.models.get(model).into_iter().flat_map(|keys| keys.iter())
+        self.models
+            .get(model)
+            .into_iter()
+            .flat_map(|keys| keys.iter())
     }
 
     pub(super) fn of_count(&self, at: Time) -> impl Iterator<Item = &Key> {

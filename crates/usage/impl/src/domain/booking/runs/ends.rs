@@ -18,7 +18,10 @@ pub(super) struct End {
 
 impl End {
     pub fn of(process: &Process) -> Self {
-        Self { ended: Time::of(process.ended), running: Time::of(process.running) }
+        Self {
+            ended: Time::of(process.ended),
+            running: Time::of(process.running),
+        }
     }
 
     fn common(self, other: Self) -> u32 {
@@ -37,8 +40,16 @@ pub(super) struct Ends {
 
 impl Ends {
     pub fn keep(&mut self, end: End, begun: Option<f64>) {
-        let up_to = begun.filter(|at| !at.is_nan()).map(Time::of).filter(|at| *at > end.ended);
-        let leaf = Arc::new(Node { first: end, last: end, up_to, children: None });
+        let up_to = begun
+            .filter(|at| !at.is_nan())
+            .map(Time::of)
+            .filter(|at| *at > end.ended);
+        let leaf = Arc::new(Node {
+            first: end,
+            last: end,
+            up_to,
+            children: None,
+        });
         self.root = Some(match self.root.take() {
             None => leaf,
             Some(root) => root.insert(leaf),
@@ -75,7 +86,12 @@ struct Node {
 
 impl Node {
     fn join(left: Arc<Self>, right: Arc<Self>) -> Arc<Self> {
-        Arc::new(Self { first: left.first, last: right.last, up_to: left.up_to.max(right.up_to), children: Some((left, right)) })
+        Arc::new(Self {
+            first: left.first,
+            last: right.last,
+            up_to: left.up_to.max(right.up_to),
+            children: Some((left, right)),
+        })
     }
 
     fn insert(self: &Arc<Self>, leaf: Arc<Self>) -> Arc<Self> {
@@ -83,9 +99,15 @@ impl Node {
         let shared = self.first.common(leaf.first);
         if shared < split {
             // The new end diverges before this branch.
-            return if leaf.first < self.first { Self::join(leaf, self.clone()) } else { Self::join(self.clone(), leaf) };
+            return if leaf.first < self.first {
+                Self::join(leaf, self.clone())
+            } else {
+                Self::join(self.clone(), leaf)
+            };
         }
-        let Some((left, right)) = &self.children else { return leaf };
+        let Some((left, right)) = &self.children else {
+            return leaf;
+        };
         if shared > split {
             Self::join(left.insert(leaf), right.clone())
         } else {
@@ -114,7 +136,9 @@ impl Node {
         if self.first.ended >= at || self.up_to? < at {
             return None;
         }
-        let Some((left, right)) = &self.children else { return Some(self.first.running) };
+        let Some((left, right)) = &self.children else {
+            return Some(self.first.running);
+        };
         match (left.lost_after(at), right.lost_after(at)) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
