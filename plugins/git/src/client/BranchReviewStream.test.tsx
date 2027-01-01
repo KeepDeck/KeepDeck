@@ -1,14 +1,195 @@
 // @vitest-environment happy-dom
 import { act, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it } from "vitest";
-import type { GitOperations, GitReviewAction, GitReviewAnswer, GitReviewInput, GitReviewResult, ReviewDraft, ReviewThread } from "@keepdeck/plugin-api";
+import { expect, it, vi } from "vitest";
+import type { GitOperations, GitReviewAction, GitReviewAnswer, GitReviewInput, GitReviewResult, GitSnapshot, ReviewDraft, ReviewThread } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { BranchReviewStream } from "./BranchReviewStream";
 import { NextReviewRound } from "./NextReviewRound";
 import { createBranchReviewFiles } from "./branchReviewFiles";
 import { BranchReviewInputs, createBranchReview } from "./branchReviewModel";
+import { BranchReview, BranchReviewMemory } from "./BranchReview";
+import type { BranchHistoryState } from "./branchHistory";
+import { referenceIndex } from "./navigationModel";
+
+it("evicts old Review view state while keeping input and unresolved operations", () => {
+  const memory = new BranchReviewMemory();
+  const first = memory.reading("first");
+  first.view.filter = "src";
+  const input = {
+    id: "input", comparison: "first", checkout: "worktree", path: "file.ts", snapshot: "first", body: "unfinished",
+    location: { file: "file.ts", side: "after" as const, first: 0, end: 1 }, origin: 0,
+  };
+  first.inputs.put(input);
+  first.attempts.drafts.set(input.id, { kind: "create", side: "after", first: 0, end: 1, body: input.body, key: "create-1" });
+  const publication = { snapshot: "first", action: { kind: "publish" as const, key: "publish-1", reviewUid: "review", round: 1,
+    selected: [{ messageId: "draft", version: 1 }], recipients: [] } };
+  first.attempts.publication = publication;
+  for (let index = 0; index < 64; index++) memory.reading(String(index));
+
+  const reopened = memory.reading("first");
+  expect(reopened.view.filter).toBe("");
+  expect(reopened.inputs.getSnapshot()).toContain(input);
+  expect(reopened.attempts.drafts.get(input.id)?.key).toBe("create-1");
+  expect(reopened.attempts.publication).toBe(publication);
+  expect(memory.reading("different").attempts.publication).toBeUndefined();
+  reopened.attempts.publication = undefined;
+  expect(first.attempts.publication).toBeUndefined();
+});
+
+it("keeps the open comparison and reply while the Git graph changes", async () => {
+  const round = { reviewUid: "review", number: 1 };
+  const summary = { current: round, number: 1, snapshot: "tip" };
+  const thread: ReviewThread = {
+    root: { author: { kind: "user" }, revision: {
+      message: { reviewUid: round.reviewUid, messageId: "question" }, threadId: "question", anchor: null,
+      version: 1, round: 1, body: "A question about the branch",
+    } },
+    status: "open", version: 1, canDecide: false, canMarkReady: false, canReopen: false,
+  };
+  const replies = ["Earlier reply", "Later reply"].map((body, index) => ({
+    ...thread.root,
+    revision: { ...thread.root.revision, message: { reviewUid: round.reviewUid, messageId: `reply-${index}` }, body },
+  }));
+  const files = Array.from({ length: 28 }, (_, index) => {
+    const side = { path: `file-${index}.ts`, mode: 0o100644 };
+    return { index, kind: "modified" as const, score: null, before: { ...side, oid: "before" }, after: { ...side, oid: "after" } };
+  });
+  let releaseOld!: (result: Awaited<ReturnType<GitOperations["range"]>>) => void;
+  const late = new Promise<Awaited<ReturnType<GitOperations["range"]>>>(resolve => { releaseOld = resolve; });
+  let releaseRange!: () => void;
+  const pending = new Promise<void>(resolve => { releaseRange = resolve; });
+  let live = "tip";
+  const git = {
+    range: vi.fn<GitOperations["range"]>(async (scope, version, choice) => {
+      if (version === "late") return late;
+      if (version === "stale") return { ok: false, error: "stale" };
+      if (version === "refresh") await pending;
+      if (version === "revoked") return { ok: false, error: "revoked" };
+      if (choice.kind !== "branch") return { ok: false, error: "stale" };
+      return { ok: true, value: { scope, version, range: { parent: choice.left, commit: choice.right },
+        selection: `${version}/${choice.right}`, changes: files, next: null } };
+    }),
+    async compareCommit(scope, version, _, index) {
+      const { before, after } = files[index];
+      return { ok: true, value: { scope, version,
+        before: { ...before, content: { kind: "text", text: "previous line\n" } },
+        after: { ...after, content: { kind: "text", text: "changed line\n" } },
+        edits: [{ before: 0, after: 0, removed: 1, added: 1 }],
+      } };
+    },
+    async review() { return { ok: false, error: "unavailable" }; },
+    async reviewAccess() { return { ok: true, result: { kind: "reviews", items: [summary], before: null }, recipients: [] }; },
+    reviewBranch: vi.fn<NonNullable<GitOperations["reviewBranch"]>>(async (_scope, _version, selection, _, action) => {
+      if (!selection.endsWith("/" + live)) return { ok: false, error: "conflict" };
+      const response = (result: GitReviewResult): GitReviewAnswer => ({ ok: true, snapshot: live, recipients: [], result });
+      if (action.kind === "list") return response({ kind: "drafts", items: [], before: null });
+      if (action.kind === "review") {
+        const { page } = action;
+        return response({ kind: "review", review: summary, assignment: null,
+          next: page.kind === "replies" && page.after === 0 ? { ...page, after: 1 } : null,
+          items: page.kind === "threads" ? { kind: "threads", rows: [thread] } : { kind: "replies", rows: [replies[page.after]] } });
+      }
+      return { ok: false, error: "invalid" };
+    }),
+  } satisfies Pick<GitOperations, "range" | "compareCommit" | "review" | "reviewAccess" | "reviewBranch">;
+  const memory = new BranchReviewMemory();
+  const invalidate = vi.fn();
+  const graph = { referenceGroups: () => referenceIndex().groups, branch: { choose() {}, retry() {} } };
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  installResizeObserver();
+  const restore = pinListViewport("kdg-stream-scroll", 300);
+  const button = (label: string) => present([...host.querySelectorAll("button")].find(node => node.textContent === label), label);
+  const click = (label: string) => act(async () => button(label).click());
+  const regions = (label: string) => present(host.querySelector<HTMLElement>(`[aria-label="${label}"]`), label);
+  function render(version: string, worktree = "clean") {
+    const base = { kind: "commit", oid: "base" } as const;
+    const target = { base, head: live };
+    const branch: BranchHistoryState = { target, label: "Base", choice: base, loading: false,
+      summary: { scope: "scope", version, target, headOnly: 1, baseOnly: 0, mergeBase: { kind: "unique", oid: "base" }, shallow: false } };
+    const snapshot: GitSnapshot = { scope: "scope", version: worktree, head: { kind: "branch", branch: "topic", oid: live },
+      changes: [], submodulesUnchecked: false, repository: { graphVersion: version, upstream: null, ahead: null, behind: null,
+        refs: [], resolved: [], operation: { kind: "none" } } };
+    return act(async () => root.render(<BranchReview identity="topic" checkout="checkout" memory={memory} git={git} graph={graph}
+      snapshot={snapshot} branch={branch} panes={[]} copy={async () => {}} invalidate={invalidate} back={() => {}} />));
+  }
+  try {
+    await render("initial");
+    const diff = regions("Branch changes");
+    await act(async () => {
+      diff.scrollTop = 850;
+      diff.dispatchEvent(new Event("scroll"));
+    });
+    const scrolled = diff.scrollTop;
+    expect(scrolled).toBeGreaterThan(0);
+    expect(diff.textContent).toContain("changed line");
+    expect(diff.textContent).toContain("+1");
+    await click("Continue review #1");
+    await click("Discussions");
+    await click("Open discussion");
+    await click("More replies");
+    await click("Reply");
+    const editor = present(regions("Published discussions").querySelector("textarea"), "reply editor");
+    const setValue = present(Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set, "textarea setter");
+    await act(async () => {
+      setValue.call(editor, "Type here");
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+      editor.focus();
+      editor.setSelectionRange(2, 5);
+    });
+    function expectOpenReply() {
+      expect(regions("Branch changes")).toBe(diff);
+      expect(diff.scrollTop).toBe(scrolled);
+      expect(diff.textContent).toContain("changed line");
+      expect(diff.textContent).toContain("+1");
+      expect(button("Files · 28")).toBeTruthy();
+      expect(regions("Published discussions").textContent).toContain("Later reply");
+      expect(regions("Published discussions").querySelector("textarea")).toBe(editor);
+      expect(document.activeElement).toBe(editor);
+      expect([editor.value, editor.selectionStart, editor.selectionEnd]).toEqual(["Type here", 2, 5]);
+    }
+
+    await render("initial", "edited");
+    expect(git.range).toHaveBeenCalledOnce();
+    expectOpenReply();
+    await render("late");
+    expectOpenReply();
+    await render("stale");
+    expectOpenReply();
+    expect(button("Save draft").disabled).toBe(true);
+    await render("refresh");
+    expectOpenReply();
+    expect(button("Save draft").disabled).toBe(true);
+    await act(async () => releaseRange());
+    expectOpenReply();
+    expect(button("Save draft").disabled).toBe(false);
+    expect(git.reviewBranch).toHaveBeenCalledWith("scope", "refresh", "refresh/tip", null, { kind: "list", before: undefined });
+    await act(async () => releaseOld({ ok: false, error: "revoked" }));
+    expect(invalidate).not.toHaveBeenCalled();
+    expectOpenReply();
+
+    live = "new-tip";
+    await render("head");
+    expectOpenReply();
+    expect(button("Save draft").disabled).toBe(true);
+    expect(git.range).toHaveBeenLastCalledWith("scope", "head", { kind: "branch", left: "base", right: "tip",
+      base: { kind: "commit", oid: "base" } }, undefined);
+    await click("Review latest");
+    expect(regions("Branch changes")).not.toBe(diff);
+    expect(git.range).toHaveBeenLastCalledWith("scope", "head", { kind: "branch", left: "base", right: "new-tip",
+      base: { kind: "commit", oid: "base" } }, undefined);
+    await render("revoked");
+    expect(regions("Branch changes").textContent).not.toContain("changed line");
+    expect(button("Files · 0")).toBeTruthy();
+    expect(invalidate).toHaveBeenCalledExactlyOnceWith("scope", "revoked");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    restore();
+  }
+});
 
 it("keeps historical branch discussions and replies accessible after confirming the next round", async () => {
   const first = { reviewUid: "review", number: 1 };

@@ -50,7 +50,7 @@ export function BranchReviewSidebar({
   const saved = state.drafts.filter(item => item.message.reviewUid !== state.current?.reviewUid ||
     item.round >= state.current.number);
   const rounds = privateRounds(state);
-  const canRetry = !!state.publication && state.publication.snapshot === state.snapshot;
+  const originalSnapshot = !!state.publication && state.publication.snapshot === state.snapshot;
   const options = [
     { value: "", label: "New review" },
     ...[...rounds.values()].map(({ reviewUid, number }, i) => ({
@@ -187,9 +187,10 @@ export function BranchReviewSidebar({
           {authorName({ kind: "agent", assignmentUuid }, state.seats, panes)}
         </label>)}
       </fieldset>}
-      {state.publication && state.snapshot && !canRetry && <p role="status">Reopen the original snapshot to retry this publication.</p>}
+      {state.publication && state.snapshot && !originalSnapshot && <p role="status">Reopen the original snapshot to retry this publication.</p>}
       <div className="kdg-review-row">
-        <Button size="sm" variant="primary" disabled={state.loading || (state.publication ? !canRetry : !model.canWrite() || !chosen)}
+        <Button size="sm" variant="primary" disabled={state.loading ||
+          (state.publication ? !model.canRetryPublication() : !model.canWrite() || !chosen)}
           onClick={() => void model.publish()}>{state.publication ? "Retry publication" : `Publish selected (${chosen})`}</Button>
         {state.receiptId && <Button size="sm" disabled={state.loading} onClick={() => void model.checkDelivery()}>Check delivery</Button>}
       </div>

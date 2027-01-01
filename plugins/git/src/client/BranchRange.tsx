@@ -16,7 +16,9 @@ function detail({ choice, detail }: BranchOption) {
   return choice.kind === "creation" || choice.kind === "commit" ? detail?.slice(0, 10) : detail;
 }
 
-export function BaseButton({ graph, snapshot, state, choose, label, title, purpose = "history" }: Props & {
+export function BaseButton({ graph, snapshot, state, choose, label, title, purpose = "history" }: {
+  graph: Pick<GraphModel, "referenceGroups">;
+  snapshot: GitSnapshot;
   state: BranchHistoryState;
   choose(value: BranchChoice): void;
   label: string;

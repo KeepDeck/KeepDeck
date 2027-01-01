@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import type { GitOperations, GitSnapshot, PaneSnapshot } from "@keepdeck/plugin-api";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import type { GitSnapshot, PaneSnapshot } from "@keepdeck/plugin-api";
 import { BackIcon, Button } from "@keepdeck/ui-kit";
 import { BaseButton } from "./BranchRange";
 import { BranchReviewStream, type ReviewView } from "./BranchReviewStream";
@@ -13,19 +13,34 @@ import { NextReviewRound } from "./NextReviewRound";
 
 type Pair = { choice: BranchComparison; label: string; branch: string };
 type Reading = { inputs: BranchReviewInputs; attempts: ReviewAttempts; view: ReviewView };
+const recentComparisons = 32;
 
 export class BranchReviewMemory {
   readonly inputs = new BranchReviewInputs();
   readonly pairs = new Map<string, Pair>();
   private readonly comparisons = new Map<string, Reading>();
   private readonly pendingDrafts: ReviewAttempts["drafts"] = new Map();
+  private readonly pendingPublications = new Map<string, NonNullable<ReviewAttempts["publication"]>>();
 
   reading(key: string) {
     const saved = this.comparisons.get(key);
-    if (saved) return saved;
-    const value: Reading = { inputs: this.inputs, attempts: { drafts: this.pendingDrafts, locations: new Map() },
+    const publications = this.pendingPublications;
+    const value: Reading = saved ?? { inputs: this.inputs,
+      attempts: {
+        drafts: this.pendingDrafts, locations: new Map(),
+        get publication() { return publications.get(key); },
+        set publication(value) {
+          if (value) publications.set(key, value);
+          else publications.delete(key);
+        },
+      },
       view: { filter: "", hideViewed: false, mode: "inline", viewed: new Set(), closed: new Set(), collapseAll: false } };
+    if (saved) this.comparisons.delete(key);
     this.comparisons.set(key, value);
+    if (this.comparisons.size > recentComparisons) {
+      const oldest = this.comparisons.keys().next();
+      if (!oldest.done) this.comparisons.delete(oldest.value);
+    }
     return value;
   }
 }
@@ -59,8 +74,8 @@ type Props = {
   identity: string;
   checkout: string;
   memory: BranchReviewMemory;
-  git: GitOperations;
-  graph: GraphModel;
+  git: Parameters<typeof createBranchReviewFiles>[0];
+  graph: Pick<GraphModel, "referenceGroups"> & { branch: Pick<GraphModel["branch"], "choose" | "retry"> };
   snapshot: GitSnapshot;
   branch: BranchHistoryState;
   panes: PaneSnapshot[];
@@ -120,34 +135,36 @@ export function BranchReview({ identity, checkout, memory, git, graph, snapshot,
     <p className="kdg-stream-empty" role="status">{baseStatus(branch)}</p>
     {branch.failure && <div className="kdg-stream-empty"><Button size="sm" onClick={graph.branch.retry}>Retry</Button></div>}
   </section>;
-  return <ReviewPair key={JSON.stringify([key, checkout, snapshot.scope, version, reload])} reading={memory.reading(key)}
+  return <ReviewPair key={JSON.stringify([key, checkout, snapshot.scope, reload])} reading={memory.reading(key)}
     checkout={checkout} comparison={key} choice={pair.choice} scope={snapshot.scope} version={version} git={git}
     invalidate={invalidate} panes={panes} copy={copy} back={back} header={header} restart={() => setReload(value => value + 1)} />;
 }
 
 function ReviewPair({ reading, checkout, comparison, choice, scope, version, git, invalidate, panes, copy, back, header, restart }: {
   reading: Reading; checkout: string; comparison: string; choice: BranchComparison;
-  scope: string; version: string; git: GitOperations; invalidate: Props["invalidate"];
+  scope: string; version: string; git: Props["git"]; invalidate: Props["invalidate"];
   panes: PaneSnapshot[]; copy: CopyReviewText; back(): void; header: ReactNode; restart(): void;
 }) {
-  const files = useMemo(() => createBranchReviewFiles(git, scope, version, choice, invalidate),
-    [git, scope, version, choice, invalidate]);
-  const model = useMemo(() => createBranchReview(files, comparison, reading.inputs, reading.view.current, reading.attempts, checkout),
-    [files, comparison, reading, checkout]);
+  const [files] = useState(() => createBranchReviewFiles(git, scope, version, choice, invalidate));
+  const [model] = useState(() => createBranchReview(files, comparison, reading.inputs, reading.view.current, reading.attempts, checkout));
   const fileList = useSyncExternalStore(files.subscribe, files.getSnapshot);
-  const listed = fileList.files.length > 0 || fileList.complete || !!fileList.failure;
   const review = useSyncExternalStore(model.subscribe, model.getSnapshot);
   useLayoutEffect(() => {
     const stopReview = model.start();
     const stopFiles = files.start();
     return () => { stopReview(); stopFiles(); };
   }, [files, model]);
-  useEffect(() => { if (listed) void model.refresh(); }, [listed, model]);
+  useLayoutEffect(() => { void model.refresh(files.readVersion(version)); }, [files, model, version]);
+  const failure = fileList.failure;
+  useLayoutEffect(() => {
+    if (failure === "revoked" || failure === "changed" || failure === "notCheckout") model.comparisonLost();
+  }, [failure, model]);
   return <BranchReviewStream comparison={comparison} files={files} model={model} inputs={reading.inputs}
     related={input => input.checkout === checkout}
     view={reading.view} panes={panes} copy={copy} restart={restart}
-    nextRound={review.snapshot && review.current && <NextReviewRound snapshot={review.snapshot} current={review.current}
-      request={(snapshot, action) => files.review(undefined, snapshot, action)} disabled={review.loading || !!review.publication}
+    nextRound={review.snapshot && review.current && <NextReviewRound snapshot={review.snapshot} current={review.current} requestVersion={version}
+      request={(snapshot, action) => files.review(undefined, snapshot, action)}
+      disabled={!review.ready || review.loading || !!review.publication || !!failure}
       onPresented={current => void model.select(current)} onNewReview={() => void model.select()} />}
     back={back} header={header} />;
 }
