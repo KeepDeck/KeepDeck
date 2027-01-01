@@ -489,17 +489,19 @@ describe("DeckBar", () => {
     render({ level: { ...TEAM, onShape: (ask) => asked.push(ask) } });
     const items = () => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")];
     const open = () => act(() => present(byLabel("Team api actions"), "the team crumb's menu").click());
+    // By name: the team's other acts may grow and move the shape's lines.
+    const line = (label: string) => present(items().find((i) => i.textContent?.startsWith(label)), `the "${label}" line`);
     open();
     // The shape's lines stand apart from the team's acts, behind one rule.
     const separators = [...document.querySelectorAll("[role='separator']")];
     expect(separators).toHaveLength(1);
     expect(separators[0].nextElementSibling?.textContent).toBe("Even gridAlready an even grid");
-    for (const at of [5, 7]) {
-      expect(items()[at].getAttribute("aria-disabled")).toBe("true");
-      act(() => items()[at].click());
+    for (const label of ["Even grid", "Undo"]) {
+      expect(line(label).getAttribute("aria-disabled")).toBe("true");
+      act(() => line(label).click());
     }
     expect(asked).toEqual([]);
-    act(() => items()[6].click());
+    act(() => line("Focus").click());
     expect(asked).toEqual([{ intent: { kind: "leadOthers" }, asker: "crumb" }]);
     // Each line asks its own.
     render({
@@ -510,9 +512,9 @@ describe("DeckBar", () => {
       },
     });
     open();
-    act(() => items()[5].click());
+    act(() => line("Even grid").click());
     open();
-    act(() => items()[7].click());
+    act(() => line("Undo").click());
     expect(asked).toEqual([
       { intent: { kind: "leadOthers" }, asker: "crumb" },
       { intent: { kind: "evenGrid" }, asker: "crumb" },
