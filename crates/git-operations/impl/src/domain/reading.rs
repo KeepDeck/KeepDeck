@@ -609,7 +609,7 @@ mod tests {
         }
         assert_eq!(read, format!("{long}\nend"));
         assert_eq!(offsets[..3], [0, 912, 1824]);
-        for range in [3..4, 1..1, 2..1] {
+        for range in [3..4, 1..1, Range { start: 2, end: 1 }] {
             assert!(pair.passage(Pane::After, range, None, 1024).is_none());
         }
         assert!(pair.passage(Pane::Before, 0..1, None, 1024).is_none());
