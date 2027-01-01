@@ -24,7 +24,7 @@ use keepdeck_fsm_runtime::request::Response;
 use keepdeck_git::{branch, checkout, head, provenance, repo, worktree, worktree_base};
 use keepdeck_git_operations::domain::wire::{GitFailure, GitTarget};
 use keepdeck_git_operations::infrastructure::Write as GitWrite;
-use keepdeck_lifecycle::domain::doors::{CreateError, Protection};
+use keepdeck_lifecycle::domain::doors::{CreateError, LinkedKey, Protection};
 use keepdeck_lifecycle::domain::journal::CreationIssue;
 use keepdeck_lifecycle::domain::dir::Dir;
 use keepdeck_lifecycle::domain::machine::{Event, WriteTarget};
@@ -313,6 +313,8 @@ fn base_branch_options(path: &Path) -> Result<Vec<String>, String> {
 pub struct ListedWorktree {
     /// A confirmation can refer only to this observed checkout.
     pub selection: Option<String>,
+    /// The linked registration this row shows. None when it cannot be proved.
+    pub registration: Option<LinkedKey>,
     pub path: String,
     pub branch: Option<String>,
     pub head: Option<String>,
@@ -359,6 +361,12 @@ fn list_worktrees(
     checkout.verify().map_err(|error| error.to_string())?;
     let protected = protection();
     let rows = worktree::list(checkout.selected()).map_err(|error| error.to_string())?;
+    // One read for the whole repository, each registration with its branch.
+    let registered = checkout::read_facts(repo)
+        .ok()
+        .flatten()
+        .map(|facts| facts.registrations)
+        .unwrap_or_default();
     checkout.verify().map_err(|error| error.to_string())?;
     let listing = protected.as_ref().and_then(|holds| unheld::Listing::read(checkout, holds));
     let linked_only = linked_only.unwrap_or_default();
@@ -372,8 +380,19 @@ fn list_worktrees(
                 worktree::changed_entries(&row.path).ok()
             };
             let selection = listing.as_ref().and_then(|list| list.selection(&row, changed?));
+            // An unborn branch has no commit there.
+            let registration = registered
+                .iter()
+                .find(|seen| {
+                    seen.path == row.path
+                        && seen.branch == row.branch
+                        && (seen.head.is_none() || seen.head == row.head)
+                })
+                .and_then(project::linked_identity)
+                .map(|id| id.key());
             ListedWorktree {
                 selection,
+                registration,
                 path: row.path.to_string_lossy().into_owned(),
                 branch: row.branch,
                 head: row.head,
@@ -1260,6 +1279,16 @@ mod tests {
         assert_eq!(Path::new(&row.path), other_linked);
         assert_eq!(row.branch.as_deref(), Some("review"));
         assert!(row.selection.is_some());
+        // Another worktree at the same path, on the same branch and commit.
+        // Open directories keep their inodes from being given to it.
+        let admin = secondary.join(".git/worktrees/other-linked");
+        let _kept = [&other_linked, &admin].map(|dir| std::fs::File::open(dir).unwrap());
+        git(&secondary, &["worktree", "remove", other_linked.to_str().unwrap()]);
+        git(&secondary, &["worktree", "add", "-q", other_linked.to_str().unwrap(), "review"]);
+        let again = list(&secondary, Some(true)).unwrap();
+        assert_eq!((&again[0].path, &again[0].branch, &again[0].head), (&row.path, &row.branch, &row.head));
+        assert!(row.registration.is_some() && again[0].registration.is_some());
+        assert_ne!(again[0].registration, row.registration);
         let without_protection = list_worktrees(&primary, Some(true), &locks, || None).unwrap();
         assert_eq!(without_protection.len(), 2);
         assert!(without_protection.iter().any(|row| row.detached && row.selection.is_none()));

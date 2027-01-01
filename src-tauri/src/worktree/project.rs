@@ -1,7 +1,7 @@
 //! Observe a whole selection without changing any checkout. Keep descriptors
 //! open across both reads so a replacement cannot recycle a directory's inode.
 use super::{
-    creation::{dir, stamp},
+    creation::{dir, directory},
     identity, resolved, DirectoryId, RepoLocks,
 };
 use crate::fs_beneath::{identity_of, open_dir};
@@ -101,6 +101,14 @@ pub(crate) fn inspect_tree_source(path: &Dir) -> Result<Option<TreeSourceDisk>, 
         return Err(unavailable());
     }
     Ok(Some(source))
+}
+
+/// Names a registration the same way wherever one is shown or checked.
+pub(super) fn linked_identity(row: &worktree::Registration) -> Option<LinkedIdentity> {
+    row.linked.map(|stamps| LinkedIdentity {
+        checkout: directory(stamps.checkout),
+        admin: directory(stamps.admin),
+    })
 }
 
 struct Folder<'a> {
@@ -233,10 +241,8 @@ pub(crate) fn inspect(locks: &RepoLocks, check: &FolderCheck) -> Inspection {
             .filter(|row| !row.bare)
         {
             let root = dir(&row.path).ok_or(Busy)?;
-            if !row.main {
-                if let (Some(checkout), Some(admin)) = (stamp(&row.path), stamp(&row.private)) {
-                    linked_ids.insert(root.clone(), LinkedIdentity { checkout, admin });
-                }
+            if let Some(id) = linked_identity(row) {
+                linked_ids.insert(root.clone(), id);
             }
             checkout_heads.insert(
                 root,

@@ -20,7 +20,14 @@ use ts_rs::TS;
 #[ts(export, export_to = "lifecycle/")]
 pub enum ExistingTeamTarget {
     Main,
-    Linked { path: Dir },
+    Linked {
+        path: Dir,
+        /// The registration the person was shown. Another one at the same
+        /// path is refused. Absent in requests written before it was sent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        registration: Option<LinkedKey>,
+    },
     /// A path supplied by a single-folder client.
     Directory { path: Dir },
     /// An MCP path that must resolve to one project folder or its registered checkout.
@@ -595,13 +602,15 @@ fn checked_target(
             };
             (row.path.clone(), row.resolved.clone(), git)
         }
-        ExistingTeamTarget::Linked { path } => {
+        ExistingTeamTarget::Linked { path, registration: shown } => {
             let git = row
                 .git
                 .as_ref()
                 .and_then(|git| checked_git(disk, git, path, true))
                 .ok_or_else(|| unavailable(path))?;
-            if disk.selected.len() != 1 { return Err(unavailable(path)); }
+            if disk.selected.len() != 1 || (shown.is_some() && *shown != git.registration) {
+                return Err(unavailable(path));
+            }
             binding = TeamBinding::Linked {
                 folder_id, path: path.clone(),
                 registration: git.registration.clone().ok_or_else(|| unavailable(path))?,

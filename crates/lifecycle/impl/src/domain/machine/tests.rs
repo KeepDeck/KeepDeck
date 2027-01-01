@@ -2387,7 +2387,7 @@ fn the_first_member_of_a_checked_team_waits_for_the_save_even_if_facts_arrive_fi
 
 #[test]
 fn a_linked_team_keeps_the_alias_for_rechecking_and_starts_at_the_registered_path() {
-    use crate::domain::{command::TeamBinding, doors::{CheckoutHead, LinkedIdentity}, world::GitIdentity};
+    use crate::domain::{command::TeamBinding, doors::{CheckoutHead, LinkedIdentity, LinkedKey}, world::GitIdentity};
 
     let sim = Sim::starting(root_facts());
     let target = queries::ExistingTeamTarget::Directory { path: Dir::new("/choice") };
@@ -2412,6 +2412,17 @@ fn a_linked_team_keeps_the_alias_for_rechecking_and_starts_at_the_registered_pat
     let destination = checked.destination();
     assert!(matches!(destination.target, TeamBinding::Linked { path, .. } if path == uart));
     assert_eq!(destination.cwd, uart);
+
+    // The form names the registration it showed, and not only its path.
+    disk.inspection.as_mut().unwrap().selected.truncate(1);
+    let pick = |registration| {
+        let target = queries::ExistingTeamTarget::Linked { path: uart.clone(), registration: Some(registration) };
+        read.target_preview(&sim.state, None, target, &disk)
+    };
+    let key = checked.git.unwrap().registration.unwrap();
+    let replaced = LinkedKey { admin: "1:5".into(), ..key.clone() };
+    assert!(matches!(pick(key), queries::TeamTargetPreview::Ready { .. }));
+    assert!(matches!(pick(replaced), queries::TeamTargetPreview::Refused { refusal: Refusal::FolderUnavailable { .. } }));
 }
 
 #[test]

@@ -23,16 +23,18 @@ pub(super) fn dir(path: &Path) -> Option<Dir> {
 
 pub(super) fn stamp(path: &Path) -> Option<Directory> {
     let meta = path.symlink_metadata().ok()?;
-    let created = meta
-        .created()
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|t| (t.as_secs(), t.subsec_nanos()));
-    meta.is_dir().then_some(Directory {
-        device: meta.dev(),
-        inode: meta.ino(),
-        created,
-    })
+    meta.is_dir()
+        .then(|| directory(((meta.dev(), meta.ino()), meta.created().ok())))
+}
+
+pub(super) fn directory(((device, inode), created): worktree::Stamp) -> Directory {
+    Directory {
+        device,
+        inode,
+        created: created
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|t| (t.as_secs(), t.subsec_nanos())),
+    }
 }
 
 fn key(path: &Path) -> Option<(u64, u64)> {

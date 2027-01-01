@@ -106,7 +106,8 @@ impl From<control::Error> for Error {
 
 type Identity = (u64, u64);
 
-type Stamp = (Identity, Option<std::time::SystemTime>);
+/// A directory's device and inode, and its birth where the volume keeps one.
+pub type Stamp = (Identity, Option<std::time::SystemTime>);
 
 fn stamp(meta: &Metadata) -> Stamp {
     ((meta.dev(), meta.ino()), meta.created().ok())
@@ -240,6 +241,15 @@ pub struct Registration {
     pub head: Option<String>,
     pub main: bool,
     pub bare: bool,
+    /// Read with the branch and HEAD above. None for the main entry.
+    pub linked: Option<LinkedStamps>,
+}
+
+/// What tells a linked registration from a later one at the same path.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LinkedStamps {
+    pub checkout: Stamp,
+    pub admin: Stamp,
 }
 
 pub(crate) fn verified_registrations(checkout: &Checkout) -> Result<Vec<Registration>, Error> {
@@ -263,6 +273,10 @@ pub(crate) fn verified_registrations(checkout: &Checkout) -> Result<Vec<Registra
                 head: head.cloned(),
                 main: row.main,
                 bare: row.bare,
+                linked: row
+                    .source
+                    .zip(row.admin)
+                    .map(|(checkout, admin)| LinkedStamps { checkout, admin }),
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
