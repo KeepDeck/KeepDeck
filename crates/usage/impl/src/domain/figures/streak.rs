@@ -43,7 +43,7 @@ mod tests {
     }
 
     fn days(booked: &[i64], reports: &[i64], now: i64) -> u32 {
-        streak(&rows(booked), reports, now, &zone("UTC")).unwrap()
+        streak(rows(booked), reports, now, &zone("UTC")).unwrap()
     }
 
     #[test]
