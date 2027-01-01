@@ -40,7 +40,6 @@ const OPEN: Snapshot = {
   forgotten: { workspaces: [], teams: [], panes: [] },
   workspaces: {},
   teams: {},
-  lockedRoots: [],
   gates: {},
   panes: {},
   commands: [],

@@ -21,7 +21,7 @@ page: number,
 /**
  * The barrier is down.
  */
-open: boolean, migration?: DeckMigration, missingBindings?: Array<MissingBinding>, sessionsDown: boolean, forgotten: Forgotten, workspaces: { [key in WorkspaceId]: WorkspacePhase }, lockedRoots: Array<WorkspaceId>, teams: { [key in TeamId]: TeamPhase }, gates: { [key in TeamId]: TeamGates }, panes: { [key in PaneId]: PanePhase }, 
+open: boolean, migration?: DeckMigration, missingBindings?: Array<MissingBinding>, sessionsDown: boolean, forgotten: Forgotten, workspaces: { [key in WorkspaceId]: WorkspacePhase }, teams: { [key in TeamId]: TeamPhase }, gates: { [key in TeamId]: TeamGates }, panes: { [key in PaneId]: PanePhase }, 
 /**
  * Commands owed to owners, in order.
  */

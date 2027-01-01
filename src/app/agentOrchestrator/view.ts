@@ -28,7 +28,6 @@ const EMPTY_VIEW: AgentRunView = {
   runningTeams: {},
   blocked: {},
   wakeFailed: {},
-  lockedRoots: [],
   paneActions: {},
   occupied: {},
   startup: {},
@@ -121,11 +120,11 @@ function sameStart(a: StartView, b: StartView): boolean {
     sameWire(a.failedBuild, b.failedBuild));
 }
 
-type RenderInputs = Pick<Snapshot, "starts" | "gates" | "lockedRoots">;
+type RenderInputs = Pick<Snapshot, "starts" | "gates">;
 
 function sameInputs(before: RenderInputs | null, now: RenderInputs | null): boolean {
   if (before === now) return true;
-  if (!before || !now || !sameWire(before.gates, now.gates) || !sameWire(before.lockedRoots, now.lockedRoots)) return false;
+  if (!before || !now || !sameWire(before.gates, now.gates)) return false;
   const a = before.starts;
   const b = now.starts;
   // seq acknowledges facts. The permit is consumed by the start command.
@@ -185,14 +184,13 @@ export function createRunViewStore(deck: DeckStore, read: () => RenderInputs | n
         }
       }
     }
-    published = inputs && { starts: inputs.starts, gates: inputs.gates, lockedRoots: inputs.lockedRoots };
+    published = inputs && { starts: inputs.starts, gates: inputs.gates };
     notesChanged = false;
     view = {
       runningTeams: projection?.runningTeams ?? {},
       blocked,
       // A refusal is the person's newest ask: it speaks over the machine's.
       wakeFailed: { ...wakeFailed, ...Object.fromEntries(refused) },
-      lockedRoots: inputs?.lockedRoots ?? [],
       paneActions,
       occupied,
       startup: Object.fromEntries(startup),

@@ -97,8 +97,6 @@ pub struct Snapshot {
     pub sessions_down: bool,
     pub forgotten: Forgotten,
     pub workspaces: BTreeMap<WorkspaceId, WorkspacePhase>,
-    #[serde(default)]
-    pub locked_roots: BTreeSet<WorkspaceId>,
     pub teams: BTreeMap<TeamId, TeamPhase>,
     pub gates: BTreeMap<TeamId, TeamGates>,
     pub panes: BTreeMap<PaneId, PanePhase>,
@@ -378,7 +376,6 @@ pub fn snapshot(state: &State) -> Snapshot {
         missing_bindings: (state.open() && !state.usage.missing_bindings.is_empty()).then(|| state.usage.missing_bindings.clone()),
         sessions_down: state.sessions_down,
         forgotten: state.forgotten.clone(),
-        locked_roots: state.world.workspaces.keys().cloned().collect(),
         workspaces,
         teams,
         gates,

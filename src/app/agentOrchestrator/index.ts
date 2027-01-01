@@ -139,7 +139,6 @@ export interface FailedPlan {
 }
 
 export interface AgentRunView {
-  lockedRoots: readonly string[];
   /** Teams with at least one running agent across all workspaces. */
   runningTeams: RunningTeams;
   /** paneId → missing directory. */

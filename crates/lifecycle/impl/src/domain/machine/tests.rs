@@ -3285,12 +3285,14 @@ fn is_workspace_edit(cmd: &Cmd) -> bool {
 #[test]
 fn a_workspace_edit_validates_the_whole_patch_before_asking_for_a_write() {
     let mut sim = Sim::starting(root_facts());
-    sim.state.usage.history.insert(Dir::new("/b"));
-    let change = sim.intent(edit_request(&sim, elsewhere(), model::WorkspacePatch {
+    let change = edit_request(&sim, elsewhere(), model::WorkspacePatch {
         name: Some("partial".into()), cwd: Some("/other".into()), ..Default::default()
-    }));
-    assert_eq!(sim.refusal(change), Some(Refusal::CwdNotEmpty { teams: 0, panes: 0 }));
-    assert_eq!(snapshot(&sim.state).locked_roots, BTreeSet::from([ws(), elsewhere()]));
+    });
+    let empty = sim.intent(change.clone());
+    assert_eq!(sim.refusal(empty), Some(Refusal::CwdNotEmpty { teams: 0, panes: 0 }));
+    sim.state.usage.history.insert(Dir::new("/b"));
+    let with_history = sim.intent(change);
+    assert_eq!(sim.refusal(with_history), Some(Refusal::CwdNotEmpty { teams: 0, panes: 0 }));
     for (workspace, path, why) in [
         (ws(), "/other", Refusal::CwdNotEmpty { teams: 2, panes: 3 }),
         (elsewhere(), "  ", Refusal::BlankCwd),

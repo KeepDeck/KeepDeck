@@ -1456,9 +1456,6 @@ export const versioned: Versioned = {
         }
       }
     },
-    "lockedRoots": [
-      "ws-a"
-    ],
     "open": true,
     "operations": {
       "begunBelow": 3,
