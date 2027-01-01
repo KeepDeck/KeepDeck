@@ -5,6 +5,6 @@ import type { LocationUser } from "./LocationUser";
 import type { Place } from "./Place";
 
 /**
- * Where a new team runs.
+ * Where a team starts new sessions.
  */
 export type Site = { "kind": "root" } | { "kind": "existing", cwd: Dir, } | { "kind": "checked", checked: CheckedTeamTarget, users: Array<LocationUser>, share: boolean, } | { "kind": "new", place: Place | null, base: string | null, };

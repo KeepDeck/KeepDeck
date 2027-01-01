@@ -201,6 +201,7 @@ pub enum Kind {
     },
     EditWorkspace,
     Create(Box<Create>),
+    ChangeTeamTarget(Box<create::TargetChange>),
     /// A pane added to a team: a seat, or a resume.
     Seat(create::Seat),
     Fork(Box<Fork>),
@@ -257,6 +258,7 @@ impl Op {
             | Kind::CreateWorkspace
             | Kind::AddFolder | Kind::EditFolders { .. }
             | Kind::EditWorkspace
+            | Kind::ChangeTeamTarget(_)
             | Kind::Seat(_)
             | Kind::Fresh(_)
             | Kind::Relocate(_)
@@ -694,9 +696,7 @@ fn answered(state: &mut State, id: CommandId, outcome: Outcome, from_page: bool,
     let Some(op) = state.ops.get_mut(&id.op) else { return };
     let Some(sent) = op.sent.get_mut(id.index as usize) else { return };
     let guarded = matches!(&op.kind, Kind::Create(create) if create.selection.is_some());
-    if let Kind::Create(create) = &op.kind {
-        if !create.accepts_receipt(state.page, &sent.cmd, &outcome) { return; }
-    }
+    if !op.kind.accepts_receipt(state.page, &sent.cmd, &outcome) { return; }
     if let Kind::EditFolders { checked_page, .. } = op.kind {
         // A replacement may acknowledge an already durable write. A new
         // write always needs a check on the page about to perform it.
@@ -793,7 +793,7 @@ fn rollback(op: &mut Op) {
         Kind::Fork(fork) => fork.stage = ForkStage::RollingBack,
         Kind::RemoveUnheld(unheld) => unheld.rolling_back = true,
         Kind::ManageWorktree(job) => job.rolling_back = true,
-        Kind::InspectProject(_) | Kind::CreateWorkspace | Kind::AddFolder | Kind::EditFolders { .. } | Kind::EditWorkspace | Kind::Seat(_) | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
+        Kind::InspectProject(_) | Kind::CreateWorkspace | Kind::AddFolder | Kind::EditFolders { .. } | Kind::EditWorkspace | Kind::ChangeTeamTarget(_) | Kind::Seat(_) | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
     }
 }
 
@@ -804,7 +804,7 @@ fn rolling_back(op: &Op) -> bool {
         Kind::Fork(fork) => fork.stage == ForkStage::RollingBack,
         Kind::RemoveUnheld(unheld) => unheld.rolling_back,
         Kind::ManageWorktree(job) => job.rolling_back,
-        Kind::InspectProject(_) | Kind::CreateWorkspace | Kind::AddFolder | Kind::EditFolders { .. } | Kind::EditWorkspace | Kind::Seat(_) | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => false,
+        Kind::InspectProject(_) | Kind::CreateWorkspace | Kind::AddFolder | Kind::EditFolders { .. } | Kind::EditWorkspace | Kind::ChangeTeamTarget(_) | Kind::Seat(_) | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => false,
     }
 }
 
@@ -878,6 +878,7 @@ fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
         Kind::InspectProject(_) => {}
         Kind::CreateWorkspace | Kind::AddFolder | Kind::EditFolders { .. } => project::advance(state, id, fx),
         Kind::EditWorkspace => edit::advance(state, id, fx),
+        Kind::ChangeTeamTarget(_) => create::advance_target(state, id, fx),
         Kind::Create(_) => create::advance_create(state, id, fx),
         Kind::Seat(_) => create::advance_seat(state, id, fx),
         Kind::Fork(_) => create::advance_fork(state, id, fx),
@@ -971,7 +972,7 @@ pub fn work(state: &State) -> Owed<Effect, Event> {
             Kind::Reconcile(reconcile) => boot::work(id, reconcile, owed),
             Kind::Seat(seat) => create::owe_plan_deadline(id, op, seat.plan_expired, owed),
             Kind::InspectProject(project) => owed.run(Effect::InspectProject { op: id, check: project.check.clone() }),
-            Kind::CreateWorkspace | Kind::AddFolder | Kind::EditFolders { .. } | Kind::EditWorkspace | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Start { .. } => owed,
+            Kind::CreateWorkspace | Kind::AddFolder | Kind::EditFolders { .. } | Kind::EditWorkspace | Kind::ChangeTeamTarget(_) | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Start { .. } => owed,
         };
     }
     removals_only_once_loaded(state, launch::work(state, owed))

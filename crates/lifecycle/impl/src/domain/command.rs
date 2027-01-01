@@ -211,6 +211,11 @@ pub enum Cmd {
     },
     /// A new team with its first members — applied whole or not at all.
     AddTeam { workspace: WorkspaceId, team: TeamId, draft: Draft, place: TeamPlace, members: Vec<Member> },
+    /// Only the team's destination changes. Its members retain their starts.
+    ChangeTeamTarget {
+        workspace: WorkspaceId, team: TeamId, place: TeamPlace,
+        previous: Box<super::machine::queries::PreviousTeamTarget>,
+    },
     /// A failed creation is tried again: the card shows it creating.
     RetryTeam { workspace: WorkspaceId, team: TeamId },
     /// The team's worktree is there: it runs from now on.
@@ -424,6 +429,7 @@ impl Cmd {
             | Cmd::DetachFolder { .. }
             | Cmd::ApplyWorkspaceEdit { .. }
             | Cmd::AddTeam { .. }
+            | Cmd::ChangeTeamTarget { .. }
             | Cmd::RetryTeam { .. }
             | Cmd::SettleTeam { .. }
             | Cmd::FailTeam { .. }

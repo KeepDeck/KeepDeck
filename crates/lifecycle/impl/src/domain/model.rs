@@ -43,7 +43,7 @@ pub struct Place {
     pub branch: String,
 }
 
-/// Where a new team runs.
+/// Where a team starts new sessions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
@@ -277,6 +277,7 @@ pub enum Intent {
         patch: Box<WorkspacePatch>,
     },
     CreateTeam { workspace: WorkspaceId, team: TeamId, site: Site, draft: Draft, members: Vec<Draft> },
+    ChangeTeamTarget { workspace: WorkspaceId, team: TeamId, site: Site },
     Retry { workspace: WorkspaceId, team: TeamId },
     Seat { workspace: WorkspaceId, team: TeamId, member: Draft },
     Continue {
@@ -375,7 +376,7 @@ impl Intent {
             Self::AddFolder { path, .. } => Some(Dir::new(path)),
             Self::Continue { landing: Landing::History { read, .. }, .. } => Some(Dir::new(&read.cwd)),
             Self::CreateWorkspace { cwd, folders, .. } => folders.as_ref().map_or(cwd.as_deref(), |paths| paths.first().map(String::as_str)).map(Dir::new),
-            Self::CreateTeam { site, .. } | Self::Continue { landing: Landing::NewTeam { site, .. }, .. } => match site {
+            Self::ChangeTeamTarget { site, .. } | Self::CreateTeam { site, .. } | Self::Continue { landing: Landing::NewTeam { site, .. }, .. } => match site {
                 Site::Existing { cwd } => Some(cwd.clone()),
                 Site::Checked { checked, .. } => Some(checked.cwd.clone()),
                 Site::New { place: Some(place), .. } => Some(place.path.clone()),
@@ -402,6 +403,7 @@ impl Intent {
             | Intent::AddFolder { workspace, .. }
             | Intent::DetachFolder { workspace, .. }
             | Intent::EditWorkspace { workspace, .. }
+            | Intent::ChangeTeamTarget { workspace, .. }
             | Intent::CreateTeam { workspace, .. }
             | Intent::Retry { workspace, .. }
             | Intent::Seat { workspace, .. }
@@ -440,6 +442,7 @@ impl Intent {
             | Intent::ChangeFolder { .. }
             | Intent::DetachFolder { .. }
             | Intent::EditWorkspace { .. }
+            | Intent::ChangeTeamTarget { .. }
             | Intent::StartFresh { .. }
             | Intent::CreateWorkspace { .. }
             | Intent::CreateTeam { .. }
@@ -475,6 +478,7 @@ impl Intent {
             | Intent::ChangeFolder { .. }
             | Intent::DetachFolder { .. }
             | Intent::EditWorkspace { .. }
+            | Intent::ChangeTeamTarget { .. }
             | Intent::StartFresh { .. }
             | Intent::Seat { .. }
             | Intent::Relocate { .. }

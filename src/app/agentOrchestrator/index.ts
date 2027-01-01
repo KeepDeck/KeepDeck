@@ -56,6 +56,8 @@ export interface AgentOrchestrator {
   /** Make a team that holds a place — with its first member, or nobody yet
    * for the "+ Team" door. */
   createTeam(request: CreateTeamRequest): Promise<IntentOutcome>;
+  /** Commit the preview for this team, leaving existing pane starts intact. */
+  changeTeamTarget(workspace: WorkspaceRef, team: string, site: Extract<Site, { kind: "checked" }>): Promise<IntentOutcome>;
   /** Make a workspace, born empty. The observer can hear application
    * before the intent's final answer. */
   createWorkspace(

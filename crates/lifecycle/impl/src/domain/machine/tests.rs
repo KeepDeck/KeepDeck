@@ -227,8 +227,8 @@ impl Sim {
     }
 
     fn begin_team(&mut self, id: CommandId) -> AskId {
-        let create = create::create_of(&self.state.ops[&id.op]).unwrap();
-        let request = &create.selection.as_ref().unwrap().request;
+        let (selection, _) = self.state.ops[&id.op].kind.target_selection().unwrap();
+        let request = &selection.request;
         let (read, disk) = self.team_facts(&request.workspace, &request.folder_id, &request.target);
         let ask = self.next_ask();
         self.send(Event::BeginTeam { ask, id, read: Box::new(read), disk: Box::new(disk) });
@@ -374,7 +374,8 @@ impl Sim {
             if answered {
                 continue;
             }
-            if matches!(command.cmd, Cmd::AddTeam { place: crate::domain::command::TeamPlace::Checking { .. }, .. }) {
+            if matches!(command.cmd, Cmd::AddTeam { place: crate::domain::command::TeamPlace::Checking { .. }, .. }
+                | Cmd::ChangeTeamTarget { .. }) {
                 let ask = self.begin_team(command.id);
                 if !matches!(self.answer(ask), Some(Answer::TeamTarget { .. })) { continue; }
             }
@@ -2431,6 +2432,80 @@ fn a_new_user_between_preview_and_begin_invalidates_even_explicit_share() {
     assert_eq!(sim.refusal(ask), Some(Refusal::LocationHeld));
     assert!(!sim.state.world.teams.contains_key(&team("n")));
     assert!(!sim.carried.iter().any(|cmd| matches!(cmd, Cmd::AddTeam { .. })));
+}
+
+fn change_to_other_project_root(sim: &mut Sim) -> Intent {
+    let mut folder = sim.state.world.workspaces[&elsewhere()].primary.clone();
+    folder.id = "other".into();
+    sim.state.world.workspaces.get_mut(&ws()).unwrap().additional.push(folder);
+    let target = queries::ExistingTeamTarget::Main;
+    let (read, disk) = sim.team_facts(&ws(), "other", &target);
+    let preview = read.target_preview(&sim.state, Some(team("1")), target, &disk);
+    let queries::TeamTargetPreview::Ready { checked, users, .. } = preview else { panic!("{preview:?}") };
+    Intent::ChangeTeamTarget { workspace: ws(), team: team("1"), site: Site::Checked { checked, users, share: false } }
+}
+
+#[test]
+fn a_target_change_and_a_creation_in_another_project_hold_the_same_directory_until_saved() {
+    for change_first in [true, false] {
+        let mut sim = Sim::starting(root_facts());
+        let change = change_to_other_project_root(&mut sim);
+        let create = Intent::CreateTeam { workspace: elsewhere(), team: team("n"), site: Site::Root, draft: draft(), members: vec![] };
+        let (first, second) = if change_first { (change, create) } else { (create, change) };
+        let accepted = sim.intent(first);
+        let refused = sim.intent(second);
+        sim.apply(|cmd| match cmd {
+            Cmd::ChangeTeamTarget { .. } => change_first,
+            Cmd::AddTeam { .. } => !change_first,
+            _ => false,
+        });
+        sim.apply(|cmd| matches!(cmd, Cmd::ChangeTeamTarget { .. } | Cmd::AddTeam { .. }));
+        assert_eq!(sim.refusal(refused), Some(Refusal::LocationHeld));
+        assert_eq!(sim.answer(accepted), None);
+        assert_eq!(sim.state.world.team_cwd(&team("1")), Some(Dir::new("/wt/kd-app-1")));
+        if change_first {
+            let early = sim.intent(seat("1"));
+            assert_eq!(sim.refusal(early), Some(Refusal::Busy));
+        }
+        sim.save();
+        sim.accepted_op(accepted);
+        let expected = if change_first { "/b" } else { "/wt/kd-app-1" };
+        assert_eq!(sim.state.world.team_cwd(&team("1")), Some(Dir::new(expected)));
+    }
+}
+
+#[test]
+fn a_target_change_excludes_git_writes_in_that_checkout_until_rejection_or_save() {
+    let write = |sim: &mut Sim, workspace: WorkspaceId| {
+        let generation = sim.state.live_roots().0[&workspace].directory.generation;
+        let ask = sim.next_ask();
+        sim.send(Event::BeginRootWrite { ask, workspace, team: None, folder_id: None, generation, claim: Default::default() });
+        sim.answer(ask).unwrap()
+    };
+    let mut sim = Sim::starting(root_facts());
+    let change = change_to_other_project_root(&mut sim);
+    let Answer::Leased { permit } = write(&mut sim, elsewhere()) else { panic!("free checkout") };
+    let blocked = sim.intent(change.clone());
+    sim.apply(|cmd| matches!(cmd, Cmd::ChangeTeamTarget { .. }));
+    assert_eq!(sim.refusal(blocked), Some(Refusal::LocationHeld));
+    sim.send(Event::WriteEnded { permit });
+
+    sim.intent(change.clone());
+    let due = sim.pending_matching(|cmd| matches!(cmd, Cmd::ChangeTeamTarget { .. })).pop().unwrap();
+    let begin = sim.begin_team(due.id);
+    assert!(matches!(sim.answer(begin), Some(Answer::TeamTarget { .. })));
+    assert!(queries::claims(&sim.state, &Dir::new("/b")).contains(&queries::Claim::Creation { op: due.id.op }));
+    assert_eq!(write(&mut sim, elsewhere()), Answer::refused(Refusal::Busy));
+    assert!(matches!(write(&mut sim, ws()), Answer::Leased { .. }));
+    sim.send(Event::Answered { id: due.id, outcome: Outcome::Rejected { why: why("failed") } });
+    let Answer::Leased { permit } = write(&mut sim, elsewhere()) else { panic!("released on rejection") };
+    sim.send(Event::WriteEnded { permit });
+    let accepted = sim.intent(change);
+    sim.apply(|cmd| matches!(cmd, Cmd::ChangeTeamTarget { .. }));
+    assert_eq!(write(&mut sim, elsewhere()), Answer::refused(Refusal::Busy));
+    sim.save();
+    sim.accepted_op(accepted);
+    assert!(matches!(write(&mut sim, elsewhere()), Answer::Leased { .. }));
 }
 
 /// A team whose checkout is still being made keeps every launch out: there
@@ -6208,6 +6283,11 @@ fn every_due() -> Vec<Due> {
                 id: "notes".into(), path: Dir::new("/notes"), common: None, identity: None, git_identity: None, session_origins: None,
             }),
         },
+        Cmd::ChangeTeamTarget {
+            workspace: w(), team: team("1"),
+            place: crate::domain::command::TeamPlace::Checking { folder_id: "root".into(), instance: "i".into(), replay: None },
+            previous: Box::new(queries::PreviousTeamTarget { cwd: Dir::new("/wt/kd-app-1"), branch: Some("kd/app/1".into()), generation: 1 }),
+        },
     ];
     for cmd in &every {
         match cmd {
@@ -6217,6 +6297,7 @@ fn every_due() -> Vec<Due> {
             | Cmd::ChangeFolder { .. }
             | Cmd::ApplyWorkspaceEdit { .. }
             | Cmd::AddTeam { .. }
+            | Cmd::ChangeTeamTarget { .. }
             | Cmd::RetryTeam { .. }
             | Cmd::SettleTeam { .. }
             | Cmd::FailTeam { .. }

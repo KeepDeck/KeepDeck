@@ -47,6 +47,7 @@ import {
   teamTakes,
   teamTarget,
   type Pane,
+  type Team,
   type TeamLocation,
   type Workspace,
 } from "../../domain/deck";
@@ -278,6 +279,37 @@ export function createDeckCommands(
     return { kind: "seated", revision: outcome.revision, panes: members.map(({ pane }) => pane), remote };
   }
 
+  function matchesDestination(team: Team, destination: TeamDestination): boolean {
+    return team.location.kind === "attached" && team.location.cwd === destination.cwd
+      && (team.location.branch ?? null) === destination.branch && sameFact(team.target, destination.target);
+  }
+
+  async function changeTeamTarget(id: CommandId, cmd: Extract<Cmd, { kind: "changeTeamTarget" }>): Promise<Outcome> {
+    const ws = workspace(cmd.workspace);
+    if (!ws || ws.archived) return rejected({ kind: "gone", what: "workspace" });
+    const team = findTeam(ws, cmd.team);
+    if (!team) return rejected({ kind: "gone", what: "team" });
+    const { place, previous } = cmd;
+    if (place.kind !== "checking") return rejected({ kind: "failed" });
+    if (place.replay) {
+      return matchesDestination(team, place.replay) ? answer("unchanged") : rejected({ kind: "failed" });
+    }
+    if (ws.instance !== place.instance || team.location.kind !== "attached"
+      || !sameDirectory(team.location.cwd, previous.cwd) || (team.location.branch ?? null) !== previous.branch) {
+      return rejected({ kind: "historyUnavailable" });
+    }
+    return ports.confirmTeam(id, ws, place.folderId, (fresh, { cwd, branch, target }) => {
+      const stands = () => ports.due(id) && fresh();
+      return written((deck) => {
+        if (!stands() || workspace(cmd.workspace, deck) !== ws) return { kind: "historyUnavailable" };
+        const location = locationOf(ws, { kind: "attached", cwd, branch });
+        const teams = ws.teams?.map((row) => row === team ? { ...row, location, target } : row);
+        deck.applyWorkspaceEdit({ ...ws, teams });
+        return null;
+      }, stands);
+    });
+  }
+
   async function addTeam(id: CommandId, cmd: Extract<Cmd, { kind: "addTeam" }>): Promise<Outcome> {
     const ws = workspace(cmd.workspace);
     if (!ws) return rejected({ kind: "gone", what: "workspace" });
@@ -290,9 +322,8 @@ export function createDeckCommands(
     const place = cmd.place;
     const existing = findTeam(ws, cmd.team);
     if (place.kind === "checking" && place.replay) {
-      const { target, cwd, branch } = place.replay;
-      const complete = existing?.name === teamDraftOf(cmd.draft)?.name && existing?.location.kind === "attached"
-        && sameFact(existing.target, target) && existing.location.cwd === cwd && (existing.location.branch ?? null) === branch
+      const { cwd, branch } = place.replay;
+      const complete = existing && existing.name === teamDraftOf(cmd.draft)?.name && matchesDestination(existing, place.replay)
         && ws.panes.filter((pane) => pane.team.teamId === cmd.team).length === members.length
         && members.every(({ pane, assignmentUuid, draft }) => {
           const row = ws.panes.find((candidate) => candidate.id === pane);
@@ -625,6 +656,8 @@ export function createDeckCommands(
           deck.applyWorkspaceEdit(next);
           return null;
         });
+      case "changeTeamTarget":
+        return changeTeamTarget(id, cmd);
       case "addTeam":
         return addTeam(id, cmd);
       case "retryTeam":

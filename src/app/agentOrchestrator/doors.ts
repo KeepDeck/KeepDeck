@@ -74,6 +74,7 @@ export type LifecycleDoors = Pick<
   AgentOrchestrator,
   | "createPane"
   | "createTeam"
+  | "changeTeamTarget"
   | "createWorkspace"
   | "addFolder"
   | "detachFolder"
@@ -289,6 +290,9 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
   return {
     createPane,
     createTeam,
+    changeTeamTarget(workspace, team, site) {
+      return edit(workspace, () => ({ kind: "changeTeamTarget", workspace: workspace.id, team, site }));
+    },
     async createWorkspace(config, observer) {
       const workspace = mintWorkspaceId(new Set([...creatingWorkspaces, ...workspaces().map((ws) => ws.id)]));
       const stop = observer && deps.watchWorkspaceCreation(workspace, observer);

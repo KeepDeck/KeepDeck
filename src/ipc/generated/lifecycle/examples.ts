@@ -1439,6 +1439,29 @@ export const dues: Due[] = [
       "op": 1
     },
     "owner": "deck"
+  },
+  {
+    "cmd": {
+      "kind": "changeTeamTarget",
+      "place": {
+        "folderId": "root",
+        "instance": "i",
+        "kind": "checking",
+        "replay": null
+      },
+      "previous": {
+        "branch": "kd/app/1",
+        "cwd": "/wt/kd-app-1",
+        "generation": 1
+      },
+      "team": "team-1",
+      "workspace": "ws-a"
+    },
+    "id": {
+      "index": 47,
+      "op": 1
+    },
+    "owner": "deck"
   }
 ];
 

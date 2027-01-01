@@ -1,6 +1,6 @@
 //! Permission to write an existing checkout is issued once, to the page
-//! holding this AddTeam, after the deck has finished preparing all seats.
-use super::{answer_op, finish, Answer, Cmd, Create, Fx, Kind, Outcome, Refusal, Site, State, TeamPlace, WorkspaceId};
+//! holding this command, after the deck has prepared any new seats.
+use super::{answer_op, finish, Answer, Cmd, Create, Fx, Kind, Minted, Op, OpId, Outcome, Refusal, Site, State, TeamAt, TeamId, TeamPlace, WorkspaceId};
 use crate::domain::{
     ids::{AskId, CommandId},
     machine::{
@@ -70,12 +70,19 @@ pub(crate) struct Selection {
     pub granted: Option<Box<CheckedTeamTarget>>,
 }
 
-impl Create {
-    pub(crate) fn select_target(&mut self, state: &State, workspace: &WorkspaceId) -> Result<(), Refusal> {
-        let request = match &self.site {
-            Site::New { .. } => return Ok(()),
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TargetChange {
+    pub team: TeamId,
+    site: Site,
+    selection: Selection,
+}
+
+impl Selection {
+    fn new(state: &State, workspace: &WorkspaceId, team: Option<&TeamId>, site: &Site) -> Result<Self, Refusal> {
+        let request = match site {
             Site::Checked { checked, users, share } => {
-                if &checked.request.workspace != workspace || checked.request.team.is_some() || checked.previous.is_some() {
+                if &checked.request.workspace != workspace || checked.request.team.as_ref() != team
+                    || checked.previous.is_some() != team.is_some() {
                     return Err(Refusal::WorkspaceChanged);
                 }
                 if !users.is_empty() && !share {
@@ -83,6 +90,7 @@ impl Create {
                 }
                 checked.request.clone()
             }
+            _ if team.is_some() => return Err(Refusal::WorkspaceChanged),
             site => {
                 let ws = &state.world.workspaces[workspace];
                 if !ws.additional.is_empty() {
@@ -101,17 +109,64 @@ impl Create {
             }
         };
         request.source(state)?;
-        self.selection = Some(Box::new(Selection { request, page: state.page, granted: None }));
+        Ok(Self { request, page: state.page, granted: None })
+    }
+
+    pub(super) fn place(&self) -> TeamPlace {
+        TeamPlace::Checking {
+            folder_id: self.request.folder_id.clone(), instance: self.request.instance.clone(), replay: None,
+        }
+    }
+}
+
+impl Create {
+    pub(crate) fn select_target(&mut self, state: &State, workspace: &WorkspaceId) -> Result<(), Refusal> {
+        if !matches!(self.site, Site::New { .. }) {
+            self.selection = Some(Box::new(Selection::new(state, workspace, None, &self.site)?));
+        }
         Ok(())
+    }
+}
+
+impl TargetChange {
+    pub(crate) fn plan(state: &State, ask: AskId, workspace: WorkspaceId, team: TeamId, site: Site) -> Result<Op, Refusal> {
+        let selection = Selection::new(state, &workspace, Some(&team), &site)?;
+        let Site::Checked { checked, .. } = &site else { return Err(Refusal::WorkspaceChanged) };
+        let previous = checked.previous.as_ref().ok_or(Refusal::WorkspaceChanged)?;
+        if previous.cwd == checked.cwd {
+            return Err(Refusal::Changed);
+        }
+        let cmd = Cmd::ChangeTeamTarget {
+            workspace: workspace.clone(), team: team.clone(), place: selection.place(), previous: Box::new(previous.clone()),
+        };
+        let mut op = Op::new(workspace, ask, false, Kind::ChangeTeamTarget(Box::new(Self { team, site, selection })));
+        op.send(cmd);
+        Ok(op)
+    }
+
+    pub(crate) fn granted(&self) -> Option<&CheckedTeamTarget> {
+        self.selection.granted.as_deref()
+    }
+}
+
+impl Kind {
+    pub(crate) fn target_selection(&self) -> Option<(&Selection, &Site)> {
+        match self {
+            Kind::Create(create) => Some((create.selection.as_deref()?, &create.site)),
+            Kind::ChangeTeamTarget(change) => Some((&change.selection, &change.site)),
+            _ => None,
+        }
     }
 
     pub(crate) fn accepts_receipt(&self, page: u64, cmd: &Cmd, outcome: &Outcome) -> bool {
-        let Some(selection) = &self.selection else { return true };
+        let Some((selection, _)) = self.target_selection() else { return true };
         if matches!(outcome, Outcome::Rejected { .. }) { return true; }
         if selection.granted.is_none() { return false; }
         match (cmd, outcome) {
-            (Cmd::AddTeam { place: TeamPlace::Checking { replay: Some(_), .. }, .. },
+            (Cmd::AddTeam { place: TeamPlace::Checking { replay: Some(_), .. }, .. }
+                | Cmd::ChangeTeamTarget { place: TeamPlace::Checking { replay: Some(_), .. }, .. },
                 Outcome::Unchanged { revision: Some(_) }) => selection.page != page,
+            (Cmd::ChangeTeamTarget { .. }, Outcome::Applied { revision: Some(_) }) => selection.page == page,
             (Cmd::AddTeam { members, .. }, Outcome::Seated { revision: Some(_), panes, .. }) =>
                 selection.page == page && panes.len() == members.len(),
             (Cmd::AddTeam { members, .. }, Outcome::Applied { revision: Some(_) }) =>
@@ -121,9 +176,10 @@ impl Create {
     }
 
     pub(crate) fn replay_target(&self, sent: &mut [Sent]) {
-        let Some(selection) = &self.selection else { return };
+        let Some((selection, _)) = self.target_selection() else { return };
         for step in sent {
-            if let Cmd::AddTeam { place: TeamPlace::Checking { replay, .. }, .. } = &mut step.cmd {
+            if let Cmd::AddTeam { place: TeamPlace::Checking { replay, .. }, .. }
+                | Cmd::ChangeTeamTarget { place: TeamPlace::Checking { replay, .. }, .. } = &mut step.cmd {
                 *replay = selection.granted.as_ref().map(|checked| Box::new(checked.destination()));
                 step.outcome = None;
                 step.needs_receipt = false;
@@ -135,16 +191,21 @@ impl Create {
 impl State {
     pub fn pending_target(&self, id: CommandId, read: &FolderUsageRead) -> Option<&TeamTargetRequest> {
         let op = self.ops.get(&id.op)?;
-        let Kind::Create(create) = &op.kind else { return None };
-        let selection = create.selection.as_ref()?;
+        let (selection, _) = op.kind.target_selection()?;
         let sent = op.sent.get(id.index as usize)?;
-        let Cmd::AddTeam { workspace, team, place: TeamPlace::Checking { replay: None, .. }, .. } = &sent.cmd else {
+        let request = &selection.request;
+        let team = match &op.kind {
+            Kind::Create(create) if !create.abandoned => &create.team,
+            Kind::ChangeTeamTarget(change) => &change.team,
+            _ => return None,
+        };
+        let (Cmd::AddTeam { workspace, team: owner, place: TeamPlace::Checking { replay: None, .. }, .. }
+            | Cmd::ChangeTeamTarget { workspace, team: owner, place: TeamPlace::Checking { replay: None, .. }, .. }) = &sent.cmd else {
             return None;
         };
-        let request = &selection.request;
-        (selection.granted.is_none() && !create.abandoned && !sent.answered()
+        (selection.granted.is_none() && !sent.answered()
             && selection.page == self.page && read.current(self)
-            && workspace == &read.workspace && team == &create.team
+            && workspace == &read.workspace && team == owner
             && request.workspace == read.workspace && request.instance == read.instance
             && request.folder_id == read.folder_id).then_some(request)
     }
@@ -154,21 +215,24 @@ pub(crate) fn begin_target(state: &mut State, ask: AskId, id: CommandId, read: &
     let Some(request) = state.pending_target(id, read) else {
         return fx.answer(ask, Answer::refused(Refusal::WorkspaceChanged));
     };
-    let preview = read.target_preview(state, None, request.target.clone(), disk);
-    let Kind::Create(create) = &state.ops[&id.op].kind else { return };
+    let preview = read.target_preview(state, request.team.clone(), request.target.clone(), disk);
+    let (_, site) = state.ops[&id.op].kind.target_selection().expect("pending selection");
     let result = match preview {
         TeamTargetPreview::Ready { checked, users, .. } => {
-            let agreed = match &create.site {
+            let agreed = match site {
                 Site::Checked { checked: shown, users: displayed, share } =>
                     shown == &checked && displayed == &users && (users.is_empty() || *share),
                 Site::Root | Site::Existing { .. } => users.is_empty(),
                 Site::New { .. } => false,
             };
-            // A second writer cannot treat a seat awaiting Saved as free.
-            let held = state.ops.values().filter_map(super::create_of)
-                .filter_map(|other| other.selection.as_ref()?.granted.as_ref())
+            // Both creation and a move hold the checkout until Saved.
+            let held = state.ops.values()
+                .filter_map(|op| op.kind.target_selection())
+                .filter_map(|(selection, _)| selection.granted.as_deref())
                 .any(|other| checked.overlaps(other));
-            if held || !agreed {
+            let writing = request.team.is_some() && state.writers.values()
+                .filter_map(|writer| writer.dir.as_ref()).any(|dir| checked.holds_write(dir));
+            if held || writing || !agreed {
                 Err(Refusal::LocationHeld)
             } else {
                 Ok(checked)
@@ -181,8 +245,12 @@ pub(crate) fn begin_target(state: &mut State, ask: AskId, id: CommandId, read: &
     match result {
         Ok(checked) => {
             let destination = Box::new(checked.destination());
-            let Kind::Create(create) = &mut op.kind else { return };
-            create.selection.as_mut().expect("pending selection").granted = Some(checked);
+            let selection = match &mut op.kind {
+                Kind::Create(create) => create.selection.as_deref_mut().expect("pending selection"),
+                Kind::ChangeTeamTarget(change) => &mut change.selection,
+                _ => return,
+            };
+            selection.granted = Some(checked);
             fx.answer(ask, Answer::TeamTarget { op: id.op, destination });
         }
         Err(reason) => {
@@ -191,6 +259,23 @@ pub(crate) fn begin_target(state: &mut State, ask: AskId, id: CommandId, read: &
             finish(state, id.op);
         }
     }
+}
+
+pub(crate) fn advance_target(state: &mut State, id: OpId, fx: &mut Fx) {
+    let op = state.ops.get_mut(&id).expect("pending change");
+    let Kind::ChangeTeamTarget(change) = &op.kind else { return };
+    let Some(outcome) = &op.sent[0].outcome else { return };
+    if !op.all_settled(state.saved) { return; }
+    let answer = if let Some(reason) = super::refused(outcome) {
+        Answer::refused(reason)
+    } else {
+        let destination = change.granted().expect("checked receipt").destination();
+        let team = state.world.teams.get_mut(&change.team).expect("held team");
+        team.at = TeamAt::Attached { cwd: destination.cwd, branch: destination.branch };
+        Answer::Accepted { op: id, minted: Minted::default() }
+    };
+    answer_op(op, fx, answer);
+    finish(state, id);
 }
 
 #[cfg(test)]

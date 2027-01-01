@@ -20,7 +20,7 @@ mod folder_usage;
 pub(super) use folder_usage::{folder_usage, FolderUsageFacts};
 pub use folder_usage::{FolderUsage, FolderUser, LocationUser};
 mod team_target;
-pub use team_target::{CheckedTeamTarget, ExistingTeamTarget, TeamTargetPreview, TeamTargetRequest};
+pub use team_target::{CheckedTeamTarget, ExistingTeamTarget, PreviousTeamTarget, TeamTargetPreview, TeamTargetRequest};
 
 /// A missing final entry and the volume its physical parent is on now.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -440,7 +440,7 @@ pub fn claims(state: &State, dir: &Dir) -> Vec<Claim> {
     }
     for (&op, row) in &state.ops {
         let scope = row.scope();
-        if scope.resume_start.as_ref() == Some(dir) || create::holds_folder(row, |held| held == dir) {
+        if scope.destination.as_ref() == Some(dir) || create::holds_folder(row, |held| held == dir) {
             claims.push(Claim::Creation { op });
         } else if scope.leaving.contains(dir) || matches!(&row.kind, Kind::Teardown(t) if t.removals.iter().any(|removal| &removal.path == dir)) {
             claims.push(Claim::Removal { op });

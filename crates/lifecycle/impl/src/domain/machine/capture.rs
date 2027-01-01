@@ -26,8 +26,8 @@ pub struct Scope {
     pub teams: BTreeSet<TeamId>,
     pub panes: BTreeSet<PaneId>,
     pub leaving: BTreeSet<Dir>,
-    /// A pending resume needs its directory intact and open for launch preparation.
-    pub resume_start: Option<Dir>,
+    /// A resume or team change needs its destination intact until saved.
+    pub destination: Option<Dir>,
 }
 
 impl Op {
@@ -46,6 +46,10 @@ impl Op {
             Kind::Create(create) => {
                 scope.teams.insert(create.team.clone());
                 scope.panes.extend(create.members.iter().map(|member| member.pane));
+            }
+            Kind::ChangeTeamTarget(change) => {
+                scope.teams.insert(change.team.clone());
+                scope.destination = change.granted().map(|target| target.resolved.clone());
             }
             Kind::Fresh(change) => {
                 scope.panes.insert(change.target.pane);
@@ -70,7 +74,7 @@ impl Op {
                 }
             }
             Kind::Seat(seat) => {
-                scope.resume_start = seat.start.as_ref().map(|start| Dir::new(&start.cwd));
+                scope.destination = seat.start.as_ref().map(|start| Dir::new(&start.cwd));
             }
             Kind::AddFolder | Kind::EditFolders { .. } | Kind::EditWorkspace | Kind::Relocate(_) | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
         }
@@ -143,11 +147,11 @@ impl State {
 
 impl Scope {
     pub(super) fn held_folders(self) -> impl Iterator<Item = Dir> {
-        self.leaving.into_iter().chain(self.resume_start)
+        self.leaving.into_iter().chain(self.destination)
     }
 
     fn is_empty(&self) -> bool {
-        self.workspace.is_none() && self.teams.is_empty() && self.panes.is_empty() && self.leaving.is_empty() && self.resume_start.is_none()
+        self.workspace.is_none() && self.teams.is_empty() && self.panes.is_empty() && self.leaving.is_empty() && self.destination.is_none()
     }
 }
 
@@ -247,6 +251,9 @@ pub(super) fn landing_blocked(read: &Reading, workspace: &WorkspaceId, team: &Te
     }
     if let Some(refusal) = workspace_refusal(read, workspace) {
         return Some(refusal);
+    }
+    if state.ops.values().any(|op| matches!(&op.kind, Kind::ChangeTeamTarget(change) if &change.team == team)) {
+        return Some(Refusal::Busy);
     }
     match read.team_phase(team) {
         None => Some(Refusal::NotFound),
@@ -444,6 +451,26 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
                     });
                     state.ops.insert(id, op);
                 }
+            }
+        }
+        Intent::ChangeTeamTarget { workspace, team, site } => {
+            let read = Reading::live(state);
+            if let Some(reason) = landing_blocked(&read, &workspace, &team)
+                .or_else(|| conflict(state, &read.holders_of_team(&team))) {
+                return refuse(fx, ask, reason);
+            }
+            // An earlier additive operation need not hold the team, but can
+            // still be preparing a seat against its previous directory.
+            if state.ops.values().any(|op| create::membership_pending(op, state.saved)
+                && create::touched_teams(op).contains(&team)) {
+                return refuse(fx, ask, Refusal::Busy);
+            }
+            match create::TargetChange::plan(state, ask, workspace, team, site) {
+                Ok(op) => {
+                    let id = state.mint_op();
+                    state.ops.insert(id, op);
+                }
+                Err(reason) => refuse(fx, ask, reason),
             }
         }
         Intent::CreateTeam { workspace, team, site, draft, members } => {

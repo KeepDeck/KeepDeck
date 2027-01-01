@@ -173,6 +173,10 @@ impl CheckedTeamTarget {
         if self.git.is_some() && other.git.is_some() { a == b } else { a.overlaps(b) }
     }
 
+    pub(crate) fn holds_write(&self, dir: &Dir) -> bool {
+        self.checkout_root().contains(dir) || self.cwd.contains(dir)
+    }
+
     fn overlaps_path(&self, path: &Dir) -> bool {
         // A linked checkout can be requested through an alias but start at its registered path.
         path.overlaps(self.checkout_root())

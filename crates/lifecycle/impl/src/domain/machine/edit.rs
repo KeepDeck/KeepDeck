@@ -10,7 +10,7 @@ use crate::domain::model::{Answer, Intent, Landing, Minted, Refusal, WorkspacePa
 /// have to wait. In particular a Stop needs no workspace settings.
 pub(super) fn blocks(state: &State, intent: &Intent) -> bool {
     let settings = matches!(intent, Intent::AddFolder { .. } | Intent::ChangeFolder { .. } | Intent::DetachFolder { .. }
-        | Intent::EditWorkspace { .. } | Intent::CreateTeam { .. }
+        | Intent::EditWorkspace { .. } | Intent::ChangeTeamTarget { .. } | Intent::CreateTeam { .. }
         | Intent::Continue { landing: Landing::NewTeam { .. }, .. }
         | Intent::CloseWorkspace { .. } | Intent::Archive { .. } | Intent::RemoveUnheld { .. });
     // Detach also holds the bindings checked against the session index.
@@ -79,7 +79,7 @@ pub(super) fn plan(
         target.worktree_base_dir = (!base.is_empty()).then(|| base.to_owned());
     }
     if state.ops.values().any(|op| &op.workspace == workspace && (
-        create::create_of(op).is_some() || matches!(op.kind, Kind::RemoveUnheld(_) | Kind::ManageWorktree(_))
+        create::create_of(op).is_some() || matches!(op.kind, Kind::ChangeTeamTarget(_) | Kind::RemoveUnheld(_) | Kind::ManageWorktree(_))
         || (matches!(op.kind, Kind::CreateWorkspace) && op.ask.is_some())
     )) {
         return Err(Refusal::Busy);

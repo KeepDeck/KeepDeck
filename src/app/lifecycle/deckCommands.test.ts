@@ -273,6 +273,18 @@ describe("the deck's owner of lifecycle commands", () => {
     const legacy = { ...moved, sessionOrigins: [{ conversation: { agent: "cli", session: "s" }, cwd: second.path }] };
     expect((await carry({ ...change, instance: null, target: [legacy, last] })).kind).toBe("rejected");
     expect((await carry({ ...change, instance: null, mainTeams: ["team-b"] })).kind).toBe("rejected");
+
+    const destination = { cwd: moved.path, branch: null, target: { kind: "main", folderId: second.id } } as const;
+    const place = { kind: "checking", instance: "old", folderId: second.id, replay: destination } as const;
+    const retarget: Cmd = {
+      kind: "changeTeamTarget", workspace: "ws-a", team: "team-c", place,
+      previous: { cwd: second.path, branch: null, generation: 1 },
+    };
+    const hydrated = store.revision();
+    expect(await carry(retarget)).toEqual({ kind: "unchanged", revision: hydrated });
+    const mismatch = { ...destination, target: { ...destination.target, folderId: last.id } };
+    expect((await carry({ ...retarget, place: { ...place, replay: mismatch } })).kind).toBe("rejected");
+    expect(store.revision()).toBe(hydrated);
   });
 
   it("suspends local agents and parks remote clients in one archive write, even on redelivery", async () => {

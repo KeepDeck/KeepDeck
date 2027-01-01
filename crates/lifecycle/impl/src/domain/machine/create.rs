@@ -9,7 +9,7 @@
 
 use super::boundary::Boundary;
 mod target;
-pub(super) use target::begin_target;
+pub(super) use target::{advance_target, begin_target, TargetChange};
 pub use target::{check_team_share, TeamShareCheck};
 use super::{answer_op, durable, finish, Clean, Effect, Event, Fx, Kind, Op, State, StepResult, Timer, Warning, HOOK_DEADLINE};
 use crate::domain::command::{Cmd, Member, Outcome, Revision, TeamPlace};
@@ -946,10 +946,7 @@ fn add_team(state: &mut State, id: OpId, fx: &mut Fx) {
 fn team_place(state: &State, workspace: &WorkspaceId, create: &Create, id: OpId) -> Option<TeamPlace> {
     Some(match &create.ticket {
         Some(ticket) => TeamPlace::Provisioning { op: id, path: ticket.path.clone(), branch: ticket.branch.clone(), base: ticket.base.clone() },
-        None if create.selection.is_some() => {
-            let request = &create.selection.as_ref()?.request;
-            TeamPlace::Checking { folder_id: request.folder_id.clone(), instance: request.instance.clone(), replay: None }
-        }
+        None if create.selection.is_some() => create.selection.as_ref()?.place(),
         None => TeamPlace::Attached { cwd: attached_cwd(state, workspace, &create.site)?, branch: None },
     })
 }

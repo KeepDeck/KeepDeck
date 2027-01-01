@@ -8,7 +8,7 @@
 //! and under Close like any other.
 
 use super::snapshot::{PanePhase, Reading, TeamPhase};
-use super::{capture, create, Effect, Event, Fx, State, Timer, PERMIT_LIFE};
+use super::{capture, create, Effect, Event, Fx, Kind, State, Timer, PERMIT_LIFE};
 use crate::domain::command::{Cmd, Pass};
 use crate::domain::dir::Dir;
 use crate::domain::ids::{AskId, AttemptId, CommandId, OpId, PaneId, PermitId, TeamId, WorkspaceId};
@@ -345,7 +345,10 @@ pub(super) fn begin_root_write(state: &mut State, ask: AskId, workspace: Workspa
     }
     let dir = Dir::new(&root.cwd);
     let source = create::write_source(state, &workspace, team.as_ref(), &dir);
-    if super::managed::reserved(state, &dir) || super::managed::writing(state, source) {
+    if super::managed::reserved(state, &dir) || super::managed::writing(state, source)
+        || state.ops.values().any(|op| matches!(&op.kind, Kind::ChangeTeamTarget(change)
+            if change.granted().is_some_and(|target| target.holds_write(&dir))))
+    {
         return refused(fx, ask, Refusal::Busy);
     }
     let (claim, nested, nested_resolved, protected) = match target {
