@@ -393,8 +393,9 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
   const treeAction = form?.target.type === "worktree" ? form.target.action.kind : undefined;
   const trees = useSettings(visible && canBrowse && snapshot && (showTrees || treeAction === "create" || treeAction === "open")
     ? { read: session.worktrees, scope: snapshot.scope, revision: navigationRevision } : undefined);
+  const projectBinding = useMemo(() => ({ scope, revision: state.projectFolderRevision }), [scope, state.projectFolderRevision]);
   const projectWorktrees = useSettings(visible && canBrowse && snapshot && showTrees && session.projectWorktrees
-    ? { read: session.projectWorktrees, scope: snapshot.scope, revision: navigationRevision + (state.projectFolderRevision ?? 0) }
+    ? { read: session.projectWorktrees, scope: snapshot.scope, revision: state.projectRefreshRevision ?? 0, binding: projectBinding }
     : undefined);
   // Keep the navigation rows in place until the lists that were already
   // expanded have either loaded or failed. A collapsed group reads nothing.
@@ -646,7 +647,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
               review={target => { enterBody(); integration.open(target); }} />}
             <Button size="sm" variant="ghost" title="Refresh Git"
               className={manualRefresh && loading ? "kdg-tool kdg-refreshing" : "kdg-tool"}
-              disabled={!interactive || loading} onClick={() => { setManualRefresh(true); session.refresh(); }}>
+              disabled={!interactive || loading} onClick={() => { setManualRefresh(true); session.refreshProject(); }}>
               <ToolbarFace name="Refresh" icon="refresh" />
             </Button>
           </div>
@@ -946,7 +947,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
       </div>
       {/* The result still matters if reading the new index fails. */}
       <GitActivity key={targetOf(facts, teamId)} index={state.index} recent={state.recent} loading={loading}
-        cancel={session.cancelIndex} refresh={session.refresh} showCommit={showCommit} previous={previousHeadAction} />
+        cancel={session.cancelIndex} refresh={session.refreshProject} showCommit={showCommit} previous={previousHeadAction} />
       {interactive && !switching && menu && <ContextMenu owner={menu.owner} at={menu.point} ariaLabel="Git actions"
         actions={actionsFor(menu.item, workspace, inspect, item => activate(item, true), copy,
           repo?.operation.kind === "none" && head?.kind === "branch" && !navigationBusy && !preview.hasDrafts()

@@ -122,7 +122,9 @@ async fn project_worktrees_reads_verified_repositories_without_changing_the_loca
     assert_eq!(result.repositories.len(), 2);
     assert!(result.repositories[0].current);
     assert_eq!(result.repositories[0].folder_id, None);
-    assert_eq!(result.repositories[0].worktrees[0].branch.as_deref(), Some("main"));
+    assert!(result.repositories[0].worktrees.is_empty());
+    assert_eq!(local.len(), 1);
+    assert_eq!(local[0].branch.as_deref(), Some("main"));
     let neighbor = &result.repositories[1];
     assert_eq!(neighbor.folder_id.as_deref(), Some("k0"));
     assert!(!neighbor.current);

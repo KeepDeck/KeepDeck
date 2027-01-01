@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { GitSetupAccess, GitPendingPush, GitAdvertisement, GitBranchPlan, GitContact, GitOperations, GitReference, GitRemote, GitResult, GitSnapshot, GitWorktree, VisibleView, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { GitSetupAccess, GitPendingPush, GitAdvertisement, GitBranchPlan, GitContact, GitNotice, GitOperations, GitProjectWorktrees, GitReference, GitRemote, GitResult, GitSnapshot, GitWorktree, VisibleView, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { pickerName, pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
@@ -314,7 +314,7 @@ it("moves focus beyond the rendered window and finds refs inside a folded group"
 });
 
 async function client(refs: GitReference[] = [], configured: GitRemote[] = [], registered: GitWorktree[] = [],
-  pendingPushes?: GitPendingPush[], setup?: GitSetupAccess, parents?: string[]) {
+  pendingPushes?: GitPendingPush[], setup?: GitSetupAccess, parents?: string[], projectWorktrees?: GitOperations["projectWorktrees"]) {
   const panel: VisibleView = { place: "panel", interactive: true, selectedPaneId: null,
     workspace: { ...workspace, teams: [{ ...workspace.teams[0], branch: "feature" }, { id: "two", name: "Pending", branch: "other" }] } };
   const state = snapshot(refs);
@@ -367,7 +367,7 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
   const inspectContact = vi.fn<GitOperations["inspectContact"]>();
   const cancelContact = vi.fn<GitOperations["cancelContact"]>().mockResolvedValue(undefined);
   const reflog = vi.fn<GitOperations["reflog"]>();
-  let changed!: () => void;
+  let changed!: (notice: GitNotice) => void;
   const git: GitOperations = {
     branchSummary: vi.fn<GitOperations["branchSummary"]>().mockResolvedValue({ ok: false, error: "unavailable" }),
     syncOptions: vi.fn<GitOperations["syncOptions"]>().mockResolvedValue({ ok: false, error: "unavailable" }),
@@ -379,7 +379,8 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
     graph: async () => ({ ok: true, value: { scope: state.scope, version: "v", rows: parents ? [{
       oid: "d".repeat(40), parents, subject: "Selected change", subjectTruncated: false, author: "Test", authorTruncated: false, timestamp: 1,
     }] : [], next: null } }),
-    waitForChange: () => new Promise(resolve => { changed = () => resolve({ ok: true, value: "changed" }); }),
+    projectWorktrees,
+    waitForChange: () => new Promise(resolve => { changed = value => resolve({ ok: true, value }); }),
     close: vi.fn(), planIntegration: vi.fn(), commit: vi.fn(),
     commitRequirements: vi.fn(), applyConflict: vi.fn(), conflict: vi.fn(), saveResolution: vi.fn(),
     changeIndex: vi.fn(), search: vi.fn(), tree: vi.fn(), changes: vi.fn(), file: vi.fn(), fileTrace: vi.fn(), planCommit: vi.fn(), publishCommit: vi.fn(), cancelCommit: vi.fn(),
@@ -413,7 +414,7 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
   }
   return { add, confirm, menu, review, open, panel, view, reflog, planBranch, startPlan, discover, remotes, planRemote,
     worktrees, openWorktree, pickWorktreeParent, planWorktree, git, writeText, planContact, inspectContact, cancelContact,
-    changed: () => changed() };
+    changed: (notice: GitNotice = "changed") => changed(notice) };
 }
 
 it("creates from HEAD with no listed branches, discards edited plans and consumes a real click once", async () => {
@@ -2107,6 +2108,69 @@ it("keeps sidebar rows in place during refresh without using old worktrees or re
   expect(item("fresh").getAttribute("aria-disabled")).toBeNull();
   await act(async () => changed());
   expect(item("origin").getAttribute("aria-disabled")).toBeNull();
+});
+
+it("keeps other repositories through local changes and drops rows when the project binding changes", async () => {
+  const pending: Array<(result: GitResult<GitProjectWorktrees>) => void> = [];
+  const projectWorktrees = vi.fn<NonNullable<GitOperations["projectWorktrees"]>>(
+    () => new Promise(resolve => pending.push(resolve)));
+  const { worktrees, changed, discover, git, open } = await client([], [], [linked], undefined, undefined, undefined, projectWorktrees);
+  const otherRepositories = () => host.querySelector('[aria-label="Other repositories"]')?.textContent;
+  const answer = (branch: string) => act(async () => {
+    const main = { path: "/k0", head: "d".repeat(40), branch, main: true, locked: false, available: true, workspace: false, teams: [] };
+    present(pending.shift(), "pending project catalog")({
+      ok: true, value: { unavailable: [], repositories: [{
+        folderId: "k0", folderPath: "/k0", current: false, worktrees: [
+          main, { ...main, path: "/team", branch: "uart", main: false, teams: ["one"] },
+        ],
+      }] },
+    });
+  });
+  const expectNeighbor = (branch: string) => expect(otherRepositories()).toEqual(expect.stringContaining(branch));
+  const refresh = () => act(async () => present(host.querySelector<HTMLButtonElement>('[title="Refresh Git"]'), "refresh").click());
+  expect(projectWorktrees).toHaveBeenCalledExactlyOnceWith("scope");
+  await act(async () => changed());
+  await act(async () => changed());
+  expect(worktrees).toHaveBeenCalledTimes(3);
+  expect(projectWorktrees).toHaveBeenCalledOnce();
+  await answer("neighbor-main");
+  expectNeighbor("neighbor-main");
+  expect(item("First").textContent).toContain("k0 · In use · uart");
+  await act(async () => changed());
+  await act(async () => changed());
+  expect(worktrees).toHaveBeenCalledTimes(5);
+  expect(projectWorktrees).toHaveBeenCalledOnce();
+  expectNeighbor("neighbor-main");
+  expect(item("First").textContent).toContain("k0 · In use · uart");
+
+  await refresh();
+  expect(projectWorktrees).toHaveBeenCalledTimes(2);
+  expectNeighbor("neighbor-main");
+  await answer("neighbor-renamed");
+  expectNeighbor("neighbor-renamed");
+
+  await refresh();
+  await act(async () => changed("projectFolders"));
+  expect(otherRepositories()).toBeUndefined();
+  await act(async () => changed("projectFolders"));
+  await answer("revoked-neighbor");
+  expect(otherRepositories()).toBeUndefined();
+  expect(projectWorktrees.mock.calls).toEqual([["scope"], ["scope"], ["scope"], ["scope"]]);
+  await answer("restored-neighbor");
+  expectNeighbor("restored-neighbor");
+
+  await refresh();
+  const next = { ...snapshot([]), scope: "new" };
+  discover.mockResolvedValueOnce({ ok: true, value: { scope: next.scope, head: next.head, linked: true, extent: "checkout" } });
+  vi.mocked(git.snapshot).mockResolvedValueOnce({ ok: true, value: next });
+  await doubleClick("First");
+  await open();
+  expect(projectWorktrees).toHaveBeenLastCalledWith("new");
+  expect(otherRepositories()).toBeUndefined();
+  await answer("former-checkout");
+  expect(otherRepositories()).toBeUndefined();
+  await answer("current-checkout");
+  expectNeighbor("current-checkout");
 });
 
 it("drops the previous checkout's sidebar on failed discovery of its replacement lists", async () => {

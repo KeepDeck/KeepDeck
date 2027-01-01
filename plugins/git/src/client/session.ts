@@ -20,6 +20,7 @@ export interface SessionState extends Partial<ViewPreferences> {
   settingsRevision?: number;
   worktreeRevision?: number;
   projectFolderRevision?: number;
+  projectRefreshRevision?: number;
   facts: ViewFacts;
   teamId?: string;
   scope?: GitScope;
@@ -703,6 +704,23 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
   }
 
   const readProjectWorktrees = git.projectWorktrees;
+  function refresh(includeProject = false) {
+    if (disposed || state.facts.place === "hidden" || active?.write) return;
+    const last = state.recent?.[0];
+    if (active?.setup) return;
+    if (active?.retry) return active.retry.run();
+    if (!active || active.recheckPush || state.setup || state.watchLost || state.scope?.indexLocked || state.scope?.recovery?.kind === "unavailable" ||
+        ((last?.action === "commit" || last?.action === "operation") && last.outcome === "unknown" && !state.committing)) start(state.facts, state.teamId);
+    else if (state.scope) {
+      publish({
+        requirements: undefined,
+        settingsRevision: (state.settingsRevision ?? 0) + 1,
+        ...(includeProject && { projectRefreshRevision: (state.projectRefreshRevision ?? 0) + 1 }),
+      });
+      if (active && state.scope) void read(active, state.scope);
+    }
+  }
+
   start(initial, defaultTeam(initial));
   return {
     commit,
@@ -870,16 +888,10 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
       if (active && state.scope?.scope === scope) fail(active, cause);
     },
     refresh() {
-      if (disposed || state.facts.place === "hidden" || active?.write) return;
-      const last = state.recent?.[0];
-      if (active?.setup) return;
-      if (active?.retry) return active.retry.run();
-      if (!active || active.recheckPush || state.setup || state.watchLost || state.scope?.indexLocked || state.scope?.recovery?.kind === "unavailable" ||
-          ((last?.action === "commit" || last?.action === "operation") && last.outcome === "unknown" && !state.committing)) start(state.facts, state.teamId);
-      else if (state.scope) {
-        publish({ requirements: undefined, settingsRevision: (state.settingsRevision ?? 0) + 1 });
-        if (active && state.scope) void read(active, state.scope);
-      }
+      refresh();
+    },
+    refreshProject() {
+      refresh(true);
     },
     /** Leave a repository that never settles, so another can be opened. */
     stopWaiting() {

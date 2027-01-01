@@ -1061,7 +1061,9 @@ export interface GitOperations {
   /** Read configured names even before the first fetch. Local only. */
   remotes(scope: string): Promise<GitResult<GitRemote[]>>;
   worktrees(scope: string): Promise<GitResult<GitWorktree[]>>;
-  /** Read registered checkouts of the current project for display. Rows have no operation IDs. */
+  /** Read registered checkouts of the current project for display. Rows have no operation IDs.
+   * A verified source for the active repository has current: true and an empty worktrees list.
+   * Use worktrees() for the active repository's registrations. */
   projectWorktrees?(scope: string): Promise<GitResult<GitProjectWorktrees>>;
   /** Click a data-git-parent button. Only one new child of this folder may be planned. */
   pickWorktreeParent(scope: string, click: MouseEvent): Promise<GitResult<string | null>>;

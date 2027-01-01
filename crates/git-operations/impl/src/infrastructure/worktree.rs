@@ -175,7 +175,7 @@ pub(super) fn project(
 ) -> Reply {
     let active = pin.checkout.get().ok_or(GitFailure::Stale)?;
     let catalog = content::checked(active, cancelled, || {
-        let current = physical_directory(&active.layout().common)?;
+        let current_common = physical_directory(&active.layout().common)?;
         let first = Path::new(&project.directory.cwd).canonicalize().ok();
         let mut teams = BTreeMap::<PathBuf, Vec<TeamId>>::new();
         for (id, team) in &project.teams {
@@ -211,30 +211,32 @@ pub(super) fn project(
                 if !seen.insert(common) {
                     return Ok(None);
                 }
-                let root = (source.selected() != source.layout().root)
-                    .then(|| Checkout::open(&source.layout().root).map_err(|_| GitFailure::Unavailable))
-                    .transpose()?;
-                let checkout = root.as_ref().unwrap_or(&source);
-                if checkout.layout() != source.layout() {
-                    return Err(GitFailure::Unavailable);
-                }
-                let rows = worktree::list(checkout).map_err(failure)?;
+                let current = common == current_common;
                 let mut worktrees = Vec::new();
-                for row in rows.into_iter().filter(|row| !row.bare) {
-                    if cancelled.load(Ordering::Acquire) {
-                        return Err(GitFailure::Stale);
+                if !current {
+                    let root = (source.selected() != source.layout().root)
+                        .then(|| Checkout::open(&source.layout().root).map_err(|_| GitFailure::Unavailable))
+                        .transpose()?;
+                    let checkout = root.as_ref().unwrap_or(&source);
+                    if checkout.layout() != source.layout() {
+                        return Err(GitFailure::Unavailable);
                     }
-                    let available = row.verify_registration(checkout).is_ok();
-                    worktrees.push(GitProjectWorktree {
-                        path: path(&row.path)?, head: row.head, branch: row.branch,
-                        main: row.main, locked: row.locked, available,
-                        workspace: available && first.as_ref() == Some(&row.path),
-                        teams: if available { teams.get(&row.path).cloned().unwrap_or_default() } else { Vec::new() },
-                    });
+                    for row in worktree::list(checkout).map_err(failure)?.into_iter().filter(|row| !row.bare) {
+                        if cancelled.load(Ordering::Acquire) {
+                            return Err(GitFailure::Stale);
+                        }
+                        let available = row.verify_registration(checkout).is_ok();
+                        worktrees.push(GitProjectWorktree {
+                            path: path(&row.path)?, head: row.head, branch: row.branch,
+                            main: row.main, locked: row.locked, available,
+                            workspace: available && first.as_ref() == Some(&row.path),
+                            teams: if available { teams.get(&row.path).cloned().unwrap_or_default() } else { Vec::new() },
+                        });
+                    }
                 }
                 content::verify(&source, cancelled)?;
                 Ok(Some(GitProjectRepository {
-                    folder_id: id.cloned(), folder_path: cwd.clone(), current: common == current, worktrees,
+                    folder_id: id.cloned(), folder_path: cwd.clone(), current, worktrees,
                 }))
             })();
             match result {
