@@ -386,6 +386,15 @@ pub(super) fn collect_users(
         UserScope::Project { workspace, .. } => id == workspace,
         UserScope::All { .. } => true,
     };
+    let binding = match scope {
+        UserScope::Project { workspace, folder_id, .. } => state
+            .starts
+            .facts
+            .as_ref()
+            .and_then(|facts| facts.workspaces.get(workspace))
+            .map(|project| (&project.teams, folder_id)),
+        UserScope::All { .. } => None,
+    };
     for (team, row) in &state.world.teams {
         if !in_scope(&row.workspace) {
             continue;
@@ -395,9 +404,21 @@ pub(super) fn collect_users(
             continue;
         };
         used.incomplete |= matches!(row.at, TeamAt::Unplaced { .. });
+        // A linked checkout can survive its Git registration. The saved
+        // team still names its project folder even when discovery cannot.
+        let included = if binding.is_some_and(|(teams, folder_id)| {
+            teams
+                .get(team)
+                .and_then(|at| at.source.as_ref())
+                .is_some_and(|source| source.folder_id == folder_id)
+        }) {
+            Some(true)
+        } else {
+            includes(path, UserSource::Team(&row.at))
+        };
         used.add(
             scope,
-            includes(path, UserSource::Team(&row.at)),
+            included,
             LocationUser {
                 workspace: row.workspace.clone(),
                 team: Some(team.clone()),

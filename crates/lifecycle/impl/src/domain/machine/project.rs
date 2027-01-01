@@ -4,13 +4,13 @@ use super::queries::{
     ChangeCheck, FolderChange, FolderChangeAction, FolderChangeDisk, FolderChangePlan, FolderUsage,
     FolderUsageRead,
 };
-use super::{answer_op, create, finish, managed, Fx, Kind, State};
+use super::{answer_op, create, finish, managed, Fx, Kind, Op, State};
 use crate::domain::command::{Cmd, Outcome, TeamSource, WorkspaceDraft};
 use crate::domain::dir::Dir;
 use crate::domain::doors::{FolderCheck, Inspection, InspectionError, Observations, Selected};
 use crate::domain::ids::{AskId, CommandId, OpId, TeamId, WorkspaceId};
 use crate::domain::model::{Answer, Minted, Refusal};
-use crate::domain::world::{ProjectFolder, TeamAt, Workspace};
+use crate::domain::world::{ProjectFolder, TeamAt, Workspace, World};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -50,7 +50,7 @@ fn bases(state: &State, base: Option<Dir>) -> Vec<Dir> {
 }
 
 fn selection(paths: Vec<String>) -> Result<Vec<Dir>, Refusal> {
-    if paths.is_empty() || paths.iter().any(|path| path.trim().is_empty()) {
+    if paths.iter().any(|path| path.trim().is_empty()) {
         return Err(Refusal::BlankCwd);
     }
     let mut selected = Vec::new();
@@ -173,10 +173,7 @@ pub(super) fn detach(
     folder_id: String,
 ) -> Result<Cmd, Refusal> {
     let ws = &state.world.workspaces[workspace];
-    if !current(state, workspace, page, &instance)
-        || ws.folders.len() < 2
-        || ws.folder(&folder_id).is_none()
-    {
+    if !current(state, workspace, page, &instance) || ws.folder(&folder_id).is_none() {
         return Err(Refusal::WorkspaceChanged);
     }
     hold_bindings(state, workspace, Some(&folder_id))?;
@@ -465,12 +462,14 @@ pub(super) fn begin_edit(
     }
 }
 
-pub(super) fn plan(
-    state: &State,
+pub(super) fn begin_create(
+    state: &mut State,
+    workspace: WorkspaceId,
+    ask: AskId,
     name: String,
     folders: Vec<String>,
     base: Option<Dir>,
-) -> Result<Box<Pending>, Refusal> {
+) -> Result<(), Refusal> {
     let selected = selection(folders)?;
     let name = match name.trim() {
         "" => return Err(Refusal::ProjectNameRequired),
@@ -478,16 +477,25 @@ pub(super) fn plan(
     }
     .to_owned();
     let base = base.filter(|dir| !dir.as_str().is_empty());
-    let check = Box::new(FolderCheck {
-        paths: selected,
-        known: state.world.folders().cloned().collect(),
-        bases: bases(state, base.clone()),
-    });
-    Ok(Box::new(Pending {
-        action: Action::Create { name, base },
-        check,
-        page: state.page,
-    }))
+    let id = state.mint_op();
+    let op = if selected.is_empty() && base.is_none() {
+        let mut op = Op::new(workspace, ask, false, Kind::CreateWorkspace);
+        reserve_workspace(&mut state.world, &mut op, name, base, Vec::new());
+        op
+    } else {
+        let pending = Pending {
+            action: Action::Create { name, base: base.clone() },
+            check: Box::new(FolderCheck {
+                paths: selected,
+                known: state.world.folders().cloned().collect(),
+                bases: bases(state, base),
+            }),
+            page: state.page,
+        };
+        Op::new(workspace, ask, false, Kind::InspectProject(Box::new(pending)))
+    };
+    state.ops.insert(id, op);
+    Ok(())
 }
 
 fn known_checkout(state: &State, row: &Selected) -> bool {
@@ -640,9 +648,11 @@ pub(super) fn inspected(state: &mut State, id: OpId, result: Inspection, fx: &mu
             return finish(state, id);
         }
     };
-    let rows = folders.iter().cloned().map(observed);
-    let (name, base) = match &pending.action {
-        Action::Create { name, base, .. } => (name, base),
+    match &pending.action {
+        Action::Create { name, base } => {
+            let (name, base) = (name.clone(), base.clone());
+            reserve_workspace(&mut state.world, op, name, base, folders);
+        }
         Action::Add { instance, .. } => {
             let ws = state
                 .world
@@ -650,33 +660,42 @@ pub(super) fn inspected(state: &mut State, id: OpId, result: Inspection, fx: &mu
                 .get_mut(&op.workspace)
                 .expect("held project");
             let expected = saved_folders(ws);
+            let folder = folders.into_iter().next().expect("single selection");
             let cmd = Cmd::AddFolder {
                 workspace: op.workspace.clone(),
                 instance: Some(instance.clone()),
                 expected,
-                folder: Box::new(folders[0].clone()),
+                folder: Box::new(folder.clone()),
             };
             // Reserve the new path for the same cleanup checks as a creation.
             // Neither the other folders nor the teams change.
-            ws.folders.extend(rows);
+            ws.folders.push(observed(folder));
             op.kind = Kind::AddFolder;
             op.send(cmd);
-            return;
         }
-    };
-    let attached = rows.collect();
+    }
+}
+
+fn reserve_workspace(
+    world: &mut World,
+    op: &mut Op,
+    name: String,
+    base: Option<Dir>,
+    folders: Vec<ProjectFolder>,
+) {
+    let attached = folders.iter().cloned().map(observed).collect();
     let draft = WorkspaceDraft {
         name: name.clone(),
         worktree_base_dir: base.clone(),
         folders,
     };
-    state.world.workspaces.insert(
+    world.workspaces.insert(
         op.workspace.clone(),
         Workspace {
-            name: name.clone(),
+            name,
             mark: None,
             folders: attached,
-            base: base.clone(),
+            base,
             archived: false,
         },
     );

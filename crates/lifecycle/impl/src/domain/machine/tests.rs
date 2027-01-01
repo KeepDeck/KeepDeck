@@ -10734,8 +10734,8 @@ fn project_creation_checks_the_last_folder_before_adding_any_of_them() {
         workspace: id.clone(), name: name.into(), worktree_base: None,
         folders: paths.iter().map(|p| p.to_string()).collect(),
     };
-    let empty = sim.intent(make("project", &[]));
-    assert_eq!(sim.refusal(empty), Some(Refusal::BlankCwd));
+    let blank = sim.intent(make("project", &["/ok", " "]));
+    assert_eq!(sim.refusal(blank), Some(Refusal::BlankCwd));
     let unnamed = sim.intent(make("  ", &["/ok"]));
     assert_eq!(sim.refusal(unnamed), Some(Refusal::ProjectNameRequired));
     let create = || make("project", &["/ok", "/other"]);
@@ -10765,6 +10765,16 @@ fn project_creation_checks_the_last_folder_before_adding_any_of_them() {
     sim.reply(|_| true, Outcome::Rejected { why: why("failed") });
     assert!(matches!(sim.refusal(ask), Some(Refusal::Rejected { .. })));
     assert!(!sim.state.world.workspaces.contains_key(&id));
+
+    let ask = sim.intent(make("project", &[]));
+    assert!(!sim.owed().iter().any(|effect| matches!(effect, Effect::InspectProject { .. })));
+    let pending = sim.pending();
+    let [Due { cmd: Cmd::AddWorkspace { draft, .. }, .. }] = pending.as_slice() else { panic!("one deck write") };
+    assert!(draft.folders.is_empty());
+    sim.apply(|cmd| matches!(cmd, Cmd::AddWorkspace { .. }));
+    assert_eq!(sim.answer(ask), None);
+    sim.save();
+    assert!(matches!(sim.answer(ask), Some(Answer::Accepted { minted, .. }) if minted.workspace == Some(id)));
 }
 
 fn add_folder(path: &str) -> Intent {
@@ -10969,8 +10979,6 @@ fn detaching_a_folder_holds_its_bindings_until_refusal_or_a_saved_receipt() {
     let detach = |folder: &str| Intent::DetachFolder {
         workspace: ws(), page: 0, instance: "ws-a#1".into(), folder_id: folder.into(),
     };
-    let only = sim.intent(detach("root"));
-    assert_eq!(sim.refusal(only), Some(Refusal::WorkspaceChanged));
     sim.intent(add_folder("/notes"));
     sim.inspect(|_| {});
     sim.apply(|cmd| matches!(cmd, Cmd::AddFolder { .. }));

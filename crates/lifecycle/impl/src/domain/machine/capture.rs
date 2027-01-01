@@ -397,12 +397,9 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
             if known || state.forgotten.workspaces.contains(&workspace) || state.workspace_claims(&workspace).next().is_some() {
                 return refuse(fx, ask, Refusal::Busy);
             }
-            let pending = match super::project::plan(state, name, folders, worktree_base) {
-                Ok(pending) => pending,
-                Err(reason) => return refuse(fx, ask, reason),
-            };
-            let id = state.mint_op();
-            state.ops.insert(id, Op::new(workspace, ask, false, Kind::InspectProject(pending)));
+            if let Err(reason) = super::project::begin_create(state, workspace, ask, name, folders, worktree_base) {
+                return refuse(fx, ask, reason);
+            }
         }
         Intent::AddFolder { workspace, page, instance, path } => {
             if let Some(reason) = workspace_refusal(&Reading::live(state), &workspace) {

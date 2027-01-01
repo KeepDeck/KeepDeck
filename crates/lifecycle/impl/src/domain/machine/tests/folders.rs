@@ -67,6 +67,53 @@ fn a_project_without_folders_keeps_its_teams_and_chooses_no_directory() {
 }
 
 #[test]
+fn a_team_keeps_its_folder_binding_when_git_loses_its_registration() {
+    use crate::domain::{command::TeamSource, world::GitIdentity};
+    use queries::{ExistingTeamTarget, FolderUsage, FolderUser};
+
+    let workspace = elsewhere();
+    let linked = team("linked");
+    let cwd = Dir::new("/worktrees/unregistered");
+    let source = TeamSource { folder_id: "root".into(), registration: Some(registered()) };
+    let git = GitIdentity { root: Dir::new("/b"), common: Dir::new("/b/.git"), identity: None };
+    let mut deck = start_deck();
+    deck.workspaces[1].folders[0].git_identity = Some(git.clone());
+    deck.workspaces[1].teams.push(TeamFacts {
+        id: linked.clone(),
+        at: TeamAtFacts::Attached { cwd: cwd.clone(), branch: Some("review".into()) },
+        common: None,
+    });
+    let mut facts = root_facts();
+    facts.workspaces.get_mut(&workspace).unwrap().teams.insert(linked.clone(), start::StartDirectory {
+        cwd: cwd.as_str().into(),
+        assigned_at: Revision(0),
+        source: Some(source.clone()),
+    });
+    let mut sim = Sim::new(Vec::new());
+    let ask = sim.next_ask();
+    sim.send(Event::Handshake { ask, deck, load: Load::Loaded, starts: Some(facts) });
+    sim.drive();
+
+    let original = sim.state.world.clone();
+    let (read, mut disk) = sim.team_facts(&workspace, "root", &ExistingTeamTarget::Main);
+    disk.inspection.as_mut().unwrap().selected[0].git = Some(git);
+    // Both paths are reachable, but the inspected repo no longer lists
+    // the external checkout or has a receipt for it.
+    let ask = sim.intent(Intent::DetachFolder {
+        workspace: workspace.clone(), page: read.page, instance: read.instance.clone(), folder_id: read.folder_id.clone(),
+    });
+    let due = sim.pending_matching(|cmd| matches!(cmd, Cmd::DetachFolder { .. })).pop().unwrap();
+    let usage = read.answer(&sim.state, &disk);
+    let grant = sim.next_ask();
+    sim.send(Event::BeginDetach { ask: grant, id: due.id, read: Box::new(read), usage: usage.clone() });
+    assert_eq!(sim.refusal(grant), Some(Refusal::LocationHeld), "{usage:?}");
+    assert_eq!(sim.refusal(ask), Some(Refusal::LocationHeld));
+    assert_eq!(usage, FolderUsage::InUse { users: vec![FolderUser::Team { team: linked.clone(), path: cwd }] });
+    assert_eq!(sim.state.world, original);
+    assert_eq!(sim.state.starts.facts.as_ref().unwrap().workspaces[&workspace].teams[&linked].source, Some(source));
+}
+
+#[test]
 fn a_team_outside_the_folders_writes_only_through_the_folder_its_evidence_names() {
     let linked = |folder: &str, registration: LinkedKey| Some(crate::domain::command::TeamSource {
         folder_id: folder.into(), registration: Some(registration),
