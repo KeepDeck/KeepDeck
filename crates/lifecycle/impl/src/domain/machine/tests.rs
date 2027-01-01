@@ -3511,6 +3511,53 @@ fn a_restored_creation_accepts_only_its_saved_result_without_recreating_it() {
     assert!(!sim.carried.iter().any(|c| matches!(c, Cmd::SettleTeam { .. })));
 }
 
+#[test]
+fn a_saved_pre_git_refusal_releases_retry_only_for_the_same_request() {
+    let path = Dir::new("/wt/new");
+    let op = OpId(5);
+    let Event::Probed { result: Ok(plan), .. } = planned(op, path.clone(), false) else { unreachable!() };
+    let ticket = Ticket { plan: Some(plan), birth: None, issue: None, repo: Dir::new("/repo"), path, branch: "review".into(), base: None };
+    let mut facts = deck();
+    facts.workspaces[0].teams.push(TeamFacts { id: team("n"), at: TeamAtFacts::Provisioning {
+        repo: Some(ticket.repo.clone()), path: ticket.path.clone(), branch: Some(ticket.branch.clone()), base: None,
+    }});
+    let entry = Entry {
+        op, workspace: ws(), work: Work::Create { team: team("n"), ticket: ticket.clone() },
+        joined: vec![], done: vec![],
+        commands: vec![crate::domain::journal::Sent {
+            command: Command { id: CommandId { op, index: 0 }, cmd: Cmd::FailTeam { workspace: ws(), team: team("n"), reason: "refused".into() } },
+            settled: true, rejected: None,
+        }],
+    };
+    let retry = || Intent::Retry { workspace: ws(), team: team("n") };
+    let mut legacy = entry.clone();
+    if let Work::Create { ticket, .. } = &mut legacy.work { ticket.plan = None; }
+    for saved in [entry.clone(), legacy] {
+        let mut sim = Sim::booted_with(facts.clone(), vec![saved]);
+        sim.drive();
+        assert!(sim.disk.is_empty());
+        assert_eq!(snapshot(&sim.state).teams[&team("n")], TeamPhase::Failed);
+        let ask = sim.intent(retry());
+        sim.drive();
+        assert!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })));
+    }
+    let mut wrong_op = entry.clone();
+    wrong_op.commands[0].command.id.op = OpId(6);
+    let mut other = entry.clone();
+    if let Work::Create { ticket, .. } = &mut other.work { ticket.repo = Dir::new("/other"); }
+    let mut uncertain = entry;
+    if let Work::Create { ticket, .. } = &mut uncertain.work { ticket.issue = Some(crate::domain::journal::CreationIssue::Add); }
+    for saved in [wrong_op, other, uncertain] {
+        let mut sim = Sim::booted_with(facts.clone(), vec![saved.clone()]);
+        sim.drive();
+        assert_eq!(snapshot(&sim.state).teams[&team("n")], TeamPhase::Owed);
+        let ask = sim.intent(retry());
+        assert!(sim.refusal(ask).is_some());
+        assert_eq!(sim.disk[&op], saved);
+        assert!(!sim.owed().iter().any(|e| matches!(e, Effect::CreateWorktree { .. })));
+    }
+}
+
 /// A step of a fork's rollback that fails is said, with its reason.
 #[test]
 fn a_forks_rollback_step_that_fails_is_said() {

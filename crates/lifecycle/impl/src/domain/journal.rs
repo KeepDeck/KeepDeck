@@ -72,6 +72,12 @@ pub struct Ticket {
     pub issue: Option<CreationIssue>,
 }
 
+impl Ticket {
+    pub fn same_request(&self, other: &Self) -> bool {
+        self.repo == other.repo && self.path == other.path && self.branch == other.branch && self.base == other.base
+    }
+}
+
 /// A successful creation outlives the operation's unfinished-work entry.
 /// The owner and attempt are fixed before the deck can settle the team.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

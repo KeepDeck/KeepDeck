@@ -157,18 +157,33 @@ pub(super) fn forget_closed(forgotten: &mut Forgotten, entry: &Entry) {
 /// A ticket describes a request. Neither it nor a path and branch prove
 /// that the checkout there now was made by this operation. A saved result
 /// needs no further Git work, even if its receipt was lost.
-fn creation_saved(world: &World, entry: &Entry, team: &TeamId, ticket: &Ticket) -> bool {
-    let Some(row) = world.teams.get(team).filter(|row| row.workspace == entry.workspace) else { return false };
-    entry.commands.iter().any(|sent| sent.rejected.is_none() && match (&sent.command.cmd, &row.at) {
+fn creation_saved(state: &mut State, entry: &Entry, team: &TeamId, ticket: &Ticket) -> bool {
+    let Some(row) = state.world.teams.get_mut(team).filter(|row| row.workspace == entry.workspace) else { return false };
+    let Some((index, sent)) = entry.commands.iter().enumerate().next_back() else { return false };
+    if sent.command.id.op != entry.op || sent.command.id.index as usize != index || sent.rejected.is_some() {
+        return false;
+    }
+    match (&sent.command.cmd, &mut row.at) {
         (Cmd::SettleTeam { workspace, team: target, cwd, branch }, TeamAt::Attached { cwd: saved, branch: saved_branch }) => {
             workspace == &entry.workspace && target == team && cwd == saved && cwd == &ticket.path
                 && branch == saved_branch && branch.as_ref() == Some(&ticket.branch)
         }
         (Cmd::FailTeam { workspace, team: target, .. }, TeamAt::Failed { ticket: saved }) => {
-            workspace == &entry.workspace && target == team && saved == ticket
+            // Provisioning stores the request only. The last FailTeam in
+            // this operation proves refusal before Git, never an Add error.
+            if workspace != &entry.workspace || target != team || ticket.birth.is_some()
+                || !ticket.same_request(saved)
+                || ticket.plan.as_ref().is_some_and(|plan| plan.attempt.is_empty() || state.receipts.iter().any(|r| {
+                    r.ticket.plan.as_ref().is_some_and(|p| p.attempt == plan.attempt)
+                }))
+            {
+                return false;
+            }
+            saved.plan = ticket.plan.clone();
+            true
         }
         _ => false,
-    })
+    }
 }
 
 /// An operation from its entry. Its restored phase asks for its work again;
@@ -258,7 +273,7 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], deck: &DeckFacts
             let mut create = Create::new(team.clone(), Draft(serde_json::Value::Null), Site::New { place: None, base: ticket.base.clone() }, Vec::new(), None, false);
             create.ticket = Some(ticket.clone());
             create.stage = CreateStage::Settling;
-            owed = create.uncertain() || !creation_saved(&state.world, entry, team, ticket);
+            owed = create.uncertain() || !creation_saved(state, entry, team, ticket);
             Kind::Create(Box::new(create))
         }
         Work::Fork { pane, source, team, ticket, discard } => {
