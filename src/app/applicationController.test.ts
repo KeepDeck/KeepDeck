@@ -144,6 +144,7 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
+      mcpWorktrees: async () => [],
       previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const view = ui();
@@ -204,6 +205,7 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
+      mcpWorktrees: async () => [],
       previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const view = ui();
@@ -275,6 +277,7 @@ describe("application controller", () => {
         previewClose: noPreview,
         models: { ask: async () => ({ kind: "notOffered" }) },
         roles: noRoles,
+        mcpWorktrees: async () => [],
         previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
       });
       controller.bindUi(ui());
@@ -349,6 +352,7 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
+      mcpWorktrees: async () => [],
       previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const view = ui();
@@ -404,6 +408,7 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
+      mcpWorktrees: async () => [],
       previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const view = ui();
@@ -455,6 +460,7 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
+      mcpWorktrees: async () => [],
       previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     controller.bindUi(ui());
@@ -549,6 +555,7 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
+      mcpWorktrees: async () => [],
       previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const view = ui();
@@ -635,6 +642,7 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
+      mcpWorktrees: async () => [],
       previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const view = ui();
@@ -663,6 +671,7 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
+      mcpWorktrees: async () => [],
       previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const stats: Notification = { id: "n-1", title: "Badge", severity: "info", at: 0, source: { type: "stats", tab: "achievements" } };
@@ -703,6 +712,7 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
+      mcpWorktrees: async () => [],
       previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const view = ui();
@@ -731,6 +741,7 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
+      mcpWorktrees: async () => [],
       previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const view = ui();
@@ -764,6 +775,7 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
+      mcpWorktrees: async () => [],
       previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const view = ui();
@@ -807,6 +819,7 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
+      mcpWorktrees: async () => [],
       previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const view = ui();

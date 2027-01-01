@@ -71,6 +71,7 @@ import {
   previewFolderChange,
   previewIntent,
   previewTeamTarget,
+  mcpWorktrees,
   previewMcpTeam,
   readFolderUsage,
   releaseLease,
@@ -895,6 +896,10 @@ export function createAppRuntime(
     previewClose: previewIntent,
     models: modelCatalogs,
     roles: { catalog: getRoleCatalog, create: createRole },
+    mcpWorktrees: (workspace) => withFolderFacts<string[] | null>(workspace, "", null, async (read, current) => {
+      const paths = await mcpWorktrees(read, workspace.folders);
+      return current() ? paths : null;
+    }).catch(() => null),
     previewMcpTeam: async (workspace, directory) => {
       const { folders } = workspace;
       const stale = { kind: "refused", refusal: { kind: "workspaceChanged" } } as const;

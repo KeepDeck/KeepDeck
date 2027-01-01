@@ -109,6 +109,8 @@ export interface CoreCommandDeps {
   judgeControl(asker: Asker, team: string): Promise<ControlRefusal | null>;
   /** The models each agent offers, for the doors above and `agent.models`. */
   models: ModelsPort;
+  /** Existing worktrees selectable by path, or null if the read is no longer valid. */
+  mcpWorktrees(workspace: Workspace): Promise<string[] | null>;
   /** Resolve the command's directory against its original workspace. */
   previewMcpTeam(workspace: Workspace, directory: string): Promise<import("../../ipc/generated/lifecycle/McpTeamSite").McpTeamSite>;
   /** Put the person inside a team — its workspace on screen, the team open

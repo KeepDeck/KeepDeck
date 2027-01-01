@@ -18,7 +18,7 @@ import { teamOf } from "../../domain/mail";
 import { rawStr, requiredStr } from "./args";
 import type { CoreCommandDeps } from ".";
 import { targetWorkspace } from "./targets";
-import { intentOutcomeText } from "../../presentation/lifecycleWords";
+import { intentOutcomeText, worktreesUnavailable } from "../../presentation/lifecycleWords";
 import type { WorkspacePatch } from "../../ipc/generated/lifecycle/WorkspacePatch";
 
 /** Activity belongs to the confirmed run. A missing view or missing
@@ -51,7 +51,7 @@ function teamTargetCwd(team: Team): string | null {
  */
 export function registerWorkspaceCommands(
   registry: CommandRegistry,
-  deps: Pick<CoreCommandDeps, "deck" | "agents" | "activityOf" | "reachOf" | "reportedModelOf" | "updateWorkspace">,
+  deps: Pick<CoreCommandDeps, "deck" | "agents" | "activityOf" | "reachOf" | "reportedModelOf" | "updateWorkspace" | "mcpWorktrees">,
 ): (() => void)[] {
   return [
     registry.register({
@@ -62,14 +62,25 @@ export function registerWorkspaceCommands(
       title:
         "List workspaces, their teams and agents. `folders` are the project's own, all equal and possibly none. `teams[].cwd` is the team's target for new launches and is null until its directory is ready. `panes[].cwd` gives the pane's known launch directory when it differs from the team's target or the target is null. An absent pane `cwd` can mean either a match or an unknown launch directory. " +
         "Each agent's `activity` is what it is doing now: `working` (a turn is running, `since` when), `waiting` (on its user — a permission or a question), `done` (its last turn ended; `interrupted` if cut short), `failed` (its last turn died on an API error), `started` or `ready` (up, no turn yet), `starting`, `restarting`, or why its agent is not running (`suspended`, `exited`, `workspace-archived`, …) — mail to it is then refused. A null activity means the deck has no current report. Each agent's `lastReported` is the model and effort its main conversation last reported in this run, and `observedAt` when KeepDeck received that; they may have changed since. A null `lastReported` means no report, a null `effort` that it is unknown. A model may be reported by its full name where `agent.models` lists a short id with that name as `resolvedId`. `team.role` is its address on its team. `archived`: the workspace is put away — nothing in it runs, and only the user can restore it",
-      args: [],
-      run: () => {
+      args: [{
+        name: "worktrees",
+        type: "string",
+        description: "Workspace id or name. Include absolute paths of existing linked worktrees with one matching source in that workspace’s worktrees array. Omit to skip Git.",
+      }],
+      run: async (args) => {
+        const ref = rawStr(args, "worktrees") === undefined ? undefined : requiredStr(args, "worktrees");
+        const project = ref === undefined ? undefined : targetWorkspace(deps.deck(), ref);
+        const paths = project && await deps.mcpWorktrees(project);
         const deck = deps.deck();
+        if (paths === null || (ref !== undefined && targetWorkspace(deck, ref).instance !== project?.instance)) {
+          throw new CommandRefusal(worktreesUnavailable);
+        }
         const agents = deps.agents();
         return deck.workspaces.map((ws) => ({
           id: ws.id,
           name: ws.name,
           folders: ws.folders.map(({ id, path }) => ({ id, path })),
+          ...(ws.id === project?.id && { worktrees: paths }),
           active: ws.id === deck.activeId,
           archived: ws.archived !== undefined,
           teams: teamsOf(ws).map((team) => ({
@@ -127,8 +138,7 @@ export function registerWorkspaceCommands(
     }),
     registry.register({
       id: "workspace.update",
-      // The directory is not offered: moving a workspace is the person's, in
-      // the Workspaces window, where nothing else can be open against it.
+      // Only the person can change the project's folders.
       title: "Change a workspace's name, its mark's letters, or the folder its new teams' worktrees go under",
       args: [
         {
@@ -136,7 +146,7 @@ export function registerWorkspaceCommands(
           type: "string",
           description: "Workspace name or id; omit it for the active workspace",
         },
-        { name: "name", type: "string", description: "New name; blank resets it to its folder's name" },
+        { name: "name", type: "string", description: "New project name, required to be nonblank" },
         {
           name: "mark",
           type: "string",

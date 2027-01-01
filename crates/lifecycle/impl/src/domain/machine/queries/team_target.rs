@@ -7,7 +7,7 @@ use super::{
 use crate::domain::{
     command::TeamSource,
     dir::Dir,
-    doors::{FolderCheck, LinkedKey, Observations, Selected},
+    doors::{FolderCheck, Inspection, InspectionError, LinkedKey, Observations, Selected},
     ids::{TeamId, WorkspaceId},
     machine::{capture, create, managed, project, roots, snapshot::Reading, State},
     model::{Refusal, SessionKey, Site},
@@ -263,6 +263,67 @@ impl CheckedTeamTarget {
 impl FolderUsageRead {
     /// The page captured the project before its first wait. The current
     /// common directory comes from the host, never from that snapshot.
+    fn mcp_project<'a>(&self, state: &'a State, folders: &[ProjectFolder]) -> Result<&'a Workspace, Refusal> {
+        let ws = bound(state, &self.workspace, &self.instance)?;
+        if self.page != state.page || ws.folders.len() != folders.len()
+            || !ws.folders.iter().all(|folder| folders.iter().any(|saved| {
+                folder.id == saved.id && folder.path == saved.path
+                    && folder.identity == saved.identity && folder.git_identity == saved.git_identity
+            }))
+        {
+            return Err(Refusal::WorkspaceChanged);
+        }
+        Ok(ws)
+    }
+
+    fn listing_project<'a>(&self, state: &'a State, folders: &[ProjectFolder]) -> Option<&'a Workspace> {
+        let project = self.mcp_project(state, folders).ok()?;
+        let live = state.live_roots().0.get(&self.workspace)?;
+        (self.same_revision(state) && !project::detaching(state, &self.workspace)
+            && project.folders.iter().all(|folder| live.folders.contains_key(&folder.id)))
+            .then_some(project)
+    }
+
+    /// One inspection per source keeps its registrations together. An
+    /// unavailable folder must not hide another repository's worktrees.
+    pub fn mcp_worktree_checks(&self, state: &State, folders: &[ProjectFolder]) -> Option<Vec<FolderCheck>> {
+        let project = self.listing_project(state, folders)?;
+        Some(project.folders.iter().map(|folder| FolderCheck {
+            paths: vec![folder.path.clone()], known: Vec::new(), bases: Vec::new(),
+        }).collect())
+    }
+
+    /// Advertise only verified registrations selectable by path. Exact
+    /// attachments already appear in folders. Share is decided at launch.
+    pub fn mcp_worktrees(&self, state: &State, folders: &[ProjectFolder], disks: &[Inspection]) -> Option<Vec<Dir>> {
+        let project = self.listing_project(state, folders)?;
+        if disks.len() != project.folders.len() || disks.iter().any(|disk| matches!(disk, Err(InspectionError::Busy))) {
+            return None;
+        }
+        let observed = disks.iter().filter_map(|disk| disk.as_ref().ok());
+        let rows = observed.clone().flat_map(|disk| &disk.selected);
+        let mut paths = std::collections::BTreeSet::new();
+        for disk in observed {
+            let [row] = disk.selected.as_slice() else { return None };
+            let Some(git) = &row.git else { continue };
+            let Ok((_, owner)) = linked_source(project.folders.iter(), git, &row.path, rows.clone()) else { continue };
+            if owner != row {
+                continue;
+            }
+            for (root, id) in &disk.linked_ids {
+                let key = (id.checkout.device, id.checkout.inode);
+                if root.as_str().starts_with('/') && project.folder_at(root).is_none()
+                    && !rows.clone().any(|other| other.key == key)
+                    && checked_git(disk, git, root, true).is_some()
+                    && !target_held(state, root, root)
+                {
+                    paths.insert(root.clone());
+                }
+            }
+        }
+        Some(paths.into_iter().collect())
+    }
+
     pub fn mcp_team_request(
         &self,
         state: &State,
@@ -277,15 +338,7 @@ impl FolderUsageRead {
         if raw.trim_end_matches('/') != path.as_str().trim_end_matches('/') {
             return Err(Refusal::FolderUnavailable { path: raw.into() });
         }
-        let ws = bound(state, &self.workspace, &self.instance)?;
-        if self.page != state.page || ws.folders.len() != folders.len()
-            || !ws.folders.iter().all(|folder| folders.iter().any(|saved| {
-                folder.id == saved.id && folder.path == saved.path
-                    && folder.identity == saved.identity && folder.git_identity == saved.git_identity
-            }))
-        {
-            return Err(Refusal::WorkspaceChanged);
-        }
+        self.mcp_project(state, folders)?;
         let request = self.target_request(None, ExistingTeamTarget::ProjectPath { path });
         request.path(state)?;
         Ok(request)
@@ -498,7 +551,17 @@ fn project_path<'a>(
 
     let target = at.git.as_ref().filter(|git| at.linked && git.root == at.resolved)
         .ok_or_else(unavailable)?;
-    let row_for = |folder: &ProjectFolder| disk.selected.iter().find(|row| row.path == folder.path);
+    linked_source(candidates, target, &at.path, disk.selected.iter())
+}
+
+fn linked_source<'a>(
+    candidates: impl Iterator<Item = &'a ProjectFolder>,
+    target: &GitIdentity,
+    path: &Dir,
+    rows: impl Iterator<Item = &'a Selected> + Clone,
+) -> Result<(&'a ProjectFolder, &'a Selected), Refusal> {
+    let unavailable = || unavailable(path);
+    let row_for = |folder: &ProjectFolder| rows.clone().find(|row| row.path == folder.path);
     let mut owners = candidates.filter(|folder| {
         // A missing or replaced source cannot silently break a tie.
         folder.common.as_ref() == Some(&target.common)
@@ -507,12 +570,20 @@ fn project_path<'a>(
     });
     let folder = owners.next().ok_or_else(unavailable)?;
     if owners.next().is_some() {
-        return Err(ambiguous());
+        return Err(Refusal::AmbiguousDirectory { path: path.as_str().to_owned() });
     }
     let row = row_for(folder).filter(|row| same_folder(folder, row)
         && row.git.as_ref().is_some_and(|git| git.common == target.common && git.identity == target.identity))
         .ok_or_else(unavailable)?;
     Ok((folder, row))
+}
+
+fn target_held(state: &State, cwd: &Dir, resolved: &Dir) -> bool {
+    let reading = Reading::live(state);
+    reading.folder_leaving(cwd)
+        || reading.folder_leaving(resolved)
+        || managed::reserved(state, resolved)
+        || create::reserved(state, resolved)
 }
 
 fn checked_target(
@@ -573,12 +644,7 @@ fn checked_target(
         }
     }
     request.folder_id.clone_from(&folder.id);
-    let reading = Reading::live(state);
-    if reading.folder_leaving(&cwd)
-        || reading.folder_leaving(&resolved)
-        || managed::reserved(state, &resolved)
-        || create::reserved(state, &resolved)
-    {
+    if target_held(state, &cwd, &resolved) {
         return Err(Refusal::LocationHeld);
     }
     Ok(CheckedTeamTarget {

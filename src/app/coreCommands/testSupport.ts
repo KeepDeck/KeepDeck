@@ -258,6 +258,7 @@ export function setup(workspaces: Workspace[]) {
       ? { kind: "ready", cwd: preview.checked.cwd, site: { kind: "checked", checked: preview.checked, users: preview.users, share: false } }
       : preview;
   });
+  const mcpWorktrees = vi.fn<CoreCommandDeps["mcpWorktrees"]>(async () => []);
   const openSettings = vi.fn(() => true);
   const openUsage = vi.fn(() => true);
   // A fake library, not the real one over a mocked IPC: the library's own rules
@@ -305,6 +306,7 @@ export function setup(workspaces: Workspace[]) {
     judgeSpawn,
     judgeControl,
     models,
+    mcpWorktrees,
     previewMcpTeam,
     activateTeam,
     requestDisbandTeam,
@@ -344,6 +346,7 @@ export function setup(workspaces: Workspace[]) {
     judgeSpawn,
     judgeControl,
     models,
+    mcpWorktrees,
     previewMcpTeam,
     activateTeam,
     requestDisbandTeam,

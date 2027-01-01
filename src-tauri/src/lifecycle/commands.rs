@@ -235,6 +235,19 @@ pub fn lifecycle_preview_team_target(
 }
 
 #[tauri::command(async)]
+pub fn lifecycle_mcp_worktrees(
+    lifecycle: tauri::State<'_, Lifecycle>, read: FolderUsageRead, folders: Vec<ProjectFolder>,
+) -> Option<Vec<Dir>> {
+    let states = lifecycle.requester().machine().state();
+    let checks = read.mcp_worktree_checks(&states.borrow().value, &folders)?;
+    let doors = lifecycle.doors();
+    let disks: Vec<_> = checks.iter().map(|check| doors.inspect_project(check)).collect();
+    let current = states.borrow().clone();
+    states.has_changed().ok()?;
+    read.mcp_worktrees(&current.value, &folders, &disks)
+}
+
+#[tauri::command(async)]
 pub fn lifecycle_preview_mcp_team(
     lifecycle: tauri::State<'_, Lifecycle>,
     read: FolderUsageRead,

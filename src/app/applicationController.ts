@@ -176,6 +176,7 @@ export interface ApplicationControllerDeps {
   models: CoreCommandDeps["models"];
   /** The role catalog, for the roles commands. */
   roles: CoreCommandDeps["roles"];
+  mcpWorktrees: CoreCommandDeps["mcpWorktrees"];
   previewMcpTeam: CoreCommandDeps["previewMcpTeam"];
 }
 
@@ -196,6 +197,7 @@ export function createApplicationController({
   previewClose,
   models,
   roles,
+  mcpWorktrees,
   previewMcpTeam,
 }: ApplicationControllerDeps): ApplicationController {
   const actions = createDeckActions(deck);
@@ -371,6 +373,7 @@ export function createApplicationController({
         teamActs: orchestrator.teamActs,
         suspendTeam: orchestrator.suspendTeam,
         models,
+        mcpWorktrees,
         previewMcpTeam,
         activateTeam,
         requestSuspendTeam: (wsId, teamId) => requireUi().requestSuspendTeam(wsId, teamId),

@@ -10,7 +10,11 @@
  *   113 — Built-in views that run the user's shell receive the project's
  *         `places`, and `sessions.spawnTerminal` takes one as `place`.
  *   112 — A workspace snapshot has `cwd` only while the project has exactly
- *         one folder. `workspace.list` answers `folders` instead of `cwd`.
+ *         one folder. The `workspace.list` command always returns `folders`
+ *         with no project `cwd`. Pass `worktrees` with a project id or name
+ *         to include its unambiguous linked worktree paths. `team.create`
+ *         requires an absolute `directory`, even for one folder. It rejects
+ *         `"root"` and never creates a worktree automatically.
  *   111 — Built-in Git can open a registered working tree in the current
  *         project and read the project catalog from a directory without Git.
  *         It lists registered working trees and observes changes to

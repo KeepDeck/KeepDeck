@@ -24,6 +24,8 @@ export function provisioningFailureText(reason: string): string {
   }
 }
 
+export const worktreesUnavailable = "KeepDeck could not verify the project’s worktrees. Check its folders and try again.";
+
 export function refusalText(refusal: Refusal): string {
   switch (refusal.kind) {
     case "alreadyClosing":

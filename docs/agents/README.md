@@ -11,6 +11,42 @@ behaves in its source or binary, not only in its documentation. For the current
 host contract see [the plugin API](../../packages/plugin-api/src/manifest/version.ts).
 
 See [Shared agent servers](shared-services.md) for process ownership, terminal routing and role checks.
+
+## Choosing a team directory over MCP
+
+Scripts that omitted `directory` or sent `"root"` to `team.create` must now
+send an absolute path, even for a project with one folder. The command starts
+in an existing directory. To create a worktree, use the separate worktree
+action for the intended project folder first.
+
+Call `workspace_list` with `{}` to find the project and its `folders`. Each
+folder has an `id` and a `path`. A project can have zero folders and has no
+`cwd`. Choose the intended folder by its id or path, regardless of its position.
+For an existing team, read `teams[].cwd` for the target of new launches. A pane
+can report a different launch directory in `panes[].cwd`.
+
+For example, to start in the existing `k0-debug` worktree, call
+`workspace_list` with `{"worktrees":"ws-1"}`. Only the requested project
+gets a `worktrees` array. The argument accepts a project id or an unambiguous
+name. Omitting it skips Git. If that array includes `/projects/k0-debug`,
+call `team_create` with the following arguments, using an installed agent type.
+
+```json
+{
+  "workspace": "ws-1",
+  "directory": "/projects/k0-debug",
+  "agentType": "codex",
+  "model": "cli-default",
+  "role": "lead"
+}
+```
+
+Only verified worktrees with one matching source are listed. When several
+project folders could supply the same worktree, choose the source explicitly
+in the team dialog. Starting a team still checks the caller’s permissions,
+the checkout and its users. Review any sharing request before retrying with
+`shared: true` and the returned `shareConfirmation`.
+
 ## How an integration is shaped
 
 Every mechanism has the same two layers:

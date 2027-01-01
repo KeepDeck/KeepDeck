@@ -57,6 +57,19 @@ describe("workspace commands", () => {
     ]);
   });
 
+  it("never returns a previous project's worktrees under a reused id or an ambiguous name", async () => {
+    const { registry, deck, mcpWorktrees } = setup([workspace({}), workspace({ id: "ws-2" })]);
+    for (const worktrees of ["", "web"]) {
+      expect(await registry.execute("workspace.list", { worktrees }, PERSON)).toMatchObject({ ok: false });
+    }
+    expect(mcpWorktrees).not.toHaveBeenCalled();
+    mcpWorktrees.mockImplementationOnce(async () => {
+      deck.workspaces[0] = workspace({});
+      return ["/old/worktree"];
+    });
+    expect(await registry.execute("workspace.list", { worktrees: "ws-1" }, PERSON)).toMatchObject({ ok: false });
+  });
+
   it("lists workspaces with active flag and header titles", async () => {
     const { registry, deck } = setup([
       workspace({ panes: [{ id: "p1", agentType: "claude" }] }),
@@ -215,7 +228,8 @@ describe("workspace commands", () => {
     const [content] = recordsOf(result.content, "MCP content");
     const [row] = recordsOf(JSON.parse(stringOf(content.text, "workspace list")), "workspaces");
     const [lead, member, unresolved] = recordsOf(row.panes, "panes");
-    expect(row.cwd).toBe(root);
+    expect(row).not.toHaveProperty("cwd");
+    expect(row.folders).toEqual([{ id: "kernel", path: root }, { id: "k0", path: "/mi-pad/k0" }]);
     expect(row.teams).toEqual([
       { id: teamId, name: "Mi Pad team", status: "ready", cwd: target, branch: "kd/k0", members: ["lead", "member", "unresolved"] },
     ]);

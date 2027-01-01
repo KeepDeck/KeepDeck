@@ -120,6 +120,10 @@ export function previewTeamTarget(read: FolderUsageRead, team: TeamId | null, ta
   return invoke<TeamTargetPreview>("lifecycle_preview_team_target", { read, team, target });
 }
 
+export function mcpWorktrees(read: FolderUsageRead, folders: readonly ProjectFolder[]): Promise<Dir[] | null> {
+  return invoke("lifecycle_mcp_worktrees", { read, folders });
+}
+
 export function previewMcpTeam(read: FolderUsageRead, folders: readonly ProjectFolder[], directory: string): Promise<McpTeamSite> {
   return invoke<McpTeamSite>("lifecycle_preview_mcp_team", { read, folders, directory });
 }

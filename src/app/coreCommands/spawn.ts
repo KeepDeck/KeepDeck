@@ -170,7 +170,7 @@ export function registerSpawnCommands(
           type: "string",
           required: true,
           description:
-            "Absolute path of a workspace folder or an existing linked worktree of its repository. See workspace.list for paths. Required even for one folder. This command never adds a folder or creates a worktree.",
+            'Absolute path of a workspace folder or an existing linked worktree. Required even for one folder. Use a folders[].path from workspace.list or a worktrees[] path from workspace.list({worktrees: "ws-1"}). For example, pass directory: "/projects/k0-debug". This command never adds a folder or creates a worktree.',
         },
         {
           name: "shared",

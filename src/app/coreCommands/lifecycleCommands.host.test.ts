@@ -224,7 +224,7 @@ describe("the agents' lifecycle commands, on the host", () => {
     expect(disk()).toEqual(before);
   });
 
-  it("starts explicit MCP paths in their own repository, and asks for one where a project has several folders", async () => {
+  it("lists and starts explicit MCP paths only with an unambiguous project folder", async () => {
     const h = host();
     const kernel = join(h.work, "kernel");
     const k0 = join(h.work, "k0");
@@ -239,6 +239,9 @@ describe("the agents' lifecycle commands, on the host", () => {
       git(repo, "-c", "user.name=kd", "-c", "user.email=kd@localhost", "commit", "-q", "--allow-empty", "-m", branch);
     }
     git(k0, "worktree", "add", "-q", "-b", "review", k0Tree);
+    const drivers = join(k0, "drivers");
+    mkdirSync(drivers);
+    const sameRepo = [{ id: "k0", path: k0 }, { id: "drivers", path: drivers }];
     mkdirSync(driverFolder);
     writeFileSync(join(h.home, "deck.json"), JSON.stringify({
       version: 19, minVersion: 19, activeId: "ws-1",
@@ -248,6 +251,10 @@ describe("the agents' lifecycle commands, on the host", () => {
       }, {
         id: "ws-2", name: "Driver", cwd: driverFolder, worktreeBaseDir: null,
         folders: [{ id: "root", path: driverFolder }], panes: [],
+      }, {
+        id: "ws-3", name: "Overlap", cwd: k0, worktreeBaseDir: null, folders: sameRepo, panes: [],
+      }, {
+        id: "ws-4", name: "Reversed", cwd: drivers, worktreeBaseDir: null, folders: [...sameRepo].reverse(), panes: [],
       }],
     }));
     const d = await open();
@@ -259,10 +266,49 @@ describe("the agents' lifecycle commands, on the host", () => {
     await d.upAndBound(driverPane);
     await savedBindings(d);
     const ask = asAgent(d, driverPane);
+    const gitState = (repo: string) => [git(repo, "show-ref"), git(repo, "worktree", "list", "--porcelain")];
+    const beforeKernel = gitState(kernel);
+    const beforeK0 = gitState(k0);
+    const mark = h.tape.length;
     expect(answered(await ask("workspace.list", {}))).toContainEqual(expect.objectContaining({
       id: project.id, folders: [{ id: "kernel", path: kernel }, { id: "k0", path: k0 }],
     }));
+    expect(callsOf(h, "lifecycle_mcp_worktrees", mark)).toEqual([]);
+    const list = (worktrees: string) => ask("workspace.list", { worktrees });
+    expect(answered(await list(project.name))).toContainEqual(expect.objectContaining({
+      id: project.id, worktrees: [k0Tree],
+    }));
     const args = { workspace: project.id, agentType: STUB_AGENT, model: "cli-default", role: "lead" };
+    for (const workspace of ["ws-3", "ws-4"]) {
+      expect(answered(await list(workspace))).toContainEqual(expect.objectContaining({ id: workspace, worktrees: [] }));
+      expect(refused(await ask("team.create", { ...args, workspace, directory: k0Tree })))
+        .toBe(refusalText({ kind: "ambiguousDirectory", path: k0Tree }));
+    }
+
+    // A reply already on its way from Git cannot outlive the source folder.
+    const overlap = d.runtime.deckStore.getSnapshot().workspaces.find(({ id }) => id === "ws-3");
+    if (!overlap) throw new Error("overlap project is missing");
+    expect(await d.runtime.orchestrator.detachFolder(overlap, "drivers")).toMatchObject({ kind: "accepted" });
+    await savedBindings(d);
+    expect(answered(await list(overlap.id))).toContainEqual(expect.objectContaining({ id: overlap.id, worktrees: [k0Tree] }));
+    const held = h.hold({ reply: "lifecycle_mcp_worktrees" });
+    const reading = list(overlap.id);
+    try {
+      await held.caught;
+      expect(await d.runtime.orchestrator.detachFolder(overlap, "k0")).toMatchObject({ kind: "accepted" });
+      await savedBindings(d);
+    } finally {
+      held.release();
+    }
+    refused(await reading);
+    const empty = h.tape.length;
+    refused(await ask("team.create", { ...args, workspace: overlap.id, directory: k0 }));
+    expect(answered(await list(overlap.id))).toContainEqual(expect.objectContaining({
+      id: overlap.id, folders: [], worktrees: [], teams: [], panes: [],
+    }));
+    expect(callsOf(h, "lifecycle_intent", empty)).toEqual([]);
+    expect(callsOf(h, "pty_open", empty)).toEqual([]);
+
     const create = (name: string, directory: string) => ask("team.create", { ...args, name, directory });
     const cwd = async (made: object, path: string, source: object) => {
       const pane = text(made, "paneId");
@@ -272,8 +318,6 @@ describe("the agents' lifecycle commands, on the host", () => {
       expect(teamNamed(d.workspace(), text(made, "name"))?.source).toMatchObject(source);
       await savedBindings(d);
     };
-    const gitState = (repo: string) => [git(repo, "show-ref"), git(repo, "worktree", "list", "--porcelain")];
-    const beforeKernel = gitState(kernel);
     const offline = join(h.work, "kernel-offline");
     renameSync(kernel, offline);
     try {
@@ -287,6 +331,7 @@ describe("the agents' lifecycle commands, on the host", () => {
     expect(teamNamed(d.workspace(), "unplaced")).toBeUndefined();
 
     await cwd(answered(await create("kernel", kernel)), kernel, { folderId: "kernel" });
+    expect(gitState(k0)).toEqual(beforeK0);
     const begin = h.hold({ request: "lifecycle_begin_detach" });
     const stale = create("stale", k0Tree);
     await begin.caught;
