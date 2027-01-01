@@ -2373,7 +2373,11 @@ it("offers only free local branches from the worktree header and reviews the sel
   ]);
   key(present(document.activeElement, "initial branch option"), "ArrowDown");
   expect(document.activeElement?.textContent).toBe("free/with-a-long-name-for-the-narrow-worktree-form");
-  act(() => present(document.activeElement as HTMLElement, "keyboard-selected branch").click());
+  const keyboardSelected = document.activeElement;
+  act(() => present(
+    keyboardSelected instanceof HTMLElement ? keyboardSelected : null,
+    "keyboard-selected branch",
+  ).click());
   expect(host.querySelector(".kdg-worktree-form code")?.textContent).toBe(commit);
   await act(async () => worktreeButton("Review").click());
   expect(planWorktree).toHaveBeenCalledExactlyOnceWith("scope", "status",
@@ -2382,7 +2386,11 @@ it("offers only free local branches from the worktree header and reviews the sel
   act(() => dropdown.click());
   key(present(document.activeElement, "selected branch option"), "ArrowDown");
   expect(document.activeElement?.textContent).toBe("other");
-  act(() => present(document.activeElement as HTMLElement, "replacement branch").click());
+  const replacement = document.activeElement;
+  act(() => present(
+    replacement instanceof HTMLElement ? replacement : null,
+    "replacement branch",
+  ).click());
   expect(confirm()).toBeNull();
   await act(async () => worktreeButton("Review").click());
   expect(planWorktree).toHaveBeenLastCalledWith("scope", "status",
