@@ -3,11 +3,12 @@
 //! guards, then pin the original grant and both publications for try_send.
 use super::*;
 use crate::mcp::git::Origin;
-use keepdeck_discussions_api::ReviewLink;
+use keepdeck_discussions_api::{Draft, Given, Mark, Revision, Slice};
 use keepdeck_git_operations::{
     domain::{
         pair::{Closed, Ends},
         reading::{At, Name, Reading},
+        talk::{self, Cut, Resume},
         wire::{GitFailure, GitName},
     },
     infrastructure::review::{branch, changes, Pane, Unopened},
@@ -50,6 +51,19 @@ pub(super) enum More {
         side: Pane,
         range: Range<u32>,
         at: At,
+    },
+    /// Published text never changes. What is added later is for updates.
+    Talk {
+        review_uid: String,
+        slice: Slice,
+        from: Given,
+        cut: Option<Cut>,
+        mark: Mark,
+    },
+    Drafts {
+        review_uid: String,
+        before: Option<u32>,
+        from: Option<Resume>,
     },
 }
 
@@ -101,6 +115,15 @@ fn unopened(why: Unopened) -> Failure {
         Unopened::Closed(_) => Failure::Unavailable,
         Unopened::Git(why) => failure(why),
     }
+}
+
+/// What confirms a saved text without sending it back. It is also how the
+/// text is named when it is published.
+fn receipt(draft: Draft) -> Value {
+    json!(Revision {
+        message_id: draft.message.message_id,
+        version: draft.version,
+    })
 }
 
 /// As many rows as fit into `room` bytes of JSON. The first always does.
@@ -165,7 +188,7 @@ impl Work<'_> {
         Ok(ticket)
     }
 
-    /// Ask the store about published work, for which no file is open.
+    /// Ask the store about work for which no file is open.
     fn stored(&self, request: Request) -> Result<Reply, Failure> {
         let ticket = self.ticket(Presentation::Unavailable, request)?;
         let mut reply = Err(Failure::Unavailable);
@@ -173,6 +196,93 @@ impl Work<'_> {
         self.service
             .execute_stored(ticket, checkout, None, |answer| reply = answer)?;
         reply
+    }
+
+    fn reader(&self) -> Author {
+        Author::Agent {
+            assignment_uuid: self.lease.seat.assignment.clone(),
+        }
+    }
+
+    fn talk(
+        &self,
+        review_uid: String,
+        slice: Slice,
+        from: Given,
+        cut: Option<Cut>,
+        until: Option<Mark>,
+    ) -> Result<Value, Failure> {
+        let request = Request::Talk {
+            review_uid: review_uid.clone(),
+            slice: slice.clone(),
+            after: from,
+            until,
+            room: ANSWER,
+        };
+        let Reply::Talk(part) = self.stored(request)? else {
+            return Err(Failure::Unavailable);
+        };
+        let mark = part.mark;
+        let mut head = json!({"number":part.number,"round":part.round});
+        if let Some(epoch) = &part.assignment_epoch {
+            head["assignmentEpoch"] = json!(epoch);
+        }
+        match &slice {
+            Slice::Thread { .. } => {}
+            Slice::Since(seen) if seen.round != part.round => {
+                head["newRound"] = json!(true);
+                head["since"] = json!(talk::mark(mark));
+            }
+            _ => head["since"] = json!(talk::mark(mark)),
+        }
+        self.answer(head, |head, room| {
+            let (items, next) = talk::talk(part, &self.reader(), from, cut, room)?;
+            head["items"] = json!(items);
+            // Only a reader of every part has come as far as the mark.
+            if next.is_some() && head.get("since").is_some() {
+                head["since"] = Value::Null;
+            }
+            Ok(next.map(|(from, cut)| More::Talk {
+                review_uid,
+                slice,
+                from,
+                cut,
+                mark,
+            }))
+        })
+    }
+
+    fn past_drafts(
+        &self,
+        review_uid: String,
+        before: Option<u32>,
+        from: Option<Resume>,
+    ) -> Result<Value, Failure> {
+        let request = Request::PastDrafts {
+            review_uid: review_uid.clone(),
+            before,
+        };
+        let Reply::Drafts {
+            items,
+            before: older,
+        } = self.stored(request)?
+        else {
+            return Err(Failure::Unavailable);
+        };
+        self.answer(json!({}), |head, room| {
+            let (items, rest) = talk::drafts(items, from, room)?;
+            head["items"] = json!(items);
+            let next = match (rest, older) {
+                (Some(rest), _) => Some((before, Some(rest))),
+                (None, Some(older)) => Some((Some(older), None)),
+                (None, None) => None,
+            };
+            Ok(next.map(|(before, from)| More::Drafts {
+                review_uid,
+                before,
+                from,
+            }))
+        })
     }
 
     fn file(&self, selection: &Selection) -> Result<ReviewFile, Failure> {
@@ -541,22 +651,39 @@ impl Work<'_> {
                         range,
                         at,
                     } => self.lines(file, side, range, Some(at)),
+                    More::Talk {
+                        review_uid,
+                        slice,
+                        from,
+                        cut,
+                        mark,
+                    } => self.talk(review_uid, slice, from, cut, Some(mark)),
+                    More::Drafts {
+                        review_uid,
+                        before,
+                        from,
+                    } => self.past_drafts(review_uid, before, from),
                 }
             }
-            Intent::Open {
-                review_uid,
-                publication_id,
-            } => {
-                let link = ReviewLink {
-                    workspace: self.lease.original.workspace.clone(),
-                    review_uid,
-                    publication_id,
+            Intent::Talk { review_uid, slice } => {
+                let from = match &slice {
+                    Slice::Since(seen) => Given {
+                        message: seen.message,
+                        decision: seen.decision,
+                    },
+                    _ => Given::default(),
                 };
-                let reply = self.stored(Request::Open { link })?;
-                Ok(json!(
-                    bridge::answer(reply).map_err(|_| Failure::Unavailable)?
-                ))
+                self.talk(review_uid, slice, from, None, None)
             }
+            Intent::PastDrafts { review_uid } => self.past_drafts(review_uid, None, None),
+            Intent::Stored(request) => match self.stored(request)? {
+                Reply::Draft(draft) => Ok(receipt(draft)),
+                Reply::Publication(sent) => {
+                    Ok(json!({"publication":sent.id,"number":sent.number,"round":sent.round}))
+                }
+                Reply::DraftDiscarded => Ok(json!({"discarded":true})),
+                _ => Err(Failure::Unavailable),
+            },
             Intent::Review {
                 file: key,
                 snapshot,
@@ -570,16 +697,17 @@ impl Work<'_> {
                         *index = None;
                     }
                 }
+                let replying = matches!(request, Request::ReplyDraft { .. });
                 let ticket = self.ticket(presentation, request)?;
                 let checkout = self.mount.checkout()?;
                 self.mount.verify()?;
                 let mut reply = Err(Failure::Unavailable);
                 self.service
                     .execute_git(ticket, checkout, selection, |answer| reply = answer)?;
-                let reader = Author::Agent {
-                    assignment_uuid: self.lease.seat.assignment.clone(),
-                };
-                Ok(json!(file.answer(reply?, &reader)?))
+                match reply? {
+                    Reply::Draft(draft) if replying => Ok(receipt(draft)),
+                    reply => Ok(json!(file.answer(reply, &self.reader())?)),
+                }
             }
         }
     }

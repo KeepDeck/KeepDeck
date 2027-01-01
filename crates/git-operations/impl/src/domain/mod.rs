@@ -19,6 +19,7 @@ pub(crate) mod rewrite;
 pub(crate) mod stash;
 pub(crate) mod sync;
 pub(crate) mod tag_range;
+pub mod talk;
 pub(crate) use graph::{ChangeSource, Listing, Revision, Stream};
 pub mod wire;
 

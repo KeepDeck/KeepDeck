@@ -19,11 +19,19 @@ const thread = text("thread", "Thread ID.");
 const body = text("body", "Comment text.");
 const version = number("version", "Expected current version.");
 const change = [subject, snapshot];
+const opened = [
+  text("file", "Optional key of the open code, to also check that it is what this round shows.", false),
+  text("snapshot", "Required with file.", false),
+];
 const current = [...change, review, round];
 const epoch = "Current assignment.epoch from the published review.";
 
 // Said by every tool that answers in parts. A long line can be divided too.
 const parts = " Pass next to keepdeck_git_more until it is null. cut: the last line goes on in the next part, at byte offset.";
+
+// Said by every tool that reads a discussion by its IDs.
+const talk = " Pass next to keepdeck_git_more until it is null. lines is [first, end), zero based. version is for keepdeck_git_transition."
+  + " cut: the last text goes on in the next part, where offset is its byte. assignmentEpoch is there only while you implement this review. A notice alone does not assign you.";
 
 function tool(name: string, title: string, ...args: CommandArgSpec[]): BuiltinTool {
   return {
@@ -58,9 +66,13 @@ export const gitTools = [
   tool("more", "Read the next part of a list, diff or lines, as the code was when the first part was read."
     + " After conflict the local code has changed and that text is gone: start from keepdeck_git_changes."
     + " After denied the key has expired: open the diff or comparison again.", text("cursor", "next from the previous part.")),
-  tool("drafts", "List your private drafts across the selected snapshot, newest first. For the next page send before and snapshot from this result.", subject,
-    number("before", "Cursor from the previous page. Stop when null.", false),
-    text("snapshot", "Required with before.", false)),
+  tool("drafts", "List your private drafts, newest first. Pass file for those on that snapshot, and for the next page before and snapshot from this result."
+    + " Pass review alone for those left from its earlier rounds, without opening any code, and next to keepdeck_git_more until it is null.",
+    text("file", "File key from keepdeck_git_diff, or a comparison key.", false),
+    number("before", "With file: cursor from the previous page. Stop when null.", false),
+    text("snapshot", "With file: required with before.", false), text("review", "Published review UID, without file.", false)),
+  tool("discard", "Delete your own unpublished draft for good. conflict: it has another version, is published or is being edited.",
+    review, text("message", "Message ID."), version),
   tool("reviews", "List published reviews in this checkout.", subject, number("before", "Earlier than this review number.", false)),
   tool("review", "Read threads, replies, decisions or rounds of a review.", ...change, review,
     text("page", "threads, replies, decisions or rounds."), text("thread", "Required for replies or decisions.", false),
@@ -69,10 +81,13 @@ export const gitTools = [
     text("side", "before or after."), number("first", "First line, zero based."), number("end", "Exclusive end line."),
     body, key, text("review", "Existing review UID.", false), number("round", "Current round.", false)),
   tool("edit", "Edit your unpublished draft.", ...change, review, text("message", "Message ID."), version, body, key),
-  tool("reply", "Draft a reply to a published thread.", ...current, thread, body, key),
-  tool("publish", "Publish exact revisions of your drafts together.", ...current,
+  tool("reply", "Draft a reply to a published thread by its ID. No code has to be open. Returns messageId and version to publish."
+    + " conflict: the review has a newer round, see keepdeck_git_updates.",
+    review, round, thread, body, key, ...opened),
+  tool("publish", "Publish exact revisions of your drafts together. Replies need no open code. Other comments need file and snapshot.",
+    review, round,
     text("selected", 'JSON array of {"messageId":"…","version":1}.'),
-    text("recipients", 'Optional JSON array of {"kind":"user"} or {"kind":"agent","assignmentUuid":"…"}.', false), key),
+    text("recipients", 'Optional JSON array of {"kind":"user"} or {"kind":"agent","assignmentUuid":"…"}.', false), key, ...opened),
   tool("present", "Present this snapshot as a new round if assigned to implement this review."
     + " After a commit, open keepdeck_git_compare with the base of the previous round and present that."
     + " conflict: the round or the branch has moved on, or the user has to confirm a changed base or history.", ...current, text("assignmentEpoch", epoch), key),
@@ -80,5 +95,11 @@ export const gitTools = [
     text("action", "ready, accept, return or reopen."), text("explanation", "Required for return.", false),
     text("assignmentEpoch", "Required only for ready. " + epoch, false), key),
   tool("deliveries", "Check delivery of your publication.", ...change, text("publication", "Publication ID.")),
-  tool("open", "Read a published batch linked in your review mail in this checkout.", review, text("publication", "Publication ID.")),
+  tool("open", "Read the comments linked in your review mail, each with its thread ID, place, status and quote. That is enough to answer with keepdeck_git_reply."
+    + talk + " Keep since for keepdeck_git_updates. If you already had one for this review, keep the older.",
+    review, text("publication", "Publication ID.")),
+  tool("thread", "Read one published thread: its first comment with the quote, then replies and decisions." + talk, review, thread),
+  tool("updates", "Read what others have added to a review since you last read it: comments, replies and decisions. Yours are left out."
+    + " newRound: round is newer than the one you knew, and threads that were ready are open again." + talk,
+    review, text("since", "since from keepdeck_git_open or from the last part of the previous updates.")),
 ];

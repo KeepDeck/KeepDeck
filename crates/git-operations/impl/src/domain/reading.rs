@@ -422,7 +422,7 @@ fn fit(text: &str, room: usize) -> (usize, usize, bool) {
 }
 
 /// Bytes of one character inside a JSON string.
-fn cost(c: char) -> usize {
+pub(super) fn cost(c: char) -> usize {
     match c {
         '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
         '\0'..='\u{1f}' => 6,

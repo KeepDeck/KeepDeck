@@ -1,8 +1,11 @@
 //! Decode only the original scalar MCP arguments. The main page can admit
 //! a pending request, never replace its operation or its arguments.
-use keepdeck_discussions_api::{Message, ReviewPage, ReviewRound, ThreadAction};
+use keepdeck_discussions_api::{Message, Request, ReviewPage, ReviewRound, Slice, ThreadAction};
 use keepdeck_git_operations::{
-    domain::wire::{GitLocalRequest, GitLocalView},
+    domain::{
+        talk::marked,
+        wire::{GitLocalRequest, GitLocalView},
+    },
     infrastructure::review::{Action, Pane, ReviewRequest},
 };
 use keepdeck_mcp_connections::ProtectedTools;
@@ -36,10 +39,16 @@ pub(crate) enum Intent {
     More {
         cursor: String,
     },
-    Open {
+    /// Read published text by its IDs, with no code open.
+    Talk {
         review_uid: String,
-        publication_id: String,
+        slice: Slice,
     },
+    PastDrafts {
+        review_uid: String,
+    },
+    /// A write about what a published round has recorded, or a discard.
+    Stored(Request),
     Review {
         file: String,
         snapshot: Option<String>,
@@ -56,6 +65,7 @@ pub(super) fn routes() -> ProtectedTools<Intent> {
         "lines",
         "more",
         "drafts",
+        "discard",
         "reviews",
         "review",
         "create",
@@ -66,6 +76,8 @@ pub(super) fn routes() -> ProtectedTools<Intent> {
         "transition",
         "deliveries",
         "open",
+        "thread",
+        "updates",
     ] {
         routes.insert(
             format!("keepdeck_git_{tool}"),
@@ -241,10 +253,35 @@ impl Args {
             "more" => Intent::More {
                 cursor: self.take("cursor")?,
             },
-            "open" => Intent::Open {
+            "open" => Intent::Talk {
                 review_uid: self.take("review")?,
-                publication_id: self.take("publication")?,
+                slice: Slice::Publication {
+                    publication_id: self.take("publication")?,
+                },
             },
+            "thread" => Intent::Talk {
+                review_uid: self.take("review")?,
+                slice: Slice::Thread {
+                    thread_id: self.take("thread")?,
+                },
+            },
+            "updates" => Intent::Talk {
+                review_uid: self.take("review")?,
+                slice: Slice::Since(marked(&self.take::<String>("since")?)?),
+            },
+            "drafts" if self.0.contains_key("review") => Intent::PastDrafts {
+                review_uid: self.take("review")?,
+            },
+            "discard" => Intent::Stored(Request::DiscardDraft {
+                message: Message {
+                    review_uid: self.take("review")?,
+                    message_id: self.take("message")?,
+                },
+                expected_version: self.take("version")?,
+            }),
+            "reply" | "publish" if !self.0.contains_key("file") => {
+                Intent::Stored(self.action(tool)?.prepare().operation().clone())
+            }
             _ => Intent::Review {
                 file: self.take("file")?,
                 snapshot: if tool == "reviews"
@@ -271,7 +308,6 @@ impl Args {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use keepdeck_discussions_api::Request;
     use serde_json::json;
 
     #[test]

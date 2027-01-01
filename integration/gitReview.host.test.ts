@@ -92,13 +92,12 @@ describe("Git reviews with the dock closed", () => {
       });
       const thread = { review: reviewUid, thread: draft.threadId };
       const body = "Should the example say `first`?";
-      const answer = await call(worker, "reply", { ...other, ...thread, round: 1, body, key: "question" });
-      const reply = record(record(answer.result).draft);
+      // Neither the reply nor its publication needs the worker's open diff.
+      const reply = await call(worker, "reply", { ...thread, round: 1, body, key: "question" });
       const replies = () => call(author, "review", { ...original, ...thread, page: "replies" });
       expect(await replies()).toMatchObject({ result: { items: { kind: "replies", rows: [] } } });
       await call(worker, "publish", {
-        ...other, review: reviewUid, round: 1, key: "publish-question",
-        selected: JSON.stringify([{ messageId: record(reply.message).messageId, version: reply.version }]),
+        review: reviewUid, round: 1, key: "publish-question", selected: JSON.stringify([reply]),
       });
       expect(await replies()).toMatchObject({
         result: { items: { kind: "replies", rows: [{ author: { kind: "agent", assignmentUuid },

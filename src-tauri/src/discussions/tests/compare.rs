@@ -5,14 +5,14 @@ use super::*;
 use crate::mcp::bridge::McpBridge;
 use serde_json::{json, Value};
 
-struct Repo {
+pub(super) struct Repo {
     home: PathBuf,
-    dir: PathBuf,
+    pub dir: PathBuf,
 }
 
 impl Repo {
     /// A branch of its own, one commit ahead of `refs/heads/base`.
-    fn new(home: &Path, files: usize) -> Self {
+    pub fn new(home: &Path, files: usize) -> Self {
         let dir = working_repo(home);
         let repo = Self {
             home: home.into(),
@@ -26,7 +26,7 @@ impl Repo {
         repo
     }
 
-    fn git(&self, args: &[&str]) -> String {
+    pub fn git(&self, args: &[&str]) -> String {
         let out = Command::new("git")
             .current_dir(&self.dir)
             .env("HOME", &self.home)
@@ -40,22 +40,22 @@ impl Repo {
         String::from_utf8(out.stdout).unwrap().trim().to_owned()
     }
 
-    fn commit(&self, message: &str) -> String {
+    pub fn commit(&self, message: &str) -> String {
         self.git(&["add", "-A"]);
         self.git(&["commit", "-qm", message]);
         self.git(&["rev-parse", "HEAD"])
     }
 
-    fn write(&self, text: &str) {
+    pub fn write(&self, text: &str) {
         fs::write(self.dir.join("a"), text).unwrap();
     }
 }
 
-fn code(bridge: &McpBridge, tool: &str, args: Value) -> Value {
+pub(super) fn code(bridge: &McpBridge, tool: &str, args: Value) -> Value {
     call(bridge, tool, args)["code"].clone()
 }
 
-fn with(subject: &Value, rest: Value) -> Value {
+pub(super) fn with(subject: &Value, rest: Value) -> Value {
     let mut args = rest;
     args["file"] = subject["file"].as_str().map_or_else(
         || subject["comparison"].clone(),
@@ -65,8 +65,29 @@ fn with(subject: &Value, rest: Value) -> Value {
     args
 }
 
-fn one(message: &Value) -> String {
+pub(super) fn one(message: &Value) -> String {
     json!([{"messageId":message["messageId"],"version":1}]).to_string()
+}
+
+/// What the user does on the page, with one file of the branch open.
+pub(super) fn page(
+    host: &Host,
+    repo: &Repo,
+    scope: ReviewAccess,
+    index: u32,
+    snapshot: &Value,
+    action: Value,
+) -> Value {
+    let checkout = Checkout::open(&repo.dir).unwrap();
+    let state = keepdeck_git::snapshot::read_for_index(&checkout).unwrap();
+    let base = repo.git(&["rev-parse", "base"]);
+    let query = json!({"snapshot":snapshot,"action":action,"selection":{
+        "kind":"range","graph":state.graph_version,"index":index,
+        "choice":{"kind":"branch","left":base,"right":repo.git(&["rev-parse", "HEAD"]),
+            "base":{"kind":"ref","name":"refs/heads/base","oid":base}}}});
+    let query = serde_json::from_value(query).unwrap();
+    let answer = review::run(&host.db, scope, host.page(), query, deadline());
+    serde_json::to_value(answer.unwrap()).unwrap()
 }
 
 #[test]
@@ -153,7 +174,7 @@ fn two_commits_stay_the_same_when_the_branch_and_the_files_move_on() {
     );
     let reply = json!({"review":uid,"round":1,"thread":draft["threadId"],"body":"so","key":"reply"});
     let reply = call(&bridge, "reply", with(&found, reply));
-    assert_eq!(reply["result"]["draft"]["body"], "so", "{reply}");
+    assert_eq!(reply["version"], 1, "{reply}");
     assert_eq!(code(&bridge, "compare", json!({"review":uid,"round":2})), "missing");
 
     // The discussion goes on without a look through the changed files, which
@@ -167,7 +188,7 @@ fn two_commits_stay_the_same_when_the_branch_and_the_files_move_on() {
     assert_eq!(call(&bridge, "review", threads)["result"]["kind"], "review");
     let more = json!({"review":uid,"round":1,"thread":draft["threadId"],"body":"more","key":"more"});
     let more = call(&bridge, "reply", with(&found, more));
-    assert_eq!(more["result"]["draft"]["body"], "more", "{more}");
+    assert_eq!(more["version"], 1, "{more}");
 
     // A lost commit is named. Nothing in the checkout takes its place.
     lose(&after);
@@ -227,18 +248,7 @@ async fn an_implementer_presents_a_committed_fix_from_a_clean_checkout() {
     let repo = Repo::new(temp.path(), 1);
     let (host, bridge) = setup(temp.path(), &repo.dir, FIRST);
     let (git, owner, key) = pinned::select(&host, temp.path()).await;
-    let base = repo.git(&["rev-parse", "base"]);
-    let page = |scope, snapshot: &Value, action: Value| {
-        let checkout = Checkout::open(&repo.dir).unwrap();
-        let state = keepdeck_git::snapshot::read_for_index(&checkout).unwrap();
-        let query = json!({"snapshot":snapshot,"action":action,"selection":{
-            "kind":"range","graph":state.graph_version,"index":0,
-            "choice":{"kind":"branch","left":base,"right":repo.git(&["rev-parse", "HEAD"]),
-                "base":{"kind":"ref","name":"refs/heads/base","oid":base}}}});
-        let query = serde_json::from_value(query).unwrap();
-        let answer = review::run(&host.db, scope, host.page(), query, deadline());
-        serde_json::to_value(answer.unwrap()).unwrap()
-    };
+    let page = |scope, snapshot: &Value, action| page(&host, &repo, scope, 0, snapshot, action);
     let scope = || git.review_access(owner.clone(), key.clone());
     let user = scope().await.unwrap();
     let start = page(user, &Value::Null, json!({"kind":"list","before":null}));

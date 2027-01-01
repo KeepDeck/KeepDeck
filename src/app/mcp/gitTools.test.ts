@@ -56,11 +56,11 @@ it("admits a native Git request only for a live assignment and returns no page r
     expect(await call({}, id)).toEqual([null, null]);
   }
   const drafts = bind(caller).list().find(c => c.id === "keepdeck.git.drafts");
-  expect(drafts?.title).toContain("across the selected snapshot");
   expect(drafts?.args).toEqual([
-    expect.objectContaining({ name: "file", required: true }),
+    expect.objectContaining({ name: "file", required: false }),
     expect.objectContaining({ name: "before", type: "number", required: false }),
     expect.objectContaining({ name: "snapshot", type: "string", required: false }),
+    expect.objectContaining({ name: "review", required: false }),
   ]);
   const present = bind(caller).list().find(c => c.id === "keepdeck.git.present");
   expect(present?.args).toContainEqual(expect.objectContaining({ name: "assignmentEpoch", required: true }));
