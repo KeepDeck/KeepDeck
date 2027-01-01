@@ -71,7 +71,7 @@ impl AccountIndex {
         regroup(&mut self.models, key, old.and_then(|a| a.model.as_ref()), new.and_then(|a| a.model.as_ref()));
     }
 
-    pub(super) fn of_model(&self, model: &str) -> impl Iterator<Item = &Key> {
+    pub(crate) fn of_model(&self, model: &str) -> impl Iterator<Item = &Key> {
         self.models.get(model).into_iter().flat_map(|keys| keys.iter())
     }
 
