@@ -1,10 +1,10 @@
-import { memo, useLayoutEffect, useRef, useSyncExternalStore, type SyntheticEvent } from "react";
+import { memo, useContext, useLayoutEffect, useRef, useSyncExternalStore, type SyntheticEvent } from "react";
 import type { GitGraphRow, GitSnapshot } from "@keepdeck/plugin-api";
 import { Button, CloseIcon, noAutoCorrect } from "@keepdeck/ui-kit";
 import { FixedList } from "@keepdeck/ui-kit/VirtualList";
 import type { OpenMenu } from "./objectMenu";
 import { Commit } from "./Commit";
-import { ColumnTable } from "./ColumnTable";
+import { ColumnTable, GraphColumnWidth } from "./ColumnTable";
 import { BranchBoundary, BranchRangeBar } from "./BranchRange";
 import { TagRangeBar } from "./TagRangeBar";
 import type { GraphModel } from "./graphModel";
@@ -83,6 +83,8 @@ function Commits({ graph, onMenu }: { graph: GraphModel; onMenu: OpenMenu }) {
   const resultsBox = useRef<HTMLDivElement>(null);
   const laneScroll = useRef<HTMLDivElement>(null);
   const revealed = useRef<string | null>(null);
+  const columnWidth = useContext(GraphColumnWidth);
+  const previousWindow = useRef<{ width: number; oid: string | null } | null>(null);
   const selectedOid = walk.selected?.oid ?? walk.selectedOid;
 
   useLayoutEffect(() => {
@@ -98,6 +100,24 @@ function Commits({ graph, onMenu }: { graph: GraphModel; onMenu: OpenMenu }) {
     else if (x + 6 > scroller.scrollLeft + scroller.clientWidth) scroller.scrollLeft = x + 6 - scroller.clientWidth;
     revealed.current = selectedOid;
   }, [selectedOid, rows, graph]);
+
+  useLayoutEffect(() => {
+    const scroller = laneScroll.current;
+    const previous = previousWindow.current;
+    previousWindow.current = { width: scroller?.clientWidth ?? 0, oid: selectedOid ?? null };
+    const index = selectedOid ? rows.locate(selectedOid) : undefined;
+    const row = index === undefined ? undefined : rows.at(index);
+    const line = row && graph.line(row);
+    if (!scroller || !line || !previous || previous.oid !== selectedOid) return;
+    const x = laneX(line.column);
+    const width = scroller.clientWidth;
+    const left = scroller.scrollLeft;
+    // Only preserve a point that was already visible. A reader who has
+    // scrolled away from the selection keeps their chosen lane window.
+    if (width < previous.width && x - 6 >= left && x + 6 <= left + previous.width && x + 6 > left + width) {
+      scroller.scrollLeft = x + 6 - width;
+    }
+  }, [columnWidth, selectedOid, rows, graph]);
 
   useLayoutEffect(() => {
     const box = resultsBox.current;

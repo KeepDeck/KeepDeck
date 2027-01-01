@@ -1,10 +1,11 @@
-import { useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { createContext, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { columnLabels, columnPair, graphLayout } from "./graphColumns";
 import type { GraphModel } from "./graphModel";
 import { useResizeDrag } from "./useResizeDrag";
 import "./graph.css";
 
 type Pair = NonNullable<ReturnType<typeof columnPair>>;
+export const GraphColumnWidth = createContext(0);
 
 export function ColumnTable({ graph, laneWidth, children }: { graph: GraphModel; laneWidth: number; children: ReactNode }) {
   const widths = useSyncExternalStore(graph.subscribeWidths, graph.getWidths);
@@ -57,7 +58,7 @@ export function ColumnTable({ graph, laneWidth, children }: { graph: GraphModel;
           </div>;
         })}
       </div>
-      {children}
+      <GraphColumnWidth.Provider value={sizes.graph}>{children}</GraphColumnWidth.Provider>
     </div>
   );
 }
