@@ -547,6 +547,37 @@ describe("createVoiceController", () => {
   });
 
   it.each([
+    [["KeepDeck", "Keep Notes"]],
+    [["Keep Notes", "KeepDeck"]],
+  ])("starts nothing on a project name two of %j answer to, and starts on a full one", async (names) => {
+    const { host, controller, stopCapture } = setup(speechTranscript({ text: "" }));
+    host.commandResults.set("workspace.list", {
+      ok: true,
+      value: names.map((name) => ({
+        id: name,
+        name,
+        active: false,
+        folders: [{ id: "f", path: "/work/app" }],
+        panes: [],
+      })),
+    });
+    const say = async (text: string) => {
+      stopCapture.mockResolvedValueOnce(speechTranscript({ text }));
+      await controller.start("command");
+      await controller.stop();
+    };
+    const started = () => host.executedCommands.filter((command) => command.id === "team.create");
+
+    await say("create a lead using codex in keep from folder app");
+    expect(started()).toEqual([]);
+
+    await say("create a lead using codex in keep deck from folder app");
+    expect(started()).toEqual([
+      { id: "team.create", args: { workspace: "KeepDeck", directory: "/work/app", role: "lead", agentType: "codex" } },
+    ]);
+  });
+
+  it.each([
     ["create a lead using codex", ["/work/app"]],
     ["create a lead using codex from folder ap", ["/work/app"]],
     ["create a lead using codex from folder app", ["/work/app", "/other/app"]],
