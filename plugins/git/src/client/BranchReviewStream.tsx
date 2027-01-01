@@ -237,21 +237,25 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
     files.retain([...next.values()]);
   });
 
+  // Kept over a move of the list to another window: the width there is a
+  // change from the one here.
+  const listWidth = useRef<number>(undefined);
   useLayoutEffect(() => {
     const node = scroll.current;
-    if (!node) return;
+    const owner = node?.ownerDocument.defaultView;
+    if (!node || !owner) return;
     setScrollHeight(node.clientHeight);
-    let width = node.clientWidth;
-    const observer = new ResizeObserver(() => {
+    listWidth.current ??= node.clientWidth;
+    const observer = new owner.ResizeObserver(() => {
       setScrollHeight(node.clientHeight);
-      if (node.clientWidth === width) return;
-      width = node.clientWidth;
+      if (node.clientWidth === listWidth.current) return;
+      listWidth.current = node.clientWidth;
       measures.current.clear();
       rowWindow.current.measureDrawn("reset");
     });
     observer.observe(node);
     return () => observer.disconnect();
-  }, []);
+  }, [window.movedTo]);
 
   // A file or note jump has two stages. Its header exists immediately,
   // then the line becomes addressable when the immutable diff arrives.
