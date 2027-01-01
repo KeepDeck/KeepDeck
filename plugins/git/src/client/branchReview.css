@@ -238,6 +238,7 @@
   background: var(--kd-float);
 }
 .kdg-finish-delivery .kd-btn { margin-block-start: 4px; }
+.kdg-finish-update { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kdg-finish-actions { margin-inline-start: auto; flex: none; }
 .kdg-finish-actions .kd-btn { white-space: nowrap; }
 .kdg-finish-trigger { min-width: 9.5em; font-variant-numeric: tabular-nums; }
@@ -264,7 +265,7 @@
   gap: 8px;
   padding: 10px 12px;
 }
-.kdg-finish-panel h2 { font-size: var(--kd-font-title); margin: 0 0 3px; }
+.kdg-finish-panel h2 { font-size: 1rem; margin: 0 0 3px; }
 .kdg-finish-panel small, .kdg-finish-panel section > p:not([role="alert"]) { color: var(--kd-text-2); }
 .kdg-finish-body {
   min-height: 0;

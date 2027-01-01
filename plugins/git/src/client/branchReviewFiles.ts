@@ -213,6 +213,24 @@ export function createBranchReviewFiles(
     }
   }
 
+  async function review(read: Read, file: ReviewFile | undefined, snapshot: string | null, action: GitReviewAction,
+    dispatch?: () => boolean): Promise<GitReviewAnswer> {
+    if (active !== read) return denied;
+    if (!file && read.selection && git.reviewBranch) {
+      if (dispatch && !dispatch()) return denied;
+      const answer = await git.reviewBranch(scope, read.version, read.selection, snapshot, action).catch(() => unavailable);
+      return active === read ? answer : denied;
+    }
+    const target = file ?? read.bound?.file ?? read.files[0];
+    if (!target) return unavailable;
+    const comparison = await compare(read, target);
+    if (!comparison || active !== read) return unavailable;
+    if (dispatch && !dispatch()) return denied;
+    const answer = await git.review(comparison, snapshot, action).catch(() => unavailable);
+    if (!answer.ok && read.bound?.comparison === comparison) read.bound = undefined;
+    return active === read ? answer : denied;
+  }
+
   function prefetch() {
     const read = active;
     if (!read?.selection || read.retaining || read.scheduled) return;
@@ -302,22 +320,15 @@ export function createBranchReviewFiles(
       dispatch?: () => boolean): Promise<GitReviewAnswer> {
       const read = active;
       if (!read) return Promise.resolve(denied);
-      return sequential(read, async () => {
-        if (active !== read) return denied;
-        if (!file && read.selection && git.reviewBranch) {
-          if (dispatch && !dispatch()) return denied;
-          const answer = await git.reviewBranch(scope, read.version, read.selection, snapshot, action).catch(() => unavailable);
-          return active === read ? answer : denied;
-        }
-        const target = file ?? read.bound?.file ?? read.files[0];
-        if (!target) return unavailable;
-        const comparison = await compare(read, target);
-        if (!comparison || active !== read) return unavailable;
-        if (dispatch && !dispatch()) return denied;
-        const answer = await git.review(comparison, snapshot, action).catch(() => unavailable);
-        if (!answer.ok && read.bound?.comparison === comparison) read.bound = undefined;
-        return active === read ? answer : denied;
-      });
+      return sequential(read, () => review(read, file, snapshot, action, dispatch));
+    },
+    readPublished(snapshot: string, action: Extract<GitReviewAction, { kind: "review" | "deliveries" }>) {
+      const read = active;
+      if (!read) return Promise.resolve(denied);
+      const work = () => review(read, undefined, snapshot, action);
+      // The branch endpoint uses the change-list selection. The compatibility
+      // endpoint needs the file grant to survive until its response.
+      return read.selection && git.reviewBranch ? work() : sequential(read, work);
     },
   };
 }

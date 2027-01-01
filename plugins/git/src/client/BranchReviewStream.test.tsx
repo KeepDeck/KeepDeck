@@ -210,6 +210,17 @@ it("keeps historical branch discussions and replies accessible after confirming 
   let summary = { current: first, number: 12, snapshot: "first" };
   let saved: ReviewDraft | undefined;
   let published: ReviewDraft | undefined;
+  let publications = 0;
+  let holdDiscussions = false;
+  let releaseDiscussions!: () => void;
+  const delayedDiscussions = new Promise<void>(resolve => { releaseDiscussions = resolve; });
+  const lead = { kind: "agent", assignmentUuid: "lead-seat" } as const;
+  const seats = [{ assignmentUuid: lead.assignmentUuid, pane: "lead-pane" }, { assignmentUuid: "other-seat", pane: "other-pane" }];
+  const panes = [
+    { id: "lead-pane", name: "Artem", agentType: "codex", team: "git", role: "lead" },
+    { id: "other-pane", name: "Reviewer", agentType: "codex", team: "other", role: "lead" },
+  ];
+  const teams = [{ id: "git", name: "Git plugin" }, { id: "other", name: "Other team" }];
   let original: ReviewDraft | undefined = {
     ...closed.root.revision, anchor: closedAnchor, body: "Old private note",
     message: { reviewUid: first.reviewUid, messageId: "old-private" }, threadId: "old-private",
@@ -225,8 +236,8 @@ it("keeps historical branch discussions and replies accessible after confirming 
   const editorStorage = new Map([[originalInput.id, originalInput]]);
   const file = { path: "current.ts", mode: 0o100644, oid: "blob" };
   const before = { ...file, path: "previous.ts" };
-  const response = (result: GitReviewResult): GitReviewAnswer => ({ ok: true, snapshot: "second", result, recipients: [] });
-  const git: Pick<GitOperations, "range" | "compareCommit" | "review" | "reviewAccess" | "reviewInputs"> = {
+  const response = (result: GitReviewResult): GitReviewAnswer => ({ ok: true, snapshot: "second", result, recipients: seats });
+  const git: Pick<GitOperations, "range" | "compareCommit" | "review" | "reviewAccess" | "reviewInputs" | "reviewBranch"> = {
     async range() {
       return { ok: true, value: {
         scope: "scope", version: "version", range: { parent: "base", commit: "tip" }, selection: "selection",
@@ -262,59 +273,71 @@ it("keeps historical branch discussions and replies accessible after confirming 
       else editorStorage.delete(action.id);
       return { ok: true, kind: "inputChanged", revision: "input-revision" };
     },
-    async review(_file, snapshot, action) {
-      if (action.kind === "list") return response({ kind: "drafts", items: [saved, copied].filter(item => item !== undefined), before: null });
-      if (action.kind === "reviews") return response({ kind: "reviews", items: [summary], before: null });
-      if (action.kind === "previewRound") {
-        const proposed = { kind: "branch", before: "base", after: "tip", branch: null, base: null } as const;
-        return response({ kind: "roundPreview", preview: { previous: { ...proposed, after: "prior" }, proposed, change: "continue" } });
-      }
-      if (action.kind === "confirmRound") {
-        summary = { ...summary, current: second, snapshot: "second" };
-        return response({ kind: "round", current: second });
-      }
-      if (action.kind === "review") return response({
-        kind: "review", review: summary, assignment: null, next: null,
-        items: action.page.kind === "threads" ? { kind: "threads", rows: [discussion, closed] } : {
-          kind: "replies",
-          rows: published && action.page.kind === "replies" && action.page.threadId === published.threadId
-            ? [{ revision: published, author: { kind: "user" } }] : [],
-        },
-      });
-      if (action.kind === "create" && action.review?.number === second.number && snapshot === summary.snapshot) {
-        creates.push(action);
-        copied = { ...closed.root.revision, message: { reviewUid: first.reviewUid, messageId: "copy" },
-          threadId: "copy", round: second.number, body: action.body, anchor: {
-            path: file.path, side: action.side, lines: { start: action.first, end: action.end }, quote: "new code\n",
-            position: { kind: "exact", lines: { start: action.first, end: action.end } },
-          } };
-        return response({ kind: "draft", draft: copied });
-      }
-      if (action.kind === "replyDraft" && snapshot === summary.snapshot && action.current.number === second.number &&
-        action.threadId === discussion.root.revision.threadId) {
-        editorStorage.delete(action.key.slice("branch-input/".length));
-        saved = { ...discussion.root.revision, message: { reviewUid: first.reviewUid, messageId: "reply" },
-          isReply: true, round: second.number, body: action.body };
-        return response({ kind: "draft", draft: saved });
-      }
-      if (action.kind === "publish" && saved && action.round === second.number &&
-        action.selected.some(item => item.messageId === saved?.message.messageId && item.version === saved.version)) {
-        expect(action.selected).toEqual([{ messageId: saved.message.messageId, version: saved.version }]);
-        expect(action.recipients).toEqual([]);
-        published = saved;
-        saved = undefined;
-        return response({ kind: "publication", publication: { id: "batch", number: 12, reviewUid: second.reviewUid, round: 2 } });
-      }
-      if (action.kind === "transition" && action.action.kind === "reopen" && action.threadId === closed.root.revision.threadId &&
-        action.current.number === second.number && action.expectedVersion === closed.version) {
-        closed = { ...closed, status: "open", version: 2, canReopen: false };
-        return response({ kind: "decision", decision: {
-          current: second, threadId: action.threadId, version: 2, author: { kind: "user" }, action: action.action,
-        } });
-      }
-      return { ok: false, error: "conflict" };
-    },
+    review: (_file, snapshot, action) => review(snapshot, action),
+    reviewBranch: (_scope, _version, _selection, snapshot, action) => review(snapshot, action),
   };
+  async function review(snapshot: string | null, action: GitReviewAction): Promise<GitReviewAnswer> {
+    if (action.kind === "list") return response({ kind: "drafts", items: [saved, copied].filter(item => item !== undefined), before: null });
+    if (action.kind === "reviews") return response({ kind: "reviews", items: [summary], before: null });
+    if (action.kind === "previewRound") {
+      const proposed = { kind: "branch", before: "base", after: "tip", branch: null, base: null } as const;
+      return response({ kind: "roundPreview", preview: { previous: { ...proposed, after: "prior" }, proposed, change: "continue" } });
+    }
+    if (action.kind === "confirmRound") {
+      summary = { ...summary, current: second, snapshot: "second" };
+      return response({ kind: "round", current: second });
+    }
+    if (action.kind === "review" && action.page.kind === "threads" && holdDiscussions) {
+      holdDiscussions = false;
+      await delayedDiscussions;
+      return { ok: false, error: "unavailable" };
+    }
+    if (action.kind === "deliveries" && action.publicationId === "batch") {
+      return response({ kind: "deliveries", items: [{ recipient: lead, status: "delivered" }] });
+    }
+    if (action.kind === "review") return response({
+      kind: "review", review: summary, assignment: null, next: null,
+      items: action.page.kind === "threads" ? { kind: "threads", rows: [discussion, closed] } : {
+        kind: "replies",
+        rows: published && action.page.kind === "replies" && action.page.threadId === published.threadId
+          ? [{ revision: published, author: { kind: "user" } }] : [],
+      },
+    });
+    if (action.kind === "create" && action.review?.number === second.number && snapshot === summary.snapshot) {
+      creates.push(action);
+      copied = { ...closed.root.revision, message: { reviewUid: first.reviewUid, messageId: "copy" },
+        threadId: "copy", round: second.number, body: action.body, anchor: {
+          path: file.path, side: action.side, lines: { start: action.first, end: action.end }, quote: "new code\n",
+          position: { kind: "exact", lines: { start: action.first, end: action.end } },
+        } };
+      return response({ kind: "draft", draft: copied });
+    }
+    if (action.kind === "replyDraft" && snapshot === summary.snapshot && action.current.number === second.number &&
+      action.threadId === discussion.root.revision.threadId) {
+      editorStorage.delete(action.key.slice("branch-input/".length));
+      saved = { ...discussion.root.revision, message: { reviewUid: first.reviewUid, messageId: published ? "next-reply" : "reply" },
+        isReply: true, round: second.number, body: action.body };
+      return response({ kind: "draft", draft: saved });
+    }
+    if (action.kind === "publish" && saved && action.round === second.number &&
+      action.selected.some(item => item.messageId === saved?.message.messageId && item.version === saved.version)) {
+      expect(action.selected).toEqual([{ messageId: saved.message.messageId, version: saved.version }]);
+      expect(action.recipients).toEqual([lead]);
+      publications++;
+      holdDiscussions = true;
+      published = saved;
+      saved = undefined;
+      return response({ kind: "publication", publication: { id: "batch", number: 12, reviewUid: second.reviewUid, round: 2 } });
+    }
+    if (action.kind === "transition" && action.action.kind === "reopen" && action.threadId === closed.root.revision.threadId &&
+      action.current.number === second.number && action.expectedVersion === closed.version) {
+      closed = { ...closed, status: "open", version: 2, canReopen: false };
+      return response({ kind: "decision", decision: {
+        current: second, threadId: action.threadId, version: 2, author: { kind: "user" }, action: action.action,
+      } });
+    }
+    return { ok: false, error: "conflict" };
+  }
   const files = createBranchReviewFiles(git, "scope", "version",
     { kind: "branch", left: "base", right: "tip", base: { kind: "commit", oid: "base" } }, () => {});
   let inputs = new BranchReviewInputs();
@@ -327,7 +350,7 @@ it("keeps historical branch discussions and replies accessible after confirming 
   function Stream() {
     const state = useSyncExternalStore(model.subscribe, model.getSnapshot);
     return <BranchReviewStream comparison="comparison" files={files} model={model} inputs={inputs}
-      view={view} panes={[]} related={() => true} copy={async () => {}} restart={() => {}} back={() => {}} header={null}
+      view={view} panes={panes} teams={teams} related={() => true} copy={async () => {}} restart={() => {}} back={() => {}} header={null}
       nextRound={state.current && state.snapshot && <NextReviewRound current={state.current} snapshot={state.snapshot}
         request={(snapshot, action) => files.review(undefined, snapshot, action)} onPresented={current => void model.select(current)}
         onNewReview={() => void model.select()} />} />;
@@ -448,11 +471,46 @@ it("keeps historical branch discussions and replies accessible after confirming 
     const reopenedFinish = present(document.querySelector<HTMLElement>(".kdg-finish-panel"), "reopened finish review");
     expect(checkbox("Revised in another view").checked).toBe(true);
     expect(checkbox("Old private note").checked).toBe(false);
-    await click("Publish 1 comment", reopenedFinish);
+    await click("Find people", reopenedFinish);
+    const search = present(reopenedFinish.querySelector<HTMLInputElement>('input[type="search"]'), "recipient search");
+    const setSearch = present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set, "input setter");
+    await act(async () => {
+      setSearch.call(search, "git plugin");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(reopenedFinish.textContent).not.toContain("Other team");
+    await click("lead · Artem · Git plugin", reopenedFinish);
+    expect(publications).toBe(0);
+    await click("Publish & notify", reopenedFinish);
+    expect(model.getSnapshot()).toMatchObject({ receiptId: "batch", loading: false, discussionUpdate: "checking" });
     expect(model.getSnapshot().drafts.map(item => item.message.messageId)).toEqual(["copy"]);
+    expect(host.textContent).toContain("Delivered to 1 of 1");
     expect(region().textContent).not.toContain("Private reply draft");
+    expect(region().textContent).toContain("Check this calculation");
+
+    await click("Finish review · 1");
+    const single = present(document.querySelector<HTMLElement>(".kdg-finish-panel"), "single draft review");
+    expect(single.querySelector('input[type="checkbox"]')).toBeNull();
+    expect(single.textContent).toContain("Old private note");
+    await click("Cancel", single);
+    await click("Reply", region());
+    const next = present(region().querySelector("textarea"), "new reply editor");
+    await act(async () => {
+      setValue.call(next, "A new private reply");
+      next.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click("Save draft", region());
+    expect(model.getSnapshot()).toMatchObject({ receiptId: "batch", discussionUpdate: "checking" });
+    expect(model.getSnapshot().drafts.some(draft => draft.body === "A new private reply")).toBe(true);
+    await act(async () => { releaseDiscussions(); });
+    expect(model.getSnapshot()).toMatchObject({ receiptId: "batch", discussionUpdate: "unavailable" });
+    expect(model.canWrite()).toBe(true);
+    await click("Refresh discussions");
+    expect(region().textContent).toContain("A new private reply");
     expect(region().textContent).toContain("Revised in another view");
+    expect(publications).toBe(1);
   } finally {
+    releaseDiscussions();
     act(() => root.unmount());
     host.remove();
     restore();

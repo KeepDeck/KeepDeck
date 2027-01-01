@@ -146,16 +146,20 @@ export function BranchReviewFinish({ model, review, inputs, comparison, comparis
         : review.notice === "saved" ? "Draft saved · Only visible to you" : receipt ? "Published in KeepDeck" : ""}
     </span>
     {receipt && (receipt.length ? <details className="kdg-finish-delivery" key={review.receiptId}>
-      <summary>{deliveryCount === undefined ? review.loading ? "Checking delivery…" : "Delivery status unavailable"
-        : `Delivered to ${deliveryCount} of ${receipt.length}`}</summary>
+      <summary>{review.deliveryUpdate === "checking" ? "Checking delivery…"
+        : review.deliveryUpdate === "unavailable" || deliveryCount === undefined ? "Delivery status unavailable"
+          : `Delivered to ${deliveryCount} of ${receipt.length}`}</summary>
       <div>
         {review.receipts?.map(row => {
           const key = recipientKey(row.recipient);
           return <div key={key}>{displayName(key)} · {deliveryStatus[row.status]}</div>;
         })}
-        <Button size="sm" disabled={review.loading} onClick={() => void model.checkDelivery()}>Check delivery</Button>
+        <Button size="sm" disabled={review.deliveryUpdate === "checking"}
+          onClick={() => void model.checkDelivery()}>Check delivery</Button>
       </div>
     </details> : <span className="kdg-finish-status">No one notified</span>)}
+    {review.discussionUpdate === "unavailable" && <Button size="sm" className="kdg-finish-update"
+      disabled={review.loading} onClick={() => void model.checkDiscussions()}>Refresh discussions</Button>}
     <div className="kdg-finish-actions">
       {actions}
       <Button size="sm" variant="primary" className="kdg-finish-trigger" ref={trigger} expanded={open}

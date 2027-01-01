@@ -1,5 +1,5 @@
 import type {
-  GitReviewAccessAction, GitReviewAction, GitReviewFailure, GitReviewInput, ReviewAnchor, ReviewDraft, ReviewPage, ReviewPost, ReviewReceipt,
+  GitReviewAccessAction, GitReviewAction, GitReviewFailure, GitReviewInput, GitReviewResult, ReviewAnchor, ReviewDraft, ReviewPage, ReviewPost, ReviewReceipt,
   ReviewRecipient, ReviewRound, ReviewSummary, ReviewThread, ReviewTransition,
 } from "@keepdeck/plugin-api";
 import { BranchReviewInputStorage } from "./branchReviewInputStorage";
@@ -184,11 +184,18 @@ type ReviewState = {
   receiptId?: string;
   receiptRecipients?: Publication["recipients"];
   receipts?: ReviewReceipt[];
+  deliveryUpdate?: "checking" | "unavailable";
+  discussionUpdate?: "checking" | "unavailable";
 };
 
 const initial: ReviewState = {
   loading: false, ready: false, inputsReadable: false, catalog: [], drafts: [], past: [],
   seats: [], threads: [],
+};
+
+const withoutReceipt = {
+  receiptId: undefined, receiptRecipients: undefined, receipts: undefined,
+  deliveryUpdate: undefined, discussionUpdate: undefined,
 };
 
 export function draftLocation(anchor: ReviewAnchor | null, files: readonly ReviewFile[]): ReviewLocation | undefined {
@@ -224,6 +231,9 @@ export function createBranchReview(
   const threadPages = new Map<string, { after: number; index: number }>();
   let transition: Extract<GitReviewAction, { kind: "transition" }> | undefined;
   let saving: Promise<ReviewDraft | undefined> | undefined;
+  let discussionVersion = 0;
+  let checkingDiscussions = false;
+  let checkingDelivery = false;
   const listeners = new Set<() => void>();
   const store = inputs.writer(checkout);
 
@@ -253,7 +263,7 @@ export function createBranchReview(
     set({ ready: false, loading: false, inputsReadable: false, snapshot: undefined, savingInput: undefined, failure,
       past: [], drafts: [], earlierDrafts: undefined, older: undefined, draftFailure: undefined,
       catalog: [], earlier: undefined, threads: [], next: undefined, openThread: undefined, notice: undefined,
-      seats: [], receiptId: undefined, receiptRecipients: undefined, receipts: undefined, inputFailure: "denied" });
+      seats: [], ...withoutReceipt, inputFailure: "denied" });
   }
 
   function accessDenied() {
@@ -282,7 +292,7 @@ export function createBranchReview(
     if (changed) threadPages.clear();
     set({
       ...(changed && { drafts: [], older: undefined, threads: [], next: undefined,
-        openThread: undefined, receiptId: undefined, receiptRecipients: undefined, receipts: undefined }),
+        openThread: undefined, ...withoutReceipt }),
       snapshot: answer.snapshot, seats: answer.recipients,
     });
     return answer.result;
@@ -352,11 +362,22 @@ export function createBranchReview(
     set({ past: result.rows, earlierDrafts: result.before });
   }
 
-  async function threads(epoch: object, page: ReviewPage = { kind: "threads", after: 0 }, update = false, loaded = 0) {
+  type ReadDiscussion = {
+    valid(): boolean;
+    read(page: ReviewPage): Promise<GitReviewResult | undefined>;
+  };
+
+  async function threads(epoch: object, page: ReviewPage = { kind: "threads", after: 0 }, update = false, loaded = 0,
+    background?: ReadDiscussion) {
     const current = state.current;
     if (!current) return;
-    const result = await request(epoch, { kind: "review", reviewUid: current.reviewUid, page });
-    if (active !== epoch || result?.kind !== "review" || !sameRound(state.current, current)) return;
+    if (!background) discussionVersion++;
+    const read = (part: ReviewPage, continuation = false) => background ? background.read(part) :
+      request(epoch, { kind: "review", reviewUid: current.reviewUid, page: part }, undefined, undefined,
+        continuation ? "continue" : undefined);
+    const result = await read(page);
+    const valid = () => active === epoch && sameRound(state.current, current) && (!background || background.valid());
+    if (!valid() || result?.kind !== "review") return;
     let { review, items, next } = result;
     let changed = !sameRound(current, review.current);
     const pages = new Map<string, { after: number; index: number }>();
@@ -367,13 +388,12 @@ export function createBranchReview(
       let after = page.after;
       while (!changed && roots.length < loaded && next?.kind === "threads") {
         if (next.after <= after) {
-          set({ failure: "unavailable" });
+          if (!background) set({ failure: "unavailable" });
           return;
         }
         after = next.after;
-        const more = await request(epoch, { kind: "review", reviewUid: current.reviewUid, page: next },
-          undefined, undefined, "continue");
-        if (active !== epoch || more?.kind !== "review" || !sameRound(state.current, current)) return;
+        const more = await read(next, true);
+        if (!valid() || more?.kind !== "review") return;
         if (more.items.kind !== "threads") {
           set({ failure: "unavailable" });
           return;
@@ -441,14 +461,14 @@ export function createBranchReview(
     if (items.kind === "threads" && !changed) return roots;
   }
 
-  async function refreshReplies(epoch: object) {
+  async function refreshReplies(epoch: object, background?: ReadDiscussion) {
     const opened = state.openThread;
     if (!opened || opened.next) return;
     // Published replies keep their recorded revisions. Check the last page
     // when it has no continuation so newly published replies become reachable.
     await threads(epoch, {
       kind: "replies", after: opened.tail?.after ?? 0, threadId: opened.thread.root.revision.threadId,
-    }, true);
+    }, true, 0, background);
   }
 
   function published(round = state.current) {
@@ -734,18 +754,74 @@ export function createBranchReview(
       const sent = new Set(action.selected.map(item => item.messageId));
       attempts.publication = undefined;
       set({ current, notice: "published", drafts: state.drafts.filter(item => !sent.has(item.message.messageId)),
-        publication: undefined, catalog, receiptId: id, receiptRecipients: action.recipients, receipts: undefined });
-      await threads(epoch);
-      if (state.openThread) await threads(epoch, {
-        kind: "replies", after: 0, threadId: state.openThread.thread.root.revision.threadId,
-      });
-      if (action.recipients.length) await receipts(epoch, id);
+        publication: undefined, catalog, ...withoutReceipt, receiptId: id, receiptRecipients: action.recipients });
+      return { epoch, id };
+    })?.then(confirmed => {
+      if (!confirmed || !receiptHere(confirmed.epoch, confirmed.id)) return;
+      void checkDiscussions();
+      void checkDelivery();
     });
   }
 
-  async function receipts(epoch: object, publicationId: string) {
-    const result = await request(epoch, { kind: "deliveries", publicationId });
-    if (active === epoch && result?.kind === "deliveries") set({ receipts: result.items });
+  function receiptHere(epoch: object, id: string) {
+    return active === epoch && id === state.receiptId;
+  }
+
+  async function readPublished(epoch: object, id: string, action: Extract<GitReviewAction, { kind: "review" | "deliveries" }>) {
+    const snapshot = state.snapshot;
+    if (!snapshot || !receiptHere(epoch, id)) return;
+    const answer = await files.readPublished(snapshot, action);
+    if (active !== epoch || snapshot !== state.snapshot) return;
+    if (!answer.ok && answer.error === "denied") loseReviewAccess(answer.error);
+    if (receiptHere(epoch, id) && answer.ok && answer.snapshot === snapshot) return answer.result;
+  }
+
+  async function checkDiscussions() {
+    const epoch = active;
+    const { receiptId: id, current, discussionUpdate } = state;
+    if (!epoch || !id || !current) return;
+    if (discussionUpdate !== "checking") set({ discussionUpdate: "checking" });
+    if (checkingDiscussions) return;
+    checkingDiscussions = true;
+    const version = discussionVersion;
+    let failed = false;
+    const background: ReadDiscussion = {
+      valid: () => version === discussionVersion && receiptHere(epoch, id),
+      async read(page) {
+        if (!background.valid()) return;
+        const result = await readPublished(epoch, id, { kind: "review", reviewUid: current.reviewUid, page });
+        if (result?.kind === "review" && sameRound(current, result.review.current) && result.items.kind === page.kind) return result;
+        failed = true;
+      },
+    };
+    try {
+      const roots = await threads(epoch, { kind: "threads", after: 0 }, false, state.threads.length, background);
+      if (roots && background.valid()) await refreshReplies(epoch, background);
+      if (receiptHere(epoch, id)) {
+        set({ discussionUpdate: roots && !failed && background.valid() ? undefined : "unavailable" });
+      }
+    } finally {
+      checkingDiscussions = false;
+      if (!receiptHere(epoch, id) && state.discussionUpdate === "checking") void checkDiscussions();
+    }
+  }
+
+  async function checkDelivery() {
+    const epoch = active;
+    const { receiptId: id, receiptRecipients, deliveryUpdate } = state;
+    if (!epoch || !id || !receiptRecipients?.length) return;
+    if (deliveryUpdate !== "checking") set({ deliveryUpdate: "checking" });
+    if (checkingDelivery) return;
+    checkingDelivery = true;
+    try {
+      const result = await readPublished(epoch, id, { kind: "deliveries", publicationId: id });
+      if (!receiptHere(epoch, id)) return;
+      if (result?.kind === "deliveries") set({ receipts: result.items, deliveryUpdate: undefined });
+      else set({ deliveryUpdate: "unavailable" });
+    } finally {
+      checkingDelivery = false;
+      if (!receiptHere(epoch, id) && state.deliveryUpdate === "checking") void checkDelivery();
+    }
   }
 
   async function recover(epoch: object) {
@@ -765,7 +841,13 @@ export function createBranchReview(
   }
 
   function refresh(listed?: Promise<void>) {
-    if (listed && active) active = {};
+    if (listed && active) {
+      active = {};
+      set({
+        ...(state.discussionUpdate === "checking" && { discussionUpdate: "unavailable" }),
+        ...(state.deliveryUpdate === "checking" && { deliveryUpdate: "unavailable" }),
+      });
+    }
     return run(async epoch => {
       if (listed) await listed;
       if (active !== epoch) return;
@@ -810,7 +892,7 @@ export function createBranchReview(
     threadPages.clear();
     transition = undefined;
     set({ current, threads: [], next: undefined, openThread: undefined, past: [], earlierDrafts: undefined,
-      receiptId: undefined, receiptRecipients: undefined, receipts: undefined, failure: undefined, draftFailure: undefined });
+      ...withoutReceipt, failure: undefined, draftFailure: undefined });
   }
 
   function select(current?: ReviewRound) {
@@ -957,10 +1039,7 @@ export function createBranchReview(
     earlier() {
       if (state.earlier) return run(epoch => catalog(epoch, state.earlier ?? undefined));
     },
-    checkDelivery() {
-      const id = state.receiptId;
-      if (id) return run(epoch => receipts(epoch, id));
-    },
+    checkDelivery, checkDiscussions,
     openThread(thread?: ReviewThread) {
       if (state.loading) return;
       if (thread) return run(epoch => showThread(epoch, thread.root.revision.threadId));
