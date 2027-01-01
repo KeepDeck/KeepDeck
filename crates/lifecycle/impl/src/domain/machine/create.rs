@@ -233,7 +233,7 @@ pub struct Fork {
     /// Snapshot once per Git step. A change to unrelated holds must
     /// never dispatch the same removal twice.
     #[serde(default)]
-    undo_protected: Option<Protection>,
+    undo_protected: Option<(Step, Protection)>,
     /// The deck holds its pane — and its team, if it made one.
     pub added: bool,
     /// Taken back: the launches admitted into its checkout before, taken to
@@ -367,10 +367,21 @@ pub fn reserves(op: &Op) -> Option<&SessionKey> {
     }
 }
 
+/// A worker's protection snapshot cannot gain a new occupant. Hold both
+/// spellings from dispatch until the answer, including restored removals.
+pub(super) fn dispatched(state: &State) -> impl Iterator<Item = &Ticket> {
+    let creating = state.ops.values().filter_map(create_of).filter(|c| c.dispatched()).filter_map(|c| c.ticket.as_ref());
+    let undoing = state.ops.values().filter_map(|op| {
+        let Kind::Fork(fork) = &op.kind else { return None };
+        let (Step::Checkout { .. }, _) = fork.undo_protected.as_ref()? else { return None };
+        fork.create.as_ref()?.ticket.as_ref()
+    });
+    let closing = state.ops.values().filter_map(Op::teardown).flat_map(super::Teardown::removing);
+    creating.chain(undoing).chain(closing)
+}
+
 pub(super) fn reserved(state: &State, path: &Dir) -> bool {
-    state.ops.values().filter_map(create_of).filter(|c| c.dispatched())
-        .filter_map(|c| c.ticket.as_ref())
-        .any(|t| t.path.overlaps(path) || t.plan.as_ref().is_some_and(|plan| plan.destination.overlaps(path)))
+    dispatched(state).any(|t| t.path.overlaps(path) || t.plan.as_ref().is_some_and(|plan| plan.destination.overlaps(path)))
 }
 
 pub(super) fn create_of(op: &Op) -> Option<&Create> {
@@ -570,6 +581,7 @@ fn place(state: &mut State, id: OpId) -> Option<Refusal> {
 pub fn probed(state: &mut State, id: OpId, path: Dir, result: Probe, fx: &mut Fx) {
     let Some(workspace) = state.ops.get(&id).map(|op| op.workspace.clone()) else { return };
     let ws = state.world.workspaces.get(&workspace).cloned();
+    let held = result.as_ref().is_ok_and(|plan| reserved(state, &plan.destination));
     let Some(op) = state.ops.get_mut(&id) else { return };
     let Some(create) = create_mut(op) else { return };
     if create.probing.as_ref().map(|(probed, _)| probed) != Some(&path) {
@@ -592,7 +604,7 @@ pub fn probed(state: &mut State, id: OpId, path: Dir, result: Probe, fx: &mut Fx
         plan: None, birth: None, issue: None, repo: ws.cwd.clone(), path, branch,
         base: match &create.site { Site::New { base, .. } => base.clone(), _ => None },
     });
-    if ws.repo.as_ref().is_some_and(|common| common != &plan.common)
+    if held || ws.repo.as_ref().is_some_and(|common| common != &plan.common)
         || ticket.plan.as_ref().is_some_and(|old| old.common_id != plan.common_id || old.root_id != plan.root_id || old.destination != plan.destination)
     {
         answer_op(op, fx, Answer::refused(Refusal::LocationHeld));
@@ -1194,10 +1206,11 @@ pub fn fork_deadline(state: &mut State, id: OpId) {
 }
 
 pub fn fork_step_done(fork: &mut Fork, step: Step, result: StepResult, fx: &mut Fx, id: OpId) {
-    if fork.done.contains(&step) {
-        return;
+    if fork.failed || fork.done.contains(&step) { return }
+    if step != Step::Discard {
+        if fork.undo_protected.as_ref().is_none_or(|(active, _)| active != &step) { return }
+        fork.undo_protected = None;
     }
-    fork.undo_protected = None;
     match result {
         Ok(()) => fork.done.push(step),
         Err(reason) => {
@@ -1601,9 +1614,11 @@ fn undo_fork(state: &mut State, id: OpId, fx: &mut Fx) {
     if !fork.failed && fork.undo_protected.is_none() && (fork.discard.is_none() || fork.done.contains(&Step::Discard))
         && durable(id, &state.ops[&id], saved) && fork_folder_quiet(state, &fork)
     {
-        if let Some(create) = fork.create.as_ref().filter(|c| !c.abandoned && c.ticket.is_some()) {
+        if let Some((create, step)) = fork.create.as_ref().filter(|c| !c.abandoned).and_then(|c| {
+            c.undo_steps().into_iter().find(|step| !fork.done.contains(step)).map(|step| (c, step))
+        }) {
             let protected = super::managed::protection(state, id, [create.team.clone()].into(), [fork.pane].into());
-            state.ops.get_mut(&id).and_then(fork_mut).expect("undoing fork").undo_protected = Some(protected);
+            state.ops.get_mut(&id).and_then(fork_mut).expect("undoing fork").undo_protected = Some((step, protected));
         }
     }
     let steps_done = undo_steps(&fork).iter().all(|step| fork.done.contains(step)) || fork.failed;
@@ -1725,7 +1740,8 @@ pub fn work_fork(state: &State, id: OpId, op: &Op, fork: &Fork, mut owed: Owed<E
                             let Some(create) = &fork.create else { continue };
                             let Some(ticket) = &create.ticket else { continue };
                             let checkout = Step::Checkout { path: ticket.path.clone() };
-                            let Some(protected) = fork.undo_protected.clone() else { continue };
+                            let Some((_, protected)) = fork.undo_protected.as_ref().filter(|(active, _)| active == &step) else { continue };
+                            let protected = protected.clone();
                             let ticket = Box::new(ticket.clone());
                             if step == checkout {
                                 Clean::Checkout { ticket, protected }

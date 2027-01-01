@@ -337,7 +337,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
         // locations. An unresolved new path can no longer join that check.
         if resolved.is_none() && (state.writers.values().any(|w| w.nested.is_some())
             || state.ops.values().filter_map(super::managed::job).any(|job| job.dispatched())
-            || state.ops.values().filter_map(create::create_of).any(create::Create::dispatched))
+            || create::dispatched(state).next().is_some())
         {
             return refuse(fx, ask, Refusal::Busy);
         }

@@ -172,6 +172,14 @@ impl Teardown {
             .and_then(|r| r.ticket.plan.as_ref()).map(|plan| &plan.common).or(self.space.as_ref())
     }
 
+    pub(super) fn removing(&self) -> impl Iterator<Item = &crate::domain::journal::Ticket> {
+        self.protected.iter().filter_map(|(step, _)| {
+            let Step::Checkout { path } = step else { return None };
+            let removal = self.removals.iter().find(|r| &r.path == path)?;
+            Some(&removal.owner.as_ref()?.ticket)
+        })
+    }
+
     /// The folders it may delete.
     pub fn deleting(&self) -> Vec<Dir> {
         self.consent.folders.iter().map(|folder| folder.path.clone()).collect()

@@ -5227,6 +5227,69 @@ fn a_folder_with_a_staying_team_anywhere_in_it_is_not_offered() {
     }
 }
 
+fn pause_checkout(sim: &mut Sim) -> Effect {
+    for _ in 0..30 {
+        sim.flush_journals();
+        if let Some(clean) = sim.owed().into_iter().find(|e| matches!(e, Effect::Clean { how: Clean::Checkout { .. }, .. })) {
+            return clean;
+        }
+        assert!(sim.round(), "checkout not scheduled");
+    }
+    panic!("checkout not reached");
+}
+
+#[test]
+fn a_dispatched_checkout_excludes_late_placements_until_its_own_answer() {
+    let mut close = Sim::booted_with(start_deck(), vec![]);
+    close.state.receipts[0].ticket.plan.as_mut().unwrap().destination = Dir::new("/physical/tree");
+    close.close(disband("1", consent_for_team_1()));
+
+    let (mut fork, op, mut ticket) = fork_waiting_for_git();
+    fork.flush_journals();
+    let mut restored = Sim::new(vec![fork.disk[&op].clone()]);
+    ticket.birth = Some(birth());
+    restored.state.receipts.push(crate::domain::journal::Receipt { op, workspace: ws(), team: team("f"), ticket });
+    let ask = restored.next_ask();
+    restored.send(Event::Handshake { ask, deck: start_deck(), load: Load::Loaded, starts: None });
+
+    for (mut sim, result) in [(close, Ok(())), (restored, Err("dirty".into()))] {
+        let worker = pause_checkout(&mut sim);
+        let Effect::Clean { op, ref step, how: Clean::Checkout { ref ticket, .. } } = worker else { unreachable!() };
+        let physical = &ticket.plan.as_ref().unwrap().destination;
+        let place = |sim: &mut Sim, path: &str, resolved: Option<Dir>| {
+            let ask = sim.next_ask();
+            let site = Site::Existing { cwd: Dir::new(path) };
+            let intent = Intent::CreateTeam { workspace: elsewhere(), team: team("b"), site, draft: draft(), members: vec![] };
+            sim.send(Event::Assigning { ask, intent, candidates: vec![], numbers: vec![], resolved });
+            ask
+        };
+        let mut check = |path, resolved, reason| {
+            let ask = place(&mut sim, path, resolved);
+            assert_eq!(sim.refusal(ask), Some(reason));
+        };
+        check(ticket.path.as_str(), Some(physical.clone()), Refusal::LocationHeld);
+        check("/alias", Some(Dir::new(&format!("{}/nested", physical.as_str()))), Refusal::LocationHeld);
+        check("/parent", Some(Dir::new(physical.as_str().rsplit_once('/').unwrap().0)), Refusal::LocationHeld);
+        check("/unknown", None, Refusal::Busy);
+        let ask = place(&mut sim, "/other", Some(Dir::new("/other")));
+        sim.apply(|cmd| matches!(cmd, Cmd::AddTeam { .. }));
+        sim.save();
+        assert!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })));
+        assert!(sim.owed().contains(&worker));
+
+        let answer = Event::StepDone { op, step: step.clone(), result };
+        sim.send(answer.clone());
+        sim.drive();
+        sim.send(answer);
+        assert!(!sim.owed().contains(&worker));
+        let ask = sim.intent(Intent::CreateTeam {
+            workspace: elsewhere(), team: team("free"), site: Site::Existing { cwd: Dir::new("/free") }, draft: draft(), members: vec![],
+        });
+        sim.drive();
+        assert!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })));
+    }
+}
+
 /// The same once the close is under way: a team that settles in the checkout
 /// before it is removed keeps it.
 #[test]
