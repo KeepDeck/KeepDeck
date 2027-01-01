@@ -38,6 +38,20 @@ export interface DeckPersistence {
   dispose(): void;
 }
 
+interface DeckWriteSnapshot extends DeckPersistenceSnapshot {
+  /** The latest rejected ordinary write, until a saved revision covers it. */
+  failedRevision: number | null;
+}
+
+interface DeckPersistenceOwner extends DeckPersistence {
+  getSnapshot(): DeckWriteSnapshot;
+  /** Expedite the current write queue for the indicated failed revision. */
+  retrySave(revision: number): void;
+  legacy(): boolean;
+  migrate(plan: DeckMigration): void;
+  park(): void;
+}
+
 /** App-lifetime owner of deck loading, hydration and ordered durable writes.
  *
  * `onNotice` hears, as a code, what the person should know about how the
@@ -49,14 +63,10 @@ export function createDeckPersistence(
   page: number,
   onNotice: (notice: DeckNotice) => void = () => {},
   onSaved: (revision: number) => void = () => {},
-): DeckPersistence & {
-  legacy(): boolean;
-  migrate(plan: DeckMigration): void;
-  park(): void;
-} {
+): DeckPersistenceOwner {
   const actions = createDeckActions(deck);
   const listeners = new Set<() => void>();
-  let snapshot: DeckPersistenceSnapshot = { restoring: true, waitingForHost: false, frozen: null, load: null };
+  let snapshot: DeckWriteSnapshot = { restoring: true, waitingForHost: false, frozen: null, load: null, failedRevision: null };
   let load: DeckLoad = "loaded";
   let loaded = false;
   let connected = false;
@@ -76,12 +86,13 @@ export function createDeckPersistence(
   let migration: { revision: number; snapshot: typeof serialized; key: string } | null = null;
   let immediate = deckImmediateKey(deck.getSnapshot());
 
-  function emit(next: DeckPersistenceSnapshot): void {
+  function emit(next: DeckWriteSnapshot): void {
     if (
       next.restoring === snapshot.restoring &&
       next.waitingForHost === snapshot.waitingForHost &&
       next.frozen === snapshot.frozen &&
-      next.load === snapshot.load
+      next.load === snapshot.load &&
+      next.failedRevision === snapshot.failedRevision
     ) {
       return;
     }
@@ -127,6 +138,14 @@ export function createDeckPersistence(
     }, SAVE_DEBOUNCE_MS);
   }
 
+  function confirmSaved(revision: number): void {
+    onSaved(revision);
+    if (snapshot.failedRevision !== null && snapshot.failedRevision <= revision) {
+      if (serialized.json === lastSaved) clearTimer();
+      emit({ ...snapshot, failedRevision: null });
+    }
+  }
+
   function flushNow(): void {
     const pending = migration;
     if (disposed || frozen || (!connected && !pending)) return;
@@ -157,7 +176,7 @@ export function createDeckPersistence(
         // A revision that came while it was out, writing nothing past it, is
         // on disk with it — the save that follows a change of its own may
         // never come.
-        onSaved(!serialized.awaitingAppend && serialized.json === serializedAtStart ? deck.revision() : revisionAtStart);
+        confirmSaved(!serialized.awaitingAppend && serialized.json === serializedAtStart ? deck.revision() : revisionAtStart);
         if (serialized.json !== serializedAtStart) flushNow();
       },
       (error) => {
@@ -168,6 +187,7 @@ export function createDeckPersistence(
         );
         saving = false;
         retryLater();
+        if (!pending && !frozen) emit({ ...snapshot, failedRevision: revisionAtStart });
       },
     );
   }
@@ -195,7 +215,7 @@ export function createDeckPersistence(
     // A revision that writes nothing new — the file already says this deck —
     // is on disk as it stands: nothing will ever be saved to say so, and a
     // deck command answered at it would wait for that save for good.
-    if (connected && loaded && !saving && !serialized.awaitingAppend && serialized.json === lastSaved && !frozen && !disposed) onSaved(deck.revision());
+    if (connected && loaded && !saving && !serialized.awaitingAppend && serialized.json === lastSaved && !frozen && !disposed) confirmSaved(deck.revision());
     reconcileSave();
   }
 
@@ -218,6 +238,7 @@ export function createDeckPersistence(
         frozen = true;
         load = "newer";
         emit({
+          ...snapshot,
           restoring: true,
           waitingForHost: false,
           frozen: {
@@ -255,7 +276,7 @@ export function createDeckPersistence(
               "web:persist",
               `quarantine itself failed: ${errorMessage(error)}`,
             );
-            emit({ restoring: true, waitingForHost: false, frozen: { kind: "unreadable" }, load: null });
+            emit({ ...snapshot, restoring: true, waitingForHost: false, frozen: { kind: "unreadable" }, load: null });
           },
         );
       }
@@ -282,14 +303,14 @@ export function createDeckPersistence(
       if (disposed) return;
       loaded = true;
       deckChanged();
-      emit({ restoring: false, waitingForHost: !connected && !frozen, frozen: snapshot.frozen, load });
+      emit({ ...snapshot, restoring: false, waitingForHost: !connected && !frozen, load });
     });
 
   function park(): void {
     if (disposed || frozen) return;
     frozen = true;
     load = "readFailed";
-    emit({ restoring: !loaded, waitingForHost: false, frozen: { kind: "unreadable" }, load: loaded ? load : null });
+    emit({ restoring: !loaded, waitingForHost: false, frozen: { kind: "unreadable" }, load: loaded ? load : null, failedRevision: null });
   }
 
   return {
@@ -335,6 +356,10 @@ export function createDeckPersistence(
       flushNow();
     },
     getSnapshot: () => snapshot,
+    retrySave(revision) {
+      if (revision !== snapshot.failedRevision || saving || serialized.json === lastSaved) return;
+      flushNow();
+    },
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

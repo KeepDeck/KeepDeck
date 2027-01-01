@@ -4,19 +4,28 @@ import { draftActions } from "./deckActions";
 import type { DeckLoad } from "../domain/lifecycle";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { createDeckStore } from "./deckStore";
-import { createDeckPersistence, type DeckPersistence } from "./deckPersistence";
+import { createDeckPersistence } from "./deckPersistence";
 
 const ipc = vi.hoisted(() => ({
-  loadJournal: () => Promise.resolve([]),
-  appendJournal: vi.fn<(lines: string[]) => Promise<void>>(),
+  appendJournal: vi.fn<(request: unknown) => Promise<void>>(),
   loadDeckState: vi.fn<() => Promise<string | null>>(),
-  saveDeckState: vi.fn<(json: string) => Promise<void>>(() => Promise.resolve()),
-  quarantineDeckState: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+  saveDeckState: vi.fn<(request: unknown) => Promise<void>>(),
+  quarantineDeckState: vi.fn<() => Promise<void>>(),
 }));
-vi.mock("../ipc/journal", () => ipc);
-vi.mock("../ipc/state", () => ipc);
-vi.mock("./settingsManager", () => ({
-  initSettings: () => Promise.resolve(),
+vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tauri-apps/api/core")>()),
+  invoke(command: string, request: unknown) {
+    switch (command) {
+      case "deck_state_load": return ipc.loadDeckState();
+      case "deck_state_save": return ipc.saveDeckState(request);
+      case "deck_state_quarantine": return ipc.quarantineDeckState();
+      case "journal_load": return Promise.resolve([]);
+      case "journal_append": return ipc.appendJournal(request);
+      case "settings_load": return Promise.resolve(null);
+      case "plugin:log|log": return Promise.resolve();
+      default: throw new Error(`Unexpected IPC command ${command}`);
+    }
+  },
 }));
 
 const STORED = JSON.stringify({
@@ -40,7 +49,7 @@ const NEWER = JSON.stringify({ version: 9_999, minVersion: 9_999, workspaces: []
 
 /** The deck's handshake facts are read off what it loaded, and how. */
 describe("the deck's boot snapshot and saved revisions", () => {
-  let persistence: DeckPersistence | null = null;
+  let persistence: ReturnType<typeof createDeckPersistence> | null = null;
   const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
   beforeEach(() => {
@@ -93,9 +102,12 @@ describe("the deck's boot snapshot and saved revisions", () => {
     persistence.connected();
     expect(persistence.getSnapshot().waitingForHost).toBe(false);
     await vi.runAllTimersAsync();
-    expect(ipc.saveDeckState).toHaveBeenCalledExactlyOnceWith(expect.any(String), 2, store.revision(), [
-      { workspace: "ws-1", team: "team-1", pane: "pane-1", uuid: null },
-    ]);
+    expect(ipc.saveDeckState).toHaveBeenCalledExactlyOnceWith({
+      json: expect.any(String),
+      page: 2,
+      revision: store.revision(),
+      seats: [{ workspace: "ws-1", team: "team-1", pane: "pane-1", uuid: null }],
+    });
   });
 
   it("names the revision of every snapshot it got on disk, and none it did not", async () => {
@@ -112,10 +124,63 @@ describe("the deck's boot snapshot and saved revisions", () => {
     store.dispatch({ type: "renamePane", wsId: "ws-1", paneId: "pane-1", name: "api" });
     const changed = store.revision();
     saved.mockClear();
-    await vi.advanceTimersByTimeAsync(600);
+    await vi.runOnlyPendingTimersAsync();
     expect(saved).not.toHaveBeenCalled();
+    expect(persistence.getSnapshot().failedRevision).toBe(changed);
     await vi.runAllTimersAsync();
     expect(saved).toHaveBeenCalledWith(changed);
+    expect(persistence.getSnapshot().failedRevision).toBeNull();
+  });
+
+  it("retries the latest deck after a named failure without overlapping writes", async () => {
+    vi.useFakeTimers();
+    ipc.loadDeckState.mockResolvedValue(STORED);
+    const store = createDeckStore();
+    const actions = draftActions(store);
+    const saved = vi.fn<(revision: number) => void>();
+    const owner = createDeckPersistence(store, 1, () => {}, saved);
+    persistence = owner;
+    owner.connected();
+    await vi.runAllTimersAsync();
+    ipc.saveDeckState.mockClear();
+    saved.mockClear();
+
+    const failures: (number | null)[] = [];
+    owner.subscribe(() => failures.push(owner.getSnapshot().failedRevision));
+    let rejectWrite!: (error: Error) => void;
+    ipc.saveDeckState.mockImplementationOnce(() => new Promise<void>((_, reject) => { rejectWrite = reject; }));
+    actions.renamePane("ws-1", "pane-1", "api");
+    const failed = store.revision();
+    await vi.runOnlyPendingTimersAsync();
+    expect(ipc.saveDeckState.mock.lastCall?.[0]).toMatchObject({ revision: failed });
+    expect(owner.getSnapshot().failedRevision).toBeNull();
+
+    actions.renamePane("ws-1", "pane-1", "current");
+    const current = store.revision();
+    rejectWrite(new Error("disk full"));
+    await Promise.resolve();
+    expect(failures).toEqual([failed]);
+    expect(saved).not.toHaveBeenCalled();
+    owner.retrySave(current);
+    expect(ipc.saveDeckState).toHaveBeenCalledTimes(1);
+
+    let land!: () => void;
+    ipc.saveDeckState.mockImplementationOnce(() => new Promise<void>((resolve) => { land = resolve; }));
+    owner.retrySave(failed);
+    expect(ipc.saveDeckState.mock.lastCall?.[0]).toMatchObject({ revision: current, json: expect.stringContaining('"name":"current"') });
+    owner.retrySave(failed);
+    await vi.runAllTimersAsync();
+    expect(ipc.saveDeckState).toHaveBeenCalledTimes(2);
+    expect(saved).not.toHaveBeenCalled();
+    expect(failures).toEqual([failed]);
+
+    land();
+    await Promise.resolve();
+    expect(saved).toHaveBeenCalledExactlyOnceWith(current);
+    expect(failures).toEqual([failed, null]);
+    owner.retrySave(failed);
+    await vi.runAllTimersAsync();
+    expect(ipc.saveDeckState).toHaveBeenCalledTimes(2);
   });
 
   it("names a revision that writes nothing new on disk as it stands — none waits for a save that never comes", async () => {
@@ -136,6 +201,19 @@ describe("the deck's boot snapshot and saved revisions", () => {
     expect(saved).toHaveBeenLastCalledWith(store.revision());
     await vi.runAllTimersAsync();
     expect(ipc.saveDeckState).not.toHaveBeenCalled();
+
+    ipc.saveDeckState.mockRejectedValueOnce(new Error("disk full"));
+    const actions = draftActions(store);
+    actions.renamePane("ws-1", "pane-1", "api");
+    const failed = store.revision();
+    await vi.runOnlyPendingTimersAsync();
+    expect(persistence.getSnapshot().failedRevision).toBe(failed);
+    actions.renamePane("ws-1", "pane-1", "");
+    expect(saved).toHaveBeenLastCalledWith(store.revision());
+    expect(persistence.getSnapshot().failedRevision).toBeNull();
+    persistence.retrySave(failed);
+    await vi.runAllTimersAsync();
+    expect(ipc.saveDeckState).toHaveBeenCalledTimes(1);
   });
 
   it("names a revision that came while a save was out, writing nothing past it, once that save lands", async () => {
@@ -185,11 +263,11 @@ describe("the deck's boot snapshot and saved revisions", () => {
       const closed = store.revision();
       await vi.advanceTimersByTimeAsync(0);
       expect(store.getSnapshot().journal.tail[0].e).toBe("bound");
-      expect(ipc.saveDeckState.mock.lastCall?.[0]).toContain('"s-1"');
+      expect(ipc.saveDeckState.mock.lastCall?.[0]).toMatchObject({ json: expect.stringContaining('"s-1"') });
       expect(saved.mock.lastCall?.[0]).toBeLessThan(closed);
       await vi.runAllTimersAsync();
       expect(store.getSnapshot().journal.tail).toEqual([]);
-      expect(ipc.saveDeckState.mock.lastCall?.[0]).toContain('"panes":[]');
+      expect(ipc.saveDeckState.mock.lastCall?.[0]).toMatchObject({ json: expect.stringContaining('"panes":[]') });
       expect(saved.mock.lastCall?.[0]).toBeGreaterThanOrEqual(closed);
     } finally {
       journal.dispose();
@@ -204,7 +282,7 @@ describe("the deck's boot snapshot and saved revisions", () => {
     persistence = createDeckPersistence(store, 1);
     persistence.connected();
     await vi.runAllTimersAsync();
-    expect(persistence.getSnapshot()).toEqual({ restoring: false, waitingForHost: false, frozen: { kind: "unreadable" }, load: "quarantineFailed" });
+    expect(persistence.getSnapshot()).toMatchObject({ restoring: false, waitingForHost: false, frozen: { kind: "unreadable" }, load: "quarantineFailed" });
 
     store.dispatch({
       type: "createWorkspace",
