@@ -35,7 +35,7 @@ import { shownFrame } from "../../app/stageGesture";
 import { layoutOf, sends } from "../../presentation/terminal/surfaceLayout";
 import { BRIDGE_ENV, type SpawnPlan } from "../../app/spawnSpecs/plans";
 import { px, readStyles, ruleBody, styledDocument } from "../../styles/testSupport";
-import { answersTo, callsOf, type Host } from "./host";
+import { answersTo, callsOf, settledCalls, type Host } from "./host";
 import { STUB_AGENT, STUB_PLUGIN_ID, stubPlugin, type StubAgentControl } from "./stubPlugin";
 import { displayed } from "./terminals";
 import { pageUsage, type PageUsage } from "./usage";
@@ -323,6 +323,13 @@ export interface Deck {
   /** Wait until the page has told the machine that the deck as it stands
    * now is on disk. */
   deckSaved(): Promise<void>;
+  /** Wait until the machine has handled the page's word that the deck as it
+   * stands now is on disk, and published what it made of it. `deckSaved`
+   * ends when the page says so, and the app answers that call once the word
+   * is in the machine's mailbox: neither shows it handled. The machine takes
+   * its mail in order and answers a request only after it has published, so
+   * its answer to one sent behind the word does. */
+  saveHandled(): Promise<void>;
   /** Wait until the arrangement's machine has read its shapes' file and
    * taken everything the page fed it, from its deck's members on, as of
    * the call — the page's own gate, opened by the machine's snapshot — and
@@ -467,9 +474,18 @@ function lastArrangement(host: Host, from: number): Arrangement | null {
 /** The highest deck revision the page told the machine is on disk in the
  * app's current launch, from what it sent on the pipe; -1 for none. */
 function savedRevision(host: Host): number {
-  const revisions = callsOf(host, "lifecycle_deck_saved", host.launchedAt()).map((args: unknown) =>
-    typeof args === "object" && args !== null ? Reflect.get(args, "revision") : null,
-  );
+  return highestRevision(callsOf(host, "lifecycle_deck_saved", host.launchedAt()));
+}
+
+/** The highest of those the app has answered: each is in the machine's
+ * mailbox. */
+function queuedSave(host: Host): number {
+  return highestRevision(settledCalls(host, "lifecycle_deck_saved", host.launchedAt()).flatMap((call) => ("ok" in call ? [call.args] : [])));
+}
+
+/** The highest `revision` among the arguments of calls, -1 for none. */
+function highestRevision(calls: unknown[]): number {
+  const revisions = calls.map((args) => (typeof args === "object" && args !== null ? Reflect.get(args, "revision") : null));
   return Math.max(-1, ...revisions.filter((revision): revision is number => typeof revision === "number"));
 }
 
@@ -614,7 +630,7 @@ export async function startDeck(
   const { createAppRuntime } = await import("../../app/runtime");
   const { createCommandRegistry } = await import("../../app/commands/registry");
   const sessions = await import("../../app/ptyManager");
-  const { askLease, locationFor, previewIntent } = await import("../../ipc/lifecycle");
+  const { askLease, locationFor, previewIntent, sendIntent } = await import("../../ipc/lifecycle");
   const { openSession } = await import("../../ipc/session");
   const { inputTerminal, layoutTerminals } = await import("../../ipc/terminal");
   const { windowSubscribe } = await import("../../ipc/window");
@@ -1166,6 +1182,16 @@ export async function startDeck(
     async deckSaved() {
       const revision = runtime.deckStore.revision();
       await host.until(`the deck at revision ${revision} is saved`, () => savedRevision(host) >= revision, 15_000);
+    },
+    async saveHandled() {
+      const revision = runtime.deckStore.revision();
+      await host.until(`the save at revision ${revision} is in the machine's mailbox`, () => queuedSave(host) >= revision, 15_000);
+      // A workspace nobody has: refused before anything is looked at, so the
+      // machine answers and its state stays as the save left it.
+      const reply = await sendIntent({ kind: "archive", workspace: "ws-nobody-has" });
+      if (reply.kind !== "answered" || reply.answer.kind !== "refused" || reply.answer.refusal.kind !== "notFound") {
+        throw new Error(`the machine did not refuse a workspace nobody has: ${JSON.stringify(reply)}`);
+      }
     },
     async arrangement() {
       let taken = false;

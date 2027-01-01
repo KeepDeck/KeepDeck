@@ -285,8 +285,11 @@ describe("team target", () => {
       await d.upAndBound(pane);
       await d.type(pane, "pwd");
       await h.until(`the stub runs in ${cwd}`, () => d.output(pane).includes(`stub: cwd ${cwd}`));
-      // Journal lines leaving the deck move its facts, which refuses a preview read across the move.
+      // A preview for a team is refused when the machine moves while it is read. Journal lines leaving the deck
+      // move its facts, and the save that follows moves the machine again.
       await flushed(h, d);
+      await d.saveHandled();
+      await h.until("the facts of the saved deck are published", () => d.decided());
     };
     const born = await first.runtime.orchestrator.createTeam({
       workspace: first.workspace(), name: "k0", site: await existing(first, "kernel", { kind: "main" }),

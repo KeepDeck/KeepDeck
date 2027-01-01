@@ -63,7 +63,8 @@ describe("project folder usage", () => {
     deck = undefined;
     await h.relaunch("quit");
     const next = deck = await startDeck(h);
-    await h.until("the archived project is published", () => next.decided());
+    // The quit can leave the archive owing its last steps. This launch finishes them, and Restore is refused until then.
+    await h.until("the archive is over and the project is published", () => next.decided() && next.over(0));
     expect(project(next)).toMatchObject({ id, name: "Notes", folders: [], archived: expect.anything() });
     expect(await next.runtime.orchestrator.restore(project(next))).toMatchObject({ kind: "accepted" });
     await h.until("Notes is restored", () => project(next).archived === undefined && next.decided());
