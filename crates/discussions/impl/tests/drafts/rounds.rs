@@ -584,6 +584,11 @@ fn two_authors_reply_across_rounds_without_replacing_the_original_selection() {
         Err(Failure::Denied)
     );
     let first = receipt(run(agent(FIRST), &git(), publish(uid, "publish", &[&root])));
+    let earlier = draft(run(
+        agent(SECOND),
+        &git(),
+        anchored(Some(uid), "older", selection(b"later-removed.txt", 4)),
+    ));
     let epoch = assigned(run(Subject::User, &git(), assign(&root)));
     assert_eq!(
         run(agent(FIRST), &revised(), present(&root, 1, "r2", &epoch)),
@@ -660,6 +665,73 @@ fn two_authors_reply_across_rounds_without_replacing_the_original_selection() {
         run(Subject::User, &revised(), publish(uid, "late", &[&b])),
         Err(Failure::Conflict)
     );
+    drop(store);
+    restore_v14(&Connection::open(&path).unwrap());
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    let mut run = |who, t: &Target, r| owner.run(&mut store, who, on(t, r));
+    let mut stored = git();
+    stored.presentation = Presentation::Unavailable;
+    let past = Request::PastDrafts {
+        review_uid: uid.clone(),
+        before: None,
+    };
+    assert_eq!(
+        run(Subject::User, &stored, past.clone()),
+        Ok(Reply::Drafts {
+            items: vec![b.clone()],
+            before: None
+        }),
+    );
+    assert_eq!(
+        run(agent(SECOND), &stored, past.clone()),
+        Ok(Reply::Drafts {
+            items: vec![earlier.clone()],
+            before: None
+        }),
+    );
+    let mut other = stored.clone();
+    other.resource.source = Source::Git {
+        repository: "repo".into(),
+        worktree: "other".into(),
+    };
+    assert_eq!(
+        run(Subject::User, &other, past.clone()),
+        Ok(Reply::Drafts {
+            items: vec![],
+            before: None
+        }),
+    );
+    let remove = Request::DiscardDraft {
+        message: b.message.clone(),
+        expected_version: b.version,
+    };
+    assert_eq!(
+        run(agent(SECOND), &stored, remove.clone()),
+        Err(Failure::Missing)
+    );
+    assert_eq!(
+        run(Subject::User, &other, remove.clone()),
+        Err(Failure::Missing)
+    );
+    assert_eq!(
+        run(Subject::User, &stored, remove.clone()),
+        Ok(Reply::DraftDiscarded)
+    );
+    assert_eq!(
+        run(Subject::User, &stored, remove),
+        Ok(Reply::DraftDiscarded)
+    );
+    assert_eq!(
+        run(Subject::User, &revised(), reply(&root, 2, "reply")),
+        Err(Failure::Missing)
+    );
+    assert_eq!(
+        run(Subject::User, &stored, past),
+        Ok(Reply::Drafts {
+            items: vec![],
+            before: None
+        })
+    );
     assert_eq!(
         run(agent(FIRST), &git(), create(Some(uid), "stale", "issue")),
         Err(Failure::Conflict)
@@ -710,6 +782,7 @@ fn only_the_user_assigns_one_public_review_and_notices_do_not_grant_rights() {
     ));
     // A public review migrated from v8 has recipients but no implementer.
     drop(store);
+    restore_v14(&Connection::open(&path).unwrap());
     Connection::open(&path)
         .unwrap()
         .execute_batch(
@@ -927,8 +1000,15 @@ fn revocation_and_reassignment_invalidate_queued_writes_replays_and_delayed_deli
     let mut store = Store::open(&path, owner.clone()).unwrap();
     // Even if an old deck could supply the same UUID after a restart,
     // a fresh connection cannot use the revoked grant or replay its receipt.
-    assert!(!store.with_current_assignment(&git().resource, uid, SECOND, &epoch, || panic!("old recipient")));
-    assert_eq!(owner.run(&mut store, agent(SECOND), on(&git(), ready.clone())), Err(Failure::Denied));
+    assert!(
+        !store.with_current_assignment(&git().resource, uid, SECOND, &epoch, || panic!(
+            "old recipient"
+        ))
+    );
+    assert_eq!(
+        owner.run(&mut store, agent(SECOND), on(&git(), ready.clone())),
+        Err(Failure::Denied)
+    );
     assert_eq!(
         owner.run(&mut store, Subject::User, on(&git(), assign(&root))),
         Err(Failure::Conflict)

@@ -191,7 +191,11 @@ fn live_session(
 
 impl Access {
     fn live<'a>(&'a self, caller: &'a Caller, target: &Target) -> Option<(Identity, Live<'a>)> {
-        self.live_scope(caller, &target.resource.workspace, &target.resource.instance)
+        self.live_scope(
+            caller,
+            &target.resource.workspace,
+            &target.resource.instance,
+        )
     }
 
     fn live_request<'a>(
@@ -201,7 +205,13 @@ impl Access {
         request: &Request,
     ) -> Option<(Identity, Live<'a>)> {
         let (mut identity, live) = self.live(caller, target)?;
-        if matches!(request, Request::LinkTask { .. } | Request::Input(_)) && live._checkout.is_none()
+        if live._checkout.is_none()
+            && (matches!(request, Request::LinkTask { .. } | Request::Input(_))
+                || (matches!(caller, Caller::User { .. })
+                    && matches!(
+                        request,
+                        Request::PastDrafts { .. } | Request::DiscardDraft { .. }
+                    )))
         {
             return None;
         }
@@ -296,8 +306,7 @@ impl Access {
         let (subject, generation) = match caller {
             Caller::User { page, scope } => {
                 if let Some(scope) = scope {
-                    if scope.target().workspace != workspace
-                        || scope.target().instance != instance
+                    if scope.target().workspace != workspace || scope.target().instance != instance
                     {
                         return None;
                     }
@@ -695,8 +704,8 @@ impl Discussions {
         result
     }
 
-    /// Revalidate the checkout for stored public history, notifications and
-    /// revocation even when the file that prompted the review no longer exists.
+    /// Revalidate the checkout for stored discussions even when the file
+    /// that prompted the review no longer exists.
     pub fn execute_stored(
         &self,
         ticket: Ticket,

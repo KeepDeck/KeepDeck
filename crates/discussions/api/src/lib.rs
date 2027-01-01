@@ -23,7 +23,7 @@ pub enum Source {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub enum Presentation {
-    /// An authorized work with no open comparison. Only public history and notice routes.
+    /// An authorized work with no open comparison.
     Unavailable,
     Git {
         snapshot: String,
@@ -222,6 +222,15 @@ pub enum Request {
     List {
         before: Option<u32>,
     },
+    /// This author's unpublished revisions from earlier rounds of a public review.
+    PastDrafts {
+        review_uid: String,
+        before: Option<u32>,
+    },
+    DiscardDraft {
+        message: Message,
+        expected_version: u32,
+    },
     /// An unordered set of exact revisions from one presentation and round.
     Publish {
         review_uid: String,
@@ -376,6 +385,7 @@ pub enum Reply {
         items: Vec<Draft>,
         before: Option<u32>,
     },
+    DraftDiscarded,
     Publication(Publication),
     Published {
         number: u32,

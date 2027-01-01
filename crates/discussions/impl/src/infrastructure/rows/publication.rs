@@ -1,5 +1,5 @@
 use super::super::notices;
-use super::{damaged, draft, uuid, Facts, LATEST, PRIVATE};
+use super::{damaged, draft, uuid, Facts, LATEST, OWNED, PRIVATE};
 use crate::domain::Candidate;
 use keepdeck_discussions_api::{Publication, PublishedMessage, Revision, Target};
 use rusqlite::{params, OptionalExtension, Result, Transaction};
@@ -80,11 +80,14 @@ impl Scope<'_> {
         if !bounded {
             return Ok(Facts::Oversize);
         }
-        let sql = format!("{PRIVATE} AND {LATEST} AND review=?5 AND message=?6 AND round=?7");
+        let sql =
+            format!("{OWNED} {PRIVATE} AND {LATEST} AND review=?5 AND message=?6 AND round=?7");
         let mut query = tx.prepare(&sql)?;
         let mut found = Vec::new();
         let inputs = super::super::input::Scope {
-            workspace, source: self.source, author: self.author,
+            workspace,
+            source: self.source,
+            author: self.author,
         };
         for item in selected {
             let row = query

@@ -82,7 +82,7 @@ impl Scope<'_> {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .map_err(unavailable)?;
-        let saved = saving
+        let promoted = saving
             && tx
                 .query_row(
                     "SELECT EXISTS(SELECT 1 FROM revisions v JOIN messages m ON m.id=v.message
@@ -97,11 +97,35 @@ impl Scope<'_> {
                     |row| row.get(0),
                 )
                 .map_err(unavailable)?;
+        let discarded = match request {
+            InputRequest::RememberInput { input, .. } => input
+                .edit
+                .as_ref()
+                .map(|edit| {
+                    tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM messages m JOIN reviews r ON r.uid=m.review
+                      WHERE r.workspace=?1 AND r.source=?2 AND m.author=?3 AND m.review=?4
+                        AND m.id=?5 AND m.discarded=1)",
+                        params![
+                            self.workspace,
+                            self.source,
+                            self.author,
+                            edit.message.review_uid,
+                            edit.message.message_id
+                        ],
+                        |row| row.get::<_, bool>(0),
+                    )
+                    .map_err(unavailable)
+                })
+                .transpose()?
+                .unwrap_or(false),
+            _ => false,
+        };
         Ok(Facts::Input(input::Observed::Mutation {
             revision,
             count,
             existing,
-            saved,
+            saved: promoted || discarded,
         }))
     }
 

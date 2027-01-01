@@ -134,6 +134,7 @@ fn old_artifact_history_and_undelivered_links_survive_migration_and_other_worksp
         on(&target(), create(None, "second", "keep")),
     ));
     drop(store);
+    restore_v14(&db);
     db.execute_batch(RESTORE_V4).unwrap();
     let mut store = Store::open(&path, owner.clone()).unwrap();
     assert!(checked(&db) > original);

@@ -264,6 +264,111 @@ fn private_input_survives_reopen_and_never_implicitly_publishes_the_saved_revisi
         owner.run(&mut store, Subject::User, publish(2)),
         Ok(Reply::Publication(_))
     ));
+    assert_eq!(
+        owner.run(
+            &mut store,
+            Subject::User,
+            on(
+                &target,
+                Request::DiscardDraft {
+                    message: saved.message,
+                    expected_version: 2,
+                }
+            )
+        ),
+        Err(Failure::Conflict)
+    );
+}
+
+#[test]
+fn discarding_the_last_saved_draft_keeps_independent_input_saveable() {
+    let temp = tempdir().unwrap();
+    let owner = Owner::default();
+    let mut store = Store::open(&temp.path().join("db"), owner.clone()).unwrap();
+    let mut target = target();
+    target.presentation = Presentation::Git {
+        snapshot: "a".repeat(64),
+    };
+    let save = on(&target, create(None, "save", "original"));
+    let saved = draft(owner.run(&mut store, Subject::User, save.clone()));
+    let edit = on(
+        &target,
+        edit(&saved.message, saved.version, "edit", "new revision"),
+    );
+    let saved = draft(owner.run(&mut store, Subject::User, edit.clone()));
+    let round = ReviewRound {
+        review_uid: saved.message.review_uid.clone(),
+        number: saved.round,
+    };
+    let independent = input(B, "independent", "b.txt", InputSide::After, &round);
+    let mut editing = input(A, "an edit", "a.txt", InputSide::Before, &round);
+    editing.edit = Some(InputEdit {
+        message: saved.message.clone(),
+        version: saved.version,
+    });
+    let (fresh, _) = list(&owner, &mut store, &target);
+    let revision = write(&owner, &mut store, remember(&target, &fresh, &independent));
+    let revision = write(&owner, &mut store, remember(&target, &revision, &editing));
+    let remove = |expected_version| {
+        on(
+            &target,
+            Request::DiscardDraft {
+                message: saved.message.clone(),
+                expected_version,
+            },
+        )
+    };
+    assert_eq!(
+        owner.run(&mut store, Subject::User, remove(saved.version)),
+        Err(Failure::Conflict)
+    );
+    let revision = write(
+        &owner,
+        &mut store,
+        private(
+            &target,
+            InputRequest::DiscardInput {
+                id: A.into(),
+                revision,
+            },
+        ),
+    );
+    assert_eq!(
+        owner.run(&mut store, Subject::User, remove(1)),
+        Err(Failure::Conflict)
+    );
+    assert_eq!(
+        owner.run(&mut store, Subject::User, remove(saved.version)),
+        Ok(Reply::DraftDiscarded)
+    );
+    assert_eq!(
+        owner.run(&mut store, Subject::User, save),
+        Err(Failure::Missing)
+    );
+    assert_eq!(
+        owner.run(&mut store, Subject::User, edit),
+        Err(Failure::Missing)
+    );
+    assert_eq!(
+        owner.run(
+            &mut store,
+            Subject::User,
+            remember(&target, &revision, &editing)
+        ),
+        Err(Failure::Conflict)
+    );
+    assert_eq!(list(&owner, &mut store, &target).1, [independent.clone()]);
+    let request = Request::Create {
+        review: Some(round),
+        anchor: None,
+        key: format!("branch-input/{B}"),
+        body: independent.body,
+    };
+    assert_eq!(
+        draft(owner.run(&mut store, Subject::User, on(&target, request))).body,
+        "independent"
+    );
+    assert!(list(&owner, &mut store, &target).1.is_empty());
 }
 
 #[test]

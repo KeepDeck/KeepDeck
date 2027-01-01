@@ -203,6 +203,13 @@ pub(crate) enum Facts {
         published: bool,
     },
     List(Vec<Draft>, Option<u32>),
+    Removal {
+        version: u32,
+        discarded: bool,
+        published: bool,
+        editing: bool,
+    },
+    Discarded,
     Published(Vec<PublishedMessage>, Option<u32>),
     Selection {
         current: Option<u32>,
@@ -236,6 +243,7 @@ pub(crate) enum Write {
 
 pub(crate) enum Effect {
     WriteInput,
+    DiscardDraft,
     SetStorage(keepdeck_discussions_api::StorageReport),
     Inspect,
     Append {
@@ -345,12 +353,12 @@ fn valid_round(review: &ReviewRound) -> bool {
 }
 
 /// Operations that need the original checkout but no reproducible file.
-/// A grant still requires a live comparison. Revocation can only consume
-/// the exact epoch already assigned on a public review.
 pub fn supports_stored_review(request: &Request) -> bool {
     matches!(
         request,
         Request::Input(_)
+            | Request::PastDrafts { .. }
+            | Request::DiscardDraft { .. }
             | Request::Deliveries { .. }
             | Request::Inbox
             | Request::Deliver { .. }
@@ -400,10 +408,12 @@ fn valid(operation: &Operation) -> bool {
     };
     presented
         && match request {
-            Request::Input(request) => matches!(
-                (&resource.source, &target.presentation),
-                (Source::Git { .. }, Presentation::Unavailable)
-            ) && input::valid(request),
+            Request::Input(request) => {
+                matches!(
+                    (&resource.source, &target.presentation),
+                    (Source::Git { .. }, Presentation::Unavailable)
+                ) && input::valid(request)
+            }
             Request::Transition {
                 current,
                 key,
@@ -453,6 +463,17 @@ fn valid(operation: &Operation) -> bool {
             Request::Edit { key, .. } => !key.is_empty(),
             Request::Read { version, .. } => version.is_none_or(|v| v > 0),
             Request::List { before } => before.is_none_or(|value| value > 0),
+            Request::PastDrafts { review_uid, before } => {
+                !review_uid.is_empty() && before.is_none_or(|value| value > 0)
+            }
+            Request::DiscardDraft {
+                message,
+                expected_version,
+            } => {
+                !message.review_uid.is_empty()
+                    && !message.message_id.is_empty()
+                    && *expected_version > 0
+            }
             Request::Inbox => true,
             Request::Deliveries { publication_id } => !publication_id.is_empty(),
             Request::Deliver {
@@ -575,7 +596,7 @@ fn decide(request: &Request, facts: Facts) -> Effect {
             next,
         })),
         (Request::LinkTask { .. }, Facts::LinkedRoot) => Effect::LinkTask,
-        (_, Facts::Missing) => Answer(Err(Failure::Missing)),
+        (_, Facts::Missing | Facts::Discarded) => Answer(Err(Failure::Missing)),
         (Request::Present { current, .. }, Facts::Presented(receipt)) => {
             if let Some(number) =
                 receipt.filter(|number| current.number.checked_add(1) == Some(*number))
@@ -772,8 +793,27 @@ fn decide(request: &Request, facts: Facts) -> Effect {
             }
         }
         (Request::Read { .. }, Facts::Message { draft, .. }) => Answer(Ok(Reply::Draft(draft))),
-        (Request::List { .. }, Facts::List(items, before)) => {
+        (Request::List { .. } | Request::PastDrafts { .. }, Facts::List(items, before)) => {
             Answer(Ok(Reply::Drafts { items, before }))
+        }
+        (
+            Request::DiscardDraft {
+                expected_version, ..
+            },
+            Facts::Removal {
+                version,
+                discarded,
+                published,
+                editing,
+            },
+        ) => {
+            if version != *expected_version || published || editing {
+                Answer(Err(Failure::Conflict))
+            } else if discarded {
+                Answer(Ok(Reply::DraftDiscarded))
+            } else {
+                Effect::DiscardDraft
+            }
         }
         (Request::Inbox | Request::Deliveries { .. }, Facts::Deliveries(rows)) => {
             Answer(Ok(Reply::Deliveries(rows)))
@@ -823,10 +863,9 @@ fn decide(request: &Request, facts: Facts) -> Effect {
                 return Answer(Err(Failure::Missing));
             }
             if current != Some(*round)
-                || found
-                    .iter()
-                    .zip(selected)
-                    .any(|(row, expected)| row.published || row.editing || row.revision != *expected)
+                || found.iter().zip(selected).any(|(row, expected)| {
+                    row.published || row.editing || row.revision != *expected
+                })
             {
                 return Answer(Err(Failure::Conflict));
             }

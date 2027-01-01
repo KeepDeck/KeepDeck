@@ -12,11 +12,14 @@ pub(super) use history::index_drafts;
 pub(super) mod publication;
 mod thread;
 
-// All paths into private content, including retry and publication,
-// share the same four predicates. The workspace instance lives in the grant.
-const PRIVATE: &str = "SELECT review, message, thread, round, version, body, opened_review, git_source, payload,
+// The workspace instance lives in the grant. A null presentation is reserved
+// for operations that explicitly read or discard stored private drafts.
+const OWNED: &str =
+    "SELECT review, message, thread, round, version, body, opened_review, git_source, payload,
     EXISTS(SELECT 1 FROM published_versions pv WHERE pv.message=d.message)
-    , original_presentation, is_reply FROM anchored_drafts d WHERE workspace = ?1 AND source = ?2 AND presentation = ?3 AND author = ?4";
+    , original_presentation, is_reply, discarded FROM anchored_drafts d
+    WHERE workspace = ?1 AND source = ?2 AND (presentation = ?3 OR ?3 IS NULL) AND author = ?4";
+const PRIVATE: &str = "AND discarded=0";
 const LATEST: &str =
     "version = (SELECT max(v.version) FROM revisions v WHERE v.message = d.message)";
 
@@ -117,12 +120,15 @@ pub(super) fn inspect(
     | Request::Edit { key, .. }
     | Request::ReplyDraft { key, .. } = request
     {
-        let sql = format!("{PRIVATE} AND request_key = ?5");
+        let sql = format!("{OWNED} AND request_key = ?5");
         let previous = tx
             .query_row(
                 &sql,
                 params![resource.workspace, source, presentation, author, key],
                 |row| {
+                    if row.get::<_, bool>("discarded")? {
+                        return Ok(Facts::Discarded);
+                    }
                     Ok(Facts::Previous {
                         draft: draft(row)?,
                         opened_review: row.get(6)?,
@@ -244,7 +250,7 @@ pub(super) fn inspect(
                 Request::Read { version, .. } => *version,
                 _ => None,
             };
-            let sql = format!("{PRIVATE} AND review = ?5 AND message = ?6
+            let sql = format!("{OWNED} {PRIVATE} AND review = ?5 AND message = ?6
                 AND version = coalesce(?7, (SELECT max(v.version) FROM revisions v WHERE v.message = d.message))");
             let found = tx
                 .query_row(
@@ -268,6 +274,23 @@ pub(super) fn inspect(
                 .optional()
                 .map_err(unavailable)?;
             Ok(found.unwrap_or(Facts::Missing))
+        }
+        Request::DiscardDraft { message, .. } => {
+            let inputs = super::input::Scope { workspace: &resource.workspace, source: &source, author };
+            let bound = match &target.presentation {
+                Presentation::Unavailable => None,
+                _ => Some(&presentation),
+            };
+            tx.query_row(
+                &format!("{OWNED} AND review=?5 AND message=?6 AND {LATEST}"),
+                params![resource.workspace, source, bound, author, message.review_uid, message.message_id],
+                |row| Ok(Facts::Removal {
+                    version: row.get("version")?,
+                    discarded: row.get("discarded")?,
+                    published: row.get(9)?,
+                    editing: inputs.holds(tx, &message.message_id)?,
+                }),
+            ).optional().map(|facts| facts.unwrap_or(Facts::Missing)).map_err(unavailable)
         }
         Request::Publish {
             review_uid,
@@ -313,6 +336,9 @@ pub(super) fn inspect(
         Request::List { before } => history::drafts(
             tx, &resource.workspace, &source, &presentation, author, *before,
         ).map_err(unavailable),
+        Request::PastDrafts { review_uid, before } => history::past_drafts(
+            tx, &resource.workspace, &source, author, review_uid, *before
+        ).map_err(unavailable),
     }
 }
 
@@ -339,11 +365,45 @@ pub(super) fn apply(
 ) -> Result<Reply, Failure> {
     match (operation, plan) {
         (_, Some(Effect::Answer(reply))) => reply,
-        (Operation::Draft {target, request: Request::Input(request)}, Some(Effect::WriteInput)) => {
+        (
+            Operation::Draft {
+                request: Request::DiscardDraft { message, .. },
+                ..
+            },
+            Some(Effect::DiscardDraft),
+        ) => {
+            tx.execute(
+                "DELETE FROM anchors WHERE review=?1 AND thread IN
+                    (SELECT thread FROM messages WHERE id=?2 AND is_reply=0)",
+                params![message.review_uid, message.message_id],
+            )
+            .map_err(unavailable)?;
+            tx.execute(
+                "UPDATE revisions SET body='' WHERE message=?1",
+                [&message.message_id],
+            )
+            .map_err(unavailable)?;
+            tx.execute(
+                "UPDATE messages SET discarded=1,draft_scope=NULL WHERE id=?1",
+                [&message.message_id],
+            )
+            .map_err(unavailable)?;
+            Ok(Reply::DraftDiscarded)
+        }
+        (
+            Operation::Draft {
+                target,
+                request: Request::Input(request),
+            },
+            Some(Effect::WriteInput),
+        ) => {
             let source = serialized(serde_json::to_string(&target.resource.source))?;
             super::input::Scope {
-                workspace: &target.resource.workspace, source: &source, author,
-            }.apply(tx, request)
+                workspace: &target.resource.workspace,
+                source: &source,
+                author,
+            }
+            .apply(tx, request)
         }
         (
             Operation::Draft {
@@ -456,8 +516,13 @@ pub(super) fn apply(
         .map(Reply::Publication)
         .map_err(unavailable),
         (Operation::ForgetWorkspace { workspace }, Some(Effect::Delete)) => {
-            tx.execute("DELETE FROM review_inputs WHERE workspace=?1", [workspace]).map_err(unavailable)?;
-            tx.execute("DELETE FROM input_revisions WHERE workspace=?1", [workspace]).map_err(unavailable)?;
+            tx.execute("DELETE FROM review_inputs WHERE workspace=?1", [workspace])
+                .map_err(unavailable)?;
+            tx.execute(
+                "DELETE FROM input_revisions WHERE workspace=?1",
+                [workspace],
+            )
+            .map_err(unavailable)?;
             tx.execute("DELETE FROM reviews WHERE workspace = ?1", [workspace])
                 .map_err(unavailable)?;
             Ok(Reply::Forgotten)
