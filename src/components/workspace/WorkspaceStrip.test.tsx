@@ -173,6 +173,7 @@ describe("WorkspaceStrip", () => {
               onCloseWorkspace={unused}
               onRemoveWorktree={unused}
               onNewTeam={unused}
+              teamFormOpen={false}
             />
           )}
           {(creating || modal.workspaceCreationOpen) && (

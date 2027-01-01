@@ -31,7 +31,8 @@ export interface DoorRequest {
   target: AgentDialogTarget;
   result: AgentDialogResult;
   /** Whether the person still waits for a new team. Asked once its place is
-   * read: a form closed before that makes nothing. */
+   * read: a form closed before that makes nothing. Asked again once it is
+   * made: closed meanwhile, the team stands and the stage stays as it is. */
   wanted?(): boolean;
 }
 
@@ -96,7 +97,7 @@ export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
     const selected = birth.site;
     const make = async (share = false): Promise<DoorOutcome> => {
       const made = await orchestrator.createTeam({ workspace, name, site: selected.kind === "checked" ? { ...selected, share } : selected });
-      if (made.kind === "accepted" && made.minted.team !== null) void stage.enterTeam(workspace.id, made.minted.team);
+      if (made.kind === "accepted" && made.minted.team !== null && wanted()) void stage.enterTeam(workspace.id, made.minted.team);
       return answered("team", made);
     };
     if (selected.kind === "checked" && selected.users.length) {

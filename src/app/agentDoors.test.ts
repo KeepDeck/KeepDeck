@@ -134,6 +134,24 @@ describe("agent doors — a new team", () => {
     expect(h.enterTeam).not.toHaveBeenCalled();
   });
 
+  it.each([{ shared: false }, { shared: true }])("leaves the stage alone when the form is closed while the team is being made (shared: $shared)", async ({ shared }) => {
+    const h = setup(workspace(), shared ? { "/repo": ["team-1"] } : {});
+    let standing = true;
+    h.createTeam.mockImplementationOnce(async () => {
+      standing = false;
+      return accepted("team-2");
+    });
+    const outcome = await h.doors.confirm({
+      workspace: h.ref,
+      target: { kind: "new-team", suggestedName: "Team 2" },
+      result: { ...fresh(), teamName: "docs", location: { kind: "main", folderId: "root" } },
+      wanted: () => standing,
+    });
+    expect(outcome.kind === "ask-shared" ? await outcome.anyway() : outcome).toEqual({ kind: "done" });
+    expect(h.createTeam).toHaveBeenCalledOnce();
+    expect(h.enterTeam).not.toHaveBeenCalled();
+  });
+
   it("answers the create's refusal like any other — the workspace can go while the question stands", async () => {
     const h = setup(workspace(), { "/repo": ["team-1"] });
     const asked = await h.team({ teamName: "docs" });
