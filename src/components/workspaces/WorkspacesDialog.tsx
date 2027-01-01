@@ -328,6 +328,7 @@ function ProjectDirectories({
           <ProjectFolderAdd workspace={workspace} pickFolder={pickFolder} onAddFolder={onAddFolder} />
         )}
         {said && <span className="settings__hint workspaces__folder-feedback" role="status">{said}</span>}
+        {page.emptyFoldersHint && <p className="settings__hint workspaces__folder-feedback">{page.emptyFoldersHint}</p>}
       </div>
       <WorktreesSection
         workspace={workspace}

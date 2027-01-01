@@ -53,6 +53,7 @@ export const WORKSPACES_WORDS = {
   mark: "Mark letters",
   markHint: "One or two characters for its mark in the strip. Leave it blank for letters from the name.",
   folders: "Folders",
+  emptyFolders: "Add a folder to work with project files.",
   addFolder: "Add folder…",
   changeFolder: "Change folder…",
   changeFolderLabel: (path: string) => `Change folder… (${path})`,
@@ -87,7 +88,7 @@ export const FOLDER_REMOVAL_WORDS = {
 } as const;
 
 export function offersFolderRemoval(workspace: Workspace): boolean {
-  return !workspace.archived && workspace.folders.length > 1;
+  return !workspace.archived && workspace.folders.length > 0;
 }
 
 export function folderUsageRows(workspace: Workspace, users: readonly FolderUser[], markPrevious: boolean) {
@@ -178,13 +179,17 @@ export function folderDialogView(workspace: Workspace, folder: ProjectFolder, { 
       };
     case "checked":
       switch (state.usage.kind) {
-        case "free":
+        case "free": {
           if (saved) return { ...base, message: empty };
+          const removalScope = workspace.folders.length === 1
+            ? `${workspace.name} will have 0 folders. Add a folder to work with project files again.`
+            : `This removes the folder only from ${workspace.name}.`;
           return {
             ...base,
-            message: `This removes the folder only from ${workspace.name}. All files and worktrees stay on disk. Tasks and history stay in the project.`,
+            message: `${removalScope} All files and worktrees stay on disk. Tasks and history stay in the project.`,
             confirm: true,
           };
+        }
         case "inUse": {
           const users = folderUsageRows(workspace, state.usage.users, saved);
           if (saved) return { ...base, message: users.some((user) => user.previous) ? "" : empty, users };
@@ -329,6 +334,7 @@ export interface WorkspacePageView {
   name: string;
   initials: string;
   folderCount: number;
+  emptyFoldersHint: string | null;
   /** "2 folders · 5 teams". */
   facts: string;
   /** In use, still being archived, or archived — with what it still owes. */
@@ -413,6 +419,7 @@ function pageOf(ws: Workspace, initials: string, now: number): WorkspacePageView
     name: ws.name,
     initials,
     folderCount,
+    emptyFoldersHint: folderCount === 0 && !marker ? WORKSPACES_WORDS.emptyFolders : null,
     facts: `${counted(folderCount, "folder")} · ${counted(teams, "team")}`,
     state,
     fields: {
