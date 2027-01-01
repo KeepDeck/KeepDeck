@@ -98,6 +98,7 @@ describe("connectLifecycle", () => {
     const store = createDeckStore();
     const queue = deckQueue(store);
     const deck = createDeckCommands(store, queue.writes, rosterDoors(), {
+      confirmDetach: vi.fn(),
       assignments: { observe: vi.fn(), assign: vi.fn() },
       plannedRoleId: vi.fn(), suspendedToTray: vi.fn(),
       facts: { names: vi.fn(), seq: vi.fn(), clearing: vi.fn() }, due: r.snapshot.due,

@@ -61,7 +61,8 @@ pub(super) fn activate(state: &mut State, ask: AskId, page: u64, fx: &mut Fx) {
         // An edit has no dependent steps until durable. A replacement
         // must compare its hydrated copy and may explicitly reject it.
         if let crate::domain::command::Cmd::ApplyWorkspaceEdit { instance, .. }
-            | crate::domain::command::Cmd::AddFolder { instance, .. } = &mut sent.cmd
+            | crate::domain::command::Cmd::AddFolder { instance, .. }
+            | crate::domain::command::Cmd::DetachFolder { instance, .. } = &mut sent.cmd
         {
             *instance = None;
             sent.outcome = None;

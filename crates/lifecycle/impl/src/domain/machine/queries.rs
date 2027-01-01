@@ -18,7 +18,7 @@ pub use folder_usage::{folder_usage, FolderUsage, FolderUsageFacts, FolderUser};
 
 /// One reading of the page's journal and agent contributions, at the same
 /// revision as the pane facts. Only the machine can locate the selection.
-#[derive(Deserialize, ts_rs::TS)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub struct FolderUsageRead {

@@ -6015,6 +6015,13 @@ fn every_due() -> Vec<Due> {
             conversation: Some(SessionKey { agent: "cli-a".into(), session: "s-1".into() }),
             from: Dir::new("/old"), cwd: Dir::new("/repo"), branch: None,
         }) },
+        Cmd::DetachFolder {
+            workspace: w(), instance: Some("i".into()), folder_id: "notes".into(),
+            expected: vec![crate::domain::world::ProjectFolder::legacy(Dir::new("/repo"), None),
+                crate::domain::world::ProjectFolder {
+                    id: "notes".into(), path: Dir::new("/notes"), common: None, identity: None, git_identity: None,
+                }],
+        },
         Cmd::AddFolder {
             workspace: w(), instance: Some("i".into()),
             expected: vec![crate::domain::world::ProjectFolder::legacy(Dir::new("/repo"), None)],
@@ -6027,6 +6034,7 @@ fn every_due() -> Vec<Due> {
         match cmd {
             Cmd::AddWorkspace { .. }
             | Cmd::AddFolder { .. }
+            | Cmd::DetachFolder { .. }
             | Cmd::ApplyWorkspaceEdit { .. }
             | Cmd::AddTeam { .. }
             | Cmd::RetryTeam { .. }
@@ -10497,6 +10505,88 @@ fn a_new_folder_is_protected_until_saved_without_granting_new_plugin_or_native_r
     assert_eq!(ws.additional[1].common, Some(Dir::new("/second/.git")));
     assert_eq!(sim.state.world.teams, before.teams);
     assert_eq!(sim.state.world.panes, before.panes);
+}
+
+#[test]
+fn detaching_a_folder_holds_its_bindings_until_refusal_or_a_saved_receipt() {
+    let mut sim = Sim::starting(root_facts());
+    let original = sim.state.world.clone();
+    let roots = sim.state.plugin_roots().clone();
+    let detach = |folder: &str| Intent::DetachFolder {
+        workspace: ws(), page: 0, instance: "ws-a#1".into(), folder_id: folder.into(),
+    };
+    let only = sim.intent(detach("root"));
+    assert_eq!(sim.refusal(only), Some(Refusal::WorkspaceChanged));
+    sim.intent(add_folder("/notes"));
+    sim.inspect(|_| {});
+    sim.apply(|cmd| matches!(cmd, Cmd::AddFolder { .. }));
+    sim.save();
+    let first = sim.intent(detach("root"));
+    assert_eq!(sim.refusal(first), Some(Refusal::WorkspaceChanged));
+
+    // The deck may have already written this team. It is not in World
+    // until the reply arrives, so a usage query alone can still say Free.
+    sim.intent(Intent::CreateTeam {
+        workspace: ws(), team: team("pending"), site: Site::Existing { cwd: Dir::new("/notes") },
+        draft: draft(), members: vec![],
+    });
+    sim.write_journals();
+    let racing = sim.intent(detach("folder-0"));
+    assert_eq!(sim.refusal(racing), Some(Refusal::Busy));
+    sim.reply(|cmd| matches!(cmd, Cmd::AddTeam { .. }), Outcome::Rejected { why: why("failed") });
+    sim.drive();
+
+    let refused = sim.intent(detach("folder-0"));
+    let moving = standalone(&mut sim, "/old", "/new", "topic");
+    assert_eq!(sim.refusal(moving), Some(Refusal::Busy));
+    sim.reply(|cmd| matches!(cmd, Cmd::DetachFolder { .. }), Outcome::Rejected { why: why("failed") });
+    assert!(matches!(sim.refusal(refused), Some(Refusal::Rejected { .. })));
+    assert!(managed::protected(&sim.state, None).contains(&Dir::new("/notes")));
+
+    let detach = sim.intent(detach("folder-0"));
+    let due = sim.pending().pop().unwrap();
+    sim.apply(|cmd| matches!(cmd, Cmd::DetachFolder { .. }));
+    sim.save();
+    assert_eq!(sim.answer(detach), None);
+    let ask = sim.next_ask();
+    let read = queries::FolderUsageRead {
+        page: 0, seq: sim.state.starts.facts.as_ref().unwrap().seq, workspace: ws(),
+        instance: "ws-a#1".into(), folder_id: "folder-0".into(),
+        history: migration::SessionHistory { records: BTreeMap::new(), garbage: 0, foreign: 0, ambiguous: vec![] },
+        journal_lines: Some(0), supports_resume: BTreeMap::new(),
+    };
+    sim.send(Event::BeginDetach { ask, id: due.id, read: Box::new(read), usage: queries::FolderUsage::Free });
+    assert_eq!(sim.accepted_op(ask), due.id.op);
+    sim.apply(|cmd| matches!(cmd, Cmd::DetachFolder { .. }));
+    let create = |workspace| Intent::CreateTeam {
+        workspace, team: team("new"), site: Site::Root, draft: draft(), members: vec![],
+    };
+    let here = sim.intent(create(ws()));
+    assert_eq!(sim.refusal(here), Some(Refusal::Busy));
+    let there = sim.intent(create(elsewhere()));
+    sim.write_journals();
+    sim.apply(|cmd| matches!(cmd, Cmd::AddTeam { .. }));
+    sim.accepted_op(there);
+    assert_eq!(sim.state.plugin_roots().0[&ws()], roots.0[&ws()]);
+    assert!(managed::protected(&sim.state, None).contains(&Dir::new("/notes")));
+    assert_eq!(sim.answer(detach), None);
+
+    let next = sim.next_ask();
+    sim.send(Event::ActivatePage { ask: next, page: 1 });
+    let replay = sim.pending_matching(|cmd| matches!(cmd, Cmd::DetachFolder { instance: None, .. })).pop().unwrap();
+    assert_eq!(replay.id, due.id);
+    let revision = Revision(sim.revision + 1);
+    sim.send(Event::Page { page: 1, event: PageEvent::Answered {
+        id: replay.id, outcome: Outcome::Applied { revision: Some(revision) },
+    } });
+    sim.send(Event::Page { page: 1, event: PageEvent::DeckSaved { revision } });
+    assert_eq!(sim.answer(detach), None);
+    sim.send(Event::Page { page: 1, event: PageEvent::Answered {
+        id: replay.id, outcome: Outcome::Unchanged { revision: Some(revision) },
+    } });
+    sim.accepted_op(detach);
+    assert_eq!(sim.state.world.workspaces[&ws()], original.workspaces[&ws()]);
+    assert!(!managed::protected(&sim.state, None).contains(&Dir::new("/notes")));
 }
 
 #[test]

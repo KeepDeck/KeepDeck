@@ -1,10 +1,11 @@
 //! A project is one deck write. Check the entire selection before exposing
 //! any folder, then hold every folder until the page confirms its revision.
+use super::queries::{FolderUsage, FolderUsageRead};
 use super::{answer_op, create, finish, managed, Fx, Kind, State};
 use crate::domain::command::{Cmd, Outcome, WorkspaceDraft};
 use crate::domain::dir::Dir;
 use crate::domain::doors::{FolderCheck, Inspection, InspectionError, Observations, Selected};
-use crate::domain::ids::{OpId, WorkspaceId};
+use crate::domain::ids::{AskId, CommandId, OpId, WorkspaceId};
 use crate::domain::model::{Answer, Minted, Refusal};
 use crate::domain::world::{ProjectFolder, Workspace};
 use serde::{Deserialize, Serialize};
@@ -100,6 +101,119 @@ pub(super) fn add(
         page,
         check,
     }))
+}
+
+fn saved_folders(ws: &Workspace) -> Vec<ProjectFolder> {
+    ws.folders()
+        .cloned()
+        .map(|mut row| {
+            // Current Git discovery is host-only, independent of the saved binding.
+            row.common = None;
+            row
+        })
+        .collect()
+}
+
+pub(super) fn detaching(state: &State, workspace: &WorkspaceId) -> bool {
+    state
+        .ops
+        .values()
+        .any(|op| &op.workspace == workspace && matches!(op.kind, Kind::DetachFolder { .. }))
+}
+
+pub(super) fn detach(
+    state: &State,
+    workspace: &WorkspaceId,
+    page: u64,
+    instance: String,
+    folder_id: String,
+) -> Result<Cmd, Refusal> {
+    let ws = &state.world.workspaces[workspace];
+    if !current(state, workspace, page, &instance)
+        || !ws.additional.iter().any(|folder| folder.id == folder_id)
+    {
+        return Err(Refusal::WorkspaceChanged);
+    }
+    // A seat can already be in the deck before Applied puts it in World.
+    // Take the project before asking its owner for a fresh journal index.
+    if state.ops.values().any(|op| {
+        &op.workspace == workspace && !matches!(op.kind, Kind::Start { .. } | Kind::Resume { .. })
+    }) {
+        return Err(Refusal::Busy);
+    }
+    Ok(Cmd::DetachFolder {
+        workspace: workspace.clone(),
+        instance: Some(instance),
+        expected: saved_folders(ws),
+        folder_id,
+    })
+}
+
+/// Only the host supplies usage, read for this command while the binding
+/// is held. Page activation invalidates a check even at the same revision.
+pub(super) fn begin_detach(
+    state: &mut State,
+    ask: AskId,
+    id: CommandId,
+    read: &FolderUsageRead,
+    usage: FolderUsage,
+    fx: &mut Fx,
+) {
+    let changed = || Answer::refused(Refusal::WorkspaceChanged);
+    if !read.current(state) || !current(state, &read.workspace, read.page, &read.instance) {
+        return fx.answer(ask, changed());
+    }
+    let Some(op) = state.ops.get_mut(&id.op) else {
+        return fx.answer(ask, changed());
+    };
+    let Kind::DetachFolder { checked_page } = &mut op.kind else {
+        return fx.answer(ask, changed());
+    };
+    let Some(sent) = op.sent.get(id.index as usize) else {
+        return fx.answer(ask, changed());
+    };
+    let Cmd::DetachFolder {
+        workspace,
+        instance,
+        folder_id,
+        ..
+    } = &sent.cmd
+    else {
+        return fx.answer(ask, changed());
+    };
+    if sent.answered()
+        || *checked_page == Some(read.page)
+        || workspace != &read.workspace
+        || folder_id != &read.folder_id
+        || instance.as_ref().is_some_and(|i| i != &read.instance)
+    {
+        return fx.answer(ask, changed());
+    }
+    let refusal = match usage {
+        FolderUsage::Free => {
+            *checked_page = Some(read.page);
+            return fx.answer(
+                ask,
+                Answer::Accepted {
+                    op: id.op,
+                    minted: Minted::default(),
+                },
+            );
+        }
+        FolderUsage::InUse { .. } => Refusal::LocationHeld,
+        FolderUsage::Unknown { .. } => Refusal::FolderUnavailable {
+            path: state.world.workspaces[workspace]
+                .folder(Some(folder_id))
+                .expect("held folder")
+                .path
+                .as_str()
+                .to_owned(),
+        },
+        FolderUsage::Missing => Refusal::WorkspaceChanged,
+    };
+    fx.answer(ask, Answer::refused(refusal.clone()));
+    answer_op(op, fx, Answer::refused(refusal));
+    finish(state, id.op);
 }
 
 pub(super) fn plan(
@@ -286,15 +400,7 @@ pub(super) fn inspected(state: &mut State, id: OpId, result: Inspection, fx: &mu
                 .workspaces
                 .get_mut(&op.workspace)
                 .expect("held project");
-            let expected = ws
-                .folders()
-                .cloned()
-                .map(|mut row| {
-                    // Current Git discovery is host-only, independent of the saved binding.
-                    row.common = None;
-                    row
-                })
-                .collect();
+            let expected = saved_folders(ws);
             let cmd = Cmd::AddFolder {
                 workspace: op.workspace.clone(),
                 instance: Some(instance.clone()),
@@ -349,14 +455,29 @@ pub(super) fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
                     .expect("held project")
                     .additional
                     .pop();
-            } else {
+            } else if matches!(op.kind, Kind::CreateWorkspace) {
                 state.world.workspaces.remove(&workspace);
             }
             Answer::refused(Refusal::Rejected { why: why.clone() })
         }
+        // An identical result found on reload before any grant cannot be
+        // this operation's write. Refuse it instead of awaiting a receipt.
+        Some(Outcome::Unchanged { .. }) if matches!(op.kind, Kind::DetachFolder { checked_page: None }) => {
+            Answer::refused(Refusal::WorkspaceChanged)
+        }
         Some(Outcome::Applied { revision: Some(r) } | Outcome::Unchanged { revision: Some(r) }) => {
             if state.saved.is_none_or(|saved| saved < *r) {
                 return;
+            }
+            if let Cmd::DetachFolder { folder_id, .. } = &op.sent[0].cmd {
+                // Keep the entire old list protected through save failure,
+                // replacement and replay. No checkout or session is removed.
+                let ws = state
+                    .world
+                    .workspaces
+                    .get_mut(&workspace)
+                    .expect("held project");
+                ws.additional.retain(|folder| &folder.id != folder_id);
             }
             Answer::Accepted {
                 op: id,

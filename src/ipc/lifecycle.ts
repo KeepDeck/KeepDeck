@@ -90,6 +90,10 @@ export function previewIntent(intent: Intent): Promise<Preview> {
   return invoke<Preview>("lifecycle_preview", { intent });
 }
 
+export function beginDetach(id: CommandId, read: FolderUsageRead): Promise<Reply> {
+  return invoke<Reply>("lifecycle_begin_detach", { id, read });
+}
+
 export function readFolderUsage(read: FolderUsageRead): Promise<FolderUsage> {
   return invoke<FolderUsage>("lifecycle_folder_usage", { read });
 }

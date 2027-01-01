@@ -160,6 +160,13 @@ pub enum Cmd {
         expected: Vec<crate::domain::world::ProjectFolder>,
         folder: Box<crate::domain::world::ProjectFolder>,
     },
+    /// The deck must obtain a fresh check for this command before writing.
+    DetachFolder {
+        workspace: WorkspaceId,
+        instance: Option<String>,
+        expected: Vec<crate::domain::world::ProjectFolder>,
+        folder_id: String,
+    },
     ApplyWorkspaceEdit {
         workspace: WorkspaceId,
         /// Only a replay on a replacement page has no instance.
@@ -372,6 +379,7 @@ impl Cmd {
         match self {
             Cmd::AddWorkspace { .. }
             | Cmd::AddFolder { .. }
+            | Cmd::DetachFolder { .. }
             | Cmd::ApplyWorkspaceEdit { .. }
             | Cmd::AddTeam { .. }
             | Cmd::RetryTeam { .. }

@@ -70,7 +70,7 @@ fn journal_paths(read: &FolderUsageRead, paths: &mut BTreeSet<Dir>) -> bool {
     confirmed && wanted.is_empty()
 }
 
-pub(super) fn read_usage(lifecycle: &Lifecycle, read: FolderUsageRead) -> FolderUsage {
+pub(super) fn read_usage(lifecycle: &Lifecycle, read: &FolderUsageRead) -> FolderUsage {
     let states = lifecycle.requester().machine().state();
     let at = states.borrow().clone();
     let state = &at.value;
@@ -95,7 +95,7 @@ pub(super) fn read_usage(lifecycle: &Lifecycle, read: FolderUsageRead) -> Folder
                 .filter_map(|pane| pane.start.clone()),
         )
         .collect();
-    let confirmed = journal_paths(&read, &mut paths);
+    let confirmed = journal_paths(read, &mut paths);
     let resolved = paths
         .into_iter()
         .filter_map(|path| worktree::resolved(&path).ok().map(|real| (path, real)))

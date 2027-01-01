@@ -1376,6 +1376,29 @@ export const dues: Due[] = [
         {
           "id": "root",
           "path": "/repo"
+        },
+        {
+          "id": "notes",
+          "path": "/notes"
+        }
+      ],
+      "folderId": "notes",
+      "instance": "i",
+      "kind": "detachFolder",
+      "workspace": "ws-a"
+    },
+    "id": {
+      "index": 44,
+      "op": 1
+    },
+    "owner": "deck"
+  },
+  {
+    "cmd": {
+      "expected": [
+        {
+          "id": "root",
+          "path": "/repo"
         }
       ],
       "folder": {
@@ -1387,7 +1410,7 @@ export const dues: Due[] = [
       "workspace": "ws-a"
     },
     "id": {
-      "index": 44,
+      "index": 45,
       "op": 1
     },
     "owner": "deck"

@@ -18,6 +18,8 @@ describe("project folder usage", () => {
 
   it("keeps a new conversation in its original checkout through close and restart, even after its team moved", async () => {
     const h = host();
+    const main = join(h.work, "main");
+    mkdirSync(main);
     const kernel = join(h.work, "kernel");
     const k0 = join(h.work, "k0");
     const notes = join(h.work, "notes");
@@ -41,8 +43,8 @@ describe("project folder usage", () => {
     writeFileSync(join(h.home, "deck.json"), JSON.stringify({
       version: 19, minVersion: 19, activeId: "ws-1",
       workspaces: [{
-        id: "ws-1", name: "Mi Pad", cwd: kernel, worktreeBaseDir: null,
-        folders: [{ id: "kernel", path: kernel }, { id: "k0", path: k0 }, { id: "notes", path: notes }],
+        id: "ws-1", name: "Mi Pad", cwd: main, worktreeBaseDir: null,
+        folders: [{ id: "main", path: main }, { id: "kernel", path: kernel }, { id: "k0", path: k0 }, { id: "notes", path: notes }],
         teams: [{ id: team, name: "k0", cwd: k0, target: { kind: "main", folderId: "k0" } }],
         panes: [{ id: pane, agentType: STUB_AGENT, team: { teamId: team, role: "lead" }, start: { kind: "fixed", cwd: alias } }],
       }, {
@@ -62,13 +64,19 @@ describe("project folder usage", () => {
     const earlier = first.runtime.folderUsage(workspace, "notes");
     await late.caught;
     expect(answersTo(h, "lifecycle_folder_usage")).toEqual([{ kind: "free" }]);
+    const grant = h.hold({ reply: "lifecycle_begin_detach" });
+    const removing = first.runtime.orchestrator.detachFolder(workspace, "notes");
+    await grant.caught;
     const append = h.hold({ request: "journal_append" });
     await first.report(pane, { type: "session.bound", payload: { sessionId: conversation.session } });
     await append.caught;
     late.release();
+    grant.release();
     expect(await earlier).toEqual({ kind: "unknown", users: [] });
     expect((await first.runtime.folderUsage(workspace, "notes")).kind).toBe("unknown");
     append.release();
+    expect(await removing).toMatchObject({ kind: "refused" });
+    expect(first.workspace().folders).toContainEqual({ id: "notes", path: notes });
     await flushed(h, first);
     await h.until("the new session is published", () => first.decided());
     await first.deckSaved();
@@ -96,6 +104,10 @@ describe("project folder usage", () => {
     expect(await next.runtime.folderUsage(next.workspace(), "kernel")).toEqual({ kind: "inUse", users });
     expect(await next.runtime.folderUsage(next.workspace(), "notes")).toEqual({ kind: "free" });
     expect((await next.runtime.folderUsage(workspace, "notes")).kind).toBe("unknown");
+    expect(await next.runtime.orchestrator.detachFolder(workspace, "notes")).toMatchObject({ kind: "refused" });
+    expect(await next.runtime.orchestrator.detachFolder(next.workspace(), "kernel")).toMatchObject({
+      kind: "refused", refusal: { kind: "locationHeld" },
+    });
     next.dispose();
     deck = undefined;
     await h.relaunch("quit", () => appendFileSync(journal, "{torn"));
@@ -103,5 +115,6 @@ describe("project folder usage", () => {
     await h.until("the deck with partial history is published", () => partial.decided());
     expect(await partial.runtime.folderUsage(partial.workspace(), "kernel")).toEqual({ kind: "unknown", users });
     expect(await partial.runtime.folderUsage(partial.workspace(), "notes")).toEqual({ kind: "unknown", users: [] });
+    expect(await partial.runtime.orchestrator.detachFolder(partial.workspace(), "notes")).toMatchObject({ kind: "refused" });
   });
 });

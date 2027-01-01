@@ -9,10 +9,16 @@ use crate::domain::model::{Answer, Intent, Landing, Minted, Refusal, WorkspacePa
 /// Only operations that consume the settings or replace the workspace
 /// have to wait. In particular a Stop needs no workspace settings.
 pub(super) fn blocks(state: &State, intent: &Intent) -> bool {
-    matches!(intent, Intent::AddFolder { .. } | Intent::EditWorkspace { .. } | Intent::CreateTeam { .. }
+    let settings = matches!(intent, Intent::AddFolder { .. } | Intent::DetachFolder { .. }
+        | Intent::EditWorkspace { .. } | Intent::CreateTeam { .. }
         | Intent::Continue { landing: Landing::NewTeam { .. }, .. }
-        | Intent::CloseWorkspace { .. } | Intent::Archive { .. } | Intent::RemoveUnheld { .. })
-        && state.ops.values().any(|op| &op.workspace == intent.workspace() && matches!(op.kind, Kind::EditWorkspace | Kind::InspectProject(_) | Kind::AddFolder))
+        | Intent::CloseWorkspace { .. } | Intent::Archive { .. } | Intent::RemoveUnheld { .. });
+    // Detach also holds the bindings checked against the session index.
+    let bindings = matches!(intent, Intent::Continue { .. } | Intent::Retry { .. } | Intent::Seat { .. }
+        | Intent::Relocate { .. } | Intent::StartFresh { .. } | Intent::CloseAgent { .. } | Intent::Disband { .. });
+    settings && state.ops.values().any(|op| &op.workspace == intent.workspace()
+        && matches!(op.kind, Kind::EditWorkspace | Kind::InspectProject(_) | Kind::AddFolder))
+        || (settings || bindings) && super::project::detaching(state, intent.workspace())
 }
 
 fn absolute(path: &str) -> bool {

@@ -254,6 +254,13 @@ pub enum Intent {
         instance: String,
         path: String,
     },
+    DetachFolder {
+        workspace: WorkspaceId,
+        #[ts(type = "number")]
+        page: u64,
+        instance: String,
+        folder_id: String,
+    },
     EditWorkspace {
         workspace: WorkspaceId,
         #[ts(type = "number")]
@@ -381,6 +388,7 @@ impl Intent {
         match self {
             Intent::CreateWorkspace { workspace, .. }
             | Intent::AddFolder { workspace, .. }
+            | Intent::DetachFolder { workspace, .. }
             | Intent::EditWorkspace { workspace, .. }
             | Intent::CreateTeam { workspace, .. }
             | Intent::Retry { workspace, .. }
@@ -417,6 +425,7 @@ impl Intent {
             | Intent::RetryPlan { .. }
             | Intent::DismissOccupied { .. } => Class::Gated,
             Intent::AddFolder { .. }
+            | Intent::DetachFolder { .. }
             | Intent::EditWorkspace { .. }
             | Intent::StartFresh { .. }
             | Intent::CreateWorkspace { .. }
@@ -450,6 +459,7 @@ impl Intent {
             | Intent::RemoveUnheld { .. } => true,
             Intent::CreateWorkspace { .. }
             | Intent::AddFolder { .. }
+            | Intent::DetachFolder { .. }
             | Intent::EditWorkspace { .. }
             | Intent::StartFresh { .. }
             | Intent::Seat { .. }

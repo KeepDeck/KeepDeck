@@ -181,7 +181,15 @@ pub fn lifecycle_claims(lifecycle: tauri::State<'_, Lifecycle>, path: Dir) -> Ve
 
 #[tauri::command(async)]
 pub fn lifecycle_folder_usage(lifecycle: tauri::State<'_, Lifecycle>, read: FolderUsageRead) -> FolderUsage {
-    super::folder_usage::read_usage(&lifecycle, read)
+    super::folder_usage::read_usage(&lifecycle, &read)
+}
+
+#[tauri::command]
+pub async fn lifecycle_begin_detach(lifecycle: tauri::State<'_, Lifecycle>, id: CommandId, read: FolderUsageRead) -> Result<Reply, String> {
+    let usage = super::folder_usage::read_usage(&lifecycle, &read);
+    Ok(reply(lifecycle.requester().request(|ask| Event::BeginDetach {
+        ask, id, read: Box::new(read), usage,
+    }).await))
 }
 
 /// The place hint, or the verdict on a place typed by hand — the machine's

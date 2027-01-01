@@ -118,6 +118,7 @@ export function createDeckCommands(
   ports: {
     storeId?(agent: string): string;
     assignments: AssignmentPort;
+    confirmDetach(id: CommandId, ws: Workspace, folderId: string, write: (current: () => boolean) => Promise<Outcome>): Promise<Outcome>;
     plannedRoleId(pane: string): string | null | undefined;
     /** Whether a pane the person suspends goes to the tray: where they keep
      * suspended agents, read at each suspend. */
@@ -483,6 +484,29 @@ export function createDeckCommands(
     return judged.stale ?? done;
   }
 
+  async function detachFolder(id: CommandId, cmd: Extract<Cmd, { kind: "detachFolder" }>): Promise<Outcome> {
+    const ws = workspace(cmd.workspace);
+    if (!ws || ws.archived || (cmd.instance !== null && ws.instance !== cmd.instance)) {
+      return rejected({ kind: "gone", what: "workspace" });
+    }
+    const current = folderFactsOf(ws.folders ?? [{ id: "root", path: ws.cwd }]);
+    const target = cmd.expected.filter((folder) => folder.id !== cmd.folderId);
+    if (cmd.instance === null && sameFact(current, target)) return answer("unchanged");
+    const folders = ws.folders;
+    if (!folders || !sameFact(current, cmd.expected)) return rejected({ kind: "failed" });
+
+    return ports.confirmDetach(id, ws, cmd.folderId, (fresh) => {
+      const stands = () => ports.due(id) && fresh();
+      return written((deck) => {
+        const original = workspace(cmd.workspace, deck);
+        if (!stands() || original !== ws) return { kind: "historyUnavailable" };
+        // Preserve the original records, including fields from newer versions.
+        deck.applyWorkspaceEdit({ ...ws, folders: folders.filter((folder) => folder.id !== cmd.folderId) });
+        return null;
+      }, stands);
+    });
+  }
+
   function carry(id: CommandId, cmd: Cmd): Outcome | Promise<Outcome> {
     switch (cmd.kind) {
       case "addWorkspace":
@@ -498,6 +522,8 @@ export function createDeckCommands(
           deck.createWorkspace({ id: cmd.workspace, instance: createWorkspaceInstance(), name, cwd, worktreeBaseDir, folders, panes: [] });
           return null;
         });
+      case "detachFolder":
+        return detachFolder(id, cmd);
       case "addFolder":
         return written((deck) => {
           const ws = workspace(cmd.workspace, deck);

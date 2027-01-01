@@ -66,6 +66,7 @@ import { createStageGesture } from "./stageGesture";
 import { createHintChannel } from "./hintChannel";
 import {
   askLease,
+  beginDetach,
   bootHandshake,
   claimsOn,
   previewIntent,
@@ -87,6 +88,8 @@ import { claimingTeams, type DeckLoad } from "../domain/lifecycle";
 import { createLifecycleSnapshot } from "./lifecycleSnapshot";
 import { connectLifecycle, sessionHistory } from "./lifecycle/connection";
 import type { WorkspaceRef } from "../domain/workspaceInstance";
+import type { FolderUsageRead } from "../ipc/generated/lifecycle/FolderUsageRead";
+import type { Outcome } from "../ipc/generated/lifecycle/Outcome";
 import type { FolderUsage } from "../ipc/generated/lifecycle/FolderUsage";
 import { createSavedDeckReporter } from "./lifecycle/savedDeck";
 import { createDeckCommands } from "./lifecycle/deckCommands";
@@ -600,8 +603,37 @@ export function createAppRuntime(
     subscribe: (listener) => lifecycleSnapshot.subscribe(listener),
     send: sendIntent,
   });
+  // Every deck transition, including a journal flush, advances the
+  // start facts. An agent declaration can change even without a pane.
+  async function withFolderFacts<T>(
+    { id, instance }: WorkspaceRef, folderId: string, unavailable: T,
+    check: (read: FolderUsageRead, current: () => boolean) => Promise<T>,
+  ): Promise<T> {
+    if (await lifecycleConnection.published() === null) return unavailable;
+    const seq = orchestrator.startFacts.seq();
+    const { records, incomplete, journalLines } = journalPersistence.current();
+    const history = sessionHistory({ records: { [id]: records[id] ?? [] }, incomplete });
+    let changed = false;
+    const stop = agents.subscribe(() => { changed = true; });
+    try {
+      const supportsResume = Object.fromEntries([...agents.entries()].map(([key, entry]) => [key, entry.supportsResume]));
+      const current = () => !changed && !lifecycleConnection.failed() && seq === orchestrator.startFacts.seq();
+      return await check({ page, seq, workspace: id, instance, folderId, history, journalLines, supportsResume }, current);
+    } finally {
+      stop();
+    }
+  }
+
   const deckOwner = createDeckCommands(deckStore, deckWrites, rosterDoors, {
     assignments,
+    confirmDetach(id, ws, folderId, write) {
+      const failed: Outcome = { kind: "rejected", why: { kind: "historyUnavailable" } };
+      return withFolderFacts<Outcome>(ws, folderId, failed, async (read, current) => {
+        const reply = await beginDetach(id, read);
+        if (reply.kind !== "answered" || reply.answer.kind !== "accepted" || reply.answer.op !== id.op) return failed;
+        return write(current);
+      });
+    },
     plannedRoleId: (pane) => peekPaneSpawnSpec(pane)?.roleId,
     storeId: sessionIndex.storeId,
     suspendedToTray: () => getSettings()?.suspendedAgentPlacement === "tray",
@@ -909,25 +941,12 @@ export function createAppRuntime(
     shell,
     notificationPermission,
     directoryProbe,
-    async folderUsage({ id, instance }: WorkspaceRef, folderId: string): Promise<FolderUsage> {
+    async folderUsage(workspace: WorkspaceRef, folderId: string): Promise<FolderUsage> {
       const unknown: FolderUsage = { kind: "unknown", users: [] };
-      if (await lifecycleConnection.published() === null) return unknown;
-      const seq = orchestrator.startFacts.seq();
-      const { records, incomplete, journalLines } = journalPersistence.current();
-      const history = sessionHistory({ records: { [id]: records[id] ?? [] }, incomplete });
-      // Every deck transition, including a journal flush, advances the
-      // start facts. An agent declaration can change even without a pane.
-      let changed = false;
-      const stop = agents.subscribe(() => { changed = true; });
-      try {
-        const supportsResume = Object.fromEntries([...agents.entries()].map(([key, entry]) => [key, entry.supportsResume]));
-        const answer = await readFolderUsage({ page, seq, workspace: id, instance, folderId, history, journalLines, supportsResume });
-        return changed || lifecycleConnection.failed() || seq !== orchestrator.startFacts.seq() ? unknown : answer;
-      } catch {
-        return unknown;
-      } finally {
-        stop();
-      }
+      return withFolderFacts<FolderUsage>(workspace, folderId, unknown, async (read, current) => {
+        const answer = await readFolderUsage(read);
+        return current() ? answer : unknown;
+      }).catch(() => unknown);
     },
     windowPointer,
     /** Start the runtime on `page`: the document whose cascade holds the

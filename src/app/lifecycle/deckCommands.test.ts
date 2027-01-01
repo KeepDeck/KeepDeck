@@ -56,6 +56,7 @@ function rig(toTray = false) {
   const planned = new Map<string, string>();
   const process = { failed: false, terminal: null as number | null | undefined };
   const owner = createDeckCommands(store, queue.writes, roster, {
+    confirmDetach: async (_id, _ws, _folder, write) => write(() => true),
     assignments: {
       observe: () => process.terminal === undefined ? undefined : {
         terminal: process.terminal, activity: process.terminal === null ? null : "ready",
@@ -186,7 +187,7 @@ describe("the deck's owner of lifecycle commands", () => {
     expect(ws()?.folders).toEqual(folders);
   });
 
-  it("appends to the original project and recognizes a replay after hydration without replacing older records", async () => {
+  it("changes project folders and recognizes replay after hydration without replacing older records", async () => {
     const { carry, ws, actions, store } = rig();
     await carry(workspace);
     await carry(team([member("pane-1", "lead", { session: { id: "history" } })]));
@@ -218,6 +219,18 @@ describe("the deck's owner of lifecycle commands", () => {
     expect((await carry({ ...replay, expected: [root, notes, second], folder: last })).kind).toBe("applied");
     expect(JSON.parse(serializeDeck(store.getSnapshot())).workspaces[0]).toEqual({
       ...stored.workspaces[0], folders: [root, notes, extra, last],
+    });
+
+    const detach: Cmd = {
+      kind: "detachFolder", workspace: "ws-a", instance: store.getSnapshot().workspaces[0].instance,
+      folderId: "notes", expected: [root, notes, second, last],
+    };
+    expect((await carry({ ...detach, expected: [root, notes, last, second] })).kind).toBe("rejected");
+    expect((await carry(detach)).kind).toBe("applied");
+    const saved = store.revision();
+    expect(await carry({ ...detach, instance: null })).toEqual({ kind: "unchanged", revision: saved });
+    expect(JSON.parse(serializeDeck(store.getSnapshot())).workspaces[0]).toEqual({
+      ...stored.workspaces[0], folders: [root, extra, last],
     });
   });
 

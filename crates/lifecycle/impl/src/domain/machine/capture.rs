@@ -67,7 +67,7 @@ impl Op {
                     scope.folders.extend(own.and_then(|create| create.ticket.as_ref()).map(|ticket| ticket.path.clone()));
                 }
             }
-            Kind::AddFolder | Kind::EditWorkspace | Kind::Seat(_) | Kind::Relocate(_) | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
+            Kind::AddFolder | Kind::DetachFolder { .. } | Kind::EditWorkspace | Kind::Seat(_) | Kind::Relocate(_) | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
         }
         if self.owed {
             if let Some(create) = create::create_of(self) {
@@ -390,6 +390,19 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
             };
             let id = state.mint_op();
             state.ops.insert(id, Op::new(workspace, ask, false, Kind::InspectProject(pending)));
+        }
+        Intent::DetachFolder { workspace, page, instance, folder_id } => {
+            if let Some(reason) = workspace_refusal(&Reading::live(state), &workspace) {
+                return refuse(fx, ask, reason);
+            }
+            let cmd = match super::project::detach(state, &workspace, page, instance, folder_id) {
+                Ok(cmd) => cmd,
+                Err(reason) => return refuse(fx, ask, reason),
+            };
+            let mut op = Op::new(workspace, ask, false, Kind::DetachFolder { checked_page: None });
+            op.send(cmd);
+            let id = state.mint_op();
+            state.ops.insert(id, op);
         }
         Intent::EditWorkspace { workspace, page, instance, expected, patch } => {
             if let Some(reason) = workspace_refusal(&Reading::live(state), &workspace) {

@@ -152,6 +152,9 @@ pub(super) fn projects(state: &State, paths: Vec<Dir>) -> crate::domain::doors::
 }
 
 pub(super) fn capture(state: &mut State, ask: AskId, request: Box<Request>, fx: &mut Fx) {
+    if super::project::detaching(state, &request.workspace) {
+        return fx.answer(ask, Answer::refused(Refusal::Busy));
+    }
     let Some(source) = current(state, &request) else {
         return fx.answer(ask, Answer::refused(Refusal::TargetLeaving));
     };

@@ -63,6 +63,7 @@ function projectCreation() {
   }[] = [];
 
   const owner = createDeckCommands(deck, queue.writes, rosterDoors(), {
+    confirmDetach: vi.fn(),
     assignments: { observe: () => undefined, assign: async () => "refused" },
     plannedRoleId: () => null,
     suspendedToTray: () => false,

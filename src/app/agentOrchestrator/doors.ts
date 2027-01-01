@@ -73,6 +73,7 @@ export type LifecycleDoors = Pick<
   | "createTeam"
   | "createWorkspace"
   | "addFolder"
+  | "detachFolder"
   | "retryProvisioning"
   | "stop"
   | "suspend"
@@ -320,6 +321,9 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
     async archive(ref) {
       const ws = lifetime(ref);
       return ws ? ask({ kind: "archive", workspace: ws.id }) : GONE;
+    },
+    detachFolder(ws, folderId) {
+      return edit(ws, (page) => ({ kind: "detachFolder", workspace: ws.id, instance: ws.instance, page, folderId }));
     },
     addFolder(ws, path) {
       return edit(ws, (page) => ({ kind: "addFolder", workspace: ws.id, instance: ws.instance, page, path }));
