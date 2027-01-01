@@ -53,10 +53,16 @@ fn to(sim: &Sim, place: Place) -> Intent {
 
 /// The move as far as Git's own step.
 fn creating(sim: &mut Sim, place: Place) -> (AskId, OpId) {
+    let leads_to = place.path.clone();
+    creating_at(sim, place, leads_to)
+}
+
+/// The same, where the disk says the chosen path leads to `leads_to`.
+fn creating_at(sim: &mut Sim, place: Place, leads_to: Dir) -> (AskId, OpId) {
     let ask = sim.intent(to(sim, place));
     let (op, repo, path) = probing(sim);
     assert_eq!(repo, Dir::new("/src/k0"));
-    sim.send(Event::Probed { op, path: path.clone(), result: Ok(plan(op, "/src/k0", path)) });
+    sim.send(Event::Probed { op, path, result: Ok(plan(op, "/src/k0", leads_to)) });
     sim.flush_journals();
     assert!(git_runs(sim));
     (ask, op)
@@ -141,22 +147,42 @@ fn the_directory_a_team_left_stays_live_until_its_last_pane_goes() {
     assert_ne!(again.starts[OLD].generation, first.starts[OLD].generation);
     assert_eq!((&again.teams, &again.git_folders), (&first.teams, &first.git_folders));
 
-    // A close revokes it before the page drops the pane.
-    let ask = sim.close(Intent::CloseAgent { workspace: ws(), pane: PaneId(2), consent: Consent::default() });
+    // A close revokes it when asked, before its entry is on disk, and
+    // keeps it revoked once accepted, while the page still has the pane.
+    let ask = sim.close(close_agent(2));
+    assert_eq!(sim.answer(ask), None, "its entry is not on disk");
+    assert!(live(&sim).starts.is_empty());
+    sim.write_journals();
     sim.accepted_op(ask);
+    assert!(sim.state.world.panes.contains_key(&PaneId(2)));
     assert!(live(&sim).starts.is_empty());
 }
 
 #[test]
+fn a_new_worktree_inside_the_team_s_own_directory_is_refused_before_the_disk_is_asked() {
+    let mut sim = opened(&old(), true, vec![], vec![]);
+    sim.drive();
+    let ask = sim.intent(to(&sim, Place { path: Dir::new("/wt/kd-app-1/review"), ..review() }));
+    assert_eq!(sim.refusal(ask), Some(Refusal::LocationHeld));
+    assert!(sim.state.ops.is_empty());
+    assert!(takes_members(&mut sim));
+}
+
+#[test]
 fn while_git_makes_the_worktree_a_pane_may_stop_or_rise_only_where_it_was() {
-    let inside = Place { path: Dir::new("/wt/kd-app-1/review"), branch: "review".into() };
-    for (place, rises) in [(review(), true), (inside, false)] {
+    // Only the disk knows that a link leads into the old directory. Git's
+    // own door refuses it later; until then the pane must not rise there.
+    let link = Place { path: Dir::new("/links/review"), ..review() };
+    for (place, leads_to, rises) in [
+        (review(), review().path, true),
+        (link, Dir::new("/wt/kd-app-1/review"), false),
+    ] {
         let mut sim = opened(&old(), true, vec![], vec![]);
         let slot = live(&mut sim, 1);
         sim.pane_facts(1, |pane| pane.slot = slot);
         sim.pane_facts(2, |pane| pane.idle = StartIdle::Parked);
         sim.drive();
-        creating(&mut sim, place);
+        creating_at(&mut sim, place, leads_to);
         let running = view(&sim, 1).unwrap().actions;
         assert!(running.can_stop && running.suspend_block.is_none());
         assert!(running.restart.is_none(), "a restart may begin anew, where the team runs");
@@ -189,9 +215,16 @@ fn a_fresh_restart_taken_before_the_move_begins_in_the_new_worktree_once_it_is_s
     // `drive_leaving` has Git answer like the rest of the world.
     assert!(!git_runs(&sim) && sim.state.ops.contains_key(&op));
     sim.apply(|cmd| matches!(cmd, Cmd::MoveTeam { .. }));
+    sim.flush_journals();
+    assert_eq!((cwd(&sim), sim.answer(ask)), (Dir::new(OLD), None));
     assert!(sim.steps(1).is_empty(), "applied, not saved");
     sim.save();
-    sim.accepted_op(ask);
+    assert_eq!(sim.accepted_op(ask), op);
+    assert_eq!(cwd(&sim), review().path);
+    // The move holds its team until its entry is off disk.
+    assert!(sim.disk.contains_key(&op) && sim.steps(1).is_empty());
+    sim.flush_journals();
+    assert!(!sim.disk.contains_key(&op));
     let steps = sim.steps(1);
     assert!(matches!(&steps[..], [due] if matches!(&due.cmd, Cmd::ProbeDir { dir, .. } if *dir == review().path)), "{steps:?}");
 }
