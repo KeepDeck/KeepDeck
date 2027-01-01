@@ -96,31 +96,43 @@ pub fn branch(
     })
 }
 
-/// Whether a branch comparison is still what the page would show for it. It
-/// asks for the refs it names and no others.
-pub(super) fn stands(
+/// Whether a branch comparison is still what the page would show for it. Two
+/// commits recorded in any other way do not depend on HEAD.
+fn stands(
     checkout: &Checkout,
     source: &GitProvenance,
     cancel: &AtomicBool,
 ) -> Result<bool, GitFailure> {
-    use keepdeck_git::{refs, repo};
     if source.kind != GitComparisonKind::Branch {
         return Ok(true);
     }
-    let (Some(tip), Some(base)) = (&source.after, &source.base) else {
+    let (Some(head), Some(base)) = (&source.after, &source.base) else {
         return Ok(false);
     };
-    let mut named = vec![(b"HEAD".as_slice(), tip.as_str())];
-    if let Some(name) = &base.reference {
+    refs_stand(checkout, source.branch.as_deref(), head, Some(base), cancel)
+}
+
+/// Whether HEAD is on this branch, or detached, at this commit, and a named
+/// base where it was. No other ref is read.
+pub(super) fn refs_stand(
+    checkout: &Checkout,
+    branch: Option<&[u8]>,
+    head: &str,
+    base: Option<&GitReviewBase>,
+    cancel: &AtomicBool,
+) -> Result<bool, GitFailure> {
+    use keepdeck_git::{refs, repo};
+    let mut named = vec![(b"HEAD".as_slice(), head)];
+    if let Some((name, oid)) = base.and_then(|base| Some((base.reference.as_ref()?, &base.oid))) {
         if !(name.starts_with(b"refs/heads/") || name.starts_with(b"refs/remotes/")) {
             return Ok(false);
         }
-        named.push((name, &base.oid));
+        named.push((name, oid));
     }
     let dir = checkout.selected();
-    let branch = repo::current_branch_with_cancel(dir, Some(cancel))
+    let current = repo::current_branch_with_cancel(dir, Some(cancel))
         .map_err(|_| GitFailure::Unavailable)?;
-    Ok(branch.as_deref() == source.branch.as_deref()
+    Ok(current.as_deref() == branch
         && refs::matches(dir, named, cancel).map_err(|_| GitFailure::Unavailable)?)
 }
 

@@ -411,15 +411,11 @@ async fn the_pinned_user_can_delegate_ready_and_present_only_to_the_live_checkou
 }
 
 #[tokio::test]
-async fn a_branch_switch_during_a_save_is_refused_and_a_retry_keeps_one_draft() {
+async fn a_head_that_moves_during_a_save_is_refused_and_a_retry_keeps_one_draft() {
     use keepdeck_git_operations::domain::wire::{GitGraphRequest, GitRangeChoice};
-    use serde_json::{json, to_value};
+    use serde_json::{from_value, json, to_value, Value};
 
-    // Switch to another branch of the same commit at a chosen admission.
-    struct Switch {
-        repo: PathBuf,
-        after: Arc<AtomicUsize>,
-    }
+    type Moves = Arc<Mutex<Option<(usize, Vec<&'static str>)>>>;
     fn git(repo: &Path, args: &[&str]) -> String {
         let output = Command::new("git")
             .current_dir(repo)
@@ -433,13 +429,16 @@ async fn a_branch_switch_during_a_save_is_refused_and_a_retry_keeps_one_draft() 
         assert!(output.status.success(), "{args:?}");
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
     }
-    impl crate::forgotten::Forgetting for Switch {
+    // Move HEAD at a chosen admission.
+    struct Mover(PathBuf, Moves);
+    impl crate::forgotten::Forgetting for Mover {
         fn forgotten(&self, _: &Source) -> bool {
-            let last = self
-                .after
-                .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
-            if last == Ok(1) {
-                git(&self.repo, &["switch", "-q", "other"]);
+            let mut next = self.1.lock().unwrap();
+            if let Some((left, _)) = next.as_mut() {
+                *left -= 1;
+            }
+            if let Some((_, args)) = next.take_if(|(left, _)| *left == 0) {
+                git(&self.0, &args);
             }
             false
         }
@@ -451,68 +450,91 @@ async fn a_branch_switch_during_a_save_is_refused_and_a_retry_keeps_one_draft() 
     git(&repo, &["commit", "-qam", "next"]);
     git(&repo, &["branch", "other"]);
     let right = git(&repo, &["rev-parse", "HEAD"]);
-    let after = Arc::new(AtomicUsize::new(0));
-    let gate = Gate::new(Switch {
-        repo: repo.clone(),
-        after: after.clone(),
-    });
+    let branch = git(&repo, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    let moves = Moves::default();
+    let gate = Gate::new(Mover(repo.clone(), moves.clone()));
     let host = Host::with_root(dir.path(), FIRST, gate, 7, repo.to_str().unwrap());
     let (operations, owner, key) = select(&host, dir.path()).await;
     let snapshot = operations.snapshot(owner.clone(), key.clone());
     let graph = snapshot.await.unwrap().repository.unwrap().graph_version;
-    let choice = json!({
-        "kind": "branch", "left": left, "right": right, "base": {"kind": "commit", "oid": left},
-    });
-    // The page lists the files first, and the review opens them from there.
-    let request = GitGraphRequest {
-        version: graph.clone(),
-        attempt: 1,
-        next: None,
+    let list_files = async |choice: &Value, attempt| {
+        let request = GitGraphRequest {
+            version: graph.clone(),
+            attempt,
+            next: None,
+        };
+        let choice: GitRangeChoice = from_value(choice.clone()).unwrap();
+        let page = operations.range(owner.clone(), key.clone(), request, choice);
+        assert_eq!(page.await.unwrap().changes.len(), 1);
     };
-    let listed: GitRangeChoice = serde_json::from_value(choice.clone()).unwrap();
-    let page = operations.range(owner.clone(), key.clone(), request, listed);
-    assert_eq!(page.await.unwrap().changes.len(), 1);
-
-    let selection = json!({"kind": "range", "graph": graph, "choice": choice, "index": 0});
-    let ask = async |snapshot: Option<&str>, action: serde_json::Value| {
+    let ask = async |choice: &Value, snapshot: Option<&str>, action: Value| {
         let scope = operations.review_access(owner.clone(), key.clone()).await;
+        let selection = json!({"kind": "range", "graph": graph, "choice": choice, "index": 0});
         let query = json!({"selection": selection, "snapshot": snapshot, "action": action});
-        let query = serde_json::from_value(query).unwrap();
+        let query = from_value(query).unwrap();
         review::run(&host.db, scope.unwrap(), host.page(), query, deadline())
             .map(|answer| to_value(answer).unwrap())
     };
-    let list = json!({"kind": "list"});
-    let shown = ask(None, list.clone()).await.unwrap();
-    let shown = shown["snapshot"].as_str();
-    // The branch is part of what was listed, even at the same commit.
-    git(&repo, &["switch", "-q", "other"]);
-    let create = json!({
-        "kind": "create", "side": "after", "first": 0, "end": 1, "body": "note", "key": "early",
+    let list = || json!({"kind": "list"});
+    let create = |key: String| {
+        json!({
+            "kind": "create", "side": "after", "first": 0, "end": 1, "body": "note", "key": key,
+        })
+    };
+
+    let by_branch = json!({
+        "kind": "branch", "left": left, "right": right, "base": {"kind": "commit", "oid": left},
     });
-    let refused = ask(shown, create).await;
-    assert_eq!(refused.unwrap_err(), Failure::Conflict);
-    git(&repo, &["switch", "-q", "-"]);
-    // Admission asks once, and each gate of the store twice around its check.
-    for (admission, saved) in [(4, 0), (6, 1)] {
-        let create = json!({
-            "kind": "create", "side": "after", "first": 0, "end": 1,
-            "body": "note", "key": format!("note-{admission}"),
-        });
+    let direct = json!({"kind": "direct", "left": left, "right": right});
+    let switch = || vec!["switch", "-q", "other"];
+    let detach = || vec!["switch", "-q", "--detach"];
+    let advance = || vec!["commit", "--allow-empty", "-qm", "more"];
+    // Admission asks once, and each gate of the store twice around its check:
+    // the fourth is before the commit, the sixth before the answer.
+    let rows = [
+        (&by_branch, &by_branch, vec![(4, switch()), (6, switch())]),
+        // HEAD stays what the page saw, though both commits are in reach.
+        (
+            &direct,
+            &direct,
+            vec![(4, switch()), (4, detach()), (4, advance()), (6, switch())],
+        ),
+        // Opened in full, because the page has listed something else since.
+        (&direct, &by_branch, vec![(4, switch())]),
+    ];
+    for (row, (choice, listed, cases)) in rows.into_iter().enumerate() {
+        list_files(listed, row as u64 + 1).await;
         let drafts = async || {
-            let all = ask(None, list.clone()).await.unwrap();
-            let items = all["result"]["items"].as_array().unwrap();
-            let own = |item: &&serde_json::Value| item["body"] == "note";
-            items.iter().filter(own).count()
+            let all = ask(choice, None, list()).await.unwrap();
+            all["result"]["items"].as_array().unwrap().len()
         };
+        let back = || {
+            git(&repo, &["switch", "-q", &branch]);
+            git(&repo, &["reset", "-q", "--hard", &right]);
+        };
+        let shown = ask(choice, None, list()).await.unwrap();
+        let shown = shown["snapshot"].as_str();
+
         let before = drafts().await;
-        after.store(admission, Ordering::SeqCst);
-        let refused = ask(shown, create.clone()).await;
-        assert_eq!(refused.unwrap_err(), Failure::Denied);
-        assert_eq!(after.load(Ordering::SeqCst), 0);
-        git(&repo, &["switch", "-q", "-"]);
-        assert_eq!(drafts().await, before + saved);
-        let draft = ask(shown, create).await.unwrap();
-        assert_eq!(draft["result"]["draft"]["anchor"]["quote"], "after\n");
-        assert_eq!(drafts().await, before + 1);
+        git(&repo, &switch());
+        let early = ask(choice, shown, create(format!("{row}-early"))).await;
+        back();
+        assert_eq!(early.unwrap_err(), Failure::Conflict, "{choice}");
+        assert_eq!(drafts().await, before);
+
+        for (case, (admission, args)) in cases.into_iter().enumerate() {
+            let before = drafts().await;
+            let request = create(format!("{row}-{case}"));
+            *moves.lock().unwrap() = Some((admission, args.clone()));
+            let refused = ask(choice, shown, request.clone()).await;
+            assert!(moves.lock().unwrap().is_none());
+            back();
+            let saved = usize::from(admission == 6);
+            assert_eq!(refused.unwrap_err(), Failure::Denied, "{choice} {args:?}");
+            assert_eq!(drafts().await, before + saved);
+            let draft = ask(choice, shown, request).await.unwrap();
+            assert_eq!(draft["result"]["draft"]["anchor"]["quote"], "after\n");
+            assert_eq!(drafts().await, before + 1);
+        }
     }
 }

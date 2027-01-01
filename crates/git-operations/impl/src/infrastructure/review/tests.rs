@@ -708,7 +708,7 @@ fn range_identity_uses_the_actual_worktree_and_the_selected_base() {
 }
 
 #[test]
-fn a_listed_branch_file_stands_only_while_its_branch_base_and_history_do() {
+fn an_opened_comparison_stands_only_while_head_its_base_and_history_do() {
     let temp = repo();
     let dir = temp.path();
     let run = |args: &[&str]| git(dir, args, b"");
@@ -718,15 +718,30 @@ fn a_listed_branch_file_stands_only_while_its_branch_base_and_history_do() {
     run(&["branch", "other"]);
     let right = run(&["rev-parse", "HEAD"]);
     let branch = run(&["rev-parse", "--abbrev-ref", "HEAD"]);
-    let choice = GitRangeChoice::Branch {
-        left: left.clone(),
-        right: right.clone(),
-        base: GitHistoryBase::Ref {
-            name: GitName::Text("refs/heads/review-base".into()),
-            oid: left.clone(),
-        },
-    };
     let cancel = AtomicBool::new(false);
+    let ends = || (left.clone(), right.clone());
+    let forms = [
+        ChangeSource::Range({
+            let (left, right) = ends();
+            let base = GitHistoryBase::Ref {
+                name: GitName::Text("refs/heads/review-base".into()),
+                oid: left.clone(),
+            };
+            GitRangeChoice::Branch { left, right, base }
+        }),
+        ChangeSource::Range({
+            let (left, right) = ends();
+            GitRangeChoice::Direct { left, right }
+        }),
+        ChangeSource::Range({
+            let (left, right) = ends();
+            GitRangeChoice::MergeBase { left, right }
+        }),
+        ChangeSource::Parent(GitCommitRange {
+            commit: right.clone(),
+            parent: Some(left.clone()),
+        }),
+    ];
 
     // Three ways for HEAD to be at the same commit.
     let heads = [
@@ -734,19 +749,26 @@ fn a_listed_branch_file_stands_only_while_its_branch_base_and_history_do() {
         vec!["switch", "-q", "--detach", &right],
         vec!["switch", "-q", "other"],
     ];
-    for start in &heads[..2] {
+    for (form, start) in forms.iter().flat_map(|form| [(form, &heads[0]), (form, &heads[1])]) {
         run(start);
         let graph = state(dir).graph_version.unwrap();
-        let selection = Selection::Range {
-            graph: graph.clone(),
-            choice: choice.clone(),
-            index: Some(0),
+        let selection = match form.clone() {
+            ChangeSource::Parent(range) => Selection::Commit {
+                graph,
+                range,
+                index: 0,
+            },
+            ChangeSource::Range(choice) => Selection::Range {
+                graph,
+                choice,
+                index: Some(0),
+            },
         };
         let (pin, _) = pinned(Checkout::open(dir).unwrap()).unwrap();
+        let tips = pin.prepared.lock().unwrap().clone().unwrap();
         let table = revision::Table::default();
-        let change = ChangeSource::Range(choice.clone());
         table
-            .page(&pin, String::new(), graph, change, &cancel)
+            .page(&pin, String::new(), &tips, form.clone(), &cancel)
             .unwrap();
         let checkout = pin.checkout.get().unwrap();
         let listed = || ReviewFile::listed(checkout, &table, &selection, &cancel);
@@ -773,18 +795,19 @@ fn a_listed_branch_file_stands_only_while_its_branch_base_and_history_do() {
         assert!(holds());
         for head in heads.iter().filter(|head| *head != start) {
             run(head);
-            assert!(!holds(), "{start:?} {head:?}");
+            assert!(!holds(), "{form:?} {start:?} {head:?}");
             run(start);
             assert!(holds());
         }
-        run(&["branch", "-f", "review-base", &right]);
-        assert!(!holds());
-        run(&["branch", "-f", "review-base", &left]);
-        assert!(holds());
         run(&["commit", "--allow-empty", "-qm", "more"]);
-        assert!(!holds());
+        assert!(!holds(), "{form:?} {start:?}");
         run(&["reset", "-q", "--hard", &right]);
         assert!(holds());
+        // Only a branch comparison names its base.
+        run(&["branch", "-f", "review-base", &right]);
+        let named = matches!(form, ChangeSource::Range(GitRangeChoice::Branch { .. }));
+        assert_eq!(holds(), !named, "{form:?}");
+        run(&["branch", "-f", "review-base", &left]);
         let shallow = dir.join(".git/shallow");
         fs::write(&shallow, format!("{left}\n")).unwrap();
         assert!(!holds());

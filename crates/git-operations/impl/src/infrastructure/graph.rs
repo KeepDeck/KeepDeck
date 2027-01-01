@@ -35,6 +35,28 @@ pub(super) struct Tips {
     boundary: Shallow,
 }
 
+/// Where HEAD and the shallow boundary were in one graph version. Small
+/// enough to outlive the tips, which hold every ref.
+#[derive(Clone)]
+pub(super) struct Place {
+    pub(super) graph: String,
+    pub(super) branch: Option<Box<[u8]>>,
+    /// None on an unborn branch.
+    pub(super) head: Option<String>,
+    pub(super) shallow: Shallow,
+}
+
+impl Tips {
+    pub(super) fn place(&self) -> Place {
+        Place {
+            graph: self.version.clone(),
+            branch: self.branch.clone(),
+            head: self.head.clone(),
+            shallow: self.boundary,
+        }
+    }
+}
+
 // There is only one snapshot probe per pin. Stage its inputs on that worker.
 // Only AcceptGraph publishes them, before answering the snapshot request.
 pub(super) fn prepare(pin: &Pin, snapshot: &Snapshot) -> Result<(), GitFailure> {

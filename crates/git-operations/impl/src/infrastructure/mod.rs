@@ -524,7 +524,7 @@ impl Reader {
                 graph::summary(pin, tips, scope, target, &cancelled).map(Observed::Summary)
             }
             Self::Changes(table, range, cancelled) => {
-                let page = table.page(pin, scope, tips.version.clone(), range, &cancelled)?;
+                let page = table.page(pin, scope, tips, range, &cancelled)?;
                 *pin.listed.lock().unwrap() = Arc::downgrade(&table);
                 Ok(Observed::Changes(page))
             }

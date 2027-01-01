@@ -1,6 +1,10 @@
 //! One immutable comparison per selected commit and parent. Keep the table
 //! after the cursor closes so earlier pages can still open their files.
-use super::{content, Pin};
+use super::{
+    content,
+    graph::{Place, Tips},
+    Pin,
+};
 use crate::domain::wire::GitRangeChoice;
 use crate::domain::wire::{
     GitCommitChange, GitCommitKind, GitCommitPage, GitCommitRange, GitCommitSide, GitComparison,
@@ -8,7 +12,7 @@ use crate::domain::wire::{
 };
 use crate::domain::{ChangeSource, Observed, Reply, Revision, GRAPH_PAGE_SIZE};
 use keepdeck_git::compare::range::{self, Choice};
-use keepdeck_git::{checkout::Checkout, compare, graph::trace, snapshot::Shallow, tree};
+use keepdeck_git::{checkout::Checkout, compare, graph::trace, tree};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use uuid::Uuid;
@@ -25,9 +29,7 @@ pub(super) struct Table {
 struct Data {
     selection: String,
     comparison: ChangeSource,
-    graph: String,
-    /// Read before the comparison: its graph version covers a later change.
-    shallow: Shallow,
+    place: Place,
     prepared: range::Prepared,
 }
 
@@ -172,31 +174,31 @@ impl Table {
             .is_some_and(|entry| entry.kind == compare::Kind::Renamed)
     }
 
-    /// The listed files and their shallow boundary, if this is exactly the
+    /// The listed files and where HEAD was, if this is exactly the
     /// comparison that the table was filled with.
     pub(super) fn listed(
         &self,
         graph: &str,
         comparison: &ChangeSource,
-    ) -> Option<(&range::Prepared, Shallow)> {
+    ) -> Option<(&range::Prepared, &Place)> {
         self.data
             .get()
-            .filter(|d| d.graph == graph && &d.comparison == comparison)
-            .map(|d| (&d.prepared, d.shallow))
+            .filter(|d| d.place.graph == graph && &d.comparison == comparison)
+            .map(|d| (&d.prepared, &d.place))
     }
 
     pub(super) fn page(
         &self,
         pin: &Pin,
         scope: String,
-        version: String,
+        tips: &Tips,
         comparison: ChangeSource,
         cancelled: &AtomicBool,
     ) -> Result<GitCommitPage, GitFailure> {
+        let version = tips.version.clone();
         checked(pin, cancelled, |checkout| {
             let mut offset = self.offset.try_lock().map_err(|_| GitFailure::Stale)?;
             if self.data.get().is_none() {
-                let shallow = Shallow::read(checkout).map_err(|_| GitFailure::Unavailable)?;
                 let prepared = range::prepare(checkout, &version, choice(&comparison), cancelled)
                     .map_err(failure)?;
                 if matches!(&comparison, ChangeSource::Range(GitRangeChoice::Branch { left, .. })
@@ -208,8 +210,7 @@ impl Table {
                     .set(Data {
                         selection: Uuid::new_v4().to_string(),
                         comparison: comparison.clone(),
-                        graph: version.clone(),
-                        shallow,
+                        place: tips.place(),
                         prepared,
                     })
                     .map_err(|_| GitFailure::Stale)?;

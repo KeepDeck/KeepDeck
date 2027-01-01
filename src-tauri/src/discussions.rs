@@ -89,24 +89,18 @@ type Verify = Box<dyn Fn(&Target, &Request, &AtomicBool) -> Option<()>>;
 struct GitAccess {
     checkout: Checkout,
     selection: Selection,
-    /// Read once per request when its commits are exact.
+    /// What the request has open, renewed at each gate.
     opened: OnceCell<Rc<ReviewFile>>,
 }
 
 impl GitAccess {
-    /// The selection as it is now. Exact commits keep their text, so only
-    /// what leads to them is checked. Files that can change are read again.
     fn file(&self, cancel: &AtomicBool) -> Option<Rc<ReviewFile>> {
-        if let Some(file) = self.opened.get().filter(|file| file.is_fixed()) {
-            return file.stands(&self.checkout, cancel).ok()?.then(|| file.clone());
+        if let Some(file) = self.opened.get() {
+            let file = file.clone();
+            return file.renew(&self.checkout, &self.selection, cancel).ok();
         }
-        self.checkout.verify().ok()?;
-        let fresh = Checkout::open(self.checkout.selected()).ok()?;
-        let file = Rc::new(ReviewFile::open(fresh, self.selection.clone(), cancel).ok()?);
-        self.checkout.verify().ok()?;
-        if file.is_fixed() {
-            let _ = self.opened.set(file.clone());
-        }
+        let file = ReviewFile::reopen(&self.checkout, &self.selection, cancel).ok()?;
+        let _ = self.opened.set(file.clone());
         Some(file)
     }
 
