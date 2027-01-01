@@ -1,6 +1,6 @@
 //! The ledger's figures: what is asked of them, and how it is worked out.
-//! Plain functions over the ledger's rows, `now` and the reader's zone, with
-//! nothing kept between two questions.
+//! Plain functions over an immutable index of ledger rows, `now` and the
+//! reader's zone. Consecutive reports share the unchanged parts of the index.
 //!
 //! - [`ask`] — the questions and their answers;
 //! - [`spans`] — the time a period is, what it is compared with, and how
@@ -21,8 +21,10 @@ pub mod answer;
 pub mod ask;
 pub mod compare;
 pub mod groups;
+pub(super) mod index;
 pub mod known;
 pub mod rhythm;
+mod rows;
 pub mod spans;
 pub mod state;
 pub mod streak;

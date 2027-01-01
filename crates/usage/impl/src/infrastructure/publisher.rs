@@ -37,7 +37,11 @@ pub trait Page: Send + Sync + 'static {
 }
 
 #[derive(Default)]
-pub struct Told(Mutex<Held>);
+pub struct Told {
+    held: Mutex<Held>,
+    /// The newest ledger already read. Only first readers take this lock.
+    base: Mutex<Option<Arc<Published>>>,
+}
 
 #[derive(Default)]
 struct Held {
@@ -80,6 +84,7 @@ const TRIES: usize = 3;
 
 /// A state of the ledger that differs from the one before.
 pub(super) struct Published {
+    rev: u64,
     pub snapshot: Snapshot,
     /// Worked out for the first who asks: a state nobody asks about costs
     /// nothing.
@@ -143,7 +148,7 @@ impl Told {
     pub fn ask(&self, questions: &[Question], now: i64, zone: &Zone, read: impl Fn(&[Cut]) -> Option<Earlier>) -> Option<Reply> {
         let (state, over) = self.state_for(questions, now, read)?;
         let State { rev, published, days, won, measured } = state;
-        let figures = published.figures.get_or_init(|| Figures::of(&published.snapshot));
+        let figures = self.figures(&published);
         let awards = measured.zip(won).filter(|_| questions.contains(&Question::Awards)).map(|(measured, won)| standing(&measured, &won));
         let reports = days.as_deref().filter(|_| questions.contains(&Question::Streak)).map(instants);
         let beside = Beside { rev, over, reports, awards };
@@ -152,6 +157,27 @@ impl Told {
             log::warn!(target: LOG, "no answer to {} questions asked at {now}: a day of theirs is past the calendar", questions.len());
         }
         reply
+    }
+
+    /// A state can be pinned before a newer one but read after it. Give it
+    /// its own figures without rolling back the base for future readers.
+    fn figures<'a>(&self, published: &'a Arc<Published>) -> &'a Figures {
+        if let Some(figures) = published.figures.get() {
+            return figures;
+        }
+        let mut base = self.base.lock().unwrap_or_else(PoisonError::into_inner);
+        let figures = published.figures.get_or_init(|| {
+            base.as_ref()
+                .filter(|before| before.rev < published.rev)
+                .and_then(|before| before.figures.get()?.updated(&before.snapshot, &published.snapshot))
+                .unwrap_or_else(|| Figures::of(&published.snapshot))
+        });
+        if base.as_ref().is_none_or(|before| before.rev < published.rev) {
+            let previous = base.replace(published.clone());
+            drop(base);
+            drop(previous);
+        }
+        figures
     }
 
     /// The state told last, and what it counts too much for the windows asked
@@ -164,7 +190,7 @@ impl Told {
                 let held = self.lock();
                 (held.state()?, held.revision)
             };
-            let cuts = cuts(&state.published.snapshot, questions, now);
+            let cuts = cuts(self.figures(&state.published), questions, now);
             if cuts.is_empty() {
                 return Some((state, Overcounted::default()));
             }
@@ -208,8 +234,9 @@ impl Told {
         if let Some(contents) = new {
             // In its place before the page is told: who asks then has it.
             let snapshot = Snapshot::of(contents, now());
-            previous = held.published.replace(Arc::new(Published { snapshot, figures: OnceLock::new() }));
             held.rev += 1;
+            let rev = held.rev;
+            previous = held.published.replace(Arc::new(Published { rev, snapshot, figures: OnceLock::new() }));
         }
         if is_new || held.status.as_ref() != Some(&status) {
             held.status = Some(status);
@@ -299,7 +326,7 @@ impl Told {
     }
 
     fn lock(&self) -> MutexGuard<'_, Held> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -344,7 +371,7 @@ pub async fn publish(states: watch::Receiver<At<ledger::State>>, told: Arc<Told>
 
 /// Hand on what `of` takes from each state, until the machine is gone. Taken
 /// under the borrow, told outside it: the machine goes on.
-pub(super) async fn follow<S, T>(mut states: watch::Receiver<At<S>>, of: impl Fn(&S) -> T, tell: impl Fn(T)) {
+pub(super) async fn follow<S, T>(mut states: watch::Receiver<At<S>>, of: impl Fn(&S) -> T, mut tell: impl FnMut(T)) {
     loop {
         let taken = of(&states.borrow_and_update().value);
         tell(taken);
