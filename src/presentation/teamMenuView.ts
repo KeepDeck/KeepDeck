@@ -144,7 +144,7 @@ export function addMemberRefusal(ws: Pick<Workspace, "panes">, teamId: string, g
 
 /** Why this team's next sessions cannot be sent elsewhere now. It waits for
  * the same things a new member does, and for a directory to move from. */
-function changeDirectoryRefusal(team: Pick<Team, "location">, gates: TeamGates | null): string | null {
+export function changeDirectoryRefusal(team: Pick<Team, "location">, gates: TeamGates | null): string | null {
   return gateRefusal(gates?.addMember) ?? gateRefusal(team.location.kind === "attached" ? null : { kind: "provisioning" });
 }
 

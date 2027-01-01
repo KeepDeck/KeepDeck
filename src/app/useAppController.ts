@@ -47,12 +47,14 @@ import { artifactsDoorOpen } from "./artifacts/door";
 import { tasksDoorsOf } from "./tasks/tasksDoors";
 import {
   closeHotkeyTarget,
+  findTeam,
   findWorkspace,
   findWorkspaceByRef,
   paneHasProcess,
   openTeamOf,
   stagePanes,
   visibleWorkspaces,
+  WORKSPACE_GONE_MESSAGE,
   type Workspace,
   type WorkspacePlace,
 } from "../domain/deck";
@@ -71,6 +73,7 @@ import { pluginCrashes, subscribePluginCrashes } from "./pluginHealth";
 import { addTeamDoorOpen, bellDoorOpen, dockDoorOpen, memberDoor } from "./doors";
 import { BAR_WORDS, type BarLevel } from "../presentation/barView";
 import type { PlaceStart } from "../presentation/newTeamPlace";
+import { changeDirectoryRefusal } from "../presentation/teamMenuView";
 import { agentMark, type MarkOf } from "../presentation/agentMark";
 import { layoutMark, WORKSPACE_WORDS, type WorkspaceCrumbView } from "../presentation/workspaceCrumbView";
 import { stripView } from "../presentation/stripView";
@@ -591,6 +594,17 @@ export function useAppController(runtime: AppRuntime) {
         });
       },
       teamFormOpen: agentFlow.dialog !== null,
+      /** "Change working directory…" of a team's row: the same form as the
+       * card's, over the window. The project on screen stays there. Answers why
+       * it did not open, or null. */
+      onChangeTeamDirectory: (workspace: WorkspaceRef, teamId: string, onDone: (watched: boolean) => void): string | null => {
+        const ws = findWorkspaceByRef(deck.workspaces, workspace);
+        const team = ws && !ws.archived ? findTeam(ws, teamId) : undefined;
+        if (!ws || !team) return WORKSPACE_GONE_MESSAGE;
+        const refusal = changeDirectoryRefusal(team, orchestrator.teamActs(ws.id, teamId)?.gates ?? null);
+        if (refusal === null) void agentFlow.openFor(ws, { kind: "team-place", teamId, onDone });
+        return refusal;
+      },
       /** A worktree's team, from its row: the window let go, the team
        * open, its workspace on screen — as any team is activated. */
       onOpenTeam: (wsId: string, teamId: string) => {

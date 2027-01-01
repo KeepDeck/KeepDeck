@@ -96,8 +96,10 @@ export type AgentDialogOpening =
   /** `start`: the folder or the worktree it was asked from. `onMade`: the team
    * was made while this form stood. */
   | { kind: "new-team"; start?: PlaceStart; onMade?(): void }
-  /** Where the team `teamId` starts its next sessions. */
-  | { kind: "team-place"; teamId: string }
+  /** Where the team `teamId` starts its next sessions. `onDone`: what the form
+   * asked for is over without a refusal. `watched` is false when the form was
+   * closed before that, and the team may then stand where it stood. */
+  | { kind: "team-place"; teamId: string; onDone?(watched: boolean): void }
   /** `session`: a recorded session the dialog opens already picked.
    * `role`: a role picked before it opened, where one was. */
   | { kind: "member"; teamId: string; session?: SessionPreset; role?: string };
@@ -136,8 +138,8 @@ export interface AgentDialogSpec {
   remoteEnabled: boolean;
   /** The form of a team's place. Null for a member. */
   newTeam: NewTeamAsk | null;
-  /** What follows once this form's team is made. */
-  onMade?(): void;
+  /** What follows once this form is answered without a refusal. */
+  onDone?(watched: boolean): void;
 }
 
 /** The standing team a dialog is for, on the deck as it is now. */
@@ -269,7 +271,7 @@ export function useAgentDialog(
     // A question about a directory is standing: the person answers it first.
     if (askRef.current) return;
     const folders = worktreeSources(ws);
-    const openForm = (target: AgentDialogTarget, from: Pick<NewTeamAsk, "start" | "project">, onMade?: () => void) => {
+    const openForm = (target: AgentDialogTarget, from: Pick<NewTeamAsk, "start" | "project">, onDone?: AgentDialogSpec["onDone"]) => {
       sent.current = null;
       setDialog({
         workspace,
@@ -278,14 +280,14 @@ export function useAgentDialog(
         defaultYolo: nextYolo(),
         remoteEnabled: getSettings()?.remoteAgents === true,
         newTeam: { folders, ...from, sending: false, refusal: null, revision: 0 },
-        onMade,
+        onDone,
       });
     };
     if (opening.kind === "team-place") {
       const team = findTeam(ws, opening.teamId);
       // A team still being made has no place to leave.
       if (team?.location.kind !== "attached") return;
-      openForm({ kind: "team-place", teamId: team.id, teamName: team.name }, { start: startOfTeam(team, folders) });
+      openForm({ kind: "team-place", teamId: team.id, teamName: team.name }, { start: startOfTeam(team, folders) }, opening.onDone);
       return;
     }
     const { start, onMade } = opening;
@@ -293,7 +295,9 @@ export function useAgentDialog(
     if (start && !folders.some(({ id }) => id === start.folderId)) return;
     // Named the way the deck would name it unasked, so the field opens
     // filled and a person who does not care presses Create.
-    openForm({ kind: "new-team", suggestedName: nextAutoTeamName(ws) }, start ? { start, project: ws.name } : {}, onMade);
+    openForm({ kind: "new-team", suggestedName: nextAutoTeamName(ws) }, start ? { start, project: ws.name } : {}, (watched) => {
+      if (watched) onMade?.();
+    });
   };
 
   /** Which notice a refused door reports through — the one presentation
@@ -357,13 +361,16 @@ export function useAgentDialog(
     };
     const answer = (outcome: DoorOutcome): void => {
       if (outcome.kind === "refused") return refused(outcome.message);
-      if (!standing()) return;
+      const watched = standing();
       if (outcome.kind === "done") {
-        sent.current = null;
-        setDialog(null);
-        dlg.onMade?.();
+        if (watched) {
+          sent.current = null;
+          setDialog(null);
+        }
+        dlg.onDone?.(watched);
         return;
       }
+      if (!watched) return;
       setSharedAsk({
         users: outcome.users,
         path: outcome.path,

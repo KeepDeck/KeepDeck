@@ -1,9 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import type {
-  RepoCheckout,
-  UnheldRemovalRequest,
-  Workspace,
-} from "../../domain/deck";
+import { findTeam, type RepoCheckout, type UnheldRemovalRequest, type Workspace } from "../../domain/deck";
 import { intentOutcomeText } from "../../presentation/lifecycleWords";
 import type { FolderUsage } from "../../ipc/generated/lifecycle/FolderUsage";
 import type { WorkspacePatch } from "../../ipc/generated/lifecycle/WorkspacePatch";
@@ -14,6 +10,8 @@ import {
   folderDialogView,
   offersFolderRemoval,
   projectFolderGroups,
+  recordedFolder,
+  teamDirectoryNotice,
   workspacesWindowView,
   type FolderCheckState,
   type FolderDialogState,
@@ -27,7 +25,7 @@ import { CloseButton } from "../../ui/CloseButton";
 import { ModalOverlay } from "../../ui/ModalOverlay";
 import { isBehindModalLayer } from "../../ui/inertBackground";
 import { useEscape } from "../../ui/useEscape";
-import { ProjectFolderAdd, ProjectFolderGroups, type ProjectFolderRow } from "./ProjectFolders";
+import { ProjectFolderAdd, ProjectFolderGroups, type ProjectFolderRow, type TeamDoors } from "./ProjectFolders";
 import { ProjectFolderChangeDialog } from "./ProjectFolderChangeDialog";
 import { ProjectFolderUsageDialog } from "./ProjectFolderUsageDialog";
 import { WorktreesSection } from "./WorktreesSection";
@@ -56,6 +54,10 @@ export interface WorkspacesDialogProps extends ProjectFolderChangeDoors {
   onNewTeam(workspace: WorkspaceRef, start: PlaceStart): void;
   /** Its form stands over this window. */
   teamFormOpen: boolean;
+  /** Open the form of a team's next working directory over this window: why it
+   * did not open, or null. `onDone` comes once it is answered without a refusal,
+   * `watched` while the form still stood. */
+  onChangeTeamDirectory(workspace: WorkspaceRef, teamId: string, onDone: (watched: boolean) => void): string | null;
   /** Open a team a worktree belongs to — its workspace brought on screen. */
   onOpenTeam(wsId: string, teamId: string): void;
   creationOpen: boolean;
@@ -92,6 +94,7 @@ export function WorkspacesDialog({
   onRemoveWorktree,
   onNewTeam,
   teamFormOpen,
+  onChangeTeamDirectory,
   onOpenTeam,
   creationOpen,
   onNewProject,
@@ -172,6 +175,7 @@ export function WorkspacesDialog({
                   onRemoveWorktree={onRemoveWorktree}
                   onNewTeam={onNewTeam}
                   teamFormOpen={teamFormOpen}
+                  onChangeTeamDirectory={onChangeTeamDirectory}
                   onOpenTeam={onOpenTeam}
                 />
               </Page>
@@ -185,7 +189,7 @@ export function WorkspacesDialog({
 
 type ProjectDirectoriesProps = ProjectFolderChangeDoors & Pick<WorkspacesDialogProps,
   "workspaces" | "onAddFolder" | "folderUsage" | "onDetachFolder"
-  | "inspectRepo" | "listWorktrees" | "claimsOn" | "onRemoveWorktree" | "onNewTeam" | "teamFormOpen" | "onOpenTeam"
+  | "inspectRepo" | "listWorktrees" | "claimsOn" | "onRemoveWorktree" | "onNewTeam" | "teamFormOpen" | "onChangeTeamDirectory" | "onOpenTeam"
 > & { page: WorkspacePageView };
 
 type FolderInquiry = {
@@ -209,26 +213,65 @@ function ProjectDirectories({
   onRemoveWorktree,
   onNewTeam,
   teamFormOpen,
+  onChangeTeamDirectory,
   onOpenTeam,
 }: ProjectDirectoriesProps) {
   const { workspace } = page;
   // The dialog survives checkout-list refreshes while its workspace page is open.
   const [inquiry, setInquiry] = useState<FolderInquiry | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  /** The words of the last act, or the team it moved. */
+  const [notice, setNotice] = useState<string | { movedTeam: string } | null>(null);
+  const said = notice === null || typeof notice === "string" ? notice : teamDirectoryNotice(workspace, notice.movedTeam);
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const [worktreesRevision, setWorktreesRevision] = useState(0);
+  const [teamDoors] = useState<TeamDoors>(() => new Map());
   const foldersHeading = useRef<HTMLHeadingElement>(null);
-  const restoreFocus = useRef<HTMLElement | null>(null);
+  /** A team is named, not its button: its row can move to another folder. */
+  const restoreFocus = useRef<HTMLElement | { team: string } | null>(null);
   const submitted = useRef<FolderInquiry | null>(null);
   const view = inquiry && folderDialogView(workspace, inquiry.folder, inquiry);
   const openTeam = page.fields.editable ? (teamId: string) => onOpenTeam(page.id, teamId) : undefined;
   const change = useProjectFolderChange(workspace, foldersHeading, setNotice, { pickFolder, previewFolderChange, onChangeFolder });
 
   useLayoutEffect(() => {
-    if (inquiry || teamFormOpen || !restoreFocus.current) return;
     const opener = restoreFocus.current;
+    if (inquiry || teamFormOpen || !opener) return;
+    if (!(opener instanceof HTMLElement)) {
+      const team = findTeam(workspace, opener.team);
+      const folder = team ? recordedFolder(team) : null;
+      if (folder !== null && collapsed.has(folder)) {
+        // Its row is folded away. Come back once it is shown.
+        setCollapsed((previous) => new Set([...previous].filter((id) => id !== folder)));
+        return;
+      }
+      restoreFocus.current = null;
+      const door = teamDoors.get(opener.team) ?? foldersHeading.current;
+      // Scrolled to: the folder it went to may be out of sight.
+      if (!isBehindModalLayer(door)) door?.focus();
+      return;
+    }
     restoreFocus.current = null;
     const target = opener.isConnected ? opener : foldersHeading.current;
     if (!isBehindModalLayer(target)) target?.focus({ preventScroll: true });
-  }, [inquiry, teamFormOpen]);
+  }, [inquiry, teamFormOpen, collapsed, workspace, teamDoors]);
+
+  function toggle(folderId: string) {
+    setCollapsed((previous) => {
+      const next = new Set(previous);
+      if (!next.delete(folderId)) next.add(folderId);
+      return next;
+    });
+  }
+
+  function changeDirectory(teamId: string) {
+    if (inquiry || change.view) return;
+    const refusal = onChangeTeamDirectory({ id: workspace.id, instance: workspace.instance }, teamId, (watched) => {
+      setWorktreesRevision((n) => n + 1);
+      if (watched) setNotice({ movedTeam: teamId });
+    });
+    setNotice(refusal);
+    if (refusal === null) restoreFocus.current = { team: teamId };
+  }
 
   function newTeam(start: PlaceStart, opener: HTMLButtonElement) {
     if (inquiry || change.view) return;
@@ -284,7 +327,7 @@ function ProjectDirectories({
         {page.fields.editable && (
           <ProjectFolderAdd workspace={workspace} pickFolder={pickFolder} onAddFolder={onAddFolder} />
         )}
-        {notice && <span className="settings__hint workspaces__folder-feedback" role="status">{notice}</span>}
+        {said && <span className="settings__hint workspaces__folder-feedback" role="status">{said}</span>}
       </div>
       <WorktreesSection
         workspace={workspace}
@@ -294,10 +337,15 @@ function ProjectDirectories({
         onRemove={(request) => onRemoveWorktree(workspace, request)}
         onNewTeam={newTeam}
         onOpenTeam={onOpenTeam}
+        revision={worktreesRevision}
         renderFolders={(linked) => (
           <ProjectFolderGroups
             groups={projectFolderGroups(workspace, linked)}
             inspectRepo={inspectRepo}
+            collapsed={collapsed}
+            onToggle={toggle}
+            teamDoors={teamDoors}
+            onChangeDirectory={page.fields.editable ? changeDirectory : null}
             onOpenTeam={openTeam ?? null}
             onChange={page.fields.editable ? (folder, opener) => {
               if (!inquiry) change.open(folder, opener);

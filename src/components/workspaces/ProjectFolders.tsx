@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ChevronDownIcon, ChevronIcon, GitBranchIcon, PlusIcon } from "@keepdeck/ui-kit/icons";
 import type { IntentOutcome } from "../../domain/lifecycle";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
@@ -18,6 +18,8 @@ import { isBehindModalLayer } from "../../ui/inertBackground";
 type Groups = ReturnType<typeof projectFolderGroups>;
 export type ProjectFolderRow = Groups["folders"][number];
 type OpenFolderDialog = (folder: ProjectFolderRow, opener: HTMLButtonElement) => void;
+/** The "Change working directory…" buttons on the page, by team. */
+export type TeamDoors = Map<string, HTMLButtonElement>;
 type InspectRepo = (path: string) => Promise<FolderGitInfo>;
 
 export function ProjectFolderAdd({
@@ -89,6 +91,10 @@ export function ProjectFolderAdd({
 export function ProjectFolderGroups({
   groups,
   inspectRepo,
+  collapsed,
+  onToggle,
+  teamDoors,
+  onChangeDirectory,
   onOpenTeam,
   onSavedSessions,
   onNewTeam,
@@ -97,12 +103,33 @@ export function ProjectFolderGroups({
 }: {
   groups: Groups;
   inspectRepo: InspectRepo;
+  /** The folders whose teams are folded away, by id. */
+  collapsed: ReadonlySet<string>;
+  onToggle(folderId: string): void;
+  teamDoors: TeamDoors;
+  onChangeDirectory: ((teamId: string) => void) | null;
   onOpenTeam: ((teamId: string) => void) | null;
   onSavedSessions: OpenFolderDialog;
   onNewTeam: OpenFolderDialog | null;
   onChange: OpenFolderDialog | null;
   onRemove: OpenFolderDialog | null;
 }) {
+  // A team can move to another folder's list while its button has the keyboard.
+  const moved = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const door = moved.current === null ? undefined : teamDoors.get(moved.current);
+    moved.current = null;
+    if (door && !isBehindModalLayer(door)) door.focus();
+  });
+  const renderTeams = (teams: readonly FolderTeamView[]) => (
+    <FolderTeams
+      teams={teams}
+      doors={teamDoors}
+      moved={moved}
+      onChangeDirectory={onChangeDirectory}
+      onOpenTeam={onOpenTeam}
+    />
+  );
   return (
     <div className="workspaces__folder-groups">
       {groups.folders.map((folder) => (
@@ -110,7 +137,9 @@ export function ProjectFolderGroups({
           key={JSON.stringify([folder.id, folder.path])}
           folder={folder}
           inspectRepo={inspectRepo}
-          onOpenTeam={onOpenTeam}
+          expanded={!collapsed.has(folder.id)}
+          onToggle={() => onToggle(folder.id)}
+          renderTeams={renderTeams}
           onSavedSessions={onSavedSessions}
           onNewTeam={onNewTeam}
           onChange={onChange}
@@ -120,7 +149,7 @@ export function ProjectFolderGroups({
       {groups.other.length > 0 && (
         <details className="workspaces__folder-group" open>
           <summary className="workspaces__folder-summary">{WORKSPACES_WORDS.otherTeams}</summary>
-          <FolderTeams teams={groups.other} onOpenTeam={onOpenTeam} />
+          {renderTeams(groups.other)}
         </details>
       )}
     </div>
@@ -130,7 +159,9 @@ export function ProjectFolderGroups({
 function FolderGroup({
   folder,
   inspectRepo,
-  onOpenTeam,
+  expanded,
+  onToggle,
+  renderTeams,
   onSavedSessions,
   onNewTeam,
   onChange,
@@ -138,14 +169,15 @@ function FolderGroup({
 }: {
   folder: ProjectFolderRow;
   inspectRepo: InspectRepo;
-  onOpenTeam: ((teamId: string) => void) | null;
+  expanded: boolean;
+  onToggle(): void;
+  renderTeams(teams: readonly FolderTeamView[]): ReactNode;
   onSavedSessions: OpenFolderDialog;
   onNewTeam: OpenFolderDialog | null;
   onChange: OpenFolderDialog | null;
   onRemove: OpenFolderDialog | null;
 }) {
   const [repo, setRepo] = useState<FolderGitInfo | null>(null);
-  const [expanded, setExpanded] = useState(true);
   useEffect(() => {
     let current = true;
     void inspectRepo(folder.path).then(
@@ -173,7 +205,7 @@ function FolderGroup({
           type="button"
           className="workspaces__folder-heading"
           aria-expanded={expanded}
-          onClick={() => setExpanded(!expanded)}
+          onClick={onToggle}
         >
           <ChevronDownIcon />
           {heading}
@@ -213,7 +245,7 @@ function FolderGroup({
           </div>
         )}
       </div>
-      {hasTeams && expanded && <FolderTeams teams={folder.teams} onOpenTeam={onOpenTeam} />}
+      {hasTeams && expanded && renderTeams(folder.teams)}
       {expanded && (
         <div className="workspaces__folder-sessions">
           <Button
@@ -231,8 +263,11 @@ function FolderGroup({
   );
 }
 
-function FolderTeams({ teams, onOpenTeam }: {
+function FolderTeams({ teams, doors, moved, onChangeDirectory, onOpenTeam }: {
   teams: readonly FolderTeamView[];
+  doors: TeamDoors;
+  moved: RefObject<string | null>;
+  onChangeDirectory: ((teamId: string) => void) | null;
   onOpenTeam: ((teamId: string) => void) | null;
 }) {
   return (
@@ -256,9 +291,44 @@ function FolderTeams({ teams, onOpenTeam }: {
             <span className="workspaces__path" title={team.path}>{team.path}</span>
           </span>
           <span className="workspaces__count">{team.agents}</span>
+          {onChangeDirectory && (
+            <TeamDirectoryButton team={team} doors={doors} moved={moved} onPress={onChangeDirectory} />
+          )}
         </li>
       ))}
     </ul>
+  );
+}
+
+function TeamDirectoryButton({ team, doors, moved, onPress }: {
+  team: FolderTeamView;
+  doors: TeamDoors;
+  moved: RefObject<string | null>;
+  onPress(teamId: string): void;
+}) {
+  const button = useRef<HTMLButtonElement>(null);
+  const { id } = team;
+  useLayoutEffect(() => {
+    const node = button.current;
+    if (!node) return;
+    doors.set(id, node);
+    return () => {
+      // Still in the document here, so the keyboard is still on it.
+      if (document.activeElement === node) moved.current = id;
+      if (doors.get(id) === node) doors.delete(id);
+    };
+  }, [doors, moved, id]);
+  return (
+    <Button
+      ref={button}
+      className="workspaces__team-directory"
+      variant="ghost"
+      size="sm"
+      label={WORKSPACES_WORDS.changeTeamDirectoryLabel(team.name)}
+      onClick={() => onPress(id)}
+    >
+      {WORKSPACES_WORDS.changeTeamDirectory}
+    </Button>
   );
 }
 

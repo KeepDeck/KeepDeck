@@ -369,6 +369,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               onRemoveWorktree={workspacesWindow.onRemoveWorktree}
               onNewTeam={workspacesWindow.onNewTeam}
               teamFormOpen={workspacesWindow.teamFormOpen}
+              onChangeTeamDirectory={workspacesWindow.onChangeTeamDirectory}
               onOpenTeam={workspacesWindow.onOpenTeam}
               creationOpen={workspacesWindow.creationOpen}
               onNewProject={workspacesWindow.onNewProject}

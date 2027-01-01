@@ -74,6 +74,7 @@ describe("WorkspacesDialog", () => {
       minted: { workspace: null, team: null, panes: [] },
     })),
     onNewTeam: vi.fn<WorkspacesDialogProps["onNewTeam"]>(),
+    onChangeTeamDirectory: vi.fn<WorkspacesDialogProps["onChangeTeamDirectory"]>(() => null),
     onOpenTeam: vi.fn(),
     onNewProject: vi.fn(),
   };
@@ -235,6 +236,41 @@ describe("WorkspacesDialog", () => {
     await render({ ...shown, teamFormOpen: true });
     await render(shown);
     expect(document.activeElement).toBe(opener());
+  });
+
+  it("comes back to a team's row after its directory was changed, wherever the row is by then", async () => {
+    const at = (folder: typeof kernel): WorkspacesDialogProps["workspaces"] => [DECK[0], {
+      ...project,
+      teams: [{ id: "review", name: "Review", location: { kind: "attached", cwd: folder.path }, target: { kind: "main", folderId: folder.id } }],
+    }];
+    const change = () => present(
+      document.querySelector<HTMLButtonElement>('[aria-label="Change working directory for Review"]'), "the team's directory action",
+    );
+    const folderOf = (node: Element) => node.closest(".workspaces__folder-group")?.querySelector(".workspaces__path")?.textContent;
+    await render(inspected);
+    const heading = present(
+      [...document.querySelectorAll<HTMLButtonElement>(".workspaces__folder-heading")].find((row) => folderOf(row) === kernel.path), "the kernel's heading",
+    );
+    act(() => heading.click());
+
+    act(() => change().click());
+    expect(acts.onChangeTeamDirectory).toHaveBeenCalledExactlyOnceWith(
+      { id: project.id, instance: project.instance }, "review", expect.any(Function),
+    );
+    // Moved into a folder whose teams are folded away.
+    await render({ ...inspected, teamFormOpen: true });
+    await render({ ...inspected, workspaces: at(kernel), teamFormOpen: true });
+    await render({ ...inspected, workspaces: at(kernel) });
+    expect(folderOf(change())).toBe(kernel.path);
+    expect(document.activeElement).toBe(change());
+
+    // Closed with the request on its way: the row moves under the keyboard.
+    act(() => change().click());
+    await render({ ...inspected, workspaces: at(kernel), teamFormOpen: true });
+    await render({ ...inspected, workspaces: at(kernel) });
+    await render({ ...inspected, workspaces: at(k0) });
+    expect(folderOf(change())).toBe(k0.path);
+    expect(document.activeElement).toBe(change());
   });
 
   it("returns focus after cancellation and lets the user retry a refused addition", async () => {

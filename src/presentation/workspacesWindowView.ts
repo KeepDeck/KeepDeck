@@ -16,6 +16,7 @@ import {
   teamHeldPath,
   teamsOf,
   type ProjectFolder,
+  type Team,
   type Workspace,
   type WorkspaceArchived,
 } from "../domain/deck";
@@ -25,7 +26,8 @@ import type { FolderUser } from "../ipc/generated/lifecycle/FolderUser";
 import { formatAge } from "./format";
 import { counted } from "./countWords";
 import { intentOutcomeText } from "./lifecycleWords";
-import { teamBranchOf } from "./teamCardView";
+import { TEAM_CARD_WORDS, teamBranchOf } from "./teamCardView";
+import { TEAM_MENU_WORDS } from "./teamMenuView";
 import { workspaceMarks } from "./workspaceMark";
 import { worktreeSources, type ListedWorktree } from "./worktreeTableView";
 
@@ -63,6 +65,9 @@ export const WORKSPACES_WORDS = {
   noTeams: "No teams assigned",
   otherTeams: "Other team directories",
   openTeam: (name: string) => `Open team ${name}`,
+  changeTeamDirectory: TEAM_MENU_WORDS.label["change-directory"],
+  changeTeamDirectoryLabel: TEAM_CARD_WORDS.changeDirectory,
+  teamDirectoryChanged: (name: string, path: string) => `${name} · New sessions start in ${path}`,
   worktreeFolder: "Worktree directory",
   choose: "Choose…",
   clear: "Clear",
@@ -243,8 +248,20 @@ export function folderGitLocation(repo: FolderGitInfo | null): string | null {
   return repo?.isRepo ? gitLocation(repo.branch, repo.head) : null;
 }
 
-/** Group by the recorded main target, the explicit source of a pending
- * worktree, or the attached path and its listed Git registration. */
+/** The project folder a team's place is recorded under, its own or a
+ * worktree's. Null for an older placement and for one still being made. */
+export function recordedFolder({ target }: Pick<Team, "target">): string | null {
+  return target?.kind === "main" || target?.kind === "linked" ? target.folderId : null;
+}
+
+/** What Projects says once a team's next sessions were sent elsewhere. */
+export function teamDirectoryNotice(ws: Workspace, teamId: string): string | null {
+  const team = findTeam(ws, teamId);
+  return team ? WORKSPACES_WORDS.teamDirectoryChanged(team.name, teamHeldPath(team)) : null;
+}
+
+/** Group by the recorded folder, the explicit source of a pending worktree,
+ * or the attached path and its listed Git registration. */
 export function projectFolderGroups(ws: Workspace, linked: readonly ListedWorktree[]) {
   const folders = worktreeSources(ws).map(({ id, path }) => ({
     id,
@@ -262,11 +279,12 @@ export function projectFolderGroups(ws: Workspace, linked: readonly ListedWorktr
       : [];
     const checkout = checkouts[0]?.checkout;
     const sourceIds = new Set(checkouts.map(({ source }) => source.id));
+    const recorded = recordedFolder(team);
     const folder = folders.find((candidate) => {
-      if (team.target?.kind === "main") return candidate.id === team.target.folderId;
+      if (recorded !== null) return candidate.id === recorded;
       const source = team.location.kind === "provisioning" ? team.location.intent.repo : path;
       return sameDirectory(candidate.path, source);
-    }) ?? (team.target?.kind !== "main" && sourceIds.size === 1
+    }) ?? (recorded === null && sourceIds.size === 1
       ? folders.find((candidate) => sourceIds.has(candidate.id))
       : undefined);
     const row = {

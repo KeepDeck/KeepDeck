@@ -118,7 +118,7 @@ describe("workspacesWindowView — the page", () => {
 });
 
 describe("projectFolderGroups", () => {
-  it("groups teams by main folder ID, attached path, or registered worktree source", () => {
+  it("groups teams by recorded folder ID, attached path, or registered worktree source", () => {
     const kernel = { id: "kernel", path: "/projects/kernel" };
     const k0 = { id: "k0", path: "/projects/k0" };
     const notes = { id: "notes", path: "/projects/notes" };
@@ -129,6 +129,11 @@ describe("projectFolderGroups", () => {
         { id: "main-team", name: "Research", target: { kind: "main", folderId: kernel.id }, location: { kind: "attached", cwd: kernel.path } },
         { id: "legacy-team", name: "Kernel maintenance", location: { kind: "attached", cwd: kernel.path } },
         { id: "linked-team", name: "k0", location: { kind: "attached", cwd: checkoutPath } },
+        // Its worktree was made after the list was read.
+        {
+          id: "moved-team", name: "UART", location: { kind: "attached", cwd: "/worktrees/uart", branch: "uart" },
+          target: { kind: "linked", folderId: kernel.id, path: "/worktrees/uart", registration: { checkout: "1:3", admin: "1:4" } },
+        },
       ],
     });
     const { folders, other } = projectFolderGroups(project, [{
@@ -144,7 +149,7 @@ describe("projectFolderGroups", () => {
       k0: { path: k0.path, checkouts: {} },
       kernel: {
         path: kernel.path,
-        checkouts: { "main-team": kernel.path, "legacy-team": kernel.path, "linked-team": checkoutPath },
+        checkouts: { "main-team": kernel.path, "legacy-team": kernel.path, "linked-team": checkoutPath, "moved-team": "/worktrees/uart" },
       },
       notes: { path: notes.path, checkouts: {} },
     });

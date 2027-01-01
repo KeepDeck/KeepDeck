@@ -224,7 +224,7 @@ export function registerSpawnCommands(
               throw new CommandRefusal(sharedDirectoryChanged);
             case "required":
               throw new CommandRefusal(sharedDirectoryRefusal(
-                selection.checked, directoryUsers(deps.deck().workspaces, selection.users), selection.confirmation,
+                selection.checked, directoryUsers(deps.deck().workspaces, selection.users, "workspace"), selection.confirmation,
               ));
             case "allowed":
               return { landed: await deps.createTeam({ workspace, name: name ?? "", site: selection.site, member: { pane, role, asker: asker.kind } }) };

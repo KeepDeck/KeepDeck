@@ -443,7 +443,16 @@ button.workspaces__folder-heading {
   font-size: var(--kd-font-small);
 }
 
-.workspaces__folder-team .kd-btn {
+.workspaces__folder-team > .workspaces__folder-info {
+  flex: 1;
+}
+
+.workspaces__folder-team > .workspaces__team-directory {
+  flex: none;
+  white-space: nowrap;
+}
+
+.workspaces__folder-team .workspaces__folder-info .kd-btn {
   padding: 2px 4px;
   margin-left: -4px;
   color: var(--kd-text);

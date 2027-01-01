@@ -28,6 +28,8 @@ export interface WorktreesSectionProps {
   onNewTeam(start: PlaceStart, opener: HTMLButtonElement): void;
   /** Open the team a checkout belongs to. */
   onOpenTeam(wsId: string, teamId: string): void;
+  /** The list is read again when this changes. */
+  revision?: number;
   /** Folder groups use the same sourced checkout listing as the table. */
   renderFolders?(linked: readonly ListedWorktree[]): ReactNode;
 }
@@ -52,6 +54,7 @@ function WorktreesForSources({
   onRemove,
   onNewTeam,
   onOpenTeam,
+  revision,
   renderFolders,
 }: WorktreesSectionProps & { sources: readonly ProjectFolder[] }) {
   const [folders] = useState(sources);
@@ -80,7 +83,7 @@ function WorktreesForSources({
     return () => {
       current = false;
     };
-  }, [listWorktrees, claimsOn, folders, reads]);
+  }, [listWorktrees, claimsOn, folders, reads, revision]);
 
   const ready = folders.map((source) => listings.get(source.id)).filter((listing) => Array.isArray(listing));
   const linked = ready.flat();
