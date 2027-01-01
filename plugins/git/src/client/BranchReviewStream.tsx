@@ -1,0 +1,614 @@
+import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useHighlights } from "@keepdeck/code-kit";
+import type { PaneSnapshot, ReviewDraft, ReviewRound, ReviewThread } from "@keepdeck/plugin-api";
+import { Button, Checkbox, DisclosureChevron } from "@keepdeck/ui-kit";
+import { DiffLineCells, type ChangeGutter } from "@keepdeck/ui-kit/DiffView";
+import { useRowWindow } from "@keepdeck/ui-kit/useRowWindow";
+import { describeFile } from "./Comparison";
+import { BranchDraftTransfer, BranchEditor, BranchPost, SavedBranchDraft, type CopyReviewText } from "./BranchReviewNotes";
+import { BranchReviewDiscussions } from "./BranchReviewDiscussions";
+import { BranchReviewSidebar, FileStats } from "./BranchReviewSidebar";
+import { ReviewLineButton } from "./ReviewLineButton";
+import { rangeProblem } from "./Range";
+import { reviewErrors } from "./ReviewPanel";
+import { threadStatus } from "./ReviewThreadActions";
+import type { BranchReviewFiles, ReviewFile } from "./branchReviewFiles";
+import {
+  sameRound, transferThread, type BranchInput, type BranchLineInput, type BranchReviewInputs, type BranchReviewModel, type ReviewLocation,
+  type TransferDestination, type TransferSource,
+} from "./branchReviewModel";
+import {
+  estimateStreamRow, fileDiffs, streamRowKey, streamRows, type InlineNote, type ReviewMode, type StreamRow,
+} from "./branchReviewRows";
+import "./branchReview.css";
+
+type Location = { file: string; line?: ReviewLocation; note?: string; offset?: number; focus?: boolean };
+export type ReviewView = {
+  place?: Location;
+  filter: string;
+  hideViewed: boolean;
+  mode: ReviewMode;
+  viewed: Set<string>;
+  closed: Set<string>;
+  collapseAll: boolean;
+  current?: ReturnType<BranchReviewModel["getSnapshot"]>["current"];
+  published?: ReturnType<BranchReviewModel["getSnapshot"]>["current"];
+};
+const editorKey = (id: string) => "editor/" + id;
+const draftKey = (id: string) => "draft/" + id;
+const threadKey = (id: string) => "thread/" + id;
+
+type Props = {
+  comparison: string;
+  files: BranchReviewFiles;
+  model: BranchReviewModel;
+  inputs: BranchReviewInputs;
+  related(input: BranchInput): boolean;
+  view: ReviewView;
+  panes: PaneSnapshot[];
+  copy: CopyReviewText;
+  restart(): void;
+  nextRound?: ReactNode;
+  back(): void;
+  header: ReactNode;
+};
+
+export function BranchReviewStream({ comparison, files, model, inputs, related, view, panes, copy, restart, nextRound, back, header }: Props) {
+  const listing = useSyncExternalStore(files.subscribe, files.getSnapshot);
+  const review = useSyncExternalStore(model.subscribe, model.getSnapshot);
+  const storedEntries = useSyncExternalStore(inputs.subscribe, inputs.getSnapshot);
+  const entries = useMemo(() => review.inputsReadable ? storedEntries.filter(related) : [],
+    [related, review.inputsReadable, storedEntries]);
+  const scroll = useRef<HTMLDivElement>(null);
+  const filesButton = useRef<HTMLButtonElement>(null);
+  const discussionsButton = useRef<HTMLButtonElement>(null);
+  const [prepare] = useState(fileDiffs);
+  const measures = useRef(new Map<string, number>());
+  const [mode, setMode] = useState(view.mode);
+  const [filter, setFilter] = useState(view.filter);
+  const [hideViewed, setHideViewed] = useState(view.hideViewed);
+  const [viewed, setViewed] = useState(view.viewed);
+  const [closed, setClosed] = useState(view.closed);
+  const [allClosed, setAllClosed] = useState(view.collapseAll);
+  const [drafts, setDrafts] = useState(false);
+  const [drawer, setDrawer] = useState(false);
+  const [discussions, setDiscussions] = useState(false);
+  const [focusReply, setFocusReply] = useState<string>();
+  const [active, setActive] = useState<string>();
+  const [revealFile, setRevealFile] = useState(view.place?.file);
+  const [destination, jump] = useState<Location | undefined>(view.place);
+  const [returnPlace, setReturnPlace] = useState<Location>();
+  const foldedPlace = useRef<Location | undefined>(undefined);
+  const modePlace = useRef<Location | undefined>(undefined);
+  const drawerPlace = useRef<Location | undefined>(undefined);
+  const [focusLater, setFocusLater] = useState<Location>();
+  const [transfer, setTransfer] = useState<{
+    source: TransferSource;
+    current: ReviewRound;
+    key: string;
+    destination?: TransferDestination;
+  }>();
+  const [scrollHeight, setScrollHeight] = useState(0);
+  const round = review.current;
+  const currentReview = review.catalog.find(item => item.current.reviewUid === round?.reviewUid);
+  const continueReview = !review.current && review.catalog.find(item => item.snapshot === review.snapshot);
+  const otherInputs = entries.filter(input => input.comparison !== comparison ||
+    (!!review.snapshot && input.snapshot !== review.snapshot) ||
+    (input.round && input.round.reviewUid === round?.reviewUid && input.round.number < round.number)).length;
+  const anotherSnapshot = !!currentReview && !!review.snapshot && currentReview.snapshot !== review.snapshot;
+  const showDiscussions = !!currentReview && discussions;
+  const choosing = transfer && sameRound(transfer.current, round) && (transfer.source.kind === "saved"
+    ? review.past.includes(transfer.source.draft) : entries.includes(transfer.source.input)) ? transfer : undefined;
+  const choosingReply = choosing && transferThread(choosing.source);
+  const destinationThread = choosingReply ? review.threads.find(item => item.root.revision.threadId === choosingReply) : undefined;
+
+  // Persist names, flags and a logical place only. All Git capabilities and
+  // code text remain in this mounted stream and are released when it closes.
+  useLayoutEffect(() => {
+    Object.assign(view, { mode, filter, hideViewed, viewed, closed, collapseAll: allClosed, current: round });
+    if (review.ready) view.published = currentReview?.current;
+  }, [view, mode, filter, hideViewed, viewed, closed, allClosed, round, review.ready, currentReview]);
+
+  const openInputs = useMemo(() => entries.filter((input): input is BranchLineInput => !!input.location && input.comparison === comparison &&
+    input.snapshot === review.snapshot && sameRound(input.round, round)), [entries, comparison, review.snapshot, round]);
+  const notes = useMemo(() => {
+    const byFile = new Map<string, InlineNote[]>();
+    const editors = new Map(openInputs.map(input => [editorKey(input.id), input]));
+    const edited = new Set(openInputs.map(input => input.edit?.message.messageId));
+    const saved = new Map<string, ReviewDraft>();
+    const threads = new Map<string, ReviewThread>();
+    function add(key: string, location: ReviewLocation) {
+      const row = { key, location };
+      const list = byFile.get(location.file);
+      if (list) list.push(row);
+      else byFile.set(location.file, [row]);
+    }
+    if (!anotherSnapshot) {
+      for (const draft of review.drafts) if (!edited.has(draft.message.messageId) &&
+        sameRound(round, { reviewUid: draft.message.reviewUid, number: draft.round })) {
+        const location = model.location(draft, listing);
+        const key = draftKey(draft.message.messageId);
+        if (location) {
+          add(key, location);
+          saved.set(key, draft);
+        }
+      }
+      for (const thread of review.threads) {
+        const draft = thread.root.revision;
+        if (draft.round !== round?.number) continue;
+        const location = model.location(draft, listing);
+        const key = threadKey(draft.threadId);
+        if (location) {
+          add(key, location);
+          threads.set(key, thread);
+        }
+      }
+      for (const [key, input] of editors) add(key, input.location);
+    }
+    return { byFile, editors, saved, threads };
+  }, [anotherSnapshot, model, openInputs, round, review.drafts, review.threads, listing]);
+
+  const visible = useMemo(() => {
+    const search = filter.trim().toLowerCase();
+    return listing.files.filter(file => file.key === revealFile ||
+      (file.path.toLowerCase().includes(search) && (!hideViewed || !viewed.has(file.key))));
+  }, [filter, hideViewed, listing.files, revealFile, viewed]);
+
+  const rowsView = useMemo(() => streamRows(visible, listing.data, key => allClosed !== closed.has(key),
+    notes.byFile, measures.current, value => prepare(value, mode)), [visible, listing.data, allClosed, closed, notes.byFile, prepare, mode]);
+  const { rows, fileAt, noteAt, lineAt } = rowsView;
+  const window = useRowWindow({ rows, keyOf: streamRowKey, scrollRef: scroll, estimate: estimateStreamRow });
+  const rowWindow = useRef(window);
+  rowWindow.current = window;
+
+  function readingPlace(inputPreferred = false): Location | undefined {
+    const node = scroll.current;
+    if (!node) return;
+    if (inputPreferred) {
+      const selected = node.ownerDocument.activeElement?.closest<HTMLElement>("[data-review-editor]");
+      const key = selected?.dataset.reviewEditor;
+      const input = key && notes.editors.get(key);
+      if (input && selected) {
+        const offset = selected.getBoundingClientRect().top - node.getBoundingClientRect().top;
+        return { file: input.location.file, note: key, line: input.location, offset, focus: true };
+      }
+    }
+    const position = window.rowAt(node.scrollTop + 1);
+    const row = position && rows[position.index];
+    if (!position || !row) return;
+    const offset = position.start - node.scrollTop;
+    if (row.kind === "note") return { file: row.file.key, line: row.note.location, note: row.note.key, offset };
+    if (row.kind === "line") {
+      const line = row.line.after ?? row.line.before;
+      if (line !== undefined) return { file: row.file.key, line: { file: row.file.key,
+        side: row.line.after === undefined ? "before" : "after", first: line, end: line + 1 }, offset };
+    }
+    return { file: row.file.key, offset };
+  }
+
+  function recordPlace() {
+    if (destination) return;
+    const place = readingPlace();
+    if (place) view.place = place;
+    if (active !== place?.file) setActive(place?.file);
+  }
+
+  useLayoutEffect(() => {
+    recordPlace();
+    const node = scroll.current;
+    if (!node) return;
+    const position = window.rowAt(node.scrollTop + 1);
+    const next = new Map<string, ReviewFile>();
+    if (position) {
+      for (const item of [...window.items].sort((a, b) => Math.abs(a.index - position.index) - Math.abs(b.index - position.index))) {
+        const row = rows[item.index];
+        if (allClosed !== closed.has(row.file.key)) continue;
+        next.set(row.file.key, row.file);
+        if (next.size === 8) break;
+      }
+    }
+    if (destination && !next.has(destination.file)) {
+      const index = fileAt.get(destination.file);
+      const file = index === undefined ? undefined : rows[index].file;
+      if (file && allClosed === closed.has(file.key)) next.set(file.key, file);
+    }
+    if (!position && !next.size && rows.length && allClosed === closed.has(rows[0].file.key)) next.set(rows[0].file.key, rows[0].file);
+    // Keep an estimate when a file leaves the data window so other file
+    // positions don't shrink back to the unopened placeholder height.
+    const last = window.readTotal();
+    listing.data.forEach((value, key) => {
+      const first = fileAt.get(key);
+      if (first === undefined || !value.comparison || allClosed !== closed.has(key)) return;
+      const file = rows[first].file;
+      const nextFile = visible[visible.indexOf(file) + 1];
+      const nextIndex = nextFile && fileAt.get(nextFile.key);
+      const header = window.rowOf(first);
+      const end = nextIndex === undefined ? last : window.rowOf(nextIndex)?.start;
+      if (header && end !== undefined) measures.current.set(key, end - header.end);
+    });
+    const picked = listing.files.find(file => file.key === choosing?.destination?.location.file);
+    if (picked) next.set(picked.key, picked);
+    files.retain([...next.values()]);
+  });
+
+  useLayoutEffect(() => {
+    const node = scroll.current;
+    if (!node) return;
+    setScrollHeight(node.clientHeight);
+    let width = node.clientWidth;
+    const observer = new ResizeObserver(() => {
+      setScrollHeight(node.clientHeight);
+      if (node.clientWidth === width) return;
+      width = node.clientWidth;
+      measures.current.clear();
+      rowWindow.current.measureDrawn("reset");
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  // A file or note jump has two stages. Its header exists immediately,
+  // then the line becomes addressable when the immutable diff arrives.
+  useLayoutEffect(() => {
+    const node = scroll.current;
+    if (!destination || !node) return;
+    const headerAt = fileAt.get(destination.file);
+    if (headerAt === undefined) {
+      if (listing.complete) jump(undefined);
+      return;
+    }
+    const note = destination.note && noteAt.get(destination.note);
+    const line = destination.line && lineAt(destination.line);
+    const index = typeof note === "number" ? note : line ?? headerAt;
+    const positioned = window.rowOf(index);
+    if (!positioned) return;
+    const waiting = !!destination.line && index === headerAt && !listing.data.get(destination.file);
+    const top = Math.max(0, positioned.start - (destination.offset ?? 0));
+    if (Math.abs(node.scrollTop - top) > 1) {
+      node.scrollTop = top;
+      window.movedItself();
+    }
+    setActive(destination.file);
+    if (waiting) return;
+    if (destination.focus) {
+      const row = node.querySelector<HTMLElement>('[data-index="' + index + '"]');
+      if (!row) return;
+      const control = row.querySelector<HTMLElement>(
+        destination.note ? "textarea, [data-note-focus]" : destination.line ? ".kdg-add-note" : "button",
+      );
+      (control ?? node).focus({ preventScroll: true });
+    }
+    view.place = destination;
+    jump(undefined);
+  }, [destination, fileAt, noteAt, lineAt, window, listing.data, listing.complete, view]);
+
+  useLayoutEffect(() => {
+    if (focusLater && !review.loading) {
+      setFocusLater(undefined);
+      jump(focusLater);
+    }
+  }, [focusLater, review.loading]);
+
+  function go(place: Location, expand = true) {
+    setRevealFile(place.file);
+    if (expand && allClosed !== closed.has(place.file)) {
+      const next = new Set(closed);
+      if (allClosed) next.add(place.file);
+      else next.delete(place.file);
+      setClosed(next);
+    }
+    jump(place);
+  }
+
+  function fold(file: ReviewFile) {
+    const place = readingPlace(true);
+    const open = allClosed === closed.has(file.key);
+    if (open && place?.file === file.key) foldedPlace.current = place;
+    const next = new Set(closed);
+    if (next.has(file.key)) next.delete(file.key);
+    else next.add(file.key);
+    setClosed(next);
+    if (!open && foldedPlace.current?.file === file.key) {
+      jump(foldedPlace.current);
+      foldedPlace.current = undefined;
+    } else if (open && place?.file === file.key) jump({ file: file.key });
+  }
+
+  function collapse() {
+    if (!allClosed) {
+      foldedPlace.current = readingPlace(true);
+      if (foldedPlace.current) jump({ file: foldedPlace.current.file });
+    } else if (foldedPlace.current) {
+      jump(foldedPlace.current);
+      foldedPlace.current = undefined;
+    }
+    setAllClosed(!allClosed);
+    setClosed(new Set());
+  }
+
+  function closeDrawer(restore: boolean) {
+    setDrawer(false);
+    const place = drawerPlace.current;
+    drawerPlace.current = undefined;
+    if (!restore) return;
+    if (place?.focus) go(place);
+    else filesButton.current?.focus({ preventScroll: true });
+  }
+
+  function openInput(input: BranchInput) {
+    if (!input.location) {
+      closeDrawer(false);
+      setFocusReply(input.id);
+      setDiscussions(true);
+      void model.openInputThread(input);
+      return;
+    }
+    setDiscussions(false);
+    if (!returnPlace) setReturnPlace(readingPlace());
+    if (!sameRound(input.round, review.current)) void model.select(input.round);
+    closeDrawer(false);
+    setFocusLater({ file: input.location.file, line: input.location, note: editorKey(input.id), focus: true });
+    go({ file: input.location.file }, true);
+  }
+
+  function beginTransfer(source: TransferSource) {
+    if (!round || !model.canTransfer(source)) return;
+    closeDrawer(false);
+    setDiscussions(false);
+    setTransfer({ source, current: round, key: crypto.randomUUID() });
+    void model.loadTransferThread(source);
+  }
+
+  function confirmTransfer() {
+    if (!choosing) return;
+    const { source, current, key, destination } = choosing;
+    void model.confirmTransfer(source, current, key, destination)?.then(result => {
+      if (!result) return;
+      setTransfer(value => value?.key === key ? undefined : value);
+      if ("input" in result) openInput(result.input);
+      else if (result.draft) openDraft(result.draft);
+    });
+  }
+
+  function openDraft(draft: ReviewDraft) {
+    if (draft.isReply) {
+      const thread = review.threads.find(item => item.root.revision.threadId === draft.threadId);
+      if (thread) openDiscussion(thread);
+      return;
+    }
+    const location = model.location(draft);
+    if (!location) return;
+    setDiscussions(false);
+    if (!returnPlace) setReturnPlace(readingPlace());
+    const round = { reviewUid: draft.message.reviewUid, number: draft.round };
+    if (!sameRound(round, review.current)) void model.select(round);
+    closeDrawer(false);
+    setFocusLater({ file: location.file, line: location, note: draftKey(draft.message.messageId), focus: true });
+    go({ file: location.file });
+  }
+
+  function openDiscussion(thread?: ReviewThread) {
+    closeDrawer(false);
+    setFocusReply(undefined);
+    setDiscussions(true);
+    void model.openThread(thread);
+  }
+
+  function closeDiscussions() {
+    setDiscussions(false);
+    discussionsButton.current?.focus();
+  }
+
+  function noteContent(row: Extract<StreamRow, { kind: "note" }>) {
+    const { note: { key, location } } = row;
+    const input = notes.editors.get(key);
+    if (input) return <div data-review-editor={key}>
+      <BranchEditor input={input} model={model} copy={copy} done={draft => go({ file: location.file, line: location,
+        note: draft && draftKey(draft.message.messageId), focus: true })} />
+    </div>;
+    const draft = notes.saved.get(key);
+    if (draft) return <SavedBranchDraft item={draft} location={location} copy={copy} enabled={model.canWrite()} edit={() => {
+      const created = model.createInput(location, draft);
+      if (created) jump({ file: location.file, note: editorKey(created.id), line: location, focus: true });
+    }} />;
+    const thread = notes.threads.get(key);
+    if (!thread) return;
+    return <article className="kdg-stream-note" tabIndex={-1} data-note-focus>
+      <BranchPost post={thread.root} seats={review.seats} panes={panes} copy={copy} />
+      <div className="kdg-review-row">
+        <Button size="sm" disabled={review.loading} onClick={() => openDiscussion(thread)}>
+          Open discussion · {threadStatus[thread.status]}
+        </Button>
+      </div>
+    </article>;
+  }
+
+  const groups = new Map<string, typeof window.items[number][]>();
+  for (const item of window.items) {
+    const key = rows[item.index].file.key;
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  }
+
+  return <section className="kdg-branch-review kdg-review" aria-label="Branch review" onKeyDown={event => {
+    if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
+    event.stopPropagation();
+    if (choosing) {
+      if (!review.loading) setTransfer(undefined);
+    } else if (drawer) closeDrawer(true);
+    else if (showDiscussions) closeDiscussions();
+    else back();
+  }}>
+    <header className="kdg-stream-bar" onPointerDownCapture={event => {
+      const target = event.target;
+      const Element = event.currentTarget.ownerDocument.defaultView?.Element;
+      if (!Element || !(target instanceof Element)) return;
+      if (target.closest("[data-review-mode-switch]")) modePlace.current = readingPlace(true);
+      if (!drawer && filesButton.current?.contains(target)) drawerPlace.current = readingPlace(true);
+    }}>
+      {header}
+      <div role="group" aria-label="Review diff view" className="kdg-review-row">
+        {(["inline", "split"] as const).map(value => <Button key={value} size="sm" pressed={mode === value}
+          data-review-mode-switch={mode !== value ? value : undefined}
+          onClick={() => {
+            if (value === mode) return;
+            jump(modePlace.current ?? readingPlace(true) ?? view.place);
+            modePlace.current = undefined;
+            setMode(value);
+          }}>{value === "inline" ? "Inline" : "Split"}</Button>)}
+      </div>
+      <Button size="sm" onClick={collapse}>{allClosed ? "Expand all" : "Collapse all"}</Button>
+      {returnPlace && <Button size="sm" onClick={() => {
+        setDiscussions(false);
+        go(returnPlace);
+        setReturnPlace(undefined);
+        setDrafts(false);
+        setRevealFile(returnPlace.file);
+      }}>Back to reading</Button>}
+      {currentReview && review.snapshot && <Button size="sm" ref={discussionsButton} expanded={showDiscussions}
+        disabled={!showDiscussions && review.loading} onClick={() => showDiscussions ? closeDiscussions() : openDiscussion()}>
+        {showDiscussions ? "Back to changes" : "Discussions"}
+      </Button>}
+      <Button size="sm" className="kdg-stream-files-toggle" ref={filesButton} expanded={drawer}
+        onClick={() => drawer ? closeDrawer(true) : setDrawer(true)}>{drawer ? "Hide files" : "Files & drafts"}</Button>
+    </header>
+    {(anotherSnapshot || continueReview || otherInputs > 0 || listing.failure || review.failure || review.notice ||
+      review.loading || review.draftFailure || review.inputFailure) &&
+      <div className="kdg-stream-status">
+        {continueReview && !review.loading && <Button size="sm" onClick={() => void model.select(continueReview.current)}>
+          Continue review #{continueReview.number}
+        </Button>}
+        {otherInputs > 0 && <div role="status">
+          Unsaved inputs from another comparison or round ({otherInputs})
+          <Button size="sm" onClick={() => {
+            setDrafts(true);
+            if (filesButton.current?.offsetParent) setDrawer(true);
+          }}>Show drafts</Button>
+        </div>}
+        {anotherSnapshot && (nextRound ?? <span role="status">This round covers another snapshot. Choose a review for this comparison.</span>)}
+        {listing.failure && <div role="alert">{rangeProblem(listing.failure) ?? "Couldn’t read this comparison."}
+          <Button size="sm" onClick={restart}>Reload comparison</Button>
+        </div>}
+        {review.failure && <div role="alert">{review.failure === "inputLimit"
+          ? "Finish or discard an unsaved input before opening another editor." : reviewErrors[review.failure]}</div>}
+        {review.draftFailure && <div role="alert">
+          <bdi dir="ltr">{review.draftFailure.input.path}</bdi>
+          {" · "}{reviewErrors[review.draftFailure.error]}
+        </div>}
+        {review.inputFailure && <div role="alert">Couldn’t read private recovery. {reviewErrors[review.inputFailure]}
+          <Button size="sm" disabled={review.loading} onClick={() => { void model.refresh(); }}>Retry recovery</Button>
+        </div>}
+        {review.notice && <span role="status">{review.notice === "saved" ? "Draft saved · Only visible to you" : "Published in KeepDeck"}</span>}
+        {review.loading && <span role="status">Updating review…</span>}
+      </div>}
+    {choosing && <BranchDraftTransfer source={choosing.source} destination={choosing.destination}
+      thread={destinationThread} round={choosing.current.number} enabled={model.canTransfer(choosing.source)} busy={review.loading}
+      cancel={() => setTransfer(undefined)} confirm={confirmTransfer} />}
+    <div className="kdg-stream-layout">
+      <div className="kdg-stream-scroll" ref={scroll} role="region" aria-label="Branch changes" tabIndex={0}
+        inert={showDiscussions}
+        onScroll={recordPlace} onWheel={() => { if (destination) jump(undefined); }}
+        onTouchStart={() => { if (destination) jump(undefined); }}>
+        {!rows.length && <p className="kdg-stream-empty" role="status">{listing.failure ? "Comparison unavailable."
+          : !listing.complete ? "Reading branch changes…" : listing.files.length ? "No matching files." : "No file changes."}</p>}
+        <div className="kdg-stream-content" style={{ height: window.totalSize + (rows.length ? Math.max(0, scrollHeight - 36) : 0) }}>
+          {[...groups].map(([key, items]) => {
+            const file = rows[items[0].index].file;
+            const source = items.map(item => rows[item.index]).find(row => row.kind === "line");
+            return <LineColors key={key} row={source} render={colors => items.map(item => {
+              const row = rows[item.index];
+              let content: ReactNode;
+              if (row.kind === "header") {
+                const expanded = allClosed === closed.has(key);
+                content = <header className="kdg-stream-file-header">
+                  <Button size="sm" variant="ghost" expanded={expanded} label={(expanded ? "Collapse " : "Expand ") + file.path}
+                    onClick={() => fold(file)}><DisclosureChevron open={expanded} /></Button>
+                  <bdi dir="ltr" title={file.path}>{file.path}</bdi>
+                  <FileStats counts={listing.counts.get(key)} />
+                  <label><Checkbox checked={viewed.has(key)} onChange={() => {
+                    const next = new Set(viewed);
+                    if (next.has(key)) next.delete(key);
+                    else next.add(key);
+                    if (hideViewed && next.has(key)) setRevealFile(undefined);
+                    setViewed(next);
+                  }} /> Viewed</label>
+                </header>;
+              } else if (row.kind === "placeholder") {
+                content = <div className="kdg-stream-placeholder" style={{ height: row.height }}>
+                  {row.failure ? <>{rangeProblem(row.failure) ?? "Couldn’t read this file."}
+                    <Button size="sm" onClick={() => row.failure === "stale" ? restart() : files.retry(file)}>Retry</Button>
+                  </> : "Reading file…"}
+                </div>;
+              } else if (row.kind === "info") {
+                const { before, after, edits } = row.comparison;
+                content = <div className="kdg-stream-placeholder">
+                  <strong>{edits?.length === 0 ? "No line changes" : "Line comparison unavailable"}</strong>
+                  <div>Before · {describeFile(before)}</div><div>After · {describeFile(after)}</div>
+                </div>;
+              } else if (row.kind === "note") {
+                content = noteContent(row);
+              } else if (row.line.kind !== "hidden") {
+                const destination = choosing?.destination?.location;
+                const changeGutter: ChangeGutter = {
+                  width: 22,
+                  render: (side, line) => <ReviewLineButton side={side} line={line}
+                    active={choosing
+                      ? destination?.file === key && destination.side === side && destination.first <= line && destination.end > line
+                      : openInputs.some(input => input.location.file === key && input.location.side === side &&
+                        input.location.first <= line && input.location.end > line)}
+                    disabled={choosing && (!!choosingReply || review.loading)}
+                    pick={(side, line, extend) => {
+                      const location = { file: key, side, first: line, end: line + 1 };
+                      if (choosing) {
+                        if (choosingReply || review.loading) return;
+                        const destination = model.transferDestination(location, choosing.destination, extend);
+                        setTransfer({ ...choosing, key: crypto.randomUUID(), destination });
+                        return;
+                      }
+                      if (!review.snapshot) {
+                        void model.refresh();
+                        return;
+                      }
+                      const input = model.createInput(location, undefined, extend);
+                      if (input) jump({ file: key, line: input.location, note: editorKey(input.id), focus: true });
+                    }} />,
+                };
+                content = <div className={`kd-code kd-diff kd-diff--${mode} kd-code--wrap`}>
+                  <div className="kd-code__row">
+                    <DiffLineCells row={row.line} mode={mode} side={row.text.sources.after.text ? "after" : "before"}
+                      colors={colors ?? undefined} sources={row.text.sources} changeGutter={changeGutter} />
+                  </div>
+                </div>;
+              }
+              return <div className="kdg-stream-row" ref={window.measure} key={item.key} data-index={item.index}
+                style={{ top: item.start }}>{content}</div>;
+            })} />;
+          })}
+        </div>
+      </div>
+      {showDiscussions && <BranchReviewDiscussions model={model} inputs={entries} focusInput={focusReply} panes={panes} copy={copy} />}
+      <aside className="kdg-stream-sidebar" data-drawer={drawer || undefined} aria-label="Review navigation">
+        <BranchReviewSidebar files={visible} listing={listing} viewed={viewed} active={active} filter={filter}
+          setFilter={value => { setRevealFile(undefined); setFilter(value); }} hideViewed={hideViewed}
+          hide={value => { setRevealFile(undefined); setHideViewed(value); }} open={file => {
+            setDiscussions(false);
+            go({ file: file.key, focus: drawer });
+            closeDrawer(false);
+          }} drafts={drafts} setDrafts={setDrafts} model={model} inputs={entries}
+          comparison={comparison} copy={copy} openInput={openInput} openDraft={openDraft}
+          beginTransfer={beginTransfer} panes={panes} />
+      </aside>
+    </div>
+  </section>;
+}
+
+function LineColors({ row, render }: {
+  row?: StreamRow;
+  render(colors: ReturnType<typeof useHighlights>): ReactNode;
+}) {
+  const text = row?.kind === "line" ? row.text : undefined;
+  const values = useMemo(() => text ? [text.sources.before.text, text.sources.after.text] : null, [text]);
+  const colors = useHighlights(values, text?.lang ?? null);
+  return render(colors);
+}

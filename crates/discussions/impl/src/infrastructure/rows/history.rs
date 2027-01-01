@@ -76,13 +76,13 @@ pub(super) fn drafts(
            FROM messages m INDEXED BY private_positions
            CROSS JOIN reviews r ON r.uid=m.review
            CROSS JOIN rounds p ON p.review=m.review AND p.number=m.round
-          WHERE m.author=?4 AND m.draft_scope=?7 AND m.visible_at IS NULL AND m.draft_position<?5
+          WHERE m.author=?4 AND m.draft_scope=?7 AND m.visible_at IS NULL AND m.discarded=0 AND m.draft_position<?5
             AND r.workspace=?1 AND r.source=?2 AND p.presentation=?3
             AND NOT EXISTS(SELECT 1 FROM published_versions pv WHERE pv.message=m.id)
           ORDER BY m.draft_position DESC LIMIT ?6",
     )?;
     let ceiling = before.map_or(i64::MAX, i64::from);
-    let mut rows = keys.query(params![
+    let rows = keys.query(params![
         workspace,
         source,
         presentation,
@@ -91,8 +91,50 @@ pub(super) fn drafts(
         PAGE + 1,
         draft_scope(workspace, source, presentation)
     ])?;
+    read_drafts(tx, workspace, source, Some(presentation), author, rows)
+}
+
+pub(super) fn past_drafts(
+    tx: &Transaction<'_>,
+    workspace: &str,
+    source: &str,
+    author: &str,
+    review: &str,
+    before: Option<u32>,
+) -> Result<Facts> {
+    let mut keys = tx.prepare(
+        "SELECT m.draft_position,m.id
+           FROM messages m INDEXED BY private_review_positions
+           CROSS JOIN reviews r ON r.uid=m.review
+           CROSS JOIN public_reviews n ON n.review=r.uid
+          WHERE m.author=?3 AND m.review=?4 AND m.visible_at IS NULL AND m.discarded=0
+            AND m.draft_position<?5 AND r.workspace=?1 AND r.source=?2
+            AND m.round<(SELECT max(number) FROM rounds WHERE review=m.review)
+            AND NOT EXISTS(SELECT 1 FROM published_versions pv WHERE pv.message=m.id)
+          ORDER BY m.draft_position DESC LIMIT ?6",
+    )?;
+    let rows = keys.query(params![
+        workspace,
+        source,
+        author,
+        review,
+        before.map_or(i64::MAX, i64::from),
+        PAGE + 1
+    ])?;
+    read_drafts(tx, workspace, source, None, author, rows)
+}
+
+fn read_drafts(
+    tx: &Transaction<'_>,
+    workspace: &str,
+    source: &str,
+    presentation: Option<&str>,
+    author: &str,
+    mut rows: rusqlite::Rows<'_>,
+) -> Result<Facts> {
     let mut read = tx.prepare(&format!(
-        "{} AND message=?5 AND {}",
+        "{} {} AND message=?5 AND {}",
+        super::OWNED,
         super::PRIVATE,
         super::LATEST
     ))?;
@@ -228,7 +270,7 @@ pub(super) fn read(
             };
             let mut query=tx.prepare(&format!(
                 "SELECT d.review,d.message,d.thread,d.round,d.version,d.body,d.opened_review,
-                        d.git_source,d.payload,v.publication,d.author,m.visible_at,d.original_presentation
+                        d.git_source,d.payload,v.publication,d.author,m.visible_at,d.original_presentation,d.is_reply
                    FROM messages m
                    JOIN published_versions v ON v.message=m.id
                    JOIN anchored_drafts d ON d.message=m.id AND d.version=v.version
@@ -300,7 +342,7 @@ pub(super) fn notice_root(
     let uid = &link.review_uid;
     tx.query_row(
         "SELECT d.review,d.message,d.thread,d.round,d.version,d.body,d.opened_review,
-                d.git_source,d.payload,v.publication,d.author,m.visible_at,d.original_presentation
+                d.git_source,d.payload,v.publication,d.author,m.visible_at,d.original_presentation,d.is_reply
            FROM messages m
            JOIN published_versions v ON v.message=m.id
            JOIN anchored_drafts d ON d.message=m.id AND d.version=v.version

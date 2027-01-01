@@ -13,6 +13,7 @@ import { actionsFor, remoteBranchSource, type BranchTarget, type GitItem, type O
 import { WorktreeForm } from "./WorktreeForm";
 import { PushRecovery } from "./PushRecovery";
 import { SyncToolbar } from "./SyncToolbar";
+import { ToolbarFace } from "./ToolbarFace";
 import { ConnectionForm } from "./ContactForm";
 import { SubmoduleForm } from "./SubmoduleForm";
 import { useRecoveryExport } from "./RecoveryExport";
@@ -35,6 +36,8 @@ import type { Steps } from "./FileSteps";
 import { CommitFiles } from "./CommitFiles";
 import { HistoryFiles, historyComparison } from "./HistoryFiles";
 import { BranchCounter } from "./BranchRange";
+import { BranchReview, BranchReviewMemory } from "./BranchReview";
+import { reviewInputCheckout } from "./branchReviewModel";
 import type { BranchChoice } from "./branchHistory";
 import { tagRef } from "./tagComparison";
 import { CommitOptions } from "./CommitOptions";
@@ -131,8 +134,9 @@ type FormTarget = { type: "recovery" } | { type: "branch"; action: BranchTarget 
   | { type: "reflog"; reference: string | null }
   | { type: "worktree"; action: WorktreeTarget };
 
-function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
+function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMemory }: {
   firstDisplay(target: string): boolean;
+  reviewMemory: BranchReviewMemory;
   clipboard: Clipboard;
   session: Session; graph: GraphModel; git: GitOperations; preview: FilePreview;
 }) {
@@ -222,6 +226,18 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
   }
   const formKey = JSON.stringify([facts.place, snapshot?.scope, snapshot?.version, version]);
   const checkoutKey = JSON.stringify([facts.place, snapshot?.scope]);
+  const reviewIdentity = facts.place === "hidden" ? undefined : targetOf(facts, teamId);
+  const [branchReview, setBranchReview] = useState<string>();
+  const branchReviewButton = useRef<HTMLButtonElement>(null);
+  const reviewingBranch = !!branchReview && branchReview === reviewIdentity && scope?.extent === "checkout" &&
+    !!snapshot?.repository && snapshot.head.kind !== "unborn";
+  function closeBranchReview() {
+    setBranchReview(undefined);
+    branchReviewButton.current?.focus({ preventScroll: true });
+  }
+  useLayoutEffect(() => {
+    if (branchReview && !reviewingBranch && !state.switching) setBranchReview(undefined);
+  }, [branchReview, reviewingBranch, state.switching]);
   function keyFor(target?: FormTarget) {
     if (target?.type === "tag" && target.action.kind === "create") {
       return JSON.stringify([checkoutKey, snapshot?.head, target.action.commit]);
@@ -232,7 +248,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
   const form = request?.key === activeKey && interactive ? request : undefined;
   // Crossing the drawer breakpoint must not unmount an annotation in progress.
   const editingTag = form?.target.type === "tag" && form.target.action.kind === "create";
-  const visible = !reviewing && (editingTag || (wide ? !state.sidebarCollapsed : drawer && interactive));
+  const visible = !reviewing && !reviewingBranch && (editingTag || (wide ? !state.sidebarCollapsed : drawer && interactive));
   useLayoutEffect(() => {
     if (request && !form) {
       setForm(undefined);
@@ -279,6 +295,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
     graph.openTip(oid);
   }, [graph, leaveComparison]);
   function showBranch(base?: BranchChoice) {
+    setBranchReview(undefined);
     enterBody();
     integration.close();
     leaveComparison();
@@ -518,6 +535,11 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
       onContextMenuCapture={waiting ? block : undefined} onKeyDownCapture={waiting ? block : undefined}
       onKeyDown={event => {
         if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+          if (reviewingBranch) {
+            event.stopPropagation();
+            closeBranchReview();
+            return;
+          }
           if (accessOpen && !menu && event.target === accessButton.current) {
             event.stopPropagation();
             closeAccess();
@@ -546,7 +568,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
       <header className="kdg-toolbar">
         {reviewing ? (
           <Button size="sm" variant="ghost" title="Back to changes" onClick={preview.close}><BackIcon /></Button>
-        ) : <Button ref={toggle} size="sm" variant="ghost" label="Git navigation" expanded={visible}
+        ) : !reviewingBranch && <Button ref={toggle} size="sm" variant="ghost" label="Git navigation" expanded={visible}
           title={visible ? "Hide navigation" : "Show navigation"}
           onClick={() => {
             if (editingTag) setForm(undefined);
@@ -569,13 +591,23 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
             {scope?.extent === "folder" && <span>Folder only</span>}
             {snapshot && !reviewing && <BranchCounter graph={graph} snapshot={snapshot} state={branch}
               active={range?.mode === "branchRange"} open={showBranch} />}
+            {snapshot && canBrowse && !reviewing && head?.kind !== "unborn" && <Button ref={branchReviewButton}
+              size="sm" pressed={reviewingBranch} disabled={navigationBusy || preview.hasDrafts()}
+              onClick={() => {
+                if (reviewingBranch) { closeBranchReview(); return; }
+                enterBody();
+                integration.close();
+                setAccess(undefined);
+                preview.close();
+                setBranchReview(reviewIdentity);
+              }}>Review</Button>}
           </div>
         )}
         {state.cancellation ? <Button size="sm" disabled={state.cancellation === "requested" || !interactive}
           onClick={session.cancelCommit}>{state.cancellation === "requested" ? "Cancelling…"
             : state.cancellation === "failed" ? "Retry cancellation" : "Cancel commit"}</Button> :
         reviewing ? <><strong>Commit preview</strong>{commitButton}</> :
-        <div className="kdg-toolbar-actions">
+        !reviewingBranch && <div className="kdg-toolbar-actions">
           {scope?.extent === "checkout" &&
             <Button ref={accessButton} size="sm" variant="ghost" disabled={!interactive} expanded={accessOpen}
               onClick={() => accessOpen ? closeAccess() : setAccess(scope)}>Review access</Button>}
@@ -588,15 +620,18 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
             <Button size="sm" variant="ghost" disabled={navigationBusy} expanded={form?.target.type === "submodule"}
               onClick={() => form?.target.type === "submodule" ? closeForm() : openForm({ type: "submodule" })}>Submodules</Button>}
           {canPlan && head && head.kind !== "unborn" &&
-            <Button size="sm" variant="ghost" disabled={navigationBusy} expanded={form?.target.type === "stash"}
-              onClick={() => form?.target.type === "stash" ? closeForm() : openForm({ type: "stash" })}>Stash</Button>}
+            <Button size="sm" variant="ghost" className="kdg-tool" disabled={navigationBusy} expanded={form?.target.type === "stash"}
+              onClick={() => form?.target.type === "stash" ? closeForm() : openForm({ type: "stash" })}>
+              <ToolbarFace name="Stash" icon="stash" />
+            </Button>}
           <div className="kdg-sync-row">
             {canPlan && snapshot && <SyncToolbar key={JSON.stringify([checkoutKey, snapshot.head])}
               git={git} snapshot={snapshot} session={session} state={state} busy={actions.busy} menuDisabled={navigationBusy}
               review={target => { enterBody(); integration.open(target); }} />}
-            <Button size="sm" variant="ghost" title="Refresh Git" className={manualRefresh && loading ? "kdg-refreshing" : undefined}
+            <Button size="sm" variant="ghost" title="Refresh Git"
+              className={manualRefresh && loading ? "kdg-tool kdg-refreshing" : "kdg-tool"}
               disabled={!interactive || loading} onClick={() => { setManualRefresh(true); session.refresh(); }}>
-              <RefreshIcon />
+              <ToolbarFace name="Refresh" icon="refresh" />
             </Button>
           </div>
         </div>}
@@ -709,7 +744,12 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay }: {
                 start={startPlan} />}
         </NavigationForm>}
         <Hold paused={!!state.switching}>
-        {snapshot ? (
+        {snapshot ? reviewingBranch && reviewIdentity ? (
+          <BranchReview key={reviewIdentity} identity={reviewIdentity} memory={reviewMemory} git={git} graph={graph}
+            checkout={reviewInputCheckout(workspace.id, scope?.checkoutId, reviewIdentity)}
+            snapshot={snapshot} branch={branch} panes={workspace.panes} copy={copy} invalidate={session.invalidate}
+            back={closeBranchReview} />
+        ) : (
           <div key={targetOf(facts, teamId)} className="kdg-body" onPointerDownCapture={enterBody}
             onFocusCapture={enterBody} onKeyDownCapture={event => {
               if (!source || !interactive || menu || event.defaultPrevented || event.nativeEvent.isComposing ||
@@ -938,6 +978,7 @@ export function gitView(git: GitOperations, clipboard: Clipboard, storage?: Plug
       const session = createSession(git, initial, storage);
       const graph = createGraphModel(git, session, pages);
       const preview = createFilePreview(git, session, graph.history, graph);
+      const reviewMemory = new BranchReviewMemory();
       const isVisible = () => session.getSnapshot().facts.place !== "hidden";
       // The view instance survives moving its renderer to another document.
       let shown: string | undefined;
@@ -957,7 +998,7 @@ export function gitView(git: GitOperations, clipboard: Clipboard, storage?: Plug
           // is hidden. Moving between panel and window keeps the view visible.
           const visible = useSyncExternalStore(session.subscribe, isVisible);
           return visible ? <Panel session={session} graph={graph} git={git} preview={preview}
-            clipboard={clipboard} firstDisplay={firstDisplay} /> : null;
+            clipboard={clipboard} firstDisplay={firstDisplay} reviewMemory={reviewMemory} /> : null;
         },
       };
     },

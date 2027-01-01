@@ -254,6 +254,7 @@ export type {
   GitResult, GitScope, GitSearch, GitSnapshot, GitStage, GitTreeDirectory, GitTreeEntry, GitTreeKind, GitTreePage,
 } from "./gitOperations.ts";
 export type * from "./gitReview.ts";
+export type * from "./gitReviewInput.ts";
 export {
   chained,
   createSessionStore,

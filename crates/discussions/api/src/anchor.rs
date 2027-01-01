@@ -174,7 +174,7 @@ pub enum Location {
     Unavailable,
 }
 
-const QUOTE_LIMIT: usize = 16 * 1024;
+pub const QUOTE_LIMIT: usize = 16 * 1024;
 const CONTEXT_LIMIT: usize = 1024;
 
 impl Excerpt {

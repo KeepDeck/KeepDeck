@@ -1,4 +1,4 @@
-import { reviewAccessGit, reviewGit } from "./gitReview";
+import { reviewAccessGit, reviewGit, reviewInputsGit } from "./gitReview";
 import { invoke } from "@tauri-apps/api/core";
 import type { GitReflog } from "./generated/gitOperations/GitReflog";
 import type { GitContact } from "./generated/gitOperations/GitContact";
@@ -77,6 +77,7 @@ import type { GitTarget } from "./generated/gitOperations/GitTarget";
 export const gitOperations = {
   review: reviewGit,
   reviewAccess: reviewAccessGit,
+  reviewInputs: reviewInputsGit,
   bind: () => invoke<string>("git_operations_bind"),
   revoke: (owner: string) => invoke<void>("git_operations_revoke", { owner }),
   discover: (owner: string, target: GitTarget, selection: number) =>

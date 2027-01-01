@@ -1,22 +1,18 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type {
-  GitReviewFailure, PaneSnapshot, ReviewAnchor, ReviewAuthor, ReviewPage, ReviewPost, ReviewRecipient, ReviewRound, ReviewSummary,
+  PaneSnapshot, ReviewAnchor, ReviewAuthor, ReviewPage, ReviewPost, ReviewRecipient, ReviewRound, ReviewSummary,
 } from "@keepdeck/plugin-api";
 import { Button, Checkbox, CloseIcon, Dropdown } from "@keepdeck/ui-kit";
 import { Markdown } from "@keepdeck/ui-kit/Markdown";
 import { MarkdownEditor } from "@keepdeck/ui-kit/MarkdownEditor";
 import { currentSummary, reviewDrafts, type ReviewModel } from "./reviewModel";
 import { gitName } from "./names";
+import { NextReviewRound } from "./NextReviewRound";
+import { ReviewThreadActions } from "./ReviewThreadActions";
+import { reviewErrors } from "./reviewMessages";
 import "./review.css";
 
-export const reviewErrors: Record<GitReviewFailure, string> = {
-  quotaExceeded: "Review storage is full. Check storage limits in Settings.",
-  denied: "Access expired. Reopen the diff and check the review before retrying.",
-  conflict: "The code or review changed. Refresh before continuing.",
-  missing: "This review is no longer available.",
-  invalid: "Check the selected lines and message.",
-  unavailable: "Couldn’t confirm the result. Refresh to check the review.",
-};
+export { reviewErrors } from "./reviewMessages";
 const delivery = { pending: "Pending", stopped: "Agent stopped", refused: "Declined", delivered: "Delivered" };
 type PanelProps = {
   model: ReviewModel;
@@ -109,7 +105,6 @@ export function ReviewPanel({ model, panes, copy, close }: PanelProps) {
   const state = useSyncExternalStore(model.subscribe, model.getSnapshot);
   const { loading, edit, current, thread, span, body, seats } = state;
   const field = useRef<HTMLTextAreaElement>(null);
-  const [reason, setReason] = useState("");
   useLayoutEffect(() => {
     if (edit || span || thread) field.current?.focus({ preventScroll: true });
   }, [edit, span, thread]);
@@ -206,10 +201,10 @@ export function ReviewPanel({ model, panes, copy, close }: PanelProps) {
         {summary && !thread && state.assignment !== undefined &&
           <Implementer key={state.assignment?.epoch ?? summary.current.reviewUid} active={state.assignment?.assignmentUuid}
             grant={model} revoke={() => void model.assign(null)} name={name} locked={!!locked} />}
-        {anotherSnapshot && (
-          <div className="kdg-review-row">This round covers another snapshot.
-            <Button size="sm" disabled={locked} onClick={() => void model.submit()}>Present as next round</Button>
-          </div>
+        {anotherSnapshot && current && state.snapshot && (
+          <NextReviewRound current={current} snapshot={state.snapshot} disabled={locked}
+            request={model.roundRequest} onPresented={() => void model.refresh()}
+            onNewReview={() => void model.select()} />
         )}
         {thread && <><Location model={model} anchor={thread.root.revision.anchor} />{post(thread.root)}
           {state.replies.map(post)}{more(state.next.replies)}
@@ -218,13 +213,8 @@ export function ReviewPanel({ model, panes, copy, close }: PanelProps) {
               {item.action.kind === "return" && message(item.action.explanation)}</div>)}
           {more(state.next.decisions)}
           {!anotherSnapshot && <div className="kdg-review-row">
-            {thread.canMarkReady && <Button size="sm" disabled={locked} onClick={() => void model.submit({ kind: "ready" })}>Ready for review</Button>}
-            {thread.canReopen && <Button size="sm" disabled={locked} onClick={() => void model.submit({ kind: "reopen" })}>Reopen</Button>}
-            {thread.canDecide && <>
-              <Button size="sm" disabled={locked} onClick={() => void model.submit({ kind: "accept" })}>Accept</Button>
-              <input aria-label="Reason for return" placeholder="Reason for return" value={reason} onChange={e => setReason(e.target.value)} />
-              <Button size="sm" disabled={locked || !reason.trim()} onClick={() => void model.submit({ kind: "return", explanation: reason })}>Request changes</Button>
-            </>}
+            <ReviewThreadActions key={thread.root.revision.threadId} thread={thread} locked={!!locked}
+              submit={action => void model.submit(action)} />
           </div>}
         </>}
         {state.recovered.map(item => (
@@ -288,7 +278,7 @@ export function ReviewPanel({ model, panes, copy, close }: PanelProps) {
           <article key={item.root.revision.threadId}>
             <Location model={model} anchor={item.root.revision.anchor} />
             {post(item.root)}
-            <Button size="sm" disabled={locked} onClick={() => { setReason(""); void model.openThread(item); }}>
+            <Button size="sm" disabled={locked} onClick={() => void model.openThread(item)}>
               Open thread · {item.status}
             </Button>
           </article>

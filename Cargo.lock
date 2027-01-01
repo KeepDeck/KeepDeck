@@ -3234,6 +3234,7 @@ version = "0.1.0"
 dependencies = [
  "keepdeck-purity",
  "serde",
+ "ts-rs",
 ]
 
 [[package]]

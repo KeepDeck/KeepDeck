@@ -408,8 +408,7 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     expect(confirm()).toBeNull();
-    const button = present([...host.querySelectorAll("button")].find(b => b.textContent === "Review"), "review");
-    await act(async () => button.click());
+    await act(async () => formReviewButton().click());
   }
   return { add, confirm, menu, review, open, panel, view, reflog, planBranch, startPlan, discover, remotes, planRemote,
     worktrees, openWorktree, pickWorktreeParent, planWorktree, git, writeText, planContact, inspectContact, cancelContact,
@@ -958,34 +957,22 @@ it("withdraws stash approval on a conflicting pop and shows a retained staged ve
   expect(host.textContent).toContain("Stash applied and kept");
 });
 
-it("orders all tag aliases before virtualization and keeps the filter and heading when picking an order", async () => {
+it("orders all tag aliases before virtualization and toggles date order without changing the filter or fold", async () => {
   const tags = Array.from({ length: 118 }, (_, i) => ({ ...ref("refs/tags/v" + i), tagDate: i + 1 }));
   const { git } = await client([...tags, ref("refs/tags/release/a"), { ...ref("refs/tags/release/z"), tagDate: 0 },
     { ...ref("refs/tags/release/c"), tagDate: 120 }, { ...ref("refs/tags/release/b"), tagDate: 120 }]);
   const heading = present(host.querySelector('[data-nav-heading="tags"]'), "Tags");
-  const trigger = present(host.querySelector<HTMLButtonElement>('.kdg-tag-order button'), "Sort tags");
+  const trigger = present(host.querySelector<HTMLButtonElement>('button.kdg-tag-order'), "Sort tags");
   const shown = () => [...host.querySelectorAll('[data-nav-area="tags"] .kdg-nav-item')].map(row => row.getAttribute("aria-label"));
-  const options = () => [...document.querySelectorAll<HTMLButtonElement>('[role="listbox"][aria-label="Sort tags"] [role="option"]')];
   expect(heading.textContent).toContain("122");
   expect(shown().length).toBeLessThan(122);
   expect(shown().slice(0, 3)).toEqual(["release/b", "release/c", "v117"]);
   await act(async () => { filter("release/"); });
   expect(shown()).toEqual(["release/b", "release/c", "release/z", "release/a"]);
   await act(async () => trigger.click());
-  expect(options().map(button => button.textContent)).toEqual(["Newest first", "Oldest first", "Name A–Z", "Name Z–A"]);
-  expect(options()[0].getAttribute("aria-selected")).toBe("true");
-  key(options()[0], "ArrowDown");
-  expect(document.activeElement).toBe(options()[1]);
-  await act(async () => options()[1].click());
-  expect(document.activeElement).toBe(trigger);
   expect(shown()).toEqual(["release/z", "release/b", "release/c", "release/a"]);
-  for (const index of [2, 3]) {
-    await act(async () => trigger.click());
-    expect(options()[index - 1].getAttribute("aria-selected")).toBe("true");
-    await act(async () => options()[index].click());
-    const names = ["release/a", "release/b", "release/c", "release/z"];
-    expect(shown()).toEqual(index === 2 ? names : names.reverse());
-  }
+  await act(async () => trigger.click());
+  expect(shown()).toEqual(["release/b", "release/c", "release/z", "release/a"]);
   expect(heading.getAttribute("aria-expanded")).toBe("true");
   expect(host.querySelector<HTMLInputElement>(".kdg-nav-filter input")?.value).toBe("release/");
   expect(git.search).not.toHaveBeenCalled();
@@ -1026,9 +1013,9 @@ it("opens the first tag from its section and binds annotated content to confirma
   }
   type("input", "v2");
   await act(async () => fetchButton("Annotated").click());
-  expect(fetchButton("Review").disabled).toBe(true);
+  expect(formReviewButton().disabled).toBe(true);
   type("textarea", "first");
-  await act(async () => fetchButton("Review").click());
+  await act(async () => formReviewButton().click());
   expect(confirm()?.dataset.gitPlan).toBe("tag-approval");
   const annotation = present(host.querySelector<HTMLTextAreaElement>(".kdg-tag-form textarea"), "annotation");
   vi.mocked(git.snapshot).mockResolvedValue({ ok: true, value: { ...snapshot([]), version: "wip" } });
@@ -1037,7 +1024,7 @@ it("opens the first tag from its section and binds annotated content to confirma
   expect(plan).toHaveBeenCalledOnce();
   expect(annotation.isConnected).toBe(true);
   expect(annotation.value).toBe("first");
-  await act(async () => fetchButton("Review").click());
+  await act(async () => formReviewButton().click());
   expect(confirm()?.dataset.gitPlan).toBe("tag-approval");
   act(() => resize(1079));
   expect(confirm()).toBeNull();
@@ -1045,10 +1032,10 @@ it("opens the first tag from its section and binds annotated content to confirma
   expect(annotation.isConnected).toBe(true);
   expect(annotation.value).toBe("first");
   expect(host.querySelector<HTMLInputElement>(".kdg-tag-form input")?.value).toBe("v2");
-  await act(async () => fetchButton("Review").click());
+  await act(async () => formReviewButton().click());
   type("textarea", "next");
   expect(confirm()).toBeNull();
-  await act(async () => fetchButton("Review").click());
+  await act(async () => formReviewButton().click());
   expect(plan).toHaveBeenLastCalledWith("scope", "wip",
     { kind: "create", name: "v2", commit: "c".repeat(40), message: "next" });
   await act(async () => present(confirm(), "create tag").click());
@@ -1091,13 +1078,13 @@ it("tracks a nested remote branch and discards approval when the selection chang
     });
   }
   choose("team/fork/fix/ui");
-  await act(async () => fetchButton("Review").click());
+  await act(async () => formReviewButton().click());
   expect(planRemote).toHaveBeenCalledWith("scope", "status",
     { kind: "setUpstream", branch: "topic", remote: "team/fork", merge: "refs/heads/fix/ui" });
   expect(confirm()?.dataset.gitPlan).toBe("tracking-plan");
   choose("team/fork/missing");
   expect(confirm()).toBeNull();
-  expect(fetchButton("Review").disabled).toBe(true);
+  expect(formReviewButton().disabled).toBe(true);
   expect(startPlan).not.toHaveBeenCalled();
 });
 
@@ -1117,7 +1104,7 @@ it("unsets a gone upstream without deleting a branch or contacting its remote", 
   ]);
   const unset = menu("topic")("Unset upstream");
   await act(async () => unset.click());
-  await act(async () => fetchButton("Review").click());
+  await act(async () => formReviewButton().click());
   expect(host.textContent).toContain("Gone");
   expect(planRemote).toHaveBeenCalledWith("scope", "status", { kind: "unsetUpstream", branch: "topic" });
   await act(async () => present(confirm(), "unset").click());
@@ -1164,7 +1151,7 @@ it("separates local tracking ref deletion from server actions and shows affected
   ], [origin]);
   const remove = menu("origin/topic")("Delete local tracking ref");
   await act(async () => remove.click());
-  await act(async () => fetchButton("Review").click());
+  await act(async () => formReviewButton().click());
   expect(planRemote).toHaveBeenCalledWith("scope", "status", {
     kind: "forgetTracking", remote: "origin", merge: "refs/heads/topic",
   });
@@ -1179,6 +1166,11 @@ it("separates local tracking ref deletion from server actions and shows affected
 function contactButton(label: string) {
   return present([...host.querySelectorAll<HTMLButtonElement>(".kdg-contact-form button")]
     .find(button => button.textContent === label), label);
+}
+
+function formReviewButton(form = ".kdg-form-sheet:not([inert])") {
+  const buttons = host.querySelectorAll<HTMLButtonElement>(form + " button");
+  return present([...buttons].find(button => button.textContent === "Review"), "Review in the open form");
 }
 
 function fetchButton(label: string) {
@@ -1318,7 +1310,7 @@ it("keeps the Pull choice local until the next primary click and restores focus 
   expect(menu.textContent).toContain("https://example.test/a");
   expect(host.querySelector(".kdg-form-sheet")).toBeNull();
   await act(async () => fetchButton("Rebase").click());
-  expect(syncButton("Pull").textContent).toContain("Rebase");
+  expect(syncButton("Pull").title).toContain("Rebase");
   expect(git.startSync).not.toHaveBeenCalled();
   expect(planContact).not.toHaveBeenCalled();
   expect(inspectContact).not.toHaveBeenCalled();
@@ -1590,7 +1582,7 @@ it("reviews outgoing commits and offers tracking only after a successful branch 
   expect(host.querySelector('[aria-label="Server accepted the push"]')?.textContent).toContain(reference);
   expect(planRemote).not.toHaveBeenCalled();
   await act(async () => fetchButton("Set upstream").click());
-  await act(async () => fetchButton("Review").click());
+  await act(async () => formReviewButton(".kdg-sync-panel .kdg-plan-form").click());
   expect(planRemote).toHaveBeenCalledWith("scope", "status",
     { kind: "setUpstream", branch: "topic", remote: "origin", merge: reference });
   expect(startPlan).toHaveBeenCalledTimes(1);

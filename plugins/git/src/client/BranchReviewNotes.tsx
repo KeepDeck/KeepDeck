@@ -1,0 +1,171 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import type { ReviewDraft, ReviewPost, ReviewRecipient, ReviewThread, PaneSnapshot } from "@keepdeck/plugin-api";
+import { Button } from "@keepdeck/ui-kit";
+import { Markdown } from "@keepdeck/ui-kit/Markdown";
+import { MarkdownEditor } from "@keepdeck/ui-kit/MarkdownEditor";
+import { authorName, reviewErrors } from "./ReviewPanel";
+import { threadStatus } from "./ReviewThreadActions";
+import { gitName } from "./names";
+import { transferThread, type BranchInput, type BranchReviewModel, type ReviewLocation, type TransferDestination, type TransferSource } from "./branchReviewModel";
+
+export function reviewLineLabel({ side, first, end }: Omit<ReviewLocation, "file">) {
+  return (side === "before" ? "Before " : "After ") + (first + 1 === end ? end : (first + 1) + "–" + end);
+}
+
+export function reviewInputLabel(input: BranchInput) {
+  return input.location ? reviewLineLabel(input.location) : "Reply";
+}
+
+export function originalDraftLabel(item: ReviewDraft) {
+  const { anchor } = item;
+  return anchor ? `${gitName(anchor.path)} · ${reviewLineLabel({
+    side: anchor.side, first: anchor.lines.start, end: anchor.lines.end,
+  })}` : "Discussion";
+}
+
+export function ConfirmDraftDiscard({ item, model, disabled }: {
+  item: ReviewDraft; model: BranchReviewModel; disabled: boolean;
+}) {
+  const [confirm, setConfirm] = useState(false);
+  if (!model.canDiscardDraft) return null;
+  return confirm ? <div className="kdg-review-row" role="group" aria-label="Discard saved draft?">
+    <span>Discard this saved draft?</span>
+    <Button size="sm" disabled={disabled} onClick={() => void model.discardDraft(item)}>Confirm discard</Button>
+    <Button size="sm" variant="ghost" disabled={model.getSnapshot().loading} onClick={() => setConfirm(false)}>Cancel</Button>
+  </div> : <Button size="sm" variant="ghost" disabled={disabled} onClick={() => setConfirm(true)}>
+    Discard saved draft
+  </Button>;
+}
+
+export function BranchDraftTransfer({ source, destination, thread, round, enabled, busy, cancel, confirm }: {
+  source: TransferSource;
+  destination?: TransferDestination;
+  thread?: ReviewThread;
+  round: number;
+  enabled: boolean;
+  busy: boolean;
+  cancel(): void;
+  confirm(): void;
+}) {
+  const draft = source.kind === "saved" ? source.draft : undefined;
+  const input = source.kind === "input" ? source.input : undefined;
+  const reply = !!transferThread(source);
+  const label = draft ? originalDraftLabel(draft) : input && `${input.path} · ${reviewInputLabel(input)}`;
+  const quote = draft?.anchor?.quote ?? input?.quote;
+  const selectedQuote = reply ? thread?.root.revision.anchor?.quote : destination?.quote;
+  const preview = useRef<HTMLElement>(null);
+  useLayoutEffect(() => { preview.current?.focus(); }, [source]);
+  return <section ref={preview} tabIndex={-1} className="kdg-stream-status kdg-stream-transfer"
+    aria-label="Transfer to the current round">
+    <div><strong>Original · Round {draft?.round ?? input?.round?.number}</strong> · <bdi dir="ltr">{label}</bdi></div>
+    {quote && <div className="kdg-quote"><pre className="kd-selectable">{quote}</pre></div>}
+    <div><strong>Destination · Round {round}</strong> · {reply ? thread ? `Same discussion · ${threadStatus[thread.status]}`
+      : busy ? "Loading discussion…" : "Discussion unavailable" : destination
+      ? <bdi dir="ltr">{destination.path} · {reviewLineLabel(destination.location)}</bdi>
+      : "Choose lines with the comment buttons. Shift-click to extend the selection."}</div>
+    {thread && <div className="kd-selectable">{thread.root.revision.body}</div>}
+    {selectedQuote && (!reply || selectedQuote !== quote) && <div className="kdg-quote">
+      <pre className="kd-selectable">{selectedQuote}</pre>
+    </div>}
+    <div className="kdg-review-row">
+      <Button size="sm" variant="primary" disabled={!enabled || (reply ? !thread : !destination)} onClick={confirm}>
+        {draft ? "Copy to current round" : "Move unsaved input"}
+      </Button>
+      <Button size="sm" variant="ghost" disabled={busy} onClick={cancel}>Cancel transfer</Button>
+    </div>
+  </section>;
+}
+
+export function InputStorageStatus({ input, model }: { input: BranchInput; model: BranchReviewModel }) {
+  const status = input.storage;
+  if (!status || status === "stored") return null;
+  if (status === "writing" || status === "discarding") {
+    return <span role="status">{status === "writing" ? "Saving privately…" : "Discarding input…"}</span>;
+  }
+  return <div className="kdg-review-row" role="alert">
+    <span>{input.discardRequested ? "Couldn’t confirm the discard." : "Couldn’t update private recovery."} {reviewErrors[status]}</span>
+    <Button size="sm" variant="ghost" disabled={model.getSnapshot().loading || model.pendingDraft(input.id)}
+      onClick={() => void model.retryInput(input)}>{input.discardRequested ? "Retry discard" : "Retry recovery"}</Button>
+  </div>;
+}
+
+export type CopyReviewText = (text: string) => Promise<void>;
+
+export function ReviewText({ text, copy }: { text: string; copy: CopyReviewText }) {
+  return <Markdown className="kd-md kd-selectable" text={text} mode="message"
+    onCopyCode={copy} onOpenUrl={url => void copy(url)} />;
+}
+
+function rememberCaret(input: BranchInput, node: HTMLTextAreaElement) {
+  input.caret = { start: node.selectionStart, end: node.selectionEnd, direction: node.selectionDirection };
+}
+
+export function BranchEditor({ input, model, copy, done }: {
+  input: BranchInput; model: BranchReviewModel; copy: CopyReviewText; done(draft?: ReviewDraft): void;
+}) {
+  const field = useRef<HTMLTextAreaElement>(null);
+  const [body, setBody] = useState(input.body);
+  const tooLong = new TextEncoder().encode(body).length > 64 * 1024;
+  const state = model.getSnapshot();
+  const pending = model.pendingDraft(input.id);
+  const discarding = input.storage === "discarding";
+  const canWrite = model.canWrite() && model.inputHere(input) && !input.discardRequested &&
+    (!input.repositioned || input.storage === "stored");
+  const error = state.draftFailure?.input.id === input.id ? state.draftFailure.error : undefined;
+
+  useLayoutEffect(() => {
+    const node = field.current;
+    if (!node) return;
+    const caret = input.caret ?? { start: input.body.length, end: input.body.length, direction: "none" };
+    node.setSelectionRange(caret.start, caret.end, caret.direction);
+    return () => { if (node.ownerDocument.activeElement === node) rememberCaret(input, node); };
+  }, [input]);
+
+  return <fieldset className="kdg-compose kdg-stream-editor" onSelect={event => {
+    if (event.target === field.current && field.current) rememberCaret(input, field.current);
+  }}>
+    <legend>{reviewInputLabel(input)} · {input.restored ? "Recovered unsaved input" : "Unsaved"}</legend>
+    {input.storage === "stored" && <span>Stored privately</span>}
+    <InputStorageStatus input={input} model={model} />
+    {error && <div role="alert">{reviewErrors[error]}</div>}
+    {tooLong && <div role="alert">Input is limited to 64 KiB.</div>}
+    <fieldset disabled={pending || input.discardRequested}><MarkdownEditor field={field} label={input.edit ? "Edit draft" : input.threadId ? "Reply" : "Comment"}
+      value={body} placeholder="Write a private draft…" preview={<ReviewText text={body} copy={copy} />}
+      onChange={value => {
+        if (field.current) rememberCaret(input, field.current);
+        model.change(input, value);
+        setBody(value);
+      }} /></fieldset>
+    <div className="kdg-review-row">
+      <Button size="sm" variant="primary" disabled={!canWrite || !body.trim() || tooLong} onClick={() => {
+        void model.save(input)?.then(draft => { if (draft) done(draft); });
+      }}>{pending ? "Retry save" : input.edit ? "Save edit" : "Save draft"}</Button>
+      <Button size="sm" variant="ghost" onClick={() => void copy(body)} disabled={!body}>Copy text</Button>
+      <Button size="sm" variant="ghost" disabled={state.loading || pending || discarding}
+        onClick={() => { void model.discard(input).then(discarded => { if (discarded) done(); }); }}>
+        {input.edit ? "Cancel edit" : "Discard input"}
+      </Button>
+    </div>
+  </fieldset>;
+}
+
+export function SavedBranchDraft({ item, location, copy, edit, enabled }: {
+  item: ReviewDraft; location?: ReviewLocation; copy: CopyReviewText; edit(): void; enabled: boolean;
+}) {
+  return <article className="kdg-stream-note" tabIndex={-1} data-note-focus>
+    <div className="kdg-review-row">
+      <strong>{location ? "Private draft" : "Private reply draft"}</strong>{location && <span>{reviewLineLabel(location)}</span>}
+      <Button size="sm" variant="ghost" disabled={!enabled} onClick={edit}>Edit draft</Button>
+    </div>
+    <ReviewText text={item.body} copy={copy} />
+  </article>;
+}
+
+export function BranchPost({ post, seats, panes, copy }: {
+  post: ReviewPost; seats: ReviewRecipient[]; panes: PaneSnapshot[]; copy: CopyReviewText;
+}) {
+  return <div className="kdg-post">
+    <strong>{authorName(post.author, seats, panes)}</strong>
+    <ReviewText text={post.revision.body} copy={copy} />
+  </div>;
+}

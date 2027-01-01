@@ -16,7 +16,11 @@ const TABLES: &[(&str, &str, &str)] = &[
         REVIEW,
     ),
     ("presentations", "review author request_key", REVIEW),
-    ("rounds", "review presentation git_source", REVIEW),
+    (
+        "rounds",
+        "review presentation git_source provenance",
+        REVIEW,
+    ),
     ("messages", "id review thread author", REVIEW),
     (
         "revisions",
@@ -31,6 +35,7 @@ const TABLES: &[(&str, &str, &str)] = &[
     ("publications", "id review author request_key", REVIEW),
     ("published_versions", "publication message", BATCH),
     ("notices", "id publication recipient status", BATCH),
+    ("review_inputs", "workspace source author id snapshot message payload", ""),
 ];
 
 fn charge(columns: &str, row: &str) -> String {

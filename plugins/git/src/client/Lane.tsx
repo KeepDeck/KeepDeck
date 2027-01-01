@@ -25,7 +25,6 @@ export function Lane({ row, width }: { row: LaneRow; width: number }) {
       aria-hidden="true"
       width={width}
       viewBox={`0 0 ${width} 34`}
-      preserveAspectRatio="none"
       height={34}
       style={{ display: "block", flex: "none" }}
       fill="none"

@@ -1,7 +1,7 @@
 use super::{Effect, Facts};
 use keepdeck_discussions_api::{
-    Budget, Failure, Operation, Reply, Request, StorageLevel, StorageLimits, StorageReport,
-    StorageRequest, WorkspaceUsage,
+    Budget, Failure, InputRequest, Operation, Reply, Request, StorageLevel, StorageLimits,
+    StorageReport, StorageRequest, WorkspaceUsage,
 };
 
 pub(crate) const DEFAULT_LIMITS: StorageLimits = StorageLimits {
@@ -11,6 +11,7 @@ pub(crate) const DEFAULT_LIMITS: StorageLimits = StorageLimits {
 
 pub(crate) const MIB: u64 = 1024 * 1024;
 pub(crate) const MAX_SERIALIZED: usize = 256 * 1024;
+pub(crate) const MAX_BODY: usize = 64 * 1024;
 const RESERVE_PERCENT: u64 = 10;
 const WARNING_PERCENT: u64 = 80;
 
@@ -20,12 +21,12 @@ pub(crate) fn bounded(request: &Request) -> bool {
     match request {
         Request::Create { key, body, .. }
         | Request::Edit { key, body, .. }
-        | Request::ReplyDraft { key, body, .. } => key.len() <= KEY && body.len() <= 64 * 1024,
+        | Request::ReplyDraft { key, body, .. } => key.len() <= KEY && body.len() <= MAX_BODY,
         Request::Transition { key, action, .. } => {
             key.len() <= KEY
                 && match action {
                     keepdeck_discussions_api::ThreadAction::Return { explanation } => {
-                        explanation.len() <= 64 * 1024
+                        explanation.len() <= MAX_BODY
                     }
                     _ => true,
                 }
@@ -53,7 +54,10 @@ impl Growth {
         let percent = if matches!(
             operation,
             Operation::Draft {
-                request: Request::Create { .. } | Request::Edit { .. } | Request::ReplyDraft { .. },
+                request: Request::Create { .. }
+                    | Request::Edit { .. }
+                    | Request::ReplyDraft { .. }
+                    | Request::Input(InputRequest::RememberInput { .. }),
                 ..
             }
         ) {

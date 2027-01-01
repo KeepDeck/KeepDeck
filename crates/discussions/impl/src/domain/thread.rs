@@ -13,7 +13,7 @@ pub(crate) fn valid_page(page: &ReviewPage) -> bool {
     }
 }
 
-fn status(previous: Option<&Decision>, current: &ReviewRound) -> ThreadStatus {
+pub(crate) fn status(previous: Option<&Decision>, current: &ReviewRound) -> ThreadStatus {
     match previous {
         Some(d) if d.action == ThreadAction::Accept => ThreadStatus::Closed,
         Some(d) if d.action == ThreadAction::Ready && d.current == *current => ThreadStatus::Ready,

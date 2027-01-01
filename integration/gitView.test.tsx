@@ -111,16 +111,19 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     tree: vi.fn(), file: vi.fn(), fileTrace: vi.fn(),
     planCommit: vi.fn(), publishCommit: vi.fn(), cancelCommit: vi.fn(),
     range: vi.fn(async (_key: string, scope: string, _request: unknown, choice: GitRangeChoice) => ({
-      scope, version: "v", range: choice.kind === "direct" ? { commit: choice.right, parent: choice.left } : { commit: match.oid, parent: priorTag.oid },
+      scope, version: "v", range: choice.kind === "direct" || choice.kind === "branch"
+        ? { commit: choice.right, parent: choice.left } : { commit: match.oid, parent: priorTag.oid },
       selection: "tag-selection", next: null, changes: [{
         index: 0, kind: "added" as const, score: null, before: null,
-        after: { path: choice.kind === "direct" && choice.right === head.oid ? "branch.txt" : "release.txt", mode: 33188, oid: "e".repeat(40) },
+        after: { path: choice.kind === "branch" ? "branch.txt" : "release.txt", mode: 33188, oid: "e".repeat(40) },
       }],
     })),
     exportPatch: vi.fn(), compareCommit: vi.fn(async (_key: string, scope: string) => comparison(scope, "v", "committed.txt")),
     conflict: vi.fn().mockRejectedValue("resolutionUnsupported"), applyConflict: vi.fn(), planIntegration: vi.fn(), planBranch: vi.fn(), worktrees: vi.fn().mockResolvedValue([]), planWorktree: vi.fn(), remotes: vi.fn().mockResolvedValue([]), planRemote: vi.fn(),
     tag: vi.fn(), planTag: vi.fn(), submodules: vi.fn(), planSubmodule: vi.fn(), stashes: vi.fn(), planStash: vi.fn(), discardPoints: vi.fn(), planDiscard: vi.fn(), exportRecovery: vi.fn(), resetPoints: vi.fn(), planReset: vi.fn(), reflog: vi.fn(), planContact: vi.fn(), inspectContact: vi.fn(), acknowledgePush: vi.fn(), cancelContact: vi.fn(), startPlan: vi.fn(), saveResolution: vi.fn(), commit: vi.fn(), commitRequirements: vi.fn(), prepareIndex: vi.fn(), decideIndex: vi.fn(),
-    review: vi.fn(), reviewAccess: vi.fn(), compareLocal: vi.fn(async (_key: string, scope: string, request: { version: string; index: number }) =>
+    review: vi.fn(), reviewAccess: vi.fn(),
+    reviewInputs: vi.fn(async () => ({ ok: true as const, kind: "privateInputs" as const, items: [], revision: "input-revision" })),
+    compareLocal: vi.fn(async (_key: string, scope: string, request: { version: string; index: number }) =>
       comparison(scope, request.version, request.index === 1 ? "other.txt" : path)),
   };
   const activation = createGitOperations(() => roots, ipc)(() => true);
@@ -397,7 +400,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     expect(host.querySelector(".kdg-wip")).toBeNull();
     expect(host.querySelector(".kdg-boundary")?.textContent).toContain("1 only on origin/trunk");
     expect(ipc.range).toHaveBeenLastCalledWith("owner-1", "scope-1", expect.anything(),
-      { kind: "direct", left: commits[2].oid, right: head.oid });
+      { kind: "branch", left: commits[2].oid, right: head.oid, base });
     expect(host.querySelector('[aria-label="Branch changes"]')?.textContent).toContain("branch.txt");
     await act(async () => change().click());
     expect(host.querySelector(".kdg-preview")).not.toBeNull();

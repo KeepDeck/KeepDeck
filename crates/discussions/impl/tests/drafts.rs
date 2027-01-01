@@ -1,6 +1,7 @@
 use keepdeck_discussions::{Authority, Store, Subject};
 use keepdeck_discussions_api::{
-    Draft, Failure, Message, Operation, Presentation, Reply, Request, Resource, Source, Target,
+    Draft, Failure, GitProvenance, Message, Operation, Presentation, Reply, Request, Resource,
+    Source, Target,
 };
 use rusqlite::Connection;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -8,6 +9,8 @@ use tempfile::tempdir;
 
 #[path = "drafts/anchors.rs"]
 mod anchors;
+#[path = "drafts/input.rs"]
+mod input;
 #[path = "drafts/notices.rs"]
 mod notices;
 #[path = "drafts/publication.rs"]
@@ -35,6 +38,8 @@ struct Access {
     change_at: Option<usize>,
     replace_with: Option<Subject>,
     receiver: notices::Receiver,
+    provenance: Option<GitProvenance>,
+    descends: Option<bool>,
 }
 
 #[derive(Default, Clone)]
@@ -54,8 +59,19 @@ impl Authority for Owner {
         true
     }
 
-    fn can_present(&self, grant: &Grant, _: &Self::Guard<'_>, _: &Target, _: &str) -> bool {
-        matches!(grant.subject, Subject::Agent { .. })
+    fn can_present(&self, grant: &Grant, guard: &Self::Guard<'_>, _: &Target, _: &str) -> bool {
+        guard.provenance.is_some() || matches!(grant.subject, Subject::Agent { .. })
+    }
+
+    fn git_provenance<'a>(&self, guard: &'a Self::Guard<'_>) -> Option<&'a GitProvenance> {
+        guard.provenance.as_ref()
+    }
+
+    fn git_descends(&self, _: &Grant, _: &str, _: &str) -> Option<bool> {
+        self.0
+            .try_lock()
+            .expect("Git I/O outside the guard")
+            .descends
     }
 
     fn presence(
@@ -98,6 +114,27 @@ impl Authority for Owner {
 }
 
 impl Owner {
+    fn round_source(&self, provenance: Option<GitProvenance>, descends: Option<bool>) {
+        let mut state = self.0.lock().unwrap();
+        state.provenance = provenance;
+        state.descends = descends;
+    }
+
+    fn working_rounds() -> Self {
+        let owner = Self::default();
+        owner.round_source(
+            Some(GitProvenance {
+                kind: keepdeck_discussions_api::GitComparisonKind::Working,
+                before: Some("a".repeat(40)),
+                after: None,
+                base: None,
+                branch: Some(b"feature".to_vec()),
+            }),
+            None,
+        );
+        owner
+    }
+
     fn issue(&self, subject: Subject, operation: &Operation) -> Grant {
         Grant {
             subject,
@@ -186,6 +223,24 @@ fn draft(reply: Result<Reply, Failure>) -> Draft {
     found
 }
 
+fn restore_v14(db: &Connection) {
+    db.execute_batch(
+        "DROP VIEW anchored_drafts;
+         DROP INDEX private_positions;
+         DROP INDEX private_review_positions;
+         ALTER TABLE messages DROP COLUMN discarded;
+         CREATE INDEX private_positions ON messages(author,draft_scope,draft_position,review,round,id)
+             WHERE visible_at IS NULL;
+         CREATE VIEW anchored_drafts AS
+            SELECT d.*, p.git_source, a.payload, p.presentation AS original_presentation, m.is_reply
+            FROM drafts d
+            JOIN messages m ON m.id=d.message
+            LEFT JOIN anchors a ON a.review=d.review AND a.thread=d.thread
+            JOIN rounds p ON p.review=d.review AND p.number=coalesce(a.original_round,d.round);
+         PRAGMA user_version=14;",
+    ).unwrap();
+}
+
 #[test]
 fn private_pages_survive_migration_and_publication_but_not_revocation() {
     let home = tempdir().unwrap();
@@ -213,11 +268,14 @@ fn private_pages_survive_migration_and_publication_but_not_revocation() {
         on(&target(), edit(&mine[0].message, 1, "again", "latest")),
     ));
     drop(store);
+    restore_v14(&Connection::open(&path).unwrap());
     Connection::open(&path)
         .unwrap()
         .execute_batch(
             "DROP INDEX private_positions; ALTER TABLE messages DROP COLUMN draft_scope; DROP INDEX author_position;
-         ALTER TABLE messages DROP COLUMN draft_position; PRAGMA user_version=10;",
+         ALTER TABLE messages DROP COLUMN draft_position; ALTER TABLE rounds DROP COLUMN provenance;
+         DROP TABLE review_inputs;
+         PRAGMA user_version=10;",
         )
         .unwrap();
     let mut store = Store::open(&path, owner.clone()).unwrap();
@@ -240,11 +298,14 @@ fn private_pages_survive_migration_and_publication_but_not_revocation() {
     drop(store);
     // A v11 database already has cursors. Rebuilding the target index must not
     // renumber them or bring published rows back into the private list.
+    restore_v14(&Connection::open(&path).unwrap());
     Connection::open(&path)
         .unwrap()
         .execute_batch(
             "DROP INDEX private_positions;
              ALTER TABLE messages DROP COLUMN draft_scope;
+             ALTER TABLE rounds DROP COLUMN provenance;
+             DROP TABLE review_inputs;
              CREATE INDEX private_positions ON messages(author,draft_position,review,round,id)
                 WHERE visible_at IS NULL;
              PRAGMA user_version=11;

@@ -1,7 +1,7 @@
 use super::super::notices;
-use super::{damaged, draft, uuid, Facts, LATEST, PRIVATE};
+use super::{damaged, draft, uuid, Facts, LATEST, OWNED, PRIVATE};
 use crate::domain::Candidate;
-use keepdeck_discussions_api::{Publication, PublishedMessage, Revision, Target};
+use keepdeck_discussions_api::{Presentation, Publication, PublishedMessage, Revision, Target};
 use rusqlite::{params, OptionalExtension, Result, Transaction};
 
 pub(super) struct Scope<'a> {
@@ -80,9 +80,15 @@ impl Scope<'_> {
         if !bounded {
             return Ok(Facts::Oversize);
         }
-        let sql = format!("{PRIVATE} AND {LATEST} AND review=?5 AND message=?6 AND round=?7");
+        let sql =
+            format!("{OWNED} {PRIVATE} AND {LATEST} AND review=?5 AND message=?6 AND round=?7");
         let mut query = tx.prepare(&sql)?;
         let mut found = Vec::new();
+        let inputs = super::super::input::Scope {
+            workspace,
+            source: self.source,
+            author: self.author,
+        };
         for item in selected {
             let row = query
                 .query_row(
@@ -104,7 +110,9 @@ impl Scope<'_> {
                                 message_id: saved.message.message_id,
                                 version: saved.version,
                             },
+                            is_reply: saved.is_reply,
                             published: row.get(9)?,
+                            editing: inputs.holds(tx, &item.message_id)?,
                         })
                     },
                 )
@@ -119,7 +127,11 @@ impl Scope<'_> {
             params![review, workspace, self.source],
             |row| row.get(0),
         )?;
-        Ok(Facts::Selection { current, found })
+        Ok(Facts::Selection {
+            opened: self.target.presentation != Presentation::Unavailable,
+            current,
+            found,
+        })
     }
 }
 
@@ -202,7 +214,7 @@ pub(in crate::infrastructure) fn read(
 ) -> Result<Facts> {
     let mut query = tx.prepare(
         "SELECT d.review,d.message,d.thread,d.round,d.version,d.body,d.opened_review,
-                d.git_source,d.payload,p.id,d.author,n.number,d.original_presentation
+                d.git_source,d.payload,p.id,d.author,n.number,d.original_presentation,d.is_reply
          FROM publications p
          JOIN public_reviews n ON n.review=p.review
          JOIN published_versions v ON v.publication=p.id

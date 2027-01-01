@@ -836,8 +836,11 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         (key, selectedScope, request) => ipc.tree(key, selectedScope, request, directory)),
       changes: (scope, version, range, next) => page("changes", scope, version, next,
         (key, selectedScope, request) => ipc.changes(key, selectedScope, request, range), { kind: "commit", range: { ...range } }),
-      range: (scope, version, choice, next) => page("changes", scope, version, next,
-        (key, selectedScope, request) => ipc.range(key, selectedScope, request, choice), { kind: "range", choice: { ...choice } }),
+      range(scope, version, choice, next) {
+        const pinned = structuredClone(choice);
+        return page("changes", scope, version, next,
+          (key, selectedScope, request) => ipc.range(key, selectedScope, request, pinned), { kind: "range", choice: pinned });
+      },
       async exportPatch(scope, version, patch, click) {
         const selection = selected;
         if (!owner || !selection || !current(selection) || selection.scope !== scope || !takeClick(click, { patch })) {
@@ -866,6 +869,29 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
           return { ok: false, error: "denied" };
         }
         const result = await ipc.reviewAccess(owner, scope, action);
+        return current(selection) && selection.scope === scope ? result : { ok: false, error: "denied" };
+      },
+      async reviewBranch(scope, version, token, snapshot, action) {
+        const selection = selected;
+        if (!owner || !selection?.scope || scope !== selection.scope || selection.reviewScope !== scope || !current(selection)) {
+          return { ok: false, error: "denied" };
+        }
+        const list = selection.changes;
+        const rows = list?.rows;
+        const valid = () => selection.changes === list && selection.graphVersion === version;
+        if (!valid() || !rows || rows.selection !== token || rows.source.kind !== "range" || rows.source.choice.kind !== "branch") {
+          return { ok: false, error: "conflict" };
+        }
+        const result = await ipc.review(owner, scope, { kind: "range", graph: version, choice: rows.source.choice }, snapshot, action);
+        if (!current(selection)) return { ok: false, error: "denied" };
+        return valid() ? result : { ok: false, error: "conflict" };
+      },
+      async reviewInputs(scope, action) {
+        const selection = selected;
+        if (!owner || !selection?.scope || scope !== selection.scope || selection.reviewScope !== scope || !current(selection)) {
+          return { ok: false, error: "denied" };
+        }
+        const result = await ipc.reviewInputs(owner, scope, action);
         return current(selection) && selection.scope === scope ? result : { ok: false, error: "denied" };
       },
       async review(file, snapshot, action) {

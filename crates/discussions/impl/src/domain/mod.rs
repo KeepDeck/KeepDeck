@@ -1,12 +1,14 @@
 //! One synchronous transaction. Its subject is fixed at admission. A new
 //! grant, even one for that same subject, cannot substitute for the original.
+pub(crate) mod input;
+pub(crate) mod round;
 pub(crate) mod storage;
 pub(crate) mod thread;
 use keepdeck_discussions_api::anchor::{Anchor, Comparison};
 use keepdeck_discussions_api::{
-    Assignment, Author, Delivery, DeliveryStatus, Draft, Failure, Message, Notice, Operation,
-    Presentation, Publication, PublishedMessage, Reply, Request, ReviewRound, Revision, Source,
-    Target,
+    Assignment, Author, Delivery, DeliveryStatus, Draft, Failure, GitProvenance, Message, Notice,
+    Operation, Presentation, Publication, PublishedMessage, Reply, Request, ReviewRound, Revision,
+    RoundChange, Slice, Source, Target,
 };
 use keepdeck_fsm::{stay, to, Next};
 
@@ -63,6 +65,17 @@ pub trait Authority {
         false
     }
 
+    /// Git facts come from the verified source, never the action payload.
+    fn git_provenance<'a>(&self, _guard: &'a Self::Guard<'_>) -> Option<&'a GitProvenance> {
+        None
+    }
+
+    /// Called outside the live authority guard. The transaction still
+    /// serializes the round read with writes, and admission is rechecked.
+    fn git_descends(&self, _grant: &Self::Grant, _older: &str, _newer: &str) -> Option<bool> {
+        None
+    }
+
     /// Confirm membership under the commit guard. Missing means no route.
     fn presence(
         &self,
@@ -112,6 +125,10 @@ pub fn implementer(request: &Request) -> Option<(&str, Option<&str>)> {
             assignment_epoch,
             ..
         }
+        | Request::PreviewRound {
+            current,
+            assignment_epoch,
+        }
         | Request::Transition {
             current,
             assignment_epoch,
@@ -142,10 +159,13 @@ pub(crate) enum Event<'a> {
 /// Private lookups select only the caller's rows at the target.
 pub(crate) struct Candidate {
     pub revision: Revision,
+    pub is_reply: bool,
     pub published: bool,
+    pub editing: bool,
 }
 
 pub(crate) enum Facts {
+    Input(input::Observed),
     Assignment {
         latest: u32,
         epoch: Option<String>,
@@ -153,6 +173,7 @@ pub(crate) enum Facts {
     Storage(storage::Usage),
     Catalog(Vec<keepdeck_discussions_api::ReviewSummary>, Option<u32>),
     History(keepdeck_discussions_api::Review),
+    Talk(keepdeck_discussions_api::Talk),
     LinkedRoot,
     NoticeThread {
         task_uids: Vec<String>,
@@ -162,18 +183,17 @@ pub(crate) enum Facts {
     },
     Thread(thread::Current),
     Recorded(Option<keepdeck_discussions_api::Decision>),
-    Presentation {
-        latest: u32,
-        same: bool,
-    },
+    Presentation(Box<round::Candidate>),
+    RoundSource(Option<GitProvenance>),
     Presented(Option<u32>),
     Root {
         round: u32,
+        /// The latest round shows what this operation is about.
+        same: bool,
         anchor: Option<Anchor>,
     },
     Missing,
     Previous {
-        is_reply: bool,
         draft: Draft,
         opened_review: bool,
     },
@@ -187,8 +207,17 @@ pub(crate) enum Facts {
         published: bool,
     },
     List(Vec<Draft>, Option<u32>),
+    Removal {
+        version: u32,
+        discarded: bool,
+        published: bool,
+        editing: bool,
+    },
+    Discarded,
     Published(Vec<PublishedMessage>, Option<u32>),
     Selection {
+        /// The caller has the code of this round open.
+        opened: bool,
         current: Option<u32>,
         found: Vec<Candidate>,
     },
@@ -212,12 +241,15 @@ pub(crate) enum Write {
     Edit {
         message: Message,
         thread_id: String,
+        is_reply: bool,
         round: u32,
         version: u32,
     },
 }
 
 pub(crate) enum Effect {
+    WriteInput,
+    DiscardDraft,
     SetStorage(keepdeck_discussions_api::StorageReport),
     Inspect,
     Append {
@@ -247,7 +279,12 @@ pub(crate) fn update(state: &State, event: Event<'_>) -> Next<State, Effect> {
                 | (Subject::Lifecycle, Operation::ForgetWorkspace { .. }) => true,
                 (Subject::Agent { .. }, Operation::Draft { request, .. }) => !matches!(
                     request,
-                    Request::Assign { .. }
+                    Request::Input(_)
+                        | Request::Assign { .. }
+                        | Request::Present {
+                            confirmed: true,
+                            ..
+                        }
                         | Request::NoticeThread { .. }
                         | Request::LinkTask { .. }
                 ),
@@ -321,20 +358,26 @@ fn valid_round(review: &ReviewRound) -> bool {
     !review.review_uid.is_empty() && review.number > 0
 }
 
-/// Operations that need the original checkout but no reproducible file.
-/// A grant still requires a live comparison. Revocation can only consume
-/// the exact epoch already assigned on a public review.
+/// Operations that need the original checkout but no reproducible file. A
+/// write among them is about what its round has recorded.
 pub fn supports_stored_review(request: &Request) -> bool {
     matches!(
         request,
-        Request::Deliveries { .. }
+        Request::Input(_)
+            | Request::PastDrafts { .. }
+            | Request::DiscardDraft { .. }
+            | Request::Deliveries { .. }
             | Request::Inbox
             | Request::Deliver { .. }
             | Request::Open { .. }
             | Request::NoticeThread { .. }
             | Request::LinkTask { .. }
             | Request::Reviews { .. }
+            | Request::RoundSource { .. }
             | Request::Review { .. }
+            | Request::Talk { .. }
+            | Request::ReplyDraft { .. }
+            | Request::Publish { .. }
             | Request::Assign {
                 expected_epoch: Some(_),
                 assignment_uuid: None,
@@ -375,6 +418,12 @@ fn valid(operation: &Operation) -> bool {
     };
     presented
         && match request {
+            Request::Input(request) => {
+                matches!(
+                    (&resource.source, &target.presentation),
+                    (Source::Git { .. }, Presentation::Unavailable)
+                ) && input::valid(request)
+            }
             Request::Transition {
                 current,
                 key,
@@ -400,6 +449,9 @@ fn valid(operation: &Operation) -> bool {
                     && (expected_epoch.is_some() || assignment_uuid.is_some())
             }
             Request::Present { current, key, .. } => valid_round(current) && !key.is_empty(),
+            Request::PreviewRound { current, .. } | Request::RoundSource { current } => {
+                valid_round(current)
+            }
             Request::ReplyDraft {
                 current,
                 key,
@@ -421,6 +473,17 @@ fn valid(operation: &Operation) -> bool {
             Request::Edit { key, .. } => !key.is_empty(),
             Request::Read { version, .. } => version.is_none_or(|v| v > 0),
             Request::List { before } => before.is_none_or(|value| value > 0),
+            Request::PastDrafts { review_uid, before } => {
+                !review_uid.is_empty() && before.is_none_or(|value| value > 0)
+            }
+            Request::DiscardDraft {
+                message,
+                expected_version,
+            } => {
+                !message.review_uid.is_empty()
+                    && !message.message_id.is_empty()
+                    && *expected_version > 0
+            }
             Request::Inbox => true,
             Request::Deliveries { publication_id } => !publication_id.is_empty(),
             Request::Deliver {
@@ -452,6 +515,16 @@ fn valid(operation: &Operation) -> bool {
             Request::Reviews { before } => before.is_none_or(|n| n > 0),
             Request::Review { review_uid, page } => {
                 !review_uid.is_empty() && thread::valid_page(page)
+            }
+            Request::Talk {
+                review_uid, slice, ..
+            } => {
+                !review_uid.is_empty()
+                    && match slice {
+                        Slice::Publication { publication_id } => !publication_id.is_empty(),
+                        Slice::Thread { thread_id } => !thread_id.is_empty(),
+                        Slice::Since(_) => true,
+                    }
             }
             Request::Published { review_uid } => !review_uid.is_empty(),
             Request::Publish {
@@ -492,6 +565,9 @@ fn same_members<T: Ord>(requested: &[T], saved: &[T]) -> bool {
 }
 
 fn decide(request: &Request, facts: Facts) -> Effect {
+    if let Request::Input(request) = request {
+        return input::decide(request, facts);
+    }
     use Effect::Answer;
     if !matches!(facts, Facts::Previous { .. } | Facts::Replay(_)) && !storage::bounded(request) {
         return Answer(Err(Failure::Invalid));
@@ -511,6 +587,7 @@ fn decide(request: &Request, facts: Facts) -> Effect {
             Answer(Ok(Reply::Reviews { items, before }))
         }
         (Request::Review { .. }, Facts::History(review)) => Answer(Ok(Reply::Review(review))),
+        (Request::Talk { .. }, Facts::Talk(talk)) => Answer(Ok(Reply::Talk(talk))),
         (
             Request::Assign {
                 current,
@@ -540,7 +617,7 @@ fn decide(request: &Request, facts: Facts) -> Effect {
             next,
         })),
         (Request::LinkTask { .. }, Facts::LinkedRoot) => Effect::LinkTask,
-        (_, Facts::Missing) => Answer(Err(Failure::Missing)),
+        (_, Facts::Missing | Facts::Discarded) => Answer(Err(Failure::Missing)),
         (Request::Present { current, .. }, Facts::Presented(receipt)) => {
             if let Some(number) =
                 receipt.filter(|number| current.number.checked_add(1) == Some(*number))
@@ -553,9 +630,32 @@ fn decide(request: &Request, facts: Facts) -> Effect {
                 Answer(Err(Failure::Conflict))
             }
         }
-        (Request::Present { current, .. }, Facts::Presentation { latest, same }) => {
-            if latest != current.number || latest == u32::MAX || same {
+        (Request::RoundSource { .. }, Facts::RoundSource(provenance)) => {
+            Answer(Ok(Reply::RoundSource(provenance)))
+        }
+        (Request::PreviewRound { current, .. }, Facts::Presentation(candidate)) => {
+            if candidate.latest != current.number {
                 return Answer(Err(Failure::Conflict));
+            }
+            Answer(Ok(Reply::RoundPreview(Box::new(candidate.preview()))))
+        }
+        (
+            Request::Present {
+                current, confirmed, ..
+            },
+            Facts::Presentation(candidate),
+        ) => {
+            let latest = candidate.latest;
+            if latest != current.number || latest == u32::MAX {
+                return Answer(Err(Failure::Conflict));
+            }
+            match candidate.preview().change {
+                RoundChange::Continue => {}
+                RoundChange::BaseChanged
+                | RoundChange::HistoryChanged
+                | RoundChange::BaseAndHistoryChanged
+                    if *confirmed => {}
+                _ => return Answer(Err(Failure::Conflict)),
             }
             Effect::Present(ReviewRound {
                 review_uid: current.review_uid.clone(),
@@ -569,9 +669,13 @@ fn decide(request: &Request, facts: Facts) -> Effect {
                 thread_id,
                 body,
             },
-            Facts::Root { round, anchor },
+            Facts::Root {
+                round,
+                same,
+                anchor,
+            },
         ) => {
-            if round != current.number {
+            if round != current.number || !same {
                 return Answer(Err(Failure::Conflict));
             }
             Effect::Append {
@@ -593,7 +697,6 @@ fn decide(request: &Request, facts: Facts) -> Effect {
             Facts::Previous {
                 draft,
                 opened_review,
-                is_reply,
             },
         ) => {
             let same = match request {
@@ -603,7 +706,7 @@ fn decide(request: &Request, facts: Facts) -> Effect {
                     anchor,
                     ..
                 } => {
-                    !is_reply
+                    !draft.is_reply
                         && draft.version == 1
                         && match (anchor, &draft.anchor) {
                             (Some(input), Some(recorded)) => input.matches_recorded(recorded),
@@ -622,7 +725,7 @@ fn decide(request: &Request, facts: Facts) -> Effect {
                     body,
                     ..
                 } => {
-                    is_reply
+                    draft.is_reply
                         && draft.version == 1
                         && *body == draft.body
                         && *thread_id == draft.thread_id
@@ -703,6 +806,7 @@ fn decide(request: &Request, facts: Facts) -> Effect {
             let write = Write::Edit {
                 message: current.message,
                 thread_id: current.thread_id,
+                is_reply: current.is_reply,
                 round: current.round,
                 version: current.version + 1,
             };
@@ -714,8 +818,27 @@ fn decide(request: &Request, facts: Facts) -> Effect {
             }
         }
         (Request::Read { .. }, Facts::Message { draft, .. }) => Answer(Ok(Reply::Draft(draft))),
-        (Request::List { .. }, Facts::List(items, before)) => {
+        (Request::List { .. } | Request::PastDrafts { .. }, Facts::List(items, before)) => {
             Answer(Ok(Reply::Drafts { items, before }))
+        }
+        (
+            Request::DiscardDraft {
+                expected_version, ..
+            },
+            Facts::Removal {
+                version,
+                discarded,
+                published,
+                editing,
+            },
+        ) => {
+            if version != *expected_version || published || editing {
+                Answer(Err(Failure::Conflict))
+            } else if discarded {
+                Answer(Ok(Reply::DraftDiscarded))
+            } else {
+                Effect::DiscardDraft
+            }
         }
         (Request::Inbox | Request::Deliveries { .. }, Facts::Deliveries(rows)) => {
             Answer(Ok(Reply::Deliveries(rows)))
@@ -759,16 +882,24 @@ fn decide(request: &Request, facts: Facts) -> Effect {
             Request::Publish {
                 round, selected, ..
             },
-            Facts::Selection { current, found },
+            Facts::Selection {
+                opened,
+                current,
+                found,
+            },
         ) => {
             if found.len() != selected.len() {
                 return Answer(Err(Failure::Missing));
             }
+            // A comment on lines goes out only from the code it is about. A
+            // reply adds no lines of its own.
+            if !opened && found.iter().any(|row| !row.is_reply) {
+                return Answer(Err(Failure::Invalid));
+            }
             if current != Some(*round)
-                || found
-                    .iter()
-                    .zip(selected)
-                    .any(|(row, expected)| row.published || row.revision != *expected)
+                || found.iter().zip(selected).any(|(row, expected)| {
+                    row.published || row.editing || row.revision != *expected
+                })
             {
                 return Answer(Err(Failure::Conflict));
             }

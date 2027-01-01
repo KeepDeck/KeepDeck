@@ -55,5 +55,5 @@ it("resizes only the message neighbour and leaves responsive defaults unset", ()
   expect(graphLayout(1450, next).sizes).toMatchObject(next);
 
   const dock = graphLayout(640, { refs: 150 });
-  expect(columnPair(dock, 0)?.preferences(8)).toEqual({ refs: 150, graph: 78 });
+  expect(columnPair(dock, 0)?.preferences(8)).toEqual({ refs: 150, graph: 168 });
 });

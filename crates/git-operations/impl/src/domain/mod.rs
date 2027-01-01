@@ -11,12 +11,15 @@ pub(crate) mod history;
 pub(crate) mod index;
 mod integration;
 pub(crate) mod journal;
+pub mod pair;
+pub mod reading;
 pub(crate) mod reset;
 pub(crate) mod review;
 pub(crate) mod rewrite;
 pub(crate) mod stash;
 pub(crate) mod sync;
 pub(crate) mod tag_range;
+pub mod talk;
 pub(crate) use graph::{ChangeSource, Listing, Revision, Stream};
 pub mod wire;
 

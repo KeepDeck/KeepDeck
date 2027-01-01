@@ -1,5 +1,7 @@
 use super::*;
-use keepdeck_discussions_api::{ReviewRound, Revision as Selected, ThreadAction};
+use keepdeck_discussions_api::{
+    InputAnswer, InputRequest, ReviewRound, Revision as Selected, ThreadAction,
+};
 use keepdeck_git_operations::{
     domain::{wire::GitTarget, Roots},
     infrastructure::GitOperations,
@@ -123,6 +125,19 @@ async fn a_clean_checkout_can_revoke_but_cannot_grant_review_access() {
         ask(scope().await.unwrap(), json!({"kind":"list"})),
         Err(Failure::Denied)
     );
+    let recover = |scope| {
+        input::run(
+            &host.db,
+            scope,
+            host.page(),
+            InputRequest::PrivateInputs,
+            deadline(),
+        )
+    };
+    assert!(matches!(
+        recover(scope().await.unwrap()),
+        Ok(InputAnswer::PrivateInputs { items, .. }) if items.is_empty()
+    ));
     let result = ask(scope().await.unwrap(), change(None)).unwrap();
     assert_eq!(result["result"]["kind"], "assignment");
     assert!(result["result"]["assignment"]["assignmentUuid"].is_null());
@@ -131,8 +146,10 @@ async fn a_clean_checkout_can_revoke_but_cannot_grant_review_access() {
         Err(Failure::Conflict)
     );
     let stale = scope().await.unwrap();
+    let stale_input = scope().await.unwrap();
     git.revoke(owner.clone());
     assert_eq!(ask(stale, change(None)), Err(Failure::Denied));
+    assert_eq!(recover(stale_input), Err(Failure::Denied));
 }
 
 #[tokio::test]
@@ -332,6 +349,7 @@ async fn the_pinned_user_can_delegate_ready_and_present_only_to_the_live_checkou
     fs::write(repo.join("a"), "next version\n").unwrap();
     let present = |number, assignment_epoch| Request::Present {
         assignment_epoch,
+        confirmed: false,
         current: ReviewRound {
             review_uid: uid.clone(),
             number,

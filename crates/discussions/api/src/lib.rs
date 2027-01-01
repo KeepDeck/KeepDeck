@@ -1,8 +1,15 @@
 //! An operation names work, never its author. The owner checks the original
 //! grant for this exact operation, including the current workspace instance.
 pub mod anchor;
+mod input;
+mod round;
+mod talk;
 use anchor::Anchor;
+pub use input::*;
+pub use round::*;
 use serde::Serialize;
+pub use talk::*;
+use ts_rs::TS;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Source {
@@ -18,7 +25,7 @@ pub enum Source {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub enum Presentation {
-    /// An authorized work with no open comparison. Only public history and notice routes.
+    /// An authorized work with no open comparison.
     Unavailable,
     Git {
         snapshot: String,
@@ -42,15 +49,17 @@ pub struct Target {
     pub presentation: Presentation,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "discussionInputs/")]
 pub struct Message {
     pub review_uid: String,
     pub message_id: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "discussionInputs/")]
 pub struct ReviewRound {
     pub review_uid: String,
     pub number: u32,
@@ -147,6 +156,8 @@ pub struct ReviewSummary {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
+    /// Available only to the local author through its live Git checkout.
+    Input(InputRequest),
     /// Public reviews for this work, newest number first.
     Reviews {
         before: Option<u32>,
@@ -173,13 +184,32 @@ pub enum Request {
     Present {
         current: ReviewRound,
         assignment_epoch: Option<String>,
+        confirmed: bool,
         key: String,
+    },
+    PreviewRound {
+        current: ReviewRound,
+        assignment_epoch: Option<String>,
+    },
+    /// Read the exact Git inputs recorded for a public round in this checkout.
+    RoundSource {
+        current: ReviewRound,
     },
     ReplyDraft {
         current: ReviewRound,
         thread_id: String,
         key: String,
         body: String,
+    },
+    /// Published text and decisions, without an open comparison.
+    Talk {
+        review_uid: String,
+        slice: Slice,
+        after: Given,
+        /// The mark of the first part, so that later parts end where it did.
+        until: Option<Mark>,
+        /// Stop after the row that fills so many bytes of text.
+        room: usize,
     },
     /// None opens a parallel review. Some adds a separate private thread.
     Create {
@@ -203,6 +233,15 @@ pub enum Request {
     /// Latest revisions of this author's unpublished drafts on this presentation.
     List {
         before: Option<u32>,
+    },
+    /// This author's unpublished revisions from earlier rounds of a public review.
+    PastDrafts {
+        review_uid: String,
+        before: Option<u32>,
+    },
+    DiscardDraft {
+        message: Message,
+        expected_version: u32,
     },
     /// An unordered set of exact revisions from one presentation and round.
     Publish {
@@ -331,6 +370,7 @@ pub enum Operation {
 pub struct Draft {
     pub message: Message,
     pub thread_id: String,
+    pub is_reply: bool,
     /// Original selection, shared by every revision of the thread.
     pub anchor: Option<Anchor>,
     pub round: u32,
@@ -340,20 +380,25 @@ pub struct Draft {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Reply {
+    Input(InputAnswer),
     Assignment(Assignment),
     Reviews {
         items: Vec<ReviewSummary>,
         before: Option<u32>,
     },
     Review(Review),
+    Talk(Talk),
     Storage(StorageReport),
     Decision(Decision),
     Round(ReviewRound),
+    RoundPreview(Box<RoundPreview>),
+    RoundSource(Option<GitProvenance>),
     Draft(Draft),
     Drafts {
         items: Vec<Draft>,
         before: Option<u32>,
     },
+    DraftDiscarded,
     Publication(Publication),
     Published {
         number: u32,

@@ -40,6 +40,10 @@ fn choice(input: &ChangeSource) -> Choice<'_> {
         ChangeSource::Range(GitRangeChoice::MergeBase { left, right }) => {
             Choice::MergeBase { left, right }
         }
+        ChangeSource::Range(GitRangeChoice::Branch { base, right, .. }) => Choice::MergeBase {
+            left: base.oid(),
+            right,
+        },
         ChangeSource::Range(GitRangeChoice::Working {
             left,
             version,
@@ -52,7 +56,7 @@ fn choice(input: &ChangeSource) -> Choice<'_> {
     }
 }
 
-fn failure(error: range::Error) -> GitFailure {
+pub(super) fn failure(error: range::Error) -> GitFailure {
     match error {
         range::Error::NoBase => GitFailure::RangeNoBase,
         range::Error::MultipleBases => GitFailure::RangeMultipleBases,
@@ -88,6 +92,75 @@ fn checked<T>(
     content::checked(checkout, cancelled, || read(checkout))
 }
 
+impl From<compare::Kind> for GitCommitKind {
+    fn from(kind: compare::Kind) -> Self {
+        match kind {
+            compare::Kind::Added => Self::Added,
+            compare::Kind::Deleted => Self::Deleted,
+            compare::Kind::Modified => Self::Modified,
+            compare::Kind::TypeChanged => Self::TypeChanged,
+            compare::Kind::Renamed => Self::Renamed,
+            compare::Kind::Copied => Self::Copied,
+        }
+    }
+}
+
+fn load(
+    checkout: &Checkout,
+    side: GitCommitSide,
+    cancelled: &AtomicBool,
+) -> Result<GitFileVersion, GitFailure> {
+    Ok(GitFileVersion {
+        content: content::blob(checkout, &side.oid, side.mode, cancelled)?,
+        oid: Some(side.oid),
+        mode: Some(side.mode),
+        path: side.path,
+    })
+}
+
+/// Both sides of one changed file, from the objects the comparison names.
+pub(super) fn file(
+    checkout: &Checkout,
+    prepared: &range::Prepared,
+    index: u32,
+    scope: String,
+    version: String,
+    cancelled: &AtomicBool,
+) -> Result<GitComparison, GitFailure> {
+    let change = prepared
+        .entries()
+        .get(index as usize)
+        .ok_or(GitFailure::Stale)?;
+    let before = change
+        .before
+        .as_ref()
+        .map(|entry| load(checkout, side(entry), cancelled))
+        .transpose()?;
+    if change.after.is_none() {
+        prepared
+            .verify_deletion(checkout, cancelled)
+            .map_err(failure)?;
+    }
+    let after = change
+        .after
+        .as_ref()
+        .map(|entry| {
+            let content = content::read(cancelled, || {
+                prepared.after(checkout, entry, cancelled).map_err(failure)
+            })?;
+            Ok::<_, GitFailure>(GitFileVersion {
+                content,
+                oid: Some(entry.oid.clone()),
+                mode: Some(entry.mode),
+                path: entry.path.clone().into(),
+            })
+        })
+        .transpose()?;
+    Ok(GitComparison::new(scope, version, before, after, || {
+        !cancelled.load(Ordering::Acquire)
+    }))
+}
+
 impl Table {
     pub(super) fn renamed(&self, index: u32) -> bool {
         self.data
@@ -109,6 +182,11 @@ impl Table {
             if self.data.get().is_none() {
                 let prepared = range::prepare(checkout, &version, choice(&comparison), cancelled)
                     .map_err(failure)?;
+                if matches!(&comparison, ChangeSource::Range(GitRangeChoice::Branch { left, .. })
+                    if left != prepared.base())
+                {
+                    return Err(GitFailure::Stale);
+                }
                 self.data
                     .set(Data {
                         selection: Uuid::new_v4().to_string(),
@@ -155,14 +233,7 @@ impl Table {
                 remaining -= cost;
                 changes.push(GitCommitChange {
                     index: index as u32,
-                    kind: match change.kind {
-                        compare::Kind::Added => GitCommitKind::Added,
-                        compare::Kind::Deleted => GitCommitKind::Deleted,
-                        compare::Kind::Modified => GitCommitKind::Modified,
-                        compare::Kind::TypeChanged => GitCommitKind::TypeChanged,
-                        compare::Kind::Renamed => GitCommitKind::Renamed,
-                        compare::Kind::Copied => GitCommitKind::Copied,
-                    },
+                    kind: change.kind.into(),
                     score: change.score,
                     before: change.before.as_ref().map(side),
                     after: change.after.as_ref().map(side),
@@ -195,14 +266,6 @@ impl Table {
                 }
                 slot.take()
             };
-            let load = |side: GitCommitSide| -> Result<GitFileVersion, GitFailure> {
-                Ok(GitFileVersion {
-                    content: content::blob(checkout, &side.oid, side.mode, cancelled)?,
-                    oid: Some(side.oid),
-                    mode: Some(side.mode),
-                    path: side.path,
-                })
-            };
             match request {
                 Revision::Export(r) => {
                     let data = self
@@ -221,38 +284,8 @@ impl Table {
                         .get()
                         .filter(|d| d.selection == r.selection)
                         .ok_or(GitFailure::Stale)?;
-                    let change = data
-                        .prepared
-                        .entries()
-                        .get(r.index as usize)
-                        .ok_or(GitFailure::Stale)?;
-                    let before = change.before.as_ref().map(side).map(load).transpose()?;
-                    if change.after.is_none() {
-                        data.prepared
-                            .verify_deletion(checkout, cancelled)
-                            .map_err(failure)?;
-                    }
-                    Ok(Observed::Comparison(Box::new(GitComparison::new(
-                        scope,
-                        r.version,
-                        before,
-                        change
-                            .after
-                            .as_ref()
-                            .map(|s| {
-                                let content = content::read(cancelled, || {
-                                    data.prepared.after(checkout, s, cancelled).map_err(failure)
-                                })?;
-                                Ok::<_, GitFailure>(GitFileVersion {
-                                    content,
-                                    oid: Some(s.oid.clone()),
-                                    mode: Some(s.mode),
-                                    path: s.path.clone().into(),
-                                })
-                            })
-                            .transpose()?,
-                        || !cancelled.load(Ordering::Acquire),
-                    ))))
+                    file(checkout, &data.prepared, r.index, scope, r.version, cancelled)
+                        .map(|pair| Observed::Comparison(Box::new(pair)))
                 }
                 Revision::Trace(r) => {
                     let repo = checkout.layout();
@@ -295,11 +328,15 @@ impl Table {
                     Ok(Observed::File(Box::new(GitFile {
                         scope,
                         version: r.version,
-                        file: load(GitCommitSide {
-                            path: entry.name.into(),
-                            mode: entry.mode,
-                            oid: entry.oid,
-                        })?,
+                        file: load(
+                            checkout,
+                            GitCommitSide {
+                                path: entry.name.into(),
+                                mode: entry.mode,
+                                oid: entry.oid,
+                            },
+                            cancelled,
+                        )?,
                     })))
                 }
             }

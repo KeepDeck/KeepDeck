@@ -57,6 +57,12 @@ pub enum Choice<'a> {
         left: &'a str,
         right: &'a str,
     },
+    /// Two commits recorded earlier. No branch has to lead to them any more,
+    /// so the caller answers for where the IDs came from.
+    Recorded {
+        base: &'a str,
+        target: &'a str,
+    },
     Working {
         left: &'a str,
         version: &'a str,
@@ -127,7 +133,22 @@ pub fn reachable(checkout: &Checkout, id: &str, cancel: &AtomicBool) -> Result<(
     Ok(())
 }
 
-fn common(
+/// Whether the object store still has this commit, with or without a ref to it.
+pub fn present(checkout: &Checkout, id: &str, cancel: &AtomicBool) -> Result<bool, Error> {
+    if !is_commit_sha(id) {
+        return Err(Error::Unsupported);
+    }
+    match output(checkout.selected(), &["cat-file", "-t", id], cancel) {
+        Ok(kind) => Ok(kind == b"commit\n"),
+        Err(ReadError::Git(GitError::Command {
+            status: Some(_), ..
+        })) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// The one commit where two lines of history part.
+pub fn common(
     checkout: &Checkout,
     left: &str,
     right: &str,
@@ -138,6 +159,23 @@ fn common(
         Ok(graph::MergeBase::None) => Err(Error::NoBase),
         Ok(graph::MergeBase::Multiple) => Err(Error::MultipleBases),
         Err(_) => Err(Error::Unavailable),
+    }
+}
+
+/// Establish ancestry between exact commits without consulting a moving ref.
+pub fn descends(
+    checkout: &Checkout,
+    older: &str,
+    newer: &str,
+    cancel: &AtomicBool,
+) -> Option<bool> {
+    if !is_commit_sha(older) || !is_commit_sha(newer) {
+        return None;
+    }
+    match graph::merge_base(checkout.selected(), older, newer, cancel).ok()? {
+        graph::MergeBase::Unique(id) => Some(id == older),
+        graph::MergeBase::Multiple => Some(false),
+        graph::MergeBase::None => None,
     }
 }
 
@@ -225,6 +263,11 @@ pub fn prepare(
                 COPIES,
                 parse(&bytes, right.len(), cancel)?,
             )
+        }
+        Choice::Recorded { base, target } => {
+            let bytes = super::raw(dir, base, target, COPIES, cancel)?;
+            let entries = parse(&bytes, target.len(), cancel)?;
+            (base.into(), target.into(), COPIES, entries)
         }
         Choice::Working {
             left,

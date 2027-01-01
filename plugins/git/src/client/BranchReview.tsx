@@ -1,0 +1,153 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import type { GitOperations, GitSnapshot, PaneSnapshot } from "@keepdeck/plugin-api";
+import { BackIcon, Button } from "@keepdeck/ui-kit";
+import { BaseButton } from "./BranchRange";
+import { BranchReviewStream, type ReviewView } from "./BranchReviewStream";
+import type { CopyReviewText } from "./BranchReviewNotes";
+import type { BranchHistoryState } from "./branchHistory";
+import { createBranchReviewFiles, type BranchComparison } from "./branchReviewFiles";
+import { BranchReviewInputs, createBranchReview, type ReviewAttempts } from "./branchReviewModel";
+import type { GraphModel } from "./graphModel";
+import { gitName } from "./names";
+import { NextReviewRound } from "./NextReviewRound";
+
+type Pair = { choice: BranchComparison; label: string; branch: string };
+type Reading = { inputs: BranchReviewInputs; attempts: ReviewAttempts; view: ReviewView };
+
+export class BranchReviewMemory {
+  readonly inputs = new BranchReviewInputs();
+  readonly pairs = new Map<string, Pair>();
+  private readonly comparisons = new Map<string, Reading>();
+  private readonly pendingDrafts: ReviewAttempts["drafts"] = new Map();
+
+  reading(key: string) {
+    const saved = this.comparisons.get(key);
+    if (saved) return saved;
+    const value: Reading = { inputs: this.inputs, attempts: { drafts: this.pendingDrafts, locations: new Map() },
+      view: { filter: "", hideViewed: false, mode: "inline", viewed: new Set(), closed: new Set(), collapseAll: false } };
+    this.comparisons.set(key, value);
+    return value;
+  }
+}
+
+function pairFor(branch: BranchHistoryState, snapshot: GitSnapshot): Pair | undefined {
+  const { target, summary, label } = branch;
+  const merge = summary?.mergeBase;
+  if (!target || merge?.kind !== "unique" || snapshot.head.kind === "unborn" || target.head !== snapshot.head.oid) return;
+  return {
+    choice: { kind: "branch", left: merge.oid, right: target.head, base: target.base },
+    label: label ?? "Comparison base",
+    branch: snapshot.head.kind === "branch" ? gitName(snapshot.head.branch) : "HEAD",
+  };
+}
+
+function comparisonKey(identity: string, choice: BranchComparison) {
+  return JSON.stringify([identity, choice.left, choice.right, choice.base]);
+}
+
+function baseStatus(branch: BranchHistoryState) {
+  if (branch.failure) return "Couldn’t read the branch comparison.";
+  if (branch.missing === "default") return "Choose a base to review this branch.";
+  if (branch.missing) return "This base is unavailable. Choose a review base.";
+  const base = branch.summary?.mergeBase;
+  if (!base || branch.loading) return "Finding merge base…";
+  if (base.kind === "multiple") return "Multiple merge bases. Choose a review base.";
+  return branch.summary?.shallow ? "No local merge base." : "No common ancestor.";
+}
+
+type Props = {
+  identity: string;
+  checkout: string;
+  memory: BranchReviewMemory;
+  git: GitOperations;
+  graph: GraphModel;
+  snapshot: GitSnapshot;
+  branch: BranchHistoryState;
+  panes: PaneSnapshot[];
+  copy: CopyReviewText;
+  invalidate: Parameters<typeof createBranchReviewFiles>[4];
+  back(): void;
+};
+
+export function BranchReview({ identity, checkout, memory, git, graph, snapshot, branch, panes, copy, invalidate, back }: Props) {
+  const live = pairFor(branch, snapshot);
+  const [pinned, setPinned] = useState(() => memory.pairs.get(identity));
+  const [reload, setReload] = useState(0);
+  const pair = pinned ?? live;
+  const backButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => { backButton.current?.focus({ preventScroll: true }); }, []);
+  useLayoutEffect(() => {
+    if (!pair || pinned) return;
+    memory.pairs.set(identity, pair);
+    setPinned(pair);
+  }, [identity, memory, pair, pinned]);
+
+  const key = pair && comparisonKey(identity, pair.choice);
+  const latest = live && comparisonKey(identity, live.choice);
+  const header = <>
+    <Button ref={backButton} size="sm" variant="ghost" title="Back to graph" onClick={back}><BackIcon /></Button>
+    <BaseButton purpose="review" graph={graph} snapshot={snapshot} state={branch}
+      label={pair?.label ?? branch.label ?? "Choose base"} title="Change review base"
+      choose={choice => {
+        if (JSON.stringify(choice) === JSON.stringify(branch.choice) && key === latest) return;
+        memory.pairs.delete(identity);
+        graph.branch.choose(choice);
+        setPinned(undefined);
+      }} />
+    {pair && <details className="kdg-stream-range">
+      <summary title={pair.choice.left + " → " + pair.choice.right}>→ <bdi dir="ltr">{pair.branch}</bdi></summary>
+      <dl>
+        <dt>Merge base</dt><dd><code>{pair.choice.left}</code></dd>
+        <dt>Tip</dt><dd><code>{pair.choice.right}</code></dd>
+      </dl>
+    </details>}
+    {pinned && live && latest && key && latest !== key && <Button size="sm" onClick={() => {
+      const current = memory.reading(key).view.published;
+      const next = memory.reading(latest).view;
+      next.current ??= current;
+      memory.pairs.set(identity, live);
+      setPinned(live);
+    }}>Review latest</Button>}
+  </>;
+  const version = snapshot.repository?.graphVersion;
+  if (!pair || !version || !key) return <section className="kdg-branch-review kdg-review" aria-label="Branch review"
+    onKeyDown={event => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
+      event.stopPropagation();
+      back();
+    }}>
+    <header className="kdg-stream-bar">{header}</header>
+    <p className="kdg-stream-empty" role="status">{baseStatus(branch)}</p>
+    {branch.failure && <div className="kdg-stream-empty"><Button size="sm" onClick={graph.branch.retry}>Retry</Button></div>}
+  </section>;
+  return <ReviewPair key={JSON.stringify([key, checkout, snapshot.scope, version, reload])} reading={memory.reading(key)}
+    checkout={checkout} comparison={key} choice={pair.choice} scope={snapshot.scope} version={version} git={git}
+    invalidate={invalidate} panes={panes} copy={copy} back={back} header={header} restart={() => setReload(value => value + 1)} />;
+}
+
+function ReviewPair({ reading, checkout, comparison, choice, scope, version, git, invalidate, panes, copy, back, header, restart }: {
+  reading: Reading; checkout: string; comparison: string; choice: BranchComparison;
+  scope: string; version: string; git: GitOperations; invalidate: Props["invalidate"];
+  panes: PaneSnapshot[]; copy: CopyReviewText; back(): void; header: ReactNode; restart(): void;
+}) {
+  const files = useMemo(() => createBranchReviewFiles(git, scope, version, choice, invalidate),
+    [git, scope, version, choice, invalidate]);
+  const model = useMemo(() => createBranchReview(files, comparison, reading.inputs, reading.view.current, reading.attempts, checkout),
+    [files, comparison, reading, checkout]);
+  const fileList = useSyncExternalStore(files.subscribe, files.getSnapshot);
+  const listed = fileList.files.length > 0 || fileList.complete || !!fileList.failure;
+  const review = useSyncExternalStore(model.subscribe, model.getSnapshot);
+  useLayoutEffect(() => {
+    const stopReview = model.start();
+    const stopFiles = files.start();
+    return () => { stopReview(); stopFiles(); };
+  }, [files, model]);
+  useEffect(() => { if (listed) void model.refresh(); }, [listed, model]);
+  return <BranchReviewStream comparison={comparison} files={files} model={model} inputs={reading.inputs}
+    related={input => input.checkout === checkout}
+    view={reading.view} panes={panes} copy={copy} restart={restart}
+    nextRound={review.snapshot && review.current && <NextReviewRound snapshot={review.snapshot} current={review.current}
+      request={(snapshot, action) => files.review(undefined, snapshot, action)} disabled={review.loading || !!review.publication}
+      onPresented={current => void model.select(current)} onNewReview={() => void model.select()} />}
+    back={back} header={header} />;
+}

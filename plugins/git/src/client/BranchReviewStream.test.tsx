@@ -1,0 +1,259 @@
+// @vitest-environment happy-dom
+import { act, useSyncExternalStore } from "react";
+import { createRoot } from "react-dom/client";
+import { expect, it } from "vitest";
+import type { GitOperations, GitReviewAction, GitReviewAnswer, GitReviewInput, GitReviewResult, ReviewDraft, ReviewThread } from "@keepdeck/plugin-api";
+import { present } from "@keepdeck/plugin-api/testing";
+import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
+import { BranchReviewStream } from "./BranchReviewStream";
+import { NextReviewRound } from "./NextReviewRound";
+import { createBranchReviewFiles } from "./branchReviewFiles";
+import { BranchReviewInputs, createBranchReview } from "./branchReviewModel";
+
+it("keeps historical branch discussions and replies accessible after confirming the next round", async () => {
+  const first = { reviewUid: "review", number: 1 };
+  const second = { ...first, number: 2 };
+  const openAnchor = {
+    path: "current.ts", side: "after", lines: { start: 0, end: 1 }, quote: "moved selection",
+    position: { kind: "moved", lines: { start: 1, end: 2 } },
+  } as const;
+  const closedAnchor = { ...openAnchor, path: "removed.ts", quote: "removed selection", position: { kind: "missing" } } as const;
+  const makeThread = (id: string, anchor: ReviewDraft["anchor"], status: ReviewThread["status"]): ReviewThread => ({
+    root: { author: { kind: "user" }, revision: {
+      message: { reviewUid: first.reviewUid, messageId: id }, threadId: id, round: 1, version: 1, body: id, anchor,
+    } },
+    status, version: 1, canMarkReady: false, canDecide: false, canReopen: status === "closed",
+  });
+  const discussion = makeThread("Check this calculation", openAnchor, "open");
+  let closed = makeThread("Remove the old helper", closedAnchor, "closed");
+  let summary = { current: first, number: 12, snapshot: "first" };
+  let saved: ReviewDraft | undefined;
+  let published: ReviewDraft | undefined;
+  let original: ReviewDraft | undefined = {
+    ...closed.root.revision, anchor: closedAnchor, body: "Old private note",
+    message: { reviewUid: first.reviewUid, messageId: "old-private" }, threadId: "old-private",
+  };
+  let copied: ReviewDraft | undefined;
+  const creates: Extract<GitReviewAction, { kind: "create" }>[] = [];
+  const discards: number[] = [];
+  const originalInput: GitReviewInput = {
+    id: "1c559c0f-021c-43d0-aaf0-f24e66573bde", body: "From the earlier round", path: "current.ts",
+    quote: "moved selection", snapshot: "first", round: first,
+    placement: { kind: "reply", threadId: discussion.root.revision.threadId }, edit: null,
+  };
+  const editorStorage = new Map([[originalInput.id, originalInput]]);
+  const file = { path: "current.ts", mode: 0o100644, oid: "blob" };
+  const before = { ...file, path: "previous.ts" };
+  const response = (result: GitReviewResult): GitReviewAnswer => ({ ok: true, snapshot: "second", result, recipients: [] });
+  const git: Pick<GitOperations, "range" | "compareCommit" | "review" | "reviewAccess" | "reviewInputs"> = {
+    async range() {
+      return { ok: true, value: {
+        scope: "scope", version: "version", range: { parent: "base", commit: "tip" }, selection: "selection",
+        changes: [{ index: 0, kind: "renamed", score: 70, before, after: file }], next: null,
+      } };
+    },
+    async compareCommit() {
+      return { ok: true, value: {
+        scope: "scope", version: "version",
+        before: { ...before, content: { kind: "text", text: "moved selection\n" } },
+        after: { ...file, content: { kind: "text", text: `new code\nnew code\n${"x".repeat(16 * 1024 - 1)}\nmoved selection\n` } },
+        edits: [{ before: 0, after: 0, removed: 0, added: 3 }],
+      } };
+    },
+    async reviewAccess(_scope, action) {
+      if (action.kind === "reviews") return { ok: true, result: { kind: "reviews", items: [summary], before: null }, recipients: [] };
+      if (action.kind === "pastDrafts" && action.reviewUid === first.reviewUid) {
+        return { ok: true, result: { kind: "drafts", items: original ? [original] : [], before: null }, recipients: [] };
+      }
+      if (action.kind === "discardDraft" && original && action.message.messageId === original.message.messageId &&
+          action.expectedVersion === original.version) {
+        discards.push(action.expectedVersion);
+        original = undefined;
+        return { ok: true, result: { kind: "draftDiscarded" }, recipients: [] };
+      }
+      return { ok: false, error: "conflict" };
+    },
+    async reviewInputs(_scope, action) {
+      if (action.kind === "privateInputs") {
+        return { ok: true, kind: "privateInputs", items: [...editorStorage.values()], revision: "input-revision" };
+      }
+      if (action.kind === "rememberInput") editorStorage.set(action.input.id, action.input);
+      else editorStorage.delete(action.id);
+      return { ok: true, kind: "inputChanged", revision: "input-revision" };
+    },
+    async review(_file, snapshot, action) {
+      if (action.kind === "list") return response({ kind: "drafts", items: [saved, copied].filter(item => item !== undefined), before: null });
+      if (action.kind === "reviews") return response({ kind: "reviews", items: [summary], before: null });
+      if (action.kind === "previewRound") {
+        const proposed = { kind: "branch", before: "base", after: "tip", branch: null, base: null } as const;
+        return response({ kind: "roundPreview", preview: { previous: { ...proposed, after: "prior" }, proposed, change: "continue" } });
+      }
+      if (action.kind === "confirmRound") {
+        summary = { ...summary, current: second, snapshot: "second" };
+        return response({ kind: "round", current: second });
+      }
+      if (action.kind === "review") return response({
+        kind: "review", review: summary, assignment: null, next: null,
+        items: action.page.kind === "threads" ? { kind: "threads", rows: [discussion, closed] } : {
+          kind: "replies",
+          rows: published && action.page.kind === "replies" && action.page.threadId === published.threadId
+            ? [{ revision: published, author: { kind: "user" } }] : [],
+        },
+      });
+      if (action.kind === "create" && action.review?.number === second.number && snapshot === summary.snapshot) {
+        creates.push(action);
+        copied = { ...closed.root.revision, message: { reviewUid: first.reviewUid, messageId: "copy" },
+          threadId: "copy", round: second.number, body: action.body, anchor: {
+            path: file.path, side: action.side, lines: { start: action.first, end: action.end }, quote: "new code\n",
+            position: { kind: "exact", lines: { start: action.first, end: action.end } },
+          } };
+        return response({ kind: "draft", draft: copied });
+      }
+      if (action.kind === "replyDraft" && snapshot === summary.snapshot && action.current.number === second.number &&
+        action.threadId === discussion.root.revision.threadId) {
+        editorStorage.delete(action.key.slice("branch-input/".length));
+        saved = { ...discussion.root.revision, message: { reviewUid: first.reviewUid, messageId: "reply" },
+          isReply: true, round: second.number, body: action.body };
+        return response({ kind: "draft", draft: saved });
+      }
+      if (action.kind === "publish" && saved && action.round === second.number &&
+        action.selected.some(item => item.messageId === saved?.message.messageId && item.version === saved.version)) {
+        published = saved;
+        saved = undefined;
+        return response({ kind: "publication", publication: { id: "batch", number: 12, reviewUid: second.reviewUid, round: 2 } });
+      }
+      if (action.kind === "transition" && action.action.kind === "reopen" && action.threadId === closed.root.revision.threadId &&
+        action.current.number === second.number && action.expectedVersion === closed.version) {
+        closed = { ...closed, status: "open", version: 2, canReopen: false };
+        return response({ kind: "decision", decision: {
+          current: second, threadId: action.threadId, version: 2, author: { kind: "user" }, action: action.action,
+        } });
+      }
+      return { ok: false, error: "conflict" };
+    },
+  };
+  const files = createBranchReviewFiles(git, "scope", "version",
+    { kind: "branch", left: "base", right: "tip", base: { kind: "commit", oid: "base" } }, () => {});
+  let inputs = new BranchReviewInputs();
+  let model = createBranchReview(files, "comparison", inputs, first, { drafts: new Map(), locations: new Map() }, "checkout");
+  const stopFiles = files.start();
+  let stopModel = model.start();
+  const newView = () => ({ mode: "inline" as const, filter: "", viewed: new Set<string>(), closed: new Set<string>(),
+    collapseAll: false, hideViewed: false });
+  let view = newView();
+  function Stream() {
+    const state = useSyncExternalStore(model.subscribe, model.getSnapshot);
+    return <BranchReviewStream comparison="comparison" files={files} model={model} inputs={inputs}
+      view={view} panes={[]} related={() => true} copy={async () => {}} restart={() => {}} back={() => {}} header={null}
+      nextRound={state.current && state.snapshot && <NextReviewRound current={state.current} snapshot={state.snapshot}
+        request={(snapshot, action) => files.review(undefined, snapshot, action)} onPresented={current => void model.select(current)}
+        onNewReview={() => void model.select()} />} />;
+  }
+  installResizeObserver();
+  const restore = pinListViewport("kdg-stream-scroll", 300);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const region = () => present(host.querySelector<HTMLElement>('[aria-label="Published discussions"]'), "discussions");
+  function click(label: string, scope: HTMLElement = host) {
+    return act(async () => present([...scope.querySelectorAll("button")].find(button => button.textContent === label), label).click());
+  }
+  function open(status: string) {
+    const row = [...region().querySelectorAll("article")].find(item => item.textContent?.includes(status));
+    return click("Open discussion", present(row, status));
+  }
+  try {
+    await act(async () => { root.render(<Stream />); });
+    await act(async () => { await model.refresh(); });
+    await click("Compare for next round");
+    await click("Present as next round");
+    expect(model.getSnapshot().current).toEqual(second);
+    const diff = present(host.querySelector('[aria-label="Branch changes"]'), "branch changes");
+    expect(diff.textContent).not.toContain("Check this calculation");
+    const sidebar = present(host.querySelector<HTMLElement>('[aria-label="Review navigation"]'), "review navigation");
+    await click("Drafts · 2", sidebar);
+    const past = present(sidebar.querySelector<HTMLElement>('[aria-label="Saved drafts from earlier rounds"]'), "earlier drafts");
+    expect(past.textContent).toContain("Old private note");
+    expect(past.querySelector("pre")?.textContent).toBe("removed selection");
+    await click("Choose destination", past);
+    const fileKey = files.getSnapshot().files[0].key;
+    expect(model.transferDestination({ file: fileKey, side: "after", first: 2, end: 3 })?.quote.length).toBe(16 * 1024);
+    expect(model.transferDestination({ file: fileKey, side: "after", first: 2, end: 4 })).toBeUndefined();
+    const preview = present(host.querySelector<HTMLElement>('[aria-label="Transfer to the current round"]'), "transfer preview");
+    await act(async () => present(host.querySelector<HTMLButtonElement>('[aria-label="Comment on after line 2"]'), "duplicate line").click());
+    expect([...preview.querySelectorAll("pre")].map(node => node.textContent)).toEqual(["removed selection", "new code\n"]);
+    expect(preview.textContent).toContain("Destination · Round 2 · current.ts");
+    expect(creates).toHaveLength(0);
+    await click("Copy to current round", preview);
+    expect(creates).toMatchObject([{ first: 1, end: 2, side: "after", body: "Old private note", review: second }]);
+    expect(model.getSnapshot().selected.size).toBe(0);
+    expect(original?.body).toBe("Old private note");
+    await click("Discard saved draft", past);
+    await click("Cancel", past);
+    expect(discards).toHaveLength(0);
+    await click("Discard saved draft", past);
+    await click("Confirm discard", past);
+    expect(discards).toEqual([1]);
+    expect(model.getSnapshot().past).toEqual([]);
+    const oldInput = present([...sidebar.querySelectorAll<HTMLElement>("details")]
+      .find(node => node.textContent?.includes("From the earlier round")), "previous input");
+    await act(async () => present(oldInput.querySelector("summary"), "previous inputs").click());
+    await click("Choose destination", oldInput);
+    const replyTransfer = present(host.querySelector<HTMLElement>('[aria-label="Transfer to the current round"]'), "reply transfer");
+    expect(replyTransfer.textContent).toContain("Same discussion · Open");
+    expect(replyTransfer.textContent).toContain("Check this calculation");
+    await click("Move unsaved input", replyTransfer);
+    expect(editorStorage.get(originalInput.id)).toMatchObject({ round: second, snapshot: "second", placement: originalInput.placement });
+    expect(saved).toBeUndefined();
+    await click("Files · 1", sidebar);
+    await click("Back to changes");
+    await click("Discussions");
+    await open("Round 1 · Closed");
+    expect(region().querySelector("pre")?.textContent).toBe("removed selection");
+    await click("Reopen", region());
+    expect(region().textContent).toContain("Round 1 · Open");
+    await click("All discussions");
+    await open("Check this calculation");
+    expect(region().querySelector("pre")?.textContent).toBe("moved selection");
+    const input = present(region().querySelector("textarea"), "reply editor");
+    expect(input.value).toBe("From the earlier round");
+    const setValue = present(Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set, "textarea setter");
+    await act(async () => {
+      setValue.call(input, "Fixed in this round");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(editorStorage.size).toBe(1);
+    await act(async () => { root.render(null); stopModel(); });
+    inputs = new BranchReviewInputs();
+    model = createBranchReview(files, "comparison", inputs, undefined, { drafts: new Map(), locations: new Map() }, "checkout");
+    stopModel = model.start();
+    view = newView();
+    await act(async () => { root.render(<Stream />); });
+    await act(async () => { await model.refresh(); });
+    await click("Split");
+    const recoveredSidebar = present(host.querySelector<HTMLElement>('[aria-label="Review navigation"]'), "review navigation");
+    await click("Drafts · 2", recoveredSidebar);
+    await click("current.ts · Reply", recoveredSidebar);
+    const recovered = present(region().querySelector("textarea"), "recovered reply editor");
+    expect(recovered.value).toBe("Fixed in this round");
+    await click("Inline");
+    expect(region().querySelector("textarea")?.value).toBe("Fixed in this round");
+    await click("Save draft", region());
+    expect(region().textContent).toContain("Fixed in this round");
+    expect(editorStorage.size).toBe(0);
+    expect(host.querySelector('[aria-label="Branch changes"]')?.textContent).not.toContain("Fixed in this round");
+    const publish = [...recoveredSidebar.querySelectorAll("button")].find(button => button.textContent === "Publish selected (0)");
+    expect(publish?.disabled).toBe(true);
+    const replyRow = present([...recoveredSidebar.querySelectorAll<HTMLElement>(".kdg-stream-draft-item")]
+      .find(row => row.textContent?.includes("Fixed in this round")), "new reply draft");
+    await act(async () => present(replyRow.querySelector<HTMLInputElement>('input[type="checkbox"]'), "draft selection").click());
+    await click("Publish selected (1)", recoveredSidebar);
+    expect(region().textContent).not.toContain("Private reply draft");
+    expect(region().textContent).toContain("Fixed in this round");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    restore();
+    stopModel();
+    stopFiles();
+  }
+});

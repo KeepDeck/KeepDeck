@@ -33,9 +33,11 @@ use std::{
     time::Duration,
 };
 
+mod compare;
 mod mcp;
 mod notices;
 mod pinned;
+mod talk;
 
 const FIRST: &str = "11111111-1111-4111-8111-111111111111";
 const OTHER: &str = "22222222-2222-4222-8222-222222222222";

@@ -23,7 +23,14 @@ const RESTORE_V4: &str = "
     DROP TABLE presentations;
     DROP TABLE workspace_usage;
     DROP TABLE storage_policy;
+    DROP TABLE review_inputs;
+    ALTER TABLE rounds DROP COLUMN provenance;
     PRAGMA user_version=4;";
+
+fn restore_v4(db: &Connection) {
+    restore_v14(db);
+    db.execute_batch(RESTORE_V4).unwrap();
+}
 
 // Independent oracle. Walk the stored values, not SQL expressions or views.
 fn recount(db: &Connection) -> i64 {
@@ -43,6 +50,7 @@ fn recount(db: &Connection) -> i64 {
         "publications",
         "published_versions",
         "notices",
+        "review_inputs",
     ] {
         let mut query = db.prepare(&format!("SELECT * FROM {table}")).unwrap();
         let columns = query.column_count();
@@ -131,7 +139,7 @@ fn old_artifact_history_and_undelivered_links_survive_migration_and_other_worksp
         on(&target(), create(None, "second", "keep")),
     ));
     drop(store);
-    db.execute_batch(RESTORE_V4).unwrap();
+    restore_v4(&db);
     let mut store = Store::open(&path, owner.clone()).unwrap();
     assert!(checked(&db) > original);
     assert_eq!(
@@ -281,7 +289,7 @@ fn the_notice_that_crosses_the_limit_rolls_back_the_whole_publication() {
         rusqlite::params![legacy, padding.message.message_id],
     )
     .unwrap();
-    db.execute_batch(RESTORE_V4).unwrap();
+    restore_v4(&db);
     let mut store = Store::open(&path, owner.clone()).unwrap();
     db.execute("UPDATE storage_policy SET profile_mib=1", [])
         .unwrap();

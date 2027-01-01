@@ -35,6 +35,14 @@ pub enum Action {
     List {
         before: Option<u32>,
     },
+    PastDrafts {
+        review_uid: String,
+        before: Option<u32>,
+    },
+    DiscardDraft {
+        message: Message,
+        expected_version: u32,
+    },
     Reviews {
         before: Option<u32>,
     },
@@ -70,6 +78,13 @@ pub enum Action {
     Present {
         current: ReviewRound,
         assignment_epoch: Option<String>,
+        key: String,
+    },
+    PreviewRound {
+        current: ReviewRound,
+    },
+    ConfirmRound {
+        current: ReviewRound,
         key: String,
     },
     Transition {
@@ -129,11 +144,12 @@ impl ReviewRequest {
 }
 
 impl Action {
-    /// Public checkout management exposes the catalog and round metadata.
-    /// Without a verified file the user may revoke, never grant or publish.
+    /// The checkout route exposes the catalog, revocation and stored drafts.
     pub fn for_checkout(self) -> Result<Request, Failure> {
         match self.prepare().request {
             request @ (Request::Reviews { .. }
+            | Request::PastDrafts { .. }
+            | Request::DiscardDraft { .. }
             | Request::Review {
                 page: ReviewPage::Rounds { after: 0 },
                 ..
@@ -151,6 +167,14 @@ impl Action {
         let mut span = None;
         let request = match self {
             Self::List { before } => Request::List { before },
+            Self::PastDrafts { review_uid, before } => Request::PastDrafts { review_uid, before },
+            Self::DiscardDraft {
+                message,
+                expected_version,
+            } => Request::DiscardDraft {
+                message,
+                expected_version,
+            },
             Self::Reviews { before } => Request::Reviews { before },
             Self::Review { review_uid, page } => Request::Review { review_uid, page },
             Self::Create {
@@ -208,6 +232,17 @@ impl Action {
                 current,
                 key,
                 assignment_epoch,
+                confirmed: false,
+            },
+            Self::PreviewRound { current } => Request::PreviewRound {
+                current,
+                assignment_epoch: None,
+            },
+            Self::ConfirmRound { current, key } => Request::Present {
+                current,
+                key,
+                assignment_epoch: None,
+                confirmed: true,
             },
             Self::Transition {
                 current,
@@ -260,6 +295,7 @@ enum Output {
     Draft {
         draft: Comment,
     },
+    DraftDiscarded,
     Reviews {
         items: Vec<Summary>,
         before: Option<u32>,
@@ -281,6 +317,9 @@ enum Output {
     },
     Round {
         current: ReviewRound,
+    },
+    RoundPreview {
+        preview: Box<RoundPreview>,
     },
     Deliveries {
         items: Vec<Receipt>,
@@ -333,6 +372,8 @@ struct Post {
 struct Comment {
     message: Message,
     thread_id: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    is_reply: bool,
     round: u32,
     version: u32,
     body: String,
@@ -360,6 +401,8 @@ impl Answer {
         if !matches!(
             &reply,
             Reply::Reviews { .. }
+                | Reply::Drafts { .. }
+                | Reply::DraftDiscarded
                 | Reply::Review(Review {
                     items: ReviewItems::Rounds(_),
                     ..
@@ -402,6 +445,7 @@ impl Answer {
             Ok(Comment {
                 message: d.message,
                 thread_id: d.thread_id,
+                is_reply: d.is_reply,
                 round: d.round,
                 version: d.version,
                 body: d.body,
@@ -417,6 +461,7 @@ impl Answer {
         };
         let result = match reply {
             Reply::Draft(d) => Output::Draft { draft: comment(d)? },
+            Reply::DraftDiscarded => Output::DraftDiscarded,
             Reply::Drafts { items, before } => Output::Drafts {
                 items: items.into_iter().map(comment).collect::<Result<_, _>>()?,
                 before,
@@ -472,6 +517,7 @@ impl Answer {
             Reply::Publication(publication) => Output::Publication { publication },
             Reply::Decision(decision) => Output::Decision { decision },
             Reply::Round(current) => Output::Round { current },
+            Reply::RoundPreview(preview) => Output::RoundPreview { preview },
             Reply::Deliveries(rows) => Output::Deliveries {
                 items: rows
                     .into_iter()

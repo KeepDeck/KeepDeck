@@ -2,20 +2,25 @@ use super::{unavailable, uuid};
 use crate::domain::{storage, valid_anchor, Effect, Facts, Write};
 use keepdeck_discussions_api::anchor::{Anchor, Comparison};
 use keepdeck_discussions_api::{
-    Assignment, Draft, Failure, Message, Operation, Presentation, Reply, Request, Resource,
+    Assignment, Draft, Failure, GitProvenance, Message, Operation, Presentation, Reply, Request,
+    Resource, ReviewRound,
 };
 use rusqlite::{params, OptionalExtension, Row, Transaction};
 
 mod history;
 pub(super) use history::index_drafts;
 pub(super) mod publication;
+mod talk;
 mod thread;
 
-// All paths into private content, including retry and publication,
-// share the same four predicates. The workspace instance lives in the grant.
-const PRIVATE: &str = "SELECT review, message, thread, round, version, body, opened_review, git_source, payload,
+// The workspace instance lives in the grant. A null presentation is reserved
+// for operations that explicitly read or discard stored private drafts.
+const OWNED: &str =
+    "SELECT review, message, thread, round, version, body, opened_review, git_source, payload,
     EXISTS(SELECT 1 FROM published_versions pv WHERE pv.message=d.message)
-    , original_presentation, is_reply FROM anchored_drafts d WHERE workspace = ?1 AND source = ?2 AND presentation = ?3 AND author = ?4";
+    , original_presentation, is_reply, discarded FROM anchored_drafts d
+    WHERE workspace = ?1 AND source = ?2 AND (presentation = ?3 OR ?3 IS NULL) AND author = ?4";
+const PRIVATE: &str = "AND discarded=0";
 const LATEST: &str =
     "version = (SELECT max(v.version) FROM revisions v WHERE v.message = d.message)";
 
@@ -28,6 +33,12 @@ fn damaged(column: usize) -> rusqlite::Error {
 }
 
 fn git_source(row: &Row<'_>, index: usize) -> rusqlite::Result<Option<Comparison>> {
+    row.get::<_, Option<String>>(index)?
+        .map(|value| serde_json::from_str(&value).map_err(|_| damaged(index)))
+        .transpose()
+}
+
+fn git_provenance(row: &Row<'_>, index: usize) -> rusqlite::Result<Option<GitProvenance>> {
     row.get::<_, Option<String>>(index)?
         .map(|value| serde_json::from_str(&value).map_err(|_| damaged(index)))
         .transpose()
@@ -59,6 +70,7 @@ fn draft(row: &Row<'_>) -> rusqlite::Result<Draft> {
             message_id: row.get(1)?,
         },
         thread_id: row.get(2)?,
+        is_reply: row.get("is_reply")?,
         round: row.get(3)?,
         version: row.get(4)?,
         body: row.get(5)?,
@@ -92,6 +104,7 @@ pub(super) fn inspect(
     operation: &Operation,
     author: &str,
     presenter: Option<&crate::domain::Subject>,
+    provenance: Option<&GitProvenance>,
 ) -> Result<Facts, Failure> {
     if matches!(operation, Operation::Storage(_)) {
         return super::storage::inspect(tx)
@@ -103,20 +116,51 @@ pub(super) fn inspect(
     };
     let resource = &target.resource;
     let source = serde_json::to_string(&resource.source).map_err(unavailable)?;
-    let presentation = serde_json::to_string(&target.presentation).map_err(unavailable)?;
+    let mut presentation = serde_json::to_string(&target.presentation).map_err(unavailable)?;
+    // With no comparison open, a reply is about what its round has recorded.
+    // Everything below then checks that round, as if its code were open.
+    if let (
+        Presentation::Unavailable,
+        Request::ReplyDraft {
+            current: ReviewRound { review_uid, number: round },
+            ..
+        }
+        | Request::Publish {
+            review_uid, round, ..
+        },
+    ) = (&target.presentation, request)
+    {
+        let recorded = tx
+            .query_row(
+                "SELECT t.presentation FROM public_reviews n
+                 JOIN reviews r ON r.uid=n.review JOIN rounds t ON t.review=n.review
+                 WHERE n.workspace=?1 AND r.workspace=n.workspace AND r.source=?2
+                   AND r.uid=?3 AND t.number=?4",
+                params![resource.workspace, source, review_uid, round],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(unavailable)?;
+        let Some(recorded) = recorded else {
+            return Ok(Facts::Missing);
+        };
+        presentation = recorded;
+    }
     if let Request::Create { key, .. }
     | Request::Edit { key, .. }
     | Request::ReplyDraft { key, .. } = request
     {
-        let sql = format!("{PRIVATE} AND request_key = ?5");
+        let sql = format!("{OWNED} AND request_key = ?5");
         let previous = tx
             .query_row(
                 &sql,
                 params![resource.workspace, source, presentation, author, key],
                 |row| {
+                    if row.get::<_, bool>("discarded")? {
+                        return Ok(Facts::Discarded);
+                    }
                     Ok(Facts::Previous {
                         draft: draft(row)?,
-                        is_reply: row.get("is_reply")?,
                         opened_review: row.get(6)?,
                     })
                 },
@@ -128,10 +172,19 @@ pub(super) fn inspect(
         }
     }
     match request {
+        Request::Input(request) => super::input::Scope {
+            workspace: &resource.workspace, source: &source, author,
+        }.inspect(tx, request),
         Request::Reviews{before}=>history::catalog(tx,&resource.workspace,&source,*before).map_err(unavailable),
         Request::Review{review_uid,page}=> history::read(tx,&publication::Scope {
             target, source:&source, presentation:&presentation, author
         },review_uid,page,presenter).map_err(unavailable),
+        Request::Talk { review_uid, slice, after, until, room } => talk::read(
+            tx,
+            &publication::Scope { target, source: &source, presentation: &presentation, author },
+            &talk::Ask { review: review_uid, slice, after: *after, until: *until, room: *room },
+            presenter,
+        ).map_err(unavailable),
         Request::Transition {current,thread_id,key,..} => thread::inspect(tx, &publication::Scope {
             target, source:&source, presentation:&presentation, author
         },&current.review_uid,thread_id,key).map_err(unavailable),
@@ -183,31 +236,49 @@ pub(super) fn inspect(
                 |row| Ok(Facts::Assignment { latest: row.get(0)?, epoch: row.get(1)? }),
             ).optional().map(|f| f.unwrap_or(Facts::Missing)).map_err(unavailable)
         }
-        Request::Present {current,key,..} => {
+        Request::RoundSource { current } => {
+            tx.query_row("SELECT t.provenance FROM public_reviews n
+                JOIN reviews r ON r.uid=n.review JOIN rounds t ON t.review=n.review
+                WHERE r.workspace=?1 AND r.source=?2 AND r.uid=?3 AND t.number=?4",
+                params![resource.workspace,source,current.review_uid,current.number],
+                |row| Ok(Facts::RoundSource(git_provenance(row, 0)?))
+            ).optional().map(|facts| facts.unwrap_or(Facts::Missing)).map_err(unavailable)
+        }
+        Request::Present { current, .. } | Request::PreviewRound { current, .. } => {
             let uid=&current.review_uid;
-            let previous=tx.query_row(
-                "SELECT p.round,r.workspace=?1 AND r.source=?2 AND t.presentation=?3 AND p.review=?4
-                 FROM presentations p JOIN rounds t ON t.review=p.review AND t.number=p.round
-                 JOIN reviews r ON r.uid=p.review WHERE p.author=?5 AND p.request_key=?6",
-                params![resource.workspace,source,presentation,uid,author,key],
-                |row| Ok(Facts::Presented(row.get::<_,bool>(1)?.then_some(row.get(0)?)))
-            ).optional().map_err(unavailable)?;
-            if let Some(previous)=previous {return Ok(previous);}
-            tx.query_row("SELECT t.number,t.presentation=?3 FROM public_reviews n
+            if let Request::Present { key, .. } = request {
+                let requested = serialized_provenance(provenance)?;
+                let previous=tx.query_row(
+                    "SELECT p.round,r.workspace=?1 AND r.source=?2 AND t.presentation=?3 AND p.review=?4
+                        AND t.provenance IS ?7
+                     FROM presentations p JOIN rounds t ON t.review=p.review AND t.number=p.round
+                     JOIN reviews r ON r.uid=p.review WHERE p.author=?5 AND p.request_key=?6",
+                    params![resource.workspace,source,presentation,uid,author,key,requested],
+                    |row| Ok(Facts::Presented(row.get::<_,bool>(1)?.then_some(row.get(0)?)))
+                ).optional().map_err(unavailable)?;
+                if let Some(previous)=previous {return Ok(previous);}
+            }
+            tx.query_row("SELECT t.number,t.presentation=?3,t.provenance FROM public_reviews n
                 JOIN reviews r ON r.uid=n.review JOIN rounds t ON t.review=n.review
                 WHERE r.workspace=?1 AND r.source=?2 AND r.uid=?4 ORDER BY t.number DESC LIMIT 1",
                 params![resource.workspace,source,presentation,uid],
-                |row| Ok(Facts::Presentation {latest:row.get(0)?,same:row.get(1)?})
+                |row| Ok(Facts::Presentation(Box::new(crate::domain::round::Candidate {
+                    latest: row.get(0)?,
+                    same: row.get(1)?,
+                    previous: git_provenance(row, 2)?,
+                    proposed: provenance.cloned(),
+                    descends: None,
+                })))
             ).optional().map(|f| f.unwrap_or(Facts::Missing)).map_err(unavailable)
         }
         Request::ReplyDraft {current,thread_id,..} => {
             tx.query_row("SELECT d.review,d.message,d.thread,d.round,d.version,d.body,d.opened_review,
-                d.git_source,d.payload,d.original_presentation,t.number
+                d.git_source,d.payload,d.original_presentation,t.number,d.is_reply,t.presentation=?3
                 FROM anchored_drafts d JOIN published_versions v ON v.message=d.message AND v.version=d.version
                 JOIN rounds t ON t.review=d.review AND t.number=(SELECT max(number) FROM rounds WHERE review=d.review)
-                WHERE d.workspace=?1 AND d.source=?2 AND t.presentation=?3 AND d.review=?4 AND d.thread=?5 AND d.is_reply=0",
+                WHERE d.workspace=?1 AND d.source=?2 AND d.review=?4 AND d.thread=?5 AND d.is_reply=0",
                 params![resource.workspace,source,presentation,current.review_uid,thread_id],
-                |row| Ok(Facts::Root {round:row.get(10)?, anchor:draft(row)?.anchor})
+                |row| Ok(Facts::Root {round:row.get(10)?, same:row.get(12)?, anchor:draft(row)?.anchor})
             ).optional().map(|f| f.unwrap_or(Facts::Missing)).map_err(unavailable)
         }
         Request::Read { message, .. } | Request::Edit { message, .. } => {
@@ -215,7 +286,7 @@ pub(super) fn inspect(
                 Request::Read { version, .. } => *version,
                 _ => None,
             };
-            let sql = format!("{PRIVATE} AND review = ?5 AND message = ?6
+            let sql = format!("{OWNED} {PRIVATE} AND review = ?5 AND message = ?6
                 AND version = coalesce(?7, (SELECT max(v.version) FROM revisions v WHERE v.message = d.message))");
             let found = tx
                 .query_row(
@@ -239,6 +310,23 @@ pub(super) fn inspect(
                 .optional()
                 .map_err(unavailable)?;
             Ok(found.unwrap_or(Facts::Missing))
+        }
+        Request::DiscardDraft { message, .. } => {
+            let inputs = super::input::Scope { workspace: &resource.workspace, source: &source, author };
+            let bound = match &target.presentation {
+                Presentation::Unavailable => None,
+                _ => Some(&presentation),
+            };
+            tx.query_row(
+                &format!("{OWNED} AND review=?5 AND message=?6 AND {LATEST}"),
+                params![resource.workspace, source, bound, author, message.review_uid, message.message_id],
+                |row| Ok(Facts::Removal {
+                    version: row.get("version")?,
+                    discarded: row.get("discarded")?,
+                    published: row.get(9)?,
+                    editing: inputs.holds(tx, &message.message_id)?,
+                }),
+            ).optional().map(|facts| facts.unwrap_or(Facts::Missing)).map_err(unavailable)
         }
         Request::Publish {
             review_uid,
@@ -284,6 +372,9 @@ pub(super) fn inspect(
         Request::List { before } => history::drafts(
             tx, &resource.workspace, &source, &presentation, author, *before,
         ).map_err(unavailable),
+        Request::PastDrafts { review_uid, before } => history::past_drafts(
+            tx, &resource.workspace, &source, author, review_uid, *before
+        ).map_err(unavailable),
     }
 }
 
@@ -295,14 +386,61 @@ fn serialized(value: serde_json::Result<String>) -> Result<String, Failure> {
     Ok(value)
 }
 
+fn serialized_provenance(value: Option<&GitProvenance>) -> Result<Option<String>, Failure> {
+    value
+        .map(|source| serialized(serde_json::to_string(source)))
+        .transpose()
+}
+
 pub(super) fn apply(
     tx: &Transaction<'_>,
     operation: &Operation,
     author: &str,
     plan: Option<Effect>,
+    provenance: Option<&GitProvenance>,
 ) -> Result<Reply, Failure> {
     match (operation, plan) {
         (_, Some(Effect::Answer(reply))) => reply,
+        (
+            Operation::Draft {
+                request: Request::DiscardDraft { message, .. },
+                ..
+            },
+            Some(Effect::DiscardDraft),
+        ) => {
+            tx.execute(
+                "DELETE FROM anchors WHERE review=?1 AND thread IN
+                    (SELECT thread FROM messages WHERE id=?2 AND is_reply=0)",
+                params![message.review_uid, message.message_id],
+            )
+            .map_err(unavailable)?;
+            tx.execute(
+                "UPDATE revisions SET body='' WHERE message=?1",
+                [&message.message_id],
+            )
+            .map_err(unavailable)?;
+            tx.execute(
+                "UPDATE messages SET discarded=1,draft_scope=NULL WHERE id=?1",
+                [&message.message_id],
+            )
+            .map_err(unavailable)?;
+            Ok(Reply::DraftDiscarded)
+        }
+        (
+            Operation::Draft {
+                target,
+                request: Request::Input(request),
+            },
+            Some(Effect::WriteInput),
+        ) => {
+            let source = serialized(serde_json::to_string(&target.resource.source))?;
+            super::input::Scope {
+                workspace: &target.resource.workspace,
+                source: &source,
+                author,
+            }
+            .apply(tx, request)
+        }
         (
             Operation::Draft {
                 request:
@@ -372,8 +510,13 @@ pub(super) fn apply(
         ) => {
             let value = serialized(serde_json::to_string(&target.presentation))?;
             tx.execute(
-                "INSERT INTO rounds(review,number,presentation) VALUES(?1,?2,?3)",
-                params![round.review_uid, round.number, value],
+                "INSERT INTO rounds(review,number,presentation,provenance) VALUES(?1,?2,?3,?4)",
+                params![
+                    round.review_uid,
+                    round.number,
+                    value,
+                    serialized_provenance(provenance)?
+                ],
             )
             .map_err(unavailable)?;
             tx.execute(
@@ -409,6 +552,13 @@ pub(super) fn apply(
         .map(Reply::Publication)
         .map_err(unavailable),
         (Operation::ForgetWorkspace { workspace }, Some(Effect::Delete)) => {
+            tx.execute("DELETE FROM review_inputs WHERE workspace=?1", [workspace])
+                .map_err(unavailable)?;
+            tx.execute(
+                "DELETE FROM input_revisions WHERE workspace=?1",
+                [workspace],
+            )
+            .map_err(unavailable)?;
             tx.execute("DELETE FROM reviews WHERE workspace = ?1", [workspace])
                 .map_err(unavailable)?;
             Ok(Reply::Forgotten)
@@ -437,10 +587,17 @@ pub(super) fn apply(
                     version,
                 } => {
                     let source = serialized(serde_json::to_string(&target.resource.source))?;
-                    let presentation = serialized(serde_json::to_string(&target.presentation))?;
-                    let scope =
-                        history::draft_scope(&target.resource.workspace, &source, &presentation);
+                    let mut presentation =
+                        serialized(serde_json::to_string(&target.presentation))?;
                     let review_uid = if let Some(existing) = review_uid {
+                        // The checks above have matched this round already.
+                        presentation = tx
+                            .query_row(
+                                "SELECT presentation FROM rounds WHERE review=?1 AND number=?2",
+                                params![existing, round],
+                                |row| row.get(0),
+                            )
+                            .map_err(unavailable)?;
                         existing
                     } else {
                         let uid = uuid();
@@ -450,12 +607,14 @@ pub(super) fn apply(
                         )
                         .map_err(unavailable)?;
                         tx.execute(
-                            "INSERT INTO rounds (review,number,presentation) VALUES (?1,?2,?3)",
-                            params![uid, round, presentation],
+                            "INSERT INTO rounds (review,number,presentation,provenance) VALUES (?1,?2,?3,?4)",
+                            params![uid, round, presentation, serialized_provenance(provenance)?],
                         )
                         .map_err(unavailable)?;
                         uid
                     };
+                    let scope =
+                        history::draft_scope(&target.resource.workspace, &source, &presentation);
                     let message = Message {
                         review_uid,
                         message_id: uuid(),
@@ -497,6 +656,7 @@ pub(super) fn apply(
                         anchor,
                         message,
                         thread_id,
+                        is_reply,
                         round,
                         version,
                         body,
@@ -505,12 +665,14 @@ pub(super) fn apply(
                 Write::Edit {
                     message,
                     thread_id,
+                    is_reply,
                     round,
                     version,
                 } => Draft {
                     anchor,
                     message,
                     thread_id,
+                    is_reply,
                     round,
                     version,
                     body,
@@ -518,6 +680,7 @@ pub(super) fn apply(
             };
             tx.execute("INSERT INTO revisions (message,version,body,request_key,opened_review) VALUES (?1,?2,?3,?4,?5)",
                 params![draft.message.message_id, draft.version, draft.body, key, opened]).map_err(unavailable)?;
+            super::input::promoted(tx, target, author, &key, &draft, opened)?;
             Ok(Reply::Draft(draft))
         }
         _ => Err(Failure::Unavailable),
