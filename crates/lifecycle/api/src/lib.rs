@@ -82,6 +82,17 @@ pub struct LiveWorkspace {
     pub teams: std::collections::BTreeMap<TeamId, LiveDirectory>,
 }
 
+/// Confirmed first folders for the existing plugin contract, including
+/// archived projects. This view grants no team or secondary roots.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginRoots(pub std::sync::Arc<std::collections::BTreeMap<WorkspaceId, PluginWorkspace>>);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginWorkspace {
+    pub instance: String,
+    pub directory: LiveDirectory,
+}
+
 /// Short local branch names a native writer may change or check out.
 /// Moving HEAD to another ref must not invalidate a team's attachment.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

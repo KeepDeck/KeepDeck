@@ -52,6 +52,13 @@ pub struct StartFacts {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub struct StartWorkspace {
+    // Older pages reported only active workspaces with a single root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub folder_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub archived: Option<bool>,
     pub instance: String,
     pub cwd: String,
     pub assigned_at: Revision,

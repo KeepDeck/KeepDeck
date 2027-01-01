@@ -111,7 +111,7 @@ export function staleStep(facts: Pick<StartFactsPort, "names" | "seq">, due: boo
 }
 
 export interface StartFactsSources {
-  deck: Pick<DeckStore, "getSnapshot" | "revision" | "workspaceRoots">;
+  deck: Pick<DeckStore, "getSnapshot" | "revision" | "lifecycleRoots">;
   /** The agent catalog has loaded. */
   catalogReady(): boolean;
   /** The agents the catalog has. */
@@ -347,7 +347,7 @@ export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
       return made ??= {
         ...header,
         seq,
-        workspaces: Object.fromEntries(sources.deck.workspaceRoots()),
+        workspaces: Object.fromEntries(sources.deck.lifecycleRoots()),
         panes: Object.fromEntries(rows),
       };
     },

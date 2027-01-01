@@ -16,6 +16,8 @@ export interface DeckStore {
   revision(): number;
   /** One identity per live root, independent of how often facts are sent. */
   workspaceRoots(): ReadonlyMap<string, StartWorkspace>;
+  /** Lifecycle also checks the first folder of archived projects. */
+  lifecycleRoots(): ReadonlyMap<string, StartWorkspace>;
   subscribe(listener: () => void): () => void;
   /** Apply one domain transition synchronously and return its resulting state. */
   dispatch(action: DeckAction): DeckState;
@@ -55,12 +57,19 @@ export function createDeckStore(
   let state = initialState;
   let revision = initialRevision;
   let roots = new Map<string, StartWorkspace>();
+  let allRoots = new Map<string, StartWorkspace>();
   function trackRoots(deck: DeckState): void {
     const next = new Map<string, StartWorkspace>();
+    const archived = new Map<string, StartWorkspace>();
     for (const [index, ws] of deck.workspaces.entries()) {
-      if (ws.archived) continue;
-      const old = roots.get(ws.id);
-      const same = old?.instance === ws.instance && old.cwd === ws.cwd;
+      const old = allRoots.get(ws.id);
+      const folderId = ws.folders?.[0]?.id ?? "root";
+      const same = old?.instance === ws.instance && old.cwd === ws.cwd && old.folderId === folderId
+        && Boolean(old.archived) === Boolean(ws.archived);
+      if (ws.archived) {
+        archived.set(ws.id, same ? old : { instance: ws.instance, cwd: ws.cwd, folderId, archived: true, assignedAt: revision, teams: {} });
+        continue;
+      }
       const previous = state.workspaces[index];
       if (same && previous?.id === ws.id && previous.teams === ws.teams) {
         next.set(ws.id, old);
@@ -72,9 +81,10 @@ export function createDeckStore(
         const prior = same ? old.teams[id] : undefined;
         attached.set(id, prior?.cwd === location.cwd ? prior : { cwd: location.cwd, assignedAt: revision });
       }
-      next.set(ws.id, { instance: ws.instance, cwd: ws.cwd, assignedAt: same ? old.assignedAt : revision, teams: Object.fromEntries(attached) });
+      next.set(ws.id, { instance: ws.instance, cwd: ws.cwd, folderId, assignedAt: same ? old.assignedAt : revision, teams: Object.fromEntries(attached) });
     }
     roots = next;
+    allRoots = archived.size ? new Map([...next, ...archived]) : next;
   }
   trackRoots(state);
   const listeners = new Set<() => void>();
@@ -95,6 +105,7 @@ export function createDeckStore(
     getSnapshot: () => state,
     revision: () => revision,
     workspaceRoots: () => roots,
+    lifecycleRoots: () => allRoots,
     titleAgents,
     subscribe(listener) {
       listeners.add(listener);

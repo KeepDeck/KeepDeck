@@ -152,6 +152,27 @@ describe("the page's start facts", () => {
     expect(after.teams[team.id].assignedAt).toBeGreaterThan(before.teams[team.id].assignedAt);
   });
 
+  it("reports the first archived folder without panes or a live root, even after a batched return", () => {
+    const { actions, store, facts } = rig();
+    const archived: Workspace = {
+      ...store.getSnapshot().workspaces[0], cwd: "/a", panes: [], teams: [],
+      folders: [{ id: "first", path: "/a" }, { id: "second", path: "/b" }],
+      archived: { phase: "archived", at: "t" },
+    };
+    const land = (ws: Workspace) => actions.hydrate({ ...store.getSnapshot(), workspaces: [ws], activeId: "" });
+    land(archived);
+    expect(facts.current()).toMatchObject({ active: null, panes: {} });
+    const before = facts.current().workspaces[archived.id];
+    expect(before).toMatchObject({ instance: archived.instance, folderId: "first", cwd: "/a", archived: true, teams: {} });
+    expect(store.workspaceRoots().size).toBe(0);
+    land({ ...archived, cwd: "/b", folders: [{ id: "second", path: "/b" }] });
+    land(archived);
+    expect(facts.current().workspaces[archived.id].assignedAt).toBeGreaterThan(before.assignedAt);
+    land({ ...archived, archived: undefined });
+    expect(store.workspaceRoots().get(archived.id)?.cwd).toBe("/a");
+    expect(facts.current().workspaces[archived.id].archived).toBeUndefined();
+  });
+
   it("distinguishes a return to the same folder before an empty workspace is sent again", () => {
     const { actions, store, facts } = rig();
     const empty: Workspace = { ...store.getSnapshot().workspaces[0], cwd: "/a", panes: [], teams: [] };
@@ -163,12 +184,16 @@ describe("the page's start facts", () => {
     expect(before).toMatchObject({ instance: empty.instance, cwd: "/a" });
     land({ ...empty, name: "Renamed" });
     expect(facts.current().workspaces[empty.id]).toEqual(before);
+    land({ ...empty, folders: [{ id: "root", path: "/a" }, { id: "second", path: "/b" }] });
+    expect(facts.current().workspaces[empty.id].assignedAt).toBe(before.assignedAt);
     land({ ...empty, cwd: "/b" });
     land(empty);
     const returned = facts.current().workspaces[empty.id];
     expect(returned.assignedAt).toBeGreaterThan(before.assignedAt);
     expect(returned.instance).toBe(before.instance);
     expect(first.workspaces[empty.id]).toEqual(before);
+    land({ ...empty, folders: [{ id: "replacement", path: "/a" }] });
+    expect(facts.current().workspaces[empty.id].assignedAt).toBeGreaterThan(returned.assignedAt);
     land({ ...empty, instance: createWorkspaceInstance() });
     expect(facts.current().workspaces[empty.id].instance).not.toBe(returned.instance);
   });
