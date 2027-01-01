@@ -1,7 +1,7 @@
 //! Only a session's first batch can be decided. Among those ready to
 //! proceed the oldest goes first. Timers keep their original queue order.
 
-use super::{Arc, Batch, Contents, Map, Session, Set, Turn};
+use super::{Arc, Batch, Map, Session, Set, Turn};
 use crate::domain::model::UsageCall;
 use rpds::VectorSync;
 
@@ -67,11 +67,14 @@ impl Queue {
         self.sessions.get(session)?.first().copied()
     }
 
-    /// Reconsider a head when it changes or the session becomes known.
+    /// Reconsider the head when the session is found or lost.
     pub(super) fn refresh(&mut self, session: &Session, known: bool) {
-        let Some(number) = self.first(session) else {
-            return;
-        };
+        if let Some(number) = self.first(session) {
+            self.refresh_head(number, known);
+        }
+    }
+
+    fn refresh_head(&mut self, number: u64, known: bool) {
         let due = match self.batches[&number].turn {
             Turn::Try(_) | Turn::OnceMore | Turn::LastLook => !self.stuck.contains(&number),
             Turn::Aside => true,
@@ -84,17 +87,10 @@ impl Queue {
         }
     }
 
-    pub(super) fn loaded(&mut self, contents: &Contents) {
-        self.stuck = Set::default();
-        self.ready = Set::default();
-        for session in self.sessions.clone().keys() {
-            self.refresh(session, contents.sessions.contains_key(session));
-        }
-    }
-
     pub(super) fn unstuck(&mut self) {
+        // Only a known head can be blocked while deciding its facts.
         for number in std::mem::take(&mut self.stuck).iter() {
-            self.ready.insert_mut(*number);
+            self.refresh_head(*number, true);
         }
     }
 
@@ -156,9 +152,8 @@ impl Queue {
         if let Some(numbers) = self.sessions.get_mut(&session) {
             numbers.insert_mut(number);
         } else {
-            self.sessions
-                .insert_mut(session.clone(), [number].into_iter().collect());
-            self.refresh(&session, known);
+            self.sessions.insert_mut(session, [number].into_iter().collect());
+            self.refresh_head(number, known);
         }
     }
 
@@ -192,7 +187,7 @@ impl Queue {
             waiting.turn = Turn::OnceMore;
         }
         if self.first(&session) == Some(number) {
-            self.refresh(&session, !unkept.contains_key(&session));
+            self.refresh_head(number, !unkept.contains_key(&session));
         }
     }
 
@@ -209,7 +204,7 @@ impl Queue {
         if !was_failed && self.failed(number) {
             self.delay_session(&session);
         }
-        self.refresh(&session, true);
+        self.refresh_head(number, true);
     }
 
     pub(super) fn remove(&mut self, number: u64) -> Option<(Session, u64)> {
@@ -221,10 +216,10 @@ impl Queue {
         self.timely.remove_mut(&number);
         let numbers = self.sessions.get_mut(&session).expect("a head in flight");
         numbers.remove_mut(&number);
-        if numbers.is_empty() {
-            self.sessions.remove_mut(&session);
+        if let Some(&next) = numbers.first() {
+            self.refresh_head(next, true);
         } else {
-            self.refresh(&session, true);
+            self.sessions.remove_mut(&session);
         }
         end.map(|number| (session, number))
     }

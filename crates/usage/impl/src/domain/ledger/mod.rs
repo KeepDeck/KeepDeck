@@ -451,6 +451,8 @@ pub struct State {
     /// earliest sight of one it does not hold. Never emptied: another store
     /// may come to lie in this one's place.
     sights: Map<Session, f64>,
+    /// Sights absent from contents. Both live reports and end reads record
+    /// their sight before enqueueing, so this also tracks unknown batches.
     unkept: Map<Session, f64>,
     queue: Queue,
     flight: Option<Flight>,
@@ -967,14 +969,28 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
         }
         Event::Loaded { ticket, mark, contents } if state.store == (Store::Loading { ticket }) => {
             next.store = Store::Ready { mark };
-            next.unkept = Map::default();
+            // Stuck heads were known under the old contents. Reconcile
+            // membership below before any of them can run.
+            next.queue.unstuck();
             for (session, at) in &state.sights {
+                let was_unkept = state.unkept.contains_key(session);
                 match contents.sessions.get(session) {
-                    Some(spent) => next.sights.insert_mut(session.clone(), spent.first_seen),
-                    None => next.unkept.insert_mut(session.clone(), *at),
+                    Some(spent) => {
+                        if at.to_bits() != spent.first_seen.to_bits() {
+                            next.sights.insert_mut(session.clone(), spent.first_seen);
+                        }
+                        if was_unkept {
+                            next.unkept.remove_mut(session);
+                            next.queue.refresh(session, true);
+                        }
+                    }
+                    None if !was_unkept => {
+                        next.unkept.insert_mut(session.clone(), *at);
+                        next.queue.refresh(session, false);
+                    }
+                    None => {}
                 }
             }
-            next.queue.loaded(&contents);
             next.fill(&contents);
             next.ends_loaded(&contents);
             // A write that landed unheard is owed no more.
