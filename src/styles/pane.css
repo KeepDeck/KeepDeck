@@ -263,6 +263,45 @@
   width: 24px;
 }
 
+/* Share the identity row without raising its minimum width. The gap lives
+   inside the clipped line, so even a full task and control row still fit. */
+.pane__start {
+  display: flex;
+  flex: 1 1 32%;
+  container: pane-start / inline-size;
+  min-width: 0;
+  margin-left: -8px;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: var(--kd-font-small);
+  color: var(--kd-text-3);
+}
+
+.pane__start > :first-child {
+  margin: 0 4px 0 8px;
+}
+
+/* In a short line keep the folder and leave the label in the tooltip and
+   the accessible text. */
+@container pane-start (max-width: 88px) {
+  .pane__start > :first-child {
+    width: 0;
+    overflow: hidden;
+    margin-right: 0;
+  }
+}
+
+/* Preserve the folder name when the path is too long. */
+.pane__start-path {
+  min-width: 0;
+  direction: rtl;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+  font-family: var(--kd-font-mono);
+}
+
 .pane__actions {
   display: flex;
   align-items: center;
@@ -349,6 +388,13 @@
   .pane__yolo,
   .pane__action--minimize {
     display: none;
+  }
+}
+
+/* Keep the name and start readable beside a long status and a task. */
+@container pane-header (max-width: 540px) {
+  .pane__state {
+    max-width: 48px;
   }
 }
 

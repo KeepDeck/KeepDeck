@@ -10,6 +10,7 @@ import {
   type PaneHeaderView,
 } from "../../presentation/paneHeaderView";
 import type { PaneTaskView } from "../../presentation/tasks/paneTaskView";
+import type { PaneStartView } from "../../presentation/sessionStartView";
 import type { MinimizeRefusal } from "../../presentation/stage/minimize";
 import { RenameInput } from "../../ui/RenameInput";
 import { useInlineRename } from "../../ui/useInlineRename";
@@ -26,6 +27,7 @@ export interface AgentPaneHeaderProps {
   /** Rename key — the editor survives a title change to the same pane. */
   paneId: string;
   title: string;
+  start: PaneStartView;
   agentIcon?: AgentGlyphIcon | null;
   agentLabel?: string;
   focused: boolean;
@@ -104,6 +106,7 @@ function keepFromControls(event: ReactMouseEvent): void {
 export function AgentPaneHeader({
   paneId,
   title,
+  start,
   agentIcon,
   agentLabel,
   focused,
@@ -147,6 +150,7 @@ export function AgentPaneHeader({
   return (
     <header
       className="pane__bar"
+      title={start.title}
       // What a press on the bar does is `headerPressAct`'s: one that grabs
       // the tile hands it on to be moved.
       onPointerDown={(event) => {
@@ -236,10 +240,16 @@ export function AgentPaneHeader({
             )}
           </TaskBoxTip>
         )}
+        {rename.editing === null && (
+          <span className="pane__start">
+            <span>{start.label}</span>
+            <span className="pane__start-path"><bdi dir="ltr">{start.value}</bdi></span>
+          </span>
+        )}
       </div>
       <div className="pane__actions" onClickCapture={keepFromControls}>
         {view.stateWord && (
-          <span className={`pane__state pane__state--${view.status.tone}`}>
+          <span className={`pane__state pane__state--${view.status.tone}`} title={view.status.tooltip}>
             {view.stateWord}
           </span>
         )}

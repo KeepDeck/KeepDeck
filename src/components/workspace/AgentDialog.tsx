@@ -35,6 +35,7 @@ import { Dropdown } from "../../ui/Dropdown";
 import { AgentGlyph } from "../../ui/AgentGlyph";
 import { YoloField } from "../../ui/YoloField";
 import { forkPickLine, resumeBlockReason } from "../../presentation/sessionResumeView";
+import { memberStartView } from "../../presentation/sessionStartView";
 import { agentPickView, agentStartsBy, sourceAgentBlock } from "../../presentation/agentPickView";
 import {
   SESSION_PICK_ESTIMATE_PX,
@@ -339,6 +340,7 @@ export function AgentDialog({
   // non-remote agent silently drops it (the Where section hides), and the
   // submitted value is gated here so an unsupported agent never gets a target.
   const remote = where === "remote" && canRemote;
+  const start = memberStartView(target, startMode, remote);
   const modelPick = useModelPick(member && startMode === "new" && !remote ? agentType : null, models);
   const endpointOk = remoteValid(endpoint, remote ? remoteSchemes : null);
   const { kind, baseOk } = location;
@@ -553,6 +555,12 @@ export function AgentDialog({
               onChange={setStartMode}
             />
           </>
+        )}
+
+        {start && (
+          <div className="form__start">
+            {start.label} <bdi dir="ltr">{start.value}</bdi>
+          </div>
         )}
 
         {startMode !== "new" && !remote && (

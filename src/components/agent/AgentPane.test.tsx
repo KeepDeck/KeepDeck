@@ -52,6 +52,7 @@ import {
 import { AppRuntimeProvider } from "../../app/runtimeContext";
 import { createPaneInputFocusController } from "../../presentation/paneInputFocusController";
 import { AgentPane, type AgentPaneProps } from "./AgentPane";
+import { paneStartView } from "../../presentation/sessionStartView";
 import { paneBody, type PaneBody } from "../../domain/deck";
 import { present } from "@keepdeck/plugin-api/testing";
 import { edgeTimes, usageResult, statusEdge } from "../../testing/values.test-support";
@@ -68,6 +69,7 @@ beforeEach(() => {
 const baseProps = {
   paneId: "ws:1",
   title: "Claude 1",
+  start: paneStartView({}, "/repo"),
   reach: { kind: "running" as const },
   visible: true,
   focused: false,

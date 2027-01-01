@@ -9,6 +9,7 @@ import { AppRuntimeProvider } from "../app/runtimeContext";
 import { createAgentStatusTracker } from "../app/agentStatusTracker";
 import { appCss, px, readStyles, ruleBody } from "./testSupport";
 import { paneHeaderView, type KeyboardMark } from "../presentation/paneHeaderView";
+import { paneStartView } from "../presentation/sessionStartView";
 import { present } from "@keepdeck/plugin-api/testing";
 import { instanceOf } from "../testing/values.test-support";
 
@@ -68,6 +69,7 @@ function renderHeader(mark: KeyboardMark = "plain"): void {
       createElement(AgentPaneHeader, {
         paneId: "pane-1",
         title: "A deliberately long agent title that has to yield",
+        start: paneStartView({}, "/repo"),
         keyboardFocusEnabled: true,
         focused: false,
         solo: false,

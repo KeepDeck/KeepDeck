@@ -1656,12 +1656,14 @@ describe("remote gating (Experimental setting)", () => {
     pickRole("Lead");
     // Remote is opt-in within the Where row (default Local) — click it to
     // reveal the endpoint field.
+    expect(document.body.textContent).toContain(MEMBER.cwd);
     const remoteBtn = present(Array.from(document.querySelectorAll("button")).find(
       (b) => b.textContent === "Remote",
     ), "button \"Remote\"");
     await act(async () => {
       remoteBtn.click();
     });
+    expect(document.body.textContent).not.toContain(MEMBER.cwd);
     const input = present(document.querySelector<HTMLInputElement>(
       'input[aria-label="Remote agent server endpoint"]',
     ), "element 'input[aria-label=\"Remote agent server endpoint\"]'");

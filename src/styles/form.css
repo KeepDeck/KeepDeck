@@ -298,6 +298,7 @@
   color: var(--kd-text-3);
 }
 
+.form__start,
 .form__role-hint,
 .form__model-hint {
   margin: -12px 0 20px;
@@ -306,6 +307,12 @@
   color: var(--kd-text-3);
 }
 
+.form__start bdi {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.form__start bdi,
 .form__role-address {
   font-family: var(--kd-font-mono);
   font-size: var(--kd-font-small);

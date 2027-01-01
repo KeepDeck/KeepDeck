@@ -29,6 +29,7 @@ import { usePaneContextPct } from "../../app/usePaneContextPct";
 import { usePaneSessionState } from "../../app/usePaneSessionState";
 import { AgentTerminal } from "./AgentTerminal";
 import { AgentPaneHeader } from "./AgentPaneHeader";
+import type { PaneStartView } from "../../presentation/sessionStartView";
 import { keyboardMark, paneHeaderView } from "../../presentation/paneHeaderView";
 import { paneExitView, type PaneExitAct } from "../../presentation/paneExitView";
 import type { PaneTaskView } from "../../presentation/tasks/paneTaskView";
@@ -62,6 +63,7 @@ export interface AgentPaneProps {
   /** The pane's working directory, which a path link in its terminal opens
    * relative to. */
   cwd?: string | null;
+  start: PaneStartView;
   /** How the pane was launched and asked to run — with the agent's own word
    * on its mode, what decides the header's standing YOLO chip, so the
    * disabled-prompts state is visible exactly while it holds. */
@@ -224,6 +226,7 @@ export function AgentPane({
   reach,
   unconnected,
   cwd,
+  start,
   yolo,
   team,
   showTeamName,
@@ -388,6 +391,7 @@ export function AgentPane({
     >
       <AgentPaneHeader
         paneId={paneId}
+        start={start}
         title={title}
         agentIcon={agentIcon}
         agentLabel={agentLabel}

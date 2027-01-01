@@ -35,6 +35,7 @@ import { teamShapeOf } from "../presentation/teamMenuView";
 import type { JournalRecords, SessionHandle } from "../domain/journal";
 import type { BrowserSharedSeam } from "../app/useSessionsBrowser";
 import { stageContent } from "../presentation/stageView";
+import { paneStartView } from "../presentation/sessionStartView";
 import type { ShapeAsk } from "../presentation/stage/afterShape";
 import { aloneOnGrid, type StageFrame } from "../presentation/stage/frameKey";
 import { dropPreview } from "../presentation/stage/dropZones";
@@ -470,6 +471,7 @@ export function DeckStage({
             planFailed: retry !== undefined,
           });
           const displayTitle = titleOf(pane);
+          const cwd = paneExecutionCwd(ws, pane);
           return (
             <AgentPane
               key={`${pane.id}#${restartEpochs[pane.id] ?? 0}`}
@@ -480,7 +482,8 @@ export function DeckStage({
               failureLabels={agentInfo?.failureLabels}
               reach={reachOf(pane.id)}
               unconnected={spec?.unconnected}
-              cwd={paneExecutionCwd(ws, pane)}
+              cwd={cwd}
+              start={paneStartView(pane, cwd)}
               body={body}
               planError={retry?.why}
               onRetryPlan={retry === undefined ? undefined : () => onRetryPlanBuild(pane.id, retry)}
