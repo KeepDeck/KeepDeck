@@ -13,6 +13,7 @@ mod boundary;
 mod capture;
 mod create;
 mod edit;
+pub mod history;
 mod launch;
 mod managed;
 pub mod migration;

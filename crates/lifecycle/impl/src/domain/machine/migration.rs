@@ -49,11 +49,15 @@ pub struct RecordedStart {
     pub session_id: String,
     pub agent: String,
     pub cwd: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub branch: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub team_id: Option<TeamId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub bound_at: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -110,6 +114,10 @@ pub(super) struct Pending {
 pub(super) struct Usage {
     #[serde(default)]
     pub history: BTreeSet<Dir>,
+    // A cold pane contradicted this exact binding. Sealing the session
+    // does not repair it. A new bound has its own timestamp.
+    #[serde(default)]
+    disputed: BTreeSet<(WorkspaceId, SessionKey, Option<String>)>,
     incomplete: bool,
     ambiguous: Vec<AmbiguousSession>,
     // Only unresolved starts must be cleared from the world at boot.
@@ -123,6 +131,10 @@ pub(super) struct Usage {
 }
 
 impl Usage {
+    pub(super) fn disputed(&self, workspace: &WorkspaceId, source: &SessionKey, row: &RecordedStart) -> bool {
+        self.disputed.contains(&(workspace.clone(), source.clone(), row.bound_at.clone()))
+    }
+
     pub fn unknown(&self) -> bool {
         self.incomplete || !self.ambiguous.is_empty()
     }
@@ -211,6 +223,13 @@ impl BindingFacts {
                     None => pane.start.is_some(),
                 };
                 let record = self.recorded(&ws.id, &key.agent, &key.session);
+                if let Ok(Some(row)) = record {
+                    if row.team_id.as_ref().is_some_and(|id| id != &pane.team)
+                        || pane.start.as_ref().is_some_and(|cwd| *cwd != Dir::new(&row.cwd))
+                    {
+                        usage.disputed.insert((ws.id.clone(), key.clone(), row.bound_at.clone()));
+                    }
+                }
                 if usage.unknown() {
                     // A fixed start may predate this read. Only a record of
                     // that same location can stand in for the saved pane.

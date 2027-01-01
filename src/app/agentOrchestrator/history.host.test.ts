@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { SessionHandle } from "../../domain/journal";
@@ -60,7 +60,7 @@ describe("a recorded conversation continued, on the host", () => {
       expect(continued(d)).toEqual({
         kind: "continue",
         workspace: ws.id,
-        landing: { kind: "team", team },
+        landing: expect.objectContaining({ kind: "history", team }),
         source: { agent: STUB_AGENT, session: "s-1" },
         how: "resume",
         member: { agentType: STUB_AGENT, role: "reviewer-1", session: { id: "s-1" }, landing: { asker: "agent" } },
@@ -73,14 +73,33 @@ describe("a recorded conversation continued, on the host", () => {
       expect(plan?.input.yolo ?? false).toBe(false);
     });
 
-    it("lands on the team named by id, not the first one working in the same folder", async () => {
-      const d = await open();
-      const ws = await d.workspaceUp();
+    it("resumes in the recorded folder on the named team after it moved to a shared folder", async () => {
+      const original = folder("original");
       const shared = folder("shared");
-      await d.teamUp("api", { kind: "existing", cwd: shared });
-      const web = await d.teamUp("web", { kind: "existing", cwd: shared });
-      minted(await d.runtime.orchestrator.resumeSession(ws.id, record({ cwd: shared }), { team: web, role: "lead", asker: "agent" }));
-      expect(continued(d).landing).toEqual({ kind: "team", team: web });
+      const wsId = "ws-1";
+      const team = "team-2";
+      writeFileSync(join(host().home, "deck.json"), JSON.stringify({
+        version: 19, minVersion: 19, activeId: wsId,
+        workspaces: [{
+          id: wsId, name: "Loaded", cwd: shared, worktreeBaseDir: null,
+          folders: [{ id: "shared", path: shared }, { id: "original", path: original }],
+          teams: ["team-1", team].map(id => ({ id, name: "k0", cwd: shared, target: { kind: "main", folderId: "shared" } })),
+          panes: [],
+        }],
+      }));
+      const source = record({ cwd: original });
+      writeFileSync(join(host().home, "journal.jsonl"), JSON.stringify({
+        v: 1, e: "record", wsId,
+        record: { ...source, branch: "review", teamId: team, state: "closed", boundAt: "1", endedAt: "2" },
+      }) + "\n");
+      const d = await open();
+      await host().until("the loaded project is ready", () => d.settled());
+      const pane = minted(await d.runtime.orchestrator.resumeSession(wsId, source, { team, role: "lead", asker: "agent" }));
+      expect(d.pane(pane).team.teamId).toBe(team);
+      expect(d.pane(pane).start).toEqual({ kind: "fixed", cwd: original, branch: "review" });
+      expect(d.stub.plans.find(plan => plan.hook === "resume")?.input).toMatchObject({ cwd: original, branch: "review" });
+      expect(await d.upAndBound(pane)).toBe("s-1");
+      expect(d.launches(pane)[0]?.cwd).toBe(original);
     });
 
     it("fails a resume its agent could not plan, rather than raise an agent with no plan — or another conversation", async () => {

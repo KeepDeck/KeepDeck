@@ -50,6 +50,8 @@ function doors(ws: Workspace = deck(), take: string[] = []) {
     startRun: () => null,
     startPane: () => pane,
     probe,
+    supportsResume: () => true,
+    busyOutside: async () => false,
     deck: store,
     send,
     watchWorkspaceCreation: () => () => {},

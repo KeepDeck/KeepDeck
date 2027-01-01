@@ -86,6 +86,8 @@ function projectCreation() {
     startRun: () => null,
     startPane: () => undefined,
     probe: async () => ({ exists: true }),
+    supportsResume: () => true,
+    busyOutside: async () => false,
     published: async () => page,
     continuations: { expect: vi.fn() },
     transcripts: { locateTranscript: async () => null },

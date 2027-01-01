@@ -165,7 +165,7 @@ export function createPaneRunState(ports: RunStatePorts): PaneRunState {
         case "prepareResume": {
           const stands = begin(id, cmd.pane);
           if (!stands) return ownerRefused({ kind: "notAsked" });
-          const built = await ports.buildResume({ workspace: cmd.workspace, pane: cmd.pane, source: cmd.source, draft: cmd.draft, plan: id, stands });
+          const built = await ports.buildResume({ start: cmd.start, workspace: cmd.workspace, pane: cmd.pane, source: cmd.source, draft: cmd.draft, plan: id, stands });
           return built.kind === "refused" ? ownerRefused(built.why) : DONE;
         }
         case "dropBuild": {

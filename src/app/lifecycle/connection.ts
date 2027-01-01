@@ -20,6 +20,7 @@ import type { Reply } from "../../ipc/generated/lifecycle/Reply";
 import type { SessionHistory } from "../../ipc/generated/lifecycle/SessionHistory";
 import type { StartFacts } from "../../ipc/generated/lifecycle/StartFacts";
 import type { LifecycleSnapshot } from "../lifecycleSnapshot";
+import { recordedStart } from "./recordedStart";
 import { createStartFactsSender, type StartFactsOwner } from "./startFacts";
 
 export interface LifecycleConnectionPorts {
@@ -37,7 +38,7 @@ interface LoadedDeck {
 export function sessionHistory(read: Pick<StoredJournal, "records" | "incomplete">): SessionHistory {
   return {
     records: Object.fromEntries(Object.entries(read.records).map(([id, records]) =>
-      [id, records.map(({ agent, sessionId, cwd, branch, teamId }) => ({ agent, sessionId, cwd, branch, teamId }))])),
+      [id, records.map(recordedStart)])),
     garbage: read.incomplete?.garbage ?? 0,
     foreign: read.incomplete?.foreign ?? 0,
     ambiguous: read.incomplete?.ambiguous ?? [],

@@ -71,6 +71,7 @@ import type { DeckDraft, DeckWrites } from "../deckWrites";
 import { stageSteps } from "../stageActions";
 import { logFrameFault } from "../stageFrames";
 import { ownerRefused, type CommandOwner } from "../lifecycleSnapshot";
+import { currentBindings } from "./recordedStart";
 import { landingOf } from "./landingOf";
 import { conversationOf, sameFact, staleStep, startIdleOf, workspaceSettingsOf, type StartFactsOwner } from "./startFacts";
 
@@ -78,7 +79,7 @@ import { conversationOf, sameFact, staleStep, startIdleOf, workspaceSettingsOf, 
  * the catalog answers, then the address it gave — the role the catalog
  * named beside that address, and its landing, read off the command's draft
  * (landingOf): who asked for it, or null. */
-type Member = { pane: string; assignmentUuid?: string; draft: PaneDraft; roleId: string | null; landing: MemberLanding | null };
+type Member = { pane: string; start?: Pane["start"]; assignmentUuid?: string; draft: PaneDraft; roleId: string | null; landing: MemberLanding | null };
 
 export type Reassigned =
   | { ok: true; role: string; roleId: string | null; launch?: "starting" | "running" | "stopped"; team: { id: string; name: string } }
@@ -242,7 +243,7 @@ export function createDeckCommands(
       const ws = workspace(wsId, deck);
       if (!ws || ws.panes.some((pane) => pane.id === member.pane)) return takeBack();
       const pane = paneOf(member, teamId);
-      deck.addAgentPane(wsId, { ...pane, start: startFromTeam(ws, pane) });
+      deck.addAgentPane(wsId, { ...pane, start: member.start ?? startFromTeam(ws, pane) });
       written.push(member.pane);
       const landed = workspace(wsId, deck)?.panes.find((pane) => pane.id === member.pane);
       if (landed?.team.teamId !== teamId) return takeBack();
@@ -322,8 +323,19 @@ export function createDeckCommands(
     // The team's own cap, before the role is asked.
     if (teamFull(ws, cmd.team)) return rejected({ kind: "teamFull" });
     const member: Member = { pane: cmd.pane, assignmentUuid: cmd.assignmentUuid, draft, roleId: null, landing: landingOf(cmd.draft) };
+    const { start } = cmd;
+    if (start) member.start = { kind: "fixed", cwd: start.cwd, branch: start.branch };
     const seated = await seating(seatsOnTeam(ws, cmd.team), [member]);
-    return seatWritten([member], (deck) => seatSettled(deck, cmd.workspace, cmd.team, [member], seated));
+    return seatWritten([member], (deck) => {
+      // Check inside the write, including any replan after a queued frame.
+      if (start) {
+        if (!draft.session || workspace(cmd.workspace, deck)?.instance !== start.instance) return { kind: "historyUnavailable" };
+        const key = { agent: draft.agentType, sessionId: draft.session.id };
+        const records = currentBindings(deck.getSnapshot().journal.records, cmd.workspace, key);
+        if (!sameFact(records, start.binding ? [start.binding] : [])) return { kind: "historyUnavailable" };
+      }
+      return seatSettled(deck, cmd.workspace, cmd.team, [member], seated);
+    });
   }
 
   /** A member to the workspace's root team — the team made here under the

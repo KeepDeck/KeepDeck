@@ -362,7 +362,7 @@ mod tests {
             joined: vec![],
             commands: vec![
                 sent(0, Cmd::Fork { workspace: ws(), pane: PaneId(8), source: source.clone(), cwd: Dir::new("/repo"), draft: Draft::default() }),
-                sent(1, Cmd::PrepareResume { workspace: ws(), pane: PaneId(9), source, draft: Draft::default() }),
+                sent(1, Cmd::PrepareResume { start: None, workspace: ws(), pane: PaneId(9), source, draft: Draft::default() }),
             ],
             done: vec![],
         };

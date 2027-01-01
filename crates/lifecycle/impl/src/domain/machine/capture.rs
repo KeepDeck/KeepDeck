@@ -67,7 +67,11 @@ impl Op {
                     scope.folders.extend(own.and_then(|create| create.ticket.as_ref()).map(|ticket| ticket.path.clone()));
                 }
             }
-            Kind::AddFolder | Kind::DetachFolder { .. } | Kind::EditWorkspace | Kind::Seat(_) | Kind::Relocate(_) | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
+            Kind::Seat(seat) => {
+                // A history resume may be the only pending user of its path.
+                scope.folders.extend(seat.start.iter().map(|start| Dir::new(&start.cwd)));
+            }
+            Kind::AddFolder | Kind::DetachFolder { .. } | Kind::EditWorkspace | Kind::Relocate(_) | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
         }
         if self.owed {
             if let Some(create) = create::create_of(self) {
@@ -471,6 +475,18 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
             let id = state.mint_op();
             let read = Reading::live(state);
             let kind = match (how, landing) {
+                (Continuation::Resume, Landing::History { team, read: history }) => {
+                    if let Some(refusal) = landing_blocked(&read, &workspace, &team) {
+                        return refuse(fx, ask, refusal);
+                    }
+                    let start = match state.resume_start(&workspace, &team, &source, &history) {
+                        Ok(start) => start,
+                        Err(reason) => return refuse(fx, ask, reason),
+                    };
+                    let mut seat = Seat::new(team, pane, member, Some(source), ids.next());
+                    seat.start = Some(Box::new(start));
+                    Kind::Seat(seat)
+                }
                 (Continuation::Resume, Landing::Team { team }) => {
                     if let Some(refusal) = landing_blocked(&read, &workspace, &team) {
                         return refuse(fx, ask, refusal);
@@ -492,6 +508,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
                 }
                 (Continuation::Fork, landing) => {
                     let new_team = match &landing {
+                        Landing::History { .. } => return refuse(fx, ask, Refusal::Changed),
                         Landing::Team { team } => {
                             if let Some(refusal) = landing_blocked(&read, &workspace, team) {
                                 return refuse(fx, ask, refusal);
@@ -509,7 +526,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
                         }
                     };
                     let team = match &landing {
-                        Landing::Team { team } | Landing::NewTeam { team, .. } => team.clone(),
+                        Landing::Team { team } | Landing::NewTeam { team, .. } | Landing::History { team, .. } => team.clone(),
                     };
                     Kind::Fork(Box::new(create::Fork::new(Some(team), pane, member, source, new_team, ids.next())))
                 }

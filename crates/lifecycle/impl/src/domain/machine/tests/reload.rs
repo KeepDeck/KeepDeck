@@ -291,8 +291,8 @@ fn legacy_boot(sim: &mut Sim, revision: u64, incomplete: bool, base: &str) -> As
         sessions: BTreeMap::from([(PaneId(1), "same".into()), (PaneId(2), "missing".into())]),
         history: Some(SessionHistory {
             records: BTreeMap::from([(ws(), vec![
-                RecordedStart { session_id: "same".into(), agent: "cli-b".into(), cwd: "/other".into(), branch: None, team_id: None },
-                RecordedStart { session_id: "same".into(), agent: "cli-a".into(), cwd: "/offline/old".into(), branch: Some("old".into()), team_id: None },
+                RecordedStart { session_id: "same".into(), agent: "cli-b".into(), cwd: "/other".into(), branch: None, team_id: None, bound_at: None },
+                RecordedStart { session_id: "same".into(), agent: "cli-a".into(), cwd: "/offline/old".into(), branch: Some("old".into()), team_id: None, bound_at: None },
             ])]),
             garbage: u32::from(incomplete), foreign: 0, ambiguous: vec![],
         }),
@@ -398,9 +398,53 @@ fn same_id_on_two_agents() -> StartFacts {
 }
 
 #[test]
+fn closing_the_pane_that_disproved_a_binding_cannot_authorize_a_cross_folder_resume() {
+    let mut sim = Sim::new(Vec::new());
+    let mut deck = start_deck();
+    deck.workspaces[0].panes[0].start = Some(Dir::new("/old"));
+    let mut starts = root_facts();
+    starts.panes.insert(PaneId(1), StartPane {
+        bound: true, conversation: Some(conversation()), ..start_pane("1", "/old")
+    });
+    let row = RecordedStart {
+        agent: "cli-a".into(), session_id: "s-1".into(), cwd: "/old".into(), branch: None,
+        team_id: Some(team("r")), bound_at: Some("first".into()),
+    };
+    let bindings = BindingFacts {
+        sessions: BTreeMap::from([(PaneId(1), "s-1".into())]), unresolved: Some(BTreeMap::new()),
+        history: Some(SessionHistory {
+            records: BTreeMap::from([(ws(), vec![row.clone()])]), garbage: 0, foreign: 0, ambiguous: vec![],
+        }),
+    };
+    let event = PageEvent::Handshake {
+        ask: sim.next_ask(), deck, load: Load::Loaded, starts: Some(starts),
+        bindings: Some(Box::new(bindings)), candidates: vec![], roster: None,
+    };
+    sim.send(Event::Page { page: 0, event });
+    sim.drive();
+    let close = sim.close(close_agent(1));
+    sim.drive();
+    sim.accepted_op(close);
+    sim.facts(|facts| { facts.panes.remove(&PaneId(1)); });
+
+    let resume = |record| Intent::Continue {
+        workspace: ws(), source: conversation(), how: Continuation::Resume, member: draft(),
+        landing: Landing::History { team: team("r"), read: Box::new(history::ResumeRead {
+            workspace: ws(), instance: "ws-a#1".into(), cwd: "/old".into(), records: vec![record],
+            supports_resume: true, busy_outside: false, dir_present: true,
+        }) },
+    };
+    let denied = sim.intent(resume(row.clone()));
+    assert_eq!(sim.refusal(denied), Some(Refusal::Changed));
+    let accepted = sim.intent(resume(RecordedStart { bound_at: Some("next".into()), ..row }));
+    sim.drive();
+    sim.accepted_op(accepted);
+}
+
+#[test]
 fn ambiguous_old_events_hold_both_agents_until_a_complete_cold_read_repairs_only_their_starts() {
     let record = |agent: &str, cwd: &str| RecordedStart {
-        agent: agent.into(), session_id: "same".into(), cwd: cwd.into(), branch: None, team_id: None,
+        agent: agent.into(), session_id: "same".into(), cwd: cwd.into(), branch: None, team_id: None, bound_at: None,
     };
     let facts = same_id_on_two_agents();
     let mut history = SessionHistory {
@@ -464,7 +508,7 @@ fn an_incomplete_read_keeps_the_only_copy_of_a_fixed_session_on_its_pane() {
             unresolved: (!legacy).then(BTreeMap::new),
             history: Some(SessionHistory {
                 records: BTreeMap::from([(ws(), vec![RecordedStart {
-                    agent: "cli-b".into(), session_id: "same".into(), cwd: "/wt/kd-app-1".into(), branch: None, team_id: None,
+                    agent: "cli-b".into(), session_id: "same".into(), cwd: "/wt/kd-app-1".into(), branch: None, team_id: None, bound_at: None,
                 }])]),
                 garbage: u32::from(!legacy), foreign: 0,
                 ambiguous: if legacy { vec![AmbiguousSession { ws_id: elsewhere(), session_id: "other".into() }] } else { vec![] },
@@ -517,7 +561,7 @@ fn folder_usage_keeps_the_leads_original_start_after_close_and_reload() {
         (PaneId(2), start_pane("1", "/k0")),
     ]);
     let record = |agent: &str, cwd: &str| RecordedStart {
-        agent: agent.into(), session_id: "s-1".into(), cwd: cwd.into(), branch: Some("review".into()), team_id: None,
+        agent: agent.into(), session_id: "s-1".into(), cwd: cwd.into(), branch: Some("review".into()), team_id: None, bound_at: None,
     };
     let mut history = SessionHistory {
         records: BTreeMap::from([
@@ -629,7 +673,7 @@ fn change_folder_preserves_closed_starts_and_refuses_a_lost_or_replaced_checkout
     assert!(matches!(preview(&sim, &read, &disk, other.clone()), Ok(FolderChange::UsageUnknown { .. })));
     disk.journal_confirmed = true;
     read.history.records.insert(elsewhere(), vec![RecordedStart {
-        agent: "cli".into(), session_id: "s".into(), cwd: "/b".into(), branch: None, team_id: None,
+        agent: "cli".into(), session_id: "s".into(), cwd: "/b".into(), branch: None, team_id: None, bound_at: None,
     }]);
     let Ok(FolderChange::Plan { plan }) = preview(&sim, &read, &disk, other) else { panic!("occupied") };
     assert_eq!(plan.action, FolderChangeAction::Add);

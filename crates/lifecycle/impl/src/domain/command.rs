@@ -4,6 +4,7 @@
 
 use crate::domain::dir::Dir;
 use crate::domain::ids::{CommandId, OpId, PaneId, PermitId, TeamId, WorkspaceId};
+use crate::domain::machine::history::ResumeStart;
 use crate::domain::machine::LaunchOwner;
 use crate::domain::journal::Discard;
 use crate::domain::model::{Draft, RunId, SessionKey, StartIdle, WakeOrigin};
@@ -185,6 +186,9 @@ pub enum Cmd {
     /// A new pane. The applicator asks the role rule and the session check
     /// in the same step, and answers «rejected» with their kind.
     AddPane {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        start: Option<Box<ResumeStart>>,
         workspace: WorkspaceId, team: TeamId, pane: PaneId, draft: Draft,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
@@ -327,6 +331,9 @@ pub enum Cmd {
     /// are each built from their own. An entry journaled before the draft
     /// rode here reads with none.
     PrepareResume {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        start: Option<Box<ResumeStart>>,
         workspace: WorkspaceId,
         pane: PaneId,
         source: SessionKey,

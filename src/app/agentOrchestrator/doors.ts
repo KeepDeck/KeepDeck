@@ -33,6 +33,7 @@ import type { DeckStore } from "../deckStore";
 import { mintTeamId, mintWorkspaceId } from "../ids";
 import type { ContinuationPlans } from "../lifecycle/continuationPlans";
 import { sameFact, workspaceSettingsOf } from "../lifecycle/startFacts";
+import { currentBindings } from "../lifecycle/recordedStart";
 import { intentOutcomeOf } from "../lifecycle/outcome";
 import type {
   AgentOrchestrator,
@@ -52,6 +53,8 @@ export interface LifecycleDoorsDeps {
   startRun(paneId: string): RunId | null;
   startPane(paneId: string): StartPane | undefined;
   probe: WorktreeProbePort;
+  supportsResume(agent: string): boolean;
+  busyOutside(agent: string, session: string): Promise<boolean>;
   published(): Promise<number | null>;
   /** Note what a continued session's plan is built from, before its intent
    * goes. */
@@ -180,11 +183,25 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
       how === "fork" ? holderOn(ws, opts.team, record) : undefined,
     );
     const transcriptPath = how === "fork" ? await forkTranscriptOf(record, deps.transcripts.locateTranscript) : undefined;
-    // A transcript lookup or an edit may outlive the workspace. Its
+    // A trailing slash asks for a directory, not just an existing file.
+    const checks = how === "resume" ? await Promise.all([
+      deps.probe(record.cwd + "/").then(result => result.exists, () => false),
+      deps.busyOutside(record.agent, record.sessionId),
+    ]) : null;
+    // A probe, transcript lookup or edit may outlive the workspace. Its
     // successor must receive neither this intent nor its source notes.
     await edits.get(wsId);
     if (!lifetime(ws)) return GONE;
     const source = { agent: record.agent, session: record.sessionId };
+    if (checks) {
+      const [dirPresent, busyOutside] = checks;
+      const records = currentBindings(deps.deck.getSnapshot().journal.records, ws.id, record);
+      const read = {
+        workspace: ws.id, instance: ws.instance, cwd: record.cwd, records,
+        supportsResume: deps.supportsResume(record.agent), dirPresent, busyOutside,
+      };
+      return send({ kind: "continue", workspace: ws.id, landing: { kind: "history", team: opts.team, read }, source, how, member });
+    }
     // What is known of the conversation; what this ask wants — its YOLO
     // included — rides the intent's member, and comes back on the command.
     deps.continuations.expect(ws.id, source, {

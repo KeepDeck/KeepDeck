@@ -270,6 +270,8 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     startRun: (pane) => startView(pane)?.run ?? null,
     startPane: startFacts.pane,
     probe,
+    supportsResume: agent => agents.entries().get(agent)?.supportsResume ?? false,
+    busyOutside: async (agent, session) => await askLiveRegistry(plugins, agent, session) === "live",
     published: machine.published,
     continuations,
     transcripts: deps.transcripts,

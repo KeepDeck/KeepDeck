@@ -154,6 +154,8 @@ pub struct Seat {
     pub pane: PaneId,
     pub draft: Draft,
     pub resume: Option<SessionKey>,
+    #[serde(default)]
+    pub start: Option<Box<super::history::ResumeStart>>,
     /// Its resume's plan did not come within the hook's deadline.
     #[serde(default)]
     pub plan_expired: bool,
@@ -161,7 +163,7 @@ pub struct Seat {
 
 impl Seat {
     pub fn new(team: TeamId, pane: PaneId, draft: Draft, resume: Option<SessionKey>, assignment_uuid: Option<String>) -> Seat {
-        Seat { team, pane, draft, resume, assignment_uuid, plan_expired: false }
+        Seat { team, pane, draft, resume, assignment_uuid, start: None, plan_expired: false }
     }
 }
 
@@ -849,9 +851,9 @@ pub fn advance_create(state: &mut State, id: OpId, fx: &mut Fx) {
 
 /// The deck knows where a member runs when it seats it. An archive can
 /// already ask about the pane before its first start facts arrive.
-fn seat_pane(world: &mut World, workspace: WorkspaceId, team: TeamId, pane: PaneId, outcome: &Outcome) {
+fn seat_pane(world: &mut World, workspace: WorkspaceId, team: TeamId, pane: PaneId, outcome: &Outcome, resume: Option<&super::history::ResumeStart>) {
     let remote = matches!(outcome, Outcome::Seated { panes, remote, .. } if panes.contains(&pane) && remote.contains(&pane));
-    let start = world.team_cwd(&team);
+    let start = resume.map(|start| Dir::new(&start.cwd)).or_else(|| world.team_cwd(&team));
     world.panes.insert(pane, Pane { start, workspace, team, remote, suspended: false });
 }
 
@@ -873,7 +875,7 @@ fn add_team(state: &mut State, id: OpId, fx: &mut Fx) {
         }
         match outcome_of(op, |cmd| matches!(cmd, Cmd::PrepareResume { .. })) {
             None => {
-                op.send(Cmd::PrepareResume { workspace, pane: first.pane, source: source.clone(), draft: first.draft.clone() });
+                op.send(Cmd::PrepareResume { start: None, workspace, pane: first.pane, source: source.clone(), draft: first.draft.clone() });
                 return;
             }
             Some(None) => return,
@@ -915,7 +917,7 @@ fn add_team(state: &mut State, id: OpId, fx: &mut Fx) {
             let protected = create.protection(state, id);
             state.world.teams.insert(create.team.clone(), Team { workspace: workspace.clone(), at });
             for member in &create.members {
-                seat_pane(&mut state.world, workspace.clone(), create.team.clone(), member.pane, outcome);
+                seat_pane(&mut state.world, workspace.clone(), create.team.clone(), member.pane, outcome, None);
             }
             let op = state.ops.get_mut(&id).expect("the op");
             answer_op(op, fx, Answer::Accepted { op: id, minted });
@@ -1051,7 +1053,7 @@ pub fn advance_seat(state: &mut State, id: OpId, fx: &mut Fx) {
         }
         match outcome_of(op, |cmd| matches!(cmd, Cmd::PrepareResume { .. })) {
             None => {
-                op.send(Cmd::PrepareResume { workspace, pane: seat.pane, source: source.clone(), draft: seat.draft.clone() });
+                op.send(Cmd::PrepareResume { start: seat.start.clone(), workspace, pane: seat.pane, source: source.clone(), draft: seat.draft.clone() });
                 return;
             }
             Some(None) => return,
@@ -1066,7 +1068,7 @@ pub fn advance_seat(state: &mut State, id: OpId, fx: &mut Fx) {
     }
     match outcome_of(op, |cmd| matches!(cmd, Cmd::AddPane { .. })) {
         None => {
-            op.send(Cmd::AddPane { workspace, team: seat.team.clone(), pane: seat.pane, draft: seat.draft.clone(), assignment_uuid: seat.assignment_uuid.clone() });
+            op.send(Cmd::AddPane { start: seat.start.clone(), workspace, team: seat.team.clone(), pane: seat.pane, draft: seat.draft.clone(), assignment_uuid: seat.assignment_uuid.clone() });
         }
         Some(None) => {}
         Some(Some(outcome)) => {
@@ -1077,7 +1079,7 @@ pub fn advance_seat(state: &mut State, id: OpId, fx: &mut Fx) {
                 }
                 answer_op(op, fx, Answer::refused(refusal));
             } else if op.ask.is_some() {
-                seat_pane(&mut state.world, workspace, seat.team.clone(), seat.pane, outcome);
+                seat_pane(&mut state.world, workspace, seat.team.clone(), seat.pane, outcome, seat.start.as_deref());
                 answer_op(op, fx, Answer::Accepted { op: id, minted: Minted { panes: vec![seat.pane], ..Minted::default() } });
             }
             if state.ops[&id].all_settled(saved) {
@@ -1436,7 +1438,7 @@ fn make_fork_team(state: &mut State, id: OpId, fx: &mut Fx) {
                 answer_op(op, fx, Answer::Accepted { op: id, minted });
                 let protected = create.protection(state, id);
                 state.world.teams.insert(create.team.clone(), Team { workspace: workspace.clone(), at });
-                seat_pane(&mut state.world, workspace, create.team.clone(), pane, &outcome);
+                seat_pane(&mut state.world, workspace, create.team.clone(), pane, &outcome, None);
                 let op = state.ops.get_mut(&id).expect("the op");
                 let Some(fork) = fork_mut(op) else { return };
                 fork.added = true;
@@ -1497,7 +1499,7 @@ fn add_fork_pane(state: &mut State, id: OpId, fx: &mut Fx) {
     };
     match outcome_of(op, |cmd| matches!(cmd, Cmd::AddPane { .. })).map(|outcome| outcome.cloned()) {
         None => {
-            op.send(Cmd::AddPane { workspace, team: landing, pane, draft, assignment_uuid });
+            op.send(Cmd::AddPane { start: None, workspace, team: landing, pane, draft, assignment_uuid });
         }
         Some(None) => {}
         Some(Some(outcome)) => {
@@ -1509,7 +1511,7 @@ fn add_fork_pane(state: &mut State, id: OpId, fx: &mut Fx) {
                 return;
             }
             answer_op(op, fx, Answer::Accepted { op: id, minted: Minted { panes: vec![pane], ..Minted::default() } });
-            seat_pane(&mut state.world, workspace, landing, pane, &outcome);
+            seat_pane(&mut state.world, workspace, landing, pane, &outcome, None);
             let op = state.ops.get_mut(&id).expect("the op");
             if let Some(fork) = fork_mut(op) {
                 fork.added = true;

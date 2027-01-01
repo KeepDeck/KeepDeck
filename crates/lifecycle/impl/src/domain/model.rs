@@ -158,6 +158,7 @@ pub enum StartIdle {
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub enum Landing {
+    History { team: TeamId, read: Box<crate::domain::machine::history::ResumeRead> },
     Team { team: TeamId },
     NewTeam { team: TeamId, site: Site, draft: Draft },
 }
@@ -365,6 +366,7 @@ impl Intent {
     pub fn placement(&self) -> Option<Dir> {
         match self {
             Self::AddFolder { path, .. } => Some(Dir::new(path)),
+            Self::Continue { landing: Landing::History { read, .. }, .. } => Some(Dir::new(&read.cwd)),
             Self::CreateWorkspace { cwd, folders, .. } => folders.as_ref().map_or_else(|| cwd.as_deref(), |paths| paths.first().map(String::as_str)).map(Dir::new),
             Self::CreateTeam { site, .. } | Self::Continue { landing: Landing::NewTeam { site, .. }, .. } => match site {
                 Site::Existing { cwd } => Some(cwd.clone()),

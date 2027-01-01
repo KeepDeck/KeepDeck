@@ -3505,7 +3505,7 @@ fn a_build_asked_in_a_launch_that_ended_is_never_asked_again() {
         joined: vec![],
         commands: vec![
             unanswered(0, Cmd::Fork { workspace: ws(), pane: PaneId(1), source: source.clone(), cwd: Dir::new("/repo"), draft: draft() }),
-            unanswered(1, Cmd::PrepareResume { workspace: ws(), pane: PaneId(1), source, draft: draft() }),
+            unanswered(1, Cmd::PrepareResume { start: None, workspace: ws(), pane: PaneId(1), source, draft: draft() }),
         ],
         done: vec![],
     };
@@ -3533,7 +3533,7 @@ fn a_lapsed_build_owes_no_deadline() {
         },
         joined: vec![],
         commands: vec![crate::domain::journal::Sent {
-            command: crate::domain::command::Command { id: CommandId { op: OpId(3), index: 0 }, cmd: Cmd::PrepareResume { workspace: ws(), pane: PaneId(9), source, draft: draft() } },
+            command: crate::domain::command::Command { id: CommandId { op: OpId(3), index: 0 }, cmd: Cmd::PrepareResume { start: None, workspace: ws(), pane: PaneId(9), source, draft: draft() } },
             settled: false,
             rejected: None,
         }],
@@ -5732,7 +5732,7 @@ fn a_fork_whose_plan_lands_during_its_teams_disband_leaves_with_the_team() {
     sim.drive();
     assert!(matches!(sim.answer(close), Some(Answer::Accepted { .. })));
     let at = |wanted: &Cmd| sim.carried.iter().position(|cmd| cmd == wanted);
-    let added = at(&Cmd::AddPane { assignment_uuid: None, workspace: ws(), team: team("r"), pane: forked, draft: draft() }).expect("the fork landed first");
+    let added = at(&Cmd::AddPane { start: None, assignment_uuid: None, workspace: ws(), team: team("r"), pane: forked, draft: draft() }).expect("the fork landed first");
     let retired = at(&Cmd::Retire { workspace: ws(), pane: forked, expected_open: None }).expect("its plan is retired");
     assert!(added < retired);
     assert!(sim.carried.contains(&Cmd::ForgetPaneMail { workspace: ws(), pane: forked }));
@@ -5942,7 +5942,7 @@ fn every_due() -> Vec<Due> {
         Cmd::RetryTeam { workspace: w(), team: team("n") },
         Cmd::SettleTeam { workspace: w(), team: team("n"), cwd: Dir::new("/wt/kd-app-2"), branch: Some("kd/app/2".into()) },
         Cmd::FailTeam { workspace: w(), team: team("n"), reason: "no space".into() },
-        Cmd::AddPane { assignment_uuid: None, workspace: w(), team: team("1"), pane: p(5), draft: draft() },
+        Cmd::AddPane { start: None, assignment_uuid: None, workspace: w(), team: team("1"), pane: p(5), draft: draft() },
         Cmd::AssignSeat { assignment_uuid: None, workspace: w(), pane: p(5), assignment: assignment(None) },
         Cmd::MovePane { assignment_uuid: None, workspace: w(), pane: p(5), to: team("r"), new_root: false, role: Some("reviewer".into()) },
         Cmd::RemovePane { workspace: w(), pane: p(5) },
@@ -6003,7 +6003,7 @@ fn every_due() -> Vec<Due> {
             open: crate::domain::ids::CommandId { op: OpId(6), index: 0 },
             source: SessionKey { agent: "cli-a".into(), session: "s-1".into() },
         },
-        Cmd::PrepareResume { workspace: w(), pane: p(2), source: SessionKey { agent: "cli-a".into(), session: "s-1".into() }, draft: draft() },
+        Cmd::PrepareResume { start: None, workspace: w(), pane: p(2), source: SessionKey { agent: "cli-a".into(), session: "s-1".into() }, draft: draft() },
         Cmd::DropBuild { op: OpId(3) },
         Cmd::ReportBinding { workspace: w(), pane: p(6), op: OpId(3) },
         Cmd::WorktreeNotDeleted { workspace: w(), path: Dir::new("/wt/kd-app-1"), reason: "busy".into() },
@@ -6362,7 +6362,7 @@ fn assignment_uuid_is_in_the_same_command_on_retry_and_optional_in_old_records()
     assert_eq!(wire["assignmentUuid"], ASSIGNMENT);
     assert_eq!(serde_json::from_value::<Cmd>(wire.clone()).unwrap(), due.cmd);
     wire.as_object_mut().unwrap().remove("assignmentUuid");
-    assert!(matches!(serde_json::from_value::<Cmd>(wire).unwrap(), Cmd::AddPane { assignment_uuid: None, .. }));
+    assert!(matches!(serde_json::from_value::<Cmd>(wire).unwrap(), Cmd::AddPane { start: None, assignment_uuid: None, .. }));
 }
 
 #[test]
