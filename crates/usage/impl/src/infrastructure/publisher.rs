@@ -39,8 +39,15 @@ pub trait Page: Send + Sync + 'static {
 #[derive(Default)]
 pub struct Told {
     held: Mutex<Held>,
-    /// The newest ledger already read. Only first readers take this lock.
-    base: Mutex<Option<Arc<Published>>>,
+    base: Mutex<Base>,
+}
+
+/// A rebuild can discard the last read version before allocating its
+/// replacement. Remember its revision so an older reader cannot undo that.
+#[derive(Default)]
+struct Base {
+    rev: u64,
+    ready: Option<Arc<Published>>,
 }
 
 #[derive(Default)]
@@ -165,15 +172,29 @@ impl Told {
         if let Some(figures) = published.figures.get() {
             return figures;
         }
-        let mut base = self.base.lock().unwrap_or_else(PoisonError::into_inner);
         let figures = published.figures.get_or_init(|| {
-            base.as_ref()
-                .filter(|before| before.rev < published.rev)
-                .and_then(|before| before.figures.get()?.updated(&before.snapshot, &published.snapshot))
-                .unwrap_or_else(|| Figures::of(&published.snapshot))
+            let before = {
+                let base = self.base.lock().unwrap_or_else(PoisonError::into_inner);
+                base.ready.as_ref().filter(|old| old.rev < published.rev).cloned()
+            };
+            if let Some(old) = before {
+                if let Some(updated) = old.figures.get().and_then(|f| f.updated(&old.snapshot, &published.snapshot)) {
+                    return updated;
+                }
+                // Drop only the base we tried. The last reference, if ours,
+                // goes away after unlocking and before building the new index.
+                let retired = {
+                    let mut base = self.base.lock().unwrap_or_else(PoisonError::into_inner);
+                    base.ready.take_if(|ready| Arc::ptr_eq(ready, &old))
+                };
+                drop(retired);
+            }
+            Figures::of(&published.snapshot)
         });
-        if base.as_ref().is_none_or(|before| before.rev < published.rev) {
-            let previous = base.replace(published.clone());
+        let mut base = self.base.lock().unwrap_or_else(PoisonError::into_inner);
+        if base.rev < published.rev {
+            base.rev = published.rev;
+            let previous = base.ready.replace(published.clone());
             drop(base);
             drop(previous);
         }
