@@ -182,6 +182,8 @@ pub(crate) enum Facts {
     },
     Storage(storage::Usage),
     Catalog(Vec<keepdeck_discussions_api::ReviewSummary>, Option<u32>),
+    Discussions(keepdeck_discussions_api::Discussions),
+    OpenDiscussions(u32, Option<keepdeck_discussions_api::DiscussionPlace>),
     History(keepdeck_discussions_api::Review),
     Talk(keepdeck_discussions_api::Talk),
     LinkedRoot,
@@ -296,6 +298,8 @@ pub(crate) fn update(state: &State, event: Event<'_>) -> Next<State, Effect> {
                 (Subject::Agent { .. }, Operation::Draft { request, .. }) => !matches!(
                     request,
                     Request::Input(_)
+                        | Request::Discussions { .. }
+                        | Request::OpenDiscussions { .. }
                         | Request::Assign { .. }
                         | Request::Present {
                             confirmed: true,
@@ -401,6 +405,8 @@ pub fn supports_stored_review(request: &Request) -> bool {
             | Request::NoticeThread { .. }
             | Request::LinkTask { .. }
             | Request::Reviews { .. }
+            | Request::Discussions { .. }
+            | Request::OpenDiscussions { .. }
             | Request::RoundSource { .. }
             | Request::Review { .. }
             | Request::Talk { .. }
@@ -569,6 +575,10 @@ fn valid(operation: &Operation) -> bool {
                     }
             }
             Request::Reviews { before } => before.is_none_or(|n| n > 0),
+            Request::Discussions { after } | Request::OpenDiscussions { after } => {
+                matches!(target.presentation, Presentation::Unavailable)
+                    && after.is_none_or(|place| place.review > 0 && place.message >= 0)
+            }
             Request::Review { review_uid, page } => {
                 !review_uid.is_empty() && thread::valid_page(page)
             }
@@ -644,6 +654,12 @@ fn decide(request: &Request, facts: Facts) -> Effect {
         ) => thread::decide(current, thread_id, *expected_version, action, facts),
         (Request::Reviews { .. }, Facts::Catalog(items, before)) => {
             Answer(Ok(Reply::Reviews { items, before }))
+        }
+        (Request::Discussions { .. }, Facts::Discussions(page)) => {
+            Answer(Ok(Reply::Discussions(page)))
+        }
+        (Request::OpenDiscussions { .. }, Facts::OpenDiscussions(open, next)) => {
+            Answer(Ok(Reply::OpenDiscussions { open, next }))
         }
         (Request::Review { .. }, Facts::History(review)) => Answer(Ok(Reply::Review(review))),
         (Request::Talk { .. }, Facts::Talk(talk)) => Answer(Ok(Reply::Talk(talk))),

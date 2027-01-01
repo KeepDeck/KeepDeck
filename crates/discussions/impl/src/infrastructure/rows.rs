@@ -7,6 +7,7 @@ use keepdeck_discussions_api::{
 };
 use rusqlite::{params, OptionalExtension, Row, Transaction};
 
+mod discussions;
 mod history;
 pub(super) use history::index_drafts;
 pub(super) mod publication;
@@ -184,6 +185,12 @@ pub(super) fn inspect(
             workspace: &resource.workspace, source: &source, author,
         }.inspect(tx, request),
         Request::Reviews{before}=>history::catalog(tx,&resource.workspace,&source,*before).map_err(unavailable),
+        Request::Discussions { after } => {
+            discussions::page(tx, &resource.workspace, &source, *after).map_err(unavailable)
+        }
+        Request::OpenDiscussions { after } => {
+            discussions::open(tx, &resource.workspace, &source, *after).map_err(unavailable)
+        }
         Request::Review{review_uid,page}=> history::read(tx,&publication::Scope {
             target, source:&source, presentation:&presentation, author
         },review_uid,page,presenter).map_err(unavailable),

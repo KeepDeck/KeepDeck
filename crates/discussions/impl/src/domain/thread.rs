@@ -13,7 +13,9 @@ pub(crate) fn valid_page(page: &ReviewPage) -> bool {
     }
 }
 
-fn closure(last: &Decision) -> Option<Closure> {
+/// How a thread whose last decision is this one was closed, whichever round its
+/// review has come to.
+pub(crate) fn closure(last: &Decision) -> Option<Closure> {
     match last.action {
         ThreadAction::Accept => Some(Closure::Accepted),
         ThreadAction::Resolve => Some(Closure::Resolved),

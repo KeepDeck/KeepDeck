@@ -54,6 +54,17 @@ export type ReviewThread = {
   canResolve: boolean;
   canReopen: boolean;
 };
+/** Where a page of discussions ended. Pass it back unchanged. */
+export type ReviewDiscussionPlace = { review: number; message: number };
+/** The comparison of the review's latest round. Null if it was not recorded. */
+export type DiscussedReview = ReviewSummary & { provenance: ReviewProvenance | null };
+export type ReviewDiscussion = {
+  /** Read without a comparison: no action is offered and no position known. */
+  thread: ReviewThread;
+  replies: number;
+  /** The comparison the thread was started on. */
+  snapshot: string;
+};
 export type ReviewPage =
   | { kind: "threads" | "rounds"; after: number }
   | { kind: "replies" | "decisions"; threadId: string; after: number };
@@ -82,6 +93,7 @@ export type GitReviewAction =
   | { kind: "pastDrafts"; reviewUid: string; before?: number }
   | { kind: "discardDraft"; message: ReviewMessage; expectedVersion: number }
   | { kind: "reviews"; before?: number }
+  | { kind: "discussions" | "openDiscussions"; after?: ReviewDiscussionPlace }
   | { kind: "review"; reviewUid: string; page: ReviewPage }
   | { kind: "create"; key: string; review?: ReviewRound; side: ReviewAnchor["side"]; first: number; end: number; body: string }
   | { kind: "edit"; key: string; message: ReviewMessage; expectedVersion: number; body: string }
@@ -103,6 +115,10 @@ export type GitReviewResult =
   | { kind: "draft"; draft: ReviewDraft }
   | { kind: "draftDiscarded" }
   | { kind: "reviews"; items: ReviewSummary[]; before: number | null }
+  /** Newest review first, then in the order its threads were published. */
+  | { kind: "discussions"; reviews: DiscussedReview[]; items: ReviewDiscussion[]; next: ReviewDiscussionPlace | null }
+  /** Threads not closed in one part. Add up the parts until `next` is null. */
+  | { kind: "openDiscussions"; open: number; next: ReviewDiscussionPlace | null }
   | { kind: "assignment"; assignment: ReviewAssignment }
   | { kind: "review"; review: ReviewSummary; assignment: ReviewAssignment | null; items: ReviewItems; next: ReviewPage | null }
   | { kind: "publication"; publication: { id: string; reviewUid: string; number: number; round: number } }
@@ -121,13 +137,13 @@ export type GitReviewAnswer =
 /** Checkout-scoped operations that need no file comparison. */
 export type GitReviewAccessAction =
   | Extract<GitReviewAction, {
-    kind: "reviews" | "pastDrafts" | "discardDraft" | "notify" | "notificationDeliveries" | "retryNotification";
+    kind: "reviews" | "discussions" | "openDiscussions" | "pastDrafts" | "discardDraft" | "notify" | "notificationDeliveries" | "retryNotification";
   }>
-  | { kind: "review"; reviewUid: string; page: { kind: "rounds"; after: 0 } }
+  | { kind: "review"; reviewUid: string; page: { kind: "rounds"; after: 0 } | { kind: "replies"; threadId: string; after: number } }
   | { kind: "assign"; current: ReviewRound; expectedEpoch: string; assignmentUuid: null };
 
 export type GitReviewAccessAnswer =
   | { ok: true; result: Extract<GitReviewResult, {
-    kind: "reviews" | "review" | "assignment" | "drafts" | "draftDiscarded" | "notification" | "deliveries";
+    kind: "reviews" | "discussions" | "openDiscussions" | "review" | "assignment" | "drafts" | "draftDiscarded" | "notification" | "deliveries";
   }>; recipients: ReviewRecipient[] }
   | Extract<GitReviewAnswer, { ok: false }>;

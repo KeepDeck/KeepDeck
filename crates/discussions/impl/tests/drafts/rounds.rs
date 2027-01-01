@@ -198,7 +198,7 @@ fn history_is_paged_by_publication_and_excludes_private_or_foreign_content() {
     assert_eq!(run(Subject::User, &missing, threads), Err(Failure::Denied));
 }
 
-fn assign(root: &Draft) -> Request {
+pub(super) fn assign(root: &Draft) -> Request {
     Request::Assign {
         current: round(root, 1),
         expected_epoch: None,
@@ -206,7 +206,7 @@ fn assign(root: &Draft) -> Request {
     }
 }
 
-fn assigned(result: Result<Reply, Failure>) -> String {
+pub(super) fn assigned(result: Result<Reply, Failure>) -> String {
     let Ok(Reply::Assignment(assignment)) = result else {
         panic!("{result:?}")
     };
@@ -214,7 +214,7 @@ fn assigned(result: Result<Reply, Failure>) -> String {
     assignment.epoch
 }
 
-fn transition(
+pub(super) fn transition(
     root: &Draft,
     number: u32,
     version: u32,
@@ -516,7 +516,7 @@ fn round(root: &Draft, number: u32) -> ReviewRound {
     }
 }
 
-fn present(root: &Draft, number: u32, key: &str, epoch: &str) -> Request {
+pub(super) fn present(root: &Draft, number: u32, key: &str, epoch: &str) -> Request {
     Request::Present {
         assignment_epoch: Some(epoch.into()),
         current: round(root, number),
@@ -525,7 +525,7 @@ fn present(root: &Draft, number: u32, key: &str, epoch: &str) -> Request {
     }
 }
 
-fn reply(root: &Draft, number: u32, key: &str) -> Request {
+pub(super) fn reply(root: &Draft, number: u32, key: &str) -> Request {
     Request::ReplyDraft {
         current: round(root, number),
         thread_id: root.thread_id.clone(),
@@ -534,7 +534,7 @@ fn reply(root: &Draft, number: u32, key: &str) -> Request {
     }
 }
 
-fn revised() -> Target {
+pub(super) fn revised() -> Target {
     Target {
         presentation: Presentation::Git {
             snapshot: "cd".repeat(32),

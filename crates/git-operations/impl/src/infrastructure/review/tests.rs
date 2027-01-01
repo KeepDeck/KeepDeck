@@ -27,6 +27,14 @@ fn the_checkout_wire_allows_rounds_and_revocation_without_a_snapshot() {
         Ok(Request::Review { .. })
     ));
     assert!(matches!(
+        read(json!({"kind":"discussions","after":{"review":2,"message":5}})),
+        Ok(Request::Discussions { after: Some(_) })
+    ));
+    assert!(matches!(
+        read(review(json!({"kind":"replies","threadId":"t","after":4}))),
+        Ok(Request::Review { .. })
+    ));
+    assert!(matches!(
         read(change(None, Some("e"))),
         Ok(Request::Assign { .. })
     ));
@@ -34,6 +42,7 @@ fn the_checkout_wire_allows_rounds_and_revocation_without_a_snapshot() {
         json!({"kind":"list"}),
         review(json!({"kind":"threads","after":0})),
         review(json!({"kind":"rounds","after":1})),
+        review(json!({"kind":"decisions","threadId":"t","after":0})),
         change(Some("agent"), Some("e")),
         change(None, None),
     ] {

@@ -10,6 +10,8 @@ use tempfile::tempdir;
 
 #[path = "drafts/anchors.rs"]
 mod anchors;
+#[path = "drafts/discussions.rs"]
+mod discussions;
 #[path = "drafts/input.rs"]
 mod input;
 #[path = "drafts/notices.rs"]

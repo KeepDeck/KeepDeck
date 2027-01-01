@@ -46,6 +46,13 @@ pub enum Action {
     Reviews {
         before: Option<u32>,
     },
+    /// Published threads of every review of this checkout.
+    Discussions {
+        after: Option<DiscussionPlace>,
+    },
+    OpenDiscussions {
+        after: Option<DiscussionPlace>,
+    },
     Review {
         review_uid: String,
         page: ReviewPage,
@@ -167,17 +174,29 @@ impl Action {
         )
     }
 
-    /// The checkout route exposes the catalog, revocation and stored drafts.
+    /// These answers name no one the page does not know already.
+    pub fn needs_recipients(&self) -> bool {
+        !self.is_notification()
+            && !matches!(
+                self,
+                Self::Discussions { .. } | Self::OpenDiscussions { .. }
+            )
+    }
+
+    /// The checkout route exposes the catalog, published threads and their
+    /// replies, revocation and stored drafts. It reads no code.
     pub fn for_checkout(self) -> Result<Request, Failure> {
         match self.prepare().request {
             request @ (Request::Reviews { .. }
+            | Request::Discussions { .. }
+            | Request::OpenDiscussions { .. }
             | Request::PastDrafts { .. }
             | Request::DiscardDraft { .. }
             | Request::Notify { .. }
             | Request::NotificationDeliveries { .. }
             | Request::RetryNotification { .. }
             | Request::Review {
-                page: ReviewPage::Rounds { after: 0 },
+                page: ReviewPage::Rounds { after: 0 } | ReviewPage::Replies { .. },
                 ..
             }
             | Request::Assign {
@@ -202,6 +221,8 @@ impl Action {
                 expected_version,
             },
             Self::Reviews { before } => Request::Reviews { before },
+            Self::Discussions { after } => Request::Discussions { after },
+            Self::OpenDiscussions { after } => Request::OpenDiscussions { after },
             Self::Review { review_uid, page } => Request::Review { review_uid, page },
             Self::Create {
                 review,
@@ -349,6 +370,15 @@ enum Output {
         items: Vec<Summary>,
         before: Option<u32>,
     },
+    Discussions {
+        reviews: Vec<Discussed>,
+        items: Vec<Listed>,
+        next: Option<DiscussionPlace>,
+    },
+    OpenDiscussions {
+        open: u32,
+        next: Option<DiscussionPlace>,
+    },
     Assignment {
         assignment: Assignment,
     },
@@ -390,6 +420,22 @@ struct Receipt {
 struct Summary {
     number: u32,
     current: ReviewRound,
+    snapshot: String,
+}
+
+/// A review with threads on this page, and what its latest round compares.
+#[derive(Serialize)]
+struct Discussed {
+    #[serde(flatten)]
+    review: Summary,
+    provenance: Option<GitProvenance>,
+}
+
+#[derive(Serialize)]
+struct Listed {
+    thread: Discussion,
+    replies: u32,
+    /// The comparison the thread was started on, not the review's latest.
     snapshot: String,
 }
 
@@ -458,13 +504,15 @@ impl Answer {
         if !matches!(
             &reply,
             Reply::Reviews { .. }
+                | Reply::Discussions(_)
+                | Reply::OpenDiscussions { .. }
                 | Reply::Drafts { .. }
                 | Reply::DraftDiscarded
                 | Reply::Notification { .. }
                 | Reply::NotificationDelivery { .. }
                 | Reply::Deliveries(_)
                 | Reply::Review(Review {
-                    items: ReviewItems::Rounds(_),
+                    items: ReviewItems::Rounds(_) | ReviewItems::Replies(_),
                     ..
                 })
                 | Reply::Assignment(Assignment {
@@ -519,6 +567,25 @@ impl Answer {
                 revision: comment(p.revision)?,
             })
         };
+        let summary = |review: ReviewSummary| -> Result<Summary, Failure> {
+            Ok(Summary {
+                number: review.number,
+                current: review.current,
+                snapshot: git(review.presentation)?,
+            })
+        };
+        let discussion = |t: Thread| -> Result<Discussion, Failure> {
+            Ok(Discussion {
+                root: post(t.root)?,
+                status: t.status,
+                closure: t.closure,
+                version: t.version,
+                can_mark_ready: t.can_mark_ready,
+                can_decide: t.can_decide,
+                can_resolve: t.can_resolve,
+                can_reopen: t.can_reopen,
+            })
+        };
         let result = match reply {
             Reply::Draft(d) => Output::Draft { draft: comment(d)? },
             Reply::DraftDiscarded => Output::DraftDiscarded,
@@ -527,18 +594,34 @@ impl Answer {
                 before,
             },
             Reply::Reviews { items, before } => Output::Reviews {
-                items: items
+                items: items.into_iter().map(summary).collect::<Result<_, _>>()?,
+                before,
+            },
+            Reply::Discussions(page) => Output::Discussions {
+                reviews: page
+                    .reviews
                     .into_iter()
                     .map(|r| {
-                        Ok(Summary {
-                            number: r.number,
-                            current: r.current,
-                            snapshot: git(r.presentation)?,
+                        Ok(Discussed {
+                            review: summary(r.review)?,
+                            provenance: r.provenance,
                         })
                     })
                     .collect::<Result<_, Failure>>()?,
-                before,
+                items: page
+                    .threads
+                    .into_iter()
+                    .map(|t| {
+                        Ok(Listed {
+                            thread: discussion(t.thread)?,
+                            replies: t.replies,
+                            snapshot: git(t.presentation)?,
+                        })
+                    })
+                    .collect::<Result<_, Failure>>()?,
+                next: page.next,
             },
+            Reply::OpenDiscussions { open, next } => Output::OpenDiscussions { open, next },
             Reply::Assignment(assignment) => Output::Assignment { assignment },
             Reply::Review(r) => Output::Review {
                 assignment: r.assignment,
@@ -549,22 +632,9 @@ impl Answer {
                 },
                 next: r.next,
                 items: match r.items {
-                    ReviewItems::Threads(rows) => Page::Threads(
-                        rows.into_iter()
-                            .map(|t| {
-                                Ok(Discussion {
-                                    root: post(t.root)?,
-                                    status: t.status,
-                                    closure: t.closure,
-                                    version: t.version,
-                                    can_mark_ready: t.can_mark_ready,
-                                    can_decide: t.can_decide,
-                                    can_resolve: t.can_resolve,
-                                    can_reopen: t.can_reopen,
-                                })
-                            })
-                            .collect::<Result<_, Failure>>()?,
-                    ),
+                    ReviewItems::Threads(rows) => {
+                        Page::Threads(rows.into_iter().map(discussion).collect::<Result<_, _>>()?)
+                    }
                     ReviewItems::Replies(rows) => {
                         Page::Replies(rows.into_iter().map(post).collect::<Result<_, _>>()?)
                     }

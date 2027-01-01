@@ -9,7 +9,7 @@ use rusqlite::{params, OptionalExtension, Result, Transaction};
 // The first undisplayed row is only stepped, never decoded.
 pub(super) const PAGE: i64 = 16;
 
-fn presentation(row: &rusqlite::Row<'_>) -> Result<Presentation> {
+pub(super) fn presentation(row: &rusqlite::Row<'_>) -> Result<Presentation> {
     serde_json::from_str(&row.get::<_, String>("presentation")?).map_err(|_| damaged(1))
 }
 

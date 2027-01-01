@@ -1,10 +1,12 @@
 //! An operation names work, never its author. The owner checks the original
 //! grant for this exact operation, including the current workspace instance.
 pub mod anchor;
+mod discussions;
 mod input;
 mod round;
 mod talk;
 use anchor::Anchor;
+pub use discussions::*;
 pub use input::*;
 pub use round::*;
 use serde::Serialize;
@@ -176,6 +178,15 @@ pub enum Request {
     /// Public reviews for this work, newest number first.
     Reviews {
         before: Option<u32>,
+    },
+    /// Published threads of all those reviews. Only for the local author, with
+    /// no comparison open.
+    Discussions {
+        after: Option<DiscussionPlace>,
+    },
+    /// How many of those threads are not closed, counted in bounded parts.
+    OpenDiscussions {
+        after: Option<DiscussionPlace>,
     },
     /// Public history across snapshots of this authorized work.
     Review {
@@ -422,6 +433,11 @@ pub enum Reply {
     Reviews {
         items: Vec<ReviewSummary>,
         before: Option<u32>,
+    },
+    Discussions(Discussions),
+    OpenDiscussions {
+        open: u32,
+        next: Option<DiscussionPlace>,
     },
     Review(Review),
     Talk(Talk),

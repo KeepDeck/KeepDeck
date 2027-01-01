@@ -244,6 +244,8 @@ impl Access {
                     && matches!(
                         request,
                         Request::PastDrafts { .. }
+                            | Request::Discussions { .. }
+                            | Request::OpenDiscussions { .. }
                             | Request::DiscardDraft { .. }
                             | Request::Notify { .. }
                             | Request::RetryNotification { .. }
