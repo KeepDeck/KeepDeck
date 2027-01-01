@@ -408,8 +408,7 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     expect(confirm()).toBeNull();
-    const button = present([...host.querySelectorAll("button")].find(b => b.textContent === "Review"), "review");
-    await act(async () => button.click());
+    await act(async () => formReviewButton().click());
   }
   return { add, confirm, menu, review, open, panel, view, reflog, planBranch, startPlan, discover, remotes, planRemote,
     worktrees, openWorktree, pickWorktreeParent, planWorktree, git, writeText, planContact, inspectContact, cancelContact,
@@ -1014,9 +1013,9 @@ it("opens the first tag from its section and binds annotated content to confirma
   }
   type("input", "v2");
   await act(async () => fetchButton("Annotated").click());
-  expect(fetchButton("Review").disabled).toBe(true);
+  expect(formReviewButton().disabled).toBe(true);
   type("textarea", "first");
-  await act(async () => fetchButton("Review").click());
+  await act(async () => formReviewButton().click());
   expect(confirm()?.dataset.gitPlan).toBe("tag-approval");
   const annotation = present(host.querySelector<HTMLTextAreaElement>(".kdg-tag-form textarea"), "annotation");
   vi.mocked(git.snapshot).mockResolvedValue({ ok: true, value: { ...snapshot([]), version: "wip" } });
@@ -1025,7 +1024,7 @@ it("opens the first tag from its section and binds annotated content to confirma
   expect(plan).toHaveBeenCalledOnce();
   expect(annotation.isConnected).toBe(true);
   expect(annotation.value).toBe("first");
-  await act(async () => fetchButton("Review").click());
+  await act(async () => formReviewButton().click());
   expect(confirm()?.dataset.gitPlan).toBe("tag-approval");
   act(() => resize(1079));
   expect(confirm()).toBeNull();
@@ -1033,10 +1032,10 @@ it("opens the first tag from its section and binds annotated content to confirma
   expect(annotation.isConnected).toBe(true);
   expect(annotation.value).toBe("first");
   expect(host.querySelector<HTMLInputElement>(".kdg-tag-form input")?.value).toBe("v2");
-  await act(async () => fetchButton("Review").click());
+  await act(async () => formReviewButton().click());
   type("textarea", "next");
   expect(confirm()).toBeNull();
-  await act(async () => fetchButton("Review").click());
+  await act(async () => formReviewButton().click());
   expect(plan).toHaveBeenLastCalledWith("scope", "wip",
     { kind: "create", name: "v2", commit: "c".repeat(40), message: "next" });
   await act(async () => present(confirm(), "create tag").click());
@@ -1079,13 +1078,13 @@ it("tracks a nested remote branch and discards approval when the selection chang
     });
   }
   choose("team/fork/fix/ui");
-  await act(async () => fetchButton("Review").click());
+  await act(async () => formReviewButton().click());
   expect(planRemote).toHaveBeenCalledWith("scope", "status",
     { kind: "setUpstream", branch: "topic", remote: "team/fork", merge: "refs/heads/fix/ui" });
   expect(confirm()?.dataset.gitPlan).toBe("tracking-plan");
   choose("team/fork/missing");
   expect(confirm()).toBeNull();
-  expect(fetchButton("Review").disabled).toBe(true);
+  expect(formReviewButton().disabled).toBe(true);
   expect(startPlan).not.toHaveBeenCalled();
 });
 
@@ -1105,7 +1104,7 @@ it("unsets a gone upstream without deleting a branch or contacting its remote", 
   ]);
   const unset = menu("topic")("Unset upstream");
   await act(async () => unset.click());
-  await act(async () => fetchButton("Review").click());
+  await act(async () => formReviewButton().click());
   expect(host.textContent).toContain("Gone");
   expect(planRemote).toHaveBeenCalledWith("scope", "status", { kind: "unsetUpstream", branch: "topic" });
   await act(async () => present(confirm(), "unset").click());
@@ -1152,7 +1151,7 @@ it("separates local tracking ref deletion from server actions and shows affected
   ], [origin]);
   const remove = menu("origin/topic")("Delete local tracking ref");
   await act(async () => remove.click());
-  await act(async () => fetchButton("Review").click());
+  await act(async () => formReviewButton().click());
   expect(planRemote).toHaveBeenCalledWith("scope", "status", {
     kind: "forgetTracking", remote: "origin", merge: "refs/heads/topic",
   });
@@ -1167,6 +1166,11 @@ it("separates local tracking ref deletion from server actions and shows affected
 function contactButton(label: string) {
   return present([...host.querySelectorAll<HTMLButtonElement>(".kdg-contact-form button")]
     .find(button => button.textContent === label), label);
+}
+
+function formReviewButton(form = ".kdg-form-sheet:not([inert])") {
+  const buttons = host.querySelectorAll<HTMLButtonElement>(form + " button");
+  return present([...buttons].find(button => button.textContent === "Review"), "Review in the open form");
 }
 
 function fetchButton(label: string) {
@@ -1578,7 +1582,7 @@ it("reviews outgoing commits and offers tracking only after a successful branch 
   expect(host.querySelector('[aria-label="Server accepted the push"]')?.textContent).toContain(reference);
   expect(planRemote).not.toHaveBeenCalled();
   await act(async () => fetchButton("Set upstream").click());
-  await act(async () => fetchButton("Review").click());
+  await act(async () => formReviewButton(".kdg-sync-panel .kdg-plan-form").click());
   expect(planRemote).toHaveBeenCalledWith("scope", "status",
     { kind: "setUpstream", branch: "topic", remote: "origin", merge: reference });
   expect(startPlan).toHaveBeenCalledTimes(1);
