@@ -179,7 +179,8 @@ describe("a recorded conversation continued, on the host", () => {
       expect(conversation).not.toBe("s-1");
       const plan = d.stub.plans.find((asked) => asked.hook === "fork");
       expect(plan?.input).toMatchObject({ paneId: pane, cwd: target, sessionId: "s-1", sourceCwd: source.cwd, transcriptPath: "/t/s-1.jsonl" });
-      expect(d.launches(pane)[0]?.cwd).toBe(target);
+      await d.type(pane, "pwd");
+      await host().until("the fork runs in the selected team's folder", () => d.output(pane).includes(`stub: cwd ${target}`));
       expect(host().tape.some(({ line }) => line.includes('"cmd":"lifecycle_hook_ended"'))).toBe(true);
       // The step answers the scaffolding the plugin declared — none, for
       // the stub — as data, under the plugin's name.

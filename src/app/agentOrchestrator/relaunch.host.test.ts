@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { useHost, type Ending } from "../../testing/host/host";
+import { roundTrip, useHost, type Ending } from "../../testing/host/host";
 import { startDeck, type Deck } from "../../testing/host/deck";
+import { flushed } from "../../testing/host/stage";
 
 /**
  * The app ended and launched again on the same home, end to end: quit as
@@ -63,6 +64,67 @@ describe("the app launched again on the same home", () => {
       expect(lastLaunch(d, paneId)?.args).toEqual(expect.arrayContaining(["--resume", session]));
     });
   }
+
+  it("waits for the saved team directory, then uses it for members and Fresh while Resume keeps the old session's directory", async () => {
+    const h = host();
+    const kernel = join(h.work, "kernel");
+    const k0 = join(h.work, "k0");
+    const folders = [join(h.work, "notes"), kernel, k0];
+    for (const folder of folders) mkdirSync(folder);
+    const first = await open();
+    const made = await first.runtime.orchestrator.createWorkspace({ name: "Mi Pad", folders, worktreeBaseDir: null });
+    expect(made.kind).toBe("accepted");
+    await h.until("the folders are published", () => first.decided() && first.runtime.deckStore.getSnapshot().workspaces.length === 1);
+    const ws = first.workspace();
+    const ran = async (d: Deck, pane: string, cwd: string) => {
+      const session = await d.upAndBound(pane);
+      const reports = () => d.output(pane).split(`stub: cwd ${cwd}`).length - 1;
+      const before = reports();
+      await d.type(pane, "pwd");
+      await h.until(`the stub reports ${cwd}`, () => reports() > before);
+      await flushed(h, d);
+      return session;
+    };
+    const lead = await first.addAgent({ role: "lead", site: { kind: "existing", cwd: kernel } });
+    const original = await ran(first, lead, kernel);
+    const team = first.pane(lead).team.teamId;
+    const records = (d: Deck) => d.runtime.deckStore.getSnapshot().journal.records[ws.id];
+    const before = structuredClone(records(first));
+    expect(before).toMatchObject([{ sessionId: original, cwd: kernel }]);
+    await first.deckSaved();
+    const folder = ws.folders.find(row => row.path === k0);
+    if (!folder) throw new Error("k0 missing");
+    const shown = await first.runtime.previewTeamTarget(first.workspace(), folder.id, { kind: "main" }, team);
+    if (shown.kind !== "ready") throw new Error(JSON.stringify(shown));
+    const saving = h.hold({ request: "deck_state_save" });
+    const moving = first.runtime.orchestrator.changeTeamTarget(ws, team, {
+      kind: "checked", checked: shown.checked, users: shown.users, share: false,
+    });
+    await saving.caught;
+    const joining = first.addAgent({ role: "impl", team });
+    await roundTrip();
+    expect(first.intents().some(intent => intent.kind === "seat")).toBe(false);
+    expect(first.workspace().panes).toHaveLength(1);
+    saving.release();
+    expect((await moving).kind).toBe("accepted");
+    const member = await ran(first, await joining, k0);
+    expect(records(first)?.filter(row => row.sessionId === original)).toEqual(before);
+    await first.deckSaved();
+
+    const d = await again("quit");
+    await d.resumeParked(lead);
+    expect(await ran(d, lead, kernel)).toBe(original);
+    await d.restartReady(lead);
+    expect((await d.runtime.orchestrator.restart(ws.id, lead, "fresh")).kind).toBe("accepted");
+    await h.until("the restarted lead gets a new process", () => d.launches(lead).length === 3 && d.slot(lead) === "live");
+    const fresh = await ran(d, lead, k0);
+    expect(fresh).not.toBe(original);
+    expect(records(d)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ sessionId: original, cwd: kernel, state: "closed" }),
+      expect.objectContaining({ sessionId: member, cwd: k0 }),
+      expect.objectContaining({ sessionId: fresh, cwd: k0 }),
+    ]));
+  });
 
   it("crashed once a team's worktree was made but before the team landed in it: the next launch lands it there", async () => {
     const first = await open();
