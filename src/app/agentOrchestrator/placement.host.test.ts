@@ -68,7 +68,8 @@ describe("where a team runs, on the host", () => {
     const outside = join(host().trees, "outside");
     const before = join(host().work, "before");
     const outsideTeam = "team-outside";
-    const closedLead = "pane-770000000001";
+    const olderLead = "pane-770000000001";
+    const boundAt = "2026-12-30T10:00:00.000Z";
     const made = await quitAfter(
       host(),
       async (d) => {
@@ -96,13 +97,13 @@ describe("where a team runs, on the host", () => {
             ],
             panes: [
               ...ws.panes.map(({ start: _start, ...pane }: Record<string, unknown>) => pane),
-              { id: closedLead, agentType: STUB_AGENT, team: { teamId: outsideTeam, role: "lead" }, session: { id: "earlier", boundAt: "1" } },
+              { id: olderLead, agentType: STUB_AGENT, team: { teamId: outsideTeam, role: "lead" }, session: { id: "earlier", boundAt } },
             ],
           }],
         }));
         appendFileSync(join(host().home, "journal.jsonl"), JSON.stringify({
           v: 1, e: "bound", wsId,
-          record: { agent: STUB_AGENT, sessionId: "earlier", paneId: closedLead, cwd: before, teamId: outsideTeam, boundAt: "1" },
+          record: { agent: STUB_AGENT, sessionId: "earlier", paneId: olderLead, cwd: before, team: "outside", boundAt },
         }) + "\n");
       },
     );
@@ -121,7 +122,7 @@ describe("where a team runs, on the host", () => {
       ],
       panes: [
         { id: made.paneId, start: { kind: "fixed", cwd: made.cwd }, session: { id: made.session } },
-        { id: closedLead, start: { kind: "fixed", cwd: before }, session: { id: "earlier" } },
+        { id: olderLead, start: { kind: "fixed", cwd: before }, session: { id: "earlier" } },
       ],
     });
 
@@ -138,7 +139,7 @@ describe("where a team runs, on the host", () => {
     expect(saved().folders).toEqual(upgraded.folders);
     expect(saved().teams).toEqual(upgraded.teams);
     expect(again.pane(member).start).toMatchObject({ kind: "fixed", cwd: outside });
-    expect(again.pane(closedLead).start).toMatchObject({ kind: "fixed", cwd: before });
+    expect(again.pane(olderLead).start).toMatchObject({ kind: "fixed", cwd: before });
     expect(git(host().work, "worktree", "list", "--porcelain")).toBe(worktrees);
   });
 
