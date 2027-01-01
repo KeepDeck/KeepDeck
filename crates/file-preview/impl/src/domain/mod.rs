@@ -134,16 +134,19 @@ pub(crate) fn opened(path: String, bytes: Vec<u8>, size: u64, version: String) -
 }
 
 /// The assignment seen at the gesture can only narrow the native grant.
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, TS)]
+#[ts(export, export_to = "filePreview/")]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PreviewTarget {
     pub workspace: String,
     pub instance: String,
     pub team: Option<String>,
+    #[ts(type = "number")]
     pub assigned_at: u64,
     /// The directory of a pane whose team has moved on. Absent for the first
     /// folder and for teams, and in requests written before it existed.
     #[serde(default)]
+    #[ts(optional)]
     pub start: Option<String>,
 }
 

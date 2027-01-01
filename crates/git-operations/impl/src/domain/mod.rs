@@ -61,6 +61,17 @@ impl Roots {
     }
 }
 
+/// Whether what Git shows of a project is no longer the same. Directories
+/// held by panes alone are not Git's: every other field counts.
+fn project_changed(before: Option<&Arc<LiveWorkspace>>, now: Option<&Arc<LiveWorkspace>>) -> bool {
+    let (Some(before), Some(now)) = (before, now) else {
+        return before.is_some() || now.is_some();
+    };
+    let LiveWorkspace { instance, directory, teams, git_folders, legacy_git_first, starts: _ } = &**before;
+    *instance != now.instance || *directory != now.directory || *teams != now.teams
+        || *git_folders != now.git_folders || *legacy_git_first != now.legacy_git_first
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Catalog {
     Sync {
@@ -756,7 +767,7 @@ impl State {
                 return;
             }
             let workspace = &selected.target.workspace;
-            if previous.live.0.get(workspace) != self.roots.live.0.get(workspace) {
+            if project_changed(previous.live.0.get(workspace), self.roots.live.0.get(workspace)) {
                 let slot = CatalogSlot::ProjectWorktrees;
                 if let Some(ask) = selected.catalogs.remove(&slot) {
                     effects.push(Effect::StopCatalog(slot));
@@ -2124,6 +2135,15 @@ mod tests {
                 unavailable: Vec::new(),
             })),
         };
+        // A pane holding its own directory is nothing Git reads here.
+        let mut held = original.clone();
+        held.version = 3;
+        let workspace = Arc::make_mut(&mut held.live.0).get_mut(&target().workspace).unwrap();
+        let start = LiveDirectory { cwd: "/old".into(), assigned_at: 4, generation: 9 };
+        Arc::make_mut(workspace).starts.insert(start.cwd.clone(), start);
+        let next = update(&waiting, Event::Roots(held));
+        assert!(next.effects.is_empty());
+        let waiting = next.state.unwrap();
         // The intermediate revocation was coalesced by the lifecycle watch.
         let rebound = project_roots(4, 5);
         let next = update(&waiting, completed(rebound.clone()));
