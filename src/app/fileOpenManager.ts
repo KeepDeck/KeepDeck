@@ -1,5 +1,5 @@
 import { errorMessage, type FileOpenHandler, type FileOpenRequest } from "@keepdeck/plugin-api";
-import { workspaceDirectories, type Workspace } from "../domain/deck";
+import { paneExecutionCwd, remoteEndpointOf, workspaceDirectories, type Workspace } from "../domain/deck";
 import type { PreviewTarget } from "../ipc/filePreview";
 import type { DeckStore } from "./deckStore";
 import type { Contribution } from "../plugins/registries/contributions";
@@ -76,7 +76,31 @@ export function createFileAccess(
     tracked = roots;
   }
 
+  // A pane stays in its directory when its team's target moves on. Only
+  // directories no first folder or team of that project is at are listed.
+  type Start = { workspace: string; instance: string; assignedAt: number; dir: string; cwd: string };
+  function paneStarts(workspaces: readonly Workspace[]) {
+    const found = new Map<string, Start>();
+    const roots = deck.workspaceRoots();
+    for (const ws of workspaces) {
+      const root = roots.get(ws.id);
+      if (!root || root.instance !== ws.instance) continue;
+      const targets = new Set([root.cwd, ...Object.values(root.teams).map(team => team.cwd)].map(directory));
+      for (const pane of ws.panes) {
+        const cwd = remoteEndpointOf(pane) === null ? paneExecutionCwd(ws, pane) : null;
+        if (cwd === null) continue;
+        const dir = directory(cwd);
+        const key = JSON.stringify([ws.id, ws.instance, dir]);
+        if (!dir || targets.has(dir) || found.has(key)) continue;
+        found.set(key, { workspace: ws.id, instance: ws.instance, assignedAt: root.assignedAt, dir, cwd });
+      }
+    }
+    return found;
+  }
+
   let disposed = false;
+  let listed: readonly Workspace[] | undefined;
+  let starts: ReadonlyMap<string, Start> = new Map();
   let active = deck.getSnapshot().activeId;
   let epoch = 0;
   // A directory can outlive its last pane. Keep a token only for the
@@ -86,6 +110,11 @@ export function createFileAccess(
   function follow() {
     const { workspaces, activeId } = deck.getSnapshot();
     const next = workspaces.find(ws => ws.id === activeId && !ws.archived);
+    const known = starts;
+    if (listed !== workspaces) {
+      listed = workspaces;
+      starts = paneStarts(workspaces);
+    }
     if (active !== activeId || shown?.instance !== next?.instance) {
       active = activeId;
       epoch++;
@@ -94,6 +123,7 @@ export function createFileAccess(
       tracked = deck.workspaceRoots();
     } else {
       followRoots();
+      for (const [key, { dir }] of starts) if (!known.has(key)) claim(dir);
     }
     if (shown === next) return;
     shown = next;
@@ -110,6 +140,7 @@ export function createFileAccess(
   function owner(
     path: string,
     roots: ReturnType<DeckStore["workspaceRoots"]>,
+    held: ReadonlyMap<string, Start>,
     workspaceAtClick: Workspace | undefined,
     visible: ReadonlyMap<string, object>,
   ): Owner | null | undefined {
@@ -133,6 +164,18 @@ export function createFileAccess(
         consider(team, directory.cwd, directory.assignedAt);
       }
     }
+    // A pane's own directory only adds a deeper root. At an equal path the
+    // first folder or team above decides. Two projects' panes conflict.
+    let started = false;
+    for (const { workspace, instance, assignedAt, dir, cwd } of held.values()) {
+      if (dir.length < depth || (dir.length === depth && !started) || !contains(dir, name)) continue;
+      const grant = visible.get(cwd);
+      selected = dir.length > depth && workspaceAtClick?.id === workspace
+        && workspaceAtClick.instance === instance && grant
+        ? { target: { workspace, instance, team: null, assignedAt, start: cwd }, grant, dir } : undefined;
+      depth = dir.length;
+      started = true;
+    }
     return selected;
   }
 
@@ -140,10 +183,11 @@ export function createFileAccess(
     const turn = epoch;
     const start = sequence;
     const roots = deck.workspaceRoots();
+    const held = starts;
     const workspace = shown;
     const visible = grants;
     return (path: string) => {
-      const original = owner(path, roots, workspace, visible);
+      const original = owner(path, roots, held, workspace, visible);
       const target = original?.target;
       const name = pathName(path);
       let seen = start;
@@ -160,10 +204,11 @@ export function createFileAccess(
             }
             seen = sequence;
           }
-          const now = owner(path, deck.workspaceRoots(), shown, grants);
+          const now = owner(path, deck.workspaceRoots(), starts, shown, grants);
           if (!original || !now) return original === now;
           return original.grant === now.grant && now.target.workspace === original.target.workspace
             && now.target.instance === original.target.instance && now.target.team === original.target.team
+            && now.target.start === original.target.start
             && now.target.assignedAt === original.target.assignedAt;
         },
       };

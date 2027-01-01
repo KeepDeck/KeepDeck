@@ -61,6 +61,7 @@ fn roots(dir: &Path) -> Roots {
         teams: BTreeMap::new(),
         git_folders: BTreeMap::new(),
         legacy_git_first: None,
+        starts: BTreeMap::new(),
     };
     Roots {
         version: 1,

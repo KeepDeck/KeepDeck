@@ -141,6 +141,10 @@ pub struct PreviewTarget {
     pub instance: String,
     pub team: Option<String>,
     pub assigned_at: u64,
+    /// The directory of a pane whose team has moved on. Absent for the first
+    /// folder and for teams, and in requests written before it existed.
+    #[serde(default)]
+    pub start: Option<String>,
 }
 
 impl PreviewTarget {
@@ -149,6 +153,10 @@ impl PreviewTarget {
             && self.instance == binding.instance
             && self.team == binding.team
             && self.assigned_at == binding.directory.assigned_at
+            && match &self.start {
+                None => !binding.start,
+                Some(cwd) => binding.start && root_name(cwd) == root_name(&binding.directory.cwd),
+            }
     }
 }
 
@@ -158,6 +166,9 @@ pub(crate) struct Binding {
     pub instance: String,
     pub team: Option<String>,
     pub directory: LiveDirectory,
+    /// Held by panes alone, not by the first folder or a team.
+    #[serde(default)]
+    pub start: bool,
 }
 
 impl Binding {
@@ -172,6 +183,7 @@ impl Binding {
             instance: instance.to_owned(),
             team,
             directory: directory.clone(),
+            start: false,
         }
     }
 }
@@ -189,6 +201,10 @@ pub(crate) fn path_name(path: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+fn root_name(cwd: &str) -> std::borrow::Cow<'_, str> {
+    path_name(cwd.trim_end_matches('/'))
+}
+
 // Input paths are absolute and normalized by the descriptor adapter.
 // A workspace and its teams can intentionally share the workspace directory.
 // A separate worktree, even a nested one, owns its own dependencies.
@@ -197,14 +213,14 @@ pub(crate) fn select(roots: &LiveRoots, path: &str) -> Result<Binding, PreviewFa
     let mut best = None;
     let mut depth = 0;
     for (id, ws) in roots.0.iter() {
-        let home = path_name(ws.directory.cwd.trim_end_matches('/'));
+        let home = root_name(&ws.directory.cwd);
         let teams = ws
             .teams
             .iter()
-            .filter(|(_, dir)| path_name(dir.cwd.trim_end_matches('/')) != home)
+            .filter(|(_, dir)| root_name(&dir.cwd) != home)
             .map(|(team, dir)| (Some(team.0.clone()), dir));
         for (team, directory) in std::iter::once((None, &ws.directory)).chain(teams) {
-            let root = path_name(directory.cwd.trim_end_matches('/'));
+            let root = root_name(&directory.cwd);
             if root.is_empty()
                 || root.len() < depth
                 || !path
@@ -219,6 +235,35 @@ pub(crate) fn select(roots: &LiveRoots, path: &str) -> Result<Binding, PreviewFa
             }
             depth = root.len();
             best = Some(Binding::new(id, &ws.instance, team, directory));
+        }
+    }
+    // A pane's own directory only adds a deeper root. At an equal path the
+    // first folder or team found above decides, a conflict there included.
+    let mut holder = None;
+    for (id, ws) in roots.0.iter() {
+        for directory in ws.starts.values() {
+            let root = root_name(&directory.cwd);
+            if root.len() < depth
+                || (root.len() == depth && holder.is_none())
+                || !path
+                    .strip_prefix(root.as_ref())
+                    .is_some_and(|tail| tail.starts_with('/'))
+            {
+                continue;
+            }
+            if root.len() == depth {
+                // Two spellings in one project are the same directory.
+                if holder != Some(id) {
+                    best = None;
+                }
+                continue;
+            }
+            depth = root.len();
+            holder = Some(id);
+            best = Some(Binding {
+                start: true,
+                ..Binding::new(id, &ws.instance, None, directory)
+            });
         }
     }
     best.ok_or(PreviewFailure::Denied)

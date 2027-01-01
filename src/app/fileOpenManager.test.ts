@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { FileOpenHandler } from "@keepdeck/plugin-api";
 import type { Contribution } from "../plugins/registries/contributions";
-import { initialDeckState } from "../domain/deck";
+import { initialDeckState, type Pane, type Workspace } from "../domain/deck";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { createDeckStore } from "./deckStore";
 import { createFileAccess, createFileOpenManager } from "./fileOpenManager";
@@ -253,6 +253,48 @@ describe("terminal link ownership", () => {
     expect(missed("/repo/file").current()).toBe(false);
     expect(shadowed.current()).toBe(false);
     expect(files.capture("/repo/file").current()).toBe(true);
+    files.dispose();
+  });
+
+  it("opens files where a pane still is after its team moved, until the last such pane leaves", () => {
+    const pane = (id: string, location?: Pane["location"]): Pane => ({
+      id, agentType: "claude", location, start: { kind: "fixed", cwd: "/old" },
+      team: { roleId: null, teamId: "team-1", role: "lead" },
+    });
+    const base = workspace("ws", "/repo");
+    const other = { ...workspace("other", "/other"), teams: [
+      { id: "team-1", name: "b", location: { kind: "attached" as const, cwd: "/other" } },
+    ] };
+    const deck = createDeckStore({ ...initialDeckState, activeId: base.id, workspaces: [base] });
+    const files = createFileAccess(deck);
+    const show = (cwd: string, panes: Pane[], ...rest: Workspace[]) => {
+      const ws: Workspace = { ...base, panes, teams: [{ id: "team-1", name: "a", location: { kind: "attached", cwd } }] };
+      deck.dispatch({ type: "hydrate", state: { ...initialDeckState, activeId: base.id, workspaces: [ws, ...rest] } });
+    };
+    const path = "/old/file";
+    show("/old", [pane("p1"), pane("p2")]);
+    const before = files.capture(path);
+    expect(before.target).toMatchObject({ team: "team-1" });
+    expect(before.target?.start).toBeUndefined();
+
+    show("/new", [pane("p1"), pane("p2")]);
+    expect(before.current()).toBe(false);
+    const held = files.capture(path);
+    expect(held.target).toMatchObject({ workspace: base.id, team: null, start: "/old" });
+    expect(files.capture("/older/file").target).toBeUndefined();
+    show("/new", [pane("p2")]);
+    expect(held.current()).toBe(true);
+    show("/new", []);
+    expect(held.current()).toBe(false);
+    expect(files.capture(path).target).toBeUndefined();
+    show("/new", [pane("p2")]);
+    expect(held.current()).toBe(false);
+    expect(files.capture(path).current()).toBe(true);
+
+    show("/new", [pane("p2")], { ...other, panes: [pane("p3")] });
+    expect(files.capture(path).target).toBeUndefined();
+    show("/new", [pane("p1", { kind: "remote", endpoint: "host" })]);
+    expect(files.capture(path).target).toBeUndefined();
     files.dispose();
   });
 

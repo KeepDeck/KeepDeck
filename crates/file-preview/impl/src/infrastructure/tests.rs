@@ -18,6 +18,7 @@ fn roots(root: &Path) -> LiveRoots {
         teams: BTreeMap::new(),
         git_folders: BTreeMap::new(),
         legacy_git_first: None,
+        starts: BTreeMap::new(),
     };
     LiveRoots(Arc::new(BTreeMap::from([(
         WorkspaceId("workspace".into()),
@@ -68,6 +69,36 @@ fn nearest_unique_owner_including_shared_team_directories() {
     assert_eq!(domain::select(&live, "/work/site/a"), Err(Error::Denied));
 }
 
+#[test]
+fn a_panes_own_directory_adds_a_root_only_where_no_folder_or_team_is() {
+    let start = |live: &mut LiveRoots, path: &str, generation| {
+        let held = attachment(Path::new(path), generation);
+        ws(live).starts.insert(path.into(), held);
+    };
+    let owner = |live: &LiveRoots, path: &str| {
+        domain::select(live, path).map(|found| (found.start, found.directory.generation))
+    };
+    let mut live = roots(Path::new("/work"));
+    start(&mut live, "/old", 2);
+    start(&mut live, "/work", 3);
+    start(&mut live, "/work/site", 4);
+    assert_eq!(owner(&live, "/old/a"), Ok((true, 2)));
+    assert_eq!(owner(&live, "/older/a"), Err(Error::Denied));
+    assert_eq!(owner(&live, "/work/a"), Ok((false, 1)));
+    assert_eq!(owner(&live, "/work/site/a"), Ok((true, 4)));
+
+    // Another project: a pane in the same directory conflicts, a team in it
+    // or its first folder keeps it.
+    let mut other = roots(Path::new("/other"));
+    start(&mut other, "/old", 5);
+    let other = ws(&mut other).clone();
+    Arc::make_mut(&mut live.0).insert(WorkspaceId("other".into()), Arc::new(other));
+    assert_eq!(owner(&live, "/old/a"), Err(Error::Denied));
+    let other = Arc::make_mut(&mut live.0).get_mut(&WorkspaceId("other".into())).unwrap();
+    Arc::make_mut(other).teams.insert(TeamId("there".into()), attachment(Path::new("/old"), 6));
+    assert_eq!(owner(&live, "/old/a"), Ok((false, 6)));
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_aliases_keep_the_same_owner_for_listed_documents_and_styles() {
@@ -107,6 +138,8 @@ fn the_clicked_assignment_must_match_the_nearest_owner_before_reading() {
         TeamId("nested".into()),
         attachment(Path::new("/work/site"), 2),
     );
+    let old = attachment(Path::new("/old"), 3);
+    ws(&mut live).starts.insert("/old".into(), old);
     let service = Arc::new(Previews::new(|_| false, move || live.clone()));
     let start = |target: &domain::PreviewTarget| {
         service.begin_for("request".into(), "/work/site/a".into(), Some(target))
@@ -116,8 +149,15 @@ fn the_clicked_assignment_must_match_the_nearest_owner_before_reading() {
         instance: "attempt".into(),
         team: None,
         assigned_at: 1,
+        start: None,
     };
     assert!(matches!(start(&target), Err(Error::Denied)));
+    for (named, opens) in [(None, false), (Some("/work/site"), false), (Some("/old/"), true)] {
+        target.start = named.map(Into::into);
+        let begun = service.begin_for("old".into(), "/old/a".into(), Some(&target));
+        assert_eq!(begun.is_ok(), opens, "{named:?}");
+    }
+    target.start = None;
     target.team = Some("nested".into());
     assert!(start(&target).is_ok());
     target.assigned_at = 0;
@@ -156,6 +196,16 @@ fn owner_and_file_must_still_match_when_publishing() {
     let queued = request(&service, &path);
     ws(&mut current.lock().unwrap()).instance = "next".into();
     assert_eq!(queued.open().unwrap_err(), Error::Denied);
+    // The last pane leaves its directory while the file is being read.
+    ws(&mut current.lock().unwrap()).directory.cwd = "/elsewhere".into();
+    let held = attachment(dir.path(), 9);
+    ws(&mut current.lock().unwrap()).starts.insert(held.cwd.clone(), held.clone());
+    let result = request(&service, &path).read(|_, _, _| {
+        ws(&mut current.lock().unwrap()).starts.clear();
+        Ok(())
+    });
+    assert_eq!(result, Err(Error::Denied));
+    ws(&mut current.lock().unwrap()).starts.insert(held.cwd.clone(), held);
     let result = request(&service, &path).read(|_, _, _| {
         fs::rename(&path, dir.path().join("old")).unwrap();
         fs::write(&path, "same").unwrap();

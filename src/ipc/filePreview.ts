@@ -38,6 +38,8 @@ export interface PreviewTarget {
   instance: string;
   team: string | null;
   assignedAt: number;
+  /** The directory of a pane whose team has moved on, when that is the owner. */
+  start?: string;
 }
 
 export function projectPreviewOpen(path: string, signal?: AbortSignal, target?: PreviewTarget): Promise<PreviewOpen> {

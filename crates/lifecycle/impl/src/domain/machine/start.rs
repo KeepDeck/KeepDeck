@@ -1196,7 +1196,7 @@ fn free_for(slot: &Slot, launch: &Launch) -> bool {
 
 /// The page must name the same member and the saved local start, even
 /// when its team now seats new members in a different folder.
-fn placed_in<'a>(state: &'a State, pane: PaneId, fact: &StartPane) -> Option<&'a Dir> {
+pub(super) fn placed_in<'a>(state: &'a State, pane: PaneId, fact: &StartPane) -> Option<&'a Dir> {
     let owner = state.world.panes.get(&pane)?;
     let team = state.world.teams.get(&owner.team)?;
     if owner.workspace != fact.workspace || owner.team != fact.team || owner.remote != fact.remote

@@ -1563,6 +1563,7 @@ mod tests {
             teams: BTreeMap::new(),
             git_folders: BTreeMap::new(),
             legacy_git_first: None,
+            starts: BTreeMap::new(),
             directory: LiveDirectory {
                 cwd: "/selected".into(),
                 assigned_at: 4,

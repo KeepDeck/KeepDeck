@@ -1,15 +1,15 @@
 //! A directory is usable while both the deck and the lifecycle own the
 //! same attachment. Number it here, before a watch can skip a revocation.
 
-use super::snapshot::{Reading, TeamPhase, WorkspacePhase};
-use super::start::{StartFacts, StartWorkspace};
+use super::snapshot::{PanePhase, Reading, TeamPhase, WorkspacePhase};
+use super::start::{placed_in, StartFacts, StartWorkspace};
 use super::{project, Kind, State};
 use crate::domain::dir::Dir;
 use crate::domain::ids::{Counter, WorkspaceId};
 use crate::domain::world::{ProjectFolder, TeamAt};
 use keepdeck_lifecycle_api::{LiveDirectory, LiveGitFolder, LiveRoots, LiveWorkspace, PluginRoots, PluginWorkspace};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,6 +125,37 @@ fn git_folders(read: &Reading, id: &WorkspaceId, workspace: &mut Arc<LiveWorkspa
     }
 }
 
+/// A pane keeps its directory when its team's target moves on. World and the
+/// page must both place it there. A directory some team is at stays that
+/// team's, even while its access is withdrawn.
+fn pane_starts(read: &Reading, id: &WorkspaceId, facts: &StartFacts, workspace: &mut Arc<LiveWorkspace>, next: &mut Counter) {
+    let state = read.state;
+    let first = &state.world.workspaces[id].primary.path;
+    let targeted = |dir: &Dir| {
+        first == dir || state.world.teams.values().any(|team| team.workspace == *id && team.at.folder() == Some(dir))
+    };
+    let held: BTreeSet<&str> = state.world.panes.iter()
+        .filter(|(_, row)| row.workspace == *id && !row.remote)
+        .filter_map(|(pane, _)| {
+            let fact = facts.panes.get(pane).filter(|fact| fact.instance == workspace.instance)?;
+            placed_in(state, *pane, fact).filter(|dir| {
+                dir.as_str().starts_with('/') && !targeted(dir) && !read.folder_leaving(dir)
+                    && read.pane_phase(pane) != Some(PanePhase::Leaving)
+            })
+        })
+        .map(Dir::as_str)
+        .collect();
+    if workspace.starts.keys().any(|dir| !held.contains(dir.as_str())) {
+        Arc::make_mut(workspace).starts.retain(|dir, _| held.contains(dir.as_str()));
+    }
+    for dir in held {
+        if !workspace.starts.contains_key(dir) {
+            let start = directory(dir, workspace.directory.assigned_at, next);
+            Arc::make_mut(workspace).starts.insert(dir.to_owned(), start);
+        }
+    }
+}
+
 pub(super) fn refresh(state: &mut State) {
     let mut assignments = std::mem::take(&mut state.roots);
     let Assignments { live: LiveRoots(roots), plugins: PluginRoots(plugins), next } = &mut assignments;
@@ -171,6 +202,7 @@ pub(super) fn refresh(state: &mut State) {
                     teams: BTreeMap::new(),
                     git_folders: BTreeMap::new(),
                     legacy_git_first: None,
+                    starts: BTreeMap::new(),
                 }));
             git_folders(&read, id, &mut workspace, next);
             if workspace.teams.keys().any(|team| !fact.teams.contains_key(team)) {
@@ -191,6 +223,7 @@ pub(super) fn refresh(state: &mut State) {
                     Arc::make_mut(&mut workspace).teams.insert(team.clone(), directory(&at.cwd, at.assigned_at.0, next));
                 }
             }
+            pane_starts(&read, id, facts, &mut workspace, next);
             if !roots.get(id).is_some_and(|old| Arc::ptr_eq(old, &workspace)) {
                 Arc::make_mut(roots).insert(id.clone(), workspace);
             }

@@ -120,6 +120,34 @@ fn a_team_keeps_its_directory_until_its_new_worktree_is_saved_and_its_panes_keep
 }
 
 #[test]
+fn the_directory_a_team_left_stays_live_until_its_last_pane_goes() {
+    let live = |sim: &Sim| sim.state.live_roots().0[&ws()].clone();
+    let mut before = opened(&old(), true, vec![], vec![]);
+    before.drive();
+    assert!(live(&before).starts.is_empty(), "the team's own");
+    let mut sim = opened(&new(), true, vec![], vec![]);
+    sim.drive();
+    let first = live(&sim);
+    assert_eq!(first.starts.keys().collect::<Vec<_>>(), [OLD]);
+    assert_eq!(first.teams[&team("1")].cwd, "/src/review");
+
+    // The page no longer confirms one pane, then the other.
+    sim.pane_facts(1, |pane| pane.cwd = None);
+    assert!(std::sync::Arc::ptr_eq(&live(&sim), &first), "the second pane holds it");
+    sim.pane_facts(2, |pane| pane.cwd = None);
+    assert!(live(&sim).starts.is_empty());
+    sim.pane_facts(2, |pane| pane.cwd = Some(Dir::new(OLD)));
+    let again = live(&sim);
+    assert_ne!(again.starts[OLD].generation, first.starts[OLD].generation);
+    assert_eq!((&again.teams, &again.git_folders), (&first.teams, &first.git_folders));
+
+    // A close revokes it before the page drops the pane.
+    let ask = sim.close(Intent::CloseAgent { workspace: ws(), pane: PaneId(2), consent: Consent::default() });
+    sim.accepted_op(ask);
+    assert!(live(&sim).starts.is_empty());
+}
+
+#[test]
 fn while_git_makes_the_worktree_a_pane_may_stop_or_rise_only_where_it_was() {
     let inside = Place { path: Dir::new("/wt/kd-app-1/review"), branch: "review".into() };
     for (place, rises) in [(review(), true), (inside, false)] {

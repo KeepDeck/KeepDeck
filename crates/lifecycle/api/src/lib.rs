@@ -89,6 +89,11 @@ pub struct LiveWorkspace {
     /// Its presence lets that folder name the repository of a linked checkout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub legacy_git_first: Option<u64>,
+    /// Directories where a local pane still is although neither the first
+    /// folder nor a team's target is there, keyed by path. One generation
+    /// lasts until the last such pane leaves. Git does not read these.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub starts: std::collections::BTreeMap<String, LiveDirectory>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
