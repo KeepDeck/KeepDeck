@@ -116,20 +116,21 @@ describe("WorkspaceStrip", () => {
   const byLabel = (label: string) =>
     host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 
-  it("returns focus to project settings on dismissal, but leaves it to the team on navigation", async () => {
+  it("returns focus on Escape and can open a team from another project's settings", async () => {
     const project = {
-      ...teamedWorkspace("Beta", []),
+      ...teamedWorkspace("Alpha", []),
       cwd: "/repo",
-      teams: [{ id: "api", name: "API", location: { kind: "attached" as const, cwd: "/wt/api" } }],
+      teams: [{ id: "api", name: "API", location: { kind: "attached" as const, cwd: "/repo" } }],
     };
-    const workspaces = [teamedWorkspace("Alpha", []), project];
+    const active = teamedWorkspace("Beta", []);
+    const workspaces = [project, active];
+    const activateTeam = vi.fn();
     const unused = () => {
       throw new Error("unexpected workspace action");
     };
     function Deck() {
       const modal = useModalRouter({ transactionOpen: false });
-      const [teamOpen, openTeam] = useState<string>();
-      const view = stripView(workspaces, () => "idle", project.id, { Beta: { teamOpen } });
+      const view = stripView(workspaces, () => "idle", active.id, {});
       return (
         <>
           <WorkspaceStrip
@@ -142,18 +143,16 @@ describe("WorkspaceStrip", () => {
           {modal.workspacesOpen && (
             <WorkspacesDialog
               workspaces={workspaces}
-              activeId={project.id}
+              activeId={active.id}
               focus={modal.workspacesFocus}
               onFocus={modal.focusWorkspace}
               canClose={modal.canCloseDialog}
               onClose={modal.closeWorkspaces}
-              listWorktrees={async () => [
-                { path: "/wt/api", branch: "api", head: "b2", detached: false, locked: false, prunable: false, changed: 0 },
-              ]}
-              claimsOn={async () => [{ kind: "team", team: "api" }]}
-              onOpenTeam={(_, teamId) => {
+              listWorktrees={async () => []}
+              claimsOn={async () => []}
+              onOpenTeam={(wsId, teamId) => {
                 modal.closeWorkspaces();
-                openTeam(teamId);
+                activateTeam(wsId, teamId);
               }}
               onArchive={unused}
               onRestore={unused}
@@ -171,18 +170,15 @@ describe("WorkspaceStrip", () => {
     }
     act(() => root.render(inDrags(<Deck />)));
     const settings = () => present(byLabel("Project settings for Beta"), "Beta settings");
-    const open = async () => act(async () => settings().click());
-    await open();
-    expect(document.querySelector(".workspaces__title h3")?.textContent).toBe("Beta");
-    const go = present(document.querySelector<HTMLButtonElement>('[aria-label="Open team API"]'), "team in its folder group");
-    act(() => go.click());
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
-    expect(document.activeElement).not.toBe(settings());
+    const dialog = () => document.querySelector('[role="dialog"]');
+    const alphaRow = () => present(document.querySelector<HTMLButtonElement>('.workspaces__row[title="Alpha"]'), "Alpha row");
+    const selectedProject = () => document.querySelector('.workspaces__row[aria-current="true"]')?.getAttribute("title");
+    const activeProject = () => host.querySelector(".strip__mark[aria-current='true']")?.closest("[data-ws-id]")?.getAttribute("data-ws-id");
 
-    await open();
-    await act(async () => present(document.querySelector<HTMLButtonElement>('.workspaces__row[title="Alpha"]'), "Alpha").click());
-    expect(document.querySelector(".workspaces__title h3")?.textContent).toBe("Alpha");
+    await act(async () => settings().click());
+    expect(selectedProject()).toBe(active.name);
     act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })));
+    expect(dialog()).toBeNull();
     expect(document.activeElement).toBe(settings());
 
     const alpha = present(host.querySelector<HTMLButtonElement>('[data-ws-id="Alpha"] .strip__mark'), "Alpha mark");
@@ -192,12 +188,21 @@ describe("WorkspaceStrip", () => {
       "Workspace settings menu item",
     );
     await act(async () => settingsItem.click());
-    expect(document.querySelector(".workspaces__title h3")?.textContent).toBe("Alpha");
-    expect(host.querySelector(".strip__mark[aria-current='true']")?.closest("[data-ws-id]")?.getAttribute("data-ws-id")).toBe("Beta");
+    expect(selectedProject()).toBe(project.name);
+    expect(activeProject()).toBe(active.id);
     act(() => present(
       [...document.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent === "Done"), "Done",
     ).click());
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(dialog()).toBeNull();
+
+    await act(async () => settings().click());
+    await act(async () => alphaRow().click());
+    expect(activeProject()).toBe(active.id);
+    expect(activateTeam).not.toHaveBeenCalled();
+    const go = present(dialog()?.querySelector<HTMLButtonElement>('[aria-label="Open team API"]'), "team in its folder group");
+    act(() => go.click());
+    expect(activateTeam).toHaveBeenCalledExactlyOnceWith(project.id, "api");
+    expect(dialog()).toBeNull();
   });
 
   it("opens a mark's menu on right-click — the crumb's acts, for THAT workspace, archive first", () => {

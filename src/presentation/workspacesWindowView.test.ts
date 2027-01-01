@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Workspace, WorkspaceArchived } from "../domain/deck";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
-import { workspacesWindowView, type WorkspacesWindowInput } from "./workspacesWindowView";
+import { projectFolderGroups, workspacesWindowView, type WorkspacesWindowInput } from "./workspacesWindowView";
 
 const NOW = Date.parse("2026-11-16T12:00:00.000Z");
 const HOURS = (n: number) => new Date(NOW - n * 3_600_000).toISOString();
@@ -114,5 +114,36 @@ describe("workspacesWindowView — the page", () => {
     expect(page?.state.kind).toBe("archiving");
     expect(page?.acts.close).toEqual({ disabled: true, refusal: "It can be closed once the archive has stopped its agents." });
     expect(page?.acts.restore).toBe(true);
+  });
+});
+
+describe("projectFolderGroups", () => {
+  it("keeps teams under their main folder or registered worktree source", () => {
+    const kernel = { id: "kernel", path: "/projects/kernel" };
+    const k0 = { id: "k0", path: "/projects/k0" };
+    const notes = { id: "notes", path: "/projects/notes" };
+    const checkoutPath = "/worktrees/kernel-k0";
+    const project = ws("ws-kernel", "Kernel project", kernel.path, undefined, {
+      folders: [kernel, k0, notes],
+      teams: [
+        { id: "main-team", name: "Research", target: { kind: "main", folderId: kernel.id }, location: { kind: "attached", cwd: kernel.path } },
+        { id: "linked-team", name: "k0", location: { kind: "attached", cwd: checkoutPath } },
+      ],
+    });
+    const { folders, other } = projectFolderGroups(project, [{
+      source: kernel,
+      checkout: { path: checkoutPath, branch: "k0", head: "beef", detached: false, locked: false, prunable: false, changed: 0 },
+      claims: [{ kind: "team", team: "linked-team" }],
+    }]);
+
+    const memberships = Object.fromEntries(folders.map(({ id, path, teams }) => [
+      id, { path, checkouts: Object.fromEntries(teams.map((team) => [team.id, team.path])) },
+    ]));
+    expect(memberships).toEqual({
+      kernel: { path: kernel.path, checkouts: { "main-team": kernel.path, "linked-team": checkoutPath } },
+      k0: { path: k0.path, checkouts: {} },
+      notes: { path: notes.path, checkouts: {} },
+    });
+    expect(other).toEqual([]);
   });
 });
