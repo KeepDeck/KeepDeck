@@ -4,10 +4,11 @@ import type { projectDirectories } from "./navigationModel";
 
 export const ProjectWorktreesContext = createContext<GitResult<GitProjectWorktrees> | undefined>(undefined);
 
-export function ProjectWorktrees({ repositories, unavailable, failed }: {
+export function ProjectWorktrees({ repositories, unavailable, failed, open }: {
   repositories: ReturnType<typeof projectDirectories>["repositories"];
   unavailable: string[];
   failed: boolean;
+  open?(id: string, click: MouseEvent): void;
 }) {
   if (!repositories.length && !unavailable.length && !failed) return null;
   return (
@@ -17,10 +18,13 @@ export function ProjectWorktrees({ repositories, unavailable, failed }: {
         <div key={repository.source}>
           <h4 title={repository.source}><bdi>{repository.name}</bdi></h4>
           <ul>
-            {repository.worktrees.map(tree => (
-              <li key={tree.path}>
-                <bdi title={tree.path}>{tree.path}</bdi>
-                <bdi>{tree.detail}</bdi>
+            {repository.worktrees.map(({ path, detail, openId }) => (
+              <li key={path}>
+                {open && openId ? <button className="kd-btn kd-btn--sm" type="button" data-git-open={openId}
+                  aria-label={`Open ${path} in Git`} title={path} onClick={event => open(openId, event.nativeEvent)}>
+                  <bdi>{path}</bdi>
+                </button> : <bdi title={path}>{path}</bdi>}
+                <bdi>{detail}</bdi>
               </li>
             ))}
           </ul>

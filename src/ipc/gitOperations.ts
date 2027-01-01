@@ -89,8 +89,8 @@ export const gitOperations = {
   reviewRound: reviewRoundGit,
   bind: () => invoke<string>("git_operations_bind"),
   revoke: (owner: string) => invoke<void>("git_operations_revoke", { owner }),
-  discover: (owner: string, target: GitTarget, selection: number) =>
-    invoke<GitScope>("git_operations_discover", { owner, target, selection }),
+  discover: (owner: string, target: GitTarget, selection: number, expectedFolderPath?: string) =>
+    invoke<GitScope>("git_operations_discover", { owner, target, selection, ...(expectedFolderPath !== undefined && { expectedFolderPath }) }),
   setup: (owner: string, selection: number, request: GitSetup) =>
     invoke<GitConflictOutcome>("git_operations_setup", { owner, selection, request }),
   cancelSetup: (owner: string, selection: number) =>
@@ -183,8 +183,8 @@ export const gitOperations = {
     invoke<GitIntegrationPlan>("git_operations_plan_integration", { owner, scope, request }),
   worktrees: (owner: string, scope: string, opening?: string) =>
     invoke<GitWorktree[]>("git_operations_worktrees", { owner, scope, opening }),
-  projectWorktrees: (owner: string, scope: string) =>
-    invoke<GitProjectWorktrees>("git_operations_project_worktrees", { owner, scope }),
+  projectWorktrees: (owner: string, scope: string, vacantSelection?: number) =>
+    invoke<GitProjectWorktrees>("git_operations_project_worktrees", { owner, scope, vacantSelection }),
   planWorktree: (owner: string, scope: string, request: GitWorktreeRequest) =>
     invoke<GitWorktreePlan>("git_operations_plan_worktree", { owner, scope, request }),
   remotes: (owner: string, scope: string) =>

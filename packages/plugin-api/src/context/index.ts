@@ -246,7 +246,7 @@ export type {
   GitResetAction, GitResetFile, GitResetMode, GitResetPlan, GitResetPoint,
   GitStashAction, GitStashEntry, GitStashFile, GitStashKey, GitStashKind, GitStashPlan,
   GitTag, GitTagAction, GitTagPlan, GitTagRef, GitTagFrom, GitTagRange, GitAmend, GitCommitPlan, GitRemote, GitRemoteAction, GitRemotePlan, GitWorktree, GitWorktreeAction, GitWorktreePlan,
-  GitProjectRepository, GitProjectWorktree, GitProjectWorktrees,
+  GitOpenedWorktree, GitProjectRepository, GitProjectWorktree, GitProjectWorktrees,
   GitComparison, GitConflictBlock, GitConflictFile, GitConflictSide, GitContent, GitDetail, GitExtent, GitFailure, GitFile, GitFileVersion,
   GitGraphPage, GitGraphRecord, GitGraphRow, GitGraphSource, GitGraphWindowPage, GitLaneFrontier, GitHead, GitIndexAction, GitIndexChange, GitIndexRecovery, GitIndexResult, GitIndexSelection, GitLineEdit, GitLineRange, GitLocalView, GitMovement, GitName, GitNotice,
   GitOperation, GitOperations, GitSetupAccess, GitRebaseBackend, GitReference, GitRepository,

@@ -145,9 +145,13 @@ pub async fn git_operations_discover<R: Runtime>(
     owner: String,
     target: GitTarget,
     selection: u64,
+    expected_folder_path: Option<String>,
 ) -> Result<GitScope, GitFailure> {
     main_page(&webview)?;
-    git.discover(owner, target, selection).await
+    match expected_folder_path {
+        Some(path) => git.discover_at(owner, target, selection, Some(path)).await,
+        None => git.discover(owner, target, selection).await,
+    }
 }
 
 #[tauri::command]
@@ -379,9 +383,13 @@ pub async fn git_operations_project_worktrees<R: Runtime>(
     git: tauri::State<'_, GitOperations>,
     owner: String,
     scope: String,
+    vacant_selection: Option<u64>,
 ) -> Result<GitProjectWorktrees, GitFailure> {
     main_page(&webview)?;
-    git.project_worktrees(owner, scope).await
+    match vacant_selection {
+        Some(selection) => git.vacant_project_worktrees(owner, selection).await,
+        None => git.project_worktrees(owner, scope).await,
+    }
 }
 
 #[tauri::command]
@@ -1497,7 +1505,8 @@ async fn returning_to_the_same_checkout_retires_only_writes_still_waiting_for_ad
         tokio::spawn(async move { ops.discover(owner, first, 1).await })
     };
     reached(opened, &mut read).await;
-    discover(second.clone(), 2).await.unwrap();
+    service.discover_at(owner.clone(), second.clone(), 2, Some(b.to_str().unwrap().into()))
+        .await.unwrap();
     let old = discover(first.clone(), 3).await.unwrap().scope;
     finish_read.send(()).unwrap();
     assert_eq!(read.await.unwrap(), Err(GitFailure::Revoked));
@@ -1537,15 +1546,20 @@ async fn returning_to_the_same_checkout_retires_only_writes_still_waiting_for_ad
     assert_eq!(apply(other, pending).await.unwrap(), Ok(GitIndexOutcome::Applied));
     assert_eq!(run_git(&root, &b, &["show", ":file"]), b"right");
 
+    // A row read before Relink cannot open the folder ID at its current path.
+    assert_eq!(
+        service.discover_at(owner.clone(), second.clone(), 7, Some(a.to_str().unwrap().into())).await,
+        Err(GitFailure::Changed),
+    );
     // Reinitializing the same path and branch cannot confer the old grant.
     fs::rename(b.join(".git"), root.join("previous")).unwrap();
     run_git(&root, &b, &["init", "-q", "-b", "main"]);
-    assert_eq!(discover(second.clone(), 7).await, Err(GitFailure::Changed));
+    assert_eq!(discover(second.clone(), 8).await, Err(GitFailure::Changed));
     let mixed = GitTarget { team: Some(GitTeam { id: keepdeck_lifecycle_api::TeamId("other".into()), assigned_at: 0 }), ..second };
-    assert_eq!(discover(mixed, 8).await, Err(GitFailure::Revoked));
+    assert_eq!(discover(mixed, 9).await, Err(GitFailure::Revoked));
     let unverified = GitTarget { folder_id: Some("root".into()), ..first.clone() };
-    assert_eq!(discover(unverified, 9).await, Err(GitFailure::Revoked));
-    discover(first, 10).await.unwrap();
+    assert_eq!(discover(unverified, 10).await, Err(GitFailure::Revoked));
+    discover(first, 11).await.unwrap();
     assert_eq!(fs::read(a.join("file")).unwrap(), b"left");
     assert_eq!(fs::read(b.join("file")).unwrap(), b"right");
     assert_eq!(run_git(&root, &a, &["show", ":file"]), b"left");

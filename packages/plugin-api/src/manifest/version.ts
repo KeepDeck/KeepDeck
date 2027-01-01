@@ -7,6 +7,10 @@
  * meeting it finds out why.
  *
  * Revision history:
+ *   111 — Built-in Git can open a registered working tree in the current
+ *         project and read the project catalog from a directory without Git.
+ *         It lists registered working trees and observes changes to
+ *         their project folder bindings.
  *   110 — Pane snapshots may include the member’s team role. Git can notify
  *        exact recipients about a published round, check or retry delivery,
  *        and include an optional private message when publishing or notifying.
@@ -79,7 +83,7 @@
  * pane.write now require `agent`, a pane id: a title or the selected pane no
  * longer stands in for it.
  */
-export const API_VERSION = 110;
+export const API_VERSION = 111;
 
 /** Oldest contract the current host can execute. Raise only for a breaking change. */
 export const MIN_COMPATIBLE_API_VERSION = 100;

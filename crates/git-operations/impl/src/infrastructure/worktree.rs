@@ -64,13 +64,26 @@ impl GitOperations {
     }
 
     pub async fn project_worktrees(&self, owner: String, key: String) -> Result<GitProjectWorktrees, GitFailure> {
-        match self.request(|ask| Event::Catalog {
+        self.project_catalog(|ask| Event::Catalog {
             catalog: super::Catalog::ProjectWorktrees,
             ask,
             owner,
             key,
             roots: (self.latest)(),
-        }).await? {
+        }).await
+    }
+
+    pub async fn vacant_project_worktrees(&self, owner: String, selection: u64) -> Result<GitProjectWorktrees, GitFailure> {
+        self.project_catalog(|ask| Event::VacantProjectWorktrees {
+            ask,
+            owner,
+            selection,
+            roots: (self.latest)(),
+        }).await
+    }
+
+    async fn project_catalog(&self, event: impl FnOnce(u64) -> Event) -> Result<GitProjectWorktrees, GitFailure> {
+        match self.request(event).await? {
             Observed::ProjectWorktrees(catalog) => Ok(catalog),
             _ => Err(GitFailure::Unavailable),
         }
@@ -174,9 +187,7 @@ pub(super) fn project(
     stamp: fn(&Path) -> Option<String>,
     cancelled: &AtomicBool,
 ) -> Reply {
-    let active = pin.checkout.get().ok_or(GitFailure::Stale)?;
-    let catalog = content::checked(active, cancelled, || {
-        let current_common = physical_directory(&active.layout().common)?;
+    let read = |current_common| {
         let first = Path::new(&project.directory.cwd).canonicalize().ok();
         let mut teams = BTreeMap::<PathBuf, Vec<TeamId>>::new();
         for (id, team) in &project.teams {
@@ -212,7 +223,7 @@ pub(super) fn project(
                 if !seen.insert(common) {
                     return Ok(None);
                 }
-                let current = common == current_common;
+                let current = Some(common) == current_common;
                 let mut worktrees = Vec::new();
                 if !current {
                     let root = (source.selected() != source.layout().root)
@@ -249,7 +260,16 @@ pub(super) fn project(
             }
         }
         Ok(catalog)
-    });
+    };
+    let catalog = if let Some(active) = pin.checkout.get() {
+        content::checked(active, cancelled, || read(Some(physical_directory(&active.layout().common)?)))
+    } else {
+        let destination = pin.destination.get().ok_or(GitFailure::Stale)?;
+        destination.verify().map_err(|_| GitFailure::Stale)?;
+        let catalog = read(None);
+        destination.verify().map_err(|_| GitFailure::Stale)?;
+        catalog
+    };
     // A catalogue error does not retire the local scope or affect its operations.
     catalog.map(Observed::ProjectWorktrees).map_err(|error| match error {
         GitFailure::Changed => GitFailure::Stale,

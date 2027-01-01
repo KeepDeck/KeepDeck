@@ -591,10 +591,10 @@ it("protects the current branch and routes occupied branches to their working di
   await doubleClick("other");
   expect(host.textContent).toContain("another working directory");
   expect(host.querySelector(".kdg-branch-form")?.textContent).toContain("/unassigned");
-  const separate = present([...host.querySelectorAll("button")].find(b => b.textContent === "Open as workspace…"), "separate");
+  const separate = present([...host.querySelectorAll("button")].find(b => b.textContent === "Open in Git…"), "open in Git");
   await act(async () => separate.click());
   expect(openWorktree).not.toHaveBeenCalled();
-  key(present(host.querySelector('[data-git-open="unassigned"]'), "open workspace"), "Escape");
+  key(present(host.querySelector('[data-git-open="unassigned"]'), "open worktree"), "Escape");
   const feature = menu("feature")("Check out branch");
   await act(async () => feature.click());
   const visit = present([...host.querySelectorAll("button")].find(button => button.textContent === "Open First"), "worktree");
@@ -2295,11 +2295,11 @@ it.each(["restore", "leave"] as const)("holds directory names through a changed 
 });
 
 it("keeps a focused working directory across new tips but opens only its latest registration", async () => {
-  const { worktrees, changed, openWorktree } = await client([], [], [linked]);
+  const { worktrees, changed, openWorktree } = await client([], [], [{ ...linked, registration: "registered" }]);
   const row = item("team");
   const detail = present(row.querySelector(".kdg-nav-detail"), "branch name");
   act(() => row.click());
-  const next = { ...linked, head: "e".repeat(40), id: "after-commit" };
+  const next = { ...linked, head: "e".repeat(40), id: "after-commit", registration: "registered" };
   worktrees.mockResolvedValueOnce({ ok: true, value: [next] });
   await act(async () => changed());
   expect(item("team")).toBe(row);
@@ -2308,18 +2308,21 @@ it("keeps a focused working directory across new tips but opens only its latest 
   expect(row.querySelector(".kdg-nav-detail")).toBe(detail);
   expect(detail.textContent).toBe("topic");
   await doubleClick("team");
-  expect(worktreeButton("Open as workspace").disabled).toBe(false);
-  worktrees.mockResolvedValueOnce({ ok: true, value: [{ ...next, branch: null, id: "detached" }] });
+  expect(worktreeButton("Open in Git").disabled).toBe(false);
+  worktrees.mockResolvedValueOnce({ ok: true, value: [{ ...next, id: "latest" }] });
+  await act(async () => changed());
+  expect(worktreeButton("Open in Git").dataset.gitOpen).toBe("latest");
+  worktrees.mockResolvedValueOnce({ ok: true, value: [{ ...next, branch: null, id: "detached", registration: "replacement" }] });
   await act(async () => changed());
   expect(item("team")).toBe(row);
   expect(detail.textContent).toBe("Detached · eeeeeeeee");
-  expect(worktreeButton("Open as workspace").disabled).toBe(true);
+  expect(worktreeButton("Open in Git").disabled).toBe(true);
   act(() => worktreeButton("Cancel").click());
   await doubleClick("team");
-  const open = present(host.querySelector<HTMLButtonElement>('[data-git-open="detached"]'), "open workspace");
+  const open = present(host.querySelector<HTMLButtonElement>('[data-git-open="detached"]'), "open worktree");
   const click = new MouseEvent("click", { bubbles: true });
   await act(async () => { open.dispatchEvent(click); });
-  expect(openWorktree).toHaveBeenCalledExactlyOnceWith("scope", "detached", click);
+  expect(openWorktree).toHaveBeenCalledExactlyOnceWith("scope", "detached", click, expect.any(AbortSignal));
 });
 
 it("joins directories by exact path and opens a separate worktree only through its native button", async () => {
@@ -2336,27 +2339,23 @@ it("joins directories by exact path and opens a separate worktree only through i
   key(item("team"), "Enter");
   expect(openWorktree).not.toHaveBeenCalled();
   expect(discover).toHaveBeenCalledOnce();
-  const open = present(host.querySelector<HTMLButtonElement>('[data-git-open="linked"]'), "open workspace");
+  const open = present(host.querySelector<HTMLButtonElement>('[data-git-open="linked"]'), "open worktree");
   const click = new MouseEvent("click", { bubbles: true });
   await act(async () => { open.dispatchEvent(click); open.click(); });
-  expect(openWorktree).toHaveBeenCalledExactlyOnceWith("scope", "linked", click);
+  expect(openWorktree).toHaveBeenCalledExactlyOnceWith("scope", "linked", click, expect.any(AbortSignal));
   await act(async () => { item("First").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
   expect(discover.mock.calls[1][1]).toBe("one");
 });
 
-it("keeps the result visible while opening a workspace cannot be cancelled", async () => {
+it("keeps the checkout operations held during worktree discovery and reports refusal", async () => {
   const { openWorktree } = await client([], [], [linked]);
   let finish!: (value: GitResult<void>) => void;
   openWorktree.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
   key(item("team"), "Enter");
-  act(() => worktreeButton("Open as workspace").click());
-  expect(worktreeButton("Cancel").disabled).toBe(true);
-  act(() => worktreeButton("Cancel").click());
-  key(worktreeButton("Open as workspace"), "Escape");
-  expect(host.querySelector(".kdg-worktree-form [role=status]")?.textContent).toBe("Opening workspace…");
+  act(() => worktreeButton("Open in Git").click());
+  expect(host.querySelector(".kdg-panel")?.hasAttribute("inert")).toBe(true);
   await act(async () => finish({ ok: false, error: "stale" }));
-  expect(worktreeButton("Cancel").disabled).toBe(false);
-  expect(host.querySelector(".kdg-worktree-form [role=alert]")).not.toBeNull();
+  expect(host.textContent).toContain("Couldn’t open worktree.");
   expect(openWorktree).toHaveBeenCalledOnce();
 });
 

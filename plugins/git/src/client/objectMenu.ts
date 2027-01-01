@@ -48,6 +48,7 @@ export type RemoteTarget = { kind: "add" } | { kind: "rename" | "remove" | "setU
 export type RemoteSelection = RemoteTarget | { kind: "contact"; remote: GitRemote };
 export type WorktreeTarget = { kind: "create"; commit: string; branch: string | null }
   | { kind: "open" | "move" | "lock" | "unlock" | "remove"; tree: GitWorktree };
+export const openWorktreeLabel = "Open in Git";
 
 export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, inspect: (row: GitGraphRow) => void,
   activate: (item: NavigationItem) => void, copy: (value: string) => void,
@@ -211,7 +212,7 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, inspect:
   }
   if (worktrees && tree) {
     if (item.standalone && canOpenWorktree(tree, worktrees.cwd)) actions.push({
-      id: "workspace", label: "Open as workspace…", onSelect: () => worktrees.open({ kind: "open", tree }),
+      id: "workspace", label: openWorktreeLabel + "…", onSelect: () => worktrees.open({ kind: "open", tree }),
     });
     if (worktrees.writable) {
       const manage = (kind: "move" | "lock" | "unlock" | "remove"): MenuAction => {

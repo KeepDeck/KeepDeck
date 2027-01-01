@@ -2,17 +2,17 @@ import type {
   GitAccess, GitSyncOptions, GitSyncResult,
   GitBranchSummary, GitLocalView, GitTracePage, GitWorktreePlan, GitContact, GitCommitPlan, GitCommitResult,
   GitIndexAction, GitCommitPage, GitComparison, GitFile, GitGraphPage, GitTreePage, GitNotice, GitOperations, GitSetupAccess, GitResult,
-  GitSubmodulePlan, GitDiscardPlan, GitRecoveryKind, GitResetPlan, GitStashPlan, GitTagPlan, GitRemotePlan, GitBranchPlan, GitIntegrationPlan, GitConflictOutcome, GitConflictAction, GitConflictFile, GitScope, GitSnapshot, WorkspaceRef,
+  GitSubmodulePlan, GitDiscardPlan, GitRecoveryKind, GitResetPlan, GitStashPlan, GitTagPlan, GitRemotePlan, GitBranchPlan, GitIntegrationPlan, GitConflictOutcome, GitConflictAction, GitConflictFile, GitOpenedWorktree, GitScope, GitSnapshot, GitWorktree, WorkspaceRef,
 } from "@keepdeck/plugin-api";
 import type { GitFailure } from "../../ipc/generated/gitOperations/GitFailure";
 import type { GitBranchRefusal } from "../../ipc/generated/gitOperations/GitBranchRefusal";
 import type { GitIndexSelection as WireSelection } from "../../ipc/generated/gitOperations/GitIndexSelection";
 import type { GitGraphRequest } from "../../ipc/generated/gitOperations/GitGraphRequest";
 import type { GitTarget } from "../../ipc/generated/gitOperations/GitTarget";
+import type { GitProjectRepository } from "../../ipc/generated/gitOperations/GitProjectRepository";
 import type { ReviewSelection, ReviewSource } from "../../ipc/gitReview";
 import { gitOperations } from "../../ipc/gitOperations";
 import type { DeckStore } from "../deckStore";
-import type { Workspace } from "../../domain/deck";
 
 type Roots = DeckStore["workspaceRoots"];
 export interface GitRootPublication {
@@ -42,6 +42,7 @@ type Source =
   | { stream: "file" }
   | { stream: "plan"; branch?: boolean };
 type SyncGrant = { sync: string; kind: "fetch" | "pull" | "push" | "fetchAll"; access?: GitAccess };
+type WorktreeChoice = { target: GitTarget; path: string; expectedFolderPath?: string };
 
 // Keep a private copy. Mutating a returned option must never change which
 // button, access mode or operation the host will accept.
@@ -83,7 +84,12 @@ type Selection = {
   openingWorktree?: boolean;
   pickingParent?: boolean;
   parent?: string;
-  worktrees?: Map<string, string>;
+  worktrees?: Map<string, GitWorktree>;
+  projectRows?: Map<string, WorktreeChoice>;
+  projectSource?: GitProjectRepository;
+  worktree?: WorktreeChoice;
+  checkout?: GitScope;
+  vacant?: { scope: string; order: number };
   commitAttempt?: number;
   publishing?: string;
   conflictAttempt?: number;
@@ -250,9 +256,6 @@ interface WorktreeDoors {
   // Host only. Never hand a plugin the activation key.
   onReviewScope?(scope: { owner: string; key: string; target: GitTarget; current(): boolean }): () => void;
   pickParent(): Promise<string | null>;
-  workspaces(): readonly Pick<Workspace, "id" | "cwd" | "archived">[];
-  selectWorkspace(id: string): void;
-  createWorkspace(path: string): Promise<boolean>;
 }
 
 function directChild(parent: string | undefined, path: string) {
@@ -309,6 +312,10 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       return current(selection) && selection.scope === scope ? result : denied;
     }
 
+    function reviewAllowed({ target, worktree }: Selection) {
+      return !worktree && target.folderId === undefined && target.linked === undefined;
+    }
+
     function retireOwner() {
       // Read the key inside the queue so this also retires a pending bind.
       void enqueue(async () => {
@@ -358,7 +365,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
     }
 
     async function query<T extends GitNotice | GitScope | GitSnapshot>(
-      selection: Selection, execute: (key: string) => Promise<T>,
+      selection: Selection, execute: (key: string) => Promise<T>, keepFailed = false,
     ): Promise<GitResult<T>> {
       if (!current(selection)) return failure("revoked");
       try {
@@ -417,7 +424,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         const result = failure(error);
         // Discovery reports a positively inspected, pinned non-Git directory.
         if (result.error === "notCheckout" && !selection.scope) return result;
-        if (result.error !== "busy") invalidate(selection, result.error);
+        if (!keepFailed && result.error !== "busy") invalidate(selection, result.error);
         return result;
       }
     }
@@ -489,14 +496,14 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         if (!latest() || value.scope !== scope || value.version !== version) return failure("stale");
         if (source.stream === "local" && "edits" in value) {
           compared.set(value, pending);
-          if (source.view.kind !== "conflict" && selection.graphVersion != null) {
+          if (source.view.kind !== "conflict" && selection.graphVersion != null && reviewAllowed(selection)) {
             reviews.set(value, {
               selection: { kind: "local", version, attempt: pending.attempt, index: source.index, view: source.view },
               valid: () => current(selection) && latest(),
             });
           }
         }
-        if (source.stream === "compareCommit" && "edits" in value && list?.rows) {
+        if (source.stream === "compareCommit" && "edits" in value && list?.rows && reviewAllowed(selection)) {
           reviews.set(value, {
             selection: { ...list.rows.source, graph: version, index: source.index },
             valid: () => current(selection) && latest(),
@@ -599,7 +606,9 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
     async function inspect<T>(scope: string, field: "checkingCommit" | "checkingSubmodules" | "checkingResetPoints" | "checkingDiscardPoints" | "checkingStashes" | "checkingTag" | "checkingReflog" | "checkingRemotes" | "checkingWorktrees" | "checkingProjectWorktrees",
       read: (owner: string, scope: string) => Promise<T>): Promise<GitResult<T>> {
       const selection = selected;
-      if (!owner || !selection || !current(selection) || typeof scope !== "string" || selection.scope !== scope) {
+      const project = field === "checkingProjectWorktrees";
+      if (!owner || !selection || !current(selection) || typeof scope !== "string" ||
+          (selection.scope !== scope && !(project && selection.vacant?.scope === scope))) {
         return failure("revoked");
       }
       if (selection.graphVersion === null && field !== "checkingSubmodules") return failure("notCheckout");
@@ -644,16 +653,19 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
 
     function setupAccess(selection: Selection, key: string, id: number, cwd: string): GitSetupAccess {
       let used = false;
+      const projectScope = crypto.randomUUID();
+      selection.vacant = { scope: projectScope, order: id };
       const close = () => {
         if (selected === selection) invalidate(selection, "revoked");
       };
       return {
-        cwd, close,
+        cwd, close, projectScope,
         async run(request, click, signal) {
-          if (!current(selection) || owner !== key || used || signal.aborted) return failure("revoked");
+          if (!current(selection) || owner !== key || used || selection.openingWorktree || signal.aborted) return failure("revoked");
           if (request.kind !== "init" && request.kind !== "clone") return failure("revoked");
           if (!takeClick(click, { setup: request.kind })) return failure("revoked");
           used = true;
+          selection.writing = true;
           // A lost cancellation reply says nothing about installation.
           // Keep the original write's result even if discovery moved on.
           const cancel = () => { void ipc.cancelSetup(key, id).catch(() => {}); };
@@ -665,8 +677,144 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
             return failure(error);
           } finally {
             signal.removeEventListener("abort", cancel);
+            selection.writing = false;
             close();
           }
+        },
+      };
+    }
+
+    async function discoverSelection(selection: Selection, signal?: AbortSignal, keepFailed = false) {
+      const cancel = () => {
+        if (selected === selection) invalidate(selection, "revoked");
+      };
+      signal?.addEventListener("abort", cancel, { once: true });
+      try {
+        if (signal?.aborted) {
+          cancel();
+          return failure("revoked");
+        }
+        if (publication && !await published(selection, publication)) {
+          const reason = current(selection) ? "unavailable" : "revoked";
+          if (!keepFailed) cancel();
+          return failure(reason);
+        }
+        const path = selection.worktree?.expectedFolderPath;
+        return await query(selection, key => path === undefined
+          ? ipc.discover(key, selection.target, ++sequence)
+          : ipc.discover(key, selection.target, ++sequence, path), keepFailed);
+      } finally {
+        signal?.removeEventListener("abort", cancel);
+      }
+    }
+
+    function acceptOpening(selection: Selection, scope: GitScope) {
+      selection.checkout = scope;
+      if (scope.extent === "checkout" && owner && reviewAllowed(selection)) {
+        selection.reviewScope = scope.scope;
+        selection.releaseReview = doors?.onReviewScope?.({
+          owner, key: scope.scope, target: selection.target, current: () => current(selection),
+        });
+      }
+    }
+
+    function replace(target: GitTarget, worktree?: WorktreeChoice) {
+      clearSelection();
+      const selection: Selection = { target, worktree };
+      selected = selection;
+      return selection;
+    }
+
+    async function reopen(selection: Selection, expected: GitScope, signal?: AbortSignal): Promise<GitResult<GitScope>> {
+      const result = await discoverSelection(selection, signal, true);
+      if (selected !== selection || signal?.aborted) return failure("revoked");
+      if (!result.ok || !current(selection) || result.value.extent !== expected.extent || !expected.checkoutId ||
+          result.value.checkoutId !== expected.checkoutId) {
+        const cause = result.ok ? "changed" : result.error;
+        invalidate(selection, cause);
+        return failure(cause);
+      }
+      acceptOpening(selection, result.value);
+      return result;
+    }
+
+    function opened(selection: Selection, scope: GitScope): GitOpenedWorktree {
+      const choice = selection.worktree;
+      return {
+        scope,
+        worktree: choice && {
+          path: choice.path,
+          reopen: async signal => {
+            if (signal.aborted || revoked || !active()) return failure("revoked");
+            return reopen(replace(choice.target, choice), scope, signal);
+          },
+        },
+      };
+    }
+
+    async function projectWorktrees(scope: string) {
+      const selection = selected;
+      const vacant = selection?.vacant;
+      const result = await inspect(scope, "checkingProjectWorktrees", (key, selectedScope) =>
+        vacant?.scope === scope ? ipc.projectWorktrees(key, "", vacant.order) : ipc.projectWorktrees(key, selectedScope));
+      if (!result.ok) return result;
+      if (!selection || !current(selection)) return failure("revoked");
+      const rows = new Map<string, WorktreeChoice>();
+      const base = targetOf(roots, { id: selection.target.workspace, instance: selection.target.instance });
+      if (!base) return failure("revoked");
+      const repositories = result.value.repositories.map(repository => ({
+        ...repository,
+        worktrees: repository.worktrees.map(tree => {
+          const { path, registration } = tree;
+          if (!tree.available || tree.workspace || tree.teams.length ||
+              (!registration && (repository.folderId === null || path !== repository.folderPath))) return tree;
+          const openId = crypto.randomUUID();
+          rows.set(openId, {
+            path,
+            expectedFolderPath: registration ? undefined : repository.folderPath,
+            target: {
+              ...base,
+              ...(repository.folderId !== null && { folderId: repository.folderId }),
+              ...(registration && { linked: { path, registration } }),
+            },
+          });
+          return { ...tree, openId };
+        }),
+      }));
+      selection.projectRows = rows;
+      selection.projectSource = result.value.repositories.find(repository => repository.current);
+      return { ok: true as const, value: { ...result.value, repositories } };
+    }
+
+    async function worktreeChoice(selection: Selection, scope: string, id: string): Promise<GitResult<WorktreeChoice>> {
+      const project = selection.projectRows?.get(id);
+      if (project) return { ok: true, value: project };
+      const row = selection.worktrees?.get(id);
+      if (!row) return failure("stale");
+      const { workspace, instance, team, folderId } = selection.target;
+      if ((team || folderId !== undefined) && !selection.projectSource) {
+        const catalog = await projectWorktrees(scope);
+        if (!catalog.ok) return catalog;
+      }
+      const source = selection.projectSource;
+      const sourceId = source ? source.folderId : folderId;
+      const root = roots().get(workspace);
+      const sourcePath = source?.folderPath ?? root?.cwd;
+      const currentPath = selection.worktree?.path ?? (team ? root?.teams[team.id]?.cwd : root?.cwd);
+      const { path, registration } = row;
+      if (path === currentPath || (team && !source) || (!registration && path !== sourcePath)) return failure("stale");
+      const base = targetOf(roots, { id: workspace, instance });
+      if (!base) return failure("revoked");
+      return {
+        ok: true,
+        value: {
+          path,
+          expectedFolderPath: registration ? undefined : sourcePath,
+          target: {
+            ...base,
+            ...(sourceId != null && { folderId: sourceId }),
+            ...(registration && { linked: { path, registration } }),
+          },
         },
       };
     }
@@ -675,93 +823,74 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
     const service: GitOperations = {
       async discover(workspace, teamId, signal) {
         if (revoked || !active() || signal?.aborted) return failure("revoked");
-        clearSelection();
         const target = targetOf(roots, workspace, teamId);
         if (!target) {
+          clearSelection();
           retireOwner();
           return failure("revoked");
         }
-        const selection: Selection = { target };
-        selected = selection;
-        // Losing the workspace can make current() false while this discovery
-        // still owns a pending bind or a native subscription.
-        const cancel = () => {
+        const selection = replace(target);
+        const result = await discoverSelection(selection, signal);
+        if (signal?.aborted || (result.ok ? !current(selection) : result.error === "revoked")) {
           if (selected === selection) invalidate(selection, "revoked");
-        };
-        signal?.addEventListener("abort", cancel, { once: true });
-        try {
-          if (publication && !await published(selection, publication)) {
-            const reason = current(selection) ? "unavailable" : "revoked";
-            cancel();
-            return failure(reason);
-          }
-          const result = await query(selection, (key) => ipc.discover(key, target, ++sequence));
-          if (signal?.aborted || (result.ok ? !current(selection) : result.error === "revoked")) {
-            cancel();
+          return failure("revoked");
+        }
+        if (!result.ok && result.error === "notCheckout" && owner && current(selection)) {
+          const root = roots().get(target.workspace);
+          const cwd = target.team ? root?.teams[target.team.id]?.cwd : root?.cwd;
+          if (!cwd) {
+            invalidate(selection, "revoked");
             return failure("revoked");
           }
-          if (!result.ok && result.error === "notCheckout" && owner && current(selection)) {
-            const root = roots().get(target.workspace);
-            const cwd = target.team ? root?.teams[target.team.id]?.cwd : root?.cwd;
-            if (!cwd) {
-              cancel();
-              return failure("revoked");
-            }
-            return { ...result, setup: setupAccess(selection, owner, sequence, cwd) };
-          }
-          if (result.ok && result.value.extent === "checkout" && owner) {
-            selection.reviewScope = result.value.scope;
-            selection.releaseReview = doors?.onReviewScope?.({ owner, key: result.value.scope, target, current: () => current(selection) });
-          }
-          return result;
-        } finally {
-          signal?.removeEventListener("abort", cancel);
+          return { ...result, setup: setupAccess(selection, owner, sequence, cwd) };
         }
+        if (result.ok) acceptOpening(selection, result.value);
+        return result;
       },
       snapshot: (scope) => read(scope, "reading", ipc.snapshot),
       commitRequirements: scope => inspect(scope, "checkingCommit", ipc.commitRequirements),
-      projectWorktrees: scope => inspect(scope, "checkingProjectWorktrees", ipc.projectWorktrees),
+      projectWorktrees,
       async worktrees(scope) {
         const selection = selected;
         const result = await inspect(scope, "checkingWorktrees", ipc.worktrees);
         if (!result.ok) return result;
         if (!selection || !current(selection)) return failure("revoked");
-        // Keep the advertised IDs and paths separate from the plugin's mutable rows.
+        // Keep the registration and ID separate from the plugin's mutable rows.
         selection.worktrees = new Map(result.value.filter(row => !row.bare && !row.prunable)
-          .map(row => [row.id, row.path]));
+          .map(row => [row.id, { ...row }]));
         return result;
       },
-      async openWorktree(scope, id, click) {
+      async openWorktree(scope, id, click, signal) {
         const selection = selected;
-        if (!selection || !current(selection) || selection.scope !== scope || !takeClick(click, { open: id })) {
+        if (!selection || !current(selection) || (selection.scope !== scope && selection.vacant?.scope !== scope) ||
+            signal?.aborted || !takeClick(click, { open: id })) {
           return failure("revoked");
         }
-        if (!doors) return failure("unavailable");
         if (selection.openingWorktree || selection.writing) return failure("busy");
-        const path = selection.worktrees?.get(id);
-        if (!path || path.trim() !== path || !path.startsWith("/")) return failure("stale");
         selection.openingWorktree = true;
         try {
-          const fresh = await inspect(scope, "checkingWorktrees", (key, selectedScope) =>
-            ipc.worktrees(key, selectedScope, id));
-          if (!fresh.ok) return fresh;
-          if (!current(selection)) return failure("revoked");
-          const { workspace, team } = selection.target;
-          const root = roots().get(workspace);
-          if (path === (team ? root?.teams[team.id]?.cwd : root?.cwd)
-            || !fresh.value.some(row => row.id === id && row.path === path && !row.bare && !row.prunable)) {
-            return failure("stale");
+          const choice = await worktreeChoice(selection, scope, id);
+          if (!current(selection) || signal?.aborted) return failure("revoked");
+          if (!choice.ok) return choice;
+          if (selection.writing) return failure("busy");
+          const next = replace(choice.value.target, choice.value);
+          const result = await discoverSelection(next, signal, true);
+          if (selected !== next || signal?.aborted || revoked || !active()) {
+            return { ...failure("revoked"), selection: null };
           }
-          const matches = doors.workspaces().filter(ws => ws.cwd === path);
-          const live = matches.find(ws => !ws.archived);
-          if (live) {
-            doors.selectWorkspace(live.id);
-            return { ok: true, value: undefined };
+          if (result.ok && current(next) && result.value.extent === "checkout") {
+            acceptOpening(next, result.value);
+            return { ok: true, value: undefined, selection: opened(next, result.value) };
           }
-          if (matches.length) return failure("worktreeArchived");
-          return await doors.createWorkspace(path) ? { ok: true, value: undefined } : failure("unavailable");
-        } catch {
-          return failure("unavailable");
+          const refused = failure(result.ok ? "changed" : result.error);
+          const expected = selection.checkout;
+          if (!expected?.checkoutId) {
+            invalidate(next, refused.error);
+            return { ...refused, selection: null };
+          }
+          const previous = replace(selection.target, selection.worktree);
+          const restored = await reopen(previous, expected, signal);
+          return { ...refused, selection: restored.ok ? opened(previous, restored.value) : null };
         } finally {
           selection.openingWorktree = false;
         }
@@ -933,7 +1062,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       reviewInputs: (scope, action) => withReviewScope(scope, owner => ipc.reviewInputs(owner, scope, action)),
       async review(file, snapshot, action) {
         const bound = reviews.get(file);
-        if (!owner || !selected?.scope || !bound?.valid()) return { ok: false, error: "denied" };
+        if (!owner || !selected?.scope || !reviewAllowed(selected) || !bound?.valid()) return { ok: false, error: "denied" };
         const result = await ipc.review(owner, selected.scope, bound.selection, snapshot, action);
         return bound.valid() ? result : { ok: false, error: "denied" };
       },

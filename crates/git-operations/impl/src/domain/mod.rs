@@ -427,6 +427,7 @@ pub(crate) enum Event {
         owner: String,
         key: String,
         target: GitTarget,
+        expected_folder_path: Option<String>,
         roots: Roots,
     },
     Snapshot {
@@ -440,6 +441,12 @@ pub(crate) enum Event {
         ask: u64,
         owner: String,
         key: String,
+        roots: Roots,
+    },
+    VacantProjectWorktrees {
+        ask: u64,
+        owner: String,
+        selection: u64,
         roots: Roots,
     },
     CommitRequirements {
@@ -1068,6 +1075,7 @@ impl State {
                 owner,
                 key,
                 target,
+                expected_folder_path,
                 roots,
             } => {
                 // A watch update can overtake the request between sampling
@@ -1089,6 +1097,10 @@ impl State {
                     effects.push(Effect::Answer(ask, Err(GitFailure::Revoked)));
                     return;
                 };
+                if expected_folder_path.as_ref().is_some_and(|path| path != &at.cwd) {
+                    effects.push(Effect::Answer(ask, Err(GitFailure::Changed)));
+                    return;
+                }
                 let folder = target.folder_id.as_ref().map(|id| {
                     Box::new(self.roots.live.0[&target.workspace].git_folders[id].clone())
                 });
@@ -1210,13 +1222,17 @@ impl State {
                             return;
                         }
                     }
-                    if let Some(old) = current.catalogs.insert(catalog.slot(), ask) {
-                        effects.push(Effect::StopCatalog(catalog.slot()));
-                        effects.push(Effect::Answer(old, Err(GitFailure::Stale)));
-                    }
-                    let workspace = (catalog == Catalog::ProjectWorktrees).then(|| current.target.workspace.clone());
-                    let project = workspace.and_then(|id| self.roots.live.0.get(&id).cloned());
-                    effects.push(Effect::ReadCatalog { catalog, ask, key, project });
+                    self.read_catalog(catalog, ask, effects);
+                }
+            }
+            Event::VacantProjectWorktrees { ask, owner, selection, roots } => {
+                self.observe(roots, effects);
+                if self.owner.as_ref() != Some(&owner) || self.last_selection != selection {
+                    effects.push(Effect::Answer(ask, Err(GitFailure::Revoked)));
+                } else if !self.selected.as_ref().is_some_and(|current| matches!(current.setup, Setup::Ready)) {
+                    effects.push(Effect::Answer(ask, Err(GitFailure::NotCheckout)));
+                } else {
+                    self.read_catalog(Catalog::ProjectWorktrees, ask, effects);
                 }
             }
             Event::CommitRequirements {
@@ -1252,6 +1268,12 @@ impl State {
                 {
                     current.catalogs.remove(&catalog);
                     effects.push(Effect::StopCatalog(catalog));
+                    if catalog == CatalogSlot::ProjectWorktrees && current.extent.is_none()
+                        && !matches!(current.setup, Setup::Ready)
+                    {
+                        effects.push(Effect::Answer(ask, Err(GitFailure::Stale)));
+                        return;
+                    }
                     if let Ok(Observed::SyncOptions(offers)) = &result {
                         if !current.comparison.matches(&offers.options.version) {
                             effects.push(Effect::Answer(ask, Err(GitFailure::Stale)));
@@ -1460,6 +1482,22 @@ impl State {
             }
         }
     }
+
+    fn read_catalog(&mut self, catalog: Catalog, ask: u64, effects: &mut Vec<Effect>) {
+        let Some(current) = self.selected.as_mut() else {
+            effects.push(Effect::Answer(ask, Err(GitFailure::Revoked)));
+            return;
+        };
+        let slot = catalog.slot();
+        if let Some(old) = current.catalogs.insert(slot, ask) {
+            effects.push(Effect::StopCatalog(slot));
+            effects.push(Effect::Answer(old, Err(GitFailure::Stale)));
+        }
+        let project = (catalog == Catalog::ProjectWorktrees)
+            .then(|| self.roots.live.0.get(&current.target.workspace).cloned())
+            .flatten();
+        effects.push(Effect::ReadCatalog { catalog, ask, key: current.key.clone(), project });
+    }
 }
 
 pub(crate) fn update(state: &State, event: Event) -> Next<State, Effect> {
@@ -1547,6 +1585,7 @@ mod tests {
             selection: n,
             key: n.to_string(),
             target: target(),
+            expected_folder_path: None,
             roots: roots(1),
         }
     }
@@ -1617,6 +1656,30 @@ mod tests {
                 &Effect::Answer(2, Err(failure))
             ));
         }
+    }
+
+    #[test]
+    fn a_vacant_catalog_cannot_publish_after_discovery_replaces_its_selection() {
+        let vacant = update(&reading(1), Event::Observed {
+            ask: 1, key: "1".into(), roots: roots(1), result: Ok(Observed::Vacant),
+        }).state.unwrap();
+        let catalog = |owner: &str, selection| Event::VacantProjectWorktrees {
+            ask: 2, owner: owner.into(), selection, roots: roots(1),
+        };
+        for request in [catalog("other", 1), catalog("owner", 0)] {
+            assert_eq!(update(&vacant, request).effects, [Effect::Answer(2, Err(GitFailure::Revoked))]);
+        }
+        let started = update(&vacant, catalog("owner", 1));
+        assert!(matches!(started.effects.as_slice(), [Effect::ReadCatalog { ask: 2, .. }]));
+        let switched = update(&started.state.unwrap(), discover(3));
+        assert!(switched.effects.contains(&Effect::Answer(2, Err(GitFailure::Revoked))));
+        let late = update(&switched.state.unwrap(), Event::ReadFinished {
+            key: "1".into(), ask: 2, roots: roots(1),
+            result: Ok(Observed::ProjectWorktrees(wire::GitProjectWorktrees {
+                repositories: Vec::new(), unavailable: Vec::new(),
+            })),
+        });
+        assert!(late.effects.is_empty());
     }
 
     #[test]

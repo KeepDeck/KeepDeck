@@ -157,7 +157,7 @@ export function projectDirectories(project: GitProjectWorktrees | undefined, wor
         return [];
       }
       if (query && ![source, path, detail].some(value => value.toLowerCase().includes(query))) return [];
-      return [{ path, detail }];
+      return [{ path, detail, openId: tree.openId }];
     });
     return worktrees.length ? [{ source, name, worktrees }] : [];
   }) ?? [];
@@ -165,7 +165,7 @@ export function projectDirectories(project: GitProjectWorktrees | undefined, wor
 }
 
 export function directories(workspace: WorkspaceSnapshot, teamId?: string, trees: GitWorktree[] = [],
-  project?: ReturnType<typeof projectDirectories>["attached"]) {
+  project?: ReturnType<typeof projectDirectories>["attached"], selectedPath?: string) {
   const entries: Entry[] = [];
   const byPath = new Map(trees.map(tree => [tree.path, tree]));
   const assigned = new Set<string>();
@@ -180,7 +180,7 @@ export function directories(workspace: WorkspaceSnapshot, teamId?: string, trees
     entries.push({
       key: id === undefined ? "workspace" : "team/" + id, group: "directories", label: name,
       detail: worktree ? detail(worktree) : other?.detail ?? branch,
-      title: other ? `${cwd}\n${other.source}` : cwd, current: teamId === id,
+      title: other ? `${cwd}\n${other.source}` : cwd, current: selectedPath === undefined ? teamId === id : cwd === selectedPath,
       item: worktree ? { teamId: id, worktree } : { teamId: id },
     });
   }
@@ -194,7 +194,7 @@ export function directories(workspace: WorkspaceSnapshot, teamId?: string, trees
     // with separate keys for any other registrations at the same path.
     const key = byPath.get(tree.path) === tree ? "worktree/" + tree.path : "registration/" + tree.id;
     entries.push({
-      key, group: "directories", current: false,
+      key, group: "directories", current: tree.path === selectedPath,
       label: gitName(tree.path.slice(tree.path.lastIndexOf("/") + 1) || tree.path),
       title: gitName(tree.path), detail: detail(tree), item: { standalone: true, worktree: tree },
     });
@@ -212,8 +212,8 @@ export function occupiedTree(trees: GitWorktree[], owner: string, cwd: string | 
   return tree;
 }
 
-export function branchOwner(workspace: WorkspaceSnapshot, teamId: string | undefined, tree: GitWorktree) {
-  const matches = directories(workspace, teamId, [tree]).filter(row =>
+export function branchOwner(workspace: WorkspaceSnapshot, teamId: string | undefined, tree: GitWorktree, selectedPath?: string) {
+  const matches = directories(workspace, teamId, [tree], undefined, selectedPath).filter(row =>
     "worktree" in row.item && row.item.worktree === tree);
   if (matches.length !== 1 || matches[0].current) return;
   const { item, label } = matches[0];

@@ -265,12 +265,6 @@ export function createAppRuntime(
     }, {
       onReviewScope: reviews.select,
       pickParent: () => pickFolder("Choose a parent folder for the working directory"),
-      workspaces: () => deckStore.getSnapshot().workspaces,
-      selectWorkspace: id => application.selectWorkspace(id),
-      async createWorkspace(cwd): Promise<boolean> {
-        const result = await orchestrator.createWorkspace({ name: "", cwd, worktreeBaseDir: null });
-        return result.kind === "accepted";
-      },
     }),
     { capture: path => fileAccess.capture(path), selected: (): void => fileOpen.supersede() },
   );

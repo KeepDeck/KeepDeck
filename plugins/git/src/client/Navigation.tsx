@@ -22,6 +22,8 @@ interface Props {
   workspace: WorkspaceSnapshot;
   scope?: string;
   teamId?: string;
+  selectedPath?: string;
+  openProjectWorktree?(id: string, click: MouseEvent): void;
   referenceGroups: ReferenceGroups;
   initialFolded?: ReadonlySet<Group>;
   groupHeights?: GroupHeights;
@@ -74,7 +76,7 @@ function useDisplayRows<T>(scope: string | undefined, list?: GitResult<T[]>) {
   return rows ?? (shown && shown.scope === scope ? shown.rows : undefined);
 }
 
-export function Navigation({ workspace, scope, teamId, referenceGroups, initialFolded, groupHeights = defaults, onGroupHeights,
+export function Navigation({ workspace, scope, teamId, selectedPath, openProjectWorktree, referenceGroups, initialFolded, groupHeights = defaults, onGroupHeights,
   tagOrder = readTagOrder(), onTagOrder, onFold, onTarget, onReference, onCheckout, onMenu,
   addBranch, addRemote, addWorktree, addTag, remotes, worktrees, covered, dismissForm }: Props) {
   const input = useRef<HTMLInputElement>(null);
@@ -112,10 +114,10 @@ export function Navigation({ workspace, scope, teamId, referenceGroups, initialF
   const tags = useMemo(() => sortedTags(referenceGroups.tags, tagOrder), [referenceGroups.tags, tagOrder]);
   const newestFirst = tagOrder === "newest";
   const { rows, headings } = useMemo(() => navigationRows({
-    directories: directories(workspace, teamId, treeRows, projectRows.attached), ...referenceGroups, tags,
+    directories: directories(workspace, teamId, treeRows, projectRows.attached, selectedPath), ...referenceGroups, tags,
     remotes: remoteRows?.map(remoteEntry) ?? [],
   }, filter, folded, canAdd, showRemotes, canTag, projectCount),
-  [workspace, teamId, referenceGroups, tags, filter, folded, canAdd, showRemotes, canTag, remoteRows, treeRows, projectRows, projectCount]);
+  [workspace, teamId, selectedPath, referenceGroups, tags, filter, folded, canAdd, showRemotes, canTag, remoteRows, treeRows, projectRows, projectCount]);
   const resize = useGroupResize(headings, groupHeights, onGroupHeights,
     JSON.stringify([workspace.id, workspace.instance, scope, filter]), !!filter);
 
@@ -282,6 +284,7 @@ export function Navigation({ workspace, scope, teamId, referenceGroups, initialF
             </div>
             {row.group === "directories" && row.expanded && <ProjectWorktrees
               repositories={projectRows.repositories} unavailable={projectRows.unavailable}
+              open={openProjectWorktree}
               failed={!!project && !project.ok && project.error !== "stale" && project.error !== "revoked"} />}
             {boundary && resize.separator && <div className="kdg-nav-divider" {...resize.separator(boundary)} />}
           </Fragment>

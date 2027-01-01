@@ -9,7 +9,7 @@ import { reasons } from "./GitActivity";
 import { gitName } from "./names";
 import { ConfirmPlan } from "./NavigationForm";
 import { canOpenWorktree, freeBranches } from "./navigationModel";
-import type { WorktreeTarget } from "./objectMenu";
+import { openWorktreeLabel, type WorktreeTarget } from "./objectMenu";
 
 type Mode = "new" | "existing" | "detached";
 
@@ -39,8 +39,8 @@ function consequence(action: GitWorktreeAction) {
   }
 }
 
-export function WorktreeForm({ git, snapshot, trees, target, busy, leaving, close, start, revision }: {
-  git: Pick<GitOperations, "pickWorktreeParent" | "openWorktree" | "planWorktree">;
+export function WorktreeForm({ git, snapshot, trees, target, busy, leaving, close, start, revision, open }: {
+  git: Pick<GitOperations, "pickWorktreeParent" | "planWorktree">;
   snapshot: GitSnapshot;
   trees?: GitResult<GitWorktree[]>;
   target: WorktreeTarget;
@@ -48,14 +48,16 @@ export function WorktreeForm({ git, snapshot, trees, target, busy, leaving, clos
   leaving: boolean;
   close(): void;
   start(plan: GitWorktreePlan, click: MouseEvent): void;
+  open(id: string, click: MouseEvent): void;
   revision: number;
 }) {
   const { scope, version } = snapshot;
   const { kind } = target;
   const tree = kind === "create" ? undefined : target.tree;
-  const registered = kind === "open" && trees?.ok && trees.value.some(row =>
-    row.id === target.tree.id && row.path === target.tree.path && canOpenWorktree(row));
-  const label = kind === "open" ? "Open as workspace" : worktreeLabels[kind];
+  const registered = kind === "open" && trees?.ok ? trees.value.find(row =>
+    row.path === target.tree.path && canOpenWorktree(row) &&
+    (target.tree.registration ? row.registration === target.tree.registration : row.id === target.tree.id)) : undefined;
+  const label = kind === "open" ? openWorktreeLabel : worktreeLabels[kind];
   const destination = kind === "create" || kind === "move";
   const [parent, setParent] = useState<string>();
   const [name, setName] = useState(kind === "move" ? target.tree.path.split("/").pop() ?? "" : "");
@@ -107,23 +109,20 @@ export function WorktreeForm({ git, snapshot, trees, target, busy, leaving, clos
     setFailure(undefined);
   }
   async function choose(click: MouseEvent) {
-    if (busy || leaving || request.current || (kind === "open" && !registered)) return;
+    if (busy || leaving || request.current) return;
+    if (kind === "open") {
+      if (registered) open(registered.id, click);
+      return;
+    }
     const current = request.current = Symbol();
     setWaiting(true);
     reset();
     setParent(undefined);
     try {
-      if (kind === "open") {
-        const opened = await git.openWorktree(scope, target.tree.id, click);
-        if (request.current !== current) return;
-        if (opened.ok) close();
-        else setFailure(opened.error);
-      } else {
-        const picked = await git.pickWorktreeParent(scope, click);
-        if (request.current !== current) return;
-        if (picked.ok) setParent(picked.value ?? undefined);
-        else setFailure(picked.error);
-      }
+      const picked = await git.pickWorktreeParent(scope, click);
+      if (request.current !== current) return;
+      if (picked.ok) setParent(picked.value ?? undefined);
+      else setFailure(picked.error);
     } catch {
       if (request.current === current) setFailure("unavailable");
     } finally {
@@ -151,25 +150,20 @@ export function WorktreeForm({ git, snapshot, trees, target, busy, leaving, clos
   return (
     <section ref={form} className="kdg-plan-form kdg-worktree-form" aria-label={label}
       onChange={reset} onKeyDown={event => {
-        if (event.key === "Escape" && kind === "open" && request.current) {
-          event.preventDefault();
-          event.stopPropagation();
-        }
         if (event.key === "Enter" && !event.nativeEvent.isComposing &&
             event.currentTarget.ownerDocument.activeElement?.tagName === "INPUT") check();
       }}>
-      <header><strong>{label}</strong><Button size="sm" disabled={kind === "open" && waiting} onClick={close}>Cancel</Button></header>
+      <header><strong>{label}</strong><Button size="sm" onClick={close}>Cancel</Button></header>
       <div className="kdg-plan-source kd-selectable">
         {tree && <><span>Current directory</span><bdi>{gitName(tree.path)}</bdi></>}
         {sourceBranch && <><span>Source branch</span><bdi>{gitName(sourceBranch)}</bdi></>}
         {sourceCommit && <code>{sourceCommit}</code>}
       </div>
       {kind === "open" && <>
-        {waiting ? <p role="status">Opening workspace…</p>
-          : !trees ? <p role="status">Checking worktrees…</p>
+        {!trees ? <p role="status">Checking worktrees…</p>
           : !registered ? <p role="alert">Cancel and select the worktree again after refreshing the list.</p>
-          : <p>Open this directory in its workspace or create a workspace for it.</p>}
-        <button type="button" className="kd-btn kd-btn--sm kd-btn--primary" data-git-open={registered ? target.tree.id : undefined}
+          : <p>Show this worktree’s files and history in this project’s Git view.</p>}
+        <button type="button" className="kd-btn kd-btn--sm kd-btn--primary" data-git-open={registered?.id}
           disabled={disabled || !registered} onClick={event => void choose(event.nativeEvent)}>{label}</button>
       </>}
       {kind === "create" && <>

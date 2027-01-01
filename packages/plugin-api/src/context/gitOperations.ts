@@ -134,6 +134,8 @@ export interface GitWorktree {
   bare: boolean;
   locked: boolean;
   prunable: boolean;
+  /** Stable evidence of a linked registration, even when HEAD changes. */
+  registration?: string;
 }
 
 export interface GitProjectWorktrees {
@@ -157,6 +159,17 @@ export interface GitProjectWorktree {
   available: boolean;
   workspace: boolean;
   teams: string[];
+  /** Present when this row can be opened by a trusted click in this project. */
+  openId?: string;
+}
+
+export interface GitOpenedWorktree {
+  scope: GitScope;
+  /** Only present for a selection independent of the project's teams. */
+  worktree?: {
+    path: string;
+    reopen(signal: AbortSignal): Promise<GitResult<GitScope>>;
+  };
 }
 
 export type GitWorktreeAction =
@@ -926,6 +939,8 @@ export type GitResult<T> = { ok: true; value: T } | { ok: false; error: GitFailu
  * single-use. Reopen to inspect the outcome before another attempt. */
 export interface GitSetupAccess {
   readonly cwd: string;
+  /** Can only list or choose a registered project worktree. */
+  readonly projectScope?: string;
   run(request: { kind: "init" } | { kind: "clone"; url: string }, click: MouseEvent, signal: AbortSignal):
     Promise<GitResult<GitConflictOutcome>>;
   close(): void;
@@ -1061,14 +1076,17 @@ export interface GitOperations {
   /** Read configured names even before the first fetch. Local only. */
   remotes(scope: string): Promise<GitResult<GitRemote[]>>;
   worktrees(scope: string): Promise<GitResult<GitWorktree[]>>;
-  /** Read registered checkouts of the current project for display. Rows have no operation IDs.
+  /** Read registered checkouts of the current project. Open IDs only select a checkout.
    * A verified source for the active repository has current: true and an empty worktrees list.
    * Use worktrees() for the active repository's registrations. */
   projectWorktrees?(scope: string): Promise<GitResult<GitProjectWorktrees>>;
   /** Click a data-git-parent button. Only one new child of this folder may be planned. */
   pickWorktreeParent(scope: string, click: MouseEvent): Promise<GitResult<string | null>>;
-  /** Click a data-git-open button bearing the worktree ID. */
-  openWorktree(scope: string, id: string, click: MouseEvent): Promise<GitResult<void>>;
+  /** Click a data-git-open button bearing a local worktree ID or a project open ID.
+   * After replacing the old scope, gives the new selection (possibly a restored
+   * checkout on refusal), or null if no scope survived. */
+  openWorktree(scope: string, id: string, click: MouseEvent, signal?: AbortSignal):
+    Promise<GitResult<void> & { selection?: GitOpenedWorktree | null }>;
   planWorktree(scope: string, version: string, action: GitWorktreeAction): Promise<GitResult<GitWorktreePlan>>;
   /** Check affected tracking refs and local branches. Never contacts a server. */
   planRemote(scope: string, version: string, action: GitRemoteAction): Promise<GitResult<GitRemotePlan>>;

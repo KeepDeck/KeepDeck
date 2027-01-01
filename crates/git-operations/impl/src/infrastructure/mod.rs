@@ -285,6 +285,16 @@ impl GitOperations {
         target: GitTarget,
         selection: u64,
     ) -> Result<GitScope, GitFailure> {
+        self.discover_at(owner, target, selection, None).await
+    }
+
+    pub async fn discover_at(
+        &self,
+        owner: String,
+        target: GitTarget,
+        selection: u64,
+        expected_folder_path: Option<String>,
+    ) -> Result<GitScope, GitFailure> {
         match self
             .request(|ask| Event::Discover {
                 selection,
@@ -292,6 +302,7 @@ impl GitOperations {
                 owner,
                 key: Uuid::new_v4().to_string(),
                 target,
+                expected_folder_path,
                 roots: (self.latest)(),
             })
             .await?
