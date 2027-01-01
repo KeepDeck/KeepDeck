@@ -1410,6 +1410,43 @@ fn a_restored_close_cannot_claim_a_creation_by_path() {
     }
 }
 
+/// A crash before the folders were planned does not keep the workspace
+/// closing. Nothing proves the checkout ours: it stays, and is said to.
+#[test]
+fn a_close_restored_before_its_plan_ends_the_workspace_and_keeps_an_unproven_checkout() {
+    let close = Entry {
+        op: OpId(7),
+        workspace: ws(),
+        work: Work::Close {
+            target: Target::Workspace,
+            teams: vec![team("1"), team("r")],
+            panes: vec![PaneId(1), PaneId(2), PaneId(3)],
+            consent: consent_for_team_1(),
+            removals: vec![],
+            space: Some(Dir::new("/repo/.git")),
+        },
+        joined: vec![],
+        commands: vec![],
+        done: vec![],
+    };
+    let boot = |deck: DeckFacts, journal: Vec<Entry>| {
+        let mut sim = Sim::new(journal);
+        let ask = sim.next_ask();
+        sim.send(Event::Handshake { ask, deck, load: Load::Loaded, starts: None });
+        sim.drive();
+        assert!(!sim.cleaned.iter().any(|how| matches!(how, Clean::Checkout { .. } | Clean::BranchAt { .. })), "{:?}", sim.cleaned);
+        assert!(sim.state.ops[&OpId(7)].owed, "what stands is owed");
+        sim
+    };
+    let first = boot(deck(), vec![close]);
+    assert!(first.state.world.workspaces.is_empty());
+    assert!(first.carried.iter().any(|cmd| matches!(cmd, Cmd::WorktreeNotDeleted { path, .. } if *path == Dir::new("/wt/kd-app-1"))), "no notice: {:?}", first.carried);
+
+    let disk: Vec<Entry> = first.disk.into_values().collect();
+    let next = boot(DeckFacts { workspaces: vec![] }, disk.clone());
+    assert_eq!(next.disk.into_values().collect::<Vec<_>>(), disk, "the debt is kept as it was");
+}
+
 /// Git refuses the taken-over creation — the path is another branch's
 /// checkout. Nothing proves the folder this ticket's, and it is not deleted.
 #[test]

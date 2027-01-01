@@ -291,8 +291,9 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], deck: &DeckFacts
             // Old removal plans name places and may contain a branch tip.
             // Neither proves ownership. Keep unfinished plans on disk, but
             // allow the non-Git tail of a completed plan to finish.
+            // A folder with no plan yet has had no step: the Close goes on
+            // and plans it, deleting nothing without the folder's receipt.
             owed = consent.tickets.iter().any(|id| journal.iter().any(|e| e.op == *id))
-                || consent.folders.iter().any(|folder| !removals.iter().any(|r| r.path == folder.path && r.repo == folder.repo))
                 || removals.iter().any(|r| {
                     let checkout = entry.done.contains(&Step::Checkout { path: r.path.clone() });
                     let branches = r.branches.iter().all(|name| entry.done.contains(&Step::Branch { repo: r.repo.clone(), name: name.clone() }));
