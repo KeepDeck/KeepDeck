@@ -6,6 +6,10 @@ use serde::{Deserialize, Serialize};
 pub struct Request {
     pub workspace: WorkspaceId,
     pub team: Option<TeamId>,
+    /// The project folder it is made through, for a request of no team. An
+    /// entry written before it was named is only observed, never run again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_id: Option<String>,
     pub generation: u64,
     pub ticket: Ticket,
 }

@@ -19,10 +19,10 @@ import type { SessionId } from "./SessionId";
 import type { SessionKey } from "./SessionKey";
 import type { StartIdle } from "./StartIdle";
 import type { StartTarget } from "./StartTarget";
-import type { TeamBinding } from "./TeamBinding";
 import type { TeamDestination } from "./TeamDestination";
 import type { TeamId } from "./TeamId";
 import type { TeamPlace } from "./TeamPlace";
+import type { TeamSource } from "./TeamSource";
 import type { WakeEdit } from "./WakeEdit";
 import type { WorkspaceDraft } from "./WorkspaceDraft";
 import type { WorkspaceId } from "./WorkspaceId";
@@ -33,9 +33,10 @@ import type { WorkspaceSettings } from "./WorkspaceSettings";
  */
 export type Cmd = { "kind": "addWorkspace", workspace: WorkspaceId, draft: WorkspaceDraft, } | { "kind": "addFolder", workspace: WorkspaceId, instance: string | null, expected: Array<ProjectFolder>, folder: ProjectFolder, } | { "kind": "changeFolder", workspace: WorkspaceId, instance: string | null, expected: Array<ProjectFolder>, folderId: string, target: Array<ProjectFolder>, 
 /**
- * The complete set of Main targets to update with a moved folder.
+ * Every team that runs in the folder itself, to follow it when it
+ * was only moved. None: another folder takes its place.
  */
-mainTeams?: Array<TeamId>, } | { "kind": "detachFolder", workspace: WorkspaceId, instance: string | null, expected: Array<ProjectFolder>, folderId: string, } | { "kind": "applyWorkspaceEdit", workspace: WorkspaceId, 
+movedTeams?: Array<TeamId>, } | { "kind": "detachFolder", workspace: WorkspaceId, instance: string | null, expected: Array<ProjectFolder>, folderId: string, } | { "kind": "applyWorkspaceEdit", workspace: WorkspaceId, 
 /**
  * Only a replay on a replacement page has no instance.
  */
@@ -43,7 +44,7 @@ instance: string | null, expected: WorkspaceSettings, target: WorkspaceSettings,
 /**
  * The project folder the new worktree belongs to, once proven.
  */
-target?: TeamBinding, } | { "kind": "failTeam", workspace: WorkspaceId, team: TeamId, reason: string, } | { "kind": "addPane", start?: ResumeStart, workspace: WorkspaceId, team: TeamId, pane: PaneId, draft: Draft, assignmentUuid?: string, } | { "kind": "movePane", workspace: WorkspaceId, pane: PaneId, to: TeamId, newRoot: boolean, assignmentUuid?: string, role: string | null, } | { "kind": "assignSeat", workspace: WorkspaceId, pane: PaneId, assignment: Assignment, assignmentUuid?: string, } | { "kind": "identifyAssignments", assignments: { [key in PaneId]: string }, } | { "kind": "removePane", workspace: WorkspaceId, pane: PaneId, } | { "kind": "removeTeam", workspace: WorkspaceId, team: TeamId, } | { "kind": "removeWorkspace", workspace: WorkspaceId, } | { "kind": "markArchived", workspace: WorkspaceId, panes: Array<PaneId>, park: Array<PaneId>, } | { "kind": "settleArchive", workspace: WorkspaceId, disarmOwed: boolean, } | { "kind": "clearArchived", workspace: WorkspaceId, } | { "kind": "markStopped", workspace: WorkspaceId, instance: string, pane: PaneId, } | { "kind": "markSuspended", workspace: WorkspaceId, pane: PaneId, putBack?: boolean, } | { "kind": "clearSuspended", workspace: WorkspaceId, pane: PaneId, } | { "kind": "beginFresh", change: FreshStart, } | { "kind": "setWake", target: StartTarget, edit: WakeEdit, expected: StartIdle, conversation: SessionKey | null, } | { "kind": "deleteTeamTasks", workspace: WorkspaceId, team: TeamId, } | { "kind": "forgetBoards", workspace: WorkspaceId, } | { "kind": "retainTeams", teams: Array<TeamId>, } | { "kind": "forgetPaneMail", workspace: WorkspaceId, pane: PaneId, } | { "kind": "retainPanes", panes: Array<PaneId>, } | { "kind": "retire", workspace: WorkspaceId, pane: PaneId, expectedOpen?: CommandId, } | { "kind": "retireSeat", pane: PaneId, terminal: SessionId, expectedOpen: CommandId, activity: SeatActivity, } | { "kind": "probeDir", target: StartTarget, dir: Dir, } | { "kind": "preparePlan", target: StartTarget, mode: PlanMode, cwd: Dir, } | { "kind": "measure", target: StartTarget, plan: CommandId, pass: Pass, epoch: number, } | { "kind": "openPane", target: StartTarget, 
+source?: TeamSource, } | { "kind": "failTeam", workspace: WorkspaceId, team: TeamId, reason: string, } | { "kind": "addPane", start?: ResumeStart, workspace: WorkspaceId, team: TeamId, pane: PaneId, draft: Draft, assignmentUuid?: string, } | { "kind": "movePane", workspace: WorkspaceId, pane: PaneId, to: TeamId, assignmentUuid?: string, role: string | null, } | { "kind": "assignSeat", workspace: WorkspaceId, pane: PaneId, assignment: Assignment, assignmentUuid?: string, } | { "kind": "identifyAssignments", assignments: { [key in PaneId]: string }, } | { "kind": "removePane", workspace: WorkspaceId, pane: PaneId, } | { "kind": "removeTeam", workspace: WorkspaceId, team: TeamId, } | { "kind": "removeWorkspace", workspace: WorkspaceId, } | { "kind": "markArchived", workspace: WorkspaceId, panes: Array<PaneId>, park: Array<PaneId>, } | { "kind": "settleArchive", workspace: WorkspaceId, disarmOwed: boolean, } | { "kind": "clearArchived", workspace: WorkspaceId, } | { "kind": "markStopped", workspace: WorkspaceId, instance: string, pane: PaneId, } | { "kind": "markSuspended", workspace: WorkspaceId, pane: PaneId, putBack?: boolean, } | { "kind": "clearSuspended", workspace: WorkspaceId, pane: PaneId, } | { "kind": "beginFresh", change: FreshStart, } | { "kind": "setWake", target: StartTarget, edit: WakeEdit, expected: StartIdle, conversation: SessionKey | null, } | { "kind": "deleteTeamTasks", workspace: WorkspaceId, team: TeamId, } | { "kind": "forgetBoards", workspace: WorkspaceId, } | { "kind": "retainTeams", teams: Array<TeamId>, } | { "kind": "forgetPaneMail", workspace: WorkspaceId, pane: PaneId, } | { "kind": "retainPanes", panes: Array<PaneId>, } | { "kind": "retire", workspace: WorkspaceId, pane: PaneId, expectedOpen?: CommandId, } | { "kind": "retireSeat", pane: PaneId, terminal: SessionId, expectedOpen: CommandId, activity: SeatActivity, } | { "kind": "probeDir", target: StartTarget, dir: Dir, } | { "kind": "preparePlan", target: StartTarget, mode: PlanMode, cwd: Dir, } | { "kind": "measure", target: StartTarget, plan: CommandId, pass: Pass, epoch: number, } | { "kind": "openPane", target: StartTarget, 
 /**
  * Reports for terminals through this id predate this open, even
  * when the page never received the previous spawn's reply.

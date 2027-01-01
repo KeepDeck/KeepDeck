@@ -34,8 +34,7 @@ export interface PaneFacts {
 export interface WorkspaceFacts {
   id: string;
   name: string;
-  cwd: string;
-  folders?: ProjectFolder[];
+  folders: ProjectFolder[];
   mark: string | null;
   /** Where its new worktrees go; none: a new worktree needs a place typed by
    * hand. */
@@ -91,8 +90,7 @@ export function deckFactsOf(workspaces: readonly Workspace[]): DeckFacts {
     workspaces: workspaces.map((ws) => ({
       id: ws.id,
       name: ws.name,
-      cwd: ws.folders?.[0]?.path ?? ws.cwd,
-      ...(ws.folders && { folders: folderFactsOf(ws.folders) }),
+      folders: folderFactsOf(ws.folders),
       mark: ws.mark ?? null,
       worktreeBase: ws.worktreeBaseDir,
       archived: ws.archived?.phase === "archived",

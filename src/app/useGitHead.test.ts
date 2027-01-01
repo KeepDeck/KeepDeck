@@ -47,7 +47,7 @@ const restored = (): DeckState => ({
       id: "ws-1",
       instance: createWorkspaceInstance(),
       name: "ws",
-      cwd: "/repo",
+      folders: [{ id: "root", path: "/repo" }],
       worktreeBaseDir: null,
       teams: [
         { id: "team-1", name: "one", location: { kind: "attached", cwd: "/wt/one", branch: "kd/ws/1" } },

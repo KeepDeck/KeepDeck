@@ -7,7 +7,7 @@ const workspace = (id: string): Workspace => ({
   id,
   instance: createWorkspaceInstance(),
   name: id,
-  cwd: `/${id}`,
+  folders: [{ id: "root", path: `/${id}` }],
   worktreeBaseDir: null,
   panes: [],
 });

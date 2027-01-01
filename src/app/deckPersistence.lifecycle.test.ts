@@ -286,7 +286,7 @@ describe("the deck's boot snapshot and saved revisions", () => {
 
     store.dispatch({
       type: "createWorkspace",
-      workspace: { id: "ws-2", instance: createWorkspaceInstance(), name: "api", cwd: "/api", worktreeBaseDir: null, panes: [] },
+      workspace: { id: "ws-2", instance: createWorkspaceInstance(), name: "api", folders: [{ id: "root", path: "/api" }], worktreeBaseDir: null, panes: [] },
       at: "2026-01-01T00:00:00.000Z",
     });
     await vi.runAllTimersAsync();

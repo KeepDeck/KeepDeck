@@ -95,7 +95,8 @@ export function registerModelCommands(
         const ws = targetWorkspace(deps.deck(), requiredStr(args, "workspace"));
         const team = str(args, "team");
         const agent = targetAgentType(deps.agents(), requiredStr(args, "agentType"));
-        const cwd = team === undefined ? ws.cwd : teamFolder(ws, targetTeam(ws, team));
+        const cwd = team !== undefined ? teamFolder(targetTeam(ws, team)) : ws.folders.length === 1 ? ws.folders[0].path : null;
+        if (cwd === null) throw refused({ kind: "teamRequired" });
         const place = { agent, workspace: { id: ws.id, instance: ws.instance }, cwd };
         return modelsListed(agent, await askInTime(deps.models, place, "held"));
       },

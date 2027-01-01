@@ -10,15 +10,13 @@ use keepdeck_tasks::infrastructure::store::{BoardChange, ChangeSet, TaskWrite};
 /// The deck: `ws-a` with team-1 and team-2, `ws-b` with team-x.
 pub fn deck() -> DeckFacts {
     let workspace = |id: &str, teams: &[&str]| WorkspaceFacts {
-        folders: None,
         mark: None,
         id: WorkspaceId(id.into()),
         name: id.into(),
-        cwd: Dir::new(&format!("/{id}")),
+        folders: vec![crate::lifecycle::testing::folder("root", &format!("/{id}"))],
         worktree_base: None,
         archived: false,
         archiving: false,
-        repo: None,
         teams: teams
             .iter()
             .map(|team| TeamFacts { common: None, id: TeamId((*team).into()), at: TeamAtFacts::Attached { cwd: Dir::new(&format!("/{id}/{team}")), branch: None } })

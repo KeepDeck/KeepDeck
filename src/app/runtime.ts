@@ -894,16 +894,21 @@ export function createAppRuntime(
     previewClose: previewIntent,
     models: modelCatalogs,
     roles: { catalog: getRoleCatalog, create: createRole },
-    previewMcpTeam: (workspace, directory) => {
-      const folders = workspace.folders ?? [{ id: "root", path: workspace.cwd }];
+    previewMcpTeam: async (workspace, directory) => {
+      const { folders } = workspace;
       const stale = { kind: "refused", refusal: { kind: "workspaceChanged" } } as const;
-      return withFolderFacts<Awaited<ReturnType<typeof previewMcpTeam>>>(workspace, folders[0].id, stale, async (read, current) => {
+      const [attached] = folders;
+      // Every place a team can get is reached through a folder.
+      if (!attached) return { kind: "refused", refusal: { kind: "directoryRequired" } };
+      // A read names some folder of the project. Which one says nothing here:
+      // the machine finds the place by `directory` alone.
+      return withFolderFacts<Awaited<ReturnType<typeof previewMcpTeam>>>(workspace, attached.id, stale, async (read, current) => {
         const answer = await previewMcpTeam(read, folders, workspace.worktreeBaseDir, directory);
         if (answer.kind === "ready" && answer.site.kind === "new") {
           // Other team starts advance the usage snapshot without changing this source.
           const live = findWorkspaceByRef(deckStore.getSnapshot().workspaces, workspace);
           return live && !live.archived && !lifecycleConnection.failed() &&
-            live.folders === workspace.folders && live.cwd === workspace.cwd &&
+            live.folders === workspace.folders &&
             live.worktreeBaseDir === workspace.worktreeBaseDir ? answer : stale;
         }
         return current() ? answer : stale;

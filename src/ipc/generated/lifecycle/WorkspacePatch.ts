@@ -3,4 +3,4 @@
 /**
  * Missing fields stay put. Blank letters and base clear those settings.
  */
-export type WorkspacePatch = { name?: string, mark?: string, cwd?: string, worktreeBaseDir?: string, };
+export type WorkspacePatch = { name?: string, mark?: string, worktreeBaseDir?: string, };

@@ -9,7 +9,7 @@ const ws = (id: string, name: string, cwd: string, archived?: WorkspaceArchived,
   id,
   instance: createWorkspaceInstance(),
   name,
-  cwd,
+  folders: [{ id: "root", path: cwd }],
   worktreeBaseDir: null,
   panes: [],
   ...(archived && { archived }),
@@ -126,13 +126,13 @@ describe("projectFolderGroups", () => {
     const project = ws("ws-kernel", "Kernel project", k0.path, undefined, {
       folders: [k0, kernel, notes],
       teams: [
-        { id: "main-team", name: "Research", target: { kind: "main", folderId: kernel.id }, location: { kind: "attached", cwd: kernel.path } },
+        { id: "main-team", name: "Research", source: { folderId: kernel.id }, location: { kind: "attached", cwd: kernel.path } },
         { id: "legacy-team", name: "Kernel maintenance", location: { kind: "attached", cwd: kernel.path } },
         { id: "linked-team", name: "k0", location: { kind: "attached", cwd: checkoutPath } },
         // Its worktree was made after the list was read.
         {
           id: "moved-team", name: "UART", location: { kind: "attached", cwd: "/worktrees/uart", branch: "uart" },
-          target: { kind: "linked", folderId: kernel.id, path: "/worktrees/uart", registration: { checkout: "1:3", admin: "1:4" } },
+          source: { folderId: kernel.id, registration: { checkout: "1:3", admin: "1:4" } },
         },
       ],
     });

@@ -8,15 +8,16 @@ import { shortPath } from "./paths";
  * already highlighted changes nothing. And a root that is no longer offered
  * (its worktree was removed with its team) snaps back to the highlight's
  * directory, or the workspace folder, instead of staying on a path nobody
- * can read any more.
+ * can read any more. A project without a single folder of its own has
+ * nothing to fall back on: the tab shows no root until one is picked.
  *
  * Pure: the state is a value, the same object comes back when nothing
  * changed, so a render may reconcile it without a loop.
  */
 
 export interface RootSelection {
-  /** The root shown. */
-  readonly target: string;
+  /** The root shown, if there is one. */
+  readonly target: string | undefined;
   /** The highlight this selection last followed — a change of it is what
    * moves the target off a hand pick. */
   readonly seenSelected: string | null;
@@ -26,7 +27,7 @@ export interface RootSelectionInput {
   selectedPaneId: string | null;
   panes: ReadonlyArray<{ id: string; cwd?: string }>;
   /** The workspace folder — where the tab lands with no highlight to follow. */
-  fallback: string;
+  fallback?: string;
   /** Every root the tab offers right now. */
   roots: ReadonlyArray<string>;
 }
@@ -51,7 +52,7 @@ export function followRootSelection(
     seenSelected = input.selectedPaneId;
     target = highlighted(input) ?? target;
   }
-  if (!input.roots.includes(target)) {
+  if (target === undefined || !input.roots.includes(target)) {
     target = highlighted(input) ?? input.fallback;
   }
   return target === state.target && seenSelected === state.seenSelected
@@ -66,14 +67,14 @@ function highlighted(input: RootSelectionInput): string | undefined {
 /** The folders offered by Files and Run in pane order, each once, with
  * the workspace folder last even when a pane is running there. */
 export function workspaceRoots({ workspace, selectedPaneId }: {
-  workspace: { cwd: string; panes: ReadonlyArray<{ id: string; cwd?: string; branch?: string }> };
+  workspace: { cwd?: string; panes: ReadonlyArray<{ id: string; cwd?: string; branch?: string }> };
   selectedPaneId: string | null;
 }) {
   const labels = new Map<string, string>();
   for (const { cwd, branch } of workspace.panes) {
     if (cwd && cwd !== workspace.cwd) labels.set(cwd, branch ?? shortPath(cwd));
   }
-  labels.set(workspace.cwd, "Workspace folder");
+  if (workspace.cwd) labels.set(workspace.cwd, "Workspace folder");
   return {
     targets: Array.from(labels, ([value, label]) => ({ value, label })),
     input: { selectedPaneId, panes: workspace.panes, fallback: workspace.cwd, roots: Array.from(labels.keys()) },

@@ -8,7 +8,7 @@ import { intentOutcomeText } from "./lifecycleWords";
 
 const AT = "2026-11-16T00:00:00.000Z";
 const ws = (panes: SeatedPane[]): Workspace =>
-  seatOnRoot({ id: "ws-1", instance: createWorkspaceInstance(), name: "Web", cwd: "/repo", worktreeBaseDir: null, panes });
+  seatOnRoot({ id: "ws-1", instance: createWorkspaceInstance(), name: "Web", folders: [{ id: "root", path: "/repo" }], worktreeBaseDir: null, panes });
 const first = (view: { message: string }) => view.message.split("\n\n")[0];
 
 describe("archiveConfirmView", () => {

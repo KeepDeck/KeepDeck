@@ -96,7 +96,7 @@ function held<T>() {
 
 const refusal = (why: "taken", address: string): Seating => ({ kind: "refused", refusal: { why: { kind: why }, address, open: [{ role: "impl", address: "impl-1" }] } });
 
-const workspace: Cmd = { kind: "addWorkspace", workspace: "ws-a", draft: { name: "app", cwd: "/repo", worktreeBaseDir: null } };
+const workspace: Cmd = { kind: "addWorkspace", workspace: "ws-a", draft: { name: "app", worktreeBaseDir: null, folders: [{ id: "root", path: "/repo" }] } };
 const member = (pane: string, role: string, extra: object = {}) => ({ pane, draft: { agentType: "claude", role, ...extra } });
 const team = (members: ReturnType<typeof member>[], id = "team-n", n = 1): Cmd => ({
   kind: "addTeam",
@@ -106,6 +106,11 @@ const team = (members: ReturnType<typeof member>[], id = "team-n", n = 1): Cmd =
   place: { kind: "attached", cwd: `/wt/kd-app-${n}`, branch: `kd/app/${n}` },
   members,
 });
+/** A standing team with nobody on it, for a member to move to. */
+const rootTeam: Cmd = {
+  kind: "addTeam", workspace: "ws-a", team: "team-root", draft: { name: "root" }, members: [],
+  place: { kind: "attached", cwd: "/repo", branch: null, source: { folderId: "root" } },
+};
 const seat = (pane: string, role: string, extra: object = {}): Cmd => ({ kind: "addPane", workspace: "ws-a", team: "team-n", pane, draft: member(pane, role, extra).draft });
 
 describe("assignment identity", () => {
@@ -129,11 +134,12 @@ describe("assignment identity", () => {
   it("preserves identity on renumbering and changes it once on a move to another team", async () => {
     const { carry, ws, owner } = rig();
     await carry(workspace);
+    await carry(rootTeam);
     await carry(team([member("pane-1", "lead")]));
     await carry({ kind: "addPane", workspace: "ws-a", team: "team-n", pane: "pane-2", draft: member("pane-2", "impl-1").draft, assignmentUuid: first });
     expect(await owner.reassign("ws-a", "pane-1", "pane-2", "impl-2")).toMatchObject({ ok: true });
     expect(ws()?.panes[1].team.assignmentUuid).toBe(first);
-    const cmd: Cmd = { kind: "movePane", workspace: "ws-a", pane: "pane-2", to: "team-root", newRoot: true, role: null, assignmentUuid: second };
+    const cmd: Cmd = { kind: "movePane", workspace: "ws-a", pane: "pane-2", to: "team-root", role: null, assignmentUuid: second };
     expect((await carry(cmd)).kind).toBe("applied");
     expect((await carry({ ...cmd, assignmentUuid: third })).kind).toBe("unchanged");
     expect(ws()?.panes[1].team.assignmentUuid).toBe(second);
@@ -159,7 +165,7 @@ describe("the deck's owner of lifecycle commands", () => {
   it("replays workspace edits only over their source or their exact result", async () => {
     const { carry, store, ws } = rig();
     await carry(workspace);
-    const expected = { name: "app", cwd: "/repo", worktreeBaseDir: null, mark: null };
+    const expected = { name: "app", worktreeBaseDir: null, mark: null };
     const target = { ...expected, name: "new", mark: "N" };
     const replay: Cmd = { kind: "applyWorkspaceEdit", workspace: "ws-a", instance: null, expected, target };
     expect(await carry(replay)).toEqual({ kind: "applied", revision: store.revision() });
@@ -174,7 +180,7 @@ describe("the deck's owner of lifecycle commands", () => {
   it("adds a workspace from its draft, answers the revision it landed at, and answers a repeat unchanged", async () => {
     const { store, carry, ws } = rig();
     const folders = [{ id: "a", path: "/repo" }, { id: "b", path: "/notes", identity: "original" }];
-    const draft = { name: "app", cwd: "/repo", worktreeBaseDir: null, folders };
+    const draft = { name: "app", worktreeBaseDir: null, folders };
     const add: Cmd = { kind: "addWorkspace", workspace: "ws-a", draft };
     expect(await carry(add)).toEqual({ kind: "applied", revision: store.revision() });
     const revision = store.revision();
@@ -233,7 +239,7 @@ describe("the deck's owner of lifecycle commands", () => {
     expect(JSON.parse(serializeDeck(store.getSnapshot())).workspaces[0]).toEqual({
       ...stored.workspaces[0], folders: [root, extra, last],
     });
-    // This team's saved target is still implicit in memory until a reload.
+    // Nothing ties this team to the folder it runs in.
     expect((await carry({
       kind: "addTeam", workspace: "ws-a", team: "team-b", draft: { name: "B" }, members: [],
       place: { kind: "attached", cwd: second.path, branch: null },
@@ -241,16 +247,13 @@ describe("the deck's owner of lifecycle commands", () => {
     const prior = JSON.parse(serializeDeck(store.getSnapshot())).workspaces[0];
     const first = { ...detach, folderId: root.id, expected: [root, second, last] };
     expect((await carry(first)).kind).toBe("applied");
-    expect(ws()?.cwd).toBe(second.path);
-    expect(JSON.parse(serializeDeck(store.getSnapshot())).workspaces[0]).toEqual({
-      ...prior, cwd: second.path, folders: [extra, last],
-    });
+    expect(JSON.parse(serializeDeck(store.getSnapshot())).workspaces[0]).toEqual({ ...prior, folders: [extra, last] });
     expect(await carry({ ...first, instance: null })).toEqual({ kind: "unchanged", revision: store.revision() });
 
-    // B kept its independent target. Only C was created on Main(second).
+    // B keeps its directory. Only C was put in this folder.
     expect((await carry({
       kind: "addTeam", workspace: "ws-a", team: "team-c", draft: { name: "C" }, members: [member("pane-2", "lead")],
-      place: { kind: "attached", cwd: second.path, branch: null },
+      place: { kind: "attached", cwd: second.path, branch: null, source: { folderId: second.id } },
     })).kind).toBe("seated");
     const moved = {
       ...second, path: "/new", gitIdentity: { ...gitIdentity, root: "/new", common: "/new/.git" },
@@ -258,13 +261,12 @@ describe("the deck's owner of lifecycle commands", () => {
     };
     const change: Cmd = {
       kind: "changeFolder", workspace: "ws-a", instance: store.getSnapshot().workspaces[0].instance,
-      folderId: second.id, expected: [second, last], target: [moved, last], mainTeams: ["team-c"],
+      folderId: second.id, expected: [second, last], target: [moved, last], movedTeams: ["team-c"],
     };
     expect((await carry(change)).kind).toBe("applied");
     const reload = hydrateDeck(serializeDeck(store.getSnapshot()));
     if (reload.kind !== "ok") throw new Error(reload.kind);
     actions.hydrate(reload.deck.state);
-    expect(ws()?.cwd).toBe(moved.path);
     expect(ws()?.folders).toEqual([{ ...moved, future: true, gitIdentity: { ...moved.gitIdentity, extra: 1 } }, last]);
     expect(ws()?.teams?.map((t) => t.location)).toMatchObject([{ cwd: "/wt/kd-app-1" }, { cwd: "/second" }, { cwd: "/new" }]);
     expect(ws()?.panes.find((pane) => pane.id === "pane-2")?.start).toEqual({ kind: "fixed", cwd: "/second" });
@@ -272,9 +274,9 @@ describe("the deck's owner of lifecycle commands", () => {
     expect((await carry({ ...change, instance: null, target: [{ ...moved, sessionOrigins: [] }, last] })).kind).toBe("rejected");
     const legacy = { ...moved, sessionOrigins: [{ conversation: { agent: "cli", session: "s" }, cwd: second.path }] };
     expect((await carry({ ...change, instance: null, target: [legacy, last] })).kind).toBe("rejected");
-    expect((await carry({ ...change, instance: null, mainTeams: ["team-b"] })).kind).toBe("rejected");
+    expect((await carry({ ...change, instance: null, movedTeams: ["team-b"] })).kind).toBe("rejected");
 
-    const destination = { cwd: moved.path, branch: null, target: { kind: "main", folderId: second.id } } as const;
+    const destination = { cwd: moved.path, branch: null, source: { folderId: second.id } } as const;
     const place = { kind: "checking", instance: "old", folderId: second.id, replay: destination } as const;
     const retarget: Cmd = {
       kind: "changeTeamTarget", workspace: "ws-a", team: "team-c", place,
@@ -282,23 +284,23 @@ describe("the deck's owner of lifecycle commands", () => {
     };
     const hydrated = store.revision();
     expect(await carry(retarget)).toEqual({ kind: "unchanged", revision: hydrated });
-    const mismatch = { ...destination, target: { ...destination.target, folderId: last.id } };
+    const mismatch = { ...destination, source: { folderId: last.id } };
     expect((await carry({ ...retarget, place: { ...place, replay: mismatch } })).kind).toBe("rejected");
     expect(store.revision()).toBe(hydrated);
 
     // The same team goes on to a worktree made for it, once.
     const review = {
       cwd: "/wt/review", branch: "review",
-      target: { kind: "linked", folderId: last.id, path: "/wt/review", registration: { checkout: "1:3", admin: "1:4" } },
+      source: { folderId: last.id, registration: { checkout: "1:3", admin: "1:4" } },
     } as const;
     const move: Cmd = { kind: "moveTeam", workspace: "ws-a", team: "team-c", from: destination, to: review };
     expect((await carry({ ...move, from: mismatch })).kind).toBe("rejected");
     expect(store.revision()).toBe(hydrated);
     expect(await carry(move)).toEqual({ kind: "applied", revision: hydrated + 1 });
     expect(await carry(move)).toEqual({ kind: "unchanged", revision: hydrated + 1 });
-    expect(ws()?.teams?.find((row) => row.id === "team-c")).toMatchObject({ location: { cwd: review.cwd, branch: review.branch }, target: review.target });
+    expect(ws()?.teams?.find((row) => row.id === "team-c")).toMatchObject({ location: { cwd: review.cwd, branch: review.branch }, source: review.source });
     expect(ws()?.panes.find((pane) => pane.id === "pane-2")?.start).toEqual({ kind: "fixed", cwd: "/second" });
-    expect(store.lifecycleRoots().get("ws-a")?.teams["team-c"]).toMatchObject({ cwd: review.cwd, target: review.target });
+    expect(store.lifecycleRoots().get("ws-a")?.teams["team-c"]).toMatchObject({ cwd: review.cwd, source: review.source });
   });
 
   it("suspends local agents and parks remote clients in one archive write, even on redelivery", async () => {
@@ -524,29 +526,30 @@ describe("the deck's owner of lifecycle commands", () => {
     expect(ws()?.panes.map((pane) => pane.id)).toEqual(["pane-1", "pane-2"]);
   });
 
-  it("moves a member to a root team it mints under the machine's id, its role carried as onto a team holding nobody", async () => {
+  it("moves a member to a standing team, its role carried as onto a team holding nobody, and to no other", async () => {
     const { carry, roster, ws } = rig();
     await carry(workspace);
     await carry(team([member("pane-1", "lead", { session: { id: "s-1" } }), member("pane-2", "reviewer-1")]));
-    expect((await carry({ kind: "movePane", workspace: "ws-a", pane: "pane-1", to: "team-root", newRoot: true, role: null })).kind).toBe("applied");
+    expect((await carry({ kind: "movePane", workspace: "ws-a", pane: "pane-1", to: "team-root", role: null })).kind).toBe("rejected");
+    await carry(rootTeam);
+    expect((await carry({ kind: "movePane", workspace: "ws-a", pane: "pane-1", to: "team-root", role: null })).kind).toBe("applied");
     expect(roster.carry).toHaveBeenLastCalledWith([], at("lead"));
     const moved = ws()?.panes.find((pane) => pane.id === "pane-1");
     expect(moved?.team).toEqual({ teamId: "team-root", role: "lead", roleId: null });
     expect(moved?.session).toBeUndefined();
-    const current = ws();
-    expect(current && findTeam(current, "team-root")?.location).toEqual({ kind: "attached", cwd: "/repo" });
-    expect((await carry({ kind: "movePane", workspace: "ws-a", pane: "pane-1", to: "team-root", newRoot: true, role: null })).kind).toBe("unchanged");
+    expect((await carry({ kind: "movePane", workspace: "ws-a", pane: "pane-1", to: "team-root", role: null })).kind).toBe("unchanged");
   });
 
   it("moves a member under the role the person picked, the team's roster asked without it, and refuses one the catalog refuses", async () => {
     const { carry, roster, ws } = rig();
     await carry(workspace);
+    await carry(rootTeam);
     await carry(team([member("pane-1", "lead"), member("pane-2", "reviewer-1")]));
-    expect((await carry({ kind: "movePane", workspace: "ws-a", pane: "pane-2", to: "team-root", newRoot: true, role: "lead" })).kind).toBe("applied");
+    expect((await carry({ kind: "movePane", workspace: "ws-a", pane: "pane-2", to: "team-root", role: "lead" })).kind).toBe("applied");
     expect(roster.admit).toHaveBeenLastCalledWith([], ["lead"]);
     expect(ws()?.panes.find((pane) => pane.id === "pane-2")?.team).toEqual({ teamId: "team-root", role: "lead", roleId: null });
     roster.admit.mockResolvedValueOnce(judged(refusal("taken", "lead")));
-    const refused = await carry({ kind: "movePane", workspace: "ws-a", pane: "pane-1", to: "team-root", newRoot: false, role: "lead" });
+    const refused = await carry({ kind: "movePane", workspace: "ws-a", pane: "pane-1", to: "team-root", role: "lead" });
     expect(roster.admit).toHaveBeenLastCalledWith([at("lead")], ["lead"]);
     expect(refused).toEqual({ kind: "rejected", why: { kind: "role", why: "taken", role: "lead", open: ["impl-1"] } });
     expect(ws()?.panes.find((pane) => pane.id === "pane-1")?.team.teamId).toBe("team-n");
@@ -555,25 +558,26 @@ describe("the deck's owner of lifecycle commands", () => {
   it("carries a moved member's whole seat, and writes the one the catalog gives", async () => {
     const { carry, roster, ws } = rig();
     await carry(workspace);
+    await carry(rootTeam);
     roster.admit.mockResolvedValueOnce(judged<Seating>({ kind: "seated", seats: [{ address: "lead", roleId: "chief" }] }));
     await carry(team([member("pane-1", "chief")]));
-    expect((await carry({ kind: "movePane", workspace: "ws-a", pane: "pane-1", to: "team-root", newRoot: true, role: null })).kind).toBe("applied");
+    expect((await carry({ kind: "movePane", workspace: "ws-a", pane: "pane-1", to: "team-root", role: null })).kind).toBe("applied");
     expect(roster.carry).toHaveBeenLastCalledWith([], { address: "lead", roleId: "chief" });
     expect(ws()?.panes[0].team).toEqual({ teamId: "team-root", role: "lead", roleId: "chief" });
   });
 
-  it("mints no root team for a move the catalog refuses", async () => {
+  it("leaves a member on its team when the catalog refuses the move", async () => {
     const { carry, roster, ws } = rig();
     await carry(workspace);
+    await carry(rootTeam);
     await carry(team([member("pane-1", "lead"), member("pane-2", "impl-1")]));
     const leaderless = { kind: "misfit" as const, problem: { kind: "leaderless" as const } };
     roster.carry.mockResolvedValueOnce(judged<Admission>({ kind: "refused", refusal: { why: leaderless, address: "impl-1", open: [] } }));
-    expect(await carry({ kind: "movePane", workspace: "ws-a", pane: "pane-2", to: "team-root", newRoot: true, role: null })).toEqual({
+    expect(await carry({ kind: "movePane", workspace: "ws-a", pane: "pane-2", to: "team-root", role: null })).toEqual({
       kind: "rejected",
       why: { kind: "role", why: "misfit", role: "impl-1", open: [], problem: { kind: "leaderless" } },
     });
-    const after = ws();
-    expect(after && findTeam(after, "team-root")).toBeUndefined();
+    expect(ws()?.panes[1].team).toMatchObject({ teamId: "team-n", role: "impl-1" });
   });
 
   it("removes a pane, a team with its members, and a workspace — a repeat finds them gone", async () => {
@@ -671,7 +675,7 @@ describe("the deck's owner of lifecycle commands", () => {
 const PERSON = { landing: { asker: "user" } };
 const AGENT = { landing: { asker: "agent" } };
 /** Another workspace, ws-b: on screen once added. */
-const elsewhere: Cmd = { kind: "addWorkspace", workspace: "ws-b", draft: { name: "site", cwd: "/site", worktreeBaseDir: null } };
+const elsewhere: Cmd = { kind: "addWorkspace", workspace: "ws-b", draft: { name: "site", worktreeBaseDir: null, folders: [{ id: "root", path: "/site" }] } };
 
 /**
  * ws-a, its team holding pane-1 and pane-2 open on the stage, pane-1
@@ -965,6 +969,7 @@ describe("the owner's one queue", () => {
     for (const asks of ["move", "reassign"] as const) {
       const { carry, roster, owner, ws } = rig();
       await carry(workspace);
+      await carry(rootTeam);
       await carry(team([member("pane-1", "lead"), member("pane-2", "impl-1")]));
       const before = ws();
       const moved = held<Judged<Admission>>();
@@ -973,7 +978,7 @@ describe("the owner's one queue", () => {
       roster.reassign.mockReturnValueOnce(reseated.promise);
       const step =
         asks === "move"
-          ? carry({ kind: "movePane", workspace: "ws-a", pane: "pane-2", to: "team-root", newRoot: true, role: null })
+          ? carry({ kind: "movePane", workspace: "ws-a", pane: "pane-2", to: "team-root", role: null })
           : owner.reassign("ws-a", "pane-1", "pane-2", "reviewer-1");
       await Promise.resolve();
       owner.dispose();
@@ -1094,11 +1099,12 @@ describe("a member's new role, asked by an agent", () => {
   it("waits its turn in the owner's queue, and reads the team — and whose it is — as they stand then", async () => {
     const { carry, roster, owner, ws } = rig();
     await carry(workspace);
+    await carry(rootTeam);
     await carry(team([member("pane-1", "lead"), member("pane-2", "impl-1")]));
     const answer = held<Judged<Admission>>();
     roster.carry.mockReturnValueOnce(answer.promise);
     // The caller is moved off its team ahead of its own ask.
-    const moving = carry({ kind: "movePane", workspace: "ws-a", pane: "pane-1", to: "team-root", newRoot: true, role: null });
+    const moving = carry({ kind: "movePane", workspace: "ws-a", pane: "pane-1", to: "team-root", role: null });
     const reassigning = owner.reassign("ws-a", "pane-1", "pane-2", "reviewer-1");
     await Promise.resolve();
     expect(roster.reassign).not.toHaveBeenCalled();

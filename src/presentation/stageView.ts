@@ -27,7 +27,6 @@ import {
 import { teamResumeOffer } from "./resumeWords";
 import { emptyGridMessage } from "./trayView";
 import { counted } from "./countWords";
-import { worktreeSources } from "./worktreeTableView";
 
 export interface StageWord {
   title: string;
@@ -89,7 +88,7 @@ export function stageContent(
   actsOf: (teamId: string) => TeamActs | null,
 ): StageContent {
   if (teamsOf(ws).length === 0) {
-    return { kind: "no-teams", folders: `${counted(worktreeSources(ws).length, "folder")} connected` };
+    return { kind: "no-teams", folders: `${counted(ws.folders.length, "folder")} connected` };
   }
   const team = openTeamOf(ws, view);
   if (!team) return { kind: "cards" };

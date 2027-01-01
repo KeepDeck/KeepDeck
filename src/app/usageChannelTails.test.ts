@@ -106,7 +106,7 @@ describe("the session-file tail lane", () => {
         id: "ws-1",
         instance: createWorkspaceInstance(),
         name: "ws",
-        cwd: "/repo",
+        folders: [{ id: "root", path: "/repo" }],
         worktreeBaseDir: null,
         panes: [{ id: "pane-1", agentType: "codex", ...(told.session ? { session: { id: told.session, boundAt: "2026-11-25T00:00:00Z" } } : {}) }],
       }),

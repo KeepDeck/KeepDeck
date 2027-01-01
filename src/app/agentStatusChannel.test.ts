@@ -40,7 +40,7 @@ describe("a compaction on its way to the role", () => {
         id: "ws-1",
         instance: createWorkspaceInstance(),
         name: "ws",
-        cwd: "/repo",
+        folders: [{ id: "root", path: "/repo" }],
         worktreeBaseDir: null,
         panes: [{ id: "pane-1", agentType: "kimi" }],
       }),
@@ -128,7 +128,7 @@ describe("a failure belongs to one launch and conversation", () => {
     };
     const deck = createDeckStore();
     createDeckActions(deck).createWorkspace(seatOnRoot({
-      id: "ws-1", instance: createWorkspaceInstance(), name: "ws", cwd: "/repo", worktreeBaseDir: null,
+      id: "ws-1", instance: createWorkspaceInstance(), name: "ws", folders: [{ id: "root", path: "/repo" }], worktreeBaseDir: null,
       panes: [{ id: "p", agentType: "test", session: { id: "same", boundAt: "2026-12-25T00:00:00Z" } }],
     }));
     const tracker = createAgentStatusTracker();

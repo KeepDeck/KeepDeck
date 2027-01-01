@@ -5,7 +5,7 @@ import { createWorkspaceInstance } from "../../domain/workspaceInstance";
 import { createPaneIdentity } from "./paneIdentity";
 
 const ws = (panes: SeatedPane[]): Workspace =>
-  seatOnRoot({ id: "ws-1", instance: createWorkspaceInstance(), name: "web", cwd: "/repo", worktreeBaseDir: null, panes });
+  seatOnRoot({ id: "ws-1", instance: createWorkspaceInstance(), name: "web", folders: [{ id: "root", path: "/repo" }], worktreeBaseDir: null, panes });
 
 const agents = () => [
   { id: "claude", label: "Claude Code" },

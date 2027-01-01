@@ -41,19 +41,27 @@ function RunTab({ model, snapshot }: { model: RunModel; snapshot: RunSnapshot })
       {/* Keep the draft, list position and terminal view across expansion. */}
       <div className="run__config" hidden={expanded}>
         <span className="form__label">Run in</span>
-        <Dropdown className="run__target" options={targets} value={target} onChange={model.setTarget} ariaLabel="Run in" />
-        <RunOpenIn workspace={workspace} target={target} />
-        <RunCommands
-          workspace={workspace}
-          target={target}
-          presets={presets}
-          savePresets={savePresets}
-          sessions={sessions}
-          shownId={shown?.id}
-          model={model}
-          draft={draft}
-          ready={ready}
-        />
+        <Dropdown className="run__target" options={targets} value={target ?? ""} onChange={model.setTarget} ariaLabel="Run in" />
+        {target === undefined ? (
+          <div className="run__empty">
+            <span className="run__empty-title">Choose a folder to run commands in</span>
+          </div>
+        ) : (
+          <>
+            <RunOpenIn workspace={workspace} target={target} />
+            <RunCommands
+              workspace={workspace}
+              target={target}
+              presets={presets}
+              savePresets={savePresets}
+              sessions={sessions}
+              shownId={shown?.id}
+              model={model}
+              draft={draft}
+              ready={ready}
+            />
+          </>
+        )}
       </div>
       {shown && (
         <div className="run__logbox">

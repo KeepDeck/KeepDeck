@@ -10,7 +10,7 @@ const ws = (over: Partial<Workspace> = {}): Workspace => ({
   id: "ws-1",
   instance: createWorkspaceInstance(),
   name: "ws",
-  cwd: "/repo",
+  folders: [{ id: "root", path: "/repo" }],
   worktreeBaseDir: null,
   panes: [],
   teams: [

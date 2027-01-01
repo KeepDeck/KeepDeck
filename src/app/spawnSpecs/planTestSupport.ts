@@ -169,7 +169,7 @@ export const ws = (panes: SeatedPane[], teams?: Team[]): Workspace[] => [
     id: "ws-1",
     instance: createWorkspaceInstance(),
     name: "ws",
-    cwd: "/repo",
+    folders: [{ id: "root", path: "/repo" }],
     worktreeBaseDir: null,
     ...(teams && { teams }),
     panes,

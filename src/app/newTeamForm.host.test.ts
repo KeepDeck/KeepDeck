@@ -190,10 +190,11 @@ describe("the new team form, on the host", () => {
     await press("Share directory");
     await h.until("the form closes on the second team", () => document.querySelector("form") === null);
     await d.deckSaved();
-    const linked = { cwd: made, branch: "kd/k0/1", target: { kind: "linked", folderId: "k0", path: made } };
+    const linked = { cwd: made, branch: "kd/k0/1", source: { folderId: "k0", registration: expect.any(Object) } };
+    const plain = { cwd: k0, source: { folderId: "k0" } };
     expect(JSON.parse(readFileSync(deckFile, "utf8")).workspaces[0]).toMatchObject({
       teams: [
-        { name: "bootloader" }, { name: "late", target: main }, { name: "handoff", cwd: k0, target: main },
+        { name: "bootloader" }, { name: "late", ...plain }, { name: "handoff", ...plain },
         { name: "review", ...linked }, { name: "pair", ...linked },
       ],
       panes: [],
@@ -239,7 +240,7 @@ describe("the new team form, on the host", () => {
     const made = join(h.work, "kd-k0-1");
     await d.deckSaved();
     expect(JSON.parse(readFileSync(deckFile, "utf8")).workspaces[0].teams).toMatchObject([
-      { id: "team-1", name: "k0 team", cwd: made, branch: "review", target: { kind: "linked", folderId: "k0", path: made } },
+      { id: "team-1", name: "k0 team", cwd: made, branch: "review", source: { folderId: "k0", registration: expect.any(Object) } },
     ]);
     await h.until("the team takes a member", () =>
       d.settled() && d.runtime.orchestrator.teamActs(d.workspace().id, "team-1")?.gates?.addMember === null);

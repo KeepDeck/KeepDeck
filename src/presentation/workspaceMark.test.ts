@@ -7,7 +7,7 @@ const ws = (id: string, name: string, mark?: string): Workspace => ({
   id,
   instance: createWorkspaceInstance(),
   name,
-  cwd: `/${id}`,
+  folders: [{ id: "root", path: `/${id}` }],
   worktreeBaseDir: null,
   panes: [],
   ...(mark !== undefined && { mark }),

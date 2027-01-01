@@ -107,7 +107,7 @@ describe("createFileOpenManager", () => {
 
 describe("terminal link ownership", () => {
   const workspace = (id: string, cwd: string) => ({
-    id, cwd, name: id, instance: createWorkspaceInstance(), worktreeBaseDir: null, panes: [],
+    id, folders: [{ id: "root", path: cwd }], name: id, instance: createWorkspaceInstance(), worktreeBaseDir: null, panes: [],
   });
 
   it("checks the resolved owner before handlers or system fallback and keeps outside links", async () => {
@@ -316,10 +316,10 @@ describe("terminal link ownership", () => {
       deck.dispatch({ type: "selectWorkspace", id: other.id });
       deck.dispatch({ type: "selectWorkspace", id: ws.id });
     } else if (reason === "reattach") {
-      deck.dispatch({ type: "hydrate", state: { ...state, workspaces: [{ ...ws, cwd: "/tmp/other" }] } });
+      deck.dispatch({ type: "hydrate", state: { ...state, workspaces: [{ ...ws, folders: [{ id: "root", path: "/tmp/other" }] }] } });
       deck.dispatch({ type: "hydrate", state });
     } else {
-      deck.dispatch({ type: "hydrate", state: { ...state, workspaces: [workspace(ws.id, ws.cwd)] } });
+      deck.dispatch({ type: "hydrate", state: { ...state, workspaces: [workspace(ws.id, ws.folders[0].path)] } });
     }
     finish(false);
     expect((await slow).via).toBe("superseded");

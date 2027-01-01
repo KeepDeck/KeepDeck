@@ -46,21 +46,23 @@ fn target() -> GitTarget {
         workspace: WorkspaceId("ws-1".into()),
         instance: "first".into(),
         assigned_at: 4,
-        team: None, folder_id: None, linked: None,
+        team: None, folder_id: Some("root".into()), linked: None,
     }
 }
 
 fn roots(dir: &Path) -> Roots {
     let workspace = LiveWorkspace {
         instance: "first".into(),
-        directory: LiveDirectory {
+        assigned_at: 4,
+        generation: 1,
+        folders: BTreeMap::from([("root".into(), LiveDirectory {
             cwd: dir.to_str().unwrap().into(),
             assigned_at: 4,
             generation: 1,
-        },
+        })]),
         teams: BTreeMap::new(),
         git_folders: BTreeMap::new(),
-        legacy_git_first: None,
+        unproven: ["root".to_owned()].into(),
         starts: BTreeMap::new(),
     };
     Roots {
@@ -95,7 +97,6 @@ async fn project_worktrees_reads_verified_repositories_without_changing_the_loca
 
     let mut before = roots(&core);
     let project = Arc::make_mut(Arc::make_mut(&mut before.live.0).get_mut(&target().workspace).unwrap());
-    project.legacy_git_first = Some(2);
     let common = k0.join(".git");
     for (id, path, generation) in [("k0", &k0, 3), ("same-common", &occupied, 4)] {
         project.git_folders.insert(id.into(), LiveGitFolder {
@@ -123,7 +124,7 @@ async fn project_worktrees_reads_verified_repositories_without_changing_the_loca
     assert!(result.unavailable.is_empty());
     assert_eq!(result.repositories.len(), 2);
     assert!(result.repositories[0].current);
-    assert_eq!(result.repositories[0].folder_id, None);
+    assert_eq!(result.repositories[0].folder_id.as_deref(), Some("root"));
     assert!(result.repositories[0].worktrees.is_empty());
     assert_eq!(local.len(), 1);
     assert_eq!(local[0].branch.as_deref(), Some("main"));
@@ -189,7 +190,7 @@ async fn review_access_expires_with_the_original_worktree_and_activation() {
     let team = TeamId("team-a".into());
     selected.team = Some(GitTeam { id: team.clone(), assigned_at: 4 });
     let row = Arc::make_mut(Arc::make_mut(&mut state.live.0).get_mut(&selected.workspace).unwrap());
-    row.teams.insert(team.clone(), row.directory.clone());
+    row.teams.insert(team.clone(), row.folders["root"].clone());
     let latest = state.clone();
     let service = GitOperations::start(
         |_| None,
@@ -1729,7 +1730,7 @@ async fn opening_a_locked_worktree_checks_the_selected_registration_on_disk() {
     let workspace = Arc::make_mut(workspace);
     let common = dir.join(".git");
     workspace.git_folders.insert("root".into(), LiveGitFolder {
-        directory: workspace.directory.clone(),
+        directory: workspace.folders["root"].clone(),
         identity: stamp(&dir).unwrap(),
         root: dir.to_str().unwrap().into(),
         common: common.to_str().unwrap().into(),

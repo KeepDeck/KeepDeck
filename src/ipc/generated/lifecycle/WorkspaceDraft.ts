@@ -3,6 +3,6 @@ import type { Dir } from "./Dir";
 import type { ProjectFolder } from "./ProjectFolder";
 
 /**
- * One complete project. Older page commands carried only cwd.
+ * One complete project.
  */
-export type WorkspaceDraft = { name: string, cwd: Dir, worktreeBaseDir: Dir | null, folders?: Array<ProjectFolder>, };
+export type WorkspaceDraft = { name: string, worktreeBaseDir: Dir | null, folders: Array<ProjectFolder>, };

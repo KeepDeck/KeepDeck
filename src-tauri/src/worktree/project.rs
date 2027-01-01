@@ -284,7 +284,7 @@ mod tests {
         tests::{git, project_repo},
     };
     use super::*;
-    use keepdeck_lifecycle::domain::world::ProjectFolder;
+    use crate::lifecycle::testing::folder;
     use std::{fs, os::unix::fs::symlink, sync::TryLockError};
 
     #[test]
@@ -304,7 +304,7 @@ mod tests {
             .to_vec();
         let mut check = FolderCheck {
             paths,
-            known: vec![ProjectFolder::legacy(dir(&alias).unwrap(), None)],
+            known: vec![folder("root", dir(&alias).unwrap().as_str())],
             bases: vec![],
         };
         let locks = RepoLocks::default();
@@ -374,7 +374,7 @@ mod tests {
             &["worktree", "add", "-qb", "other", linked.to_str().unwrap()],
         );
         let path = dir(&linked).unwrap();
-        let known = ProjectFolder::legacy(dir(&main).unwrap(), None);
+        let known = folder("root", dir(&main).unwrap().as_str());
         let check = FolderCheck {
             paths: vec![path.clone()],
             known: vec![known],

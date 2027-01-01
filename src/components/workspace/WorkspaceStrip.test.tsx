@@ -121,7 +121,7 @@ describe("WorkspaceStrip", () => {
   it("returns from New project to the selected settings page and can open its team", async () => {
     const project = {
       ...teamedWorkspace("Alpha", []),
-      cwd: "/repo",
+      folders: [{ id: "root", path: "/repo" }],
       teams: [{ id: "api", name: "API", location: { kind: "attached" as const, cwd: "/repo" } }],
     };
     const active = teamedWorkspace("Beta", []);

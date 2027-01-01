@@ -11,7 +11,6 @@ import {
   type FolderChangeState,
 } from "../../presentation/projectFolderChangeView";
 import { WORKSPACES_WORDS } from "../../presentation/workspacesWindowView";
-import { worktreeSources } from "../../presentation/worktreeTableView";
 import { isBehindModalLayer } from "../../ui/inertBackground";
 
 interface FolderChangeRequest {
@@ -129,7 +128,7 @@ export function useProjectFolderChange(
     view,
     open(row: ProjectFolder, opener: HTMLButtonElement) {
       if (active.current || pickerOpen.current || !opener.isConnected) return;
-      const folder = worktreeSources(workspace).find(({ id, path }) => id === row.id && path === row.path);
+      const folder = workspace.folders.find(({ id, path }) => id === row.id && path === row.path);
       if (!folder) return;
       setNotice(null);
       void pick({

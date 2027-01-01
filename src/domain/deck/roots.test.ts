@@ -12,7 +12,7 @@ const ws = (over: Partial<Workspace>): Workspace => ({
   id: "ws-1",
   instance: createWorkspaceInstance(),
   name: "web",
-  cwd: "/repo",
+  folders: [{ id: "root", path: "/repo" }],
   worktreeBaseDir: null,
   panes: [],
   ...over,
@@ -38,15 +38,15 @@ describe("workspaceDirectories", () => {
   it("a shared base root brings no foreign folder in", () => {
     // Three workspaces plant worktrees under ONE base — the base is only a
     // suggestion of where worktrees may land, never a folder source: each
-    // workspace's set holds its own cwd and its own teams' folders, and
+    // workspace's set holds its own folders and its own teams' folders, and
     // none of the siblings'.
     const base = "/wt";
     const a = holding(
-      { id: "a", cwd: "/repo/a", worktreeBaseDir: base },
+      { id: "a", folders: [{ id: "root", path: "/repo/a" }], worktreeBaseDir: base },
       [["p1", `${base}/kd-a-1`], ["p2", `${base}/kd-a-2`]],
     );
-    const b = holding({ id: "b", cwd: "/repo/b", worktreeBaseDir: base }, [["p3", `${base}/kd-b-1`]]);
-    const c = ws({ id: "c", cwd: "/repo/c", worktreeBaseDir: base, panes: [] });
+    const b = holding({ id: "b", folders: [{ id: "root", path: "/repo/b" }], worktreeBaseDir: base }, [["p3", `${base}/kd-b-1`]]);
+    const c = ws({ id: "c", folders: [{ id: "root", path: "/repo/c" }], worktreeBaseDir: base, panes: [] });
 
     const setA = workspaceDirectories(a);
     expect([...setA].sort()).toEqual(["/repo/a", "/wt/kd-a-1", "/wt/kd-a-2"]);
@@ -66,7 +66,6 @@ describe("workspaceDirectories", () => {
     // built on this set must not reach it.
     const set = workspaceDirectories(
       ws({
-        cwd: "/repo",
         teams: [{ id: "team-empty", name: "empty", location: { kind: "attached", cwd: "/wt/empty" } }],
         panes: [],
       }),
@@ -76,10 +75,9 @@ describe("workspaceDirectories", () => {
 
   it("a pane whose team has no resolved cwd contributes nothing yet", () => {
     // A team still creating its directory has no honest process location —
-    // falling back to the workspace cwd would describe the wrong folder.
+    // falling back to a project folder would describe the wrong folder.
     const set = workspaceDirectories(
       ws({
-        cwd: "/repo",
         teams: [
           {
             id: "team-1",
@@ -96,7 +94,7 @@ describe("workspaceDirectories", () => {
 
 describe("skillRootsOf", () => {
   it("names every directory a CLI starts in, once each, and none for a create in flight", () => {
-    // The root team's agent and a remote pane start in the workspace cwd; a
+    // The root team's agent and a remote pane start in the project folder; a
     // team's members in its worktree, once between them; a member of a
     // team mid-create nowhere yet. Through the one formula, so the four
     // answers cannot drift from the sweep's and the plan's.

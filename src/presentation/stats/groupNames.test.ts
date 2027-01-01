@@ -9,7 +9,7 @@ const SUM = sumOf({ input: 1 });
 const TODAY = "2026-12-22";
 /** The deck has A still, under another name, and B no more. */
 const naming: GroupNaming = {
-  workspaces: workspaceNames([A, workspaceOf("B")], [{ id: "A", name: "Now A", cwd: "/work/A" }], TODAY),
+  workspaces: workspaceNames([A, workspaceOf("B")], [{ id: "A", name: "Now A", folders: [{ path: "/work/A" }] }], TODAY),
   agents: [{ id: "claude", label: "Claude", titleGlyphs: ["✳", "⠂"] }, { id: "codex", label: "Codex", titleGlyphs: ["⠋"] }],
   today: TODAY,
 };

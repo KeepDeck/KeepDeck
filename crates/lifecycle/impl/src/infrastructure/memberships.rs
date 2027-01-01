@@ -271,7 +271,7 @@ mod tests {
             });
         }
         let workspaces: Vec<_> = workspaces.into_iter().map(|(id, panes)| json!({
-            "id": id, "name": "a", "cwd": "/repo", "archived": false, "teams": [], "panes": panes
+            "id": id, "name": "a", "folders": [], "archived": false, "teams": [], "panes": panes
         })).collect();
         let deck = serde_json::from_value(json!({ "workspaces": workspaces })).unwrap();
         (deck, serde_json::from_value(facts).unwrap())

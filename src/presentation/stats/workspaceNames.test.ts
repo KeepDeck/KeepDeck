@@ -16,17 +16,17 @@ const names = (workspaces: UsedWorkspace[], deck: DeckWorkspace[] = []) => {
 
 describe("the name of a workspace", () => {
   it("is the one it has in the deck now, else its last one, and it says that it is closed", () => {
-    expect(names([token("ws-a", { name: "Before" }), token("ws-b", { name: "Gone" })], [{ id: "ws-a", name: "Now", cwd: "/work/deck" }])).toEqual(["Now", "Gone · closed"]);
+    expect(names([token("ws-a", { name: "Before" }), token("ws-b", { name: "Gone" })], [{ id: "ws-a", name: "Now", folders: [{ path: "/work/deck" }] }])).toEqual(["Now", "Gone · closed"]);
   });
 
   it("is the deck's for an old number only in the folder the deck has for it, and never for an earlier holder", () => {
-    const deck = [{ id: "ws-3", name: "Now", cwd: "/work/new" }];
+    const deck = [{ id: "ws-3", name: "Now", folders: [{ path: "/work/new" }] }];
     expect(names([number("/work/new"), number("/work/old", { name: "Old" }), earlier("/work/new", "First")], deck)).toEqual(["Now", "Old · closed", "First · closed"]);
-    expect(names([token("ws-3")], [{ id: "ws-3", name: "Moved", cwd: "/elsewhere" }]), "a token goes with its workspace").toEqual(["Moved"]);
+    expect(names([token("ws-3")], [{ id: "ws-3", name: "Moved", folders: [{ path: "/elsewhere" }] }]), "a token goes with its workspace").toEqual(["Moved"]);
   });
 
   it("has the folder with it beside another of the same name, as much of it as tells them apart", () => {
-    const deck = [{ id: "ws-a", name: "Deck", cwd: "/work/deck" }];
+    const deck = [{ id: "ws-a", name: "Deck", folders: [{ path: "/work/deck" }] }];
     expect(names([token("ws-a"), token("ws-b", { folder: "/work/other" })], deck)).toEqual(["Deck · deck", "Deck · closed, other"]);
     expect(names([token("ws-a"), token("ws-b", { folder: "/play/deck" })], deck)).toEqual(["Deck · work/deck", "Deck · closed, play/deck"]);
     expect(names([token("ws-a"), token("ws-b", { folder: "/play/work/deck" })], deck)).toEqual(["Deck · /work/deck", "Deck · closed, play/work/deck"]);
@@ -47,12 +47,12 @@ describe("the name of a workspace", () => {
   });
 
   it("is plain however often it is given", () => {
-    expect(names([token("ws-a"), token("ws-a")], [{ id: "ws-a", name: "Deck", cwd: "/work/deck" }])).toEqual(["Deck", "Deck"]);
+    expect(names([token("ws-a"), token("ws-a")], [{ id: "ws-a", name: "Deck", folders: [{ path: "/work/deck" }] }])).toEqual(["Deck", "Deck"]);
     expect(names([token("ws-a"), token("ws-a"), token("ws-b", { folder: "/work/other" })])).toEqual(["Deck · closed, deck", "Deck · closed, deck", "Deck · closed, other"]);
   });
 
   it("is told apart from what a workspace of the deck is called now", () => {
-    expect(names([token("ws-a", { name: "Before" }), token("ws-b", { name: "Deck", folder: "/work/b" })], [{ id: "ws-a", name: "Deck", cwd: "/work/a" }])).toEqual(["Deck · a", "Deck · closed, b"]);
+    expect(names([token("ws-a", { name: "Before" }), token("ws-b", { name: "Deck", folder: "/work/b" })], [{ id: "ws-a", name: "Deck", folders: [{ path: "/work/a" }] }])).toEqual(["Deck · a", "Deck · closed, b"]);
   });
 });
 

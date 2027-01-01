@@ -108,7 +108,7 @@ const oneAgent = (id: string) =>
     id,
     instance: createWorkspaceInstance(),
     name: id,
-    cwd: "/repo",
+    folders: [{ id: "root", path: "/repo" }],
     worktreeBaseDir: null,
     panes: [{ id: `${id}-pane-1`, agentType: "claude" }],
   });

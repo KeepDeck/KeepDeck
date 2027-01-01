@@ -19,6 +19,9 @@ interface Snapshot {
   interactive: boolean;
 }
 
+/** The tree of a tab with no root: it has no path, and nothing reads it. */
+const NO_ROOT = "";
+
 /** One registration in one workspace. Navigation outlives the listing, reads
  * and watches. Every result must still own its path at publication time. */
 export function createFileTree(initial: VisibleView, { services: { fs }, log }: FilesPorts) {
@@ -32,7 +35,7 @@ export function createFileTree(initial: VisibleView, { services: { fs }, log }: 
   let selection = initialRootSelection(first.input);
   let targets = first.targets;
   let interactive = initial.interactive;
-  let state = initTree(selection.target);
+  let state = initTree(selection.target ?? NO_ROOT);
   let cursor: string[] = [];
   let anchor: string[] = [];
   let place: ListPlace | null = null;
@@ -67,7 +70,7 @@ export function createFileTree(initial: VisibleView, { services: { fs }, log }: 
     snapshot = null;
     reads.clear();
     for (const path of watches.keys()) unwatch(path);
-    state = initTree(selection.target);
+    state = initTree(selection.target ?? NO_ROOT);
     goTo = null;
   }
 
@@ -156,8 +159,8 @@ export function createFileTree(initial: VisibleView, { services: { fs }, log }: 
     publish();
   }
 
-  function start(target: string) {
-    if (state.rootPath !== target) {
+  function start(target: string | undefined) {
+    if (state.rootPath !== (target ?? NO_ROOT)) {
       stop();
       cursor = [];
       anchor = [];
@@ -165,7 +168,8 @@ export function createFileTree(initial: VisibleView, { services: { fs }, log }: 
       expanded.clear();
     }
     restoring = !!place;
-    void load(target);
+    if (target === undefined) publish();
+    else void load(target);
   }
 
   start(selection.target);
@@ -187,7 +191,7 @@ export function createFileTree(initial: VisibleView, { services: { fs }, log }: 
       selection = followRootSelection(selection, next.input);
       targets = next.targets;
       interactive = facts.interactive;
-      if (!snapshot || selection.target !== state.rootPath) start(selection.target);
+      if (!snapshot || (selection.target ?? NO_ROOT) !== state.rootPath) start(selection.target);
       else publish();
     },
     dispose() {
@@ -222,7 +226,7 @@ export function createFileTree(initial: VisibleView, { services: { fs }, log }: 
       else publish();
     },
     refresh() {
-      if (!snapshot) return;
+      if (!snapshot || selection.target === undefined) return;
       for (const path of refreshTargets(state)) void load(path);
     },
   };

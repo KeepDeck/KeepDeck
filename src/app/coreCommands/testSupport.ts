@@ -46,21 +46,19 @@ const GONE: IntentOutcome = { kind: "refused", refusal: { kind: "notFound" } };
 const rejected = (why: OwnerRefusal): IntentOutcome => ({ kind: "refused", refusal: { kind: "rejected", why } });
 
 /** Where the deck draws a team the machine made at `site`: attached to the
- * root or a folder that exists, or a worktree card heading for its place —
+ * folder that exists, or a worktree card heading for its place —
  * the one typed, else the workspace's first. */
 function locationAt(ws: Workspace, site: CreateTeamRequest["site"]): TeamLocation {
   switch (site.kind) {
     case "checked":
       return { kind: "attached", cwd: site.checked.cwd };
-    case "root":
-      return { kind: "attached", cwd: ws.cwd };
     case "existing":
       return { kind: "attached", cwd: site.cwd };
     case "new":
       return {
         kind: "provisioning",
         intent: {
-          repo: ws.cwd,
+          repo: ws.folders[0].path,
           path: site.place?.path ?? `${ws.worktreeBaseDir ?? "/wt"}/kd-${ws.name}-1`,
           branch: site.place?.branch ?? `kd/${ws.name}/1`,
           index: 0,
@@ -155,7 +153,7 @@ export const AGENTS: AgentInfo[] = [
 /** A workspace as a case writes it — a pane that names no seat on its root
  * team (`seatOnRoot`). */
 export const workspace = ({ panes = [], ...over }: Partial<Omit<Workspace, "panes">> & { panes?: SeatedPane[] }): Workspace =>
-  seatOnRoot({ id: "ws-1", instance: createWorkspaceInstance(), name: "web", cwd: "/repo", worktreeBaseDir: null, ...over, panes });
+  seatOnRoot({ id: "ws-1", instance: createWorkspaceInstance(), name: "web", folders: [{ id: "root", path: "/repo" }], worktreeBaseDir: null, ...over, panes });
 
 /** Two workspaces, ws-1 active and ws-2 not — what every case about addressing
  * one workspace rather than another needs. Beside `workspace` because three
@@ -286,14 +284,14 @@ export function setup(workspaces: Workspace[]) {
    * draws attached there. */
   const previewMcpTeam = vi.fn<CoreCommandDeps["previewMcpTeam"]>(async (ws, directory) => {
     if (directory === undefined && ws.worktreeBaseDir && (await repoMode.inspect?.() ?? repoMode).isRepo) {
-      return { kind: "ready", cwd: ws.cwd, site: { kind: "new", place: null, base: null } };
+      return { kind: "ready", cwd: ws.folders[0].path, site: { kind: "new", place: null, base: null } };
     }
-    const folderId = ws.folders?.[0].id ?? "root";
+    const [folder] = ws.folders;
     const target = directory === undefined || directory === "root"
       ? { kind: "main" as const }
-      : { kind: "directory" as const, path: normalizePath(directory) };
-    const path = target.kind === "main" ? ws.cwd : target.path;
-    const preview = teamPreview(ws, folderId, target, workspaces.flatMap((row) =>
+      : { kind: "projectPath" as const, path: normalizePath(directory) };
+    const path = target.kind === "main" ? folder.path : target.path;
+    const preview = teamPreview(ws, folder.id, target, workspaces.flatMap((row) =>
       (row.teams ?? []).filter((team) => team.location.kind === "attached" && sameDirectory(team.location.cwd, path))
         .map(({ id }) => ({ workspace: row.id, team: id, user: { kind: "team" as const, team: id, path } })),
     ));

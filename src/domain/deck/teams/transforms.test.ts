@@ -13,7 +13,7 @@ const workspace = (id: string, panes: Pane[], over: Partial<Workspace> = {}): Wo
   id,
   instance: createWorkspaceInstance(),
   name: id,
-  cwd: `/${id}`,
+  folders: [{ id: "root", path: `/${id}` }],
   worktreeBaseDir: null,
   panes,
   ...over,

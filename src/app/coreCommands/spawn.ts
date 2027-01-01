@@ -169,7 +169,7 @@ export function registerSpawnCommands(
           name: "directory",
           type: "string",
           description:
-            "Where the team runs: omitted, a NEW git worktree from the first workspace folder if it is in Git and a worktree base is set, else that first folder; \"root\", the first folder itself; else an existing directory's path",
+            "Where the team runs: omitted, a NEW git worktree from the workspace's folder if it is in Git and a worktree base is set, else that folder; \"root\", the folder itself; else the path of a workspace folder or of a worktree of its repository. Pass a path when the workspace has several folders",
         },
         {
           name: "shared",
@@ -273,7 +273,7 @@ export function registerSpawnCommands(
         const judge = (current: Workspace) => judged(source, team, seatsOnTeam(current, team), role);
         const asker = await judge(ws);
         // The team as it is by then: its folder may have come meanwhile.
-        const prepare = (current: Workspace) => ({ cwd: teamFolder(current, findTeam(current, team) ?? onto), selection: null });
+        const prepare = (current: Workspace) => ({ cwd: teamFolder(findTeam(current, team) ?? onto), selection: null });
         return recruit(args, source, ws, str(args, "name"), prepare, judge, async ({ workspace, pane }) => ({
           landed: await deps.createPane({ workspace, pane, team, role, asker: asker.kind }),
           joined: team,

@@ -8,7 +8,7 @@ import { addressBook, addressSender } from "./addressFacts";
 const pane = (id: string, name: string, role: string): NamedPane => ({ id, agentType: "claude", named: { name, role } });
 
 const workspace = (id: string, panes: NamedPane[], teams?: Team[]): Workspace =>
-  resolveNamedPanes({ id, instance: createWorkspaceInstance(), name: "web", cwd: `/${id}`, worktreeBaseDir: null, panes, ...(teams && { teams }) });
+  resolveNamedPanes({ id, instance: createWorkspaceInstance(), name: "web", folders: [{ id: "root", path: `/${id}` }], worktreeBaseDir: null, panes, ...(teams && { teams }) });
 
 // Who an address names is Rust's; the page hands it the deck as facts —
 // ids and seats, no name and no title, since none of them names anyone.

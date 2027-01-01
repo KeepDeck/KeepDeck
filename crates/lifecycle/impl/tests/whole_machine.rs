@@ -17,12 +17,12 @@ use keepdeck_lifecycle::domain::command::{Cmd, Outcome, Owner, Revision, Why};
 use keepdeck_lifecycle::domain::dir::Dir;
 use keepdeck_lifecycle::domain::doors::CreateError;
 use keepdeck_lifecycle::domain::ids::{AskId, AttemptId, CommandId, OpId, PaneId, PermitId, TeamId, WorkspaceId};
-use keepdeck_lifecycle::domain::journal::{Discard, Step};
+use keepdeck_lifecycle::domain::journal::{checkout_key, Discard, Step};
 use keepdeck_lifecycle::domain::machine::queries::close_workspace_offer;
 use keepdeck_lifecycle::domain::machine::snapshot::snapshot;
 use keepdeck_lifecycle::domain::machine::{update, work, Effect, Event, Kind, LaunchOwner, LeaseAsk, Load, State, TearPhase, Timer, Warning};
-use keepdeck_lifecycle::domain::model::{Answer, Consent, Continuation, Draft, Intent, Landing, Place, Refusal, RestartMode, SessionKey, Site};
-use keepdeck_lifecycle::domain::world::{DeckFacts, PaneFacts, TeamAtFacts, TeamFacts, WorkspaceFacts};
+use keepdeck_lifecycle::domain::model::{Answer, Consent, Continuation, Draft, Intent, Landing, Place, Refusal, RestartMode, SessionKey, Site, TreeSource};
+use keepdeck_lifecycle::domain::world::{DeckFacts, PaneFacts, ProjectFolder, TeamAtFacts, TeamFacts, WorkspaceFacts};
 use keepdeck_lifecycle_api::SessionId;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, VecDeque};
@@ -341,14 +341,14 @@ impl World {
         let workspace = self.rng.pick(&[ws(1), ws(2)]);
         let t = self.rng.pick(&self.teams.clone());
         let site = match self.rng.below(4) {
-            0 => Site::Root,
+            0 => Site::Existing { cwd: dir("/repo") },
             1 => Site::Existing { cwd: dir("/repo/wt/shared") },
-            2 => Site::New { place: None, base: None, source: None },
-            _ => Site::New { place: Some(Place { path: dir(&format!("/repo/wt/hand-{}", self.rng.below(3))), branch: format!("hand/{}", self.rng.below(3)) }), base: None, source: None },
+            2 => Site::New { place: None, base: None, source: from_root() },
+            _ => Site::New { place: Some(Place { path: dir(&format!("/repo/wt/hand-{}", self.rng.below(3))), branch: format!("hand/{}", self.rng.below(3)) }), base: None, source: from_root() },
         };
         let source = SessionKey { agent: "claude".into(), session: format!("s{}", self.rng.below(3)) };
         match self.rng.below(16) {
-            0 => Intent::CreateWorkspace { workspace, name: "w".into(), cwd: Some("/repo".into()), worktree_base: Some(dir("/repo/wt")), folders: None },
+            0 => Intent::CreateWorkspace { workspace, name: "w".into(), worktree_base: Some(dir("/repo/wt")), folders: vec!["/repo".into()] },
             1 | 2 => Intent::CreateTeam { workspace, team: self.fresh_team(), site, draft: draft(), members: vec![draft(); self.rng.below(3) as usize] },
             3 => Intent::Retry { workspace, team: t },
             4 | 5 => Intent::Seat { workspace, team: t, member: draft() },
@@ -357,7 +357,7 @@ impl World {
                 let landing = if self.rng.chance(50) { Landing::Team { team: t } } else { Landing::NewTeam { team: self.fresh_team(), site, draft: draft() } };
                 Intent::Continue { workspace, landing, source, how, member: draft() }
             }
-            7 => Intent::Relocate { workspace, pane: self.any_pane(), root: team(9), role: None },
+            7 => Intent::Relocate { workspace, pane: self.any_pane(), to: t, role: None },
             8 => Intent::CloseAgent { workspace, pane: self.any_pane(), consent: self.consent() },
             9 => Intent::Disband { workspace, team: t, consent: self.consent() },
             10 => Intent::CloseWorkspace { workspace, consent: self.consent() },
@@ -370,7 +370,7 @@ impl World {
                     slot: keepdeck_lifecycle::domain::machine::start::Slot::Empty, conversation: None, can_resume: false,
                 },
             },
-            14 => Intent::RemoveUnheld { folder_id: None, selection: Some("selected".into()), workspace, path: dir("/repo/wt/orphan"), tag: None, discard: false },
+            14 => Intent::RemoveUnheld { folder_id: "root".into(), selection: Some("selected".into()), workspace, path: dir("/repo/wt/orphan"), tag: None, discard: false },
             _ if self.rng.chance(50) => Intent::Suspend { workspace, pane: self.any_pane() },
             _ => Intent::Resume { workspace, pane: self.any_pane() },
         }
@@ -530,6 +530,18 @@ impl World {
     }
 }
 
+fn root_folder() -> ProjectFolder {
+    ProjectFolder {
+        id: "root".into(), path: dir("/repo"), identity: None, git_identity: None, session_origins: None, common: Some(dir("/repo/.git")),
+    }
+}
+
+/// The folder a new worktree is made from, as the disk shows it to a person.
+fn from_root() -> Option<TreeSource> {
+    let checkout = checkout_key(&dir("/repo"), &dir("/repo/.git"), (1, 2), (1, 1));
+    Some(TreeSource { instance: "w#1".into(), folder_id: "root".into(), checkout })
+}
+
 fn facts(rng: &mut Rng) -> DeckFacts {
     let panes = (1..=4u64)
         .map(|n| PaneFacts { start: None, id: PaneId(n), team: team(1 + n % 2), remote: n == 3, suspended: rng.chance(20) })
@@ -543,11 +555,10 @@ fn facts(rng: &mut Rng) -> DeckFacts {
     };
     DeckFacts {
         workspaces: vec![WorkspaceFacts {
-            folders: None,
+            folders: vec![root_folder()],
             mark: None,
             id: ws(1),
             name: "w".into(),
-            cwd: dir("/repo"),
             worktree_base: Some(dir("/repo/wt")),
             archived: false,
             archiving: rng.chance(10),
@@ -556,7 +567,6 @@ fn facts(rng: &mut Rng) -> DeckFacts {
                 TeamFacts { common: None, id: team(2), at: second },
             ],
             panes,
-            repo: Some(dir("/repo/.git")),
         }],
     }
 }
@@ -653,17 +663,15 @@ fn booted() -> World {
     let mut world = World::new(7, QUIET);
     let deck = DeckFacts {
         workspaces: vec![WorkspaceFacts {
-            folders: None,
+            folders: vec![root_folder()],
             mark: None,
             id: ws(1),
             name: "w".into(),
-            cwd: dir("/repo"),
             worktree_base: Some(dir("/repo/wt")),
             archived: false,
             archiving: false,
             teams: vec![TeamFacts { common: None, id: team(1), at: TeamAtFacts::Attached { cwd: dir("/repo/wt/w-1"), branch: Some("kd/w/1".into()) } }],
             panes: vec![PaneFacts { start: None, id: PaneId(1), team: team(1), remote: false, suspended: false }],
-            repo: Some(dir("/repo/.git")),
         }],
     };
     let ask = world.ask();
@@ -688,7 +696,7 @@ fn a_close_that_arrives_while_a_fork_is_making_its_team_waits_for_the_fork() {
     let mut world = booted();
     world.slow_hook = true;
     let source = SessionKey { agent: "claude".into(), session: "s1".into() };
-    let landing = Landing::NewTeam { team: team(7), site: Site::Root, draft: draft() };
+    let landing = Landing::NewTeam { team: team(7), site: Site::Existing { cwd: dir("/repo") }, draft: draft() };
     world.intent_now(Intent::Continue { workspace: ws(1), landing, source, how: Continuation::Fork, member: draft() });
     // Only the journal's write comes back: the fork's team is published.
     while let Some(event) = world.mail.pop_front() {
@@ -725,7 +733,7 @@ fn an_orphan_removal_asked_while_its_workspace_is_being_closed_is_refused() {
     world.intent_now(Intent::CloseWorkspace { workspace: ws(1), consent });
     world.quiesce();
     world.wait_out();
-    let asked = world.intent_now(Intent::RemoveUnheld { folder_id: None, selection: Some("selected".into()), workspace: ws(1), path: dir("/repo/wt/orphan"), tag: None, discard: false });
+    let asked = world.intent_now(Intent::RemoveUnheld { folder_id: "root".into(), selection: Some("selected".into()), workspace: ws(1), path: dir("/repo/wt/orphan"), tag: None, discard: false });
     assert_eq!(world.refusal(asked), Some(Refusal::TargetLeaving));
     world.save_in_flight = false;
     world.send(Event::DeckSaved { revision: Revision(world.revision) });

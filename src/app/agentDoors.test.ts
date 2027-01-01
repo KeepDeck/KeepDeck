@@ -13,7 +13,7 @@ const workspace = (): Workspace => ({
   id: "ws-1",
   instance: createWorkspaceInstance(),
   name: "KeepDeck",
-  cwd: "/repo",
+  folders: [{ id: "root", path: "/repo" }],
   worktreeBaseDir: "/base",
   panes: [{ id: "p1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } }],
   teams: [{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/repo" } }],
@@ -42,7 +42,7 @@ function setup(ws: Workspace = workspace(), teamsAt: Record<string, string[]> = 
   const resumeSession = vi.fn(async () => accepted());
   const forkSession = vi.fn(async () => accepted());
   const previewTeamTarget = vi.fn<PreviewTarget>(async (_, folderId, target) => {
-    const path = target.kind === "main" ? ws.cwd : target.path;
+    const path = target.kind === "main" ? ws.folders[0].path : target.path;
     return teamPreview(ws, folderId, target, (teamsAt[path] ?? []).map((team) => ({
       workspace: ws.id, team, user: { kind: "team", team, path },
     })));

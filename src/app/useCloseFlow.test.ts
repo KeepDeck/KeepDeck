@@ -27,12 +27,13 @@ const NOTHING = { stops: [], folders: [], tickets: [] };
 const closeAgents = vi.fn(async (_request: CloseRequest): Promise<IntentOutcome> => ACCEPTED);
 
 /** The machine's offer for a team set, as it would make it from this deck:
- * every team's worktree but the root's, and a ticket per create still out. */
+ * every team's worktree but the one in the project folder, and a ticket per create still out. */
 function offerOf(ws: Workspace, teams: readonly Team[]): Pick<Preview, "folders" | "creations"> {
+  const [{ path: folder }] = ws.folders;
   return {
     folders: teams.flatMap((team) =>
-      team.location?.kind === "attached" && team.location.cwd !== ws.cwd
-        ? [{ repo: ws.cwd, path: team.location.cwd, branch: team.location.branch ?? null }]
+      team.location?.kind === "attached" && team.location.cwd !== folder
+        ? [{ repo: folder, path: team.location.cwd, branch: team.location.branch ?? null }]
         : [],
     ),
     creations: teams.flatMap((team, at) => (createIsOut(team.location) ? [100 + at] : [])),
@@ -169,7 +170,7 @@ function seed(extra: { id: string; cwd: string; branch: string }[] = []) {
       id: "ws-1",
       instance: createWorkspaceInstance(),
       name: "ws",
-      cwd: "/repo",
+      folders: [{ id: "root", path: "/repo" }],
       worktreeBaseDir: null,
       panes: [
         { id: "pane-1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } },
@@ -207,7 +208,7 @@ function creating() {
       id: "ws-2",
       instance: createWorkspaceInstance(),
       name: "two",
-      cwd: "/repo",
+      folders: [{ id: "root", path: "/repo" }],
       worktreeBaseDir: "/wt",
       panes: [{ id: "pane-9", agentType: "claude", team: { roleId: null, teamId: "team-9", role: "lead" } }],
       teams: [
@@ -686,7 +687,7 @@ describe("useCloseFlow", () => {
           id: "ws-remote",
           instance: createWorkspaceInstance(),
           name: "remote",
-          cwd: "/repo",
+          folders: [{ id: "root", path: "/repo" }],
           worktreeBaseDir: null,
           teams: [{ id: "team-rr", name: "remote", location: { kind: "attached", cwd: "/repo" } }],
           panes: [

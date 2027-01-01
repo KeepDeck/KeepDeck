@@ -896,13 +896,14 @@ mod tests {
                         "page": activated["page"],
                         "load": "loaded",
                         "deck": {"workspaces": [{
-                            "id": "ws-git", "name": "Git", "cwd": repo,
+                            "id": "ws-git", "name": "Git", "folders": [{"id": "root", "path": repo}],
                             "archived": false, "teams": [], "panes": []
                         }]},
                         "starts": {
                             "seq": 1, "deckRev": 4, "catalogReady": true, "contextReady": true,
                             "panes": {}, "workspaces": {"ws-git": {
-                                "instance": "first", "cwd": repo, "assignedAt": 4, "teams": {}
+                                "instance": "first", "assignedAt": 4, "teams": {},
+                                "folders": {"root": {"cwd": repo, "assignedAt": 4}}
                             }}
                         }
                     }),
@@ -910,7 +911,7 @@ mod tests {
                 .unwrap();
                 let owner = call("git_operations_bind", json!({})).unwrap();
                 let target =
-                    json!({"workspace":"ws-git", "instance":"first", "assignedAt":4, "team":null});
+                    json!({"workspace":"ws-git", "instance":"first", "assignedAt":4, "team":null, "folderId":"root"});
                 let opened = call(
                     "git_operations_discover",
                     json!({
@@ -1313,7 +1314,7 @@ mod tests {
 
 #[tokio::test]
 async fn setup_uses_the_lifecycle_root_before_any_git_layout_exists() {
-    use crate::lifecycle::{testing::{claimed, deck, FakeDoors}, Lifecycle};
+    use crate::lifecycle::{testing::{attached, claimed, deck, FakeDoors}, Lifecycle};
     use keepdeck_git_operations::domain::wire::{GitHead, GitSetup};
     use keepdeck_lifecycle::domain::{
         command::Revision, dir::Dir,
@@ -1330,18 +1331,17 @@ async fn setup_uses_the_lifecycle_root_before_any_git_layout_exists() {
     let machine = lifecycle.requester();
     let mut deck = deck();
     let row = &mut deck.workspaces[0];
-    row.cwd = Dir::new(dir.to_str().unwrap());
+    row.folders[0].path = Dir::new(dir.to_str().unwrap());
     row.teams.clear();
     row.panes.clear();
     let target = GitTarget {
-        workspace: row.id.clone(), instance: "test".into(), assigned_at: 0, team: None, folder_id: None, linked: None,
+        workspace: row.id.clone(), instance: "test".into(), assigned_at: 0, team: None, folder_id: Some("root".into()), linked: None,
     };
     let starts = StartFacts {
         seq: 1, deck_rev: Revision(0), active: None, catalog_ready: true, context_ready: true,
         workspaces: [(row.id.clone(), StartWorkspace {
-            folder_id: None, archived: None, folder_assigned_at: None,
-            instance: target.instance.clone(), cwd: row.cwd.as_str().into(),
-            assigned_at: Revision(0), teams: Default::default(),
+            archived: None, instance: target.instance.clone(), assigned_at: Revision(0),
+            folders: attached(row.folders[0].path.as_str(), 0), teams: Default::default(),
         })].into(),
         panes: Default::default(),
     };
@@ -1405,18 +1405,18 @@ fn run_git(home: &std::path::Path, dir: &std::path::Path, args: &[&str]) -> Vec<
     output.stdout
 }
 
-/// A project on an older first folder, saved without an identity, and a
-/// verified folder `second`. The target names the first.
+/// A project on an older folder `root`, saved without an identity, and a
+/// verified folder `second`. The target names `root`.
 #[cfg(test)]
 async fn project(
     home: &std::path::Path, a: &std::path::Path, b: &std::path::Path,
 ) -> (crate::lifecycle::Lifecycle, GitTarget) {
-    use crate::lifecycle::{testing::{claimed, deck, FakeDoors}, Lifecycle};
+    use crate::lifecycle::{testing::{claimed, deck, folder, FakeDoors}, Lifecycle};
     use crate::worktree::project::folder_stamp;
     use keepdeck_fsm_runtime::request::Response;
     use keepdeck_lifecycle::domain::{
         command::Revision, dir::Dir,
-        machine::{start::{StartFacts, StartWorkspace}, Event, Load},
+        machine::{start::{StartFacts, StartFolder, StartWorkspace}, Event, Load},
         model::Answer, world::{GitIdentity, ProjectFolder},
     };
 
@@ -1424,13 +1424,11 @@ async fn project(
     let mut deck = deck();
     let row = &mut deck.workspaces[0];
     let dir = |path: &std::path::Path| Dir::new(path.to_str().unwrap());
-    row.cwd = dir(a);
-    row.repo = Some(dir(&a.join(".git")));
     row.teams.clear();
     row.panes.clear();
     let common = b.join(".git");
-    row.folders = Some(vec![
-        ProjectFolder::legacy(row.cwd.clone(), row.repo.clone()),
+    row.folders = vec![
+        ProjectFolder { common: Some(dir(&a.join(".git"))), ..folder("root", a.to_str().unwrap()) },
         ProjectFolder {
             id: "second".into(), path: dir(b), identity: folder_stamp(b),
             session_origins: None,
@@ -1438,16 +1436,18 @@ async fn project(
                 root: dir(b), common: dir(&common), identity: folder_stamp(&common),
             }),
         },
-    ]);
+    ];
     let first = GitTarget {
-        workspace: row.id.clone(), instance: "test".into(), assigned_at: 0, team: None, folder_id: None, linked: None,
+        workspace: row.id.clone(), instance: "test".into(), assigned_at: 0, team: None, folder_id: Some("root".into()), linked: None,
     };
     let starts = StartFacts {
         seq: 1, deck_rev: Revision(0), active: None, catalog_ready: true, context_ready: true,
         workspaces: [(row.id.clone(), StartWorkspace {
-            folder_id: None, archived: None, folder_assigned_at: None,
-            instance: first.instance.clone(), cwd: row.cwd.as_str().into(),
-            assigned_at: Revision(0), teams: Default::default(),
+            archived: None, instance: first.instance.clone(), assigned_at: Revision(0),
+            folders: [("root", a), ("second", b)].map(|(id, path)| {
+                (id.to_owned(), StartFolder { cwd: path.to_str().unwrap().into(), assigned_at: Revision(0) })
+            }).into(),
+            teams: Default::default(),
         })].into(),
         panes: Default::default(),
     };
@@ -1556,8 +1556,8 @@ async fn returning_to_the_same_checkout_retires_only_writes_still_waiting_for_ad
     assert_eq!(discover(second.clone(), 8).await, Err(GitFailure::Changed));
     let mixed = GitTarget { team: Some(GitTeam { id: keepdeck_lifecycle_api::TeamId("other".into()), assigned_at: 0 }), ..second };
     assert_eq!(discover(mixed, 9).await, Err(GitFailure::Revoked));
-    let unverified = GitTarget { folder_id: Some("root".into()), ..first.clone() };
-    assert_eq!(discover(unverified, 10).await, Err(GitFailure::Revoked));
+    let unnamed = GitTarget { folder_id: None, ..first.clone() };
+    assert_eq!(discover(unnamed, 10).await, Err(GitFailure::Revoked));
     discover(first, 11).await.unwrap();
     assert_eq!(fs::read(a.join("file")).unwrap(), b"left");
     assert_eq!(fs::read(b.join("file")).unwrap(), b"right");
@@ -1644,7 +1644,7 @@ async fn a_linked_checkout_is_read_and_written_only_while_its_picked_registratio
         tokio::spawn(async move { ops.decide_index(owner, key, id, GitIndexDecision::Apply).await })
     };
     let remove = || machine.request(|ask| Event::Intent { ask, intent: Intent::RemoveUnheld {
-        workspace: first.workspace.clone(), path: Dir::new(uart.to_str().unwrap()), folder_id: Some("second".into()),
+        workspace: first.workspace.clone(), path: Dir::new(uart.to_str().unwrap()), folder_id: "second".into(),
         selection: Some("shown".into()), tag: None, discard: false,
     } });
 
@@ -1693,12 +1693,12 @@ async fn a_linked_checkout_is_read_and_written_only_while_its_picked_registratio
     assert_eq!(apply(scope, id).await.unwrap(), Ok(GitIndexOutcome::Applied));
     assert_eq!(staged(), ["base", "base", "fresh"]);
 
-    // The first folder vouches for its own checkouts and for no others.
+    // A folder vouches for its own checkouts and for no others.
     let scope = discover(&first).await.unwrap().scope;
     let rows = service.worktrees(owner.clone(), scope).await.unwrap();
     let row = rows.into_iter().find(|row| row.path == spare.to_str().unwrap()).unwrap();
     let own = GitLinked { path: row.path, registration: row.registration.unwrap() };
     assert!(discover(&GitTarget { linked: Some(own), ..first.clone() }).await.unwrap().linked);
-    assert_eq!(discover(&GitTarget { folder_id: None, ..fresh }).await, Err(GitFailure::Changed));
+    assert_eq!(discover(&GitTarget { folder_id: first.folder_id.clone(), ..fresh }).await, Err(GitFailure::Changed));
     assert!(matches!(remove().await, Response::Replied(Answer::Accepted { .. })));
 }

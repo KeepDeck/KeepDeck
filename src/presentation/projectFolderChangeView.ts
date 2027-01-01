@@ -62,7 +62,7 @@ function planUsers(workspace: Workspace, plan: FolderChangePlan) {
     const row = folderUsageRow(workspace, user, true);
     if (plan.action !== "relink" || user.kind !== "team") return row;
     const team = findTeam(workspace, user.team);
-    if (team?.location.kind === "attached" && team.target?.kind === "main" && team.target.folderId === plan.from.id) {
+    if (team?.location.kind === "attached" && team.source?.folderId === plan.from.id && !team.source.registration) {
       return { ...row, label: "Start folder for new sessions", path: plan.selected.path };
     }
     return { ...row, label: "Working directory stays here" };

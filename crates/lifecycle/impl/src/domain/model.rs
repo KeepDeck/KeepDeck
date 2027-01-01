@@ -48,9 +48,8 @@ pub struct Place {
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub enum Site {
-    /// The workspace's own folder.
-    Root,
-    /// A folder that is there: a worktree, or a plain directory to attach to.
+    /// A folder of the project, named by its exact path. Any other directory
+    /// takes the check that says which folder it belongs to.
     Existing { cwd: Dir },
     Checked {
         checked: Box<super::machine::queries::CheckedTeamTarget>,
@@ -59,7 +58,9 @@ pub enum Site {
     },
     /// A new worktree. The machine gives the place; a place typed by hand is
     /// checked by the same rule. `base` absent: the repository's HEAD.
-    /// `source` absent: the project's only folder.
+    /// `source` names the folder it is made from, and a request without one
+    /// is refused. Only a creation taken up from the journal has none: its
+    /// ticket names the repository.
     New {
         place: Option<Place>,
         base: Option<String>,
@@ -235,7 +236,6 @@ pub enum TeamAction {
 pub struct WorkspaceSettings {
     pub name: String,
     pub mark: Option<String>,
-    pub cwd: String,
     pub worktree_base_dir: Option<String>,
 }
 
@@ -249,8 +249,6 @@ pub struct WorkspacePatch {
     #[ts(optional)]
     pub mark: Option<String>,
     #[ts(optional)]
-    pub cwd: Option<String>,
-    #[ts(optional)]
     pub worktree_base_dir: Option<String>,
 }
 
@@ -263,13 +261,7 @@ pub enum Intent {
     CreateWorkspace {
         workspace: WorkspaceId,
         name: String,
-        /// The original single-folder request. A list always takes precedence.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        cwd: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        folders: Option<Vec<String>>,
+        folders: Vec<String>,
         worktree_base: Option<Dir>,
     },
     AddFolder {
@@ -315,15 +307,15 @@ pub enum Intent {
         how: Continuation,
         member: Draft,
     },
-    /// A member whose team's folder is gone moves to the workspace's root
-    /// team and rises there anew, by this one ask; `root` names that team if
-    /// the workspace has none yet. `role` is
+    /// A member whose team's folder is gone moves to the team `to` and rises
+    /// there anew, by this one ask. That team must be there and run in a
+    /// directory of its own: none is found for it, or made. `role` is
     /// the role the person picked for it there, when its own cannot come
     /// along; none keeps its own.
     Relocate {
         workspace: WorkspaceId,
         pane: PaneId,
-        root: TeamId,
+        to: TeamId,
         #[serde(default)]
         role: Option<String>,
     },
@@ -342,10 +334,7 @@ pub enum Intent {
     /// A checkout nobody holds goes. `discard`: the person agreed to lose its
     /// uncommitted work — without it, a checkout found dirty is not removed.
     RemoveUnheld {
-        /// Older callers may omit this only for a single folder.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        folder_id: Option<String>,
+        folder_id: String,
         #[serde(default)]
         selection: Option<String>,
         workspace: WorkspaceId,
@@ -397,13 +386,13 @@ pub enum Class {
 }
 
 impl Intent {
-    /// A caller-supplied location that can acquire a new workspace or team.
+    /// The one location the request would take into use. A new project names
+    /// any number of them, and its inspection checks each.
     pub fn placement(&self) -> Option<Dir> {
         match self {
             Self::ChangeFolder { plan } => Some(plan.selected.path.clone()),
             Self::AddFolder { path, .. } => Some(Dir::new(path)),
             Self::Continue { landing: Landing::History { read, .. }, .. } => Some(Dir::new(&read.cwd)),
-            Self::CreateWorkspace { cwd, folders, .. } => folders.as_ref().map_or(cwd.as_deref(), |paths| paths.first().map(String::as_str)).map(Dir::new),
             Self::ChangeTeamTarget { site, .. } | Self::CreateTeam { site, .. } | Self::Continue { landing: Landing::NewTeam { site, .. }, .. } => match site {
                 Site::Existing { cwd } => Some(cwd.clone()),
                 Site::Checked { checked, .. } => Some(checked.cwd.clone()),
@@ -557,7 +546,8 @@ pub enum Refusal {
     WorkspaceChanged,
     BlankCwd,
     RelativeCwd,
-    CwdNotEmpty { teams: usize, panes: usize },
+    /// The project has no single place to take in the caller's stead.
+    DirectoryRequired,
     MarkTooLong,
     /// Git made no worktree. The team keeps its directory.
     WorktreeNotCreated { path: String, reason: String },
@@ -752,7 +742,7 @@ mod tests {
     fn only_seat_continue_and_relocate_are_additive_and_only_suspend_and_resume_are_gated() {
         let additive = [
             Intent::Seat { workspace: ws(), team: team(), member: draft() },
-            Intent::Relocate { workspace: ws(), pane: PaneId(1), root: team(), role: None },
+            Intent::Relocate { workspace: ws(), pane: PaneId(1), to: team(), role: None },
             Intent::Continue {
                 workspace: ws(),
                 landing: Landing::Team { team: team() },
@@ -775,8 +765,7 @@ mod tests {
     fn a_journal_entry_is_kept_only_by_operations_with_a_step_that_cannot_be_taken_back() {
         let team_at = |site| Intent::CreateTeam { workspace: ws(), team: team(), site, draft: draft(), members: vec![] };
         assert!(team_at(Site::New { place: None, base: None, source: None }).journaled(), "git worktree add");
-        assert!(!team_at(Site::Root).journaled(), "no folder is made");
-        assert!(!team_at(Site::Existing { cwd: Dir::new("/repo/wt") }).journaled());
+        assert!(!team_at(Site::Existing { cwd: Dir::new("/repo/wt") }).journaled(), "no folder is made");
 
         let continued = |how, landing| Intent::Continue {
             workspace: ws(),
@@ -791,7 +780,7 @@ mod tests {
         assert!(continued(Continuation::Resume, new_worktree).journaled(), "a resume into a new worktree creates one");
 
         assert!(Intent::CloseAgent { workspace: ws(), pane: PaneId(1), consent: Consent::default() }.journaled());
-        assert!(Intent::RemoveUnheld { folder_id: None, selection: None, workspace: ws(), path: Dir::new("/repo/wt"), tag: None, discard: false }.journaled());
+        assert!(Intent::RemoveUnheld { folder_id: "f-1".into(), selection: None, workspace: ws(), path: Dir::new("/repo/wt"), tag: None, discard: false }.journaled());
         assert!(!Intent::Restart { workspace: ws(), pane: PaneId(1), target: restart_target(), mode: RestartMode::Fresh }.journaled(), "a restart keeps no entry");
         assert!(!Intent::Seat { workspace: ws(), team: team(), member: draft() }.journaled());
         assert!(!Intent::Wake { workspace: ws(), pane: PaneId(1) }.journaled(), "a wake keeps no entry");

@@ -241,7 +241,7 @@ it("quarantines an incompatible package and rechecks consent when a supported bu
   expect(host.getInstalled().filter((entry) => entry.source === "external")).toEqual([]);
 });
 
-it("limits a legacy plugin to the first folder and current pane starts across a team move", async () => {
+it("gives a plugin a project's only folder and its panes' present starts, and none of several folders", async () => {
   const session = { id: "uart", boundAt: "2026-12-30T10:00:00Z" };
   const restored = hydrateDeck(JSON.stringify({
     version: 19, minVersion: 19, activeId: "ws",
@@ -290,22 +290,27 @@ it("limits a legacy plugin to the first folder and current pane starts across a 
   async function expectRoots(path: string, expected: string[]) {
     await expect(fs.readDir(path)).rejects.toBe("denied");
     const [, projects] = access.mock.calls[0];
-    const roots = projects.flatMap(({ cwd, panes }) => [cwd, ...Object.values(panes).filter(Boolean)]);
+    const roots = projects.flatMap(({ folders, panes }) => [...folders, ...Object.values(panes).filter(Boolean)]);
     expect(new Set(roots)).toEqual(new Set(expected));
     access.mockClear();
   }
 
   // Asking for a free sibling worktree cannot grant it or the base directory.
-  await expectRoots("/trees/review", ["/kernel", "/trees/debug"]);
+  await expectRoots("/trees/review", ["/trees/debug"]);
   deck.dispatch({ type: "addAgentPane", id: "ws", pane: {
     id: "new", agentType: "claude", team: { teamId: "team", role: "impl", roleId: null },
     start: { kind: "fixed", cwd: "/k0" },
   } });
-  await expectRoots("/k0", ["/kernel", "/trees/debug", "/k0"]);
+  await expectRoots("/k0", ["/trees/debug", "/k0"]);
 
   const closed = deck.dispatch({ type: "closeAgent", wsId: "ws", paneId: "old", at: "2026-12-31T10:00:00Z" });
   expect(closed.journal.records.ws).toMatchObject([{ state: "closed", cwd: "/trees/debug" }]);
-  await expectRoots("/trees/debug", ["/kernel", "/k0"]);
+  await expectRoots("/trees/debug", ["/k0"]);
+
+  const now = deck.getSnapshot();
+  const only = now.workspaces.map((ws) => ({ ...ws, folders: ws.folders.slice(0, 1) }));
+  deck.dispatch({ type: "hydrate", state: { ...now, workspaces: only } });
+  await expectRoots("/kernel", ["/kernel", "/k0"]);
   bridge.dispose();
 });
 
@@ -340,7 +345,7 @@ it.each(["fs", "git"] as const)("rechecks live %s grants when the deck changes",
   const wide = vi.fn<(ctx: PluginContext) => void>();
   const narrow = vi.fn<(ctx: PluginContext) => void>();
   const workspace: Workspace = {
-    id: "ws", instance: createWorkspaceInstance(), cwd: "/repo", name: "ws", worktreeBaseDir: null,
+    id: "ws", instance: createWorkspaceInstance(), folders: [{ id: "root", path: "/repo" }], name: "ws", worktreeBaseDir: null,
     teams: [{ id: "team", name: "work", location: { kind: "attached", cwd: "/repo/nested" } }],
     panes: [{ id: "pane", agentType: "claude", team: { teamId: "team", role: "lead", roleId: null } }],
   };
@@ -470,7 +475,7 @@ it("validates the workspace lifetime and view registration before submitting a r
   );
   const ref = { id: "ws", instance: createWorkspaceInstance() };
   manager.wireDeckAccess({
-    workspaces: () => [{ ...ref, cwd: "/", name: "ws", worktreeBaseDir: null, panes: [] }],
+    workspaces: () => [{ ...ref, folders: [], name: "ws", worktreeBaseDir: null, panes: [] }],
     setPluginSlot: vi.fn(),
   });
   const reveal = vi.fn();

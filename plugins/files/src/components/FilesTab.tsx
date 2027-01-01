@@ -134,7 +134,9 @@ function FilesTab({ model, snapshot, open }: {
       >
         {rows.length === 0 ? (
           <div className="files__empty">
-            {state.nodes[target]?.error ? (
+            {!target ? (
+              <span className="files__empty-sub">Choose a folder to see its files.</span>
+            ) : state.nodes[target]?.error ? (
               <span className="files__empty-sub">
                 {state.nodes[target].error}
               </span>

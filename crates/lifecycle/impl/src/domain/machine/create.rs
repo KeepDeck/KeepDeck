@@ -14,7 +14,7 @@ pub(super) use team_move::{advance_move, moving_team, work_move, TeamMove};
 pub(super) use target::{advance_target, begin_target, TargetChange};
 pub use target::{check_team_share, TeamShareCheck};
 use super::{answer_op, durable, finish, Clean, Effect, Event, Fx, Kind, Op, State, StepResult, Timer, Warning, HOOK_DEADLINE};
-use crate::domain::command::{Cmd, Member, Outcome, Revision, TeamBinding, TeamPlace};
+use crate::domain::command::{Cmd, Member, Outcome, Revision, TeamPlace, TeamSource};
 use crate::domain::dir::Dir;
 use crate::domain::doors::{Created, CreateError, LinkedIdentity, Probe, ProbeFailure, Protection};
 use crate::domain::ids::{AttemptId, OpId, PaneId, TeamId, WorkspaceId};
@@ -115,7 +115,8 @@ impl Create {
     }
 
     pub fn retry(team: TeamId, ticket: Ticket) -> Create {
-        let mut create = Create::new(team, Draft(serde_json::Value::Null), Site::Root, Vec::new(), None, false);
+        let site = Site::New { place: None, base: ticket.base.clone(), source: None };
+        let mut create = Create::new(team, Draft(serde_json::Value::Null), site, Vec::new(), None, false);
         create.retry = true;
         create.probing = Some((ticket.path.clone(), ticket.branch.clone()));
         create.ticket = Some(ticket);
@@ -126,9 +127,9 @@ impl Create {
     /// or the one its site chose.
     fn source<'a>(&self, ws: &'a Workspace) -> Option<&'a ProjectFolder> {
         match (&self.ticket, &self.site) {
-            (Some(ticket), _) => ws.branch_source(&ticket.repo),
-            (None, Site::New { source: Some(chosen), .. }) => ws.tree_source(Some(&chosen.folder_id)),
-            (None, _) => ws.tree_source(None),
+            (Some(ticket), _) => ws.folder_at(&ticket.repo),
+            (None, Site::New { source: Some(chosen), .. }) => ws.folder(&chosen.folder_id),
+            (None, _) => None,
         }
     }
 
@@ -193,7 +194,7 @@ impl Seat {
     }
 }
 
-/// A member moved to the workspace's root team, under the role the person
+/// A member moved to another team that stands, under the role the person
 /// picked there if its own cannot come along.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Relocate {
@@ -202,7 +203,6 @@ pub struct Relocate {
     pub pane: PaneId,
     pub from: TeamId,
     pub to: TeamId,
-    pub new_root: bool,
     #[serde(default)]
     pub role: Option<String>,
     /// A suspend or a restart of the pane was asked since: the move brings
@@ -212,8 +212,8 @@ pub struct Relocate {
 }
 
 impl Relocate {
-    pub fn new(pane: PaneId, from: TeamId, to: TeamId, new_root: bool, role: Option<String>, assignment_uuid: Option<String>) -> Relocate {
-        Relocate { pane, from, to, new_root, role, assignment_uuid, outrun: false }
+    pub fn new(pane: PaneId, from: TeamId, to: TeamId, role: Option<String>, assignment_uuid: Option<String>) -> Relocate {
+        Relocate { pane, from, to, role, assignment_uuid, outrun: false }
     }
 }
 
@@ -458,14 +458,21 @@ pub fn still_creating_for(op: &Op, teams: &[TeamId]) -> bool {
     create_of(op).is_some_and(|create| teams.contains(&create.team) && create.stage == CreateStage::Creating && !create.created)
 }
 
-/// A live writer must use the repository of the directory it actually holds.
+/// A live writer must use the repository of the directory it actually holds:
+/// the one its team's receipt names, the folder that stands there, or the
+/// one found at the team's directory. Folders of one repository answer
+/// alike, so any of them will do.
 pub(super) fn write_source<'a>(state: &'a State, workspace: &WorkspaceId, team: Option<&TeamId>, dir: &Dir) -> Option<&'a ProjectFolder> {
     let ws = state.world.workspaces.get(workspace)?;
-    let source = team.and_then(|id| {
-        let TeamAt::Attached { cwd, branch } = &state.world.teams.get(id)?.at else { return None };
+    let team = team.and_then(|id| Some((id, state.world.teams.get(id)?)));
+    let receipt = team.and_then(|(id, row)| {
+        let TeamAt::Attached { cwd, branch } = &row.at else { return None };
         super::queries::owner(state, std::slice::from_ref(id), cwd, branch.as_deref())
     });
-    ws.branch_source(source.map_or(dir, |receipt| &receipt.ticket.repo))
+    ws.folder_at(receipt.map_or(dir, |receipt| &receipt.ticket.repo)).or_else(|| {
+        let common = team?.1.common.as_ref()?;
+        ws.folders.iter().find(|folder| folder.common.as_ref() == Some(common))
+    })
 }
 
 fn shares_space(asking: &ProjectFolder, other: Option<&ProjectFolder>, strict: bool) -> bool {
@@ -491,8 +498,16 @@ pub(super) fn shares_branches(state: &State, asking: &ProjectFolder, id: &TeamId
     if let Some(common) = plan.map(|plan| &plan.common).or(team.common.as_ref()) {
         return spaces_overlap(asking.common.as_ref(), Some(common));
     }
-    let source = state.world.workspaces.get(&team.workspace).and_then(|ws| ws.branch_source(path?));
-    shares_space(asking, source, strict)
+    let ws = state.world.workspaces.get(&team.workspace);
+    let source = ws.and_then(|ws| ws.folder_at(path?));
+    match (source, ws, &team.at) {
+        // Nothing was found out about its directory. What it holds is in the
+        // repository of some folder of its project.
+        (None, Some(ws), TeamAt::Attached { .. } | TeamAt::Unplaced { .. }) if !ws.folders.is_empty() => {
+            ws.folders.iter().any(|folder| shares_space(asking, Some(folder), strict))
+        }
+        _ => shares_space(asking, source, strict),
+    }
 }
 
 /// Every folder and branch held against a place of `source`. A path is one
@@ -621,7 +636,7 @@ fn place(state: &mut State, id: OpId) -> Option<Refusal> {
             let Some(n) = places::first_free(&held, base, name, create.from) else { return Some(Refusal::LocationHeld) };
             (places::path(base, name, n), places::branch(name, n))
         }
-        Site::Root | Site::Existing { .. } | Site::Checked { .. } => return None,
+        Site::Existing { .. } | Site::Checked { .. } => return None,
     };
     if super::managed::reserved(state, &candidate.0)
         || state.world.workspaces.values().filter_map(|row| row.base.as_ref()).any(|base| candidate.0.contains(base))
@@ -802,8 +817,8 @@ fn apply_created(state: &mut State, id: OpId, result: Created, fx: &mut Fx) {
                 }
             }
             if !for_fork {
-                let target = state.world.workspaces.get(&workspace).and_then(|ws| made_binding(ws, &ticket));
-                op.send(Cmd::SettleTeam { workspace, team, cwd: ticket.path, branch: Some(ticket.branch), target });
+                let source = state.world.workspaces.get(&workspace).and_then(|ws| made_source(ws, &ticket));
+                op.send(Cmd::SettleTeam { workspace, team, cwd: ticket.path, branch: Some(ticket.branch), source });
                 if let Some(create) = create_mut(op) {
                     create.stage = CreateStage::Settling;
                 }
@@ -996,7 +1011,10 @@ fn team_place(state: &State, workspace: &WorkspaceId, create: &Create, id: OpId)
     Some(match &create.ticket {
         Some(ticket) => TeamPlace::Provisioning { op: id, repo: Some(ticket.repo.clone()), path: ticket.path.clone(), branch: ticket.branch.clone(), base: ticket.base.clone() },
         None if create.selection.is_some() => create.selection.as_ref()?.place(),
-        None => TeamPlace::Attached { cwd: attached_cwd(state, workspace, &create.site)?, branch: None },
+        None => {
+            let (cwd, source) = attached_folder(state, workspace, &create.site)?;
+            TeamPlace::Attached { cwd, branch: None, source: Some(source) }
+        }
     })
 }
 
@@ -1011,32 +1029,30 @@ fn made_team_at(state: &State, workspace: &WorkspaceId, create: &Create, id: OpI
             let destination = create.selection.as_ref()?.granted.as_ref()?.destination();
             TeamAt::Attached { cwd: destination.cwd, branch: destination.branch }
         }
-        None => TeamAt::Attached { cwd: attached_cwd(state, workspace, &create.site)?, branch: None },
+        None => TeamAt::Attached { cwd: attached_folder(state, workspace, &create.site)?.0, branch: None },
     })
 }
 
 /// The folder a made worktree belongs to, by its receipt. None when nothing
 /// proves it: the team then keeps its directory alone.
-fn made_binding(ws: &Workspace, ticket: &Ticket) -> Option<TeamBinding> {
+fn made_source(ws: &Workspace, ticket: &Ticket) -> Option<TeamSource> {
     let (plan, birth) = (ticket.plan.as_ref()?, ticket.birth.as_ref()?);
-    let folder = ws.folders().find(|folder| folder.path == ticket.repo)?;
+    let folder = ws.folder_at(&ticket.repo)?;
     if folder.common.as_ref().is_some_and(|common| common != &plan.common) {
         return None;
     }
-    Some(TeamBinding::Linked {
-        folder_id: folder.id.clone(), path: ticket.path.clone(),
-        registration: LinkedIdentity { checkout: birth.checkout.clone(), admin: birth.admin.clone() }.key(),
+    Some(TeamSource {
+        folder_id: folder.id.clone(),
+        registration: Some(LinkedIdentity { checkout: birth.checkout.clone(), admin: birth.admin.clone() }.key()),
     })
 }
 
-/// The folder a team that makes no worktree runs in: the one its site names,
-/// or its workspace's own. None once the workspace is gone.
-fn attached_cwd(state: &State, workspace: &WorkspaceId, site: &Site) -> Option<Dir> {
-    match site {
-        Site::Existing { cwd } => Some(cwd.clone()),
-        Site::Checked { checked, .. } => Some(checked.cwd.clone()),
-        Site::Root | Site::New { .. } => state.world.workspaces.get(workspace).map(|row| row.primary.path.clone()),
-    }
+/// The project folder a team that makes no worktree runs in, when no disk
+/// check stands behind its choice. None once the project no longer has it.
+fn attached_folder(state: &State, workspace: &WorkspaceId, site: &Site) -> Option<(Dir, TeamSource)> {
+    let Site::Existing { cwd } = site else { return None };
+    let folder = state.world.workspaces.get(workspace)?.folder_at(cwd)?;
+    Some((cwd.clone(), TeamSource { folder_id: folder.id.clone(), registration: None }))
 }
 
 /// The workspace an operation adds to is gone: an owner answered after its
@@ -1186,7 +1202,6 @@ pub fn advance_relocate(state: &mut State, id: OpId, fx: &mut Fx) {
                 workspace,
                 pane: relocate.pane,
                 to: relocate.to.clone(),
-                new_root: relocate.new_root,
                 assignment_uuid: relocate.assignment_uuid.clone(),
                 role: relocate.role.clone(),
             });
@@ -1197,17 +1212,7 @@ pub fn advance_relocate(state: &mut State, id: OpId, fx: &mut Fx) {
             if let Some(refusal) = refused(outcome) {
                 answer_op(op, fx, Answer::refused(refusal));
             } else if op.ask.is_some() {
-                // A new root team runs in the workspace's own folder.
-                let root = attached_cwd(state, &workspace, &Site::Root);
-                if relocate.new_root && root.is_none() {
-                    return workspace_gone(state, id, fx);
-                }
-                let op = state.ops.get_mut(&id).expect("the op");
                 answer_op(op, fx, Answer::Accepted { op: id, minted: Minted::default() });
-                if let (true, Some(cwd)) = (relocate.new_root, root) {
-                    let common = state.world.workspaces.get(&workspace).and_then(|row| row.primary.common.clone());
-                    state.world.teams.insert(relocate.to.clone(), Team { workspace: workspace.clone(), at: TeamAt::Attached { cwd, branch: None }, common });
-                }
                 let start = state.world.team_cwd(&relocate.to);
                 if let Some(row) = state.world.panes.get_mut(&relocate.pane) {
                     row.start = start;
@@ -1555,18 +1560,18 @@ fn add_fork_pane(state: &mut State, id: OpId, fx: &mut Fx) {
         // Its team was made for it: the pane is there; the team now runs.
         match outcome_of(op, |cmd| matches!(cmd, Cmd::SettleTeam { .. })).map(|outcome| outcome.cloned()) {
             None => {
-                let (cwd, branch, target) = match create.ticket {
+                let (cwd, branch, source) = match create.ticket {
                     Some(ticket) => {
-                        let target = state.world.workspaces.get(&workspace).and_then(|ws| made_binding(ws, &ticket));
-                        (ticket.path, Some(ticket.branch), target)
+                        let source = state.world.workspaces.get(&workspace).and_then(|ws| made_source(ws, &ticket));
+                        (ticket.path, Some(ticket.branch), source)
                     }
-                    None => match attached_cwd(state, &workspace, &create.site) {
-                        Some(cwd) => (cwd, None, None),
+                    None => match attached_folder(state, &workspace, &create.site) {
+                        Some((cwd, source)) => (cwd, None, Some(source)),
                         None => return workspace_gone(state, id, fx),
                     },
                 };
                 let op = state.ops.get_mut(&id).expect("the op");
-                op.send(Cmd::SettleTeam { workspace, team: create.team, cwd, branch, target });
+                op.send(Cmd::SettleTeam { workspace, team: create.team, cwd, branch, source });
             }
             Some(None) => {}
             Some(Some(_)) => {

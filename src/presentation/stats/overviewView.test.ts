@@ -4,7 +4,7 @@ import { overviewView } from "./overviewView";
 import { agentGroup, groupOf, menuAnswer, modelGroup, overviewReply, replyOf, sumOf, workspaceGroup, workspaceOf } from "./usageReply.testSupport";
 
 const COLORS = new Map([["claude", "#111111"], ["codex", "#222222"]]);
-const DECK = [{ id: "A", name: "Now A", cwd: "/work/A" }];
+const DECK = [{ id: "A", name: "Now A", folders: [{ path: "/work/A" }] }];
 const view = (said: Parameters<typeof overviewReply>[0]) => present(overviewView(overviewReply(said), { deck: DECK, colors: COLORS }), "a view");
 const cells = (said: Parameters<typeof overviewReply>[0]) => {
   const { headline, parts } = view(said);

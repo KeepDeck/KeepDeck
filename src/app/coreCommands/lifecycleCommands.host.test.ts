@@ -69,12 +69,15 @@ describe("the agents' lifecycle commands, on the host", () => {
   }
 
   /** The agent a scenario's calls come from when the scenario has none of
-   * its own: a lead on a team in a folder of its own, so the workspace's
-   * root stays the scenario's, up and bound. */
+   * its own: a lead in a project of its own, so the scenario's project keeps
+   * its one folder to itself, up and bound. */
   async function driver(d: Deck): Promise<Ask> {
     const folder = join(host().home, "driver");
     mkdirSync(folder, { recursive: true });
-    const paneId = await d.addAgent({ role: "lead", site: { kind: "existing", cwd: folder } });
+    const shown = d.workspace().id;
+    const own = await d.anotherWorkspace("driver", folder);
+    d.runtime.deckStore.dispatch({ type: "selectWorkspace", id: shown });
+    const paneId = await d.addAgent({ role: "lead", workspace: own });
     await d.upAndBound(paneId);
     await savedBindings(d);
     return asAgent(d, paneId);
@@ -200,9 +203,23 @@ describe("the agents' lifecycle commands, on the host", () => {
     expect(branches()).toContain(worktree.branch);
     expect(d.launches(paneId).map(({ cwd }) => cwd)).toEqual([worktree.path]);
     expect(d.intents().map(({ kind }) => kind)).toContain("createTeam");
+
+    // A start elsewhere in the project while the place is read changes nothing about it.
+    const preview = host().hold({ reply: "lifecycle_preview_mcp_team" });
+    const another = ask("team.create", { workspace: ws.id, name: "another", agentType: STUB_AGENT, model: "cli-default", role: "lead" });
+    try {
+      await preview.caught;
+      await d.memberUp(teamId, "impl-1");
+      await savedBindings(d);
+    } finally {
+      preview.release();
+    }
+    const next = worktreeIn(answered(await another));
+    expect(next.path).not.toBe(worktree.path);
+    expect(next.branch).not.toBe(worktree.branch);
   });
 
-  it("keeps the legacy MCP root and starts explicit MCP paths in their own repository", async () => {
+  it("starts explicit MCP paths in their own repository, and asks for one where a project has several folders", async () => {
     const h = host();
     const kernel = join(h.work, "kernel");
     const k0 = join(h.work, "k0");
@@ -237,55 +254,34 @@ describe("the agents' lifecycle commands, on the host", () => {
     await d.upAndBound(driverPane);
     await savedBindings(d);
     const ask = asAgent(d, driverPane);
-    expect(answered(await ask("workspace.list", {}))).toContainEqual(expect.objectContaining({ id: project.id, cwd: kernel }));
+    expect(answered(await ask("workspace.list", {}))).toContainEqual(expect.objectContaining({
+      id: project.id, folders: [{ id: "kernel", path: kernel }, { id: "k0", path: k0 }],
+    }));
     const args = { workspace: project.id, agentType: STUB_AGENT, model: "cli-default", role: "lead" };
     const create = (name: string, directory?: string) => ask("team.create", { ...args, name, ...(directory && { directory }) });
-    const cwd = async (made: object, path: string, target: object) => {
+    const cwd = async (made: object, path: string, source: object) => {
       const pane = text(made, "paneId");
       await d.upAndBound(pane);
       await d.type(pane, "pwd");
       await until(`the first member runs in ${path}`, () => d.output(pane).includes(`stub: cwd ${path}`));
-      expect(teamNamed(d.workspace(), text(made, "name"))?.target).toMatchObject(target);
+      expect(teamNamed(d.workspace(), text(made, "name"))?.source).toMatchObject(source);
       await savedBindings(d);
     };
     const gitState = (repo: string) => [git(repo, "show-ref"), git(repo, "worktree", "list", "--porcelain")];
-    const beforeK0 = gitState(k0);
+    const beforeKernel = gitState(kernel);
     const offline = join(h.work, "kernel-offline");
     renameSync(kernel, offline);
     try {
-      await cwd(answered(await create("k0", k0)), k0, { kind: "main", folderId: "k0" });
+      await cwd(answered(await create("k0", k0)), k0, { folderId: "k0" });
     } finally {
       renameSync(offline, kernel);
     }
 
-    const k0Team = teamNamed(d.workspace(), "k0");
-    if (!k0Team) throw new Error("the k0 team is missing");
-    const preview = h.hold({ reply: "lifecycle_preview_mcp_team" });
-    const first = create("default");
-    try {
-      await preview.caught;
-      await d.memberUp(k0Team.id, "impl-1");
-      await savedBindings(d);
-    } finally {
-      preview.release();
-    }
-    const made = answered(await first);
-    const next = answered(await create("another default"));
-    const worktree = worktreeIn(made);
-    const nextTree = worktreeIn(next);
-    expect(worktree.path.startsWith(`${h.trees}/`)).toBe(true);
-    expect(nextTree.path).not.toBe(worktree.path);
-    expect(nextTree.branch).not.toBe(worktree.branch);
-    await cwd(made, worktree.path, { kind: "linked", folderId: "kernel" });
-    await cwd(next, nextTree.path, { kind: "linked", folderId: "kernel" });
-    expect(git(kernel, "rev-parse", worktree.branch)).toBe(git(kernel, "rev-parse", "HEAD"));
-    expect(git(kernel, "rev-parse", nextTree.branch)).toBe(git(kernel, "rev-parse", "HEAD"));
-    expect(git(kernel, "worktree", "list", "--porcelain")).toContain(`worktree ${worktree.path}`);
-    expect(git(kernel, "worktree", "list", "--porcelain")).toContain(`worktree ${nextTree.path}`);
-    const afterDefault = gitState(kernel);
-    expect(gitState(k0)).toEqual(beforeK0);
+    // Of two folders none is taken for a caller that names no directory.
+    for (const directory of [undefined, "root"]) refused(await create("unplaced", directory));
+    expect(teamNamed(d.workspace(), "unplaced")).toBeUndefined();
 
-    await cwd(answered(await create("root", "root")), kernel, { kind: "main", folderId: "kernel" });
+    await cwd(answered(await create("kernel", kernel)), kernel, { folderId: "kernel" });
     const begin = h.hold({ request: "lifecycle_begin_detach" });
     const stale = create("stale", k0Tree);
     await begin.caught;
@@ -293,13 +289,13 @@ describe("the agents' lifecycle commands, on the host", () => {
     begin.release();
     refused(await stale);
     expect(teamNamed(d.workspace(), "stale")).toBeUndefined();
-    expect(d.workspace().panes).toHaveLength(5);
+    expect(d.workspace().panes).toHaveLength(2);
     refused(await create("outside", driverFolder));
     expect(teamNamed(d.workspace(), "outside")).toBeUndefined();
 
     const afterSwitch = gitState(k0);
-    await cwd(answered(await create("review", k0Tree)), k0Tree, { kind: "linked", folderId: "k0" });
-    expect(gitState(kernel)).toEqual(afterDefault);
+    await cwd(answered(await create("review", k0Tree)), k0Tree, { folderId: "k0", registration: expect.any(Object) });
+    expect(gitState(kernel)).toEqual(beforeKernel);
     expect(gitState(k0)).toEqual(afterSwitch);
   });
 
@@ -309,7 +305,7 @@ describe("the agents' lifecycle commands, on the host", () => {
     const ws = await d.workspaceUp();
     await uiOn(d);
     const ask = await driver(d);
-    const args = { workspace: ws.id, directory: "root", name: "shared", agentType: STUB_AGENT, model: "cli-default", role: "lead" };
+    const args = { workspace: ws.id, directory: host().work, name: "shared", agentType: STUB_AGENT, model: "cli-default", role: "lead" };
     const create = (shareConfirmation?: string, shared = true) => ask("team.create", {
       ...args, shared, ...(shareConfirmation && { shareConfirmation }),
     });
@@ -334,7 +330,7 @@ describe("the agents' lifecycle commands, on the host", () => {
 
     // Another team can join before this caller answers. Use an empty team so
     // disbanding it later removes its use of the checkout.
-    const folder = d.workspace().folders?.[0];
+    const folder = d.workspace().folders[0];
     if (!folder) throw new Error("no workspace folder");
     const target = await d.runtime.previewTeamTarget(d.workspace(), folder.id, { kind: "main" });
     if (target.kind !== "ready") throw new Error(JSON.stringify(target));
@@ -380,6 +376,8 @@ describe("the agents' lifecycle commands, on the host", () => {
     const unavailable = join(host().home, "unavailable");
     const moved = join(host().home, "moved");
     mkdirSync(unavailable);
+    expect((await d.runtime.orchestrator.addFolder(ws, unavailable)).kind).toBe("accepted");
+    await until("it is a folder of the project", () => d.workspace().folders.some(({ path }) => path === unavailable) && d.settled());
     const offline = await d.runtime.orchestrator.createTeam({
       workspace: ws, name: "offline", site: { kind: "existing", cwd: unavailable },
     });
@@ -941,11 +939,11 @@ describe("the agents' lifecycle commands, on the host", () => {
     const ask = await driver(d);
     const before = d.workspace();
     expect(refused(await ask("workspace.update", { workspace: ws.id, name: "partial", mark: "ABC" }))).toContain("two characters");
-    expect(d.workspace()).toMatchObject({ name: before.name, cwd: before.cwd });
+    expect(d.workspace()).toMatchObject({ name: before.name, folders: before.folders });
     expect(refused(await ask("workspace.update", { workspace: ws.id, name: "partial", cwd: "/ignored" }))).not.toBe("");
-    expect(d.workspace()).toMatchObject({ name: before.name, cwd: before.cwd });
+    expect(d.workspace()).toMatchObject({ name: before.name, folders: before.folders });
     const updated = answered(await ask("workspace.update", { workspace: ws.id, name: "renamed", mark: "R", worktreeBaseDir: base }));
-    expect(d.workspace().cwd).toBe(before.cwd);
+    expect(d.workspace().folders).toEqual(before.folders);
     expect(await d.runtime.orchestrator.updateWorkspace(before, { name: "stale" })).toMatchObject({
       kind: "refused", refusal: { kind: "workspaceChanged" },
     });
@@ -961,7 +959,9 @@ describe("the agents' lifecycle commands, on the host", () => {
     expect(refused(await ask("workspace.update", { workspace: ws.id }))).toContain("nothing to change");
     expect(refused(await ask("workspace.update", { workspace: "", name: "x" }))).not.toBe("");
     expect(d.workspace().name).toBe("renamed");
-    expect(answered(await ask("workspace.update", { mark: "" }))).toMatchObject({ name: "renamed", mark: null, worktreeBaseDir: base });
+    // With none named it is the caller's own.
+    expect(answered(await ask("workspace.update", { mark: "D" }))).toMatchObject({ name: "driver", mark: "D" });
+    expect(d.workspace()).toMatchObject({ name: "renamed", mark: "R" });
   });
 
   it("team.retry retries a failed worktree create through the machine, and refuses a team with nothing to retry", async () => {
@@ -1116,6 +1116,8 @@ describe("the agents' lifecycle commands, on the host", () => {
     // A plain directory stays. The first team's closed session still uses it.
     const plain = join(host().work, "plain");
     mkdirSync(plain);
+    expect((await d.runtime.orchestrator.addFolder(ws, plain)).kind).toBe("accepted");
+    await until("it is a folder of the project", () => d.workspace().folders.some(({ path }) => path === plain) && d.settled());
     writeFileSync(join(plain, "unsaved.txt"), "not in git");
     const createPlain = (shareConfirmation?: string) => ask("team.create", {
       workspace: ws.id, directory: plain, agentType: STUB_AGENT, model: "cli-default", role: "lead",

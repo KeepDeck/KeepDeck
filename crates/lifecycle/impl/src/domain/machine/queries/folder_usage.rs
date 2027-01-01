@@ -198,7 +198,7 @@ pub(in crate::domain::machine) fn folder_usage(
         .world
         .workspaces
         .get(workspace)
-        .and_then(|ws| ws.folder(Some(folder_id)))
+        .and_then(|ws| ws.folder(folder_id))
     else {
         return if state.boot.cleans() {
             FolderUsage::Missing
@@ -225,7 +225,7 @@ pub(in crate::domain::machine) fn folder_usage(
     // The global Share check continues to compare physical paths.
     let project = &state.world.workspaces[workspace];
     let mut origins = Origins::new();
-    for source in project.folders() {
+    for source in &project.folders {
         for origin in source.session_origins.iter().flatten() {
             let key = (&origin.conversation, &origin.cwd);
             origins
@@ -275,7 +275,7 @@ pub(in crate::domain::machine) fn folder_usage(
             .iter()
             .filter_map(FolderUser::recorded_start)
             .collect();
-        let current: BTreeSet<_> = project.folders().map(|row| row.id.as_str()).collect();
+        let current: BTreeSet<_> = project.folders.iter().map(|row| row.id.as_str()).collect();
         let mut remembered = Vec::new();
         for (key, cwd) in starts {
             let original = origins

@@ -60,7 +60,7 @@ export function registerWorkspaceCommands(
       // to correct a stuck teammate had this answer in front of it and was
       // never told the field was there.
       title:
-        "List workspaces, their teams and agents. The workspace's `cwd` is its first folder. `teams[].cwd` is the team's target for new launches and is null until its directory is ready. `panes[].cwd` gives the pane's known launch directory when it differs from the team's target or the target is null. An absent pane `cwd` can mean either a match or an unknown launch directory. " +
+        "List workspaces, their teams and agents. `folders` are the project's own, all equal and possibly none. `teams[].cwd` is the team's target for new launches and is null until its directory is ready. `panes[].cwd` gives the pane's known launch directory when it differs from the team's target or the target is null. An absent pane `cwd` can mean either a match or an unknown launch directory. " +
         "Each agent's `activity` is what it is doing now: `working` (a turn is running, `since` when), `waiting` (on its user — a permission or a question), `done` (its last turn ended; `interrupted` if cut short), `failed` (its last turn died on an API error), `started` or `ready` (up, no turn yet), `starting`, `restarting`, or why its agent is not running (`suspended`, `exited`, `workspace-archived`, …) — mail to it is then refused. A null activity means the deck has no current report. Each agent's `lastReported` is the model and effort its main conversation last reported in this run, and `observedAt` when KeepDeck received that; they may have changed since. A null `lastReported` means no report, a null `effort` that it is unknown. A model may be reported by its full name where `agent.models` lists a short id with that name as `resolvedId`. `team.role` is its address on its team. `archived`: the workspace is put away — nothing in it runs, and only the user can restore it",
       args: [],
       run: () => {
@@ -69,7 +69,7 @@ export function registerWorkspaceCommands(
         return deck.workspaces.map((ws) => ({
           id: ws.id,
           name: ws.name,
-          cwd: ws.cwd,
+          folders: ws.folders.map(({ id, path }) => ({ id, path })),
           active: ws.id === deck.activeId,
           archived: ws.archived !== undefined,
           teams: teamsOf(ws).map((team) => ({

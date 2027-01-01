@@ -219,7 +219,7 @@ describe("agent.focus / agent.close / pane.write", () => {
       workspace({
         id: "ws-2",
         name: "old",
-        cwd: "/old",
+        folders: [{ id: "old", path: "/old" }],
         archived: { at: "2026-11-16T00:00:00.000Z", phase: "archived" },
         panes: [{ id: "p9", agentType: "claude", idle: { reason: "suspended", at: "2026-11-16T00:00:00.000Z" } }],
       }),

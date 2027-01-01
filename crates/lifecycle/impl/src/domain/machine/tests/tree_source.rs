@@ -2,19 +2,19 @@
 //! one's repository, never from the first folder in its place.
 
 use super::*;
-use crate::domain::command::{TeamBinding, TeamPlace};
+use crate::domain::command::{TeamPlace, TeamSource};
 use crate::domain::model::TreeSource;
 use crate::domain::world::{ProjectFolder, Team};
 
 pub(super) fn folder(id: &str, path: &str) -> ProjectFolder {
-    ProjectFolder { id: id.into(), ..ProjectFolder::legacy(Dir::new(path), Some(Dir::new(&format!("{path}/.git")))) }
+    plain(id, path, Some(&format!("{path}/.git")))
 }
 
 /// The fixture's project, opened on /repo, with /src/k0 beside it.
 pub(super) fn project() -> DeckFacts {
     let mut facts = start_deck();
     facts.workspaces[0].worktree_base = None;
-    facts.workspaces[0].folders = Some(vec![folder("root", "/repo"), folder("k0", "/src/k0")]);
+    facts.workspaces[0].folders = vec![folder("root", "/repo"), folder("k0", "/src/k0")];
     facts
 }
 
@@ -37,7 +37,7 @@ pub(super) fn plan(op: OpId, at: &str, path: Dir) -> Box<CreationPlan> {
 }
 
 pub(super) fn shown(sim: &Sim) -> TreeSource {
-    let k0 = sim.state.world.workspaces[&ws()].folder(Some("k0")).unwrap();
+    let k0 = sim.state.world.workspaces[&ws()].folder("k0").unwrap();
     queries::tree_source(&sim.state, &ws(), k0, &plan(OpId(0), "/src/k0", Dir::new("/any"))).expect("the folders are confirmed")
 }
 
@@ -66,20 +66,20 @@ fn a_new_worktree_is_placed_in_the_chosen_repository_or_refused() {
     // No receipt says whose checkout it is: the disk did.
     attached("uart", "/repo/.git");
     let suggested = |sim: &Sim, folder| queries::suggest(&sim.state, &ws(), folder, 1).map(|(_, place)| (place.path, place.branch));
-    assert_eq!(suggested(&sim, Some("k0")), Some((Dir::new("/src/kd-k0-1"), "kd/k0/1".into())));
-    assert_eq!(suggested(&sim, None), None, "no folder is chosen for the person");
-    assert!(queries::check(&sim.state, &ws(), Some("root"), &review()).is_some());
-    assert_eq!(queries::check(&sim.state, &ws(), Some("k0"), &review()), None);
+    assert_eq!(suggested(&sim, "k0"), Some((Dir::new("/src/kd-k0-1"), "kd/k0/1".into())));
+    assert!(queries::check(&sim.state, &ws(), "root", &review()).is_some());
+    assert_eq!(queries::check(&sim.state, &ws(), "k0", &review()), None);
 
     let source = shown(&sim);
-    let refused = |sim: &mut Sim, intent| {
+    let refused = |sim: &mut Sim, intent, why| {
         let ask = sim.intent(intent);
-        assert_eq!(sim.refusal(ask), Some(Refusal::WorkspaceChanged));
+        assert_eq!(sim.refusal(ask), Some(why));
         assert!(sim.state.ops.is_empty());
     };
-    refused(&mut sim, create(None, None));
-    refused(&mut sim, create(Some(TreeSource { instance: "ws-a#0".into(), ..source.clone() }), None));
-    refused(&mut sim, create(Some(TreeSource { folder_id: "gone".into(), ..source.clone() }), None));
+    // No folder is chosen for the person.
+    refused(&mut sim, create(None, None), Refusal::DirectoryRequired);
+    refused(&mut sim, create(Some(TreeSource { instance: "ws-a#0".into(), ..source.clone() }), None), Refusal::WorkspaceChanged);
+    refused(&mut sim, create(Some(TreeSource { folder_id: "gone".into(), ..source.clone() }), None), Refusal::WorkspaceChanged);
 
     let ask = sim.intent(create(Some(source.clone()), Some(review())));
     let (op, repo, path) = probing(&sim);
@@ -93,7 +93,7 @@ fn a_new_worktree_is_placed_in_the_chosen_repository_or_refused() {
 
     let twin = TeamAt::Attached { cwd: Dir::new("/wt/k0-review"), branch: Some("review".into()) };
     sim.state.world.teams.insert(team("twin"), Team { workspace: ws(), at: twin, common: Some(Dir::new("/src/k0/.git")) });
-    assert_eq!(queries::check(&sim.state, &ws(), Some("k0"), &review()), Some(queries::PlaceHeld::Team));
+    assert_eq!(queries::check(&sim.state, &ws(), "k0", &review()), Some(queries::PlaceHeld::Team));
     let ask = sim.intent(create(Some(source), Some(review())));
     assert_eq!(sim.refusal(ask), Some(Refusal::LocationHeld), "another checkout of the same repository");
 }
@@ -117,12 +117,12 @@ fn a_worktree_of_a_second_folder_settles_on_it_even_after_a_crash() {
     sim.send(Event::Created { op, result: Ok(birth()) });
     let receipt = sim.state.receipts.last().unwrap().clone();
 
-    let bound = Some(TeamBinding::Linked {
-        folder_id: "k0".into(), path: review().path,
-        registration: crate::domain::doors::LinkedKey { checkout: "1:3".into(), admin: "1:4".into() },
+    let bound = Some(TeamSource {
+        folder_id: "k0".into(),
+        registration: Some(crate::domain::doors::LinkedKey { checkout: "1:3".into(), admin: "1:4".into() }),
     });
     let settled = |sim: &Sim| sim.pending().into_iter().filter_map(|due| match due.cmd {
-        Cmd::SettleTeam { target, .. } => Some(target),
+        Cmd::SettleTeam { source, .. } => Some(source),
         _ => None,
     }).collect::<Vec<_>>();
     assert_eq!(settled(&sim), vec![bound.clone()]);

@@ -48,7 +48,7 @@ describe("TeamSessions — an empty team's sessions list", () => {
             id: "ws-1",
             instance: createWorkspaceInstance(),
             name: "ws",
-            cwd: "/repo",
+            folders: [{ id: "root", path: "/repo" }],
             worktreeBaseDir: null,
             panes: [],
           },

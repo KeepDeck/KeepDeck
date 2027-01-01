@@ -26,14 +26,16 @@ fn image_render_reads_the_pixels_past_the_text_prefix() {
     assert!(bytes > TEXT_LIMIT && bytes < IMAGE_LIMIT);
     let workspace = LiveWorkspace {
         instance: "test".into(),
-        directory: LiveDirectory {
+        assigned_at: 1,
+        generation: 1,
+        folders: BTreeMap::from([("root".into(), LiveDirectory {
             cwd: root.to_str().unwrap().into(),
             generation: 1,
             assigned_at: 1,
-        },
+        })]),
         teams: BTreeMap::new(),
         git_folders: BTreeMap::new(),
-        legacy_git_first: None,
+        unproven: Default::default(),
         starts: BTreeMap::new(),
     };
     let roots = LiveRoots(Arc::new(BTreeMap::from([(

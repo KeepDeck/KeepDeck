@@ -78,18 +78,22 @@ pub struct LiveRoots(pub std::sync::Arc<std::collections::BTreeMap<WorkspaceId, 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LiveWorkspace {
     pub instance: String,
-    pub directory: LiveDirectory,
+    /// The project's own stay on the page. It names no directory: a project
+    /// may have none.
+    pub assigned_at: u64,
+    pub generation: u64,
+    /// Every confirmed project folder by its id. Their order says nothing.
+    pub folders: std::collections::BTreeMap<String, LiveDirectory>,
     pub teams: std::collections::BTreeMap<TeamId, LiveDirectory>,
-    /// Separate from first-folder and team access. Only explicit Git
-    /// selections may use these verified project bindings.
+    /// Separate from folder and team access. Only explicit Git selections
+    /// may use these verified project bindings.
     #[serde(default)]
     pub git_folders: std::collections::BTreeMap<String, LiveGitFolder>,
-    /// A confirmed old first folder may be probed for display before it has
-    /// a saved physical identity. This generation grants no checkout access.
-    /// Its presence lets that folder name the repository of a linked checkout.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub legacy_git_first: Option<u64>,
-    /// Directories where a local pane still is although neither the first
+    /// Folders no repository was recorded for. One found there now has
+    /// nothing to contradict.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub unproven: std::collections::BTreeSet<String>,
+    /// Directories where a local pane still is although neither a project
     /// folder nor a team's target is there, keyed by path. One generation
     /// lasts until the last such pane leaves. Git does not read these.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -106,34 +110,35 @@ pub struct LiveGitFolder {
 }
 
 impl LiveWorkspace {
+    /// The directory a request names. One that names neither a team nor a
+    /// folder has none: the project does not answer for it.
     pub fn git_directory(&self, team: Option<&TeamId>, folder_id: Option<&str>) -> Option<&LiveDirectory> {
         match (team, folder_id) {
-            (None, None) => Some(&self.directory),
             (Some(team), None) => self.teams.get(team),
-            (None, Some(id)) => self.git_folders.get(id).map(|folder| &folder.directory),
-            (Some(_), Some(_)) => None,
+            (None, Some(id)) => self.linked_source(id),
+            (None, None) | (Some(_), Some(_)) => None,
         }
     }
 
     /// The project folder a linked checkout is reached through. Says nothing
     /// of the checkout itself: its registration is proved on disk.
-    pub fn linked_source(&self, folder_id: Option<&str>) -> Option<&LiveDirectory> {
-        match folder_id {
-            Some(id) => self.git_directory(None, Some(id)),
-            None => self.legacy_git_first.map(|_| &self.directory),
+    pub fn linked_source(&self, folder_id: &str) -> Option<&LiveDirectory> {
+        match self.git_folders.get(folder_id) {
+            Some(folder) => Some(&folder.directory),
+            None => self.folders.get(folder_id).filter(|_| self.unproven.contains(folder_id)),
         }
     }
 }
 
-/// Confirmed first folders for the existing plugin contract, including
-/// archived projects. This view grants no team or secondary roots.
+/// Confirmed project folders for the plugin contract, including those of
+/// archived projects. This view grants no team roots.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginRoots(pub std::sync::Arc<std::collections::BTreeMap<WorkspaceId, PluginWorkspace>>);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginWorkspace {
     pub instance: String,
-    pub directory: LiveDirectory,
+    pub folders: std::collections::BTreeMap<String, LiveDirectory>,
 }
 
 /// Short local branch names a native writer may change or check out.

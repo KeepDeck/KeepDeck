@@ -167,7 +167,7 @@ const workspaces = [
     id: "ws-1",
     instance: createWorkspaceInstance(),
     name: "Workspace",
-    cwd: "/repo",
+    folders: [{ id: "root", path: "/repo" }],
     worktreeBaseDir: null,
     teams: [team("team-1", "/repo")],
     panes: [
@@ -188,7 +188,7 @@ const twoWorkspaces = [
     id: "ws-2",
     instance: createWorkspaceInstance(),
     name: "Second workspace",
-    cwd: "/repo-2",
+    folders: [{ id: "root", path: "/repo-2" }],
     worktreeBaseDir: null,
     teams: [team("team-2", "/repo-2")],
     panes: [

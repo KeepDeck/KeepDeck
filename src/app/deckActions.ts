@@ -9,6 +9,7 @@ import {
   type Pane,
   type PaneSession,
   type Team,
+  type TeamSource,
   type TeamLocation,
   type Workspace,
   type WorkspacePlace,
@@ -255,7 +256,7 @@ function buildDeckActions(store: DeckStore) {
     resolveTeamProvisioning: (
       wsId: string,
       teamId: string,
-      worktree: { cwd: string; branch: string; target?: Team["target"] },
+      worktree: { cwd: string; branch: string; source?: TeamSource | null },
     ) =>
       dispatch({
         type: "resolveTeamProvisioning",

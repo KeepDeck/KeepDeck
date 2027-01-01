@@ -1,6 +1,7 @@
 import { errorMessage, type FileOpenHandler, type FileOpenRequest } from "@keepdeck/plugin-api";
 import { paneExecutionCwd, remoteEndpointOf, workspaceDirectories, type Workspace } from "../domain/deck";
 import type { PreviewTarget } from "../ipc/filePreview";
+import type { StartWorkspace } from "../ipc/generated/lifecycle/StartWorkspace";
 import type { DeckStore } from "./deckStore";
 import type { Contribution } from "../plugins/registries/contributions";
 
@@ -22,6 +23,8 @@ export interface FileOpenOutcome {
    * can say "opened externally" at the gesture instead of staying silent. */
   declined: boolean;
 }
+
+const folderPaths = ({ folders }: Pick<StartWorkspace, "folders">) => Object.values(folders).map(({ cwd }) => cwd);
 
 /** Capture the deck assignment at the gesture. Rust still chooses the live
  * owner independently. A path outside every workspace can go to the system,
@@ -66,18 +69,22 @@ export function createFileAccess(
     for (const [id, root] of roots) {
       const was = tracked.get(id);
       if (root === was) continue;
-      const home = directory(root.cwd);
-      if (!was || was.cwd !== root.cwd || was.instance !== root.instance) claim(home);
+      const before = was ? folderPaths(was) : [];
+      const homes = folderPaths(root).map(directory);
+      for (const path of folderPaths(root)) {
+        if (was?.instance !== root.instance || !before.includes(path)) claim(directory(path));
+      }
+      const homesBefore = before.map(directory);
       for (const [teamId, team] of Object.entries(root.teams)) {
         const dir = directory(team.cwd);
-        if (dir !== home && (!was || was.teams[teamId]?.cwd !== team.cwd || directory(was.cwd) === dir)) claim(dir);
+        if (!homes.includes(dir) && (was?.teams[teamId]?.cwd !== team.cwd || homesBefore.includes(dir))) claim(dir);
       }
     }
     tracked = roots;
   }
 
   // A pane stays in its directory when its team's target moves on. Only
-  // directories no first folder or team of that project is at are listed.
+  // directories no folder or team of that project is at are listed.
   type Start = { workspace: string; instance: string; assignedAt: number; dir: string; cwd: string };
   function paneStarts(workspaces: readonly Workspace[]) {
     const found = new Map<string, Start>();
@@ -85,7 +92,7 @@ export function createFileAccess(
     for (const ws of workspaces) {
       const root = roots.get(ws.id);
       if (!root || root.instance !== ws.instance) continue;
-      const targets = new Set([root.cwd, ...Object.values(root.teams).map(team => team.cwd)].map(directory));
+      const targets = new Set([...folderPaths(root), ...Object.values(root.teams).map(team => team.cwd)].map(directory));
       for (const pane of ws.panes) {
         const cwd = remoteEndpointOf(pane) === null ? paneExecutionCwd(ws, pane) : null;
         if (cwd === null) continue;
@@ -148,10 +155,10 @@ export function createFileAccess(
     let depth = 0;
     let selected: Owner | null | undefined = null;
     for (const [workspace, root] of roots) {
-      const home = directory(root.cwd);
+      const homes = folderPaths(root).map(directory);
       const consider = (team: string | null, cwd: string, assignedAt: number) => {
         const dir = directory(cwd);
-        if (!dir || (team !== null && dir === home) || dir.length < depth) return;
+        if (!dir || (team !== null && homes.includes(dir)) || dir.length < depth) return;
         if (!contains(dir, name)) return;
         const grant = visible.get(cwd);
         selected = dir.length > depth && workspaceAtClick?.id === workspace
@@ -159,13 +166,13 @@ export function createFileAccess(
           ? { target: { workspace, instance: root.instance, team, assignedAt }, grant, dir } : undefined;
         depth = dir.length;
       };
-      consider(null, root.cwd, root.assignedAt);
+      for (const folder of Object.values(root.folders)) consider(null, folder.cwd, folder.assignedAt);
       for (const [team, directory] of Object.entries(root.teams)) {
         consider(team, directory.cwd, directory.assignedAt);
       }
     }
     // A pane's own directory only adds a deeper root. At an equal path the
-    // first folder or team above decides. Two projects' panes conflict.
+    // folder or team above decides. Two projects' panes conflict.
     let started = false;
     for (const { workspace, instance, assignedAt, dir, cwd } of held.values()) {
       if (dir.length < depth || (dir.length === depth && !started) || !contains(dir, name)) continue;

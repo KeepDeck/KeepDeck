@@ -25,7 +25,7 @@ const ws = (panes: Workspace["panes"]): Workspace => ({
   id: "ws-1",
   instance: createWorkspaceInstance(),
   name: "KeepDeck",
-  cwd: "/repo",
+  folders: [{ id: "root", path: "/repo" }],
   worktreeBaseDir: null,
   teams: [{ id: "team-r", name: "KeepDeck", location: { kind: "attached", cwd: "/repo" } }],
   panes,
@@ -151,7 +151,7 @@ describe("registerArtifactCommands", () => {
 
   it("rung 2: a provisioning pane with no cwd keeps content and refuses path with the remedy", async () => {
     // paneExecutionCwd answers null ONLY for a provisioning pane without
-    // its own cwd (everything else falls back to ws.cwd) — that is the
+    // its own cwd (everything else runs in the project folder) — that is the
     // rung-2 population.
     const provisioning: Workspace["panes"][number] = {
       ...pane({ id: "pane-bare" }),

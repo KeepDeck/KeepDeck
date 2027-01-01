@@ -22,7 +22,7 @@ const agent = (id: string): AgentInfo => ({
 const AGENTS = [agent("claude"), agent("codex")];
 
 const ws = ({ panes = [], ...over }: Partial<Omit<Workspace, "panes">> & { panes?: SeatedPane[] } = {}): Workspace =>
-  seatOnRoot({ id: "ws-1", instance: createWorkspaceInstance(), name: "deck", cwd: "/repo", worktreeBaseDir: null, ...over, panes });
+  seatOnRoot({ id: "ws-1", instance: createWorkspaceInstance(), name: "deck", folders: [{ id: "root", path: "/repo" }], worktreeBaseDir: null, ...over, panes });
 
 beforeEach(() => {
   settings.current = null;

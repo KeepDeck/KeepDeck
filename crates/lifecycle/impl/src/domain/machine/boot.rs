@@ -6,7 +6,7 @@ use super::create::{Create, CreateStage, Fork, ForkStage, TeamMove};
 use super::start::StartFacts;
 use super::teardown::{TearPhase, Teardown, Unheld};
 use super::{Book, Clean, Effect, Event, Forgotten, Fx, Kind, Op, Sent, State};
-use crate::domain::command::{Cmd, Outcome};
+use crate::domain::command::{Cmd, Outcome, TeamPlace};
 use crate::domain::ids::{AskId, OpId, PaneId, TeamId};
 use crate::domain::journal::{Entry, Step, Target, Ticket, Work};
 use crate::domain::model::{self, Answer, Draft, Refusal, Site};
@@ -228,7 +228,7 @@ fn pending_creation(state: &State, entry: &Entry, team: &TeamId, ticket: &Ticket
             return None;
         }
         match &sent.command.cmd {
-            Cmd::AddTeam { workspace, team: target, place: crate::domain::command::TeamPlace::Provisioning { op, repo, path, branch, base }, .. }
+            Cmd::AddTeam { workspace, team: target, place: TeamPlace::Provisioning { op, repo, path, branch, base }, .. }
                 if workspace == &entry.workspace && target == team && *op == entry.op && repo.as_ref().is_none_or(|repo| repo == &ticket.repo)
                     && path == &ticket.path && branch == &ticket.branch && base == &ticket.base => requested = true,
             Cmd::RetryTeam { workspace, team: target } if workspace == &entry.workspace && target == team => requested = true,
@@ -279,6 +279,11 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], deck: &DeckFacts
             if let Cmd::MarkArchived { panes, park, .. } = &mut cmd {
                 panes.clear();
                 park.clear();
+            }
+            // Older entries left the repository to the page, which took the
+            // project's first folder. The ticket has the one it was made from.
+            if let (Cmd::AddTeam { place: TeamPlace::Provisioning { repo, .. }, .. }, Work::Create { ticket, .. }) = (&mut cmd, &entry.work) {
+                repo.get_or_insert_with(|| ticket.repo.clone());
             }
             Sent { outcome, lapsed, ..Sent::new(cmd) }
         })
@@ -385,7 +390,8 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], deck: &DeckFacts
                 }
             }
             let made = team.as_ref().filter(|_| !shared).map(|team| {
-                let mut create = Create::new(team.clone(), Draft(serde_json::Value::Null), Site::Root, Vec::new(), None, true);
+                let base = ticket.as_ref().and_then(|ticket| ticket.base.clone());
+                let mut create = Create::new(team.clone(), Draft(serde_json::Value::Null), Site::New { place: None, base, source: None }, Vec::new(), None, true);
                 create.ticket = ticket.clone();
                 create.created = true;
                 create.stage = CreateStage::Creating;

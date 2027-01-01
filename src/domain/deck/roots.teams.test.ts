@@ -16,7 +16,7 @@ const ws = (over: Partial<Workspace> = {}): Workspace => ({
   id: "ws-1",
   instance: createWorkspaceInstance(),
   name: "web",
-  cwd: "/repo",
+  folders: [{ id: "root", path: "/repo" }],
   worktreeBaseDir: "/wt",
   panes: [],
   ...over,
@@ -66,13 +66,14 @@ describe("pane placement before migration", () => {
   });
 
 
-  it("paneWorktree names a team's directory apart from the root, and nothing for the root", () => {
+  it("paneWorktree names a team's directory apart from the project's folders, and nothing for any of them", () => {
     const workspace = ws({ teams: [owner, onRoot] });
     expect(paneWorktree(workspace, member("team-1"))).toEqual({ cwd: "/wt/team", branch: "kd/team" });
-    // The root's team runs in the root: a branch, but no worktree of its own.
+    // A folder's team runs in it: a branch, but no worktree of its own,
+    // wherever that folder stands in the list.
     expect(paneBranch(workspace, member("team-4"))).toBe("main");
     expect(paneWorktree(workspace, member("team-4"))).toBeNull();
-    expect(paneWorktree(ws({ cwd: "/repo/" , teams: [onRoot] }), member("team-4"))).toBeNull();
+    expect(paneWorktree(ws({ folders: [{ id: "other", path: "/other" }, { id: "root", path: "/repo/" }], teams: [onRoot] }), member("team-4"))).toBeNull();
   });
 });
 

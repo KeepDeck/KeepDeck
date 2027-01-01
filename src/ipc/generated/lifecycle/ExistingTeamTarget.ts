@@ -7,4 +7,4 @@ export type ExistingTeamTarget = { "kind": "main" } | { "kind": "linked", path: 
  * The registration the person was shown. Another one at the same
  * path is refused. Absent in requests written before it was sent.
  */
-registration?: LinkedKey, } | { "kind": "directory", path: Dir, } | { "kind": "projectPath", path: Dir, };
+registration?: LinkedKey, } | { "kind": "projectPath", path: Dir, };

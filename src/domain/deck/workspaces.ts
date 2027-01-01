@@ -10,18 +10,6 @@ import { suspendedAt } from "./panes/stamp";
 import { normalizePath } from "./teams/claims";
 import type { Team } from "./teams/model";
 
-/** What the create-workspace form submits: the spec a new workspace is
- * provisioned from. A workspace is born EMPTY, so nothing per-agent belongs
- * here — the agent type and its YOLO mode are decided by whoever adds an
- * agent, one agent at a time. */
-export interface SpawnConfig {
-  /** Workspace name as typed. Lifecycle supplies the legacy default. */
-  name: string;
-  cwd: string;
-  /** Optional worktree base as typed. */
-  worktreeBaseDir: string | null;
-}
-
 export interface ProjectFolder {
   id: string;
   path: string;
@@ -30,14 +18,15 @@ export interface ProjectFolder {
   sessionOrigins?: { conversation: { agent: string; session: string }; cwd: string; otherFolderIds?: string[] }[];
 }
 
-/** A workspace owns its own set of agent panes, rooted at one working
- * directory. Each pane carries its OWN agent type — they were homogeneous only
+/** A workspace owns its board, its teams and their agent panes, whatever
+ * folders are attached to it. Each pane carries its OWN agent type — they were homogeneous only
  * while a workspace was created with a batch. Switching the active workspace
  * swaps which set the grid shows; inactive workspaces keep their panes (and
  * live sessions) mounted. */
 export interface Workspace {
-  /** Stable project-local ids. The first path is also exposed as cwd. */
-  folders?: readonly ProjectFolder[];
+  /** The folders attached to it, possibly none, each found by its id or its
+   * exact path. All are equal: a place in the list means nothing. */
+  folders: readonly ProjectFolder[];
   /** `ws-` and a random token, minted once and never handed to another
    * workspace (`mintWorkspaceId`). Older decks hold `ws-N`; those stay
    * valid. */
@@ -51,10 +40,7 @@ export interface Workspace {
    * of any script ([`parseWorkspaceMark`]). Absent = the letters are worked
    * out from the name, unique across the deck. */
   mark?: string;
-  /** Working directory all this workspace's agents run in. */
-  cwd: string;
-  /** Base folder holding this workspace's per-agent git worktrees; `null` when
-   * agents run directly in `cwd` (no isolation). */
+  /** Base folder its new git worktrees go to; `null` when none is set. */
   worktreeBaseDir: string | null;
   /** The model each agent type was last started on here by a person, which
    * the "Add member" dialog opens on. No entry = the CLI's own settings. An
@@ -213,7 +199,8 @@ export interface RepoCheckout {
 
 /** A checkout no team holds, to remove. */
 export interface UnheldRemovalRequest {
-  folderId?: string;
+  /** The project folder it was listed from. */
+  folderId: string;
   selection: string | null;
   path: string;
   /** The person agreed to lose its uncommitted work — what its confirm

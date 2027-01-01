@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     forgotten::testing::Forget,
-    lifecycle::testing::{deck, ws},
+    lifecycle::testing::{attached, deck, ws},
 };
 use keepdeck_discussions_api::{anchor::Side, Resource};
 use keepdeck_fsm_runtime::step;
@@ -75,17 +75,16 @@ impl Host {
             workspaces: [(
                 ws(),
                 StartWorkspace {
-                    folder_id: None, archived: None, folder_assigned_at: None,
+                    archived: None,
                     instance: instance.clone(),
-                    cwd: root.into(),
+                    folders: attached(root, 1),
                     assigned_at: Revision(1),
                     teams: [(
                         team.clone(),
                         StartDirectory {
-                            folder_id: None,
                             cwd: root.into(),
                             assigned_at: Revision(1),
-                            target: None,
+                            source: None,
                         },
                     )]
                     .into(),
@@ -125,7 +124,7 @@ impl Host {
                 .collect(),
         };
         let mut workspace = deck();
-        workspace.workspaces[0].cwd = Dir::new(root);
+        workspace.workspaces[0].folders[0].path = Dir::new(root);
         workspace.workspaces[0].teams[0].at = TeamAtFacts::Attached {
             cwd: Dir::new(root),
             branch: None,

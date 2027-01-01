@@ -393,11 +393,11 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
         }
     }
     match intent {
-        Intent::CreateWorkspace { workspace, name, cwd, worktree_base, folders } => {
+        Intent::CreateWorkspace { workspace, name, worktree_base, folders } => {
             if known || state.forgotten.workspaces.contains(&workspace) || state.workspace_claims(&workspace).next().is_some() {
                 return refuse(fx, ask, Refusal::Busy);
             }
-            let pending = match super::project::plan(state, name, cwd, folders, worktree_base) {
+            let pending = match super::project::plan(state, name, folders, worktree_base) {
                 Ok(pending) => pending,
                 Err(reason) => return refuse(fx, ask, reason),
             };
@@ -603,7 +603,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
             };
             state.ops.insert(id, Op::new(workspace, ask, journaled, kind));
         }
-        Intent::Relocate { workspace, pane, root, role } => {
+        Intent::Relocate { workspace, pane, to, role } => {
             let Some(row) = state.world.panes.get(&pane).filter(|row| row.workspace == workspace) else {
                 return refuse(fx, ask, Refusal::NotFound);
             };
@@ -617,35 +617,13 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
                 return refuse(fx, ask, refusal);
             }
             let from = row.team.clone();
-            let ws_cwd = state.world.workspaces[&workspace].primary.path.clone();
-            let existing_root = state
-                .world
-                .teams
-                .iter()
-                .find(|(_, team)| team.workspace == workspace && matches!(&team.at, TeamAt::Attached { cwd, .. } if *cwd == ws_cwd))
-                .map(|(id, _)| id.clone());
-            // A root's team a move asked before is making yet is the root's
-            // team too: made by whichever of them lands first.
-            let making = state.ops.values().find_map(|op| match &op.kind {
-                Kind::Relocate(relocate) if relocate.new_root && op.ask.is_some() && op.workspace == workspace => Some(relocate.to.clone()),
-                _ => None,
-            });
-            // The root's team it lands on is asked of as any landing; one it
-            // would mint, as a Fork onto a new team asks of the workspace.
-            let blocked = match (&existing_root, &making) {
-                (Some(team), _) => landing_blocked(&read, &workspace, team),
-                (None, None) if id_taken(state, &root) => Some(Refusal::Busy),
-                (None, _) => workspace_refusal(&read, &workspace),
-            };
-            if let Some(refusal) = blocked {
+            // The team it lands on is the one named, and is asked of as any
+            // landing: nothing is stopped or changed before it is there.
+            if let Some(refusal) = landing_blocked(&read, &workspace, &to) {
                 return refuse(fx, ask, refusal);
             }
-            let (to, new_root) = match existing_root {
-                Some(team) => (team, false),
-                None => (making.unwrap_or(root), true),
-            };
             let assignment_uuid = if from == to { None } else { ids.next() };
-            let relocate = create::Relocate::new(pane, from, to, new_root, role, assignment_uuid);
+            let relocate = create::Relocate::new(pane, from, to, role, assignment_uuid);
             let id = state.mint_op();
             state.ops.insert(id, Op::new(workspace, ask, false, Kind::Relocate(relocate)));
         }
@@ -804,7 +782,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
             let Some(selection) = selection.filter(|key| !key.is_empty()) else {
                 return refuse(fx, ask, Refusal::NotFound);
             };
-            let Some(folder) = state.world.workspaces[&workspace].folder(folder_id.as_deref()) else {
+            let Some(folder) = state.world.workspaces[&workspace].folder(&folder_id) else {
                 return refuse(fx, ask, Refusal::NotFound);
             };
             let unheld = Unheld::new(path, tag, Some(folder.path.clone()), discard, Some(selection), Some(folder.id.clone()));

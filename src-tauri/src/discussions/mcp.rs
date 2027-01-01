@@ -382,7 +382,7 @@ impl Registry {
                     .get(&WorkspaceId(seat.workspace.clone()))
                     .is_some_and(|root| {
                         root.instance == seat.instance
-                            && root.directory.generation == lease.identity.root
+                            && root.generation == lease.identity.root
                             && root.teams.get(&TeamId(seat.team.clone())) == Some(&lease.directory)
                     })
             };

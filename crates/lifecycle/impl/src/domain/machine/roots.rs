@@ -2,7 +2,7 @@
 //! same attachment. Number it here, before a watch can skip a revocation.
 
 use super::snapshot::{PanePhase, Reading, TeamPhase, WorkspacePhase};
-use super::start::{placed_in, StartFacts, StartWorkspace};
+use super::start::{placed_in, StartFacts, StartFolder, StartWorkspace};
 use super::{project, Kind, State};
 use crate::domain::dir::Dir;
 use crate::domain::ids::{Counter, WorkspaceId};
@@ -58,13 +58,33 @@ fn current_facts(state: &State) -> Option<&StartFacts> {
 // Creation reserves a place in World before the deck has saved it.
 // Neither that reservation nor a page-only move confirms a binding.
 fn confirmed(read: &Reading, id: &WorkspaceId, facts: &StartFacts, fact: &StartWorkspace) -> bool {
-    let Some(ws) = read.state.world.workspaces.get(id) else { return false };
-    !fact.instance.is_empty()
-        && fact.folder_assigned_at.unwrap_or(fact.assigned_at) <= fact.assigned_at
+    read.state.world.workspaces.contains_key(id)
+        && !fact.instance.is_empty()
         && fact.assigned_at <= facts.deck_rev
-        && fact.folder_id.as_deref().unwrap_or(ProjectFolder::LEGACY_ID) == ws.primary.id
-        && matches_directory(&fact.cwd, &ws.primary.path) && !read.folder_leaving(&ws.primary.path)
         && !read.state.ops.values().any(|op| &op.workspace == id && matches!(op.kind, Kind::CreateWorkspace))
+}
+
+/// The attachment both the deck and the lifecycle hold for this folder. One
+/// folder losing it says nothing of the others.
+fn attached<'a>(read: &Reading, id: &WorkspaceId, facts: &StartFacts, fact: &'a StartWorkspace, folder: &ProjectFolder) -> Option<&'a StartFolder> {
+    fact.folders.get(&folder.id).filter(|at| {
+        at.assigned_at <= facts.deck_rev
+            && matches_directory(&at.cwd, &folder.path)
+            && !read.folder_leaving(&folder.path)
+            && !project::unsettled(read.state, id, folder)
+    })
+}
+
+/// The folders attached now, each that stayed under the generation it had.
+/// None: they are what `held` has already.
+fn folders<'a>(
+    held: &BTreeMap<String, LiveDirectory>, attached: impl Iterator<Item = (&'a str, &'a str, u64)>, next: &mut Counter,
+) -> Option<BTreeMap<String, LiveDirectory>> {
+    let now: BTreeMap<_, _> = attached.map(|(id, cwd, at)| {
+        let kept = held.get(id).filter(|old| old.cwd == cwd && old.assigned_at == at).cloned();
+        (id.to_owned(), kept.unwrap_or_else(|| directory(cwd, at, next)))
+    }).collect();
+    (&now != held).then_some(now)
 }
 
 /// Detach still needs to check the original binding after withdrawing access.
@@ -79,22 +99,16 @@ pub(super) fn live_binding(state: &State, id: &WorkspaceId, instance: &str) -> b
 fn git_folders(read: &Reading, id: &WorkspaceId, workspace: &mut Arc<LiveWorkspace>, next: &mut Counter) {
     let state = read.state;
     let project = &state.world.workspaces[id];
-    // World reserves an addition before Saved. A folder edit may also
-    // reserve a second copy of the same ID while retiring the old one.
+    // A folder edit withdraws every repository until it is settled.
     let editing = project::detaching(state, id);
-    let first = &project.primary;
-    let legacy = !editing && first.id == ProjectFolder::LEGACY_ID
-        && first.identity.is_none() && first.git_identity.is_none();
-    if legacy != workspace.legacy_git_first.is_some() {
-        Arc::make_mut(workspace).legacy_git_first = legacy.then(|| {
-            let (generation, following) = next.next();
-            *next = following;
-            generation
-        });
+    let unproven: BTreeSet<_> = project.folders.iter()
+        .filter(|folder| !editing && folder.git_identity.is_none() && workspace.folders.contains_key(&folder.id))
+        .map(|folder| folder.id.clone()).collect();
+    if unproven != workspace.unproven {
+        Arc::make_mut(workspace).unproven = unproven;
     }
-    let adding = state.ops.values().any(|op| &op.workspace == id && matches!(op.kind, Kind::AddFolder));
     let live = |folder: &ProjectFolder| {
-        !(editing || adding && project.additional.last() == Some(folder))
+        !editing && !project::unsettled(state, id, folder)
             && folder.identity.is_some()
             && folder.git_identity.as_ref().is_some_and(|git| {
                 git.identity.is_some() && folder.common.as_ref() == Some(&git.common)
@@ -102,7 +116,7 @@ fn git_folders(read: &Reading, id: &WorkspaceId, workspace: &mut Arc<LiveWorkspa
             && !read.folder_leaving(&folder.path)
     };
     let mut count = 0;
-    for folder in project.folders().filter(|folder| live(folder)) {
+    for folder in project.folders.iter().filter(|folder| live(folder)) {
         let identity = folder.identity.as_ref().expect("verified directory");
         let git = folder.git_identity.as_ref().expect("verified checkout");
         let common_identity = git.identity.as_ref().expect("verified repository");
@@ -114,14 +128,14 @@ fn git_folders(read: &Reading, id: &WorkspaceId, workspace: &mut Arc<LiveWorkspa
         }) {
             continue;
         }
-        let directory = directory(folder.path.as_str(), workspace.directory.assigned_at, next);
+        let directory = directory(folder.path.as_str(), workspace.assigned_at, next);
         Arc::make_mut(workspace).git_folders.insert(folder.id.clone(), LiveGitFolder {
             directory, identity: identity.clone(), root: git.root.as_str().into(),
             common: git.common.as_str().into(), common_identity: common_identity.clone(),
         });
     }
     if workspace.git_folders.len() != count {
-        Arc::make_mut(workspace).git_folders.retain(|id, _| project.folder(Some(id)).is_some_and(live));
+        Arc::make_mut(workspace).git_folders.retain(|id, _| project.folder(id).is_some_and(live));
     }
 }
 
@@ -130,9 +144,8 @@ fn git_folders(read: &Reading, id: &WorkspaceId, workspace: &mut Arc<LiveWorkspa
 /// team's, even while its access is withdrawn.
 fn pane_starts(read: &Reading, id: &WorkspaceId, facts: &StartFacts, workspace: &mut Arc<LiveWorkspace>, next: &mut Counter) {
     let state = read.state;
-    let first = &state.world.workspaces[id].primary.path;
     let targeted = |dir: &Dir| {
-        first == dir || state.world.teams.values().any(|team| team.workspace == *id && team.at.folder() == Some(dir))
+        state.world.workspaces[id].folder_at(dir).is_some() || state.world.teams.values().any(|team| team.workspace == *id && team.at.folder() == Some(dir))
     };
     let held: BTreeSet<&str> = state.world.panes.iter()
         .filter(|(_, row)| row.workspace == *id && !row.remote)
@@ -150,7 +163,7 @@ fn pane_starts(read: &Reading, id: &WorkspaceId, facts: &StartFacts, workspace: 
     }
     for dir in held {
         if !workspace.starts.contains_key(dir) {
-            let start = directory(dir, workspace.directory.assigned_at, next);
+            let start = directory(dir, workspace.assigned_at, next);
             Arc::make_mut(workspace).starts.insert(dir.to_owned(), start);
         }
     }
@@ -171,23 +184,27 @@ pub(super) fn refresh(state: &mut State) {
         }
         for (id, fact) in &facts.workspaces {
             let phase = read.workspace_phase(id);
-            let folder_assigned_at = fact.folder_assigned_at.unwrap_or(fact.assigned_at);
-            let confirmed = phase != Some(WorkspacePhase::Closing)
-                && confirmed(&read, id, facts, fact) && !project::detaching_primary(state, id);
-            let same = |instance: &str, dir: &LiveDirectory, assigned_at: u64| {
-                instance == fact.instance && dir.cwd == fact.cwd && dir.assigned_at == assigned_at
-            };
+            let confirmed = phase != Some(WorkspacePhase::Closing) && confirmed(&read, id, facts, fact);
+            let attached: Vec<_> = state.world.workspaces.get(id).filter(|_| confirmed).into_iter()
+                .flat_map(|ws| &ws.folders)
+                .filter_map(|folder| Some((folder.id.as_str(), attached(&read, id, facts, fact, folder)?)))
+                .collect();
             // Only the plugin contract covers the archive. Keep independent
             // generations so restoring Live never revives a native writer.
             if !confirmed {
                 if plugins.contains_key(id) {
                     Arc::make_mut(plugins).remove(id);
                 }
-            } else if !plugins.get(id).is_some_and(|old| same(&old.instance, &old.directory, folder_assigned_at.0)) {
-                Arc::make_mut(plugins).insert(id.clone(), PluginWorkspace {
-                    instance: fact.instance.clone(),
-                    directory: directory(&fact.cwd, folder_assigned_at.0, next),
-                });
+            } else {
+                let kept = plugins.get(id).filter(|old| old.instance == fact.instance);
+                let none = BTreeMap::new();
+                let held = kept.map_or(&none, |old| &old.folders);
+                let changed = folders(held, attached.iter().map(|(id, at)| (*id, at.cwd.as_str(), at.assigned_at.0)), next);
+                if kept.is_none() || changed.is_some() {
+                    Arc::make_mut(plugins).insert(id.clone(), PluginWorkspace {
+                        instance: fact.instance.clone(), folders: changed.unwrap_or_default(),
+                    });
+                }
             }
             if !confirmed || fact.archived == Some(true) || phase != Some(WorkspacePhase::Live) {
                 if roots.contains_key(id) {
@@ -195,15 +212,22 @@ pub(super) fn refresh(state: &mut State) {
                 }
                 continue;
             }
-            let mut workspace = roots.get(id).filter(|old| same(&old.instance, &old.directory, fact.assigned_at.0))
-                .cloned().unwrap_or_else(|| Arc::new(LiveWorkspace {
-                    instance: fact.instance.clone(),
-                    directory: directory(&fact.cwd, fact.assigned_at.0, next),
-                    teams: BTreeMap::new(),
-                    git_folders: BTreeMap::new(),
-                    legacy_git_first: None,
-                    starts: BTreeMap::new(),
-                }));
+            let mut workspace = roots.get(id)
+                .filter(|old| old.instance == fact.instance && old.assigned_at == fact.assigned_at.0)
+                .cloned().unwrap_or_else(|| {
+                    let (generation, following) = next.next();
+                    *next = following;
+                    Arc::new(LiveWorkspace {
+                        instance: fact.instance.clone(), assigned_at: fact.assigned_at.0, generation,
+                        folders: BTreeMap::new(), teams: BTreeMap::new(), git_folders: BTreeMap::new(),
+                        unproven: BTreeSet::new(), starts: BTreeMap::new(),
+                    })
+                });
+            // A folder attached before the project was opened is live since then.
+            let live = attached.iter().map(|(id, at)| (*id, at.cwd.as_str(), at.assigned_at.0.max(fact.assigned_at.0)));
+            if let Some(changed) = folders(&workspace.folders, live, next) {
+                Arc::make_mut(&mut workspace).folders = changed;
+            }
             git_folders(&read, id, &mut workspace, next);
             if workspace.teams.keys().any(|team| !fact.teams.contains_key(team)) {
                 Arc::make_mut(&mut workspace).teams.retain(|team, _| fact.teams.contains_key(team));

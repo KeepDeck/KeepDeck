@@ -20,7 +20,7 @@ const WORKSPACE: Workspace = {
   id: "ws-1",
   instance: createWorkspaceInstance(),
   name: "ws-1",
-  cwd: "/tmp",
+  folders: [{ id: "root", path: "/tmp" }],
   worktreeBaseDir: null,
   teams: [team("team-1"), team("team-2")],
   panes: [

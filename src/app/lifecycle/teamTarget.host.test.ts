@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { DECK_STATE_VERSION } from "../../domain/migrations/migrations";
 import { locationFor } from "../../ipc/lifecycle";
 import { startDeck, type Deck } from "../../testing/host/deck";
 import { useHost } from "../../testing/host/host";
@@ -179,10 +180,14 @@ describe("team target", () => {
     await checkCwd(first);
     await flushed(h, first);
     await first.deckSaved();
-    const target = { kind: "linked", folderId: "kernel", path: uart, registration: site.checked.git?.registration };
-    const teams = [old, { name: "uart", cwd: uart, target }, { name: "review", cwd: k0, branch: "review", target: { kind: "main", folderId: "k0" } }];
+    const source = { folderId: "kernel", registration: site.checked.git?.registration };
+    const teams = [
+      { id: old.id, name: old.name, cwd: old.cwd, source: { folderId: "kernel" } },
+      { name: "uart", cwd: uart, source },
+      { name: "review", cwd: k0, branch: "review", source: { folderId: "k0" } },
+    ];
     expect(JSON.parse(readFileSync(deckFile, "utf8"))).toMatchObject({
-      version: 19, workspaces: [{ teams, panes: [{ id: pane, start: { kind: "fixed", cwd: k0 } }] }],
+      version: DECK_STATE_VERSION, workspaces: [{ teams, panes: [{ id: pane, start: { kind: "fixed", cwd: k0 } }] }],
     });
     first.dispose();
     deck = undefined;
@@ -190,7 +195,7 @@ describe("team target", () => {
     const again = deck = await startDeck(h);
     await again.resumeParked(pane);
     await checkCwd(again);
-    expect(again.workspace().teams?.find((row) => row.name === "uart")?.target).toMatchObject(target);
+    expect(again.workspace().teams?.find((row) => row.name === "uart")?.source).toMatchObject(source);
   });
 
   it("makes a worktree from the second repository and lands the team there after a crash", async () => {
@@ -243,7 +248,7 @@ describe("team target", () => {
     await flushed(h, again);
     await again.deckSaved();
     expect(JSON.parse(readFileSync(deckFile, "utf8"))).toMatchObject({
-      workspaces: [{ teams: [{ name: "review", cwd: made, branch: "review", target: { kind: "linked", folderId: "k0", path: made } }] }],
+      workspaces: [{ teams: [{ name: "review", cwd: made, branch: "review", source: { folderId: "k0", registration: expect.any(Object) } }] }],
     });
     expect(trees(k0).match(/^worktree .*/gm)).toEqual([`worktree ${k0}`, `worktree ${made}`]);
     expect(git(made, "rev-parse", "HEAD", "--abbrev-ref", "HEAD").toString().trim().split("\n")).toEqual([tip, "review"]);
@@ -317,7 +322,7 @@ describe("team target", () => {
 
     const again = deck = await startDeck(h);
     await h.until("the team's new target is saved", () => again.decided() && row().cwd === made);
-    expect(row()).toMatchObject({ branch: "review", target: { kind: "linked", folderId: "k0", path: made } });
+    expect(row()).toMatchObject({ branch: "review", source: { folderId: "k0", registration: expect.any(Object) } });
     await again.resumeParked(lead);
     await ran(again, lead, kernel);
     await ran(again, await again.addAgent({ role: "impl", team }), made);
@@ -326,7 +331,8 @@ describe("team target", () => {
     const back = await existing(again, "k0", { kind: "main" }, team);
     expect((await again.runtime.orchestrator.changeTeamTarget(again.workspace(), team, back)).kind).toBe("accepted");
     await again.deckSaved();
-    expect(row()).toMatchObject({ cwd: k0, target: { kind: "main", folderId: "k0" } });
+    expect(row()).toMatchObject({ cwd: k0, source: { folderId: "k0" } });
+    expect(row().source).not.toHaveProperty("registration");
     expect([trees(kernel), trees(k0)]).toEqual([before, checkouts]);
   });
 

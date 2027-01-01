@@ -224,7 +224,7 @@ fn only_the_active_page_can_boot_or_acknowledge_the_same_sequence() {
                 assert_eq!(sim.refusal(ask), Some(Refusal::Busy));
             }
         }
-        let old = sim.state.live_roots().0[&ws()].directory.generation;
+        let old = sim.state.live_roots().0[&ws()].folders["root"].generation;
         if before_activation {
             let mut last = root_facts();
             last.seq = 81;
@@ -264,8 +264,8 @@ fn only_the_active_page_can_boot_or_acknowledge_the_same_sequence() {
         assert_eq!((starts.page, starts.seq), (2, seq));
         let live = &sim.state.live_roots().0[&ws()];
         assert_eq!(live.instance, "ws-a#2");
-        assert_eq!(live.directory.assigned_at, 2);
-        assert_ne!(live.directory.generation, old);
+        assert_eq!(live.folders["root"].assigned_at, 2);
+        assert_ne!(live.folders["root"].generation, old);
     }
 }
 
@@ -325,7 +325,7 @@ fn legacy_bindings_wait_for_the_native_write_on_the_page_that_received_them() {
         assert!(snapshot(&sim.state).migration.is_none());
         let lost = legacy_boot(&mut sim, 1, false, "main");
         let plan = snapshot(&sim.state).migration.unwrap();
-        assert_eq!(plan.main.into_iter().collect::<Vec<_>>(), [team("r")]);
+        assert_eq!(plan.folders, BTreeMap::from([(team("r"), "root".into())]));
         assert_eq!(plan.starts[&PaneId(1)], PaneStart::Fixed { cwd: "/offline/old".into(), branch: Some("old".into()) });
         assert_eq!(plan.starts[&PaneId(2)], PaneStart::Team);
         assert_eq!(plan.starts[&PaneId(4)], PaneStart::Pending);
@@ -378,9 +378,9 @@ fn incomplete_history_keeps_other_projects_open_without_replaying_removals_or_st
     assert_eq!(start::decide(&sim.state, PaneId(1)).cause, start::Cause::Placement);
     sim.intent(edit_request(&sim, elsewhere(), model::WorkspacePatch { name: Some("New".into()), ..Default::default() }));
     assert_eq!(sim.pending_matching(is_workspace_edit).len(), 1);
-    assert!(queries::suggest(&sim.state, &ws(), None, 1).is_none());
+    assert!(queries::suggest(&sim.state, &ws(), "root", 1).is_none());
     assert!(!queries::claims(&sim.state, &Dir::new("/other")).is_empty());
-    let removal = sim.intent(Intent::RemoveUnheld { folder_id: None, selection: Some("selected".into()), workspace: elsewhere(), path: Dir::new("/other"), tag: None, discard: true });
+    let removal = sim.intent(Intent::RemoveUnheld { folder_id: "root".into(), selection: Some("selected".into()), workspace: elsewhere(), path: Dir::new("/other"), tag: None, discard: true });
     assert_eq!(sim.refusal(removal), Some(Refusal::LocationHeld));
     assert!(sim.state.ops[&entry.op].owed);
     assert_eq!(sim.disk[&entry.op], entry);
@@ -604,15 +604,12 @@ fn a_restored_project_close_is_held_by_another_projects_history_but_not_by_its_o
 #[test]
 fn folder_usage_keeps_the_leads_original_start_after_close_and_reload() {
     use crate::domain::doors::{Observations, Selected};
-    use crate::domain::world::{GitIdentity, ProjectFolder};
+    use crate::domain::world::GitIdentity;
     use queries::{folder_usage, FolderUsage, FolderUsageFacts, FolderUser};
 
     let mut deck = start_deck();
     let project = &mut deck.workspaces[0];
-    project.cwd = Dir::new("/kernel");
-    project.folders = Some(["kernel", "k0", "notes"].map(|id| ProjectFolder {
-        id: id.into(), path: Dir::new(&format!("/{id}")), identity: None, git_identity: None, session_origins: None, common: None,
-    }).to_vec());
+    project.folders = ["kernel", "k0", "notes"].map(|id| plain(id, &format!("/{id}"), None)).to_vec();
     project.teams.truncate(1);
     project.teams[0].at = TeamAtFacts::Attached { cwd: Dir::new("/k0"), branch: None };
     project.panes.truncate(2);
@@ -703,7 +700,7 @@ fn change_folder_preserves_closed_starts_and_refuses_a_lost_or_replaced_checkout
     let git = |path: &str| GitIdentity {
         root: Dir::new(path), common: Dir::new(&format!("{path}/.git")), identity: Some("common".into()),
     };
-    let folder = &mut sim.state.world.workspaces.get_mut(&elsewhere()).unwrap().primary;
+    let folder = &mut sim.state.world.workspaces.get_mut(&elsewhere()).unwrap().folders[0];
     folder.identity = Some("original".into());
     folder.git_identity = Some(git("/b"));
     let from = folder.clone();
@@ -762,9 +759,8 @@ fn change_folder_preserves_closed_starts_and_refuses_a_lost_or_replaced_checkout
     assert!(preview(&sim, &read, &disk, moved.clone()).is_err());
     moved.linked.push(destination.clone());
     moved.linked_ids.insert(destination.clone(), id);
-    let mut child = crate::domain::world::ProjectFolder::legacy(Dir::new("/b/kernel"), None);
-    child.id = "kernel".into();
-    sim.state.world.workspaces.get_mut(&elsewhere()).unwrap().additional.push(child.clone());
+    let child = plain("kernel", "/b/kernel", None);
+    sim.state.world.workspaces.get_mut(&elsewhere()).unwrap().folders.push(child.clone());
     read.history.records.get_mut(&elsewhere()).unwrap()[0].cwd = child.path.as_str().into();
     let Ok(FolderChange::Plan { plan }) = preview(&sim, &read, &disk, moved.clone()) else { panic!("verified move") };
     assert_eq!(plan.action, FolderChangeAction::Relink);
@@ -774,8 +770,7 @@ fn change_folder_preserves_closed_starts_and_refuses_a_lost_or_replaced_checkout
     // conversation follows this binding, even if a different team resumes it.
     let mut restarted = Sim::starting(root_facts());
     let project = restarted.state.world.workspaces.get_mut(&elsewhere()).unwrap();
-    project.primary = plan.selected;
-    project.additional.push(child.clone());
+    project.folders = vec![plan.selected, child.clone()];
     let mut current = disk.clone();
     current.resolved.insert(child.path.clone(), child.path.clone());
     // The parent's proof cannot cancel a nested repository's own match.
@@ -817,24 +812,23 @@ fn change_folder_preserves_closed_starts_and_refuses_a_lost_or_replaced_checkout
 }
 
 #[test]
-fn relinking_an_additional_folder_withdraws_only_its_main_teams_until_saved() {
+fn relinking_a_folder_withdraws_only_the_teams_verified_in_it_until_saved() {
     use crate::domain::doors::{Observations, Selected};
-    use crate::domain::world::ProjectFolder;
     use queries::{FolderChange, FolderChangeDisk, FolderUsageDisk, FolderUsageRead};
 
     let mut deck = start_deck();
-    let mut from = ProjectFolder::legacy(Dir::new("/old"), None);
-    from.id = "second".into();
+    let mut from = plain("second", "/old", None);
     from.identity = Some("same".into());
-    deck.workspaces[1].folders = Some(vec![ProjectFolder::legacy(Dir::new("/b"), None), from.clone()]);
+    deck.workspaces[1].folders = vec![plain("root", "/b", None), from.clone()];
     let mut facts = root_facts();
-    for (id, folder_id) in [(team("main"), Some(from.id.clone())), (team("legacy"), None)] {
+    let verified = crate::domain::command::TeamSource { folder_id: from.id.clone(), registration: None };
+    for (id, source) in [(team("main"), Some(verified)), (team("legacy"), None)] {
         deck.workspaces[1].teams.push(TeamFacts {
             common: None,
             id: id.clone(), at: TeamAtFacts::Attached { cwd: from.path.clone(), branch: None },
         });
         facts.workspaces.get_mut(&elsewhere()).unwrap().teams.insert(id, start::StartDirectory {
-            cwd: "/old".into(), folder_id, assigned_at: Revision(0), target: None,
+            cwd: "/old".into(), assigned_at: Revision(0), source,
         });
     }
     let mut sim = Sim::new(Vec::new());
@@ -874,7 +868,7 @@ fn relinking_an_additional_folder_withdraws_only_its_main_teams_until_saved() {
 
     let change = sim.intent(intent);
     let held = &sim.state.live_roots().0[&elsewhere()];
-    assert_eq!(held.directory, before.directory);
+    assert_eq!(held.folders, before.folders);
     assert_eq!(held.teams[&team("legacy")], before.teams[&team("legacy")]);
     assert!(!held.teams.contains_key(&team("main")));
     let id = sim.pending().pop().unwrap().id;
@@ -886,7 +880,7 @@ fn relinking_an_additional_folder_withdraws_only_its_main_teams_until_saved() {
     assert_eq!(sim.state.world.team_cwd(&team("main")), Some(from.path.clone()));
     sim.save();
     sim.accepted_op(change);
-    let folder = &sim.state.world.workspaces[&elsewhere()].additional[0];
+    let folder = &sim.state.world.workspaces[&elsewhere()].folders[1];
     assert_eq!(folder.id, from.id);
     assert_eq!(folder.path, Dir::new("/new"));
     assert_eq!(sim.state.world.team_cwd(&team("legacy")), Some(from.path));

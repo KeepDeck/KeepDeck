@@ -20,7 +20,7 @@ function setup(initial: Pane[], restoring = false) {
         id: "ws-1",
         instance: createWorkspaceInstance(),
         name: "ws",
-        cwd: "/repo",
+        folders: [{ id: "root", path: "/repo" }],
         worktreeBaseDir: null,
         panes,
         teams: [

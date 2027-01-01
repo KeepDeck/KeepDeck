@@ -24,7 +24,7 @@ export function deckWith(view: WorkspaceView = {}, apart = false): ReducedDeck {
         id: "ws-1",
         instance: createWorkspaceInstance(),
         name: "Workspace",
-        cwd: "/tmp",
+        folders: [{ id: "root", path: "/tmp" }],
         worktreeBaseDir: null,
         teams: apart ? [team("team-1"), team("team-2")] : [team("team-1")],
         panes: [

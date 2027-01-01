@@ -85,7 +85,7 @@ describe("resuming a saved conversation after a cold launch, on the host", () =>
   it("keeps its promise off screen: the agent comes back though its workspace is no longer the one open", async () => {
     deck = await startDeck(host());
     const { paneId, session } = await deck.agentUp();
-    const made = await deck.runtime.orchestrator.createWorkspace({ name: "two", cwd: host().trees, worktreeBaseDir: null });
+    const made = await deck.runtime.orchestrator.createWorkspace({ name: "two", folders: [host().trees], worktreeBaseDir: null });
     if (made.kind !== "accepted" || !made.minted.workspace) throw new Error(`no second workspace: ${JSON.stringify(made)}`);
     const other = made.minted.workspace;
     // The first one is the one open when the app quits — chosen once the

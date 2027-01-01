@@ -93,7 +93,7 @@ describe("a new agent, as a door starts it", () => {
     });
   });
 
-  it("asks for the root without a base folder, or outside a repository", async () => {
+  it("asks for the project folder without a base folder, or outside a repository", async () => {
     repoMode.isRepo = true;
     const { registry, createTeam } = setup([workspace({ worktreeBaseDir: null })]);
     await registry.execute("team.create", { role: "lead", workspace: "web", agentType: "claude" }, PERSON);
@@ -277,7 +277,7 @@ describe("a new agent, as a door starts it", () => {
       PERSON,
     );
     await vi.waitFor(() => expect(finishInspect).toBeTypeOf("function"));
-    const replacement = workspace({ name: "replacement", cwd: "/replacement" });
+    const replacement = workspace({ name: "replacement", folders: [{ id: "root", path: "/replacement" }] });
     workspaces.splice(0, 1, replacement);
     finishInspect({ isRepo: false, head: "abc", branch: "main" });
 

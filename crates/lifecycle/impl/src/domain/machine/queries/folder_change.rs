@@ -91,7 +91,7 @@ impl FolderUsageRead {
             None,
         )?;
         let folder = state.world.workspaces[&self.workspace]
-            .folder(Some(&from.id))
+            .folder(&from.id)
             .ok_or(Refusal::WorkspaceChanged)?;
         if folder.path != from.path
             || folder.identity != from.identity
@@ -146,7 +146,7 @@ impl<'a> ChangeCheck<'a> {
         let mut selected = selection.pop().expect("single selection");
         let row = &facts.selected[0];
         let folder = state.world.workspaces[&read.workspace]
-            .folder(Some(&self.from.id))
+            .folder(&self.from.id)
             .expect("checked binding");
         let unavailable = || Refusal::FolderUnavailable {
             path: row.path.as_str().to_owned(),

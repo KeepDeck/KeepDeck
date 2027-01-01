@@ -12,13 +12,14 @@ use ts_rs::TS;
 pub struct ProjectWorkspace {
     pub id: WorkspaceId,
     pub instance: String,
-    pub cwd: String,
+    /// The folders attached to it on the page, in no order of meaning.
+    pub folders: Vec<String>,
     pub panes: BTreeMap<String, Option<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 enum Owner {
-    First(Binding),
+    Folder(Binding),
     Pane {
         workspace: WorkspaceId,
         instance: String,
@@ -41,26 +42,18 @@ pub struct ProjectAccess {
 fn confirmed(page: &[ProjectWorkspace], live: &PluginRoots) -> Grants {
     let mut grants = Grants::new();
     for ws in page {
-        if ws.cwd.is_empty() || ws.instance.is_empty() {
+        if ws.instance.is_empty() {
             continue;
         }
-        if let Some(first) = live
-            .0
-            .get(&ws.id)
-            .filter(|first| first.instance == ws.instance && first.directory.cwd == ws.cwd)
-        {
-            grants
-                .entry(ws.cwd.clone())
-                .or_default()
-                .push(Owner::First(Binding::new(
-                    &ws.id,
-                    &ws.instance,
-                    None,
-                    &first.directory,
-                )));
+        let attached = live.0.get(&ws.id).filter(|live| live.instance == ws.instance);
+        for directory in attached.iter().flat_map(|live| live.folders.values()) {
+            if ws.folders.contains(&directory.cwd) {
+                let owner = Owner::Folder(Binding::new(&ws.id, &ws.instance, None, directory));
+                grants.entry(directory.cwd.clone()).or_default().push(owner);
+            }
         }
-        // A fixed pane start can outlive a change of team or first folder.
-        // Neither the team's current target nor other visible folders grant it.
+        // A fixed pane start can outlive a change of team or of the folders.
+        // Neither the team's current target nor another folder grants it.
         for (pane, cwd) in &ws.panes {
             if let Some(cwd) = cwd.as_ref().filter(|cwd| !cwd.is_empty()) {
                 grants.entry(cwd.clone()).or_default().push(Owner::Pane {
@@ -138,7 +131,7 @@ mod tests {
         ProjectWorkspace {
             id: WorkspaceId(path.into()),
             instance: format!("instance-{path}"),
-            cwd: path.into(),
+            folders: vec![path.into()],
             panes: BTreeMap::new(),
         }
     }
@@ -146,15 +139,12 @@ mod tests {
     fn live(page: &[ProjectWorkspace]) -> PluginRoots {
         let mut live = PluginRoots::default();
         for ws in page {
-            let first = PluginWorkspace {
+            let attached = |cwd: &String| (cwd.clone(), LiveDirectory { cwd: cwd.clone(), assigned_at: 1, generation: 1 });
+            let row = PluginWorkspace {
                 instance: ws.instance.clone(),
-                directory: LiveDirectory {
-                    cwd: ws.cwd.clone(),
-                    assigned_at: 1,
-                    generation: 1,
-                },
+                folders: ws.folders.iter().map(attached).collect(),
             };
-            Arc::make_mut(&mut live.0).insert(ws.id.clone(), first);
+            Arc::make_mut(&mut live.0).insert(ws.id.clone(), row);
         }
         live
     }
@@ -183,16 +173,35 @@ mod tests {
         let other = check("/neighbor", &page, &roots, None).unwrap();
         assert!(check("/a", &page, &roots, Some(&a)).is_some());
         // The deck can show a replacement before it has been saved.
-        page[0].cwd = "/b".into();
+        page[0].folders = vec!["/b".into()];
         assert!(check("/b", &page, &roots, None).is_none());
-        page[0].cwd = "/a".into();
+        page[0].folders = vec!["/a".into()];
         // The consumer missed the intervening withdrawal and sees the
         // same path, instance and assigned_at after a failed edit.
-        let first = Arc::make_mut(&mut roots.0).get_mut(&page[0].id).unwrap();
-        first.directory.generation += 1;
+        let row = Arc::make_mut(&mut roots.0).get_mut(&page[0].id).unwrap();
+        row.folders.get_mut("/a").unwrap().generation += 1;
         assert!(check("/a", &page, &roots, Some(&a)).is_none());
         assert!(check("/neighbor", &page, &roots, Some(&other)).is_some());
         assert!(check("/a", &page, &roots, None).is_some());
+    }
+
+    #[test]
+    fn only_folders_both_sides_hold_grant_access_whatever_their_order() {
+        let mut page = [workspace("/a")];
+        page[0].folders.push("/b".into());
+        let roots = live(&page);
+        let granted = |page: &[ProjectWorkspace]| ["/a", "/b"].map(|path| check(path, page, &roots, None));
+        let [a, b] = granted(&page).map(Option::unwrap);
+        page[0].folders.reverse();
+        for (path, grant) in [("/a", &a), ("/b", &b)] {
+            assert!(check(path, &page, &roots, Some(grant)).is_some());
+        }
+        // A path only the page names is not the project's.
+        page[0].folders = vec!["/elsewhere".into()];
+        assert!(check("/elsewhere", &page, &roots, None).is_none());
+        assert!(granted(&page).iter().all(Option::is_none));
+        page[0].folders.clear();
+        assert!(granted(&page).iter().all(Option::is_none));
     }
 
     #[test]

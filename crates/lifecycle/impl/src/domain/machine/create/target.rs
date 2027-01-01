@@ -48,7 +48,7 @@ pub fn check_team_share(
             }
             TeamShareCheck::Allowed { site: Site::Checked { checked, users, share: shared } }
         }
-        Site::Root | Site::Existing { .. } | Site::New { .. } => TeamShareCheck::TargetChanged,
+        Site::Existing { .. } | Site::New { .. } => TeamShareCheck::TargetChanged,
     }
 }
 
@@ -90,23 +90,15 @@ impl Selection {
                 }
                 checked.request.clone()
             }
-            _ if team.is_some() => return Err(Refusal::WorkspaceChanged),
-            site => {
-                let ws = &state.world.workspaces[workspace];
-                if !ws.additional.is_empty() {
-                    return Err(Refusal::WorkspaceChanged);
-                }
+            Site::Existing { cwd } if team.is_none() => {
                 let root = state.plugin_roots().0.get(workspace).ok_or(Refusal::WorkspaceChanged)?;
+                let folder = state.world.workspaces[workspace].folder_at(cwd).ok_or(Refusal::WorkspaceChanged)?;
                 TeamTargetRequest {
                     workspace: workspace.clone(), instance: root.instance.clone(), team: None,
-                    folder_id: ws.primary.id.clone(),
-                    target: if let Site::Existing { cwd } = site {
-                        ExistingTeamTarget::Directory { path: cwd.clone() }
-                    } else {
-                        ExistingTeamTarget::Main
-                    },
+                    folder_id: folder.id.clone(), target: ExistingTeamTarget::Main,
                 }
             }
+            Site::Existing { .. } | Site::New { .. } => return Err(Refusal::WorkspaceChanged),
         };
         request.source(state)?;
         Ok(Self { request, page: state.page, granted: None })
@@ -128,14 +120,22 @@ impl Create {
         Ok(())
     }
 
-    /// A new worktree needs the repository the person chose. With several
-    /// folders and no choice there is none to fall back on.
+    /// The project folder behind a place no disk check has confirmed: the one
+    /// a new worktree is made from, or the one named by its path. There is
+    /// none to fall back on.
     pub(crate) fn check_source(&self, state: &State, workspace: &WorkspaceId) -> Result<(), Refusal> {
-        let Site::New { source, .. } = &self.site else { return Ok(()) };
         let ws = &state.world.workspaces[workspace];
-        let bound = source.as_ref().is_none_or(|chosen| roots::live_binding(state, workspace, &chosen.instance));
-        let folder = ws.tree_source(source.as_ref().map(|chosen| chosen.folder_id.as_str()));
-        folder.filter(|_| bound).map(|_| ()).ok_or(Refusal::WorkspaceChanged)
+        let folder = match &self.site {
+            Site::New { source: None, .. } => return Err(Refusal::DirectoryRequired),
+            Site::New { source: Some(chosen), .. } => {
+                // A page that sends no start facts names no instance to compare.
+                let bound = state.starts.facts.is_none() || roots::live_binding(state, workspace, &chosen.instance);
+                ws.folder(&chosen.folder_id).filter(|_| bound)
+            }
+            Site::Existing { cwd } => ws.folder_at(cwd),
+            Site::Checked { .. } => None,
+        };
+        folder.map(|_| ()).ok_or(Refusal::WorkspaceChanged)
     }
 }
 
@@ -233,7 +233,7 @@ pub(crate) fn begin_target(state: &mut State, ask: AskId, id: CommandId, read: &
             let agreed = match site {
                 Site::Checked { checked: shown, users: displayed, share } =>
                     shown == &checked && displayed == &users && (users.is_empty() || *share),
-                Site::Root | Site::Existing { .. } => users.is_empty(),
+                Site::Existing { .. } => users.is_empty(),
                 Site::New { .. } => false,
             };
             // Both creation and a move hold the checkout until Saved.
@@ -294,7 +294,7 @@ pub(crate) fn advance_target(state: &mut State, id: OpId, fx: &mut Fx) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{command::TeamBinding, dir::Dir, ids::TeamId, machine::queries::FolderUser};
+    use crate::domain::{command::TeamSource, dir::Dir, ids::TeamId, machine::queries::FolderUser};
 
     #[test]
     fn share_confirmation_covers_the_user_set_even_if_everyone_leaves() {
@@ -306,7 +306,7 @@ mod tests {
                 target: ExistingTeamTarget::Main,
             },
             previous: None, folder: cwd.clone(), resolved_folder: cwd.clone(),
-            directory_key: None, directory_identity: None, binding: TeamBinding::Legacy,
+            directory_key: None, directory_identity: None, source: TeamSource { folder_id: "root".into(), registration: None },
             folder_key: "1:2".into(), folder_identity: None, cwd: cwd.clone(), resolved: cwd.clone(), git: None,
         });
         let user = |id: &str| {

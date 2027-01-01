@@ -4,4 +4,8 @@ import type { PaneStart } from "./PaneStart";
 import type { Revision } from "./Revision";
 import type { TeamId } from "./TeamId";
 
-export type DeckMigration = { revision: Revision, main: Array<TeamId>, starts: { [key in PaneId]: PaneStart }, };
+export type DeckMigration = { revision: Revision, 
+/**
+ * The teams that run in a project folder itself, by that folder's id.
+ */
+folders: { [key in TeamId]: string }, starts: { [key in PaneId]: PaneStart }, };

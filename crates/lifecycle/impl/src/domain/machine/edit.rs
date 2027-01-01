@@ -21,11 +21,6 @@ pub(super) fn blocks(state: &State, intent: &Intent) -> bool {
         || (settings || bindings) && super::project::detaching(state, intent.workspace())
 }
 
-fn absolute(path: &str) -> bool {
-    path.starts_with('/') || path.starts_with(r"\\")
-        || matches!(path.as_bytes(), [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic())
-}
-
 pub(super) fn plan(
     state: &State, workspace: &WorkspaceId, page: u64, instance: &str,
     expected: &WorkspaceSettings, patch: WorkspacePatch,
@@ -33,39 +28,19 @@ pub(super) fn plan(
     let ws = &state.world.workspaces[workspace];
     let fact = state.starts.facts.as_ref().and_then(|facts| facts.workspaces.get(workspace));
     if page != state.page || page != state.facts_page || instance.is_empty()
-        || !fact.is_some_and(|fact| fact.instance == instance && fact.cwd == expected.cwd)
-        || ws.name != expected.name || ws.mark != expected.mark || ws.primary.path != Dir::new(&expected.cwd)
+        || !fact.is_some_and(|fact| fact.instance == instance)
+        || ws.name != expected.name || ws.mark != expected.mark
         || ws.base != expected.worktree_base_dir.as_deref().map(Dir::new)
     {
         return Err(Refusal::WorkspaceChanged);
     }
     let mut target = expected.clone();
-    if let Some(cwd) = patch.cwd {
-        let cwd = cwd.trim();
-        let dir = Dir::new(cwd);
-        if dir != ws.primary.path {
-            if cwd.is_empty() {
-                return Err(Refusal::BlankCwd);
-            }
-            if !absolute(cwd) {
-                return Err(Refusal::RelativeCwd);
-            }
-            // A settings patch cannot replace a folder, even when only
-            // a closed conversation remembers the original directory.
-            return Err(Refusal::CwdNotEmpty {
-                teams: state.world.teams_of(workspace).len(),
-                panes: state.world.panes_of(workspace).len(),
-            });
-        }
-    }
     if let Some(name) = patch.name {
         let name = name.trim();
-        target.name = if name.is_empty() {
-            let cwd = Dir::new(&target.cwd);
-            cwd.as_str().rsplit('/').next().filter(|part| !part.is_empty()).unwrap_or("Workspace").to_owned()
-        } else {
-            name.to_owned()
-        };
+        if name.is_empty() {
+            return Err(Refusal::ProjectNameRequired);
+        }
+        target.name = name.to_owned();
     }
     if let Some(mark) = patch.mark {
         let mark = mark.trim();

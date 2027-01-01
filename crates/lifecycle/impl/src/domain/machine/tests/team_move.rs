@@ -3,29 +3,29 @@
 
 use super::tree_source::{folder, plan, probing, project, review, shown};
 use super::*;
-use crate::domain::command::{TeamBinding, TeamDestination};
+use crate::domain::command::{TeamDestination, TeamSource};
 use crate::domain::doors::{CreateError, LinkedKey};
 use crate::domain::journal::{CreationIssue, MoveStop, Receipt};
 
 const OLD: &str = "/wt/kd-app-1";
 
-fn linked(folder: &str, path: &str, checkout: &str) -> TeamBinding {
-    TeamBinding::Linked {
-        folder_id: folder.into(), path: Dir::new(path),
-        registration: LinkedKey { checkout: checkout.into(), admin: "1:4".into() },
-    }
+fn linked(folder: &str, checkout: &str) -> Option<TeamSource> {
+    Some(TeamSource {
+        folder_id: folder.into(),
+        registration: Some(LinkedKey { checkout: checkout.into(), admin: "1:4".into() }),
+    })
 }
 
 fn old() -> TeamDestination {
-    TeamDestination { cwd: Dir::new(OLD), branch: Some("kd/app/1".into()), target: linked("root", OLD, "1:9") }
+    TeamDestination { cwd: Dir::new(OLD), branch: Some("kd/app/1".into()), source: linked("root", "1:9") }
 }
 
 fn new() -> TeamDestination {
-    TeamDestination { cwd: review().path, branch: Some(review().branch), target: linked("k0", "/src/review", "1:3") }
+    TeamDestination { cwd: review().path, branch: Some(review().branch), source: linked("k0", "1:3") }
 }
 
 /// The project with its team at `at`. Its panes were started in the old
-/// directory. `reported`: the page names the whole binding.
+/// directory. `reported`: the page names the team at all.
 fn opened(at: &TeamDestination, reported: bool, journal: Vec<Entry>, receipts: Vec<Receipt>) -> Sim {
     let mut deck = project();
     deck.workspaces[0].teams[0].at = TeamAtFacts::Attached { cwd: at.cwd.clone(), branch: at.branch.clone() };
@@ -33,9 +33,13 @@ fn opened(at: &TeamDestination, reported: bool, journal: Vec<Entry>, receipts: V
         pane.start = Some(Dir::new(OLD));
     }
     let mut facts = root_facts();
-    let row = facts.workspaces.get_mut(&ws()).unwrap().teams.get_mut(&team("1")).unwrap();
+    let teams = &mut facts.workspaces.get_mut(&ws()).unwrap().teams;
+    let row = teams.get_mut(&team("1")).unwrap();
     row.cwd = at.cwd.as_str().into();
-    row.target = reported.then(|| at.target.clone());
+    row.source = at.source.clone();
+    if !reported {
+        teams.clear();
+    }
     let mut sim = Sim::new(journal);
     sim.state.receipts.extend(receipts);
     let ask = sim.next_ask();
@@ -197,10 +201,10 @@ fn while_git_makes_the_worktree_a_pane_may_stop_or_rise_only_where_it_was() {
 #[test]
 fn a_fresh_restart_taken_before_the_move_begins_in_the_new_worktree_once_it_is_saved() {
     let (mut sim, _, _) = resumed_and_running(WakeOrigin::Manual);
-    sim.state.world.workspaces.get_mut(&ws()).unwrap().additional.push(folder("k0", "/src/k0"));
+    sim.state.world.workspaces.get_mut(&ws()).unwrap().folders.push(folder("k0", "/src/k0"));
     sim.facts(|facts| {
         facts.workspaces = root_facts().workspaces;
-        facts.workspaces.get_mut(&ws()).unwrap().teams.get_mut(&team("1")).unwrap().target = Some(old().target);
+        facts.workspaces.get_mut(&ws()).unwrap().teams.get_mut(&team("1")).unwrap().source = old().source;
     });
     let restart = sim.intent(sim.restart_request(PaneId(1), RestartMode::Fresh));
     let (ask, op) = creating(&mut sim, review());
@@ -261,7 +265,7 @@ fn a_move_that_fails_leaves_the_team_at_work_in_its_old_directory() {
         assert_eq!(sim.refusal(ask), Some(expected));
         assert!(moves(&sim).is_empty() && !git_runs(&sim));
         assert_eq!(cwd(&sim), Dir::new(OLD));
-        assert_eq!(queries::check(&sim.state, &ws(), Some("k0"), &review()).is_some(), held);
+        assert_eq!(queries::check(&sim.state, &ws(), "k0", &review()).is_some(), held);
         assert_eq!(!sim.disk.is_empty(), held);
         assert!(takes_members(&mut sim));
         assert!(capture::close_workspace_blocked(&sim.state, &ws()).is_none());
@@ -279,8 +283,8 @@ fn after_a_crash_the_saved_target_alone_decides_and_git_never_runs_again() {
     let receipt = sim.state.receipts.last().unwrap().clone();
 
     enum End { Moved { commands: usize }, Stopped(MoveStop), Waits }
-    let main = TeamDestination { cwd: Dir::new("/repo"), branch: None, target: TeamBinding::Main { folder_id: "root".into() } };
-    let replaced = TeamDestination { target: linked("k0", "/src/review", "1:7"), ..new() };
+    let main = TeamDestination { cwd: Dir::new("/repo"), branch: None, source: Some(TeamSource { folder_id: "root".into(), registration: None }) };
+    let replaced = TeamDestination { source: linked("k0", "1:7"), ..new() };
     for (at, reported, proven, verified, end) in [
         (old(), true, true, Ok(()), End::Moved { commands: 1 }),
         (old(), true, true, Err("replaced".to_owned()), End::Stopped(MoveStop::Unproven)),

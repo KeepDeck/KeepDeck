@@ -5,7 +5,7 @@ use super::queries::{
     FolderUsageRead,
 };
 use super::{answer_op, create, finish, managed, Fx, Kind, State};
-use crate::domain::command::{Cmd, Outcome, WorkspaceDraft};
+use crate::domain::command::{Cmd, Outcome, TeamSource, WorkspaceDraft};
 use crate::domain::dir::Dir;
 use crate::domain::doors::{FolderCheck, Inspection, InspectionError, Observations, Selected};
 use crate::domain::ids::{AskId, CommandId, OpId, TeamId, WorkspaceId};
@@ -25,7 +25,6 @@ pub struct Pending {
 enum Action {
     Create {
         name: String,
-        legacy: bool,
         base: Option<Dir>,
     },
     Add {
@@ -40,11 +39,7 @@ impl Pending {
     }
 }
 
-fn bases(state: &State, base: Option<Dir>, legacy: bool) -> Vec<Dir> {
-    // Older single-folder clients also allow a base inside their checkout.
-    if legacy {
-        return vec![];
-    }
+fn bases(state: &State, base: Option<Dir>) -> Vec<Dir> {
     state
         .world
         .workspaces
@@ -54,7 +49,7 @@ fn bases(state: &State, base: Option<Dir>, legacy: bool) -> Vec<Dir> {
         .collect()
 }
 
-fn selection(paths: Vec<String>, legacy: bool) -> Result<Vec<Dir>, Refusal> {
+fn selection(paths: Vec<String>) -> Result<Vec<Dir>, Refusal> {
     if paths.is_empty() || paths.iter().any(|path| path.trim().is_empty()) {
         return Err(Refusal::BlankCwd);
     }
@@ -65,7 +60,7 @@ fn selection(paths: Vec<String>, legacy: bool) -> Result<Vec<Dir>, Refusal> {
             return Err(Refusal::RelativeCwd);
         }
         // Never open a neighbouring directory by trimming its name.
-        if !legacy && dir.as_str().trim_end_matches('/') != path.trim_end_matches('/') {
+        if dir.as_str().trim_end_matches('/') != path.trim_end_matches('/') {
             return Err(Refusal::FolderUnavailable { path });
         }
         selected.push(dir);
@@ -74,7 +69,7 @@ fn selection(paths: Vec<String>, legacy: bool) -> Result<Vec<Dir>, Refusal> {
 }
 
 fn current(state: &State, workspace: &WorkspaceId, page: u64, instance: &str) -> bool {
-    // Live roots already confirm this page's first folder, assignment and path.
+    // Live roots already confirm the project's stay on this page.
     page == state.page
         && state
             .live_roots()
@@ -95,9 +90,9 @@ pub(super) fn add(
         return Err(Refusal::WorkspaceChanged);
     }
     let check = Box::new(FolderCheck {
-        paths: selection(vec![path], false)?,
+        paths: selection(vec![path])?,
         known: state.world.folders().cloned().collect(),
-        bases: bases(state, None, false),
+        bases: bases(state, None),
     });
     Ok(Box::new(Pending {
         action: Action::Add { instance, resolved },
@@ -107,7 +102,8 @@ pub(super) fn add(
 }
 
 fn saved_folders(ws: &Workspace) -> Vec<ProjectFolder> {
-    ws.folders()
+    ws.folders
+        .iter()
         .cloned()
         .map(|mut row| {
             // Current Git discovery is host-only, independent of the saved binding.
@@ -124,20 +120,21 @@ pub(super) fn detaching(state: &State, workspace: &WorkspaceId) -> bool {
         .any(|op| &op.workspace == workspace && matches!(op.kind, Kind::EditFolders { .. }))
 }
 
-pub(super) fn detaching_primary(state: &State, workspace: &WorkspaceId) -> bool {
-    state.ops.values().any(|op| {
-        &op.workspace == workspace
-            && match op.sent.first().map(|sent| &sent.cmd) {
-                Some(Cmd::DetachFolder {
-                    expected,
-                    folder_id,
-                    ..
-                }) => expected.first().is_some_and(|first| &first.id == folder_id),
-                Some(Cmd::ChangeFolder {
-                    expected, target, ..
-                }) => expected.first() != target.first(),
-                _ => false,
-            }
+/// The folder is on its way in or out. World reserves an addition before the
+/// deck has saved it, and a change can reserve a second row of the same id
+/// beside the one it retires: until Saved neither confers anything.
+pub(super) fn unsettled(state: &State, workspace: &WorkspaceId, folder: &ProjectFolder) -> bool {
+    let reserved = || state.world.workspaces.get(workspace).is_some_and(|ws| ws.folders.last() == Some(folder));
+    state.ops.values().filter(|op| &op.workspace == workspace).any(|op| match &op.kind {
+        Kind::AddFolder => reserved(),
+        Kind::EditFolders { change: Some(change), checked_page } => {
+            change.plan.action != FolderChangeAction::Add && change.plan.from.id == folder.id
+                || checked_page.is_some() && reserved()
+        }
+        Kind::EditFolders { change: None, .. } => {
+            matches!(op.sent.first().map(|sent| &sent.cmd), Some(Cmd::DetachFolder { folder_id, .. }) if folder_id == &folder.id)
+        }
+        _ => false,
     })
 }
 
@@ -150,7 +147,7 @@ fn hold_bindings(
     // A seat can already be in the deck before Applied puts it in World.
     // Take the project before asking its owner for a fresh journal index.
     let writing = removing
-        .and_then(|id| ws.folder(Some(id)))
+        .and_then(|id| ws.folder(id))
         .is_some_and(|folder| {
             state.writers.values().any(|writer| {
                 &writer.workspace == workspace
@@ -177,8 +174,8 @@ pub(super) fn detach(
 ) -> Result<Cmd, Refusal> {
     let ws = &state.world.workspaces[workspace];
     if !current(state, workspace, page, &instance)
-        || ws.additional.is_empty()
-        || ws.folder(Some(&folder_id)).is_none()
+        || ws.folders.len() < 2
+        || ws.folder(&folder_id).is_none()
     {
         return Err(Refusal::WorkspaceChanged);
     }
@@ -197,9 +194,9 @@ pub struct Change {
     pending: Box<Pending>,
 }
 
-// World owns the attached paths. Only this page's matching assignment
-// distinguishes Main from a legacy team at the very same path.
-fn main_teams(state: &State, plan: &FolderChangePlan) -> Result<Vec<TeamId>, Refusal> {
+// World owns the attached paths. Only what the deck keeps of a team's
+// directory tells one verified as the folder from another at the same path.
+fn moved_teams(state: &State, plan: &FolderChangePlan) -> Result<Vec<TeamId>, Refusal> {
     let facts = state
         .starts
         .facts
@@ -212,7 +209,7 @@ fn main_teams(state: &State, plan: &FolderChangePlan) -> Result<Vec<TeamId>, Ref
     if facts.teams.len() != live.teams.len() {
         return Err(Refusal::WorkspaceChanged);
     }
-    let mut main = Vec::new();
+    let mut moved = Vec::new();
     for (id, team) in &state.world.teams {
         if team.workspace != plan.workspace {
             continue;
@@ -223,20 +220,20 @@ fn main_teams(state: &State, plan: &FolderChangePlan) -> Result<Vec<TeamId>, Ref
         if !live.teams.contains_key(id) {
             return Err(Refusal::WorkspaceChanged);
         }
-        let Some(folder) = &facts.teams[id].folder_id else {
+        let Some(TeamSource { folder_id: folder, registration: None }) = &facts.teams[id].source else {
             continue;
         };
         if workspace
-            .folder(Some(folder))
+            .folder(folder)
             .is_none_or(|row| row.path != *cwd)
         {
             return Err(Refusal::WorkspaceChanged);
         }
         if folder == &plan.from.id {
-            main.push(id.clone());
+            moved.push(id.clone());
         }
     }
-    Ok(main)
+    Ok(moved)
 }
 
 pub(super) fn relinking_team(state: &State, workspace: &WorkspaceId, team: &TeamId) -> bool {
@@ -244,7 +241,7 @@ pub(super) fn relinking_team(state: &State, workspace: &WorkspaceId, team: &Team
         &op.workspace == workspace
             && matches!(
                 op.sent.first().map(|sent| &sent.cmd),
-                Some(Cmd::ChangeFolder { main_teams: Some(teams), .. }) if teams.contains(team)
+                Some(Cmd::ChangeFolder { moved_teams: Some(teams), .. }) if teams.contains(team)
             )
     })
 }
@@ -270,10 +267,10 @@ pub(super) fn change(
         .ok_or(Refusal::WorkspaceChanged)?;
     // Inspection ids are provisional. A move keeps the original binding,
     // a different object gets one fresh id for the whole operation.
-    let main_teams = match plan.action {
+    let moved_teams = match plan.action {
         FolderChangeAction::Relink => {
             plan.selected.id.clone_from(&expected[index].id);
-            Some(main_teams(state, &plan)?)
+            Some(moved_teams(state, &plan)?)
         }
         FolderChangeAction::Add | FolderChangeAction::Replace => {
             plan.selected.id = id
@@ -297,7 +294,7 @@ pub(super) fn change(
         folder_id: plan.from.id.clone(),
         expected,
         target,
-        main_teams,
+        moved_teams,
     };
     Ok((Box::new(Change { plan, pending }), cmd))
 }
@@ -425,7 +422,7 @@ pub(super) fn begin_edit(
             FolderUsage::InUse { .. } => Err(Refusal::LocationHeld),
             FolderUsage::Unknown { .. } => Err(Refusal::FolderUnavailable {
                 path: state.world.workspaces[workspace]
-                    .folder(Some(folder_id))
+                    .folder(folder_id)
                     .expect("held folder")
                     .path
                     .as_str()
@@ -446,7 +443,7 @@ pub(super) fn begin_edit(
                     .workspaces
                     .get_mut(&op.workspace)
                     .expect("held project")
-                    .additional
+                    .folders
                     .push(observed(folder));
             }
             if let Kind::EditFolders { checked_page, .. } = &mut op.kind {
@@ -471,20 +468,11 @@ pub(super) fn begin_edit(
 pub(super) fn plan(
     state: &State,
     name: String,
-    cwd: Option<String>,
-    folders: Option<Vec<String>>,
+    folders: Vec<String>,
     base: Option<Dir>,
 ) -> Result<Box<Pending>, Refusal> {
-    let legacy = folders.is_none();
-    let paths = folders.unwrap_or_else(|| cwd.into_iter().collect());
-    let selected = selection(paths, legacy)?;
+    let selected = selection(folders)?;
     let name = match name.trim() {
-        "" if legacy => selected[0]
-            .as_str()
-            .rsplit('/')
-            .next()
-            .filter(|s| !s.is_empty())
-            .unwrap_or("Workspace"),
         "" => return Err(Refusal::ProjectNameRequired),
         name => name,
     }
@@ -493,10 +481,10 @@ pub(super) fn plan(
     let check = Box::new(FolderCheck {
         paths: selected,
         known: state.world.folders().cloned().collect(),
-        bases: bases(state, base.clone(), legacy),
+        bases: bases(state, base.clone()),
     });
     Ok(Box::new(Pending {
-        action: Action::Create { name, legacy, base },
+        action: Action::Create { name, base },
         check,
         page: state.page,
     }))
@@ -531,20 +519,20 @@ pub(super) fn validate(
     changing: Option<&str>,
 ) -> Result<Vec<ProjectFolder>, Refusal> {
     let check = &pending.check;
-    let (base, legacy, existing) = match &pending.action {
-        Action::Create { base, legacy, .. } => (base.clone(), *legacy, None),
+    let (base, existing) = match &pending.action {
+        Action::Create { base, .. } => (base.clone(), None),
         Action::Add { instance, .. } => {
             if !current(state, workspace, pending.page, instance)
                 && !(changing.is_some() && super::roots::live_binding(state, workspace, instance))
             {
                 return Err(Refusal::WorkspaceChanged);
             }
-            (None, false, state.world.workspaces.get(workspace))
+            (None, state.world.workspaces.get(workspace))
         }
     };
     if pending.page != state.page
         || state.world.folders().ne(&check.known)
-        || bases(state, base, legacy) != check.bases
+        || bases(state, base) != check.bases
         || facts.bases.len() != check.bases.len()
         || facts.selected.iter().map(|row| &row.path).ne(&check.paths)
     {
@@ -553,7 +541,7 @@ pub(super) fn validate(
     let mut keys = BTreeSet::new();
     let mut ids = BTreeSet::new();
     if let Some(ws) = existing {
-        for folder in ws.folders() {
+        for folder in &ws.folders {
             ids.insert(folder.id.clone());
             if Some(folder.id.as_str()) != changing {
                 keys.extend(facts.known_keys.get(&folder.path).copied());
@@ -565,7 +553,7 @@ pub(super) fn validate(
         let path = row.path.as_str().to_owned();
         if !keys.insert(row.key)
             || existing.is_some_and(|ws| {
-                ws.folders().any(|folder| {
+                ws.folders.iter().any(|folder| {
                     Some(folder.id.as_str()) != changing
                         && (folder.path == row.path
                             || folder.path == row.resolved
@@ -577,7 +565,7 @@ pub(super) fn validate(
         }
         // Git's registration can outlive a linked checkout's .git file.
         let registered = facts.linked.iter().any(|tree| tree.contains(&row.resolved));
-        if !legacy && (row.linked || registered) {
+        if row.linked || registered {
             return Err(Refusal::LinkedFolder { path });
         }
         if row.git.is_none() && (registered || known_checkout(state, row)) {
@@ -603,11 +591,7 @@ pub(super) fn validate(
                 return Err(Refusal::FolderUnavailable { path });
             }
         }
-        let id = if legacy {
-            ProjectFolder::LEGACY_ID.to_owned()
-        } else {
-            row.id.clone()
-        };
+        let id = row.id.clone();
         if id.is_empty() || !ids.insert(id.clone()) {
             return Err(Refusal::Busy);
         }
@@ -656,7 +640,7 @@ pub(super) fn inspected(state: &mut State, id: OpId, result: Inspection, fx: &mu
             return finish(state, id);
         }
     };
-    let mut rows = folders.iter().cloned().map(observed);
+    let rows = folders.iter().cloned().map(observed);
     let (name, base) = match &pending.action {
         Action::Create { name, base, .. } => (name, base),
         Action::Add { instance, .. } => {
@@ -673,28 +657,25 @@ pub(super) fn inspected(state: &mut State, id: OpId, result: Inspection, fx: &mu
                 folder: Box::new(folders[0].clone()),
             };
             // Reserve the new path for the same cleanup checks as a creation.
-            // Neither the primary folder nor the teams change.
-            ws.additional.push(rows.next().expect("single selection"));
+            // Neither the other folders nor the teams change.
+            ws.folders.extend(rows);
             op.kind = Kind::AddFolder;
             op.send(cmd);
             return;
         }
     };
-    let primary = rows.next().expect("nonempty selection");
-    let additional = rows.collect();
+    let attached = rows.collect();
     let draft = WorkspaceDraft {
         name: name.clone(),
-        cwd: primary.path.clone(),
         worktree_base_dir: base.clone(),
-        folders: Some(folders),
+        folders,
     };
     state.world.workspaces.insert(
         op.workspace.clone(),
         Workspace {
             name: name.clone(),
             mark: None,
-            primary,
-            additional,
+            folders: attached,
             base: base.clone(),
             archived: false,
         },
@@ -725,7 +706,7 @@ pub(super) fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
                     .workspaces
                     .get_mut(&workspace)
                     .expect("held project")
-                    .additional
+                    .folders
                     .pop();
             } else if matches!(op.kind, Kind::CreateWorkspace) {
                 state.world.workspaces.remove(&workspace);
@@ -760,9 +741,9 @@ pub(super) fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
                         .workspaces
                         .get_mut(&workspace)
                         .expect("held project");
-                    let mut selected = ws.additional.pop().expect("reserved candidate");
+                    let mut selected = ws.folders.pop().expect("reserved candidate");
                     if let Cmd::ChangeFolder {
-                        main_teams: Some(teams),
+                        moved_teams: Some(teams),
                         ..
                     } = &op.sent[0].cmd
                     {
@@ -774,8 +755,9 @@ pub(super) fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
                             }
                         }
                     }
-                    let old = std::iter::once(&mut ws.primary)
-                        .chain(&mut ws.additional)
+                    let old = ws
+                        .folders
+                        .iter_mut()
                         .find(|row| row.id == change.plan.from.id)
                         .expect("held binding");
                     *old = selected;
@@ -788,11 +770,7 @@ pub(super) fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
                     .workspaces
                     .get_mut(&workspace)
                     .expect("held project");
-                if &ws.primary.id == folder_id {
-                    ws.primary = ws.additional.remove(0);
-                } else {
-                    ws.additional.retain(|folder| &folder.id != folder_id);
-                }
+                ws.folders.retain(|folder| &folder.id != folder_id);
             }
             Answer::Accepted {
                 op: id,

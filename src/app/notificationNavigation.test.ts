@@ -79,7 +79,7 @@ describe("workspaceForNotification", () => {
       id: "ws-3",
       instance: createWorkspaceInstance(),
       name: "new",
-      cwd: "/repo",
+      folders: [{ id: "root", path: "/repo" }],
       worktreeBaseDir: null,
       panes: [],
     };
@@ -103,7 +103,7 @@ describe("workspaceForNotification", () => {
       id: "ws-3",
       instance: createWorkspaceInstance(),
       name: "new",
-      cwd: "/repo",
+      folders: [{ id: "root", path: "/repo" }],
       worktreeBaseDir: null,
       panes: [],
     };
@@ -121,7 +121,7 @@ describe("followPluginNotification", () => {
     const ref = { id: "ws-3", instance: createWorkspaceInstance() };
     const state = {
       activeId: ref.id,
-      workspaces: [{ ...ref, name: "ws", cwd: "/", worktreeBaseDir: null, panes: [] }],
+      workspaces: [{ ...ref, name: "ws", folders: [], worktreeBaseDir: null, panes: [] }],
     };
     const reveal = vi.fn(() => true);
     const select = vi.fn();

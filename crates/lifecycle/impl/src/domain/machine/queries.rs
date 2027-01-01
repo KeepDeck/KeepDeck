@@ -77,9 +77,6 @@ impl FolderUsageRead {
     }
 
     pub fn current(&self, state: &State) -> bool {
-        if super::project::detaching_primary(state, &self.workspace) {
-            return self.current_for_detach(state);
-        }
         self.same_revision(state)
             && state.plugin_roots().0.get(&self.workspace).is_some_and(|root| root.instance == self.instance)
     }
@@ -379,12 +376,12 @@ pub fn tree_source(state: &State, workspace: &WorkspaceId, folder: &ProjectFolde
 /// The first place a new team of this folder would get now, from `from`,
 /// with its number — the hint of the agent dialog; the decision is the
 /// creation's own. A place the disk holds is skipped by asking past its number.
-pub fn suggest(state: &State, workspace: &WorkspaceId, folder: Option<&str>, from: u32) -> Option<(u32, Place)> {
+pub fn suggest(state: &State, workspace: &WorkspaceId, folder: &str, from: u32) -> Option<(u32, Place)> {
     if state.usage.unknown() {
         return None;
     }
     let ws = state.world.workspaces.get(workspace)?;
-    let source = ws.tree_source(folder)?;
+    let source = ws.folder(folder)?;
     let (base, name) = (&ws.tree_base(source)?, ws.tree_name(source));
     let held = create::held_except(state, Some(source), None);
     let n = places::first_free(&held, base, name, from)?;
@@ -394,8 +391,8 @@ pub fn suggest(state: &State, workspace: &WorkspaceId, folder: Option<&str>, fro
 /// What holds a place typed by hand for a folder of `workspace`, if anything
 /// does, by the rule a creation meets (`create::held_except`): any
 /// workspace's path, and the branches of the folder's own repository.
-pub fn check(state: &State, workspace: &WorkspaceId, folder: Option<&str>, place: &Place) -> Option<PlaceHeld> {
-    let source = state.world.workspaces.get(workspace).and_then(|ws| ws.tree_source(folder));
+pub fn check(state: &State, workspace: &WorkspaceId, folder: &str, place: &Place) -> Option<PlaceHeld> {
+    let source = state.world.workspaces.get(workspace).and_then(|ws| ws.folder(folder));
     for (id, team) in &state.world.teams {
         let branches = source.is_some_and(|folder| create::shares_branches(state, folder, id, team, false));
         match &team.at {
@@ -500,15 +497,13 @@ mod tests {
         let pane = |n: u64, name: &str| PaneFacts { start: None, id: PaneId(n), team: team(name), remote: false, suspended: false };
         let deck = DeckFacts {
             workspaces: vec![WorkspaceFacts {
-                folders: None,
+                folders: vec![ProjectFolder { id: "app".into(), path: Dir::new("/repo"), identity: None, git_identity: None, session_origins: None, common: None }],
                 mark: None,
                 id: ws(),
                 name: "app".into(),
-                cwd: Dir::new("/repo"),
                 worktree_base: Some(Dir::new("/wt")),
                 archived: false,
                 archiving: false,
-                repo: None,
                 teams: vec![
                     TeamFacts { common: None, id: team("1"), at: attached("/wt/kd-app-1", Some("kd/app/1")) },
                     TeamFacts { common: None, id: team("2"), at: attached("/wt/shared", None) },
@@ -560,13 +555,13 @@ mod tests {
     #[test]
     fn the_hint_and_a_typed_place_meet_the_same_rule() {
         let state = booted();
-        assert_eq!(suggest(&state, &ws(), None, 1), Some((2, Place { path: Dir::new("/wt/kd-app-2"), branch: "kd/app/2".into() })));
+        assert_eq!(suggest(&state, &ws(), "app", 1), Some((2, Place { path: Dir::new("/wt/kd-app-2"), branch: "kd/app/2".into() })));
         let taken = Place { path: Dir::new("/wt/kd-app-1"), branch: "other".into() };
-        assert_eq!(check(&state, &ws(), None, &taken), Some(PlaceHeld::Team));
+        assert_eq!(check(&state, &ws(), "app", &taken), Some(PlaceHeld::Team));
         let branch = Place { path: Dir::new("/wt/new"), branch: "kd/app/1".into() };
-        assert_eq!(check(&state, &ws(), None, &branch), Some(PlaceHeld::Team), "the branch is the place's key too");
+        assert_eq!(check(&state, &ws(), "app", &branch), Some(PlaceHeld::Team), "the branch is the place's key too");
         let free = Place { path: Dir::new("/wt/new"), branch: "new".into() };
-        assert_eq!(check(&state, &ws(), None, &free), None);
+        assert_eq!(check(&state, &ws(), "app", &free), None);
     }
 
     #[test]

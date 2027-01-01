@@ -27,7 +27,7 @@ describe("the host harness — the page's IPC against the app itself", () => {
     id: "ws-1",
     name: "ws",
     mark: null,
-    cwd,
+    folders: [{ id: "root", path: cwd }],
     worktreeBase: null,
     archived: false,
     archiving: false,

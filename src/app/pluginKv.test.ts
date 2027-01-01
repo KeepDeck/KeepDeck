@@ -7,7 +7,7 @@ const ws = (id: string, plugins?: Record<string, unknown>): Workspace => ({
   id,
   instance: createWorkspaceInstance(),
   name: id,
-  cwd: `/tmp/${id}`,
+  folders: [{ id: "root", path: `/tmp/${id}` }],
   worktreeBaseDir: null,
   panes: [],
   ...(plugins && { plugins }),

@@ -15,7 +15,7 @@ const ws = (id: string, name: string, over: Partial<Workspace> = {}): Workspace 
   id,
   instance: createWorkspaceInstance(),
   name,
-  cwd: `/Users/me/${name.toLowerCase()}`,
+  folders: [{ id: "root", path: `/Users/me/${name.toLowerCase()}` }],
   worktreeBaseDir: null,
   panes: [],
   ...over,
@@ -27,9 +27,8 @@ const DECK = [
 const kernel = { id: "kernel", path: "/projects/kernel" };
 const k0 = { id: "k0", path: "/projects/k0" };
 const project = ws("ws-b", "Devices", {
-  cwd: kernel.path,
   folders: [kernel, k0],
-  teams: [{ id: "review", name: "Review", location: { kind: "attached", cwd: k0.path }, target: { kind: "main", folderId: k0.id } }],
+  teams: [{ id: "review", name: "Review", location: { kind: "attached", cwd: k0.path }, source: { folderId: k0.id } }],
 });
 const inspected = { workspaces: [DECK[0], project], focus: project.id };
 const checkout: RepoCheckout = {
@@ -241,7 +240,7 @@ describe("WorkspacesDialog", () => {
   it("comes back to a team's row after its directory was changed, wherever the row is by then", async () => {
     const at = (folder: typeof kernel): WorkspacesDialogProps["workspaces"] => [DECK[0], {
       ...project,
-      teams: [{ id: "review", name: "Review", location: { kind: "attached", cwd: folder.path }, target: { kind: "main", folderId: folder.id } }],
+      teams: [{ id: "review", name: "Review", location: { kind: "attached", cwd: folder.path }, source: { folderId: folder.id } }],
     }];
     const change = () => present(
       document.querySelector<HTMLButtonElement>('[aria-label="Change working directory for Review"]'), "the team's directory action",
@@ -501,7 +500,7 @@ describe("WorkspacesDialog", () => {
       confirm.click();
     });
     expect(acts.onDetachFolder).toHaveBeenCalledExactlyOnceWith({ id: project.id, instance: project.instance }, kernel.id);
-    await render({ ...inspected, workspaces: [DECK[0], { ...project, cwd: k0.path, folders: [k0] }] });
+    await render({ ...inspected, workspaces: [DECK[0], { ...project, folders: [k0] }] });
     expect(folderDialog()?.querySelector("[role='status']")?.textContent).toContain("Waiting");
     expect(document.querySelector(".workspaces__folder-feedback")).toBeNull();
     await act(async () => saved.resolve({ kind: "accepted", op: 1, minted: { workspace: null, team: null, panes: [] } }));
@@ -543,7 +542,7 @@ describe("WorkspacesDialog", () => {
       confirm.click();
     });
     expect(acts.onChangeFolder).toHaveBeenCalledExactlyOnceWith(plan);
-    await render({ workspaces: [{ ...single, cwd: selected.path, folders: [selected] }], activeId: single.id });
+    await render({ workspaces: [{ ...single, folders: [selected] }], activeId: single.id });
     await act(async () => saving.resolve({ kind: "accepted", op: 1, minted: { workspace: null, team: null, panes: [] } }));
     expect(folderDialog()).toBeNull();
     expect(acts.listWorktrees).toHaveBeenLastCalledWith(selected.path);

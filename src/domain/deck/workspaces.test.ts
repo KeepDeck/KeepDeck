@@ -47,7 +47,7 @@ const ws = (id: string, paneNums: number[]): Workspace => ({
   id,
   instance: createWorkspaceInstance(),
   name: id,
-  cwd: "/tmp",
+  folders: [{ id: "root", path: "/tmp" }],
   worktreeBaseDir: null,
   teams: [rootOf(id)],
   panes: paneNums.map((n) => ({ id: `${id}-p${n}`, agentType: "claude", team: seat(`${id}-p${n}`, id) })),

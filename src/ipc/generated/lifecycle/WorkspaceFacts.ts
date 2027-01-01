@@ -5,11 +5,12 @@ import type { ProjectFolder } from "./ProjectFolder";
 import type { TeamFacts } from "./TeamFacts";
 import type { WorkspaceId } from "./WorkspaceId";
 
-export type WorkspaceFacts = { id: WorkspaceId, name: string, mark: string | null, cwd: Dir, 
+export type WorkspaceFacts = { id: WorkspaceId, name: string, mark: string | null, 
 /**
- * Absent on the original single-directory handshake.
+ * The folders attached to the project, possibly none. Each is found by
+ * its id or its path: no place in the list means anything.
  */
-folders?: Array<ProjectFolder>, 
+folders: Array<ProjectFolder>, 
 /**
  * Where its new worktrees go; none: a new worktree needs a place typed
  * by hand.

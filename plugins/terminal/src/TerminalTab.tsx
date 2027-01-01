@@ -13,7 +13,7 @@ interface Panel {
   interaction: number;
   expanded: boolean;
   targets: ReturnType<typeof workspaceRoots>["targets"];
-  target: string;
+  target: string | undefined;
 }
 
 /** Keep folder and layout choices with the workspace. A new visit gets
@@ -131,6 +131,7 @@ function TerminalTab({ manager, facts, interaction, TerminalView, targets, targe
   }
 
   function start() {
+    if (target === undefined) return;
     // WebKit does not focus a clicked button. Give pending focus an owner
     // so leaving the dock can cancel it before a slow shell opens.
     create.current?.focus({ preventScroll: true });
@@ -155,8 +156,8 @@ function TerminalTab({ manager, facts, interaction, TerminalView, targets, targe
       <div className="shells__controls" hidden={expanded && !!shown}>
         <span className="form__label">Start in</span>
         <div className="shells__start">
-          <Dropdown className="shells__target" options={targets} value={target} onChange={setTarget} ariaLabel="Start in" />
-          <Button ref={create} size="sm" variant="primary" onClick={start}><PlusIcon /> New Terminal</Button>
+          <Dropdown className="shells__target" options={targets} value={target ?? ""} onChange={setTarget} ariaLabel="Start in" />
+          <Button ref={create} size="sm" variant="primary" disabled={target === undefined} onClick={start}><PlusIcon /> New Terminal</Button>
         </div>
         {shown && (
           <div className="shells__list" role="group" aria-label="Sessions">

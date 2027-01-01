@@ -24,6 +24,7 @@ import {
   teamsOf,
   type PlacementFields,
   type Team,
+  type TeamSource,
 } from "./teams";
 import { collectExtras } from "../json";
 import { createWorkspaceInstance } from "../workspaceInstance";
@@ -115,8 +116,7 @@ export function serializeDeck(
       name: ws.name,
       // Sparse: only letters the person chose.
       ...(ws.mark !== undefined && { mark: ws.mark }),
-      cwd: ws.folders?.[0]?.path ?? ws.cwd,
-      folders: ws.folders ?? [{ id: "root", path: ws.cwd }],
+      folders: ws.folders,
       worktreeBaseDir: ws.worktreeBaseDir,
       ...(ws.lastModels !== undefined && { lastModels: ws.lastModels }),
       // Sparse: only a workspace put away carries the marker, written whole.
@@ -138,7 +138,8 @@ export function serializeDeck(
               ...team.extras,
               id: team.id,
               name: team.name,
-              target: teamTarget(ws, team),
+              // None while the directory is being made.
+              ...(team.location.kind === "attached" && { source: team.source ?? null }),
               ...(placement.cwd !== undefined && { cwd: placement.cwd }),
               ...(placement.branch !== undefined && { branch: placement.branch }),
               ...(placement.provisioning !== undefined && {
@@ -381,8 +382,9 @@ const WS_KNOWN_KEYS: ReadonlySet<string> = new Set([
   "instance",
   "name",
   "mark",
-  "cwd",
   "folders",
+  // Retired at v20, when the folders became equal: dropped, not carried.
+  "cwd",
   "worktreeBaseDir",
   "lastModels",
   // NOT listed: "setup" — deck v5's one-time worktree command, retired with
@@ -448,8 +450,10 @@ const TEAM_KNOWN_KEYS: ReadonlySet<string> = new Set([
   "name",
   "cwd",
   "branch",
-  "target",
+  "source",
   "provisioning",
+  // Retired at v20, when it became `source`.
+  "target",
 ]);
 
 const PANE_KNOWN_KEYS: ReadonlySet<string> = new Set([
@@ -466,13 +470,7 @@ const PANE_KNOWN_KEYS: ReadonlySet<string> = new Set([
   "idle", // Consume old pause markers so they never ride along in extras.
 ]);
 
-export function teamTarget(ws: Workspace, team: Team): NonNullable<Team["target"]> {
-  if (team.location.kind === "provisioning") return team.target?.kind === "pending" ? team.target : { kind: "pending" };
-  if (team.target && team.target.kind !== "pending") return team.target;
-  return sameDirectory(team.location.cwd, ws.folders?.[0]?.path ?? ws.cwd) ? { kind: "main", folderId: ws.folders?.[0].id ?? "root" } : { kind: "legacy" };
-}
-
-function readFolders(value: unknown, cwd: string): ProjectFolder[] | null {
+function readFolders(value: unknown): ProjectFolder[] | null {
   if (!Array.isArray(value)) return null;
   const folders: ProjectFolder[] = [];
   for (const folder of value) {
@@ -494,26 +492,22 @@ function readFolders(value: unknown, cwd: string): ProjectFolder[] | null {
       folders.some((prior) => prior.id === id || sameDirectory(prior.path, path))) return null;
     folders.push({ ...folder, id, path });
   }
-  return folders[0]?.path === cwd ? folders : null;
+  return folders;
 }
 
-function readTarget(value: unknown, team: Team, folders: ProjectFolder[]): Team["target"] {
-  if (!isJsonRecord(value)) return;
-  const at = team.location;
-  if (at.kind === "provisioning") return value.kind === "pending" ? { ...value, kind: "pending" } : undefined;
-  if (value.kind === "legacy" && at.cwd.trim()) return { ...value, kind: "legacy" };
-  if (value.kind === "linked" && typeof value.folderId === "string" && folders.some((folder) => folder.id === value.folderId)
-    && typeof value.path === "string" && value.path.startsWith("/") && sameDirectory(value.path, at.cwd)
-    && isJsonRecord(value.registration)) {
-    const { checkout, admin } = value.registration;
-    if (typeof checkout === "string" && checkout.trim() && typeof admin === "string" && admin.trim()) {
-      return { ...value, kind: "linked", folderId: value.folderId, path: value.path, registration: { ...value.registration, checkout, admin } };
-    }
-  }
-  if (value.kind === "main" && typeof value.folderId === "string" &&
-    folders.some((folder) => folder.id === value.folderId && sameDirectory(folder.path, at.cwd))) {
-    return { ...value, kind: "main", folderId: value.folderId };
-  }
+/** What ties an attached team's directory to a project folder; undefined when
+ * the document holds no such record, or one that contradicts the team. */
+function readSource(value: unknown, cwd: string, folders: readonly ProjectFolder[]): TeamSource | null | undefined {
+  if (value === null) return cwd.trim() ? null : undefined;
+  if (!isJsonRecord(value)) return undefined;
+  const folder = folders.find(({ id }) => id === value.folderId);
+  if (!folder) return undefined;
+  const { registration, ...rest } = value;
+  if (registration === undefined) return sameDirectory(folder.path, cwd) ? { ...rest, folderId: folder.id } : undefined;
+  if (!cwd.startsWith("/") || !isJsonRecord(registration)) return undefined;
+  const { checkout, admin } = registration;
+  if (typeof checkout !== "string" || !checkout.trim() || typeof admin !== "string" || !admin.trim()) return undefined;
+  return { ...rest, folderId: folder.id, registration: { ...registration, checkout, admin } };
 }
 
 function readStart(value: unknown, team: Team, pane: Pane): Pane["start"] {
@@ -532,14 +526,13 @@ function readStart(value: unknown, team: Team, pane: Pane): Pane["start"] {
 
 function readWorkspace(value: unknown, bound: boolean): Workspace | null {
   if (!isJsonRecord(value)) return null;
-  const { id, name, cwd, worktreeBaseDir } = value;
-  if (typeof id !== "string" || typeof name !== "string" || typeof cwd !== "string")
-    return null;
+  const { id, name, worktreeBaseDir } = value;
+  if (typeof id !== "string" || typeof name !== "string") return null;
   if (worktreeBaseDir !== null && typeof worktreeBaseDir !== "string") return null;
   if (!Array.isArray(value.panes)) return null;
   if (value.teams !== undefined && !Array.isArray(value.teams)) return null;
 
-  const folders = bound ? readFolders(value.folders, cwd) : undefined;
+  const folders = readFolders(value.folders);
   if (folders === null) return null;
   // Teams first: a pane's membership names one by id, and an id that names
   // no team here is damage.
@@ -548,11 +541,13 @@ function readWorkspace(value: unknown, bound: boolean): Workspace | null {
   for (const t of value.teams ?? []) {
     const team = readTeam(t);
     if (!team || teamIds.has(team.id)) return null;
-    if (folders) {
+    if (bound) {
       if (!isJsonRecord(t)) return null;
-      const target = readTarget(t.target, team, folders);
-      if (!target) return null;
-      team.target = target;
+      if (team.location.kind === "attached") {
+        const source = readSource(t.source, team.location.cwd, folders);
+        if (source === undefined) return null;
+        team.source = source;
+      } else if (t.source !== undefined) return null;
     }
     teamIds.add(team.id);
     teams.push(team);
@@ -562,7 +557,7 @@ function readWorkspace(value: unknown, bound: boolean): Workspace | null {
   for (const p of value.panes) {
     const pane = readPane(p, teamIds);
     if (!pane) return null;
-    if (folders) {
+    if (bound) {
       const team = teams.find((row) => row.id === pane.team.teamId);
       if (!team || !isJsonRecord(p)) return null;
       const start = readStart(p.start, team, pane);
@@ -584,9 +579,8 @@ function readWorkspace(value: unknown, bound: boolean): Workspace | null {
   const ws: Workspace = {
     id,
     instance: createWorkspaceInstance(),
-    ...(folders && { folders }),
     name,
-    cwd,
+    folders,
     worktreeBaseDir,
     panes,
     ...(teams.length > 0 && { teams }),

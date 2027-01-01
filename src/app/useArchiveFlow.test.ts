@@ -16,7 +16,7 @@ const ws = (id: string, over: Partial<Workspace> = {}): Workspace =>
     id,
     instance: createWorkspaceInstance(),
     name: id === "ws-1" ? "Web" : "Site",
-    cwd: `/${id}`,
+    folders: [{ id: "root", path: `/${id}` }],
     worktreeBaseDir: null,
     panes: [{ id: `${id}-p`, agentType: "claude" }],
     ...over,

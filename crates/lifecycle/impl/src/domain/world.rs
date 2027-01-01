@@ -26,11 +26,9 @@ pub struct WorkspaceFacts {
     pub name: String,
     #[serde(default)]
     pub mark: Option<String>,
-    pub cwd: Dir,
-    /// Absent on the original single-directory handshake.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub folders: Option<Vec<ProjectFolder>>,
+    /// The folders attached to the project, possibly none. Each is found by
+    /// its id or its path: no place in the list means anything.
+    pub folders: Vec<ProjectFolder>,
     /// Where its new worktrees go; none: a new worktree needs a place typed
     /// by hand.
     pub worktree_base: Option<Dir>,
@@ -40,12 +38,6 @@ pub struct WorkspaceFacts {
     pub archiving: bool,
     pub teams: Vec<TeamFacts>,
     pub panes: Vec<PaneFacts>,
-    /// The repository it is a checkout of — its git common dir, which every
-    /// checkout of one repository shares. The host fills it; the page does
-    /// not know it. None outside git.
-    #[serde(default)]
-    #[ts(skip)]
-    pub repo: Option<Dir>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -65,7 +57,9 @@ pub struct ProjectFolder {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub session_origins: Option<Vec<SessionOrigin>>,
-    /// Current discovery, independent of the last verified attachment.
+    /// The repository found there now — its git common dir, which every
+    /// checkout of one repository shares — independent of the last verified
+    /// attachment. The host fills it. None outside git.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub common: Option<Dir>,
@@ -96,22 +90,14 @@ pub struct GitIdentity {
 
 impl WorkspaceFacts {
     pub fn valid_folders(&self) -> bool {
-        let Some(folders) = &self.folders else { return true };
-        folders.first().is_some_and(|first| first.path == self.cwd)
-            && folders.iter().enumerate().all(|(i, folder)| {
-                !folder.id.trim().is_empty() && !folder.path.as_str().is_empty()
-                    && !folders[..i].iter().any(|other| other.id == folder.id || other.path == folder.path)
-            })
+        self.folders.iter().enumerate().all(|(i, folder)| {
+            !folder.id.trim().is_empty() && !folder.path.as_str().is_empty()
+                && !self.folders[..i].iter().any(|other| other.id == folder.id || other.path == folder.path)
+        })
     }
 }
 
 impl ProjectFolder {
-    pub const LEGACY_ID: &'static str = "root";
-
-    pub fn legacy(path: Dir, common: Option<Dir>) -> Self {
-        Self { id: Self::LEGACY_ID.into(), path, common, identity: None, git_identity: None, session_origins: None }
-    }
-
     pub fn branch_space(&self) -> &Dir {
         self.common.as_ref().unwrap_or(&self.path)
     }
@@ -159,38 +145,20 @@ pub struct Workspace {
     pub name: String,
     #[serde(default)]
     pub mark: Option<String>,
-    pub primary: ProjectFolder,
-    #[serde(default)]
-    pub additional: Vec<ProjectFolder>,
+    pub folders: Vec<ProjectFolder>,
     pub base: Option<Dir>,
     pub archived: bool,
 }
 
 impl Workspace {
-    pub fn folders(&self) -> impl Iterator<Item = &ProjectFolder> {
-        std::iter::once(&self.primary).chain(&self.additional)
+    pub fn folder(&self, id: &str) -> Option<&ProjectFolder> {
+        self.folders.iter().find(|folder| folder.id == id)
     }
 
-    pub fn folder(&self, id: Option<&str>) -> Option<&ProjectFolder> {
-        match id {
-            Some(id) => self.folders().find(|folder| folder.id == id),
-            None => (self.additional.is_empty() && self.primary.id == ProjectFolder::LEGACY_ID).then_some(&self.primary),
-        }
-    }
-
-    /// Older team facts can name a checkout without naming its repository.
-    pub fn branch_source(&self, path: &Dir) -> Option<&ProjectFolder> {
-        self.folders().find(|folder| folder.path == *path)
-            .or_else(|| self.additional.is_empty().then_some(&self.primary))
-    }
-
-    /// The folder a new worktree is made from: the chosen one, or the only
-    /// one. Several folders without a choice name none.
-    pub fn tree_source(&self, id: Option<&str>) -> Option<&ProjectFolder> {
-        match id {
-            Some(id) => self.folder(Some(id)),
-            None => self.additional.is_empty().then_some(&self.primary),
-        }
+    /// The folder attached at exactly this path. A checkout elsewhere is
+    /// tied to its repository by evidence, never by what else is attached.
+    pub fn folder_at(&self, path: &Dir) -> Option<&ProjectFolder> {
+        self.folders.iter().find(|folder| folder.path == *path)
     }
 
     pub fn tree_base(&self, source: &ProjectFolder) -> Option<Dir> {
@@ -203,7 +171,7 @@ impl Workspace {
 
     /// What the automatic places of `source` are named after.
     pub fn tree_name<'a>(&'a self, source: &'a ProjectFolder) -> &'a str {
-        if self.additional.is_empty() {
+        if self.folders.len() == 1 {
             return &self.name;
         }
         source.path.as_str().rsplit('/').next().unwrap_or_default()
@@ -265,7 +233,7 @@ pub struct World {
 
 impl World {
     pub fn folders(&self) -> impl Iterator<Item = &ProjectFolder> {
-        self.workspaces.values().flat_map(Workspace::folders)
+        self.workspaces.values().flat_map(|ws| &ws.folders)
     }
 
     /// The deck's facts as the machine's model. A team the deck saved as
@@ -274,11 +242,9 @@ impl World {
     pub fn from_facts(facts: &DeckFacts) -> World {
         let mut world = World::default();
         for ws in &facts.workspaces {
-            let mut folders = ws.folders.iter().flatten().cloned();
-            let primary = folders.next().unwrap_or_else(|| ProjectFolder::legacy(ws.cwd.clone(), ws.repo.clone()));
             world.workspaces.insert(ws.id.clone(), Workspace {
                 name: ws.name.clone(), mark: ws.mark.clone(), base: ws.worktree_base.clone(), archived: ws.archived,
-                primary, additional: folders.collect(),
+                folders: ws.folders.clone(),
             });
             for team in &ws.teams {
                 let at = match &team.at {
@@ -339,18 +305,20 @@ impl World {
 mod tests {
     use super::*;
 
+    fn folder(id: &str, path: &str) -> ProjectFolder {
+        ProjectFolder { id: id.into(), path: Dir::new(path), identity: None, git_identity: None, session_origins: None, common: None }
+    }
+
     pub(crate) fn facts() -> DeckFacts {
         DeckFacts {
             workspaces: vec![WorkspaceFacts {
-                folders: None,
+                folders: vec![folder("app", "/repo")],
                 mark: None,
                 id: WorkspaceId("ws-a".into()),
                 name: "app".into(),
-                cwd: Dir::new("/repo"),
                 worktree_base: Some(Dir::new("/wt")),
                 archived: false,
                 archiving: false,
-                repo: None,
                 teams: vec![
                     TeamFacts {
                         common: None,
@@ -374,10 +342,10 @@ mod tests {
     }
 
     #[test]
-    fn a_member_runs_in_its_teams_folder_the_root_teams_in_the_root() {
+    fn a_member_runs_in_its_teams_folder() {
         let world = World::from_facts(&facts());
         assert_eq!(world.pane_cwd(&PaneId(4)), Some(Dir::new("/wt/kd-app-1")));
-        assert_eq!(world.pane_cwd(&PaneId(9)), Some(Dir::new("/repo")), "the root team runs in the workspace's folder");
+        assert_eq!(world.pane_cwd(&PaneId(9)), Some(Dir::new("/repo")), "a team in a project folder runs there");
         assert_eq!(world.pane_cwd(&PaneId(2)), None, "a remote pane is in no folder of ours, even on a team with one");
         assert_eq!(world.members(&TeamId("team-1".into())), [PaneId(2), PaneId(4)]);
     }

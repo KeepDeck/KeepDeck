@@ -36,7 +36,7 @@ const ws = (teams: Team[], members: Record<string, number>): Workspace => ({
   id: "ws-1",
   instance: createWorkspaceInstance(),
   name: "web",
-  cwd: "/repo",
+  folders: [{ id: "root", path: "/repo" }],
   worktreeBaseDir: "/repo/.wt",
   teams,
   panes: teams.flatMap((team) =>

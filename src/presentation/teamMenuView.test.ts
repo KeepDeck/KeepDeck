@@ -20,7 +20,7 @@ const ws = (members = 2): Workspace => ({
   id: "ws-1",
   instance: createWorkspaceInstance(),
   name: "web",
-  cwd: "/repo",
+  folders: [{ id: "root", path: "/repo" }],
   worktreeBaseDir: "/repo/.wt",
   teams: [attached],
   panes: Array.from({ length: members }, (_, i) => ({

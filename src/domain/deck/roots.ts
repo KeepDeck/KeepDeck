@@ -17,9 +17,9 @@ import { sameDirectory } from "./teams/claims";
 import type { Team, TeamLocation, TeamProvisioning } from "./teams/model";
 import type { Workspace } from "./workspaces";
 
-/** The workspace half the projections read: its own directory and its
- * teams. `teams` is sparse on the model, so a bare `{ cwd }` still fits. */
-export type DirectoryOwner = Pick<Workspace, "cwd" | "teams">;
+/** The workspace half a placement is read from. `teams` is sparse on the
+ * model. */
+type TeamOwner = Pick<Workspace, "teams">;
 
 /** Snapshot the location written by AddTeam, AddPane, MovePane or SettleTeam. */
 export function startAt(at: TeamLocation): NonNullable<Pane["start"]> {
@@ -37,7 +37,7 @@ type Placement = TeamLocation | { kind: "unresolved" };
 
 /** Older decks have only the team location. A saved start belongs to the
  * pane, including the local client of a remote agent. */
-export function panePlacement(ws: Pick<DirectoryOwner, "teams">, pane: Pane): Placement {
+export function panePlacement(ws: TeamOwner, pane: Pane): Placement {
   const start = pane.start;
   if (start?.kind === "fixed") return { kind: "attached", cwd: start.cwd, branch: start.branch };
   if (start?.kind === "unresolved") return { kind: "unresolved" };
@@ -45,7 +45,7 @@ export function panePlacement(ws: Pick<DirectoryOwner, "teams">, pane: Pane): Pl
   return start?.kind === "pending" && at.kind !== "provisioning" ? { kind: "unresolved" } : at;
 }
 
-export function paneExecutionCwd(ws: DirectoryOwner, pane: Pane): string | null {
+export function paneExecutionCwd(ws: TeamOwner, pane: Pane): string | null {
   return placedAt(panePlacement(ws, pane));
 }
 
@@ -55,12 +55,12 @@ function placedAt(location: Placement): string | null {
 }
 
 /** Where to ask what an agent offers a team: its directory, or the
- * workspace's while the team has none. Not where its panes run. */
-export function teamFolder(ws: Pick<Workspace, "cwd">, team: Team): string {
-  return placedAt(team.location) ?? ws.cwd;
+ * repository its worktree is made from. Not where its panes run. */
+export function teamFolder({ location }: Pick<Team, "location">): string {
+  return location.kind === "attached" ? location.cwd : location.intent.repo;
 }
 
-export function paneBranch(ws: DirectoryOwner, pane: Pane): string | undefined {
+export function paneBranch(ws: TeamOwner, pane: Pane): string | undefined {
   const location = panePlacement(ws, pane);
   return location.kind === "attached" ? location.branch : undefined;
 }
@@ -69,31 +69,31 @@ export function paneBranch(ws: DirectoryOwner, pane: Pane): string | undefined {
  * null when there is no create in flight. What a surface that draws the
  * card asks. */
 export function paneProvisioning(
-  ws: Pick<DirectoryOwner, "teams">,
+  ws: TeamOwner,
   pane: Pane,
 ): TeamProvisioning | null {
   const location = panePlacement(ws, pane);
   return location.kind === "provisioning" ? location : null;
 }
 
-/** A pane's local start outside the workspace root. */
+/** A pane's local start outside every project folder. */
 export function paneWorktree(
-  ws: DirectoryOwner,
+  ws: Pick<Workspace, "folders" | "teams">,
   pane: Pane,
 ): { cwd: string; branch?: string } | null {
   const location = panePlacement(ws, pane);
   if (location.kind !== "attached") return null;
-  if (sameDirectory(location.cwd, ws.cwd)) return null;
+  if (ws.folders.some(({ path }) => sameDirectory(path, location.cwd))) return null;
   return location.branch !== undefined
     ? { cwd: location.cwd, branch: location.branch }
     : { cwd: location.cwd };
 }
 
-/** The workspace's pane spawn cwds, deduped: worktree roots and the
- * workspace cwd alike — wherever a CLI actually starts. Skills staging arms
+/** The workspace's pane spawn cwds, deduped: worktree roots and project
+ * folders alike — wherever a CLI actually starts. Skills staging arms
  * each of these with codex's skill links in `.agents/skills`. A pane whose
  * worktree is still being created has nowhere to arm yet, and answers
- * nothing rather than the workspace cwd. */
+ * nothing. */
 export function skillRootsOf(ws: Workspace): string[] {
   return [
     ...new Set([
@@ -134,8 +134,8 @@ export function gitWatchPaths(workspaces: Workspace[]): Set<string> {
 }
 
 /**
- * The workspace's DIRECTORIES — where a session counts as "ran here": the
- * workspace's own folder plus the folders its current panes run in
+ * The workspace's DIRECTORIES — where a session counts as "ran here": every
+ * project folder plus the folders its current panes run in
  * (worktree roots included). `worktreeBaseDir` is deliberately NOT a
  * source: it is only a suggestion of where panes' worktrees may land, and
  * a pane's worktree can live anywhere — deriving folders from the base
@@ -146,9 +146,9 @@ export function gitWatchPaths(workspaces: Workspace[]): Set<string> {
  * are still two different folders.
  */
 export function workspaceDirectories(
-  ws: DirectoryOwner & { panes: Workspace["panes"] },
+  ws: Pick<Workspace, "folders" | "teams" | "panes">,
 ): ReadonlySet<string> {
-  const dirs = new Set([ws.cwd]);
+  const dirs = new Set(ws.folders.map(({ path }) => path));
   for (const pane of ws.panes) {
     const path = paneExecutionCwd(ws, pane);
     if (path) dirs.add(path);

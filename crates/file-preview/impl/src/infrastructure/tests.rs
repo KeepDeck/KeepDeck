@@ -14,10 +14,12 @@ fn attachment(path: &Path, generation: u64) -> LiveDirectory {
 fn roots(root: &Path) -> LiveRoots {
     let ws = LiveWorkspace {
         instance: "attempt".into(),
-        directory: attachment(root, 1),
+        assigned_at: 1,
+        generation: 1,
+        folders: BTreeMap::from([("root".into(), attachment(root, 1))]),
         teams: BTreeMap::new(),
         git_folders: BTreeMap::new(),
-        legacy_git_first: None,
+        unproven: Default::default(),
         starts: BTreeMap::new(),
     };
     LiveRoots(Arc::new(BTreeMap::from([(
@@ -27,6 +29,9 @@ fn roots(root: &Path) -> LiveRoots {
 }
 fn ws(roots: &mut LiveRoots) -> &mut LiveWorkspace {
     Arc::make_mut(Arc::make_mut(&mut roots.0).values_mut().next().unwrap())
+}
+fn folder(roots: &mut LiveRoots) -> &mut LiveDirectory {
+    ws(roots).folders.get_mut("root").unwrap()
 }
 fn request(service: &Arc<Previews>, path: &Path) -> Request {
     service
@@ -88,7 +93,7 @@ fn a_panes_own_directory_adds_a_root_only_where_no_folder_or_team_is() {
     assert_eq!(owner(&live, "/work/site/a"), Ok((true, 4)));
 
     // Another project: a pane in the same directory conflicts, a team in it
-    // or its first folder keeps it.
+    // or its folder keeps it.
     let mut other = roots(Path::new("/other"));
     start(&mut other, "/old", 5);
     let other = ws(&mut other).clone();
@@ -184,7 +189,7 @@ fn owner_and_file_must_still_match_when_publishing() {
     let first = request(&service, &path).open().unwrap();
     let reading = request(&service, &path);
     let result = reading.read(|_, _, _| {
-        ws(&mut current.lock().unwrap()).directory.generation += 1;
+        folder(&mut current.lock().unwrap()).generation += 1;
         Ok(())
     });
     drop(reading);
@@ -197,7 +202,7 @@ fn owner_and_file_must_still_match_when_publishing() {
     ws(&mut current.lock().unwrap()).instance = "next".into();
     assert_eq!(queued.open().unwrap_err(), Error::Denied);
     // The last pane leaves its directory while the file is being read.
-    ws(&mut current.lock().unwrap()).directory.cwd = "/elsewhere".into();
+    folder(&mut current.lock().unwrap()).cwd = "/elsewhere".into();
     let held = attachment(dir.path(), 9);
     ws(&mut current.lock().unwrap()).starts.insert(held.cwd.clone(), held.clone());
     let result = request(&service, &path).read(|_, _, _| {
@@ -374,7 +379,7 @@ fn rendering_needs_the_original_owner_file_and_verified_pixels() {
             ..
         })
     ));
-    ws(&mut current.lock().unwrap()).directory.generation += 1;
+    folder(&mut current.lock().unwrap()).generation += 1;
     assert_eq!(render().unwrap_err(), Error::Changed);
     let version = request(&service, &path).open().unwrap().version;
     fs::write(&path, b"GIF89a").unwrap();

@@ -203,7 +203,7 @@ export function useSessionsBrowser(
   // survive even the debounce window, and a later page cannot splice
   // onto them at their old length. Reachable on every cold start where
   // the journal settles after the screen mounts (the empty-set window is
-  // {ws.cwd} until it does), and the narrow ask only needs to have been
+  // {the team's folder} until it does), and the narrow ask only needs to have been
   // REQUESTED inside the window — a late landing would otherwise paint
   // the old area through the unbumped generation. NOT identity-
   // stabilizing the set: that treats a different disease (spurious

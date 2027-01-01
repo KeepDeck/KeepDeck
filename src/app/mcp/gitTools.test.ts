@@ -11,7 +11,7 @@ import { reviewSeats } from "./reviewSeats";
 
 it("admits a native Git request only for a live assignment and returns no page result", async () => {
   const workspace = seatOnRoot({
-    id: "ws", instance: createWorkspaceInstance(), name: "test", cwd: "/repo", worktreeBaseDir: null,
+    id: "ws", instance: createWorkspaceInstance(), name: "test", folders: [{ id: "root", path: "/repo" }], worktreeBaseDir: null,
     panes: [{ id: "p", agentType: "cli" }],
   });
   const pane = workspace.panes[0];
@@ -82,7 +82,7 @@ it("admits a native Git request only for a live assignment and returns no page r
 
 function placement() {
   const workspace = seatOnRoot({
-    id: "ws", instance: createWorkspaceInstance(), name: "test", cwd: "/repo", worktreeBaseDir: null,
+    id: "ws", instance: createWorkspaceInstance(), name: "test", folders: [{ id: "root", path: "/repo" }], worktreeBaseDir: null,
     panes: [{ id: "p", agentType: "cli" }],
   });
   const activation = Symbol();

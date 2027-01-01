@@ -721,7 +721,7 @@ mod tests {
 
     #[tokio::test]
     async fn index_writes_exclude_aliases_and_shared_refs_but_not_a_linked_index() {
-        use crate::lifecycle::{testing::{claimed, deck, FakeDoors}, Lifecycle};
+        use crate::lifecycle::{testing::{attached, claimed, deck, FakeDoors}, Lifecycle};
         use keepdeck_git::layout::discover;
         use keepdeck_lifecycle::domain::{
             command::Revision, dir::Dir, machine::{start::{StartFacts, StartWorkspace}, Load},
@@ -740,12 +740,12 @@ mod tests {
             let mut row = template.clone();
             row.id.0 = path.file_name().unwrap().to_string_lossy().into_owned();
             let assigned = if path == &repo { &alias } else { path };
-            row.cwd = Dir::new(assigned.to_str().unwrap());
+            row.folders[0].path = Dir::new(assigned.to_str().unwrap());
             row.teams.clear();
             row.panes.clear();
             roots.insert(row.id.clone(), StartWorkspace {
-                folder_id: None, archived: None, folder_assigned_at: None,
-                instance: "test".into(), cwd: row.cwd.as_str().into(), assigned_at: Revision(0), teams: Default::default(),
+                archived: None, instance: "test".into(), assigned_at: Revision(0),
+                folders: attached(row.folders[0].path.as_str(), 0), teams: Default::default(),
             });
             deck.workspaces.push(row);
         }
@@ -754,13 +754,13 @@ mod tests {
             workspaces: roots, panes: Default::default(),
         };
         let target = |index: usize| GitTarget {
-            workspace: deck.workspaces[index].id.clone(), instance: "test".into(), assigned_at: 0, team: None, folder_id: None, linked: None,
+            workspace: deck.workspaces[index].id.clone(), instance: "test".into(), assigned_at: 0, team: None, folder_id: Some("root".into()), linked: None,
         };
         let (main, other) = (target(0), target(1));
         let reply = machine.request(|ask| Event::Handshake { ask, deck, load: Load::Loaded, starts: Some(starts) }).await;
         assert!(matches!(reply, Response::Replied(Answer::Booted { .. })));
         let states = machine.machine().state();
-        let generation = |target: &GitTarget| states.borrow().value.live_roots().0[&target.workspace].directory.generation;
+        let generation = |target: &GitTarget| states.borrow().value.live_roots().0[&target.workspace].folders["root"].generation;
         let (first, second) = (generation(&main), generation(&other));
         let locks = RepoLocks::default();
         let (started, ready) = tokio::sync::oneshot::channel();
@@ -831,7 +831,7 @@ mod tests {
                 use keepdeck_lifecycle::domain::model::Intent;
                 let intent = Intent::CreateWorkspace {
                     workspace: keepdeck_lifecycle::domain::ids::WorkspaceId("late".into()),
-                    name: "late".into(), cwd: Some(cwd.as_str().into()), folders: None, worktree_base: None,
+                    name: "late".into(), folders: vec![cwd.as_str().into()], worktree_base: None,
                 };
                 let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| Event::Assigning {
                     ask, intent, candidates: Vec::new(), numbers: Vec::new(), resolved,

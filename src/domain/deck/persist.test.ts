@@ -30,7 +30,7 @@ const state: DeckState = {
       id: "ws-2",
       instance: createWorkspaceInstance(),
       name: "KeepDeck",
-      cwd: "/repo",
+      folders: [{ id: "root", path: "/repo" }],
       worktreeBaseDir: "/repo/.wt",
       teams: [
         {
@@ -62,7 +62,7 @@ const state: DeckState = {
       id: "ws-5",
       instance: createWorkspaceInstance(),
       name: "Site",
-      cwd: "/site",
+      folders: [{ id: "root", path: "/site" }],
       worktreeBaseDir: null,
       panes: [],
     },
@@ -79,18 +79,46 @@ const state: DeckState = {
 describe("serializeDeck → hydrateDeck round-trip", () => {
   const restored = okDeck(serializeDeck(state));
 
-  it("keeps the selected folders and their identities when the old cwd projection is stale", () => {
+  it("keeps a project's folders, their identities and order, and what each team was chosen by — of none as of several", () => {
     const folders = [
       { id: "kernel", path: "/repo", identity: "one", gitIdentity: { root: "/repo", common: "/repo/.git" } },
       { id: "ui", path: "/ui/sub", gitIdentity: { root: "/ui", common: "/ui/.git", identity: "two" } },
       { id: "notes", path: "/notes", extra: true },
     ];
-    const ws = { ...state.workspaces[0], folders, cwd: "/old" };
-    const saved = serializeDeck({ ...state, workspaces: [ws] });
-    const restarted = okDeck(saved).state.workspaces[0];
-    expect(restarted.folders).toEqual(folders);
-    expect(restarted.cwd).toBe("/repo");
-    expect(restarted.teams?.[1].target).toEqual({ kind: "main", folderId: "kernel" });
+    const attached = (cwd: string): Team["location"] => ({ kind: "attached", cwd });
+    const teams: Team[] = [
+      { id: "team-ui", name: "ui", source: { folderId: "ui" }, location: attached("/ui/sub") },
+      { id: "team-wt", name: "wt", source: { folderId: "kernel", registration: { checkout: "1:3", admin: "1:4" } }, location: attached("/wt/a") },
+      { id: "team-kept", name: "kept", source: null, location: attached("/elsewhere") },
+    ];
+    const ws = { ...state.workspaces[0], folders, teams, panes: [] };
+    const bare = { ...state.workspaces[1], folders: [] };
+    const [several, none] = okDeck(serializeDeck({ ...state, workspaces: [ws, bare] })).state.workspaces;
+    expect(several.folders).toEqual(folders);
+    expect(several.teams).toEqual(teams);
+    expect(none.folders).toEqual([]);
+  });
+
+  it("sets a v19 deck aside whole when its records disagree, rather than choosing a place for a team", () => {
+    const v19 = (over: { cwd?: string; target?: unknown }) => JSON.stringify({
+      version: 19, minVersion: 19, activeId: "ws-1",
+      workspaces: [{
+        id: "ws-1", name: "k0", cwd: over.cwd ?? "/k0", worktreeBaseDir: null, panes: [],
+        folders: [{ id: "k0", path: "/k0" }, { id: "ui", path: "/ui" }],
+        teams: [{ id: "team-1", name: "k0", cwd: "/k0", target: over.target ?? { kind: "main", folderId: "k0" } }],
+      }],
+    });
+    expect(hydrateDeck(v19({})).kind).toBe("ok");
+    const key = { checkout: "1:3", admin: "1:4" };
+    for (const damaged of [
+      { cwd: "/ui" },
+      { target: { kind: "main", folderId: "ui" } },
+      { target: { kind: "main", folderId: "gone" } },
+      { target: { kind: "linked", folderId: "k0", path: "/wt/other", registration: key } },
+      { target: { kind: "linked", folderId: "k0", path: "/k0" } },
+    ]) {
+      expect(hydrateDeck(v19(damaged)), JSON.stringify(damaged)).toEqual({ kind: "corrupt", preserve: true });
+    }
   });
 
   it("retains assignment identities across launches and leaves legacy seats for lifecycle", () => {
@@ -102,7 +130,7 @@ describe("serializeDeck → hydrateDeck round-trip", () => {
     pane.team.assignmentUuid = "1b7ac324-a0a5-4bdd-8780-68dd358f8e3f";
     expect(deckImmediateKey(old)).not.toBe(key);
     const saved = serializeDeck(old);
-    expect(JSON.parse(saved)).toMatchObject({ version: 19, minVersion: 19 });
+    expect(JSON.parse(saved)).toMatchObject({ version: DECK_STATE_VERSION, minVersion: DECK_MIN_READER });
     expect(okDeck(saved).state.workspaces[0].panes[0].team).toEqual(pane.team);
     const invalid = saved.replace(JSON.stringify(pane.team.assignmentUuid), "false");
     expect(okDeck(invalid).state.workspaces[0].panes[0].team.assignmentUuid).toBe("");
@@ -297,7 +325,7 @@ describe("pane YOLO mode across a restart", () => {
         id: "ws-1",
         instance: createWorkspaceInstance(),
         name: "a",
-        cwd: "/r",
+        folders: [{ id: "root", path: "/r" }],
         worktreeBaseDir: null,
         teams: [{ id: "team-r", name: "a", location: { kind: "attached", cwd: "/r" } }],
         panes: [
@@ -359,13 +387,13 @@ describe("team membership across a restart", () => {
         id: "ws-1",
         instance: createWorkspaceInstance(),
         name: "a",
-        cwd: "/r",
+        folders: [{ id: "root", path: "/r" }],
         worktreeBaseDir: null,
         panes: [
           { id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead", roleId: null } },
           { id: "pane-2", agentType: "claude", team: { teamId: "team-1", role: "impl-1", roleId: null } },
         ],
-        teams: [{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/r" } }],
+        teams: [{ id: "team-1", name: "api", source: { folderId: "root" }, location: { kind: "attached", cwd: "/r" } }],
       },
     ],
     activeId: "ws-1",
@@ -374,7 +402,7 @@ describe("team membership across a restart", () => {
     viewByWs: {},
   };
   /** team-1 as the document spells it. */
-  const API = '{"id":"team-1","name":"api","target":{"kind":"main","folderId":"root"},"cwd":"/r"}';
+  const API = '{"id":"team-1","name":"api","source":{"folderId":"root"},"cwd":"/r"}';
 
   it("brings the team back, because nobody dismissed it", () => {
     // A deck that returned with everyone anonymous would have silently
@@ -384,7 +412,7 @@ describe("team membership across a restart", () => {
     const [lead, impl] = restored.panes;
     expect(lead.team).toEqual({ teamId: "team-1", role: "lead", roleId: null });
     expect(impl.team).toEqual({ teamId: "team-1", role: "impl-1", roleId: null });
-    expect(restored.teams).toEqual([{ id: "team-1", name: "api", target: { kind: "main", folderId: "root" }, location: { kind: "attached", cwd: "/r" } }]);
+    expect(restored.teams).toEqual([{ id: "team-1", name: "api", source: { folderId: "root" }, location: { kind: "attached", cwd: "/r" } }]);
   });
 
   it("writes the team as an object and the membership by id — the v11 shape", () => {
@@ -407,14 +435,14 @@ describe("team membership across a restart", () => {
           ...teamState.workspaces[0],
           teams: [
             { id: "team-1", name: "api", location: { kind: "attached", cwd: "/r/.wt/kd-1", branch: "kd/1" } },
-            { id: "team-2", name: "root", location: { kind: "attached", cwd: "/r" } },
+            { id: "team-2", name: "root", source: { folderId: "root" }, location: { kind: "attached", cwd: "/r" } },
             { id: "team-3", name: "web", location: { kind: "provisioning", intent, error: "this run's" } },
           ],
         },
       ],
     });
-    expect(json).toContain('{"id":"team-1","name":"api","target":{"kind":"legacy"},"cwd":"/r/.wt/kd-1","branch":"kd/1"}');
-    expect(json).toContain('{"id":"team-2","name":"root","target":{"kind":"main","folderId":"root"},"cwd":"/r"}');
+    expect(json).toContain('{"id":"team-1","name":"api","source":null,"cwd":"/r/.wt/kd-1","branch":"kd/1"}');
+    expect(json).toContain('{"id":"team-2","name":"root","source":{"folderId":"root"},"cwd":"/r"}');
     // The intent only: a card's status is this run's.
     expect(json).not.toContain("this run's");
     const restored = okDeck(json).state.workspaces[0];
@@ -427,17 +455,17 @@ describe("team membership across a restart", () => {
   });
 
   it("carries a team's unknown keys through a save, and quarantines a duplicate id", () => {
-    const json = serializeDeck(teamState).replace(API, '{"id":"team-1","name":"api","target":{"kind":"main","folderId":"root"},"cwd":"/r","future":true}');
+    const json = serializeDeck(teamState).replace(API, '{"id":"team-1","name":"api","source":{"folderId":"root"},"cwd":"/r","future":true}');
     const restored = okDeck(json).state;
     expect(restored.workspaces[0].teams?.[0].extras).toEqual({ future: true });
     expect(serializeDeck(restored)).toContain('"future":true');
-    const doubled = serializeDeck(teamState).replace(`"teams":[${API}]`, `"teams":[${API},{"id":"team-1","name":"web","target":{"kind":"main","folderId":"root"},"cwd":"/r"}]`);
+    const doubled = serializeDeck(teamState).replace(`"teams":[${API}]`, `"teams":[${API},{"id":"team-1","name":"web","source":{"folderId":"root"},"cwd":"/r"}]`);
     expect(hydrateDeck(doubled).kind).toBe("corrupt");
   });
 
   it("quarantines a team id two WORKSPACES share — it would route mail to whichever came first", () => {
     const [ws] = teamState.workspaces;
-    const twin = { ...ws, id: "ws-2", instance: createWorkspaceInstance(), cwd: "/s", panes: [] };
+    const twin = { ...ws, id: "ws-2", instance: createWorkspaceInstance(), folders: [{ id: "root", path: "/s" }], panes: [] };
     const deck = { ...teamState, workspaces: [ws, twin] };
     expect(hydrateDeck(serializeDeck(deck)).kind).toBe("corrupt");
     // The same deck with the twin's team re-keyed is a deck like any other.
@@ -625,27 +653,27 @@ describe("team membership across a restart", () => {
     // gone from the file rather than kept as a second spelling. A team whose
     // name is only space has no name, and is no team: the file quarantines.
     const json = serializeDeck(teamState)
-      .replace(API, '{"id":"team-1","name":" api ","target":{"kind":"main","folderId":"root"},"cwd":"/r"}')
+      .replace(API, '{"id":"team-1","name":" api ","source":{"folderId":"root"},"cwd":"/r"}')
       .replace('{"teamId":"team-1","role":"lead"}', '{"teamId":"team-1","role":" lead "}');
     const restored = okDeck(json).state;
     expect(restored.workspaces[0].panes[0].team).toEqual({ teamId: "team-1", role: "lead", roleId: null });
-    expect(restored.workspaces[0].teams).toEqual([{ id: "team-1", name: "api", target: { kind: "main", folderId: "root" }, location: { kind: "attached", cwd: "/r" } }]);
+    expect(restored.workspaces[0].teams).toEqual([{ id: "team-1", name: "api", source: { folderId: "root" }, location: { kind: "attached", cwd: "/r" } }]);
     expect(serializeDeck(restored)).toContain(API);
     expect(serializeDeck(restored)).toContain('{"teamId":"team-1","role":"lead"}');
-    const nameless = serializeDeck(teamState).replace(API, '{"id":"team-1","name":"  ","target":{"kind":"main","folderId":"root"},"cwd":"/r"}');
+    const nameless = serializeDeck(teamState).replace(API, '{"id":"team-1","name":"  ","source":{"folderId":"root"},"cwd":"/r"}');
     expect(hydrateDeck(nameless).kind).toBe("corrupt");
   });
 
   it("takes a team with no directory and no create as damage — every team is born with one", () => {
     for (const placeless of [
-      '{"id":"team-1","name":"api","target":{"kind":"legacy"}}',
+      '{"id":"team-1","name":"api","source":null}',
       // A branch alone names no directory.
-      '{"id":"team-1","name":"api","target":{"kind":"legacy"},"branch":"kd/1"}',
+      '{"id":"team-1","name":"api","source":null,"branch":"kd/1"}',
     ]) {
       expect(hydrateDeck(serializeDeck(teamState).replace(API, placeless)).kind, placeless).toBe("corrupt");
     }
     // A create in flight is a placement: it comes back as it was.
-    const creating = '{"id":"team-1","name":"api","target":{"kind":"pending"},"provisioning":{"repo":"/r","path":"/r/.wt/1","index":1}}';
+    const creating = '{"id":"team-1","name":"api","provisioning":{"repo":"/r","path":"/r/.wt/1","index":1}}';
     expect(hydrateDeck(serializeDeck(teamState).replace(API, creating)).kind).toBe("ok");
   });
 
@@ -698,7 +726,7 @@ describe("pane remote endpoint across a restart", () => {
         id: "ws-1",
         instance: createWorkspaceInstance(),
         name: "a",
-        cwd: "/r",
+        folders: [{ id: "root", path: "/r" }],
         worktreeBaseDir: null,
         teams: [{ id: "team-r", name: "a", location: { kind: "attached", cwd: "/r" } }],
         panes: [
@@ -746,7 +774,7 @@ describe("hydrateDeck — unusable input", () => {
       hydrateDeck(JSON.stringify({ version: 99, workspaces: [] })).kind,
     ).toBe("incompatible");
     expect(hydrateDeck(JSON.stringify({ version: DECK_STATE_VERSION, minVersion: 15 })).kind).toBe("corrupt");
-    // A workspace without a cwd is unusable — quarantine the whole file.
+    // A workspace without its list of folders is unusable — quarantine the whole file.
     expect(
       hydrateDeck(
         JSON.stringify({
@@ -776,7 +804,7 @@ describe("hydrateDeck — unusable input", () => {
           minVersion: 15,
           activeId: "ws-1",
           workspaces: [
-            { id: "ws-1", name: "x", cwd: "/x", folders: [{ id: "root", path: "/x" }], worktreeBaseDir: null, teams: [{ id: "team-1", name: "x", target: { kind: "main", folderId: "root" }, cwd: "/x" }], panes },
+            { id: "ws-1", name: "x", folders: [{ id: "root", path: "/x" }], worktreeBaseDir: null, teams: [{ id: "team-1", name: "x", source: { folderId: "root" }, cwd: "/x" }], panes },
           ],
         }),
       ).kind,
@@ -794,7 +822,6 @@ describe("hydrateDeck — unusable input", () => {
             {
               id: "ws-1",
               name: "first",
-              cwd: "/first",
               folders: [{ id: "root", path: "/first" }],
               worktreeBaseDir: null,
               panes: [],
@@ -802,7 +829,6 @@ describe("hydrateDeck — unusable input", () => {
             {
               id: "ws-1",
               name: "duplicate",
-              cwd: "/second",
               folders: [{ id: "root", path: "/second" }],
               worktreeBaseDir: null,
               panes: [],
@@ -833,10 +859,9 @@ describe("hydrateDeck — unusable input", () => {
         {
           id: "ws-1",
           name: "x",
-          cwd: "/x",
           folders: [{ id: "root", path: "/x" }],
           worktreeBaseDir: null,
-          teams: [{ id: "team-r", name: "x", cwd: "/x", target: { kind: "main", folderId: "root" } }],
+          teams: [{ id: "team-r", name: "x", cwd: "/x", source: { folderId: "root" } }],
           panes: panes.map((pane, i) => ({ start: { kind: "fixed", cwd: "/x" }, team: { teamId: "team-r", role: `r${i}` }, ...pane })),
         },
       ],
@@ -942,10 +967,9 @@ describe("a workspace's view, inside it (v12)", () => {
   const ws = (id: string, view?: unknown) => ({
     id,
     name: id,
-    cwd: `/${id}`,
     folders: [{ id: "root", path: `/${id}` }],
     worktreeBaseDir: null,
-    teams: [{ id: `team-${id}`, name: "t", cwd: `/${id}`, target: { kind: "main", folderId: "root" } }],
+    teams: [{ id: `team-${id}`, name: "t", cwd: `/${id}`, source: { folderId: "root" } }],
     panes: [
       { id: `pane-${id}-a`, agentType: "claude", start: { kind: "fixed", cwd: `/${id}` }, team: { teamId: `team-${id}`, role: "lead" } },
       { id: `pane-${id}-b`, agentType: "claude", start: { kind: "fixed", cwd: `/${id}` }, team: { teamId: `team-${id}`, role: "impl-1" } },
@@ -989,9 +1013,9 @@ describe("a workspace's view, inside it (v12)", () => {
     const twoTeams = {
       ...ws("ws-1"),
       teams: [
-        { id: "team-a", name: "a", cwd: "/a", target: { kind: "legacy" } },
-        { id: "team-b", name: "b", cwd: "/b", target: { kind: "legacy" } },
-        { id: "team-c", name: "c", cwd: "/c", target: { kind: "legacy" } },
+        { id: "team-a", name: "a", cwd: "/a", source: null },
+        { id: "team-b", name: "b", cwd: "/b", source: null },
+        { id: "team-c", name: "c", cwd: "/c", source: null },
       ],
       panes: [
         { id: "a-1", start: { kind: "fixed", cwd: "/a" }, agentType: "claude", team: { teamId: "team-a", role: "lead" } },
@@ -1105,7 +1129,7 @@ describe("provisioning panes across a restart", () => {
         id: "ws-1",
         instance: createWorkspaceInstance(),
         name: "deck",
-        cwd: "/repo",
+        folders: [{ id: "root", path: "/repo" }],
         worktreeBaseDir: "/wt",
         teams: [
           {
@@ -1236,7 +1260,7 @@ describe("workspace plugin slots round-trip", () => {
         id: "ws-1",
         instance: createWorkspaceInstance(),
         name: "app",
-        cwd: "/repo",
+        folders: [{ id: "root", path: "/repo" }],
         worktreeBaseDir: null,
         // An arbitrary, deeply nested value — the slot's content is the
         // owning plugin's business, never validated by this layer.
@@ -1332,7 +1356,7 @@ describe("a workspace's retired setup command", () => {
           id: "ws-1",
           instance: createWorkspaceInstance(),
           name: "app",
-          cwd: "/repo",
+          folders: [{ id: "root", path: "/repo" }],
           worktreeBaseDir: null,
           panes: [],
         },
@@ -1364,11 +1388,10 @@ describe("schema revisions and the compatibility floor", () => {
         {
           id: "ws-1",
           name: "x",
-          cwd: "/x",
           folders: [{ id: "root", path: "/x" }],
           worktreeBaseDir: null,
           futureWsField: { a: 1 },
-          teams: [{ id: "team-r", name: "x", cwd: "/x", target: { kind: "main", folderId: "root" } }],
+          teams: [{ id: "team-r", name: "x", cwd: "/x", source: { folderId: "root" } }],
           panes: [{ id: "pane-1", agentType: "claude", team: { teamId: "team-r", role: "lead" }, start: { kind: "fixed", cwd: "/x" }, futurePaneField: "keep me" }],
         },
       ],
@@ -1443,7 +1466,7 @@ describe("deckImmediateKey", () => {
         id: "ws-1",
         instance: createWorkspaceInstance(),
         name: "keepdeck",
-        cwd: "/repo",
+        folders: [{ id: "root", path: "/repo" }],
         worktreeBaseDir: null,
         teams: [{ id: "team-r", name: "keepdeck", location: { kind: "attached" as const, cwd: "/repo" } }],
         panes,
@@ -1488,8 +1511,8 @@ describe("the archive marker on disk", () => {
       version: DECK_STATE_VERSION,
       activeId: "ws-1",
       workspaces: [
-        { id: "ws-1", name: "put away", cwd: "/a", folders: [{ id: "root", path: "/a" }], worktreeBaseDir: null, panes: [], ...(archived !== undefined && { archived }) },
-        { id: "ws-2", name: "in use", cwd: "/b", folders: [{ id: "root", path: "/b" }], worktreeBaseDir: null, panes: [] },
+        { id: "ws-1", name: "put away", folders: [{ id: "root", path: "/a" }], worktreeBaseDir: null, panes: [], ...(archived !== undefined && { archived }) },
+        { id: "ws-2", name: "in use", folders: [{ id: "root", path: "/b" }], worktreeBaseDir: null, panes: [] },
       ],
       ...extra,
     });
@@ -1536,7 +1559,7 @@ describe("the archive marker on disk", () => {
     const allPut = JSON.stringify({
       version: DECK_STATE_VERSION,
       activeId: "ws-1",
-      workspaces: [{ id: "ws-1", name: "a", cwd: "/a", folders: [{ id: "root", path: "/a" }], worktreeBaseDir: null, panes: [], archived: { at: AT, phase: "archived" } }],
+      workspaces: [{ id: "ws-1", name: "a", folders: [{ id: "root", path: "/a" }], worktreeBaseDir: null, panes: [], archived: { at: AT, phase: "archived" } }],
     });
     expect(okDeck(allPut).state.activeId).toBe("");
   });
@@ -1557,7 +1580,7 @@ describe("a workspace's own letters on disk", () => {
     JSON.stringify({
       version: DECK_STATE_VERSION,
       activeId: "ws-1",
-      workspaces: [{ id: "ws-1", name: "web", cwd: "/a", folders: [{ id: "root", path: "/a" }], worktreeBaseDir: null, panes: [], ...(mark !== undefined && { mark }) }],
+      workspaces: [{ id: "ws-1", name: "web", folders: [{ id: "root", path: "/a" }], worktreeBaseDir: null, panes: [], ...(mark !== undefined && { mark }) }],
     });
 
   it("round-trips letters the person chose, and absent stays absent", () => {
@@ -1579,7 +1602,7 @@ describe("the remembered models on disk", () => {
     JSON.stringify({
       version: DECK_STATE_VERSION,
       activeId: "ws-1",
-      workspaces: [{ id: "ws-1", name: "web", cwd: "/a", folders: [{ id: "root", path: "/a" }], worktreeBaseDir: null, panes: [], lastModels }],
+      workspaces: [{ id: "ws-1", name: "web", folders: [{ id: "root", path: "/a" }], worktreeBaseDir: null, panes: [], lastModels }],
     });
 
   it("come back as saved, without an entry that names no choice", () => {

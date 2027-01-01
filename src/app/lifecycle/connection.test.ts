@@ -19,7 +19,7 @@ const BOOTED: Reply = { kind: "answered", answer: { kind: "booted", finishing: [
 const BUSY: Reply = { kind: "answered", answer: { kind: "refused", refusal: { kind: "busy" } } };
 const PAGE = 2;
 
-const ws: Workspace = { id: "ws-a", instance: createWorkspaceInstance(), name: "web", cwd: "/repo", worktreeBaseDir: null, panes: [] };
+const ws: Workspace = { id: "ws-a", instance: createWorkspaceInstance(), name: "web", folders: [{ id: "root", path: "/repo" }], worktreeBaseDir: null, panes: [] };
 const remove: Due = { id: { op: 1, index: 0 }, owner: "deck", cmd: { kind: "removeWorkspace", workspace: ws.id } };
 const STARTS: StartFacts = { seq: 3, deckRev: 1, active: "ws-a", catalogReady: false, contextReady: true, workspaces: {}, panes: {} };
 
@@ -281,7 +281,7 @@ describe("connectLifecycle", () => {
     r.ports.handshake.mockImplementationOnce(async () => {
       r.ports.subscribe.mock.calls[0][0]({ kind: "snapshot", versioned: {
         version: 1, snapshot: { ...versioned.snapshot, page: PAGE, open: false, starts: null,
-          migration: { revision: 2, main: [], starts: {} } },
+          migration: { revision: 2, folders: {}, starts: {} } },
       } });
       throw new Error("reply lost");
     });

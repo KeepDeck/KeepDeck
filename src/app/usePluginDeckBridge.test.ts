@@ -56,7 +56,7 @@ describe("plugin deck bridge pane-selected emission", () => {
     id,
     instance: createWorkspaceInstance(),
     name: id,
-    cwd: `/${id}`,
+    folders: [{ id: "root", path: `/${id}` }],
     worktreeBaseDir: null,
     panes: [],
     plugins: {},

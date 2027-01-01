@@ -7,7 +7,7 @@ const ws = (over: Partial<Workspace> = {}): Workspace => ({
   id: "ws-a",
   instance: createWorkspaceInstance(),
   name: "web",
-  cwd: "/repo",
+  folders: [{ id: "root", path: "/repo" }],
   worktreeBaseDir: "/wt",
   panes: [],
   ...over,

@@ -11,7 +11,7 @@ const C = workspaceOf("C");
 const OLD = workspaceOf("Old");
 const spent = (costUsd: number) => sumOf({ input: 1_000 }, { costs: { input: costUsd } });
 const MENU = menuAnswer([[A, spent(6)], [B, spent(3)], [C, spent(1)]], "spend");
-const DECK = [A, B, C].map(({ name, folder }) => ({ id: name, name, cwd: folder }));
+const DECK = [A, B, C].map(({ name, folder }) => ({ id: name, name, folders: [{ path: folder }] }));
 
 const scope = (picked: UsedWorkspace | null, { tab = "overview", menu = MENU, deck = DECK }: { tab?: StatsTab; menu?: typeof MENU | null; deck?: typeof DECK } = {}) =>
   statsScopeView(menu, { tab, picked, deck });

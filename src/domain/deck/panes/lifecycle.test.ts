@@ -113,7 +113,7 @@ describe("paneSessionHandle", () => {
     id: "ws-1",
     instance: createWorkspaceInstance(),
     name: "ws",
-    cwd: "/repo",
+    folders: [{ id: "root", path: "/repo" }],
     worktreeBaseDir: null,
     teams: [
       { id: "team-1", name: "api", location: { kind: "attached" as const, cwd: "/wt/a", branch: "kd/a" } },

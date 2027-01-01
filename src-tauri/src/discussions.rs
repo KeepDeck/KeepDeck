@@ -407,7 +407,7 @@ impl Access {
         let identity = Identity {
             subject,
             page: machine.page,
-            root: root.directory.generation,
+            root: root.generation,
             team: generation,
             recipients: HashMap::new(),
         };

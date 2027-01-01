@@ -139,7 +139,7 @@ describe("the member a continued session lands as", () => {
     const pending = [
       lifecycle.updateWorkspace(ws, { name: "stale" }),
       lifecycle.createPane({ workspace: ws, pane: { agentType: "claude" }, role: "impl", team: "team-1", asker: "user" }),
-      lifecycle.createTeam({ workspace: ws, name: "Team", site: { kind: "root" } }),
+      lifecycle.createTeam({ workspace: ws, name: "Team", site: { kind: "existing", cwd: "/repo" } }),
       lifecycle.resumeSession(ws.id, record("s-1"), onto("team-1")),
       lifecycle.forkSession(ws.id, record("s-1"), onto("team-1")),
     ];

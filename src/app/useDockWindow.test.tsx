@@ -300,7 +300,7 @@ it("keeps the tool on refusal and honors only the latest destination on retry", 
 it("moves Files and Git by notification only after confirmed close, keeping one instance of each", async () => {
   const ref = { id: "ws", instance: createWorkspaceInstance() };
   const state = {
-    activeId: ref.id, workspaces: [{ ...ref, cwd: "/", name: "Workspace", worktreeBaseDir: null, panes: [] }],
+    activeId: ref.id, workspaces: [{ ...ref, folders: [], name: "Workspace", worktreeBaseDir: null, panes: [] }],
   };
   const manager = createPluginManager(
     new DownloadManager(tauriDownloadBackend),

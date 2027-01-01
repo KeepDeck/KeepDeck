@@ -59,9 +59,9 @@ mod tests {
     use crate::domain::journal::Ticket;
     use crate::domain::machine::snapshot::snapshot;
     use crate::domain::machine::{Clean, Event, LaunchOwner, LeaseAsk, Load, PERMIT_LIFE};
-    use crate::domain::model::{Answer, Consent, Draft, Intent, Place, Refusal, Site};
+    use crate::domain::model::{Answer, Consent, Draft, Intent, Place, Refusal, Site, TreeSource};
     use keepdeck_fsm_runtime::request::Response;
-    use crate::domain::world::{DeckFacts, PaneFacts, TeamAtFacts, TeamFacts, WorkspaceFacts};
+    use crate::domain::world::{DeckFacts, PaneFacts, ProjectFolder, TeamAtFacts, TeamFacts, WorkspaceFacts};
     use keepdeck_lifecycle_api::SessionId;
     use std::sync::Mutex;
     use std::time::Duration;
@@ -122,15 +122,15 @@ mod tests {
     fn deck() -> DeckFacts {
         DeckFacts {
             workspaces: vec![WorkspaceFacts {
-                folders: None,
+                folders: vec![ProjectFolder {
+                    id: "root".into(), path: Dir::new("/repo"), identity: None, git_identity: None, session_origins: None, common: None,
+                }],
                 mark: None,
                 id: ws(),
                 name: "app".into(),
-                cwd: Dir::new("/repo"),
                 worktree_base: Some(Dir::new("/wt")),
                 archived: false,
                 archiving: false,
-                repo: None,
                 teams: vec![TeamFacts { common: None, id: TeamId("team-r".into()), at: TeamAtFacts::Attached { cwd: Dir::new("/repo"), branch: None } }],
                 panes: vec![
                     PaneFacts { start: None, id: PaneId(1), team: TeamId("team-r".into()), remote: false, suspended: false },
@@ -262,7 +262,8 @@ mod tests {
     async fn a_probe_that_cannot_look_says_the_place_is_taken() {
         let dir = tempfile::tempdir().unwrap();
         let requester = booted(dir.path(), Arc::new(FakeDoors { panic_on_probe: true, ..FakeDoors::default() })).await;
-        let site = Site::New { place: Some(Place { path: Dir::new("/wt/mine"), branch: "mine".into() }), base: None, source: None };
+        let source = TreeSource { instance: "app#1".into(), folder_id: "root".into(), checkout: "shown".into() };
+        let site = Site::New { place: Some(Place { path: Dir::new("/wt/mine"), branch: "mine".into() }), base: None, source: Some(source) };
         let intent = Intent::CreateTeam { workspace: ws(), team: TeamId("team-n".into()), site, draft: Draft::default(), members: vec![] };
         // A place taken as free would wait on its creation, which no owner
         // here carries out: the refusal is the prompt answer.

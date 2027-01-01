@@ -124,14 +124,14 @@ describe("usePersistence", () => {
     const first = await open(1);
     persistence = first.owner;
     const start = { kind: "fixed", cwd: "/unavailable", branch: "old" } as const;
-    const plan = { revision: first.store.revision() + 1, main: ["team-1"], starts: { "pane-1": start } };
+    const plan = { revision: first.store.revision() + 1, folders: { "team-1": "root" }, starts: { "pane-1": start } };
     first.owner.migrate(plan);
     first.owner.migrate(plan);
     await vi.advanceTimersByTimeAsync(0);
     expect(disk).toBe(STORED);
     expect(first.owner.getSnapshot().waitingForHost).toBe(true);
     await vi.runOnlyPendingTimersAsync();
-    expect(JSON.parse(disk)).toMatchObject({ version: 19, minVersion: 19 });
+    expect(JSON.parse(disk)).toMatchObject({ version: DECK_STATE_VERSION, minVersion: DECK_MIN_READER });
     first.owner.connected();
     first.owner.dispose();
 
@@ -184,7 +184,7 @@ describe("usePersistence", () => {
         id: "ws-9",
         instance: createWorkspaceInstance(),
         name: "early",
-        cwd: "/x",
+        folders: [{ id: "root", path: "/x" }],
         worktreeBaseDir: null,
         panes: [],
       }),
@@ -406,7 +406,7 @@ describe("usePersistence", () => {
         id: "ws-9",
         instance: createWorkspaceInstance(),
         name: "unsaved",
-        cwd: "/repo",
+        folders: [{ id: "root", path: "/repo" }],
         worktreeBaseDir: null,
         teams: [{ id: "team-9", name: "unsaved", location: { kind: "attached", cwd: "/repo" } }],
         panes: [{ id: "pane-9", agentType: "claude", team: { roleId: null, teamId: "team-9", role: "lead" } }],
@@ -435,7 +435,7 @@ describe("usePersistence", () => {
         id: "ws-9",
         instance: createWorkspaceInstance(),
         name: "doomed",
-        cwd: "/x",
+        folders: [{ id: "root", path: "/x" }],
         worktreeBaseDir: null,
         panes: [],
       }),
@@ -457,11 +457,10 @@ describe("usePersistence", () => {
           {
             id: "ws-1",
             name: "restored",
-            cwd: "/repo",
             worktreeBaseDir: null,
             folders: [{ id: "root", path: "/repo" }],
             futureWsField: 7,
-            teams: [{ id: "team-1", name: "restored", cwd: "/repo", target: { kind: "main", folderId: "root" } }],
+            teams: [{ id: "team-1", name: "restored", cwd: "/repo", source: { folderId: "root" } }],
             panes: [{ id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" }, start: { kind: "fixed", cwd: "/repo" }, futurePaneField: "x" }],
           },
         ],
@@ -489,7 +488,7 @@ describe("usePersistence", () => {
     // this launch's, or the next one's, which reads what this one wrote.
     const future = JSON.parse(STORED);
     future.workspaces[0].folders = [{ id: "primary", path: "/repo" }];
-    future.workspaces[0].teams[0].target = { kind: "main", folderId: "primary" };
+    future.workspaces[0].teams[0].source = { folderId: "primary" };
     future.workspaces[0].panes[0].start = { kind: "fixed", cwd: "/repo" };
     ipc.loadDeckState.mockResolvedValue(JSON.stringify({ ...future, version: 99, minVersion: 16 }));
     await mount();

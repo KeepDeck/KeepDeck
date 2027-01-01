@@ -157,7 +157,10 @@ impl Teardown {
     /// the membership is the one the additive operations before it left.
     pub fn capture(&mut self, world: &World, workspace: &WorkspaceId) {
         if let Some(row) = world.workspaces.get(workspace) {
-            self.space = if row.additional.is_empty() { row.primary.common.clone() } else { None };
+            // Only when it is the same for every folder: a checkout can
+            // belong to any of them.
+            let mut spaces = row.folders.iter().map(|folder| &folder.common);
+            self.space = spaces.next().filter(|first| spaces.all(|other| other == *first)).cloned().flatten();
         }
         match self.kind {
             model::Teardown::CloseWorkspace | model::Teardown::Archive => {
@@ -675,7 +678,7 @@ fn folders_of(state: &State, op: &Op, teardown: &Teardown) -> BTreeSet<Dir> {
     folders.extend(teardown.panes.iter().filter_map(|pane| state.world.pane_cwd(pane)));
     if teardown.whole_workspace() {
         if let Some(ws) = state.world.workspaces.get(&op.workspace) {
-            folders.insert(ws.primary.path.clone());
+            folders.extend(ws.folders.iter().map(|folder| folder.path.clone()));
         }
     }
     folders.extend(teardown.deleting());
@@ -1160,11 +1163,14 @@ impl Unheld {
         self.done.contains(&Step::Checkout { path: self.path.clone() })
     }
 
-    /// Older entries can only have been issued on the original root.
+    /// Older entries name the repository by its path alone.
     /// The native worker must also verify the exact listing observation.
     pub(super) fn source<'a>(&self, workspace: &'a Workspace) -> Option<&'a ProjectFolder> {
-        let id = self.folder_id.as_deref().unwrap_or(ProjectFolder::LEGACY_ID);
-        workspace.folder(Some(id)).filter(|folder| Some(&folder.path) == self.repo.as_ref())
+        let repo = self.repo.as_ref()?;
+        match &self.folder_id {
+            Some(id) => workspace.folder(id).filter(|folder| &folder.path == repo),
+            None => workspace.folder_at(repo),
+        }
     }
 
     pub(super) fn can_resume(&self) -> bool {

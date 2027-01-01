@@ -12,7 +12,7 @@ const ws = (id: string, name: string, teams: Team[], over: Partial<Workspace> = 
   id,
   instance: createWorkspaceInstance(),
   name,
-  cwd: "/repo",
+  folders: [{ id: "root", path: "/repo" }],
   worktreeBaseDir: null,
   panes: [],
   teams,
@@ -47,7 +47,7 @@ const CLAIMS: Record<string, Claim[]> = {
   "/wt/stale": [{ kind: "team", team: "t-gone" }],
 };
 const claimsOf = (path: string) => CLAIMS[path] ?? [];
-const SOURCE = { id: "root", path: WEB.cwd };
+const [SOURCE] = WEB.folders;
 const table = (checkouts: RepoCheckout[], claims: (path: string) => Claim[] | null = claimsOf) =>
   present(
     worktreeTableView(checkouts.map((checkout) => ({ source: SOURCE, checkout, claims: claims(checkout.path) })), WEB, DECK),

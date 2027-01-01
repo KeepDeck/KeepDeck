@@ -3,7 +3,7 @@ import type { JournalEvent, JournalRecords } from "../journal";
 import type { WorkspaceInstance } from "../workspaceInstance";
 import type { Pane, PaneSession } from "./panes";
 import type { DeckState } from "./reducer";
-import type { Team, TeamLocation } from "./teams/model";
+import type { Team, TeamLocation, TeamSource } from "./teams/model";
 import type { TasksBy } from "./workspaceView";
 import type { ArchiveWarnings, Workspace, WorkspacePlace } from "./workspaces";
 import type { WorkspaceRef } from "../workspaceInstance";
@@ -110,7 +110,7 @@ export type DeckAction =
       teamId: string;
       cwd: string;
       branch: string;
-      target?: Team["target"];
+      source?: TeamSource | null;
     }
   | { type: "setTeamProvisioningError"; wsId: string; teamId: string; error: string | null }
   | { type: "renameTeam"; wsId: string; teamId: string; name: string }

@@ -2,11 +2,16 @@
 import type { Dir } from "./Dir";
 import type { OpId } from "./OpId";
 import type { TeamDestination } from "./TeamDestination";
+import type { TeamSource } from "./TeamSource";
 
 /**
  * Where a team row says it runs.
  */
-export type TeamPlace = { "kind": "checking", folderId: string, instance: string, replay: TeamDestination | null, } | { "kind": "attached", cwd: Dir, branch: string | null, } | { "kind": "provisioning", op: OpId, 
+export type TeamPlace = { "kind": "checking", folderId: string, instance: string, replay: TeamDestination | null, } | { "kind": "attached", cwd: Dir, branch: string | null, 
+/**
+ * The project folder it was chosen by. Older entries name none.
+ */
+source?: TeamSource, } | { "kind": "provisioning", op: OpId, 
 /**
  * The folder its repository was chosen by. Older entries name none.
  */

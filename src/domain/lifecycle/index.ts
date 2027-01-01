@@ -9,7 +9,7 @@
  * side can move alone.
  */
 
-import type { Team } from "../deck/teams/model";
+import type { TeamSource } from "../deck/teams/model";
 
 export * from "./drafts";
 export * from "./facts";
@@ -36,7 +36,8 @@ export type Refusal =
   | { kind: "workspaceChanged" }
   | { kind: "blankCwd" }
   | { kind: "relativeCwd" }
-  | { kind: "cwdNotEmpty"; teams: number; panes: number }
+  /** Nothing named a directory, and the project offers no only one. */
+  | { kind: "directoryRequired" }
   | { kind: "markTooLong" }
   /** Git made no worktree. The team keeps its directory. */
   | { kind: "worktreeNotCreated"; path: string; reason: string }
@@ -132,10 +133,9 @@ export interface Place {
   branch: string;
 }
 
-/** Where a new team runs: the workspace root, a folder that exists, or a
- * new worktree — at a place typed by hand, or the machine's next free one. */
+/** Where a new team runs: a folder that exists, or a new worktree — at a
+ * place typed by hand, or the machine's next free one. */
 export type Site =
-  | { kind: "root" }
   | { kind: "existing"; cwd: string }
   | { kind: "new"; place: Place | null; base: string | null; source?: TreeSource };
 
@@ -148,8 +148,8 @@ export interface TreeSource {
 }
 
 /** Tells a linked worktree's registration from a later one at the same path.
- * A team's target keeps the same one. */
-export type LinkedKey = Extract<Team["target"], { kind: "linked" }>["registration"];
+ * A team's source keeps the same one. */
+export type LinkedKey = NonNullable<TeamSource["registration"]>;
 
 /** Where a team's new sessions started when its next place was chosen. The
  * lifecycle moves the team only while this still holds. */

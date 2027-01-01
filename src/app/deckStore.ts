@@ -6,7 +6,7 @@ import {
   type TitleAgent,
 } from "../domain/deck";
 import { deckTransition } from "../presentation/stage/selection";
-import { sameFact, teamBindingOf } from "./lifecycle/startFacts";
+import { sameFact, teamSourceOf } from "./lifecycle/startFacts";
 import type { StartWorkspace } from "../ipc/generated/lifecycle/StartWorkspace";
 
 export interface DeckStore {
@@ -17,7 +17,7 @@ export interface DeckStore {
   revision(): number;
   /** One identity per live root, independent of how often facts are sent. */
   workspaceRoots(): ReadonlyMap<string, StartWorkspace>;
-  /** Lifecycle also checks the first folder of archived projects. */
+  /** Lifecycle also checks the folders of archived projects. */
   lifecycleRoots(): ReadonlyMap<string, StartWorkspace>;
   subscribe(listener: () => void): () => void;
   /** Apply one domain transition synchronously and return its resulting state. */
@@ -65,36 +65,37 @@ export function createDeckStore(
     const archived = new Map<string, StartWorkspace>();
     for (const [index, ws] of deck.workspaces.entries()) {
       const old = allRoots.get(ws.id);
-      const folderId = ws.folders?.[0]?.id ?? "root";
-      const sameFolder = old?.instance === ws.instance && old.cwd === ws.cwd && old.folderId === folderId;
-      const same = sameFolder && Boolean(old.archived) === Boolean(ws.archived);
-      const folderAssignedAt = sameFolder ? old.folderAssignedAt : revision;
+      const known = old?.instance === ws.instance ? old : undefined;
+      const same = known !== undefined && Boolean(known.archived) === Boolean(ws.archived);
+      const assignedAt = same ? known.assignedAt : revision;
+      const previous = state.workspaces[index];
+      const unmoved = previous?.id === ws.id && previous.folders === ws.folders;
+      // A folder keeps its own stamp while the project is put away and back.
+      const folders = known && unmoved ? known.folders : Object.fromEntries(ws.folders.map(({ id, path }) => {
+        const prior = known?.folders[id];
+        return [id, prior?.cwd === path ? prior : { cwd: path, assignedAt: revision }];
+      }));
       if (ws.archived) {
-        archived.set(ws.id, same ? old : {
-          instance: ws.instance, cwd: ws.cwd, folderId, folderAssignedAt, archived: true, assignedAt: revision, teams: {},
+        archived.set(ws.id, same && unmoved ? known : {
+          instance: ws.instance, archived: true, assignedAt, folders, teams: {},
         });
         continue;
       }
-      const previous = state.workspaces[index];
-      if (same && previous?.id === ws.id && previous.teams === ws.teams) {
-        next.set(ws.id, old);
+      if (same && unmoved && previous.teams === ws.teams) {
+        next.set(ws.id, known);
         continue;
       }
       const attached = new Map<string, StartWorkspace["teams"][string]>();
       for (const team of teamsOf(ws)) {
         const { id, location } = team;
         if (location.kind !== "attached") continue;
-        const prior = same ? old.teams[id] : undefined;
-        const target = teamBindingOf(ws, team) ?? undefined;
-        const main = target?.kind === "main" ? target.folderId : undefined;
-        attached.set(id, prior?.cwd === location.cwd && prior.folderId === main && sameFact(prior.target, target) ? prior : {
-          cwd: location.cwd, assignedAt: revision, ...(main !== undefined && { folderId: main }), ...(target && { target }),
+        const prior = same ? known.teams[id] : undefined;
+        const source = teamSourceOf(team);
+        attached.set(id, prior?.cwd === location.cwd && sameFact(prior.source, source) ? prior : {
+          cwd: location.cwd, assignedAt: revision, source,
         });
       }
-      next.set(ws.id, {
-        instance: ws.instance, cwd: ws.cwd, folderId, folderAssignedAt,
-        assignedAt: same ? old.assignedAt : revision, teams: Object.fromEntries(attached),
-      });
+      next.set(ws.id, { instance: ws.instance, assignedAt, folders, teams: Object.fromEntries(attached) });
     }
     roots = next;
     allRoots = archived.size ? new Map([...next, ...archived]) : next;

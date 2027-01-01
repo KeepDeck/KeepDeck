@@ -12,7 +12,7 @@ describe("migrateDeck — revision ladder + compatibility floor", () => {
   it("the deck + settings revisions are the expected values", () => {
     // Pin the bumps so a forgotten version bump (the r3 SETTINGS miss) fails
     // loudly rather than silently shrinking the ladder-loop's coverage.
-    expect(DECK_STATE_VERSION).toBe(19);
+    expect(DECK_STATE_VERSION).toBe(20);
     expect(DECK_OLDEST_READ).toBe(11);
     expect(SETTINGS_VERSION).toBe(32);
   });
@@ -163,11 +163,46 @@ describe("migrateDeck — revision ladder + compatibility floor", () => {
   });
 
   it("v14 → v15 adds nothing to an older document", () => {
-    const workspaces = [{ id: "ws-1", name: "web", cwd: "/repo", worktreeBaseDir: null, panes: [] }];
+    const workspaces = [{ id: "ws-1", name: "web", worktreeBaseDir: null, panes: [] }];
     expect(migrateDeck({ version: 14, minVersion: 11, workspaces })).toEqual({
       kind: "ok",
       doc: { version: DECK_STATE_VERSION, minVersion: 11, workspaces },
     });
+  });
+
+  it("v18 → v19 makes the one directory a project had its one folder", () => {
+    const ws = { id: "ws-1", name: "web", worktreeBaseDir: null, panes: [] };
+    const out = migrateDeck({ version: 18, minVersion: 17, workspaces: [{ ...ws, cwd: "/repo" }, { ...ws, cwd: " " }] });
+    expect(out.kind === "ok" && out.doc.workspaces).toEqual([
+      { ...ws, folders: [{ id: "root", path: "/repo" }] },
+      { ...ws, folders: [] },
+    ]);
+  });
+
+  it("v19 → v20 keeps each team's directory, and turns how it was chosen into evidence", () => {
+    const folders = [{ id: "a", path: "/a" }, { id: "b", path: "/b" }];
+    const registration = { checkout: "1:3", admin: "1:4" };
+    const team = { id: "t", name: "t", cwd: "/wt/b", branch: "kd/b" };
+    const out = migrateDeck({
+      version: 19,
+      minVersion: 19,
+      workspaces: [{
+        id: "ws-1", cwd: "/a", folders,
+        teams: [
+          { ...team, cwd: "/b", target: { kind: "main", folderId: "b" } },
+          { ...team, target: { kind: "linked", folderId: "b", path: "/wt/b", registration } },
+          { ...team, target: { kind: "legacy" } },
+        ],
+      }],
+    });
+    expect(out.kind === "ok" && out.doc.workspaces).toEqual([{
+      id: "ws-1", folders,
+      teams: [
+        { ...team, cwd: "/b", source: { folderId: "b" } },
+        { ...team, source: { folderId: "b", registration } },
+        { ...team, source: null },
+      ],
+    }]);
   });
 
   it("reads a NEWER revision as-is when its floor admits this build", () => {

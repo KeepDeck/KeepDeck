@@ -13,7 +13,7 @@ const WEB: Workspace = {
   id: "ws-1",
   instance: createWorkspaceInstance(),
   name: "Web",
-  cwd: "/repo",
+  folders: [{ id: "root", path: "/repo" }],
   worktreeBaseDir: null,
   panes: [],
   teams: [{ id: "t1", name: "api", location: { kind: "attached", cwd: "/wt/api" } }],

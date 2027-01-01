@@ -24,7 +24,6 @@ import {
 } from "../domain/deck";
 import { handleFromHit, type SessionHandle } from "../domain/journal";
 import { folderHolders, startOfTeam, teamPlace, type NewTeamAsk, type PlaceStart, type TeamPlace } from "../presentation/newTeamPlace";
-import { worktreeSources } from "../presentation/worktreeTableView";
 import { presetPick, resumeDropsYolo, sessionYolo, type SessionPreset } from "../presentation/sessionPickView";
 import { seatsOnTeam, type TeamSeat } from "../domain/mail";
 
@@ -270,7 +269,7 @@ export function useAgentDialog(
     }
     // A question about a directory is standing: the person answers it first.
     if (askRef.current) return;
-    const folders = worktreeSources(ws);
+    const folders = ws.folders;
     const openForm = (target: AgentDialogTarget, from: Pick<NewTeamAsk, "start" | "project">, onDone?: AgentDialogSpec["onDone"]) => {
       sent.current = null;
       setDialog({
@@ -494,7 +493,7 @@ export function useAgentDialog(
     const ws = dialog ? findWorkspaceByRef(deckRef.current.workspaces, dialog.workspace) : undefined;
     const team = ws && dialog?.target.kind === "member" ? findTeam(ws, dialog.target.teamId) : undefined;
     if (!ws || !team) return { kind: "failed" };
-    const place = { agent, workspace: { id: ws.id, instance: ws.instance }, cwd: teamFolder(ws, team) };
+    const place = { agent, workspace: { id: ws.id, instance: ws.instance }, cwd: teamFolder(team) };
     try {
       return await modelCatalogs.ask(place, want, choice ?? undefined);
     } catch (error) {

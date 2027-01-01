@@ -4,4 +4,4 @@
  * The exact settings on the deck. Preserve the spelling of untouched
  * paths, even when two spellings have the same directory key.
  */
-export type WorkspaceSettings = { name: string, mark: string | null, cwd: string, worktreeBaseDir: string | null, };
+export type WorkspaceSettings = { name: string, mark: string | null, worktreeBaseDir: string | null, };

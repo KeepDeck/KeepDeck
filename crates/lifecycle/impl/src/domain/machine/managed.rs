@@ -76,10 +76,7 @@ pub(super) fn writing(state: &State, source: Option<&ProjectFolder>) -> bool {
 
 fn current<'a>(state: &'a State, request: &Request) -> Option<&'a ProjectFolder> {
     let ws = state.live_roots().0.get(&request.workspace)?;
-    let root = match &request.team {
-        Some(id) => ws.teams.get(id)?,
-        None => &ws.directory,
-    };
+    let root = ws.git_directory(request.team.as_ref(), request.folder_id.as_deref())?;
     if root.generation != request.generation || !state.boot.cleans() || state.usage.unknown()
         || state.sessions_down || capture::workspace_refusal(&Reading::live(state), &request.workspace).is_some()
     {

@@ -36,7 +36,7 @@ describe("workspace commands", () => {
   it("refuses to switch to an archived workspace, naming it — it is restored by the user, not opened", async () => {
     const { registry, deck } = setup([
       workspace({}),
-      workspace({ id: "ws-2", name: "old", cwd: "/old", archived: { at: "2026-11-16T00:00:00.000Z", phase: "archived" } }),
+      workspace({ id: "ws-2", name: "old", folders: [{ id: "root", path: "/old" }], archived: { at: "2026-11-16T00:00:00.000Z", phase: "archived" } }),
     ]);
     const result = await registry.execute("workspace.switch", { workspace: "old" }, PERSON);
     expect(result).toEqual({ ok: false, error: { code: "failed", message: workspaceArchivedMessage({ name: "old" }) } });
@@ -46,7 +46,7 @@ describe("workspace commands", () => {
   it("lists an archived workspace as such — still addressable, never hidden", async () => {
     const { registry } = setup([
       workspace({}),
-      workspace({ id: "ws-2", name: "old", cwd: "/old", archived: { at: "2026-11-16T00:00:00.000Z", phase: "archived" } }),
+      workspace({ id: "ws-2", name: "old", folders: [{ id: "root", path: "/old" }], archived: { at: "2026-11-16T00:00:00.000Z", phase: "archived" } }),
     ]);
     const result = await registry.execute("workspace.list", {}, PERSON);
     expect(result.ok).toBe(true);
@@ -60,7 +60,7 @@ describe("workspace commands", () => {
   it("lists workspaces with active flag and header titles", async () => {
     const { registry, deck } = setup([
       workspace({ panes: [{ id: "p1", agentType: "claude" }] }),
-      workspace({ id: "ws-2", name: "site", cwd: "/site" }),
+      workspace({ id: "ws-2", name: "site", folders: [{ id: "site", path: "/site" }] }),
     ]);
     vi.mocked(deck.viewOf).mockImplementation((workspaceId) =>
       workspaceId === "ws-1" ? { select: "p1" } : {},
@@ -72,7 +72,7 @@ describe("workspace commands", () => {
         {
           id: "ws-1",
           name: "web",
-          cwd: "/repo",
+          folders: [{ id: "root", path: "/repo" }],
           active: true,
           archived: false,
           // Its agent runs on the workspace's root team, in its own folder.
@@ -91,7 +91,7 @@ describe("workspace commands", () => {
         {
           id: "ws-2",
           name: "site",
-          cwd: "/site",
+          folders: [{ id: "site", path: "/site" }],
           active: false,
           archived: false,
           teams: [],
@@ -180,13 +180,11 @@ describe("workspace commands", () => {
     const { registry } = setup([
       workspace({
         name: "Mi Pad",
-        cwd: root,
         folders: [{ id: "kernel", path: root }, { id: "k0", path: "/mi-pad/k0" }],
         teams: [{
           id: teamId,
           name: "Mi Pad team",
           location: { kind: "attached", cwd: target, branch: "kd/k0" },
-          target: { kind: "legacy" },
         }],
         panes: [
           {
@@ -411,7 +409,7 @@ describe("workspace commands", () => {
     it("refuses an archived workspace, naming it", async () => {
       const { registry, deck } = setup([
         workspace({}),
-        workspace({ id: "ws-2", name: "old", cwd: "/old", archived: { at: "2026-11-16T00:00:00.000Z", phase: "archived" } }),
+        workspace({ id: "ws-2", name: "old", folders: [{ id: "root", path: "/old" }], archived: { at: "2026-11-16T00:00:00.000Z", phase: "archived" } }),
       ]);
       const result = await registry.execute("workspace.update", { workspace: "old", name: "x" }, PERSON);
       expect(result).toEqual({ ok: false, error: { code: "failed", message: workspaceArchivedMessage({ name: "old" }) } });

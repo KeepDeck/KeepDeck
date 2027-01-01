@@ -33,7 +33,7 @@ describe("what the usage ledger is told of the panes", () => {
         id: "ws-1",
         instance: createWorkspaceInstance(),
         name: "Deck",
-        cwd: "/repo",
+        folders: [{ id: "root", path: "/repo" }],
         worktreeBaseDir: null,
         panes: [
           { id: "pane-1", agentType: "claude", name: "lead", session: { id: "s-1", boundAt: BOUND_AT } },

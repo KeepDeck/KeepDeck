@@ -159,7 +159,7 @@ impl<'a> Directory<'a> {
         }
         let roots = (journal.latest)();
         for ws in roots.live.0.values() {
-            for root in std::iter::once(&ws.directory).chain(ws.teams.values()) {
+            for root in ws.folders.values().chain(ws.teams.values()) {
                 let dir = Path::new(&root.cwd);
                 if location.starts_with(dir)
                     || dir.starts_with(&location)

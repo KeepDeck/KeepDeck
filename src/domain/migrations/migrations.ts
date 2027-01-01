@@ -1,5 +1,6 @@
 import { isJsonRecord } from "@keepdeck/plugin-api";
 import { keyList } from "../json";
+import { sameDirectory } from "../deck/teams/claims";
 /**
  * Schema revisions and migrations for every durable JSON document — the one
  * file to touch when a document's shape changes.
@@ -119,10 +120,14 @@ export type MigrationOutcome =
  *       to the session. A v16 reader can start a pane with no idle marker.
  *  18 — Pane.team.assignmentUuid identifies one assignment across launches.
  *  19 — project folders, team targets and immutable pane starts.
+ *  20 — − Workspace.cwd: the folders are equal and there may be none.
+ *       `Team.target` became `source`: the folder a team's directory was
+ *       verified through, null for a directory outside every folder. An
+ *       older reader takes the first folder for the project's own.
  */
-export const DECK_STATE_VERSION = 19;
-/** An older writer would lose the distinction between team and pane. */
-export const DECK_MIN_READER = 19;
+export const DECK_STATE_VERSION = 20;
+/** An older writer would give the project a main folder again. */
+export const DECK_MIN_READER = 20;
 
 /**
  * The oldest deck revision this build reads. Every deck written since 0.22.0
@@ -231,6 +236,58 @@ function migrateDeckFromV17toV18(doc: RawDoc): RawDoc {
   return doc;
 }
 
+/** v18 → v19: the one directory a project had becomes its one folder. Team
+ * sources and pane starts need the session index and the operation journal:
+ * lifecycle supplies them together before the first write. */
+function migrateDeckFromV18toV19(doc: RawDoc): RawDoc {
+  return eachWorkspace(doc, (ws) => typeof ws.cwd === "string"
+    ? { ...ws, folders: ws.cwd.trim() ? [{ id: "root", path: ws.cwd }] : [] }
+    : ws);
+}
+
+/**
+ * v19 → v20: `cwd` only repeated the first folder, and a team's `target`
+ * becomes its `source`. What does not agree with itself is left out, so the
+ * reader refuses the deck and keeps the file instead of guessing a place.
+ */
+function migrateDeckFromV19toV20(doc: RawDoc): RawDoc {
+  return eachWorkspace(doc, ({ cwd, ...ws }) => {
+    const { folders, ...rest } = ws;
+    const [first]: unknown[] = Array.isArray(folders) ? folders : [];
+    const agrees = Array.isArray(folders) && (folders.length === 0 || (isJsonRecord(first) && first.path === cwd));
+    return {
+      ...rest,
+      ...(agrees && { folders }),
+      ...(Array.isArray(ws.teams) && { teams: ws.teams.map((team: unknown) => isJsonRecord(team) ? teamFromV19(team) : team) }),
+    };
+  });
+}
+
+function teamFromV19({ target, ...team }: RawDoc): RawDoc {
+  if (!isJsonRecord(target)) return team;
+  const { kind, path, ...source } = target;
+  switch (kind) {
+    case "legacy":
+      return { ...team, source: null };
+    case "main":
+      return { ...team, source };
+    case "linked":
+      // Without its registration it would read as the folder itself.
+      return isJsonRecord(source.registration) && typeof path === "string" && typeof team.cwd === "string" && sameDirectory(path, team.cwd)
+        ? { ...team, source }
+        : team;
+    default:
+      return team;
+  }
+}
+
+function eachWorkspace(doc: RawDoc, step: (ws: RawDoc) => RawDoc): RawDoc {
+  const { workspaces } = doc;
+  return Array.isArray(workspaces)
+    ? { ...doc, workspaces: workspaces.map((ws: unknown) => isJsonRecord(ws) ? step(ws) : ws) }
+    : doc;
+}
+
 /** The ladder, from the oldest revision read: hops below it climbed files
  * this build no longer reads. */
 const DECK_MIGRATIONS: Record<number, Migration> = {
@@ -241,9 +298,8 @@ const DECK_MIGRATIONS: Record<number, Migration> = {
   15: migrateDeckFromV15toV16,
   16: migrateDeckFromV16toV17,
   17: migrateDeckFromV17toV18,
-  // The missing bindings require the session index and operation journal.
-  // Lifecycle supplies them together before the first write.
-  18: (doc) => doc,
+  18: migrateDeckFromV18toV19,
+  19: migrateDeckFromV19toV20,
 };
 
 /**

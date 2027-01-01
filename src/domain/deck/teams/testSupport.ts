@@ -5,7 +5,7 @@
  *
  * A fixture writes `named: { name, role }` on a pane; [`resolveNamedPanes`]
  * turns those into the workspace's teams and the panes' ids. A team the
- * fixture names for the first time is minted HERE, on the workspace root —
+ * fixture names for the first time is minted HERE, on the one folder —
  * the fixture's own doing, never the deck's: the deck has no way from a
  * name to a team, and never makes one from a name.
  */
@@ -27,7 +27,7 @@ export function resolveNamedPanes(ws: Omit<Workspace, "panes"> & { panes: readon
     if (!named) return pane;
     let team = findTeamByName({ teams }, named.name);
     if (!team) {
-      team = { id: testTeamId(teamIdsOf([{ teams }])), name: named.name, location: { kind: "attached", cwd: ws.cwd } };
+      team = { id: testTeamId(teamIdsOf([{ teams }])), name: named.name, location: { kind: "attached", cwd: ws.folders[0].path } };
       teams.push(team);
     }
     return { ...pane, team: { teamId: team.id, role: named.role, roleId: null } };
@@ -45,7 +45,7 @@ export type SeatedPane = Omit<Pane, "team"> & Partial<Pick<Pane, "team">>;
  * added only when a pane needs it, so a case that counts teams counts its
  * own. */
 export function seatOnRoot(ws: Omit<Workspace, "panes"> & { panes: readonly SeatedPane[] }): Workspace {
-  const root: Team = { id: `root-${ws.id}`, name: ws.name, location: { kind: "attached", cwd: ws.cwd } };
+  const root: Team = { id: `root-${ws.id}`, name: ws.name, location: { kind: "attached", cwd: ws.folders[0].path } };
   const unseated = ws.panes.some((pane) => pane.team === undefined);
   return {
     ...ws,

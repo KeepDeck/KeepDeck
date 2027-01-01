@@ -103,23 +103,4 @@ describe("a workspace's edits, on the host", () => {
     expect(cwd).toContain("renamed");
     expect(branch).toContain("renamed");
   });
-
-  it("keeps the original folder and settings when a direct cwd edit races a new team", async () => {
-    const d = await open();
-    const ws = await d.workspaceUp();
-    const moved = join(host().work, "moved");
-    mkdirSync(moved);
-    const pending = d.runtime.orchestrator.updateWorkspace(d.workspace(), { cwd: moved, name: "partial", mark: "M" });
-    const paneId = await d.addAgent({ role: "lead", workspace: ws });
-    expect(await pending).toMatchObject({ kind: "refused", refusal: { kind: "cwdNotEmpty" } });
-    await d.upAndBound(paneId);
-    expect(d.launches(paneId)[0]?.cwd).toBe(host().work);
-    d.dispose();
-    deck = null;
-    await host().relaunch("quit");
-    const saved = (await open()).workspace();
-    expect(saved).toMatchObject({ id: ws.id, cwd: host().work });
-    expect(saved.name).not.toBe("partial");
-    expect(saved.mark).toBeUndefined();
-  });
 });

@@ -24,7 +24,7 @@ describe("createSessionBinding", () => {
         id: "ws-1",
         instance: createWorkspaceInstance(),
         name: "ws",
-        cwd: "/repo",
+        folders: [{ id: "root", path: "/repo" }],
         worktreeBaseDir: null,
         panes: [{ id: "pane-1", agentType: "claude", session: { id: "old", boundAt: "2026-12-25T00:00:00Z" } }],
       }),

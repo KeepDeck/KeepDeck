@@ -84,7 +84,8 @@ pub enum PaneStart {
 #[ts(export, export_to = "lifecycle/")]
 pub struct DeckMigration {
     pub revision: Revision,
-    pub main: BTreeSet<TeamId>,
+    /// The teams that run in a project folder itself, by that folder's id.
+    pub folders: BTreeMap<TeamId, String>,
     pub starts: BTreeMap<PaneId, PaneStart>,
 }
 
@@ -332,18 +333,15 @@ impl BindingFacts {
         if !state.accepts_revision(revision) {
             return Err(());
         }
-        let mut plan = DeckMigration { revision, main: BTreeSet::new(), starts: BTreeMap::new() };
+        let mut plan = DeckMigration { revision, folders: BTreeMap::new(), starts: BTreeMap::new() };
         for ws in &deck.workspaces {
-            if ws.cwd.as_str().is_empty() {
-                return Err(());
-            }
             for team in &ws.teams {
                 match &team.at {
-                    TeamAtFacts::Attached { cwd, .. } if cwd == &ws.cwd => {
-                        plan.main.insert(team.id.clone());
-                    }
                     TeamAtFacts::Attached { cwd, .. } if cwd.as_str().is_empty() => return Err(()),
-                    TeamAtFacts::Attached { .. } => {}
+                    TeamAtFacts::Attached { cwd, .. } => {
+                        let folder = ws.folders.iter().find(|folder| &folder.path == cwd);
+                        plan.folders.extend(folder.map(|folder| (team.id.clone(), folder.id.clone())));
+                    }
                     TeamAtFacts::Provisioning { repo, path, branch, base } => {
                         // A pending row must not inherit another ticket. A
                         // matching request still grants no permission to run Git.

@@ -13,7 +13,6 @@ use crate::domain::command::{Cmd, Pass};
 use crate::domain::dir::Dir;
 use crate::domain::ids::{AskId, AttemptId, CommandId, OpId, PaneId, PermitId, TeamId, WorkspaceId};
 use crate::domain::model::{Answer, Refusal};
-use crate::domain::world::ProjectFolder;
 use keepdeck_fsm::Owed;
 use keepdeck_lifecycle_api::SessionId;
 use serde::{Deserialize, Serialize};
@@ -322,7 +321,9 @@ pub fn begin_arm(state: &mut State, ask: AskId, permit: PermitId, command: Comma
     if !may_plant(state, command, &workspace, &dir) {
         return refused(fx, ask, Refusal::TargetLeaving);
     }
-    let space = state.world.workspaces.get(&workspace).and_then(|row| row.branch_source(&dir)).and_then(|folder| folder.common.clone());
+    let teams = state.world.teams.values().filter(|team| team.workspace == workspace && team.at.folder() == Some(&dir));
+    let space = state.world.workspaces.get(&workspace).and_then(|row| row.folder_at(&dir)).and_then(|folder| folder.common.clone())
+        .or_else(|| teams.filter_map(|team| team.common.clone()).next());
     state.writers.insert(permit, Permit { space, ..given });
     fx.answer(ask, Answer::Leased { permit });
 }
@@ -346,7 +347,7 @@ pub enum WriteTarget {
 pub(super) fn begin_root_write(state: &mut State, ask: AskId, workspace: WorkspaceId, assignment: Assignment, target: WriteTarget, fx: &mut Fx) {
     let Assignment { team, folder_id, generation, linked } = assignment;
     let root = state.live_roots().0.get(&workspace).and_then(|ws| match &linked {
-        Some(_) => ws.linked_source(folder_id.as_deref()),
+        Some(_) => ws.linked_source(folder_id.as_deref()?),
         None => ws.git_directory(team.as_ref(), folder_id.as_deref()),
     });
     let Some(root) = root else { return refused(fx, ask, Refusal::Busy) };
@@ -355,7 +356,7 @@ pub(super) fn begin_root_write(state: &mut State, ask: AskId, workspace: Workspa
     }
     let root = Dir::new(&root.cwd);
     let source = create::write_source(state, &workspace, team.as_ref(), &root);
-    let through = linked.is_some().then(|| folder_id.unwrap_or_else(|| ProjectFolder::LEGACY_ID.into()));
+    let through = folder_id.filter(|_| linked.is_some());
     let dir = match linked {
         // No live root answers for this directory: ask who is taking it.
         Some(dir) if Reading::live(state).folder_leaving(&dir) || create::reserved(state, &dir) => {

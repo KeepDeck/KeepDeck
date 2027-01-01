@@ -68,9 +68,12 @@ fn candidate_generation(scope: &ReviewAccess, state: &State, pane: PaneId) -> Op
         return None;
     }
     let directory = root.teams.get(&seat.team)?;
-    let selected = match &target.team {
-        Some(team) => team.id == seat.team,
-        None => directory.cwd == root.directory.cwd,
+    let selected = match (&target.team, &target.linked) {
+        (Some(team), _) => team.id == seat.team,
+        (None, Some(linked)) => directory.cwd == linked.path,
+        (None, None) => root
+            .git_directory(None, target.folder_id.as_deref())
+            .is_some_and(|folder| directory.cwd == folder.cwd),
     };
     selected.then_some(directory.generation)
 }

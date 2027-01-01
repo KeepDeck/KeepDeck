@@ -123,7 +123,6 @@ function projectCreation() {
           workspace: intent.workspace,
           draft: {
             name: intent.name,
-            cwd: paths[0],
             worktreeBaseDir: intent.worktreeBase || null,
             folders: paths.map((path, i) => ({ id: `folder-${i}`, path })),
           },

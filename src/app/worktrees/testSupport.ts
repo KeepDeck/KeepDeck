@@ -76,7 +76,7 @@ export function plantingsFor(read: () => DeckEntry[], trims: StagingTrimStore = 
       id: ws.id,
       instance: workspaceInstance(ws.instance ?? `${ws.id}-life-1`),
       name: ws.id,
-      cwd: "/repo",
+      folders: [{ id: "root", path: "/repo" }],
       worktreeBaseDir: null,
       panes: [],
       teams: [],

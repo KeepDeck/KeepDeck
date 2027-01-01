@@ -312,7 +312,7 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
           kind: "createWorkspace",
           workspace,
           name: config.name,
-          ...("folders" in config ? { folders: [...config.folders] } : { cwd: config.cwd }),
+          folders: [...config.folders],
           worktreeBase: config.worktreeBaseDir ?? null,
         });
       } finally {

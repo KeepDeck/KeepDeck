@@ -18,7 +18,7 @@ import type { PaneTeam } from "../panes/model";
 import type { Workspace } from "../workspaces";
 import { startAt } from "../roots";
 import { findTeam, findTeamByName, membersOf, teamsOf } from "./collection";
-import { autoTeamName, type Team, type TeamLocation } from "./model";
+import { autoTeamName, type Team, type TeamLocation, type TeamSource } from "./model";
 import { mapWorkspaceTeams, setMembership } from "./transforms";
 
 /**
@@ -71,7 +71,7 @@ export function resolveTeamProvisioning(
   workspaces: Workspace[],
   workspaceId: string,
   teamId: string,
-  { target, ...worktree }: { cwd: string; branch: string; target?: Team["target"] },
+  { source, ...worktree }: { cwd: string; branch: string; source?: TeamSource | null },
 ): Workspace[] {
   const ws = workspaces.find((candidate) => candidate.id === workspaceId);
   const team = ws ? findTeam(ws, teamId) : undefined;
@@ -79,7 +79,7 @@ export function resolveTeamProvisioning(
   const location: TeamLocation = { kind: "attached", ...worktree };
   return workspaces.map((row) => row.id !== workspaceId ? row : {
     ...row,
-    teams: row.teams?.map((candidate) => candidate.id === teamId ? { ...candidate, location, ...(target && { target }) } : candidate),
+    teams: row.teams?.map((candidate) => candidate.id === teamId ? { ...candidate, location, source: source ?? null } : candidate),
     panes: row.panes.map((pane) => pane.team.teamId === teamId && pane.start?.kind === "pending"
       ? { ...pane, start: startAt(location) }
       : pane),

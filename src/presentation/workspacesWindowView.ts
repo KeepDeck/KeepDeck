@@ -29,7 +29,7 @@ import { intentOutcomeText } from "./lifecycleWords";
 import { TEAM_CARD_WORDS, teamBranchOf } from "./teamCardView";
 import { TEAM_MENU_WORDS } from "./teamMenuView";
 import { workspaceMarks } from "./workspaceMark";
-import { worktreeSources, type ListedWorktree } from "./worktreeTableView";
+import type { ListedWorktree } from "./worktreeTableView";
 
 export const WORKSPACES_WORDS = {
   title: "Projects",
@@ -87,7 +87,7 @@ export const FOLDER_REMOVAL_WORDS = {
 } as const;
 
 export function offersFolderRemoval(workspace: Workspace): boolean {
-  return !workspace.archived && worktreeSources(workspace).length > 1;
+  return !workspace.archived && workspace.folders.length > 1;
 }
 
 export function folderUsageRows(workspace: Workspace, users: readonly FolderUser[], markPrevious: boolean) {
@@ -153,7 +153,7 @@ export function folderDialogView(workspace: Workspace, folder: ProjectFolder, { 
   if (state.kind === "removing") {
     return { ...base, title: "Removing folder", message: "Waiting for the project to be saved…", busy: true };
   }
-  const current = worktreeSources(workspace).some(({ id, path }) => id === folder.id && path === folder.path);
+  const current = workspace.folders.some(({ id, path }) => id === folder.id && path === folder.path);
   if (!current || (!saved && !offersFolderRemoval(workspace))) {
     return { ...base, message: "The project’s folders changed. Return to the list and check the folder again.", refusal: true };
   }
@@ -249,9 +249,10 @@ export function folderGitLocation(repo: FolderGitInfo | null): string | null {
 }
 
 /** The project folder a team's place is recorded under, its own or a
- * worktree's. Null for an older placement and for one still being made. */
-export function recordedFolder({ target }: Pick<Team, "target">): string | null {
-  return target?.kind === "main" || target?.kind === "linked" ? target.folderId : null;
+ * worktree's. Null for a directory outside them and for one still being
+ * made. */
+export function recordedFolder({ source }: Pick<Team, "source">): string | null {
+  return source?.folderId ?? null;
 }
 
 /** What Projects says once a team's next sessions were sent elsewhere. */
@@ -263,7 +264,7 @@ export function teamDirectoryNotice(ws: Workspace, teamId: string): string | nul
 /** Group by the recorded folder, the explicit source of a pending worktree,
  * or the attached path and its listed Git registration. */
 export function projectFolderGroups(ws: Workspace, linked: readonly ListedWorktree[]) {
-  const folders = worktreeSources(ws).map(({ id, path }) => ({
+  const folders = ws.folders.map(({ id, path }) => ({
     id,
     path,
     name: baseName(path) || path,
@@ -374,7 +375,7 @@ export interface WorkspacesWindowInput {
 function matches(ws: Workspace, query: string): boolean {
   const q = query.trim().toLowerCase();
   return q === "" || ws.name.toLowerCase().includes(q) ||
-    worktreeSources(ws).some((folder) => folder.path.toLowerCase().includes(q));
+    ws.folders.some((folder) => folder.path.toLowerCase().includes(q));
 }
 
 /** When it was put away, as a number to sort and age by. */
@@ -396,7 +397,7 @@ function owedLine(marker: WorkspaceArchived): string | null {
 function pageOf(ws: Workspace, initials: string, now: number): WorkspacePageView {
   const marker = ws.archived;
   const teams = teamsOf(ws).length;
-  const folderCount = worktreeSources(ws).length;
+  const folderCount = ws.folders.length;
   const state: WorkspacePageView["state"] = !marker
     ? { kind: "in-use" }
     : marker.phase === "archiving"

@@ -19,6 +19,7 @@ import {
   pluginsFsWriteMove,
 } from "../ipc/pluginsFsWrite";
 import { pluginWorkspaceDir } from "../ipc/pluginWorkspaces";
+import { homeOf } from "./pluginSnapshots";
 import { createPluginWorkspaceDirs } from "./pluginWorkspaceDirs";
 import { agentSummary } from "./agentSummary";
 import type { AgentFeature } from "../domain/agents";
@@ -282,13 +283,18 @@ export function createPluginManager(
     };
   }
 
-  // Send facts only. Rust intersects first folders with live assignments
+  // Send facts only. Rust intersects the folders with live assignments
   // and binds a reply or subscription to the owners present at admission.
+  // A plugin knows a project by one folder: one more in the project gives it
+  // no right to read that one too.
   function projectWorkspaces() {
-    return liveDeckAccess.workspaces().map((ws) => ({
-      id: ws.id, instance: ws.instance, cwd: ws.cwd,
-      panes: Object.fromEntries(ws.panes.map((pane) => [pane.id, paneExecutionCwd(ws, pane)])),
-    }));
+    return liveDeckAccess.workspaces().map((ws) => {
+      const home = homeOf(ws);
+      return {
+        id: ws.id, instance: ws.instance, folders: home === undefined ? [] : [home],
+        panes: Object.fromEntries(ws.panes.map((pane) => [pane.id, paneExecutionCwd(ws, pane)])),
+      };
+    });
   }
 
   let projects = projectWorkspaces();

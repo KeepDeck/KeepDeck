@@ -342,12 +342,11 @@ export function createDeckPersistence(
         }
         workspaces.push(legacy ? {
           ...ws, panes,
-          folders: [{ id: "root", path: ws.cwd }],
-          teams: ws.teams?.map(team => ({
-            ...team,
-            target: team.location.kind === "provisioning" ? { kind: "pending" }
-              : plan.main.includes(team.id) ? { kind: "main", folderId: "root" } : { kind: "legacy" },
-          })),
+          teams: ws.teams?.map(team => {
+            if (team.location.kind !== "attached") return team;
+            const folderId = plan.folders[team.id];
+            return { ...team, source: folderId === undefined ? null : { folderId } };
+          }),
         } : { ...ws, panes });
       }
       actions.hydrate({ ...state, workspaces });

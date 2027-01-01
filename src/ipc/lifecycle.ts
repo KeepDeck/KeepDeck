@@ -134,8 +134,8 @@ export function checkTeamShare(site: Site, shared: boolean, confirmation: string
 }
 
 /** The place hint for a new worktree of a project folder, or the verdict on
- * one typed by hand. A project with one folder needs no `folderId`. With
- * `team`, the answer also names the target that team would leave. */
+ * one typed by hand. Without `folderId` there is no repository to offer a
+ * place in. With `team`, the answer also names the place it would leave. */
 export function locationFor(workspace: WorkspaceId, candidate: Place | null, folderId?: string, team?: TeamId): Promise<Location> {
   return invoke<Location>("lifecycle_location", {
     workspace, candidate, ...(folderId !== undefined && { folderId }), ...(team !== undefined && { team }),

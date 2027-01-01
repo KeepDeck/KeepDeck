@@ -9,7 +9,7 @@ describe("deckReducer restore actions ([F7])", () => {
     id: "ws-1",
     instance: createWorkspaceInstance(),
     name: "ws-1",
-    cwd: "/tmp",
+    folders: [{ id: "root", path: "/tmp" }],
     worktreeBaseDir: null,
     teams: [{ id: "team-1", name: "team-1", location: { kind: "attached", cwd: "/tmp" } }],
     panes: [
@@ -407,7 +407,7 @@ describe("deckReducer restore actions ([F7])", () => {
   it("resets a pane's session while preserving its idle marker and its team", () => {
     const wtWs: Workspace = {
       ...idleWs,
-      cwd: "/repo",
+      folders: [{ id: "root", path: "/repo" }],
       panes: [
         {
           id: "pane-1",
@@ -500,7 +500,7 @@ describe("resetPaneSession", () => {
   it("drops the session so the pane can start fresh — where it runs is its team's, and stays", () => {
     const workspace: Workspace = {
       ...ws("ws-1", ["pane-1"]),
-      cwd: "/repo",
+      folders: [{ id: "root", path: "/repo" }],
       teams: [{ id: "team-1", name: "wt", location: { kind: "attached", cwd: "/repo/wt", branch: "kd/ws/1" } }],
       panes: [
         {
@@ -535,7 +535,7 @@ describe("deckReducer team provisioning actions", () => {
     id: "ws-1",
     instance: createWorkspaceInstance(),
     name: "ws-1",
-    cwd: "/repo",
+    folders: [{ id: "root", path: "/repo" }],
     worktreeBaseDir: "/wt",
     teams: [
       {

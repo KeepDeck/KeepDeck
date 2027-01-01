@@ -37,7 +37,6 @@ import {
   findTeam,
   findWorkspace,
   membersOf,
-  nextAutoTeamName,
   remoteEndpointOf,
   sameDirectory,
   sessionClaimant,
@@ -45,7 +44,6 @@ import {
   teamFull,
   teamNameOf,
   teamTakes,
-  teamTarget,
   type Pane,
   type Team,
   type TeamLocation,
@@ -76,7 +74,7 @@ import { logFrameFault } from "../stageFrames";
 import { ownerRefused, type CommandOwner } from "../lifecycleSnapshot";
 import { currentBindings } from "./recordedStart";
 import { landingOf } from "./landingOf";
-import { conversationOf, sameFact, staleStep, startIdleOf, teamBindingOf, workspaceSettingsOf, type StartFactsOwner } from "./startFacts";
+import { conversationOf, sameFact, staleStep, startIdleOf, teamSourceOf, workspaceSettingsOf, type StartFactsOwner } from "./startFacts";
 
 /** A member being seated: its pane, its draft — whose role is the ask until
  * the catalog answers, then the address it gave — the role the catalog
@@ -281,7 +279,7 @@ export function createDeckCommands(
 
   function matchesDestination(team: Team, destination: TeamDestination): boolean {
     return team.location.kind === "attached" && team.location.cwd === destination.cwd
-      && (team.location.branch ?? null) === destination.branch && sameFact(team.target, destination.target);
+      && (team.location.branch ?? null) === destination.branch && sameFact(teamSourceOf(team), destination.source);
   }
 
   /** The team's next target only: members keep their starts. A page opened
@@ -294,12 +292,12 @@ export function createDeckCommands(
       if (!ws || !team) return { kind: "gone", what: "team" };
       const at = (destination: TeamDestination) => team.location.kind === "attached"
         && sameDirectory(team.location.cwd, destination.cwd) && (team.location.branch ?? null) === destination.branch
-        && sameFact(teamBindingOf(ws, team), destination.target);
-      const { cwd, branch, target } = cmd.to;
+        && sameFact(teamSourceOf(team), destination.source);
+      const { cwd, branch, source } = cmd.to;
       if (at(cmd.to)) return null;
       if (!at(cmd.from)) return { kind: "failed" };
-      const location = locationOf(ws, { kind: "attached", cwd, branch });
-      deck.applyWorkspaceEdit({ ...ws, teams: ws.teams?.map((row) => row === team ? { ...row, location, target } : row) });
+      const location = attachedAt(cwd, branch);
+      deck.applyWorkspaceEdit({ ...ws, teams: ws.teams?.map((row) => row === team ? { ...row, location, source } : row) });
       return null;
     });
   }
@@ -318,12 +316,12 @@ export function createDeckCommands(
       || !sameDirectory(team.location.cwd, previous.cwd) || (team.location.branch ?? null) !== previous.branch) {
       return rejected({ kind: "historyUnavailable" });
     }
-    return ports.confirmTeam(id, ws, place.folderId, (fresh, { cwd, branch, target }) => {
+    return ports.confirmTeam(id, ws, place.folderId, (fresh, { cwd, branch, source }) => {
       const stands = () => ports.due(id) && fresh();
       return written((deck) => {
         if (!stands() || workspace(cmd.workspace, deck) !== ws) return { kind: "historyUnavailable" };
-        const location = locationOf(ws, { kind: "attached", cwd, branch });
-        const teams = ws.teams?.map((row) => row === team ? { ...row, location, target } : row);
+        const location = attachedAt(cwd, branch);
+        const teams = ws.teams?.map((row) => row === team ? { ...row, location, source } : row);
         deck.applyWorkspaceEdit({ ...ws, teams });
         return null;
       }, stands);
@@ -369,13 +367,12 @@ export function createDeckCommands(
     // Judged before the team is drawn: it holds nobody yet.
     if (!teamTakes({ panes: [] }, cmd.team, members.length)) return rejected({ kind: "teamFull" });
     const seated = await seating([], members);
-    const apply = (at: Exclude<TeamPlace, { kind: "checking" }>, destination?: TeamDestination, stands?: () => boolean) => seatWritten(members, (deck) => {
+    const apply = (place: Pick<Team, "location" | "source">, stands?: () => boolean) => seatWritten(members, (deck) => {
       if (stands && (!stands() || workspace(cmd.workspace, deck) !== ws)) return { kind: "historyUnavailable" };
       const refusal = settled(deck, cmd.workspace, cmd.team, members, seated);
       if (refusal !== null) return refusal;
-      const now = workspace(cmd.workspace, deck);
-      if (!now) return { kind: "gone", what: "workspace" };
-      deck.createTeam(cmd.workspace, { id: cmd.team, name: team.name, location: locationOf(now, at), ...(destination && { target: destination.target }) });
+      if (!workspace(cmd.workspace, deck)) return { kind: "gone", what: "workspace" };
+      deck.createTeam(cmd.workspace, { id: cmd.team, name: team.name, ...place });
       const created = workspace(cmd.workspace, deck);
       if (!created || !findTeam(created, cmd.team) || !seat(deck, cmd.workspace, cmd.team, members)) {
         deck.dissolveTeam(cmd.workspace, cmd.team);
@@ -383,12 +380,16 @@ export function createDeckCommands(
       }
       return null;
     }, stands);
-    if (place.kind !== "checking") return apply(place);
+    if (place.kind === "attached") {
+      return apply({ location: attachedAt(place.cwd, place.branch), source: place.source ?? null });
+    }
+    if (place.kind === "provisioning") {
+      // The machine says where the worktree is made from, or nothing does.
+      return place.repo === undefined ? rejected({ kind: "failed" }) : apply({ location: birthAt(place.repo, place) });
+    }
     if (ws.instance !== place.instance) return rejected({ kind: "historyUnavailable" });
-    return ports.confirmTeam(id, ws, place.folderId, (fresh, destination) => {
-      const { cwd, branch } = destination;
-      return apply({ kind: "attached", cwd, branch }, destination, () => ports.due(id) && fresh());
-    });
+    return ports.confirmTeam(id, ws, place.folderId, (fresh, { cwd, branch, source }) =>
+      apply({ location: attachedAt(cwd, branch), source }, () => ports.due(id) && fresh()));
   }
 
   async function addPane(cmd: Extract<Cmd, { kind: "addPane" }>): Promise<Outcome> {
@@ -416,8 +417,7 @@ export function createDeckCommands(
     });
   }
 
-  /** A member to the workspace's root team — the team made here under the
-   * machine's id when there is none yet — under the role the person picked
+  /** A member to another standing team, under the role the person picked
    * there, or carrying its own when they picked none; its old conversation
    * reset in the same step. */
   async function movePane(cmd: Extract<Cmd, { kind: "movePane" }>): Promise<Outcome> {
@@ -425,27 +425,18 @@ export function createDeckCommands(
     const pane = ws?.panes.find((candidate) => candidate.id === cmd.pane);
     if (!ws || !pane) return rejected({ kind: "gone", what: "agent" });
     if (pane.team.teamId === cmd.to) return answer("unchanged");
-    const mints = cmd.newRoot && !findTeam(ws, cmd.to);
-    if (!mints && !findTeam(ws, cmd.to)) return rejected({ kind: "notTaken", what: "move" });
-    if (!mints && teamFull(ws, cmd.to)) return rejected({ kind: "teamFull" });
-    // A team the move makes holds nobody yet: judged so, before it is drawn.
-    const held = mints ? [] : seatsOnTeam(ws, cmd.to, pane.id);
+    if (!findTeam(ws, cmd.to)) return rejected({ kind: "notTaken", what: "move" });
+    if (teamFull(ws, cmd.to)) return rejected({ kind: "teamFull" });
+    const held = seatsOnTeam(ws, cmd.to, pane.id);
     const admitted: Admission =
       cmd.role !== null ? admission((await doors.admit(held, [cmd.role])).verdict) : (await doors.carry(held, seatOf(pane))).verdict;
     live();
     if (admitted.kind === "refused") return rejected(refusedFor(admitted.refusal));
     return written((deck) => {
-      const now = workspace(cmd.workspace, deck);
-      if (!now) return { kind: "gone", what: "agent" };
-      if (mints) {
-        deck.createTeam(cmd.workspace, { id: cmd.to, name: nextAutoTeamName(now), location: { kind: "attached", cwd: now.cwd } });
-      }
+      if (!workspace(cmd.workspace, deck)) return { kind: "gone", what: "agent" };
       deck.joinTeam(cmd.workspace, cmd.pane, cmd.to, admitted.seat.address, admitted.seat.roleId);
       const moved = workspace(cmd.workspace, deck)?.panes.find((candidate) => candidate.id === cmd.pane)?.team.teamId === cmd.to;
-      if (!moved) {
-        if (mints) deck.dissolveTeam(cmd.workspace, cmd.to);
-        return { kind: "notTaken", what: "move" };
-      }
+      if (!moved) return { kind: "notTaken", what: "move" };
       if (cmd.assignmentUuid) deck.identifyAssignments({ [cmd.pane]: cmd.assignmentUuid });
       deck.resetPaneSession(cmd.workspace, cmd.pane);
       return null;
@@ -580,29 +571,29 @@ export function createDeckCommands(
     if (!ws || ws.archived || (cmd.instance !== null && ws.instance !== cmd.instance)) {
       return rejected({ kind: "gone", what: "workspace" });
     }
-    const original = ws.folders ?? [{ id: "root", path: ws.cwd }];
+    const original = ws.folders;
     const current = folderFactsOf(original);
     const target = cmd.kind === "changeFolder" ? cmd.target : cmd.expected.filter((folder) => folder.id !== cmd.folderId);
-    const main = cmd.kind === "changeFolder" && cmd.mainTeams ? new Set(cmd.mainTeams) : null;
-    const moved = main && target.find((folder) => folder.id === cmd.folderId);
-    if (main) {
-      // A replay must find the complete write, including the teams. A
-      // legacy team can name exactly the same directory without following it.
-      const source = current.find((folder) => folder.id === cmd.folderId);
-      const pending = new Set(main);
-      if (!source || !moved) return rejected({ kind: "failed" });
+    const followers = cmd.kind === "changeFolder" && cmd.movedTeams ? new Set(cmd.movedTeams) : null;
+    const moved = followers && target.find((folder) => folder.id === cmd.folderId);
+    if (followers) {
+      // A replay must find the complete write, including the teams. A team
+      // can name exactly the same directory without following the folder.
+      const from = current.find((folder) => folder.id === cmd.folderId);
+      const pending = new Set(followers);
+      if (!from || !moved) return rejected({ kind: "failed" });
       for (const team of ws.teams ?? []) {
-        const at = teamTarget(ws, team);
-        const follows = at.kind === "main" && at.folderId === cmd.folderId;
+        const source = teamSourceOf(team);
+        const follows = source?.folderId === cmd.folderId && source.registration === undefined;
         if (pending.delete(team.id) !== follows ||
-            (follows && (team.location.kind !== "attached" || !sameDirectory(team.location.cwd, source.path)))) {
+            (follows && (team.location.kind !== "attached" || !sameDirectory(team.location.cwd, from.path)))) {
           return rejected({ kind: "failed" });
         }
       }
       if (pending.size) return rejected({ kind: "failed" });
     }
     if (cmd.instance === null && sameFact(current, target)) return answer("unchanged");
-    if (!target.length || !sameFact(current, cmd.expected)) return rejected({ kind: "failed" });
+    if (!sameFact(current, cmd.expected)) return rejected({ kind: "failed" });
     // Preserve fields from newer versions, also inside the Git stamp.
     const folders = target.map((folder) => {
       const row = original.find((row) => row.id === folder.id);
@@ -616,18 +607,12 @@ export function createDeckCommands(
     return ports.confirmDetach(id, ws, cmd.folderId, (fresh) => {
       const stands = () => ports.due(id) && fresh();
       return written((deck) => {
-        const original = workspace(cmd.workspace, deck);
-        if (!stands() || original !== ws) return { kind: "historyUnavailable" };
-        const cwd = folders[0].path;
-        // A newly created team's saved target can still depend on the old first folder.
-        const teams = cwd === ws.cwd && !main?.size ? ws.teams : ws.teams?.map((team) => {
-          const target = teamTarget(ws, team);
-          if (moved && main?.has(team.id) && team.location.kind === "attached") {
-            return { ...team, target, location: { ...team.location, cwd: moved.path } };
-          }
-          return target === team.target ? team : { ...team, target };
-        });
-        deck.applyWorkspaceEdit({ ...ws, cwd, folders, teams });
+        if (!stands() || workspace(cmd.workspace, deck) !== ws) return { kind: "historyUnavailable" };
+        const teams = !moved || !followers?.size ? ws.teams : ws.teams?.map((team) =>
+          followers.has(team.id) && team.location.kind === "attached"
+            ? { ...team, location: { ...team.location, cwd: moved.path } }
+            : team);
+        deck.applyWorkspaceEdit({ ...ws, folders, teams });
         return null;
       }, stands);
     });
@@ -637,15 +622,15 @@ export function createDeckCommands(
     switch (cmd.kind) {
       case "addWorkspace":
         return written((deck) => {
-          const { name, cwd, worktreeBaseDir, folders } = cmd.draft;
+          const { name, worktreeBaseDir, folders } = cmd.draft;
           const ws = workspace(cmd.workspace, deck);
           if (ws) {
-            const settings = { name, cwd, worktreeBaseDir, mark: null };
+            const settings = { name, worktreeBaseDir, mark: null };
             if (ws.archived || ws.panes.length || ws.teams?.length ||
               !sameFact(workspaceSettingsOf(ws), settings) || !sameFact(ws.folders, folders)) return { kind: "failed" };
             return null;
           }
-          deck.createWorkspace({ id: cmd.workspace, instance: createWorkspaceInstance(), name, cwd, worktreeBaseDir, folders, panes: [] });
+          deck.createWorkspace({ id: cmd.workspace, instance: createWorkspaceInstance(), name, worktreeBaseDir, folders, panes: [] });
           return null;
         });
       case "changeFolder":
@@ -655,11 +640,10 @@ export function createDeckCommands(
         return written((deck) => {
           const ws = workspace(cmd.workspace, deck);
           if (!ws || ws.archived || (cmd.instance !== null && ws.instance !== cmd.instance)) return { kind: "gone", what: "workspace" };
-          const folders = ws.folders ?? [{ id: "root", path: ws.cwd }];
-          const current = folderFactsOf(folders);
+          const current = folderFactsOf(ws.folders);
           if (sameFact(current, [...cmd.expected, cmd.folder])) return null;
           if (!sameFact(current, cmd.expected)) return { kind: "failed" };
-          deck.applyWorkspaceEdit({ ...ws, folders: [...folders, cmd.folder] });
+          deck.applyWorkspaceEdit({ ...ws, folders: [...ws.folders, cmd.folder] });
           return null;
         });
       case "applyWorkspaceEdit":
@@ -687,8 +671,8 @@ export function createDeckCommands(
       case "settleTeam": {
         const branch = cmd.branch;
         if (branch === null) return rejected({ kind: "noBranch" });
-        const { cwd, target } = cmd;
-        return through((deck) => deck.resolveTeamProvisioning(cmd.workspace, cmd.team, { cwd, branch, ...(target && { target }) }));
+        const { cwd, source } = cmd;
+        return through((deck) => deck.resolveTeamProvisioning(cmd.workspace, cmd.team, { cwd, branch, source: source ?? null }));
       }
       case "failTeam":
         return through((deck) => deck.setTeamProvisioningError(cmd.workspace, cmd.team, cmd.reason));
@@ -856,14 +840,17 @@ function admission(seating: Seating): Admission {
   return seating.kind === "refused" ? seating : { kind: "admitted", seat: seating.seats[0] };
 }
 
-/** Where a new team runs, as the deck draws it. A worktree still being made
- * carries the machine's own ticket, its branch named by the machine — the
- * intent's `index` fed only the page's own branch naming, which a named
- * branch never reaches. */
-function locationOf(ws: Workspace, place: Exclude<TeamPlace, { kind: "checking" }>): TeamLocation {
-  if (place.kind === "attached") return { kind: "attached", cwd: place.cwd, ...(place.branch !== null && { branch: place.branch }) };
+/** A directory a team runs in, as the deck draws it. */
+function attachedAt(cwd: string, branch: string | null): TeamLocation {
+  return { kind: "attached", cwd, ...(branch !== null && { branch }) };
+}
+
+/** A worktree still being made: it carries the machine's own ticket, its
+ * branch named by the machine — the intent's `index` fed only the page's own
+ * branch naming, which a named branch never reaches. */
+function birthAt(repo: string, place: Extract<TeamPlace, { kind: "provisioning" }>): TeamLocation {
   return {
     kind: "provisioning",
-    intent: { repo: place.repo ?? ws.cwd, path: place.path, branch: place.branch, ...(place.base !== null && { base: place.base }), index: 0 },
+    intent: { repo, path: place.path, branch: place.branch, ...(place.base !== null && { base: place.base }), index: 0 },
   };
 }

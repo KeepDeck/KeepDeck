@@ -11,7 +11,7 @@ const AGENTS: AgentInfo[] = [
 ];
 
 const ws = ({ panes = [], ...over }: Partial<Omit<Workspace, "panes">> & { panes?: SeatedPane[] }): Workspace =>
-  seatOnRoot({ id: "ws-1", instance: createWorkspaceInstance(), name: "KeepDeck", cwd: "/repo", worktreeBaseDir: null, ...over, panes });
+  seatOnRoot({ id: "ws-1", instance: createWorkspaceInstance(), name: "KeepDeck", folders: [{ id: "root", path: "/repo" }], worktreeBaseDir: null, ...over, panes });
 
 describe("resolveWorkspaceRef", () => {
   const workspaces = [

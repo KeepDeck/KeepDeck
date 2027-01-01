@@ -74,8 +74,7 @@ pub async fn lifecycle_boot_handshake(
     let mut seen = BTreeMap::new();
     let mut repo_at = |dir: &Dir| seen.entry(dir.clone()).or_insert_with(|| repo_of(dir)).clone();
     for workspace in &mut deck.workspaces {
-        workspace.repo = repo_at(&workspace.cwd);
-        for folder in workspace.folders.iter_mut().flatten() {
+        for folder in &mut workspace.folders {
             folder.common = repo_at(&folder.path);
         }
         for team in &mut workspace.teams {
@@ -123,7 +122,7 @@ fn pane_number() -> u64 {
     (FIRST + uuid::Uuid::new_v4().as_u128() % (9 * FIRST)) as u64
 }
 
-/// The repository a workspace's folder is a checkout of — its common git
+/// The repository a project folder is a checkout of — its common git
 /// dir, one for all of its checkouts: what its branch names are unique
 /// within. The page does not know it; the host tells the machine. None
 /// outside git.
@@ -259,7 +258,7 @@ pub async fn lifecycle_begin_detach(lifecycle: tauri::State<'_, Lifecycle>, id: 
 
 /// The place hint for a folder's new worktree, or the verdict on a place
 /// typed by hand — the machine's rule first, then the disk's word. Without
-/// a folder it speaks for the project's only one. A team asking for its own
+/// a folder there is no repository to speak for. A team asking for its own
 /// next worktree also gets the target it would leave.
 #[tauri::command(async)]
 pub fn lifecycle_location(
@@ -272,14 +271,13 @@ pub fn lifecycle_location(
     let state = state_now(&lifecycle);
     let previous = team.and_then(|team| queries::previous_target(&state, &workspace, &team).ok());
     let doors = lifecycle.doors();
-    let chosen = folder_id.as_deref();
-    let Some(folder) = state.world.workspaces.get(&workspace).and_then(|ws| ws.tree_source(chosen)) else {
+    let Some(folder) = folder_id.and_then(|id| state.world.workspaces.get(&workspace)?.folder(&id)) else {
         return Location { place: candidate, held: None, source: None, previous };
     };
     let probe = |place: &Place| doors.probe(&folder.path, &place.path, &place.branch, None)
         .map(|plan| queries::tree_source(&state, &workspace, folder, &plan));
     if let Some(place) = candidate {
-        let (held, source) = match queries::check(&state, &workspace, chosen, &place) {
+        let (held, source) = match queries::check(&state, &workspace, &folder.id, &place) {
             Some(held) => (Some(held), None),
             None => probe(&place).map_or((Some(PlaceHeld::Disk), None), |source| (None, source)),
         };
@@ -287,7 +285,7 @@ pub fn lifecycle_location(
     }
     let mut from = 1;
     for _ in 0..SUGGEST_TRIES {
-        let Some((n, place)) = queries::suggest(&state, &workspace, chosen, from) else { break };
+        let Some((n, place)) = queries::suggest(&state, &workspace, &folder.id, from) else { break };
         match probe(&place) {
             Ok(source) => return Location { place: Some(place), held: None, source, previous },
             Err(keepdeck_lifecycle::domain::doors::ProbeFailure::Unavailable) => break,

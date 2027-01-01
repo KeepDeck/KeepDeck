@@ -13,7 +13,7 @@ import type { GroupName } from "./statsNames";
 export interface DeckWorkspace {
   id: string;
   name: string;
-  cwd: string;
+  folders: readonly { path: string }[];
 }
 
 /** One text per workspace: a list's key, a menu's value. */
@@ -22,11 +22,12 @@ export function workspaceKey(identity: WorkspaceIdentity): string {
 }
 
 /** The deck's own workspace behind it, if it is still there. A number was
- * used again, so there the folder has to be the same; an earlier holder of
- * one is never there. */
+ * used again, so there the folder has to be one of its own; an earlier
+ * holder of one is never there. */
 function inDeck({ identity }: UsedWorkspace, deck: readonly DeckWorkspace[]): DeckWorkspace | undefined {
   if (identity.kind === "earlier") return undefined;
-  return deck.find(({ id, cwd }) => id === identity.id && (identity.kind === "token" || cwd === identity.folder));
+  return deck.find(({ id, folders }) => id === identity.id
+    && (identity.kind === "token" || folders.some(({ path }) => path === identity.folder)));
 }
 
 /** The names of workspaces that stand in one list, by `workspaceKey`. Two of
@@ -41,7 +42,7 @@ export function workspaceNames(
   const each = new Map(workspaces.map((used) => [workspaceKey(used.identity), used]));
   const named = [...each.values()].map((used) => {
     const live = inDeck(used, deck);
-    return { used, live: live !== undefined, name: live?.name ?? used.name, folder: live?.cwd ?? used.folder };
+    return { used, live: live !== undefined, name: live?.name ?? used.name, folder: live?.folders.length === 1 ? live.folders[0].path : used.folder };
   });
   return new Map(
     named.map((one) => {

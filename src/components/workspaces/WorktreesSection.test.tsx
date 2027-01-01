@@ -12,7 +12,7 @@ const WEB: Workspace = {
   id: "ws-1",
   instance: createWorkspaceInstance(),
   name: "Web",
-  cwd: "/repo",
+  folders: [{ id: "root", path: "/repo" }],
   worktreeBaseDir: null,
   panes: [],
   teams: [{ id: "t1", name: "api", location: { kind: "attached", cwd: "/wt/api" } }],
@@ -26,7 +26,7 @@ const OTHER_ROWS: RepoCheckout[] = [
 ];
 const MULTI: Workspace = {
   ...WEB,
-  folders: [{ id: "first", path: WEB.cwd }, { id: "second", path: "/other" }, { id: "notes", path: "/notes" }],
+  folders: [{ id: "first", path: WEB.folders[0].path }, { id: "second", path: "/other" }, { id: "notes", path: "/notes" }],
 };
 const ACCEPTED: IntentOutcome = { kind: "accepted", op: 1, minted: { workspace: null, team: null, panes: [] } };
 
@@ -159,7 +159,7 @@ describe("WorktreesSection", () => {
       { ...OTHER_ROWS[0], branch: null, detached: true },
       { ...OTHER_ROWS[0], path: "/other-wt/ready" },
     ];
-    listWorktrees.mockImplementation((path) => path === WEB.cwd ? offline.pending : Promise.resolve(path === "/other" ? healthy : []));
+    listWorktrees.mockImplementation((path) => path === WEB.folders[0].path ? offline.pending : Promise.resolve(path === "/other" ? healthy : []));
     await render({
       workspace: MULTI,
       claimsOn: async (path) => {
@@ -181,7 +181,7 @@ describe("WorktreesSection", () => {
 
   it("removes from the row's source when both repositories have the same branch and retries with fresh evidence", async () => {
     let other = OTHER_ROWS;
-    listWorktrees.mockImplementation(async (path) => path === WEB.cwd ? ROWS : path === "/other" ? other : []);
+    listWorktrees.mockImplementation(async (path) => path === WEB.folders[0].path ? ROWS : path === "/other" ? other : []);
     onRemove.mockResolvedValueOnce({ kind: "refused", refusal: { kind: "busy" } });
     await render({ workspace: MULTI });
     expect(listWorktrees.mock.calls).toEqual([["/repo"], ["/other"], ["/notes"]]);
@@ -202,10 +202,10 @@ describe("WorktreesSection", () => {
   });
 
   it.each([
-    { ...WEB, folders: [{ id: "replacement", path: WEB.cwd }] },
-    { ...WEB, cwd: "/moved", folders: [{ id: "root", path: "/moved" }] },
-    { ...WEB, id: "ws-2", instance: createWorkspaceInstance(), folders: [{ id: "root", path: WEB.cwd }] },
-  ])("closes confirmation when the project or binding changes ($id, $cwd, $folders.0.id)", async (replacement) => {
+    { ...WEB, folders: [{ id: "replacement", path: WEB.folders[0].path }] },
+    { ...WEB, folders: [{ id: "root", path: "/moved" }] },
+    { ...WEB, id: "ws-2", instance: createWorkspaceInstance(), folders: [{ id: "root", path: WEB.folders[0].path }] },
+  ])("closes confirmation when the project or binding changes ($id, $folders.0.path, $folders.0.id)", async (replacement) => {
     await render();
     remove("/wt/orphan");
     const oldButton = button("Remove and lose the changes", present(dialog(), "removal dialog"));
@@ -230,7 +230,7 @@ describe("WorktreesSection", () => {
     await render({ workspace: MULTI, claimsOn: claims });
     expect(claims).toHaveBeenCalledWith("/wt/api");
     listWorktrees.mockResolvedValue([ROWS[1]]);
-    const replacement = { ...WEB, folders: [{ id: "remaining", path: WEB.cwd }] };
+    const replacement = { ...WEB, folders: [{ id: "remaining", path: WEB.folders[0].path }] };
     await render({ workspace: replacement, claimsOn: claims });
     expect(cells()).toEqual([["/wt/orphan", "kd/orphan", "in use", "2 uncommitted"]]);
     await act(async () => {
@@ -243,7 +243,7 @@ describe("WorktreesSection", () => {
   it("ignores an earlier removal result after switching projects and coming back to the same path", async () => {
     const previous = deferred<IntentOutcome>();
     onRemove.mockReturnValueOnce(previous.pending);
-    const only = { ...WEB, folders: [{ id: "remaining", path: WEB.cwd }] };
+    const only = { ...WEB, folders: [{ id: "remaining", path: WEB.folders[0].path }] };
     await render({ workspace: only });
     remove("/wt/orphan");
     await confirm("Remove and lose the changes");

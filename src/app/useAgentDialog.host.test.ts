@@ -70,12 +70,12 @@ describe("the agent dialog, on the host", () => {
   /** A new worktree where the machine puts one, as the form takes it. */
   const freePlace = async (d: Deck) => {
     const { locationFor } = await import("../ipc/lifecycle");
-    const { place, source } = await locationFor(d.workspace().id, null);
+    const { place, source } = await locationFor(d.workspace().id, null, d.workspace().folders[0].id);
     if (!place || !source) throw new Error("no free place");
     return { kind: "new" as const, ...place, source };
   };
   /** The workspace's own folder, picked in the form. */
-  const mainFolder = (d: Deck) => ({ kind: "main" as const, folderId: d.workspace().folders?.[0]?.id ?? "root" });
+  const mainFolder = (d: Deck) => ({ kind: "main" as const, folderId: d.workspace().folders[0].id });
 
   /** The first workspace's first team. */
   const teamOf = (d: Deck) => {

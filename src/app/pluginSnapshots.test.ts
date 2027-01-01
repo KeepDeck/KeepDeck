@@ -7,7 +7,7 @@ const ws: Workspace = {
   id: "w1",
   instance: createWorkspaceInstance(),
   name: "Deck",
-  cwd: "/repo",
+  folders: [{ id: "root", path: "/repo" }],
   worktreeBaseDir: null,
   teams: [
     { id: "team-1", name: "x", location: { kind: "attached", cwd: "/repo/wt", branch: "kd/x" } },
@@ -19,7 +19,7 @@ const ws: Workspace = {
       name: "making",
       location: { kind: "provisioning", intent: { repo: "/repo", path: "/repo/wt3", branch: "kd/z", index: 3 } },
     },
-    // The workspace's root team, in its own folder: no worktree of its own.
+    // A team in the project's folder itself: no worktree of its own.
     { id: "team-r", name: "deck", location: { kind: "attached", cwd: "/repo" } },
   ],
   panes: [
@@ -82,7 +82,8 @@ describe("toWorkspaceSnapshot", () => {
     };
     const snapshot = toWorkspaceSnapshot(project);
 
-    expect(snapshot.cwd).toBe("/repo");
+    // Of several folders none stands for the project.
+    expect(snapshot).not.toHaveProperty("cwd");
     expect(snapshot.teams).toEqual([
       { id: "team-1", name: "x", cwd: "/repo/wt", branch: "kd/x" },
       { id: "team-r", name: "deck", cwd: "/repo" },
@@ -95,7 +96,7 @@ describe("toWorkspaceSnapshot", () => {
       { id: "unresolved", team: "team-r" },
       { id: "p3", team: "team-r", cwd: "/repo" },
     ]);
-    expect(toWorkspaceSnapshot({ ...project, folders: [firstFolder] })).toStrictEqual(snapshot);
+    expect(toWorkspaceSnapshot({ ...project, folders: [firstFolder] })).toStrictEqual({ ...snapshot, cwd: "/repo" });
   });
 
   it("pane name precedence is manual name, then auto title, then id", () => {

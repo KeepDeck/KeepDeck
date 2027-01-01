@@ -32,7 +32,7 @@ const name = "files_preview";
 
 function harness() {
   const workspace = seatOnRoot({
-    id: "ws", instance: createWorkspaceInstance(), name: "web", cwd: "/repo", worktreeBaseDir: null,
+    id: "ws", instance: createWorkspaceInstance(), name: "web", folders: [{ id: "root", path: "/repo" }], worktreeBaseDir: null,
     panes: [{ id: "p", agentType: "opencode" }, { id: "q", agentType: "opencode" }],
   });
   const [pane] = workspace.panes;

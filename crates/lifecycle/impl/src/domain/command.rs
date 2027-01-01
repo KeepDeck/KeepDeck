@@ -35,13 +35,45 @@ pub enum Owner {
 /// Native command owners. All other owners answer from the active page.
 pub const CARRIED: &[Owner] = &[Owner::Boards];
 
+/// Which project folder a team's directory was verified through: the folder
+/// itself, or a checkout registered in its repository. Evidence for later
+/// checks, not a choice of place: without it the team keeps its directory,
+/// and nothing may be granted on its account.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
-pub enum TeamBinding {
+pub struct TeamSource {
+    pub folder_id: String,
+    /// Absent: the directory is the folder itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub registration: Option<super::doors::LinkedKey>,
+}
+
+/// The shape entries had while a team's target was one of several modes.
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+enum EarlierTarget {
     Main { folder_id: String },
-    Linked { folder_id: String, path: Dir, registration: super::doors::LinkedKey },
+    Linked { folder_id: String, registration: super::doors::LinkedKey },
     Legacy,
+}
+
+fn read_source<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<TeamSource>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Kept {
+        Earlier(EarlierTarget),
+        Source(TeamSource),
+    }
+    Ok(match Option::<Kept>::deserialize(from)? {
+        None | Some(Kept::Earlier(EarlierTarget::Legacy)) => None,
+        Some(Kept::Earlier(EarlierTarget::Main { folder_id })) => Some(TeamSource { folder_id, registration: None }),
+        Some(Kept::Earlier(EarlierTarget::Linked { folder_id, registration })) => {
+            Some(TeamSource { folder_id, registration: Some(registration) })
+        }
+        Some(Kept::Source(source)) => Some(source),
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -49,7 +81,8 @@ pub enum TeamBinding {
 pub struct TeamDestination {
     pub cwd: Dir,
     pub branch: Option<String>,
-    pub target: TeamBinding,
+    #[serde(alias = "target", deserialize_with = "read_source")]
+    pub source: Option<TeamSource>,
 }
 
 /// Where a team row says it runs.
@@ -63,7 +96,14 @@ pub enum TeamPlace {
         instance: String,
         replay: Option<Box<TeamDestination>>,
     },
-    Attached { cwd: Dir, branch: Option<String> },
+    Attached {
+        cwd: Dir,
+        branch: Option<String>,
+        /// The project folder it was chosen by. Older entries name none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        source: Option<TeamSource>,
+    },
     /// Its worktree is being created by the ticket of `op`.
     Provisioning {
         op: OpId,
@@ -167,17 +207,14 @@ fn is_false(value: &bool) -> bool {
     !value
 }
 
-/// One complete project. Older page commands carried only cwd.
+/// One complete project.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub struct WorkspaceDraft {
     pub name: String,
-    pub cwd: Dir,
     pub worktree_base_dir: Option<Dir>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub folders: Option<Vec<crate::domain::world::ProjectFolder>>,
+    pub folders: Vec<crate::domain::world::ProjectFolder>,
 }
 
 /// One command, by its owner.
@@ -200,10 +237,11 @@ pub enum Cmd {
         expected: Vec<crate::domain::world::ProjectFolder>,
         folder_id: String,
         target: Vec<crate::domain::world::ProjectFolder>,
-        /// The complete set of Main targets to update with a moved folder.
+        /// Every team that runs in the folder itself, to follow it when it
+        /// was only moved. None: another folder takes its place.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        main_teams: Option<Vec<TeamId>>,
+        moved_teams: Option<Vec<TeamId>>,
     },
     DetachFolder {
         workspace: WorkspaceId,
@@ -237,9 +275,9 @@ pub enum Cmd {
         cwd: Dir,
         branch: Option<String>,
         /// The project folder the new worktree belongs to, once proven.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(default, alias = "target", deserialize_with = "read_source", skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        target: Option<TeamBinding>,
+        source: Option<TeamSource>,
     },
     /// The team's creation failed; its card offers Retry.
     FailTeam { workspace: WorkspaceId, team: TeamId, reason: String },
@@ -254,15 +292,13 @@ pub enum Cmd {
         #[ts(optional)]
         assignment_uuid: Option<String>,
     },
-    /// A member moves to the workspace's root team — made by the deck under
-    /// the id `to` when `new_root` — and its old session is reset in the
+    /// A member moves to the team `to`, and its old session is reset in the
     /// same step. `role` is the person's pick on that team; none carries the
     /// member's own.
     MovePane {
         workspace: WorkspaceId,
         pane: PaneId,
         to: TeamId,
-        new_root: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         assignment_uuid: Option<String>,
@@ -670,6 +706,26 @@ mod tests {
         assert_eq!(Cmd::WorktreeNotDeleted { workspace: ws(), path: path.clone(), reason: "busy".into() }.owner(), Owner::Notices);
         let source = SessionKey { agent: "claude".into(), session: "s".into() };
         assert_eq!(Cmd::Fork { workspace: ws(), pane, source, cwd: path, draft: crate::domain::model::Draft::default() }.owner(), Owner::ForkStep);
+    }
+
+    #[test]
+    fn a_team_place_from_an_older_journal_keeps_its_directory_and_what_proved_it() {
+        let registration = json!({ "checkout": "1:2", "admin": "1:3" });
+        for (target, source) in [
+            (json!({ "kind": "main", "folderId": "f-1" }), json!({ "folderId": "f-1" })),
+            (json!({ "kind": "linked", "folderId": "f-1", "path": "/wt/a", "registration": registration }), json!({ "folderId": "f-1", "registration": registration })),
+            (json!({ "kind": "legacy" }), json!(null)),
+        ] {
+            let old = json!({ "cwd": "/wt/a", "branch": "kd/a", "target": target });
+            let read: TeamDestination = serde_json::from_value(old).unwrap();
+            let now = json!({ "cwd": "/wt/a", "branch": "kd/a", "source": source });
+            assert_eq!(serde_json::to_value(&read).unwrap(), now);
+            assert_eq!(serde_json::from_value::<TeamDestination>(now).unwrap(), read);
+        }
+        assert!(serde_json::from_value::<TeamDestination>(json!({ "cwd": "/wt/a", "branch": null })).is_err(), "evidence lost is not evidence absent");
+        let settle = json!({ "kind": "settleTeam", "workspace": "ws-a1", "team": "team-b2", "cwd": "/wt/a", "branch": null, "target": { "kind": "main", "folderId": "f-1" } });
+        let Cmd::SettleTeam { source, .. } = serde_json::from_value(settle).unwrap() else { panic!() };
+        assert_eq!(source, Some(TeamSource { folder_id: "f-1".into(), registration: None }));
     }
 
     #[test]

@@ -20,7 +20,7 @@
  * page sends its first set directly, continuing the same machine's sequence.
  */
 import type { WorkspaceSettings } from "../../ipc/generated/lifecycle/WorkspaceSettings";
-import { membersOf, paneBranch, paneExecutionCwd, paneResumeSessionId, remoteEndpointOf, teamTarget, type DeckState, type Pane, type PaneIdle, type Team, type Workspace } from "../../domain/deck";
+import { membersOf, paneBranch, paneExecutionCwd, paneResumeSessionId, remoteEndpointOf, type DeckState, type Pane, type PaneIdle, type Team, type Workspace } from "../../domain/deck";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { Outcome } from "../../ipc/generated/lifecycle/Outcome";
 import type { SessionKey } from "../../ipc/generated/lifecycle/SessionKey";
@@ -29,7 +29,7 @@ import type { StartFacts } from "../../ipc/generated/lifecycle/StartFacts";
 import type { StartIdle } from "../../ipc/generated/lifecycle/StartIdle";
 import type { StartPane } from "../../ipc/generated/lifecycle/StartPane";
 import type { StartTarget } from "../../ipc/generated/lifecycle/StartTarget";
-import type { TeamBinding } from "../../ipc/generated/lifecycle/TeamBinding";
+import type { TeamSource } from "../../ipc/generated/lifecycle/TeamSource";
 import type { PaneSessionState } from "../ptyManager";
 import type { DeckStore } from "../deckStore";
 
@@ -44,8 +44,8 @@ function canonical(value: unknown): string {
 }
 
 /** Compare exactly the fields that a workspace edit can replace. */
-export function workspaceSettingsOf({ name, mark, cwd, worktreeBaseDir }: Workspace): WorkspaceSettings {
-  return { name, mark: mark ?? null, cwd, worktreeBaseDir };
+export function workspaceSettingsOf({ name, mark, worktreeBaseDir }: Workspace): WorkspaceSettings {
+  return { name, mark: mark ?? null, worktreeBaseDir };
 }
 
 /** Whether two facts read the same to the machine. */
@@ -53,22 +53,12 @@ export function sameFact(a: unknown, b: unknown): boolean {
   return canonical(a) === canonical(b);
 }
 
-/** The folder a team's directory belongs to, without the fields a newer
- * build may have saved beside it. Null while its worktree is being made. */
-export function teamBindingOf(ws: Workspace, team: Team): TeamBinding | null {
-  const target = teamTarget(ws, team);
-  switch (target.kind) {
-    case "main":
-      return { kind: "main", folderId: target.folderId };
-    case "linked": {
-      const { folderId, path, registration } = target;
-      return { kind: "linked", folderId, path, registration: { checkout: registration.checkout, admin: registration.admin } };
-    }
-    case "legacy":
-      return { kind: "legacy" };
-    case "pending":
-      return null;
-  }
+/** What ties a team's directory to a project folder, without the fields a
+ * newer build may have saved beside it. */
+export function teamSourceOf({ source }: Pick<Team, "source">): TeamSource | null {
+  if (!source) return null;
+  const { folderId, registration } = source;
+  return { folderId, ...(registration && { registration: { checkout: registration.checkout, admin: registration.admin } }) };
 }
 
 /** A pane's marker, as the machine reads it. */

@@ -35,7 +35,7 @@ export const ws = (id: string, panes: PaneSeed[], teams: Team[] = [team("team-1"
   id,
   instance: createWorkspaceInstance(),
   name: id,
-  cwd: "/tmp",
+  folders: [{ id: "root", path: "/tmp" }],
   worktreeBaseDir: null,
   teams,
   panes: panes.map((pane) => ({ agentType: "claude" as const, ...pane, team: pane.team ?? { teamId: "team-1", role: pane.id, roleId: null } })),

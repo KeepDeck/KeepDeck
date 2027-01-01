@@ -60,7 +60,7 @@ function setup(
       id: "ws-1",
       instance: createWorkspaceInstance(),
       name: "web",
-      cwd: "/repo",
+      folders: [{ id: "root", path: "/repo" }],
       worktreeBaseDir: null,
       panes,
       teams: [

@@ -10,9 +10,10 @@ use keepdeck_lifecycle::domain::doors::Doors;
 use keepdeck_lifecycle::domain::ids::{AttemptId, PaneId, TeamId, WorkspaceId};
 use keepdeck_lifecycle::domain::journal::Ticket;
 use keepdeck_lifecycle::domain::machine::snapshot::snapshot;
+use keepdeck_lifecycle::domain::machine::start::StartFolder;
 use keepdeck_lifecycle::domain::machine::{Clean, Event, Load};
 use keepdeck_lifecycle::domain::model::Answer;
-use keepdeck_lifecycle::domain::world::{DeckFacts, PaneFacts, TeamAtFacts, TeamFacts, WorkspaceFacts};
+use keepdeck_lifecycle::domain::world::{DeckFacts, PaneFacts, ProjectFolder, TeamAtFacts, TeamFacts, WorkspaceFacts};
 use keepdeck_lifecycle_api::SessionId;
 use std::sync::Arc;
 use std::time::Duration;
@@ -55,19 +56,27 @@ pub fn ws() -> WorkspaceId {
     WorkspaceId("ws-a".into())
 }
 
-/// The workspace `ws-a` on /repo, its team-r in the root with panes 1 and 2.
+/// A project folder with nothing recorded of its repository.
+pub fn folder(id: &str, path: &str) -> ProjectFolder {
+    ProjectFolder { id: id.into(), path: Dir::new(path), identity: None, git_identity: None, session_origins: None, common: None }
+}
+
+/// The page's fact of that folder, attached as the deck stood at `revision`.
+pub fn attached(path: &str, revision: u64) -> std::collections::BTreeMap<String, StartFolder> {
+    [("root".to_owned(), StartFolder { cwd: path.into(), assigned_at: Revision(revision) })].into()
+}
+
+/// The workspace `ws-a` on /repo, its team-r in that folder with panes 1 and 2.
 pub fn deck() -> DeckFacts {
     DeckFacts {
         workspaces: vec![WorkspaceFacts {
-            folders: None,
             mark: None,
             id: ws(),
             name: "app".into(),
-            cwd: Dir::new("/repo"),
+            folders: vec![folder("root", "/repo")],
             worktree_base: Some(Dir::new("/wt")),
             archived: false,
             archiving: false,
-            repo: None,
             teams: vec![TeamFacts { common: None, id: TeamId("team-r".into()), at: TeamAtFacts::Attached { cwd: Dir::new("/repo"), branch: None } }],
             panes: vec![
                 PaneFacts { start: None, id: PaneId(1), team: TeamId("team-r".into()), remote: false, suspended: false },

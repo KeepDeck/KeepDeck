@@ -51,13 +51,17 @@ export interface Launch {
  * site of the new team it is the first of — or the agent server it runs on,
  * for one that runs on another machine — in the deck's first workspace
  * unless another is named. */
+/** Where a scenario puts a team. `root` is its workspace's first folder, and
+ * a directory the workspace does not hold yet is added to it as a folder. */
+export type ScenarioSite = Site | { kind: "root" };
+
 export interface AgentAsk {
   agentType?: string;
   role: string;
   team?: string;
   /** Where a new team runs, for an agent that joins none. Absent: the
-   * workspace root. */
-  site?: Site;
+   * workspace's first folder. */
+  site?: ScenarioSite;
   share?: true;
   endpoint?: string;
   workspace?: WorkspaceRef;
@@ -281,7 +285,7 @@ export interface Deck {
   addAgent(ask: AgentAsk): Promise<string>;
   /** A team with nobody on it, made at `site` in the first workspace, or
    * in the one named. */
-  teamUp(name: string, site: Site, workspace?: WorkspaceRef, options?: { share: true }): Promise<string>;
+  teamUp(name: string, site: ScenarioSite, workspace?: WorkspaceRef, options?: { share: true }): Promise<string>;
   /** The intents the page asked of the machine, in order, as they went. */
   intents(): Intent[];
   /** Wait for the pane to be up, its process live and its conversation
@@ -606,7 +610,7 @@ export async function startDeck(
   const { createAppRuntime } = await import("../../app/runtime");
   const { createCommandRegistry } = await import("../../app/commands/registry");
   const sessions = await import("../../app/ptyManager");
-  const { askLease, previewIntent } = await import("../../ipc/lifecycle");
+  const { askLease, locationFor, previewIntent } = await import("../../ipc/lifecycle");
   const { openSession } = await import("../../ipc/session");
   const { inputTerminal, layoutTerminals } = await import("../../ipc/terminal");
   const { windowSubscribe } = await import("../../ipc/window");
@@ -920,7 +924,7 @@ export async function startDeck(
   /** A workspace made, on the deck and with nothing of it owed: until the
    * deck that has it is on disk, what is asked of it is refused as busy. */
   async function makeWorkspace(name: string, cwd: string, worktreeBaseDir: string | null): Promise<WorkspaceRef> {
-    const made = await runtime.orchestrator.createWorkspace({ name, cwd, worktreeBaseDir });
+    const made = await runtime.orchestrator.createWorkspace({ name, folders: [cwd], worktreeBaseDir });
     const id = made.kind === "accepted" ? made.minted.workspace : null;
     if (!id) throw new Error(`no workspace: ${JSON.stringify(made)}`);
     const onDeck = () => runtime.deckStore.getSnapshot().workspaces.find((ws) => ws.id === id);
@@ -969,15 +973,34 @@ export async function startDeck(
     if (!isJsonRecord(reply) || reply.id !== call) throw new Error(`${what} answered another call: ${JSON.stringify(reply)}`);
     return reply;
   }
-  async function placement(ref: WorkspaceRef, site: Site, share?: true) {
-    if (!share) return site;
-    const ws = runtime.deckStore.getSnapshot().workspaces.find((row) => row.id === ref.id && row.instance === ref.instance);
-    if (!ws) throw new Error("workspace gone before Share");
-    if (site.kind === "new") throw new Error("a new worktree has nobody to share with");
-    const [folder, ...others] = ws.folders ?? [{ id: "root", path: ws.cwd }];
-    if (others.length) throw new Error("several folders: pick one and preview it");
-    const target = site.kind === "root" ? { kind: "main" as const } : { kind: "directory" as const, path: site.cwd };
-    const shown = await runtime.previewTeamTarget(ws, folder.id, target);
+  /** The place as the machine takes it: the folder is named, as the form
+   * names the one a person picked. */
+  async function placement(ref: WorkspaceRef, site: ScenarioSite, share?: true): Promise<Site> {
+    const row = () => {
+      const ws = runtime.deckStore.getSnapshot().workspaces.find(({ id, instance }) => id === ref.id && instance === ref.instance);
+      if (!ws) throw new Error("the workspace is gone before its team is asked for");
+      return ws;
+    };
+    if (site.kind === "checked") return site;
+    if (site.kind === "new") {
+      if (share) throw new Error("a new worktree has nobody to share with");
+      if (site.source) return site;
+      const { source } = await locationFor(ref.id, site.place, row().folders[0].id);
+      if (!source) throw new Error("the folder has no repository to make a worktree from");
+      return { ...site, source };
+    }
+    const path = site.kind === "root" ? row().folders[0].path : site.cwd;
+    const held = () => row().folders.find((folder) => folder.path === path);
+    if (!held()) {
+      const added = await runtime.orchestrator.addFolder(ref, path);
+      if (added.kind !== "accepted") throw new Error(`no folder: ${JSON.stringify(added)}`);
+      await host.until(`${path} is a folder of the project`, () => held() !== undefined && noneOut(lastSnapshot(host)), 15_000);
+    }
+    const folder = held();
+    if (!folder) throw new Error(`${path} left the project`);
+    if (!share) return { kind: "existing", cwd: folder.path };
+    const ws = row();
+    const shown = await runtime.previewTeamTarget(ws, folder.id, { kind: "main" });
     if (shown.kind !== "ready") throw new Error(`cannot share: ${JSON.stringify(shown)}`);
     return { kind: "checked" as const, checked: shown.checked, users: shown.users, share };
   }

@@ -43,7 +43,7 @@ describe("sessionYolo", () => {
       id: "away",
       instance: createWorkspaceInstance(),
       name: "away",
-      cwd: "/repo",
+      folders: [{ id: "root", path: "/repo" }],
       worktreeBaseDir: null,
       panes: [pane("left", "left-yolo"), pane("entered", "entered-yolo"), pane("native", "shared", "opencode-native")],
     };

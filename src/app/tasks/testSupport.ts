@@ -26,7 +26,7 @@ export const workspace = (id: string, name: string, panes: Pane[], teams?: Team[
     id,
     instance: createWorkspaceInstance(),
     name,
-    cwd: "/repo",
+    folders: [{ id: "root", path: "/repo" }],
     worktreeBaseDir: null,
     panes,
     ...(teams && { teams }),

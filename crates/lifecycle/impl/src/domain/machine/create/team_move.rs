@@ -2,7 +2,7 @@
 //! row, its directory and the starts of its panes stay as they are until
 //! the deck has saved the new target. An outcome nobody can prove is kept
 //! on record and holds only the new place.
-use super::{create_mut, durable, made_binding, place, work_create, Create, CreateStage};
+use super::{create_mut, durable, made_source, place, work_create, Create, CreateStage};
 use crate::domain::command::{Cmd, Outcome, TeamDestination};
 use crate::domain::dir::Dir;
 use crate::domain::doors::{CreateError, Created};
@@ -39,15 +39,15 @@ fn saved_target(state: &State, workspace: &WorkspaceId, team: &TeamId) -> Saved 
     let fact = state.starts.facts.as_ref()
         .and_then(|facts| facts.workspaces.get(workspace)?.teams.get(team))
         .filter(|fact| &Dir::new(&fact.cwd) == cwd);
-    match fact.and_then(|fact| fact.target.clone()) {
-        Some(target) => Saved::At(TeamDestination { cwd: cwd.clone(), branch: branch.clone(), target }),
+    match fact {
+        Some(fact) => Saved::At(TeamDestination { cwd: cwd.clone(), branch: branch.clone(), source: fact.source.clone() }),
         None => Saved::Unknown,
     }
 }
 
 fn destination(ws: &Workspace, ticket: &Ticket) -> Option<TeamDestination> {
-    let target = made_binding(ws, ticket)?;
-    Some(TeamDestination { cwd: ticket.path.clone(), branch: Some(ticket.branch.clone()), target })
+    let source = Some(made_source(ws, ticket)?);
+    Some(TeamDestination { cwd: ticket.path.clone(), branch: Some(ticket.branch.clone()), source })
 }
 
 fn not_moved(path: &Dir) -> Answer {

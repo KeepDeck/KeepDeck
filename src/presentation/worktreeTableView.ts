@@ -105,17 +105,13 @@ export function worktreeFolder(path: string, repo: string): string {
 
 type Holder = Pick<WorktreeRowView, "holder" | "holderKind" | "team">;
 
-export function worktreeSources(workspace: Workspace): readonly ProjectFolder[] {
-  return workspace.folders ?? [{ id: "root", path: workspace.cwd }];
-}
-
 /** Who holds `path`: a workspace's own folder, the machine's word on it — a
  * worktree being made or removed there, a team (here, or in another
  * workspace — an archived one said so), a session running there or a team
  * this deck does not show — or nobody. Claims that could not be read
  * (`null`) hold it too: «free» is the machine's answer, never a guess. */
 function holderOf(path: string, claims: readonly Claim[] | null, workspace: Workspace, workspaces: readonly Workspace[]): Holder {
-  const roots = workspaces.filter((ws) => worktreeSources(ws).some((folder) => sameDirectory(folder.path, path)));
+  const roots = workspaces.filter((ws) => ws.folders.some((folder) => sameDirectory(folder.path, path)));
   if (roots.length > 0) {
     const elsewhere = roots.filter((ws) => ws.id !== workspace.id).map((ws) => ws.name);
     return {
@@ -165,7 +161,7 @@ export function worktreeTableView(
   workspaces: readonly Workspace[],
 ): WorktreeTableView | null {
   if (listed.length === 0) return null;
-  const multipleSources = worktreeSources(workspace).length > 1;
+  const multipleSources = workspace.folders.length > 1;
   const rows = listed.map(({ source, checkout, claims }): WorktreeRowView => {
     const holder = holderOf(checkout.path, claims, workspace, workspaces);
     const folder = worktreeFolder(checkout.path, source.path);

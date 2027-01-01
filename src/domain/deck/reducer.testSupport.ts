@@ -24,7 +24,7 @@ export const teamedWorkspace = (
   id,
   instance: createWorkspaceInstance(),
   name: id,
-  cwd: "/tmp",
+  folders: [{ id: "root", path: "/tmp" }],
   worktreeBaseDir: null,
   teams: [team(teamId)],
   panes: paneIds.map((paneId) => ({

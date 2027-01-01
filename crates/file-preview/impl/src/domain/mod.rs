@@ -143,8 +143,8 @@ pub struct PreviewTarget {
     pub team: Option<String>,
     #[ts(type = "number")]
     pub assigned_at: u64,
-    /// The directory of a pane whose team has moved on. Absent for the first
-    /// folder and for teams, and in requests written before it existed.
+    /// The directory of a pane whose team has moved on. Absent for project
+    /// folders and for teams, and in requests written before it existed.
     #[serde(default)]
     #[ts(optional)]
     pub start: Option<String>,
@@ -169,7 +169,7 @@ pub(crate) struct Binding {
     pub instance: String,
     pub team: Option<String>,
     pub directory: LiveDirectory,
-    /// Held by panes alone, not by the first folder or a team.
+    /// Held by panes alone, not by a project folder or a team.
     #[serde(default)]
     pub start: bool,
 }
@@ -209,20 +209,20 @@ fn root_name(cwd: &str) -> std::borrow::Cow<'_, str> {
 }
 
 // Input paths are absolute and normalized by the descriptor adapter.
-// A workspace and its teams can intentionally share the workspace directory.
+// A project folder and the teams in it intentionally share one directory.
 // A separate worktree, even a nested one, owns its own dependencies.
 pub(crate) fn select(roots: &LiveRoots, path: &str) -> Result<Binding, PreviewFailure> {
     let path = path_name(path);
     let mut best = None;
     let mut depth = 0;
     for (id, ws) in roots.0.iter() {
-        let home = root_name(&ws.directory.cwd);
+        let at_folder = |dir: &LiveDirectory| ws.folders.values().any(|folder| root_name(&folder.cwd) == root_name(&dir.cwd));
         let teams = ws
             .teams
             .iter()
-            .filter(|(_, dir)| root_name(&dir.cwd) != home)
+            .filter(|(_, dir)| !at_folder(dir))
             .map(|(team, dir)| (Some(team.0.clone()), dir));
-        for (team, directory) in std::iter::once((None, &ws.directory)).chain(teams) {
+        for (team, directory) in ws.folders.values().map(|folder| (None, folder)).chain(teams) {
             let root = root_name(&directory.cwd);
             if root.is_empty()
                 || root.len() < depth
@@ -241,7 +241,7 @@ pub(crate) fn select(roots: &LiveRoots, path: &str) -> Result<Binding, PreviewFa
         }
     }
     // A pane's own directory only adds a deeper root. At an equal path the
-    // first folder or team found above decides, a conflict there included.
+    // project folder or team found above decides, a conflict there included.
     let mut holder = None;
     for (id, ws) in roots.0.iter() {
         for directory in ws.starts.values() {

@@ -177,16 +177,17 @@ pub(super) fn project(
     cancelled: &AtomicBool,
 ) -> Reply {
     let read = |current_common| {
-        let first = Path::new(&project.directory.cwd).canonicalize().ok();
+        let folders: BTreeSet<_> = project.folders.values()
+            .filter_map(|folder| Path::new(&folder.cwd).canonicalize().ok()).collect();
         let mut teams = BTreeMap::<PathBuf, Vec<TeamId>>::new();
         for (id, team) in &project.teams {
             if let Ok(path) = Path::new(&team.cwd).canonicalize() {
                 teams.entry(path).or_default().push(id.clone());
             }
         }
-        let legacy = project.legacy_git_first.map(|_| (None, &project.directory.cwd, None));
-        let sources = legacy.into_iter().chain(project.git_folders.iter().map(|(id, folder)| {
-            (Some(id), &folder.directory.cwd, Some(folder))
+        let unproven = project.unproven.iter().filter_map(|id| Some((id, &project.folders.get(id)?.cwd, None)));
+        let sources = unproven.chain(project.git_folders.iter().map(|(id, folder)| {
+            (id, &folder.directory.cwd, Some(folder))
         }));
         let mut seen = BTreeSet::new();
         let mut catalog = GitProjectWorktrees { repositories: Vec::new(), unavailable: Vec::new() };
@@ -231,14 +232,14 @@ pub(super) fn project(
                             registration: if available { row.linked_id(checkout) } else { None },
                             path: path(&row.path)?, head: row.head, branch: row.branch,
                             main: row.main, locked: row.locked, available,
-                            workspace: available && first.as_ref() == Some(&row.path),
+                            workspace: available && folders.contains(&row.path),
                             teams: if available { teams.get(&row.path).cloned().unwrap_or_default() } else { Vec::new() },
                         });
                     }
                 }
                 content::verify(&source, cancelled)?;
                 Ok(Some(GitProjectRepository {
-                    folder_id: id.cloned(), folder_path: cwd.clone(), current, worktrees,
+                    folder_id: Some(id.clone()), folder_path: cwd.clone(), current, worktrees,
                 }))
             })();
             match result {

@@ -3,7 +3,7 @@
  * `roots.ts`, and nothing in `src/app` or `src/domain` spells its own.
  *
  * A guard, not a proof. It catches the two shapes a copy has taken — the
- * coalescence `?? ws.cwd` and the ternary on the attached variant — and it
+ * coalescence `?? ws.folders[0]` and the ternary on the attached variant — and it
  * is deliberately narrow: `||`, a re-invented rule, or a fallback moved into
  * a helper all walk past it. What it buys is that every copy has to be made
  * on purpose and named here.
@@ -14,14 +14,9 @@ import { describe, expect, it } from "vitest";
 
 const SRC = fileURLToPath(new URL("../../", import.meta.url));
 
-/** Model discovery can precede checkout creation. */
-const ALLOWED = new Map([
-  ["domain/deck/roots.ts", "return placedAt(team.location) ?? ws.cwd;"],
-]);
-
 const COPIES = [
-  /\?\?\s*(?:ws|workspace)\.cwd\b/,
-  /kind === "attached"\s*\?\s*[\w.]+\.cwd\s*:\s*(?:ws|workspace)\.cwd\b/,
+  /\?\?\s*(?:(?:ws|workspace)\.)?folders\[0\]/,
+  /kind === "attached"\s*\?\s*[\w.]+\.cwd\s*:\s*(?:(?:ws|workspace)\.)?folders\[0\]/,
 ];
 
 function productionSources(area: "app" | "domain"): string[] {
@@ -81,21 +76,13 @@ describe("a pane's directory has one formula", () => {
 
   it.each(files)("%s spells no copy of it", (file) => {
     const source = readFileSync(`${SRC}${file}`, "utf8");
-    const allowed = ALLOWED.get(file);
     for (const [number, line] of source.split("\n").entries()) {
-      if (allowed !== undefined && line.includes(allowed)) continue;
       for (const copy of COPIES) {
         expect(
           line,
           `${file}:${number + 1} derives a pane's directory itself — read paneExecutionCwd instead`,
         ).not.toMatch(copy);
       }
-    }
-  });
-
-  it("keeps allowances only for lines still in use", () => {
-    for (const [file, line] of ALLOWED) {
-      expect(readFileSync(`${SRC}${file}`, "utf8")).toContain(line);
     }
   });
 });

@@ -5,14 +5,16 @@ import type { TeamTargetPreview } from "../ipc/generated/lifecycle/TeamTargetPre
 
 /** The lifecycle answer supplied to tests of the two page doors. */
 export function teamPreview(ws: Workspace, folderId: string, target: ExistingTeamTarget, users: LocationUser[]): TeamTargetPreview {
-  const cwd = target.kind === "main" ? ws.cwd : target.path;
+  const folder = ws.folders.find(({ id }) => id === folderId)?.path;
+  if (folder === undefined) return { kind: "refused", refusal: { kind: "workspaceChanged" } };
+  const cwd = target.kind === "main" ? folder : target.path;
   return {
     kind: "ready", users, requiresShare: users.length > 0,
     checked: {
       request: { workspace: ws.id, instance: ws.instance, team: null, folderId, target },
-      previous: null, folder: ws.cwd, resolvedFolder: ws.cwd, folderKey: "1:2", folderIdentity: null,
+      previous: null, folder, resolvedFolder: folder, folderKey: "1:2", folderIdentity: null,
       directoryKey: null, directoryIdentity: null, cwd, resolved: cwd, git: null,
-      binding: cwd === ws.cwd ? { kind: "main", folderId } : { kind: "legacy" },
+      source: { folderId, ...(cwd !== folder && { registration: { checkout: "1:3", admin: "1:4" } }) },
     },
   };
 }

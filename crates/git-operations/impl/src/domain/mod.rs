@@ -47,14 +47,14 @@ impl Roots {
 
     pub(crate) fn resolve(&self, target: &GitTarget) -> Option<&LiveDirectory> {
         let ws = self.live.0.get(&target.workspace)?;
-        if ws.instance != target.instance || ws.directory.assigned_at != target.assigned_at {
+        if ws.instance != target.instance || ws.assigned_at != target.assigned_at {
             return None;
         }
         let folder = target.folder_id.as_deref();
         let at = match (&target.linked, &target.team) {
             (Some(_), Some(_)) => return None,
             // Its own grant is the source folder's. Losing that loses this.
-            (Some(_), None) => ws.linked_source(folder)?,
+            (Some(_), None) => ws.linked_source(folder?)?,
             (None, team) => ws.git_directory(team.as_ref().map(|t| &t.id), folder)?,
         };
         target.team.as_ref().is_none_or(|team| team.assigned_at == at.assigned_at).then_some(at)
@@ -67,9 +67,10 @@ fn project_changed(before: Option<&Arc<LiveWorkspace>>, now: Option<&Arc<LiveWor
     let (Some(before), Some(now)) = (before, now) else {
         return before.is_some() || now.is_some();
     };
-    let LiveWorkspace { instance, directory, teams, git_folders, legacy_git_first, starts: _ } = &**before;
-    *instance != now.instance || *directory != now.directory || *teams != now.teams
-        || *git_folders != now.git_folders || *legacy_git_first != now.legacy_git_first
+    let LiveWorkspace { instance, assigned_at, generation, folders, teams, git_folders, unproven, starts: _ } = &**before;
+    *instance != now.instance || *assigned_at != now.assigned_at || *generation != now.generation
+        || *folders != now.folders || *teams != now.teams
+        || *git_folders != now.git_folders || *unproven != now.unproven
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1564,7 +1565,7 @@ mod tests {
             workspace: WorkspaceId("ws-1".into()),
             instance: "first".into(),
             assigned_at: 4,
-            team: None, folder_id: None, linked: None,
+            team: None, folder_id: Some("root".into()), linked: None,
         }
     }
 
@@ -1573,13 +1574,15 @@ mod tests {
             instance: target().instance,
             teams: BTreeMap::new(),
             git_folders: BTreeMap::new(),
-            legacy_git_first: None,
+            unproven: ["root".to_owned()].into(),
             starts: BTreeMap::new(),
-            directory: LiveDirectory {
+            assigned_at: 4,
+            generation: 1,
+            folders: [("root".to_owned(), LiveDirectory {
                 cwd: "/selected".into(),
                 assigned_at: 4,
                 generation: version,
-            },
+            })].into(),
         };
         Roots {
             version,
@@ -2098,14 +2101,15 @@ mod tests {
     }
 
     #[test]
-    fn a_catalog_started_before_legacy_folder_rebinding_cannot_publish_after_it_returns() {
+    fn a_catalog_started_before_a_folder_was_rebound_cannot_publish_after_it_returns() {
         fn project_roots(version: u64, generation: u64) -> Roots {
             let mut state = roots(1);
             state.version = version;
             let workspace = Arc::make_mut(&mut state.live.0)
                 .get_mut(&target().workspace)
                 .unwrap();
-            Arc::make_mut(workspace).legacy_git_first = Some(generation);
+            let other = LiveDirectory { cwd: "/other".into(), assigned_at: 4, generation };
+            Arc::make_mut(workspace).folders.insert("other".into(), other);
             state
         }
 

@@ -72,7 +72,7 @@ function deckWith(paneName?: string): Workspace[] {
       id: "ws-1",
       instance: workspaceInstance,
       name: "Alpha",
-      cwd: "/repo",
+      folders: [{ id: "root", path: "/repo" }],
       worktreeBaseDir: null,
       teams: [{ id: "team-1", name: "Alpha", location: { kind: "attached", cwd: "/repo" } }],
       panes: [

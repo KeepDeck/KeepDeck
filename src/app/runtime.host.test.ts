@@ -21,14 +21,14 @@ describe("the page on the host", () => {
   it("makes a workspace and an agent in it, and the agent starts and binds its conversation", async () => {
     deck = await startDeck(host());
     const { runtime } = deck;
-    const made = await runtime.orchestrator.createWorkspace({ name: "ws", cwd: host().work, worktreeBaseDir: null });
+    const made = await runtime.orchestrator.createWorkspace({ name: "ws", folders: [host().work], worktreeBaseDir: null });
     expect(made.kind).toBe("accepted");
     const ws = runtime.deckStore.getSnapshot().workspaces[0];
     if (!ws) throw new Error("no workspace on the deck");
     const added = await runtime.orchestrator.createTeam({
       workspace: { id: ws.id, instance: ws.instance },
       name: "",
-      site: { kind: "root" },
+      site: { kind: "existing", cwd: host().work },
       member: { pane: { agentType: STUB_AGENT }, role: "lead", asker: "agent" },
     });
     expect(added.kind).toBe("accepted");

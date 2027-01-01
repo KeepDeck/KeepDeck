@@ -5,7 +5,6 @@ import {
   unheldRemovalWords,
   WORKTREE_WORDS,
   worktreeRemovalConfirm,
-  worktreeSources,
   worktreeTableView,
   type ListedWorktree,
   type WorktreeRemovalConfirm,
@@ -36,7 +35,7 @@ export interface WorktreesSectionProps {
 
 export function WorktreesSection(props: WorktreesSectionProps) {
   const { workspace } = props;
-  const sources = worktreeSources(workspace);
+  const sources = workspace.folders;
   // Give the list and its confirmations one lifetime for these bindings.
   // Switching away and back mounts a fresh list even when the paths match.
   const key = JSON.stringify([workspace.id, workspace.instance, sources.map(({ id, path }) => [id, path])]);

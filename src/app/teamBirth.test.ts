@@ -7,7 +7,7 @@ const ws = (id: string, name: string, teams: { id: string; name: string; cwd: st
   id,
   instance: createWorkspaceInstance(),
   name,
-  cwd: "/repo",
+  folders: [{ id: "root", path: "/repo" }],
   worktreeBaseDir: "/wt",
   panes: [],
   teams: teams.map((team) => ({ id: team.id, name: team.name, location: { kind: "attached", cwd: team.cwd } })),

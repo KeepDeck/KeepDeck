@@ -124,9 +124,7 @@ export const refusals: Refusal[] = [
     "kind": "relativeCwd"
   },
   {
-    "kind": "cwdNotEmpty",
-    "panes": 2,
-    "teams": 1
+    "kind": "directoryRequired"
   },
   {
     "kind": "markTooLong"
@@ -391,9 +389,7 @@ export const replies: Reply[] = [
     "answer": {
       "kind": "refused",
       "refusal": {
-        "kind": "cwdNotEmpty",
-        "panes": 2,
-        "teams": 1
+        "kind": "directoryRequired"
       }
     },
     "kind": "answered"
@@ -678,7 +674,6 @@ export const dues: Due[] = [
   {
     "cmd": {
       "draft": {
-        "cwd": "/repo",
         "folders": [
           {
             "id": "root",
@@ -700,7 +695,6 @@ export const dues: Due[] = [
   {
     "cmd": {
       "expected": {
-        "cwd": "",
         "mark": null,
         "name": "",
         "worktreeBaseDir": null
@@ -708,7 +702,6 @@ export const dues: Due[] = [
       "instance": "i",
       "kind": "applyWorkspaceEdit",
       "target": {
-        "cwd": "",
         "mark": null,
         "name": "",
         "worktreeBaseDir": null
@@ -739,7 +732,10 @@ export const dues: Due[] = [
       "place": {
         "branch": null,
         "cwd": "/repo",
-        "kind": "attached"
+        "kind": "attached",
+        "source": {
+          "folderId": "root"
+        }
       },
       "team": "team-n",
       "workspace": "ws-a"
@@ -828,7 +824,6 @@ export const dues: Due[] = [
   {
     "cmd": {
       "kind": "movePane",
-      "newRoot": false,
       "pane": "pane-5",
       "role": "reviewer",
       "to": "team-r",
@@ -1498,9 +1493,8 @@ export const dues: Due[] = [
       "from": {
         "branch": null,
         "cwd": "/repo",
-        "target": {
-          "folderId": "root",
-          "kind": "main"
+        "source": {
+          "folderId": "root"
         }
       },
       "kind": "moveTeam",
@@ -1508,10 +1502,8 @@ export const dues: Due[] = [
       "to": {
         "branch": "review",
         "cwd": "/wt/review",
-        "target": {
+        "source": {
           "folderId": "k0",
-          "kind": "linked",
-          "path": "/wt/review",
           "registration": {
             "admin": "1:4",
             "checkout": "1:3"

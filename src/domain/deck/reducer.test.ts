@@ -529,7 +529,7 @@ describe("deckReducer pane naming", () => {
           id: "a",
           instance: createWorkspaceInstance(),
           name: "a",
-          cwd: "/tmp",
+          folders: [{ id: "root", path: "/tmp" }],
           worktreeBaseDir: null,
           teams: [team("team-a")],
           panes: [{ id: "a-1", agentType: "claude", team: { roleId: null, teamId: "team-a", role: "a-1" }, autoTitle: "same" }],

@@ -58,8 +58,8 @@ export function refusalText(refusal: Refusal): string {
       return "A workspace needs a working directory.";
     case "relativeCwd":
       return "The working directory must be a full path.";
-    case "cwdNotEmpty":
-      return "The working directory is set by the project’s first folder and cannot be edited directly.";
+    case "directoryRequired":
+      return "Name a directory for the team: this project has no single folder to start in.";
     case "markTooLong":
       return "A mark holds at most two characters.";
     case "worktreeNotCreated":

@@ -40,15 +40,13 @@ fn claimed(home: &std::path::Path) -> crate::single::Owned {
 fn deck(cwd: &str) -> DeckFacts {
     DeckFacts {
         workspaces: vec![WorkspaceFacts {
-            folders: None,
             mark: None,
             id: ws(),
             name: "app".into(),
-            cwd: Dir::new(cwd),
+            folders: vec![crate::lifecycle::testing::folder("root", cwd)],
             worktree_base: None,
             archived: false,
             archiving: false,
-            repo: None,
             teams: vec![TeamFacts { common: None, id: TeamId("team-r".into()), at: TeamAtFacts::Attached { cwd: Dir::new(cwd), branch: None } }],
             panes: vec![
                 PaneFacts { start: None, id: PaneId(1), team: TeamId("team-r".into()), remote: false, suspended: false },

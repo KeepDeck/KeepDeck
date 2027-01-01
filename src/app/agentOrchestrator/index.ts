@@ -2,7 +2,7 @@ import type { AgentRestartMode } from "../../domain/agents";
 import type { CwdArmAsk, McpAccessAsk, SpawnPlan } from "../spawnSpecs";
 import type { WorkspacePatch } from "../../ipc/generated/lifecycle/WorkspacePatch";
 import type { Site } from "../../ipc/generated/lifecycle/Site";
-import type { AgentLifecycle, Pane, RunningTeams, SpawnConfig, TeamActs, UnheldRemovalRequest, Workspace } from "../../domain/deck";
+import type { AgentLifecycle, Pane, RunningTeams, TeamActs, UnheldRemovalRequest, Workspace } from "../../domain/deck";
 import type { AgentDraft, Consent, IntentOutcome, MemberAnswer, MemberAsker, ResumeOutcome, SuspendResult } from "../../domain/lifecycle";
 import type { SessionHandle } from "../../domain/journal";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
@@ -67,7 +67,7 @@ export interface AgentOrchestrator {
   /** Make a workspace, born empty. The observer can hear application
    * before the intent's final answer. */
   createWorkspace(
-    config: SpawnConfig | { name: string; folders: readonly string[]; worktreeBaseDir?: string | null },
+    config: { name: string; folders: readonly string[]; worktreeBaseDir?: string | null },
     observer?: WorkspaceCreationObserver,
   ): Promise<IntentOutcome>;
   changeFolder(plan: FolderChangePlan): Promise<IntentOutcome>;

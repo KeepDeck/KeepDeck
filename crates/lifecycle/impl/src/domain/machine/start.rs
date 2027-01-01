@@ -46,45 +46,41 @@ pub struct StartFacts {
     pub panes: BTreeMap<PaneId, StartPane>,
 }
 
-/// Identity of one assignment of a workspace to its root. Kept only for
-/// this page lifetime, including when two moves are sent as one update.
+/// Identity of one stay of a workspace on the page. Kept only for this page
+/// lifetime, including when two moves are sent as one update.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub struct StartWorkspace {
-    // Older pages reported only active workspaces with a single root.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub folder_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub archived: Option<bool>,
     pub instance: String,
-    pub cwd: String,
-    // First folder assignment across archive and restore. Older pages
-    // only reported assigned_at, which also changes with visibility.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub folder_assigned_at: Option<Revision>,
+    /// Moves when it is opened, archived or restored, never with a folder.
     pub assigned_at: Revision,
+    /// Its attached folders by their ids.
+    pub folders: BTreeMap<String, StartFolder>,
     #[serde(default)]
     pub teams: BTreeMap<TeamId, StartDirectory>,
+}
+
+/// One attachment of a folder, kept across archive and restore.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct StartFolder {
+    pub cwd: String,
+    pub assigned_at: Revision,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub struct StartDirectory {
-    /// Only a Main target follows a verified move of this folder.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub folder_id: Option<String>,
     pub cwd: String,
     pub assigned_at: Revision,
-    /// The saved binding as a whole. Older pages reported Main alone.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub target: Option<crate::domain::command::TeamBinding>,
+    /// What the deck keeps of how the directory was verified, if anything.
+    pub source: Option<crate::domain::command::TeamSource>,
 }
 
 /// One pane, as the page has it.

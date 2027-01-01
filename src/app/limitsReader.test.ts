@@ -27,7 +27,7 @@ function lane(reads: Record<string, () => Promise<LimitsRead>>, { live = [] as s
   const actions = createDeckActions(store);
   const start = (agentType: string, id: string) =>
     actions.createWorkspace(
-      seatOnRoot({ id: `ws-${id}`, instance: createWorkspaceInstance(), name: id, cwd: "/repo", worktreeBaseDir: null, panes: [{ id, agentType }] }),
+      seatOnRoot({ id: `ws-${id}`, instance: createWorkspaceInstance(), name: id, folders: [{ id: "root", path: "/repo" }], worktreeBaseDir: null, panes: [{ id, agentType }] }),
     );
   const stop = (id: string) => actions.suspendPanes(`ws-${id}`, [id]);
   live.forEach((agent, index) => start(agent, `live-${index}`));

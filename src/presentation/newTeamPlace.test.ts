@@ -28,7 +28,7 @@ it("opens on the worktree it was asked for, and puts nothing in its place once t
 });
 
 it("opens a standing team's form on its own place, which is no change, and sends what the team leaves with a new worktree", () => {
-  const draft = openPlace(FOLDERS, startOfTeam({ target: { kind: "linked", folderId: "k0", path: UART, registration: KEY } }, FOLDERS));
+  const draft = openPlace(FOLDERS, startOfTeam({ source: { folderId: "k0", registration: KEY }, location: { kind: "attached", cwd: UART } }, FOLDERS));
   const previous = { cwd: UART, branch: "uart", generation: 4 };
   const source = { instance: "i", folderId: "k0", checkout: "c" };
   const facts: FolderFacts = {

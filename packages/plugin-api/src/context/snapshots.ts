@@ -14,7 +14,9 @@ export interface WorkspaceRef {
 
 export interface WorkspaceSnapshot extends WorkspaceRef {
   name: string;
-  cwd: string;
+  /** The project's folder while it has exactly one. A project can have none
+   * or several equal ones: then nothing stands for it as a whole. */
+  cwd?: string;
   panes: PaneSnapshot[];
   /** The teams running here — every one, whether or not a pane is on it.
    * A pane's `team` names one of these by id. */

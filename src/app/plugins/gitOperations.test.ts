@@ -80,7 +80,7 @@ function checkout(scope: string, graphVersion = "refs"): GitSnapshot {
   };
 }
 
-function firstFolderCatalog(folderId: string | null, folderPath = "/private") {
+function folderCatalog(folderId: string, folderPath = "/private") {
   return { unavailable: [], repositories: [{ folderId, folderPath, current: true, worktrees: [] }] };
 }
 
@@ -112,8 +112,9 @@ function activate<T>(attribute: string, value: string, run: (click: MouseEvent) 
 
 function fixture(doors?: Parameters<typeof createGitOperations>[3]) {
   const root = {
-    instance: workspace.instance, cwd: "/private", assignedAt: 4,
-    teams: { review: { cwd: "/other", assignedAt: 8 } },
+    instance: workspace.instance, assignedAt: 4,
+    folders: { root: { cwd: "/private", assignedAt: 4 } },
+    teams: { review: { cwd: "/other", assignedAt: 8, source: null } },
   };
   const roots = new Map([[workspace.id, root]]);
   const ipc = {
@@ -171,7 +172,7 @@ function fixture(doors?: Parameters<typeof createGitOperations>[3]) {
     conflict: vi.fn<typeof gitOperations.conflict>(),
     planIntegration: vi.fn<typeof gitOperations.planIntegration>(),
     worktrees: vi.fn<typeof gitOperations.worktrees>(),
-    projectWorktrees: vi.fn<typeof gitOperations.projectWorktrees>().mockResolvedValue(firstFolderCatalog(null, root.cwd)),
+    projectWorktrees: vi.fn<typeof gitOperations.projectWorktrees>().mockResolvedValue(folderCatalog("root")),
     planWorktree: vi.fn<typeof gitOperations.planWorktree>(),
     remotes: vi.fn<typeof gitOperations.remotes>(),
     planRemote: vi.fn<typeof gitOperations.planRemote>(),
@@ -521,11 +522,7 @@ describe("Git activation and scope", () => {
     expect(ipc.startPlan).not.toHaveBeenCalled();
   });
 
-  it.each([
-    { folderId: "root", loading: false },
-    { folderId: "root", loading: true },
-    { folderId: null, loading: false },
-  ])("opens a registered worktree from first folder $folderId with catalog loading=$loading", async ({ folderId, loading }) => {
+  it.each([false, true])("opens a registered worktree of the project's folder with catalog loading=%s", async (loading) => {
     const onReviewScope = vi.fn(() => vi.fn());
     const { service, ipc } = fixture({ pickParent: vi.fn(), onReviewScope });
     await service.discover(workspace);
@@ -539,7 +536,7 @@ describe("Git activation and scope", () => {
     const run = (event: MouseEvent) => service.openWorktree("first", row.id, event);
     expect(await activate("gitOpen", "other", run)).toEqual(revoked);
     expect(ipc.projectWorktrees).not.toHaveBeenCalled();
-    const catalog = firstFolderCatalog(folderId);
+    const catalog = folderCatalog("root");
     const read = deferred<typeof catalog>();
     ipc.projectWorktrees.mockResolvedValue(catalog);
     if (loading) ipc.projectWorktrees.mockReturnValueOnce(read.promise);
@@ -548,7 +545,7 @@ describe("Git activation and scope", () => {
     const visibleCatalog = loading ? loadCatalog("first") : undefined;
     const linked = { ...result("linked"), linked: true, checkoutId: "linked" };
     ipc.discover.mockImplementationOnce((_owner, target) =>
-      target.folderId === (folderId ?? undefined) ? Promise.resolve(linked) : Promise.reject("revoked"));
+      target.folderId === "root" ? Promise.resolve(linked) : Promise.reject("revoked"));
     const opening = activate("gitOpen", row.id, run);
     if (visibleCatalog) {
       expect(await loadCatalog("other")).toEqual(revoked);
@@ -560,8 +557,7 @@ describe("Git activation and scope", () => {
     });
     expect(ipc.projectWorktrees).toHaveBeenCalledExactlyOnceWith("owner", "first");
     expect(ipc.discover).toHaveBeenLastCalledWith("owner", {
-      workspace: workspace.id, instance: workspace.instance, assignedAt: 4, team: null,
-      ...(folderId !== null && { folderId }),
+      workspace: workspace.id, instance: workspace.instance, assignedAt: 4, team: null, folderId: "root",
       linked: { path: "/external", registration: "registered" },
     }, 2);
     expect(await service.snapshot("first")).toEqual(revoked);
@@ -569,6 +565,18 @@ describe("Git activation and scope", () => {
     expect(await service.snapshot("linked")).toEqual({ ok: true, value: checkout("linked") });
     expect(onReviewScope).toHaveBeenCalledOnce();
     expect(onReviewScope.mock.results[0].value).toHaveBeenCalledOnce();
+  });
+
+  it("answers for a project only through its single folder, and ends with that folder's stay", async () => {
+    const { service, ipc, root } = fixture();
+    await service.discover(workspace);
+    root.folders.root = { cwd: "/private", assignedAt: 5 };
+    expect(await service.snapshot("first")).toEqual(revoked);
+    for (const folders of [{}, { ...root.folders, other: { cwd: "/second", assignedAt: 6 } }]) {
+      Object.assign(root, { folders });
+      expect(await service.discover(workspace)).toEqual(revoked);
+    }
+    expect(ipc.discover).toHaveBeenCalledOnce();
   });
 
   it("keeps the active checkout if a local worktree's project source is missing or the click is cancelled", async () => {
@@ -587,7 +595,7 @@ describe("Git activation and scope", () => {
     const opening = open(controller.signal);
     expect(ipc.projectWorktrees).toHaveBeenCalledTimes(2);
     controller.abort();
-    read.resolve(firstFolderCatalog("root"));
+    read.resolve(folderCatalog("root"));
     expect(await opening).toEqual(revoked);
     expect(ipc.discover).toHaveBeenCalledOnce();
     expect(await service.snapshot("first")).toEqual({ ok: true, value: snapshot("first") });
@@ -641,7 +649,7 @@ describe("Git activation and scope", () => {
     await attempted.promise;
     await service.discover(workspace, "review");
     if (stage === "catalog") {
-      catalog.resolve(firstFolderCatalog("root"));
+      catalog.resolve(folderCatalog("root"));
       expect(await pending).toEqual(revoked);
       expect(ipc.discover).toHaveBeenCalledTimes(2);
     } else {
@@ -1233,7 +1241,7 @@ describe("Git activation and scope", () => {
     expect(bridge.mock.calls).toEqual([
       ["git_operations_bind"],
       ["git_operations_discover", { owner: "owner", selection: 1, target: { ...target, team: { id: "review", assignedAt: 8 } } }],
-      ["git_operations_discover", { owner: "owner", selection: 2, target: { ...target, team: null } }],
+      ["git_operations_discover", { owner: "owner", selection: 2, target: { ...target, team: null, folderId: "root" } }],
       ["git_operations_snapshot", { owner: "owner", scope: "b" }],
       ["git_operations_wait", { owner: "owner", scope: "b" }],
       ["git_operations_commit_requirements", { owner: "owner", scope: "b" }],

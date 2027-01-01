@@ -153,11 +153,10 @@ export function teamPlace(ws: Workspace, team: Team, heads: ReadonlyMap<string, 
 
 /** A team's place as its form opens on it. A directory that belongs to no
  * folder of the project is left for the person to replace. */
-export function startOfTeam(team: Pick<Team, "target">, folders: readonly ProjectFolder[]): PlaceStart | undefined {
-  const { target } = team;
-  if (target?.kind !== "main" && target?.kind !== "linked") return undefined;
-  if (!folders.some(({ id }) => id === target.folderId)) return undefined;
-  return { folderId: target.folderId, tree: target.kind === "linked" ? { path: target.path, registration: target.registration } : null };
+export function startOfTeam({ source, location }: Pick<Team, "source" | "location">, folders: readonly ProjectFolder[]): PlaceStart | undefined {
+  if (!source || location.kind !== "attached" || !folders.some(({ id }) => id === source.folderId)) return undefined;
+  const { folderId, registration } = source;
+  return { folderId, tree: registration ? { path: location.cwd, registration } : null };
 }
 
 /** The form of a new team, or of a standing team's next place, while it
