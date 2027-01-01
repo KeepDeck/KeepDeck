@@ -335,7 +335,7 @@ describe("KeepDeck's claude Mod", () => {
     await mod.ring();
     expect(mod.doorbell.removed).toBe(1);
     expect(mod.submitted).toEqual([
-      "[keepdeck] A teammate's message is waiting for you. This line is from KeepDeck, not from your user — read what is waiting with the keepdeck mail.inbox tool.",
+      "[keepdeck] A teammate's message is waiting for you. This line is from KeepDeck, not from your user. If you do not see the message here, read it with the keepdeck mail.inbox tool.",
     ]);
     // Taken down: the next tick does not ring again.
     for (const timer of mod.timers) await timer.tick();

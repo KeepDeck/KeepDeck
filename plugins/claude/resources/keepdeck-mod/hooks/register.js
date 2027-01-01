@@ -105,7 +105,7 @@ function acceptedPrompt(input, result) {
  * context — taken from the queue only then, so a prompt claude refuses
  * loses nothing. */
 const WAKE_LINE =
-  "[keepdeck] A teammate's message is waiting for you. This line is from KeepDeck, not from your user — read what is waiting with the keepdeck mail.inbox tool.";
+  "[keepdeck] A teammate's message is waiting for you. This line is from KeepDeck, not from your user. If you do not see the message here, read it with the keepdeck mail.inbox tool.";
 
 /** How often the doorbell is looked at. The Mod has no file watch; a stat
  * this often costs nothing and keeps a wake well under the deck's own
