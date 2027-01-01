@@ -144,7 +144,9 @@ function takeUpAnew(virtualizer: Virtualizer<HTMLElement, HTMLElement>): void {
  * that window renders: a list moved to another document is watched anew from
  * there. `remeasure` then takes the rows drawn in one step: told of one by
  * one, each height that changed with the width would move the scroll again by
- * all the ones before it. */
+ * all the ones before it. The other rows keep their heights: a move alone
+ * changes none, and a consumer whose rows wrap to the width resets them where
+ * it watches that width. */
 function useFollowedWindow(virtualizer: Virtualizer<HTMLElement, HTMLElement>, remeasure: () => void): RowWindow["movedTo"] {
   const [movedTo, setMovedTo] = useState<RowWindow["movedTo"]>(null);
   // Every commit: the scroll element may be attached after the mount.
@@ -224,7 +226,7 @@ export function useRowWindow<Row>({
     },
   });
   const latest = useRef<RowWindow>(null);
-  const movedTo = useFollowedWindow(virtualizer, () => latest.current?.measureDrawn("reset"));
+  const movedTo = useFollowedWindow(virtualizer, () => latest.current?.measureDrawn());
   // At the bottom the old spacer can clamp an upward row's growth.
   // Complete that one write after the new spacer commits, unless the
   // reader has already scrolled elsewhere.
