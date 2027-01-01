@@ -186,9 +186,8 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
       how === "fork" ? holderOn(ws, opts.team, record) : undefined,
     );
     const transcriptPath = how === "fork" ? await forkTranscriptOf(record, deps.transcripts.locateTranscript) : undefined;
-    // A trailing slash asks for a directory, not just an existing file.
     const checks = how === "resume" ? await Promise.all([
-      deps.probe(record.cwd + "/").then(result => result.exists, () => false),
+      deps.probe(record.cwd).then(result => result.exists, () => false),
       deps.busyOutside(record.agent, record.sessionId),
     ]) : null;
     // A probe, transcript lookup or edit may outlive the workspace. Its

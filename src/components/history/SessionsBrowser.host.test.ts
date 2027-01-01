@@ -128,7 +128,7 @@ describe("a team's sessions, on the host", () => {
     await sessionsOf(d, here);
     await until("the list draws the store's three", () => ["in-team", "in-removed", "no-folder"].every((id) => rowOf(id) !== undefined));
     const answered = () => repliedTo(host(), "worktree_probe", mark).map((args) => Reflect.get(Object(args), "path"));
-    await until("both folders are answered", () => answered().includes(host().work) && answered().includes(removed));
+    await until("both folders are answered", () => answered().includes(host().work + "/") && answered().includes(removed + "/"));
     // The answer is on the pipe before the list has drawn it.
     await until("the removed folder reads gone", () => rowOf("in-removed")?.querySelector(".history__meta-mark")?.textContent === "dir gone");
     await until("the offers include the directory probe", () => resumeOf("in-removed")?.title.includes("directory is gone") === true);
@@ -139,6 +139,8 @@ describe("a team's sessions, on the host", () => {
     expect(resumeOf("no-folder")).toEqual({ disabled: true, title: "no recorded directory — fork instead" });
     expect(forks("in-removed") && forks("no-folder")).toBe(true);
     // A blank folder is never asked about.
-    expect(callsOf(host(), "worktree_probe", mark).map((args) => Reflect.get(Object(args), "path"))).not.toContain("");
+    const probed = callsOf(host(), "worktree_probe", mark).map((args) => Reflect.get(Object(args), "path"));
+    expect(probed).not.toContain("");
+    expect(probed).not.toContain("/");
   });
 });

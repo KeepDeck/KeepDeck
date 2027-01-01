@@ -6,7 +6,7 @@ import { pendingIpcCallbacks } from "../ipc/ipcCallbacks";
 import { askBannerPermission, bannerPermission } from "../ipc/notify";
 import { rolesControl, rolesResolve, rolesSpawn, rosterDoors } from "../ipc/roles";
 import { pointerInWindow, pointerOnWindow, windowSubscribe } from "../ipc/window";
-import { probeWorktree } from "../ipc/worktree";
+import { probeDirectory } from "../ipc/worktree";
 import { contributionSupportsResume } from "../plugins/agents/implementation";
 import { createIpcHealthLog } from "./ipcHealthLog";
 import {
@@ -782,7 +782,7 @@ export function createAppRuntime(
       close: closePane,
     },
     plugins: spawnPlugins,
-    probe: probeWorktree,
+    probe: probeDirectory,
     skills: worktrees,
     mcpAccess: (target) => mcp.service.access(target),
     armCwd: createCwdArming({ worktrees, refusals: armRefusals, lease: askLease, release: releaseLease }),
@@ -914,7 +914,7 @@ export function createAppRuntime(
     askBannerPermission,
     bannerPermission,
   };
-  const directoryProbe: DirectoryProbePort = { probeWorktree };
+  const directoryProbe: DirectoryProbePort = { probeWorktree: probeDirectory };
   const windowPointer: WindowPointerPort = { pointerInWindow, pointerOnWindow };
   let usageChannel: ReturnType<typeof createUsageChannel> | null = null;
   let statusChannel: ReturnType<typeof createAgentStatusChannel> | null = null;

@@ -23,6 +23,13 @@ export function probeWorktree(path: string): Promise<PathProbe> {
   return invoke<PathProbe>("worktree_probe", { path });
 }
 
+/** A trailing slash asks the host to stat a directory. Never resolve a
+ * missing or relative address against the host process's working directory. */
+export function probeDirectory(path: string): Promise<{ exists: boolean }> {
+  if (!path.startsWith("/")) return Promise.resolve({ exists: false });
+  return probeWorktree(path.endsWith("/") ? path : path + "/");
+}
+
 /** The repo's local branch names — the options behind the agent dialog's
  *  base-branch picker. The likeliest base leads (the repo's default branch,
  *  else the checked-out one), the rest alphabetical. Rejects when `repo` isn't

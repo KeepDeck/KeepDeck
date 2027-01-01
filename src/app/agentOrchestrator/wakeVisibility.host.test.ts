@@ -181,7 +181,7 @@ describe("which agents rise, and when, on the host", () => {
       // Its folder looked at once for each ask — never again on its own.
       await d.decidedAnew();
       expect(d.cause(paneId)).toBe("suspended");
-      expect(probedSince(mark)).toEqual([{ path: folder }, { path: folder }]);
+      expect(probedSince(mark)).toEqual([{ path: folder + "/" }, { path: folder + "/" }]);
     });
 
     it("puts back down a resume its agent could not plan — once — and serves the next one", async () => {

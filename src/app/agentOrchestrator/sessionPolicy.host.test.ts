@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { sendIntent } from "../../ipc/lifecycle";
@@ -236,8 +236,9 @@ describe("how an agent comes up, on the host", () => {
     await host().until("it rises on request", () => d.slot(paneId) === "live", 15_000);
   });
 
-  it("holds a restored agent whose folder went on its card: not started, and its folder looked at once", async () => {
+  it("keeps a restored agent parked with its session when a file replaces its folder", async () => {
     const { paneId, folder, session } = await goneWhileDown();
+    writeFileSync(folder, "file");
     const mark = host().tape.length;
     const d = await open();
     await tryMissingFolder(d, paneId, folder);
@@ -247,7 +248,7 @@ describe("how an agent comes up, on the host", () => {
     expect(d.pane(paneId).idle).toEqual(parked);
     expect(d.pane(paneId).session?.id).toBe(session);
     expect(d.launches(paneId)).toHaveLength(1);
-    expect(callsOf(host(), "worktree_probe", mark)).toEqual([{ path: folder }]);
+    expect(callsOf(host(), "worktree_probe", mark)).toEqual([{ path: folder + "/" }]);
   });
 
   it("forgets a held agent's card once the agent is closed", async () => {
