@@ -254,7 +254,9 @@ function migrateDeckFromV19toV20(doc: RawDoc): RawDoc {
   return eachWorkspace(doc, ({ cwd, ...ws }) => {
     const { folders, ...rest } = ws;
     const [first]: unknown[] = Array.isArray(folders) ? folders : [];
-    const agrees = Array.isArray(folders) && (folders.length === 0 || (isJsonRecord(first) && first.path === cwd));
+    // An address with no folder for it is a lost folder, not an empty project.
+    const agrees = Array.isArray(folders) && typeof cwd === "string"
+      && (folders.length === 0 ? cwd.trim() === "" : isJsonRecord(first) && first.path === cwd);
     return {
       ...rest,
       ...(agrees && { folders }),

@@ -115,18 +115,21 @@ describe("serializeDeck → hydrateDeck round-trip", () => {
   });
 
   it("sets a v19 deck aside whole when its records disagree, rather than choosing a place for a team", () => {
-    const v19 = (over: { cwd?: string; target?: unknown }) => JSON.stringify({
+    const v19 = (over: { cwd?: string; folders?: unknown[]; target?: unknown }) => JSON.stringify({
       version: 19, minVersion: 19, activeId: "ws-1",
       workspaces: [{
         id: "ws-1", name: "k0", cwd: over.cwd ?? "/k0", worktreeBaseDir: null, panes: [],
-        folders: [{ id: "k0", path: "/k0" }, { id: "ui", path: "/ui" }],
+        folders: over.folders ?? [{ id: "k0", path: "/k0" }, { id: "ui", path: "/ui" }],
         teams: [{ id: "team-1", name: "k0", cwd: "/k0", target: over.target ?? { kind: "main", folderId: "k0" } }],
       }],
     });
     expect(hydrateDeck(v19({})).kind).toBe("ok");
+    const noFolders = { folders: [], target: { kind: "legacy" } };
+    expect(okDeck(v19({ ...noFolders, cwd: "" })).state.workspaces[0].folders).toEqual([]);
     const key = { checkout: "1:3", admin: "1:4" };
     for (const damaged of [
       { cwd: "/ui" },
+      noFolders,
       { target: { kind: "main", folderId: "ui" } },
       { target: { kind: "main", folderId: "gone" } },
       { target: { kind: "linked", folderId: "k0", path: "/wt/other", registration: key } },
