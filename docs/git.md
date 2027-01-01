@@ -47,7 +47,7 @@ Look in **Branch / tag** or, in a narrow graph, beside the message. A tag icon m
 
 Hover over the label or focus the commit with the keyboard to see the full list of branches, remote-tracking branches and tags. Click the label or press → to pin the list. Scroll inside the list or use Page Up and Page Down. Press Esc or click outside to close it. Click the message to inspect the commit.
 
-In **Git navigation**, use the menu beside **Tags** to choose **Newest first** (the default), **Oldest first**, **Name A–Z** or **Name Z–A**. Date sorting uses the tagger date for annotated tags and the commit date for lightweight tags on commits. Tags without a known date come last in either date order. KeepDeck remembers the order per workspace.
+In **Git navigation**, use the sort button beside **Tags** to switch between newest first (the default) and oldest first. Date sorting uses the tagger date for annotated tags and the commit date for lightweight tags on commits. Tags without a known date come last in both orders. KeepDeck remembers the order per workspace.
 
 The date appears at the far right of the graph when there is room. Drag dividers to resize columns or navigation groups. Double-click to reset sizes. **Message** fills the remaining width. Each open group scrolls separately. KeepDeck remembers sizes, collapsed groups, navigation visibility, diff mode and **Wrap** per workspace. Search text stays out of saved settings.
 
