@@ -202,7 +202,7 @@ pub(in crate::infrastructure) fn read(
 ) -> Result<Facts> {
     let mut query = tx.prepare(
         "SELECT d.review,d.message,d.thread,d.round,d.version,d.body,d.opened_review,
-                d.git_source,d.payload,p.id,d.author,n.number,d.original_presentation
+                d.git_source,d.payload,p.id,d.author,n.number,d.original_presentation,d.is_reply
          FROM publications p
          JOIN public_reviews n ON n.review=p.review
          JOIN published_versions v ON v.publication=p.id

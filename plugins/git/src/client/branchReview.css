@@ -45,11 +45,36 @@
   grid-template-columns: minmax(0, 1fr) clamp(220px, 25%, 340px);
 }
 .kdg-stream-scroll {
+  grid-area: 1 / 1;
+  isolation: isolate;
   min-width: 0;
   min-height: 0;
   overflow: auto;
   overflow-anchor: none;
 }
+.kdg-stream-discussions {
+  grid-area: 1 / 1;
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 12px;
+  background: var(--kd-tile);
+}
+.kdg-stream-discussions h2 {
+  margin: 0 0 8px;
+  font-size: 1rem;
+}
+.kdg-stream-discussion {
+  display: grid;
+  gap: 6px;
+  margin-block: 8px;
+  padding: 8px;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--kd-seam);
+}
+.kdg-stream-discussion > button { justify-self: start; }
 .kdg-stream-content { position: relative; min-width: 0; }
 .kdg-stream-row { position: absolute; width: 100%; min-width: 0; }
 .kdg-stream-row > .kd-code { border: 0; overflow: visible; }
@@ -89,6 +114,7 @@
 .kdg-stream-note > :is(.kdg-post, .kdg-review-row) + * { margin-block-start: 5px; }
 .kdg-stream-editor > fieldset { padding: 0; }
 .kdg-stream-sidebar {
+  grid-area: 1 / 2;
   min-width: 0;
   min-height: 0;
   display: flex;
@@ -125,6 +151,7 @@
   .kdg-stream-layout { grid-template-columns: minmax(0, 1fr); }
   .kdg-branch-review .kdg-stream-files-toggle { display: inline-flex; }
   .kdg-stream-sidebar {
+    grid-area: auto;
     position: absolute;
     z-index: 3;
     inset-block: 0;

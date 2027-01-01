@@ -187,7 +187,6 @@ pub(crate) enum Facts {
     },
     Missing,
     Previous {
-        is_reply: bool,
         draft: Draft,
         opened_review: bool,
     },
@@ -226,6 +225,7 @@ pub(crate) enum Write {
     Edit {
         message: Message,
         thread_id: String,
+        is_reply: bool,
         round: u32,
         version: u32,
     },
@@ -638,7 +638,6 @@ fn decide(request: &Request, facts: Facts) -> Effect {
             Facts::Previous {
                 draft,
                 opened_review,
-                is_reply,
             },
         ) => {
             let same = match request {
@@ -648,7 +647,7 @@ fn decide(request: &Request, facts: Facts) -> Effect {
                     anchor,
                     ..
                 } => {
-                    !is_reply
+                    !draft.is_reply
                         && draft.version == 1
                         && match (anchor, &draft.anchor) {
                             (Some(input), Some(recorded)) => input.matches_recorded(recorded),
@@ -667,7 +666,7 @@ fn decide(request: &Request, facts: Facts) -> Effect {
                     body,
                     ..
                 } => {
-                    is_reply
+                    draft.is_reply
                         && draft.version == 1
                         && *body == draft.body
                         && *thread_id == draft.thread_id
@@ -748,6 +747,7 @@ fn decide(request: &Request, facts: Facts) -> Effect {
             let write = Write::Edit {
                 message: current.message,
                 thread_id: current.thread_id,
+                is_reply: current.is_reply,
                 round: current.round,
                 version: current.version + 1,
             };

@@ -101,7 +101,7 @@ it("reopens the input’s file, keeps another editor intact, and retries exact s
     const aFirst = model.createInput(aLine);
     assert(aFirst);
     aFirst.body = "A1";
-    const aInput = model.createInput({ ...aLine, first: 7, end: 8 }, undefined, undefined, true);
+    const aInput = model.createInput({ ...aLine, first: 7, end: 8 }, undefined, true);
     assert(aInput);
     expect(aInput).toMatchObject({ id: aFirst.id, body: "A1", location: { first: 5, end: 8, side: "before", file: a.key } });
     const bLocation = model.location(saved[0]);

@@ -8,6 +8,7 @@ import { MarkdownEditor } from "@keepdeck/ui-kit/MarkdownEditor";
 import { currentSummary, reviewDrafts, type ReviewModel } from "./reviewModel";
 import { gitName } from "./names";
 import { NextReviewRound } from "./NextReviewRound";
+import { ReviewThreadActions, threadStatus } from "./ReviewThreadActions";
 import { reviewErrors } from "./reviewMessages";
 import "./review.css";
 
@@ -104,7 +105,6 @@ export function ReviewPanel({ model, panes, copy, close }: PanelProps) {
   const state = useSyncExternalStore(model.subscribe, model.getSnapshot);
   const { loading, edit, current, thread, span, body, seats } = state;
   const field = useRef<HTMLTextAreaElement>(null);
-  const [reason, setReason] = useState("");
   useLayoutEffect(() => {
     if (edit || span || thread) field.current?.focus({ preventScroll: true });
   }, [edit, span, thread]);
@@ -213,13 +213,8 @@ export function ReviewPanel({ model, panes, copy, close }: PanelProps) {
               {item.action.kind === "return" && message(item.action.explanation)}</div>)}
           {more(state.next.decisions)}
           {!anotherSnapshot && <div className="kdg-review-row">
-            {thread.canMarkReady && <Button size="sm" disabled={locked} onClick={() => void model.submit({ kind: "ready" })}>Ready for review</Button>}
-            {thread.canReopen && <Button size="sm" disabled={locked} onClick={() => void model.submit({ kind: "reopen" })}>Reopen</Button>}
-            {thread.canDecide && <>
-              <Button size="sm" disabled={locked} onClick={() => void model.submit({ kind: "accept" })}>Accept</Button>
-              <input aria-label="Reason for return" placeholder="Reason for return" value={reason} onChange={e => setReason(e.target.value)} />
-              <Button size="sm" disabled={locked || !reason.trim()} onClick={() => void model.submit({ kind: "return", explanation: reason })}>Request changes</Button>
-            </>}
+            <ReviewThreadActions key={thread.root.revision.threadId} thread={thread} locked={!!locked}
+              submit={action => void model.submit(action)} />
           </div>}
         </>}
         {state.recovered.map(item => (
@@ -284,7 +279,7 @@ export function ReviewPanel({ model, panes, copy, close }: PanelProps) {
             <Location model={model} anchor={item.root.revision.anchor} />
             {post(item.root)}
             <Button size="sm" disabled={locked} onClick={() => { setReason(""); void model.openThread(item); }}>
-              Open thread · {item.status}
+              Open thread · {threadStatus[item.status]}
             </Button>
           </article>
         ))}

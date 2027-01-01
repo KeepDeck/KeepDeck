@@ -73,6 +73,7 @@ fn only_the_author_gets_a_delivery_handle_from_thread_or_reply_history() {
                     message_id: "m".into(),
                 },
                 thread_id: "t".into(),
+                is_reply: false,
                 round: 1,
                 version: 1,
                 anchor: None,
@@ -92,7 +93,16 @@ fn only_the_author_gets_a_delivery_handle_from_thread_or_reply_history() {
                 ReviewItems::Threads(vec![root]),
                 "/result/items/rows/0/root",
             ),
-            (ReviewItems::Replies(vec![post]), "/result/items/rows/0"),
+            (
+                ReviewItems::Replies(vec![PublishedMessage {
+                    revision: Draft {
+                        is_reply: true,
+                        ..post.revision
+                    },
+                    ..post
+                }]),
+                "/result/items/rows/0",
+            ),
         ] {
             let history = Review {
                 assignment: None,
@@ -118,6 +128,10 @@ fn only_the_author_gets_a_delivery_handle_from_thread_or_reply_history() {
                 let data = serde_json::to_value(view).unwrap();
                 let message = data.pointer(path).unwrap();
                 assert_eq!(message["revision"]["body"], "note");
+                assert_eq!(
+                    message["revision"]["isReply"].as_bool(),
+                    matches!(&history.items, ReviewItems::Replies(_)).then_some(true)
+                );
                 if author == reader {
                     assert_eq!(message["publicationId"], "sent");
                 } else {
@@ -177,6 +191,7 @@ fn the_client_chooses_lines_but_cannot_supply_the_author_anchor_or_snapshot() {
             message_id: "m".into(),
         },
         thread_id: "t".into(),
+        is_reply: false,
         anchor,
         body,
         round: 1,

@@ -6,8 +6,12 @@ import { MarkdownEditor } from "@keepdeck/ui-kit/MarkdownEditor";
 import { authorName, reviewErrors } from "./ReviewPanel";
 import type { BranchInput, BranchReviewModel, ReviewLocation } from "./branchReviewModel";
 
-export function reviewLineLabel({ side, first, end }: ReviewLocation) {
+export function reviewLineLabel({ side, first, end }: Omit<ReviewLocation, "file">) {
   return (side === "before" ? "Before " : "After ") + (first + 1 === end ? end : (first + 1) + "–" + end);
+}
+
+export function reviewInputLabel(input: BranchInput) {
+  return input.location ? reviewLineLabel(input.location) : "Reply";
 }
 
 export type CopyReviewText = (text: string) => Promise<void>;
@@ -43,7 +47,7 @@ export function BranchEditor({ input, model, copy, done }: {
   return <fieldset className="kdg-compose kdg-stream-editor" onSelect={event => {
     if (event.target === field.current && field.current) rememberCaret(input, field.current);
   }}>
-    <legend>{reviewLineLabel(input.location)} · Unsaved</legend>
+    <legend>{reviewInputLabel(input)} · Unsaved</legend>
     {error && <div role="alert">{reviewErrors[error]}</div>}
     {tooLong && <div role="alert">Input is limited to 64 KiB.</div>}
     <fieldset disabled={pending}><MarkdownEditor field={field} label={input.edit ? "Edit draft" : input.threadId ? "Reply" : "Comment"}
@@ -70,11 +74,11 @@ export function BranchEditor({ input, model, copy, done }: {
 }
 
 export function SavedBranchDraft({ item, location, copy, edit, enabled }: {
-  item: ReviewDraft; location: ReviewLocation; copy: CopyReviewText; edit(): void; enabled: boolean;
+  item: ReviewDraft; location?: ReviewLocation; copy: CopyReviewText; edit(): void; enabled: boolean;
 }) {
   return <article className="kdg-stream-note" tabIndex={-1} data-note-focus>
     <div className="kdg-review-row">
-      <strong>Private draft</strong><span>{reviewLineLabel(location)}</span>
+      <strong>{location ? "Private draft" : "Private reply draft"}</strong>{location && <span>{reviewLineLabel(location)}</span>}
       <Button size="sm" variant="ghost" disabled={!enabled} onClick={edit}>Edit draft</Button>
     </div>
     <ReviewText text={item.body} copy={copy} />

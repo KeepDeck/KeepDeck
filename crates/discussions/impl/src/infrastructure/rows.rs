@@ -66,6 +66,7 @@ fn draft(row: &Row<'_>) -> rusqlite::Result<Draft> {
             message_id: row.get(1)?,
         },
         thread_id: row.get(2)?,
+        is_reply: row.get("is_reply")?,
         round: row.get(3)?,
         version: row.get(4)?,
         body: row.get(5)?,
@@ -124,7 +125,6 @@ pub(super) fn inspect(
                 |row| {
                     Ok(Facts::Previous {
                         draft: draft(row)?,
-                        is_reply: row.get("is_reply")?,
                         opened_review: row.get(6)?,
                     })
                 },
@@ -228,7 +228,7 @@ pub(super) fn inspect(
         }
         Request::ReplyDraft {current,thread_id,..} => {
             tx.query_row("SELECT d.review,d.message,d.thread,d.round,d.version,d.body,d.opened_review,
-                d.git_source,d.payload,d.original_presentation,t.number
+                d.git_source,d.payload,d.original_presentation,t.number,d.is_reply
                 FROM anchored_drafts d JOIN published_versions v ON v.message=d.message AND v.version=d.version
                 JOIN rounds t ON t.review=d.review AND t.number=(SELECT max(number) FROM rounds WHERE review=d.review)
                 WHERE d.workspace=?1 AND d.source=?2 AND t.presentation=?3 AND d.review=?4 AND d.thread=?5 AND d.is_reply=0",
@@ -535,6 +535,7 @@ pub(super) fn apply(
                         anchor,
                         message,
                         thread_id,
+                        is_reply,
                         round,
                         version,
                         body,
@@ -543,12 +544,14 @@ pub(super) fn apply(
                 Write::Edit {
                     message,
                     thread_id,
+                    is_reply,
                     round,
                     version,
                 } => Draft {
                     anchor,
                     message,
                     thread_id,
+                    is_reply,
                     round,
                     version,
                     body,

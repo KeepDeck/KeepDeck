@@ -2,7 +2,7 @@ import type { PaneSnapshot, ReviewDraft } from "@keepdeck/plugin-api";
 import { Button, Checkbox, Dropdown } from "@keepdeck/ui-kit";
 import { FixedList } from "@keepdeck/ui-kit/VirtualList";
 import { authorName, publicReviewOptions } from "./ReviewPanel";
-import { reviewLineLabel, type CopyReviewText } from "./BranchReviewNotes";
+import { reviewInputLabel, reviewLineLabel, type CopyReviewText } from "./BranchReviewNotes";
 import type { BranchReviewFiles, ReviewFile } from "./branchReviewFiles";
 import {
   privateRounds, sameRound, selectedVersions, type BranchInput, type BranchReviewModel,
@@ -55,6 +55,8 @@ export function BranchReviewSidebar({
   ];
   const chosen = selectedVersions(state, here, comparison).length;
   const title = (draft: ReviewDraft) => {
+    if (draft.isReply) return state.threads.some(item => item.root.revision.threadId === draft.threadId)
+      ? "Open reply discussion" : undefined;
     const location = model.location(draft);
     const file = listing.files.find(item => item.key === location?.file);
     return file && location ? file.path + " · " + reviewLineLabel(location) : undefined;
@@ -92,18 +94,18 @@ export function BranchReviewSidebar({
       <div className="kdg-review-row">
         <Button size="sm" disabled={state.loading} onClick={() => void model.refresh()}>Refresh</Button>
         {state.earlier && <Button size="sm" disabled={state.loading} onClick={() => void model.earlier()}>Earlier reviews</Button>}
-        {state.next && <Button size="sm" disabled={state.loading} onClick={() => void model.moreThreads()}>More threads</Button>}
       </div>
       {!!here.length && <section aria-label="Unsaved inputs">
         <strong>Unsaved</strong>
         <p>Save an input to include it in a publication.</p>
         {here.map(input => {
-          const file = listing.files.find(item => item.key === input.location.file);
+          const file = input.location && listing.files.find(item => item.key === input.location?.file);
+          const linked = file || (input.threadId && state.threads.some(item => item.root.revision.threadId === input.threadId));
           const live = model.canOpen(input);
           return <div key={input.id} className="kdg-stream-draft-item">
-            <Button size="sm" variant="ghost" disabled={!file || !live || state.loading || !!state.publication}
-              onClick={() => openInput(input)} title={file?.path}>
-              <bdi dir="ltr">{file?.path ?? "Unavailable file"}</bdi> · {reviewLineLabel(input.location)}
+            <Button size="sm" variant="ghost" disabled={!linked || !live || state.loading || !!state.publication}
+              onClick={() => openInput(input)} title={input.path}>
+              <bdi dir="ltr">{input.path}</bdi> · {reviewInputLabel(input)}
             </Button>
             {!live && <span>Different snapshot or round</span>}
             <Button size="sm" variant="ghost" disabled={!input.body} onClick={() => void copy(input.body)}>Copy text</Button>
@@ -114,7 +116,7 @@ export function BranchReviewSidebar({
       {!!old.length && <details>
         <summary>Unsaved in other comparisons · {old.length}</summary>
         {old.map(input => <div key={input.id} className="kdg-stream-draft-item">
-          <span><bdi dir="ltr">{input.path}</bdi> · {reviewLineLabel(input.location)} · Open the original comparison to continue.</span>
+          <span><bdi dir="ltr">{input.path}</bdi> · {reviewInputLabel(input)} · Open the original comparison to continue.</span>
           <Button size="sm" variant="ghost" disabled={!input.body} onClick={() => void copy(input.body)}>Copy text</Button>
           <Button size="sm" variant="ghost" disabled={model.pendingDraft(input.id)} onClick={() => model.discard(input)}>Discard input</Button>
         </div>)}
@@ -135,7 +137,7 @@ export function BranchReviewSidebar({
             </label>
             <Button size="sm" variant="ghost" disabled={!linked || state.loading || !!state.publication}
               onClick={() => openDraft(draft)} title={linked}>
-              <bdi dir="ltr">{linked ?? "Location unavailable"}</bdi>
+              <bdi dir="ltr">{linked ?? (draft.isReply ? "Reply draft" : "Location unavailable")}</bdi>
             </Button>
             <span className="kdg-stream-draft-excerpt" title={draft.body}>{draft.body}</span>
             {editing && <span>Unsaved edit · Excluded from publication</span>}

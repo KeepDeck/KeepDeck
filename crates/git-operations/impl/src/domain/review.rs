@@ -354,6 +354,8 @@ struct Post {
 struct Comment {
     message: Message,
     thread_id: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    is_reply: bool,
     round: u32,
     version: u32,
     body: String,
@@ -423,6 +425,7 @@ impl Answer {
             Ok(Comment {
                 message: d.message,
                 thread_id: d.thread_id,
+                is_reply: d.is_reply,
                 round: d.round,
                 version: d.version,
                 body: d.body,

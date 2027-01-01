@@ -228,7 +228,7 @@ pub(super) fn read(
             };
             let mut query=tx.prepare(&format!(
                 "SELECT d.review,d.message,d.thread,d.round,d.version,d.body,d.opened_review,
-                        d.git_source,d.payload,v.publication,d.author,m.visible_at,d.original_presentation
+                        d.git_source,d.payload,v.publication,d.author,m.visible_at,d.original_presentation,d.is_reply
                    FROM messages m
                    JOIN published_versions v ON v.message=m.id
                    JOIN anchored_drafts d ON d.message=m.id AND d.version=v.version
@@ -300,7 +300,7 @@ pub(super) fn notice_root(
     let uid = &link.review_uid;
     tx.query_row(
         "SELECT d.review,d.message,d.thread,d.round,d.version,d.body,d.opened_review,
-                d.git_source,d.payload,v.publication,d.author,m.visible_at,d.original_presentation
+                d.git_source,d.payload,v.publication,d.author,m.visible_at,d.original_presentation,d.is_reply
            FROM messages m
            JOIN published_versions v ON v.message=m.id
            JOIN anchored_drafts d ON d.message=m.id AND d.version=v.version

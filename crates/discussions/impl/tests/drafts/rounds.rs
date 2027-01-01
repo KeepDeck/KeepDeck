@@ -616,8 +616,10 @@ fn two_authors_reply_across_rounds_without_replacing_the_original_selection() {
     );
     let a = draft(run(agent(SECOND), &revised(), reply(&root, 2, "reply")));
     let b = draft(run(Subject::User, &revised(), reply(&root, 2, "reply")));
+    assert!(!root.is_reply);
     assert_ne!(a.message, b.message);
     for msg in [&a, &b] {
+        assert!(msg.is_reply);
         assert_eq!(msg.thread_id, root.thread_id);
         assert_eq!(msg.anchor, root.anchor);
         assert_eq!(msg.round, 2);

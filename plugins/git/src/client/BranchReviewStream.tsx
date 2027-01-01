@@ -6,13 +6,15 @@ import { DiffLineCells, type ChangeGutter } from "@keepdeck/ui-kit/DiffView";
 import { useRowWindow } from "@keepdeck/ui-kit/useRowWindow";
 import { describeFile } from "./Comparison";
 import { BranchEditor, BranchPost, SavedBranchDraft, type CopyReviewText } from "./BranchReviewNotes";
+import { BranchReviewDiscussions } from "./BranchReviewDiscussions";
 import { BranchReviewSidebar, FileStats } from "./BranchReviewSidebar";
 import { ReviewLineButton } from "./ReviewLineButton";
 import { rangeProblem } from "./Range";
 import { reviewErrors } from "./ReviewPanel";
+import { threadStatus } from "./ReviewThreadActions";
 import type { BranchReviewFiles, ReviewFile } from "./branchReviewFiles";
 import {
-  sameRound, type BranchInput, type BranchReviewInputs, type BranchReviewModel, type ReviewLocation,
+  sameRound, type BranchInput, type BranchLineInput, type BranchReviewInputs, type BranchReviewModel, type ReviewLocation,
 } from "./branchReviewModel";
 import {
   estimateStreamRow, fileDiffs, streamRowKey, streamRows, type InlineNote, type ReviewMode, type StreamRow,
@@ -56,6 +58,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
   const entries = useSyncExternalStore(inputs.subscribe, inputs.getSnapshot);
   const scroll = useRef<HTMLDivElement>(null);
   const filesButton = useRef<HTMLButtonElement>(null);
+  const discussionsButton = useRef<HTMLButtonElement>(null);
   const [prepare] = useState(fileDiffs);
   const measures = useRef(new Map<string, number>());
   const [mode, setMode] = useState(view.mode);
@@ -66,6 +69,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
   const [allClosed, setAllClosed] = useState(view.collapseAll);
   const [drafts, setDrafts] = useState(false);
   const [drawer, setDrawer] = useState(false);
+  const [discussions, setDiscussions] = useState(false);
   const [active, setActive] = useState<string>();
   const [revealFile, setRevealFile] = useState(view.place?.file);
   const [destination, jump] = useState<Location | undefined>(view.place);
@@ -81,6 +85,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
   const otherInputs = entries.filter(input => related(input) && (input.comparison !== comparison ||
     !!review.snapshot && input.snapshot !== review.snapshot)).length;
   const anotherSnapshot = !!currentReview && !!review.snapshot && currentReview.snapshot !== review.snapshot;
+  const showDiscussions = !!currentReview && discussions;
 
   // Persist names, flags and a logical place only. All Git capabilities and
   // code text remain in this mounted stream and are released when it closes.
@@ -89,14 +94,14 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
     if (review.ready) view.published = currentReview?.current;
   }, [view, mode, filter, hideViewed, viewed, closed, allClosed, round, review.ready, currentReview]);
 
-  const openInputs = useMemo(() => entries.filter(input => input.comparison === comparison &&
+  const openInputs = useMemo(() => entries.filter((input): input is BranchLineInput => !!input.location && input.comparison === comparison &&
     input.snapshot === review.snapshot && sameRound(input.round, round)), [entries, comparison, review.snapshot, round]);
   const notes = useMemo(() => {
     const byFile = new Map<string, InlineNote[]>();
     const editors = new Map(openInputs.map(input => [editorKey(input.id), input]));
     const edited = new Set(openInputs.map(input => input.edit?.message.messageId));
     const saved = new Map<string, ReviewDraft>();
-    const threads = new Map<string, { thread: ReviewThread; location: ReviewLocation }>();
+    const threads = new Map<string, ReviewThread>();
     function add(key: string, location: ReviewLocation) {
       const row = { key, location };
       const list = byFile.get(location.file);
@@ -120,7 +125,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
         const key = threadKey(draft.threadId);
         if (location) {
           add(key, location);
-          threads.set(key, { thread, location });
+          threads.set(key, thread);
         }
       }
       for (const [key, input] of editors) add(key, input.location);
@@ -314,6 +319,12 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
   }
 
   function openInput(input: BranchInput) {
+    if (!input.location) {
+      const thread = review.threads.find(item => item.root.revision.threadId === input.threadId);
+      if (thread) openDiscussion(thread);
+      return;
+    }
+    setDiscussions(false);
     if (!returnPlace) setReturnPlace(readingPlace());
     if (!sameRound(input.round, review.current)) void model.select(input.round);
     closeDrawer(false);
@@ -322,14 +333,31 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
   }
 
   function openDraft(draft: ReviewDraft) {
+    if (draft.isReply) {
+      const thread = review.threads.find(item => item.root.revision.threadId === draft.threadId);
+      if (thread) openDiscussion(thread);
+      return;
+    }
     const location = model.location(draft);
     if (!location) return;
+    setDiscussions(false);
     if (!returnPlace) setReturnPlace(readingPlace());
     const round = { reviewUid: draft.message.reviewUid, number: draft.round };
     if (!sameRound(round, review.current)) void model.select(round);
     closeDrawer(false);
     setFocusLater({ file: location.file, line: location, note: draftKey(draft.message.messageId), focus: true });
     go({ file: location.file });
+  }
+
+  function openDiscussion(thread?: ReviewThread) {
+    closeDrawer(false);
+    setDiscussions(true);
+    void model.openThread(thread);
+  }
+
+  function closeDiscussions() {
+    setDiscussions(false);
+    discussionsButton.current?.focus();
   }
 
   function noteContent(row: Extract<StreamRow, { kind: "note" }>) {
@@ -344,26 +372,15 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
       const created = model.createInput(location, draft);
       if (created) jump({ file: location.file, note: editorKey(created.id), line: location, focus: true });
     }} />;
-    const item = notes.threads.get(key);
-    if (!item) return;
-    const { thread } = item;
-    const opened = review.openThread?.thread.root.revision.threadId === thread.root.revision.threadId ? review.openThread : undefined;
+    const thread = notes.threads.get(key);
+    if (!thread) return;
     return <article className="kdg-stream-note" tabIndex={-1} data-note-focus>
       <BranchPost post={thread.root} seats={review.seats} panes={panes} copy={copy} />
       <div className="kdg-review-row">
-        <Button size="sm" expanded={!!opened} disabled={review.loading}
-          onClick={() => void model.openThread(opened ? undefined : thread, opened ? undefined : location)}>
-          {opened ? "Hide replies" : "Show thread"} · {thread.status}
+        <Button size="sm" disabled={review.loading} onClick={() => openDiscussion(thread)}>
+          Open discussion · {threadStatus[thread.status]}
         </Button>
-        <Button size="sm" disabled={!model.canWrite()} onClick={() => {
-          const created = model.createInput(location, undefined, thread.root.revision.threadId);
-          if (!opened) void model.openThread(thread, location);
-          if (created) jump({ file: location.file, note: editorKey(created.id), line: location, focus: true });
-        }}>Reply</Button>
       </div>
-      {opened?.replies.map(post => <BranchPost key={post.revision.message.messageId} post={post}
-        seats={review.seats} panes={panes} copy={copy} />)}
-      {opened?.next && <Button size="sm" disabled={review.loading} onClick={() => void model.moreReplies()}>More replies</Button>}
     </article>;
   }
 
@@ -379,6 +396,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
     if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
     event.stopPropagation();
     if (drawer) closeDrawer(true);
+    else if (showDiscussions) closeDiscussions();
     else back();
   }}>
     <header className="kdg-stream-bar" onPointerDownCapture={event => {
@@ -401,11 +419,16 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
       </div>
       <Button size="sm" onClick={collapse}>{allClosed ? "Expand all" : "Collapse all"}</Button>
       {returnPlace && <Button size="sm" onClick={() => {
+        setDiscussions(false);
         go(returnPlace);
         setReturnPlace(undefined);
         setDrafts(false);
         setRevealFile(returnPlace.file);
       }}>Back to reading</Button>}
+      {currentReview && <Button size="sm" ref={discussionsButton} expanded={showDiscussions}
+        disabled={!showDiscussions && review.loading} onClick={() => showDiscussions ? closeDiscussions() : openDiscussion()}>
+        {showDiscussions ? "Back to changes" : "Discussions"}
+      </Button>}
       <Button size="sm" className="kdg-stream-files-toggle" ref={filesButton} expanded={drawer}
         onClick={() => drawer ? closeDrawer(true) : setDrawer(true)}>{drawer ? "Hide files" : "Files & drafts"}</Button>
     </header>
@@ -428,7 +451,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
         {review.failure && <div role="alert">{review.failure === "inputLimit"
           ? "Finish or discard an unsaved input before opening another editor." : reviewErrors[review.failure]}</div>}
         {review.draftFailure && <div role="alert">
-          <bdi dir="ltr">{listing.files.find(file => file.key === review.draftFailure?.input.location.file)?.path}</bdi>
+          <bdi dir="ltr">{review.draftFailure.input.path}</bdi>
           {" · "}{reviewErrors[review.draftFailure.error]}
         </div>}
         {review.notice && <span role="status">{review.notice === "saved" ? "Draft saved · Only visible to you" : "Published in KeepDeck"}</span>}
@@ -436,6 +459,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
       </div>}
     <div className="kdg-stream-layout">
       <div className="kdg-stream-scroll" ref={scroll} role="region" aria-label="Branch changes" tabIndex={0}
+        inert={showDiscussions}
         onScroll={recordPlace} onWheel={() => { if (destination) jump(undefined); }}
         onTouchStart={() => { if (destination) jump(undefined); }}>
         {!rows.length && <p className="kdg-stream-empty" role="status">{listing.failure ? "Comparison unavailable."
@@ -487,7 +511,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
                         void model.refresh();
                         return;
                       }
-                      const input = model.createInput({ file: key, side, first: line, end: line + 1 }, undefined, undefined, extend);
+                      const input = model.createInput({ file: key, side, first: line, end: line + 1 }, undefined, extend);
                       if (input) jump({ file: key, line: input.location, note: editorKey(input.id), focus: true });
                     }} />,
                 };
@@ -504,10 +528,12 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
           })}
         </div>
       </div>
+      {showDiscussions && <BranchReviewDiscussions model={model} inputs={entries} panes={panes} copy={copy} />}
       <aside className="kdg-stream-sidebar" data-drawer={drawer || undefined} aria-label="Review navigation">
         <BranchReviewSidebar files={visible} listing={listing} viewed={viewed} active={active} filter={filter}
           setFilter={value => { setRevealFile(undefined); setFilter(value); }} hideViewed={hideViewed}
           hide={value => { setRevealFile(undefined); setHideViewed(value); }} open={file => {
+            setDiscussions(false);
             go({ file: file.key, focus: drawer });
             closeDrawer(false);
           }} drafts={drafts} setDrafts={setDrafts} model={model} inputs={entries.filter(related)}

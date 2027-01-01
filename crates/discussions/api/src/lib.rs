@@ -342,6 +342,7 @@ pub enum Operation {
 pub struct Draft {
     pub message: Message,
     pub thread_id: String,
+    pub is_reply: bool,
     /// Original selection, shared by every revision of the thread.
     pub anchor: Option<Anchor>,
     pub round: u32,

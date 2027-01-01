@@ -29,6 +29,7 @@ export type ReviewMessage = { reviewUid: string; messageId: string };
 export type ReviewDraft = {
   message: ReviewMessage;
   threadId: string;
+  isReply?: boolean;
   round: number;
   version: number;
   body: string;
