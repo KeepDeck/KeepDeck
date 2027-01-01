@@ -37,6 +37,11 @@ export function listWorktrees(repo: string): Promise<RepoCheckout[]> {
   return invoke<RepoCheckout[]>("worktree_list", { repo });
 }
 
+/** The linked checkouts of `repo`, with the uncommitted work each holds. */
+export function listLinkedWorktrees(repo: string): Promise<RepoCheckout[]> {
+  return invoke<RepoCheckout[]>("worktree_list", { repo, linkedOnly: true });
+}
+
 /**
  * HEAD-change events (live branch badge). The Rust watcher over a registered
  * worktree's gitdir emits one whenever a checkout inside that worktree moves

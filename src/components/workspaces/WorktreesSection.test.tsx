@@ -18,17 +18,15 @@ const WEB: Workspace = {
   teams: [{ id: "t1", name: "api", location: { kind: "attached", cwd: "/wt/api" } }],
 };
 const ROWS: RepoCheckout[] = [
-  { path: "/repo", branch: "main", head: "a1", detached: false, locked: false, prunable: false, changed: 0 },
   { path: "/wt/api", branch: "kd/api", head: "b2", detached: false, locked: false, prunable: false, changed: 0 },
   { path: "/wt/orphan", selection: "original", branch: "kd/orphan", head: "c3", detached: false, locked: false, prunable: false, changed: 2 },
 ];
 const OTHER_ROWS: RepoCheckout[] = [
-  { ...ROWS[0], path: "/other" },
-  { ...ROWS[2], path: "/other-wt/orphan", selection: "other", changed: 0 },
+  { ...ROWS[1], path: "/other-wt/orphan", selection: "other", changed: 0 },
 ];
 const MULTI: Workspace = {
   ...WEB,
-  folders: [{ id: "first", path: WEB.cwd }, { id: "second", path: "/other" }],
+  folders: [{ id: "first", path: WEB.cwd }, { id: "second", path: "/other" }, { id: "notes", path: "/notes" }],
 };
 const ACCEPTED: IntentOutcome = { kind: "accepted", op: 1, minted: { workspace: null, team: null, panes: [] } };
 
@@ -94,7 +92,7 @@ describe("WorktreesSection", () => {
   });
   afterEach(() => act(() => root.unmount()));
 
-  it("lists the repository's checkouts under named columns, who holds each, and what can be done with it", async () => {
+  it("lists and counts the linked checkouts with their available actions", async () => {
     await render();
     expect(listWorktrees).toHaveBeenCalledWith("/repo");
     expect(Array.from(document.querySelectorAll("th")).map((th) => th.textContent)).toEqual([
@@ -105,21 +103,21 @@ describe("WorktreesSection", () => {
       "",
     ]);
     expect(cells()).toEqual([
-      ["repo", "main", "workspace folder", "clean", ""],
       ["/wt/api", "kd/api", "api", "clean", "Open team"],
       ["/wt/orphan", "kd/orphan", "no team", "2 uncommitted", "Remove"],
     ]);
     // The full path where the column shortens it; the row nobody holds stands out.
-    expect(document.querySelector(".worktrees__folder")?.getAttribute("title")).toBe("/repo");
+    expect(document.querySelector(".worktrees__folder")?.getAttribute("title")).toBe("/wt/api");
+    expect(document.querySelector(".workspaces__count")?.textContent).toBe("2");
     expect(document.querySelectorAll(".worktrees__row--free")).toHaveLength(1);
     expect(document.body.textContent).toContain("A worktree no team uses can be removed here. Its branch is kept.");
   });
 
   it("draws no acts column when no row has anything to do — the table keeps its width", async () => {
     listWorktrees.mockResolvedValue(ROWS.slice(0, 1));
-    await render();
+    await render({ claimsOn: async () => [] });
     expect(document.querySelectorAll("th")).toHaveLength(4);
-    expect(cells()).toEqual([["repo", "main", "workspace folder", "clean"]]);
+    expect(cells()).toEqual([["/wt/api", "kd/api", "no team", "clean"]]);
     // Nothing to remove: nothing said about removing.
     expect(document.body.textContent).not.toContain("can be removed");
   });
@@ -130,21 +128,25 @@ describe("WorktreesSection", () => {
     expect(onOpenTeam).toHaveBeenCalledWith("ws-1", "t1");
   });
 
-  it("removes one behind a confirm that names the lost changes, says what happened, and reads the list again", async () => {
+  it("keeps the result and the new team action when removing the last linked checkout", async () => {
+    listWorktrees.mockResolvedValue(ROWS.slice(1));
     await render();
     act(() => button("Remove").click());
     expect(document.body.textContent).toContain("Its 2 changed entries are lost with the folder");
     // A refresh while the question is open must not transfer consent to
     // a different checkout with the same path, branch and commit.
-    listWorktrees.mockResolvedValueOnce(ROWS.map((row) => ({ ...row, selection: "replacement" })));
+    listWorktrees.mockResolvedValueOnce(ROWS.slice(1).map((row) => ({ ...row, selection: "replacement" })));
     await render({ claimsOn: async (path) => claimsOn(path) });
-    listWorktrees.mockResolvedValue(ROWS.slice(0, 2));
+    listWorktrees.mockResolvedValue([]);
     await act(async () => button("Remove and lose the changes").click());
     // The confirm named the changes: confirming it is the leave to lose them.
     expect(onRemove).toHaveBeenCalledWith({ folderId: "root", path: "/wt/orphan", selection: "original", discardDirty: true });
     expect(document.querySelector("[role='status']")?.textContent).toBe("Removing it.");
     expect(listWorktrees).toHaveBeenCalledTimes(3);
-    expect(cells()).toHaveLength(2);
+    expect(document.querySelector("table")).toBeNull();
+    expect(document.querySelector(".workspaces__count")).toBeNull();
+    act(() => button("New team in a worktree").click());
+    expect(onNewTeam).toHaveBeenCalledOnce();
   });
 
   it("cancels without removing anything", async () => {
@@ -165,8 +167,11 @@ describe("WorktreesSection", () => {
 
   it("keeps ready rows visible when another source is unavailable and requires claims for Remove", async () => {
     const offline = deferred<RepoCheckout[]>();
-    const healthy = [...OTHER_ROWS, { ...OTHER_ROWS[1], path: "/other-wt/ready" }];
-    listWorktrees.mockImplementation((path) => path === WEB.cwd ? offline.pending : Promise.resolve(healthy));
+    const healthy = [
+      { ...OTHER_ROWS[0], branch: null, detached: true },
+      { ...OTHER_ROWS[0], path: "/other-wt/ready" },
+    ];
+    listWorktrees.mockImplementation((path) => path === WEB.cwd ? offline.pending : Promise.resolve(path === "/other" ? healthy : []));
     await render({
       workspace: MULTI,
       claimsOn: async (path) => {
@@ -175,9 +180,11 @@ describe("WorktreesSection", () => {
       },
     });
     expect(row("/other-wt/orphan").textContent).toContain("unknown");
+    expect(row("/other-wt/orphan").querySelector(".worktrees__branch--detached")).not.toBeNull();
+    expect(document.body.textContent).toContain("Reading worktrees…");
     await act(async () => offline.reject(new Error("worktree list unavailable")));
     expect(document.body.textContent).toContain("Worktree list unavailable for /repo.");
-    expect(row("/other").textContent).toContain("workspace folder");
+    expect(document.body.textContent).not.toContain("Worktree list unavailable for /notes.");
     expect(row("/other-wt/orphan").querySelector("button")).toBeNull();
     remove("/other-wt/ready");
     await confirm();
@@ -186,14 +193,14 @@ describe("WorktreesSection", () => {
 
   it("removes from the row's source when both repositories have the same branch and retries with fresh evidence", async () => {
     let other = OTHER_ROWS;
-    listWorktrees.mockImplementation(async (path) => path === WEB.cwd ? ROWS : other);
+    listWorktrees.mockImplementation(async (path) => path === WEB.cwd ? ROWS : path === "/other" ? other : []);
     onRemove.mockResolvedValueOnce({ kind: "refused", refusal: { kind: "busy" } });
     await render({ workspace: MULTI });
-    expect(listWorktrees.mock.calls).toEqual([["/repo"], ["/other"]]);
+    expect(listWorktrees.mock.calls).toEqual([["/repo"], ["/other"], ["/notes"]]);
 
     remove("/other-wt/orphan");
     expect(dialog()?.textContent).toContain("/other-wt/orphan from the repository at /other");
-    other = [OTHER_ROWS[0], { ...OTHER_ROWS[1], selection: "fresh" }];
+    other = [{ ...OTHER_ROWS[0], selection: "fresh" }];
     await confirm();
     expect(onRemove).toHaveBeenNthCalledWith(1, { folderId: "second", path: "/other-wt/orphan", selection: "other", discardDirty: false });
     expect(document.querySelector("[role='status']")?.textContent).toContain("Something holds it now");
@@ -229,12 +236,12 @@ describe("WorktreesSection", () => {
   it("keeps late listings and claims from an earlier binding out of the replacement", async () => {
     const oldList = deferred<RepoCheckout[]>();
     const oldClaims = deferred<Claim[]>();
-    listWorktrees.mockResolvedValueOnce(ROWS).mockReturnValueOnce(oldList.pending);
+    listWorktrees.mockResolvedValueOnce(ROWS).mockReturnValueOnce(oldList.pending).mockResolvedValueOnce([]);
     const claims = vi.fn(async (path: string): Promise<Claim[]> => path === "/wt/orphan" ? [{ kind: "session", session: 8 }] : []);
     claims.mockImplementationOnce(() => oldClaims.pending);
     await render({ workspace: MULTI, claimsOn: claims });
-    expect(claims).toHaveBeenCalledWith("/repo");
-    listWorktrees.mockResolvedValue([ROWS[2]]);
+    expect(claims).toHaveBeenCalledWith("/wt/api");
+    listWorktrees.mockResolvedValue([ROWS[1]]);
     const replacement = { ...WEB, folders: [{ id: "remaining", path: WEB.cwd }] };
     await render({ workspace: replacement, claimsOn: claims });
     expect(cells()).toEqual([["/wt/orphan", "kd/orphan", "in use", "2 uncommitted"]]);

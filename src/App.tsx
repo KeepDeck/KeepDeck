@@ -34,7 +34,7 @@ import {
   findWorkspace,
 } from "./domain/deck";
 import { pickFolder } from "./ipc/dialogs";
-import { inspectRepo, listBranches, listWorktrees, probeWorktree } from "./ipc/worktree";
+import { inspectRepo, listBranches, listLinkedWorktrees, probeWorktree } from "./ipc/worktree";
 import { storageWarning } from "./presentation/arrangementWords";
 import { intentOutcomeText, restartOutcomeText } from "./presentation/lifecycleWords";
 import { claimsOn } from "./ipc/lifecycle";
@@ -496,7 +496,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               lockedRoots={workspacesWindow.lockedRoots}
               onUpdate={workspacesWindow.onUpdate}
               pickFolder={pickFolder}
-              listWorktrees={listWorktrees}
+              listWorktrees={listLinkedWorktrees}
               claimsOn={claimsOn}
               onRemoveWorktree={workspacesWindow.onRemoveWorktree}
               onNewTeam={workspacesWindow.onNewTeam}

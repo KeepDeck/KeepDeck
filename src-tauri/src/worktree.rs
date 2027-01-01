@@ -298,15 +298,17 @@ pub struct ListedWorktree {
     pub changed: Option<usize>,
 }
 
-/// Every checkout of `repo` with its uncommitted changes. A reachable
-/// directory outside Git has no rows. `(async)`: it shells out to git per row.
+/// Checkouts of `repo` with their uncommitted changes. By default this includes
+/// the main checkout. A reachable directory outside Git has no rows.
+/// `(async)`: it shells out to git per row.
 #[tauri::command(async)]
 pub fn worktree_list(
     repo: String,
+    linked_only: Option<bool>,
     locks: tauri::State<'_, RepoLocks>,
     lifecycle: tauri::State<'_, crate::lifecycle::Lifecycle>,
 ) -> Result<Vec<ListedWorktree>, String> {
-    list_worktrees(Path::new(&repo), &locks, || {
+    list_worktrees(Path::new(&repo), linked_only, &locks, || {
         let states = lifecycle.requester().machine().state();
         let protected = keepdeck_lifecycle::domain::machine::queries::unheld_protection(
             &states.borrow().value, &keepdeck_lifecycle::domain::dir::Dir::new(&repo),
@@ -318,6 +320,7 @@ pub fn worktree_list(
 /// [`worktree_list`] body.
 fn list_worktrees(
     repo: &Path,
+    linked_only: Option<bool>,
     locks: &RepoLocks,
     protection: impl FnOnce() -> Option<Protection>,
 ) -> Result<Vec<ListedWorktree>, String> {
@@ -331,9 +334,10 @@ fn list_worktrees(
     let rows = worktree::list(checkout.selected()).map_err(|error| error.to_string())?;
     checkout.verify().map_err(|error| error.to_string())?;
     let listing = protected.as_ref().and_then(|holds| unheld::Listing::read(checkout, holds));
+    let linked_only = linked_only.unwrap_or_default();
     Ok(rows
         .into_iter()
-        .filter(|row| !row.bare)
+        .filter(|row| !row.bare && (!linked_only || !row.main))
         .map(|row| {
             let changed = if row.prunable || !row.path.exists() {
                 None
@@ -849,7 +853,7 @@ mod tests {
 
     fn selected(repo: &Path, path: &Path, discard: bool) -> UnheldTarget {
         let path = path.canonicalize().unwrap();
-        let selection = list_worktrees(repo, &RepoLocks::default(), || Some(Protection::default())).unwrap().into_iter()
+        let selection = list_worktrees(repo, None, &RepoLocks::default(), || Some(Protection::default())).unwrap().into_iter()
             .find(|row| Path::new(&row.path) == path).and_then(|row| row.selection).unwrap_or_default();
         UnheldTarget {
             repo: Dir::new(repo.to_str().unwrap()), common: Some(Dir::new(repo.canonicalize().unwrap().join(".git").to_str().unwrap())),
@@ -887,7 +891,7 @@ mod tests {
         current.protected.paths.push(Dir::new(alias.join("subdir").to_str().unwrap()));
         assert!(unheld::apply(&locks, &current, Remove).is_err());
         assert_eq!(std::fs::read(&draft).unwrap(), b"later edits");
-        let list = list_worktrees(&repo, &locks, || Some(current.protected.clone())).unwrap();
+        let list = list_worktrees(&repo, None, &locks, || Some(current.protected.clone())).unwrap();
         assert!(list.iter().all(|row| row.selection.is_none()));
         current.protected.paths.clear();
         let other = init_repo("other-unheld");
@@ -1146,7 +1150,7 @@ mod tests {
         std::fs::create_dir_all(wt.join("new/dir")).unwrap();
         std::fs::write(wt.join("new/dir/a.txt"), "a").unwrap();
 
-        let rows = list_worktrees(&repo, &RepoLocks::default(), || Some(Protection::default())).expect("listed");
+        let rows = list_worktrees(&repo, None, &RepoLocks::default(), || Some(Protection::default())).expect("listed");
 
         assert_eq!(rows.len(), 2, "the main checkout and the linked one");
         let linked = rows.iter().find(|row| row.branch.as_deref() == Some(branch.as_str())).expect("the linked row");
@@ -1164,7 +1168,7 @@ mod tests {
         let (repo, wt, branch) = repo_with_worktree("list-gone");
         std::fs::remove_dir_all(&wt).unwrap();
 
-        let rows = list_worktrees(&repo, &RepoLocks::default(), || Some(Protection::default())).expect("listed");
+        let rows = list_worktrees(&repo, Some(true), &RepoLocks::default(), || Some(Protection::default())).expect("listed");
 
         let gone = rows.iter().find(|row| row.branch.as_deref() == Some(branch.as_str())).expect("the gone row");
         assert!(gone.prunable);
@@ -1179,7 +1183,14 @@ mod tests {
         let primary = project_repo(&folder, "primary");
         let secondary = project_repo(&folder, "secondary");
         let linked = folder.join("linked");
+        let other_linked = folder.join("other-linked");
+        let detached = folder.join("detached");
+        git(&primary, &["branch", "-m", "trunk"]);
         git(&primary, &["worktree", "add", "-qb", "review", linked.to_str().unwrap()]);
+        git(&secondary, &["worktree", "add", "-qb", "review", other_linked.to_str().unwrap()]);
+        git(&primary, &["worktree", "add", "-q", "--detach", detached.to_str().unwrap(), "HEAD"]);
+        let alias = folder.join("alias");
+        std::os::unix::fs::symlink(&linked, &alias).unwrap();
 
         let notes = folder.join("notes");
         std::fs::create_dir(&notes).unwrap();
@@ -1189,18 +1200,63 @@ mod tests {
         std::fs::write(damaged.join(".git"), "gitdir: missing").unwrap();
 
         let locks = RepoLocks::default();
-        let list = |path: &Path| list_worktrees(path, &locks, || Some(Protection::default()));
-        assert!(list(&notes).expect("plain folder").is_empty());
-        assert!(list(&folder.join("missing")).is_err());
-        assert!(list(&damaged).is_err());
+        let list = |path: &Path, linked_only| list_worktrees(path, linked_only, &locks, || Some(Protection::default()));
+        for mode in [None, Some(true)] {
+            assert!(list(&notes, mode).expect("plain folder").is_empty());
+            assert!(list(&folder.join("missing"), mode).is_err());
+            assert!(list(&damaged, mode).is_err());
+        }
 
-        let rows = list(&primary).expect("primary repository");
-        assert_eq!(rows.len(), 2);
-        assert!(rows.iter().any(|row| row.branch.as_deref() == Some("review") && row.changed == Some(0)));
-        assert_eq!(list(&linked).expect("linked source").len(), 2);
-        let rows = list(&secondary).expect("secondary repository");
-        assert_eq!(rows.len(), 1);
-        assert_eq!(Path::new(&rows[0].path), secondary);
+        let full = list(&primary, None).expect("full primary listing");
+        assert_eq!(full.len(), 3);
+        assert!(full.iter().any(|row| Path::new(&row.path) == primary && row.branch.as_deref() == Some("trunk")));
+        assert_eq!(full, list(&primary, Some(false)).unwrap());
+        let linked_rows = list(&primary, Some(true)).expect("linked primary listing");
+        assert_eq!(linked_rows.len(), 2);
+        for row in &linked_rows {
+            assert!(full.contains(row), "preserve all data, including selection");
+        }
+        assert!(linked_rows.iter().any(|row| Path::new(&row.path) == linked && row.branch.as_deref() == Some("review")));
+        assert!(linked_rows.iter().any(|row| Path::new(&row.path) == detached && row.detached));
+        for source in [&linked, &alias] {
+            let rows = list(source, Some(true)).expect("list from a linked source");
+            assert_eq!(
+                rows.iter().map(|row| &row.path).collect::<Vec<_>>(),
+                linked_rows.iter().map(|row| &row.path).collect::<Vec<_>>()
+            );
+        }
+
+        let other = list(&secondary, Some(true)).expect("linked secondary listing");
+        let [row] = other.as_slice() else {
+            panic!("expected one linked checkout: {other:?}");
+        };
+        assert_eq!(Path::new(&row.path), other_linked);
+        assert_eq!(row.branch.as_deref(), Some("review"));
+        assert!(row.selection.is_some());
+        let without_protection = list_worktrees(&primary, Some(true), &locks, || None).unwrap();
+        assert_eq!(without_protection.len(), 2);
+        assert!(without_protection.iter().any(|row| row.detached && row.selection.is_none()));
+    }
+
+    #[test]
+    fn worktree_list_keeps_both_linked_checkouts_of_a_bare_repository() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().canonicalize().unwrap();
+        let primary = project_repo(&folder, "primary");
+        let bare = folder.join("bare.git");
+        git(&primary, &["clone", "-q", "--bare", ".", bare.to_str().unwrap()]);
+        let first = folder.join("first");
+        let second = folder.join("second");
+        git(&bare, &["worktree", "add", "-qb", "first", first.to_str().unwrap(), "HEAD"]);
+        git(&bare, &["worktree", "add", "-qb", "second", second.to_str().unwrap(), "HEAD"]);
+
+        let locks = RepoLocks::default();
+        let list = |mode| list_worktrees(&second, mode, &locks, || Some(Protection::default())).unwrap();
+        let full = list(None);
+        assert_eq!(full.len(), 2);
+        assert!(full.iter().any(|row| Path::new(&row.path) == first));
+        assert!(full.iter().any(|row| Path::new(&row.path) == second));
+        assert_eq!(list(Some(true)), full);
     }
 
     #[test]

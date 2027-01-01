@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { present } from "@keepdeck/plugin-api/testing";
 import type { RepoCheckout, Team, Workspace } from "../domain/deck";
 import type { Claim, IntentOutcome } from "../domain/lifecycle";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
@@ -48,7 +49,10 @@ const CLAIMS: Record<string, Claim[]> = {
 const claimsOf = (path: string) => CLAIMS[path] ?? [];
 const SOURCE = { id: "root", path: WEB.cwd };
 const table = (checkouts: RepoCheckout[], claims: (path: string) => Claim[] | null = claimsOf) =>
-  worktreeTableView(checkouts.map((checkout) => ({ source: SOURCE, checkout, claims: claims(checkout.path) })), WEB, DECK);
+  present(
+    worktreeTableView(checkouts.map((checkout) => ({ source: SOURCE, checkout, claims: claims(checkout.path) })), WEB, DECK),
+    "worktree table",
+  );
 
 describe("worktreeTableView", () => {
   it("names who holds each checkout — this workspace's team, another's, an archive's — and offers Remove only when nobody does", () => {

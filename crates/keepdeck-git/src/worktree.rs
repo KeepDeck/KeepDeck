@@ -14,6 +14,8 @@ pub struct WorktreeInfo {
     pub head: Option<String>,
     /// Short branch name (without `refs/heads/`), if on a branch.
     pub branch: Option<String>,
+    /// Whether this entry is the repository's main worktree.
+    pub main: bool,
     /// Whether this entry is the repository's bare main worktree.
     pub bare: bool,
     /// Whether the worktree is in detached-HEAD state.
@@ -49,6 +51,8 @@ pub fn parse_worktrees(porcelain: &str) -> Vec<WorktreeInfo> {
                     path: PathBuf::from(value.unwrap_or_default()),
                     head: None,
                     branch: None,
+                    // Git lists the main worktree first, even when it is bare.
+                    main: out.is_empty(),
                     bare: false,
                     detached: false,
                     locked: false,

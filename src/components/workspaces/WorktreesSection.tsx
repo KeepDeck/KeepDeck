@@ -18,6 +18,7 @@ import { ConfirmDialog } from "../../ui/ConfirmDialog";
 export interface WorktreesSectionProps {
   workspace: Workspace;
   workspaces: readonly Workspace[];
+  /** Linked checkouts for one source folder. */
   listWorktrees(repo: string): Promise<RepoCheckout[]>;
   /** What the lifecycle says holds a folder. */
   claimsOn(path: string): Promise<Claim[]>;
@@ -79,7 +80,7 @@ function WorktreesForSources({
   }, [listWorktrees, claimsOn, folders, reads]);
 
   const ready = folders.map((source) => listings.get(source.id)).filter((listing) => Array.isArray(listing));
-  const table = ready.length > 0 ? worktreeTableView(ready.flat(), workspace, workspaces) : null;
+  const table = worktreeTableView(ready.flat(), workspace, workspaces);
 
   return (
     <section className="workspaces__sec">

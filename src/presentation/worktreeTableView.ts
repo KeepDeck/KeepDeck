@@ -157,7 +157,8 @@ export function worktreeTableView(
   listed: readonly ListedWorktree[],
   workspace: Workspace,
   workspaces: readonly Workspace[],
-): WorktreeTableView {
+): WorktreeTableView | null {
+  if (listed.length === 0) return null;
   const multipleSources = worktreeSources(workspace).length > 1;
   const rows = listed.map(({ source, checkout, claims }): WorktreeRowView => {
     const holder = holderOf(checkout.path, claims, workspace, workspaces);
