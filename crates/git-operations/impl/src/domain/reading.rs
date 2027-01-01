@@ -6,7 +6,8 @@
 use super::review::Pane;
 use super::wire::{GitComparison, GitContent, GitFileVersion, GitLineEdit, GitName};
 use serde::Serialize;
-use std::{mem::size_of, ops::Range};
+use std::mem::size_of;
+use std::ops::Range;
 
 const CONTEXT: usize = 3;
 /// A longer unchanged line ends the context. It can be read on request.
