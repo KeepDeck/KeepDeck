@@ -50,10 +50,17 @@ describe("toWorkspaceSnapshot", () => {
     });
   });
 
-  it("keeps each saved pane start distinct from the team's current target", () => {
+  it.each([
+    {
+      layout: "two project folders",
+      folders: [{ id: "kernel", path: "/repo" }, { id: "k0", path: "/k0" }],
+      rootPaneCwd: { cwd: "/repo" },
+    },
+    { layout: "one project folder", folders: [{ id: "kernel", path: "/repo" }], rootPaneCwd: {} },
+  ])("projects saved pane starts in $layout after teams switch targets", ({ folders, rootPaneCwd }) => {
     const snapshot = toWorkspaceSnapshot({
       ...ws,
-      folders: [{ id: "kernel", path: "/repo" }, { id: "k0", path: "/k0" }],
+      folders,
       teams: [
         { id: "team-1", name: "k0", location: { kind: "attached", cwd: "/k0/wt", branch: "kd/k0" } },
         { id: "team-r", name: "deck", location: { kind: "attached", cwd: "/repo" } },
@@ -65,6 +72,7 @@ describe("toWorkspaceSnapshot", () => {
           team: { ...ws.panes[2].team, teamId: "team-1" },
           start: { kind: "fixed", cwd: "/k0/wt", branch: "kd/k0" },
         },
+        // team-r returned to /repo. Its old lead kept the prior start.
         { ...ws.panes[1], start: { kind: "fixed", cwd: "/k0/old", branch: "kd/old" } },
         { ...ws.panes[0], id: "pending", team: { ...ws.panes[0].team, role: "impl-2" }, start: { kind: "pending" } },
         {
@@ -87,7 +95,7 @@ describe("toWorkspaceSnapshot", () => {
       { id: "p2", team: "team-r", cwd: "/k0/old", branch: "kd/old" },
       { id: "pending", team: "team-1" },
       { id: "unresolved", team: "team-r" },
-      { id: "p3", team: "team-r" },
+      { id: "p3", team: "team-r", ...rootPaneCwd },
     ]);
   });
 

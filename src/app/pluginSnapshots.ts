@@ -1,5 +1,6 @@
 import type { TeamSnapshot, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import {
+  membersOf,
   paneBranch,
   paneExecutionCwd,
   sameDirectory,
@@ -29,20 +30,26 @@ export function toWorkspaceSnapshot(ws: Workspace): WorkspaceSnapshot {
 
 function toPaneSnapshot(ws: Workspace, pane: Pane) {
   const cwd = paneExecutionCwd(ws, pane);
-  const target = teamOfPane(ws, pane).location;
-  // Keep the first folder implicit for its own team. A pane that stayed
-  // there after its team moved needs an explicit start.
+  const team = teamOfPane(ws, pane);
+  const target = team.location;
   const showCwd = cwd !== null && (
     !sameDirectory(cwd, ws.cwd) ||
     (target.kind === "attached" && !sameDirectory(cwd, target.cwd))
   );
+  // When a team returns to the first folder, dock tabs need a path to
+  // follow from a member who stayed outside it to a new start inside it.
+  const showFirstFolder = !showCwd && pane.start?.kind === "fixed" &&
+    target.kind === "attached" && (ws.folders?.length ?? 0) > 1 &&
+    membersOf(ws, team.id).some(
+      ({ start }) => start?.kind === "fixed" && !sameDirectory(start.cwd, ws.cwd),
+    );
   const branch = paneBranch(ws, pane);
   return {
     id: pane.id,
     // The same precedence the pane header renders: manual name, auto title,
     // then the bare id — a plugin should never see a nameless pane.
     name: pane.name ?? pane.autoTitle ?? pane.id,
-    ...(showCwd && { cwd }),
+    ...(showCwd ? { cwd } : showFirstFolder ? { cwd: ws.cwd } : {}),
     ...(branch !== undefined && { branch }),
     agentType: pane.agentType,
     team: pane.team.teamId,
