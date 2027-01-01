@@ -224,7 +224,8 @@ describe("the agents' lifecycle commands, on the host", () => {
         id: "ws-1", name: "Mi Pad", cwd: kernel, worktreeBaseDir: h.trees,
         folders: [{ id: "kernel", path: kernel }, { id: "k0", path: k0 }], panes: [],
       }, {
-        id: "ws-2", name: "Driver", cwd: driverFolder, worktreeBaseDir: null, panes: [],
+        id: "ws-2", name: "Driver", cwd: driverFolder, worktreeBaseDir: null,
+        folders: [{ id: "root", path: driverFolder }], panes: [],
       }],
     }));
     const d = await open();
