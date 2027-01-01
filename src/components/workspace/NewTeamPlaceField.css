@@ -126,6 +126,21 @@
   margin-bottom: 0;
 }
 
+.team-place__current {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 20px;
+}
+
+.team-place__start {
+  display: block;
+  margin-top: 4px;
+  color: var(--kd-text-3);
+  font-family: var(--kd-font-mono);
+  font-size: var(--kd-font-small);
+  overflow-wrap: anywhere;
+}
+
 .team-place__note,
 .team-place__error {
   margin: 10px 0 0;

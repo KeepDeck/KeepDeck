@@ -32,7 +32,7 @@ import { teamSuspendRefusalText } from "./suspendWords";
 /** The lines of a team's shape: the even grid, lead + others, and Undo. */
 export type ShapeMenuAction = "even-grid" | "lead-others" | "undo";
 
-export type TeamMenuAction = "add-member" | "rename" | "resume" | "suspend" | "disband" | "retry" | ShapeMenuAction;
+export type TeamMenuAction = "add-member" | "rename" | "change-directory" | "resume" | "suspend" | "disband" | "retry" | ShapeMenuAction;
 
 /** Which ⋯ the lines are for. The card leads with what the team is — its
  * members, its name; the crumb is already inside the team, and leads with
@@ -62,8 +62,8 @@ const SHAPE_LINES: readonly ShapeMenuAction[] = ["even-grid", "lead-others", "un
  * its shape. Retry joins the acts last, and only after a failed create — the
  * one line that depends on the team's state. */
 const ORDER: Record<TeamMenuSurface, readonly (readonly TeamMenuAction[])[]> = {
-  card: [["add-member", "rename", "resume", "suspend", "disband"], SHAPE_LINES],
-  crumb: [["resume", "suspend", "add-member", "rename", "disband"], SHAPE_LINES],
+  card: [["add-member", "rename", "change-directory", "resume", "suspend", "disband"], SHAPE_LINES],
+  crumb: [["resume", "suspend", "add-member", "rename", "change-directory", "disband"], SHAPE_LINES],
 };
 
 /** The intent each line of a team's shape asks its arrangement. */
@@ -79,6 +79,7 @@ export const TEAM_MENU_WORDS = {
   label: {
     "add-member": "Add member",
     rename: "Rename",
+    "change-directory": "Change working directory…",
     /** Resume with nobody to take; with someone, the line counts them. */
     resume: "Resume team",
     suspend: "Suspend team",
@@ -139,6 +140,12 @@ function gateRefusal(refusal: Refusal | null | undefined): string | null {
  */
 export function addMemberRefusal(ws: Pick<Workspace, "panes">, teamId: string, gates: TeamGates | null): string | null {
   return gateRefusal(gates?.addMember) ?? memberRefusal(ws, teamId);
+}
+
+/** Why this team's next sessions cannot be sent elsewhere now. It waits for
+ * the same things a new member does, and for a directory to move from. */
+function changeDirectoryRefusal(team: Pick<Team, "location">, gates: TeamGates | null): string | null {
+  return gateRefusal(gates?.addMember) ?? gateRefusal(team.location.kind === "attached" ? null : { kind: "provisioning" });
 }
 
 function suspendRefusal(acts: TeamActs["suspend"]): string | null {
@@ -206,6 +213,8 @@ export function teamMenuView(
         return { action, label: TEAM_MENU_WORDS.label.suspend, refusal: suspendRefusal(acts.suspend), separatorBefore };
       case "add-member":
         return { action, label: TEAM_MENU_WORDS.label[action], refusal: addMemberRefusal(ws, team.id, acts.gates), separatorBefore };
+      case "change-directory":
+        return { action, label: TEAM_MENU_WORDS.label[action], refusal: changeDirectoryRefusal(team, acts.gates), separatorBefore };
       case "disband":
         return { action, label: TEAM_MENU_WORDS.label[action], refusal: gateRefusal(acts.gates?.close), separatorBefore };
       case "retry":

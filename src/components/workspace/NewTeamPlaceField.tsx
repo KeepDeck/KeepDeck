@@ -3,7 +3,7 @@
 import { Combobox } from "@keepdeck/ui-kit/Combobox";
 import { GitBranchIcon } from "@keepdeck/ui-kit/icons";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
-import { PLACE_WORDS, type PlaceKind, type PlaceRow } from "../../presentation/newTeamPlace";
+import { PLACE_WORDS, type PlaceKind, type PlaceRow, type TeamPlace } from "../../presentation/newTeamPlace";
 import { Dropdown } from "../../ui/Dropdown";
 import { SuggestedInput } from "../../ui/SuggestedInput";
 import type { NewTeamPlace } from "./useNewTeamPlace";
@@ -116,7 +116,27 @@ export function NewTeamPlaceField({ place }: { place: NewTeamPlace }) {
   );
 }
 
-function PlaceSummary({ row }: { row: PlaceRow }) {
+/** Where the team's new sessions start now, above the choice of another. */
+export function CurrentPlace({ now }: { now: TeamPlace }) {
+  return (
+    <div className="team-place__current">
+      <span className="form__label">{PLACE_WORDS.current}</span>
+      <div className="team-place__row"><PlaceSummary row={{ ...now, holders: null }} /></div>
+    </div>
+  );
+}
+
+/** What the change does, and where the team's agents started. */
+export function PlaceEffect({ now }: { now: TeamPlace }) {
+  return (
+    <div className="team-place__effect">
+      <p className="team-place__note">{now.effect}</p>
+      {now.starts.map((start) => <bdi dir="ltr" key={start} className="team-place__start">{start}</bdi>)}
+    </div>
+  );
+}
+
+function PlaceSummary({ row }: { row: Pick<PlaceRow, "path" | "branch" | "holders"> }) {
   return (
     <>
       <span className="team-place__where">

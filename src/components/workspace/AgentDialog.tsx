@@ -1,7 +1,7 @@
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import type { JournalRecords } from "../../domain/journal";
 import type { ProjectFolder, SessionClaimKey } from "../../domain/deck";
-import { PLACE_WORDS, type NewTeamAsk } from "../../presentation/newTeamPlace";
+import { PLACE_WORDS, type NewTeamAsk, type TeamPlace } from "../../presentation/newTeamPlace";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   agentRemoteSchemes,
@@ -29,7 +29,7 @@ import type { Page } from "../../app/usePagedSessionSearch";
 import { useSessionPicker } from "./useSessionPicker";
 import { ModelFields } from "./ModelFields";
 import { useModelPick, type ModelPickDeps } from "./useModelPick";
-import { NewTeamPlaceField } from "./NewTeamPlaceField";
+import { CurrentPlace, NewTeamPlaceField, PlaceEffect } from "./NewTeamPlaceField";
 import { useNewTeamPlace, type PlaceReads } from "./useNewTeamPlace";
 import { Dropdown } from "../../ui/Dropdown";
 import { AgentGlyph } from "../../ui/AgentGlyph";
@@ -77,8 +77,10 @@ export interface AgentDialogProps {
    *  spec, tests) states it explicitly so a forgotten pass can't silently
    *  hide remote. */
   remoteEnabled: boolean;
-  /** Null for a member. */
+  /** The form of a team's place. Null for a member. */
   newTeam: NewTeamAsk | null;
+  /** Where the team stands, while the dialog changes its place. */
+  teamPlace?: TeamPlace | null;
   /** What the form asks of a picked folder (injected, the dialog stays
    * free of IPC). */
   placeReads: PlaceReads;
@@ -116,8 +118,9 @@ export interface AgentDialogProps {
 }
 
 /**
- * Modal behind "+ Team" and "Add member". A new team is a name and a place
- * ([`useNewTeamPlace`]); its form stands until the create is answered, so a
+ * Modal behind "+ Team", "Add member" and a team's "Change working
+ * directory…". A new team is a name and a place ([`useNewTeamPlace`]), and a
+ * standing team changes its place alone; that form stands until its request is answered, so a
  * refusal keeps what was typed. A member is an agent on its team; its type is
  * picked from the detected install catalog ([F1]).
  */
@@ -132,6 +135,7 @@ export function AgentDialog({
   defaultYolo,
   remoteEnabled,
   newTeam,
+  teamPlace = null,
   placeReads,
   pickFolder,
   searchSessions,
@@ -170,6 +174,7 @@ export function AgentDialog({
     start: newTeam?.start,
     reads: placeReads,
     revision: newTeam?.revision ?? 0,
+    moving: target.kind === "team-place" ? { from: teamPlace?.path ?? null } : null,
     pickFolder,
   });
   // "Start from" ([F8] spawn-time continuation): fresh conversation, resume,
@@ -201,12 +206,14 @@ export function AgentDialog({
   } = agentSessionCapabilities(agents, agentType);
   // The way it starts stands with the agent, declared at the moment or not.
   const stands = (mode: SessionStartMode) => onSource && startMode === mode;
-  // The two things this dialog is for. A NEW TEAM is a name and a directory
-  // and no agent yet — none of the agent fields below exist for it. A
+  // What this dialog is for. A NEW TEAM is a name and a directory and no
+  // agent yet, a standing team's change a directory alone — none of the
+  // agent fields below exist for them. A
   // MEMBER joins the team's directory: no location to choose, and a
   // continuation only while that directory is there (a create still out
   // has nothing to resume in or fork into).
-  const forTeam = target.kind === "new-team";
+  const forTeam = target.kind !== "member";
+  const named = target.kind !== "new-team" || teamName.trim() !== "";
   const member = target.kind === "member" ? target : null;
   const continuations = member !== null && member.cwd !== null;
   const startModeOptions: readonly (readonly [
@@ -336,7 +343,7 @@ export function AgentDialog({
   // forked, it is on the team under an address teammates can write to.
   const location = place.view.location;
   const valid = forTeam
-    ? location !== null && teamName.trim() !== "" && !newTeam?.sending
+    ? location !== null && named && !newTeam?.sending
     : agentBlock === null &&
       agentStartsBy(agents, agentType, startMode) &&
       roleAddress !== null &&
@@ -370,7 +377,11 @@ export function AgentDialog({
         }}
       >
         <h2 className="form__title">
-          {member ? `New member of “${member.teamName}”` : PLACE_WORDS.title(newTeam?.project)}
+          {target.kind === "member"
+            ? `New member of “${target.teamName}”`
+            : target.kind === "team-place"
+              ? PLACE_WORDS.changeTitle(target.teamName)
+              : PLACE_WORDS.title(newTeam?.project)}
         </h2>
 
         {target.kind === "new-team" && (
@@ -598,12 +609,14 @@ export function AgentDialog({
           </>
         )}
 
+        {teamPlace && <CurrentPlace now={teamPlace} />}
         {newTeam && (
           // Held while the create is out: what is shown is what was sent.
           <fieldset className="team-place__fields" disabled={newTeam.sending}>
             <NewTeamPlaceField place={place} />
           </fieldset>
         )}
+        {teamPlace && <PlaceEffect now={teamPlace} />}
         {newTeam?.refusal && !newTeam.sending && (
           <p className="team-place__error kd-selectable" role="alert">{newTeam.refusal}</p>
         )}
@@ -616,7 +629,7 @@ export function AgentDialog({
           </button>
           <button type="submit" className="form__create" disabled={!valid}>
             {forTeam
-              ? newTeam?.sending ? PLACE_WORDS.checking : place.view.submit
+              ? newTeam?.sending ? (target.kind === "team-place" ? PLACE_WORDS.saving : PLACE_WORDS.checking) : place.view.submit
               : startMode === "resume" && !remote
                 ? "Resume session"
                 : startMode === "fork" && !remote

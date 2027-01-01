@@ -68,6 +68,7 @@ describe("teamMenuView — one line-set for the card's ⋯ and the crumb's", () 
     expect(teamMenuView(ws(), attached, live, "card").map((item) => item.action)).toEqual([
       "add-member",
       "rename",
+      "change-directory",
       "resume",
       "suspend",
       "disband",
@@ -80,6 +81,7 @@ describe("teamMenuView — one line-set for the card's ⋯ and the crumb's", () 
       "suspend",
       "add-member",
       "rename",
+      "change-directory",
       "disband",
       "even-grid",
       "lead-others",
@@ -199,6 +201,7 @@ describe("teamMenuView — one line-set for the card's ⋯ and the crumb's", () 
         expect(line(items, "disband")?.refusal).toBe(refusalText({ kind: "alreadyClosing" }));
         expect(line(items, "retry")?.refusal).toBe(refusalText({ kind: "busy" }));
         expect(line(items, "rename")?.refusal).toBeNull();
+        expect(line(items, "change-directory")?.refusal).toBe(refusalText({ kind: "targetLeaving" }));
       }
     });
 
@@ -209,6 +212,9 @@ describe("teamMenuView — one line-set for the card's ⋯ and the crumb's", () 
       );
       const items = teamMenuView(ws(MAX_PANES), failed, acts({}, {}, open), "card");
       expect(line(items, "add-member")?.refusal).toBe(TEAM_FULL_MESSAGE);
+      // A full team still moves, once it has a directory to move from.
+      expect(line(items, "change-directory")?.refusal).toBe(refusalText({ kind: "provisioning" }));
+      expect(line(teamMenuView(ws(MAX_PANES), attached, acts({}, {}, open), "card"), "change-directory")?.refusal).toBeNull();
       expect(line(items, "disband")?.refusal).toBeNull();
       expect(line(items, "retry")?.refusal).toBeNull();
     });

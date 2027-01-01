@@ -38,12 +38,14 @@ const TEAM: Extract<BarLevel, { kind: "team" }> = {
     { action: "suspend", label: "Suspend team", refusal: null, separatorBefore: false },
     { action: "add-member", label: "Add member", refusal: null, separatorBefore: false },
     { action: "rename", label: "Rename", refusal: null, separatorBefore: false },
+    { action: "change-directory", label: "Change working directory…", refusal: null, separatorBefore: false },
     { action: "disband", label: "Disband", refusal: null, separatorBefore: false },
     { action: "even-grid", label: "Even grid", refusal: "Already an even grid", separatorBefore: true, ask: { intent: { kind: "evenGrid" }, asker: "crumb" } },
     { action: "lead-others", label: "Focus", refusal: null, separatorBefore: false, ask: { intent: { kind: "leadOthers" }, asker: "crumb" } },
     { action: "undo", label: "Undo", refusal: "Nothing to undo", separatorBefore: false, ask: { intent: { kind: "undo" }, asker: "crumb" } },
   ],
   onRename: () => {},
+  onChangeDirectory: () => {},
   onResume: () => {},
   onSuspend: () => {},
   onDisband: () => {},
@@ -442,6 +444,7 @@ describe("DeckBar", () => {
         onResume: () => calls.push(["resume"]),
         onSuspend: () => calls.push(["suspend"]),
         onDisband: () => calls.push(["disband"]),
+        onChangeDirectory: () => calls.push(["change-directory"]),
       },
     });
     const items = () => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")];
@@ -452,6 +455,7 @@ describe("DeckBar", () => {
       "Suspend team",
       "Add member",
       "Rename",
+      "Change working directory…",
       "Disband",
       "Even gridAlready an even grid",
       "Focus",
@@ -460,10 +464,12 @@ describe("DeckBar", () => {
     // A refused line says why and does nothing — the menu stays open on it.
     act(() => items()[0].click());
     expect(calls).toEqual([]);
-    expect(items()).toHaveLength(8);
+    expect(items()).toHaveLength(9);
     act(() => items()[1].click());
     open();
     act(() => items()[2].click());
+    open();
+    act(() => items()[5].click());
     open();
     act(() => items()[4].click());
     open();
@@ -475,7 +481,7 @@ describe("DeckBar", () => {
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     act(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-    expect(calls).toEqual([["suspend"], ["add-member"], ["disband"], ["rename", "platform"]]);
+    expect(calls).toEqual([["suspend"], ["add-member"], ["disband"], ["change-directory"], ["rename", "platform"]]);
   });
 
   it("asks the team's arrangement what a line of its crumb's ⋯ asks — a refused line, grey with why, asks nothing", () => {

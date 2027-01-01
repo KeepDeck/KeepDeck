@@ -4,6 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentStatusEvent } from "@keepdeck/plugin-api";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { refusalText } from "../presentation/lifecycleWords";
+import { TEAM_CARD_WORDS } from "../presentation/teamCardView";
 import {
   boardRig,
   createAgentStatusTracker,
@@ -1278,10 +1280,10 @@ describe("DeckStage — the teams level", () => {
     expect(present(api.querySelector(".team-card__branch"), "the .team-card__branch element").textContent).toContain("kd/api");
     expect(present(api.querySelector(".team-card__count"), "the .team-card__count element").textContent).toBe("2 agents");
     expect(present(api.querySelector(".team-card__dir"), "the .team-card__dir element").textContent).toBe("api");
-    expect(present(api.querySelector<HTMLElement>(".team-card__dir"), "the .team-card__dir element").title).toBe("/repo/.wt/api");
+    expect(present(api.querySelector<HTMLElement>(".team-card__dir"), "the .team-card__dir element").title).toBe(TEAM_CARD_WORDS.changeDirectoryHint("/repo/.wt/api"));
     expect(api.classList.contains("team-card--pending")).toBe(false);
-    // Nothing on the card but the menu is a control.
-    expect(api.querySelectorAll("button")).toHaveLength(2);
+    // Its name, its menu and its directory are the card's only controls.
+    expect(api.querySelectorAll("button")).toHaveLength(3);
 
     const docs = card("team-2");
     expect(docs.classList.contains("team-card--pending")).toBe(true);
@@ -1307,6 +1309,7 @@ describe("DeckStage — the teams level", () => {
     expect(menuItems()).toEqual([
       "Add member",
       "Rename",
+      "Change working directory…",
       "Resume teamNo agent on this team is stopped.",
       "Suspend team",
       "Disband",
@@ -1315,13 +1318,14 @@ describe("DeckStage — the teams level", () => {
       `Undo${SHAPE_WORDS.notReady}`,
     ]);
     expect(callbacks.onEnterTeam).not.toHaveBeenCalled();
-    act(() => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")][4].click());
+    act(() => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")][5].click());
     expect(callbacks.onDisbandTeam).toHaveBeenCalledWith("ws-1", "team-1");
 
     menuOf("team-2");
     expect(menuItems()).toEqual([
       "Add member",
       "Rename",
+      `Change working directory…${refusalText({ kind: "provisioning" })}`,
       "Resume teamThis team has no agents.",
       "Suspend teamThis team has no agents.",
       "Disband",
@@ -1330,12 +1334,18 @@ describe("DeckStage — the teams level", () => {
       `Focus${SHAPE_WORDS.notReady}`,
       `Undo${SHAPE_WORDS.notReady}`,
     ]);
-    act(() => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")][5].click());
+    act(() => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")][6].click());
     expect(callbacks.onRetryProvision).toHaveBeenCalledWith("ws-1", "team-2");
 
     menuOf("team-2");
     act(() => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")][0].click());
     expect(callbacks.onAddTeamMember).toHaveBeenCalledWith("ws-1", "team-2");
+
+    // The directory under the name asks what its menu line asks.
+    act(() => present(card("team-1").querySelector<HTMLButtonElement>("button.team-card__dir"), "api's directory").click());
+    expect(callbacks.onChangeTeamDirectory).toHaveBeenCalledWith("ws-1", "team-1");
+    // One not made yet is no door.
+    expect(card("team-2").querySelector("button.team-card__dir")).toBeNull();
     expect(callbacks.onEnterTeam).not.toHaveBeenCalled();
   });
 

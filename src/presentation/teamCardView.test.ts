@@ -76,6 +76,7 @@ describe("teamCardView", () => {
       branch: "kd/api",
       cwd: "/repo/.wt/api",
       dir: "api",
+      dirOpens: true,
       size: 3,
       dot: "working",
       tasksLine: null,
@@ -108,14 +109,14 @@ describe("teamCardView", () => {
       cwd: "/repo/.wt/web",
       dot: "creating",
     });
-    expect(actionsOf(view)).toEqual(["add-member", "rename", "resume", "suspend", "disband", "even-grid", "lead-others", "undo"]);
+    expect(actionsOf(view)).toEqual(["add-member", "rename", "change-directory", "resume", "suspend", "disband", "even-grid", "lead-others", "undo"]);
   });
 
   it("offers Retry — in the menu, and only — once the create failed", () => {
     const view = card(ws([failed], { "team-3": 1 }), failed, ["starting"]);
     expect(view.dot).toBe("failed");
     expect(view.className).toContain("team-card--pending");
-    expect(actionsOf(view)).toEqual(["add-member", "rename", "resume", "suspend", "disband", "retry", "even-grid", "lead-others", "undo"]);
+    expect(actionsOf(view)).toEqual(["add-member", "rename", "change-directory", "resume", "suspend", "disband", "retry", "even-grid", "lead-others", "undo"]);
     // The error's words are not the card's: nothing here carries them.
     expect(JSON.stringify(view)).not.toContain("branch exists");
   });

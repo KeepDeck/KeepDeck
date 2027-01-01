@@ -22,6 +22,7 @@ export function TeamCrumb({
   menu,
   onAddMember,
   onRename,
+  onChangeDirectory,
   onResume,
   onSuspend,
   onDisband,
@@ -33,6 +34,7 @@ export function TeamCrumb({
   const actions = teamMenuActions(menu, {
     addMember: onAddMember,
     rename: () => rename.start("team", name),
+    changeDirectory: onChangeDirectory,
     resume: onResume,
     suspend: onSuspend,
     disband: onDisband,

@@ -171,6 +171,7 @@ export function useAppController(runtime: AppRuntime) {
     onForkFailed: (message) => pushAlert("Could not fork the session", message),
     onCreateFailed: (message) => pushAlert("Could not add the agent", message),
     onTeamFailed: (message) => pushAlert("Could not start the team", message),
+    onPlaceFailed: (message) => pushAlert("Could not change the working directory", message),
   }, runView.blocked, runtime.agentDoors, runtime.sessionIndex.storeId, runsYolo, runtime.modelCatalogs);
   const closeFlow = useAppCloseFlow(runtime, deck, runView.blocked, pushAlert);
   const archiveFlow = useArchiveFlow({
@@ -453,6 +454,11 @@ export function useAppController(runtime: AppRuntime) {
     const ws = findWorkspace(deck.workspaces, wsId);
     if (ws && openMemberDoor(ws, teamId).open) void agentFlow.openFor(ws, { kind: "member", teamId });
   };
+  /** A card's or the crumb's "Change working directory…". */
+  const changeTeamDirectory = (wsId: string, teamId: string) => {
+    const ws = findWorkspace(deck.workspaces, wsId);
+    if (ws) void agentFlow.openFor(ws, { kind: "team-place", teamId });
+  };
   /** The bar's crumb for the workspace on screen: its name and its menu. */
   const shownWs = strip.active;
   const workspaceCrumb: WorkspaceCrumbView | null = shownWs && {
@@ -503,6 +509,7 @@ export function useAppController(runtime: AppRuntime) {
             openShape,
           ),
           onRename: (name: string) => deck.renameTeam(active.id, openTeam.id, name),
+          onChangeDirectory: () => changeTeamDirectory(active.id, openTeam.id),
           onResume: () => runtime.application.resumeTeam(active.id, openTeam.id),
           onSuspend: () => teamSuspendFlow.request(active.id, openTeam.id),
           onDisband: () => closeFlow.requestDisbandTeam(active.id, openTeam.id),
@@ -623,6 +630,7 @@ export function useAppController(runtime: AppRuntime) {
     markOf,
     workspaceCrumb,
     addTeamMember,
+    changeTeamDirectory,
     runView,
     browserShared,
     setFrozenAck,

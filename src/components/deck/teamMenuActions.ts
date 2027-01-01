@@ -10,6 +10,7 @@ import type { MenuAction } from "../../ui/MenuButton";
 export interface TeamMenuActs {
   addMember(): void;
   rename(): void;
+  changeDirectory(): void;
   resume(): void;
   suspend(): void;
   disband(): void;
@@ -31,6 +32,8 @@ export function teamMenuActions(items: readonly TeamMenuItem[], acts: TeamMenuAc
           return acts.addMember();
         case "rename":
           return acts.rename();
+        case "change-directory":
+          return acts.changeDirectory();
         case "resume":
           return acts.resume();
         case "suspend":

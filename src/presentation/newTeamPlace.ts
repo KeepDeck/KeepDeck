@@ -1,6 +1,7 @@
 /**
- * Where a new team starts, as its form shows it: a project folder, one of
- * that repository's worktrees, or a new worktree made from it.
+ * Where a team starts its sessions, as its form shows it: a project folder,
+ * one of that repository's worktrees, or a new worktree made from it. The
+ * form is a new team's, or a standing team's that changes its place.
  *
  * The draft holds only what the person chose or typed; null means untouched,
  * and the field shows the suggestion. Every answer is tagged with the
@@ -8,15 +9,32 @@
  * sent, even when the person is back on the same folder.
  */
 import { isKnownBaseBranch, type AgentLocation } from "../domain/agents";
-import { baseName, findTeamInDeck, normalizePath, type ProjectFolder, type RepoCheckout, type Workspace } from "../domain/deck";
-import { claimingTeams, type Claim, type TreeSource } from "../domain/lifecycle";
+import {
+  baseName,
+  findTeamInDeck,
+  membersOf,
+  normalizePath,
+  paneExecutionCwd,
+  remoteEndpointOf,
+  sameDirectory,
+  type GitPosition,
+  type ProjectFolder,
+  type RepoCheckout,
+  type Team,
+  type Workspace,
+} from "../domain/deck";
+import { claimingTeams, type Claim, type PreviousTeamTarget, type TreeSource } from "../domain/lifecycle";
 import type { Location } from "../ipc/generated/lifecycle/Location";
 import type { PlaceHeld } from "../ipc/generated/lifecycle/PlaceHeld";
+import { counted } from "./countWords";
+import { teamBranchOf, teamHead } from "./teamCardView";
 
 export type PlaceKind = "main" | "existing" | "new";
 
 export const PLACE_WORDS = {
   title: (project?: string) => (project ? `New team in “${project}”` : "New team"),
+  changeTitle: (team: string) => `Change working directory · ${team}`,
+  current: "Current",
   folder: "Project folder",
   selectFolder: "Select a folder…",
   startIn: "Start in",
@@ -40,6 +58,12 @@ export const PLACE_WORDS = {
   create: "Create team",
   createTree: "Create worktree & team",
   checking: "Checking…",
+  save: "Save",
+  saveTree: "Create worktree & save",
+  saving: "Saving…",
+  newSessionsOnly: "Applies to new sessions only.",
+  startsKept: "Existing sessions keep their start folders.",
+  filesStay: "Files stay in place.",
 } as const;
 
 const HELD_WORDS: Record<PlaceHeld, string> = {
@@ -58,16 +82,21 @@ export interface FolderHolders {
   available: boolean;
 }
 
-export function folderHolders(claims: readonly Claim[], workspace: string, workspaces: readonly Workspace[]): FolderHolders {
+/** `asking`: the team that chooses a place. It is no reason to warn itself. */
+export function folderHolders(claims: readonly Claim[], workspace: string, workspaces: readonly Workspace[], asking?: string): FolderHolders {
   if (claims.some((claim) => claim.kind === "creation")) return { words: "Being created", available: false };
   if (claims.some((claim) => claim.kind === "removal")) return { words: "Being removed", available: false };
-  const teams = claimingTeams(claims).flatMap((id) => {
+  const claiming = claimingTeams(claims);
+  const teams = claiming.flatMap((id) => {
+    if (id === asking) return [];
     const found = findTeamInDeck(workspaces, id);
     if (!found) return [];
     return [found.workspace.id === workspace ? found.team.name : `${found.team.name} · ${found.workspace.name}`];
   });
   if (teams.length) return { words: `In use by ${teams.join(", ")}`, available: true };
-  return { words: claims.length ? "In use" : null, available: true };
+  // Its sessions there have no team's name on them: most likely its own.
+  const own = asking !== undefined && claiming.includes(asking);
+  return { words: claims.length && !own ? "In use" : null, available: true };
 }
 
 /** The place a form opens on: a project folder, or a worktree listed from it. */
@@ -77,15 +106,52 @@ export interface PlaceStart {
   tree: string | null;
 }
 
-/** A new team's form while it stands: what it picks from, and how its
- * create is going. */
+/** Where a standing team's new sessions start now, over the form that changes
+ * it. */
+export interface TeamPlace {
+  path: string;
+  branch: string | null;
+  /** What a change does to the sessions there are. */
+  effect: string;
+  /** The folders its agents started in, with how many did. */
+  starts: readonly string[];
+}
+
+/** Null while the team's directory is not there. */
+export function teamPlace(ws: Workspace, team: Team, heads: ReadonlyMap<string, GitPosition>): TeamPlace | null {
+  if (team.location.kind !== "attached") return null;
+  const starts = new Map<string, number>();
+  for (const pane of membersOf(ws, team.id)) {
+    // A remote agent's folder is not on this disk.
+    const cwd = remoteEndpointOf(pane) === null ? paneExecutionCwd(ws, pane) : null;
+    if (cwd !== null) starts.set(cwd, (starts.get(cwd) ?? 0) + 1);
+  }
+  return {
+    path: team.location.cwd,
+    branch: teamBranchOf(team, teamHead(team, heads)),
+    effect: `${PLACE_WORDS.newSessionsOnly} ${starts.size ? PLACE_WORDS.startsKept : PLACE_WORDS.filesStay}`,
+    starts: [...starts].map(([path, n]) => `${counted(n, "session")} · ${path}`),
+  };
+}
+
+/** A team's place as its form opens on it. A directory that belongs to no
+ * folder of the project is left for the person to replace. */
+export function startOfTeam(team: Pick<Team, "target">, folders: readonly ProjectFolder[]): PlaceStart | undefined {
+  const { target } = team;
+  if (target?.kind !== "main" && target?.kind !== "linked") return undefined;
+  if (!folders.some(({ id }) => id === target.folderId)) return undefined;
+  return { folderId: target.folderId, tree: target.kind === "linked" ? target.path : null };
+}
+
+/** The form of a new team, or of a standing team's next place, while it
+ * stands: what it picks from, and how its request is going. */
 export interface NewTeamAsk {
   folders: readonly ProjectFolder[];
   /** Where it opened from, when the person picked that before it. */
   start?: PlaceStart;
   /** Its project by name, when that may not be the one on screen. */
   project?: string;
-  /** Its create was asked for and is not answered yet. */
+  /** What it asks was sent and is not answered yet. */
   sending: boolean;
   /** Why the last one was refused, in words. */
   refusal: string | null;
@@ -165,6 +231,8 @@ export interface NewTreeView {
   /** The place to ask the lifecycle about, when it has not said yet. */
   ask: Typed | null;
   source: TreeSource | null;
+  /** What a standing team leaves, as of that source. */
+  previous?: PreviousTeamTarget;
 }
 
 function newTreeView(draft: PlaceDraft, facts: FolderFacts, check: PlaceCheck | null): NewTreeView {
@@ -189,6 +257,7 @@ function newTreeView(draft: PlaceDraft, facts: FolderFacts, check: PlaceCheck | 
     else if (verdict.answer.held) placeError = HELD_WORDS[verdict.answer.held];
     else if (!verdict.answer.source) placeError = "The project folder changed. Close this form and try again.";
   }
+  const from = offered ? facts.offer : typed ? verdict?.answer : null;
   return {
     path,
     suggestedPath: offer?.path ?? "",
@@ -201,7 +270,8 @@ function newTreeView(draft: PlaceDraft, facts: FolderFacts, check: PlaceCheck | 
     baseError: isKnownBaseBranch(base, facts.branches ? [...facts.branches] : null) ? null : PLACE_WORDS.baseUnknown,
     placeError,
     ask: typed && !offered && !waiting && !verdict ? place : null,
-    source: offered ? offer.source : typed ? (verdict?.answer?.source ?? null) : null,
+    source: from?.source ?? null,
+    previous: from?.previous,
   };
 }
 
@@ -234,7 +304,11 @@ export function placeView(
   draft: PlaceDraft,
   read: FolderFacts | null,
   check: PlaceCheck | null,
+  /** For a standing team: the directory it has now, if it has one. */
+  moving: { from: string | null } | null = null,
 ): PlaceView {
+  // The place a team already has is no change to save.
+  const stays = (path: string) => moving !== null && moving.from !== null && sameDirectory(path, moving.from);
   const base = {
     folders: folders.length > 1 ? folders.map(({ id, path }) => ({ id, name: baseName(path) || path, path })) : null,
     folderId: draft.folderId,
@@ -244,7 +318,7 @@ export function placeView(
     main: null,
     trees: null,
     tree: null,
-    submit: PLACE_WORDS.create,
+    submit: moving ? PLACE_WORDS.save : PLACE_WORDS.create,
     location: null,
   } satisfies PlaceView;
   const folder = folders.find(({ id }) => id === draft.folderId);
@@ -263,7 +337,7 @@ export function placeView(
       return {
         ...shown,
         main: { path: folder.path, branch: repo.branch, holders: facts.holders?.words ?? null, available },
-        location: available ? { kind: "main", folderId: folder.id } : null,
+        location: available && !stays(folder.path) ? { kind: "main", folderId: folder.id } : null,
       };
     }
     case "existing": {
@@ -289,7 +363,7 @@ export function placeView(
             picked: checkout.path === picked?.checkout.path,
           })),
         },
-        location: picked
+        location: picked && !stays(picked.checkout.path)
           ? { kind: "existing", folderId: folder.id, path: picked.checkout.path }
           : null,
       };
@@ -300,9 +374,9 @@ export function placeView(
       return {
         ...shown,
         tree,
-        submit: PLACE_WORDS.createTree,
+        submit: moving ? PLACE_WORDS.saveTree : PLACE_WORDS.createTree,
         location: ready && tree.source
-          ? { kind: "new", ...placeOf(tree), baseBranch: tree.base.trim() || undefined, source: tree.source }
+          ? { kind: "new", ...placeOf(tree), baseBranch: tree.base.trim() || undefined, source: tree.source, previous: tree.previous }
           : null,
       };
     }

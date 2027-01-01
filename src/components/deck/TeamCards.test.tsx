@@ -49,6 +49,7 @@ describe("a team card's tasks line", () => {
           onOpenBoard,
           onAddMember: none,
           onRename: none,
+          onChangeDirectory: none,
           onDisband: none,
           onRetry: none,
           onResume: none,

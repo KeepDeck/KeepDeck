@@ -64,6 +64,9 @@ export const TEAM_CARD_WORDS = {
   agents: (size: number) => (size === 0 ? "No agents" : `${size} agent${size === 1 ? "" : "s"}`),
   /** The tasks line's tip: what a press on it opens. */
   board: (name: string) => `Open ${name}'s board`,
+  /** The directory's line, as what a press on it does. */
+  changeDirectory: (name: string) => `Change working directory for ${name}`,
+  changeDirectoryHint: (cwd: string) => `Change working directory · ${cwd}`,
   openHint: "Open the team — double-click to rename",
 } as const;
 
@@ -83,6 +86,8 @@ export interface TeamCardView {
   /** The directory's last segment — what the card prints; `cwd` is its
    * tooltip. */
   dir: string;
+  /** Whether a press on the directory changes it: when its menu line can. */
+  dirOpens: boolean;
   /** The card's line about its board, or null for a team with no tasks
    * (or while the board is not read). */
   tasksLine: string | null;
@@ -179,6 +184,7 @@ function teamCardView(
   const creating = team.location.kind === "provisioning";
   const dot = teamDot(team, marks);
   const cwd = teamHeldPath(team);
+  const menu = teamMenuView(ws, team, acts, "card", shape);
   return {
     id: team.id,
     name: team.name,
@@ -187,8 +193,9 @@ function teamCardView(
     size: membersOf(ws, team.id).length,
     dot,
     dir: baseName(cwd),
+    dirOpens: menu.some((item) => item.action === "change-directory" && item.refusal === null),
     tasksLine,
     className: `team-card team-card--${dot}${creating ? " team-card--pending" : ""}`,
-    menu: teamMenuView(ws, team, acts, "card", shape),
+    menu,
   };
 }

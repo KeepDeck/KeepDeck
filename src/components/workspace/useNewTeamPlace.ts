@@ -1,5 +1,5 @@
 /**
- * The reads behind the place of a new team. What they mean and which of them
+ * The reads behind the place a team is given. What they mean and which of them
  * still count is [`placeView`]'s.
  */
 import { useEffect, useRef, useState } from "react";
@@ -34,8 +34,10 @@ export interface NewTeamPlaceDeps {
   folders: readonly ProjectFolder[];
   start?: PlaceStart;
   reads: PlaceReads;
-  /** Grows when a create was refused: what was read is read again. */
+  /** Grows when the request was refused: what was read is read again. */
   revision: number;
+  /** Set for a standing team, with the directory it has now. */
+  moving: { from: string | null } | null;
   pickFolder(title: string): Promise<string | null>;
 }
 
@@ -52,7 +54,7 @@ export interface NewTeamPlace {
 
 const UNREAD: FolderHolders = { words: null, available: true };
 
-export function useNewTeamPlace({ folders, start, reads, revision, pickFolder }: NewTeamPlaceDeps): NewTeamPlace {
+export function useNewTeamPlace({ folders, start, reads, revision, moving, pickFolder }: NewTeamPlaceDeps): NewTeamPlace {
   const [draft, setDraft] = useState<PlaceDraft>(() => openPlace(folders, start));
   const [facts, setFacts] = useState<FolderFacts | null>(null);
   const [check, setCheck] = useState<PlaceCheck | null>(null);
@@ -89,7 +91,7 @@ export function useNewTeamPlace({ folders, start, reads, revision, pickFolder }:
     };
   }, [selection, folderId, revision]);
 
-  const view = placeView(folders, draft, facts, check);
+  const view = placeView(folders, draft, facts, check, moving);
   const path = view.tree?.ask?.path ?? null;
   const branch = view.tree?.ask?.branch ?? null;
   useEffect(() => {

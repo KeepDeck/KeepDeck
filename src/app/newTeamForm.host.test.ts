@@ -7,6 +7,8 @@ import { afterEach, expect, it } from "vitest";
 import { startDeck, type Deck } from "../testing/host/deck";
 import { useHost } from "../testing/host/host";
 import { renderInPage } from "../testing/host/page";
+import { flushed } from "../testing/host/stage";
+import type { AgentDialogOpening } from "./useAgentDialog";
 
 const host = useHost();
 let deck: Deck | null = null;
@@ -29,8 +31,8 @@ const init = (cwd: string, branch: string) => {
 
 /** The dialog and its question as the app shows them, over the deck's own
  * controller hook. Gives the way to open it. */
-async function formOn(d: Deck): Promise<() => Promise<void>> {
-  const { useAgentDialog } = await import("./useAgentDialog");
+async function formOn(d: Deck): Promise<(opening?: AgentDialogOpening) => Promise<void>> {
+  const { dialogPlace, dialogTarget, useAgentDialog } = await import("./useAgentDialog");
   const { useDeck } = await import("./useDeck");
   const { useAgentsFrom } = await import("./useAgents");
   const { useRoleChoice } = await import("./useRosterAnswers");
@@ -38,25 +40,25 @@ async function formOn(d: Deck): Promise<() => Promise<void>> {
   const { ConfirmDialog } = await import("../ui/ConfirmDialog");
   const { sharedDirectoryAsk } = await import("../presentation/sharedDirectoryMessage");
   const fail = (message: string) => { throw new Error(message); };
-  const notices = { onResumeFailed: fail, onForkFailed: fail, onCreateFailed: fail, onTeamFailed: fail };
-  let open = async () => {};
+  const notices = { onResumeFailed: fail, onForkFailed: fail, onCreateFailed: fail, onTeamFailed: fail, onPlaceFailed: fail };
+  let open = async (_opening?: AgentDialogOpening) => {};
   unmount = await renderInPage(d, function Page() {
     const shown = useDeck(d.runtime.deckStore);
     const { agents } = useAgentsFrom(d.runtime.plugins);
     const roles = useRoleChoice([]);
     const flow = useAgentDialog(shown, agents, notices, {}, d.runtime.agentDoors, d.runtime.sessionIndex.storeId, () => false, d.runtime.modelCatalogs);
-    open = () => flow.openFor(d.workspace());
+    open = (opening) => flow.openFor(d.workspace(), opening);
     const { dialog, sharedAsk } = flow;
     return createElement(Fragment, null,
       dialog && createElement(AgentDialog, {
-        ...dialog, journal: {}, roles, placeReads: flow.placeReads, pickFolder: async () => null,
+        ...dialog, target: dialogTarget(dialog, shown.workspaces), teamPlace: dialogPlace(dialog, shown.workspaces, new Map()), journal: {}, roles, placeReads: flow.placeReads, pickFolder: async () => null,
         searchSessions: flow.searchSessions, sessionClaim: flow.sessionClaim, liveOutside: async () => ({ ok: false }),
         models: { lastModels: {}, askModels: flow.askModels },
         onConfirm: flow.confirm, onCancel: flow.cancel, onYoloChange: flow.yoloToggled,
       }),
       sharedAsk && createElement(ConfirmDialog, { ...sharedDirectoryAsk(sharedAsk), onConfirm: sharedAsk.confirm, onCancel: sharedAsk.cancel }));
   });
-  return () => act(async () => open());
+  return (opening) => act(async () => open(opening));
 }
 
 const text = () => document.body.textContent ?? "";
@@ -197,4 +199,63 @@ it("makes the team in the folder picked last, once its users are agreed to", asy
   });
   expect(git(k0, "worktree", "list", "--porcelain").match(/^worktree .*/gm)).toEqual([`worktree ${k0}`, `worktree ${made}`]);
   expect(git(kernel, "worktree", "list", "--porcelain")).toBe(kernelTrees);
+});
+
+it("sends a standing team's next member to a new worktree of k0, and leaves its lead in the kernel", async () => {
+  const h = host();
+  const kernel = join(h.work, "kernel");
+  const k0 = join(h.work, "k0");
+  init(kernel, "mainline");
+  init(k0, "main");
+  const deckFile = join(h.home, "deck.json");
+  writeFileSync(deckFile, JSON.stringify({
+    version: 19, minVersion: 19, activeId: "ws-1",
+    workspaces: [{
+      id: "ws-1", name: "Mi Pad", cwd: kernel, worktreeBaseDir: null,
+      folders: [{ id: "kernel", path: kernel }, { id: "k0", path: k0 }],
+      teams: [{ id: "team-1", name: "k0 team", cwd: kernel, target: { kind: "main", folderId: "kernel" } }], panes: [],
+    }],
+  }));
+  const d = deck = await startDeck(h);
+  await h.until("the project is published", () => d.decided());
+  const startOf = (pane: string) => d.workspace().panes.find(({ id }) => id === pane)?.start;
+  const lead = await d.memberUp("team-1", "lead");
+  const openForm = await formOn(d);
+
+  await openForm({ kind: "team-place", teamId: "team-1" });
+  await h.until("the kernel is read", () => buttonOf("New worktree") !== undefined);
+  expect(text()).toContain(`1 session · ${kernel}`);
+  // It is there already.
+  expect(ready("Save")()).toBe(false);
+  await pickFolder("k0");
+  await h.until("k0 is read", () => buttonOf("New worktree") !== undefined);
+  await press("New worktree");
+  await h.until("the place is suggested", ready("Create worktree & save"));
+  await type("New branch", "review");
+  await h.until("the branch is free", ready("Create worktree & save"));
+  await press("Create worktree & save");
+  await h.until("the form closes on the saved change", () => document.querySelector("form") === null);
+  const made = join(h.work, "kd-k0-1");
+  await d.deckSaved();
+  expect(JSON.parse(readFileSync(deckFile, "utf8")).workspaces[0].teams).toMatchObject([
+    { id: "team-1", name: "k0 team", cwd: made, branch: "review", target: { kind: "linked", folderId: "k0", path: made } },
+  ]);
+  const next = await d.memberUp("team-1", "impl-1");
+  expect(startOf(next)).toMatchObject({ cwd: made });
+  expect(startOf(lead)).toMatchObject({ cwd: kernel });
+
+  // A member's form that stands follows its team.
+  await openForm({ kind: "member", teamId: "team-1" });
+  const shown = () => document.querySelector(".form__start bdi")?.textContent;
+  expect(shown()).toBe(made);
+  await flushed(h, d);
+  await d.deckSaved();
+  await h.until("the team's place is published", () => d.decided());
+  const back = await d.runtime.previewTeamTarget(d.workspace(), "k0", { kind: "main" }, "team-1");
+  if (back.kind !== "ready") throw new Error(JSON.stringify(back));
+  await act(async () => {
+    const moved = await d.runtime.orchestrator.changeTeamTarget(d.workspace(), "team-1", { kind: "checked", checked: back.checked, users: back.users, share: false });
+    expect(moved.kind).toBe("accepted");
+  });
+  expect(shown()).toBe(k0);
 });

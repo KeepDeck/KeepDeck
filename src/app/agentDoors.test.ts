@@ -6,7 +6,7 @@ import { NO_AGENT_MESSAGE, TEAM_FULL_MESSAGE, WORKSPACE_GONE_MESSAGE, type Works
 import type { IntentOutcome, OwnerRefusal } from "../domain/lifecycle";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { intentOutcomeText, ownerRefusalText } from "../presentation/lifecycleWords";
-import type { CreatePaneRequest, CreateTeamRequest } from "./agentOrchestrator";
+import type { AgentOrchestrator, CreatePaneRequest, CreateTeamRequest } from "./agentOrchestrator";
 import { createAgentDoors } from "./agentDoors";
 
 const workspace = (): Workspace => ({
@@ -37,6 +37,7 @@ const refusedWith = (why: OwnerRefusal): IntentOutcome => ({ kind: "refused", re
 function setup(ws: Workspace = workspace(), teamsAt: Record<string, string[]> = {}) {
   const createPane = vi.fn(async (_request: CreatePaneRequest) => accepted());
   const createTeam = vi.fn(async (_request: CreateTeamRequest) => accepted("team-2"));
+  const changeTeamTarget = vi.fn(async (..._ask: Parameters<AgentOrchestrator["changeTeamTarget"]>) => accepted());
   const resumeSession = vi.fn(async () => accepted());
   const forkSession = vi.fn(async () => accepted());
   const previewTeamTarget = vi.fn<PreviewTarget>(async (_, folderId, target) => {
@@ -48,7 +49,7 @@ function setup(ws: Workspace = workspace(), teamsAt: Record<string, string[]> = 
   const enterTeam = vi.fn(async () => ({ kind: "done" as const }));
   const rememberModel = vi.fn();
   const doors = createAgentDoors({
-    orchestrator: { createPane, createTeam, resumeSession, forkSession },
+    orchestrator: { createPane, createTeam, changeTeamTarget, resumeSession, forkSession },
     deck: { workspaces: () => [ws], rememberModel },
     stage: { enterTeam },
     previewTeamTarget,
@@ -62,8 +63,28 @@ function setup(ws: Workspace = workspace(), teamsAt: Record<string, string[]> = 
       target: { kind: "member", teamId: "team-1", teamName: "api", cwd },
       result: { ...fresh(), ...result },
     });
-  return { doors, ref, createPane, createTeam, resumeSession, forkSession, previewTeamTarget, enterTeam, rememberModel, team, member };
+  return { doors, ref, createPane, createTeam, changeTeamTarget, resumeSession, forkSession, previewTeamTarget, enterTeam, rememberModel, team, member };
 }
+
+describe("agent doors — a standing team's place", () => {
+  it("moves that team once its new neighbours are agreed to, and neither makes nor enters one", async () => {
+    const h = setup(workspace(), { "/wt/uart": ["team-7"] });
+    const asked = await h.doors.confirm({
+      workspace: h.ref,
+      target: { kind: "team-place", teamId: "team-1", teamName: "api" },
+      result: { ...fresh(), location: { kind: "existing", folderId: "root", path: "/wt/uart" } },
+    });
+    // The lifecycle leaves the asking team out of its own folder's users.
+    expect(h.previewTeamTarget).toHaveBeenCalledWith(h.ref, "root", { kind: "linked", path: "/wt/uart" }, "team-1");
+    expect(h.changeTeamTarget).not.toHaveBeenCalled();
+    if (asked.kind !== "ask-shared") throw new Error("expected a question");
+
+    expect(await asked.anyway()).toEqual({ kind: "done" });
+    expect(h.changeTeamTarget).toHaveBeenCalledExactlyOnceWith(h.ref, "team-1", expect.objectContaining({ kind: "checked", share: true }), undefined);
+    expect(h.createTeam).not.toHaveBeenCalled();
+    expect(h.enterTeam).not.toHaveBeenCalled();
+  });
+});
 
 describe("agent doors — a new team", () => {
   it("asks for the team under the name given, at the site asked, and enters the team the machine made", async () => {

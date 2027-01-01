@@ -55,6 +55,7 @@ describe("the agent dialog, on the host", () => {
       onForkFailed: (message: string) => failures.push(`fork: ${message}`),
       onCreateFailed: (message: string) => failures.push(`create: ${message}`),
       onTeamFailed: (message: string) => failures.push(`team: ${message}`),
+      onPlaceFailed: (message: string) => failures.push(`place: ${message}`),
     };
     const mounted = await mountInPage(d, (): Flow => {
       const shown = useDeck(d.runtime.deckStore);

@@ -32,6 +32,7 @@ export type BarLevel =
       /** The crumb's ⋯ — the team's one line-set (`teamMenuView`). */
       menu: readonly TeamMenuItem[];
       onRename(name: string): void;
+      onChangeDirectory(): void;
       onResume(): void;
       onSuspend(): void;
       onDisband(): void;

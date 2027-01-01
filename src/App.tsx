@@ -23,7 +23,7 @@ import { McpDialog } from "./components/mcp/McpDialog";
 import { StatsDialog } from "./components/stats/StatsDialog";
 import { AgentDialog, type AgentDialogProps } from "./components/workspace/AgentDialog";
 import { useRoleChoice } from "./app/useRosterAnswers";
-import { dialogHeld } from "./app/useAgentDialog";
+import { dialogHeld, dialogPlace, dialogTarget } from "./app/useAgentDialog";
 import type { TeamSeat } from "./domain/mail";
 import { WorkspaceStrip } from "./components/workspace/WorkspaceStrip";
 import { WorkspaceForm } from "./components/workspace/WorkspaceForm";
@@ -135,6 +135,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
     markOf,
     workspaceCrumb,
     addTeamMember,
+    changeTeamDirectory,
     runView,
     browserShared,
     taskSessions,
@@ -280,6 +281,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               onOpenProjectSettings={markActs.settings}
               onAddTeamMember={addTeamMember}
               onRenameTeam={deck.renameTeam}
+              onChangeTeamDirectory={changeTeamDirectory}
               onDisbandTeam={closeFlow.requestDisbandTeam}
               teamActsOf={orchestrator.teamActs}
               onResumeTeam={runtime.application.resumeTeam}
@@ -404,10 +406,10 @@ function App({ runtime }: { runtime: AppRuntime }) {
           )}
           {agentFlow.dialog && (
             <AgentDialogOnTeam
-              key={JSON.stringify([agentFlow.dialog.workspace.instance, agentFlow.dialog.target.kind === "member" ? agentFlow.dialog.target.teamId : null])}
+              key={JSON.stringify([agentFlow.dialog.workspace.instance, agentFlow.dialog.target.kind, "teamId" in agentFlow.dialog.target ? agentFlow.dialog.target.teamId : null])}
               workspace={agentFlow.dialog.workspace}
               journal={deck.journal.records}
-              target={agentFlow.dialog.target}
+              target={dialogTarget(agentFlow.dialog, deck.workspaces)}
               held={dialogHeld(agentFlow.dialog, deck.workspaces)}
               defaultAgentType={agentFlow.dialog.defaultAgentType}
               preset={agentFlow.dialog.preset}
@@ -415,6 +417,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               defaultYolo={agentFlow.dialog.defaultYolo}
               remoteEnabled={agentFlow.dialog.remoteEnabled}
               newTeam={agentFlow.dialog.newTeam}
+              teamPlace={dialogPlace(agentFlow.dialog, deck.workspaces, gitHeads)}
               placeReads={agentFlow.placeReads}
               pickFolder={pickFolder}
               searchSessions={agentFlow.searchSessions}

@@ -145,6 +145,14 @@ export interface TreeSource {
   checkout: string;
 }
 
+/** Where a team's new sessions started when its next place was chosen. The
+ * lifecycle moves the team only while this still holds. */
+export interface PreviousTeamTarget {
+  cwd: string;
+  branch: string | null;
+  generation: number;
+}
+
 /** How the deck loaded at boot — what the handshake tells the machine, so
  * it never reconciles against a deck that is not the person's:
  * - `loaded`: read whole, or there was none yet;

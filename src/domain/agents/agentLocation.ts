@@ -1,7 +1,7 @@
 import type { ModelChoice } from "@keepdeck/plugin-api";
 import { startingYolo, type AgentType } from "./agents";
 import type { SessionHandle } from "../journal";
-import type { TreeSource } from "../lifecycle";
+import type { PreviousTeamTarget, TreeSource } from "../lifecycle";
 
 /** Backend probe of a candidate worktree path (mirrors the Rust `PathProbe`). */
 export interface PathProbe {
@@ -30,7 +30,7 @@ export function isKnownBaseBranch(
   return branches.includes(name);
 }
 
-/** Where a new team starts, chosen in the agent dialog: a project folder,
+/** Where a team starts its sessions, chosen in the agent dialog: a project folder,
  * one of its repository's worktrees, or a new worktree made from it. */
 export type AgentLocation =
   | { kind: "main"; folderId: string }
@@ -44,6 +44,8 @@ export type AgentLocation =
       baseBranch?: string;
       /** What the lifecycle gave with this place: the folder it is made from. */
       source: TreeSource;
+      /** The place a standing team leaves, read with this one. */
+      previous?: PreviousTeamTarget;
     };
 
 /** The dialog's "Start from" choice: a fresh conversation, or an existing
@@ -97,7 +99,7 @@ export interface AgentDialogResult {
   agentType: AgentType | null;
   /** Optional custom display name; blank falls back to the derived title. */
   name: string;
-  /** Where the team starts. Set for a new team alone. */
+  /** Where the team starts. Never set for a member. */
   location?: AgentLocation;
   /** Run with permission prompts disabled — only ever true for an agent
    * whose plugin declares YOLO support (the dialog gates the toggle). */
@@ -126,11 +128,12 @@ export interface AgentDialogResult {
 
 /**
  * What the dialog is opened FOR: a new team — a name and a directory, no
- * agent yet — or a member joining a team that exists, in that team's
+ * agent yet — a standing team's next directory (`team-place`), or a member joining a team that exists, in that team's
  * directory, so the dialog has no location to ask about. `cwd` is the
  * team's directory, or null while its create is still out: a continuation
  * needs a directory to resume in or fork into, so none is offered then.
  */
 export type AgentDialogTarget =
   | { kind: "new-team"; suggestedName: string }
+  | { kind: "team-place"; teamId: string; teamName: string }
   | { kind: "member"; teamId: string; teamName: string; cwd: string | null };

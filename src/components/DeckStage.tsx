@@ -139,6 +139,7 @@ interface DeckStageProps {
   /** Put another agent on a team, from its card's menu. */
   onAddTeamMember(wsId: string, teamId: string): void;
   onRenameTeam(wsId: string, teamId: string, name: string): void;
+  onChangeTeamDirectory(wsId: string, teamId: string): void;
   /** Ask to disband a team — the close flow's own question. */
   onDisbandTeam(wsId: string, teamId: string): void;
   /** Whom a team's Suspend and Resume would take right now — the
@@ -276,6 +277,7 @@ export function DeckStage({
   onOpenProjectSettings,
   onAddTeamMember,
   onRenameTeam,
+  onChangeTeamDirectory,
   onDisbandTeam,
   teamActsOf,
   onResumeTeam,
@@ -664,6 +666,7 @@ export function DeckStage({
                   onOpenBoard={(teamId) => onOpenTeamBoard(ws.id, teamId)}
                   onAddMember={(teamId) => onAddTeamMember(ws.id, teamId)}
                   onRename={(teamId, name) => onRenameTeam(ws.id, teamId, name)}
+                  onChangeDirectory={(teamId) => onChangeTeamDirectory(ws.id, teamId)}
                   onDisband={(teamId) => onDisbandTeam(ws.id, teamId)}
                   onRetry={(teamId) => onRetryProvision(ws.id, teamId)}
                   onResume={(teamId) => onResumeTeam(ws.id, teamId)}

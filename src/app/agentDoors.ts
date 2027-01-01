@@ -1,13 +1,14 @@
 /**
- * What confirming the agent dialog DOES — the "+ Team" and "Add member"
- * doors, as one owner.
+ * What confirming the agent dialog DOES — the "+ Team", "Change working
+ * directory…" and "Add member" doors, as one owner.
  *
- * The dialog collects; this asks. A new team is made and entered. A member
+ * The dialog collects; this asks. A new team is made and entered. A standing
+ * team's next sessions are sent to another place. A member
  * is seated on its team, or its recorded session is resumed, or forked into
  * the team's directory. Each is one intent to the lifecycle machine, which
  * makes the ids; every refusal comes back as WORDS the door only has to
  * show, and a directory another team already works in comes back as a
- * QUESTION carrying the create to issue once the person answers — so the
+ * QUESTION carrying the request to issue once the person answers — so the
  * door holds no retry of its own.
  */
 import type { ModelChoice } from "@keepdeck/plugin-api";
@@ -20,7 +21,7 @@ import type { WorkspaceRef } from "../domain/workspaceInstance";
 import { intentOutcomeText } from "../presentation/lifecycleWords";
 import type { AgentOrchestrator, ContinueOptions } from "./agentOrchestrator";
 import type { StageActions } from "./stageActions";
-import { teamBirth, type PreviewTarget } from "./teamBirth";
+import { placeSite, teamBirth, type PreviewTarget, type TeamSite } from "./teamBirth";
 import { directoryUsers, unavailableTarget } from "../presentation/sharedDirectoryMessage";
 
 /** A confirmed dialog: what it was opened for, and what the person chose. */
@@ -30,14 +31,14 @@ export interface DoorRequest {
   workspace: WorkspaceRef;
   target: AgentDialogTarget;
   result: AgentDialogResult;
-  /** Whether the person still waits for a new team. Asked once its place is
-   * read: a form closed before that makes nothing. Asked again once it is
-   * made: closed meanwhile, the team stands and the stage stays as it is. */
+  /** Whether the person still waits for the team's form. Asked once its place
+   * is read: a form closed before that asks for nothing. Asked again once a
+   * new team is made: closed meanwhile, the team stands and the stage stays as it is. */
   wanted?(): boolean;
 }
 
 /** Which door a refusal is about — the surface picks the notice by it. */
-export type DoorName = "team" | "member" | "resume" | "fork";
+export type DoorName = "team" | "place" | "member" | "resume" | "fork";
 
 export type DoorOutcome =
   | { kind: "done" }
@@ -45,7 +46,7 @@ export type DoorOutcome =
   | { kind: "refused"; door: DoorName; message: string }
   /** Not a refusal: the directory is another team's, and the person has
    * not been asked whether a second team may work there. `anyway` is the
-   * SAME create, issued once the person says yes. */
+   * SAME request, issued once the person says yes. */
   | { kind: "ask-shared"; users: string[]; path: string; head: TeamTargetHead | null; anyway(): Promise<DoorOutcome> };
 
 /** A recorded session resumed onto a team without the dialog — the empty
@@ -63,7 +64,7 @@ export interface AgentDoors {
 }
 
 export interface AgentDoorsDeps {
-  orchestrator: Pick<AgentOrchestrator, "createTeam" | "createPane" | "resumeSession" | "forkSession">;
+  orchestrator: Pick<AgentOrchestrator, "createTeam" | "changeTeamTarget" | "createPane" | "resumeSession" | "forkSession">;
   deck: {
     workspaces(): Workspace[];
     /** The dialog opens on it next time; null = the CLI's own settings. */
@@ -74,6 +75,18 @@ export interface AgentDoorsDeps {
   stage: Pick<StageActions, "enterTeam">;
   /** The checked directory and its teams, panes and sessions. */
   previewTeamTarget: PreviewTarget;
+}
+
+/** The door a dialog opened for `target` confirms through. */
+export function doorOf(target: AgentDialogTarget): DoorName {
+  switch (target.kind) {
+    case "new-team":
+      return "team";
+    case "team-place":
+      return "place";
+    case "member":
+      return "member";
+  }
 }
 
 const DONE: DoorOutcome = { kind: "done" };
@@ -88,22 +101,37 @@ function answered(door: DoorName, outcome: IntentOutcome): DoorOutcome {
 export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
   const { orchestrator, deck, stage } = deps;
 
+  /** Sends a team to the place picked for it, asking first when others work
+   * in that directory. */
+  async function land(door: DoorName, site: TeamSite, send: (site: TeamSite) => Promise<IntentOutcome>): Promise<DoorOutcome> {
+    const go = async (share: boolean) => answered(door, await send(site.kind === "checked" ? { ...site, share } : site));
+    if (site.kind === "checked" && site.users.length) {
+      return { kind: "ask-shared", users: directoryUsers(deck.workspaces(), site.users), path: site.checked.cwd, head: site.checked.git?.head ?? null, anyway: () => go(true) };
+    }
+    return go(false);
+  }
+
   /** The "+ Team" door: a team and nothing else — no agent lands here. */
   async function makeTeam(ws: Workspace, workspace: WorkspaceRef, name: string, location: AgentLocation, wanted: () => boolean): Promise<DoorOutcome> {
     const birth = await teamBirth(ws, name, location, deps.previewTeamTarget);
     if (!wanted()) return DONE;
     if (birth.kind === "taken") return refused("team", `A team called “${birth.name}” already exists here.`);
     if (birth.kind !== "ready") return refused("team", unavailableTarget(birth));
-    const selected = birth.site;
-    const make = async (share = false): Promise<DoorOutcome> => {
-      const made = await orchestrator.createTeam({ workspace, name, site: selected.kind === "checked" ? { ...selected, share } : selected });
+    return land("team", birth.site, async (site) => {
+      const made = await orchestrator.createTeam({ workspace, name, site });
       if (made.kind === "accepted" && made.minted.team !== null && wanted()) void stage.enterTeam(workspace.id, made.minted.team);
-      return answered("team", made);
-    };
-    if (selected.kind === "checked" && selected.users.length) {
-      return { kind: "ask-shared", users: directoryUsers(deck.workspaces(), selected.users), path: selected.checked.cwd, head: selected.checked.git?.head ?? null, anyway: () => make(true) };
-    }
-    return make();
+      return made;
+    });
+  }
+
+  /** The "Change working directory…" door: the team's next sessions start
+   * there, and the ones it has keep their own folders. */
+  async function moveTeam(workspace: WorkspaceRef, teamId: string, location: AgentLocation, wanted: () => boolean): Promise<DoorOutcome> {
+    const place = await placeSite(workspace, location, deps.previewTeamTarget, teamId);
+    if (!wanted()) return DONE;
+    if (place.kind !== "ready") return refused("place", unavailableTarget(place));
+    const previous = location.kind === "new" ? location.previous : undefined;
+    return land("place", place.site, (site) => orchestrator.changeTeamTarget(workspace, teamId, site, previous));
   }
 
   /** A recorded session continued onto a member's team — resumed in place,
@@ -136,7 +164,11 @@ export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
       if (!ws) {
         // Said rather than returned quietly: the dialog has already closed,
         // so silence is an agent the person asked for that never appears.
-        return refused(target.kind === "new-team" ? "team" : "member", WORKSPACE_GONE_MESSAGE);
+        return refused(doorOf(target), WORKSPACE_GONE_MESSAGE);
+      }
+      if (target.kind === "team-place") {
+        if (!result.location) throw new Error("a team's place was confirmed without one");
+        return moveTeam(workspace, target.teamId, result.location, wanted);
       }
       if (target.kind === "new-team") {
         if (!result.location) throw new Error("a new team was confirmed without a place");
