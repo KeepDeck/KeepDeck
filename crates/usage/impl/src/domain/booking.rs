@@ -29,12 +29,14 @@
 
 pub mod account;
 pub mod amount;
+mod index;
 pub mod runs;
 #[cfg(test)]
 mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use rpds::RedBlackTreeMapSync;
 use serde::Serialize;
 
 use crate::domain::model::{Place, TokenCounts, UsageCall, TOKEN_KINDS};
@@ -42,6 +44,7 @@ use crate::domain::pricing::Journal;
 
 use self::account::{Account, AccountChange, Accounts, CountNeed, Total};
 use self::amount::Amount;
+pub use self::index::{AccountIndex, Starts};
 use self::runs::{RunChange, Runs};
 use super::bucket::{Bucket, Slot};
 use super::key::Key;
@@ -79,16 +82,13 @@ pub struct Batch {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Held<'a> {
     pub since: Since,
-    pub buckets: &'a BTreeMap<Slot, Bucket>,
+    pub buckets: &'a RedBlackTreeMapSync<Slot, Bucket>,
     /// The buckets that are there and cannot be read.
     pub unreadable: Vec<&'a Slot>,
-    pub accounts: &'a BTreeMap<Key, Account>,
+    pub accounts: &'a RedBlackTreeMapSync<Key, Account>,
     pub runs: &'a Runs,
-    /// When the counts began that other sessions reported and may have
-    /// counted from zero: one of them is inherited, however young it is. A
-    /// fork goes on with the count of its source; seen long after that began,
-    /// it leaves the count to the source, whichever is read first.
-    pub elsewhere: Vec<f64>,
+    pub index: &'a AccountIndex,
+    pub starts: &'a Starts,
 }
 
 /// What must be read before a batch is decided.
@@ -213,9 +213,10 @@ pub fn owner(named: Option<String>, held: Option<String>) -> Option<String> {
 impl Needs {
     pub fn of(batch: &Batch, held: &Held<'_>) -> Needs {
         let mut calls = Vec::new();
+        let mut seen = BTreeSet::new();
         for call in batch.calls.iter().filter(|call| call.tally.is_none()) {
             let key = Key::of_call(&batch.agent, &call.id);
-            if !calls.contains(&key) {
+            if seen.insert(key) {
                 calls.push(key);
             }
         }

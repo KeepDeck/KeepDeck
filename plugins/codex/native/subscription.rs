@@ -4,12 +4,61 @@
 use super::{Grant, Socket};
 use crate::bridge::{AGENT_REPORT_EVENT, AGENT_STATUS_EVENT};
 use crate::service_client::Publish;
+use serde::Deserialize;
 use serde_json::{json, Value};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use tokio::io::unix::AsyncFd;
 use tungstenite::Message;
+
+/// Validate the whole notification without building a Value for every token.
+/// Unknown fields and duplicate keys go through the normal decoder. Skipping
+/// arbitrary JSON here could hide an error that must end the subscription.
+pub(super) fn text_delta(payload: &[u8]) -> bool {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Notification<'a> {
+        method: &'a str,
+        #[serde(rename = "jsonrpc")]
+        _jsonrpc: Option<&'a str>,
+        #[serde(borrow, rename = "params")]
+        _params: Params<'a>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Params<'a> {
+        #[serde(rename = "threadId")]
+        _thread: &'a str,
+        #[serde(rename = "turnId")]
+        _turn: &'a str,
+        #[serde(rename = "itemId")]
+        _item: &'a str,
+        #[serde(borrow, rename = "delta")]
+        _delta: Cow<'a, str>,
+    }
+
+    // Keep the scan off large replies and avoid a failed decode on every
+    // control message. A miss (including an escaped key) only selects the
+    // normal decoder.
+    if payload.len() > 1024 {
+        return false;
+    }
+    let Ok(text) = std::str::from_utf8(payload) else {
+        return false;
+    };
+    if !text.contains(r#""delta""#) {
+        return false;
+    }
+    serde_json::from_str::<Notification>(text).is_ok_and(|notice| {
+        matches!(
+            notice.method,
+            "item/agentMessage/delta" | "item/commandExecution/outputDelta"
+        )
+    })
+}
 
 #[derive(Default)]
 struct Pending {
@@ -259,6 +308,15 @@ impl Control {
         }
     }
 
+    fn receive(&self, text: &str) -> serde_json::Result<()> {
+        if text_delta(text.as_bytes()) {
+            self.observe_pending(None, None);
+        } else {
+            self.observe(None, serde_json::from_str(text)?);
+        }
+        Ok(())
+    }
+
     pub(super) fn observe(&self, link: Option<uuid::Uuid>, event: Value) {
         let method = event["method"].as_str().unwrap_or_default();
         if method == "thread/settings/updated" && event.get("id").is_none() {
@@ -287,7 +345,6 @@ impl Control {
             }
             return;
         }
-        let mut current = self.thread.lock().unwrap();
         if link.is_none()
             && event.get("method").is_none()
             && event["id"] == 8
@@ -297,9 +354,15 @@ impl Control {
                 Some("unsubscribed" | "notSubscribed" | "notLoaded")
             )
         {
-            current.releasing = None;
+            self.thread.lock().unwrap().releasing = None;
             return;
         }
+        self.observe_pending(link, Some(event));
+    }
+
+    // Text deltas cannot change a proof, but still wake the owner's waiters.
+    fn observe_pending(&self, link: Option<uuid::Uuid>, event: Option<Value>) {
+        let mut current = self.thread.lock().unwrap();
         let Thread {
             id,
             pending,
@@ -307,7 +370,9 @@ impl Control {
             ..
         } = &mut *current;
         if link == *source {
-            pending.observe(id, event);
+            if let Some(event) = event {
+                pending.observe(id, event);
+            }
             self.changed.notify_all();
         }
     }
@@ -366,10 +431,9 @@ pub(super) fn subscribe(
                 loop {
                     match socket.read() {
                         Ok(Message::Text(text)) => {
-                            let Ok(event) = serde_json::from_str::<Value>(&text) else {
+                            if grant.control.receive(&text).is_err() {
                                 break 'listen;
-                            };
-                            grant.control.observe(None, event);
+                            }
                         }
                         Ok(Message::Ping(_) | Message::Pong(_)) => {}
                         Err(tungstenite::Error::Io(e))
@@ -601,6 +665,14 @@ mod tests {
         assert!(grant.control.installed("again"));
         drop(server);
         task.await.unwrap();
+    }
+
+    #[test]
+    fn an_invalid_escape_in_a_delta_is_still_a_subscription_error() {
+        // Ignoring the value instead of decoding the string accepts a lone surrogate.
+        let frame = r#"{"method":"item/agentMessage/delta","params":{
+            "threadId":"a","turnId":"t","itemId":"i","delta":"\ud800"}}"#;
+        assert!(Control::default().receive(frame).is_err());
     }
 
     #[tokio::test]

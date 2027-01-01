@@ -38,8 +38,7 @@ fn tick_at(at: Duration) -> Input {
 struct Rig {
     shared: Arc<Shared>,
     render: RenderLoop,
-    /// What the painter's sink sends: kept open, never read.
-    _inputs: mpsc::Receiver<Input>,
+    inputs: mpsc::Receiver<Input>,
 }
 
 impl Rig {
@@ -55,7 +54,7 @@ impl Rig {
         Rig {
             render: RenderLoop::new(Arc::clone(&shared), face, input),
             shared,
-            _inputs: inputs,
+            inputs,
         }
     }
 
@@ -68,14 +67,15 @@ impl Rig {
     /// `frame` becomes `view`'s latest.
     fn submit(&mut self, view: ViewId, frame: Frame) -> Vec<Output> {
         lock(&self.shared.latest).insert(view, Arc::new(frame));
-        self.handle(Input::Submitted)
+        self.handle(Input::Submitted(view))
     }
 
     /// `frame`, made from `source`, becomes [`VIEW`]'s latest, as the
     /// display's port hands it over.
     fn show(&mut self, frame: &Arc<Frame>, source: FrameSource) -> Vec<Output> {
         self.shared.submit(VIEW, Arc::clone(frame), source);
-        self.handle(Input::Submitted)
+        self.shared.notify(VIEW, &self.render.input);
+        self.handle(self.inputs.try_recv().expect("a wake for the view"))
     }
 
     /// Whether [`VIEW`]'s hole tells this very `frame`, made from `source`.
@@ -491,11 +491,15 @@ fn a_hole_tells_the_frame_it_shows_not_the_one_sent_and_an_equal_one_with_no_dra
         assert!(Arc::ptr_eq(&shown, &second), "not drawn again");
     }
 
-    // The view let go tells nothing until its next Frame.
+    // Let go with a wake still queued. That wake must pick up the new
+    // source if the view is shown again before the loop takes it.
+    rig.shared.submit(VIEW, first, source(2, 4));
+    rig.shared.notify(VIEW, &rig.render.input);
     rig.shared.forget(VIEW);
     assert!(rig.shared.drawn(VIEW).is_none());
-    rig.show(&second, source(2, 4));
-    assert!(rig.tells(&second, source(2, 4)));
+    rig.show(&second, source(2, 5));
+    assert!(rig.tells(&second, source(2, 5)));
+    assert!(rig.inputs.try_recv().is_err(), "only one wake for the view");
 }
 
 /// When the test's glides start.

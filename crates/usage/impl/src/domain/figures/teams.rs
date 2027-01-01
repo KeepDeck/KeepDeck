@@ -11,11 +11,12 @@
 //! Known, and shown so: a team renamed after old usage was filled in under
 //! its former name is two.
 
-use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::index::{candidates, Candidates, Change};
 use super::sums::Entry;
 use crate::domain::model::TeamPlace;
 use crate::domain::places::Identity;
@@ -86,56 +87,91 @@ pub enum Provenance {
     Mixed,
 }
 
-/// The teams of a whole ledger.
-pub struct Teams<'a> {
-    /// By workspace and id, what the newest row says of it.
-    recorded: BTreeMap<(&'a Identity, &'a str), &'a Team>,
-    /// By workspace and the name it has now; none when several have it.
-    named: BTreeMap<(&'a Identity, &'a str), Option<&'a Team>>,
-    /// When each was used first and last.
-    used: BTreeMap<(&'a Identity, &'a Team), (i64, i64)>,
+/// Keep recorded and filled usage apart. A rename can change which team
+/// owns every filled row of a name, without changing any of those rows.
+#[derive(Clone, Debug, Default)]
+pub struct Teams {
+    uses: Candidates<(Arc<Identity>, TeamKey), (i64, Team)>,
+    named: Candidates<(Arc<Identity>, String), Team>,
 }
 
-impl<'a> Teams<'a> {
-    pub fn of(rows: &'a [Entry]) -> Teams<'a> {
-        let mut newest: BTreeMap<(&Identity, &str), (i64, &Team)> = BTreeMap::new();
-        for row in rows {
-            if let Team::Recorded { id, .. } = &row.pane.team {
-                // Of two at one instant the later by name.
-                let held = newest.entry((&row.workspace, id)).or_insert((row.at, &row.pane.team));
-                *held = (*held).max((row.at, &row.pane.team));
+impl Teams {
+    pub(super) fn of<'a>(rows: impl Iterator<Item = &'a Entry>) -> Self {
+        let uses = candidates(rows.map(|row| {
+            let team = &row.pane.team;
+            ((row.workspace.clone(), team.key()), (row.at, team.clone()))
+        }));
+        let named = candidates(uses.iter().filter_map(|((workspace, _), values)| {
+            let ((_, team), _) = values.last()?;
+            let Team::Recorded { name, .. } = team else { return None };
+            Some(((workspace.clone(), name.clone()), team.clone()))
+        }));
+        Self { uses, named }
+    }
+
+    pub(super) fn change(&mut self, change: Change, row: &Entry) {
+        let team = &row.pane.team;
+        let key = (row.workspace.clone(), team.key());
+        let recorded = matches!(team, Team::Recorded { .. });
+        let previous = if recorded { self.latest(&key).cloned() } else { None };
+        change.apply(&mut self.uses, key.clone(), (row.at, team.clone()));
+        if recorded {
+            let current = self.latest(&key).cloned();
+            if previous != current {
+                for (change, team) in [(Change::Remove, previous), (Change::Add, current)] {
+                    if let Some(team) = team {
+                        if let Team::Recorded { name, .. } = &team {
+                            change.apply(&mut self.named, (row.workspace.clone(), name.clone()), team);
+                        }
+                    }
+                }
             }
         }
-        let recorded: BTreeMap<_, _> = newest.into_iter().map(|(key, (_, team))| (key, team)).collect();
-        let mut named = BTreeMap::new();
-        for ((workspace, _), team) in &recorded {
-            if let Some(name) = team.name() {
-                named.entry((*workspace, name)).and_modify(|held| *held = None).or_insert(Some(*team));
-            }
+    }
+
+    fn latest(&self, key: &(Arc<Identity>, TeamKey)) -> Option<&Team> {
+        // Of two at one instant the later by name.
+        let ((_, team), _) = self.uses.get(key)?.last()?;
+        Some(team)
+    }
+
+    fn unique(&self, workspace: &Arc<Identity>, name: &str) -> Option<&Team> {
+        let named = self.named.get(&(workspace.clone(), name.to_owned()))?;
+        if named.size() != 1 {
+            return None;
         }
-        let teams = Teams { recorded, named, used: BTreeMap::new() };
-        let mut used = BTreeMap::new();
-        for row in rows {
-            let held = used.entry((&*row.workspace, teams.team(row))).or_insert((row.at, row.at));
-            *held = (held.0.min(row.at), held.1.max(row.at));
-        }
-        Teams { used, ..teams }
+        named.first().map(|(team, _)| team)
     }
 
     /// The team of `row`, the same for every row of one team.
-    pub fn team(&self, row: &'a Entry) -> &'a Team {
-        let (workspace, team) = (&*row.workspace, &row.pane.team);
+    pub fn team<'a>(&'a self, row: &'a Entry) -> &'a Team {
+        let team = &row.pane.team;
         let known = match team {
-            Team::Recorded { id, .. } => self.recorded.get(&(workspace, id.as_str())).copied(),
-            Team::Filled { name } => self.named.get(&(workspace, name.as_str())).copied().flatten(),
+            Team::Recorded { .. } => self.latest(&(row.workspace.clone(), team.key())),
+            Team::Filled { name } => self.unique(&row.workspace, name),
             Team::None | Team::Unknown => None,
         };
         known.unwrap_or(team)
     }
 
     /// When a team, as [`Teams::team`] gives it, was used first and last.
-    pub fn used(&self, workspace: &'a Identity, team: &'a Team) -> Option<(i64, i64)> {
-        self.used.get(&(workspace, team)).copied()
+    pub fn used(&self, workspace: &Identity, team: &Team) -> Option<(i64, i64)> {
+        let workspace = Arc::new(workspace.clone());
+        let span = |key| {
+            let uses = self.uses.get(&(workspace.clone(), key))?;
+            let ((first, _), _) = uses.first()?;
+            let ((last, _), _) = uses.last()?;
+            Some((*first, *last))
+        };
+        let (first, last) = span(team.key())?;
+        if let Team::Recorded { name, .. } = team {
+            if self.unique(&workspace, name) == Some(team) {
+                if let Some((from, to)) = span(TeamKey::Filled { name: name.clone() }) {
+                    return Some((first.min(from), last.max(to)));
+                }
+            }
+        }
+        Some((first, last))
     }
 }
 
@@ -144,6 +180,14 @@ mod tests {
     use super::super::sums::fixtures::{entry, in_pane, tokens, workspace};
     use super::*;
     use crate::domain::model::InferredBy;
+
+    fn teams(rows: &[Entry]) -> Teams {
+        let mut teams = Teams::default();
+        for row in rows {
+            teams.change(Change::Add, row);
+        }
+        teams
+    }
 
     fn recorded(id: &str, name: &str) -> Team {
         Team::Recorded { id: id.into(), name: name.into() }
@@ -159,7 +203,7 @@ mod tests {
 
     /// The team each row is found to be of, in the rows' order.
     fn told(rows: &[Entry]) -> Vec<Team> {
-        let teams = Teams::of(rows);
+        let teams = teams(rows);
         rows.iter().map(|row| teams.team(row).clone()).collect()
     }
 
@@ -201,7 +245,7 @@ mod tests {
     fn a_team_is_one_only_inside_its_workspace() {
         let rows = [row(1, filled("Core")), workspace("ws-b", row(2, recorded("a", "Core"))), workspace("ws-b", row(3, Team::None)), row(4, Team::None)];
         assert_eq!(told(&rows)[0], filled("Core"));
-        let teams = Teams::of(&rows);
+        let teams = teams(&rows);
         assert_eq!(teams.used(&rows[2].workspace, teams.team(&rows[2])), Some((3, 3)));
         assert_eq!(teams.used(&rows[3].workspace, teams.team(&rows[3])), Some((4, 4)));
     }
@@ -209,7 +253,7 @@ mod tests {
     #[test]
     fn a_team_was_used_from_the_first_of_all_its_rows_to_the_last() {
         let rows = [row(5, recorded("a", "Core")), row(1, filled("Core")), row(9, recorded("a", "Core")), row(20, Team::Unknown)];
-        let teams = Teams::of(&rows);
+        let teams = teams(&rows);
         assert_eq!(teams.used(&rows[1].workspace, teams.team(&rows[1])), Some((1, 9)));
     }
 }

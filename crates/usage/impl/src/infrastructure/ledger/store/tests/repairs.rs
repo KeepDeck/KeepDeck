@@ -34,7 +34,8 @@ fn a_decision_is_written_with_the_bucket_it_changes_and_loaded_again() {
     let before = store.load().unwrap().1.sessions[&session()].clone();
     assert!(write(&mut store, Write::Correct(Arc::new(correcting.clone()))).unwrap().is_some());
     let after = store.load().unwrap().1;
-    assert_eq!((&after.corrections, output(&after)), (&correcting.corrections, 100.0));
+    assert!(after.corrections.iter().eq(correcting.corrections.iter()));
+    assert_eq!(output(&after), 100.0);
     let spent = &after.sessions[&session()];
     let but_for_its_tokens = |spent: &Spent| {
         let bucket = spent.buckets.values().next().unwrap().clone();
@@ -50,7 +51,8 @@ fn a_decision_is_written_with_the_bucket_it_changes_and_loaded_again() {
     undone.buckets.values_mut().for_each(|tokens| *tokens = output_of(130.0));
     write(&mut store, Write::Correct(Arc::new(undone.clone()))).unwrap();
     let after = store.load().unwrap().1;
-    assert_eq!((&after.corrections, output(&after)), (&undone.corrections, 130.0), "in the place of the one before");
+    assert!(after.corrections.iter().eq(undone.corrections.iter()), "in the place of the one before");
+    assert_eq!(output(&after), 130.0);
 }
 
 #[test]
@@ -60,7 +62,7 @@ fn a_decision_whose_bucket_is_gone_is_not_written_at_all() {
     store.conn.execute("DELETE FROM bucket", []).unwrap();
     assert!(write(&mut store, Write::Correct(Arc::new(correcting))).is_err());
     let after = store.load().unwrap().1;
-    assert_eq!(after.corrections, BTreeMap::new());
+    assert!(after.corrections.is_empty());
     assert!(after.sessions[&session()].accounts.values().all(|account| account.amounts.is_some()));
 }
 
@@ -84,7 +86,7 @@ fn a_decision_that_cannot_be_read_decides_nothing() {
         write(&mut store, Write::Correct(Arc::new(correcting))).unwrap();
         let decisions = |store: &Store| {
             let contents = store.load().unwrap().1;
-            (contents.corrections.len(), contents.unread_decision)
+            (contents.corrections.size(), contents.unread_decision)
         };
         assert_eq!(decisions(&store), (1, 0));
         store.conn.execute_batch(&format!("PRAGMA foreign_keys = OFF; UPDATE correction SET {damage}")).unwrap();

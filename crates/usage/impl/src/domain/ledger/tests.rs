@@ -69,7 +69,7 @@ impl Run {
     fn send(&mut self, event: Event) {
         let arrived = matches!(event, Event::Arrived(_));
         self.hear(event);
-        if let (true, Some(Waiting { turn: Turn::Gathering(ticket), .. })) = (arrived, self.state.queue.back()) {
+        if let (true, Some((_, queue::Waiting { turn: Turn::Gathering(ticket), .. }))) = (arrived, self.state.queue.batches.last()) {
             self.hear(Event::Gathered(*ticket));
         }
     }
@@ -219,12 +219,12 @@ fn the_calls_a_pane_reports_in_a_quarter_second_are_one_batch() {
     run.settle(&mut disk);
     assert_eq!((run.state.status().waiting, run.state.status().delayed, disk.output("s")), (2, 0, 0.0), "they gather");
     assert_eq!(run.owed.iter().filter(|work| matches!(work, Work::After(GATHERING, Event::Gathered(_)))).count(), 2);
-    let Turn::Gathering(ticket) = run.state.queue[0].turn else { panic!("{:?}", run.state.queue) };
+    let Turn::Gathering(ticket) = run.state.queue.batches.first().unwrap().1.turn else { panic!("{:?}", run.state.queue) };
     run.hear(Event::Gathered(ticket));
     run.settle(&mut disk);
     assert_eq!((run.state.status().waiting, disk.output("s"), disk.output("t")), (1, 130.0, 0.0), "each in its own time");
     run.hear(batch("s", AT + 300.0, vec![call("b", AT + 300.0, 7.0)]));
-    assert_eq!(run.state.queue.len(), 2, "what comes later is the next batch");
+    assert_eq!(run.state.queue.batches.size(), 2, "what comes later is the next batch");
 }
 
 #[test]
@@ -237,12 +237,18 @@ fn two_panes_on_one_session_gather_apart_and_each_calls_place_is_its_own() {
     for (pane, id) in [("pane-1", "a"), ("pane-2", "b"), ("pane-1", "c")] {
         run.hear(from(pane, id));
     }
-    let gathered = run.state.queue.iter().map(|waiting| (waiting.batch.place.pane_id.as_str(), waiting.batch.calls.len()));
-    assert_eq!(gathered.collect::<Vec<_>>(), [("pane-1", 2), ("pane-2", 1)]);
-    while run.timer() {
-        run.settle(&mut disk);
-    }
+    let Some((_, Turn::Gathering(second))) = run.state.queue.timers.last() else { panic!("no gathering") };
+    run.hear(Event::Gathered(*second));
+    assert!(run.todo.is_empty(), "the second pane waits for the first, even if its timer finishes first");
+    assert!(run.timer(), "the first pane finishes gathering");
+    let gathered = run.state.queue.batches.values().map(|waiting| {
+        let ids = waiting.batch.calls.iter().map(|call| call.id.as_str()).collect::<Vec<_>>();
+        (waiting.batch.place.pane_id.as_str(), ids)
+    });
+    assert_eq!(gathered.collect::<Vec<_>>(), [("pane-1", vec!["a", "c"]), ("pane-2", vec!["b"])]);
+    run.settle(&mut disk);
     assert_eq!((run.state.status().waiting, disk.output("s")), (0, 15.0));
+    assert_eq!(disk.buckets.values().next().unwrap().place.pane_id, "pane-2", "the later batch owns the place at equal times");
 }
 
 #[test]
@@ -411,7 +417,7 @@ fn a_batch_whose_last_write_landed_unheard_is_not_set_aside_as_well() {
     run.carry_out(&mut disk).unwrap();
     run.send(Event::NoAnswer(run.ticket()));
     run.settle(&mut disk);
-    assert_eq!((disk.output("s"), disk.aside.len(), run.state.queue.len()), (140.0, 0, 0));
+    assert_eq!((disk.output("s"), disk.aside.len(), run.state.queue.batches.size()), (140.0, 0, 0));
     assert_eq!(run.state.status().held_back, 0);
     run.matches(&disk);
 }
@@ -890,8 +896,18 @@ fn looked_up_prices_are_kept_with_the_time_of_the_look() {
     run.send(Event::PricesLooked { entries: Some(entries), etag: Some("one".into()), at: AT });
     run.settle(&mut disk);
     assert_eq!(disk.journal.latest("anthropic/opus").map(|row| row.price.rates.output), Some(20.0));
-    run.send(Event::PricesLooked { entries: None, etag: None, at: AT + 1.0 });
-    run.settle(&mut disk);
+    // Even two identical answers in the same millisecond are separate writes.
+    for _ in 0..2 {
+        let before = run.state.contents().unwrap().clone();
+        let revision = disk.revision;
+        run.send(Event::PricesLooked { entries: None, etag: None, at: AT + 1.0 });
+        run.settle(&mut disk);
+        let after = run.state.contents().unwrap();
+        assert_eq!(run.state.revision(), Some(revision + 1));
+        assert!(!after.same_rows(&before), "readers hear each saved look");
+        assert!(Arc::ptr_eq(&before.journal, &after.journal), "the rates still hold");
+        assert_eq!(after.changes_since(&before), Some(Vec::new()));
+    }
     run.matches(&disk);
     assert_eq!(disk.looked, Looked { etag: Some("one".into()), at: Some(AT + 1.0) }, "unchanged since: its validator still holds");
 }
@@ -905,12 +921,26 @@ fn the_newest_unlisted_model_is_dated_by_its_first_use() {
     let of = |model: &str, id: &str, at: f64| UsageCall { model: model.into(), ..call(id, at, 1.0) };
     let hour = 60.0 * MINUTE;
     run.send(batch("s", AT, vec![of("old", "a", AT), of("new", "b", AT + hour)]));
-    run.send(batch("t", AT, vec![of("new", "c", AT + 2.0 * hour), of("old", "d", AT + 3.0 * hour), of("opus", "e", AT + 4.0 * hour)]));
+    run.send(batch("t", AT, vec![
+        of("new", "c", AT + 2.0 * hour),
+        of("old", "d", AT + 3.0 * hour),
+        of("opus", "e", AT + 4.0 * hour),
+        of("tied", "f", AT + hour),
+    ]));
     run.settle(&mut disk);
     assert_eq!(run.state.contents().unwrap().newest_unlisted(), Some(AT + 4.0 * hour), "nothing is listed yet");
     run.send(Event::PricesLooked { entries: Some(entries), etag: None, at: AT });
     run.settle(&mut disk);
     assert_eq!(run.state.contents().unwrap().newest_unlisted(), Some(AT + hour));
+
+    let captured = AT + 5.0 * hour;
+    run.send(batch("s", captured, vec![of("new", "g", AT + hour - MINUTE)]));
+    run.settle(&mut disk);
+    assert_eq!(run.state.contents().unwrap().newest_unlisted(), Some(AT + hour), "the other model still starts at that date");
+
+    run.send(batch("t", captured, vec![of("tied", "h", AT + MINUTE)]));
+    run.settle(&mut disk);
+    assert_eq!(run.state.contents().unwrap().newest_unlisted(), Some(AT + hour - MINUTE), "both first uses moved earlier");
 }
 
 /// By then the store is seen to be good, and no copy of it is being made: the

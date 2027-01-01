@@ -39,7 +39,10 @@
 #[cfg(test)]
 pub(crate) mod disk;
 pub mod ends;
+mod price_index;
+mod queue;
 mod readings;
+mod recent;
 pub mod repairs;
 #[cfg(test)]
 mod tests;
@@ -49,13 +52,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use keepdeck_fsm::pause::pause;
-use keepdeck_fsm::{to, Next, Owed};
+use keepdeck_fsm::{to, Next, Owed, Work};
+use rpds::{RedBlackTreeMapSync as Map, RedBlackTreeSetSync as Set};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::booking::account::Account;
 use super::booking::runs::Runs;
-use super::booking::{decide, may_count_from_zero, Batch, Changes, Facts, Held, Needs, SessionCall, Since, HORIZON_MS};
+use super::booking::{decide, AccountIndex, Batch, Changes, Facts, Held, Needs, SessionCall, Since, Starts, HORIZON_MS};
 use super::bucket::{Bucket, Slot};
 use super::catalogue::{self, CatalogueEntry};
 use super::key::Key;
@@ -65,6 +69,9 @@ use super::pricing::{Journal, PriceRow};
 use super::repair::decided::{Correcting, Correction};
 use super::repair::SessionFile;
 use self::ends::{EndAnswer, Ends, UnreadEnd, PEACE};
+use self::price_index::PriceIndex;
+use self::queue::Queue;
+use self::recent::Recent;
 use self::readings::{Readings, Want};
 use self::repairs::{Answer, CallsFor, Job, Repairs};
 
@@ -119,28 +126,34 @@ pub struct Mark {
 pub struct Spent {
     pub first_seen: f64,
     pub newest_call: Option<f64>,
-    pub buckets: BTreeMap<Slot, Bucket>,
+    pub buckets: Map<Slot, Bucket>,
     /// Of its running totals.
-    pub accounts: BTreeMap<Key, Account>,
+    pub accounts: Map<Key, Account>,
+    pub(crate) index: AccountIndex,
     /// The processes of its counts.
     pub runs: Runs,
 }
 
 impl Spent {
-    fn seen(first_seen: f64) -> Spent {
-        Spent { first_seen, newest_call: None, buckets: BTreeMap::new(), accounts: BTreeMap::new(), runs: Runs::default() }
+    pub(crate) fn seen(first_seen: f64) -> Spent {
+        Spent { first_seen, newest_call: None, buckets: Map::default(), accounts: Map::default(), index: AccountIndex::default(), runs: Runs::default() }
     }
 }
 
 /// What the store holds, all of one moment.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct Contents {
-    /// Shared, so that a change copies one session and not all of them.
-    pub sessions: BTreeMap<Session, Arc<Spent>>,
+    /// A reader keeps its version while a writer replaces only the changed paths.
+    pub sessions: Map<Session, Arc<Spent>>,
+    pub(crate) starts: Starts,
+    pub(crate) price_index: PriceIndex,
+    pub(crate) recent: Recent,
     /// The buckets that are there and cannot be read.
-    pub unreadable: BTreeSet<(Session, Slot)>,
+    pub unreadable: Set<(Session, Slot)>,
     pub journal: Arc<Journal>,
     pub catalogue: Looked,
+    /// Every saved look is published, even at the same time and with no new rates.
+    pub(crate) catalogue_version: Arc<()>,
     /// Since when running totals are kept.
     pub totals_since: f64,
     /// How many rows and batches were set aside.
@@ -148,21 +161,76 @@ pub struct Contents {
     /// Old usage has all the teams it will ever get.
     pub teams_filled: bool,
     /// What was decided of double counts, by its number.
-    pub corrections: BTreeMap<i64, Correction>,
+    pub corrections: Map<i64, Correction>,
     /// The highest number of a decision that is there and cannot be read; 0
     /// without one. No other gets it.
     pub unread_decision: i64,
     /// The ends of files that are owed, those that can be read.
-    pub ends: BTreeMap<Session, Arc<UnreadEnd>>,
+    pub ends: Map<Session, Arc<UnreadEnd>>,
+}
+
+// Change history and publication identity are local to a load.
+impl PartialEq for Contents {
+    fn eq(&self, other: &Self) -> bool {
+        self.sessions == other.sessions
+            && self.starts == other.starts
+            && self.price_index == other.price_index
+            && self.unreadable == other.unreadable
+            && self.journal == other.journal
+            && self.catalogue == other.catalogue
+            && self.totals_since == other.totals_since
+            && self.held_back == other.held_back
+            && self.teams_filled == other.teams_filled
+            && self.corrections == other.corrections
+            && self.unread_decision == other.unread_decision
+            && self.ends == other.ends
+    }
+}
+
+impl Spent {
+    fn account(&mut self, starts: &mut Starts, key: Key, new: Option<Account>) {
+        self.index.update(starts, self.first_seen, key, self.accounts.get(&key), new.as_ref());
+        match new {
+            Some(account) => self.accounts.insert_mut(key, account),
+            None => {
+                self.accounts.remove_mut(&key);
+            }
+        }
+    }
+}
+
+// Even an unsuccessful get_mut can detach the root of a shared tree.
+fn session_mut<'a>(sessions: &'a mut Map<Session, Arc<Spent>>, session: &Session) -> Option<&'a mut Spent> {
+    if !sessions.contains_key(session) {
+        return None;
+    }
+    sessions.get_mut(session).map(Arc::make_mut)
 }
 
 impl Contents {
+    /// Build the derived data while the store still owns each session outright.
+    pub(crate) fn with_sessions(mut self, sessions: impl Iterator<Item = (Session, Spent)>) -> Self {
+        for (session, mut spent) in sessions {
+            for (key, account) in &spent.accounts {
+                spent.index.update(&mut self.starts, spent.first_seen, *key, None, Some(account));
+            }
+            for (slot, bucket) in &spent.buckets {
+                self.price_index.record(slot, bucket, &self.journal);
+            }
+            self.sessions.insert_mut(session, Arc::new(spent));
+        }
+        self
+    }
+
     /// Loaded: amounts are true only where their total is as we left it.
     pub fn checked(mut self) -> Contents {
-        for spent in self.sessions.values_mut() {
-            if spent.accounts.values().any(|account| account.amounts != account.checked()) {
-                for account in Arc::make_mut(spent).accounts.values_mut() {
-                    account.amounts = account.checked();
+        self.recent = Recent::default();
+        for (session, spent) in &self.sessions.clone() {
+            for (key, account) in &spent.accounts {
+                let amounts = account.checked();
+                if account.amounts != amounts {
+                    let spent = session_mut(&mut self.sessions, session).expect("a session just read");
+                    spent.account(&mut self.starts, *key, Some(Account { amounts, ..account.clone() }));
                 }
             }
         }
@@ -172,37 +240,36 @@ impl Contents {
     /// What a batch of `session` is decided on; none of one never seen.
     pub fn held(&self, session: &Session) -> Option<Held<'_>> {
         let spent = self.sessions.get(session)?;
-        let others = self.sessions.iter().filter(|(other, _)| *other != session);
+        let first = Slot { quarter: i64::MIN, model: String::new(), mode: String::new(), tier: 0 };
+        let unreadable = self.unreadable.range((session.clone(), first)..).take_while(|(of, _)| of == session);
         Some(Held {
             since: Since { first_seen: spent.first_seen, totals: self.totals_since },
             buckets: &spent.buckets,
-            unreadable: self.unreadable.iter().filter(|(of, _)| of == session).map(|(_, slot)| slot).collect(),
+            unreadable: unreadable.map(|(_, slot)| slot).collect(),
             accounts: &spent.accounts,
             runs: &spent.runs,
-            elsewhere: others
-                .flat_map(|(_, spent)| spent.accounts.values().filter(move |account| may_count_from_zero(account.began, spent.first_seen)))
-                .map(|account| account.began)
-                .collect(),
+            starts: &self.starts,
+            index: &spent.index,
         })
     }
 
     /// Whether every row reads the same in both, told without reading them:
-    /// a false may be wrong, as after a load.
+    /// a false may be wrong, as after a load or a fresh catalogue check.
     pub fn same_rows(&self, other: &Contents) -> bool {
-        Arc::ptr_eq(&self.journal, &other.journal)
-            && self.sessions.len() == other.sessions.len()
-            && self.sessions.iter().zip(&other.sessions).all(|((a, ours), (b, theirs))| Arc::ptr_eq(ours, theirs) && a == b)
+        Arc::ptr_eq(&self.catalogue_version, &other.catalogue_version)
+            && Arc::ptr_eq(&self.journal, &other.journal)
+            && self.sessions.ptr_eq(&other.sessions)
     }
 
-    /// Of the booked models no maker lists, when the newest one was first
-    /// used.
+    /// Distinct buckets touched since a reader's last snapshot. None means
+    /// the reader must start over from this whole snapshot.
+    pub fn changes_since(&self, before: &Contents) -> Option<Vec<(Session, Slot)>> {
+        self.recent.since(&before.recent)
+    }
+
+    /// Of the booked models no maker lists, when the newest one was first used.
     pub fn newest_unlisted(&self) -> Option<f64> {
-        let mut first_used: BTreeMap<&str, f64> = BTreeMap::new();
-        for (slot, bucket) in self.sessions.values().flat_map(|spent| &spent.buckets) {
-            let first = first_used.entry(&slot.model).or_insert(bucket.first_at);
-            *first = first.min(bucket.first_at);
-        }
-        first_used.into_iter().filter(|(model, at)| self.journal.resolve(model, *at).is_none()).map(|(_, at)| at).reduce(f64::max)
+        self.price_index.newest_unlisted()
     }
 }
 
@@ -254,12 +321,12 @@ pub struct Ask(pub u64);
 #[derive(Clone, Debug, PartialEq)]
 pub enum Write {
     /// When sessions were first seen.
-    Seen(BTreeMap<Session, f64>),
+    Seen(Map<Session, f64>),
     Book(Box<Booking>),
     /// A batch that cannot be booked, as it came.
     SetBatchAside(Arc<Batch>),
     /// The buckets that cannot be read, as they stand.
-    SetBucketsAside(BTreeSet<(Session, Slot)>),
+    SetBucketsAside(Set<(Session, Slot)>),
     Prices { rows: Vec<PriceRow>, looked: Looked },
     /// Old usage gets its teams: each bucket's place alone changes, and only
     /// one that names no team.
@@ -270,7 +337,7 @@ pub enum Write {
     Forget { before: f64 },
     /// The ends of files that are owed now, and none for one that is not any
     /// more.
-    Ends(BTreeMap<Session, Option<Arc<UnreadEnd>>>),
+    Ends(Map<Session, Option<Arc<UnreadEnd>>>),
 }
 
 /// A batch, decided: the changes, and each bucket they touch as it is then.
@@ -334,25 +401,6 @@ impl Turn {
 }
 
 #[derive(Clone, Debug)]
-struct Waiting {
-    number: u64,
-    batch: Arc<Batch>,
-    turn: Turn,
-    /// It adds to a bucket that can be neither read nor set aside.
-    stuck: bool,
-    /// It waits, or waited, for longer than a booking takes.
-    late: bool,
-    /// The number of the end it was read from.
-    end: Option<u64>,
-}
-
-impl Waiting {
-    fn failed(&self) -> bool {
-        self.stuck || matches!(self.turn, Turn::Rest(_) | Turn::OnceMore | Turn::LastLook | Turn::Aside)
-    }
-}
-
-#[derive(Clone, Debug)]
 struct Flight {
     ticket: u64,
     step: Step,
@@ -402,8 +450,11 @@ pub struct State {
     /// Every session seen since the start, as the store dates it, or the
     /// earliest sight of one it does not hold. Never emptied: another store
     /// may come to lie in this one's place.
-    sights: BTreeMap<Session, f64>,
-    queue: VecDeque<Waiting>,
+    sights: Map<Session, f64>,
+    /// Sights absent from contents. Both live reports and end reads record
+    /// their sight before enqueueing, so this also tracks unknown batches.
+    unkept: Map<Session, f64>,
+    queue: Queue,
     flight: Option<Flight>,
     asked: Vec<Asked>,
     prices: Option<(Vec<PriceRow>, Looked)>,
@@ -436,8 +487,9 @@ impl Default for State {
             store: Store::Preparing { ticket: 0 },
             prepared: false,
             contents: None,
-            sights: BTreeMap::new(),
-            queue: VecDeque::new(),
+            sights: Map::default(),
+            unkept: Map::default(),
+            queue: Queue::default(),
             flight: None,
             asked: Vec::new(),
             prices: None,
@@ -579,28 +631,15 @@ impl State {
         Status {
             loading: self.contents.is_none(),
             trouble: self.trouble.clone(),
-            waiting: self.queue.len(),
-            delayed: self.queue.iter().filter(|waiting| waiting.late).count(),
+            waiting: self.queue.batches.size(),
+            delayed: self.queue.delayed(),
             held_back: self.contents.as_ref().map_or(0, |contents| contents.held_back),
         }
     }
 
     /// All that was heard is in the store, or cannot be at the moment.
     pub fn is_settled(&self) -> bool {
-        self.trouble.is_some() || (self.queue.is_empty() && self.ends_are_kept())
-    }
-
-    /// What is late now stays late until it has left the queue: once the way
-    /// is free again, the batches behind the first are not booked yet.
-    fn see_what_is_late(&mut self) {
-        if self.trouble.is_some() {
-            self.queue.iter_mut().for_each(|waiting| waiting.late = true);
-            return;
-        }
-        let failed: BTreeSet<Session> = self.queue.iter().filter(|waiting| waiting.failed()).map(|waiting| Session::of(&waiting.batch)).collect();
-        for waiting in &mut self.queue {
-            waiting.late |= failed.contains(&Session::of(&waiting.batch));
-        }
+        self.trouble.is_some() || (self.queue.batches.is_empty() && self.ends_are_kept())
     }
 
     fn ticket(&mut self) -> u64 {
@@ -635,20 +674,20 @@ impl State {
     fn see(&mut self, session: &Session, at: f64) {
         let first = self.first_seen(session).unwrap_or(at);
         let held = self.contents.as_ref().is_some_and(|contents| contents.sessions.contains_key(session));
-        self.sights.insert(session.clone(), if held { first } else { first.min(at) });
-    }
-
-    /// The first sights the store does not hold.
-    fn unkept(&self, contents: &Contents) -> BTreeMap<Session, f64> {
-        let missing = |(session, _): &(&Session, &f64)| !contents.sessions.contains_key(*session);
-        self.sights.iter().filter(missing).map(|(session, at)| (session.clone(), *at)).collect()
+        let at = if held { first } else { first.min(at) };
+        if self.sights.get(session) != Some(&at) {
+            self.sights.insert_mut(session.clone(), at);
+            if !held {
+                self.unkept.insert_mut(session.clone(), at);
+            }
+        }
     }
 
     fn chore(&self, chore: Chore, contents: &Contents) -> Option<Write> {
         match chore {
             Chore::SetBucketsAside => (!contents.unreadable.is_empty()).then(|| Write::SetBucketsAside(contents.unreadable.clone())),
-            Chore::Seen => Some(self.unkept(contents)).filter(|sights| !sights.is_empty()).map(Write::Seen),
-            Chore::Ends => self.ends_to_keep(contents),
+            Chore::Seen => (!self.unkept.is_empty()).then(|| Write::Seen(self.unkept.clone())),
+            Chore::Ends => self.ends.to_keep(),
             Chore::Prices => self.prices.clone().map(|(rows, looked)| Write::Prices { rows, looked }),
             Chore::Teams => self.filling.clone().map(Write::Teams),
             Chore::Forget => self.repairs.forget().map(|before| Write::Forget { before }),
@@ -682,40 +721,31 @@ impl State {
         if let Some(step) = self.next_repair(contents) {
             return Some(step);
         }
-        // The later batches of a session wait behind one that waits: each is
-        // decided on what the ones before it left.
-        let mut behind: BTreeSet<Session> = self.unkept(contents).into_keys().collect();
-        for waiting in &self.queue {
-            let session = Session::of(&waiting.batch);
-            if behind.contains(&session) {
-                continue;
+        let waiting = self.queue.next()?;
+        let number = waiting.number;
+        match waiting.turn {
+            Turn::Try(_) | Turn::OnceMore | Turn::LastLook => {
+                let session = Session::of(&waiting.batch);
+                let held = contents.held(&session)?;
+                let needs = Arc::new(Needs::of(&waiting.batch, &held));
+                Some(Step::Facts { number, session, needs })
             }
-            match waiting.turn {
-                Turn::Try(_) | Turn::OnceMore | Turn::LastLook if !waiting.stuck => {
-                    let Some(held) = contents.held(&session) else { continue };
-                    let needs = Arc::new(Needs::of(&waiting.batch, &held));
-                    return Some(Step::Facts { number: waiting.number, session, needs });
-                }
-                Turn::Aside => {
-                    let write = Arc::new(Write::SetBatchAside(waiting.batch.clone()));
-                    return Some(Step::Write { of: Origin::Batch(waiting.number), write });
-                }
-                Turn::Gathering(_) | Turn::Try(_) | Turn::OnceMore | Turn::LastLook | Turn::Rest(_) => {
-                    behind.insert(session);
-                }
+            Turn::Aside => {
+                let write = Arc::new(Write::SetBatchAside(waiting.batch.clone()));
+                Some(Step::Write { of: Origin::Batch(number), write })
             }
+            Turn::Gathering(_) | Turn::Rest(_) => None,
         }
-        None
     }
 
     /// Start the step that is due, and answer whoever waited for a store that
     /// is loaded, or cannot be.
     fn go_on(mut self) -> Next<State, Effect> {
         let mut effects = Vec::new();
-        self.see_what_is_late();
+        if self.trouble.is_some() {
+            self.queue.delay_all();
+        }
         self.turn_repairs_away();
-        let waiting = &self.queue;
-        self.ends.settle(|number| waiting.iter().any(|waiting| waiting.end == Some(number)));
         self.ask_the_page();
         if matches!(self.store, Store::Ready { .. }) && self.flight.is_none() {
             if let Some(step) = self.contents.as_ref().and_then(|contents| self.due(contents)) {
@@ -761,37 +791,32 @@ impl State {
         let booked_to = newest.map_or(since, |newest| since.max(newest - CATCH_UP_MS));
         // Not past a batch that still waits: were the app to end now, only
         // the file would have it.
-        self.queue
-            .iter()
-            .filter(|waiting| Session::of(&waiting.batch) == *session)
-            .flat_map(|waiting| &waiting.batch.calls)
-            .fold(booked_to, |from, call| from.min(call.at))
-            .max(since)
+        self.queue.read_from(session, booked_to).max(since)
     }
 
     /// Decide the batch `number` by `facts`, and write it unless it adds
     /// nothing.
     fn decided(&mut self, number: u64, facts: &Facts) {
-        let Some(at) = self.queue.iter().position(|waiting| waiting.number == number) else { return };
-        let batch = self.queue[at].batch.clone();
+        let Some(waiting) = self.queue.batches.get(&number) else { return };
+        let batch = waiting.batch.clone();
         let session = Session::of(&batch);
         let Some(contents) = &self.contents else { return };
         let Some(held) = contents.held(&session) else { return };
         let changes = decide(&batch, &held, facts, &contents.journal);
-        let last_look = self.queue[at].turn == Turn::LastLook;
+        let last_look = waiting.turn == Turn::LastLook;
         if last_look && changes.tell_something() {
-            self.queue[at].turn = Turn::Aside;
+            self.queue.retry(number, Turn::Aside);
             return;
         }
         if last_look || changes == Changes::default() {
-            self.queue.remove(at);
+            self.finish_batch(number);
             return;
         }
         let mut buckets: BTreeMap<Slot, Bucket> = BTreeMap::new();
         for entry in &changes.entries {
             let slot = Slot::of(entry);
             if contents.unreadable.contains(&(session.clone(), slot.clone())) {
-                self.queue[at].stuck = true;
+                self.queue.block(number);
                 return;
             }
             let bucket = Bucket::with(buckets.get(&slot).or_else(|| held.buckets.get(&slot)), entry, &batch.place);
@@ -805,7 +830,7 @@ impl State {
     /// The write landed: memory follows the store.
     fn landed(&mut self, of: Origin, write: &Write) {
         match of {
-            Origin::Batch(number) => self.queue.retain(|waiting| waiting.number != number),
+            Origin::Batch(number) => self.finish_batch(number),
             Origin::Chore(chore) => {
                 self.turns.remove(&chore);
             }
@@ -815,15 +840,29 @@ impl State {
         match write {
             Write::Seen(seen) => {
                 for (session, at) in seen {
-                    contents.sessions.entry(session.clone()).or_insert_with(|| Arc::new(Spent::seen(*at)));
+                    if !contents.sessions.contains_key(session) {
+                        contents.sessions.insert_mut(session.clone(), Arc::new(Spent::seen(*at)));
+                    }
+                    self.unkept.remove_mut(session);
+                    self.queue.refresh(session, true);
+                    self.ends.used(session, contents.sessions[session].first_seen);
+                    self.ends.compare(session, contents);
                 }
             }
             Write::Book(booking) => {
-                if let Some(spent) = contents.sessions.get_mut(&booking.session).map(Arc::make_mut) {
+                if let Some(spent) = session_mut(&mut contents.sessions, &booking.session) {
                     let newest = booking.changes.calls.iter().filter(|call| call.ours).map(|call| call.at).reduce(f64::max);
                     spent.newest_call = [spent.newest_call, newest].into_iter().flatten().reduce(f64::max);
-                    spent.buckets.extend(booking.buckets.clone());
-                    spent.accounts.extend(booking.changes.accounts.iter().map(|change| (change.key, change.account.clone())));
+                    for (slot, bucket) in &booking.buckets {
+                        contents.price_index.record(slot, bucket, &contents.journal);
+                        contents.recent.record(&booking.session, slot);
+                        self.repairs.bucket_changed(&booking.session, slot);
+                        self.ends.used(&booking.session, bucket.last_at);
+                        spent.buckets.insert_mut(slot.clone(), bucket.clone());
+                    }
+                    for change in &booking.changes.accounts {
+                        spent.account(&mut contents.starts, change.key, Some(change.account.clone()));
+                    }
                     for change in &booking.changes.runs {
                         spent.runs.keep(change.process);
                     }
@@ -832,21 +871,28 @@ impl State {
             }
             Write::SetBatchAside(_) => contents.held_back += 1,
             Write::SetBucketsAside(slots) => {
-                contents.unreadable.retain(|at| !slots.contains(at));
-                contents.held_back += slots.len() as u64;
-                for waiting in &mut self.queue {
-                    waiting.stuck = false;
+                for at in slots {
+                    contents.unreadable.remove_mut(at);
                 }
+                contents.held_back += slots.size() as u64;
+                self.queue.unstuck();
             }
             Write::Prices { rows, looked } => {
-                contents.journal = Arc::new(contents.journal.with(rows));
+                if !rows.is_empty() {
+                    contents.journal = Arc::new(contents.journal.with(rows));
+                    contents.price_index.reprice(&contents.journal);
+                    self.repairs.changed();
+                }
                 contents.catalogue = looked.clone();
+                contents.catalogue_version = Arc::new(());
                 self.prices = None;
             }
             Write::Teams(filling) => {
                 for ((session, slot), team) in &filling.teams {
-                    let Some(spent) = contents.sessions.get_mut(session).map(Arc::make_mut) else { continue };
+                    let Some(spent) = session_mut(&mut contents.sessions, session) else { continue };
                     if let Some(bucket) = spent.buckets.get_mut(slot) {
+                        contents.recent.record(session, slot);
+                        self.repairs.bucket_changed(session, slot);
                         bucket.place.team.get_or_insert_with(|| team.clone());
                     }
                 }
@@ -865,9 +911,12 @@ impl State {
             Write::Ends(changed) => {
                 for (session, end) in changed {
                     match end {
-                        Some(end) => contents.ends.insert(session.clone(), Arc::clone(end)),
-                        None => contents.ends.remove(session),
-                    };
+                        Some(end) => contents.ends.insert_mut(session.clone(), Arc::clone(end)),
+                        None => {
+                            contents.ends.remove_mut(session);
+                        }
+                    }
+                    self.ends.compare(session, contents);
                 }
             }
         }
@@ -877,14 +926,12 @@ impl State {
     fn gather(&mut self, batch: Batch) {
         let session = Session::of(&batch);
         self.see(&session, batch.captured_at);
-        let of_the_pane = |held: &Batch| Session::of(held) == session && held.place.pane_id == batch.place.pane_id;
-        let gathering = self.queue.iter_mut().find(|waiting| matches!(waiting.turn, Turn::Gathering(_)) && of_the_pane(&waiting.batch));
-        if let Some(waiting) = gathering {
-            Arc::make_mut(&mut waiting.batch).calls.extend(batch.calls);
+        if let Some(number) = self.queue.gathering(&session, &batch) {
+            self.queue.join(number, batch.calls);
             return;
         }
         let (number, ticket) = (self.ticket(), self.ticket());
-        self.queue.push_back(Waiting { number, batch: Arc::new(batch), turn: Turn::Gathering(ticket), stuck: false, late: false, end: None });
+        self.queue.push(number, batch, Turn::Gathering(ticket), None, !self.unkept.contains_key(&session));
     }
 
     /// The step was tried and did not succeed, as far as is known: it counts
@@ -908,9 +955,8 @@ impl State {
             // It says itself how it ended.
             Step::Copy(_) => return,
         };
-        for waiting in self.queue.iter_mut().filter(|waiting| waiting.number == number) {
-            waiting.turn = waiting.turn.after_failure(wrote, true, ticket);
-        }
+        let turn = self.queue.batches[&number].turn.after_failure(wrote, true, ticket);
+        self.queue.retry(number, turn);
     }
 }
 
@@ -923,14 +969,30 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
         }
         Event::Loaded { ticket, mark, contents } if state.store == (Store::Loading { ticket }) => {
             next.store = Store::Ready { mark };
-            for (session, at) in &mut next.sights {
-                *at = contents.sessions.get(session).map_or(*at, |spent| spent.first_seen);
-            }
-            for waiting in &mut next.queue {
-                waiting.stuck = false;
+            // Stuck heads were known under the old contents. Reconcile
+            // membership below before any of them can run.
+            next.queue.unstuck();
+            for (session, at) in &state.sights {
+                let was_unkept = state.unkept.contains_key(session);
+                match contents.sessions.get(session) {
+                    Some(spent) => {
+                        if at.to_bits() != spent.first_seen.to_bits() {
+                            next.sights.insert_mut(session.clone(), spent.first_seen);
+                        }
+                        if was_unkept {
+                            next.unkept.remove_mut(session);
+                            next.queue.refresh(session, true);
+                        }
+                    }
+                    None if !was_unkept => {
+                        next.unkept.insert_mut(session.clone(), *at);
+                        next.queue.refresh(session, false);
+                    }
+                    None => {}
+                }
             }
             next.fill(&contents);
-            next.ends_loaded(&contents.ends);
+            next.ends_loaded(&contents);
             // A write that landed unheard is owed no more.
             let owed: Vec<Chore> = CHORES.into_iter().filter(|chore| next.chore(*chore, &contents).is_some()).collect();
             next.turns.retain(|chore, _| owed.contains(chore));
@@ -952,11 +1014,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             next.readings.now = batch.captured_at;
             next.gather(*batch);
         }
-        Event::Gathered(ticket) => {
-            for waiting in next.queue.iter_mut().filter(|waiting| waiting.turn == Turn::Gathering(ticket)) {
-                waiting.turn = Turn::Try(0);
-            }
-        }
+        Event::Gathered(ticket) => next.queue.wake(Turn::Gathering(ticket), &next.unkept),
         Event::Facts { ticket, facts } => {
             if let Some(Step::Facts { number, .. }) = next.ended(ticket) {
                 next.decided(number, &facts);
@@ -990,7 +1048,8 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             }
         }
         Event::RestOver(ticket) => {
-            let turns = next.queue.iter_mut().map(|waiting| &mut waiting.turn).chain(next.turns.values_mut()).chain([&mut next.repairs.turn]);
+            next.queue.wake(Turn::Rest(ticket), &next.unkept);
+            let turns = next.turns.values_mut().chain([&mut next.repairs.turn]);
             for turn in turns.filter(|turn| **turn == Turn::Rest(ticket)) {
                 *turn = Turn::OnceMore;
             }
@@ -1017,7 +1076,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             next.see(&session, seen);
             next.readings.now = now;
             let number = next.ticket();
-            next.ends.follow(session.clone(), end, number);
+            next.ends.follow(&session, end, number, next.contents.as_ref());
             next.asked.push(Asked { ask, session, now });
         }
         Event::TeamsKnown(known) => {
@@ -1064,21 +1123,42 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
     next.go_on()
 }
 
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum TimerKind {
+    Gathered,
+    RestOver,
+    PeaceOver,
+    NoAnswer,
+    RetryDue,
+}
+
+pub(crate) fn timer_key(event: &Event) -> Option<(u64, TimerKind)> {
+    let (ticket, kind) = match *event {
+        Event::Gathered(ticket) => (ticket, TimerKind::Gathered),
+        Event::RestOver(ticket) => (ticket, TimerKind::RestOver),
+        Event::PeaceOver(ticket) => (ticket, TimerKind::PeaceOver),
+        Event::NoAnswer(ticket) => (ticket, TimerKind::NoAnswer),
+        Event::RetryDue(ticket) => (ticket, TimerKind::RetryDue),
+        _ => return None,
+    };
+    Some((ticket, kind))
+}
+
 pub fn work(state: &State) -> Owed<Effect, Event> {
-    let turns = state.queue.iter().map(|waiting| &waiting.turn).chain(state.turns.values()).chain([&state.repairs.turn]);
+    let turns = state.queue.timers.values().chain(state.turns.values()).chain([&state.repairs.turn]);
     let read = state.readings.out().map(|(attempt, want)| match want {
         Want::Files(session) => Effect::ReadFiles { attempt: *attempt, session: session.clone() },
         Want::End(unread) => Effect::ReadEnd { attempt: *attempt, session: unread.session.clone(), file: unread.end.file.clone(), from: unread.from },
     });
-    let owed = read.into_iter().fold(at_the_store(state), Owed::run);
-    let owed = state.ends.waits().into_iter().fold(owed, |owed, ticket| owed.after(PEACE, Event::PeaceOver(ticket)));
+    let peace = state.ends.waits().into_iter().map(|ticket| Work::After(PEACE, Event::PeaceOver(ticket)));
     // Whatever else goes on, or a reload would begin the wait, or the reading,
     // anew.
-    turns.fold(owed, |owed, turn| match turn {
-        Turn::Gathering(ticket) => owed.after(GATHERING, Event::Gathered(*ticket)),
-        Turn::Rest(ticket) => owed.after(REST, Event::RestOver(*ticket)),
-        Turn::Try(_) | Turn::OnceMore | Turn::LastLook | Turn::Aside => owed,
-    })
+    let timers = turns.filter_map(|turn| match turn {
+        Turn::Gathering(ticket) => Some(Work::After(GATHERING, Event::Gathered(*ticket))),
+        Turn::Rest(ticket) => Some(Work::After(REST, Event::RestOver(*ticket))),
+        Turn::Try(_) | Turn::OnceMore | Turn::LastLook | Turn::Aside => None,
+    });
+    at_the_store(state).with_work_by_timer_key(read.into_iter().map(Work::Run).chain(peace).chain(timers), timer_key)
 }
 
 fn at_the_store(state: &State) -> Owed<Effect, Event> {

@@ -12,12 +12,13 @@ pub mod earlier;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use keepdeck_sqlite::{Error, Result};
+use rpds::{RedBlackTreeMapSync as Map, RedBlackTreeSetSync as Set};
 use rusqlite::types::ValueRef;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row, Transaction, TransactionBehavior};
 use serde::de::DeserializeOwned;
@@ -27,7 +28,7 @@ use super::prices;
 use super::LOG;
 use crate::domain::booking::account::{Account, AccountChange, Amounts};
 use crate::domain::booking::amount::Amount;
-use crate::domain::booking::runs::{Process, RunChange, Runs};
+use crate::domain::booking::runs::{Process, RunChange};
 use crate::domain::booking::{CallChange, Facts, Kept, KnownCall, KnownTotal, Needs, SessionCall};
 use crate::domain::bucket::{Bucket, Slot, BUCKET_MS};
 use crate::domain::key::Key;
@@ -179,7 +180,7 @@ impl Store {
         let mut rows = tx.prepare("SELECT id, agent, session_id, first_seen FROM session")?;
         let mut rows = rows.query([])?;
         while let Some(row) = rows.next()? {
-            let spent = Spent { first_seen: row.get(3)?, newest_call: None, buckets: BTreeMap::new(), accounts: BTreeMap::new(), runs: Runs::default() };
+            let spent = Spent::seen(row.get(3)?);
             sessions.insert(row.get(0)?, (Session { agent: row.get(1)?, id: row.get(2)? }, spent));
         }
         let mut rows = tx.prepare("SELECT session, MAX(at) FROM call GROUP BY session")?;
@@ -189,7 +190,8 @@ impl Store {
                 spent.newest_call = row.get(1)?;
             }
         }
-        let mut unreadable = BTreeSet::new();
+        let mut unreadable = Set::default();
+        let mut bucket_tokens = BucketTokens::default();
         let mut rows = tx.prepare("SELECT session, start, model, mode, tier, tokens, count, calls, first_at, last_at, place FROM bucket")?;
         let mut rows = rows.query([])?;
         while let Some(row) = rows.next()? {
@@ -200,30 +202,21 @@ impl Store {
                 mode: row.get(3)?,
                 tier: row.get::<_, i64>(4)?.max(0) as u64,
             };
-            match bucket(row) {
+            match bucket(row, &mut bucket_tokens) {
                 Some(bucket) => {
-                    spent.buckets.insert(slot, bucket);
+                    spent.buckets.insert_mut(slot, bucket);
                 }
                 None => {
                     log::warn!(target: LOG, "a bucket cannot be read: {session:?}, {slot:?}");
-                    unreadable.insert((session.clone(), slot));
+                    unreadable.insert_mut((session.clone(), slot));
                 }
             }
         }
-        for (session, key, account) in accounts(&tx)? {
-            if let Some((_, spent)) = sessions.get_mut(&session) {
-                spent.accounts.insert(key, account);
-            }
-        }
-        for (session, process) in processes(&tx)? {
-            if let Some((_, spent)) = sessions.get_mut(&session) {
-                spent.runs.keep(process);
-            }
-        }
+        load_accounts(&tx, &mut sessions)?;
+        load_processes(&tx, &mut sessions)?;
         let held_back = tx.query_row("SELECT COUNT(*) FROM set_aside", [], |r| r.get::<_, i64>(0))? as u64;
         let (corrections, unread_decision) = corrections(&tx)?;
         let contents = Contents {
-            sessions: sessions.into_values().map(|(session, spent)| (session, Arc::new(spent))).collect(),
             unreadable,
             journal: Arc::new(prices::journal(&tx)?),
             catalogue: Looked { etag: meta(&tx, CATALOGUE_ETAG)?, at: number(&tx, CATALOGUE_AT)? },
@@ -233,7 +226,8 @@ impl Store {
             corrections,
             unread_decision,
             ends: unread_ends(&tx)?,
-        };
+            ..Contents::default()
+        }.with_sessions(sessions.into_values());
         Ok((mark, contents))
     }
 
@@ -411,16 +405,16 @@ fn write_booking(tx: &Transaction<'_>, booking: &Booking) -> Result<()> {
 /// Every account, with its session, and every remembered total: one of a
 /// build that kept no accounts has nothing beside it, and an account outlives
 /// a total that build deleted.
-fn accounts(tx: &Transaction<'_>) -> Result<Vec<(i64, Key, Account)>> {
+fn load_accounts(tx: &Transaction<'_>, sessions: &mut BTreeMap<i64, (Session, Spent)>) -> Result<()> {
     let all = "SELECT t.session, t.key, t.began, t.at, t.tokens, a.model, a.base_at, a.own_at, a.level, a.unexplained, a.before_base, a.until
                  FROM tally t LEFT JOIN account a ON a.key = t.key
                UNION ALL
                SELECT session, key, began, NULL, NULL, model, base_at, own_at, level, unexplained, before_base, until
                  FROM account WHERE key NOT IN (SELECT key FROM tally)";
-    let mut rows = tx.prepare(all)?;
-    let accounts = rows.query_map([], |row| {
+    let mut statement = tx.prepare(all)?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
         let at: Option<f64> = row.get(3)?;
-        let amounts = || Some(Amounts { level: readable(row, 8)?, unexplained: readable(row, 9)?, before_base: readable(row, 10)? });
         let began = row.get(2)?;
         let account = Account {
             model: row.get(5)?,
@@ -429,35 +423,56 @@ fn accounts(tx: &Transaction<'_>) -> Result<Vec<(i64, Key, Account)>> {
             base_at: row.get(6)?,
             own_at: row.get::<_, Option<f64>>(7)?.or(at).unwrap_or(began),
             until: row.get(11)?,
-            amounts: amounts(),
+            amounts: account_amounts(row),
         };
-        Ok((row.get(0)?, Key::from(row.get::<_, [u8; 16]>(1)?), account))
-    })?;
-    Ok(accounts.collect::<rusqlite::Result<_>>()?)
+        let session = row.get(0)?;
+        let key = Key::from(row.get::<_, [u8; 16]>(1)?);
+        if let Some((_, spent)) = sessions.get_mut(&session) {
+            spent.accounts.insert_mut(key, account);
+        }
+    }
+    Ok(())
+}
+
+fn account_amounts(row: &Row<'_>) -> Option<Amounts> {
+    let level = readable(row, 8)?;
+    let unexplained_text = row.get_ref(9).ok()?;
+    let before_base_text = row.get_ref(10).ok()?;
+    let unexplained = serde_json::from_str(unexplained_text.as_str().ok()?).ok()?;
+    // Both amounts are often empty. Read identical text only once.
+    let before_base = if before_base_text == unexplained_text {
+        unexplained
+    } else {
+        serde_json::from_str(before_base_text.as_str().ok()?).ok()?
+    };
+    Some(Amounts { level, unexplained, before_base })
 }
 
 /// Every process of a count, with its session.
-fn processes(tx: &Transaction<'_>) -> Result<Vec<(i64, Process)>> {
-    let mut rows = tx.prepare("SELECT session, began, running, ended, until, begun FROM run")?;
-    let process = |row: &Row<'_>| {
+fn load_processes(tx: &Transaction<'_>, sessions: &mut BTreeMap<i64, (Session, Spent)>) -> Result<()> {
+    let mut statement = tx.prepare("SELECT session, began, running, ended, until, begun FROM run")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
         let process = Process { count: row.get(1)?, running: row.get(2)?, ended: row.get(3)?, until: row.get(4)?, begun: row.get(5)? };
-        Ok((row.get(0)?, process))
-    };
-    let processes = rows.query_map([], process)?;
-    Ok(processes.collect::<rusqlite::Result<_>>()?)
+        let session = row.get(0)?;
+        if let Some((_, spent)) = sessions.get_mut(&session) {
+            spent.runs.keep(process);
+        }
+    }
+    Ok(())
 }
 
 /// The sessions whose file's end nobody read. One whose place cannot be read
 /// could not be booked anywhere.
-fn unread_ends(tx: &Transaction<'_>) -> Result<BTreeMap<Session, Arc<UnreadEnd>>> {
-    let mut ends = BTreeMap::new();
+fn unread_ends(tx: &Transaction<'_>) -> Result<Map<Session, Arc<UnreadEnd>>> {
+    let mut ends = Map::default();
     let mut rows = tx.prepare("SELECT s.agent, s.session_id, e.place, e.file FROM unread_end e JOIN session s ON s.id = e.session")?;
     let mut rows = rows.query([])?;
     while let Some(row) = rows.next()? {
         let session = Session { agent: row.get(0)?, id: row.get(1)? };
         match readable(row, 2) {
             Some(place) => {
-                ends.insert(session, Arc::new(UnreadEnd { place, file: row.get(3)? }));
+                ends.insert_mut(session, Arc::new(UnreadEnd { place, file: row.get(3)? }));
             }
             None => log::warn!(target: LOG, "the place of an unread end cannot be read: {session:?}"),
         }
@@ -484,8 +499,8 @@ fn session_call(row: &Row<'_>) -> rusqlite::Result<SessionCall> {
 
 /// The decisions on double counts, and the highest number of one that cannot
 /// be read: it decides nothing.
-fn corrections(tx: &Transaction<'_>) -> Result<(BTreeMap<i64, Correction>, i64)> {
-    let (mut corrections, mut unread) = (BTreeMap::new(), 0);
+fn corrections(tx: &Transaction<'_>) -> Result<(Map<i64, Correction>, i64)> {
+    let (mut corrections, mut unread) = (Map::default(), 0);
     let all = "SELECT c.id, s.agent, s.session_id, c.model, c.start, c.tokens, c.first_at, c.last_at, c.calls, c.decision
                  FROM correction c LEFT JOIN session s ON s.id = c.session";
     let mut rows = tx.prepare(all)?;
@@ -494,7 +509,7 @@ fn corrections(tx: &Transaction<'_>) -> Result<(BTreeMap<i64, Correction>, i64)>
         let id = row.get(0)?;
         match correction(row) {
             Some(correction) => {
-                corrections.insert(id, correction);
+                corrections.insert_mut(id, correction);
             }
             None => {
                 log::warn!(target: LOG, "decision {id} on a double count cannot be read");
@@ -549,9 +564,36 @@ fn correct(tx: &Transaction<'_>, correcting: &Correcting) -> Result<()> {
     Ok(())
 }
 
-fn bucket(row: &Row<'_>) -> Option<Bucket> {
+/// Adjacent buckets can hold identical totals. Keep one successfully
+/// decoded value, keyed by its original SQLite TEXT.
+#[derive(Default)]
+struct BucketTokens {
+    text: Vec<u8>,
+    decoded: Option<TokenCounts>,
+}
+
+impl BucketTokens {
+    // The seven counters fit comfortably. Older JSON can have extra fields.
+    const MAX_TEXT_BYTES: usize = 512;
+
+    fn read(&mut self, row: &Row<'_>) -> Option<TokenCounts> {
+        let ValueRef::Text(text) = row.get_ref(5).ok()? else { return None };
+        if text == self.text {
+            return self.decoded.clone();
+        }
+        let decoded: TokenCounts = serde_json::from_str(std::str::from_utf8(text).ok()?).ok()?;
+        if text.len() <= Self::MAX_TEXT_BYTES {
+            self.text.clear();
+            self.text.extend_from_slice(text);
+            self.decoded = Some(decoded.clone());
+        }
+        Some(decoded)
+    }
+}
+
+fn bucket(row: &Row<'_>, tokens: &mut BucketTokens) -> Option<Bucket> {
     Some(Bucket {
-        tokens: readable(row, 5)?,
+        tokens: tokens.read(row)?,
         count: row.get(6).ok()?,
         calls: row.get(7).ok()?,
         first_at: row.get(8).ok()?,

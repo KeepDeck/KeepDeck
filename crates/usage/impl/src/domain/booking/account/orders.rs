@@ -4,9 +4,11 @@
 
 use std::collections::BTreeMap;
 
+use rpds::RedBlackTreeMapSync;
+
 use super::*;
 use crate::domain::booking::runs::Runs;
-use crate::domain::booking::{decide, KnownCall, Needs, SessionCall, Since};
+use crate::domain::booking::{decide, AccountIndex, KnownCall, Needs, SessionCall, Since, Starts};
 use crate::domain::bucket::{Bucket, Slot};
 use crate::domain::ledger::disk::{call, place, total, MADE, MINUTE};
 use crate::domain::model::Tally;
@@ -138,7 +140,7 @@ struct World {
     calls: BTreeMap<Key, (f64, TokenCounts)>,
     accounts: BTreeMap<Key, Account>,
     runs: Runs,
-    buckets: BTreeMap<Slot, Bucket>,
+    buckets: RedBlackTreeMapSync<Slot, Bucket>,
     booked: f64,
     allowed: Allowed,
 }
@@ -170,7 +172,7 @@ impl World {
             calls: BTreeMap::new(),
             accounts: BTreeMap::new(),
             runs: Runs::default(),
-            buckets: BTreeMap::new(),
+            buckets: RedBlackTreeMapSync::default(),
             booked: 0.0,
             allowed: Allowed::default(),
         }
@@ -207,7 +209,18 @@ impl World {
     fn reads(&mut self, calls: Vec<UsageCall>) {
         let batch = Batch { agent: "claude".into(), session: "s".into(), place: place(), captured_at: self.now + 6_000.0, calls };
         let since = Since { first_seen: SEEN, totals: MADE };
-        let held = Held { since, buckets: &self.buckets, unreadable: Vec::new(), accounts: &self.accounts, runs: &self.runs, elsewhere: Vec::new() };
+        let mut starts = Starts::default();
+        let mut index = AccountIndex::default();
+        let accounts = self
+            .accounts
+            .iter()
+            .map(|(key, account)| {
+                index.update(&mut starts, since.first_seen, *key, None, Some(account));
+                (*key, account.clone())
+            })
+            .collect();
+        let held =
+            Held { since, buckets: &self.buckets, unreadable: Vec::new(), accounts: &accounts, runs: &self.runs, index: &index, starts: &starts };
         let needs = Needs::of(&batch, &held);
         let model = || Some("anthropic/opus".to_string());
         let mut facts = Facts::default();
@@ -231,7 +244,7 @@ impl World {
             self.booked += entry.tokens.billed();
             let slot = Slot::of(entry);
             let bucket = Bucket::with(self.buckets.get(&slot), entry, &batch.place);
-            self.buckets.insert(slot, bucket);
+            self.buckets.insert_mut(slot, bucket);
         }
         self.calls.extend(changes.calls.into_iter().map(|call| (call.key, (call.at, call.tokens))));
         self.accounts.extend(changes.accounts.into_iter().map(|change| (change.key, change.account)));

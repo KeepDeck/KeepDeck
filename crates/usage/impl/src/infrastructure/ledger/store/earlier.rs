@@ -58,6 +58,7 @@ mod tests {
     use super::super::super::fixtures::*;
     use super::*;
     use crate::domain::figures::ask::{Question, Window};
+    use crate::domain::figures::state::Figures;
     use crate::domain::figures::window::cuts;
     use crate::domain::snapshot::Snapshot;
     use rusqlite::TransactionBehavior;
@@ -68,7 +69,7 @@ mod tests {
     fn cuts_from(path: &Path, from: f64) -> Vec<Cut> {
         let (_, contents) = super::super::Store::open(path, 9).unwrap().load().unwrap();
         let window = Window { agent: "claude".into(), from: from as i64, to: (from + 300.0 * MINUTE) as i64 };
-        cuts(&Snapshot::of(contents, AT), &[Question::Window(window)], (AT + 60.0 * MINUTE) as i64)
+        cuts(&Figures::of(&Snapshot::of(contents, AT)), &[Question::Window(window)], (AT + 60.0 * MINUTE) as i64)
     }
 
     fn outputs(earlier: &Earlier) -> Vec<Vec<f64>> {

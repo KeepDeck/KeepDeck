@@ -22,11 +22,16 @@
 
 pub mod teams;
 
+use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
+use rpds::RedBlackTreeMapSync as Map;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::figures::index::{candidates, candidates_by, Blocks, Candidates, Change};
 use super::model::Place;
 
 /// 16 November 2026, 00:00 UTC, unix ms: the day 0.33.0 came out. No build
@@ -56,74 +61,189 @@ pub struct Workspace {
     pub last_used: f64,
 }
 
+/// Keep the original fractional time for ties and the numeric-id boundary.
+/// A signed zero has always compared equal to zero.
+#[derive(Clone, Copy, Debug)]
+struct At(f64);
+
+impl Ord for At {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.0.partial_cmp(&other.0).unwrap_or_else(|| self.0.total_cmp(&other.0))
+    }
+}
+
+impl PartialOrd for At {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for At {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for At {}
+
+/// The index owns numbers, and a row can look one up using its own strings.
+type Number<'a> = (Cow<'a, str>, Cow<'a, str>);
+type Use = (At, Arc<(String, String)>);
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct IdentityKey<'a> {
+    id: &'a str,
+    folder: Option<&'a str>,
+    earlier_name: Option<&'a str>,
+}
+
+impl IdentityKey<'_> {
+    fn owned(&self) -> Identity {
+        let id = self.id.to_owned();
+        match (self.folder, self.earlier_name) {
+            (None, _) => Identity::Token { id },
+            (Some(folder), None) => Identity::Number { id, folder: folder.to_owned() },
+            (Some(folder), Some(name)) => Identity::Earlier { id, folder: folder.to_owned(), name: name.to_owned() },
+        }
+    }
+}
+
+/// Borrow the ledger's strings while assigning one identity to all its rows.
+#[derive(Default)]
+pub(super) struct Identities<'a>(BTreeMap<IdentityKey<'a>, Arc<Identity>>);
+
+impl<'a> Identities<'a> {
+    pub(super) fn get(&self, workspaces: &Workspaces, place: &'a Place, at: f64) -> Arc<Identity> {
+        self.0[&workspaces.identity_key(place, at)].clone()
+    }
+}
+
 /// Every workspace the ledger knows, worked out once for all its rows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Workspaces {
-    /// From when on a number is no longer used again, unix ms.
     since: f64,
-    /// By number and folder, the name of the last row before `since`.
-    holders: BTreeMap<(String, String), String>,
-    known: BTreeMap<Identity, Workspace>,
+    holders: Candidates<Number<'static>, (At, String)>,
+    uses: Candidates<Identity, Use>,
+    known: Map<Identity, Workspace>,
 }
 
 impl Workspaces {
-    /// Of `rows`, each where it happened and when. `totals_since` is when
-    /// the store first kept running totals.
-    pub fn of<'a>(rows: impl Iterator<Item = (&'a Place, f64)> + Clone, totals_since: f64, now: f64) -> Workspaces {
+    pub fn of<'a, I: Iterator<Item = (&'a Place, f64)>>(rows: impl Fn() -> I, totals_since: f64, now: f64) -> Workspaces {
+        Self::indexed(rows, totals_since, now).0
+    }
+
+    pub(super) fn indexed<'a, I: Iterator<Item = (&'a Place, f64)>>(
+        rows: impl Fn() -> I,
+        totals_since: f64,
+        now: f64,
+    ) -> (Self, Identities<'a>) {
         let since = since(totals_since, now);
-        let mut last: BTreeMap<(&str, &str), (f64, &str)> = BTreeMap::new();
-        for (place, at) in rows.clone().filter(|(place, at)| *at < since && is_number(&place.workspace_id)) {
-            let row = (at, place.workspace_name.as_str());
-            let held = last.entry((&place.workspace_id, &place.workspace_cwd)).or_insert(row);
-            // Of two at one instant the name that sorts later, so that the
-            // rows' order does not matter.
-            if row > *held {
-                *held = row;
+        let holders = candidates(rows().filter_map(|(place, at)| holder_candidate(place, at, since)));
+        let mut workspaces = Workspaces { since, holders, uses: Map::default(), known: Map::default() };
+        let mut identities = Identities::default();
+        let mut previous = None;
+        let uses = rows().map(|(place, at)| {
+            let key = workspaces.identity_key(place, at);
+            let value = usage(place, at, previous.as_ref());
+            previous = Some(value.1.clone());
+            (key, value)
+        });
+        workspaces.uses = candidates_by(uses, |key| {
+            let identity = key.owned();
+            identities.0.insert(key, Arc::new(identity.clone()));
+            identity
+        });
+        workspaces.known = workspaces.uses.iter().map(|(key, uses)| (key.clone(), workspace(uses))).collect();
+        (workspaces, identities)
+    }
+
+    /// The newest name before the cutoff owns the number. If it changes,
+    /// even untouched rows can change workspace and need to be read again.
+    pub(super) fn updated<'a>(
+        &self,
+        changes: impl Iterator<Item = (Change, &'a Place, f64)> + Clone,
+        totals_since: f64,
+        now: f64,
+    ) -> Option<Self> {
+        if self.since != since(totals_since, now) {
+            return None;
+        }
+        let mut next = self.clone();
+        let numbers = changes.clone().filter_map(|(change, place, at)| next.holder_changed(change, place, at)).collect::<Vec<_>>();
+        for number in numbers {
+            if self.holder(&number).is_some_and(|before| Some(before) != next.holder(&number)) {
+                return None;
             }
         }
-        let holders = last.into_iter().map(|((id, folder), (_, name))| ((id.to_owned(), folder.to_owned()), name.to_owned())).collect();
-        let mut workspaces = Workspaces { since, holders, known: BTreeMap::new() };
-        for (place, at) in rows {
-            let identity = workspaces.identity(place, at);
-            workspaces.known.entry(identity).and_modify(|held| held.add(place, at)).or_insert_with(|| Workspace::new(place, at));
+        for (change, place, at) in changes {
+            next.usage_changed(change, place, at);
         }
-        workspaces
+        Some(next)
+    }
+
+    fn holder_changed(&mut self, change: Change, place: &Place, at: f64) -> Option<Number<'static>> {
+        let (key, value) = holder_candidate(place, at, self.since)?;
+        change.apply(&mut self.holders, key.clone(), value);
+        Some(key)
+    }
+
+    fn holder<'a>(&'a self, number: &Number<'a>) -> Option<&'a str> {
+        let holders: &Candidates<Number<'a>, (At, String)> = &self.holders;
+        let ((_, name), _) = holders.get(number)?.last()?;
+        Some(name)
+    }
+
+    fn usage_changed(&mut self, change: Change, place: &Place, at: f64) {
+        let identity = self.identity(place, at);
+        change.apply(&mut self.uses, identity.clone(), usage(place, at, None));
+        if let Some(uses) = self.uses.get(&identity) {
+            self.known.insert_mut(identity, workspace(uses));
+        } else {
+            self.known.remove_mut(&identity);
+        }
     }
 
     /// Whose the row is that happened at `place` at `at`.
     pub fn identity(&self, place: &Place, at: f64) -> Identity {
-        let id = place.workspace_id.clone();
-        if !is_number(&id) {
-            return Identity::Token { id };
-        }
-        let key = (id, place.workspace_cwd.clone());
-        let earlier = at < self.since && self.holders.get(&key).is_some_and(|name| *name != place.workspace_name);
-        let (id, folder) = key;
-        match earlier {
-            true => Identity::Earlier { id, folder, name: place.workspace_name.clone() },
-            false => Identity::Number { id, folder },
-        }
+        self.identity_key(place, at).owned()
     }
 
-    pub fn known(&self) -> &BTreeMap<Identity, Workspace> {
+    fn identity_key<'a>(&self, place: &'a Place, at: f64) -> IdentityKey<'a> {
+        let id = place.workspace_id.as_str();
+        if !is_number(id) {
+            return IdentityKey { id, folder: None, earlier_name: None };
+        }
+        let folder = place.workspace_cwd.as_str();
+        let number = (Cow::Borrowed(id), Cow::Borrowed(folder));
+        let earlier = at < self.since && self.holder(&number).is_some_and(|name| name != place.workspace_name);
+        IdentityKey { id, folder: Some(folder), earlier_name: earlier.then_some(place.workspace_name.as_str()) }
+    }
+
+    pub fn known(&self) -> &Map<Identity, Workspace> {
         &self.known
     }
 }
 
-impl Workspace {
-    fn new(place: &Place, at: f64) -> Workspace {
-        Workspace { name: place.workspace_name.clone(), folder: place.workspace_cwd.clone(), first_used: at, last_used: at }
-    }
+fn holder_candidate(place: &Place, at: f64, since: f64) -> Option<(Number<'static>, (At, String))> {
+    (at < since && is_number(&place.workspace_id)).then(|| {
+        let number = (Cow::Owned(place.workspace_id.clone()), Cow::Owned(place.workspace_cwd.clone()));
+        (number, (At(at), place.workspace_name.clone()))
+    })
+}
 
-    fn add(&mut self, place: &Place, at: f64) {
-        let row = (at, place.workspace_cwd.as_str(), place.workspace_name.as_str());
-        if row > (self.last_used, self.folder.as_str(), self.name.as_str()) {
-            self.name.clone_from(&place.workspace_name);
-            self.folder.clone_from(&place.workspace_cwd);
-        }
-        self.first_used = self.first_used.min(at);
-        self.last_used = self.last_used.max(at);
-    }
+fn usage(place: &Place, at: f64, previous: Option<&Arc<(String, String)>>) -> Use {
+    let details = match previous {
+        Some(held) if held.0 == place.workspace_cwd && held.1 == place.workspace_name => held.clone(),
+        _ => Arc::new((place.workspace_cwd.clone(), place.workspace_name.clone())),
+    };
+    (At(at), details)
+}
+
+fn workspace(uses: &Blocks<Use, usize>) -> Workspace {
+    let ((first, _), _) = uses.first().expect("non-empty uses");
+    let ((last, details), _) = uses.last().expect("non-empty uses");
+    let (folder, name) = details.as_ref();
+    Workspace { name: name.clone(), folder: folder.clone(), first_used: first.0, last_used: last.0 }
 }
 
 /// From when on a number is no longer used again: the day tokens came, or
@@ -174,11 +294,11 @@ mod tests {
 
     fn told(rows: &[Used], totals_since: f64) -> Workspaces {
         let places: Vec<(Place, f64)> = rows.iter().map(|row| (place(*row), row.3)).collect();
-        Workspaces::of(places.iter().map(|(place, at)| (place, *at)), totals_since, NOW)
+        Workspaces::of(|| places.iter().map(|(place, at)| (place, *at)), totals_since, NOW)
     }
 
     fn count(rows: &[Used]) -> usize {
-        told(rows, EARLY).known().len()
+        told(rows, EARLY).known().size()
     }
 
     fn number(id: &str, folder: &str) -> Identity {
@@ -217,7 +337,7 @@ mod tests {
     #[test]
     fn a_workspace_not_used_since_and_then_renamed_is_one() {
         let workspaces = told(&[("ws-3", "/a", "A", nov(10)), ("ws-3", "/a", "B", nov(20))], EARLY);
-        assert_eq!(workspaces.known(), &BTreeMap::from([(number("ws-3", "/a"), workspace("B", "/a", nov(10), nov(20)))]));
+        assert_eq!(workspaces.known(), &[(number("ws-3", "/a"), workspace("B", "/a", nov(10), nov(20)))].into_iter().collect::<Map<_, _>>());
     }
 
     /// Two of one name are shown as one, and that is known: nothing in the rows
@@ -234,11 +354,11 @@ mod tests {
             ],
             EARLY,
         );
-        let known = BTreeMap::from([
+        let known: Map<_, _> = [
             (earlier("ws-3", "/a", "A"), workspace("A", "/a", nov(1), nov(2))),
             (earlier("ws-3", "/a", "B"), workspace("B", "/a", nov(3), nov(3))),
             (number("ws-3", "/a"), workspace("D", "/a", nov(4), nov(20))),
-        ]);
+        ].into_iter().collect();
         assert_eq!(workspaces.known(), &known);
         let of = |name, at| workspaces.identity(&place(("ws-3", "/a", name, at)), at);
         assert_eq!([of("A", nov(1)), of("C", nov(4)), of("A", nov(20))], [earlier("ws-3", "/a", "A"), number("ws-3", "/a"), number("ws-3", "/a")]);
@@ -247,10 +367,10 @@ mod tests {
     #[test]
     fn numbers_were_used_again_until_the_store_was_opened_by_a_build_with_tokens() {
         let rows = [("ws-3", "/a", "A", nov(20)), ("ws-3", "/a", "B", nov(35))];
-        assert_eq!(told(&rows, nov(40)).known().len(), 2, "updated on 10 December");
+        assert_eq!(told(&rows, nov(40)).known().size(), 2, "updated on 10 December");
         let rows = [("ws-3", "/a", "A", nov(17)), ("ws-3", "/a", "B", nov(18))];
-        assert_eq!(told(&rows, EARLY).known().len(), 1, "never before tokens came");
-        assert_eq!(told(&[("ws-3", "/a", "A", nov(10)), ("ws-3", "/a", "B", nov(12))], EARLY).known().len(), 2, "and not only until the totals");
+        assert_eq!(told(&rows, EARLY).known().size(), 1, "never before tokens came");
+        assert_eq!(told(&[("ws-3", "/a", "A", nov(10)), ("ws-3", "/a", "B", nov(12))], EARLY).known().size(), 2, "and not only until the totals");
     }
 
     #[test]
@@ -258,9 +378,9 @@ mod tests {
         let rows = [("ws-3", "/a", "A", nov(10)), ("ws-3", "/a", "B", nov(11)), ("ws-3", "/a", "C", nov(20)), ("ws-3", "/a", "D", nov(35))];
         // One that is missing or cannot be read comes as 0.
         for unknown in [0.0, NOW + 1.0, f64::INFINITY, f64::NAN] {
-            assert_eq!(told(&rows, unknown).known().len(), 2, "{unknown}");
+            assert_eq!(told(&rows, unknown).known().size(), 2, "{unknown}");
         }
-        assert_eq!(told(&rows, NOW).known().len(), 4, "today is a day like any other");
+        assert_eq!(told(&rows, NOW).known().size(), 4, "today is a day like any other");
     }
 
     #[test]

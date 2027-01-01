@@ -27,9 +27,17 @@ pub fn start(ledger: &LedgerMachine, list: Arc<dyn PriceList>) {
         loop {
             // Batches still waiting do not hold it back: one may wait for as
             // long as the store has no room.
-            let contents = states.borrow_and_update().value.contents().cloned();
-            if let Some(contents) = contents.filter(|now| !read.as_ref().is_some_and(|read| tells_the_same(read, now))) {
-                prices.send(Event::Ledger { looked: contents.catalogue.clone(), unlisted: contents.newest_unlisted() });
+            let contents = states
+                .borrow_and_update()
+                .value
+                .contents()
+                .filter(|now| !read.as_ref().is_some_and(|read| tells_the_same(read, now)))
+                .cloned();
+            if let Some(contents) = contents {
+                prices.send(Event::Ledger {
+                    looked: contents.catalogue.clone(),
+                    unlisted: contents.newest_unlisted(),
+                });
                 read = Some(contents);
             }
             if states.changed().await.is_err() {
@@ -39,8 +47,8 @@ pub fn start(ledger: &LedgerMachine, list: Arc<dyn PriceList>) {
     });
 }
 
-/// Whether the list's machine would hear the same of both. Every model's
-/// use is read for it, so it is asked only once something changed.
+/// The list hears changes to the rows or catalogue, including when the
+/// newest unlisted date stays the same.
 fn tells_the_same(read: &Contents, now: &Contents) -> bool {
     read.same_rows(now) && read.catalogue == now.catalogue
 }

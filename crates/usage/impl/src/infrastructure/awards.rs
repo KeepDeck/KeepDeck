@@ -33,7 +33,7 @@ use super::kept_beside;
 use super::publisher::{Measurable, Told};
 use crate::domain::awards::filed::Filed;
 use crate::domain::awards::machine::{update, work, Earning, Effect, Event, Older, State, Which};
-use crate::domain::awards::measures::measure;
+use crate::domain::awards::measures::Measurement;
 use crate::domain::files::Read;
 use crate::domain::port::AwardNotices;
 
@@ -54,16 +54,32 @@ pub fn start(home: &Path, told: &Arc<Told>, notices: Arc<dyn AwardNotices>) -> R
 /// asks how the awards stand: off this thread, and with nothing locked, so
 /// neither a booking nor an answer waits for it. It ends with what is told.
 async fn measure_each(mut ledger: watch::Receiver<Option<Measurable>>, awards: Runtime<State, Event>, told: Weak<Told>) {
+    let mut previous: Option<Box<Measurement>> = None;
     loop {
         // None before anything is loaded: a store that cannot be is no empty
         // one.
-        let newest = ledger.borrow_and_update().clone();
-        if let Some(Measurable { ledger, delayed }) = newest {
-            let measured = supervised(move || Ok(measure(&ledger.snapshot, &Zone::reader()))).await;
-            if let Some(measured) = logged(measured, "the awards were not measured") {
+        let newest = ledger.borrow_and_update().as_ref().map(|m| (m.ledger.snapshot.contents.clone(), m.delayed));
+        if let Some((contents, delayed)) = newest {
+            // A failed attempt loses the checkpoint. A later one can always
+            // start from its entire ledger.
+            let last = previous.take();
+            let result = supervised(move || {
+                let zone = Zone::reader();
+                Ok(match last {
+                    Some(mut last) => {
+                        last.update(&contents, &zone);
+                        last
+                    }
+                    None => Box::new(Measurement::new(&contents, &zone)),
+                })
+            })
+            .await;
+            if let Some(next) = logged(result, "the awards were not measured") {
+                let measured = next.measured.clone();
+                previous = Some(next);
                 awards.send(Event::Measured(Earning { earned: measured.earned(), by_utc: measured.by_utc.clone(), delayed }));
                 if let Some(told) = told.upgrade() {
-                    told.tell_measured(Arc::new(measured));
+                    told.tell_measured(measured);
                 }
             }
             tokio::time::sleep(REST).await;

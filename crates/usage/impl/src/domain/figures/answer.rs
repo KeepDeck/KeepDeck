@@ -12,6 +12,7 @@ use super::groups::{Before, Grouping};
 use super::known::Known;
 use super::spans::{holds_until, is_today, spans, week, Date, Period, Span, Spans};
 use super::rhythm::rhythm;
+use super::rows::Rows;
 use super::state::Figures;
 use super::streak::streak;
 use super::sums::{Entry, Tally};
@@ -92,16 +93,13 @@ impl<'a> Asked<'a> {
         };
         let whose = Whose { scope, ..Whose::default() };
         // Everything there is of a workspace begins with its own first row.
-        let began = whose.rows(&figures.rows).next().map(|row| row.at);
+        let began = whose.since(&figures.rows, i64::MIN).next().map(|row| row.at);
         Some(asked(Some(period), whose, spans(period, now, began, zone)?))
     }
 
     /// The rows it is about that happened in `span`.
     fn rows(&self, span: Span) -> impl Iterator<Item = &'a Entry> + use<'a> {
-        let rows = &self.figures.rows;
-        let from = rows.partition_point(|row| row.at < span.from);
-        let to = rows.partition_point(|row| row.at <= span.to);
-        self.whose.rows(rows.get(from..to).unwrap_or_default())
+        self.whose.since(&self.figures.rows, span.from).take_while(move |row| row.at <= span.to)
     }
 
     fn grouping(&self, by: By, within: Option<&'a GroupKey>, prior: bool, shared: &mut Shared<'a>) -> Arc<Grouping<'a>> {
@@ -138,8 +136,11 @@ impl<'a> Asked<'a> {
             Some(period) => is_today(period, self.now, self.zone)?,
             None => false,
         };
-        let moments = self.whose.rows(&self.figures.rows).map(|row| row.at).chain(begins);
-        holds_until(self.now, spans_at, hourly || today, moments, self.zone)
+        let next = |from| {
+            let first = self.whose.since(&self.figures.rows, from).next().map(|row| row.at);
+            first.into_iter().chain(begins.filter(|at| *at >= from)).min()
+        };
+        holds_until(self.now, spans_at, hourly || today, next, self.zone)
     }
 
     fn answer(&self, shared: &mut Shared<'a>) -> Option<Answer> {
@@ -177,7 +178,7 @@ impl<'a> Asked<'a> {
                 Found::Menu { workspaces, sum: grouping.whole().sum() }
             }
             Question::Streak => match &self.beside.reports {
-                Some(reports) => Found::Streak { days: Some(streak(&self.figures.rows, reports, self.now, self.zone)?) },
+                Some(reports) => Found::Streak { days: Some(streak(|from| self.whose.since(&self.figures.rows, from).next().map(|row| row.at), reports, self.now, self.zone)?) },
                 None => Found::Streak { days: None },
             },
             Question::Awards => Found::Awards { awards: self.beside.awards.clone() },
@@ -213,9 +214,10 @@ struct Whose<'a> {
 }
 
 impl<'a> Whose<'a> {
-    fn rows(self, rows: &'a [Entry]) -> impl Iterator<Item = &'a Entry> + Clone + use<'a> {
-        let is_its = move |row: &&Entry| self.scope.is_none_or(|scope| *row.workspace == *scope) && self.agent.is_none_or(|agent| row.session.agent == agent);
-        rows.iter().filter(is_its)
+    fn since(self, rows: &'a Rows, from: i64) -> impl Iterator<Item = &'a Entry> + use<'a> {
+        rows.scoped(self.scope, self.agent).into_iter()
+            .flat_map(move |rows| rows.since((from, None)))
+            .map(|(_, row)| row.as_ref())
     }
 }
 

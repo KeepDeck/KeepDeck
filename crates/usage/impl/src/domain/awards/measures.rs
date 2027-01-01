@@ -8,15 +8,20 @@
 //! - TOKENS HAVE THE CACHE READS IN, and it is said how many those are.
 //! - A LEDGER WITH GAPS only earns less.
 
-use std::collections::{BTreeMap, BTreeSet};
+mod history;
+
+pub use history::Measurement;
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use keepdeck_calendar::{Day, Zone};
+use rpds::{RedBlackTreeMapSync as Map, RedBlackTreeSetSync as Set};
 
 use super::catalogue::{Ladder, Metric, Tier, LADDERS};
+use crate::domain::ledger::Session;
 use crate::domain::model::TokenCounts;
 use crate::domain::models;
-use crate::domain::pricing::Usage;
-use crate::domain::snapshot::Snapshot;
 
 const HOUR_MS: f64 = 60.0 * 60.0 * 1_000.0;
 const DAY_MS: f64 = 24.0 * HOUR_MS;
@@ -53,76 +58,20 @@ impl Measured {
     }
 }
 
-pub fn measure(snapshot: &Snapshot, zone: &Zone) -> Measured {
-    let mut so_far = SoFar::default();
-    let mut climbs: Vec<(Vec<Tier>, Vec<f64>)> = LADDERS.iter().map(|ladder| (ladder.tiers(), Vec::new())).collect();
-    for row in rows(snapshot) {
-        so_far.add(&row, zone);
-        for (ladder, (tiers, reached)) in LADDERS.iter().zip(&mut climbs) {
-            let value = so_far.value(ladder.metric).0;
-            while tiers.get(reached.len()).is_some_and(|tier| value >= tier.threshold as f64) {
-                reached.push(row.at);
-            }
-        }
-    }
-    let standing = |(ladder, (_, reached)): (&Ladder, (Vec<Tier>, Vec<f64>))| {
-        let (value, cache_reads) = so_far.value(ladder.metric);
-        Standing { metric: ladder.metric, value, cache_reads, reached }
-    };
-    let of_a_day = LADDERS.iter().filter(|ladder| OF_A_DAY.contains(&ladder.metric)).flat_map(Ladder::tiers);
-    let by_utc = of_a_day.filter(|tier| so_far.utc_days.value(tier.metric).is_some_and(|(value, _)| value >= tier.threshold as f64));
-    Measured { by_utc: by_utc.map(|tier| tier.id()).collect(), standings: LADDERS.iter().zip(climbs).map(standing).collect() }
-}
-
 /// What the ladders count of a row.
 struct Row<'a> {
     /// The instants of its first and of its last call.
     first_at: f64,
     at: f64,
-    /// Told apart by a number: names are long, and compared for each row.
-    session: usize,
+    session: &'a Arc<Session>,
     /// None when nobody said on which.
-    model: Option<usize>,
-    agent: &'a str,
+    model: Option<&'a Arc<models::Key>>,
     workspace: &'a str,
     tokens: Tokens,
     output: f64,
     calls: i64,
     /// None when its model has no known price.
     cost: Option<f64>,
-}
-
-/// In order of time.
-fn rows(snapshot: &Snapshot) -> Vec<Row<'_>> {
-    let journal = &snapshot.contents.journal;
-    // Which model a key means is looked up in all the makers' lists, so once
-    // for each.
-    let mut keys: BTreeMap<&str, Option<usize>> = BTreeMap::new();
-    let mut models: BTreeMap<models::Key, usize> = BTreeMap::new();
-    let mut rows = Vec::new();
-    for (session, (id, spent)) in snapshot.contents.sessions.iter().enumerate() {
-        for (slot, bucket) in &spent.buckets {
-            let model = *keys.entry(&slot.model).or_insert_with(|| {
-                let next = models.len();
-                models::key(&slot.model, slot.start(), journal).map(|key| *models.entry(key).or_insert(next))
-            });
-            let usage = Usage { model: &slot.model, mode: &slot.mode, tier: slot.tier, at: slot.start(), tokens: &bucket.tokens };
-            rows.push(Row {
-                first_at: bucket.first_at,
-                at: bucket.last_at,
-                session,
-                model,
-                agent: &id.agent,
-                workspace: &bucket.place.workspace_id,
-                tokens: Tokens::of(&bucket.tokens),
-                output: bucket.tokens.output.unwrap_or(0.0),
-                calls: bucket.calls,
-                cost: journal.price(usage).cost_usd,
-            });
-        }
-    }
-    rows.sort_by(|a, b| a.at.total_cmp(&b.at));
-    rows
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -155,24 +104,26 @@ impl Tokens {
 }
 
 /// Of the rows up to one.
-#[derive(Default)]
-struct SoFar<'a> {
+#[derive(Clone, Default)]
+struct SoFar {
+    reached: [Vec<f64>; LADDERS.len()],
     tokens: Tokens,
     output: f64,
     spend: f64,
-    sessions: BTreeMap<usize, OneSession>,
-    agents: BTreeSet<&'a str>,
-    models: BTreeSet<usize>,
-    workspaces: BTreeSet<&'a str>,
+    sessions: Map<Arc<Session>, OneSession>,
+    agents: Set<String>,
+    models: Set<Arc<models::Key>>,
+    workspaces: Set<String>,
     largest: Tokens,
     most_turns: i64,
     longest_ms: f64,
     dearest: f64,
-    days: Days<'a, Day>,
-    utc_days: Days<'a, i64>,
+    days: Days<Day>,
+    utc_days: Days<i64>,
     streak: Streak,
 }
 
+#[derive(Clone)]
 struct OneSession {
     tokens: Tokens,
     turns: i64,
@@ -181,21 +132,27 @@ struct OneSession {
     spend: f64,
 }
 
-impl<'a> SoFar<'a> {
-    fn add(&mut self, row: &Row<'a>, zone: &Zone) {
+impl SoFar {
+    fn add(&mut self, row: &Row<'_>, zone: &Zone, tiers: &[Vec<Tier>; LADDERS.len()]) {
         self.tokens.add(row.tokens);
         self.output += row.output;
-        self.agents.insert(row.agent);
-        self.models.extend(row.model);
-        self.workspaces.insert(row.workspace);
+        if !self.agents.contains(&row.session.agent) {
+            self.agents.insert_mut(row.session.agent.clone());
+        }
+        if let Some(model) = row.model {
+            if !self.models.contains(model) {
+                self.models.insert_mut(model.clone());
+            }
+        }
+        if !self.workspaces.contains(row.workspace) {
+            self.workspaces.insert_mut(row.workspace.to_owned());
+        }
 
-        let session = self.sessions.entry(row.session).or_insert(OneSession {
-            tokens: Tokens::default(),
-            turns: 0,
-            first_at: row.first_at,
-            last_at: row.at,
-            spend: 0.0,
-        });
+        if !self.sessions.contains_key(row.session) {
+            let session = OneSession { tokens: Tokens::default(), turns: 0, first_at: row.first_at, last_at: row.at, spend: 0.0 };
+            self.sessions.insert_mut(row.session.clone(), session);
+        }
+        let session = self.sessions.get_mut(row.session).expect("session just counted");
         session.tokens.add(row.tokens);
         session.turns += row.calls;
         session.first_at = session.first_at.min(row.first_at);
@@ -215,6 +172,26 @@ impl<'a> SoFar<'a> {
             self.days.add(day, row);
             self.streak.add(day);
         }
+
+        for (index, ladder) in LADDERS.iter().enumerate() {
+            let value = self.value(ladder.metric).0;
+            let tiers = &tiers[index];
+            let reached = &mut self.reached[index];
+            while tiers.get(reached.len()).is_some_and(|tier| value >= tier.threshold as f64) {
+                reached.push(row.at);
+            }
+        }
+    }
+
+    fn measured(mut self) -> Measured {
+        let standing = |(index, ladder): (usize, &Ladder)| {
+            let (value, cache_reads) = self.value(ladder.metric);
+            Standing { metric: ladder.metric, value, cache_reads, reached: std::mem::take(&mut self.reached[index]) }
+        };
+        let standings = LADDERS.iter().enumerate().map(standing).collect();
+        let of_a_day = LADDERS.iter().filter(|ladder| OF_A_DAY.contains(&ladder.metric)).flat_map(Ladder::tiers);
+        let by_utc = of_a_day.filter(|tier| self.utc_days.value(tier.metric).is_some_and(|(value, _)| value >= tier.threshold as f64));
+        Measured { by_utc: by_utc.map(|tier| tier.id()).collect(), standings }
     }
 
     /// The value, and how much of it are cache reads.
@@ -224,7 +201,7 @@ impl<'a> SoFar<'a> {
             Metric::Tokens => self.tokens.value(),
             Metric::OutputTokens => (self.output, None),
             Metric::CacheTokens => (self.tokens.cache_reads, None),
-            Metric::Sessions => count(self.sessions.len()),
+            Metric::Sessions => count(self.sessions.size()),
             Metric::SpendUsd => (self.spend, None),
             Metric::DayTokens | Metric::DaySessions | Metric::DayProviders => self.days.value(metric).unwrap_or_default(),
             Metric::SessionTokens => self.largest.value(),
@@ -232,9 +209,9 @@ impl<'a> SoFar<'a> {
             Metric::SessionHours => (self.longest_ms / HOUR_MS, None),
             Metric::SessionSpendUsd => (self.dearest, None),
             Metric::StreakDays => (f64::from(self.streak.longest), None),
-            Metric::Providers => count(self.agents.len()),
-            Metric::Models => count(self.models.len()),
-            Metric::Workspaces => count(self.workspaces.len()),
+            Metric::Providers => count(self.agents.size()),
+            Metric::Models => count(self.models.size()),
+            Metric::Workspaces => count(self.workspaces.size()),
         }
     }
 }
@@ -247,35 +224,43 @@ fn add_money(held: f64, more: f64) -> f64 {
 }
 
 /// The most that one day held of each, by one way to tell days.
-struct Days<'a, D> {
-    days: BTreeMap<D, OneDay<'a>>,
+#[derive(Clone)]
+struct Days<D: Ord> {
+    days: Map<D, OneDay>,
     tokens: Tokens,
     sessions: usize,
     agents: usize,
 }
 
-impl<D> Default for Days<'_, D> {
+impl<D: Ord> Default for Days<D> {
     fn default() -> Self {
-        Days { days: BTreeMap::new(), tokens: Tokens::default(), sessions: 0, agents: 0 }
+        Days { days: Map::default(), tokens: Tokens::default(), sessions: 0, agents: 0 }
     }
 }
 
-#[derive(Default)]
-struct OneDay<'a> {
+#[derive(Clone, Default)]
+struct OneDay {
     tokens: Tokens,
-    sessions: BTreeSet<usize>,
-    agents: BTreeSet<&'a str>,
+    sessions: Set<Arc<Session>>,
+    agents: Set<String>,
 }
 
-impl<'a, D: Ord> Days<'a, D> {
-    fn add(&mut self, day: D, row: &Row<'a>) {
-        let day = self.days.entry(day).or_default();
+impl<D: Ord + Copy> Days<D> {
+    fn add(&mut self, day: D, row: &Row<'_>) {
+        if !self.days.contains_key(&day) {
+            self.days.insert_mut(day, OneDay::default());
+        }
+        let day = self.days.get_mut(&day).expect("day just counted");
         day.tokens.add(row.tokens);
-        day.sessions.insert(row.session);
-        day.agents.insert(row.agent);
+        if !day.sessions.contains(row.session) {
+            day.sessions.insert_mut(row.session.clone());
+        }
+        if !day.agents.contains(&row.session.agent) {
+            day.agents.insert_mut(row.session.agent.clone());
+        }
         self.tokens.at_least(day.tokens);
-        self.sessions = self.sessions.max(day.sessions.len());
-        self.agents = self.agents.max(day.agents.len());
+        self.sessions = self.sessions.max(day.sessions.size());
+        self.agents = self.agents.max(day.agents.size());
     }
 
     /// None for what is not counted by days.
@@ -291,10 +276,10 @@ impl<'a, D: Ord> Days<'a, D> {
 
 /// The longest run of days, in whatever order they come: a clock set back a
 /// little after midnight shows the day before once more.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Streak {
     /// The length of its run, right at both ends of each.
-    runs: BTreeMap<Day, u32>,
+    runs: Map<Day, u32>,
     longest: u32,
 }
 
@@ -307,8 +292,10 @@ impl Streak {
         let (before, after) = (run_at(day.plus(-1)), run_at(day.plus(1)));
         let length = before + 1 + after;
         let ends = [day.plus(-(before as i32)), day.plus(after as i32)];
-        self.runs.insert(day, length);
-        self.runs.extend(ends.into_iter().flatten().map(|end| (end, length)));
+        self.runs.insert_mut(day, length);
+        for end in ends.into_iter().flatten() {
+            self.runs.insert_mut(end, length);
+        }
         self.longest = self.longest.max(length);
     }
 }
@@ -318,10 +305,10 @@ mod tests {
     use super::*;
     use crate::domain::bucket::{Bucket, Slot, BUCKET_MS};
     use crate::domain::ledger::disk::{place, Disk};
-    use crate::domain::ledger::Session;
     use crate::domain::model::Place;
     use crate::domain::pricing::{Journal, Price, PriceRow, Rates};
     use keepdeck_calendar::Clock;
+    use std::collections::BTreeMap;
 
     const OPUS: &str = "anthropic/opus";
     /// Its price is known only from later on, and stands in until then.
@@ -377,7 +364,7 @@ mod tests {
             disk.seen.entry(session.clone()).or_insert(used.first_at);
             assert!(disk.buckets.insert((session, slot), bucket).is_none(), "two rows in one place");
         }
-        measure(&Snapshot::of(disk.contents(), f64::MAX), &zone(zone_name))
+        Arc::unwrap_or_clone(Measurement::new(&disk.contents(), &zone(zone_name)).measured)
     }
 
     /// Each is a dollar for a million of whatever it is.

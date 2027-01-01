@@ -12,9 +12,17 @@
 //!
 //! The log is kept: a call can be read long after both totals around it.
 
+mod ends;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeMap;
+use std::ops::Bound::{Excluded, Unbounded};
+
+use rpds::RedBlackTreeMapSync;
+
+use self::ends::{End, Ends};
+use super::index::Time;
 use crate::domain::model::Tally;
 
 /// How much earlier than its total says a process may have started.
@@ -58,8 +66,22 @@ impl Stretch {
 /// The processes of every count of a session.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Runs {
-    /// By count, then in the order their totals were written.
-    processes: Vec<Process>,
+    counts: RedBlackTreeMapSync<Time, Log>,
+}
+
+/// One count, ordered by running time for entering totals and by end date
+/// for looking up calls.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Log {
+    processes: RedBlackTreeMapSync<Time, Process>,
+    ends: Ends,
+}
+
+/// Only a batch needs a record of what changed. Keep the original value on
+/// the first touch, even when a later call holds the same process again.
+pub(super) struct Edit {
+    current: Runs,
+    original: BTreeMap<(Time, Time), Option<Process>>,
 }
 
 /// A process as the batch leaves it.
@@ -70,12 +92,71 @@ pub struct RunChange {
     pub new: bool,
 }
 
+impl Log {
+    fn before(&self, running: Time) -> Option<Process> {
+        self.processes.range(..running).next_back().map(|(_, process)| *process)
+    }
+
+    fn keep(&mut self, process: Process) {
+        let end = End::of(&process);
+        let old = self.processes.get(&end.running);
+        if old == Some(&process) {
+            return;
+        }
+        // Only the two stretches next to this total can have changed.
+        if old.is_none_or(|old| old.begun != process.begun) {
+            if let Some(before) = self.before(end.running) {
+                self.ends.keep(End::of(&before), process.begun);
+            }
+        }
+        if let Some(old) = old {
+            self.ends.remove(End::of(old));
+        }
+        let next = self.processes.range((Excluded(end.running), Unbounded)).next();
+        self.ends.keep(end, next.and_then(|(_, next)| next.begun));
+        self.processes.insert_mut(end.running, process);
+    }
+}
+
 impl Runs {
     /// Put it in, instead of the one its total names.
     pub fn keep(&mut self, process: Process) {
-        self.processes.retain(|known| (known.count, known.running) != (process.count, process.running));
-        self.processes.push(process);
-        self.processes.sort_by(|a, b| a.count.total_cmp(&b.count).then(a.running.total_cmp(&b.running)));
+        let count = Time::of(process.count);
+        if let Some(log) = self.counts.get_mut(&count) {
+            log.keep(process);
+        } else {
+            let mut log = Log::default();
+            log.keep(process);
+            self.counts.insert_mut(count, log);
+        }
+    }
+
+    pub(super) fn edit(&self) -> Edit {
+        Edit { current: self.clone(), original: BTreeMap::new() }
+    }
+
+    /// The process before the first stretch that contains the call.
+    pub fn lost_after(&self, count: f64, at: f64) -> Option<Process> {
+        if count.is_nan() || at.is_nan() {
+            return None;
+        }
+        let log = self.counts.get(&Time::of(count))?;
+        let running = log.ends.lost_after(Time::of(at))?;
+        log.processes.get(&running).copied()
+    }
+
+    pub fn is_lost(&self, count: f64, at: f64) -> bool {
+        self.lost_after(count, at).is_some()
+    }
+}
+
+impl Edit {
+    pub fn lost_after(&self, count: f64, at: f64) -> Option<Process> {
+        self.current.lost_after(count, at)
+    }
+
+    pub fn is_lost(&self, count: f64, at: f64) -> bool {
+        self.current.is_lost(count, at)
     }
 
     /// Enter the total dated `at`; when it is the latest of its count, the
@@ -83,12 +164,13 @@ impl Runs {
     /// ran is not entered, nor one that is there.
     pub fn enter(&mut self, total: &Tally, at: f64) -> Option<Stretch> {
         let running = total.running?;
-        let of_it = || self.processes.iter().filter(|process| process.count == total.began);
-        if of_it().any(|process| process.running == running) {
+        let key = (Time::of(total.began), Time::of(running));
+        let log = self.current.counts.get(&key.0);
+        if log.is_some_and(|log| log.processes.contains_key(&key.1)) {
             return None;
         }
-        let before = of_it().rfind(|process| process.running < running).copied();
-        let is_latest = of_it().all(|process| process.running < running);
+        let before = log.and_then(|log| log.before(key.1));
+        let is_latest = log.and_then(|log| log.processes.last()).is_none_or(|(last, _)| *last < key.1);
         let ran = running - before.map_or(0.0, |before| before.running);
         let until = total.until.map(|until| until.max(at));
         let (earliest, latest) = (at - ran, total.latest.map_or(at, |latest| latest.max(at)) - ran);
@@ -97,44 +179,45 @@ impl Runs {
             Some(started) if started >= earliest - EARLY_MS => Some(started),
             _ => Some(earliest),
         };
-        self.keep(Process { count: total.began, running, ended: at, until, begun });
+        self.original.insert(key, None);
+        self.current.keep(Process { count: total.began, running, ended: at, until, begun });
         let (before, begun) = (before.filter(|_| is_latest)?, begun?);
         Some(Stretch { after: before.ended, up_to: begun })
-    }
-
-    /// Of a call dated `at` that is lost for the count: the last process
-    /// before it that wrote a total. None of a call that is not lost.
-    pub fn lost_after(&self, count: f64, at: f64) -> Option<Process> {
-        let lost = |pair: &&[Process]| {
-            let (before, next) = (&pair[0], &pair[1]);
-            let of_it = before.count == count && next.count == count;
-            of_it && next.begun.is_some_and(|begun| Stretch { after: before.ended, up_to: begun }.has(at))
-        };
-        self.processes.windows(2).find(lost).map(|pair| pair[0])
-    }
-
-    pub fn is_lost(&self, count: f64, at: f64) -> bool {
-        self.lost_after(count, at).is_some()
     }
 
     /// The total dated `own_at` holds a doubtful call dated `at`. Each model
     /// of a count has a date of its own, and they share its processes: an end
     /// only ever moves on.
     pub fn hold(&mut self, count: f64, own_at: f64, at: f64) {
-        let ends = || self.processes.iter().filter(|process| process.count == count).map(|process| process.ended);
-        let Some(ended) = ends().filter(|ended| *ended >= own_at).reduce(f64::min) else { return };
-        for process in self.processes.iter_mut().filter(|process| process.count == count && process.ended == ended) {
-            process.ended = ended.max(at);
+        if count.is_nan() || own_at.is_nan() || at.is_nan() {
+            return;
+        }
+        let count = Time::of(count);
+        let Some(log) = self.current.counts.get(&count) else { return };
+        let Some(first) = log.ends.from(Time::of(own_at)) else { return };
+        if first.ended >= Time::of(at) {
+            return;
+        }
+        // Every move removes one end from this date, including ties between
+        // processes. Do not follow it on to the next date.
+        let log = self.current.counts.get_mut(&count).expect("the count just found");
+        let mut end = first;
+        loop {
+            let process = log.processes[&end.running];
+            self.original.entry((count, end.running)).or_insert(Some(process));
+            log.keep(Process { ended: at, ..process });
+            let Some(next) = log.ends.from(first.ended).filter(|next| next.ended == first.ended) else { break };
+            end = next;
         }
     }
 
-    /// What is not in `before`, or was otherwise there.
-    pub fn changes_since(&self, before: &Runs) -> Vec<RunChange> {
-        let known = |process: &Process| before.processes.iter().find(|known| (known.count, known.running) == (process.count, process.running));
-        let change = |process: &Process| match known(process) {
-            Some(known) if known == process => None,
-            known => Some(RunChange { process: *process, new: known.is_none() }),
-        };
-        self.processes.iter().filter_map(change).collect()
+    pub fn changes(&self) -> Vec<RunChange> {
+        self.original
+            .iter()
+            .filter_map(|(&(count, running), original)| {
+                let process = self.current.counts[&count].processes[&running];
+                (*original != Some(process)).then_some(RunChange { process, new: original.is_none() })
+            })
+            .collect()
     }
 }

@@ -172,8 +172,11 @@ fn a_line_is_taken_out_put_back_and_never_offered_again() {
     assert_eq!((&row.model[..], row.model_name.as_deref()), ("anthropic/opus", Some("opus")), "no list has it: called as in the figures");
 
     let job = apply_all(&run);
+    let before = run.state.contents().unwrap().clone();
     assert_eq!(asked(&mut run, &mut disk, job), done(&[1], Some("a copy")));
     run.matches(&disk);
+    let changed = run.state.contents().unwrap().changes_since(&before).unwrap();
+    assert_eq!(changed, [(session("s"), disk.corrections[&1].line.slot())], "the amount moved without changing the date");
     assert_eq!((disk.output("s"), run.copies, offers(&run), decisions(&run)), (170.0, 1, vec![], vec![(1, Decision::Applied)]));
     assert_eq!(offers(&looked_through(&mut disk)), []);
 
@@ -465,8 +468,12 @@ fn what_is_put_back_goes_to_what_is_there_now() {
         (run, disk)
     };
     let (mut run, mut disk) = taken_out();
+    let version = run.state.repair_input().unwrap().version;
     run.send(batch("s", NOW, vec![call("later", at(62.0), 7.0)]));
     run.settle(&mut disk);
+    let current = run.state.repair_input().unwrap();
+    assert!(!Arc::ptr_eq(&version, &current.version), "the page needs the new amount before undo");
+    assert_eq!(current.listed().decided[0].row.booked.as_ref().unwrap().output, Some(47.0));
     let before = disk.output("s");
     asked(&mut run, &mut disk, Job::Undo(vec![1]));
     assert_eq!(disk.output("s"), before + 30.0, "what was booked since stays");

@@ -1,13 +1,12 @@
 //! What the whole ledger knows of those who used it: names and days, which
-//! are the same whatever time is looked at. Each is worked out when it is
-//! first asked for.
+//! are the same whatever time is looked at.
 
-use std::collections::BTreeMap;
-use std::sync::OnceLock;
+use std::sync::Arc;
 
 use keepdeck_calendar::{Day, Zone};
 
 use super::ask::UsedWorkspace;
+use super::index::{candidates, Candidates, Change};
 use super::spans::Date;
 use super::state::Figures;
 use super::sums::Entry;
@@ -18,8 +17,6 @@ use crate::domain::places::{Identity, Workspace};
 pub struct Known<'a> {
     figures: &'a Figures,
     zone: &'a Zone,
-    teams: OnceLock<Teams<'a>>,
-    sessions: OnceLock<BTreeMap<&'a Session, KnownSession<'a>>>,
 }
 
 /// A session as its rows show it.
@@ -34,15 +31,15 @@ pub struct KnownSession<'a> {
 
 impl<'a> Known<'a> {
     pub fn of(figures: &'a Figures, zone: &'a Zone) -> Known<'a> {
-        Known { figures, zone, teams: OnceLock::new(), sessions: OnceLock::new() }
+        Known { figures, zone }
     }
 
-    pub fn teams(&self) -> &Teams<'a> {
-        self.teams.get_or_init(|| Teams::of(&self.figures.rows))
+    pub fn teams(&self) -> &'a Teams {
+        &self.figures.rows.teams
     }
 
     pub fn session(&self, session: &Session) -> Option<KnownSession<'a>> {
-        self.sessions.get_or_init(|| sessions(&self.figures.rows)).get(session).copied()
+        self.figures.rows.sessions.get(session)
     }
 
     pub fn workspace(&self, identity: &Identity) -> Option<&'a Workspace> {
@@ -66,21 +63,47 @@ impl<'a> Known<'a> {
     }
 }
 
-fn sessions(rows: &[Entry]) -> BTreeMap<&Session, KnownSession<'_>> {
-    // Of two rows at one instant the later by name, so that their order does
-    // not matter.
-    let mut places: BTreeMap<&Session, (i64, &Identity)> = BTreeMap::new();
-    let mut names: BTreeMap<&Session, (i64, &str)> = BTreeMap::new();
-    for row in rows {
-        let here = (row.at, &*row.workspace);
-        places.entry(&row.session).and_modify(|held| *held = (*held).max(here)).or_insert(here);
-        if !row.pane.name.is_empty() {
-            let named = (row.at, row.pane.name.as_str());
-            names.entry(&row.session).and_modify(|held| *held = (*held).max(named)).or_insert(named);
+/// Of two rows at one instant the later by name, whatever their order.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Sessions {
+    places: Candidates<Arc<Session>, (i64, Arc<Identity>)>,
+    names: Candidates<Arc<Session>, (i64, Arc<str>)>,
+}
+
+impl Sessions {
+    pub(super) fn of<'a>(rows: impl Iterator<Item = &'a Entry> + Clone) -> Self {
+        // Adjacent rows often have the same pane name.
+        let mut previous: Option<Arc<str>> = None;
+        let names = rows.clone().filter(|row| !row.pane.name.is_empty()).map(|row| {
+            let name = row.pane.name.as_str();
+            let shared = match &previous {
+                Some(held) if held.as_ref() == name => held.clone(),
+                _ => {
+                    let shared = Arc::<str>::from(name);
+                    previous = Some(shared.clone());
+                    shared
+                }
+            };
+            (row.session.clone(), (row.at, shared))
+        });
+        Self {
+            places: candidates(rows.map(|row| (row.session.clone(), (row.at, row.workspace.clone())))),
+            names: candidates(names),
         }
     }
-    let known = |(session, (_, workspace))| (session, KnownSession { workspace, pane: names.get(session).map(|(_, name)| *name) });
-    places.into_iter().map(known).collect()
+
+    pub(super) fn change(&mut self, change: Change, row: &Entry) {
+        change.apply(&mut self.places, row.session.clone(), (row.at, row.workspace.clone()));
+        if !row.pane.name.is_empty() {
+            change.apply(&mut self.names, row.session.clone(), (row.at, Arc::from(row.pane.name.as_str())));
+        }
+    }
+
+    fn get(&self, session: &Session) -> Option<KnownSession<'_>> {
+        let ((_, workspace), _) = self.places.get(session)?.last()?;
+        let pane = self.names.get(session).and_then(|names| names.last()).map(|((_, name), _)| name.as_ref());
+        Some(KnownSession { workspace, pane })
+    }
 }
 
 #[cfg(test)]
@@ -89,17 +112,26 @@ mod tests {
     use super::super::teams::Team;
     use super::*;
 
+    fn sessions(rows: &[Entry]) -> Sessions {
+        let mut sessions = Sessions::default();
+        for row in rows {
+            sessions.change(Change::Add, row);
+        }
+        sessions
+    }
+
     #[test]
     fn a_session_has_the_last_name_that_is_one_and_the_workspace_it_was_in_last() {
         let row = |at, name: &str| in_pane(name, Team::Unknown, entry(at, "s", tokens(1.0, 0.0, 0.0, 0.0)));
+        let session = row(0, "").session;
         let mut rows = [row(1, "First"), row(2, "Last"), workspace("ws-b", row(3, "")), agent("codex", row(9, "Another's"))];
         for _ in 0..rows.len() {
             rows.rotate_left(1);
             let sessions = sessions(&rows);
-            assert_eq!(sessions.len(), 2);
-            let told = sessions[&Session { agent: "claude".into(), id: "s".into() }];
+            assert_eq!(sessions.places.size(), 2);
+            let told = sessions.get(&session).unwrap();
             assert_eq!(told, KnownSession { workspace: &Identity::Token { id: "ws-b".into() }, pane: Some("Last") });
         }
-        assert_eq!(sessions(&[row(1, "")]).into_values().next().unwrap().pane, None);
+        assert_eq!(sessions(&[row(1, "")]).get(&session).unwrap().pane, None);
     }
 }

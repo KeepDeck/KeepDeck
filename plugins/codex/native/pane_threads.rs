@@ -184,6 +184,9 @@ impl Link {
     }
 
     pub fn response(&self, payload: &[u8], folder: &Path) {
+        if super::subscription::text_delta(payload) {
+            return;
+        }
         let Ok(message) = serde_json::from_slice::<Value>(payload) else {
             return;
         };

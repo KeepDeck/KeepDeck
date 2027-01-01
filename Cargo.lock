@@ -3568,6 +3568,7 @@ dependencies = [
  "keepdeck-sqlite",
  "keepdeck-usage-0-38-9",
  "log",
+ "rpds",
  "rusqlite",
  "serde",
  "serde_json",

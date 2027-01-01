@@ -29,10 +29,11 @@ fn a_booking_is_loaded_again_as_it_was_written() {
     let (loaded, contents) = store.load().unwrap();
     assert_eq!(loaded, landed, "the mark it landed with is the store's");
     let spent = &contents.sessions[&session()];
-    assert_eq!((&spent.buckets, spent.newest_call), (&booking.buckets, Some(AT + 1.0)));
+    assert!(spent.buckets.iter().eq(booking.buckets.iter()));
+    assert_eq!(spent.newest_call, Some(AT + 1.0));
     assert_eq!(output(&contents), 130.0, "the total holds the call dated after it");
-    let written: BTreeMap<_, _> = booking.changes.accounts.iter().map(|change| (change.key, change.account.clone())).collect();
-    assert_eq!((spent.accounts.len(), &spent.accounts), (1, &written));
+    let written: Map<_, _> = booking.changes.accounts.iter().map(|change| (change.key, change.account.clone())).collect();
+    assert_eq!((spent.accounts.size(), &spent.accounts), (1, &written));
     let account = spent.accounts.values().next().unwrap();
     let last = account.last.as_ref().unwrap();
     assert_eq!((last.at, account.own_at, account.until, account.base_at), (AT + 1.0, AT + 1.0, Some(AT + 1_000.0), Some(MADE)));
@@ -111,7 +112,7 @@ fn a_write_decided_before_another_connection_wrote_is_refused_whole() {
     other.execute("INSERT INTO session (agent, session_id, first_seen) VALUES ('codex', 'x', 1)", []).unwrap();
     assert_eq!(store.write(mark, &write), Ok(None));
     let (after, contents) = store.load().unwrap();
-    assert_eq!((output(&contents), count(&other, "call"), contents.sessions.len()), (0.0, 0, 2));
+    assert_eq!((output(&contents), count(&other, "call"), contents.sessions.size()), (0.0, 0, 2));
     assert!(store.write(after, &write).unwrap().is_some());
 }
 
@@ -140,10 +141,10 @@ fn what_somebody_else_writes_right_behind_our_commit_is_noticed() {
     let landed = store.write(mark, &write).unwrap().unwrap();
     store.conn.wal_hook(None);
     assert_eq!(BOOKED_AT_COMMIT.take(), None, "it did write");
-    assert_eq!(store.write(landed, &Write::Seen(BTreeMap::new())), Ok(None));
+    assert_eq!(store.write(landed, &Write::Seen(Map::default())), Ok(None));
     let (after, contents) = store.load().unwrap();
-    assert_eq!((output(&contents), contents.sessions.len()), (100.0, 2));
-    assert!(store.write(after, &Write::Seen(BTreeMap::new())).unwrap().is_some());
+    assert_eq!((output(&contents), contents.sessions.size()), (100.0, 2));
+    assert!(store.write(after, &Write::Seen(Map::default())).unwrap().is_some());
 }
 
 #[test]
@@ -205,7 +206,7 @@ fn what_cannot_be_read_hides_nothing_else_and_is_set_aside_as_it_stands() {
 
     store.write(mark, &Write::SetBucketsAside(contents.unreadable)).unwrap().unwrap();
     let (_, contents) = store.load().unwrap();
-    assert_eq!((contents.unreadable.len(), contents.held_back, output(&contents)), (0, 1, 7.0));
+    assert_eq!((contents.unreadable.size(), contents.held_back, output(&contents)), (0, 1, 7.0));
     let raw: String = store.conn.query_row("SELECT raw FROM set_aside WHERE reason = 'bucket'", [], |r| r.get(0)).unwrap();
     let raw: serde_json::Value = serde_json::from_str(&raw).unwrap();
     assert_eq!((raw["tokens"].as_str(), raw["session"].as_str(), raw["count"].as_str()), (Some("{torn"), Some("s"), Some("1")));
@@ -403,7 +404,7 @@ fn teams_are_added_to_the_places_and_taking_them_out_leaves_those_of_before() {
     for ((_, slot), team) in &filling.teams {
         expected.get_mut(slot).unwrap().place.team = Some(team.clone());
     }
-    assert_eq!((expected.len(), &contents.sessions[&session()].buckets), (2, &expected), "the teams, and nothing else");
+    assert_eq!((expected.size(), &contents.sessions[&session()].buckets), (2, &expected), "the teams, and nothing else");
     assert!(contents.teams_filled);
     let taken_out = "UPDATE bucket SET place = json_remove(place, '$.team') WHERE json_extract(place, '$.team.inferred') IS NOT NULL";
     assert_eq!(store.conn.execute(taken_out, []), Ok(2));

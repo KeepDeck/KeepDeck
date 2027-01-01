@@ -19,7 +19,7 @@ use keepdeck_fsm_runtime::Runtime;
 use keepdeck_sqlite::Error;
 
 use crate::domain::ledger::repairs::Answer;
-use crate::domain::ledger::{update, work, Ask, Event, State, Trouble, TroubleCode};
+use crate::domain::ledger::{timer_key, update, work, Ask, Event, State, Trouble, TroubleCode};
 use crate::domain::port::SessionFiles;
 use crate::infrastructure::LOG;
 use handler::Handler;
@@ -37,7 +37,7 @@ pub type LedgerMachine = Requester<State, Event, Ask, Answer>;
 pub fn start(path: PathBuf, files: Arc<dyn SessionFiles>) -> LedgerMachine {
     let replies = PendingReplies::default();
     let handler = Handler::new(path, files, replies.clone());
-    Requester::new(Runtime::start(State::default(), update, work, handler), replies, Ask)
+    Requester::new(Runtime::start_with_timer_key(State::default(), update, work, handler, timer_key), replies, Ask)
 }
 
 fn trouble(error: Error) -> Trouble {

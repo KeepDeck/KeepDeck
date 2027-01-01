@@ -12,17 +12,17 @@ fn total(running: f64, until: Option<f64>, started: Option<f64>) -> Tally {
 }
 
 /// Enter it, and say what is lost before it.
-fn enter(runs: &mut Runs, at: f64, total: Tally) -> Option<(f64, f64)> {
+fn enter(runs: &mut Edit, at: f64, total: Tally) -> Option<(f64, f64)> {
     runs.enter(&total, at * 1_000.0).map(|lost| (lost.after / 1_000.0, lost.up_to / 1_000.0))
 }
 
-fn first() -> Runs {
-    let mut runs = Runs::default();
+fn first() -> Edit {
+    let mut runs = Runs::default().edit();
     assert_eq!(enter(&mut runs, 100.0, total(50.0, Some(102.0), Some(50.0))), None, "nothing is lost before the first");
-    runs
+    runs.current.edit()
 }
 
-fn is_lost(runs: &Runs, at: f64) -> bool {
+fn is_lost(runs: &Edit, at: f64) -> bool {
     runs.is_lost(COUNT, at * 1_000.0)
 }
 
@@ -79,12 +79,12 @@ fn lost_is_what_is_dated_after_the_total_before_and_up_to_the_start() {
 #[test]
 fn a_total_is_entered_once_by_how_long_its_processes_ran() {
     let mut runs = first();
-    let before = runs.clone();
+    let before = runs.current.clone();
     assert_eq!(enter(&mut runs, 300.0, total(50.0, None, Some(290.0))), None);
     assert_eq!(enter(&mut runs, 300.0, Tally { running: None, ..total(0.0, None, Some(290.0)) }), None, "it does not say how long");
-    assert_eq!((runs.changes_since(&before), runs == before), (vec![], true));
+    assert_eq!((runs.changes(), runs.current == before), (vec![], true));
     assert_eq!(enter(&mut runs, 300.0, total(51.0, None, Some(299.5))), Some((100.0, 299.5)));
-    let change = runs.changes_since(&before);
+    let change = runs.changes();
     assert_eq!(change.iter().map(|change| (change.process.running, change.new)).collect::<Vec<_>>(), [(51_000.0, true)]);
 }
 
@@ -106,15 +106,34 @@ fn an_older_total_entered_late_divides_the_stretch() {
 fn a_call_a_total_holds_is_not_lost_and_an_end_only_moves_on() {
     let mut runs = first();
     enter(&mut runs, 200.0, total(80.0, Some(203.0), Some(171.0)));
-    let before = runs.clone();
+    let mut runs = runs.current.edit();
     assert_eq!(runs.lost_after(COUNT, 101_000.0).map(|process| (process.running, process.until)), Some((50_000.0, Some(102_000.0))));
     for (held, end) in [(102.0, 102.0), (101.0, 102.0), (103.0, 103.0)] {
         runs.hold(COUNT, 100_000.0, held * 1_000.0);
         assert!(!is_lost(&runs, end) && is_lost(&runs, end + 0.1), "held up to {end}");
     }
-    let change = runs.changes_since(&before);
+    let change = runs.changes();
     assert_eq!(change.iter().map(|change| (change.process.ended, change.new)).collect::<Vec<_>>(), [(103_000.0, false)], "the other total's end stays");
     runs.hold(COUNT, 200_000.0, 202_000.0);
     enter(&mut runs, 300.0, total(90.0, Some(301.0), Some(290.0)));
     assert!(!is_lost(&runs, 202.0) && is_lost(&runs, 202.1));
+}
+
+/// A late total splits a stretch, but its own date is earlier than the
+/// preceding end. The overlapping stretches disagree about who can hold a call.
+#[test]
+fn the_first_process_wins_an_overlap_and_a_hold_moves_every_tied_end() {
+    let mut runs = first();
+    enter(&mut runs, 200.0, total(90.0, Some(230.0), Some(190.0)));
+    enter(&mut runs, 90.0, total(80.0, Some(210.0), Some(171.0)));
+    let before = |runs: &Edit, at| runs.lost_after(COUNT, at).map(|p| p.running);
+    assert_eq!(before(&runs, 150_000.0), Some(50_000.0));
+    assert_eq!(before(&runs, 180_000.0), Some(80_000.0));
+
+    runs.hold(COUNT, 90_000.0, 100_000.0);
+    runs.hold(COUNT, 99_000.0, 172_000.0);
+    assert_eq!(before(&runs, 172_000.0), None);
+    assert_eq!(before(&runs, 180_000.0), Some(80_000.0));
+    let changes: Vec<_> = runs.changes().iter().map(|c| (c.process.running, c.process.ended, c.new)).collect();
+    assert_eq!(changes, [(50_000.0, 172_000.0, false), (80_000.0, 172_000.0, true), (90_000.0, 200_000.0, true)]);
 }

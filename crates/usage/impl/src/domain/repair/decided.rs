@@ -232,8 +232,9 @@ impl<'a> Deciding<'a> {
 
     /// The next one no decision has.
     fn number(&self) -> i64 {
-        let last = |of: &BTreeMap<i64, Correction>| of.last_key_value().map_or(0, |(id, _)| *id);
-        last(&self.contents.corrections).max(last(&self.correcting.corrections)).max(self.contents.unread_decision) + 1
+        let last = self.contents.corrections.last().map_or(0, |(id, _)| *id);
+        let pending = self.correcting.corrections.last_key_value().map_or(0, |(id, _)| *id);
+        last.max(pending).max(self.contents.unread_decision) + 1
     }
 
     fn decided(&self, id: i64) -> Result<Correction, NotDone> {

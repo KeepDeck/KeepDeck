@@ -74,8 +74,20 @@ pub(super) struct Asking {
     over: Option<TroubleCode>,
 }
 
-/// A session that was named: what was found in it, once it was looked through.
-type Look = Option<Arc<Checked>>;
+/// Only the inputs the page needs. A reader can build the list after
+/// releasing the ledger, and keep just the version until the next change.
+pub(crate) struct RepairInput {
+    pub(crate) version: Arc<()>,
+    contents: Contents,
+    checked: Map<Session, Arc<Checked>>,
+    checking: bool,
+}
+
+impl RepairInput {
+    pub(crate) fn listed(self) -> Listed {
+        listed(&self.contents, &self.checked, self.checking)
+    }
+}
 
 /// A session whose files the page is asked for.
 #[derive(Clone, Debug)]
@@ -92,23 +104,29 @@ struct Came {
 }
 
 /// What calls are read for.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) enum CallsFor {
     /// The first of the jobs.
     Job,
     /// Naming the sessions to look through, by what is known at `now`.
-    Naming { now: f64 },
+    Naming { now: f64, suspects: Arc<BTreeMap<Session, Vec<sieve::Suspect>>> },
     /// The session whose files came.
     Look,
 }
 
 #[derive(Clone, Debug)]
 pub(super) struct Repairs {
-    jobs: VecDeque<Asking>,
+    jobs: Arc<VecDeque<Asking>>,
     /// None before the sessions were named.
-    looks: Option<BTreeMap<Session, Look>>,
+    looks: Option<Map<Session, Arc<Checked>>>,
+    /// Named, but not looked through yet.
+    pending: Set<Session>,
+    /// Only changes to these buckets can change a row already on the page.
+    offered: Set<(Session, Slot)>,
+    decided: Set<(Session, Slot)>,
+    version: Arc<()>,
     /// Those a line was decided in since they were looked through.
-    once_more: BTreeSet<Session>,
+    once_more: Set<Session>,
     /// One at a time.
     reading: Option<Reading>,
     /// Of the naming and the looks.
@@ -123,9 +141,13 @@ pub(super) struct Repairs {
 impl Default for Repairs {
     fn default() -> Repairs {
         Repairs {
-            jobs: VecDeque::new(),
+            jobs: Arc::default(),
             looks: None,
-            once_more: BTreeSet::new(),
+            pending: Set::default(),
+            offered: Set::default(),
+            decided: Set::default(),
+            version: Arc::default(),
+            once_more: Set::default(),
             reading: None,
             turn: Turn::Try(0),
             today: f64::NEG_INFINITY,
@@ -139,15 +161,53 @@ impl Repairs {
     /// Every session named was looked through, none is about to be, and no
     /// line is undecided. One that nothing can be proven of holds nothing up.
     fn settled(&self) -> bool {
-        let settled = |look: &Look| look.as_ref().is_some_and(|checked| checked.lines.is_empty());
-        self.reading.is_none() && self.once_more.is_empty() && self.looks.as_ref().is_some_and(|looks| looks.values().all(settled))
+        self.reading.is_none() && !self.checking() && self.offered.is_empty()
+    }
+
+    fn checking(&self) -> bool {
+        self.looks.is_none() || !self.pending.is_empty() || !self.once_more.is_empty()
+    }
+
+    pub(super) fn changed(&mut self) {
+        self.version = Arc::new(());
+    }
+
+    pub(super) fn bucket_changed(&mut self, session: &Session, slot: &Slot) {
+        if self.offered.is_empty() && self.decided.is_empty() {
+            return;
+        }
+        let key = (session.clone(), slot.clone());
+        if self.offered.contains(&key) || self.decided.contains(&key) {
+            self.changed();
+        }
+    }
+
+    /// Replace all the lines for this session together. More than one line
+    /// can use the same bucket.
+    fn replace(&mut self, session: &Session, checked: Option<Checked>) {
+        let Some(looks) = &mut self.looks else { return };
+        if let Some(old) = looks.get(session) {
+            for line in &old.lines {
+                self.offered.remove_mut(&(session.clone(), line.slot()));
+            }
+        }
+        if let Some(checked) = checked {
+            for line in &checked.lines {
+                self.offered.insert_mut((session.clone(), line.slot()));
+            }
+            looks.insert_mut(session.clone(), Arc::new(checked));
+            self.pending.remove_mut(session);
+        } else {
+            looks.remove_mut(session);
+            self.pending.insert_mut(session.clone());
+        }
     }
 
     /// The next session that needs a look: one the user just decided in goes
     /// first.
     fn unseen(&self) -> Option<&Session> {
-        let looks = self.looks.as_ref()?;
-        self.once_more.first().or_else(|| looks.iter().find(|(_, look)| look.is_none()).map(|(session, _)| session))
+        self.looks.as_ref()?;
+        self.once_more.first().or_else(|| self.pending.first())
     }
 
     pub(super) fn forget(&self) -> Option<f64> {
@@ -171,14 +231,20 @@ impl Repairs {
 impl State {
     /// The double counts, to show; none before anything is loaded.
     pub fn repairs(&self) -> Option<Listed> {
-        let looks = self.repairs.looks.as_ref();
-        let checked = looks.map(|looks| looks.iter().map(|(session, look)| (session.clone(), look.as_deref())).collect());
-        let listed = listed(self.contents.as_ref()?, checked.as_ref());
-        Some(Listed { checking: listed.checking || !self.repairs.once_more.is_empty(), ..listed })
+        self.repair_input().map(RepairInput::listed)
+    }
+
+    pub(crate) fn repair_input(&self) -> Option<RepairInput> {
+        Some(RepairInput {
+            contents: self.contents.clone()?,
+            checked: self.repairs.looks.clone().unwrap_or_default(),
+            checking: self.repairs.checking(),
+            version: Arc::clone(&self.repairs.version),
+        })
     }
 
     pub(super) fn ask_repair(&mut self, ask: Ask, job: Arc<Job>, now: f64) {
-        self.repairs.jobs.push_back(Asking { ask, job, now, tries: 0, copy: None, written: None, unheard: false, over: None });
+        Arc::make_mut(&mut self.repairs.jobs).push_back(Asking { ask, job, now, tries: 0, copy: None, written: None, unheard: false, over: None });
     }
 
     pub(super) fn files_read(&mut self, attempt: u64, files: Vec<SessionFile>, now: f64) {
@@ -202,7 +268,7 @@ impl State {
     /// Nobody is left waiting for a store that takes no change.
     pub(super) fn turn_repairs_away(&mut self) {
         let (Store::Unusable { .. }, Some(trouble)) = (&self.store, &self.trouble) else { return };
-        for asking in std::mem::take(&mut self.repairs.jobs) {
+        for asking in Arc::unwrap_or_clone(std::mem::take(&mut self.repairs.jobs)) {
             let why = if asking.unheard { NotNow::Unheard } else { NotNow::Trouble };
             self.replies.push((asking.ask, Answer::NotNow(why(trouble.clone()))));
         }
@@ -234,8 +300,9 @@ impl State {
                 return None;
             }
             let from = |suspects: &Vec<sieve::Suspect>| suspects.iter().map(|suspect| suspect.after).fold(f64::INFINITY, f64::min);
-            let of = sieve::suspects(contents, now).iter().map(|(session, suspects)| (session.clone(), from(suspects))).collect();
-            return Some(Step::Calls { of: Arc::new(of), what_for: CallsFor::Naming { now } });
+            let suspects = Arc::new(sieve::suspects(contents, now));
+            let of = suspects.iter().map(|(session, suspects)| (session.clone(), from(suspects))).collect();
+            return Some(Step::Calls { of: Arc::new(of), what_for: CallsFor::Naming { now, suspects } });
         }
         let Reading { session, .. } = reading.as_ref().filter(|reading| reading.came.is_some())?;
         Some(Step::Calls { of: Arc::new(BTreeMap::from([(session.clone(), f64::NEG_INFINITY)])), what_for: CallsFor::Look })
@@ -245,16 +312,18 @@ impl State {
     pub(super) fn heard_calls(&mut self, what_for: CallsFor, calls: &BTreeMap<Session, Vec<SessionCall>>) {
         match what_for {
             CallsFor::Job => self.decide_job(calls),
-            CallsFor::Naming { now } => self.name(now, calls),
+            CallsFor::Naming { now, suspects } => self.name(now, sieve::named(&suspects, calls)),
             CallsFor::Look => self.look(calls),
         }
     }
 
-    fn name(&mut self, now: f64, calls: &BTreeMap<Session, Vec<SessionCall>>) {
-        let Some(contents) = &self.contents else { return };
-        let named = sieve::named(sieve::suspects(contents, now), calls);
-        self.repairs.looks = Some(named.into_iter().map(|session| (session, None)).collect());
-        self.repairs.once_more.clear();
+    fn name(&mut self, now: f64, named: BTreeSet<Session>) {
+        self.repairs.looks = Some(Map::default());
+        self.repairs.pending = named.into_iter().collect();
+        self.repairs.once_more = Set::default();
+        if !self.repairs.checking() {
+            self.repairs.changed();
+        }
         self.repairs.turn = Turn::Try(0);
         self.repairs.it_is(now);
     }
@@ -271,7 +340,7 @@ impl State {
     /// The job that waits first is decided by `calls`.
     fn decide_job(&mut self, calls: &BTreeMap<Session, Vec<SessionCall>>) {
         let Some(contents) = self.contents.clone() else { return };
-        let Some(asking) = self.repairs.jobs.pop_front() else { return };
+        let Some(asking) = Arc::make_mut(&mut self.repairs.jobs).pop_front() else { return };
         let now = asking.now;
         let (correcting, outcome) = match &*asking.job {
             Job::Apply { picks, files } => {
@@ -289,7 +358,7 @@ impl State {
             Job::Keep(offers) => {
                 let looks = &self.repairs.looks;
                 let offered = |session: &Session| -> &[Line] {
-                    let look = looks.as_ref().and_then(|looks| looks.get(session)?.as_deref());
+                    let look = looks.as_ref().and_then(|looks| looks.get(session));
                     look.map(|checked| checked.lines.as_slice()).unwrap_or_default()
                 };
                 keep(&contents, offers, offered)
@@ -301,16 +370,21 @@ impl State {
             return self.replies.push((asking.ask, Answer::Decided(outcome)));
         }
         let copies = asking.copy.is_none() && matches!(&*asking.job, Job::Apply { .. });
-        self.repairs.jobs.push_front(Asking { written: Some((Arc::new(correcting), outcome)), ..asking });
+        Arc::make_mut(&mut self.repairs.jobs).push_front(Asking { written: Some((Arc::new(correcting), outcome)), ..asking });
         let step = if copies { Some(Step::Copy(CopyFor::Repair)) } else { self.correction() };
         self.flight = step.map(|step| Flight { ticket: self.ticket(), step });
     }
 
     /// Of a session that was named, or of one a line was chosen in.
     fn looked_through(&mut self, session: &Session, checked: Checked) {
-        if let Some(looks) = &mut self.repairs.looks {
-            looks.insert(session.clone(), Some(Arc::new(checked)));
-            self.repairs.once_more.remove(session);
+        let Some(looks) = &self.repairs.looks else { return };
+        let visible = |look: &Checked| !look.lines.is_empty() || !look.refused.is_empty();
+        let rows = visible(&checked) || looks.get(session).is_some_and(|old| visible(old));
+        let checking = self.repairs.checking();
+        self.repairs.replace(session, Some(checked));
+        self.repairs.once_more.remove_mut(session);
+        if rows || checking != self.repairs.checking() {
+            self.repairs.changed();
         }
     }
 
@@ -324,7 +398,7 @@ impl State {
     pub(super) fn copied_for_a_repair(&mut self, kept: Result<String, NoBackup>) {
         match kept {
             Ok(name) => {
-                if let Some(asking) = self.repairs.jobs.front_mut() {
+                if let Some(asking) = Arc::make_mut(&mut self.repairs.jobs).front_mut() {
                     asking.copy = Some(name);
                 }
                 // Nothing of ours came between, and whatever else did, the
@@ -333,7 +407,7 @@ impl State {
                 self.flight = step.map(|step| Flight { ticket: self.ticket(), step });
             }
             Err(why) => {
-                if let Some(asking) = self.repairs.jobs.pop_front() {
+                if let Some(asking) = Arc::make_mut(&mut self.repairs.jobs).pop_front() {
                     self.replies.push((asking.ask, Answer::NotNow(NotNow::NoCopy(why))));
                 }
             }
@@ -344,14 +418,14 @@ impl State {
     /// the store is loaded again. `code` is what is said if that was its last
     /// try and did not land.
     pub(super) fn repair_failed(&mut self, code: TroubleCode) {
-        let Some(asking) = self.repairs.jobs.front_mut() else { return };
+        let Some(asking) = Arc::make_mut(&mut self.repairs.jobs).front_mut() else { return };
         asking.tries += 1;
         asking.over = (asking.tries >= TRIES).then_some(code);
     }
 
     /// No word came of `step`, or one that does not tell whether it landed.
     pub(super) fn unheard_of(&mut self, step: &Step) {
-        if let (Step::Write { of: Origin::Repair, .. }, Some(asking)) = (step, self.repairs.jobs.front_mut()) {
+        if let (Step::Write { of: Origin::Repair, .. }, Some(asking)) = (step, Arc::make_mut(&mut self.repairs.jobs).front_mut()) {
             asking.unheard = true;
         }
     }
@@ -360,21 +434,24 @@ impl State {
     /// plain now. `before` is what was held until then.
     pub(super) fn repairs_loaded(&mut self, before: Option<&Contents>) {
         let Some(contents) = &self.contents else { return };
-        if let Some(looks) = &mut self.repairs.looks {
-            let is_news = |(id, correction): &(&i64, &Correction)| before.and_then(|before| before.corrections.get(*id)) != Some(*correction);
-            for (_, correction) in contents.corrections.iter().filter(is_news) {
-                if let Some(look) = looks.get_mut(&correction.session) {
-                    *look = None;
-                }
+        self.repairs.changed();
+        self.repairs.decided = Set::default();
+        for (id, correction) in &contents.corrections {
+            let session = &correction.session;
+            self.repairs.decided.insert_mut((session.clone(), correction.line.slot()));
+            if before.and_then(|before| before.corrections.get(id)) != Some(correction)
+                && self.repairs.looks.as_ref().is_some_and(|looks| looks.contains_key(session))
+            {
+                self.repairs.replace(session, None);
             }
         }
-        let Some(asking) = self.repairs.jobs.front_mut() else { return };
+        let Some(asking) = Arc::make_mut(&mut self.repairs.jobs).front_mut() else { return };
         asking.unheard = false;
         let landed = asking.written.as_ref().is_some_and(|(written, _)| written.is_in(contents));
         if !landed && asking.over.is_none() {
             return;
         }
-        let Some(asking) = self.repairs.jobs.pop_front() else { return };
+        let Some(asking) = Arc::make_mut(&mut self.repairs.jobs).pop_front() else { return };
         match asking.over {
             Some(code) if !landed => self.replies.push((asking.ask, Answer::NotNow(NotNow::Trouble(Trouble { code, why: String::new() })))),
             _ => self.repaired(asking),
@@ -383,7 +460,7 @@ impl State {
 
     /// The write of the job under way landed.
     pub(super) fn repair_landed(&mut self) {
-        if let Some(asking) = self.repairs.jobs.pop_front() {
+        if let Some(asking) = Arc::make_mut(&mut self.repairs.jobs).pop_front() {
             self.repaired(asking);
         }
     }
@@ -392,12 +469,24 @@ impl State {
     /// session it is in is looked through once more.
     fn repaired(&mut self, Asking { ask, written, copy, now, .. }: Asking) {
         let Some((written, outcome)) = written else { return };
+        self.repairs.changed();
+        // A look proves at most one line per model and quarter. Several
+        // decisions can use its bucket, so still compare the entire line.
+        let mut decided: BTreeMap<&Session, BTreeMap<Slot, Vec<&Line>>> = BTreeMap::new();
         for correction in written.corrections.values() {
-            let look = self.repairs.looks.as_mut().and_then(|looks| looks.get_mut(&correction.session)?.as_mut());
-            if let Some(checked) = look.filter(|checked| checked.lines.contains(&correction.line)) {
-                Arc::make_mut(checked).lines.retain(|line| *line != correction.line);
+            decided.entry(&correction.session).or_default().entry(correction.line.slot()).or_default().push(&correction.line);
+        }
+        for (session, slots) in decided {
+            self.repairs.once_more.insert_mut(session.clone());
+            for slot in slots.keys() {
+                self.repairs.decided.insert_mut((session.clone(), slot.clone()));
             }
-            self.repairs.once_more.insert(correction.session.clone());
+            let Some(look) = self.repairs.looks.as_ref().and_then(|looks| looks.get(session)) else { continue };
+            let mut checked = (**look).clone();
+            checked.lines.retain(|line| slots.get(&line.slot()).is_none_or(|lines| !lines.contains(&line)));
+            if checked.lines.len() != look.lines.len() {
+                self.repairs.replace(session, Some(checked));
+            }
         }
         self.repairs.it_is(now);
         self.replies.push((ask, Answer::Decided(Outcome { copy, ..outcome })));
@@ -415,34 +504,41 @@ impl Contents {
     /// As the decisions leave it.
     pub(super) fn correct(&mut self, correcting: &Correcting) {
         for ((session, slot), tokens) in &correcting.buckets {
-            let spent = self.sessions.get_mut(session).map(Arc::make_mut);
+            let spent = session_mut(&mut self.sessions, session);
             if let Some(bucket) = spent.and_then(|spent| spent.buckets.get_mut(slot)) {
                 bucket.tokens = tokens.clone();
+                self.recent.record(session, slot);
             }
         }
         for (session, model) in &correcting.anew {
-            let Some(spent) = self.sessions.get_mut(session).map(Arc::make_mut) else { continue };
-            for account in spent.accounts.values_mut().filter(|account| account.model.as_ref() == Some(model)) {
-                account.amounts = None;
+            let Some(spent) = session_mut(&mut self.sessions, session) else { continue };
+            let index = spent.index.clone();
+            for key in index.of_model(model) {
+                let account = &spent.accounts[key];
+                if account.amounts.is_some() {
+                    spent.account(&mut self.starts, *key, Some(Account { amounts: None, ..account.clone() }));
+                }
             }
         }
-        self.corrections.extend(correcting.corrections.iter().map(|(id, correction)| (*id, correction.clone())));
+        for (id, correction) in &correcting.corrections {
+            self.corrections.insert_mut(*id, correction.clone());
+        }
     }
 
     /// Without the calls and totals from before then. An account goes on
     /// without its total, but for one the store has nothing else of.
     pub(super) fn forget(&mut self, before: f64) {
-        for spent in self.sessions.values_mut() {
+        for (session, spent) in &self.sessions.clone() {
             let is_old = |account: &Account| account.last.as_ref().is_some_and(|last| last.at < before);
             let newest_is_old = spent.newest_call.is_some_and(|newest| newest < before);
             if !newest_is_old && !spent.accounts.values().any(is_old) {
                 continue;
             }
-            let spent = Arc::make_mut(spent);
-            spent.newest_call = spent.newest_call.filter(|_| !newest_is_old);
-            spent.accounts.retain(|_, account| !is_old(account) || account.model.is_some());
-            for account in spent.accounts.values_mut().filter(|account| is_old(account)) {
-                account.last = None;
+            let updated = session_mut(&mut self.sessions, session).expect("a session just read");
+            updated.newest_call = spent.newest_call.filter(|_| !newest_is_old);
+            for (key, account) in spent.accounts.iter().filter(|(_, account)| is_old(account)) {
+                let kept = account.model.as_ref().map(|_| Account { last: None, ..account.clone() });
+                updated.account(&mut self.starts, *key, kept);
             }
         }
     }

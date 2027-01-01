@@ -106,19 +106,20 @@ impl Disk {
             buckets: self.buckets.iter().filter(|((of, _), _)| of == session).map(|((_, slot), bucket)| (slot.clone(), bucket.clone())).collect(),
             accounts: self.accounts.iter().filter(|(_, (of, _))| of == session).map(|(key, (_, account))| (*key, account.clone())).collect(),
             runs: self.runs.get(session).cloned().unwrap_or_default(),
+            index: AccountIndex::default(),
         };
         Contents {
-            sessions: self.seen.iter().map(|(session, at)| (session.clone(), Arc::new(spent(session, *at)))).collect(),
-            unreadable: self.unreadable.clone(),
+            unreadable: self.unreadable.iter().cloned().collect(),
             journal: Arc::new(self.journal.clone()),
             catalogue: self.looked.clone(),
             totals_since: self.totals_since,
             teams_filled: self.teams_filled,
-            corrections: self.corrections.clone(),
+            corrections: self.corrections.clone().into_iter().collect(),
             unread_decision: self.unread_decision,
-            ends: self.ends.clone(),
+            ends: self.ends.clone().into_iter().collect(),
             held_back: self.aside.len() as u64 + self.rows_aside,
-        }
+            ..Contents::default()
+        }.with_sessions(self.seen.iter().map(|(session, at)| (session.clone(), spent(session, *at))))
     }
 
     pub fn facts(&self, session: &Session, needs: &Needs) -> Facts {
@@ -188,7 +189,7 @@ impl Disk {
             Write::SetBatchAside(batch) => self.aside.push(batch.clone()),
             Write::SetBucketsAside(slots) => {
                 self.unreadable.retain(|at| !slots.contains(at));
-                self.rows_aside += slots.len() as u64;
+                self.rows_aside += slots.size() as u64;
             }
             Write::Prices { rows, looked } => {
                 self.journal = self.journal.with(rows);

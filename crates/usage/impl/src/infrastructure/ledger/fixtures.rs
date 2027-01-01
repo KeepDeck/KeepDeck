@@ -64,7 +64,7 @@ pub fn seen(path: &Path) -> Store {
 pub fn seen_at(path: &Path, at: f64) -> Store {
     let mut store = open(path);
     let (mark, _) = store.load().unwrap();
-    store.write(mark, &Write::Seen(BTreeMap::from([(session(), at)]))).unwrap().unwrap();
+    store.write(mark, &Write::Seen([(session(), at)].into_iter().collect())).unwrap().unwrap();
     store
 }
 

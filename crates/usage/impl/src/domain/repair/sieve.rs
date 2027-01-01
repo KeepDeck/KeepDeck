@@ -67,7 +67,7 @@ fn of(contents: &Contents, session: &Session, now: f64) -> Vec<Suspect> {
 }
 
 /// Those whose calls since do not explain it.
-pub fn named(suspects: BTreeMap<Session, Vec<Suspect>>, calls: &BTreeMap<Session, Vec<SessionCall>>) -> BTreeSet<Session> {
+pub fn named(suspects: &BTreeMap<Session, Vec<Suspect>>, calls: &BTreeMap<Session, Vec<SessionCall>>) -> BTreeSet<Session> {
     let unexplained = |session: &Session, suspect: &Suspect| {
         let calls = calls.get(session).into_iter().flatten().filter(|call| call.at > suspect.after);
         let of_it = calls.filter(|call| suspect.model.is_none() || call.model == suspect.model);
@@ -77,7 +77,7 @@ pub fn named(suspects: BTreeMap<Session, Vec<Suspect>>, calls: &BTreeMap<Session
         });
         exceeds(minus(suspect.over, spent))
     };
-    suspects.into_iter().filter(|(session, suspects)| suspects.iter().any(|suspect| unexplained(session, suspect))).map(|(session, _)| session).collect()
+    suspects.iter().filter(|(session, suspects)| suspects.iter().any(|suspect| unexplained(session, suspect))).map(|(session, _)| session.clone()).collect()
 }
 
 fn plus(a: Paid, b: Paid) -> Paid {

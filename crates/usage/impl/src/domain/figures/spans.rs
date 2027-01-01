@@ -190,24 +190,24 @@ fn by_the_same_clock(now: i64, today: Day, days: i32, zone: &Zone) -> Option<i64
 ///
 /// When the last happens is asked of `spans_at`, the function that made the
 /// spans, and not told by the row's own clock time: a row in an hour shown
-/// twice has a clock time that is over before the row comes in. `rows` is
-/// when each row of the ledger happened. As time goes on until the next
+/// twice has a clock time that is over before the row comes in. Ask for
+/// just the first row at or after each boundary. Until the next
 /// midnight, neither end of the prior span may go back.
 pub fn holds_until(
     now: i64,
     spans_at: impl Fn(i64) -> Option<Spans>,
     hourly: bool,
-    rows: impl Iterator<Item = i64> + Clone,
+    next_at_or_after: impl Fn(i64) -> Option<i64>,
     zone: &Zone,
 ) -> Option<i64> {
     let midnight = Day::of(now, zone)?.plus(1)?.begins(zone)?;
     // A clock set back over midnight shows a day's end after its midnight.
     let turn = if hourly || midnight <= now { Hour::after(now, zone)? } else { midnight };
-    let ahead = rows.clone().filter(|at| *at > now).min();
+    let ahead = now.checked_add(1).and_then(&next_at_or_after);
     let until = ahead.map_or(turn, |ahead| ahead.min(turn));
     let Some(prior) = spans_at(now)?.prior else { return Some(until) };
-    let enters = rows.clone().filter(|at| *at > prior.to).min();
-    let leaves = rows.filter(|at| prior.holds(*at)).min();
+    let enters = prior.to.checked_add(1).and_then(&next_at_or_after);
+    let leaves = next_at_or_after(prior.from).filter(|at| prior.holds(*at));
     let differs = |at: i64| {
         let then = spans_at(at)?.prior?;
         Some(enters.is_some_and(|row| row <= then.to) || leaves.is_some_and(|row| row < then.from))
@@ -247,9 +247,13 @@ mod tests {
         spans(period, now, Some(0), zone).unwrap().prior.unwrap()
     }
 
+    fn next(rows: &[i64]) -> impl Fn(i64) -> Option<i64> + '_ {
+        move |from| rows.iter().copied().filter(|at| *at >= from).min()
+    }
+
     fn until(period: Period, now: i64, rows: &[i64], zone: &Zone) -> i64 {
         let spans_at = |at| spans(period, at, Some(0), zone);
-        holds_until(now, spans_at, is_today(period, now, zone).unwrap(), rows.iter().copied(), zone).unwrap()
+        holds_until(now, spans_at, is_today(period, now, zone).unwrap(), next(rows), zone).unwrap()
     }
 
     #[test]
@@ -368,7 +372,7 @@ mod tests {
         // That lasts: a row of then neither enters nor leaves it.
         let spans_at = |at| spans(Period::Week { of: Some(Date(day(2026, 10, 26))) }, at, Some(0), &berlin);
         let rows = [moment(&berlin, day(2026, 10, 22), (11, 0))];
-        assert_eq!(holds_until(now, spans_at, false, rows.iter().copied(), &berlin), day(2026, 11, 6).begins(&berlin));
+        assert_eq!(holds_until(now, spans_at, false, next(&rows), &berlin), day(2026, 11, 6).begins(&berlin));
     }
 
     #[test]
@@ -600,7 +604,7 @@ mod tests {
                 };
                 for minute in (0..30 * 60).step_by(7) {
                     let now = begins + minute * MINUTE;
-                    let until = holds_until(now, spans_at, false, rows.iter().copied(), &zone).unwrap();
+                    let until = holds_until(now, spans_at, false, next(&rows), &zone).unwrap();
                     assert!(until > now);
                     assert_eq!(held(until - 1), held(now), "{name} {day:?}, minute {minute}");
                     let midnight = Clock::of(until, &zone) == Clock::new(0, 0);

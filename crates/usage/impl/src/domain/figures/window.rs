@@ -16,12 +16,12 @@ use keepdeck_calendar::{Hour, Zone};
 
 use super::ask::{Question, Step, Window, WindowStep};
 use super::spans::Span;
+use super::state::Figures;
 use super::sums::Entry;
 use super::timeline::{filled, Begun};
-use crate::domain::bucket::{Slot, BUCKET_MS};
+use crate::domain::bucket::BUCKET_MS;
 use crate::domain::ledger::Session;
 use crate::domain::model::{Classes, TokenCounts};
-use crate::domain::snapshot::Snapshot;
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
@@ -75,38 +75,44 @@ impl Cut {
 /// Where the windows `questions` ask about begin inside a quarter hour that
 /// counts for them: there the calls from before them are to be known. A window
 /// asked about twice is cut once, for what is taken off stands for both.
-pub fn cuts(snapshot: &Snapshot, questions: &[Question], now: i64) -> Vec<Cut> {
+pub fn cuts(figures: &Figures, questions: &[Question], now: i64) -> Vec<Cut> {
     let windows = questions.iter().filter_map(|question| match question {
         Question::Window(window) => Some(window),
         _ => None,
     });
-    windows.collect::<BTreeSet<_>>().into_iter().flat_map(|window| cuts_of(snapshot, window, now)).collect()
+    windows.collect::<BTreeSet<_>>().into_iter().flat_map(|window| cuts_of(figures, window, now)).collect()
 }
 
-fn cuts_of(snapshot: &Snapshot, window: &Window, now: i64) -> Vec<Cut> {
+fn cuts_of(figures: &Figures, window: &Window, now: i64) -> Vec<Cut> {
     let quarter = window.from.div_euclid(BUCKET_MS as i64);
-    let first = |quarter| Slot { quarter, model: String::new(), mode: String::new(), tier: 0 };
     let so_far = window.so_far(now);
     let add = |held: f64, more: f64| held + more;
+    // With agent and quarter fixed the index is in session, model,
+    // mode and tier order. Combine adjacent rows in that same order.
     let mut cuts = Vec::new();
-    for (session, spent) in snapshot.contents.sessions.iter().filter(|(session, _)| session.agent == window.agent) {
-        // Each model's cut, and whether some of what counts may be older than
-        // the window.
-        let mut models: BTreeMap<&str, (Cut, bool)> = BTreeMap::new();
-        for (slot, bucket) in spent.buckets.range(first(quarter)..first(quarter + 1)) {
-            let (cut, is_cut) = models.entry(&slot.model).or_insert_with(|| {
-                let (whole, counted) = (Classes::default(), Classes::default());
-                let quarter = quarter * BUCKET_MS as i64;
-                (Cut { window: window.clone(), session: session.clone(), model: slot.model.clone(), quarter, whole, counted }, false)
-            });
-            let tokens = Classes::from(&bucket.tokens);
-            cut.whole = cut.whole.with(tokens, add);
-            if so_far.holds(bucket.last_at as i64) {
-                cut.counted = cut.counted.with(tokens, add);
-                *is_cut |= bucket.first_at < window.from as f64;
+    let mut rows = figures.rows.quarter(&window.agent, quarter).peekable();
+    while let Some(&(source, _, _)) = rows.peek() {
+        let (mut whole, mut counted) = (Classes::default(), Classes::default());
+        let mut is_cut = false;
+        while let Some((_, first, row)) = rows.next_if(|(next, _, _)| {
+            next.session == source.session && next.slot.model == source.slot.model
+        }) {
+            whole = whole.with(row.tokens, add);
+            if so_far.holds(row.at) {
+                counted = counted.with(row.tokens, add);
+                is_cut |= first < window.from as f64;
             }
         }
-        cuts.extend(models.into_values().filter(|(_, is_cut)| *is_cut).map(|(cut, _)| cut));
+        if is_cut {
+            cuts.push(Cut {
+                window: window.clone(),
+                session: (*source.session).clone(),
+                model: source.slot.model.clone(),
+                quarter: quarter * BUCKET_MS as i64,
+                whole,
+                counted,
+            });
+        }
     }
     cuts
 }
@@ -162,7 +168,7 @@ pub fn steps<'a>(window: &Window, now: i64, entries: impl Iterator<Item = &'a En
 mod tests {
     use super::super::answer::{answer, Beside};
     use super::super::ask::{Found, Reply};
-    use super::super::state::Figures;
+    use crate::domain::snapshot::Snapshot;
     use super::*;
     use crate::domain::booking::Kept;
     use crate::domain::ledger::disk::{call, session, total, Disk, Remembered, DAY, MADE, MINUTE};
@@ -198,11 +204,11 @@ mod tests {
     }
 
     fn asked(disk: &Disk, window: Window, now: f64, zone: &Zone) -> Reply {
-        let snapshot = Snapshot::of(disk.contents(), now);
+        let figures = Figures::of(&Snapshot::of(disk.contents(), now));
         let questions = [Question::Window(window)];
-        let cuts = cuts(&snapshot, &questions, now as i64);
+        let cuts = cuts(&figures, &questions, now as i64);
         let over = Overcounted::of(&cuts, &earlier(disk, &cuts));
-        answer(&Figures::of(&snapshot), &questions, &Beside { over, ..Beside::default() }, now as i64, zone).unwrap()
+        answer(&figures, &questions, &Beside { over, ..Beside::default() }, now as i64, zone).unwrap()
     }
 
     fn told(disk: &Disk, window: Window, now: f64, zone: &Zone) -> Vec<WindowStep> {
@@ -223,8 +229,8 @@ mod tests {
         disk.book("s", at(13, 10), vec![call("a", at(13, 5), 100.0), call("b", at(13, 10), 10.0), call("c", at(13, 40), 1.0)]);
         assert_eq!([from(&disk, at(13, 5)), from(&disk, at(13, 7)), from(&disk, at(13, 10)), from(&disk, at(13, 11))], [111.0, 11.0, 11.0, 1.0]);
         assert_eq!(from(&disk, at(13, 0)), 111.0, "with a quarter hour nothing is cut");
-        let snapshot = Snapshot::of(disk.contents(), at(14, 0));
-        let cut = |from| cuts(&snapshot, &[Question::Window(window(from, at(18, 0)))], at(14, 0) as i64).len();
+        let figures = Figures::of(&Snapshot::of(disk.contents(), at(14, 0)));
+        let cut = |from| cuts(&figures, &[Question::Window(window(from, at(18, 0)))], at(14, 0) as i64).len();
         assert_eq!([cut(at(13, 0)), cut(at(13, 5)), cut(at(13, 7)), cut(at(13, 11))], [0, 0, 1, 0], "calls are read only where they matter");
     }
 
@@ -256,12 +262,12 @@ mod tests {
     fn a_window_asked_about_twice_is_cut_once() {
         let mut disk = Disk::default();
         disk.book("s", at(13, 10), vec![call("a", at(13, 5), 100.0), call("b", at(13, 10), 10.0), call("c", at(13, 12), 90.0)]);
-        let snapshot = Snapshot::of(disk.contents(), at(14, 0));
+        let figures = Figures::of(&Snapshot::of(disk.contents(), at(14, 0)));
         let [one, later] = [at(13, 7), at(13, 11)].map(|from| Question::Window(window(from, at(18, 0))));
         let questions = [one.clone(), later, one];
-        let cuts = cuts(&snapshot, &questions, at(14, 0) as i64);
+        let cuts = cuts(&figures, &questions, at(14, 0) as i64);
         let over = Overcounted::of(&cuts, &earlier(&disk, &cuts));
-        let reply = answer(&Figures::of(&snapshot), &questions, &Beside { over, ..Beside::default() }, at(14, 0) as i64, &utc()).unwrap();
+        let reply = answer(&figures, &questions, &Beside { over, ..Beside::default() }, at(14, 0) as i64, &utc()).unwrap();
         let tokens = |found: &Found| match found {
             Found::Window { steps, .. } => steps.iter().map(|step| step.tokens).sum::<f64>(),
             other => panic!("{other:?}"),

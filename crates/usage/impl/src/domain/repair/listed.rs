@@ -1,7 +1,8 @@
 //! The double counts as the user is shown them: figures and codes.
 
-use std::collections::BTreeMap;
+use std::sync::Arc;
 
+use rpds::RedBlackTreeMapSync;
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -70,20 +71,18 @@ pub struct Unchecked {
     pub why: Vec<Why>,
 }
 
-/// `checked` is what is known of each session named for it; nothing of one
-/// that was not looked through.
-pub fn listed(contents: &Contents, checked: Option<&BTreeMap<Session, Option<&Checked>>>) -> Listed {
-    let known = || checked.into_iter().flatten().filter_map(|(session, checked)| Some((session, (*checked)?)));
+/// What is known of the sessions already looked through.
+pub fn listed(contents: &Contents, checked: &RedBlackTreeMapSync<Session, Arc<Checked>>, checking: bool) -> Listed {
     let decided = contents.corrections.iter().rev();
-    let unchecked = known().filter(|(_, checked)| !checked.refused.is_empty()).map(|(session, checked)| {
+    let unchecked = checked.iter().filter(|(_, checked)| !checked.refused.is_empty()).map(|(session, checked)| {
         let mut why: Vec<Why> = checked.refused.iter().map(|refused| refused.why).collect();
         why.sort();
         why.dedup();
         Unchecked { session: session.clone(), why }
     });
     Listed {
-        checking: checked.is_none_or(|checked| checked.values().any(Option::is_none)),
-        offered: known().flat_map(|(session, checked)| checked.lines.iter().map(move |line| row(contents, session, line))).collect(),
+        checking,
+        offered: checked.iter().flat_map(|(session, checked)| checked.lines.iter().map(move |line| row(contents, session, line))).collect(),
         decided: decided.map(|(id, Correction { session, line, decision })| DecidedRow { id: *id, decision: *decision, row: row(contents, session, line) }).collect(),
         unchecked: unchecked.collect(),
     }
@@ -111,6 +110,8 @@ fn row(contents: &Contents, session: &Session, line: &Line) -> Row {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
     use crate::domain::bucket::BUCKET_MS;
     use crate::domain::catalogue::{aliases, makers};

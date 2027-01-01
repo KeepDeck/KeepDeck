@@ -231,7 +231,7 @@ fn an_end_is_no_part_of_what_a_pane_reports_at_that_moment() {
     // Still gathering, of the same session and pane.
     run.hear(batch("s", AT, vec![call("a", AT, 1.0)]));
     answer(&mut run, whole(vec![call("last", AT, 7.0)]));
-    assert_eq!(run.state.queue.iter().map(|waiting| waiting.batch.calls.len()).collect::<Vec<_>>(), [1, 1]);
+    assert_eq!(run.state.queue.batches.values().map(|waiting| waiting.batch.calls.len()).collect::<Vec<_>>(), [1, 1]);
     run.settle(&mut disk);
     assert!(run.timer());
     run.settle(&mut disk);
@@ -266,12 +266,15 @@ fn booked_at(disk: &mut Disk, id: &str, at: f64) {
 #[test]
 fn what_the_store_held_at_the_start_waits_a_minute_and_then_the_longest_unused_goes_first() {
     let mut disk = Disk::default();
-    for (id, at) in [("b", AT + 1.0), ("c", AT), ("a", AT + 2.0)] {
+    for (id, at) in [("b", AT + 1.0), ("c", AT), ("a", AT + 2.0), ("d", AT)] {
         booked_at(&mut disk, id, at);
     }
     let mut run = restarted(&mut disk);
     page_reads(&mut run);
     assert_eq!(asked(&run), None);
+    // A booking in the meantime changes which old file is at risk first.
+    run.send(batch("d", NOW, vec![call("later", AT + 2.0, 1.0)]));
+    run.settle(&mut disk);
     // One comes back within the minute, and one ends.
     follow(&mut run, "c", "pane-1");
     follow(&mut run, "new", "pane-2");
@@ -286,7 +289,7 @@ fn what_the_store_held_at_the_start_waits_a_minute_and_then_the_longest_unused_g
         run.settle(&mut disk);
         read.push(id);
     }
-    assert_eq!(read, ["new", "newer", "b", "a"], "what ends in this run goes ahead of what is old");
+    assert_eq!(read, ["new", "newer", "b", "a", "d"], "what ends in this run goes ahead of what is old");
     assert_eq!(kept(&disk), ["c"], "followed again, and never asked for");
 }
 

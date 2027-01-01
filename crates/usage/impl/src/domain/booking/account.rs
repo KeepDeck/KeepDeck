@@ -22,7 +22,7 @@
 //! next total holds it.
 //!
 //! A PROCESS THAT WAS KILLED leaves calls no total ever holds: they are LOST
-//! FOR ITS COUNT, see [`Runs`]. They are booked like any call, but its
+//! FOR ITS COUNT, see [`super::runs::Runs`]. They are booked like any call, but its
 //! account's level goes without them.
 //!
 //! An account without amounts gets them from what is booked and remembered
@@ -36,11 +36,13 @@ mod orders;
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::amount::{take, Amount};
-use super::runs::{RunChange, Runs};
+use super::index::Time;
+use super::runs::{Edit, RunChange};
 use super::{grown, may_count_from_zero, Batch, Facts, Held, Kept, KnownTotal, HORIZON_MS};
 use crate::domain::bucket::BUCKET_MS;
 use crate::domain::key::Key;
@@ -206,9 +208,9 @@ pub(super) struct Accounts<'a> {
     held: &'a Held<'a>,
     /// The counts whose total has the date of a call.
     dated: &'a BTreeSet<Key>,
-    accounts: BTreeMap<Key, Account>,
+    accounts: BTreeMap<Key, Cow<'a, Account>>,
     calls: BTreeMap<Key, Call>,
-    runs: Runs,
+    runs: Edit,
     /// What the batch booked so far, by date and model.
     booked: Vec<(f64, String, Amount)>,
     /// Those that changed, and whether their total rose.
@@ -218,20 +220,30 @@ pub(super) struct Accounts<'a> {
 /// The accounts `batch` asks about: every one of its models' the session
 /// has, one for each count only just met, and those of its counts' other
 /// models: a total can show that calls of any of them are lost.
-fn asked(batch: &Batch, held: &Held<'_>) -> BTreeMap<Key, Account> {
-    let models: BTreeSet<String> = batch.calls.iter().map(UsageCall::booked_model).collect();
-    let counts: Vec<f64> = batch.calls.iter().filter_map(|call| call.tally).map(|count| count.began).collect();
-    let of_them = |account: &Account| {
-        let beside = account.amounts.is_some() && counts.contains(&account.began);
-        beside || account.model.as_ref().is_some_and(|model| models.contains(model))
-    };
-    let mut accounts: BTreeMap<Key, Account> =
-        held.accounts.iter().filter(|(_, account)| of_them(account)).map(|(key, account)| (*key, account.clone())).collect();
+fn asked<'a>(batch: &Batch, held: &Held<'a>) -> BTreeMap<Key, Cow<'a, Account>> {
+    let mut accounts = BTreeMap::new();
+    let mut models = BTreeSet::new();
+    let mut counts = BTreeSet::new();
     for call in &batch.calls {
+        let model = call.booked_model();
+        if models.insert(model.clone()) {
+            for key in held.index.of_model(&model) {
+                accounts.entry(*key).or_insert_with(|| Cow::Borrowed(&held.accounts[key]));
+            }
+        }
         let Some(count) = call.tally else { continue };
+        let at = Time::of(count.began);
+        if !count.began.is_nan() && counts.insert(at) {
+            for key in held.index.of_count(at) {
+                accounts.entry(*key).or_insert_with(|| Cow::Borrowed(&held.accounts[key]));
+            }
+        }
         let key = Key::of_total(&batch.agent, &batch.session, &call.id);
-        let known = || held.accounts.get(&key).cloned().unwrap_or_else(|| Account::met(call, count.began));
-        accounts.entry(key).or_insert_with(known).model = Some(call.booked_model());
+        let known = || held.accounts.get(&key).map(Cow::Borrowed).unwrap_or_else(|| Cow::Owned(Account::met(call, count.began)));
+        let account = accounts.entry(key).or_insert_with(known);
+        if account.model.as_ref() != Some(&model) {
+            account.to_mut().model = Some(model);
+        }
     }
     accounts
 }
@@ -260,7 +272,7 @@ impl Day<'_> {
     /// Whether the count that began then was seen from its start.
     fn seen_from_its_start(&self, began: f64) -> bool {
         let first_seen = self.held.since.first_seen;
-        may_count_from_zero(began, first_seen) && !self.too_old(began) && !self.held.elsewhere.contains(&began)
+        may_count_from_zero(began, first_seen) && !self.too_old(began) && !self.held.elsewhere(began)
     }
 
     /// Whether `total`, dated `at`, is the figure `account` remembers, said
@@ -295,15 +307,21 @@ impl Held<'_> {
 pub(super) fn needs(batch: &Batch, held: &Held<'_>) -> Vec<CountNeed> {
     let day = Day { now: batch.captured_at, held };
     let mut needs = Vec::new();
+    let mut reports = BTreeMap::<Key, Vec<&UsageCall>>::new();
+    let mut counts = BTreeSet::new();
+    for call in &batch.calls {
+        let Some(count) = call.tally else { continue };
+        if !count.began.is_nan() {
+            counts.insert(Time::of(count.began));
+        }
+        reports.entry(Key::of_total(&batch.agent, &batch.session, &call.id)).or_default().push(call);
+    }
     for (key, account) in asked(batch, held) {
         let model = account.model.clone().unwrap_or_default();
-        let reported = || {
-            let of_it = |call: &&UsageCall| call.tally.is_some() && Key::of_total(&batch.agent, &batch.session, &call.id) == key;
-            batch.calls.iter().filter(of_it)
-        };
+        let reported = || reports.get(&key).into_iter().flatten();
         let need = |from: f64, dated: Option<f64>, only_undated: bool| CountNeed { key, model: model.clone(), from, dated, only_undated };
         if account.amounts.is_some() {
-            if batch.calls.iter().any(|call| call.tally.is_some_and(|count| count.began == account.began)) {
+            if counts.contains(&Time::of(account.began)) {
                 needs.push(need(account.own_at, None, false));
             }
             continue;
@@ -339,7 +357,7 @@ impl<'a> Accounts<'a> {
             dated: &facts.dated,
             accounts: asked(batch, held),
             calls: calls.collect(),
-            runs: held.runs.clone(),
+            runs: held.runs.edit(),
             booked: Vec::new(),
             changed: BTreeMap::new(),
         }
@@ -357,13 +375,10 @@ impl<'a> Accounts<'a> {
     ///   [`Account::date_no_call_has`] asks for that;
     /// - of any other total: [`Accounts::sums`].
     pub fn begin(&mut self) {
-        let mut keys: Vec<Key> = self.accounts.keys().copied().collect();
+        let mut keys: Vec<Key> = self.accounts.iter().filter(|(_, account)| account.amounts.is_none()).map(|(key, _)| *key).collect();
         keys.sort_by(|a, b| older((a, &self.accounts[a]), (b, &self.accounts[b])));
         for key in keys {
-            let account = self.accounts[&key].clone();
-            if account.amounts.is_some() {
-                continue;
-            }
+            let account = self.accounts[&key].clone().into_owned();
             let model = account.model.clone().unwrap_or_default();
             let began = account.began;
             let (amounts, own_at, base_at) = match (&account.last, account.total()) {
@@ -385,7 +400,7 @@ impl<'a> Accounts<'a> {
     }
 
     fn set(&mut self, key: Key, account: Account, rose: bool) {
-        self.accounts.insert(key, account);
+        self.accounts.insert(key, Cow::Owned(account));
         *self.changed.entry(key).or_default() |= rose;
     }
 
@@ -496,20 +511,20 @@ impl<'a> Accounts<'a> {
     /// ANY account of the model has unexplained, those that hold it first
     /// and those it is lost for last: each token once.
     pub fn call(&mut self, model: &str, at: f64, spent: &Amount, new: bool) -> Amount {
-        let mut accounts: Vec<(&Key, &mut Account, Amounts)> = self
+        let mut accounts: Vec<(&Key, &mut Cow<'_, Account>, Amounts)> = self
             .accounts
             .iter_mut()
             .filter(|(_, account)| account.model.as_deref() == Some(model))
             .filter_map(|(key, account)| account.amounts.map(|amounts| (key, account, amounts)))
             .collect();
-        accounts.sort_by(|a, b| older((a.0, &*a.1), (b.0, &*b.1)));
+        accounts.sort_by(|a, b| older((a.0, a.1), (b.0, b.1)));
         let mut holders = BTreeSet::new();
         for (key, account, amounts) in accounts.iter_mut().filter(|_| new) {
             // Of a base nothing was booked.
             let room = if account.base_at == Some(account.own_at) { &amounts.before_base } else { &amounts.unexplained };
             if account.doubts(at) && !spent.above(room) {
                 self.runs.hold(account.began, account.own_at, at);
-                account.hold_up_to(at);
+                account.to_mut().hold_up_to(at);
                 self.changed.entry(**key).or_default();
                 holders.insert(**key);
             } else if let Some(before) = self.runs.lost_after(account.began, at) {
@@ -520,7 +535,7 @@ impl<'a> Accounts<'a> {
             }
         }
         let runs = &self.runs;
-        accounts.sort_by_key(|(key, account, _)| (!holders.contains(*key), runs.is_lost(account.began, at)));
+        accounts.sort_by_cached_key(|(key, account, _)| (!holders.contains(*key), runs.is_lost(account.began, at)));
         let concerned = |account: &Account| account.began < at && !runs.is_lost(account.began, at);
         let late = |account: &Account| concerned(account) && account.own_at >= at && account.base_at.is_none_or(|base| base < at);
         let covered = match accounts.iter().any(|(_, account, _)| late(account)) {
@@ -540,7 +555,7 @@ impl<'a> Accounts<'a> {
                 amounts.level = amounts.level.plus(&more);
             }
             if account.amounts != Some(amounts) {
-                account.amounts = Some(amounts);
+                account.to_mut().amounts = Some(amounts);
                 self.changed.entry(*key).or_default();
             }
         }
@@ -550,7 +565,7 @@ impl<'a> Accounts<'a> {
     /// A total of the count `key`: what it books.
     pub fn total(&mut self, key: Key, total: &Total<'_>) -> Option<TokenCounts> {
         self.enter(total);
-        let account = self.accounts.get(&key)?.clone();
+        let account = self.accounts.get(&key)?.clone().into_owned();
         match account.amounts {
             Some(amounts) => self.grow(key, account, amounts, total),
             None => {
@@ -566,14 +581,14 @@ impl<'a> Accounts<'a> {
     fn enter(&mut self, total: &Total<'_>) {
         let Some(count) = total.call.tally else { return };
         let Some(lost) = self.runs.enter(&count, total.call.at) else { return };
-        let of_it: Vec<(Key, Account)> =
+        let of_it: Vec<_> =
             self.accounts.iter().filter(|(_, account)| account.began == count.began).map(|(key, account)| (*key, account.clone())).collect();
         for (key, account) in of_it {
             let Some(amounts) = account.amounts else { continue };
             let gone = self.readable_sum(|call| call.at > account.own_at && lost.has(call.at) && call.model == account.model);
             if gone != Amount::default() {
                 let amounts = Some(Amounts { level: amounts.level.less(&gone), ..amounts });
-                self.set(key, Account { amounts, ..account }, false);
+                self.set(key, Account { amounts, ..account.into_owned() }, false);
             }
         }
     }
@@ -677,9 +692,9 @@ impl<'a> Accounts<'a> {
 
     /// What the batch changed: the accounts, and the log of their counts.
     pub fn changes(self) -> (Vec<AccountChange>, Vec<RunChange>) {
-        let Accounts { mut accounts, changed, runs, held, .. } = self;
-        let change = |(key, rose)| accounts.remove(&key).map(|account| AccountChange { key, account, rose });
-        (changed.into_iter().filter_map(change).collect(), runs.changes_since(held.runs))
+        let Accounts { mut accounts, changed, runs, .. } = self;
+        let change = |(key, rose)| accounts.remove(&key).map(|account| AccountChange { key, account: account.into_owned(), rose });
+        (changed.into_iter().filter_map(change).collect(), runs.changes())
     }
 }
 

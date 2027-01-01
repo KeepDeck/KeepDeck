@@ -2,16 +2,14 @@
 
 use keepdeck_calendar::{Day, Zone};
 
-use super::sums::Entry;
-
 /// A day counts by a row of the ledger or by a report, `reports` in the order
 /// they happened; one later than `now` counts for none. An unused today does
 /// not end the streak: it is not over. None past the years the calendar
 /// covers.
-pub fn streak(rows: &[Entry], reports: &[i64], now: i64, zone: &Zone) -> Option<u32> {
+pub fn streak(next_at_or_after: impl Fn(i64) -> Option<i64>, reports: &[i64], now: i64, zone: &Zone) -> Option<u32> {
     let is_used = |day: Day| -> Option<bool> {
         let (from, to) = (day.begins(zone)?, day.plus(1)?.begins(zone)?.min(now + 1));
-        let row = rows.get(rows.partition_point(|row| row.at < from)).map(|row| row.at);
+        let row = next_at_or_after(from);
         let report = reports.get(reports.partition_point(|at| *at < from)).copied();
         Some([row, report].into_iter().flatten().any(|at| at < to))
     };
@@ -27,7 +25,6 @@ pub fn streak(rows: &[Entry], reports: &[i64], now: i64, zone: &Zone) -> Option<
 
 #[cfg(test)]
 mod tests {
-    use super::super::sums::fixtures::{entry, tokens};
     use super::*;
     use keepdeck_calendar::Clock;
 
@@ -40,12 +37,13 @@ mod tests {
         Day::new(2026, 12, day).unwrap().at(Clock::new(hour, minute).unwrap(), &zone("UTC")).unwrap()
     }
 
-    fn rows(at: &[i64]) -> Vec<Entry> {
-        at.iter().map(|at| entry(*at, "s", tokens(1.0, 0.0, 0.0, 0.0))).collect()
+    fn rows(at: &[i64]) -> impl Fn(i64) -> Option<i64> {
+        let times = at.to_vec();
+        move |from| times.iter().copied().find(|at| *at >= from)
     }
 
     fn days(booked: &[i64], reports: &[i64], now: i64) -> u32 {
-        streak(&rows(booked), reports, now, &zone("UTC")).unwrap()
+        streak(rows(booked), reports, now, &zone("UTC")).unwrap()
     }
 
     #[test]

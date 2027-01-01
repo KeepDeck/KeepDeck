@@ -303,7 +303,7 @@ fn a_store_from_before_the_accounts_gets_all_tables_and_keeps_its_figures() {
     let contents = store.load().unwrap().1;
     assert_eq!((buckets(&store.conn), calls_of(&store, &contents)), (before, calls));
     let accounts: Vec<_> = contents.sessions.values().flat_map(|spent| spent.accounts.values()).map(|account| (account.last.is_some(), account.amounts)).collect();
-    assert_eq!((accounts, contents.held_back, contents.corrections.len()), (vec![(true, None); 2], 0, 0));
+    assert_eq!((accounts, contents.held_back, contents.corrections.size()), (vec![(true, None); 2], 0, 0));
     let owed: Vec<_> = contents.ends.values().map(|end| (end.place.pane_id.as_str(), end.file.as_deref())).collect();
     assert_eq!(owed, [("pane-2", None); 2], "the end of each session with usage, in the pane it was last in");
 }
