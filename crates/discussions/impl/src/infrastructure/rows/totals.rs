@@ -167,18 +167,22 @@ pub(in crate::infrastructure) fn index_pairs(tx: &Transaction<'_>) -> Result<()>
             mark(tx, &last, true)?;
         }
     }
-    // The loop below writes to the table it would be reading.
-    let reviews: Vec<String> = tx
-        .prepare("SELECT review FROM public_reviews")?
-        .query_map([], |row| row.get(0))?
-        .collect::<Result<_>>()?;
     let mut open = tx.prepare(
         "SELECT count(*) FROM messages INDEXED BY open_roots
           WHERE review=?1 AND is_reply=0 AND closed=0 AND visible_at IS NOT NULL",
     )?;
-    for review in reviews {
-        let opened = open.query_row([&review], |row| row.get(0))?;
-        changed(tx, &review, opened)?;
+    // The loop writes to the table it reads. Step by the key, which no write
+    // changes, and hold one review at a time.
+    let mut next =
+        tx.prepare("SELECT review FROM public_reviews WHERE review>?1 ORDER BY review LIMIT 1")?;
+    let mut review = String::new();
+    while let Some(found) = next
+        .query_row([&review], |row| row.get::<_, String>(0))
+        .optional()?
+    {
+        let opened = open.query_row([&found], |row| row.get(0))?;
+        changed(tx, &found, opened)?;
+        review = found;
     }
     Ok(())
 }
