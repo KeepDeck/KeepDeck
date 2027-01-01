@@ -77,7 +77,7 @@ describe("Codex account limits across a plan change", () => {
       ]);
 
       createDeckActions(deck).createWorkspace(seatOnRoot({
-        id: "ws", instance: createWorkspaceInstance(), name: "ws", cwd: work, worktreeBaseDir: null,
+        id: "ws", instance: createWorkspaceInstance(), name: "ws", folders: [{ id: "root", path: work }], worktreeBaseDir: null,
         panes: ids.map((id) => ({ id, agentType: "codex" })),
       }));
       await until("the live poll replaced both weeks", () => codex()?.reportedAt === sentAt);

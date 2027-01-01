@@ -33,7 +33,7 @@ function launch() {
   const deck = createDeckStore();
   const actions = createDeckActions(deck);
   actions.createWorkspace(seatOnRoot({
-    id: "ws", instance: createWorkspaceInstance(), name: "Alpha", cwd: "/repo", worktreeBaseDir: null,
+    id: "ws", instance: createWorkspaceInstance(), name: "Alpha", folders: [{ id: "root", path: "/repo" }], worktreeBaseDir: null,
     panes: [{ id: "p", agentType: "codex", session: session("main") }],
   }));
   const status = {

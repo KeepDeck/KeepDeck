@@ -202,7 +202,7 @@ describe("terminal link ownership", () => {
     expect(files.capture("/repo/nested-other/document").target?.workspace).toBe(outer.id);
     deck.dispatch({ type: "selectWorkspace", id: inner.id });
     expect(files.capture(path).target?.instance).toBe(inner.instance);
-    deck.dispatch({ type: "createWorkspace", workspace: workspace("alias", inner.cwd), at: "2026-01-01T00:00:00.000Z" });
+    deck.dispatch({ type: "createWorkspace", workspace: workspace("alias", inner.folders[0].path), at: "2026-01-01T00:00:00.000Z" });
     expect(files.capture(path).current()).toBe(false);
     expect((await chain.open({ path: "/outside/document" })).via).toBe("system");
     files.dispose();

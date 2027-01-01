@@ -54,7 +54,7 @@ describe("Breakdown", () => {
   type Props = ComponentProps<typeof Breakdown>;
   const picks = { selectDimension: vi.fn(), selectOrder: vi.fn(), selectOpened: vi.fn() };
   /** What stays the same from one render of the dialog to the next. */
-  const steady: Omit<Props, "reply" | "view"> = { deck: [{ id: "KeepDeck", name: "KeepDeck", cwd: KEEPDECK.folder }], agents: [], colors: new Map(), sessions: { held, reveal } };
+  const steady: Omit<Props, "reply" | "view"> = { deck: [{ id: "KeepDeck", name: "KeepDeck", folders: [{ path: KEEPDECK.folder }] }], agents: [], colors: new Map(), sessions: { held, reveal } };
   const render = (reply: UsageReply, view: Partial<Props["view"]> = {}) =>
     act(() => root.render(createElement(Breakdown, { reply, view: { workspace: null, dimension: "workspace", order: "amount", ...picks, ...view }, ...steady })));
   /** The table's own rows — not its head, nor the pinned copy of a group. */

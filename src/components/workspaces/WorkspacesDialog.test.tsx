@@ -174,7 +174,7 @@ describe("WorkspacesDialog", () => {
     expect(acts.onUpdate).toHaveBeenCalledWith(DECK[0], { name: "Web app" });
   });
 
-  it("sets and clears the worktree directory without editing cwd", async () => {
+  it("sets and clears the worktree directory without editing folders", async () => {
     acts.pickFolder.mockResolvedValueOnce("/team-worktrees");
     await render();
     await act(async () => button("Choose…").click());
@@ -418,19 +418,20 @@ describe("WorkspacesDialog", () => {
 
   it("ignores a delayed Saved sessions result once another project is inspected", async () => {
     const late = deferred<FolderUsage>();
+    const web = DECK[0].folders[0].path;
     const currentProject: Workspace = {
       ...DECK[0],
-      teams: [{ id: "current", name: "Current", location: { kind: "attached", cwd: DECK[0].cwd } }],
+      teams: [{ id: "current", name: "Current", location: { kind: "attached", cwd: web } }],
     };
     const workspaces = [currentProject, project];
     acts.folderUsage.mockReturnValueOnce(late.promise).mockResolvedValueOnce({
       kind: "inUse",
-      users: [{ kind: "team", team: "current", path: currentProject.cwd }],
+      users: [{ kind: "team", team: "current", path: web }],
     });
     await render({ workspaces, focus: project.id });
     act(() => savedSessions(kernel.path).click());
     await render({ workspaces, focus: currentProject.id });
-    await act(async () => savedSessions(currentProject.cwd).click());
+    await act(async () => savedSessions(web).click());
     await act(async () => late.resolve({
       kind: "inUse",
       users: [{ kind: "session", conversation: { agent: "claude-code", session: "a" }, path: checkout.path }],

@@ -125,7 +125,7 @@ const NO_SESSIONS = { held: () => false, reveal: () => {} };
 /** The deck has KeepDeck still, and Docs no more. */
 const KEEPDECK = workspaceOf("KeepDeck");
 const DOCS = workspaceOf("Docs");
-const DECK = [{ id: "KeepDeck", name: "KeepDeck", cwd: KEEPDECK.folder }];
+const DECK = [{ id: "KeepDeck", name: "KeepDeck", folders: [{ path: KEEPDECK.folder }] }];
 
 /** A link that opens a tab of the dialog, wherever it was clicked. */
 const link = { follow: (_tab: StatsTab): void => {} };

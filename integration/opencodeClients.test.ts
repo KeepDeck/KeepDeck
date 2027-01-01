@@ -92,7 +92,7 @@ describe("the two OpenCode clients", () => {
     const saved = serializeDeck({
       activeId: "ws-1", journal: emptyJournal, viewByWs: {}, recentTeams: [],
       workspaces: [{
-        id: "ws-1", instance: createWorkspaceInstance(), name: "ws", cwd: "/repo", worktreeBaseDir: null,
+        id: "ws-1", instance: createWorkspaceInstance(), name: "ws", folders: [{ id: "root", path: "/repo" }], worktreeBaseDir: null,
         teams: [{ id: "team-1", name: "team", location: { kind: "attached", cwd: "/repo" } }],
         panes,
       }],

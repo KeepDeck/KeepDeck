@@ -81,7 +81,6 @@ import type { NeedsYouRow } from "../presentation/needsYouView";
 import { useNeedsYouRows } from "./useNeedsYouRows";
 import { teamBranchOf, teamHead } from "../presentation/teamCardView";
 import { teamMenuView, teamShapeOf } from "../presentation/teamMenuView";
-import { pickFolder } from "../ipc/dialogs";
 import { useWelcomeFlow } from "./useWelcomeFlow";
 import { useArchiveFlow } from "./useArchiveFlow";
 import { useTeamSuspendFlow } from "./useTeamSuspendFlow";

@@ -82,7 +82,7 @@ function followedPane() {
   const store = createDeckStore();
   const deck = createDeckActions(store);
   const pane = { id: "pane-1", agentType: "claude" };
-  deck.createWorkspace(seatOnRoot({ id: "ws-1", instance: createWorkspaceInstance(), name: "ws", cwd: "/repo", worktreeBaseDir: null, panes: [pane] }));
+  deck.createWorkspace(seatOnRoot({ id: "ws-1", instance: createWorkspaceInstance(), name: "ws", folders: [{ id: "root", path: "/repo" }], worktreeBaseDir: null, panes: [pane] }));
   const heard = new Set<(bound: AcceptedBinding) => void>();
   const lane = createUsageTailsLane({
     deck: store,

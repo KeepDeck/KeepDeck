@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
+import { act, createElement, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
@@ -27,8 +27,8 @@ describe("WelcomeScreen", () => {
     document.body.innerHTML = "";
   });
 
-  const render = (view: ReturnType<typeof welcomeView>, handlers = { onOpenFolder: vi.fn(), onChoose: vi.fn(), onShowAll: vi.fn() }) => {
-    act(() => root.render(createElement(WelcomeScreen, { view, ...handlers })));
+  const render = (view: ReturnType<typeof welcomeView>, handlers = { onNewProject: vi.fn(), onChoose: vi.fn(), onShowAll: vi.fn() }) => {
+    act(() => root.render(createElement(WelcomeScreen, { view, newProject: createRef<HTMLButtonElement>(), ...handlers })));
     return handlers;
   };
 
@@ -39,7 +39,7 @@ describe("WelcomeScreen", () => {
     expect(host.querySelector(".welcome__agents")?.textContent).toContain("claude");
     expect(host.querySelector(".welcome__recent")).toBeNull();
     act(() => present(host.querySelector<HTMLButtonElement>(".welcome__open"), "the .welcome__open element").click());
-    expect(handlers.onOpenFolder).toHaveBeenCalledOnce();
+    expect(handlers.onNewProject).toHaveBeenCalledOnce();
   });
 
   it("lists the recent projects, a click handing on the project's folder, and asks for the rest", () => {
@@ -55,7 +55,7 @@ describe("WelcomeScreen", () => {
 
   it("keeps the keyboard in the list when Show all… leaves: on the first project it brought", async () => {
     let showAll = false;
-    const handlers = { onOpenFolder: vi.fn(), onChoose: vi.fn(), onShowAll: vi.fn(() => void (showAll = true)) };
+    const handlers = { onNewProject: vi.fn(), onChoose: vi.fn(), onShowAll: vi.fn(() => void (showAll = true)) };
     render(welcomeView({ projects, home: null, showAll: false, agents, now: NOW }), handlers);
     act(() => present(host.querySelector<HTMLButtonElement>(".welcome__more"), "the .welcome__more element").click());
     render(welcomeView({ projects, home: null, showAll, agents, now: NOW }), handlers);
