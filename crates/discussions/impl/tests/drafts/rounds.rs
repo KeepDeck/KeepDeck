@@ -1165,7 +1165,7 @@ fn a_reply_notice_follows_its_published_root_and_only_that_thread_across_rounds(
 
 #[test]
 fn talk_reply_counts_survive_migration_and_stay_at_the_first_page_mark() {
-    use keepdeck_discussions_api::{Given, Slice, Talk};
+    use keepdeck_discussions_api::{Author, Given, Mark, Slice, Talk};
 
     let dir = tempdir().unwrap();
     let path = dir.path().join("db");
@@ -1218,10 +1218,50 @@ fn talk_reply_counts_survive_migration_and_stay_at_the_first_page_mark() {
         on(&git(), reply(&root, 1, "discarded")),
     ));
 
+    let other = draft(owner.run(
+        &mut store,
+        Subject::User,
+        on(&git(), create(Some(uid), "notice", "other thread")),
+    ));
+    let notice = receipt(owner.run(
+        &mut store,
+        Subject::User,
+        on(
+            &git(),
+            notices::send(
+                &other,
+                vec![Author::Agent {
+                    assignment_uuid: FIRST.into(),
+                }],
+            ),
+        ),
+    ));
+    let notice_replies: Vec<_> = (0..3)
+        .map(|i| {
+            draft(owner.run(
+                &mut store,
+                agent(SECOND),
+                on(&git(), reply(&other, 1, &format!("notice-{i}"))),
+            ))
+        })
+        .collect();
+    receipt(owner.run(
+        &mut store,
+        agent(SECOND),
+        on(
+            &git(),
+            publish(
+                uid,
+                "notice-replies",
+                &notice_replies.iter().collect::<Vec<_>>(),
+            ),
+        ),
+    ));
+
     drop(store);
     restore_v15(&Connection::open(&path).unwrap());
     let mut store = Store::open(&path, owner.clone()).unwrap();
-    let read = |store: &mut Store<Owner>, after, until, room| {
+    let read = |store: &mut Store<Owner>, slice, after, until, room| {
         let Reply::Talk(talk) = owner
             .run(
                 store,
@@ -1230,9 +1270,7 @@ fn talk_reply_counts_survive_migration_and_stay_at_the_first_page_mark() {
                     &git(),
                     Request::Talk {
                         review_uid: uid.clone(),
-                        slice: Slice::Thread {
-                            thread_id: root.thread_id.clone(),
-                        },
+                        slice,
                         after,
                         until,
                         room,
@@ -1245,12 +1283,57 @@ fn talk_reply_counts_survive_migration_and_stay_at_the_first_page_mark() {
         };
         talk
     };
+    let opened = read(
+        &mut store,
+        Slice::Publication {
+            publication_id: notice.id,
+        },
+        Given::default(),
+        None,
+        4096,
+    );
+    assert!(!opened.more);
+    assert_eq!(opened.messages.len(), 1);
+    let item = &opened.messages[0];
+    assert_eq!(item.message.revision, other);
+    assert_eq!(item.replies, 3);
+    assert_eq!(opened.mark.message, item.at.message);
+
+    let updates = |store: &mut Store<Owner>, seen: Mark| {
+        read(
+            store,
+            Slice::Since(seen),
+            Given {
+                message: seen.message,
+                decision: seen.decision,
+            },
+            None,
+            4096,
+        )
+    };
+    let received = updates(&mut store, opened.mark);
+    assert!(!received.more);
+    assert_eq!(
+        received
+            .messages
+            .iter()
+            .map(|said| &said.message.revision)
+            .collect::<Vec<_>>(),
+        notice_replies.iter().collect::<Vec<_>>(),
+    );
+    let next = updates(&mut store, received.mark);
+    assert!(!next.more);
+    assert!(next.messages.is_empty());
+
+    let thread = || Slice::Thread {
+        thread_id: root.thread_id.clone(),
+    };
     let Talk {
         messages,
         mark,
         more: true,
         ..
-    } = read(&mut store, Given::default(), None, 4096)
+    } = read(&mut store, thread(), Given::default(), None, 4096)
     else {
         panic!("expected a continuation");
     };
@@ -1276,14 +1359,14 @@ fn talk_reply_counts_survive_migration_and_stay_at_the_first_page_mark() {
             ),
         )
         .unwrap();
-    let before_publish = read(&mut store, Given::default(), None, 1);
+    let before_publish = read(&mut store, thread(), Given::default(), None, 1);
     assert_eq!(before_publish.messages[0].replies, 130);
     let send = on(&git(), publish(uid, "late-public", &[&late]));
     let saved = receipt(owner.run(&mut store, agent(SECOND), send.clone()));
     assert_eq!(receipt(owner.run(&mut store, agent(SECOND), send)), saved);
 
     let after = messages.last().unwrap().at;
-    let tail = read(&mut store, after, Some(mark), 4096);
+    let tail = read(&mut store, thread(), after, Some(mark), 4096);
     assert!(!tail.more);
     assert_eq!(tail.mark, mark);
     assert_eq!(tail.messages.len(), 3);
@@ -1294,7 +1377,7 @@ fn talk_reply_counts_survive_migration_and_stay_at_the_first_page_mark() {
 
     drop(store);
     let mut store = Store::open(&path, owner.clone()).unwrap();
-    let now = read(&mut store, after, None, 4096);
+    let now = read(&mut store, thread(), after, None, 4096);
     assert!(!now.more);
     assert_eq!(now.messages.len(), 4);
     assert_eq!(now.messages.last().unwrap().message.revision, late);

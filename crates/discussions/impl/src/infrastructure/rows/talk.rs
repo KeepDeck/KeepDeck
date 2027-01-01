@@ -246,7 +246,13 @@ pub(super) fn read(
     }
 
     if !visible.is_empty() {
-        let facts = thread_facts(tx, &current, until.message, &visible)?;
+        // The notice mark stays at its publication so later replies are
+        // available through updates. Its count describes the thread now.
+        let replies_through = match ask.slice {
+            Slice::Publication { .. } => now.message,
+            _ => until.message,
+        };
+        let facts = thread_facts(tx, &current, replies_through, &visible)?;
         for row in visible {
             let thread = facts
                 .get(&row.message.revision.thread_id)
