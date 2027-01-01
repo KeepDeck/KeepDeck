@@ -1,6 +1,9 @@
 //! Public inputs identify a visible span, never a stored anchor or actor.
 //! Resolve spans against the same snapshot used to authorize the operation.
-use super::{anchor::Position, wire::GitName};
+use super::{
+    anchor::Position,
+    wire::{GitHistoryBase, GitName},
+};
 use keepdeck_discussions_api::{
     anchor::{Anchor, Side},
     *,
@@ -46,12 +49,15 @@ pub enum Action {
     Reviews {
         before: Option<u32>,
     },
-    /// Published threads of every review of this checkout.
+    /// Published threads of this checkout's reviews.
     Discussions {
+        of: Reviews,
+        #[serde(default)]
+        open_only: bool,
         after: Option<DiscussionPlace>,
     },
     OpenDiscussions {
-        after: Option<DiscussionPlace>,
+        of: Reviews,
     },
     Review {
         review_uid: String,
@@ -128,6 +134,42 @@ pub enum Action {
     },
 }
 
+/// Whose threads the page asks for. A filter, not evidence: the commits need
+/// not exist, and the reader's rights come from the checkout alone.
+#[derive(Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum Reviews {
+    Branch {
+        head: String,
+        /// None with a detached HEAD.
+        branch: Option<GitName>,
+        base: GitHistoryBase,
+    },
+    Review {
+        review_uid: String,
+    },
+}
+
+impl From<Reviews> for DiscussionScope {
+    fn from(of: Reviews) -> Self {
+        match of {
+            Reviews::Branch { head, branch, base } => Self::Branch(Box::new(GitProvenance {
+                kind: GitComparisonKind::Branch,
+                before: None,
+                after: Some(head),
+                base: Some(base.into()),
+                branch: branch.map(|name| name.bytes().to_vec()),
+            })),
+            Reviews::Review { review_uid } => Self::Review(review_uid),
+        }
+    }
+}
+
 /// Convert the caller's command before any I/O. Only the quotation itself
 /// needs the original, verified snapshot. The transport can inspect the
 /// command's credentials even if that file is no longer available.
@@ -174,13 +216,19 @@ impl Action {
         )
     }
 
-    /// These answers name no one the page does not know already.
-    pub fn needs_recipients(&self) -> bool {
-        !self.is_notification()
-            && !matches!(
-                self,
-                Self::Discussions { .. } | Self::OpenDiscussions { .. }
-            )
+    /// Finding them walks every pane. Reading published text, with no
+    /// comparison to publish from, needs none.
+    pub fn needs_recipients(&self, comparing: bool) -> bool {
+        let reads = matches!(
+            self,
+            Self::Discussions { .. }
+                | Self::OpenDiscussions { .. }
+                | Self::Review {
+                    page: ReviewPage::Replies { .. },
+                    ..
+                }
+        );
+        !self.is_notification() && (comparing || !reads)
     }
 
     /// The checkout route exposes the catalog, published threads and their
@@ -221,8 +269,16 @@ impl Action {
                 expected_version,
             },
             Self::Reviews { before } => Request::Reviews { before },
-            Self::Discussions { after } => Request::Discussions { after },
-            Self::OpenDiscussions { after } => Request::OpenDiscussions { after },
+            Self::Discussions {
+                of,
+                open_only,
+                after,
+            } => Request::Discussions {
+                of: of.into(),
+                open_only,
+                after,
+            },
+            Self::OpenDiscussions { of } => Request::OpenDiscussions { of: of.into() },
             Self::Review { review_uid, page } => Request::Review { review_uid, page },
             Self::Create {
                 review,
@@ -371,13 +427,15 @@ enum Output {
         before: Option<u32>,
     },
     Discussions {
+        open: u32,
+        revision: i64,
         reviews: Vec<Discussed>,
         items: Vec<Listed>,
         next: Option<DiscussionPlace>,
     },
     OpenDiscussions {
         open: u32,
-        next: Option<DiscussionPlace>,
+        revision: i64,
     },
     Assignment {
         assignment: Assignment,
@@ -598,6 +656,8 @@ impl Answer {
                 before,
             },
             Reply::Discussions(page) => Output::Discussions {
+                open: page.totals.open,
+                revision: page.totals.revision,
                 reviews: page
                     .reviews
                     .into_iter()
@@ -621,7 +681,10 @@ impl Answer {
                     .collect::<Result<_, Failure>>()?,
                 next: page.next,
             },
-            Reply::OpenDiscussions { open, next } => Output::OpenDiscussions { open, next },
+            Reply::OpenDiscussions(totals) => Output::OpenDiscussions {
+                open: totals.open,
+                revision: totals.revision,
+            },
             Reply::Assignment(assignment) => Output::Assignment { assignment },
             Reply::Review(r) => Output::Review {
                 assignment: r.assignment,

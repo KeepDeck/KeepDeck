@@ -27,8 +27,16 @@ fn the_checkout_wire_allows_rounds_and_revocation_without_a_snapshot() {
         Ok(Request::Review { .. })
     ));
     assert!(matches!(
-        read(json!({"kind":"discussions","after":{"review":2,"message":5}})),
-        Ok(Request::Discussions { after: Some(_) })
+        read(json!({
+            "kind":"discussions",
+            "of":{"kind":"branch","head":"a","branch":"topic","base":{"kind":"ref","name":"main","oid":"b"}},
+            "after":{"review":2,"message":5}
+        })),
+        Ok(Request::Discussions {
+            open_only: false,
+            after: Some(_),
+            ..
+        })
     ));
     assert!(matches!(
         read(review(json!({"kind":"replies","threadId":"t","after":4}))),

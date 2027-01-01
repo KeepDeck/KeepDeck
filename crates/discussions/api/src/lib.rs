@@ -179,14 +179,16 @@ pub enum Request {
     Reviews {
         before: Option<u32>,
     },
-    /// Published threads of all those reviews. Only for the local author, with
-    /// no comparison open.
+    /// Published threads of those reviews. Only for the local author, with no
+    /// comparison open.
     Discussions {
+        of: DiscussionScope,
+        /// Leave out the closed ones.
+        open_only: bool,
         after: Option<DiscussionPlace>,
     },
-    /// How many of those threads are not closed, counted in bounded parts.
     OpenDiscussions {
-        after: Option<DiscussionPlace>,
+        of: DiscussionScope,
     },
     /// Public history across snapshots of this authorized work.
     Review {
@@ -435,10 +437,7 @@ pub enum Reply {
         before: Option<u32>,
     },
     Discussions(Discussions),
-    OpenDiscussions {
-        open: u32,
-        next: Option<DiscussionPlace>,
-    },
+    OpenDiscussions(DiscussionTotals),
     Review(Review),
     Talk(Talk),
     Storage(StorageReport),

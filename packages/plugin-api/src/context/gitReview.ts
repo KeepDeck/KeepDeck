@@ -1,4 +1,4 @@
-import type { GitName } from "./gitOperations.ts";
+import type { GitHistoryBase, GitName } from "./gitOperations.ts";
 
 export type ReviewAuthor = { kind: "user" } | { kind: "agent"; assignmentUuid: string };
 export type ReviewAssignment = { assignmentUuid: string | null; epoch: string };
@@ -54,8 +54,15 @@ export type ReviewThread = {
   canResolve: boolean;
   canReopen: boolean;
 };
-/** Where a page of discussions ended. Pass it back unchanged. */
-export type ReviewDiscussionPlace = { review: number; message: number };
+/** Whose discussions to read: those of a branch against its base, whichever
+ * commits their latest round shows, or one review's. */
+export type ReviewDiscussionScope =
+  | { kind: "branch"; head: string; branch: GitName | null; base: GitHistoryBase }
+  | { kind: "review"; reviewUid: string };
+/** Where a page of discussions ended. Passed back unchanged, it answers
+ * `conflict` once anything has changed. Without `revision` a new reading
+ * starts after the same thread. */
+export type ReviewDiscussionPlace = { revision?: number; review: number; message: number };
 /** The comparison of the review's latest round. Null if it was not recorded. */
 export type DiscussedReview = ReviewSummary & { provenance: ReviewProvenance | null };
 export type ReviewDiscussion = {
@@ -93,7 +100,8 @@ export type GitReviewAction =
   | { kind: "pastDrafts"; reviewUid: string; before?: number }
   | { kind: "discardDraft"; message: ReviewMessage; expectedVersion: number }
   | { kind: "reviews"; before?: number }
-  | { kind: "discussions" | "openDiscussions"; after?: ReviewDiscussionPlace }
+  | { kind: "discussions"; of: ReviewDiscussionScope; openOnly?: boolean; after?: ReviewDiscussionPlace }
+  | { kind: "openDiscussions"; of: ReviewDiscussionScope }
   | { kind: "review"; reviewUid: string; page: ReviewPage }
   | { kind: "create"; key: string; review?: ReviewRound; side: ReviewAnchor["side"]; first: number; end: number; body: string }
   | { kind: "edit"; key: string; message: ReviewMessage; expectedVersion: number; body: string }
@@ -115,10 +123,11 @@ export type GitReviewResult =
   | { kind: "draft"; draft: ReviewDraft }
   | { kind: "draftDiscarded" }
   | { kind: "reviews"; items: ReviewSummary[]; before: number | null }
-  /** Newest review first, then in the order its threads were published. */
-  | { kind: "discussions"; reviews: DiscussedReview[]; items: ReviewDiscussion[]; next: ReviewDiscussionPlace | null }
-  /** Threads not closed in one part. Add up the parts until `next` is null. */
-  | { kind: "openDiscussions"; open: number; next: ReviewDiscussionPlace | null }
+  /** Newest review first, then in the order its threads were published.
+   * `open` counts all threads asked for that are not closed. */
+  | { kind: "discussions"; open: number; revision: number; reviews: DiscussedReview[]; items: ReviewDiscussion[]; next: ReviewDiscussionPlace | null }
+  /** `revision` grows with every publication, decision and round. */
+  | { kind: "openDiscussions"; open: number; revision: number }
   | { kind: "assignment"; assignment: ReviewAssignment }
   | { kind: "review"; review: ReviewSummary; assignment: ReviewAssignment | null; items: ReviewItems; next: ReviewPage | null }
   | { kind: "publication"; publication: { id: string; reviewUid: string; number: number; round: number } }

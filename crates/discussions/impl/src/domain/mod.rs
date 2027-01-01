@@ -1,15 +1,16 @@
 //! One synchronous transaction. Its subject is fixed at admission. A new
 //! grant, even one for that same subject, cannot substitute for the original.
 pub(crate) mod input;
+pub(crate) mod pair;
 pub mod recipients;
 pub(crate) mod round;
 pub(crate) mod storage;
 pub(crate) mod thread;
 use keepdeck_discussions_api::anchor::{Anchor, Comparison};
 use keepdeck_discussions_api::{
-    Assignment, Author, Delivery, DeliveryStatus, Draft, Failure, GitProvenance, Message, Notice,
-    Operation, Presentation, Publication, PublishedMessage, Reply, Request, ReviewRound, Revision,
-    RoundChange, Slice, Source, Target,
+    Assignment, Author, Delivery, DeliveryStatus, DiscussionScope, Draft, Failure, GitProvenance,
+    Message, Notice, Operation, Presentation, Publication, PublishedMessage, Reply, Request,
+    ReviewRound, Revision, RoundChange, Slice, Source, Target,
 };
 use keepdeck_fsm::{stay, to, Next};
 use std::collections::HashMap;
@@ -183,7 +184,9 @@ pub(crate) enum Facts {
     Storage(storage::Usage),
     Catalog(Vec<keepdeck_discussions_api::ReviewSummary>, Option<u32>),
     Discussions(keepdeck_discussions_api::Discussions),
-    OpenDiscussions(u32, Option<keepdeck_discussions_api::DiscussionPlace>),
+    /// The page before was read from another state.
+    DiscussionsMoved,
+    OpenDiscussions(keepdeck_discussions_api::DiscussionTotals),
     History(keepdeck_discussions_api::Review),
     Talk(keepdeck_discussions_api::Talk),
     LinkedRoot,
@@ -374,6 +377,13 @@ pub(crate) fn valid_anchor(anchor: &Anchor, presentation: &Presentation) -> bool
                 .eq(snapshot.bytes())
         }
         _ => false,
+    }
+}
+
+fn valid_scope(of: &DiscussionScope) -> bool {
+    match of {
+        DiscussionScope::Branch(source) => pair::pair(source).is_some(),
+        DiscussionScope::Review(uid) => !uid.is_empty(),
     }
 }
 
@@ -575,9 +585,13 @@ fn valid(operation: &Operation) -> bool {
                     }
             }
             Request::Reviews { before } => before.is_none_or(|n| n > 0),
-            Request::Discussions { after } | Request::OpenDiscussions { after } => {
-                matches!(target.presentation, Presentation::Unavailable)
+            Request::Discussions { of, after, .. } => {
+                target.presentation == Presentation::Unavailable
+                    && valid_scope(of)
                     && after.is_none_or(|place| place.review > 0 && place.message >= 0)
+            }
+            Request::OpenDiscussions { of } => {
+                target.presentation == Presentation::Unavailable && valid_scope(of)
             }
             Request::Review { review_uid, page } => {
                 !review_uid.is_empty() && thread::valid_page(page)
@@ -658,8 +672,9 @@ fn decide(request: &Request, facts: Facts) -> Effect {
         (Request::Discussions { .. }, Facts::Discussions(page)) => {
             Answer(Ok(Reply::Discussions(page)))
         }
-        (Request::OpenDiscussions { .. }, Facts::OpenDiscussions(open, next)) => {
-            Answer(Ok(Reply::OpenDiscussions { open, next }))
+        (Request::Discussions { .. }, Facts::DiscussionsMoved) => Answer(Err(Failure::Conflict)),
+        (Request::OpenDiscussions { .. }, Facts::OpenDiscussions(totals)) => {
+            Answer(Ok(Reply::OpenDiscussions(totals)))
         }
         (Request::Review { .. }, Facts::History(review)) => Answer(Ok(Reply::Review(review))),
         (Request::Talk { .. }, Facts::Talk(talk)) => Answer(Ok(Reply::Talk(talk))),

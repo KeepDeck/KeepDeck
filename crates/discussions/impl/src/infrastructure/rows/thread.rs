@@ -105,5 +105,5 @@ pub(super) fn record(tx: &Transaction<'_>, d: &Decision, actor: &str, key: &str)
             d.action == ThreadAction::Resolve
         ],
     )?;
-    Ok(())
+    super::totals::decided(tx, d)
 }

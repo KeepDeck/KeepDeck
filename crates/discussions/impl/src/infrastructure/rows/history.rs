@@ -16,11 +16,19 @@ pub(super) fn presentation(row: &rusqlite::Row<'_>) -> Result<Presentation> {
 // This fixed-size key only narrows the index scan. Verify the persisted
 // target as well as the grant on every page, even on a key collision.
 pub(super) fn draft_scope(workspace: &str, source: &str, presentation: &str) -> [u8; 32] {
+    digest(&[
+        workspace.as_bytes(),
+        source.as_bytes(),
+        presentation.as_bytes(),
+    ])
+}
+
+pub(super) fn digest(fields: &[&[u8]]) -> [u8; 32] {
     use sha2::{Digest, Sha256};
     let mut digest = Sha256::new();
-    for field in [workspace, source, presentation] {
+    for field in fields {
         digest.update((field.len() as u64).to_le_bytes());
-        digest.update(field.as_bytes());
+        digest.update(field);
     }
     digest.finalize().into()
 }

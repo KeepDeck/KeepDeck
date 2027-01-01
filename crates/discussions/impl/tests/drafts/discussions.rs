@@ -2,25 +2,73 @@ use super::anchors::{anchored, git, selection};
 use super::publication::{publish, receipt};
 use super::rounds::{assign, assigned, present, reply, revised, transition};
 use super::*;
-use keepdeck_discussions_api::{DiscussionPlace, Discussions, ThreadAction, ThreadStatus};
+use keepdeck_discussions_api::{
+    DiscussionPlace, DiscussionScope, DiscussionTotals, Discussions, GitComparisonKind,
+    GitReviewBase, ReviewRound, ThreadAction, ThreadStatus,
+};
 
-#[test]
-fn threads_of_every_public_review_are_read_in_order_and_only_by_their_own_checkout() {
-    let dir = tempdir().unwrap();
-    let owner = Owner::working_rounds();
-    let mut store = Store::open(&dir.path().join("db"), owner.clone()).unwrap();
-    let mut run = |who, t: &Target, r| owner.run(&mut store, who, on(t, r));
-    let stored = Target {
+fn branch(after: &str, base: &[u8]) -> GitProvenance {
+    GitProvenance {
+        kind: GitComparisonKind::Branch,
+        before: Some("a".repeat(40)),
+        after: Some(after.repeat(40)),
+        base: Some(GitReviewBase {
+            oid: "a".repeat(40),
+            reference: Some(base.to_vec()),
+        }),
+        branch: Some(b"feature".to_vec()),
+    }
+}
+
+fn of(source: GitProvenance) -> DiscussionScope {
+    DiscussionScope::Branch(Box::new(source))
+}
+
+fn stored() -> Target {
+    Target {
         presentation: Presentation::Unavailable,
         ..git()
+    }
+}
+
+fn all(of: &DiscussionScope, after: Option<DiscussionPlace>) -> Request {
+    Request::Discussions {
+        of: of.clone(),
+        open_only: false,
+        after,
+    }
+}
+
+fn open(of: &DiscussionScope, after: Option<DiscussionPlace>) -> Request {
+    Request::Discussions {
+        of: of.clone(),
+        open_only: true,
+        after,
+    }
+}
+
+fn page(reply: Result<Reply, Failure>) -> Discussions {
+    let Ok(Reply::Discussions(page)) = reply else {
+        panic!("{reply:?}")
     };
+    page
+}
+
+#[test]
+fn threads_of_a_pair_are_read_in_order_and_a_change_never_joins_two_states() {
+    let dir = tempdir().unwrap();
+    let owner = Owner::default();
+    let mut store = Store::open(&dir.path().join("db"), owner.clone()).unwrap();
+    let mut run = |who, t: &Target, r| owner.run(&mut store, who, on(t, r));
+    let pair = of(branch("b", b"refs/heads/main"));
     let mut foreign = git();
     foreign.resource.source = Source::Git {
         repository: "repo".into(),
         worktree: "other".into(),
     };
 
-    // Seventeen threads on the first snapshot. The review then moves on.
+    // Seventeen threads on the first commit. The review then moves on.
+    owner.round_source(Some(branch("b", b"refs/heads/main")), Some(true));
     let root = draft(run(
         agent(FIRST),
         &git(),
@@ -45,7 +93,37 @@ fn threads_of_every_public_review_are_read_in_order_and_only_by_their_own_checko
         &git(),
         publish(uid, "first", &batch.iter().collect::<Vec<_>>()),
     ));
+    let elsewhere = draft(run(agent(FIRST), &foreign, create(None, "other", "other")));
+    receipt(run(
+        agent(FIRST),
+        &foreign,
+        publish(&elsewhere.message.review_uid, "other", &[&elsewhere]),
+    ));
+    let newest = draft(run(Subject::User, &git(), create(None, "newest", "newest")));
+    receipt(run(
+        Subject::User,
+        &git(),
+        publish(&newest.message.review_uid, "newest", &[&newest]),
+    ));
+    run(
+        Subject::User,
+        &stored(),
+        transition(&newest, 1, 0, "close", ThreadAction::Resolve, ""),
+    )
+    .unwrap();
+    // The same checkout and branch, but another kind of comparison.
+    let mut local = branch("b", b"refs/heads/main");
+    local.kind = GitComparisonKind::Working;
+    owner.round_source(Some(local), None);
+    let working = draft(run(Subject::User, &git(), create(None, "local", "local")));
+    receipt(run(
+        Subject::User,
+        &git(),
+        publish(&working.message.review_uid, "local", &[&working]),
+    ));
+
     let epoch = assigned(run(Subject::User, &git(), assign(&root)));
+    owner.round_source(Some(branch("c", b"refs/heads/main")), Some(true));
     run(agent(SECOND), &revised(), present(&root, 1, "r2", &epoch)).unwrap();
     run(
         agent(SECOND),
@@ -54,77 +132,42 @@ fn threads_of_every_public_review_are_read_in_order_and_only_by_their_own_checko
     )
     .unwrap();
     let answer = draft(run(agent(SECOND), &revised(), reply(&root, 2, "answer")));
-    draft(run(agent(SECOND), &revised(), reply(&root, 2, "unsent")));
+    let late = draft(run(agent(SECOND), &revised(), reply(&root, 2, "late")));
     receipt(run(
         agent(SECOND),
         &revised(),
         publish(uid, "answer", &[&answer]),
     ));
 
-    let other = draft(run(agent(FIRST), &foreign, create(None, "other", "other")));
-    receipt(run(
-        agent(FIRST),
-        &foreign,
-        publish(&other.message.review_uid, "other", &[&other]),
-    ));
-
-    let newest = draft(run(Subject::User, &git(), create(None, "newest", "newest")));
-    receipt(run(
-        Subject::User,
-        &git(),
-        publish(&newest.message.review_uid, "newest", &[&newest]),
-    ));
-    let epoch = assigned(run(Subject::User, &git(), assign(&newest)));
-    for (who, version, action) in [
-        (agent(SECOND), 0, ThreadAction::Ready),
-        (Subject::User, 1, ThreadAction::Accept),
-    ] {
-        let key = format!("newest {version}");
-        let step = transition(&newest, 1, version, &key, action, &epoch);
-        run(who, &git(), step).unwrap();
-    }
-
-    let all = |after| Request::Discussions { after };
-    let Ok(Reply::Discussions(Discussions {
-        reviews,
-        threads,
-        next: Some(next),
-    })) = run(Subject::User, &stored, all(None))
-    else {
-        panic!()
-    };
-    let numbers = |reviews: &[keepdeck_discussions_api::DiscussedReview]| {
-        reviews
+    let first = page(run(Subject::User, &stored(), all(&pair, None)));
+    let numbers = |page: &Discussions| {
+        page.reviews
             .iter()
             .map(|r| (r.review.number, r.review.current.number))
             .collect::<Vec<_>>()
     };
-    // The review in the other checkout took number 2.
-    assert_eq!(numbers(&reviews), [(3, 1), (1, 2)]);
-    assert_eq!(reviews[1].review.presentation, revised().presentation);
-    assert_eq!(
-        reviews[1].provenance.as_ref().unwrap().branch.as_deref(),
-        Some(&b"feature"[..])
-    );
-    assert_eq!(threads.len(), 16);
-    assert_eq!(threads[0].thread.root.revision, newest);
-    assert_eq!(threads[0].thread.status, ThreadStatus::Closed);
-    let first = &threads[1];
-    assert_eq!(first.thread.root.revision, root);
-    assert_eq!(first.thread.status, ThreadStatus::Ready);
-    assert_eq!(first.replies, 1);
-    assert_eq!(first.presentation, git().presentation);
-    assert!(threads.iter().all(|t| !(t.thread.can_mark_ready
+    // The other checkout's review took number 2, the local one number 4.
+    assert_eq!(numbers(&first), [(3, 1), (1, 2)]);
+    assert_eq!(first.reviews[1].review.presentation, revised().presentation);
+    assert_eq!(first.totals.open, 17);
+    assert_eq!(first.threads.len(), 16);
+    assert_eq!(first.threads[0].thread.root.revision, newest);
+    assert_eq!(first.threads[0].thread.status, ThreadStatus::Closed);
+    let old = &first.threads[1];
+    assert_eq!(old.thread.root.revision, root);
+    assert_eq!(old.thread.status, ThreadStatus::Ready);
+    assert_eq!(old.replies, 1);
+    assert_eq!(old.presentation, git().presentation);
+    assert!(first.threads.iter().all(|t| !(t.thread.can_mark_ready
         || t.thread.can_decide
         || t.thread.can_resolve
         || t.thread.can_reopen)));
 
-    let Ok(Reply::Discussions(rest)) = run(Subject::User, &stored, all(Some(next))) else {
-        panic!()
-    };
+    let next = first.next.unwrap();
+    let rest = page(run(Subject::User, &stored(), all(&pair, Some(next))));
     // A page names its reviews again: the reader may have dropped the last.
-    assert_eq!(numbers(&rest.reviews), [(1, 2)]);
-    let read: Vec<_> = threads[1..]
+    assert_eq!(numbers(&rest), [(1, 2)]);
+    let read: Vec<_> = first.threads[1..]
         .iter()
         .chain(&rest.threads)
         .map(|t| &t.thread.root.revision)
@@ -132,24 +175,150 @@ fn threads_of_every_public_review_are_read_in_order_and_only_by_their_own_checko
     assert_eq!(read, batch.iter().collect::<Vec<_>>());
     assert_eq!(rest.next, None);
 
-    let count = |after| Request::OpenDiscussions { after };
-    let open = |open| Ok(Reply::OpenDiscussions { open, next: None });
-    assert_eq!(run(Subject::User, &stored, count(None)), open(17));
-    assert_eq!(run(Subject::User, &stored, count(Some(next))), open(2));
+    // No closed thread, and a ready one is open. The review it was in is gone.
+    let unresolved = page(run(Subject::User, &stored(), open(&pair, None)));
+    assert_eq!(numbers(&unresolved), [(1, 2)]);
+    assert_eq!(unresolved.threads[0].thread.root.revision, root);
+    assert_eq!(unresolved.threads.len(), 16);
+    let last = page(run(Subject::User, &stored(), open(&pair, unresolved.next)));
+    assert_eq!(last.threads.len(), 1);
 
-    for request in [all(None), count(None)] {
+    // One reply later the next page is another state. The reader keeps its
+    // place and starts anew from there, not from the top.
+    receipt(run(
+        agent(SECOND),
+        &revised(),
+        publish(uid, "late", &[&late]),
+    ));
+    assert_eq!(
+        run(Subject::User, &stored(), all(&pair, Some(next))),
+        Err(Failure::Conflict)
+    );
+    let place = DiscussionPlace {
+        revision: None,
+        ..next
+    };
+    let again = page(run(Subject::User, &stored(), all(&pair, Some(place))));
+    assert_eq!(again.threads, rest.threads);
+    assert!(again.totals.revision > first.totals.revision);
+
+    // A review outside the pair is found only by itself, in its own checkout.
+    let one = |root: &Draft| DiscussionScope::Review(root.message.review_uid.clone());
+    let alone = page(run(Subject::User, &stored(), open(&one(&working), None)));
+    assert_eq!(alone.threads[0].thread.root.revision, working);
+    assert_eq!(alone.totals.open, 1);
+    assert_eq!(
+        run(Subject::User, &stored(), all(&one(&elsewhere), None)),
+        Err(Failure::Missing)
+    );
+
+    for request in [
+        all(&pair, None),
+        all(&one(&root), None),
+        Request::OpenDiscussions { of: pair.clone() },
+    ] {
         assert_eq!(
-            run(agent(FIRST), &stored, request.clone()),
+            run(agent(FIRST), &stored(), request.clone()),
             Err(Failure::Denied)
         );
         assert_eq!(run(Subject::User, &git(), request), Err(Failure::Invalid));
     }
-    let nowhere = DiscussionPlace {
-        review: 0,
-        message: 0,
+}
+
+#[test]
+fn open_threads_are_counted_once_through_retries_rollbacks_moves_and_migration() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("db");
+    let owner = Owner::default();
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    let totals = |store: &mut Store<Owner>, of: DiscussionScope| {
+        let Ok(Reply::OpenDiscussions(totals)) = owner.run(
+            store,
+            Subject::User,
+            on(&stored(), Request::OpenDiscussions { of }),
+        ) else {
+            panic!()
+        };
+        totals
     };
+    let main = || of(branch("b", b"refs/heads/main"));
+    let next = || of(branch("b", b"refs/heads/next"));
+
+    owner.round_source(Some(branch("b", b"refs/heads/main")), Some(true));
+    let mut run =
+        |store: &mut Store<Owner>, t: &Target, r| owner.run(store, Subject::User, on(t, r));
+    let one = draft(run(&mut store, &git(), create(None, "1", "one")));
+    let uid = one.message.review_uid.clone();
+    let two = draft(run(&mut store, &git(), create(Some(&uid), "2", "two")));
+    assert_eq!(totals(&mut store, main()), DiscussionTotals::default());
+    for _ in 0..2 {
+        receipt(run(
+            &mut store,
+            &git(),
+            publish(&uid, "both", &[&one, &two]),
+        ));
+        assert_eq!(
+            totals(&mut store, main()),
+            DiscussionTotals {
+                open: 2,
+                revision: 1
+            }
+        );
+    }
+    let close = || transition(&one, 1, 0, "close", ThreadAction::Resolve, "");
+    owner.change(2, None);
+    assert_eq!(run(&mut store, &stored(), close()), Err(Failure::Denied));
+    assert_eq!(totals(&mut store, main()).open, 2);
+    for _ in 0..2 {
+        run(&mut store, &stored(), close()).unwrap();
+        assert_eq!(
+            totals(&mut store, main()),
+            DiscussionTotals {
+                open: 1,
+                revision: 2
+            }
+        );
+    }
+
+    // The next round is compared with another base. Its threads go with it.
+    owner.round_source(Some(branch("b", b"refs/heads/next")), Some(true));
+    let moved = Request::Present {
+        current: ReviewRound {
+            review_uid: uid.clone(),
+            number: 1,
+        },
+        assignment_epoch: None,
+        confirmed: true,
+        key: "r2".into(),
+    };
+    run(&mut store, &revised(), moved).unwrap();
     assert_eq!(
-        run(Subject::User, &stored, all(Some(nowhere))),
-        Err(Failure::Invalid)
+        totals(&mut store, main()),
+        DiscussionTotals {
+            open: 0,
+            revision: 3
+        }
     );
+    assert_eq!(totals(&mut store, next()).open, 1);
+    let reopen = transition(&one, 2, 1, "reopen", ThreadAction::Reopen, "");
+    run(&mut store, &stored(), reopen).unwrap();
+    let ready = transition(&two, 2, 0, "resolve", ThreadAction::Resolve, "");
+    run(&mut store, &stored(), ready).unwrap();
+    assert_eq!(totals(&mut store, next()).open, 1);
+
+    drop(store);
+    restore_v18(&Connection::open(&path).unwrap());
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    assert_eq!(totals(&mut store, next()).open, 1);
+    let Ok(Reply::Discussions(left)) = run(&mut store, &stored(), open(&next(), None)) else {
+        panic!()
+    };
+    assert_eq!(left.threads.len(), 1);
+    assert_eq!(left.threads[0].thread.root.revision, one);
+
+    let forget = Operation::ForgetWorkspace {
+        workspace: git().resource.workspace,
+    };
+    owner.run(&mut store, Subject::Lifecycle, forget).unwrap();
+    assert_eq!(totals(&mut store, next()), DiscussionTotals::default());
 }

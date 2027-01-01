@@ -13,6 +13,8 @@ pub(super) use history::index_drafts;
 pub(super) mod publication;
 mod talk;
 mod thread;
+mod totals;
+pub(super) use totals::index_pairs;
 
 // The workspace instance lives in the grant. A null presentation is reserved
 // for operations that explicitly read or discard stored private drafts.
@@ -185,11 +187,12 @@ pub(super) fn inspect(
             workspace: &resource.workspace, source: &source, author,
         }.inspect(tx, request),
         Request::Reviews{before}=>history::catalog(tx,&resource.workspace,&source,*before).map_err(unavailable),
-        Request::Discussions { after } => {
-            discussions::page(tx, &resource.workspace, &source, *after).map_err(unavailable)
+        Request::Discussions { of, open_only, after } => {
+            discussions::page(tx, &resource.workspace, &source, of, *open_only, *after)
+                .map_err(unavailable)
         }
-        Request::OpenDiscussions { after } => {
-            discussions::open(tx, &resource.workspace, &source, *after).map_err(unavailable)
+        Request::OpenDiscussions { of } => {
+            discussions::open(tx, &resource.workspace, &source, of).map_err(unavailable)
         }
         Request::Review{review_uid,page}=> history::read(tx,&publication::Scope {
             target, source:&source, presentation:&presentation, author
@@ -547,6 +550,7 @@ pub(super) fn apply(
                 params![round.review_uid, round.number, author, key],
             )
             .map_err(unavailable)?;
+            totals::changed(tx, &round.review_uid, 0).map_err(unavailable)?;
             Ok(Reply::Round(round))
         }
         (_, Some(Effect::Record(item))) => super::notices::record(tx, *item, author),
@@ -596,6 +600,8 @@ pub(super) fn apply(
             )
             .map_err(unavailable)?;
             tx.execute("DELETE FROM reviews WHERE workspace = ?1", [workspace])
+                .map_err(unavailable)?;
+            tx.execute("DELETE FROM review_pairs WHERE workspace=?1", [workspace])
                 .map_err(unavailable)?;
             Ok(Reply::Forgotten)
         }
